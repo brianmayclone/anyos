@@ -576,6 +576,8 @@ pub fn run_once() -> u32 {
                     fire_event_callback(&st.controls, win_id, control::EVENT_FOCUS, &mut pending_cbs);
                 }
                 compositor::EVT_FOCUS_LOST => {
+                    // The other window gets to know when the keys are released.
+                    st.tracked_modifiers = 0;
                     fire_event_callback(&st.controls, win_id, control::EVENT_BLUR, &mut pending_cbs);
                 }
                 compositor::EVT_WINDOW_CLOSE => {
