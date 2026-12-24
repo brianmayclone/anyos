@@ -55,6 +55,7 @@
 /* ---- Process spawning ---- */
 #define SYS_SPAWN           27
 #define SYS_SPAWN_STREAMS   315
+#define SYS_SPAWN_REDIRECTED 728
 #define SYS_GETARGS         28
 #define SYS_TRY_WAITPID     29
 

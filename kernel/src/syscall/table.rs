@@ -47,6 +47,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_CHDIR, "chdir"),
     (SYS_SPAWN, "spawn"),
     (SYS_SPAWN_STREAMS, "spawn_streams"),
+    (SYS_SPAWN_REDIRECTED, "spawn_redirected"),
     (SYS_DETACH, "detach"),
     (SYS_GETARGS, "getargs"),
     (SYS_TRY_WAITPID, "try_waitpid"),

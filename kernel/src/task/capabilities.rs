@@ -244,7 +244,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_IRQWAIT => CAP_DEVICE,
 
         // Process management
-        syscall::SYS_SPAWN_STREAMS | syscall::SYS_AXE_SPAWN | syscall::SYS_AXE_ACTIVITY | syscall::SYS_AXE_WINDOW => CAP_PROCESS | CAP_PIPE,
+        syscall::SYS_SPAWN_STREAMS | syscall::SYS_SPAWN_REDIRECTED | syscall::SYS_AXE_SPAWN | syscall::SYS_AXE_ACTIVITY | syscall::SYS_AXE_WINDOW => CAP_PROCESS | CAP_PIPE,
         syscall::SYS_SPAWN
         | syscall::SYS_LXE_SPAWN
         | syscall::SYS_WXE_SPAWN

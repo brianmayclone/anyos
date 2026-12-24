@@ -605,16 +605,23 @@ pub fn spawn_piped(path: &str, args: &str, pipe_id: u32) -> u32 {
 /// stdout_pipe=0 means no stdout pipe, stdin_pipe=0 means no stdin pipe.
 /// Returns TID or u32::MAX on error.
 pub fn spawn_piped_full(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
-    spawn_with_stdio(SYS_SPAWN, path, args, stdout_pipe, stdin_pipe)
+    spawn_with_stdio(SYS_SPAWN, path, args, stdout_pipe, stdin_pipe, 0)
+}
+
+/// Like spawn_piped_full, but output `fd` (1 or 2) goes to `pipe` unchanged.
+/// Everything else stays with the terminal. args includes argv[0].
+pub fn spawn_redirected(path: &str, args: &str, terminal: u32, stdin_pipe: u32, fd: u32, pipe: u32) -> u32 {
+    let redirect = (fd as u64) << 32 | pipe as u64;
+    spawn_with_stdio(SYS_SPAWN_REDIRECTED, path, args, terminal, stdin_pipe, redirect)
 }
 
 /// Like spawn_piped_full, but with separate byte streams and no terminal
 /// line discipline. As for spawn(), args includes argv[0].
 pub fn spawn_streams(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
-    spawn_with_stdio(SYS_SPAWN_STREAMS, path, args, stdout_pipe, stdin_pipe)
+    spawn_with_stdio(SYS_SPAWN_STREAMS, path, args, stdout_pipe, stdin_pipe, 0)
 }
 
-fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32) -> u32 {
+fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32, redirect: u64) -> u32 {
     let mut path_buf = [0u8; 257];
     let plen = path.len().min(256);
     path_buf[..plen].copy_from_slice(&path.as_bytes()[..plen]);
@@ -630,12 +637,13 @@ fn spawn_with_stdio(call: u32, path: &str, args: &str, stdout_pipe: u32, stdin_p
     } else {
         args_buf.as_ptr() as u64
     };
-    syscall4(
+    syscall5(
         call,
         path_buf.as_ptr() as u64,
         stdout_pipe as u64,
         args_ptr,
         stdin_pipe as u64,
+        redirect,
     )
 }
 

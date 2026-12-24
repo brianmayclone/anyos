@@ -393,7 +393,7 @@ fn extract_selected_text(buf: &TerminalBuffer, sel: &Selection) -> String {
 // ─── Output Redirect — delegated to anyos_std::shell ─────────────────────────
 
 use anyos_std::shell::InputFeed;
-use anyos_std::shell::InputRedirect;
+use anyos_std::shell::{FileOutput, InputRedirect};
 use anyos_std::shell::Redirect;
 
 /// Parse input redirect — delegates to anyos_std::shell.
@@ -441,8 +441,8 @@ struct ForegroundProcess {
     extra_pipes: Vec<u32>,
     /// Input from a file or a here-document instead of the keyboard.
     input: Option<InputFeed>,
-    /// Output redirect: if set, pipe output goes to file instead of terminal.
-    redirect: Option<Redirect>,
+    /// Output that goes to a file instead of the terminal.
+    output: Option<FileOutput>,
     /// The command line that spawned this process (for job control display).
     command: String,
 }
@@ -2445,6 +2445,7 @@ struct BackgroundJob {
     stdin_pipe: u32,
     /// Extra pipes from pipeline
     extra_pipes: Vec<u32>,
+    output: Option<FileOutput>,
 }
 
 // ─── Shell ──────────────────────────────────────────────────────────────────
@@ -2605,9 +2606,10 @@ impl Shell {
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
+        anyos_std::shell::open_redirect(&mut redirect);
 
         // If there's an output redirect, enable capture mode for builtins
-        if redirect.is_some() {
+        if redirect.as_ref().is_some_and(|r| !r.errors) {
             buf.capture = Some(String::new());
         }
 
@@ -2727,7 +2729,7 @@ impl Shell {
             "jobs" => self.cmd_jobs(buf),
             "fg" => {
                 // Bring last background/stopped job to foreground
-                if let Some(job) = self.bg_jobs.iter().rev().find(|j| !j.finished) {
+                if let Some(job) = self.bg_jobs.iter_mut().rev().find(|j| !j.finished) {
                     let tid = job.tid;
                     let cmd = job.command.clone();
                     let was_stopped = job.stopped;
@@ -2735,6 +2737,7 @@ impl Shell {
                     let pipe_id = job.pipe_id;
                     let stdin_pipe = job.stdin_pipe;
                     let extra_pipes = job.extra_pipes.clone();
+                    let output = job.output.take();
 
                     buf.current_fg = COLOR_FG;
                     if !cmd.is_empty() {
@@ -2767,7 +2770,7 @@ impl Shell {
                             stdin_pipe,
                             extra_pipes,
                             input: None,
-                            redirect: None,
+                            output,
                             command: cmd,
                         }),
                         None,
@@ -2917,6 +2920,7 @@ impl Shell {
                             pipe_id: 0,
                             stdin_pipe: 0,
                             extra_pipes: Vec::new(),
+                            output: None,
                         });
                         buf.current_fg = COLOR_DIM;
                         let msg = format!("[{}] {}\n", job_id, tid);
@@ -2949,11 +2953,9 @@ impl Shell {
                         None
                     };
                     let full_args = progress_args.as_deref().unwrap_or(full_args);
-                    let tid = if input.is_some() {
-                        process::spawn_streams(&path, full_args, pipe_id, stdin_pipe)
-                    } else {
-                        process::spawn_piped_full(&path, full_args, pipe_id, stdin_pipe)
-                    };
+                    let (tid, output) = anyos_std::shell::spawn_job(
+                        &path, full_args, pipe_id, stdin_pipe, input.is_some(), redirect.take(),
+                    );
                     if tid == u32::MAX {
                         ipc::pipe_close(pipe_id);
                         ipc::pipe_close(stdin_pipe);
@@ -2972,7 +2974,7 @@ impl Shell {
                                 stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                 extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
                                 input,
-                                redirect: redirect.clone(),
+                                output,
                                 command: String::from(cmd_line),
                             }),
                             None,
@@ -2989,6 +2991,9 @@ impl Shell {
                 if status != process::STILL_RUNNING {
                     job.finished = true;
                     job.exit_code = status;
+                    if let Some(mut output) = job.output.take() {
+                        output.save(true);
+                    }
                     buf.current_fg = COLOR_DIM;
                     let done_str = if status == 0 { "Done" } else { "Exit" };
                     let msg = format!("[{}]  {}  {}\n", job.job_id, done_str, job.command);
@@ -3157,40 +3162,16 @@ impl Shell {
         mut fp: ForegroundProcess,
         buf: &mut TerminalBuffer,
     ) -> u32 {
-        let mut read_buf = [0u8; 512];
         loop {
-            if fp.pipe_id != 0 {
-                loop {
-                    let n = ipc::pipe_read(fp.pipe_id, &mut read_buf);
-                    if n == 0 || n == u32::MAX {
-                        break;
-                    }
-                    let data = &read_buf[..n as usize];
-                    if let Some(ref mut redir) = fp.redirect {
-                        write_redirect(redir, data);
-                    } else if let Ok(s) = core::str::from_utf8(data) {
-                        buf.current_fg = COLOR_FG;
-                        buf.write_str(s);
-                    }
-                }
+            read_child(&mut fp, buf, 16);
+            if let Some(input) = &mut fp.input {
+                input.pump();
             }
 
             let status = process::try_waitpid(fp.tid);
             if status != process::STILL_RUNNING {
+                read_child(&mut fp, buf, usize::MAX);
                 if fp.pipe_id != 0 {
-                    loop {
-                        let n = ipc::pipe_read(fp.pipe_id, &mut read_buf);
-                        if n == 0 || n == u32::MAX {
-                            break;
-                        }
-                        let data = &read_buf[..n as usize];
-                        if let Some(ref mut redir) = fp.redirect {
-                            write_redirect(redir, data);
-                        } else if let Ok(s) = core::str::from_utf8(data) {
-                            buf.current_fg = COLOR_FG;
-                            buf.write_str(s);
-                        }
-                    }
                     ipc::pipe_close(fp.pipe_id);
                 }
                 if fp.stdin_pipe != 0 {
@@ -3219,10 +3200,10 @@ impl Shell {
                 filter_progress: false,
                 tid: r.last_tid,
                 pipe_id: r.display_pipe,
+                output: FileOutput::all(redirect, r.display_pipe),
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
                 input: None,
-                redirect,
                 command: String::from(line),
             }),
             Err(failed_cmd) => {
@@ -3243,6 +3224,9 @@ impl Shell {
                 } else if status != process::STILL_RUNNING {
                     job.finished = true;
                     job.exit_code = status;
+                    if let Some(mut output) = job.output.take() {
+                        output.save(true);
+                    }
                     // Close pipes for finished jobs
                     if job.pipe_id != 0 {
                         ipc::pipe_close(job.pipe_id);
@@ -4973,9 +4957,11 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
     if fp.pipe_id == 0 {
         return false;
     }
-    if let Some(redirect) = &mut fp.redirect {
-        save_child(fp.pipe_id, redirect, limit == usize::MAX);
-        return false;
+    if let Some(output) = &mut fp.output {
+        output.save(limit == usize::MAX);
+        if output.is_all() {
+            return false;
+        }
     }
     let mut bytes = [0u8; 2048];
     let mut changed = false;
@@ -4998,28 +4984,16 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
     changed
 }
 
-/// Writes the output of a program to its file. A program that writes a lot
-/// gets part of each timer tick, the window needs the rest.
-fn save_child(pipe: u32, redirect: &mut Redirect, all: bool) {
-    let mut bytes = alloc::vec![0u8; 64 * 1024];
-    let start = anyos_std::sys::uptime_ms();
-    let mut any = false;
-    while all || anyos_std::sys::uptime_ms().wrapping_sub(start) < 25 {
-        match ipc::pipe_read(pipe, &mut bytes) {
-            0 | u32::MAX if any && !all => {
-                any = false;
-                process::sleep(1);
-            }
-            0 | u32::MAX => return,
-            n => {
-                any = true;
-                write_redirect(redirect, &bytes[..n as usize]);
-            }
-        }
-    }
-}
-
 fn poll_session(sess: &mut Session, focused: bool, now: u32) {
+    for job in sess.shell.bg_jobs.iter_mut().filter(|job| !job.finished && !job.stopped) {
+        // A full pipe would stop the program. Nobody sees what it prints.
+        let all = job.output.as_mut().is_some_and(|output| {
+            output.save(false);
+            output.is_all()
+        });
+        let mut bytes = [0u8; 4096];
+        while !all && job.pipe_id != 0 && !matches!(ipc::pipe_read(job.pipe_id, &mut bytes), 0 | u32::MAX) {}
+    }
     let Some(fp) = &mut sess.fg_proc else { return };
     sess.buf.activity.start(fp.tid, &fp.command);
     // Bound a noisy producer's work per timer tick.
@@ -5036,6 +5010,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         let stdin_pipe = fp.stdin_pipe;
         let extra_pipes = fp.extra_pipes.clone();
         let cmd = fp.command.clone();
+        let output = fp.output.take();
         sess.fg_proc = None;
         sess.buf.finish_child(false, now);
         sess.buf.write_str("\n");
@@ -5051,6 +5026,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
             pipe_id,
             stdin_pipe,
             extra_pipes,
+            output,
         });
         sess.buf.current_fg = COLOR_DIM;
         let msg = format!("[{}]  Stopped\n", job_id);
@@ -5200,6 +5176,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                 pipe_id: fp.pipe_id,
                 stdin_pipe: fp.stdin_pipe,
                 extra_pipes: fp.extra_pipes,
+                output: fp.output,
             });
             let msg = format!("[{}]  Stopped\n", job_id);
             sess.buf.current_fg = COLOR_DIM;
@@ -5265,7 +5242,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                                 stdin_pipe: 0,
                                 extra_pipes: [stdin_pipe].into(),
                                 input: Some(input),
-                                redirect: None,
+                                output: None,
                                 command: String::from(cmd),
                             });
                         } else {

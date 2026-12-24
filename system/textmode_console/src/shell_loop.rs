@@ -120,7 +120,8 @@ fn execute_command_line(
     }
 
     // ── Parse redirects ────────────────────────────────────────────────────
-    let (line_no_out, redirect) = shell::parse_redirects(line_trimmed, cwd);
+    let (line_no_out, mut redirect) = shell::parse_redirects(line_trimmed, cwd);
+    shell::open_redirect(&mut redirect);
     let (cmd_line, input_redirect) = shell::parse_input_redirect(&line_no_out, cwd);
     let cmd_line = cmd_line.trim();
     if cmd_line.is_empty() {
@@ -140,8 +141,16 @@ fn execute_command_line(
     }
 
     // ── Input redirect data ────────────────────────────────────────────────
-    let stdin_data: Option<String> =
-        input_redirect.and_then(|ir| fs::read_to_string(&ir.source).ok());
+    let stdin_data = match input_redirect {
+        Some(from) => match fs::read_to_vec(&from.source) {
+            Ok(data) => Some(data),
+            Err(_) => {
+                println(&format!("Cannot open {}", from.source));
+                return ExecResult::Continue(1);
+            }
+        },
+        None => None,
+    };
 
     // ── Expand arguments ───────────────────────────────────────────────────
     let expanded = shell::expand_args(cmd_line, cwd);

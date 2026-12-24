@@ -127,7 +127,7 @@ fn list_directory(
     let dir_entries = match anyos_std::fs::read_dir(path) {
         Ok(entries) => entries,
         Err(_) => {
-            anyos_std::println!("ls: cannot access '{}': No such file or directory", path);
+            anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", path);
             return;
         }
     };
@@ -460,7 +460,7 @@ fn list_as_entries(
                 stat_buf[5],
             )
         } else {
-            anyos_std::println!("ls: cannot access '{}': No such file or directory", p);
+            anyos_std::eprintln!("ls: cannot access '{}': No such file or directory", p);
             continue;
         };
         entries.push(Entry {
@@ -522,7 +522,7 @@ fn list_files(
         };
 
         if ret != 0 {
-            anyos_std::println!(
+            anyos_std::eprintln!(
                 "ls: cannot access '{}': No such file or directory",
                 name_str
             );
@@ -686,7 +686,7 @@ fn main() {
                         stat_buf[5],
                     )
                 } else {
-                    anyos_std::println!(
+                    anyos_std::eprintln!(
                         "ls: cannot access '{}': No such file or directory",
                         name_str
                     );

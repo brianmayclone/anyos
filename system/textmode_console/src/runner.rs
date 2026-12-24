@@ -13,8 +13,8 @@
 //! console in a broken state (e.g. cursor hidden, auto-scroll off).
 
 use anyos_std::format;
-use anyos_std::shell::{self, Redirect};
-use anyos_std::String;
+use anyos_std::shell::{self, FileOutput, Redirect};
+use anyos_std::Vec;
 use anyos_std::{ipc, process, sys};
 
 use crate::io::println;
@@ -34,7 +34,7 @@ pub fn run_external(
     path: &str,
     full_args: &str,
     redirect: Option<Redirect>,
-    stdin_data: Option<String>,
+    stdin_data: Option<Vec<u8>>,
     pipe_counter: &mut u32,
 ) -> u32 {
     let pipe_name = format!("tc:{}", *pipe_counter);
@@ -46,11 +46,11 @@ pub fn run_external(
         return 1;
     }
 
-    let stdin_name = format!("tc:in:{}", *pipe_counter);
-    *pipe_counter = pipe_counter.wrapping_add(1);
-    let stdin_pipe = ipc::pipe_create(&stdin_name);
+    let input = stdin_data.map(shell::InputFeed::new);
+    let stdin_pipe = input.as_ref().map_or_else(shell::create_job_pipe, |input| input.pipe);
 
-    let tid = process::spawn_piped_full(path, full_args, stdout_pipe, stdin_pipe);
+    let (tid, output) =
+        shell::spawn_job(path, full_args, stdout_pipe, stdin_pipe, input.is_some(), redirect);
     if tid == u32::MAX {
         ipc::pipe_close(stdout_pipe);
         ipc::pipe_close(stdin_pipe);
@@ -63,14 +63,9 @@ pub fn run_external(
     let (cols, rows) = sys::con_get_size();
     ipc::pty_set_winsize(stdin_pipe, cols as u16, rows as u16);
     // Keys go to the program unless its input is a file.
-    let keys = if stdin_data.is_some() { 0 } else { stdin_pipe };
+    let keys = if input.is_some() { 0 } else { stdin_pipe };
 
-    // Feed stdin data for input redirection (`< file`).
-    if let Some(data) = stdin_data {
-        ipc::pipe_write(stdin_pipe, data.as_bytes());
-    }
-
-    let status = pump_pipe(stdout_pipe, keys, tid, redirect);
+    let status = pump_pipe(stdout_pipe, keys, tid, input, output);
 
     ipc::pipe_close(stdout_pipe);
     ipc::pipe_close(stdin_pipe);
@@ -96,7 +91,13 @@ pub fn run_pipeline(
         }
     };
 
-    let status = pump_pipe(result.display_pipe, 0, result.last_tid, redirect);
+    let status = pump_pipe(
+        result.display_pipe,
+        0,
+        result.last_tid,
+        None,
+        FileOutput::all(redirect, result.display_pipe),
+    );
 
     ipc::pipe_close(result.display_pipe);
     for p in result.extra_pipes {
@@ -125,20 +126,31 @@ pub fn sync_term_size() {
 
 /// Read all output from `pipe` and write it to the console (or `redirect`),
 /// handling Ctrl+C and process exit.
-fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 {
-    let mut redirect = redirect;
+fn pump_pipe(
+    pipe: u32,
+    keys: u32,
+    tid: u32,
+    mut input: Option<shell::InputFeed>,
+    mut output: Option<FileOutput>,
+) -> u32 {
     let mut buf = [0u8; 4096];
     // Bytes of a character whose rest is still missing.
     let mut kept = 0;
 
     loop {
+        if let Some(input) = &mut input {
+            input.pump();
+        }
+        if let Some(output) = &mut output {
+            output.save(false);
+        }
         // Drain all currently available bytes.
-        loop {
+        while !output.as_ref().is_some_and(|output| output.is_all()) {
             let n = ipc::pipe_read(pipe, &mut buf[kept..]);
             if n == 0 || n == u32::MAX {
                 break;
             }
-            kept = write_output(&mut buf, kept + n as usize, &mut redirect);
+            kept = write_output(&mut buf, kept + n as usize);
         }
 
         // Ctrl+C: kill child, drain remaining output, stop.
@@ -146,7 +158,7 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
         if key == 0x03 && !ipc::pty_takes_interrupt(keys) {
             process::kill(tid);
             sys::con_write("\n^C\n");
-            drain_pipe(pipe, &mut redirect, &mut buf, kept);
+            drain_pipe(pipe, &mut output, &mut buf, kept);
             return 130;
         }
 
@@ -157,7 +169,7 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
         // Child has exited: drain remaining output and stop.
         let child_status = process::try_waitpid(tid);
         if child_status != process::STILL_RUNNING {
-            drain_pipe(pipe, &mut redirect, &mut buf, kept);
+            drain_pipe(pipe, &mut output, &mut buf, kept);
             return child_status;
         }
 
@@ -165,13 +177,9 @@ fn pump_pipe(pipe: u32, keys: u32, tid: u32, redirect: Option<Redirect>) -> u32 
     }
 }
 
-/// Write `buf[..len]` to the console or the redirect target. A character that
+/// Write `buf[..len]` to the console. A character that
 /// is not complete yet moves to the start of `buf`; returns its length.
-fn write_output(buf: &mut [u8], len: usize, redirect: &mut Option<Redirect>) -> usize {
-    if let Some(redirect) = redirect {
-        shell::write_redirect(redirect, &buf[..len]);
-        return 0;
-    }
+fn write_output(buf: &mut [u8], len: usize) -> usize {
     let mut at = 0;
     while at < len {
         let (valid, skip) = match core::str::from_utf8(&buf[at..len]) {
@@ -191,12 +199,15 @@ fn write_output(buf: &mut [u8], len: usize, redirect: &mut Option<Redirect>) -> 
 }
 
 /// Read and forward all remaining bytes from `pipe`.
-fn drain_pipe(pipe: u32, redirect: &mut Option<Redirect>, buf: &mut [u8], mut kept: usize) {
+fn drain_pipe(pipe: u32, output: &mut Option<FileOutput>, buf: &mut [u8], mut kept: usize) {
+    if let Some(output) = output {
+        output.save(true);
+    }
     loop {
         let n = ipc::pipe_read(pipe, &mut buf[kept..]);
         if n == 0 || n == u32::MAX {
             break;
         }
-        kept = write_output(buf, kept + n as usize, redirect);
+        kept = write_output(buf, kept + n as usize);
     }
 }

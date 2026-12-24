@@ -3,42 +3,51 @@
 
 anyos_std::entry!(main);
 
-fn head_lines(fd: u32, max_lines: u32) {
-    let mut lines_printed: u32 = 0;
-    let mut read_buf = [0u8; 512];
-    'outer: loop {
-        let n = anyos_std::fs::read(fd, &mut read_buf);
-        if n == 0 || n == u32::MAX {
-            break;
+use anyos_std::lines::OutBuf;
+
+/// Prints the bytes up to the place that `end` finds in a block.
+fn head(fd: u32, mut end: impl FnMut(&[u8]) -> Option<usize>) {
+    let mut buf = [0u8; 4096];
+    let mut out = OutBuf::new(1);
+    loop {
+        let n = match anyos_std::fs::read(fd, &mut buf) {
+            0 | u32::MAX => return,
+            n => n as usize,
+        };
+        let end = end(&buf[..n]);
+        out.write(&buf[..end.unwrap_or(n)]);
+        if end.is_some() {
+            return;
         }
-        for &b in &read_buf[..n as usize] {
-            anyos_std::print!("{}", b as char);
-            if b == b'\n' {
-                lines_printed += 1;
-                if lines_printed >= max_lines {
-                    break 'outer;
-                }
-            }
-        }
+        out.flush();
     }
 }
 
-fn head_bytes(fd: u32, max_bytes: u32) {
-    let mut printed: u32 = 0;
-    let mut read_buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut read_buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        for &b in &read_buf[..n as usize] {
-            anyos_std::print!("{}", b as char);
-            printed += 1;
-            if printed >= max_bytes {
-                return;
+fn head_lines(fd: u32, mut lines: u32) {
+    if lines == 0 {
+        return;
+    }
+    head(fd, |data| {
+        for (i, _) in data.iter().enumerate().filter(|(_, b)| **b == b'\n') {
+            lines -= 1;
+            if lines == 0 {
+                return Some(i + 1);
             }
         }
+        None
+    });
+}
+
+fn head_bytes(fd: u32, bytes: u32) {
+    let mut left = bytes as usize;
+    if left == 0 {
+        return;
     }
+    head(fd, |data| {
+        let take = left.min(data.len());
+        left -= take;
+        (left == 0).then_some(take)
+    });
 }
 
 fn main() {
@@ -58,7 +67,7 @@ fn main() {
         let path = args.positional[0];
         let f = anyos_std::fs::open(path, 0);
         if f == u32::MAX {
-            anyos_std::println!("head: cannot open '{}'", path);
+            anyos_std::eprintln!("head: cannot open '{}'", path);
             return;
         }
         f
@@ -66,7 +75,7 @@ fn main() {
         0 // stdin
     };
 
-    if let Some(c_val) = byte_mode {
+    if byte_mode.is_some() {
         let max_bytes = args.opt_u32(b'c', 512);
         head_bytes(fd, max_bytes);
     } else {

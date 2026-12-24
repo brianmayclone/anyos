@@ -134,11 +134,11 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                     };
                     // Bidirectional streams without a terminal carry private
                     // protocol data, including MCP accessibility snapshots.
+                    // Redirected output can be just as private.
                     let pipe_id = crate::task::scheduler::current_thread_stdout_pipe();
                     crate::ipc::pipe::write_all(pipe_id, &buf, true);
                     if crate::drivers::serial::is_verbose()
-                        && (pipe_id == 0 || crate::task::scheduler::current_thread_stdin_pipe() == 0
-                            || crate::task::scheduler::current_thread_pty_id() != 0)
+                        && !crate::task::scheduler::current_tty_is_stream()
                     {
                         crate::drivers::serial::write_bytes(&buf);
                     }
@@ -772,7 +772,8 @@ pub fn sys_isatty(fd: u32) -> u32 {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd) {
         Some(entry) => match entry.kind {
-            FdKind::Tty | FdKind::PtySlave { .. } | FdKind::UnixPty { .. } => 1,
+            FdKind::Tty => !crate::task::scheduler::current_tty_is_stream() as u32,
+            FdKind::PtySlave { .. } | FdKind::UnixPty { .. } => 1,
             FdKind::File { .. }
             | FdKind::PipeRead { .. }
             | FdKind::PipeWrite { .. }

@@ -45,7 +45,7 @@ fn relay(
     pipe: u32,
     stdin: u32,
     mut input: Option<shell::InputFeed>,
-    mut redirect: Option<shell::Redirect>,
+    mut output: Option<shell::FileOutput>,
 ) -> u32 {
     let mut buf = [0u8; 4096];
     let mut exit = None;
@@ -62,7 +62,11 @@ fn relay(
                 exit = Some(code);
             }
         }
-        let count = ipc::pipe_read(pipe, &mut buf);
+        if let Some(output) = &mut output {
+            output.save(exit.is_some());
+        }
+        let to_file = output.as_ref().is_some_and(|output| output.is_all());
+        let count = if to_file { 0 } else { ipc::pipe_read(pipe, &mut buf) };
         if count == 0 || count == u32::MAX {
             if let Some(code) = exit {
                 ipc::pipe_close(pipe);
@@ -71,12 +75,7 @@ fn relay(
             process::sleep(5);
             continue;
         }
-        let data = &buf[..count as usize];
-        if let Some(target) = redirect.as_mut() {
-            shell::write_redirect(target, data);
-        } else {
-            fs::write(1, data);
-        }
+        fs::write(1, &buf[..count as usize]);
     }
 }
 
@@ -97,18 +96,15 @@ fn foreground(
     } else if terminal::active() {
         stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
     }
-    let (keys, tid) = if input.is_some() {
-        (0, process::spawn_streams(path, args, pipe, stdin))
-    } else {
-        (stdin, process::spawn_piped_full(path, args, pipe, stdin))
-    };
+    let keys = if input.is_some() { 0 } else { stdin };
+    let (tid, output) = shell::spawn_job(path, args, pipe, stdin, input.is_some(), redirect);
     let status = if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe);
         println!("sh: cannot start {}", path);
         127
     } else {
         terminal::fit(stdin);
-        relay(tid, pipe, keys, input, redirect)
+        relay(tid, pipe, keys, input, output)
     };
     if stdin != 0 {
         ipc::pipe_close(stdin);
@@ -164,7 +160,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, 0, None, redirect);
+                let code = relay(p.last_tid, p.display_pipe, 0, None, shell::FileOutput::all(redirect, p.display_pipe));
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }

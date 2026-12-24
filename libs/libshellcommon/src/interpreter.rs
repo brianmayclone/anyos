@@ -389,7 +389,8 @@ impl ShellState {
 
         // Parse redirects
         let (expanded_line, input_redir) = shell::parse_input_redirect(&expanded_line, &self.cwd);
-        let (line, redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
+        let (line, mut redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
+        shell::open_redirect(&mut redirect);
 
         // Read input redirect file
         let input_data = match input_redir.map(|ir| (fs::read_to_vec(&ir.source), ir.source)) {
@@ -412,7 +413,7 @@ impl ShellState {
         let args = expanded_args_buf.as_str();
 
         // Capture builtin output for redirect
-        let mut capture_buf: Option<String> = if redirect.is_some() {
+        let mut capture_buf: Option<String> = if redirect.as_ref().is_some_and(|r| !r.errors) {
             Some(String::new())
         } else {
             None

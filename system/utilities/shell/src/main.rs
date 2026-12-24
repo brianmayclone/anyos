@@ -689,6 +689,8 @@ struct ForegroundProcess {
     extra_pipes: Vec<u32>,
     /// Input from a file instead of the keyboard.
     input: Option<anyos_std::shell::InputFeed>,
+    /// Output that goes to a file.
+    output: Option<anyos_std::shell::FileOutput>,
 }
 
 impl ForegroundProcess {
@@ -702,15 +704,6 @@ impl ForegroundProcess {
         for &p in &self.extra_pipes {
             ipc::pipe_close(p);
         }
-    }
-}
-
-/// Input from a file needs plain streams, the keyboard a terminal.
-fn spawn_foreground(path: &str, args: &str, stdout: u32, stdin: u32, file: bool) -> u32 {
-    if file {
-        process::spawn_streams(path, args, stdout, stdin)
-    } else {
-        process::spawn_piped_full(path, args, stdout, stdin)
     }
 }
 
@@ -843,9 +836,14 @@ fn main() {
             if let Some(input) = &mut fg.input {
                 input.pump();
             }
+            let mut to_file = false;
+            if let Some(output) = &mut fg.output {
+                output.save(false);
+                to_file = output.is_all();
+            }
             let mut read_buf = [0u8; 1024];
             let mut got_output = false;
-            loop {
+            while !to_file {
                 let n = ipc::pipe_read(fg.stdout_pipe, &mut read_buf);
                 if n == 0 || n == u32::MAX {
                     break;
@@ -861,7 +859,10 @@ fn main() {
             let status = process::try_waitpid(fg.tid);
             if status != process::STILL_RUNNING {
                 // Drain remaining output
-                loop {
+                if let Some(output) = &mut fg.output {
+                    output.save(status != process::STOPPED);
+                }
+                while !to_file {
                     let n = ipc::pipe_read(fg.stdout_pipe, &mut read_buf);
                     if n == 0 || n == u32::MAX {
                         break;
@@ -924,43 +925,18 @@ fn main() {
                                     Some(feed) => feed.pipe,
                                     None => ipc::pipe_create(&stdin_name),
                                 };
-                                let tid = spawn_foreground(&path, &args, stdout_pipe, stdin_pipe, input.is_some());
+                                let (tid, output) = anyos_std::shell::spawn_job(&path, &args, stdout_pipe, stdin_pipe, input.is_some(), redirect);
                                 if tid != u32::MAX {
-                                    if let Some(redir) = redirect {
-                                        while process::try_waitpid(tid) == process::STILL_RUNNING {
-                                            if let Some(input) = &mut input {
-                                                input.pump();
-                                            }
-                                            process::sleep(5);
-                                        }
-                                        let mut out_buf2 = [0u8; 4096];
-                                        let mut captured = String::new();
-                                        loop {
-                                            let n = ipc::pipe_read(stdout_pipe, &mut out_buf2);
-                                            if n == 0 || n == u32::MAX {
-                                                break;
-                                            }
-                                            if let Ok(s) =
-                                                core::str::from_utf8(&out_buf2[..n as usize])
-                                            {
-                                                captured.push_str(s);
-                                            }
-                                        }
-                                        ipc::pipe_close(stdout_pipe);
-                                        ipc::pipe_close(stdin_pipe);
-                                        let mut redir = redir;
-                                        anyos_std::shell::write_redirect(&mut redir, &captured);
-                                    } else {
-                                        fg_proc = Some(ForegroundProcess {
-                                            tid,
-                                            stdout_pipe,
-                                            stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
-                                            command: String::from(command.as_str()),
-                                            extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
-                                            input,
-                                        });
-                                        chain_needs_fg = true;
-                                    }
+                                    fg_proc = Some(ForegroundProcess {
+                                        tid,
+                                        stdout_pipe,
+                                        stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
+                                        command: String::from(command.as_str()),
+                                        extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                        input,
+                                        output,
+                                    });
+                                    chain_needs_fg = true;
                                 } else {
                                     let msg = format!("shell: {}: command not found\n", command);
                                     buf.feed(msg.as_bytes());
@@ -984,6 +960,7 @@ fn main() {
                                         command: String::from(line.as_str()),
                                         extra_pipes: result.extra_pipes,
                                         input: None,
+                                        output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
                                     });
                                     chain_needs_fg = true;
                                 }
@@ -1296,12 +1273,12 @@ fn main() {
                                                     None => ipc::pipe_create(&stdin_name),
                                                 };
 
-                                                let tid = if path.starts_with("/Applications/") {
+                                                let (tid, output) = if path.starts_with("/Applications/") {
                                                     ipc::pipe_close(stdout_pipe);
                                                     ipc::pipe_close(stdin_pipe);
-                                                    process::launch_app(&path, &args)
+                                                    (process::launch_app(&path, &args), None)
                                                 } else {
-                                                    spawn_foreground(&path, &args, stdout_pipe, stdin_pipe, input.is_some())
+                                                    anyos_std::shell::spawn_job(&path, &args, stdout_pipe, stdin_pipe, input.is_some(), redirect)
                                                 };
                                                 if tid == u32::MAX {
                                                     let msg = format!("shell: {}: command not found\n", command);
@@ -1319,63 +1296,28 @@ fn main() {
                                                     // Handle output redirect: if redirect is set,
                                                     // we need to capture output and write to file
                                                     // For now, treat as normal pipe output
-                                                    if let Some(redir) = redirect {
-                                                        // Wait for process, capture output, write redirect
-                                                        while process::try_waitpid(tid) == process::STILL_RUNNING {
-                                                            if let Some(input) = &mut input {
-                                                                input.pump();
-                                                            }
-                                                            process::sleep(5);
-                                                        }
-                                                        let mut out_buf = [0u8; 4096];
-                                                        let mut captured = String::new();
-                                                        loop {
-                                                            let n = ipc::pipe_read(stdout_pipe, &mut out_buf);
-                                                            if n == 0 || n == u32::MAX { break; }
-                                                            if let Ok(s) = core::str::from_utf8(&out_buf[..n as usize]) {
-                                                                captured.push_str(s);
-                                                            }
-                                                        }
-                                                        ipc::pipe_close(stdout_pipe);
-                                                        ipc::pipe_close(stdin_pipe);
-                                                        let mut redir = redir;
-                                                        anyos_std::shell::write_redirect(&mut redir, &captured);
-                                                        show_prompt = true;
-                                                    } else {
-                                                        fg_proc = Some(ForegroundProcess {
-                                                            tid,
-                                                            stdout_pipe,
-                                                            stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
-                                                            command: String::from(command.as_str()),
-                                                            extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
-                                                            input,
-                                                        });
-                                                    }
+                                                    fg_proc = Some(ForegroundProcess {
+                                                        tid,
+                                                        stdout_pipe,
+                                                        stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
+                                                        command: String::from(command.as_str()),
+                                                        extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                                        input,
+                                                        output,
+                                                    });
                                                 }
                                             }
                                         }
                                         libshellcommon::interpreter::ShellAction::RunBackground { path, args, command } => {
-                                            let pipe_name = format!("shell:bg:{}:{}", process::getpid(), shell.pipe_counter);
-                                            shell.pipe_counter += 1;
-                                            let stdout_pipe = ipc::pipe_create(&pipe_name);
-                                            let stdin_name = format!("shell:bgin:{}:{}", process::getpid(), shell.pipe_counter);
-                                            shell.pipe_counter += 1;
-                                            let stdin_pipe = ipc::pipe_create(&stdin_name);
-
                                             let tid = if path.starts_with("/Applications/") {
-                                                ipc::pipe_close(stdout_pipe);
-                                                ipc::pipe_close(stdin_pipe);
                                                 process::launch_app(&path, &args)
                                             } else {
-                                                process::spawn_piped_full(&path, &args, stdout_pipe, stdin_pipe)
+                                                // Without a pipe, as nobody would read it.
+                                                process::spawn(&path, &args)
                                             };
                                             if tid == u32::MAX {
                                                 let msg = format!("shell: {}: command not found\n", command);
                                                 buf.feed(msg.as_bytes());
-                                                if !path.starts_with("/Applications/") {
-                                                    ipc::pipe_close(stdout_pipe);
-                                                    ipc::pipe_close(stdin_pipe);
-                                                }
                                             } else if tid != process::LAUNCH_ASKING {
                                                 shell.add_bg_job(tid, &command);
                                                 let job_id = shell.next_job_id - 1;
@@ -1387,35 +1329,15 @@ fn main() {
                                             show_prompt = false;
                                             if let Some(result) = anyos_std::shell::run_pipeline(&line, &shell.cwd, &mut shell.pipe_counter) {
                                                 let tid = result.last_tid;
-                                                if let Some(redir) = redirect {
-                                                    // Capture pipeline output to redirect
-                                                    process::waitpid(tid);
-                                                    let mut out_buf = [0u8; 4096];
-                                                    let mut captured = String::new();
-                                                    loop {
-                                                        let n = ipc::pipe_read(result.display_pipe, &mut out_buf);
-                                                        if n == 0 || n == u32::MAX { break; }
-                                                        if let Ok(s) = core::str::from_utf8(&out_buf[..n as usize]) {
-                                                            captured.push_str(s);
-                                                        }
-                                                    }
-                                                    ipc::pipe_close(result.display_pipe);
-                                                    for &p in &result.extra_pipes {
-                                                        ipc::pipe_close(p);
-                                                    }
-                                                    let mut redir = redir;
-                                                    anyos_std::shell::write_redirect(&mut redir, &captured);
-                                                    show_prompt = true;
-                                                } else {
-                                                    fg_proc = Some(ForegroundProcess {
-                                                        tid,
-                                                        stdout_pipe: result.display_pipe,
-                                                        stdin_pipe: 0,
-                                                        command: String::from(line.as_str()),
-                                                        extra_pipes: result.extra_pipes,
-                                                        input: None,
-                                                    });
-                                                }
+                                                fg_proc = Some(ForegroundProcess {
+                                                    tid,
+                                                    stdout_pipe: result.display_pipe,
+                                                    stdin_pipe: 0,
+                                                    command: String::from(line.as_str()),
+                                                    extra_pipes: result.extra_pipes,
+                                                    input: None,
+                                                    output: anyos_std::shell::FileOutput::all(redirect, result.display_pipe),
+                                                });
                                             } else {
                                                 buf.feed(b"shell: pipeline failed\n");
                                                 show_prompt = true;

@@ -55,6 +55,7 @@ pub(crate) const SYS_MXE_SPAWN: u32 = 727;
 pub(crate) const SYS_KILL: u32 = 13;
 pub(crate) const SYS_SPAWN: u32 = 27;
 pub(crate) const SYS_SPAWN_STREAMS: u32 = 315;
+pub(crate) const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub(crate) const SYS_DETACH: u32 = 314;
 pub(crate) const SYS_GETARGS: u32 = 28;
 pub(crate) const SYS_TRY_WAITPID: u32 = 29;

@@ -70,13 +70,13 @@ pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str)
         }
     }
     if fs::isatty(0) != 1 {
-        println!(
+        anyos_std::eprintln!(
             "[WARN]\t{}: stdin is not a tty; interactive Linux tools may fail",
             label
         );
     }
     if fs::isatty(1) != 1 {
-        println!(
+        anyos_std::eprintln!(
             "[WARN]\t{}: stdout is not a tty; terminal-oriented Linux tools may fail",
             label
         );

@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 pub struct Redirect {
     pub target: String,
     pub append: bool,
+    /// `2>`: only the errors go to the file.
+    pub errors: bool,
     /// The open file after the first output.
     pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
 }
@@ -156,6 +158,7 @@ pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
                 Some(Redirect {
                     target: abs_target,
                     append: is_append,
+                    errors: pattern.starts_with('2'),
                     file: None,
                 }),
             );
@@ -231,5 +234,8 @@ mod tests {
         let (line, output) = parse_redirects("echo \"a > b\" >> 'my file'", "/");
         let output = output.unwrap();
         assert_eq!((line.as_str(), output.target.as_str(), output.append), ("echo \"a > b\"", "/my file", true));
+        assert!(!output.errors);
+        let (line, output) = parse_redirects("make 2> log", "/");
+        assert!(line == "make" && output.unwrap().errors);
     }
 }

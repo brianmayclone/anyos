@@ -193,6 +193,7 @@ pub(crate) fn dispatch_inner(
         SYS_KILL => handlers::sys_kill(arg1 as u32, arg2 as u32),
         SYS_SPAWN => handlers::sys_spawn(arg1, arg2 as u32, arg3, arg4 as u32),
         SYS_SPAWN_STREAMS => handlers::sys_spawn_streams(arg1, arg2 as u32, arg3, arg4 as u32),
+        SYS_SPAWN_REDIRECTED => handlers::sys_spawn_redirected(arg1, arg2 as u32, arg3, arg4 as u32, arg5),
         SYS_LXE_UNIX => linux::native_unix(arg1, arg2 as u32, arg3, arg4),
         SYS_AXE_WINDOW => handlers::sys_axe_window(arg1 as u32, arg2 as u32, arg3, arg4),
         SYS_AXE_ACTIVITY => handlers::sys_axe_activity(arg1, arg2 as u32, arg3 as u32, arg4 as u32, arg5 as u32),

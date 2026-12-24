@@ -76,6 +76,9 @@ struct Pty {
     /// Native program that reads single keys without echo, for example for a
     /// password. Ends with this program, however it ends.
     keys_for: Option<u32>,
+    /// Descriptor that goes to the output pipe of the program instead, for
+    /// `> file` (1) and `2> file` (2). 0 for none.
+    redirected: u32,
     dynamic: Option<multiplexer::State>,
 }
 
@@ -124,9 +127,29 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         eof: false,
         closed: false,
         keys_for: None,
+        redirected: 0,
         dynamic: None,
     });
     id
+}
+
+/// Like `create`, but descriptor `fd` of the programs is no terminal.
+pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
+    let id = create(input_pipe, output_pipe);
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
+        pty.redirected = fd;
+    }
+    id
+}
+
+/// Standard descriptors for a program in this terminal.
+pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
+    use crate::fs::fd_table::FdKind;
+    let redirected = PTYS.lock().iter().find(|pty| pty.id == id).map_or(0, |pty| pty.redirected);
+    core::array::from_fn(|fd| match redirected != 0 && redirected == fd as u32 {
+        true => FdKind::Tty,
+        false => FdKind::PtySlave { pty_id: id },
+    })
 }
 
 /// Terminals whose window side is closed go once no program has them.

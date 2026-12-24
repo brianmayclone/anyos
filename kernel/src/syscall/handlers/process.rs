@@ -947,7 +947,30 @@ fn destroy_created_spawn_stdio(stdio: crate::task::loader::SpawnStdio, created_p
 /// arg1=path_ptr, arg2=stdout_pipe_id (0=none, u32::MAX=input and output of the caller), arg3=args_ptr (0=none), arg4=stdin_pipe_id (0=none)
 /// Returns TID, u32::MAX on error, or PERM_NEEDED if a permission dialog is required.
 pub fn sys_spawn(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32) -> u32 {
-    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, true)
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Terminal)
+}
+
+/// Start a program in a terminal with one output going to a pipe unchanged.
+/// arg2=output pipe of the terminal, arg4=stdin pipe,
+/// arg5=redirected descriptor (1 or 2) << 32 | its pipe
+pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_pipe: u32, redirect: u64) -> u32 {
+    let (fd, pipe) = ((redirect >> 32) as u32, redirect as u32);
+    let pipes = [terminal, stdin_pipe, pipe];
+    if !matches!(fd, 1 | 2) || pipes.iter().any(|&p| p == 0 || p == u32::MAX)
+        || terminal == stdin_pipe || terminal == pipe || stdin_pipe == pipe
+    {
+        return u32::MAX;
+    }
+    spawn_with_stdio(path_ptr, terminal, args_ptr, stdin_pipe, Stdio::Redirected { fd, pipe })
+}
+
+enum Stdio {
+    /// A terminal over both pipes.
+    Terminal,
+    /// The same, except for one descriptor.
+    Redirected { fd: u32, pipe: u32 },
+    /// The pipes as they are.
+    Streams,
 }
 
 /// Start a protocol peer with byte streams. A PTY would echo requests
@@ -956,7 +979,7 @@ pub fn sys_spawn_streams(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_p
     if stdout_pipe == 0 || stdin_pipe == 0 || stdout_pipe == stdin_pipe {
         return u32::MAX;
     }
-    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, false)
+    spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Streams)
 }
 
 // Sessionhost and the compositor can start a bundle concurrently. Serialize
@@ -971,7 +994,7 @@ fn activate_instance(tid: u32) {
     channel_emit(channel_create(b"compositor"), EventData::new(CMD_FOCUS_BY_TID, tid, 0, 0, 0));
 }
 
-fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, terminal: bool) -> u32 {
+fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, kind: Stdio) -> u32 {
     let Some(owned_path) = read_user_str_safe(path_ptr).map(String::from) else { return u32::MAX; };
     let path = owned_path.as_str();
     let args = if args_ptr != 0 {
@@ -1086,7 +1109,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         None
     };
 
-    let (stdio, created_pty) = if terminal && stdout_pipe == INHERIT_STDIO {
+    let (stdio, created_pty) = if matches!(kind, Stdio::Terminal) && stdout_pipe == INHERIT_STDIO {
         // The child talks to the same terminal or pipes as its parent.
         let stdio = crate::task::loader::SpawnStdio {
             stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
@@ -1094,7 +1117,10 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
             pty_id: crate::task::scheduler::current_thread_pty_id(),
         };
         (stdio, false)
-    } else if terminal {
+    } else if let Stdio::Redirected { fd, pipe } = kind {
+        let pty_id = crate::ipc::pty::create_redirected(stdin_pipe, stdout_pipe, fd);
+        (crate::task::loader::SpawnStdio { stdout_pipe: pipe, stdin_pipe, pty_id }, true)
+    } else if matches!(kind, Stdio::Terminal) {
         create_spawn_stdio(stdout_pipe, stdin_pipe, false)
     } else {
         (crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id: 0 }, false)

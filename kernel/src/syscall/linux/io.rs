@@ -2011,7 +2011,7 @@ pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
     use crate::fs::fd_table::FdKind;
     match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
         Some(FdKind::PtySlave { .. } | FdKind::UnixPty { .. }) => true,
-        Some(FdKind::Tty) => stream_input().is_none(),
+        Some(FdKind::Tty) => !crate::task::scheduler::current_tty_is_stream(),
         _ => false,
     }
 }

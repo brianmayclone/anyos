@@ -921,11 +921,14 @@ pub fn current_thread_stdin_pipe() -> u32 {
     0
 }
 
-/// Attach a PTY slave to fd 0/1/2 for a thread.
+/// Attach a PTY slave to fd 0/1/2 for a thread. A redirected descriptor keeps
+/// the plain output pipe.
 pub fn attach_thread_pty(tid: u32, pty_id: u32) {
     if pty_id == 0 {
         return;
     }
+    // Takes the terminal lock, so before the scheduler lock.
+    let stdio = crate::ipc::pty::stdio(pty_id);
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_PIPE);
     let mut guard = SCHEDULER.lock();
     let sched = match guard.as_mut() {
@@ -934,14 +937,17 @@ pub fn attach_thread_pty(tid: u32, pty_id: u32) {
     };
     if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
         thread.pty_id = pty_id;
-        let stdio = FdKind::PtySlave { pty_id };
-        {
-            let mut fdt = thread.fd_table.lock();
-            fdt.alloc_at(0, stdio);
-            fdt.alloc_at(1, stdio);
-            fdt.alloc_at(2, stdio);
+        let mut fdt = thread.fd_table.lock();
+        for (fd, kind) in stdio.into_iter().enumerate() {
+            fdt.alloc_at(fd as u32, kind);
         }
     }
+}
+
+/// `FdKind::Tty` of the current thread is a plain pipe: it was started with
+/// byte streams, or the descriptor is redirected.
+pub fn current_tty_is_stream() -> bool {
+    current_thread_stdin_pipe() != 0 && current_thread_stdout_pipe() != 0
 }
 
 /// Record a PTY id without rewriting the fd table (used after fork fd cloning).

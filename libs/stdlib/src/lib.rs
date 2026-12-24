@@ -212,6 +212,15 @@ macro_rules! println {
     ($($arg:tt)*) => ($crate::print!("{}\n", format_args!($($arg)*)));
 }
 
+/// Print formatted text to the error output with a trailing newline. It stays
+/// visible with `program > file`.
+#[macro_export]
+macro_rules! eprintln {
+    ($($arg:tt)*) => ({
+        $crate::fs::write(2, $crate::format!("{}\n", format_args!($($arg)*)).as_bytes());
+    });
+}
+
 // ── Entry point ──────────────────────────────────────────────────────────────
 
 /// Entry point macro for anyOS user programs.

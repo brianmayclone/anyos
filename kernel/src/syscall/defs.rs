@@ -299,6 +299,7 @@ pub const SYS_THREAD_INFO_EX: u32 = 313;
 /// Sets child's parent_tid to 0. Only the direct parent may detach.
 pub const SYS_DETACH: u32 = 314;
 pub const SYS_SPAWN_STREAMS: u32 = 315;
+pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 pub const SYS_DEBUG_THREADS: u32 = 316;
 pub const SYS_DEBUG_GET_FPU: u32 = 317;
 pub const SYS_DEBUG_AWAIT: u32 = 318;

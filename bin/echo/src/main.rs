@@ -41,8 +41,12 @@ fn main() {
                 i += 1;
             }
         } else {
-            anyos_std::print!("{}", bytes[i] as char);
+            let start = i;
             i += 1;
+            while i < bytes.len() && bytes[i] != b'$' {
+                i += 1;
+            }
+            anyos_std::fs::write(1, &bytes[start..i]);
         }
     }
     anyos_std::println!();

@@ -168,6 +168,7 @@ impl Endpoint {
             eof: false,
             closed: false,
             keys_for: None,
+            redirected: 0,
             dynamic: Some(State {
                 output,
                 uid,

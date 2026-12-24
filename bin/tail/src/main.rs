@@ -100,7 +100,7 @@ fn main() {
     let fd = if !path_str.is_empty() {
         let f = fs::open(path_str, 0);
         if f == u32::MAX {
-            anyos_std::println!("tail: cannot open '{}'", path_str);
+            anyos_std::eprintln!("tail: cannot open '{}'", path_str);
             return;
         }
         f

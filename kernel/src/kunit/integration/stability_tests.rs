@@ -62,6 +62,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_pty_output,
         },
         TestCase {
+            name: "redirected_output_is_no_terminal",
+            run: test_redirected_output,
+        },
+        TestCase {
             name: "desktop_keys_stay_with_compositor",
             run: test_console_keys,
         },
@@ -317,6 +321,31 @@ fn test_pty_output(ctx: &mut TestContext) {
     pty::write_slave(id, &alloc::vec![b'x'; 300 * 1024]);
     ctx.expect_true(true, "does not wait for a reader that has ended");
     pty::destroy(id);
+    pipe::close(input);
+    pipe::close(output);
+}
+
+/// `> file` and `2> file`: this output bypasses the terminal, which changes
+/// line ends. Everything else stays with it.
+fn test_redirected_output(ctx: &mut TestContext) {
+    use crate::fs::fd_table::FdKind;
+    use crate::ipc::{pipe, pty};
+    let (input, output) = (pipe::create("kunit_redirect_in"), pipe::create("kunit_redirect_out"));
+    for redirected in 0..3 {
+        let id = pty::create_redirected(input, output, redirected);
+        for (fd, kind) in pty::stdio(id).into_iter().enumerate() {
+            let plain = redirected != 0 && fd as u32 == redirected;
+            let expected = if plain { FdKind::Tty } else { FdKind::PtySlave { pty_id: id } };
+            ctx.expect_true(kind == expected, "kind of the descriptor");
+        }
+        pty::destroy(id);
+    }
+
+    let all: alloc::vec::Vec<u8> = (0..=255).collect();
+    pipe::write_all(output, &all, true);
+    let mut buf = [0u8; 600];
+    let n = pipe::read(output, &mut buf) as usize;
+    ctx.expect_true(buf[..n] == all[..], "all byte values pass unchanged");
     pipe::close(input);
     pipe::close(output);
 }

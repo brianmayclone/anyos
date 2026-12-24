@@ -193,6 +193,7 @@ pub(super) fn file_type(handle: u64) -> Option<u64> {
             Ok((crate::fs::file::FileType::Device, ..)) => 2, // the null device
             _ => 1,
         },
+        FdKind::Tty if crate::task::scheduler::current_thread_pty_id() != 0 => 3, // redirected
         FdKind::Tty | FdKind::PtySlave { .. } => 2,
         FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
         _ => 0,
