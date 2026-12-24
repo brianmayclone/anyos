@@ -226,7 +226,7 @@ static u32 call(TypeInfoFile *i, FuncDesc *d, void *self, u16 flags, Params *p, 
         uint64_t *word = &words[n + 1];
         Shape s;
         if (param->flags & P_LCID) {
-            *word = 0x400;
+            *word = tlb_u32(i->library->f.file.data + 12); // the language of the library
             continue;
         }
         if ((hr = shape_of(i, &param->type, &s, 0))) break;
@@ -301,8 +301,21 @@ u32 type_info_invoke(TypeInfoFile *i, void *self, int32_t id, u16 flags, void *p
     Params *p = params;
     if (!self || !p || (p->count && !p->args) || p->named > p->count || (p->named && !p->ids)) return TL_BAD_ARG;
     if (i->t.kind != KIND_INTERFACE && i->t.kind != KIND_DISPATCH) return TL_BAD_KIND;
-    // Only the object itself knows how a pure dispinterface is called.
-    if (i->t.kind == KIND_DISPATCH && !(i->t.flags & FLAG_DUAL)) return dispatch_invoke(self, id, flags, p, result, e, bad);
+    if (i->t.kind == KIND_DISPATCH && !(i->t.flags & FLAG_DUAL)) {
+        // "dispinterface X { interface Y; }" has the virtual table of Y. An
+        // object may answer IDispatch::Invoke with this very function.
+        TypeInfoFile *table;
+        if (!i->t.funcs && !i->t.vars && !type_info_base(i, &table)) {
+            if (table->t.kind == KIND_INTERFACE && table->t.funcs) {
+                u32 hr = type_info_invoke(table, self, id, flags, params, result, e, bad);
+                type_info_release(table);
+                return hr;
+            }
+            type_info_release(table);
+        }
+        // Only the object itself knows how any other dispinterface is called.
+        return dispatch_invoke(self, id, flags, p, result, e, bad);
+    }
     for (u32 n = 0; n < i->t.funcs; ++n) {
         TlbMember m;
         TlbFunction fn;

@@ -129,14 +129,30 @@ typedef struct Export {
     struct Export *next;
     u32 id, identity, apartment, busy, dead;
     u32 unlock; // LockServer calls that ended clients never took back
-    Object *unknown, *iface, *stub;
+    Object *unknown, *iface, *stub, *external;
     Guid iid;
     Holder *holders;
 } Export;
 static Export *exports;
 static u32 export_sequence;
 
+// A server that closes itself counts its clients with IExternalConnection.
+static const Guid remote_external = {{0x19, [8] = 0xc0, [15] = 0x46}};
+enum { CONNECTION_STRONG = 1 };
+static void connection_open(Export *e) {
+    void *found = NULL;
+    if (e->unknown->vt->query(e->unknown, &remote_external, &found) || !found) return;
+    e->external = found;
+    ((u32 (API *)(Object *, u32, u32))((void *const *)e->external->vt)[3])(e->external, CONNECTION_STRONG, 0);
+}
+static void connection_close(Export *e) {
+    if (!e->external) return;
+    ((u32 (API *)(Object *, u32, u32, int))((void *const *)e->external->vt)[4])(e->external, CONNECTION_STRONG, 0, 1);
+    e->external->vt->release(e->external);
+}
+
 static void export_free(Export *e) {
+    connection_close(e);
     if (e->stub) {
         ((void (API *)(Object *))((void *const *)e->stub->vt)[4])(e->stub); // Disconnect
         e->stub->vt->release(e->stub);
@@ -222,6 +238,7 @@ static u32 export_object(Object *object, const Guid *iid, const uint16_t *client
         return hr >> 31 ? hr : NO_MEMORY;
     }
     *e = (Export){.apartment = apartment, .unknown = unknown, .iface = iface, .stub = stub, .iid = *iid};
+    if (unknown) connection_open(e);
     enter();
     Export *same = NULL;
     for (Export *x = exports; x; x = x->next) {

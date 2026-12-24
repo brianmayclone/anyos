@@ -66,14 +66,22 @@ static int sa_extent(const SafeBound *bounds, u32 dims, u32 *count) {
     return 1;
 }
 
+// From SafeArrayAllocDescriptor, not from the memory of the caller.
+static int sa_plain(const SafeArray *a) {
+    return !(a->flags & (SA_TYPED | SA_RECORD | 7)); // FADF_AUTO, STATIC, EMBEDDED
+}
+static int sa_kind_fits(const SafeArray *a, u32 type) {
+    if (!sa_plain(a)) return a->flags == sa_flags(type) && (type == VT_RECORD || a->width == sa_width(type));
+    return (a->flags & 0xf00) == (sa_flags(type) & 0xf00) && (type == VT_UI1 || a->width == sa_width(type));
+}
 static SafeOwner *sa_check(const SafeArray *a) {
-    if (!a || !(a->flags & (SA_TYPED | SA_RECORD)) || !a->dims || !a->width || !a->data)
+    if (!a || !(sa_plain(a) || a->flags & (SA_TYPED | SA_RECORD)) || !a->dims || !a->width || !a->data)
         return NULL;
     SafeOwner *h = (SafeOwner *)a - 1;
     u32 count;
     if (a->data != h->data || h->bytes > h->capacity ||
         h->dims != a->dims || h->type > UINT16_MAX ||
-        a->flags != sa_flags(h->type) || (h->type == VT_RECORD ? !h->record : a->width != sa_width(h->type)) ||
+        !sa_kind_fits(a, h->type) || (h->type == VT_RECORD && !h->record) ||
         !sa_extent(a->bounds, a->dims, &count) || h->count != count ||
         (uint64_t)count * a->width != h->bytes)
         return NULL;
@@ -221,7 +229,7 @@ static void sa_forget_record(SafeOwner *h) {
 }
 u32 __stdcall SafeArrayDestroy(SafeArray *a) {
     if (!a) return 0;
-    if (!a->data && (a->flags & (SA_TYPED | SA_RECORD)) && !a->locks) { // after SafeArrayDestroyData
+    if (!a->data && !a->locks && (sa_plain(a) || a->flags & (SA_TYPED | SA_RECORD))) { // after SafeArrayDestroyData
         SafeOwner *empty = (SafeOwner *)a - 1;
         sa_forget_record(empty);
         if (empty->data != a->bounds + a->dims) free(empty->data);
@@ -310,7 +318,7 @@ static u32 sa_copy_value(const SafeOwner *h, void *dest, const void *src) {
         *(void **)dest = obj;
         sa_ref(old, 2);
     } else {
-        for (u32 i = 0; i < sa_width(type); ++i)
+        for (u32 i = 0; i < ((const SafeArray *)(h + 1))->width; ++i)
             ((uint8_t *)dest)[i] = ((const uint8_t *)src)[i];
     }
     return 0;
@@ -456,6 +464,21 @@ u32 __stdcall SafeArrayAllocDescriptorEx(u16 type, u32 dims, SafeArray **out) {
     *out = a;
     return 0;
 }
+// Without a type: the caller fills in width, bounds and FADF_ flags.
+u32 __stdcall SafeArrayAllocDescriptor(u32 dims, SafeArray **out) {
+    u32 hr = SafeArrayAllocDescriptorEx(VT_UI1, dims, out);
+    if (hr) return hr;
+    (*out)->flags = 0;
+    (*out)->width = 0;
+    ((SafeOwner *)*out - 1)->type = 0;
+    ((SafeOwner *)*out - 1)->tag = 0;
+    return 0;
+}
+// What a descriptor without a type holds, from its flags and width.
+static u32 sa_plain_type(const SafeArray *a) {
+    return a->flags & SA_BSTR ? VT_BSTR : a->flags & SA_VARIANT ? VT_VARIANT : a->flags & SA_DISPATCH ? VT_DISPATCH
+         : a->flags & SA_UNKNOWN ? VT_UNKNOWN : VT_UI1;
+}
 static int sa_interfaces(const SafeArray *a) {
     return a && (a->flags & SA_TYPED) && (a->flags & (SA_UNKNOWN | SA_DISPATCH));
 }
@@ -516,10 +539,11 @@ u32 __stdcall SafeArrayDestroyData(SafeArray *a) {
 // The caller may have filled in the bounds of a new descriptor.
 u32 __stdcall SafeArrayAllocData(SafeArray *a) {
     u32 count;
-    if (!a || !(a->flags & (SA_TYPED | SA_RECORD)) || a->data || !a->width || !sa_extent(a->bounds, a->dims, &count))
+    if (!a || !(sa_plain(a) || a->flags & (SA_TYPED | SA_RECORD)) || a->data || !a->width || !sa_extent(a->bounds, a->dims, &count))
         return AUTO_INVALID;
     if (count > INT32_MAX / a->width) return AUTO_OOM;
     SafeOwner *h = (SafeOwner *)a - 1;
+    if (sa_plain(a)) h->type = sa_plain_type(a);
     h->count = count;
     h->bytes = count * a->width;
     if (h->data && h->capacity < h->bytes) {

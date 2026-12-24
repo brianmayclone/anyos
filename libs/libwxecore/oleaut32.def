@@ -134,3 +134,15 @@ EXPORTS
     UnRegisterTypeLib=wxegdi.UnRegisterTypeLib @186
     DispCallFunc=wxegdi.DispCallFunc @146
     ClearCustData=wxegdi.ClearCustData @171
+    SafeArrayAllocDescriptor @36
+    VarI2FromStr=wxegdi.VarI2FromStr @54
+    VarI4FromR8=wxegdi.VarI4FromR8 @61
+    VarI4FromStr=wxegdi.VarI4FromStr @64
+    VarR4FromStr=wxegdi.VarR4FromStr @74
+    VarCyFromStr=wxegdi.VarCyFromStr @104
+    VarBstrFromI2=wxegdi.VarBstrFromI2 @109
+    VarBstrFromCy=wxegdi.VarBstrFromCy @113
+    LHashValOfNameSysA=wxegdi.LHashValOfNameSysA @166
+    OaBuildVersion=wxegdi.OaBuildVersion @170
+    VarI8FromStr=wxegdi.VarI8FromStr @339
+    VarBstrFromI8=wxegdi.VarBstrFromI8 @368

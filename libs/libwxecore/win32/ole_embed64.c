@@ -80,8 +80,16 @@ static Lock *locks;
 static u32 busy;
 static void enter(void) { while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
 static void leave(void) { __atomic_store_n(&busy, 0, __ATOMIC_RELEASE); }
+// Tells a server that counts its clients with IExternalConnection.
+static void connection(void *object, int lock, int last) {
+    static const u32 external[4] = SHARED(0x19);
+    void *counted = query(object, external);
+    if (!counted) return;
+    if (lock) METHOD(counted, 3, u32, u32)(counted, 1, 0);
+    else METHOD(counted, 4, u32, u32, int)(counted, 1, 0, last);
+    drop(counted);
+}
 WIN(CoLockObjectExternal, 12) u32 CoLockObjectExternal(void *object, int lock, int last) {
-    (void)last;
     if (!object) return BAD_ARG;
     void *identity = query(object, id_unknown);
     if (!identity) return NO_INTERFACE;
@@ -107,6 +115,7 @@ WIN(CoLockObjectExternal, 12) u32 CoLockObjectExternal(void *object, int lock, i
     }
     leave();
     free(unused);
+    if (lock ? release >= 0 : release > 0) connection(identity, lock, last);
     // A new lock keeps the reference from the query above.
     if (!lock || release < 0) drop(identity);
     if (release > 0) drop(identity);
