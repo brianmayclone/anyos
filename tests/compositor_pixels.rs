@@ -579,6 +579,33 @@ fn secondary_scanout_preserves_rounded_corners() {
 }
 
 #[test]
+fn secondary_scanout_draws_shadows_on_the_windows_below() {
+    let frame = |shadow: bool, clip: Option<Rect>| {
+        let (_primary, mut c) = scene();
+        let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+        c.outputs.push(compositor::Output {
+            id: 1, virtual_x: WIDTH as i32, virtual_y: 0, fb_ptr: fb.as_mut_ptr(),
+            fb_width: WIDTH, fb_height: HEIGHT, fb_pitch: PITCH * 4,
+            back_buffer: vec![0; (WIDTH * HEIGHT) as usize], damage: Vec::new(),
+            primary: false, mirror_of: None, scale_percent: 100, rotation: 0,
+        });
+        paint(&mut c, WIDTH as i32, 0, WIDTH, HEIGHT, 0xFFFFFFFF, true, 0);
+        let above = paint(&mut c, WIDTH as i32 + 30, 20, 40, 30, 0xFF336699, true, 0);
+        let layer = c.get_layer_mut(above).unwrap();
+        layer.has_shadow = shadow;
+        layer.clip = clip;
+        c.render_secondary_outputs(true);
+        fb
+    };
+    let below = (52 * PITCH + 50) as usize;
+    assert_eq!(frame(false, None)[below], 0xFFFFFFFF);
+    assert_ne!(frame(true, None)[below], 0xFFFFFFFF);
+    // A layer that belongs to the primary leaves nothing here.
+    let fb = frame(true, Some(Rect::new(0, 0, WIDTH, HEIGHT)));
+    assert!(fb.chunks_exact(PITCH as usize).all(|row| row[..WIDTH as usize].iter().all(|&p| p == 0xFFFFFFFF)));
+}
+
+#[test]
 fn decorated_blur_respects_the_scaled_frame_mask() {
     use compositor::corners::{bottom, radius, title_row};
     fn frame(blur: u32) -> (Vec<u32>, Vec<u32>) {

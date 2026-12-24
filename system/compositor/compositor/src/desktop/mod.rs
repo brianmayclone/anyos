@@ -295,6 +295,8 @@ impl Desktop {
         );
         if let Some(layer) = compositor.get_layer_mut(mb_shadow) {
             layer.has_shadow = true;
+            // It reaches past the sides, where another screen may begin.
+            layer.clip = Some(Rect::new(0, 0, width, height));
         }
         let mb_id = compositor.add_layer(0, 0, width, menubar_height() + 1, false);
 
@@ -879,6 +881,9 @@ impl Desktop {
         self.compositor.resize_layer(self.menubar_layer_id, width, height);
         self.compositor.move_layer(self.menubar_shadow_id, -reach, 0);
         self.compositor.resize_layer(self.menubar_shadow_id, width + 2 * reach as u32, height);
+        if let Some(layer) = self.compositor.get_layer_mut(self.menubar_shadow_id) {
+            layer.clip = Some(Rect::new(0, 0, width, self.screen_height));
+        }
         if let Some(pixels) = self.compositor.layer_pixels(self.menubar_shadow_id) {
             pixels.fill(0);
         }

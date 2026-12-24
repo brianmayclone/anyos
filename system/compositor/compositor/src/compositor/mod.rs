@@ -646,22 +646,8 @@ impl Compositor {
             let ox2 = ox + ow as i32;
             let oy2 = oy + oh as i32;
 
-            // ── Pass 1: drop shadows for has_shadow layers ────────────
-            for li in 0..n_layers {
-                let layer = &self.layers[li];
-                if !layer.visible || !layer.has_shadow {
-                    continue;
-                }
-                let area = layer.shadow_bounds();
-                let screen = Rect::new(ox, oy, ow, oh);
-                let Some(overlap) = area.intersect(&screen) else { continue };
-                let focused = self.focused_layer_id == Some(layer.id);
-                self.layers[li].prepare_shadow();
-                compositing::draw_shadow(&self.layers[li], focused, area, overlap,
-                    &mut self.outputs[oi].back_buffer, ox, oy, ow as usize);
-            }
-
-            // ── Pass 2: layer pixels with embedded coverage ────
+            // Shadow, backdrop and pixels of one layer after the other, as on
+            // the primary: a window casts its shadow on the windows below.
             for li in 0..n_layers {
                 if used_wallpaper && li == 0 {
                     // Already drawn as the scaled background; skipping
@@ -670,10 +656,22 @@ impl Compositor {
                     // but cheaper to short-circuit).
                     continue;
                 }
-                let layer = &self.layers[li];
-                if !layer.visible {
+                if !self.layers[li].visible {
                     continue;
                 }
+                if self.layers[li].has_shadow {
+                    let layer = &self.layers[li];
+                    let area = layer.shadow_bounds();
+                    let screen = Rect::new(ox, oy, ow, oh);
+                    let part = layer.clip.map_or(Some(area), |clip| area.intersect(&clip));
+                    if let Some(overlap) = part.and_then(|part| part.intersect(&screen)) {
+                        let focused = self.focused_layer_id == Some(layer.id);
+                        self.layers[li].prepare_shadow();
+                        compositing::draw_shadow(&self.layers[li], focused, area, overlap,
+                            &mut self.outputs[oi].back_buffer, ox, oy, ow as usize);
+                    }
+                }
+                let layer = &self.layers[li];
                 let lx = layer.x;
                 let ly = layer.y;
 
