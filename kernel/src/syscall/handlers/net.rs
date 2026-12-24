@@ -1382,7 +1382,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     if crate::net::namespace::current().id() != 0 {
         // Read-only capability and scan-count queries report no radio.
         return match cmd {
-            0 | 1 | 3 | 7 | 9 | 10 | 11 => 0,
+            0 | 1 | 3 | 7 | 9 | 10 | 11 | 14 => 0,
             _ => u32::MAX,
         };
     }
@@ -1476,6 +1476,9 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             if accepted { 0 } else { u32::MAX }
         }
         9 if buf_ptr <= 255 => crate::net::wifi::supports(libwifi::WifiSecurity::from_wire(buf_ptr as u8)) as u32,
+
+        // 14 — why the last attempt to join ended
+        14 => crate::net::wifi::refusal() as u32,
 
         // 5 — disconnect (root or the active desktop user)
         5 => {

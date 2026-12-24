@@ -7,7 +7,7 @@ use super::{context, cx, wdf::Host};
 use crate::{
     arch::x86::pit,
     drivers::network,
-    net::wifi::{self, BssInfo},
+    net::wifi::{self, BssInfo, Refusal},
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
@@ -480,13 +480,19 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
             radio: Capabilities { ccmp: true, ..Default::default() },
         };
         let key = context::outside(|| target.psk(Mode::Wpa2(Cipher::Ccmp128), &credential, || true));
-        Some(key.map_err(|why| match why {
-            _ if advert.ssid != Some(name) => "network announces another name",
-            _ if advert.security() != WifiSecurity::Wpa2Personal => {
-                "network announces another protection"
-            }
-            Error::Credential => "password does not fit the network",
-            _ => "network demands a protection that is not supported",
+        Some(key.map_err(|why| {
+            let (reason, text) = match why {
+                _ if advert.ssid != Some(name) => {
+                    (Refusal::Name, "network announces another name")
+                }
+                _ if advert.security() != WifiSecurity::Wpa2Personal => {
+                    (Refusal::Protection, "network announces another protection")
+                }
+                Error::Credential => (Refusal::Password, "password does not fit the network"),
+                _ => (Refusal::Unsupported, "network demands a protection that is not supported"),
+            };
+            wifi::refuse(id, reason);
+            text
         })?)
     } else {
         None

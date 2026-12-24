@@ -599,6 +599,7 @@ pub struct UdpBindInfo {
 | `wifi_scan` | `fn wifi_scan()` | Start a new WiFi scan. Results via `wifi_scan_results`. |
 | `wifi_scan_results` | `fn wifi_scan_results(max: usize) -> Vec<BssInfo>` | Read scanned access points. |
 | `wifi_connect` | `fn wifi_connect(ssid: &str, password: &str) -> u32` | Connect to WPA2 network. Asynchronous -- poll `wifi_state`. Returns 0 on success. |
+| `wifi_refusal` | `fn wifi_refusal() -> Option<WifiRefusal>` | Why the last attempt to join ended. |
 | `wifi_disconnect` | `fn wifi_disconnect()` | Disconnect from WiFi. |
 | `wifi_status` | `fn wifi_status() -> WifiStatus` | Get current connection status. |
 

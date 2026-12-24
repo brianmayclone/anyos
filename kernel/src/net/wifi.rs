@@ -51,12 +51,49 @@ pub trait Radio: Sync {
     fn cancel(&self, generation: u64);
 }
 
+/// Why the last attempt to join a network ended. The numbers are part of the
+/// system call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Refusal {
+    None = 0,
+    /// The password cannot belong to this network.
+    Password = 1,
+    /// The access point now announces another name.
+    Name = 2,
+    /// The access point now announces another protection.
+    Protection = 3,
+    /// The network demands something that the driver does not offer.
+    Unsupported = 4,
+    /// The access point did not let the station in.
+    Association = 5,
+    /// It ended while the keys were exchanged, often because of the password.
+    Handshake = 6,
+}
+
 struct Management {
     radio: Option<&'static dyn Radio>,
     generation: u64,
     state: WifiState,
     results: Vec<BssInfo>,
     started: u32,
+    refusal: Refusal,
+}
+
+impl Management {
+    /// Back to no connection. An attempt that got no reason from its driver
+    /// keeps the step at which it ended.
+    fn down(&mut self) {
+        let step = match self.state {
+            WifiState::Associating { .. } => Refusal::Association,
+            WifiState::Authenticating { .. } => Refusal::Handshake,
+            _ => Refusal::None,
+        };
+        if self.refusal == Refusal::None {
+            self.refusal = step;
+        }
+        self.state = WifiState::Disconnected;
+    }
 }
 
 static MGMT: Spinlock<Management> = Spinlock::new(Management {
@@ -65,6 +102,7 @@ static MGMT: Spinlock<Management> = Spinlock::new(Management {
     state: WifiState::Disconnected,
     results: Vec::new(),
     started: 0,
+    refusal: Refusal::None,
 });
 
 pub fn available() -> bool {
@@ -122,7 +160,7 @@ fn current() -> impl core::ops::DerefMut<Target = Management> + 'static {
         }
         let (radio, id) = (m.radio, m.generation);
         // What a scan found until now stays valid.
-        m.state = WifiState::Disconnected;
+        m.down();
         drop(m);
         if let Some(radio) = radio {
             radio.cancel(id);
@@ -255,6 +293,7 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         {
             return false;
         }
+        m.refusal = Refusal::None;
         begin(
             &mut m,
             WifiState::Associating {
@@ -326,8 +365,21 @@ pub fn port_authorized(id: u64, peer: [u8; 6], security: WifiSecurity) {
 pub fn link_down(id: u64) {
     let mut m = current();
     if id == m.generation {
-        m.state = WifiState::Disconnected;
+        m.down();
     }
+}
+
+/// A driver knows why the attempt `id` cannot succeed. `link_down` follows.
+pub fn refuse(id: u64, why: Refusal) {
+    let mut m = current();
+    if id == m.generation {
+        m.refusal = why;
+    }
+}
+
+/// Why the last attempt to join ended, `None` while it runs or after success
+pub fn refusal() -> Refusal {
+    current().refusal
 }
 
 pub fn disconnect() {

@@ -937,6 +937,36 @@ pub fn wifi_ax201_reason(buf: &mut [u8]) -> Option<&str> {
     core::str::from_utf8(buf.get(..n as usize)?).ok()
 }
 
+/// Why the last attempt to join a Wi-Fi network ended
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WifiRefusal {
+    /// The password cannot belong to this network.
+    Password,
+    /// The access point now announces another name.
+    Name,
+    /// The access point now announces another protection.
+    Protection,
+    /// The network demands something that the driver does not offer.
+    Unsupported,
+    /// The access point did not let the computer in.
+    Association,
+    /// It ended while the keys were exchanged, often because of the password.
+    Handshake,
+}
+
+/// `None` while an attempt runs, after success and after a disconnect
+pub fn wifi_refusal() -> Option<WifiRefusal> {
+    Some(match syscall1(SYS_WIFI, 14) {
+        1 => WifiRefusal::Password,
+        2 => WifiRefusal::Name,
+        3 => WifiRefusal::Protection,
+        4 => WifiRefusal::Unsupported,
+        5 => WifiRefusal::Association,
+        6 => WifiRefusal::Handshake,
+        _ => return None,
+    })
+}
+
 /// Realtek initialization stage and passive scan counters, when detected.
 pub fn wifi_realtek_diagnostic(buf: &mut [u8]) -> Option<&str> {
     let n = syscall3(SYS_WIFI, 11, buf.as_mut_ptr() as u64, buf.len() as u64);

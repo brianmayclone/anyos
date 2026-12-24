@@ -514,3 +514,65 @@ fn ax201_client_requires_unambiguous_separate_boot_token() {
     assert!(preflight::client_requested("iso_disk ax201=client verbose"));
     assert!(!preflight::scan_requested("ax201=client"));
 }
+
+struct Air(std::sync::atomic::AtomicU64);
+impl wifi::Radio for Air {
+    fn scan(&self, id: u64) -> bool {
+        self.0.store(id, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+    fn supports(&self, _: WifiSecurity) -> bool {
+        true
+    }
+    fn join(&self, id: u64, _: &wifi::BssInfo, _: &[u8]) -> bool {
+        self.scan(id)
+    }
+    fn cancel(&self, _: u64) {}
+}
+
+/// The only test that uses the shared management state
+#[test]
+fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
+    use wifi::Refusal;
+    static AIR: Air = Air(std::sync::atomic::AtomicU64::new(0));
+    const PEER: [u8; 6] = [2, 1, 1, 1, 1, 1];
+    let id = || AIR.0.load(std::sync::atomic::Ordering::Relaxed);
+    let join = || {
+        assert!(wifi::join(b"net", WifiSecurity::Open, None, b""));
+        assert_eq!(wifi::refusal(), Refusal::None);
+    };
+    assert!(wifi::attach(&AIR) && wifi::start_scan());
+    let mut beacon = vec![0u8; 36];
+    beacon[0] = 0x80;
+    beacon[10..16].copy_from_slice(&PEER);
+    beacon[16..22].copy_from_slice(&PEER);
+    beacon[34] = 1;
+    beacon.extend_from_slice(b"\0\x03net\x03\x01\x06");
+    wifi::report_bss(id(), &beacon, -40, 6);
+    wifi::complete_scan(id());
+    assert_eq!(wifi::refusal(), Refusal::None);
+
+    join();
+    wifi::link_down(id());
+    assert_eq!(wifi::refusal(), Refusal::Association);
+    join();
+    wifi::associated(id(), PEER);
+    wifi::link_down(id());
+    assert_eq!(wifi::refusal(), Refusal::Handshake);
+    // The driver knows better, and a late report changes nothing.
+    join();
+    wifi::refuse(id(), Refusal::Name);
+    wifi::link_down(id());
+    wifi::refuse(id() - 1, Refusal::Password);
+    assert_eq!(wifi::refusal(), Refusal::Name);
+    // A lost connection and a cancelled attempt are no refusals.
+    join();
+    wifi::associated(id(), PEER);
+    wifi::port_authorized(id(), PEER, WifiSecurity::Open);
+    assert!(wifi::is_connected());
+    wifi::link_down(id());
+    assert_eq!(wifi::refusal(), Refusal::None);
+    join();
+    wifi::disconnect();
+    assert_eq!(wifi::refusal(), Refusal::None);
+}
