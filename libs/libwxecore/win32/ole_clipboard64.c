@@ -227,9 +227,3 @@ EXPORT u32 CoGetCallerTID(u32 *out) {
     return out ? 0x80010117 : 0x80070057; // RPC_E_CALL_COMPLETE
 }
 EXPORT void CoFreeUnusedLibraries(void) {} // Libraries stay until the end of the process.
-EXPORT u32 StgCreateDocfile(const u16 *path, u32 mode, u32 reserved, void **out) {
-    (void)path, (void)mode;
-    if (!out) return 0x80030009;
-    *out = NULL;
-    return reserved ? 0x80030057 : 0x80030001; // STG_E_INVALIDFUNCTION
-}

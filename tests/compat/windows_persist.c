@@ -421,8 +421,7 @@ static U test_storage_probe(const uint16_t *path) {
     lock[1] = "PK\x03\x04\x00\x00\x00\x00";
     if (is_bytes(lock) != 1) return 134;
     lock[1] = magic;
-    if (is_bytes(lock) || open_bytes(lock, NULL, 0x40, NULL, 0, &store) != 0x80004001 ||
-        store) return 135;
+    if (is_bytes(lock)) return 135; // windows_storage64.c opens real ones
     return 0;
 }
 #endif

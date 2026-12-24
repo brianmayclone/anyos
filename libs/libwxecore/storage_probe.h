@@ -34,6 +34,7 @@ uint32_t WIN(StgIsStorageILockBytes, 4) StgIsStorageILockBytes(void *bytes) {
     unsigned hr = ((ReadAt)methods[3])(bytes, 0, header, sizeof header, &n);
     return hr & 0x80000000u ? hr : compound_signature(header, n);
 }
+#ifdef _M_IX86 // win32/storage has these functions for PE32+.
 static unsigned storage_result(unsigned probe) {
     if (probe == 1) return 0x800300fb; // STG_E_INVALIDHEADER
     return probe ? probe : NOT_IMPL; // No IStorage implementation yet.
@@ -59,3 +60,4 @@ StgOpenStorageOnILockBytes(void *bytes, void *priority, unsigned mode, void *exc
     if (priority || exclude) return NOT_IMPL;
     return storage_result(StgIsStorageILockBytes(bytes));
 }
+#endif
