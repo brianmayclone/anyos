@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
 use crate::physics::blast;
+use crate::weather::Weather;
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
@@ -19,6 +20,7 @@ pub struct Sim {
     pub flow: Flow,
     pub life: Life,
     pub circuit: Circuit,
+    pub weather: Weather,
 }
 
 /// What a step does to players.
@@ -55,7 +57,7 @@ impl Sim {
         // A saved circuit looks at itself once.
         let parts = world.modifications.iter().filter(|(_, id)| block::is_electric(**id));
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default() }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -93,6 +95,7 @@ impl Sim {
     }
 
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
+        self.weather.step(dt, false);
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.flow.step(&mut self.world);
         let mut blasts = Vec::new();

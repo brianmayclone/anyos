@@ -3,6 +3,8 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::weather::Weather;
+use crate::world::World;
 use crate::mesh::{ChunkMesh, Kind, FLOATS_PER_VERTEX};
 
 // ---------------------------------------------------------------------------
@@ -57,6 +59,8 @@ const SUN_HIDDEN_SIZE: f32 = 2.0;
 // Shaders
 // ---------------------------------------------------------------------------
 
+#[path = "render/fall.rs"]
+mod fall;
 #[path = "render/shaders.rs"]
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
@@ -76,7 +80,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use shaders::*;
 
 /// Values only the terrain shader for graphics cards has.
-const RICH: [&str; 7] = ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind"];
+const RICH: [&str; 10] =
+    ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind", "uMeadow", "uFoliage", "uGround"];
 
 // ---------------------------------------------------------------------------
 // Renderer
@@ -94,7 +99,9 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
     for_driver: bool,
-    u_rich: [i32; 7],
+    u_rich: [i32; 10],
+    pub weather: Weather,
+    fall: fall::Fall,
     lamps: lamps::Lamps,
     pub block_program: u32,
     pub sky_program: u32,
@@ -163,6 +170,10 @@ struct SunState {
     sky_bottom: [f32; 3],
     visible_size: f32,
     visible_opacity: f32,
+    /// Density of the sky from which on it counts as a cloud.
+    veil: f32,
+    /// Direct light that comes through the clouds.
+    direct: f32,
 }
 
 struct Atmosphere {
@@ -176,6 +187,7 @@ struct Atmosphere {
     eye: i32,
     phase: i32,
     clouds: i32,
+    veil: i32,
 }
 
 impl Atmosphere {
@@ -192,6 +204,7 @@ impl Atmosphere {
             eye: loc("uEye"),
             phase: loc("uPhase"),
             clouds: loc("uClouds"),
+            veil: loc("uVeil"),
         }
     }
 
@@ -209,6 +222,7 @@ impl Atmosphere {
         gl::uniform1f(self.size, sun.visible_size);
         gl::uniform1f(self.opacity, sun.visible_opacity);
         gl::uniform1f(self.phase, phase);
+        gl::uniform1f(self.veil, sun.veil);
         gl::active_texture(gl::GL_TEXTURE0);
         gl::bind_texture(gl::GL_TEXTURE_2D, texture);
         gl::uniform1i(self.clouds, 0);
@@ -486,6 +500,8 @@ impl Renderer {
             post,
             for_driver,
             u_rich,
+            weather: Weather::new(1),
+            fall: fall::Fall::new(rich),
             lamps: lamps::Lamps::new(block_program),
             block_program,
             sky_program,
@@ -633,7 +649,8 @@ impl Renderer {
 
         // ── Day/Night cycle ──────────────────────────────────────────
         let day_progress = day_phase(now);
-        let sun = compute_sun_state(day_progress);
+        let mut sun = compute_sun_state(day_progress);
+        overcast(&mut sun, &self.weather);
 
         // Smooth fog distance
         let fog_speed = 0.02;
@@ -913,7 +930,7 @@ impl Renderer {
         }
         gl::uniform_matrix4fv(water.mvp, false, &mvp);
         gl::uniform2f(water.fog, fog_start, fog_end);
-        gl::uniform1f(water.brightness, sun.brightness);
+        gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
         gl::blend_func_separate(
             gl::GL_SRC_ALPHA,
             gl::GL_ONE_MINUS_SRC_ALPHA,
@@ -955,6 +972,12 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_light as u32);
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
+        if self.weather.fall > 0.01 {
+            // Drops take the light of the air around them.
+            let color = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.2 + 0.012) } else { sun.sky_horizon };
+            let eye = [cam_x, cam_y, cam_z];
+            self.fall.draw(&self.weather, &fall::Scene { mvp: &mvp, eye, right, color, now });
+        }
         if let Some(post) = &self.post {
             let lens = post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd };
             post.end(&lens, &sun, self.sky_vbo);
@@ -968,7 +991,7 @@ impl Renderer {
         let moon = 1.0 - smoothstep(-0.12, 0.02, sun.elevation);
         // The moon stands opposite the sun.
         let dir = if sun.elevation < -0.06 { sun.dir.map(|v| -v) } else { sun.dir };
-        let mut light = square(sun.color, 2.3 * day);
+        let mut light = square(sun.color, 2.3 * day * sun.direct);
         let mut sky = square(lerp3(sun.sky_top, sun.sky_horizon, 0.5), 1.7);
         // Squaring makes the blue of the sky stronger than its light is.
         let grey = sky[0] * 0.3 + sky[1] * 0.6 + sky[2] * 0.1;
@@ -990,11 +1013,16 @@ impl Renderer {
             gl::uniform3f(*at, v[0], v[1], v[2]);
         }
         let reach = self.fog_distance.max(16.0);
-        gl::uniform2f(self.u_rich[5], 1.1 / (reach * reach), reach);
+        let w = &self.weather;
+        gl::uniform2f(self.u_rich[5], (1.1 + 4.5 * w.fall + 0.8 * w.cloud) / (reach * reach), reach);
+        for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
+            gl::uniform4f(*at, t[0], t[1], t[2], t[3]);
+        }
+        gl::uniform2f(self.u_rich[9], w.snow, w.wet);
         // Whole numbers of waves per minute, so nothing jumps when it wraps.
         let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
         let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
-        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust);
+        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
         self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches), eye, turn);
     }
 
@@ -1012,6 +1040,14 @@ impl Renderer {
         self.shadow_strength = old.shadow_strength;
         self.shadow_softness_scale = old.shadow_softness_scale;
         self.set_reflections(old.raytrace_enabled);
+    }
+
+    /// Take over the weather of the world, `None` for eternal summer.
+    pub fn set_weather(&mut self, weather: Option<&Weather>, world: &World, x: f32, z: f32, now: u32) {
+        self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
+        if self.weather.fall > 0.01 {
+            self.fall.look(world, x, z, now);
+        }
     }
 
     fn visible_chunk_delta(
@@ -1174,7 +1210,29 @@ fn compute_sun_state(day_progress: f32) -> SunState {
         sky_bottom,
         visible_size,
         visible_opacity: sun_visibility,
+        veil: 0.49,
+        direct: 1.0,
     }
+}
+
+/// Clouds take colour and light from the day, lightning gives some back.
+fn overcast(sun: &mut SunState, weather: &Weather) {
+    let cloud = weather.cloud.clamp(0.0, 1.0);
+    let shut = smoothstep(0.3, 0.95, cloud);
+    sun.veil = 0.53 - 0.36 * cloud;
+    sun.direct = 1.0 - 0.9 * shut;
+    sun.visible_opacity *= 1.0 - shut;
+    let flash = [weather.flash * 0.45, weather.flash * 0.47, weather.flash * 0.55];
+    for (color, dark) in [(&mut sun.sky_top, 0.56), (&mut sun.sky_horizon, 0.70), (&mut sun.sky_bottom, 0.62)] {
+        let grey = color[0] * 0.3 + color[1] * 0.55 + color[2] * 0.15;
+        let dull = [grey * 0.94, grey, grey * 1.06].map(|v| v * (dark + (1.0 - weather.fall) * 0.2));
+        *color = lerp3(*color, dull, shut * 0.92);
+        for (c, f) in color.iter_mut().zip(flash) {
+            *c = (*c + f * (1.0 - *c * 0.5)).min(1.2);
+        }
+    }
+    sun.color = lerp3(sun.color, sun.sky_horizon, shut * 0.8);
+    sun.brightness = (sun.brightness * (1.0 - 0.3 * shut) + weather.flash * 0.3).min(1.0);
 }
 
 fn day_phase(now_ms: u32) -> f32 {

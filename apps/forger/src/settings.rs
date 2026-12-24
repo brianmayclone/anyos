@@ -26,6 +26,8 @@ pub struct GameSettings {
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
     pub show_fps: bool,
+    /// Seasons, clouds, rain and snow. Without them it is always summer.
+    pub weather: bool,
     /// Name in games with others, empty for the name of the user.
     pub player_name: String,
 }
@@ -46,13 +48,14 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_bool("config/show_fps", false),
+    default_bool("config/weather", true),
     default_string("config/player_name", ""),
 ];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    3,
+    4,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -92,6 +95,7 @@ impl GameSettings {
             },
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
+            weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: text("config/player_name"),
         }
     }
@@ -121,6 +125,9 @@ impl GameSettings {
         }
         if self.player_name != old.player_name {
             let _ = schema().write_string("config/player_name", &self.player_name);
+        }
+        if self.weather != old.weather {
+            let _ = schema().write_bool("config/weather", self.weather);
         }
         if self.show_fps != old.show_fps {
             let _ = schema().write_bool("config/show_fps", self.show_fps);

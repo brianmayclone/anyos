@@ -37,6 +37,7 @@ mod surface;
 mod survival;
 mod textures;
 mod ui;
+mod weather;
 mod world;
 
 use inventory::Inventory;
@@ -273,6 +274,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--ruin") {
                 s.demo = Some(demo::Demo::build(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--year") {
+                s.demo = Some(demo::Demo::year());
+            }
             if opts.split_whitespace().any(|arg| arg == "--torches") {
                 for (x, z) in [(4, -3), (3, -9), (9, -13), (-9, -19), (12, -22), (-2, 4)] {
                     let ground = (1..120).rev().find(|&y| s.sim.world.get_block(x, y - 1, z) != block::AIR);
@@ -296,6 +300,16 @@ fn main() {
         // --host opens the showcase to others, --join=ADDRESS visits a game.
         if opts.split_whitespace().any(|arg| arg == "--host") {
             session::open(s);
+        }
+        // --season=3 --weather=2: a winter day with snowfall.
+        let (season, kind) = (number("--season="), number("--weather="));
+        if season.is_some() || kind.is_some() {
+            let season = season.map_or(1.15, |n| n as f32 + 0.5);
+            let kind = weather::Kind::from_u8(kind.unwrap_or(0) as u8).unwrap_or(weather::Kind::Clear);
+            let falls = matches!(kind, weather::Kind::Rain | weather::Kind::Storm) as u32 as f32;
+            let w = &mut s.sim.weather;
+            w.set(season, kind, falls, if season > 3.0 { 0.45 + falls * 0.4 } else { 0.0 });
+            w.settle();
         }
         if opts.split_whitespace().any(|arg| arg == "--workshop") {
             demo::workshop(s);

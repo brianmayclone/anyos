@@ -9,6 +9,8 @@ pub struct Demo {
     tower: [i32; 3],
     begin: u32,
     stage: u32,
+    /// Show the weather of a year instead of a collapse.
+    year: bool,
 }
 
 const W: i32 = 6;
@@ -19,9 +21,26 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0 };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, year: false };
         demo.raise(s);
         demo
+    }
+
+    pub fn year() -> Demo {
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, year: true }
+    }
+
+    /// Every four seconds another season or weather.
+    fn show_year(&mut self, s: &mut GameState, second: u32) {
+        use crate::weather::Kind::*;
+        let days = [(0.5, Clear, 0.0, 0.0), (2.5, Clear, 0.0, 0.0), (2.6, Rain, 1.0, 0.0), (1.5, Storm, 1.0, 0.0), (3.5, Rain, 0.0, 0.8), (3.6, Clear, 0.0, 1.0)];
+        let stage = second / 4 % days.len() as u32;
+        if stage != self.stage {
+            self.stage = stage;
+            let (season, kind, wet, snow) = days[stage as usize];
+            s.sim.weather.set(season, kind, wet, snow);
+            s.sim.weather.settle();
+        }
     }
 
     fn raise(&self, s: &mut GameState) {
@@ -56,6 +75,9 @@ impl Demo {
 
     pub fn play(&mut self, s: &mut GameState, now: u32) {
         let second = now.wrapping_sub(self.begin) / 1000;
+        if self.year {
+            return self.show_year(s, second);
+        }
         let [x0, y0, z0] = self.tower;
         if self.stage == 0 && second >= 8 {
             self.stage = 1;

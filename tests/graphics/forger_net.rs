@@ -22,6 +22,8 @@ mod physics;
 mod sim;
 #[path = "../../apps/forger/src/survival.rs"]
 mod survival;
+#[path = "../../apps/forger/src/weather.rs"]
+mod weather;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

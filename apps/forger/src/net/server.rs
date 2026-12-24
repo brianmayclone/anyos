@@ -427,8 +427,10 @@ impl Server {
         }
         self.hour_in -= dt;
         if self.hour_in <= 0.0 {
-            self.hour_in = 10.0;
+            self.hour_in = 5.0;
             self.tell(&ToGuest::Hour(hour), 0);
+            let w = &sim.weather;
+            self.tell(&ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }, 0);
         }
         self.beat -= dt;
         if self.beat > 0.0 || self.guests.is_empty() {

@@ -25,15 +25,32 @@ fn unit(seed: u32, shift: u32) -> f32 {
     ((seed >> shift) & 255) as f32 / 255.0
 }
 
-#[derive(Default)]
 pub(super) struct Plants {
+    /// Highest block that keeps the rain off, per column with a margin of one.
+    roofs: Vec<i32>,
+    corner: [i32; 2],
     pub trees: Vec<f32>,
     pub detail: Vec<f32>,
 }
 
 impl Plants {
+    pub fn new(world: &World, cx: i32, cz: i32) -> Self {
+        let corner = [cx * 16 - 1, cz * 16 - 1];
+        let shuts = |id| block::is_solid(id) && !matches!(id, block::LEAVES | block::GLASS);
+        let roofs = (0..18 * 18)
+            .map(|i| {
+                let (x, z) = (corner[0] + i % 18, corner[1] + i / 18);
+                (0..=world.top(x, z)).rev().find(|&y| shuts(world.get_block(x, y, z))).unwrap_or(0)
+            })
+            .collect();
+        Self { roofs, corner, trees: Vec::new(), detail: Vec::new() }
+    }
+
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
-        let cell = visible_face_cell(world, x, y, z, face)?;
+        let mut cell = visible_face_cell(world, x, y, z, face)?;
+        let [nx, ny, nz] = FACE_NORMALS[face].map(|n| n as i32);
+        let column = (z + nz - self.corner[1]) * 18 + x + nx - self.corner[0];
+        cell.roofed = self.roofs.get(column as usize).is_some_and(|&top| y + ny < top);
         match cell.block_id {
             id if block::is_slim(id) && id != block::TORCH => {
                 if face == 0 {

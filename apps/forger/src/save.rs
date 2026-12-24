@@ -7,6 +7,7 @@ use anyos_std::env;
 use anyos_std::json::Value;
 
 use crate::block;
+use crate::weather::Kind;
 use crate::life::Order;
 use crate::math::V3;
 use crate::net::server::Absent;
@@ -42,6 +43,26 @@ pub struct WorldSnapshot {
     /// Guests of earlier games and what they own.
     pub guests: Vec<Absent>,
     pub helper: Option<HelperSnapshot>,
+    pub weather: Option<WeatherSnapshot>,
+}
+
+#[derive(Clone, Copy)]
+pub struct WeatherSnapshot {
+    pub season: f32,
+    pub kind: Kind,
+    pub wet: f32,
+    pub snow: f32,
+}
+
+impl WeatherSnapshot {
+    pub fn of(w: &crate::weather::Weather) -> Self {
+        Self { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }
+    }
+
+    pub fn restore(&self, w: &mut crate::weather::Weather) {
+        w.set(self.season, self.kind, self.wet, self.snow);
+        w.settle();
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +191,7 @@ pub fn fresh_world(seed: u32, survival: bool) -> WorldSnapshot {
         inventory_selected_slot: 0,
         modifications: BTreeMap::new(),
         guests: Vec::new(),
+        weather: None,
         helper: None,
     }
 }
@@ -286,9 +308,17 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             .map(|id| (id as u8, helper["count"].as_u64().unwrap_or(0).min(999) as u16)),
     });
 
+    let sky = &root["weather"];
+    let part = |k: &str| sky[k].as_f64().unwrap_or(0.0) as f32;
+    let weather = sky["kind"]
+        .as_u64()
+        .and_then(|n| Kind::from_u8(n.min(255) as u8))
+        .map(|kind| WeatherSnapshot { season: part("season"), kind, wet: part("wet"), snow: part("snow") });
+
     Some(WorldSnapshot {
         guests,
         helper,
+        weather,
         summary: WorldSummary {
             id: String::from(id),
             name: String::from(name),
@@ -327,6 +357,14 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("air", (snapshot.player.vitals.air as f64).into());
     player.set("rescues", snapshot.player.vitals.rescues.into());
     root.set("player", player);
+    if let Some(w) = snapshot.weather {
+        let mut sky = Value::new_object();
+        sky.set("season", (w.season as f64).into());
+        sky.set("kind", (w.kind as u32).into());
+        sky.set("wet", (w.wet as f64).into());
+        sky.set("snow", (w.snow as f64).into());
+        root.set("weather", sky);
+    }
 
     let mut inventory = Value::new_object();
     let mut counts = Value::new_array();
