@@ -43,6 +43,8 @@ pub struct ThreadInfo {
     pub gid: u16,
     pub parent_tid: u32,
     pub pd_shared: bool,
+    /// Runs a program. Kernel workers have no memory of their own to run in.
+    pub is_program: bool,
 }
 
 /// List all live threads (lock-free heap allocation pattern).
@@ -67,6 +69,7 @@ pub fn list_threads() -> Vec<ThreadInfo> {
         gid: u16,
         parent_tid: u32,
         pd_shared: bool,
+        is_program: bool,
     }
     // Memory is reserved before taking the lock, nothing may allocate under it.
     let mut buf: Vec<ThreadSnap> = Vec::new();
@@ -127,6 +130,7 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                     gid: thread.gid,
                     parent_tid: thread.parent_tid,
                     pd_shared: thread.pd_shared,
+                    is_program: thread.page_directory.is_some(),
                 });
             }
         }
@@ -163,6 +167,7 @@ pub fn list_threads() -> Vec<ThreadInfo> {
             gid: snap.gid,
             parent_tid: snap.parent_tid,
             pd_shared: snap.pd_shared,
+            is_program: snap.is_program,
         });
     }
     result

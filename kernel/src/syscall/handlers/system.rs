@@ -198,7 +198,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
                         _ => 255,
                     };
                     out[off + 6] = t.arch_mode; // reserved (always 0 = 64-bit since 32-bit user removed)
-                    out[off + 7] = if t.pd_shared { 1 } else { 0 };
+                    out[off + 7] = u8::from(t.pd_shared) | u8::from(t.is_program) << 1;
                     let name_bytes = t.name.as_bytes();
                     let n = name_bytes.len().min(23);
                     out[off + 8..off + 8 + n].copy_from_slice(&name_bytes[..n]);
