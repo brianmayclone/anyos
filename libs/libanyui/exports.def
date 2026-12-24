@@ -241,6 +241,7 @@ anyui_marshal_set_text
     anyui_set_blur_behind
     anyui_set_glass
     anyui_set_focus
+    anyui_has_focus
     anyui_set_tab_index
     anyui_screen_size
     anyui_show_notification

@@ -4759,6 +4759,12 @@ pub extern "C" fn anyui_set_glass(id: ControlId, xy: u32, wh: u32) {
 
 // ── Focus management ────────────────────────────────────────────────
 
+/// 1 if the control gets the keys of its window.
+#[no_mangle]
+pub extern "C" fn anyui_has_focus(id: ControlId) -> u32 {
+    u32::from(state().focused == Some(id))
+}
+
 /// Programmatically set keyboard focus to a control.
 #[no_mangle]
 pub extern "C" fn anyui_set_focus(id: ControlId) {

@@ -383,6 +383,7 @@ fn set_tooltip(&self, text: &str)        // Shown on hover
 
 ```rust
 fn focus(&self)                          // Set keyboard focus
+fn has_focus(&self) -> bool              // Whether it gets the keys of its window
 fn set_tab_index(&self, index: u32)
 fn set_context_menu(&self, menu: &impl Widget)
 fn bring_to_front(&self)                 // Move to end of parent's child list (render on top)

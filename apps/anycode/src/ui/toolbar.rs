@@ -194,10 +194,10 @@ impl AppToolbar {
         self.btn_debug.set_visible(project && supported && !running);
         self.run_config
             .set_visible(dotnet || (project && width >= if running { 874 } else { 734 }));
-        // A Makefile or a script decides by itself.
+        // A Makefile or a script decides by itself, except for those of our templates.
         let has_profiles = s.current_project.as_ref().is_some_and(|p| {
             use crate::logic::project::ProjectType::{Make, NodeJS};
-            !matches!(p.project_type, Make | NodeJS)
+            p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS)
         });
         self.debug_profile
             .set_visible(project && has_profiles && !dotnet && width >= if running { 980 } else { 850 });

@@ -83,6 +83,7 @@ fn language_id(file: &str) -> &'static str {
 /// Build scripts, macros and checks run code of the project. Opening a folder
 /// must not do that. The separate folder keeps builds from waiting.
 fn rust_options(root: &str, allowed: bool) -> Value {
+    let own_system = crate::app().current_project.as_ref().is_some_and(|p| p.kernel || p.app.is_some());
     let enable = || lsp::object(&[("enable", Value::Bool(allowed))]);
     // The sources of anyOS lie below the project folder.
     let manifest = path::join(root, super::kernel_project::MANIFEST);
@@ -104,6 +105,9 @@ fn rust_options(root: &str, allowed: bool) -> Value {
             lsp::object(&[
                 ("buildScripts", enable()),
                 ("targetDir", Value::Bool(true)),
+                // Tests need the standard library, which the kernel and apps do
+                // not have. Checking them would only bring wrong errors.
+                ("allTargets", Value::Bool(!own_system)),
             ]),
         ),
         ("procMacro", enable()),

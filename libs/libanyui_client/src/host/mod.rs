@@ -212,6 +212,7 @@ impl Control {
     pub fn open_popup(&self) {}
     pub fn open_popup_at(&self, _x: i32, _y: i32) {}
     pub fn focus(&self) {}
+    pub fn has_focus(&self) -> bool { false }
     pub fn bring_to_front(&self) {}
     pub fn remove(&self) {}
     pub fn on_event_raw(&self, _event_type: u32, _cb: Callback, _userdata: u64) {}

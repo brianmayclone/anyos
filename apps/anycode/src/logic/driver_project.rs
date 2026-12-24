@@ -75,8 +75,9 @@ NAME := @NAME@
 KERNEL ?= $(shell cat sdk/commit 2>/dev/null)
 SOURCES := https://github.com/brianmayclone/anyos.git
 
-# -Og keeps every step visible for the debugger. Use -O2 for the finished driver.
-OPTIMIZE ?= -Og
+# -Og keeps every step visible for the debugger, release is for the finished driver.
+PROFILE ?= debug
+OPTIMIZE := $(if $(filter release,$(PROFILE)),-O2,-Og)
 
 CFLAGS := -std=gnu11 $(OPTIMIZE) -g -Wall -Wextra -ffreestanding -fno-pic -mno-red-zone \
 	-mgeneral-regs-only -mcmodel=kernel -fno-stack-protector \
@@ -91,7 +92,15 @@ all: build/$(NAME).mod $(if $(wildcard test/*.c),build/$(NAME)-test)
 build/$(NAME).mod: $(OBJECTS)
 	ld -r -d $^ -o $@
 
-build/%.o: src/%.c Makefile sdk/commit
+# Everything is built again after a change between debug and release.
+ifneq ($(PROFILE),$(shell cat build/profile 2>/dev/null))
+.PHONY: build/profile
+endif
+build/profile:
+	@mkdir -p build
+	@echo $(PROFILE) > $@
+
+build/%.o: src/%.c Makefile sdk/commit build/profile
 	@mkdir -p build
 	gcc $(CFLAGS) -MMD -c $< -o $@
 

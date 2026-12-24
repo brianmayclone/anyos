@@ -747,7 +747,12 @@ fn arrive() {
         if frame.level != view.frame {
             session.engine.select_frame(frame.level);
         }
+        // Who types there would go on writing in the source text.
+        let typing = [&s.output.debug_input, &s.run_panel.watch_input].into_iter().find(|field| field.has_focus());
         open(&frame.file_path, frame.line);
+        if let Some(field) = typing {
+            field.focus();
+        }
     }
 }
 

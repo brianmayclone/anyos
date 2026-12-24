@@ -211,7 +211,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 return Some("The driver tools are missing. Choose Build > Install Tools.");
             }
             let kernel = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
-            add(Build, "Build", "make", &format!("KERNEL={kernel}"));
+            add(Build, "Build", "make", &format!("KERNEL={kernel} PROFILE={}", if release { "release" } else { "debug" }));
             add(Clean, "Clean", "make", "clean");
             let name = project.driver.as_deref().unwrap_or_default();
             if driver_project::can_test() {

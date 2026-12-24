@@ -369,6 +369,8 @@ pub struct Gdb {
     stop: u32,
     placed: Vec<Placed>,
     wanted: Vec<Breakpoint>,
+    /// The condition of the breakpoint that comes next could not be checked.
+    unknown: bool,
     /// Stopped only to change breakpoints, goes on by itself.
     silent: bool,
     open: Vec<String>,
@@ -467,6 +469,7 @@ impl Gdb {
             stop: 0,
             placed: Vec::new(),
             wanted: breakpoints.to_vec(),
+            unknown: false,
             silent: false,
             open: Vec::new(),
             before: Vec::new(),
@@ -762,6 +765,10 @@ impl Gdb {
                 // The echo of commands and the chatter at the start stay hidden.
                 if self.pending.iter().any(|p| matches!(p.2, Ask::Console)) && kind == b'~' {
                     events.push(Event::Console(text));
+                } else if text.starts_with("Error in testing") {
+                    // GDB stops then, whatever the condition would say.
+                    self.unknown = true;
+                    events.push(Event::Console(text));
                 }
             }
             b'^' | b'*' | b'=' => {
@@ -1024,6 +1031,7 @@ impl Gdb {
             return;
         }
         let reason = answer.text("reason");
+        let unknown = core::mem::take(&mut self.unknown);
         if reason.starts_with("exited") {
             self.state = State::Ended;
             // The exit code is written in octal.
@@ -1053,6 +1061,7 @@ impl Gdb {
         self.frame = 0;
         self.frames = answer.get("frame").map(|f| self.read_frame(f)).into_iter().collect();
         let text = match reason {
+            "breakpoint-hit" if unknown => String::from("The condition cannot be checked here"),
             "breakpoint-hit" => String::from("Breakpoint"),
             "end-stepping-range" | "location-reached" => String::from("Step"),
             "function-finished" => String::from("Function finished"),
@@ -1505,6 +1514,15 @@ mod tests {
                 let _ = self.child.kill();
                 let _ = self.child.wait();
             }
+        }
+
+        #[test]
+        fn a_condition_that_fails_is_named() {
+            let first = at("int sum = 0;", "*(int *)0 == 1");
+            let Some(mut s) = Session::new("condition", &[first]) else { return };
+            s.stop("The condition cannot be checked here");
+            assert!(s.gdb.step_over());
+            s.stop("Step");
         }
 
         #[test]

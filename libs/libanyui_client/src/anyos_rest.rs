@@ -425,6 +425,7 @@ struct AnyuiLib {
     set_blur_behind: extern "C" fn(u32, u32),
     // Focus management
     set_focus: extern "C" fn(u32),
+    has_focus: extern "C" fn(u32) -> u32,
     // Z-order
     bring_to_front: extern "C" fn(u32),
     set_tab_index: extern "C" fn(u32, u32),
@@ -855,6 +856,7 @@ pub fn init() -> bool {
             set_blur_behind: resolve(&handle, "anyui_set_blur_behind"),
             // Focus management
             set_focus: resolve(&handle, "anyui_set_focus"),
+            has_focus: resolve(&handle, "anyui_has_focus"),
             bring_to_front: resolve(&handle, "anyui_bring_to_front"),
             set_tab_index: resolve(&handle, "anyui_set_tab_index"),
             // Screen size
@@ -1465,6 +1467,11 @@ impl Control {
     /// Programmatically set keyboard focus to this control.
     pub fn focus(&self) {
         (lib().set_focus)(self.id);
+    }
+
+    /// Whether this control gets the keys of its window.
+    pub fn has_focus(&self) -> bool {
+        (lib().has_focus)(self.id) != 0
     }
 
     /// Set the tab focus order index. Controls with lower tab_index get focus

@@ -524,6 +524,8 @@ impl RunPanel {
         } else if variable.value.is_empty() && variable.parts {
             // A group of variables.
             variable.name.clone()
+        } else if variable.value == "<optimized out>" {
+            format!("{}  {}", variable.name, t("optimized away"))
         } else {
             format!("{} = {}", variable.name, variable.value)
         };
@@ -606,19 +608,21 @@ fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: us
     let tc = ui::theme::colors();
     let b = &debug.breakpoints[index];
     let mut label = format!("{}:{}", path::basename(&b.file_path), b.line + 1);
-    if !b.condition.is_empty() {
-        label.push_str("  ");
-        label.push_str(&b.condition);
-    }
     let outcome = debug.outcome(b);
     let note = match &outcome {
-        Outcome::Failed(_) => anyos_std::i18n::t("not possible here"),
-        Outcome::Waiting if b.enabled => anyos_std::i18n::t("code not loaded"),
-        _ => "",
+        Outcome::Failed(_) => String::from(anyos_std::i18n::t("not possible here")),
+        Outcome::Waiting if b.enabled => String::from(anyos_std::i18n::t("code not loaded")),
+        // The compiler left no code for the chosen line.
+        Outcome::Set(line) if *line != b.line => anyos_std::i18n::tf("stops at line {}", &[&(line + 1)]),
+        _ => String::new(),
     };
     if !note.is_empty() {
         label.push_str("  ");
-        label.push_str(note);
+        label.push_str(&note);
+    }
+    if !b.condition.is_empty() {
+        label.push_str("  ");
+        label.push_str(&b.condition);
     }
     let node = if parent == u32::MAX { tree.add_root(&label) } else { tree.add_child(parent, &label) };
     let active = b.enabled && matches!(outcome, Outcome::Set(_));

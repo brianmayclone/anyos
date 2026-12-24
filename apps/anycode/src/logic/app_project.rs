@@ -67,6 +67,7 @@ debug = "full"
 
 [profile.release]
 panic = "abort"
+debug = "full"
 "#;
 
 const CONFIG: &str = r#"[build]

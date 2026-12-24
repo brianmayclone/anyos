@@ -630,6 +630,12 @@ impl TextEditor {
     }
 
     /// Scroll the view so that the given line is visible (centered if possible).
+    fn cursor_in_view(&self) -> bool {
+        let line_h = self.line_height as i32;
+        let top = self.visible_index_for_row(self.cursor_row) as i32 * line_h - self.scroll_y;
+        top >= 0 && top + line_h <= self.base.h as i32 - 2
+    }
+
     pub fn ensure_line_visible(&mut self, line: u32) {
         let row = line as usize;
         if row >= self.lines.len() {
@@ -1210,6 +1216,23 @@ impl Control for TextEditor {
 
     fn accepts_focus(&self) -> bool {
         true
+    }
+
+    fn set_size(&mut self, w: u32, h: u32) {
+        let seen = self.cursor_in_view();
+        let b = &mut self.base;
+        if (b.w, b.h) == (w, h) {
+            return;
+        }
+        if !b.dirty {
+            (b.prev_w, b.prev_h) = (b.w, b.h);
+        }
+        (b.w, b.h) = (w, h);
+        b.mark_dirty();
+        // A panel that opens below must not cover the line in use.
+        if seen {
+            self.ensure_line_visible(self.cursor_row as u32);
+        }
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {

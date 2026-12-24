@@ -44,6 +44,7 @@ rustflags = ["-Cforce-frame-pointers=yes", "-Awarnings"]
 build-std = ["core", "alloc"]
 build-std-features = ["compiler-builtins-mem"]
 json-target-spec = true
+profile-rustflags = true
 
 [future-incompat-report]
 frequency = "never"
@@ -52,13 +53,20 @@ frequency = "never"
 ANYOS_AP_TRAMPOLINE = { value = "build/ap_trampoline.bin", relative = true }
 
 # Less optimization shows more variables in the debugger. A kernel stack is
-# too small for a build without any.
+# too small for a build without any. Functions stay separate, because a
+# breakpoint would miss the copies of one within others.
 [profile.dev]
 opt-level = 1
 debug = "full"
+rustflags = ["-Zinline-mir=no", "-Cllvm-args=-inline-threshold=-10000"]
 
 [profile.dev.package."*"]
 opt-level = 2
+rustflags = []
+
+# As the kernel of anyOS itself, but the debugger and crashes show lines.
+[profile.release]
+debug = "full"
 "#;
 
 const MAKEFILE: &str = r#"# anyOS kernel for x86-64
