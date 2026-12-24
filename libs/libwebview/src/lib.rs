@@ -1425,6 +1425,13 @@ impl WebView {
         self.images.take_evicted_misses()
     }
 
+    /// Give back the decoded pictures of a page nobody sees. Those needed
+    /// again are reported by [`Self::take_evicted_image_misses`]. Returns the
+    /// number of bytes.
+    pub fn release_pictures(&mut self) -> usize {
+        self.images.release()
+    }
+
     /// Returns true when loading `src` can change geometry and therefore needs
     /// a full relayout instead of a paint-only refresh.
     ///

@@ -304,6 +304,8 @@ pub(crate) fn switch_tab(idx: usize) {
     }
     if st.active_tab != idx { crate::devtools::detach(); }
     st.active_tab = idx;
+    // Its pictures may have made room for those of other tabs.
+    crate::resources::requeue_evicted_images(idx);
     update_devtools();
     if crate::active_tab_has_viewport_size_mismatch() {
         crate::schedule_active_webview_resize(0);

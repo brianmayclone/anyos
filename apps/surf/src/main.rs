@@ -85,6 +85,7 @@ mod script_order;
 mod stylesheet_loads;
 mod tab;
 mod mailbox;
+mod memory;
 mod media;
 mod timer;
 mod tls;
@@ -1868,6 +1869,9 @@ fn drain_results_from_mailboxes() -> Vec<net_worker::FetchResult> {
             );
             all_results.append(&mut tab_results);
         }
+    }
+    if !all_results.is_empty() {
+        memory::relieve();
     }
     all_results
 }

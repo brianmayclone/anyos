@@ -284,6 +284,21 @@ impl ImageCache {
         self.evicted_misses.borrow_mut().clear();
     }
 
+    /// Give back the pixels of all pictures that can be fetched again. Their
+    /// sizes stay, so nothing moves on the page.
+    pub(crate) fn release(&mut self) -> usize {
+        let before = self.total_bytes;
+        for entry in &mut self.entries {
+            if entry.src.starts_with("__") || !entry.has_pixels() {
+                continue;
+            }
+            self.total_bytes -= entry.byte_size();
+            entry.scaled_rows.get_mut().take();
+            entry.pixels = Vec::new();
+        }
+        before - self.total_bytes
+    }
+
     fn trim_to(&mut self, target: usize, limit: usize, visible: &BTreeSet<&str>) {
         // Rank once per trim. Background loads can be newer than the photo
         // on screen, even when it has not moved for several seconds.
@@ -330,6 +345,23 @@ mod prepared_image_tests {
         assert_eq!(cache.take_evicted_misses(), ["later"]);
         cache.trim_to(8, 16, &BTreeSet::from(["visible"]));
         assert_eq!(cache.total_bytes, 0);
+    }
+
+    #[test]
+    fn released_pictures_keep_their_size_and_are_asked_for_again() {
+        let mut cache = ImageCache::new();
+        cache.add("photo.jpg".into(), alloc::vec![1; 8], 4, 2);
+        cache.add("__svg_7__".into(), alloc::vec![2; 4], 2, 2);
+        assert_eq!(cache.release(), 32);
+        assert_eq!(cache.release(), 0);
+        assert_eq!(cache.total_bytes, 16);
+        assert!(cache.has_pixels_for("__svg_7__"));
+        assert_eq!(cache.sizes()[0], ("photo.jpg".into(), 4, 2, false));
+        assert!(cache.take_evicted_misses().is_empty());
+        cache.get_ref("photo.jpg");
+        assert_eq!(cache.take_evicted_misses(), ["photo.jpg"]);
+        cache.add("photo.jpg".into(), alloc::vec![1; 8], 4, 2);
+        assert_eq!(cache.total_bytes, 48);
     }
 
     #[test]
