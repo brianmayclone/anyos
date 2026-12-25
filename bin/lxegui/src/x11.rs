@@ -24,6 +24,7 @@ mod software;
 mod present;
 mod protocol;
 pub(crate) mod shared;
+mod size;
 use core::cell::{Cell, RefCell};
 use drawable::{value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
@@ -154,6 +155,7 @@ struct View {
     canvas: ui::Canvas,
     inputs: Events,
     locked: Rc<Cell<bool>>,
+    changes: size::Changes,
 }
 
 impl View {
@@ -337,7 +339,10 @@ impl Display {
         let title = self.state.caption(xid, &self.application);
         let (cw, ch) = self.display_size(xid, w, h);
         let (lw, lh) = self.desktop.logical(cw, ch);
-        let mut flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE;
+        let resizable = !surface.override_redirect && self.state.resizable(xid);
+        let mut flags = if resizable { 0 } else {
+            ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE
+        };
         // Override-redirect windows include tooltips and completion lists.
         // Mapping one must not take the keyboard away from the editor.
         let (x, y) = if surface.override_redirect {
@@ -486,6 +491,13 @@ impl Display {
             win.on_fullscreen_exit(move |_| exit.set(Some(false)));
             win.set_fullscreen_capable(self.state.fullscreen(xid));
         }
+        let changes = size::Changes::default();
+        if resizable {
+            let resized = changes.resized.clone();
+            win.on_resize(move |_| resized.set(true));
+            let maximized = changes.maximized.clone();
+            win.on_maximized(move |on| maximized.set(Some(on)));
+        }
         self.views.insert(
             xid,
             View {
@@ -498,6 +510,7 @@ impl Display {
                 canvas,
                 inputs,
                 locked,
+                changes,
             },
         );
         if !surface.override_redirect {
@@ -622,6 +635,7 @@ impl Display {
         }) {
             self.fullscreen_event(fd, xid, entered)?;
         }
+        self.window_changes(fd)?;
         for (&xid, item) in &self.tray {
             let surface = self.tree.get(xid)?;
             let center = (surface.w as i32 / 2, surface.h as i32 / 2);

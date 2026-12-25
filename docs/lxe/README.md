@@ -163,6 +163,14 @@ changed root properties. Applications that cache the initial geometry or ignore
 Xft and XSETTINGS may require a restart or their own scale setting. There is
 no per-monitor XRandR emulation. See the [DPI tests](../../tests/compat/README.md#dpi).
 
+### Window size
+
+Windows of Linux programs can be resized with the mouse and maximized with the
+green button. The limits in `WM_NORMAL_HINTS` apply: a window with a fixed size
+has no green button. While the edge is dragged, a program gets at most 20 new
+sizes per second. The [test](../../tests/compat/linux_resize.py) also covers a
+program that draws slowly.
+
 ### Qt desktop integration
 
 When installing Qt GUI applications that use Qt D-Bus, LXE includes the

@@ -1299,6 +1299,11 @@ impl State {
         })
     }
 
+    /// The value of a property with 32-bit items
+    pub(super) fn property(&self, xid: u32, atom: u32) -> Option<&[u8]> {
+        self.properties.get(&(xid, atom)).filter(|p| p.format == 32).map(|p| p.bytes.as_slice())
+    }
+
     pub(super) fn publish_state(&mut self, xid: u32, atom: u32, bytes: Vec<u8>) {
         self.properties.insert((xid, atom), Property { kind: 4, format: 32, bytes });
     }
