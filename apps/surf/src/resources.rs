@@ -1667,6 +1667,7 @@ pub(crate) fn queue_inline_svgs(
 
     let mut batch = libwebview::inline_svg::RasterBatch::default();
     let mut reused = 0u32;
+    let mut wait = false;
     let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
     for (node_id, node) in dom.nodes.iter().enumerate() {
         if let libwebview::dom::NodeType::Element {
@@ -1687,6 +1688,7 @@ pub(crate) fn queue_inline_svgs(
             let inner = local.prepare(node_id, inner);
             let raw = reconstruct_inline_svg(attrs, &inner);
             let color = webview.resolved_style_ref(node_id).map(|style| style.color);
+            wait |= color.is_none() || raw.contains("<text");
             let target = raster_target(webview, node_id);
             let revision = if raw.contains("<use") {
                 crate::state().tabs[tab_index].svg_sprites.revision()
@@ -1735,6 +1737,7 @@ pub(crate) fn queue_inline_svgs(
         }
     }
 
+    crate::state().tabs[tab_index].inline_svgs_wait = wait;
     let sprite_count = sprite_urls.len();
     queue_svg_sprite_fetches(tab_index, sprite_urls);
 

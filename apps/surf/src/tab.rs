@@ -615,6 +615,9 @@ pub(crate) struct TabState {
     /// after the next layout refreshes the computed-style cache.
     pub(crate) css_background_scan_pending: bool,
     /// Fingerprints of inline SVGs already rasterised for this document.
+    /// Inline drawings were made before their styles were known, or have text,
+    /// whose fonts may still arrive: look again after the next layout.
+    pub(crate) inline_svgs_wait: bool,
     pub(crate) inline_svg_cache: alloc::collections::BTreeMap<usize, InlineSvgCacheEntry>,
     pub(crate) svg_sprites: crate::svg_sprites::SpriteStore,
     /// Number of JS console lines already mirrored to Surf's system log.
@@ -677,6 +680,7 @@ impl TabState {
             deferred_images_inflight: 0,
             stylesheet_links: Default::default(),
             css_background_scan_pending: false,
+            inline_svgs_wait: false,
             inline_svg_cache: alloc::collections::BTreeMap::new(),
             svg_sprites: Default::default(),
             js_console_logged_len: 0,

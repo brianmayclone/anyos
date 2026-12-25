@@ -2372,6 +2372,14 @@ fn flush_relayout_for_tab(tab_idx: usize) {
         RenderWork::Paint => st.tabs[tab_idx].webview.repaint_from_cached_layout(),
         RenderWork::None => {}
     }
+    if work == RenderWork::Layout && st.tabs[tab_idx].inline_svgs_wait {
+        if let Some(base_url) = st.tabs[tab_idx].current_url.clone() {
+            // Unchanged drawings stay, so this ends once all is known.
+            if resources::queue_inline_svgs(&st.tabs[tab_idx].webview, &base_url, tab_idx) {
+                request_layout_refresh(tab_idx);
+            }
+        }
+    }
     if work == RenderWork::Layout && st.tabs[tab_idx].css_background_scan_pending {
         st.tabs[tab_idx].css_background_scan_pending = false;
         if let Some(base_url) = st.tabs[tab_idx].current_url.clone() {
