@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use alloc::collections::BTreeMap;
 use alloc::string::ToString;
 
+use crate::color::parse_color;
 use crate::types::*;
 use crate::xml::{Token, Attr, tokenize};
 
@@ -46,6 +47,7 @@ struct Parser {
     stack: Vec<GroupFrame>,
     // Accumulated defs
     defs: BTreeMap<String, Def>,
+    stencils: BTreeMap<String, Stencil>,
     // Root <svg> dimensions
     width: f32,
     height: f32,
@@ -77,6 +79,8 @@ struct GroupFrame {
     is_defs_container: bool,
     /// Of an `<svg>` inside another: size and view box of the outer one.
     outer: Option<(f32, f32, Option<[f32; 4]>)>,
+    /// Of a clip path or a mask: its name and what is known without the content.
+    stencil: Option<(String, Stencil)>,
 }
 
 struct CssRule {
@@ -110,6 +114,7 @@ impl Parser {
         Parser {
             stack: Vec::new(),
             defs: BTreeMap::new(),
+            stencils: BTreeMap::new(),
             width: 0.0,
             height: 0.0,
             view_box: None,
@@ -181,6 +186,7 @@ impl Parser {
             style,
             is_defs_container: false,
             outer: None,
+            stencil: None,
         });
         if tag == "symbol" || tag == "svg" {
             // A viewport of the size of its use.
@@ -228,6 +234,7 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         outer: None,
+                        stencil: None,
                     });
                 }
             }
@@ -243,6 +250,7 @@ impl Parser {
                         style,
                         is_defs_container: true,
                         outer: None,
+                        stencil: None,
                     });
                 }
             }
@@ -258,6 +266,7 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         outer: None,
+                        stencil: None,
                     });
                 }
             }
@@ -274,8 +283,14 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         outer: None,
+                        stencil: None,
                     });
                 }
+            }
+
+            "clippath" | "mask" => {
+                self.open_stencil(tag, attrs);
+                if self_closing { self.close_stencil(); }
             }
 
             "style" => {
@@ -416,6 +431,8 @@ impl Parser {
                 self.flush_pending_grad();
             }
 
+            "clippath" | "mask" => self.close_stencil(),
+
             "defs" | "symbol" => {
                 self.in_defs = self.in_defs.saturating_sub(1);
                 // Shapes in it only show where they are used.
@@ -432,6 +449,8 @@ impl Parser {
                         elements: frame.elements,
                         transform: frame.transform,
                         opacity: frame.opacity,
+                        clip: frame.style.clip,
+                        mask: frame.style.mask,
                     });
                 }
             }
@@ -447,7 +466,66 @@ impl Parser {
         }
     }
 
-    fn push_element(&mut self, el: Element) {
+    fn open_stencil(&mut self, tag: &str, attrs: &[Attr]) {
+        let mut style = self.resolve_style(tag, attrs);
+        // Its own opacity does not count.
+        style.opacity = 1.0;
+        let in_box = |name: &str, default: bool| match attr_str(attrs, name).as_deref() {
+            Some("objectBoundingBox") => true,
+            Some("userSpaceOnUse") => false,
+            _ => default,
+        };
+        let mask = tag == "mask";
+        let region = mask.then(|| {
+            let shares = in_box("maskunits", true);
+            let mut area = [-0.1, -0.1, 1.2, 1.2];
+            if !shares {
+                let (w, h) = self.viewport_size();
+                area = [-0.1 * w, -0.1 * h, 1.2 * w, 1.2 * h];
+            }
+            for (place, name) in area.iter_mut().zip(["x", "y", "width", "height"]) {
+                let given = if shares { attr_pct_or_f32(attrs, name) } else { self.length(attrs, name) };
+                *place = given.unwrap_or(*place);
+            }
+            let kind = attr_str(attrs, "style").and_then(|text| parse_style_str(&text).remove("mask-type"))
+                .or_else(|| attr_str(attrs, "mask-type"));
+            MaskRegion { area, in_box: shares, luminance: kind.as_deref() != Some("alpha") }
+        });
+        let stencil = Stencil {
+            elements: Vec::new(),
+            in_box: in_box(if mask { "maskcontentunits" } else { "clippathunits" }, false),
+            transform: if mask { Transform::identity() } else { parse_transform_attr(attrs) },
+            clip: style.clip.take(),
+            mask: style.mask.take(),
+            region,
+        };
+        self.stack.push(GroupFrame {
+            elements: Vec::new(),
+            transform: Transform::identity(),
+            opacity: 1.0,
+            style,
+            is_defs_container: true,
+            outer: None,
+            stencil: Some((attr_str(attrs, "id").unwrap_or_default(), stencil)),
+        });
+    }
+
+    fn close_stencil(&mut self) {
+        if !self.stack.last().is_some_and(|frame| frame.stencil.is_some()) { return; }
+        if let Some(GroupFrame { elements, stencil: Some((id, stencil)), .. }) = self.stack.pop() {
+            self.stencils.entry(id).or_insert(Stencil { elements, ..stencil });
+        }
+    }
+
+    fn push_element(&mut self, mut el: Element) {
+        // A shape that is cut becomes a group, which has its coordinate system.
+        if let Some((style, transform)) = el.look() {
+            let (clip, mask) = (style.clip.take(), style.mask.take());
+            if clip.is_some() || mask.is_some() {
+                let transform = core::mem::replace(transform, Transform::identity());
+                el = Element::Group { elements: alloc::vec![el], transform, opacity: 1.0, clip, mask };
+            }
+        }
         if let Some(frame) = self.stack.last_mut() {
             frame.elements.push(el);
         }
@@ -523,6 +601,7 @@ impl Parser {
             fit: self.fit,
             elements,
             defs: self.defs,
+            stencils: self.stencils,
         })
     }
 
@@ -568,6 +647,7 @@ impl Parser {
             style,
             is_defs_container: false,
             outer: Some(outer),
+            stencil: None,
         });
         (self.width, self.height, self.view_box) = (w, h, view_box);
     }
@@ -586,6 +666,8 @@ impl Parser {
             elements: frame.elements,
             transform: frame.transform,
             opacity: frame.opacity,
+            clip: frame.style.clip,
+            mask: frame.style.mask,
         });
     }
 
@@ -707,6 +789,8 @@ impl Parser {
         let mut style = self.current_style();
         // Counts for a group as a whole and is not inherited.
         style.opacity = 1.0;
+        style.clip = None;
+        style.mask = None;
         self.apply_css_rules(tag, attrs, &mut style);
         apply_presentation_attrs(attrs, &mut style);
         if let Some(style_str) = attr_str(attrs, "style") {
@@ -965,7 +1049,15 @@ fn apply_one_prop(key: &str, val: &str, s: &mut Style) {
         "fill-rule" => {
             s.fill_rule = if val == "evenodd" { FillRule::EvenOdd } else { FillRule::NonZero };
         }
+        "clip-rule" => {
+            s.clip_rule = if val == "evenodd" { FillRule::EvenOdd } else { FillRule::NonZero };
+        }
+        "clip-path" => { s.clip = reference(val).map(String::from); }
+        "mask" => { s.mask = reference(val).map(String::from); }
         "stroke" => { s.stroke = parse_paint(val); }
+        "stroke-miterlimit" => { s.stroke_miterlimit = val.parse().ok().filter(|&v| v >= 1.0).unwrap_or(s.stroke_miterlimit); }
+        "stroke-dashoffset" => { s.stroke_dashoffset = parse_length_px(val).unwrap_or(s.stroke_dashoffset); }
+        "stroke-dasharray" => { s.stroke_dash = parse_dashes(val); }
         "stroke-width" => { s.stroke_width = parse_length_px(val).unwrap_or(s.stroke_width); }
         "stroke-opacity" => { s.stroke_opacity = clamp01(val.parse().unwrap_or(s.stroke_opacity)); }
         "stroke-linecap" => {
@@ -1004,117 +1096,38 @@ pub fn parse_style_str(style: &str) -> BTreeMap<String, String> {
     map
 }
 
+/// The name in `url(#name)`, with or without quotes.
+fn reference(s: &str) -> Option<&str> {
+    let (inner, _) = s.trim().strip_prefix("url(")?.split_once(')')?;
+    inner.trim().trim_matches(['"', '\'']).strip_prefix('#')
+}
+
+/// Dashes and gaps by turns. An invalid list and one of zeros are a solid line.
+fn parse_dashes(s: &str) -> Vec<f32> {
+    let mut dashes = Vec::new();
+    for word in s.split([',', ' ', '\t', '\n']).filter(|word| !word.is_empty()) {
+        match parse_length_px(word) {
+            Some(length) if length >= 0.0 => dashes.push(length),
+            _ => return Vec::new(),
+        }
+    }
+    if dashes.iter().all(|&length| length == 0.0) { return Vec::new(); }
+    // An odd list is taken twice.
+    if dashes.len() % 2 == 1 { dashes.extend_from_within(..); }
+    dashes
+}
+
 /// Parse a paint value: `none`, `#rrggbb`, `rgb(...)`, named colour, `url(#id)`.
 pub fn parse_paint(s: &str) -> Paint {
     let s = s.trim();
     if s == "none" || s.is_empty() { return Paint::None; }
-    if let Some(id) = s.strip_prefix("url(#")
-        .and_then(|r| r.strip_suffix(')'))
-    {
+    if let Some(id) = reference(s) {
         return Paint::Url(String::from(id));
     }
     if let Some(color) = parse_color(s) {
         return Paint::Color(color);
     }
     Paint::None
-}
-
-/// Parse a CSS colour to ARGB8888.
-pub fn parse_color(s: &str) -> Option<u32> {
-    let s = s.trim();
-    if let Some(hex) = s.strip_prefix('#') {
-        return parse_hex_color(hex);
-    }
-    if let Some(inner) = s.strip_prefix("rgb(").and_then(|r| r.strip_suffix(')')) {
-        return parse_rgb_color(inner, false);
-    }
-    if let Some(inner) = s.strip_prefix("rgba(").and_then(|r| r.strip_suffix(')')) {
-        return parse_rgb_color(inner, true);
-    }
-    // Named colours (CSS4 extended subset)
-    named_color(s)
-}
-
-fn parse_hex_color(hex: &str) -> Option<u32> {
-    match hex.len() {
-        3 => {
-            let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            Some(0xFF000000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-        }
-        4 => {
-            let a = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
-            let r = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
-            let g = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
-            let b = u8::from_str_radix(&hex[3..4], 16).ok()? * 17;
-            Some(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-        }
-        6 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            Some(0xFF000000 | ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-        }
-        8 => {
-            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
-            Some(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-        }
-        _ => None,
-    }
-}
-
-fn parse_rgb_color(inner: &str, has_alpha: bool) -> Option<u32> {
-    let parts: Vec<&str> = inner.split(',').collect();
-    if parts.len() < 3 { return None; }
-    let parse_ch = |s: &str| -> u8 {
-        let s = s.trim();
-        if s.ends_with('%') {
-            let pct: f32 = s[..s.len()-1].parse().unwrap_or(0.0);
-            (pct * 2.55) as u8
-        } else {
-            s.parse::<f32>().unwrap_or(0.0) as u8
-        }
-    };
-    let r = parse_ch(parts[0]);
-    let g = parse_ch(parts[1]);
-    let b = parse_ch(parts[2]);
-    let a = if has_alpha && parts.len() >= 4 {
-        (clamp01(parts[3].trim().parse::<f32>().unwrap_or(1.0)) * 255.0) as u8
-    } else { 255 };
-    Some(((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | b as u32)
-}
-
-fn named_color(name: &str) -> Option<u32> {
-    // Most common SVG named colours
-    Some(match name {
-        "black"   => 0xFF000000, "white"   => 0xFFFFFFFF,
-        "red"     => 0xFFFF0000, "green"   => 0xFF008000,
-        "blue"    => 0xFF0000FF, "yellow"  => 0xFFFFFF00,
-        "cyan"    | "aqua"    => 0xFF00FFFF,
-        "magenta" | "fuchsia" => 0xFFFF00FF,
-        "orange"  => 0xFFFFA500, "purple"  => 0xFF800080,
-        "pink"    => 0xFFFFC0CB, "brown"   => 0xFFA52A2A,
-        "gray"    | "grey"    => 0xFF808080,
-        "darkgray"| "darkgrey"=> 0xFFA9A9A9,
-        "lightgray"|"lightgrey"=>0xFFD3D3D3,
-        "silver"  => 0xFFC0C0C0, "maroon"  => 0xFF800000,
-        "navy"    => 0xFF000080, "teal"    => 0xFF008080,
-        "olive"   => 0xFF808000, "lime"    => 0xFF00FF00,
-        "darkred" => 0xFF8B0000, "darkblue"=> 0xFF00008B,
-        "darkgreen"=>0xFF006400, "darkgoldenrod"=>0xFFB8860B,
-        "skyblue" => 0xFF87CEEB, "steelblue"=>0xFF4682B4,
-        "coral"   => 0xFFFF7F50, "salmon"  => 0xFFFA8072,
-        "gold"    => 0xFFFFD700, "khaki"   => 0xFFF0E68C,
-        "lavender"=> 0xFFE6E6FA, "beige"   => 0xFFF5F5DC,
-        "ivory"   => 0xFFFFFFF0, "azure"   => 0xFFF0FFFF,
-        "wheat"   => 0xFFF5DEB3, "tan"     => 0xFFD2B48C,
-        "transparent" => 0x00000000,
-        _ => return None,
-    })
 }
 
 // ── Transform parsing ────────────────────────────────────────────────

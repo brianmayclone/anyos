@@ -53,7 +53,10 @@ pub fn render(
         width: out_w,
         height: out_h,
         defs: &doc.defs,
+        stencils: &doc.stencils,
         scale,
+        silhouette: false,
+        depth: 0,
     };
 
     for el in &doc.elements {
@@ -63,255 +66,194 @@ pub fn render(
 
 // ── Render context ───────────────────────────────────────────────────
 
-struct RenderCtx<'a> {
-    pixels: &'a mut [u32],
-    width:  u32,
-    height: u32,
-    defs:   &'a BTreeMap<String, Def>,
-    /// Current effective SVG→pixel scale (used for stroke width and arc detail).
-    scale:  f32,
+pub(crate) struct RenderCtx<'a> {
+    pub pixels: &'a mut [u32],
+    pub width:  u32,
+    pub height: u32,
+    pub defs:   &'a BTreeMap<String, Def>,
+    pub stencils: &'a BTreeMap<String, Stencil>,
+    /// Current effective SVG→pixel scale (used for arc detail).
+    pub scale:  f32,
+    /// Only the outlines count, inside a clip path.
+    pub silhouette: bool,
+    pub depth: u32,
 }
 
 impl<'a> RenderCtx<'a> {
     // ── Element dispatch ─────────────────────────────────────────────
 
-    fn draw_element(&mut self, el: &Element, parent_xform: &Transform, parent_opacity: f32) {
+    pub fn draw_element(&mut self, el: &Element, parent_xform: &Transform, parent_opacity: f32) {
         // Each local transform runs in its own coordinate system, before
         // the enclosing group's matrix and the root viewBox mapping.
-        match el {
-            Element::Group { elements, transform, opacity } => {
-                let xform = parent_xform.concat(transform);
-                let op = opacity * parent_opacity;
-                for child in elements {
-                    self.draw_element(child, &xform, op);
-                }
-            }
-
-            Element::Path { cmds, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let polys = path::flatten(cmds, &xform, self.scale);
-                self.fill(&polys, style, &xform, effective_op);
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Rect { x, y, w, h, rx, ry, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let polys = vec![path::rect_to_poly(*x, *y, *w, *h, *rx, *ry, &xform)];
-                self.fill(&polys, style, &xform, effective_op);
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Circle { cx, cy, r, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let pts = path::circle_to_poly(*cx, *cy, *r, &xform, self.scale);
-                let polys = vec![pts];
-                self.fill(&polys, style, &xform, effective_op);
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Ellipse { cx, cy, rx, ry, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let pts = path::ellipse_to_poly(*cx, *cy, *rx, *ry, &xform, self.scale);
-                let polys = vec![pts];
-                self.fill(&polys, style, &xform, effective_op);
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Line { x1, y1, x2, y2, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let (ax, ay) = xform.apply(*x1, *y1);
-                let (bx, by) = xform.apply(*x2, *y2);
-                let polys = vec![vec![(ax, ay), (bx, by)]];
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Polyline { pts, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
-                    let (tx,ty) = xform.apply(*px, *py);
-                    (tx, ty)
-                }).collect();
-                let polys = vec![scaled];
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
-
-            Element::Polygon { pts, style, transform } => {
-                if !style.display { return; }
-                let xform = parent_xform.concat(transform);
-                let effective_op = style.opacity * parent_opacity;
-                let mut scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
-                    let (tx,ty) = xform.apply(*px, *py);
-                    (tx, ty)
-                }).collect();
-                // Close polygon
-                if let (Some(first), Some(last)) = (scaled.first().copied(), scaled.last().copied()) {
-                    if (first.0 - last.0).abs() > 0.5 || (first.1 - last.1).abs() > 0.5 {
-                        scaled.push(first);
-                    }
-                }
-                let polys = vec![scaled];
-                self.fill(&polys, style, &xform, effective_op);
-                self.stroke_polys(&polys, style, &xform, effective_op);
-            }
+        if let Element::Group { elements, transform, opacity, clip, mask } = el {
+            let xform = parent_xform.concat(transform);
+            return self.draw_group(elements, &xform, opacity * parent_opacity, clip.as_deref(), mask.as_deref());
         }
+        let Some((lines, xform, style)) = shape_lines(el, parent_xform) else { return };
+        let opacity = style.opacity * parent_opacity;
+        if !matches!(el, Element::Line { .. }) {
+            self.fill(&lines, style, &xform, opacity);
+        }
+        self.stroke(&lines, style, &xform, opacity);
     }
 
     // ── Fill rasterization ───────────────────────────────────────────
 
     /// Fill the shape using the style's fill paint.
-    fn fill(&mut self, polys: &[Vec<(f32, f32)>], style: &Style, xform: &Transform, opacity: f32) {
+    fn fill(&mut self, lines: &[Vec<(f32, f32)>], style: &Style, xform: &Transform, opacity: f32) {
+        if self.silhouette {
+            return self.fill_polys(lines, style.clip_rule, &Shade::Solid(0xFFFFFFFF), 1.0);
+        }
         let alpha = clamp01(style.fill_opacity * opacity);
         if alpha < 1.0 / 255.0 || matches!(style.fill, Paint::None) { return; }
-        let shade = shade(self.defs, &style.fill, polys, xform);
-        self.fill_polys(polys, style.fill_rule, &shade, alpha);
+        let shade = shade(self.defs, &style.fill, lines, xform);
+        self.fill_polys(lines, style.fill_rule, &shade, alpha);
     }
 
     /// Scanline-fill the given polylines.
     fn fill_polys(&mut self, polys: &[Vec<(f32, f32)>], fill_rule: FillRule, shade: &Shade, alpha: f32) {
-        let bounds = poly_bounds(polys);
-        let w = self.width as i32;
-        let h = self.height as i32;
+        const SAMPLES: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
+        const WEIGHT: f32 = 1.0 / SAMPLES.len() as f32;
 
-        // Determine scanline y range
-        let y_min = (types::libm_floor(bounds.y) as i32).max(0);
-        let y_max = types::libm_ceil(bounds.y + bounds.h) as i32;
-        let y_max = y_max.min(h - 1);
-
-        const AA_SAMPLES: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
-        const AA_WEIGHT: f32 = 1.0 / AA_SAMPLES.len() as f32;
-
-        for y in y_min..=y_max {
-            let mut coverage = vec![0.0_f32; w as usize];
-
-            for sample_y in AA_SAMPLES {
-                let mut crossings: Vec<f32> = Vec::new();
-                let mut winding_crossings: Vec<(f32, i32)> = Vec::new();
-                let yf = y as f32 + sample_y;
-
-                for poly in polys {
-                    if poly.len() < 3 { continue; }
-                    // SVG fills implicitly close every subpath. Keep the
-                    // original point sequence unchanged for stroke joins.
-                    let mut previous = poly[poly.len() - 1];
-                    for &(x1, y1) in poly {
-                        let (x0, y0) = previous;
-                        previous = (x1, y1);
-                        if (y0 <= yf && y1 > yf) || (y1 <= yf && y0 > yf) {
-                            let x = x0 + (yf - y0) * (x1 - x0) / (y1 - y0);
-                            crossings.push(x);
-                            let winding = if y1 > y0 { 1 } else { -1 };
-                            winding_crossings.push((x, winding));
-                        }
-                    }
+        let mut sides: Vec<Side> = Vec::new();
+        for poly in polys.iter().filter(|poly| poly.len() >= 3) {
+            // SVG fills implicitly close every subpath.
+            let mut from = poly[poly.len() - 1];
+            for &to in poly {
+                if from.1 != to.1 && from.1.max(to.1) > 0.0 && from.1.min(to.1) < self.height as f32 {
+                    sides.push(Side::new(from, to));
                 }
+                from = to;
+            }
+        }
+        sides.sort_unstable_by(|a, b| a.top.total_cmp(&b.top));
+        let Some(first) = sides.first() else { return };
 
-                match fill_rule {
-                    FillRule::NonZero => {
-                        if winding_crossings.is_empty() { continue; }
-                        winding_crossings.sort_by(|a, b| {
-                            a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal)
-                        });
-
-                        let mut winding = 0;
-                        let mut span_start: Option<f32> = None;
-
-                        for (x, delta) in winding_crossings {
-                            let before = winding;
-                            winding += delta;
-
-                            if before == 0 && winding != 0 {
-                                span_start = Some(x);
-                            } else if before != 0 && winding == 0 {
-                                if let Some(start) = span_start.take() {
-                                    add_span_coverage(&mut coverage, start, x, AA_WEIGHT);
-                                }
-                            }
-                        }
-                    }
-                    FillRule::EvenOdd => {
-                        if crossings.is_empty() { continue; }
-                        crossings.sort_by(|a, b| {
-                            a.partial_cmp(b).unwrap_or(core::cmp::Ordering::Equal)
-                        });
-
-                        let mut i = 0;
-                        while i + 1 < crossings.len() {
-                            add_span_coverage(&mut coverage, crossings[i], crossings[i + 1], AA_WEIGHT);
-                            i += 2;
-                        }
+        let mut coverage = vec![0.0_f32; self.width as usize];
+        let mut waiting = sides.iter().peekable();
+        let mut active: Vec<&Side> = Vec::new();
+        let mut crossings: Vec<(f32, i32)> = Vec::new();
+        for y in (types::libm_floor(first.top) as i32).max(0)..self.height as i32 {
+            if active.is_empty() && waiting.peek().is_none() { break; }
+            let (mut left, mut right) = (f32::MAX, f32::MIN);
+            for sample in SAMPLES {
+                let at = y as f32 + sample;
+                while let Some(side) = waiting.next_if(|side| side.top <= at) { active.push(side); }
+                active.retain(|side| side.bottom > at);
+                crossings.clear();
+                crossings.extend(active.iter().map(|side| (side.x + (at - side.y) * side.slope, side.winding)));
+                crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                let (Some(&(start, _)), Some(&(end, _))) = (crossings.first(), crossings.last()) else { continue };
+                (left, right) = (left.min(start), right.max(end));
+                let (mut winding, mut start) = (0, 0.0);
+                for &(x, turn) in &crossings {
+                    let before = winding;
+                    winding = match fill_rule {
+                        FillRule::NonZero => winding + turn,
+                        FillRule::EvenOdd => winding ^ 1,
+                    };
+                    if before == 0 {
+                        start = x;
+                    } else if winding == 0 {
+                        add_span_coverage(&mut coverage, start, x, WEIGHT);
                     }
                 }
             }
-
-            self.fill_coverage_row(y as u32, &coverage, shade, alpha);
+            let from = (types::libm_floor(left).max(0.0) as usize).min(coverage.len());
+            let to = (types::libm_ceil(right).max(0.0) as usize).min(coverage.len());
+            if from < to {
+                self.fill_coverage_row(y as u32, from, &coverage[from..to], shade, alpha);
+                coverage[from..to].fill(0.0);
+            }
         }
     }
 
-    fn fill_coverage_row(
-        &mut self,
-        y: u32,
-        coverage: &[f32],
-        shade: &Shade,
-        alpha: f32,
-    ) {
-        let row_off = (y * self.width) as usize;
-        for (x, &coverage) in coverage.iter().enumerate() {
+    fn fill_coverage_row(&mut self, y: u32, from: usize, coverage: &[f32], shade: &Shade, alpha: f32) {
+        let start = y as usize * self.width as usize + from;
+        let pixels = &mut self.pixels[start..start + coverage.len()];
+        for (x, (pixel, &coverage)) in pixels.iter_mut().zip(coverage).enumerate() {
             let coverage = clamp01(coverage);
             if coverage < 1.0 / 255.0 {
                 continue;
             }
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let color = shade.color(px, py);
-            let color = apply_alpha(color, alpha * coverage);
-            let idx = row_off + x;
-            if idx < self.pixels.len() {
-                self.pixels[idx] = alpha_blend(self.pixels[idx], color);
-            }
+            let color = shade.color((from + x) as f32 + 0.5, y as f32 + 0.5);
+            *pixel = alpha_blend(*pixel, apply_alpha(color, alpha * coverage));
         }
     }
 
     // ── Stroke rasterization ─────────────────────────────────────────
 
-    /// Rasterize the stroke of each polyline by generating a thick polygon.
-    fn stroke_polys(
-        &mut self,
-        polys: &[Vec<(f32, f32)>],
-        style: &Style,
-        xform: &Transform,
-        opacity: f32,
-    ) {
+    fn stroke(&mut self, lines: &[Vec<(f32, f32)>], style: &Style, xform: &Transform, opacity: f32) {
         // A line thinner than the sampling is drawn wider and paler.
         const THINNEST: f32 = 0.5;
-        let sw = style.stroke_width * self.scale;
-        let pale = (sw / THINNEST).min(1.0);
-        let sw = sw.max(THINNEST);
-        let total_alpha = clamp01(style.stroke_opacity * opacity) * pale;
-        if !(total_alpha >= 1.0 / 255.0) { return; }
-        if matches!(style.stroke, Paint::None) { return; }
-        let shade = shade(self.defs, &style.stroke, polys, xform);
+        if matches!(style.stroke, Paint::None) || self.silhouette { return; }
+        let scale = path::device_scale(xform);
+        let wide = style.stroke_width * scale;
+        let alpha = clamp01(style.stroke_opacity * opacity) * (wide / THINNEST).min(1.0);
+        if !(alpha >= 1.0 / 255.0) { return; }
+        // The pen moves in the coordinate system of the shape.
+        let Some(own) = own_lines(lines, xform) else { return };
+        let mut outline = crate::stroke::outline(&own, style, wide.max(THINNEST) / scale, scale);
+        for point in outline.iter_mut().flatten() { *point = xform.apply(point.0, point.1); }
+        let shade = shade(self.defs, &style.stroke, lines, xform);
+        self.fill_polys(&outline, FillRule::NonZero, &shade, alpha);
+    }
+}
 
-        for poly in polys {
-            if poly.len() < 2 { continue; }
-            // Expand stroke into a thick polygon via offset
-            let thick = stroke_expand(poly, sw * 0.5, style.stroke_linecap);
-            if thick.len() < 3 { continue; }
+/// One side of a polygon, from its upper end down.
+struct Side {
+    top: f32,
+    bottom: f32,
+    /// A point on it, and the way sideways per row.
+    x: f32,
+    y: f32,
+    slope: f32,
+    winding: i32,
+}
 
-            self.fill_polys(&[thick], FillRule::NonZero, &shade, total_alpha);
+impl Side {
+    fn new(from: (f32, f32), to: (f32, f32)) -> Side {
+        Side {
+            top: from.1.min(to.1), bottom: from.1.max(to.1),
+            x: from.0, y: from.1, slope: (to.0 - from.0) / (to.1 - from.1),
+            winding: if to.1 > from.1 { 1 } else { -1 },
         }
     }
+}
+
+/// The lines of a visible shape in the picture, with the whole transform and
+/// the style.
+pub(crate) fn shape_lines<'e>(el: &'e Element, parent: &Transform) -> Option<(Vec<Vec<(f32, f32)>>, Transform, &'e Style)> {
+    let (style, transform) = match el {
+        Element::Path { style, transform, .. } | Element::Rect { style, transform, .. }
+        | Element::Circle { style, transform, .. } | Element::Ellipse { style, transform, .. }
+        | Element::Line { style, transform, .. } | Element::Polyline { style, transform, .. }
+        | Element::Polygon { style, transform, .. } => (style, transform),
+        Element::Group { .. } => return None,
+    };
+    if !style.display { return None; }
+    let xform = parent.concat(transform);
+    let scale = path::device_scale(&xform);
+    let lines = match el {
+        Element::Path { cmds, .. } => path::flatten(cmds, &xform, scale),
+        Element::Rect { x, y, w, h, rx, ry, .. } => vec![path::rect_to_poly(*x, *y, *w, *h, *rx, *ry, &xform)],
+        Element::Circle { cx, cy, r, .. } => vec![path::circle_to_poly(*cx, *cy, *r, &xform, scale)],
+        Element::Ellipse { cx, cy, rx, ry, .. } => vec![path::ellipse_to_poly(*cx, *cy, *rx, *ry, &xform, scale)],
+        Element::Line { x1, y1, x2, y2, .. } => vec![vec![xform.apply(*x1, *y1), xform.apply(*x2, *y2)]],
+        Element::Polyline { pts, .. } | Element::Polygon { pts, .. } => {
+            let mut line: Vec<(f32, f32)> = pts.iter().map(|&(x, y)| xform.apply(x, y)).collect();
+            if matches!(el, Element::Polygon { .. }) && line.first() != line.last() { line.extend(line.first().copied()); }
+            vec![line]
+        }
+        Element::Group { .. } => return None,
+    };
+    Some((lines, xform, style))
+}
+
+/// Back from the picture to the coordinate system of the shape.
+fn own_lines(lines: &[Vec<(f32, f32)>], xform: &Transform) -> Option<Vec<Vec<(f32, f32)>>> {
+    let back = xform.inverse()?;
+    Some(lines.iter().map(|line| line.iter().map(|&(x, y)| back.apply(x, y)).collect()).collect())
 }
 
 // ── Paint resolution ─────────────────────────────────────────────────
@@ -323,13 +265,8 @@ fn shade<'d>(
     match paint {
         Paint::None => Shade::Solid(0),
         Paint::Color(color) => Shade::Solid(*color),
-        Paint::Url(id) => match (defs.get(id.as_str()), xform.inverse()) {
-            (Some(def), Some(back)) => {
-                let own: Vec<Vec<(f32, f32)>> = polys.iter()
-                    .map(|poly| poly.iter().map(|&(x, y)| back.apply(x, y)).collect())
-                    .collect();
-                Shade::new(def, xform, poly_bounds(&own))
-            }
+        Paint::Url(id) => match (defs.get(id.as_str()), own_lines(polys, xform)) {
+            (Some(def), Some(own)) => Shade::new(def, xform, poly_bounds(&own)),
             (Some(_), None) => Shade::Solid(0),
             (None, _) => Shade::Solid(0xFF808080),
         },
@@ -357,110 +294,10 @@ fn add_span_coverage(coverage: &mut [f32], mut start: f32, mut end: f32, weight:
     }
 }
 
-// ── Stroke expansion ─────────────────────────────────────────────────
-
-/// Build a closed polygon that encloses the stroke of `poly` at half-width `hw`.
-fn stroke_expand(poly: &[(f32, f32)], hw: f32, cap: LineCap) -> Vec<(f32, f32)> {
-    let n = poly.len();
-    if n < 2 { return Vec::new(); }
-
-    let mut left:  Vec<(f32,f32)> = Vec::with_capacity(n + 8);
-    let mut right: Vec<(f32,f32)> = Vec::with_capacity(n + 8);
-
-    for i in 0..n {
-        let (dx, dy) = seg_normal(poly, i);
-        let lx = poly[i].0 + dx * hw;
-        let ly = poly[i].1 + dy * hw;
-        let rx = poly[i].0 - dx * hw;
-        let ry = poly[i].1 - dy * hw;
-        left.push((lx, ly));
-        right.push((rx, ry));
-    }
-
-    // Add end cap
-    let end_cap = match cap {
-        LineCap::Round  => round_cap(poly[n-1], poly[n-2], hw),
-        LineCap::Square => square_cap(poly[n-1], poly[n-2], hw),
-        LineCap::Butt   => Vec::new(),
-    };
-    // Add start cap
-    let start_cap = match cap {
-        LineCap::Round  => round_cap(poly[0], poly[1], hw),
-        LineCap::Square => square_cap(poly[0], poly[1], hw),
-        LineCap::Butt   => Vec::new(),
-    };
-
-    // Combine: left forward, end cap, right backward, start cap → closed polygon
-    let total = left.len() + end_cap.len() + right.len() + start_cap.len() + 1;
-    let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(&left);
-    out.extend(end_cap);
-    out.extend(right.iter().rev());
-    out.extend(start_cap);
-    if let Some(first) = out.first().copied() {
-        out.push(first); // close polygon
-    }
-    out
-}
-
-/// Compute a unit normal vector at polyline point `i`.
-fn seg_normal(poly: &[(f32, f32)], i: usize) -> (f32, f32) {
-    let n = poly.len();
-    let (dx, dy) = if i == 0 {
-        dir(poly[0], poly[1])
-    } else if i == n - 1 {
-        dir(poly[n-2], poly[n-1])
-    } else {
-        // Average of two segment directions
-        let (d1x, d1y) = dir(poly[i-1], poly[i]);
-        let (d2x, d2y) = dir(poly[i], poly[i+1]);
-        let ax = d1x + d2x;
-        let ay = d1y + d2y;
-        let len = types::libm_sqrt(ax*ax + ay*ay).max(1e-6);
-        (ax / len, ay / len)
-    };
-    // Normal: perpendicular (rotate 90°)
-    (-dy, dx)
-}
-
-fn dir(a: (f32,f32), b: (f32,f32)) -> (f32,f32) {
-    let dx = b.0 - a.0;
-    let dy = b.1 - a.1;
-    let len = types::libm_sqrt(dx*dx + dy*dy).max(1e-6);
-    (dx/len, dy/len)
-}
-
-fn round_cap(tip: (f32,f32), prev: (f32,f32), hw: f32) -> Vec<(f32,f32)> {
-    use crate::types::libm_cos;
-    use crate::types::libm_sin;
-    use crate::types::libm_atan2;
-    let angle = libm_atan2(tip.1 - prev.1, tip.0 - prev.0);
-    let n = 8usize;
-    let mut pts = Vec::with_capacity(n + 1);
-    for i in 0..=n {
-        let a = angle + core::f32::consts::PI * 0.5
-              - core::f32::consts::PI * i as f32 / n as f32;
-        pts.push((tip.0 + libm_cos(a) * hw, tip.1 + libm_sin(a) * hw));
-    }
-    pts
-}
-
-fn square_cap(tip: (f32,f32), prev: (f32,f32), hw: f32) -> Vec<(f32,f32)> {
-    let (dx, dy) = dir(prev, tip);
-    let nx = -dy * hw;
-    let ny =  dx * hw;
-    let ext_x = tip.0 + dx * hw;
-    let ext_y = tip.1 + dy * hw;
-    vec![
-        (ext_x + nx, ext_y + ny),
-        (ext_x - nx, ext_y - ny),
-    ]
-}
-
 // ── Utility ───────────────────────────────────────────────────────────
 
 /// Compute the axis-aligned bounding box of all polylines.
-fn poly_bounds(polys: &[Vec<(f32, f32)>]) -> Bounds {
+pub(crate) fn poly_bounds(polys: &[Vec<(f32, f32)>]) -> Bounds {
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
     let mut max_x = f32::MIN;
@@ -482,7 +319,7 @@ fn poly_bounds(polys: &[Vec<(f32, f32)>]) -> Bounds {
 
 /// Blend ARGB8888 `src` over `dst` using the source alpha.
 #[inline]
-fn alpha_blend(dst: u32, src: u32) -> u32 {
+pub(crate) fn alpha_blend(dst: u32, src: u32) -> u32 {
     let sa = (src >> 24) & 0xFF;
     if sa == 255 { return src; }
     if sa == 0   { return dst; }
@@ -508,7 +345,7 @@ fn alpha_blend(dst: u32, src: u32) -> u32 {
 
 /// Scale the alpha channel of an ARGB8888 colour by `factor` ∈ [0, 1].
 #[inline]
-fn apply_alpha(color: u32, factor: f32) -> u32 {
+pub(crate) fn apply_alpha(color: u32, factor: f32) -> u32 {
     if factor >= 1.0 { return color; }
     let a = ((color >> 24) as f32 * factor) as u32;
     (a << 24) | (color & 0x00FFFFFF)
@@ -649,6 +486,87 @@ mod tests {
         // The stroke uses the box of the shape, without its own width.
         near(reds("<path d='M2 5H8V6' stroke='url(#a)' stroke-width='2' fill='none'/>",
             "<linearGradient id='a'>STOPS</linearGradient>", 100, &[(35, 50), (65, 50)]), &[66, 193]);
+    }
+
+    /// The colours of some pixels of a drawing 24 units wide, ten times as large.
+    fn colors(body: &str, at: &[(usize, usize)]) -> Vec<u32> {
+        let text = alloc::format!("<svg viewBox='0 0 24 24'>{body}</svg>");
+        let mut pixels = vec![0u32; 240 * 240];
+        render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, 240, 240, 0);
+        at.iter().map(|&(x, y)| pixels[y * 240 + x]).collect()
+    }
+
+    #[test]
+    fn clip_paths_cut_shapes_and_groups() {
+        const RED: u32 = 0xFFFF0000;
+        let half = "<clipPath id='c'><rect width='12' height='24' fill='none'/></clipPath>";
+        let all = "<rect width='24' height='24' fill='red'/>";
+        for body in [
+            alloc::format!("{half}<g clip-path='url(#c)'>{all}</g>"),
+            // Named before it exists, on a shape, from a style.
+            alloc::format!("<rect width='24' height='24' style='fill:red;clip-path:url(\"#c\")'/>{half}"),
+            alloc::format!("<clipPath id='c' clipPathUnits='objectBoundingBox'><path d='M0 0H.5V1H0Z'/></clipPath>\
+                <rect width='24' height='24' fill='red' clip-path='url(#c)'/>"),
+            alloc::format!("<clipPath id='c' transform='scale(.5 1)'>{all}</clipPath><g clip-path='url(#c)'>{all}</g>"),
+        ] {
+            assert_eq!(colors(&body, &[(60, 120), (180, 120)]), [RED, 0], "{body}");
+        }
+        // The transform of the shape moves its clip path, too.
+        assert_eq!(colors(&alloc::format!("{half}<rect transform='translate(6 0)' width='24' height='24' fill='red' clip-path='url(#c)'/>"),
+            &[(30, 9), (90, 9), (170, 9), (190, 9)]), [0, RED, RED, 0]);
+        // An unknown name does nothing, an empty clip path hides everything,
+        // one that cuts itself ends.
+        assert_eq!(colors("<rect width='24' height='24' fill='red' clip-path='url(#x)'/>", &[(9, 9)]), [RED]);
+        assert_eq!(colors("<clipPath id='c'/><rect width='24' height='24' fill='red' clip-path='url(#c)'/>", &[(9, 9)]), [0]);
+        colors(&alloc::format!("<clipPath id='c' clip-path='url(#c)'>{all}</clipPath><g clip-path='url(#c)'>{all}</g>"), &[(9, 9)]);
+    }
+
+    #[test]
+    fn masks_count_brightness_or_opacity() {
+        let mask = |attributes: &str, color: &str| colors(&alloc::format!(
+            "<mask id='m' {attributes}><rect width='24' height='24' fill='{color}'/></mask>\
+             <rect width='24' height='24' fill='#00f' mask='url(#m)'/>"), &[(120, 120)])[0] >> 24;
+        assert_eq!([mask("", "white"), mask("", "black"), mask("style='mask-type:alpha'", "black")], [255, 0, 255]);
+        assert!((52..=56).contains(&mask("", "red")) && (126..=129).contains(&mask("", "rgb(255 255 255/50%)")));
+        // Nothing shows outside of the region.
+        assert_eq!(colors("<mask id='m' width='.5'><rect width='24' height='24' fill='white'/></mask>\
+            <rect width='24' height='24' fill='blue' mask='url(#m)'/>", &[(90, 9), (100, 9)]), [0xFF0000FF, 0]);
+    }
+
+    #[test]
+    fn the_opacity_of_a_group_counts_for_the_whole() {
+        let found = colors("<g opacity='.5'><rect width='16' height='24' fill='red'/><rect x='8' width='16' height='24' fill='blue'/></g>",
+            &[(40, 9), (120, 9), (200, 9)]);
+        assert_eq!(found[1], found[2]);
+        assert!((127..=128).contains(&(found[1] >> 24)));
+    }
+
+    #[test]
+    fn strokes_have_corners_ends_and_dashes() {
+        let ink = |attributes: &str, at: &[(usize, usize)]| {
+            colors(&alloc::format!("<path fill='none' stroke='#000' stroke-width='4' {attributes}/>"), at)
+                .into_iter().map(|color| color >> 24).collect::<Vec<_>>()
+        };
+        let square = "d='M6 6H18V18H6Z'";
+        let corners = [(42, 42), (198, 42), (198, 198), (42, 198)];
+        assert_eq!(ink(square, &corners), [255; 4]);
+        assert_eq!(ink(&alloc::format!("{square} stroke-linejoin='round'"), &corners), [0; 4]);
+        assert_eq!(ink(&alloc::format!("{square} stroke-linejoin='bevel'"), &corners), [0; 4]);
+        // The sides are as wide as the line, right up to the corners.
+        assert_eq!(ink(square, &[(120, 42), (120, 78), (120, 82), (78, 78), (82, 82)]), [255, 255, 0, 255, 0]);
+        // Ends.
+        let ends = [(45, 120), (45, 104), (75, 104)];
+        assert_eq!(ink("d='M6 12H18'", &ends), [0, 0, 255]);
+        assert_eq!(ink("d='M6 12H18' stroke-linecap='round'", &ends), [255, 0, 255]);
+        assert_eq!(ink("d='M6 12H18' stroke-linecap='square'", &ends), [255, 255, 255]);
+        // A point is as round as the end of a line.
+        assert_eq!(ink("d='M12 12h0' stroke-linecap='round'", &[(120, 120), (105, 120), (104, 104)]), [255, 255, 0]);
+        // Dashes of four, gaps of two, from the second unit on.
+        assert_eq!(ink("d='M0 12H24' stroke-dasharray='4 2' stroke-dashoffset='1'",
+            &[(20, 120), (40, 120), (60, 120), (89, 120), (100, 120)]), [255, 0, 255, 255, 0]);
+        // The scale of a group widens the line.
+        assert_eq!(colors("<g transform='scale(4)'><path stroke='#000' d='M0 3H6'/></g>", &[(120, 102), (120, 138), (120, 145)])
+            .into_iter().map(|color| color >> 24).collect::<Vec<_>>(), [255, 255, 0]);
     }
 
     #[test]

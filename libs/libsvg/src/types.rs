@@ -177,6 +177,15 @@ pub struct Style {
     pub stroke_opacity: f32,
     pub stroke_linecap: LineCap,
     pub stroke_linejoin: LineJoin,
+    pub stroke_miterlimit: f32,
+    /// Lengths of dashes and gaps by turns, or nothing for a solid line.
+    pub stroke_dash: Vec<f32>,
+    pub stroke_dashoffset: f32,
+    /// Counts instead of `fill_rule` inside a clip path.
+    pub clip_rule: FillRule,
+    /// Names of the clip path and the mask. They are not inherited.
+    pub clip: Option<String>,
+    pub mask: Option<String>,
     pub opacity: f32,
     pub display: bool,
 }
@@ -192,6 +201,12 @@ impl Default for Style {
             stroke_opacity: 1.0,
             stroke_linecap: LineCap::Butt,
             stroke_linejoin: LineJoin::Miter,
+            stroke_miterlimit: 4.0,
+            stroke_dash: Vec::new(),
+            stroke_dashoffset: 0.0,
+            clip_rule: FillRule::NonZero,
+            clip: None,
+            mask: None,
             opacity: 1.0,
             display: true,
         }
@@ -311,7 +326,45 @@ pub enum Element {
         elements: Vec<Element>,
         transform: Transform,
         opacity: f32,
+        clip: Option<String>,
+        mask: Option<String>,
     },
+}
+
+impl Element {
+    /// Style and transform of a shape.
+    pub fn look(&mut self) -> Option<(&mut Style, &mut Transform)> {
+        match self {
+            Element::Path { style, transform, .. } | Element::Rect { style, transform, .. }
+            | Element::Circle { style, transform, .. } | Element::Ellipse { style, transform, .. }
+            | Element::Line { style, transform, .. } | Element::Polyline { style, transform, .. }
+            | Element::Polygon { style, transform, .. } => Some((style, transform)),
+            Element::Group { .. } => None,
+        }
+    }
+}
+
+/// The content of a `<clipPath>` or `<mask>`.
+#[derive(Clone)]
+pub struct Stencil {
+    pub elements: Vec<Element>,
+    /// The content is measured in shares of the box of what it is used for.
+    pub in_box: bool,
+    pub transform: Transform,
+    /// A stencil may be cut itself.
+    pub clip: Option<String>,
+    pub mask: Option<String>,
+    /// Only of masks.
+    pub region: Option<MaskRegion>,
+}
+
+#[derive(Clone, Copy)]
+pub struct MaskRegion {
+    /// Position and size.
+    pub area: [f32; 4],
+    pub in_box: bool,
+    /// The brightness counts, not only the opacity.
+    pub luminance: bool,
 }
 
 /// `preserveAspectRatio` (SVG 2, 8.7).
@@ -362,6 +415,7 @@ pub struct SvgDoc {
     pub view_box: Option<[f32; 4]>,
     /// How the view box is placed in the picture.
     pub fit: Fit,
+    pub stencils: BTreeMap<String, Stencil>,
     /// Root-level elements.
     pub elements: Vec<Element>,
     /// Named definitions (gradients, etc.) from `<defs>`.

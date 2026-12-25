@@ -344,7 +344,7 @@ pub fn flatten(cmds: &[PathCmd], xform: &Transform, scale: f32) -> Vec<Vec<(f32,
             }
 
             PathCmd::ClosePath => {
-                if (cx - start_x).abs() > 0.01 || (cy - start_y).abs() > 0.01 {
+                if (cx, cy) != (start_x, start_y) {
                     let p = apply_and_scale(xform, start_x, start_y, scale);
                     current.push(p);
                 }
@@ -499,7 +499,7 @@ fn flatten_arc(
 
 // Bound the largest stretch by the maximum row sum of MᵀM. The
 // matrix already includes viewBox and all enclosing transforms.
-fn device_scale(xform: &Transform) -> f32 {
+pub fn device_scale(xform: &Transform) -> f32 {
     let [a, b, c, d, _, _] = xform.0;
     libm_sqrt((a*a + b*b).max(c*c + d*d) + (a*c + b*d).abs())
 }

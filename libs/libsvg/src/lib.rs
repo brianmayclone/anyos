@@ -35,6 +35,9 @@ pub mod parser;
 pub mod path;
 pub mod gradient;
 pub mod render;
+mod color;
+mod layer;
+mod stroke;
 
 // ── Error codes ──────────────────────────────────────────────────────
 
