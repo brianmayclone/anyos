@@ -5578,12 +5578,7 @@ fn decode_svg_at_size(
     if w == 0 || h == 0 {
         return None;
     }
-    let (rw, rh) = if w > 1024 || h > 1024 {
-        let scale = 1024.0 / (w.max(h) as f32);
-        ((w as f32 * scale) as u32, (h as f32 * scale) as u32)
-    } else {
-        (w, h)
-    };
+    let (rw, rh) = libwebview::inline_svg::raster_size(w, h);
     let mut pixmap = resvg::tiny_skia::Pixmap::new(rw, rh)?;
     if let Some(bg) = parse_svg_root_background(data) {
         let color = resvg::tiny_skia::Color::from_rgba8(
@@ -5629,7 +5624,7 @@ fn decode_svg_libsvg(data: &[u8], target: Option<(u32, u32)>) -> Option<(Vec<u32
     if w == 0 || h == 0 {
         return None;
     }
-    let (rw, rh) = cap_svg_raster_size(w, h);
+    let (rw, rh) = libwebview::inline_svg::raster_size(w, h);
     let mut pixels = vec![0u32; (rw as usize).checked_mul(rh as usize)?];
     let bg = parse_svg_root_background(data).unwrap_or(0x00000000);
     let rc = libsvg::svg_render_to_size(
@@ -5645,21 +5640,6 @@ fn decode_svg_libsvg(data: &[u8], target: Option<(u32, u32)>) -> Option<(Vec<u32
     } else {
         None
     }
-}
-
-fn cap_svg_raster_size(w: u32, h: u32) -> (u32, u32) {
-    const MAX_SVG_DIM: u32 = 1024;
-    if w == 0 || h == 0 {
-        return (1, 1);
-    }
-    if w <= MAX_SVG_DIM && h <= MAX_SVG_DIM {
-        return (w, h);
-    }
-    let max_dim = w.max(h) as u64;
-    (
-        ((w as u64 * MAX_SVG_DIM as u64) / max_dim).max(1) as u32,
-        ((h as u64 * MAX_SVG_DIM as u64) / max_dim).max(1) as u32,
-    )
 }
 
 fn expand_external_svg_uses(svg: &str, base_url: &str) -> String {

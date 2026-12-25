@@ -749,6 +749,22 @@ pub fn raster_target(view: &WebView, id: usize) -> Option<(u32, u32)> {
     Some((w as u32, h as u32))
 }
 
+/// The pixels to draw a graphic with that is shown in `w` by `h`. Only very
+/// large ones get fewer, and wide landscapes stay sharp.
+pub fn raster_size(w: u32, h: u32) -> (u32, u32) {
+    const SIDE: u64 = 8192;
+    const AREA: u64 = 4 * 1024 * 1024;
+    let (w, h) = (u64::from(w.max(1)), u64::from(h.max(1)));
+    let (mut rw, mut rh) = (w, h);
+    if rw.max(rh) > SIDE {
+        (rw, rh) = ((w * SIDE / w.max(h)).max(1), (h * SIDE / w.max(h)).max(1));
+    }
+    if rw * rh > AREA {
+        (rw, rh) = ((AREA * w / h).isqrt().max(1), (AREA * h / w).isqrt().max(1));
+    }
+    (rw as u32, rh as u32)
+}
+
 /// Replace `var(--name [, fallback])` occurrences with `replacement`.
 ///
 /// libsvg has no notion of CSS custom properties, so any `fill="var(...)"`
@@ -1022,6 +1038,17 @@ mod tests {
             apply_svg_paints(&view, id, svg.into()),
             r##"<svg viewBox="0 0 1 1"><defs><stop stop-color="#111111" stop-opacity=".3" class="s"/></defs><g opacity="0.5" class="m"><path fill="#222222" stroke-dasharray="3 1" class="a" stroke-width="2px"/><path fill="rgba(255,0,0,0.502)" fill-rule="evenodd" class="b" style="stroke-width:9"/></g><path fill="#111111" stroke-width="2px" stroke-dasharray="3 1" class="a"/></svg>"##
         );
+    }
+
+    #[test]
+    fn only_very_large_drawings_lose_pixels() {
+        assert_eq!(raster_size(5208, 256), (5208, 256));
+        assert_eq!(raster_size(1920, 1080), (1920, 1080));
+        assert_eq!(raster_size(0, 5), (1, 5));
+        assert_eq!(raster_size(16384, 100), (8192, 50));
+        let (w, h) = raster_size(8000, 4000);
+        assert!(w * h <= 4 * 1024 * 1024 && w * h > 4_000_000 && w.abs_diff(2 * h) <= 2, "{w} {h}");
+        assert_eq!(raster_size(u32::MAX, 1), (8192, 1));
     }
 
     #[test]

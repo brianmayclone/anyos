@@ -2154,11 +2154,11 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
         Some((w, h)) => {
             let w = (w as u32).max(1);
             let h = (h as u32).max(1);
-            cap_svg_raster_size(w, h)
+            libwebview::inline_svg::raster_size(w, h)
         }
         None => (256, 256),
     });
-    let (rw, rh) = cap_svg_raster_size(rw, rh);
+    let (rw, rh) = libwebview::inline_svg::raster_size(rw, rh);
 
     let pixels = render_svg(data, rw, rh);
     crate::surf_log!(
@@ -2201,21 +2201,6 @@ fn svg_supersample_factor(w: u32, h: u32) -> u32 {
     } else {
         1
     }
-}
-
-fn cap_svg_raster_size(w: u32, h: u32) -> (u32, u32) {
-    const MAX_SVG_DIM: u32 = 1024;
-    if w == 0 || h == 0 {
-        return (1, 1);
-    }
-    if w <= MAX_SVG_DIM && h <= MAX_SVG_DIM {
-        return (w, h);
-    }
-    let max_dim = w.max(h) as u64;
-    (
-        ((w as u64 * MAX_SVG_DIM as u64) / max_dim).max(1) as u32,
-        ((h as u64 * MAX_SVG_DIM as u64) / max_dim).max(1) as u32,
-    )
 }
 
 fn parse_svg_root_background(data: &[u8]) -> Option<u32> {
@@ -2419,11 +2404,11 @@ pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()>
         Some((w, h)) => {
             let w = (w as u32).max(1);
             let h = (h as u32).max(1);
-            cap_svg_raster_size(w, h)
+            libwebview::inline_svg::raster_size(w, h)
         }
         None => (256, 256),
     });
-    let (rw, rh) = cap_svg_raster_size(rw, rh);
+    let (rw, rh) = libwebview::inline_svg::raster_size(rw, rh);
 
     let pixels = render_svg(data, rw, rh).ok_or(())?;
     let suspicious_black_ppm = decoded_image_looks_suspiciously_black(&pixels);
