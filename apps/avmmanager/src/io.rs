@@ -158,6 +158,7 @@ pub struct Session {
     output: u32,
     path: Option<String>,
     pub log: String,
+    plain: crate::plain::Plain,
     pub stopping: bool,
     pub close_after: bool,
 }
@@ -191,6 +192,7 @@ impl Session {
             output: 0,
             path: None,
             log: String::new(),
+            plain: Default::default(),
             stopping: false,
             close_after: false,
         }
@@ -259,8 +261,7 @@ impl Session {
             }
             changed = true;
             let count = n as usize;
-            self.log
-                .push_str(&String::from_utf8_lossy(&buf[..count]).replace('\r', ""));
+            self.plain.push(&String::from_utf8_lossy(&buf[..count]), &mut self.log);
             if self.log.len() > 24576 {
                 let mut start = self.log.len() - 16384;
                 while !self.log.is_char_boundary(start) {

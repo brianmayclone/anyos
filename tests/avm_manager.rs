@@ -7,7 +7,22 @@ mod model;
 mod media;
 #[path = "../libs/libavm/src/systems.rs"]
 mod systems;
+#[path = "../apps/avmmanager/src/plain.rs"]
+mod plain;
 use model::*;
+
+#[test]
+fn terminal_codes_do_not_show_up_in_the_text() {
+    let read = |pieces: &[&str]| {
+        let (mut plain, mut out) = (plain::Plain::default(), String::new());
+        pieces.iter().for_each(|piece| plain.push(piece, &mut out));
+        out
+    };
+    let firmware = "\x1b[2J\x1b[001;001H\x1b[=3h\x1b[8;056;240tBdsDxe: failed\r\n";
+    assert_eq!(read(&[firmware]), "BdsDxe: failed\n");
+    assert_eq!(read(&["a\x1b[0", "1;3", "2mb\x1b]0;name\x07c\x1b(Bd\x1b[H\x1b[1;1He"]), "abcd\ne");
+    assert_eq!(read(&["a\x1b[24;95Hb\x1b]x\x1b\\c\x1b[99999999999999m\x08d"]), "abcd");
+}
 
 fn from_iso() -> Machine {
     Machine {

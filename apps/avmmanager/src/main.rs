@@ -16,6 +16,7 @@ mod io;
 mod look;
 mod model;
 mod overview;
+mod plain;
 mod settings;
 mod shortcuts;
 mod sidebar;
