@@ -502,7 +502,7 @@ impl DomBridge {
         for change in queued {
             let (id, node) = match change {
                 DomMutation::CreateElement { virtual_id, tag } =>
-                    (*virtual_id, virtual_element_type(tag, self.virtual_nodes.find(*virtual_id))),
+                    (*virtual_id, virtual_element_type(tag, self.virtual_nodes.find(*virtual_id).map(|node| node.attrs.clone()).unwrap_or_default())),
                 DomMutation::CreateTextNode { virtual_id, text } => (*virtual_id, NodeType::Text(text.clone())),
                 DomMutation::CreateComment { virtual_id, text } => (*virtual_id, NodeType::Comment(text.clone())),
                 _ => continue,

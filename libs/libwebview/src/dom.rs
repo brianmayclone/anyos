@@ -1055,7 +1055,11 @@ impl Dom {
                 self.modal_dialogs.push(id);
             }
             if let Some(attr) = attrs.iter_mut().find(|a| a.name == name) {
-                attr.value = String::from(value);
+                // New elements often bring the value already.
+                if attr.value != value {
+                    attr.value.clear();
+                    attr.value.push_str(value);
+                }
             } else {
                 attrs.push(Attr {
                     name: String::from(name),

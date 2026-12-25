@@ -838,11 +838,10 @@ fn get_bridge(vm: &mut Vm) -> Option<&mut DomBridge> {
 
 /// Keep pending measurement and committed markup on the same tag and
 /// attribute representation, including author-defined element names.
-fn virtual_element_type(tag: &str, node: Option<&VirtualNode>) -> NodeType {
+fn virtual_element_type(tag: &str, attrs: Vec<(String, String)>) -> NodeType {
     let real_tag = Tag::from_str(tag);
-    let mut attrs: Vec<crate::dom::Attr> = node.into_iter()
-        .flat_map(|vn| &vn.attrs)
-        .map(|(name, value)| crate::dom::Attr { name: name.clone(), value: value.clone() })
+    let mut attrs: Vec<crate::dom::Attr> = attrs.into_iter()
+        .map(|(name, value)| crate::dom::Attr { name, value })
         .collect();
     if real_tag == Tag::Unknown && attrs.iter().all(|a| a.name != "\x00") {
         attrs.push(crate::dom::Attr {
@@ -3752,7 +3751,7 @@ impl JsRuntime {
     /// Returns a map from virtual_id → real NodeId for newly created elements.
     pub fn apply_mutations(&mut self, dom: &mut Dom) -> BTreeMap<i64, usize> {
         self.document_changed();
-        let mutations = core::mem::take(&mut self.mutations);
+        let mut mutations = core::mem::take(&mut self.mutations);
         let host_side_effects: Vec<DomMutation> = mutations
             .iter()
             .filter(|m| {
@@ -3769,21 +3768,21 @@ impl JsRuntime {
         let first_new = dom.nodes.len();
         let mut changed_images = Vec::new();
 
-        for m in &mutations {
+        for m in &mut mutations {
+            let is_comment = matches!(m, DomMutation::CreateComment { .. });
             match m {
                 DomMutation::CreateElement { virtual_id, tag } => {
-                    let node = virtual_element_type(tag, self.virtual_nodes.find(*virtual_id));
+                    // From here on the attributes are read from the document.
+                    let attrs = self.virtual_nodes.find_mut(*virtual_id).map(|node| core::mem::take(&mut node.attrs));
+                    let node = virtual_element_type(tag, attrs.unwrap_or_default());
                     let real_id = dom.add_node(node, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);
                 }
                 DomMutation::CreateTextNode { virtual_id, text }
                 | DomMutation::CreateComment { virtual_id, text } => {
-                    let kind = if matches!(m, DomMutation::CreateComment { .. }) {
-                        NodeType::Comment(text.clone())
-                    } else {
-                        NodeType::Text(text.clone())
-                    };
+                    let text = core::mem::take(text);
+                    let kind = if is_comment { NodeType::Comment(text) } else { NodeType::Text(text) };
                     let real_id = dom.add_node(kind, None);
                     id_map.insert(*virtual_id, real_id);
                     self.real_node_ids.insert(*virtual_id, real_id);

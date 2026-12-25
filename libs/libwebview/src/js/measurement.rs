@@ -169,7 +169,7 @@ impl DomBridge {
         Some(match node.tag.as_str() {
             "#text" => NodeType::Text(node.text_content.clone()),
             "#comment" => NodeType::Comment(node.text_content.clone()),
-            tag => super::virtual_element_type(tag, Some(node)),
+            tag => super::virtual_element_type(tag, node.attrs.clone()),
         })
     }
 
