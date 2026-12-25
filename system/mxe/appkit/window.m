@@ -157,8 +157,18 @@ static NSView *wanting_keys(NSView *v) {
 - (NSViewController *)contentViewController { return _controller; } - (void)setContentViewController:(NSViewController *)c { [c retain]; [_controller release]; _controller = c; if (c) { NSSize s = [[c view] frame].size; [self setContentView:[c view]]; if (s.width > 0 && s.height > 0) [self setContentSize:s]; } }
 - (NSUInteger)collectionBehavior { return _behavior; } - (void)setCollectionBehavior:(NSUInteger)b { _behavior = b; } - (void)setContentBorderThickness:(CGFloat)t forEdge:(NSRectEdge)e { } - (void)setAutorecalculatesContentBorderThickness:(BOOL)y forEdge:(NSRectEdge)e { }
 - (BOOL)isMovableByWindowBackground { return NO; } - (void)setMovableByWindowBackground:(BOOL)y { } - (BOOL)isExcludedFromWindowsMenu { return NO; } - (void)setExcludedFromWindowsMenu:(BOOL)y { } - (BOOL)isRestorable { return NO; } - (void)setRestorable:(BOOL)y { } - (void)setRestorationClass:(Class)c { } - (BOOL)ignoresMouseEvents { return NO; } - (void)setIgnoresMouseEvents:(BOOL)y { }
-- (void)endEditingFor:(id)o { if (_first && _first != self && (!o || o == _first)) [self makeFirstResponder:nil]; } - (NSText *)fieldEditor:(BOOL)y forObject:(id)o { return nil; } - (void)miniaturize:(id)s { } - (void)deminiaturize:(id)s { [self makeKeyAndOrderFront:s]; } - (void)performMiniaturize:(id)s { } - (void)zoom:(id)s { [self setFrame:[[NSScreen mainScreen] visibleFrame] display:YES]; } - (void)performZoom:(id)s { [self zoom:s]; }
-- (BOOL)isZoomed { return NO; } - (void)toggleFullScreen:(id)s { [self zoom:s]; } - (void)update { } - (void)setViewsNeedDisplay:(BOOL)y { [_content setNeedsDisplay:y]; } - (NSAppearance *)effectiveAppearance { return [NSApp effectiveAppearance]; } - (NSInteger)occlusionState { return _visible ? 2 : 0; }
+- (void)endEditingFor:(id)o { if (_first && _first != self && (!o || o == _first)) [self makeFirstResponder:nil]; } - (NSText *)fieldEditor:(BOOL)y forObject:(id)o { return nil; } - (void)miniaturize:(id)s { } - (void)deminiaturize:(id)s { [self makeKeyAndOrderFront:s]; } - (void)performMiniaturize:(id)s { }
+// The size that the program finds best for its content, or the whole room; a
+// second time leads back.
+- (NSRect)_best { NSRect r = [[NSScreen mainScreen] visibleFrame]; id d = _delegate; return [d respondsToSelector:@selector(windowWillUseStandardFrame:defaultFrame:)] ? [d windowWillUseStandardFrame:self defaultFrame:r] : r; }
+- (BOOL)isZoomed { NSRect r = [self _best]; return (_style & NSWindowStyleMaskResizable) && fabs(r.size.width - _frame.size.width) < 1 && fabs(r.size.height - _frame.size.height) < 1; }
+- (void)zoom:(id)s {
+  NSRect to = [self _best]; if ([self isZoomed]) { if (NSIsEmptyRect(_before)) return; to = _before; } else _before = _frame;
+  id d = _delegate; if ([d respondsToSelector:@selector(windowShouldZoom:toFrame:)] && ![d windowShouldZoom:self toFrame:to]) return;
+  [self setFrame:to display:YES];
+}
+- (void)performZoom:(id)s { [self zoom:s]; }
+- (void)toggleFullScreen:(id)s { [self zoom:s]; } - (void)update { } - (void)setViewsNeedDisplay:(BOOL)y { [_content setNeedsDisplay:y]; } - (NSAppearance *)effectiveAppearance { return [NSApp effectiveAppearance]; } - (NSInteger)occlusionState { return _visible ? 2 : 0; }
 // The desktop knows one colour space.
 - (NSColorSpace *)colorSpace { return [NSColorSpace sRGBColorSpace]; } - (void)setColorSpace:(NSColorSpace *)c { }
 @end

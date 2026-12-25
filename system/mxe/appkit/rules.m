@@ -194,7 +194,7 @@ again:
 @end
 
 // ---- Stacks
-@interface NSStackView () { @public NSMutableArray *_row; NSInteger _way; NSLayoutAttribute _side; NSStackViewDistribution _share; CGFloat _gap; NSEdgeInsets _inset; BOOL _keeps; id _delegate; float _tight[2], _firm[2]; NSMutableDictionary *_own; }
+@interface NSStackView () { @public NSMutableArray *_row; NSInteger _way; NSLayoutAttribute _side; NSStackViewDistribution _share; CGFloat _gap; NSEdgeInsets _inset; BOOL _keeps; __weak id _delegate; float _tight[2], _firm[2]; NSMutableDictionary *_own; }
 @end
 @implementation NSStackView
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _row = [[NSMutableArray alloc] init]; _side = NSLayoutAttributeCenterY; _share = NSStackViewDistributionGravityAreas; _gap = 8; _tight[0] = _tight[1] = 250; _firm[0] = _firm[1] = REQUIRED; alive++; } return self; } - (void)dealloc { alive--; [_row release]; _row = nil; [_own release]; [super dealloc]; }

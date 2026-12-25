@@ -2,7 +2,7 @@
 #include "kit.h"
 
 // Stands for the program at the items of a group, which report the group.
-@interface MXEGroupChoice : NSObject { @public NSToolbarItemGroup *_group; id _target; SEL _action; }
+@interface MXEGroupChoice : NSObject { @public NSToolbarItemGroup *_group; __weak id _target; SEL _action; }
 - (void)choose:(NSToolbarItem *)sender;
 @end
 @implementation MXEGroupChoice

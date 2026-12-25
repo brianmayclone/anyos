@@ -20,7 +20,7 @@ KEEP(NSString *, label, setLabel, _label) - (void)_pass:(NSString *)k { [_owner 
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) [(NSTabView *)[self superview] selectTabViewItemAtIndex:e->v[1]]; }
 @end
 // Kinds 4 to 6 have no tabs: the program switches the views itself.
-@implementation NSTabView { NSMutableArray *_items; NSTabViewItem *_chosen; MXETabs *_bar; id _delegate; NSUInteger _type; }
+@implementation NSTabView { NSMutableArray *_items; NSTabViewItem *_chosen; MXETabs *_bar; __weak id _delegate; NSUInteger _type; }
 #define TABS (_type < 4 ? 32 : 0)
 - (NSUInteger)tabViewType { return _type; }
 - (void)setTabViewType:(NSUInteger)t { _type = t; [_bar setHidden:!TABS]; [[_chosen view] setFrame:[self contentRect]]; }

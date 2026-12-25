@@ -21,12 +21,12 @@ NAMED(NSTextDidBeginEditingNotification, "NSTextDidBeginEditingNotification") NA
 @interface NSTextView ()
 - (void)_storageChanged:(NSRange)r by:(NSInteger)d;
 @end
-@interface NSLayoutManager () { @public NSTextStorage *_storage; NSMutableArray *_containers; id _delegate; }
+@interface NSLayoutManager () { @public NSTextStorage *_storage; NSMutableArray *_containers; __weak id _delegate; }
 @end
 @interface NSTextContainer () { @public NSLayoutManager *_manager; NSTextView *_view; NSSize _size; CGFloat _padding; BOOL _wide, _high; }
 @end
 
-@implementation NSTextStorage { NSMutableAttributedString *_inner; NSMutableArray *_managers; id _delegate; }
+@implementation NSTextStorage { NSMutableAttributedString *_inner; NSMutableArray *_managers; __weak id _delegate; }
 - (id)_start:(NSMutableAttributedString *)s { _inner = s; _managers = [[NSMutableArray alloc] init]; return self; }
 - (id)init { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] init]] : nil; } - (id)initWithString:(NSString *)s { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] initWithString:s]] : nil; }
 - (id)initWithString:(NSString *)s attributes:(NSDictionary *)a { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] initWithString:s attributes:a]] : nil; } - (id)initWithAttributedString:(NSAttributedString *)s { return (self = [super init]) ? [self _start:[[NSMutableAttributedString alloc] initWithAttributedString:s]] : nil; }
@@ -73,7 +73,7 @@ static NSUInteger index_of(NSString *s, NSUInteger bytes) { const uint8_t *p = (
 @end
 
 @implementation NSTextView {
-  NSTextStorage *_text; NSTextContainer *_container; id _delegate; NSColor *_back, *_colour, *_caret; NSFont *_font; NSTextAlignment _alignment; NSSize _least, _most, _inset; NSRange _selected; NSDictionary *_typing, *_links, *_marks;
+  NSTextStorage *_text; NSTextContainer *_container; __weak id _delegate; NSColor *_back, *_colour, *_caret; NSFont *_font; NSTextAlignment _alignment; NSSize _least, _most, _inset; NSRange _selected; NSDictionary *_typing, *_links, *_marks;
   BOOL _fixed, _unselectable, _rich, _field, _pictures, _panel, _clear, _tall, _broad, _stale, _mine, _editing, _undo, _bar, _finds, _searches, _tips, _quotes, _dashes, _replaces, _corrects, _detects, _data, _spells, _grammar;
 }
 + (NSScrollView *)scrollableTextView { NSScrollView *s = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease]; [s setHasVerticalScroller:YES]; NSTextView *v = [[[self alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease]; [s setDocumentView:v]; return s; }

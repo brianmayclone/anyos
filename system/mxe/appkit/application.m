@@ -84,7 +84,7 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @interface NSMenuItem ()
 - (void)_validate;
 @end
-@interface NSApplication () { @public id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
+@interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
 @end
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
@@ -113,13 +113,19 @@ KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMe
 - (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (BOOL)isHidden { return NO; } - (void)updateWindows { }
 - (void)hide:(id)s { } - (void)unhide:(id)s { } - (void)activateIgnoringOtherApps:(BOOL)y { } - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p { _policy = p; return YES; } - (NSApplicationActivationPolicy)activationPolicy { return _policy; }
 - (void)_activate { if (_active) return; _active = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self]; }
+// As on macOS, the files to open and the end of the launch come with the first
+// turn of the event loop, and becoming active is a turn of its own: some programs
+// run their own loop within applicationDidFinishLaunching:.
 - (void)finishLaunching {
-  if (_ready) return; _ready = YES; NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; [c postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
-  later(^{ [self _activate]; }); // some programs run their own loop within the calls below
-  NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
+  if (_ready) return; _ready = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
+  later(^{ [self _launched]; }); later(^{ [self _activate]; });
+}
+- (void)_launched {
+  NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+  if (![d objectForKey:@"NSTreatUnknownArgumentsAsOpen"] || [d boolForKey:@"NSTreatUnknownArgumentsAsOpen"]) for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
   if ([files count]) { if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files]; else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f]; }
   else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
-  [c postNotificationName:NSApplicationDidFinishLaunchingNotification object:self]; [self _activate];
+  [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
 }
 // `stop:` ends the innermost loop: that of a modal window, or this one. A modal
 // session alone is no loop.
@@ -157,7 +163,7 @@ struct _NSModalSession { NSWindow *window, *before; NSModalResponse code; struct
 int NSApplicationMain(int argc, const char *argv[]) { @autoreleasepool { NSString *n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSPrincipalClass"]; Class c = n ? NSClassFromString(n) : Nil; [c ? c : [NSApplication class] sharedApplication]; n = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"NSMainNibFile"]; if ([n length] && ![[NSBundle mainBundle] loadNibNamed:n owner:NSApp topLevelObjects:NULL]) NSLog(@"The interface file %@ could not be loaded.", n); } [NSApp run]; return 0; }
 
 // ---- Menus
-@implementation NSMenuItem { @public NSString *_title, *_key; NSEventModifierFlags _mask; SEL _action; id _target, _object; NSMenu *_sub, *_menu; NSInteger _tag; NSControlStateValue _state; BOOL _disabled, _hidden, _line; }
+@implementation NSMenuItem { @public NSString *_title, *_key; NSEventModifierFlags _mask; SEL _action; __weak id _target; id _object; NSMenu *_sub, *_menu; NSInteger _tag; NSControlStateValue _state; BOOL _disabled, _hidden, _line; }
 + (NSMenuItem *)separatorItem { NSMenuItem *i = [[[self alloc] init] autorelease]; i->_line = YES; return i; }
 - (id)init { return [self initWithTitle:@"" action:NULL keyEquivalent:@""]; }
 - (id)initWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k { if ((self = [super init])) { _title = [t copy]; _key = [k copy]; _action = a; _mask = NSEventModifierFlagCommand; } return self; }
@@ -183,7 +189,7 @@ ITEM(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierMa
 - (NSAttributedString *)attributedTitle { return objc_getAssociatedObject(self, @selector(attributedTitle)); }
 - (void)setAttributedTitle:(NSAttributedString *)s { objc_setAssociatedObject(self, @selector(attributedTitle), s, OBJC_ASSOCIATION_COPY); if ([s length]) [self setTitle:[s string]]; }
 @end
-@implementation NSMenu { NSString *_title; NSMutableArray *_items; NSMenu *_super; id _delegate; BOOL _manual, _main; }
+@implementation NSMenu { NSString *_title; NSMutableArray *_items; NSMenu *_super; __weak id _delegate; BOOL _manual, _main; }
 - (id)init { return [self initWithTitle:@""]; } - (id)initWithTitle:(NSString *)t { if ((self = [super init])) { _title = [t copy]; _items = [[NSMutableArray alloc] init]; } return self; }
 - (void)dealloc { for (NSMenuItem *i in _items) i.menu = nil; [_items release]; [_title release]; [super dealloc]; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_title forKey:@"NSTitle"]; [c encodeObject:_items forKey:@"NSMenuItems"]; } - (id)initWithCoder:(NSCoder *)c { NSString *t = [c decodeObjectForKey:@"NSTitle"]; if ((self = [self initWithTitle:t ? t : @""])) { _manual = [c decodeBoolForKey:@"NSNoAutoenable"]; for (NSMenuItem *i in [c decodeObjectForKey:@"NSMenuItems"]) if ([i isKindOfClass:[NSMenuItem class]]) [self addItem:i]; _main = [[c decodeObjectForKey:@"NSName"] isEqual:@"_NSMainMenu"]; } return self; } - (BOOL)_isMain { return _main; }

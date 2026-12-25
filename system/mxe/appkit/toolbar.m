@@ -8,10 +8,10 @@ NAMED(NSToolbarWillAddItemNotification, "NSToolbarWillAddItemNotification") NAME
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 #define COPIED(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v copy]; } [self _changed]; }
 
-@interface NSToolbarItem () { @public NSString *_name, *_label, *_palette, *_title, *_tip; NSToolbar *_toolbar; id _target; SEL _action; NSImage *_image; NSView *_view, *_shown; NSButton *_button; NSMenuItem *_menu; NSInteger _tag, _priority; NSSize _least, _most; BOOL _disabled, _border, _leads, _manual;  NSSet *_possible; }
+@interface NSToolbarItem () { @public NSString *_name, *_label, *_palette, *_title, *_tip; NSToolbar *_toolbar; __weak id _target; SEL _action; NSImage *_image; NSView *_view, *_shown; NSButton *_button; NSMenuItem *_menu; NSInteger _tag, _priority; NSSize _least, _most; BOOL _disabled, _border, _leads, _manual;  NSSet *_possible; }
 - (NSView *)_control; - (NSSize)_size; - (void)_changed;
 @end
-@interface NSToolbar () { @public NSString *_name, *_chosen, *_centre; NSMutableArray *_items; id _delegate; NSWindow *_window; BOOL _hidden, _filled, _custom, _saves, _line, _extends; NSToolbarDisplayMode _mode; NSToolbarSizeMode _size; }
+@interface NSToolbar () { @public NSString *_name, *_chosen, *_centre; NSMutableArray *_items; __weak id _delegate; NSWindow *_window; BOOL _hidden, _filled, _custom, _saves, _line, _extends; NSToolbarDisplayMode _mode; NSToolbarSizeMode _size; }
 - (void)_fill; - (void)_changed;
 @end
 
@@ -163,7 +163,7 @@ NAMED(NSPopoverWillShowNotification, "NSPopoverWillShowNotification") NAMED(NSPo
 @implementation NSPopover (NSDetaching)
 - (BOOL)isDetached { return NO; }
 @end
-@implementation NSPopover { id _delegate; NSViewController *_controller; NSPopoverBehavior _behavior; NSSize _size; NSRect _rect; BOOL _still, _closing; MXEPopoverWindow *_panel; }
+@implementation NSPopover { __weak id _delegate; NSViewController *_controller; NSPopoverBehavior _behavior; NSSize _size; NSRect _rect; BOOL _still, _closing; MXEPopoverWindow *_panel; }
 - (void)dealloc { [self _gone]; [_controller release]; [super dealloc]; }
 VALUE(id, delegate, setDelegate, _delegate) VALUE(NSPopoverBehavior, behavior, setBehavior, _behavior) VALUE(NSRect, positioningRect, setPositioningRect, _rect) - (BOOL)animates { return !_still; } - (void)setAnimates:(BOOL)y { _still = !y; }
 - (NSViewController *)contentViewController { return _controller; } - (void)setContentViewController:(NSViewController *)c { [c retain]; [_controller release]; _controller = c; if (_panel) [_panel setContentView:[c view]]; }

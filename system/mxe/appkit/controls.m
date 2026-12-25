@@ -80,7 +80,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _state = e->v[1] != 0; [self sendAction:_action to:_target]; } }
 @end
 
-@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; id _delegate; }
+@interface NSTextField () { @public NSString *_hint; NSColor *_colour, *_back; BOOL _fixed, _unselectable, _bare, _clear, _editing, _wraps, _single, _styled; NSLineBreakMode _break; CGFloat _most, _shownFor; NSInteger _lines; __weak id _delegate; }
 @end
 @implementation NSTextField
 - (void)dealloc { [_hint release]; [_colour release]; [_back release]; [super dealloc]; }

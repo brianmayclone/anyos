@@ -37,7 +37,7 @@ verbose_abort""".split()
 OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm")]
 
 DISPATCH = [HERE / "dispatch" / s for s in ("queue.mm", "source.mm", "log.mm")]
-OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
+OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fobjc-weak", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
 
 # What CMake would find out about the target.
 SITE = """#pragma once
@@ -394,7 +394,7 @@ class Builder:
         lib = self.root / "usr/lib"
         cxx, abi, objc = lib / "libc++.1.dylib", lib / "libc++abi.dylib", lib / "libobjc.A.dylib"
         flags = [*self.cxx, "-fexceptions"]
-        arc = [f for f in OBJECTIVE if f != "-fno-objc-arc"] + ["-fobjc-arc", "-fobjc-weak"]
+        arc = [f for f in OBJECTIVE if f != "-fno-objc-arc"] + ["-fobjc-arc"]
         common = ["-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root]
 
         library, program = self.objects("test", [source / "cxx-library.cpp", source / "cxx.cpp"], flags)

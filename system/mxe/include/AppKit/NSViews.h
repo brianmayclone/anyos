@@ -38,7 +38,7 @@ typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) { NSWindowStyleMaskBorderless,
 typedef NS_ENUM(NSUInteger, NSBackingStoreType) { NSBackingStoreRetained, NSBackingStoreNonretained, NSBackingStoreBuffered };
 @protocol NSWindowDelegate <NSObject>
 @optional
-- (BOOL)windowShouldClose:(NSWindow *)w; - (void)windowWillClose:(NSNotification *)n; - (void)windowDidResize:(NSNotification *)n; - (NSSize)windowWillResize:(NSWindow *)w toSize:(NSSize)s;
+- (BOOL)windowShouldClose:(NSWindow *)w; - (BOOL)windowShouldZoom:(NSWindow *)w toFrame:(NSRect)r; - (NSRect)windowWillUseStandardFrame:(NSWindow *)w defaultFrame:(NSRect)r; - (void)windowWillClose:(NSNotification *)n; - (void)windowDidResize:(NSNotification *)n; - (NSSize)windowWillResize:(NSWindow *)w toSize:(NSSize)s;
 - (void)windowDidBecomeKey:(NSNotification *)n; - (void)windowDidResignKey:(NSNotification *)n; - (void)windowDidBecomeMain:(NSNotification *)n; - (void)windowDidResignMain:(NSNotification *)n; - (void)windowDidMove:(NSNotification *)n;
 @end
 @interface NSWindow : NSResponder

@@ -25,15 +25,26 @@ static void errors(void) {
     NSApp.delegate = nil;
 }
 // GTK programs run their own loop within applicationDidFinishLaunching: and only
-// take clicks once the program is active.
+// take clicks once the program is active. The launch ends with the first turn.
 @interface Looper : NSObject <NSApplicationDelegate> { @public BOOL before, within; int told; } @end
 @implementation Looper
 - (void)applicationDidFinishLaunching:(NSNotification *)n { before = NSApp.isActive; [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]; within = NSApp.isActive; }
 - (void)applicationDidBecomeActive:(NSNotification *)n { told++; }
 @end
-static void launch(void) { Looper *l = [Looper new]; NSApp.delegate = l; [NSApp finishLaunching]; CHECK(!l->before && l->within && l->told == 1 && NSApp.isActive); NSApp.delegate = nil; }
+static void launch(void) { Looper *l = [Looper new]; NSApp.delegate = l; l->before = YES; [NSApp finishLaunching]; CHECK(l->before && !l->told);
+    [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]; CHECK(!l->before && l->within && l->told == 1); NSApp.delegate = nil; }
+// Programs may give up their delegates and targets: the references become empty.
+static void gone(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:0 backing:NSBackingStoreBuffered defer:YES]; w.releasedWhenClosed = NO; NSButton *b = [NSButton new]; NSTableView *t = [NSTableView new]; NSMenuItem *i = [NSMenuItem new];
+    @autoreleasepool { id l = [Looper new]; NSApp.delegate = l; w.delegate = l; b.target = l; t.delegate = l; t.dataSource = l; i.target = l; CHECK(NSApp.delegate == l && w.delegate == l && b.target == l && t.delegate == l && t.dataSource == l && i.target == l); }
+    CHECK(!NSApp.delegate && !w.delegate && !b.target && !t.delegate && !t.dataSource && !i.target);
+}
+static void zoom(void) {
+    NSRect small = NSMakeRect(100, 100, 300, 200); NSWindow *w = [[NSWindow alloc] initWithContentRect:small styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:YES]; w.releasedWhenClosed = NO; small = w.frame;
+    CHECK(!w.isZoomed); [w zoom:nil]; CHECK(w.isZoomed && NSEqualRects(w.frame, NSScreen.mainScreen.visibleFrame)); [w zoom:nil]; CHECK(!w.isZoomed && NSEqualRects(w.frame, small));
+}
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; errors(); launch();
+    [NSApplication sharedApplication]; errors(); launch(); gone(); zoom();
     NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagShift timestamp:12.5 windowNumber:0 context:nil characters:@"\u00c4" charactersIgnoringModifiers:@"\u00c4" isARepeat:YES keyCode:39];
     CGEventRef c = e.CGEvent; UniChar text[4]; unsigned long n = 0; CGEventKeyboardGetUnicodeString(c, 4, &n, text);
     CHECK(CFGetTypeID(c) == CGEventGetTypeID() && CGEventGetType(c) == kCGEventKeyDown && CGEventGetFlags(c) == kCGEventFlagMaskShift && CGEventGetTimestamp(c) == 12500000000);

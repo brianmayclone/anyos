@@ -30,7 +30,7 @@ static NSMutableAttributedString *from_rtf(NSData *d) {
 - (id)initWithRTF:(NSData *)d documentAttributes:(NSDictionary **)a { return [self initWithData:d options:nil documentAttributes:a error:NULL]; } - (id)initWithPath:(NSString *)p documentAttributes:(NSDictionary **)a { return [self initWithURL:[NSURL fileURLWithPath:p] options:nil documentAttributes:a error:NULL]; }
 @end
 
-@implementation NSFontManager { id _target, _delegate; SEL _action; NSFont *_chosen; }
+@implementation NSFontManager { __weak id _target, _delegate; SEL _action; NSFont *_chosen; }
 + (NSFontManager *)sharedFontManager { static NSFontManager *m; if (!m) m = [[self alloc] init]; return m; } - (id)target { return _target; } - (void)setTarget:(id)t { _target = t; } - (id)delegate { return _delegate; } - (void)setDelegate:(id)d { _delegate = d; } - (SEL)action { return _action; } - (void)setAction:(SEL)a { _action = a; } - (NSFont *)selectedFont { return _chosen; } - (void)setSelectedFont:(NSFont *)f isMultiple:(BOOL)y { [_chosen autorelease]; _chosen = [f retain]; }
 - (NSArray *)availableFontFamilies { return [(NSArray *)CTFontManagerCopyAvailableFontFamilyNames() autorelease]; } - (NSFont *)convertFont:(NSFont *)f { return f; } - (NSFont *)convertFont:(NSFont *)f toSize:(CGFloat)s { NSFont *n = [NSFont fontWithName:[f fontName] size:s]; return n ? n : f; }
 - (NSFont *)_font:(NSFont *)f on:(CTFontSymbolicTraits)on of:(CTFontSymbolicTraits)of { CTFontRef n = CTFontCreateCopyWithSymbolicTraits((CTFontRef)f, 0, NULL, on, of); return n ? [(NSFont *)n autorelease] : f; }

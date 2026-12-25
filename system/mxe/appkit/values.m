@@ -41,7 +41,7 @@ KEPT(NSColor *, criticalFillColor, setCriticalFillColor, _badFill)
 - (NSSize)intrinsicContentSize { return NSMakeSize(NSViewNoIntrinsicMetric, 18); }
 @end
 
-@implementation NSPathControl { NSURL *_url; NSPathStyle _style; BOOL _edits; NSArray *_types; NSString *_hint; NSColor *_back; id _delegate; SEL _double; }
+@implementation NSPathControl { NSURL *_url; NSPathStyle _style; BOOL _edits; NSArray *_types; NSString *_hint; NSColor *_back; __weak id _delegate; SEL _double; }
 - (void)dealloc { [_url release]; [_types release]; [_hint release]; [_back release]; [super dealloc]; }
 - (NSURL *)URL { return _url; }
 - (void)setURL:(NSURL *)u { [_url autorelease]; _url = [u copy]; [self _show]; [self invalidateIntrinsicContentSize]; }

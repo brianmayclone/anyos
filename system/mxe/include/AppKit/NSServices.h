@@ -43,7 +43,7 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) { NSTrackingMouseEnteredAn
 @property (getter=isRestorable) BOOL restorable;
 @property BOOL ignoresMouseEvents;
 @property (readonly, strong) NSAppearance *effectiveAppearance;
-- (void)endEditingFor:(nullable id)o; - (nullable NSText *)fieldEditor:(BOOL)y forObject:(nullable id)o; - (void)miniaturize:(nullable id)s; - (void)deminiaturize:(nullable id)s; - (void)zoom:(nullable id)s; - (void)toggleFullScreen:(nullable id)s;
+- (void)endEditingFor:(nullable id)o; - (nullable NSText *)fieldEditor:(BOOL)y forObject:(nullable id)o; - (void)miniaturize:(nullable id)s; - (void)deminiaturize:(nullable id)s; - (void)zoom:(nullable id)s; @property (readonly, getter=isZoomed) BOOL zoomed; - (void)toggleFullScreen:(nullable id)s;
 - (void)setContentBorderThickness:(CGFloat)t forEdge:(NSRectEdge)e;
 - (instancetype)animator;
 @end

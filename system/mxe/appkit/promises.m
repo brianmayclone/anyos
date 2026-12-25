@@ -3,7 +3,7 @@
 
 NAMED(NSFilePromiseItemType, "com.apple.NSFilePromiseItemMetaData")
 
-@implementation NSFilePromiseProvider { NSString *_type; id _delegate, _info; }
+@implementation NSFilePromiseProvider { NSString *_type; __weak id _delegate; id _info; }
 - (id)initWithFileType:(NSString *)t delegate:(id)d { if ((self = [super init])) { _type = [t copy]; _delegate = d; } return self; }
 - (void)dealloc { [_type release]; [_info release]; [super dealloc]; }
 - (NSString *)fileType { return _type; }

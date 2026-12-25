@@ -286,6 +286,12 @@ pub unsafe fn begin_handler(signal: c_int, sp: usize) -> Option<(usize, usize, u
     if handler <= 1 {
         return None;
     }
+    // A few only: Java, for one, uses faults as part of its normal work.
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if crate::debug() && TOLD.fetch_add(1, Relaxed) < 4 {
+        eprintln!("mxe: the program takes care of signal {signal} itself");
+        crate::arm64::report();
+    }
     let flags = action.flags.load(Relaxed);
     let own = if flags & 0x10 != 0 { 0 } else { 1 << (signal - 1) };
     let mut old = std::mem::zeroed();

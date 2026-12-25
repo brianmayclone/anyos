@@ -109,7 +109,7 @@ static NSMutableArray *contexts(void) { static NSMutableArray *a; if (!a) a = [[
 + (void)runAnimationGroup:(void (^)(NSAnimationContext *))b completionHandler:(void (^)(void))d { [self beginGrouping]; NSAnimationContext *c = [self currentContext]; [c setCompletionHandler:d]; if (b) b(c); [self endGrouping]; } + (void)runAnimationGroup:(void (^)(NSAnimationContext *))b { [self runAnimationGroup:b completionHandler:nil]; }
 - (id)init { if ((self = [super init])) _time = .25; return self; } - (void)dealloc { [_curve release]; [_done release]; [super dealloc]; } VALUE(NSTimeInterval, duration, setDuration, _time) VALUE(BOOL, allowsImplicitAnimation, setAllowsImplicitAnimation, _implicit) HELD(id, timingFunction, setTimingFunction, _curve) COPY(id, completionHandler, setCompletionHandler, _done)
 @end
-@implementation NSAnimation { NSTimeInterval _time, _began; NSAnimationCurve _curve; NSAnimationBlockingMode _mode; float _rate, _now, _from; id _delegate; NSArray *_marks; NSTimer *_timer; }
+@implementation NSAnimation { NSTimeInterval _time, _began; NSAnimationCurve _curve; NSAnimationBlockingMode _mode; float _rate, _now, _from; __weak id _delegate; NSArray *_marks; NSTimer *_timer; }
 - (id)init { return [self initWithDuration:.25 animationCurve:NSAnimationEaseInOut]; } - (id)initWithDuration:(NSTimeInterval)d animationCurve:(NSAnimationCurve)c { if ((self = [super init])) { _time = d; _curve = c; _rate = 30; _marks = [[NSArray alloc] init]; } return self; } - (void)dealloc { [_timer invalidate]; [_marks release]; [super dealloc]; }
 VALUE(NSTimeInterval, duration, setDuration, _time) VALUE(NSAnimationBlockingMode, animationBlockingMode, setAnimationBlockingMode, _mode) VALUE(NSAnimationCurve, animationCurve, setAnimationCurve, _curve) VALUE(float, frameRate, setFrameRate, _rate) VALUE(id, delegate, setDelegate, _delegate) - (NSAnimationProgress)currentProgress { return _now; } - (void)setCurrentProgress:(NSAnimationProgress)p { _now = fmaxf(0, fminf(1, p)); }
 - (float)currentValue { if ([_delegate respondsToSelector:@selector(animation:valueForProgress:)]) return [_delegate animation:self valueForProgress:_now]; float p = _now; switch (_curve) { case NSAnimationEaseIn: return p * p; case NSAnimationEaseOut: return p * (2 - p); case NSAnimationLinear: return p; default: return p * p * (3 - 2 * p); } }
@@ -143,7 +143,7 @@ NAMED(NSViewAnimationTargetKey, "NSViewAnimationTargetKey") NAMED(NSViewAnimatio
 @implementation NSSharingService
 + (NSArray *)sharingServicesForItems:(NSArray *)a { return [NSArray array]; } + (NSSharingService *)sharingServiceNamed:(NSString *)n { return nil; } - (NSString *)title { return @""; } - (NSImage *)image { return nil; } - (void)performWithItems:(NSArray *)a { } - (BOOL)canPerformWithItems:(NSArray *)a { return NO; }
 @end
-@implementation NSSharingServicePicker { id _delegate; }
+@implementation NSSharingServicePicker { __weak id _delegate; }
 - (id)initWithItems:(NSArray *)a { return [super init]; } VALUE(id, delegate, setDelegate, _delegate) - (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSRectEdge)e { }
 @end
 @implementation NSDocumentController { NSMutableArray *_recent; }
@@ -192,7 +192,7 @@ VALUE(NSLevelIndicatorStyle, levelIndicatorStyle, setLevelIndicatorStyle, _style
 @implementation NSDatePickerCell { @public NSDate *_least, *_most; NSUInteger _parts; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _parts = (NSUInteger)[c decodeIntegerForKey:@"NSDatePickerElements"]; _least = [[c decodeObjectForKey:@"NSMinDate"] retain]; _most = [[c decodeObjectForKey:@"NSMaxDate"] retain]; } return self; } - (void)dealloc { [_least release]; [_most release]; [super dealloc]; }
 @end
-@implementation NSDatePicker { NSDate *_date, *_least, *_most; NSCalendar *_calendar; NSTimeZone *_zone; NSUInteger _parts, _style, _mode; id _delegate; }
+@implementation NSDatePicker { NSDate *_date, *_least, *_most; NSCalendar *_calendar; NSTimeZone *_zone; NSUInteger _parts, _style, _mode; __weak id _delegate; }
 + (Class)cellClass { return [NSDatePickerCell class]; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _date = [[NSDate date] retain]; _parts = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinute; } return self; } - (void)dealloc { [_date release]; [_least release]; [_most release]; [_calendar release]; [_zone release]; [super dealloc]; }
 - (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSDatePickerCell class]]) return; NSDatePickerCell *d = (NSDatePickerCell *)c; if (d->_parts) _parts = d->_parts; [self setMinDate:d->_least]; [self setMaxDate:d->_most]; id v = [c objectValue]; if ([v isKindOfClass:[NSDate class]]) [self setDateValue:v]; }

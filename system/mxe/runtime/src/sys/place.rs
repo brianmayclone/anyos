@@ -36,8 +36,22 @@ fn framework(path: &CStr) -> Cow<'_, CStr> {
     found.map_or(Cow::Borrowed(path), Cow::Owned)
 }
 
+/// Programs with a library for fonts of their own (Fontconfig) read this folder;
+/// the fonts of anyOS are elsewhere.
+fn font(path: &CStr) -> Option<CString> {
+    let rest = path.to_bytes().strip_prefix(b"/System/Library/Fonts")?;
+    if !rest.is_empty() && rest[0] != b'/' {
+        return None;
+    }
+    let folder = std::env::var("MXE_FONTS").unwrap_or_else(|_| "/System/fonts".to_owned());
+    CString::new([folder.as_bytes(), rest].concat()).ok()
+}
+
 pub fn find(path: &CStr) -> Cow<'_, CStr> {
     let name = path.to_bytes();
+    if let Some(path) = font(path) {
+        return Cow::Owned(path);
+    }
     if name.starts_with(b"/System/Library/") {
         return framework(path);
     }

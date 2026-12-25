@@ -40,7 +40,7 @@
 @interface NSAccessibilityCustomAction : NSObject {
   NSString *_name;
   BOOL (^_handler)(void);
-  id _target; // not retained
+  __weak id _target; // not retained
   SEL _selector;
 }
 @end

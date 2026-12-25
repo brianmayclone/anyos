@@ -54,7 +54,7 @@
 @end
 @interface NSWindow () {
 @public
-  NSRect _frame; NSWindowStyleMask _style; NSString *_title; NSView *_content; id _delegate; NSResponder *_first; NSView *_initial, *_tracked; BOOL _asked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
+  NSRect _frame, _before; NSWindowStyleMask _style; NSString *_title; NSView *_content; __weak id _delegate; NSResponder *_first; NSView *_initial, *_tracked; BOOL _asked; NSInteger _level, _number; NSSize _least, _most; NSColor *_background; CGFloat _alpha;
   BOOL _releases, _visible, _shadow, _moved, _edited, _hides, _opaque, _exists, _resizing, _closing, _laying;
   // Above the content: height of all, the view with it, toolbar and accessories.
   NSSize _fitting; CGFloat _top; NSView *_strip; NSToolbar *_toolbar; NSMutableArray *_accessories; NSInteger _barStyle, _titleHidden; NSString *_subtitle, *_saveName; NSUInteger _behavior;
@@ -100,7 +100,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @interface NSMenu (Nib)
 - (BOOL)_isMain;
 @end
-@interface NSControl () { @public id _target, _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
+@interface NSControl () { @public __weak id _target; id _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
 - (CGFloat)_tall; // the height for the size of the control
 - (int)_part; // the control, unless the subclass draws by itself
 - (void)_type;
@@ -117,7 +117,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @end
 @interface NSTableView () {
 @public
-  NSMutableArray *_columns, *_shown; id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
+  NSMutableArray *_columns, *_shown; __weak id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
   NSMutableDictionary *_pictures; NSImage *_picture; NSColor *_pictureTint; NSSize _pictureSize; // sent ones by row * 256 + column; what the cell just asked for shows
   NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
   BOOL _own; NSMutableDictionary *_rowViews, *_spare; NSMutableData *_tops; NSInteger _anchor, _pressed; NSPoint _press; BOOL _late; // rows made of views, see rows.m
