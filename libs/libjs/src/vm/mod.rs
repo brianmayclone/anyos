@@ -323,6 +323,9 @@ pub struct Vm {
     pub(crate) left_code: Option<Rc<Chunk>>,
     /// The same for a function that ran without a frame.
     pub(crate) left_leaf: Option<Rc<Chunk>>,
+    /// The browser's global object once machine code has read a variable of
+    /// it, for as long as the name `window` stands for it.
+    pub(crate) window: JsValue,
     /// Shared by all functions without captured variables.
     no_captures: Captures,
     type_names: TypeNames,
@@ -522,6 +525,7 @@ impl Vm {
             species_getter: None,
             left_code: None,
             left_leaf: None,
+            window: JsValue::Undefined,
             names: Default::default(),
             library: None,
             templates: Default::default(),
@@ -1240,6 +1244,7 @@ impl Vm {
     }
 
     pub fn set_global(&mut self, name: &str, value: JsValue) {
+        self.window_may_change(name);
         let mut globals = self.globals.borrow_mut();
         // Interface objects are not enumerable (WebIDL §3.7.3).
         let interface = matches!(value, JsValue::Function(_))
@@ -1249,6 +1254,13 @@ impl Vm {
             globals.set_hidden(String::from(name), value);
         } else {
             globals.set(String::from(name), value);
+        }
+    }
+
+    #[inline]
+    fn window_may_change(&mut self, name: &str) {
+        if name == "window" {
+            self.window = JsValue::Undefined;
         }
     }
 
@@ -1262,6 +1274,7 @@ impl Vm {
     /// Workers have the global object of a browser, but no name `window`.
     /// Natives still find it with [`Vm::get_global`].
     pub fn hide_window(&mut self) {
+        self.window = JsValue::Undefined;
         let window = self.browser_global();
         if let JsValue::Object(object) = &window {
             object.borrow_mut().properties.remove("window");
@@ -2155,6 +2168,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
+                        self.window_may_change(&name);
                         self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
@@ -2186,6 +2200,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
+                        self.window_may_change(&name);
                         self.globals.borrow_mut().set(name.into(), val);
                     }
                 }
@@ -2301,6 +2316,7 @@ impl Vm {
                         }
                     } else {
                         self.browser_window_global_set(&name, &val);
+                        self.window_may_change(&name);
                         self.globals.borrow_mut().set(name.into(), val);
                     }
                 }

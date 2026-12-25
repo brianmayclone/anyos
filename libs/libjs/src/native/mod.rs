@@ -188,6 +188,8 @@ pub(crate) struct Context<'a> {
     pub this: *const JsValue,
     pub protos: &'a Protos<'a>,
     pub globals: &'a Rc<RefCell<JsObject>>,
+    /// See `Vm::window`. Null if it is not known.
+    pub window: *const u8,
     /// A replaced value until it is released.
     pub old: [u64; 2],
     pub type_names: &'a TypeNames,
@@ -270,6 +272,13 @@ pub(super) const ARRAY: i32 = 7;
 pub(super) const FUNCTION: i32 = 8;
 pub(super) const BIGINT: i32 = 9;
 
+/// How a value refers to its object, or null for anything else.
+#[inline(always)]
+pub(crate) fn address(value: &JsValue) -> *const u8 {
+    if matches!(value, JsValue::Object(_)) { words(value)[1] as *const u8 } else { core::ptr::null() }
+}
+
+#[inline(always)]
 fn words<T>(value: &T) -> [u64; 2] {
     assert!(size_of::<T>() == 16 && align_of::<T>() == 8);
     // SAFETY: callers pass values whose sixteen bytes are initialized.
@@ -381,6 +390,7 @@ unsafe fn resume(context: *mut Context) -> usize {
     context.locals = frame.locals.as_mut_ptr();
     context.cells = frame.upvalue_cells.as_ptr();
     context.this = if frame.uses_global_this() { core::ptr::null() } else { &frame.this_val };
+    context.window = address(&vm.window);
     context.switched = Switched::Yes;
     at
 }
@@ -580,9 +590,16 @@ unsafe extern "sysv64" fn set_index(context: *const Context, operands: *mut JsVa
     1
 }
 
-unsafe extern "sysv64" fn load_global(context: *const Context, site: *const Site, out: *mut JsValue) -> u32 {
+unsafe extern "sysv64" fn load_global(context: *mut Context, site: *const Site, out: *mut JsValue) -> u32 {
     match (*site).global((*context).globals) {
         Some(value) => {
+            if (*context).window.is_null() {
+                if let Some(window) = (*site).window((*context).globals) {
+                    let known = &mut (*(*context).vm).window;
+                    *known = window;
+                    (*context).window = address(known);
+                }
+            }
             out.write(value);
             1
         }
@@ -798,5 +815,42 @@ mod tests {
         engine.set_step_limit(100_000);
         engine.eval("var i = 0; while (true) { i++; }");
         assert!(engine.vm().steps < 200_000);
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64", feature = "host"))]
+mod global_tests {
+    use crate::{JsEngine, JsValue};
+
+    /// Machine code reads global variables from the window directly.
+    #[test]
+    fn global_variables_are_always_current() {
+        let mut engine = JsEngine::new();
+        engine.vm().native_after = 1;
+        let window = JsValue::new_object();
+        engine.set_global("window", window.clone());
+        engine.set_global("globalThis", window);
+        let result = engine.eval(
+            r#"
+            count = 1; var log = [];
+            function plus(x) { return x + 1 }
+            function read() { let r = 0; for (let i = 0; i < 9; i++) r = plus(count) + r; return r }
+            for (let i = 0; i < 40; i++) read();
+            log.push(read());
+            count = 2; log.push(read());
+            window.count = 3; log.push(read());
+            plus = x => x * 2; log.push(read());
+            for (let i = 0; i < 20; i++) window['later' + i] = i;
+            log.push(read());
+            delete window.later3; log.push(read());
+            Object.defineProperty(window, 'count', { get() { return 5 }, configurable: true });
+            log.push(read());
+            function missing() { return nowhere }
+            for (let i = 0; i < 9; i++) try { missing() } catch (e) { if (i > 7) log.push(e.name) }
+            window.nowhere = 'here'; log.push(missing());
+            log.join()
+            "#,
+        );
+        assert_eq!(result.to_js_string(), "18,27,36,54,54,54,90,ReferenceError,here");
     }
 }

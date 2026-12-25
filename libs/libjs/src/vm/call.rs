@@ -456,6 +456,12 @@ impl Vm {
             return false;
         }
         if let Some((value, steps)) = self.numeric_leaf(chunk, &self.stack[callee_index + 1..]) {
+            #[cfg(target_arch = "x86_64")]
+            if chunk.native.warm_up(self.native_after) {
+                // Machine code calls it without coming here.
+                let chunk = chunk.clone();
+                crate::native::prepare(&chunk, &mut self.native_code, self.native_after);
+            }
             drop(function);
             self.steps += steps;
             self.stack.truncate(callee_index - usize::from(method));

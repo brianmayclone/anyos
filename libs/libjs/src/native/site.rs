@@ -26,7 +26,7 @@ pub(super) struct Site {
     /// Neither an index nor a name with a meaning of its own.
     ordinary: bool,
     /// A global variable of this name is a property of the window.
-    of_window: bool,
+    pub(super) of_window: bool,
     /// Where the last prototype had it, and the name stored there. This is
     /// only where a search begins.
     above: Cell<usize>,
@@ -195,6 +195,13 @@ impl Site {
         }
         self.learn(slot, name);
         Some(property.value.clone())
+    }
+
+    /// The object that `global` has just read from.
+    pub(super) fn window(&self, outer: &Rc<RefCell<JsObject>>) -> Option<JsValue> {
+        let globals = outer.borrow();
+        let (name, window) = self.of_window.then(|| globals.properties.at(self.above.get()))??;
+        (name.as_str() == "window" && !window.is_accessor()).then(|| window.value.clone())
     }
 
     /// See `fusion::store`.

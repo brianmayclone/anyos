@@ -21,7 +21,8 @@ const CONTEXT_CELLS: i32 = 24;
 const CONTEXT_BASE: i32 = 32;
 const CONTEXT_LIMIT: i32 = 40;
 const CONTEXT_THIS: i32 = 48;
-const CONTEXT_OLD: i32 = 72;
+const CONTEXT_WINDOW: i32 = 72;
+const CONTEXT_OLD: i32 = 80;
 
 const _: () = {
     assert!(core::mem::offset_of!(Context, sp) == CONTEXT_SP as usize);
@@ -31,6 +32,7 @@ const _: () = {
     assert!(core::mem::offset_of!(Context, base) == CONTEXT_BASE as usize);
     assert!(core::mem::offset_of!(Context, limit) == CONTEXT_LIMIT as usize);
     assert!(core::mem::offset_of!(Context, this) == CONTEXT_THIS as usize);
+    assert!(core::mem::offset_of!(Context, window) == CONTEXT_WINDOW as usize);
     assert!(core::mem::offset_of!(Context, old) == CONTEXT_OLD as usize);
 };
 
@@ -75,6 +77,8 @@ enum Cold {
     Release { back: Label },
     /// A property the code did not find at the place it was last.
     Named { receiver: Operand, site: u64, exit: Label, back: Label },
+    /// A global variable that is not where it was.
+    Global { site: u64, exit: Label, back: Label },
     /// Whether two values are equal, into eax, if their bits do not tell.
     Same { left: (Reg, i32), right: (Reg, i32), strict: bool, exit: Label, back: Label },
     /// Anything but an existing element of an ordinary array.
@@ -427,6 +431,13 @@ impl Compiler<'_> {
                         get_named as *const ()
                     };
                     self.checked_call(function, exit);
+                    self.asm.jump(back);
+                }
+                Cold::Global { site, exit, back } => {
+                    self.asm.mov(RDI, RBX);
+                    self.asm.imm(RSI, site);
+                    self.asm.mov(RDX, R12);
+                    self.checked_call(load_global as *const (), exit);
                     self.asm.jump(back);
                 }
                 Cold::Same { left, right, strict, exit, back } => {
@@ -1248,7 +1259,6 @@ impl Compiler<'_> {
         // one had it. Names are compared by their address.
         let table = self.layout.table;
         let fields = self.layout.object;
-        let properties = fields + PROPERTIES as i32;
         let (base, disp) = self.place(receiver, RCX);
         let to = if variable { 0 } else { -16 };
         let is_length =
@@ -1283,6 +1293,27 @@ impl Compiler<'_> {
             self.asm.cmp_mem_imm(RDX, fields + PRIMITIVE as i32, 0);
             self.asm.jump_if(Cond::NotEqual, slow);
         }
+        self.own_property(site, slow);
+        if !variable {
+            self.asm.dec_mem(RDX, self.layout.owners);
+        }
+        self.asm.load(RDX, RCX, table.value + VALUE as i32 + 8);
+        self.retain();
+        self.asm.store(R12, to, RAX);
+        self.asm.store(R12, to + 8, RDX);
+        self.asm.bind(back);
+        if variable {
+            self.operands.clear();
+            self.push_memory();
+        }
+        Some(Flow::Next(1))
+    }
+
+    /// Find the property of the object at rdx where the site last had it.
+    /// Leaves its entry in rcx and the first half of the value in rax.
+    fn own_property(&mut self, site: u64, slow: Label) {
+        let table = self.layout.table;
+        let properties = self.layout.object + PROPERTIES as i32;
         self.asm.imm(RSI, site);
         self.asm.load(RAX, RSI, SITE_SLOT);
         self.asm.alu_mem(CMP, RAX, RDX, properties + table.count);
@@ -1298,19 +1329,6 @@ impl Compiler<'_> {
         // These are copied and not shared.
         self.asm.cmp32_imm(RAX, BIGINT);
         self.asm.jump_if(Cond::Equal, slow);
-        if !variable {
-            self.asm.dec_mem(RDX, self.layout.owners);
-        }
-        self.asm.load(RDX, RCX, table.value + VALUE as i32 + 8);
-        self.retain();
-        self.asm.store(R12, to, RAX);
-        self.asm.store(R12, to + 8, RDX);
-        self.asm.bind(back);
-        if variable {
-            self.operands.clear();
-            self.push_memory();
-        }
-        Some(Flow::Next(1))
     }
 
     /// Go on if the array at rdx has only elements and a length. Other
@@ -1626,10 +1644,21 @@ impl Compiler<'_> {
                 let site = self.site(name)?;
                 self.spill();
                 let exit = self.exit();
-                self.asm.mov(RDI, RBX);
-                self.asm.imm(RSI, site);
-                self.asm.mov(RDX, R12);
-                self.checked_call(load_global as *const (), exit);
+                let (slow, back) = (self.asm.label(), self.asm.label());
+                self.cold.push((slow, Cold::Global { site, exit, back }));
+                if self.sites.last().unwrap().of_window {
+                    self.asm.load(RDX, RBX, CONTEXT_WINDOW);
+                    self.asm.test(RDX, RDX);
+                    self.asm.jump_if(Cond::Equal, slow);
+                    self.own_property(site, slow);
+                    self.asm.load(RDX, RCX, self.layout.table.value + VALUE as i32 + 8);
+                    self.retain();
+                    self.asm.store(R12, 0, RAX);
+                    self.asm.store(R12, 8, RDX);
+                } else {
+                    self.asm.jump(slow);
+                }
+                self.asm.bind(back);
                 self.push_memory();
                 Flow::Next(1)
             }

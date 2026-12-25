@@ -359,6 +359,7 @@ impl Vm {
                             this: if frame.global_this { core::ptr::null() } else { &frame.this_val },
                             protos: &protos,
                             globals: &self.globals,
+                            window: crate::native::address(&self.window),
                             old: [0; 2],
                             type_names: &self.type_names,
                             realm: &mut self.realm_allocations,
