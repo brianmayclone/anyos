@@ -242,7 +242,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 **WXE · Alpha** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
 
-The Office installation marks refer to the **German x64 offline deployment**. [Click-to-Run](wxe/office.md) published the programs and a launcher run returned zero at 100%. Background completion and activation remain unverified. Teams uses a separate MSIX package.
+The Office marks refer to the **German x64 offline deployment** with the original installer. [Click-to-Run](wxe/office.md) installs the programs and reports that everything is ready. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
@@ -260,11 +260,11 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
-| [Microsoft Excel](wxe/office.md) | Windows · WXE | ✓ | ? | Start page verified. New workbooks need a Microsoft sign-in, which is untested. |
-| [Microsoft Outlook](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ? | Folders of a profile without an account verified. Mail accounts and writing are untested. |
-| [Microsoft PowerPoint](wxe/office.md) | Windows · WXE | ✓ | ? | Start page verified. New presentations need a Microsoft sign-in, which is untested. |
-| [Microsoft Teams](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ? | Welcome page and Microsoft sign-in page verified with a local WebView2 runtime. Account access and calls untested. |
-| [Microsoft Word](wxe/office.md) | Windows · WXE | ✓ | ? | Opened an empty document. Editing needs a Microsoft sign-in, which is untested. |
+| [Microsoft Excel 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a workbook with formulas and saved it. Opening a template from the start page [crashed Excel](https://github.com/brianmayclone/anyos/issues/2325); the fix is not tested with Excel yet. With Internet access one run crashed when it created the first workbook. Typing needs a license. |
+| [Microsoft Outlook 16.0.18025.20030](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ? | No account signed in. The account setup stayed open for 3 minutes, and the folders of a profile without an account were shown earlier. Mail accounts and writing are untested. |
+| [Microsoft PowerPoint 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a presentation, kept it open for 3 minutes with Internet access and saved it. In the window the [slide area stayed empty](https://github.com/brianmayclone/anyos/issues/2326). Editing by hand needs a license. |
+| [Microsoft Teams 26334.1703.5459.7547](https://github.com/brianmayclone/anyos/issues/1407) | Windows · WXE | ? | ? | No account signed in. Program and WebView2 runtime were copied to the disk. The Microsoft sign-in page stayed open for 3 minutes. Account access and calls are untested. |
+| [Microsoft Word 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script edited a document for 5 minutes with Internet access and saved it. [PDF export](https://github.com/brianmayclone/anyos/issues/2314) fails. Typing needs a license, and automatic saving is unproven. |
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
