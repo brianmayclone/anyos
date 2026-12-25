@@ -1629,7 +1629,9 @@ int WIN(IsValidSecurityDescriptor, 4) IsValidSecurityDescriptor(const WxeDescrip
 // An absent ACL is distinct from a present ACL with a null pointer.
 static int sd_query(WxeDescriptor *d, unsigned field, int *present, void **out, int *inferred) {
     if (!out || !inferred || (field >= 2 && !present)) return error(87);
-    if (!descriptor_length(d)) return error(1338);
+    // An absolute descriptor may name a list that its owner has already freed.
+    // Only its header is read here. IsValidSecurityDescriptor follows it.
+    if (!d || d->revision != 1 || ((d->control & 0x8000) && !descriptor_length(d))) return error(1338);
     const u16 flags[] = {1, 2, 32, 8};
     if (present) {
         *present = !!(d->control & (flags[field] >> 1));

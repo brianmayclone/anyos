@@ -11,6 +11,12 @@ API U GetTempPathW(U, W *);
 API U GetTempFileNameW(const W *, const W *, U, W *);
 API int DeleteFileW(const W *);
 API int CloseHandle(H);
+API void *VirtualAlloc(void *, H, U, U);
+API int VirtualFree(void *, H, U);
+API int InitializeSecurityDescriptor(void *, U);
+API int SetSecurityDescriptorDacl(void *, int, void *, int);
+API int GetSecurityDescriptorDacl(void *, int *, void **, int *);
+API int InitializeAcl(void *, U, U);
 API int OpenProcessToken(H, U, H *);
 API int OpenThreadToken(H, U, int, H *);
 API int ImpersonateSelf(U);
@@ -67,5 +73,12 @@ void mainCRTStartup(void) {
     CHECK(24, text(SYS L"D:(A;;FA;;;WD)S:(ML;;NW;;;SI)", 1) == 1);
     CloseHandle(token);
     CHECK(25, RevertToSelf() && !OpenThreadToken((H)-2, 8, 1, &token) && GetLastError() == 1008);
+    // The queries do not follow the pointers of an absolute descriptor.
+    void *list = VirtualAlloc(0, 4096, 0x3000, 4), *found = 0;
+    H absolute[8];
+    int present = 0, inferred = 1;
+    CHECK(26, list && InitializeAcl(list, 64, 2) && InitializeSecurityDescriptor(absolute, 1) &&
+              SetSecurityDescriptorDacl(absolute, 1, list, 0) && VirtualFree(list, 0, 0x8000));
+    CHECK(27, GetSecurityDescriptorDacl(absolute, &present, &found, &inferred) && present && found == list && !inferred);
     ExitProcess(0);
 }

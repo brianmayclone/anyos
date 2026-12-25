@@ -16,6 +16,7 @@ int __stdcall GetTokenInformation(uintptr_t, u32, void *, u32, u32 *);
 int __stdcall IsValidSid(const u8 *);
 int __stdcall EqualSid(const u8 *, const u8 *);
 int __stdcall IsValidAcl(const void *);
+int __stdcall IsValidSecurityDescriptor(const void *);
 int __stdcall GetAce(const void *, u32, void **);
 int __stdcall GetSecurityDescriptorOwner(const void *, void **, int *);
 int __stdcall GetSecurityDescriptorGroup(const void *, void **, int *);
@@ -137,6 +138,7 @@ int WIN(AccessCheck, 32) AccessCheck(const void *descriptor, uintptr_t token, u3
     if (!map || !bytes || !granted || !status) return fail(998);
     if (access & GENERIC) return fail(1360); // ERROR_GENERIC_NOT_MAPPED
     if (!describe(token, &s)) return 0;
+    if (!IsValidSecurityDescriptor(descriptor)) return fail(1338);
     if (!GetSecurityDescriptorOwner(descriptor, &owner, &inferred) ||
         !GetSecurityDescriptorGroup(descriptor, &group, &inferred) ||
         !GetSecurityDescriptorDacl(descriptor, &listed_rights, &dacl, &inferred) ||

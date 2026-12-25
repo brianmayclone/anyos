@@ -143,6 +143,7 @@ fn system(dll: &str) -> bool {
             | "dinput8.dll"
             | "dxgi.dll"
             | "cfgmgr32.dll"
+            | "propsys.dll"
             | "avifil32.dll"
             | "powrprof.dll"
             | "sppc.dll"
