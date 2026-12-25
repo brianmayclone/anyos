@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**461 app and platform combinations** · 204 Linux · 36 Windows · 210 Android · 11 macOS
+**465 app and platform combinations** · 204 Linux · 36 Windows · 214 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -285,7 +285,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 
 **AXE · Experimental** · [APK installation and launch profiles](axe/README.md)
 
-AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, and record it after you agree. The [test record](axe/apps.md) also names apps that were only started on a Linux host.
+AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Of the Google Play services only [a part](axe/README.md#compatibility) is there, through microG. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, and record it after you agree. The [test record](axe/apps.md) also names apps that were only started on a Linux host.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
@@ -294,6 +294,10 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
+| [YASNAC 1.1.5](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✗ | Asked the Google services whether the device is certified and got an answer: microG no longer offers this check. anyOS is not certified by Google and does not pretend to be. |
+| [Exif Notes 1.22.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and asked for the location service, which anyOS does not have. No note was written. |
+| [c:geo 2026.08.05](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and showed the first page of its setup. It needs a geocaching account. |
+| [WeatherNaut 2.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Loaded and showed weather for its preset place. Searching for a place was not tried. |
 | [Disc Tracker 0.28.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Added a disc, which then showed in the collection. |
 | [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK. |
 | [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
