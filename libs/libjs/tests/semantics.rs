@@ -543,3 +543,57 @@ fn returning_out_of_switch_and_finally() {
     let expected = "one,a,,1,none,false,true,true,end,r,over,5,caught undefined|closed,body,f,f,in,out,f";
     assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(), expected);
 }
+
+#[test]
+fn equality_of_all_kinds() {
+    let source = r#"
+        var o = {}, a = [], f = function () {}, big = 5n;
+        var kinds = [undefined, null, true, false, 0, -0, 1, NaN, "", "x", "1", "long text " + 1, "long text 1", o, {}, a, [], f, function () {}, big, 5n, 5];
+        function strict(x, y) { return x === y; }
+        function unlike(x, y) { if (x !== y) return 1; return 0; }
+        function loose(x, y) { return x == y; }
+        function held(p, q) { return p.v === q.v ? "s" : "d"; }
+        function text(p) { return p.v === "x" || p.v === 1 || p.v == "1"; }
+        function mixed(p, n) { var m = n * 2; return [p.v === m, m === p.v, p.v == m, m + 1].join(); }
+        function cells(x) { return function (y) { return x === y; }; }
+        var out;
+        for (var n = 0; n < 200; n++) {
+            out = [];
+            for (var i = 0; i < kinds.length; i++) {
+                for (var j = 0; j < kinds.length; j++) {
+                    var x = kinds[i], y = kinds[j], want = Object.is(x, y) && x == x || x === 0 && y === 0 || typeof x == "bigint" && x === y;
+                    if (strict(x, y) != want || unlike(x, y) == want || held({ v: x }, { v: y }) != (want ? "s" : "d") || cells(x)(y) != want) out.push(i + "/" + j);
+                    if (loose(x, y) != loose(y, x)) out.push("loose " + i + "/" + j);
+                }
+                if (text({ v: x })) out.push("t" + i);
+            }
+            out.push(mixed({ v: 4 }, 2), mixed({ v: "4" }, 2), mixed({ v: {} }, 2));
+        }
+        out.join(" ")
+    "#;
+    let expected = "t2 t6 t9 t10 true,true,true,5 false,false,true,5 false,false,false,5";
+    assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(), expected);
+}
+
+#[test]
+fn stores_at_remembered_places_respect_descriptors() {
+    let source = r#"
+        "use strict";
+        function put(o, v) { try { o.a = v; return o.a; } catch (e) { return e.name; } }
+        var log = [], seen;
+        for (var i = 0; i < 400; i++) {
+            var frozen = Object.freeze({ a: 1 }), sealed = Object.preventExtensions({ b: 1 });
+            var setter = { set a(v) { seen = v; }, get a() { return "g"; } };
+            var child = Object.create(setter), fixed = Object.create(frozen);
+            var many = {}; for (var k = 0; k < 30; k++) many["k" + k] = k;
+            var gone = { b: 1, a: 2 }; delete gone.b;
+            log = [put({ a: 0 }, 1), put({ b: 0, a: 0 }, 2), put({}, 3), put(frozen, 4), put(sealed, 5), put(setter, 6), seen,
+                put(child, 7), seen, put(fixed, 8), put(many, 9), Object.keys(many).length, put(gone, 10), Object.keys(gone).join()];
+            for (k = 0; k < 28; k++) delete many["k" + k];
+            log.push(many.k28, many.k3, many.a, many.toString === Object.prototype.toString);
+        }
+        log.join()
+    "#;
+    let expected = "1,2,3,TypeError,TypeError,g,6,g,7,TypeError,9,31,10,a,28,,9,true";
+    assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(), expected);
+}

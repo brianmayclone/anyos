@@ -163,6 +163,12 @@ impl Site {
         Answer::Open
     }
 
+    /// See `fusion::store`.
+    #[inline]
+    pub(super) fn store(&self, receiver: &Rc<RefCell<JsObject>>, value: &mut JsValue) -> bool {
+        crate::vm::fusion::store_near(receiver, &self.key, self.hash, value, &self.slot)
+    }
+
     /// Remember where the receiver had the property.
     fn learn(&self, slot: usize, name: &JsStr) {
         self.slot.set(slot);

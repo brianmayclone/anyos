@@ -454,9 +454,9 @@ unsafe extern "sysv64" fn set_named(operands: *mut JsValue, site: *const Site, k
     let JsValue::Object(object) = &*operands else { return 0 };
     let value = &mut *operands.add(1);
     let done = if keep != 0 {
-        fusion::store_kept(object, &(*site).key, value)
+        (*site).store(object, &mut value.clone())
     } else {
-        fusion::store(object, &(*site).key, value)
+        (*site).store(object, value)
     };
     if done {
         let value = operands.add(1).read();
@@ -648,9 +648,9 @@ unsafe extern "sysv64" fn leave_try(context: *const Context) {
     (*(*context).vm).leave_try();
 }
 
-/// Compare and release two operands. Answers 2 if that needs conversions.
-unsafe extern "sysv64" fn equal(operands: *mut JsValue, strict: u32) -> u32 {
-    let (a, b) = (&*operands, &*operands.add(1));
+/// Compare two values. Answers 2 if that needs conversions.
+unsafe extern "sysv64" fn equal(a: *const JsValue, b: *const JsValue, strict: u32) -> u32 {
+    let (a, b) = (&*a, &*b);
     let result = if strict != 0 {
         a.strict_eq(b)
     } else {
@@ -659,8 +659,6 @@ unsafe extern "sysv64" fn equal(operands: *mut JsValue, strict: u32) -> u32 {
             None => return 2,
         }
     };
-    core::ptr::drop_in_place(operands);
-    core::ptr::drop_in_place(operands.add(1));
     result as u32
 }
 

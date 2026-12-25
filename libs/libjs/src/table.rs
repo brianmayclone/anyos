@@ -28,7 +28,8 @@ pub struct Entry<V> {
 #[derive(Clone, Debug)]
 pub struct Table<V> {
     entries: Vec<Entry<V>>,
-    /// One hash byte per entry while there are at most `SMALL` entries.
+    /// One hash byte per entry while there is no index. With an index, a bit
+    /// for each hash that may be among the entries, see `filter`.
     tags: [u8; SMALL],
     /// Entry number plus one, or zero. The length is a power of two and at
     /// least twice the number of entries. Empty for small tables.
@@ -123,6 +124,13 @@ fn tag(hash: u32) -> u8 {
     (hash >> 24) as u8
 }
 
+/// Most names looked up in a prototype are not there, and its index is far
+/// away in memory. A single bit often tells.
+#[inline]
+fn filter(hash: u32) -> u64 {
+    1 << (hash >> 26)
+}
+
 /// Where machine code finds the parts of a table, in bytes from its start.
 #[derive(Clone, Copy)]
 pub(crate) struct Offsets {
@@ -215,6 +223,9 @@ impl<V> Table<V> {
             }
             return None;
         }
+        if u64::from_le_bytes(self.tags) & filter(hash) == 0 {
+            return None;
+        }
         let mask = self.index.len() - 1;
         let mut slot = hash as usize & mask;
         loop {
@@ -242,6 +253,7 @@ impl<V> Table<V> {
         } else {
             self.index = alloc::vec![0; size].into_boxed_slice();
         }
+        self.tags = [0; SMALL];
         for at in 0..self.entries.len() {
             self.link(at);
         }
@@ -263,6 +275,8 @@ impl<V> Table<V> {
             slot = (slot + 1) & mask;
         }
         self.index[slot] = at as u32 + 1;
+        // The bit of a removed name stays until the next rebuild.
+        self.tags = (u64::from_le_bytes(self.tags) | filter(self.entries[at].hash)).to_le_bytes();
     }
 
     fn push(&mut self, key: JsStr, hash: u32, value: V) -> usize {
@@ -343,6 +357,10 @@ impl<V> Table<V> {
     /// The entry stored as number `index`.
     pub(crate) fn at(&self, index: usize) -> Option<(&JsStr, &V)> {
         self.entries.get(index).map(|entry| (&entry.key, &entry.value))
+    }
+
+    pub(crate) fn value_at_mut(&mut self, index: usize) -> &mut V {
+        &mut self.entries[index].value
     }
 
     /// `contains_key` for a name the engine knows beforehand.

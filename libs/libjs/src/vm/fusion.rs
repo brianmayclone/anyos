@@ -5,7 +5,7 @@ use super::{LocalSlot, Vm};
 use crate::bytecode::{Constant, Op};
 use crate::value::{JsObject, JsStr, JsValue};
 use alloc::rc::Rc;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 /// Whether an inherited descriptor or exotic prototype may intercept a write.
 fn may_intercept(proto: &RefCell<JsObject>, key: &JsStr, hash: u32, depth: u32) -> bool {
@@ -23,11 +23,26 @@ pub(crate) fn store(
     key: &JsStr,
     value: &mut JsValue,
 ) -> bool {
+    store_near(receiver, key, key.key_hash(), value, &Cell::new(usize::MAX))
+}
+
+/// `store` for a place in the code that remembers where the last receiver had
+/// the property.
+#[inline]
+pub(crate) fn store_near(
+    receiver: &Rc<RefCell<JsObject>>,
+    key: &JsStr,
+    hash: u32,
+    value: &mut JsValue,
+    slot: &Cell<usize>,
+) -> bool {
     let mut obj = receiver.borrow_mut();
     if obj.set_hook.is_some() || obj.internal_tag.is_some() || obj.primitive_value.is_some() {
         return false;
     }
-    if let Some(prop) = obj.properties.get_key_mut(key) {
+    if let Some(at) = obj.properties.position_near(key, hash, slot.get()) {
+        slot.set(at);
+        let prop = obj.properties.value_at_mut(at);
         if !prop.writable || prop.is_accessor() {
             return false;
         }
@@ -37,7 +52,7 @@ pub(crate) fn store(
     if obj.properties.has(&crate::table::NON_EXTENSIBLE) {
         return false;
 }
-    if obj.prototype.as_ref().is_some_and(|proto| may_intercept(proto, key, key.key_hash(), 16)) {
+    if obj.prototype.as_ref().is_some_and(|proto| may_intercept(proto, key, hash, 16)) {
         return false;
     }
     obj.add_key(key.clone(), core::mem::replace(value, JsValue::Undefined));

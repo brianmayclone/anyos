@@ -75,6 +75,8 @@ enum Cold {
     Release { back: Label },
     /// A property the code did not find at the place it was last.
     Named { receiver: Operand, site: u64, exit: Label, back: Label },
+    /// Whether two values are equal, into eax, if their bits do not tell.
+    Same { left: (Reg, i32), right: (Reg, i32), strict: bool, exit: Label, back: Label },
     /// Anything but an existing element of an ordinary array.
     Element { receiver: Operand, key: Operand, exit: Label, back: Label },
 }
@@ -408,6 +410,17 @@ impl Compiler<'_> {
                         get_named as *const ()
                     };
                     self.checked_call(function, exit);
+                    self.asm.jump(back);
+                }
+                Cold::Same { left, right, strict, exit, back } => {
+                    self.asm.lea(RDI, left.0, left.1);
+                    self.asm.lea(RSI, right.0, right.1);
+                    self.asm.imm(RDX, strict as u64);
+                    self.asm.call(equal as *const () as usize);
+                    if !strict {
+                        self.asm.cmp32_imm(RAX, 2);
+                        self.asm.jump_if(Cond::Equal, exit);
+                    }
                     self.asm.jump(back);
                 }
                 Cold::Element { receiver, key, exit, back } => {
@@ -808,18 +821,62 @@ impl Compiler<'_> {
             return self.decide(if same { Cond::BelowEqual } else { Cond::Above }, false, 1);
         }
         self.exit = None;
-        self.spill();
+        // The helper may use the registers of numbers.
+        let numbers = [a, b].iter().any(|operand| matches!(operand, Operand::Number(_)));
+        self.spill_below(if numbers { 0 } else { 2 });
+        let (a, b) = (self.peek(1), self.peek(0));
         let exit = self.exit();
-        self.asm.lea(RDI, R12, -32);
-        self.asm.imm(RSI, strict as u64);
-        self.asm.call(equal as *const () as usize);
-        if !strict {
-            self.asm.cmp32_imm(RAX, 2);
-            self.asm.jump_if(Cond::Equal, exit);
+        let left = self.shown(a, RDI, 0);
+        let right = self.shown(b, RSI, 16);
+        let (slow, other, unequal, back) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        self.cold.push((slow, Cold::Same { left, right, strict, exit, back }));
+        self.asm.load32(RAX, left.0, left.1);
+        self.asm.load32(RDX, right.0, right.1);
+        self.asm.alu(CMP, RAX, RDX);
+        self.asm.jump_if(Cond::NotEqual, if strict { other } else { slow });
+        self.asm.load(RDX, left.0, left.1 + 8);
+        self.asm.alu_mem(CMP, RDX, right.0, right.1 + 8);
+        self.asm.jump_if(Cond::NotEqual, unequal);
+        // Not a number is not equal to itself.
+        self.asm.cmp32_imm(RAX, NUMBER);
+        self.asm.jump_if(Cond::Equal, slow);
+        self.asm.imm(RAX, 1);
+        self.asm.jump(back);
+        self.asm.bind(unequal);
+        // Objects, arrays and functions are their address.
+        self.asm.sub32_imm(RAX, OBJECT);
+        self.asm.cmp32_imm(RAX, FUNCTION - OBJECT);
+        self.asm.jump_if(Cond::Above, slow);
+        self.asm.bind(other);
+        self.asm.imm(RAX, 0);
+        self.asm.bind(back);
+        let mut owned = 0;
+        for operand in [a, b] {
+            if let Operand::Memory(disp) = operand {
+                if owned == 0 {
+                    self.asm.store(R12, 32, RAX);
+                }
+                owned += 16;
+                self.release(R12, disp);
+            }
         }
         self.drop_top(2);
-        self.asm.cmp32_imm(RAX, 1);
+        if owned > 0 {
+            self.asm.cmp32_mem_imm(R12, 32 + owned, 1);
+        } else {
+            self.asm.cmp32_imm(RAX, 1);
+        }
         self.decide(cond, false, 1)
+    }
+
+    /// Address of an operand for reading only. Constants are written above
+    /// the operand stack without becoming an owner.
+    fn shown(&mut self, operand: Operand, scratch: Reg, spare: i32) -> (Reg, i32) {
+        let Operand::Constant { tag, payload } = operand else { return self.place(operand, scratch) };
+        self.asm.imm(RAX, payload);
+        self.asm.store_imm(R12, spare, tag);
+        self.asm.store(R12, spare + 8, RAX);
+        (R12, spare)
     }
 
     /// Leave if the object at the address counts as false. Keeps eax.
