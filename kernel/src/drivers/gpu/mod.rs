@@ -5,6 +5,7 @@
 //! resolution changes. Drivers are registered dynamically via PCI detection in the HAL.
 
 pub(crate) mod adapters;
+mod leftovers;
 #[path = "../../../../drivers/gpu/routing.rs"]
 mod routing;
 mod contexts;
@@ -71,7 +72,13 @@ pub fn release_process(owner: u64) {
         let retired = READBACKS.lock().take(owner);
         drop(retired);
     }
-    access(Some(secondary), false, |g| g.release_3d_context(owner));
+    let more = access(Some(secondary), false, |g| {
+        g.release_3d_context(owner);
+        g.has_leftovers()
+    });
+    if more == Some(true) {
+        leftovers::start();
+    }
 }
 
 /// Poisoned flag: set after force_unlock_gpu() to prevent use of potentially
@@ -500,6 +507,17 @@ pub trait GpuDriver: Send {
     }
 
     fn release_3d_context(&mut self, _owner: u64) {}
+
+    /// Whether ended programs still have memory on the card.
+    fn has_leftovers(&self) -> bool {
+        false
+    }
+
+    /// Take back a part of that, for some milliseconds. Returns whether there
+    /// may be more.
+    fn release_leftovers(&mut self) -> bool {
+        false
+    }
 
     /// Get the 3D hardware version (0 if no 3D support).
     fn hw_version_3d(&self) -> u32 {

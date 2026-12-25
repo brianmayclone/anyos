@@ -8,14 +8,27 @@ pub(crate) struct Transport {
     pub(crate) bytes: u64,
     busy: u128,
     clients: Vec<Client>,
+    /// Counts ended programs that had memory here.
+    ended: u64,
+}
+impl Transport {
+    pub(crate) fn has_leftovers(&self) -> bool {
+        self.clients.iter().any(Client::ended)
+    }
 }
 struct Client {
+    /// The address space, always even. Odd once the program has ended.
     owner: u64,
     aperture: Aperture,
     quarantine: bool,
     blobs: Vec<Blob>,
     rings: Vec<(u64, u32, u32)>,
     instances: Vec<u32>,
+}
+impl Client {
+    fn ended(&self) -> bool {
+        self.owner & 1 != 0
+    }
 }
 struct Blob {
     id: u32,
@@ -39,7 +52,7 @@ enum State {
     Gone,
 }
 /// Resources of one program.
-const BLOBS: usize = 256;
+const BLOBS: usize = 1024;
 fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
@@ -295,46 +308,77 @@ impl VirtioGpu {
             let own = clients.iter().position(|c| c.owner == owner && gone(c).is_some());
             let Some(at) = own.or_else(|| clients.iter().position(|c| gone(c).is_some())) else { return false };
             let Some(i) = gone(&clients[at]) else { return false };
-            let blob = clients[at].blobs.remove(i);
-            let mut ok = true;
-            for ctx in blob.attached.into_iter().chain([blob.context]).filter(|&ctx| ctx != 0) {
-                ok &= self.cmd_ctx_detach_resource(ctx, blob.id);
-            }
-            ok &= self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, blob.id as u64])) == VIRTIO_GPU_RESP_OK_NODATA;
-            ok &= self.cmd_resource_unref(blob.id);
-            let pool = &mut self.venus_transport;
-            let client = &mut pool.clients[at];
-            if ok {
-                client.aperture.give_back(&mut pool.busy, pool.bytes, blob.offset, blob.size);
+            if self.venus_take_back(at, i) {
                 return true;
             }
-            // The host may still show the old memory there. Try the next one.
-            client.quarantine = true;
         }
     }
+
+    /// Let the host drop one block. Returns whether its place became free.
+    fn venus_take_back(&mut self, at: usize, i: usize) -> bool {
+        let blob = self.venus_transport.clients[at].blobs.remove(i);
+        let mut ok = true;
+        for ctx in blob.attached.into_iter().chain([blob.context]).filter(|&ctx| ctx != 0) {
+            ok &= self.cmd_ctx_detach_resource(ctx, blob.id);
+        }
+        ok &= !blob.mapped
+            || self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, blob.id as u64])) == VIRTIO_GPU_RESP_OK_NODATA;
+        ok &= self.cmd_resource_unref(blob.id);
+        let pool = &mut self.venus_transport;
+        let client = &mut pool.clients[at];
+        // The host may still show the old memory there.
+        client.quarantine |= !ok;
+        // If a renderer of an ended program did not go, none of its places is safe.
+        if !ok || client.ended() && client.quarantine {
+            return false;
+        }
+        client.aperture.give_back(&mut pool.busy, pool.bytes, blob.offset, blob.size);
+        true
+    }
+
+    /// The program has ended. Its renderers go now, its memory follows block by
+    /// block in `venus_leftovers`, or earlier if someone needs the place.
     pub(in super::super) fn venus_retire(&mut self, owner: u64, mut ok: bool) {
-        let Some(i) = self
-            .venus_transport
-            .clients
-            .iter()
-            .position(|c| c.owner == owner)
-        else {
-            return;
-        };
-        let c = self.venus_transport.clients.swap_remove(i);
-        for ctx in c.instances {
+        let pool = &mut self.venus_transport;
+        let Some(at) = pool.clients.iter().position(|c| c.owner == owner) else { return };
+        // The next program may get the same address space.
+        pool.ended += 2;
+        let client = &mut pool.clients[at];
+        client.owner = pool.ended | 1;
+        client.rings.clear();
+        for blob in &mut client.blobs {
+            blob.context = 0;
+            blob.attached.clear();
+            blob.state = State::Gone;
+        }
+        for ctx in core::mem::take(&mut client.instances) {
             ok &= self.cmd_ctx_destroy(ctx);
         }
-        for Blob { id, mapped, .. } in c.blobs {
-            ok &= !mapped
-                || self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, id as u64]))
-                    == VIRTIO_GPU_RESP_OK_NODATA;
-            ok &= self.cmd_resource_unref(id);
-        }
-        if ok && !c.quarantine {
-            c.aperture.release(&mut self.venus_transport.busy);
-        }
+        self.venus_transport.clients[at].quarantine |= !ok;
     }
+
+    /// Take back blocks of ended programs for about 8 ms. Returns whether there
+    /// may be more.
+    pub(in super::super) fn venus_leftovers(&mut self) -> bool {
+        use crate::arch::hal;
+        let start = hal::timer_current_ticks();
+        while let Some(at) = self.venus_transport.clients.iter().position(Client::ended) {
+            if hal::timer_current_ticks().wrapping_sub(start) >= (hal::timer_frequency_hz() as u32 / 125).max(1) {
+                return true;
+            }
+            if !self.venus_transport.clients[at].blobs.is_empty() {
+                self.venus_take_back(at, 0);
+                continue;
+            }
+            let pool = &mut self.venus_transport;
+            let client = pool.clients.swap_remove(at);
+            if !client.quarantine {
+                client.aperture.release(&mut pool.busy);
+            }
+        }
+        false
+    }
+
     pub(in super::super) fn venus_submit(&mut self, instance: u32, w: &[u32]) -> bool {
         let owner = Self::current_owner();
         let Some(ctx) = self.venus_context(owner, instance) else {

@@ -1730,6 +1730,14 @@ impl GpuDriver for VirtioGpu {
         true
     }
 
+    fn has_leftovers(&self) -> bool {
+        self.venus_transport.has_leftovers()
+    }
+
+    fn release_leftovers(&mut self) -> bool {
+        self.venus_leftovers()
+    }
+
     fn release_3d_context(&mut self, owner: u64) {
         let mut ok = true;
         if let Some(ctx) = self.venus_contexts.take(owner) {

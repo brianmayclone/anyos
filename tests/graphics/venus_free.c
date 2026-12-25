@@ -2,7 +2,8 @@
  * uses the kernel calls of docs/graphics-api.md directly.
  * gcc -O2 -static -pthread tests/graphics/venus_free.c -o venus_free
  * venus_free FILE: FILE holds 16 MiB in which every word is its own number and
- * that nobody has read since the start, so that the disk driver gets our pages. */
+ * that nobody has read since the start, so that the disk driver gets our pages.
+ * venus_free hold N: the end of a program that still has N blocks. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -264,8 +265,78 @@ static void ends(int rounds) {
   printf("FREE %d programs ended in the middle\n", rounds);
 }
 
+/* A program is killed that has many blocks. How long does another one wait
+ * that wants memory at that moment? */
+static void hold(int count) {
+  uint64_t in = start();
+  int ready[2];
+  char ok;
+  CHECK(!pipe(ready));
+  double from = now();
+  pid_t p = fork();
+  CHECK(p >= 0);
+  if (!p) {
+    uint64_t own = start();
+    uint32_t id;
+    for (int n = 0; n < count; n++) {
+      uint32_t *at = map(own, 1 << 20, &id);
+      CHECK(at != 0);
+      *at = n;
+    }
+    CHECK(write(ready[1], "", 1) == 1);
+    for (;;) pause();
+  }
+  CHECK(read(ready[0], &ok, 1) == 1);
+  double got = now() - from, worst = 0;
+  kill(p, SIGKILL);
+  from = now();
+  while (now() - from < 5000) {
+    double one = now();
+    many(in, 1, 1);
+    if (now() - one > worst) worst = now() - one;
+  }
+  CHECK(waitpid(p, 0, 0) == p);
+  printf("FREE hold %d blocks, %.2f ms each, after the end others wait up to %.0f ms\n", count, got / count, worst);
+}
+
+/* A program with many blocks is killed and the next one starts at once. */
+static void next(int old, int new) {
+  int ready[2];
+  char ok;
+  CHECK(!pipe(ready));
+  pid_t p = fork();
+  CHECK(p >= 0);
+  if (!p) {
+    uint64_t own = start();
+    uint32_t id;
+    for (int n = 0; n < old; n++) CHECK(map(own, 1 << 20, &id) != 0);
+    CHECK(write(ready[1], "", 1) == 1);
+    for (;;) pause();
+  }
+  CHECK(read(ready[0], &ok, 1) == 1);
+  kill(p, SIGKILL);
+  CHECK(waitpid(p, 0, 0) == p);
+  double from = now(), worst = 0;
+  uint64_t in = start();
+  uint32_t id;
+  for (int n = 0; n < new; n++) {
+    double one = now();
+    CHECK(map(in, 1 << 20, &id) != 0);
+    if (now() - one > worst) worst = now() - one;
+  }
+  printf("FREE next: %d blocks after a program with %d, %.0f ms, the slowest %.0f ms\n", new, old, now() - from, worst);
+}
+
 int main(int argc, char **argv) {
   CHECK(argc > 1);
+  if (argc > 3) {
+    next(atoi(argv[2]), atoi(argv[3]));
+    return 0;
+  }
+  if (argc > 2) {
+    hold(atoi(argv[2]));
+    return 0;
+  }
   file = argv[1];
   setvbuf(stdout, 0, _IOLBF, 0);
   signal(SIGSEGV, fault);
