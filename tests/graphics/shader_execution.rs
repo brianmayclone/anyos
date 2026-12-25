@@ -17,7 +17,7 @@ mod gl_math;
 mod forger_math;
 /// libgl and Forger both call theirs `math`.
 pub mod math {
-    pub use crate::forger_math::{add, cell, normalize, sin_cos, V3};
+    pub use crate::forger_math::{add, cell, length, normalize, scale, sin_cos, V3};
     pub use crate::gl_math::*;
 }
 #[path = "../../libs/libgl/src/compiler/parser.rs"]

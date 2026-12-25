@@ -7,6 +7,8 @@ mod block;
 mod circuit;
 #[path = "../../apps/forger/src/math.rs"]
 mod math;
+#[path = "../../apps/forger/src/machines.rs"]
+mod machines;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
 #[path = "../../apps/forger/src/mesh.rs"]
