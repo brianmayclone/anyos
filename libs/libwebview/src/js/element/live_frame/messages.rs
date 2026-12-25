@@ -209,6 +209,15 @@ impl WebView {
         true
     }
 
+    /// Run `source` in every embedded page, for comparisons on the host.
+    #[cfg(feature = "host")]
+    pub fn eval_in_frames(&mut self, source: &str) -> Vec<String> {
+        self.js_runtime.live_frames.values_mut().filter(|frame| frame.isolated).map(|frame| {
+            frame.page.eval_js_for_devtools(source);
+            alloc::format!("{} {}", frame.source, frame.page.js_console().last().cloned().unwrap_or_default())
+        }).collect()
+    }
+
     pub fn enable_frame_messaging(&mut self) {
         if self.headless {
             self.js_runtime.parent_messages = Some(Default::default());

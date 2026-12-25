@@ -2274,6 +2274,11 @@ fn main() {
                 let line = wv.js_console().last().cloned().unwrap_or_default();
                 eprintln!("[surf-host] eval after wait: {line}");
             }
+            if let Ok(source) = std::env::var("SURF_HOST_EVAL_FRAMES") {
+                for line in wv.eval_in_frames(&source) {
+                    eprintln!("[surf-host] eval in frame: {line}");
+                }
+            }
             // Print a bounded console sample from timer callbacks. Pages with
             // 10ms consent/ad polling loops can otherwise spend more time
             // logging than rendering in screenshot tests.
@@ -4549,6 +4554,7 @@ fn rasterize_inline_svgs(
             }
         };
         let mut svgs = Vec::new();
+        let mut local = libwebview::inline_svg::LocalSvgRoots::new(dom);
         for (i, node) in dom.nodes.iter().enumerate() {
             if let NodeType::Element {
                 tag: Tag::Svg,
@@ -4562,7 +4568,7 @@ fn rasterize_inline_svgs(
                     .iter()
                     .map(|a| (a.name.clone(), a.value.clone()))
                     .collect();
-                svgs.push((i, inner, attr_list));
+                svgs.push((i, local.prepare(i, inner), attr_list));
             }
         }
         svgs
