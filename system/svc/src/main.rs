@@ -1394,7 +1394,6 @@ fn main() {
     let mut arg_buf = [0u8; anyos_std::process::ARGS_MAX];
     let args_str = anyos_std::process::args(&mut arg_buf);
     let parts: Vec<&str> = args_str.split_whitespace().collect();
-    anyos_std::println!("svc: parsed {} arg parts", parts.len());
 
     if parts.is_empty() || (parts.len() < 2 && !matches!(parts[0], "list" | "start-all")) {
         anyos_std::println!("Usage: svc <command> [service] [args...]");
