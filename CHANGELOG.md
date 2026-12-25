@@ -9,6 +9,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Signing out:** after a standard user has signed out, any other user can sign in, also an administrator. Before, this needed a restart. Every sign-in now starts its own desktop, and programs left behind lose access to the screen.
 - **Large downloads:** the desktop no longer freezes while something downloads for a long time or many programs are busy. `wget` counts correctly beyond 4 GB and notices if such a download was cut off.
 - **Terminal:** `program > file &` now writes the output to the file.
+- **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
+- **Java:** `jstack` and `jcmd` can read the state of a running Java program.
 
 ## 0.5.5768 (2026-12-25)
 
