@@ -193,6 +193,9 @@ the same methods, up to `IDWriteFontFace3`. File contents are not trusted, a
 damaged table yields empty glyphs or `DWRITE_E_FILEFORMAT`. Chromium draws its
 text this way, from the outlines.
 
+The installed font stays mapped from the first factory on. A page process that
+may no longer open files can still draw text.
+
 Not implemented: CFF outlines, font variations, simulated bold, vertical
 metrics, `CreateGlyphRunAnalysis`, `CreateFontFileReference` for a path, and
 custom collections with a font other than the installed one.
@@ -242,6 +245,23 @@ immediately ending children.
 processes for kernel objects, pipes and files. Chromium only accepts a pipe
 from another process if no second handle to it exists, and only passes on a
 file as read-only if its handle has no right to write.
+
+`DuplicateHandle` also gives the ends of pipes to another PE32+ process
+([test](../../tests/compat/windows_pipe_handle.c)).
+
+`CreateWindowStation` and `CreateDesktop` make named objects with rights and
+an integrity label, which a browser sets for the desktop of its page processes.
+Windows of all desktops still appear on the one screen
+([test](../../tests/compat/windows_window_station.c)).
+
+`GetExtendedTcpTable` lists the TCP connections with the process of each,
+classes 0 to 5. The classes with module names report
+`ERROR_NOT_SUPPORTED` ([test](../../tests/compat/windows_tcp_table.c)).
+
+`ConnectEx` works on sockets that do not block and reports through the event or
+the completion port. `recv` knows `MSG_PEEK`
+([test](../../tests/compat/windows_socket_overlap.c)). 32-bit programs still
+need a blocking socket for `ConnectEx`.
 
 SetupDi and CfgMgr report empty device sets. The event log functions of
 `wevtapi.dll` report no channels.

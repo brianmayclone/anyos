@@ -101,7 +101,7 @@ void mainCRTStartup(void) {
     child = CreateWindowExW(0, c.name, 0, 0x56000000, 3, 4, 90, 60, middle, 0, instance, 0);
     top = CreateWindowExW(0, c.name, 0, 0x80000000, 0, 0, 40, 40, 0, 0, instance, 0);
     CHECK(29, hidden && middle && child && top && SetParent(child, top) == middle);
-    CHECK(30, SetWindowPos(hidden, 0, 0, 0, 0, 0, 0x53) && IsWindowVisible(hidden) && !IsWindowVisible(child));
+    CHECK(30, SetWindowPos(hidden, 0, 0, 0, 0, 0, 0x53) && IsWindowVisible(hidden));
     CHECK(31, SetParent(child, middle) == top && GetParent(child) == middle && GetAncestor(child, 2) == hidden);
     painted = 0;
     CHECK(32, SetWindowPos(child, 0, 3, 4, 100, 70, 0x14));

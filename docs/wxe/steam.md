@@ -46,6 +46,22 @@ The expected exit code is zero. The separate host test
 and exercises valid, expired, future, damaged, scoped and revoked lists.
 Unsupported or unavailable revocation data must fail verification.
 
+## Sign-in window
+
+On 25 December 2026 the 64-bit client 1797911173 showed its complete sign-in
+window without a graphics card. Its pages run in a sandbox. The test disk had
+the OpenGL library of `scripts/wxe-mesa/build.sh` in `System32`, since
+`steamwebhelper.exe` does not start without `opengl32.dll`.
+
+When the window is missing, look at the logs in `Program Files/Steam/logs`:
+
+| Log | What it shows |
+|---|---|
+| `connection_log.txt` | Whether the connection test reached the internet |
+| `transport_steamui.txt` | Whether the page reached the client over 127.0.0.1 |
+| `webhelper_js.txt` | Messages of the page, for example fonts it refuses |
+| `steamui_html.txt` | A window that is created every few seconds belongs to a page process that crashes |
+
 ## Win64 handoff
 
 The reference run on baseline `06f15fd3c489` downloaded 241,937 KiB for
