@@ -21,6 +21,15 @@ static int checks, failures;
 - (void)close:(id)s { NSOpenPanel *p = NSOpenPanel.openPanel; turns = 0; NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *x) { if (++self->turns < 25) return; [x invalidate]; printf("closed by the program after %d turns\n", self->turns); [p cancel:nil]; }]; (void)t; [p beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { [self tell:@"sheet" panel:p code:r]; }]; }
 @end
 
+// A program that places a dialog reads the frame when it hears of the new size.
+static void grown(void) {
+  NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 200, 300, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+  w.releasedWhenClosed = NO; const CGFloat top = NSMaxY(w.frame); __block int heard = 0; __block CGFloat seen = 0;
+  id o = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:w queue:nil usingBlock:^(NSNotification *n) { heard++; seen = NSMaxY([n.object frame]); }];
+  [w setContentSize:NSMakeSize(300, 160)]; CHECK(heard == 1 && seen == top && w.frame.origin.y == 140);
+  [[NSNotificationCenter defaultCenter] removeObserver:o]; [w close];
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
   if (argc > 1) {
     // A program may replace itself after its first window. The new one gets a connection too.
@@ -49,5 +58,6 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (k) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(0, 0), post); else [NSTimer scheduledTimerWithTimeInterval:.1 repeats:NO block:^(NSTimer *t) { post(); }];
     NSDate *from = [NSDate date]; NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:8] inMode:NSDefaultRunLoopMode dequeue:YES]; CHECK(e.subtype == 8 + k && -from.timeIntervalSinceNow < 6);
   }
+  grown();
   printf("panel: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

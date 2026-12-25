@@ -103,16 +103,18 @@ static NSView *wanting_keys(NSView *v) {
 - (void)setFrameOrigin:(NSPoint)p { _moved = YES; if (NSEqualPoints(p, _frame.origin)) return; _frame.origin = p; if (_exists) display_words(MESSAGE_MOVE, (uint32_t)_number, 2, (int)p.x, (int)fmax(display.y, display.height - NSMaxY(_frame))); [self _save]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self]; }
 - (void)setFrameTopLeftPoint:(NSPoint)p { [self setFrameOrigin:NSMakePoint(p.x, p.y - _frame.size.height)]; }
 - (NSPoint)cascadeTopLeftFromPoint:(NSPoint)p { if (p.x || p.y) [self setFrameTopLeftPoint:p]; return NSMakePoint(_frame.origin.x + 24, NSMaxY(_frame) - 24); }
+// The upper edge stays. The program hears of the size when the place is right as well.
+- (void)_grow:(NSSize)s { _frame.origin.y += _frame.size.height - s.height; [self _size:s]; }
 - (void)_size:(NSSize)s { if (NSEqualSizes(s, _frame.size)) return; _frame.size = s; NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; if (_exists && !_resizing) display_words(MESSAGE_SIZE, (uint32_t)_number, 2, (int)fmax(1, r.size.width), (int)fmax(1, r.size.height)); [_content setFrameSize:NSMakeSize(r.size.width, fmax(0, r.size.height - _top))]; [self _bars]; [self _save]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidResizeNotification object:self]; }
 - (void)setFrame:(NSRect)r display:(BOOL)d { [self _size:r.size]; [self setFrameOrigin:r.origin]; } - (void)setFrame:(NSRect)r display:(BOOL)d animate:(BOOL)a { [self setFrame:r display:d]; }
-- (void)setContentSize:(NSSize)s { CGFloat top = NSMaxY(_frame); s.height += bar(_style) + _top; [self _size:s]; _frame.origin.y = top - s.height; }
+- (void)setContentSize:(NSSize)s { s.height += bar(_style) + _top; [self _grow:s]; }
 - (void)display { [_content display]; [_strip display]; } - (void)displayIfNeeded { [_content displayIfNeeded]; [_strip displayIfNeeded]; }
 - (NSRect)convertRectToScreen:(NSRect)r { return NSOffsetRect(r, _frame.origin.x, _frame.origin.y); } - (NSPoint)convertPointToScreen:(NSPoint)p { return NSMakePoint(p.x + _frame.origin.x, p.y + _frame.origin.y); } - (NSPoint)convertPointFromScreen:(NSPoint)p { return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); } - (NSRect)convertRectFromScreen:(NSRect)r { return NSOffsetRect(r, -_frame.origin.x, -_frame.origin.y); }
 - (NSPoint)mouseLocationOutsideOfEventStream { NSPoint p = [NSEvent mouseLocation]; return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); }
 
 - (void)_event:(const Event *)e {
   if (e->kind == EVENT_FOCUS) [self _key:e->v[0] != 0]; else if (e->kind == EVENT_CLOSE) [self performClose:nil];
-  else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.size = s; [self _size:t]; return; } } _resizing = YES; [self _size:s]; _resizing = NO; _frame.origin.y = top - s.height; [_content displayIfNeeded]; }
+  else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.origin.y = top - s.height; _frame.size = s; [self _grow:t]; return; } } _resizing = YES; [self _grow:s]; _resizing = NO; [_content displayIfNeeded]; }
 }
 - (void)sendEvent:(NSEvent *)e {
   NSEventType t = [e type]; if (t == NSEventTypeFlagsChanged) { NSResponder *r = [self firstResponder]; [r && r != self ? r : (NSResponder *)_content flagsChanged:e]; return; } if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }
