@@ -52,8 +52,6 @@ libheap::dll_allocator!(crate::syscall::sbrk, crate::syscall::mmap, crate::sysca
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
-    #[cfg(feature = "host")]
-    serial_println!("[libgl] {}", _info);
     syscall::exit(1);
 }
 

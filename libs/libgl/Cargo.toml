@@ -9,8 +9,6 @@ crate-type = ["staticlib"]
 [features]
 # Link the CPU backend into AXE with the Android C allocator.
 axe = []
-# Run the CPU backend on Linux.
-host = ["libsyscall/host"]
 
 [dependencies]
 libgpu = { path = "../libgpu" }
