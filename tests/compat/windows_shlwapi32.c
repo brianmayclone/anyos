@@ -36,6 +36,18 @@ void mainCRTStartup(void) {
     char *(__stdcall *extension)(const char *) = GetProcAddress(sh, "PathFindExtensionA");
     const char *file = "C:\\a.b\\setup.v2.exe", *folder = "C:\\a.b\\setup";
     if (!extension || extension(file) != file + 15 || extension(folder) != folder + 12 || extension(0)) ExitProcess(16);
+    char *(__stdcall *leaf)(const char *) = GetProcAddress(sh, "PathFindFileNameA");
+    int (__stdcall *unc)(const char *) = GetProcAddress(sh, "PathIsUNCA");
+    void (__stdcall *cut)(char *) = GetProcAddress(sh, "PathRemoveExtensionA");
+    int (__stdcall *root)(char *) = GetProcAddress(sh, "PathStripToRootA");
+    if (!leaf || !unc || !cut || !root) ExitProcess(17);
+    const char *closed = "C:\\a\\b\\";
+    if (leaf(file) != file + 7 || leaf(closed) != closed + 5 || leaf(0)) ExitProcess(18);
+    if (!unc("\\\\server\\share") || unc(file) || unc(0)) ExitProcess(19);
+    char path[] = "C:\\a.b\\setup.v2.exe", share[] = "\\\\server\\share\\file", loose[] = "a\\b";
+    cut(path);
+    if (path[15] || path[14] != '2') ExitProcess(20);
+    if (!root(path) || path[3] || path[2] != '\\' || !root(share) || share[14] || share[13] != 'e' || root(loose)) ExitProcess(21);
     W name[] = {'A', 'b', 0};
     if (CharLowerWrapW(name) != name || name[0] != 'a') ExitProcess(14);
     if (CompareStringWrapW(0x409, 0, name, -1, L"ab", -1) != 2) ExitProcess(15);

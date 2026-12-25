@@ -399,4 +399,5 @@ UrlUnescapeA(char *url, char *out, uint32_t *length, uint32_t flags) {
     return 0;
 }
 
+#include "dos_path_narrow.h"
 #undef DOS_PATH

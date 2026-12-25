@@ -81,6 +81,7 @@ fn main() {
     println!("cargo:rerun-if-changed=appv_msi.h");
     println!("cargo:rerun-if-changed=appv_language.h");
     println!("cargo:rerun-if-changed=dos_path.h");
+    println!("cargo:rerun-if-changed=dos_path_narrow.h");
     println!("cargo:rerun-if-changed=qi_search.h");
     println!("cargo:rerun-if-changed=path_names.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
