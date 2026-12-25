@@ -7,6 +7,8 @@ mod profile_digest;
 mod provision;
 pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
+#[cfg(feature = "kunit")]
+pub(crate) use provision::claim_home;
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -163,6 +165,8 @@ pub fn init() {
         users[0] = entry;
     }
 
+    provision::claim_homes();
+
     // Parse group file
     if let Ok(data) = crate::fs::vfs::read_file_to_vec("/System/users/group") {
         if let Ok(text) = core::str::from_utf8(&data) {
@@ -294,6 +298,7 @@ pub fn directory_profile(uid: u16) -> Option<Vec<u8>> {
 }
 
 fn checked_profile(entry: &UserEntry) -> Option<Vec<u8>> {
+    let _internal = crate::fs::vfs::enter::Internal::begin();
     let uid = entry.uid;
     if uid < 1000 || uid == u16::MAX || entry.gid != uid { return None; }
     let digest = entry.hash_str().rsplit_once('$')?.1;

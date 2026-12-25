@@ -2411,9 +2411,12 @@ impl ExFatFs {
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
         // Used for directories only. Files need `resolve_exfat_path`.
-        self.lookup_with_metadata(path)
-            .map(|r| (r.inode, r.file_type, r.size))
-            .map_err(FsError::as_parent)
+        self.folder(path).map(|r| (r.inode, r.file_type, r.size))
+    }
+
+    /// A folder in which the caller uses a name.
+    pub(crate) fn folder(&self, path: &str) -> Result<ResolvedEntry, FsError> {
+        self.lookup_with_metadata(path).map_err(FsError::as_parent)?.entered(path)
     }
 
     pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
@@ -2475,6 +2478,7 @@ impl ExFatFs {
                     } else if !is_dir {
                         return Err(FsError::NotADirectory);
                     } else {
+                        crate::fs::vfs::enter::enter(found.uid, found.gid, found.mode, path)?;
                         current_cluster = found.first_cluster;
                     }
                 }
@@ -3603,7 +3607,7 @@ impl ExFatFs {
     /// under the same volume lock as the mutation, including a replacement
     /// target.
     fn checked_parent(&self, parent: &str, name: &str, new: bool) -> Result<u32, FsError> {
-        let dir = self.lookup_with_metadata(parent).map_err(FsError::as_parent)?;
+        let dir = self.folder(parent)?;
         if dir.file_type != FileType::Directory {
             return Err(FsError::NotADirectory);
         }
@@ -4062,7 +4066,7 @@ impl ExFatFsDriver {
 
     pub(crate) fn mkdir_at(&self, parent: &str, name: &str, mode: Option<u16>) -> Result<(), FsError> {
         let mut fs = self.inner.lock();
-        let dir = fs.lookup_with_metadata(parent).map_err(FsError::as_parent)?;
+        let dir = fs.folder(parent)?;
         let cluster = fs.folder_for_new(&dir, name)?;
         fs.create_dir_with_mode(cluster, name, mode).map(|_| ())
     }

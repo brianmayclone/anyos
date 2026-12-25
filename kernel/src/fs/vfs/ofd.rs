@@ -184,6 +184,7 @@ pub(crate) fn reopen(slot: FileDescriptor, flags: FileFlags) -> Option<Result<Fi
         super::open(&path, flags_now)
     } else {
         // What a restricted process may reach counts here as for any name.
+        let _internal = super::enter::Internal::begin();
         super::confined::open(&path, &flags)
             .and_then(|_| super::confinement::open(&path, flags.write || flags.truncate || flags.append))
             .and_then(|_| super::open_backing(&path, flags_now, None, 0))

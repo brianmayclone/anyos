@@ -482,6 +482,7 @@ fn push_ipv6_addr_line(text: &mut String, prefix: &str, ip: Ipv6Addr, prefix_len
 fn write_file(path: &str, data: &[u8]) -> bool {
     use crate::fs::file::FileFlags;
     use crate::fs::vfs;
+    let _internal = vfs::enter::Internal::begin();
     let fd = match vfs::open(path, FileFlags::CREATE_WRITE) {
         Ok(f) => f,
         Err(_) => return false,

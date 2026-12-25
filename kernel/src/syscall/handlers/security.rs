@@ -180,6 +180,7 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
         let _ = crate::fs::vfs::mkdir(&docs);
 
         // Set ownership on home directory
+        let _ = crate::fs::vfs::set_owner(&docs, uid, gid);
         let _ = crate::fs::vfs::set_owner(homedir, uid, gid);
         let _ = crate::fs::vfs::set_mode(homedir, 0xFF0); // owner+group full, others none
 

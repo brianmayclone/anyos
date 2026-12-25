@@ -56,22 +56,40 @@ pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) ->
         return true;
     }
 
-    // Check owner bits (bits 8-11)
-    if thread_uid == file_uid {
-        let owner_perms = (mode >> 8) & 0xF;
-        return owner_perms & needed == needed;
-    }
+    let class = class_of(thread_uid, thread_gid, file_uid, file_gid);
+    (mode >> (4 * class)) & needed == needed
+}
 
-    // Check group bits (bits 4-7)
-    if thread_gid == file_gid
+/// Which rights of a file hold for somebody: 2 those of the owner, 1 those of
+/// the group, 0 those of all others.
+fn class_of(uid: u16, gid: u16, file_uid: u16, file_gid: u16) -> u16 {
+    if uid == file_uid {
+        2
+    } else if gid == file_gid
         || crate::task::scheduler::linux_group_member(file_gid as u32)
-            .unwrap_or_else(|| crate::task::users::is_member(thread_uid, file_gid))
+            .unwrap_or_else(|| crate::task::users::is_member(uid, file_gid))
     {
-        let group_perms = (mode >> 4) & 0xF;
-        return group_perms & needed == needed;
+        1
+    } else {
+        0
     }
+}
 
-    // Check others bits (bits 0-3)
-    let other_perms = mode & 0xF;
-    other_perms & needed == needed
+/// Whether the current thread may use what is below a folder. Linux modes
+/// have a bit of their own for this, native ones use the right to read.
+///
+/// The limits of a sandbox do not count here. As on Windows they hold for the
+/// file itself, and `vfs::confined` checks them.
+pub fn may_enter(uid: u16, gid: u16, mode: u16) -> bool {
+    let open = |class: u16| match posix::decode(mode) {
+        Some(bits) => (bits >> (3 * class)) & 1 != 0,
+        None => (mode >> (4 * class)) & PERM_READ != 0,
+    };
+    // Nearly every folder. Nothing about the caller is needed then.
+    if open(0) && open(1) && open(2) {
+        return true;
+    }
+    let (thread_uid, thread_gid, _) = crate::task::scheduler::current_thread_credentials();
+    may_override(thread_uid, crate::task::linux_identity::CAP_DAC_OVERRIDE)
+        || open(class_of(thread_uid, thread_gid, uid, gid))
 }

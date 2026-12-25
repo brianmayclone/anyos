@@ -514,7 +514,7 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
 
     let create = file_flags.create;
     // VFS open returns a global slot_id
-    let global_id = match crate::fs::vfs::open(&resolved, file_flags) {
+    let global_id = match crate::fs::vfs::open_posix(&resolved, file_flags, None) {
         Ok(id) => id,
         Err(e) => return fs_err(e),
     };

@@ -204,6 +204,7 @@ pub(super) fn wait(ms: u32) {
 pub(super) fn settled() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if pit::elapsed_100ns() > 30 * 10_000_000 && !DONE.swap(true, Ordering::AcqRel) {
+        let _internal = vfs::enter::Internal::begin();
         let _ = vfs::delete(STARTS);
     }
 }

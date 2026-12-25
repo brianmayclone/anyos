@@ -33,6 +33,7 @@ fn unfinished() -> usize {
         .unwrap_or(0)
 }
 fn mark(count: usize) {
+    let _internal = vfs::enter::Internal::begin();
     let _ = vfs::delete(UNFINISHED);
     if count > 0 {
         if let Ok(fd) = vfs::open(UNFINISHED, crate::fs::file::FileFlags::CREATE_WRITE) {

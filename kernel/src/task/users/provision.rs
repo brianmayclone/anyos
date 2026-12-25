@@ -20,7 +20,7 @@ const BACKUP: &str = "/System/users/directory/passwd.previous";
 const SECRET: &str = "/System/users/directory/wxe.secret";
 const OFF: &str = "!directory-off$";
 static BUSY: AtomicBool = AtomicBool::new(false);
-pub(super) struct Guard;
+pub(super) struct Guard(#[allow(dead_code)] vfs::enter::Internal);
 impl Drop for Guard {
     fn drop(&mut self) {
         BUSY.store(false, Ordering::Release);
@@ -29,7 +29,7 @@ impl Drop for Guard {
 pub(super) fn begin() -> Option<Guard> {
     BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         .ok()
-        .map(|_| Guard)
+        .map(|_| Guard(vfs::enter::Internal::begin()))
 }
 pub fn domain(uid: u16) -> Option<String> {
     let entry = lookup_uid(uid)?;
@@ -295,6 +295,32 @@ pub(super) fn protect_database() {
     }
 }
 
+/// The folders of accounts that come with an image belong to nobody and are
+/// open to all. Give each to its account.
+pub(super) fn claim_homes() {
+    for slot in 0..MAX_USERS {
+        let user = USERS.lock()[slot].clone();
+        let home = user.homedir_str();
+        if !user.used || user.uid < 1000 || !home.strip_prefix("/Users/").is_some_and(|n| !n.is_empty() && !n.contains('/')) {
+            continue;
+        }
+        if let Err(e) = claim_home(home, user.uid, user.gid) {
+            crate::serial_println!("  users: the folder of uid {} stays without owner: {:?}", user.uid, e);
+        }
+    }
+}
+
+/// Folders with an owner stay as they are. One that is closed but has no
+/// owner yet was left behind when the computer stopped between the two steps.
+pub(crate) fn claim_home(home: &str, uid: u16, gid: u16) -> Result<(), FsError> {
+    let Ok(st) = vfs::lstat(home) else { return Ok(()) };
+    if st.uid != 0 || !matches!(st.mode, 0xFFF | 0xF00) || st.is_symlink || st.file_type != FileType::Directory {
+        return Ok(());
+    }
+    vfs::set_mode(home, 0xF00)?;
+    vfs::set_owner(home, uid, gid)
+}
+
 /// Stage inactive profile generations, then switch all bindings in one
 /// passwd replacement. A failed stage leaves every previous digest valid.
 pub fn sync_rights(request: &str) -> Option<u32> {
@@ -436,6 +462,7 @@ pub fn sync_rights(request: &str) -> Option<u32> {
 /// The system secret behind the per-user keys of the Windows layer. Only root
 /// can read the file, and an unprotected one is never used.
 pub fn secret() -> Option<[u8; 32]> {
+    let _internal = vfs::enter::Internal::begin();
     if !protected(DIR, FileType::Directory) || !protected(SECRET, FileType::Regular) {
         return None;
     }

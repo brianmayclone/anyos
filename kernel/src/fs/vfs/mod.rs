@@ -5,6 +5,7 @@ mod cache;
 mod calm;
 pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
+pub(crate) mod enter;
 mod protected;
 pub(crate) mod foreign;
 pub(crate) use protected::system_image;
@@ -15,6 +16,8 @@ mod extent;
 pub(crate) mod extent_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod readable_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod enter_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;
 pub(crate) mod ofd;
@@ -285,6 +288,7 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
         );
         if let Err(primary_err) = primary {
             let (parent_path, filename) = split_parent_name(&commit.path)?;
+            let _internal = enter::Internal::begin();
             let parent = match resolve_exfat_path(&exfat, parent_path, true).map_err(FsError::as_parent) {
                 Ok(parent) => parent,
                 Err(FsError::NotFound) => return Ok(exfat.device_id as u8),
@@ -373,6 +377,7 @@ fn update_exfat_entry_resolving(
         Ok(()) => Ok(()),
         Err(FsError::NotFound) => {
             let (parent_path, fname) = split_parent_name(file_path)?;
+            let _internal = enter::Internal::begin();
             let parent = match resolve_exfat_path(exfat, parent_path, true).map_err(FsError::as_parent) {
                 Ok(parent) => parent,
                 Err(FsError::NotFound) => return Ok(()),
@@ -1361,7 +1366,7 @@ fn execute_detached_open(
                     let folder = if plan.fs_id == 3 {
                         path::write_parent(&exfat, parent_path, filename)?
                     } else {
-                        exfat.lookup_with_metadata(parent_path).map_err(FsError::as_parent)?
+                        exfat.folder(parent_path)?
                     };
                     let pc = exfat.folder_for_new(&folder, filename)?;
                     exfat.create_file_with_mode(pc, filename, mode)?;
@@ -1559,13 +1564,15 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
 fn execute_detached_read_dir(plan: DetachedReadDir) -> Result<Vec<DirEntry>, FsError> {
     let (inode, file_type, mut entries) = match plan.backend {
         DetachedReadDirBackend::ExFat(driver) => {
-            let (inode, file_type, _) = Filesystem::lookup(driver.as_ref(), &plan.path)?;
-            let entries = if file_type == FileType::Directory {
-                Filesystem::readdir(driver.as_ref(), inode)?
-            } else {
+            let folder = driver.lock_inner().lookup_with_metadata(&plan.path).map_err(FsError::as_parent)?;
+            let entries = if folder.file_type != FileType::Directory {
                 Vec::new()
+            } else if enter::permits(&folder, crate::fs::permissions::PERM_READ) {
+                Filesystem::readdir(driver.as_ref(), folder.inode)?
+            } else {
+                return Err(FsError::PermissionDenied);
             };
-            (inode, file_type, entries)
+            (folder.inode, folder.file_type, entries)
         }
     };
     let _ = inode;
@@ -1961,26 +1968,21 @@ pub(crate) struct ResolvedEntry {
 }
 
 impl ResolvedEntry {
-    /// Linux data opens request native read/modify bits. Check the same
-    /// entry that will be opened, before truncating it. Entries predating
-    /// POSIX metadata keep the native filesystem's default behavior.
+    /// Check the same entry that will be opened, before truncating it.
     fn check_open_access(&self, required: u16) -> Result<(), FsError> {
-        use crate::fs::permissions::{check_permission, posix};
+        use crate::fs::permissions::check_permission;
         if required != 0
             && self.file_type == FileType::Regular
-            && (required & NATIVE_RIGHTS != 0 || posix::decode(self.mode).is_some())
-            && !check_permission(self.uid, self.gid, self.mode, required & !NATIVE_RIGHTS)
+            && !check_permission(self.uid, self.gid, self.mode, required)
         {
             return Err(FsError::PermissionDenied);
         }
         Ok(())
     }
 
-    /// Whether the caller may add or remove names in this folder. Calls of
-    /// native, Windows and macOS programs check before they get here.
+    /// Whether the caller may add or remove names in this folder.
     pub(crate) fn accepts_change(&self, needed: u16) -> bool {
-        !crate::task::scheduler::current_thread_abi().is_linux()
-            || crate::fs::permissions::check_permission(self.uid, self.gid, self.mode, needed)
+        enter::permits(self, needed)
     }
 }
 
@@ -2292,7 +2294,8 @@ pub fn has_overlay() -> bool {
     }
 }
 
-/// Open a file by path with the given flags. Returns a file descriptor on success.
+/// Open a file for the kernel itself. The rights of the file are not checked,
+/// so calls of programs use `open_posix`.
 pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
     open_routed(path, flags, None, 0)
 }
@@ -2302,6 +2305,7 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 /// it is the place on the disk already, which can be the hidden object of a
 /// hard link. The mounts of the process do not know such a path.
 pub(crate) fn open_mapped(path: &str, on_disk: bool, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    let _internal = enter::Internal::begin();
     if on_disk || links::object(path) { open_backing(path, flags, None, 0) } else { open(path, flags) }
 }
 
@@ -2318,13 +2322,10 @@ pub(crate) fn open_posix(
     open_routed(path, flags, mode, required)
 }
 
-/// Part of `required`: files with native rights are checked as well.
-const NATIVE_RIGHTS: u16 = 1 << 15;
-
-/// Open a file that the caller may read, whatever kind of rights it has. A
-/// link counts as the file it leads to, and the path is resolved only once.
+/// Open a file that the caller may read. A link counts as the file it leads
+/// to, and the path is resolved only once.
 pub(crate) fn open_readable(path: &str) -> Result<FileDescriptor, FsError> {
-    open_routed(path, FileFlags::READ_ONLY, None, crate::fs::permissions::PERM_READ | NATIVE_RIGHTS)
+    open_routed(path, FileFlags::READ_ONLY, None, crate::fs::permissions::PERM_READ)
 }
 
 fn open_routed(
@@ -2567,7 +2568,7 @@ fn open_backing(
                     }
                     Err(FsError::NotFound) if flags.create => {
                         let (parent_path, filename) = split_parent_name(relative_path)?;
-                        let folder = exfat.lookup_with_metadata(parent_path).map_err(FsError::as_parent)?;
+                        let folder = exfat.folder(parent_path)?;
                         let pc = exfat.folder_for_new(&folder, filename)?;
                         exfat.create_file_with_mode(pc, filename, mode)?;
                         (0u32, FileType::Regular, 0u64, pc, FileTimes::default())
@@ -5092,11 +5093,14 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                     .map(|(_, fs)| fs)
                     .ok_or(FsError::IoError)?;
                 let exfat = exfat.lock_inner();
-                let (inode, file_type, _size) = exfat.lookup(relative_path)?;
-                if file_type != FileType::Directory {
+                let folder = exfat.folder(relative_path)?;
+                if folder.file_type != FileType::Directory {
                     return Err(FsError::NotADirectory);
                 }
-                let (cluster, _) = crate::fs::exfat::decode_inode(inode);
+                if !enter::permits(&folder, crate::fs::permissions::PERM_READ) {
+                    return Err(FsError::PermissionDenied);
+                }
+                let (cluster, _) = crate::fs::exfat::decode_inode(folder.inode);
                 return exfat.read_dir(cluster);
             }
             FsType::Smb => {
@@ -5156,6 +5160,9 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
         let r = resolve_exfat_path(exfat, path, true)?;
         if r.file_type != FileType::Directory {
             return Err(FsError::NotADirectory);
+        }
+        if !enter::permits(&r, crate::fs::permissions::PERM_READ) {
+            return Err(FsError::PermissionDenied);
         }
         let (cluster, _contiguous) = crate::fs::exfat::decode_inode(r.inode);
         let mut entries = exfat.read_dir(cluster)?;
@@ -7355,7 +7362,8 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
                 let st = links::following(path, |path| stat_backing(path, true))?;
                 return Ok((st.uid, st.gid, st.mode));
             }
-            Err(_) => {}
+            // Folders that exist without an entry on the disk
+            Err(_) => return stat_backing(path, true).map(|st| (st.uid, st.gid, st.mode)),
         }
     } else {
         let q = if path.is_empty() { "/" } else { path };
@@ -7370,6 +7378,14 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
 
     // FAT16 / other: no permission support
     Ok((0, 0, 0xFFF))
+}
+
+/// Whether the caller can work in this folder.
+pub(crate) fn enter_folder(path: &str) -> Result<(), FsError> {
+    let (uid, gid, mode) = get_permissions(path)?;
+    enter::enter(uid, gid, mode, path)?;
+    let _internal = enter::Internal::begin();
+    read_dir(path).map(|_| ())
 }
 
 /// Obtain an attached exFAT path for a metadata-only descriptor operation.

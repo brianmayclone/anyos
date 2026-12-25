@@ -66,6 +66,7 @@ fn read(path: &str) -> Option<Vec<u8>> {
 }
 /// True once it is on the disk.
 fn write(path: &str, data: &[u8]) -> bool {
+    let _internal = vfs::enter::Internal::begin();
     if vfs::lstat(FOLDER).is_err() {
         let made = vfs::mkdir(FOLDER).is_ok() && vfs::set_owner(FOLDER, 0, 0).is_ok();
         if !made || vfs::set_mode(FOLDER, MODE).is_err() {
@@ -355,6 +356,7 @@ pub fn remove(name: &str) -> i32 {
             drivers.insert(at, driver);
             return EIO;
         }
+        let _internal = vfs::enter::Internal::begin();
         let _ = vfs::delete(&path(name));
         vfs::sync_all();
         0

@@ -51,6 +51,7 @@ pub fn system_bundle(path: &str) -> bool {
 
 /// Read the user's decision for (uid, app_id). `None` if there is none.
 pub fn read_decision(uid: u16, app_id: &str) -> Option<Decision> {
+    let _internal = vfs::enter::Internal::begin();
     let data = vfs::read_file_to_vec(&perm_path(uid, app_id)).ok()?;
     parse_decision(core::str::from_utf8(&data).ok()?)
 }
@@ -76,6 +77,7 @@ pub fn read_stored_perms(uid: u16, app_id: &str) -> Option<CapSet> {
 /// the grant, as the switches in Settings do.
 /// Returns `true` on success.
 pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet) -> bool {
+    let _internal = vfs::enter::Internal::begin();
     let before = read_decision(uid, app_id).and_then(|d| d.asked);
     ensure_perm_dir(uid);
     let path = perm_path(uid, app_id);
@@ -128,6 +130,7 @@ pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet
 
 /// Delete stored permissions for (uid, app_id). Returns `true` if the file was deleted.
 pub fn delete_stored_perms(uid: u16, app_id: &str) -> bool {
+    let _internal = vfs::enter::Internal::begin();
     let path = perm_path(uid, app_id);
     vfs::delete(&path).is_ok()
 }
@@ -135,6 +138,7 @@ pub fn delete_stored_perms(uid: u16, app_id: &str) -> bool {
 /// List all app IDs with stored permissions for a given uid.
 /// Returns a vector of `(app_id, granted_caps)` pairs.
 pub fn list_apps_with_perms(uid: u16) -> Vec<(String, CapSet)> {
+    let _internal = vfs::enter::Internal::begin();
     let dir = format!("/System/users/perm/{}", uid);
     let entries = match vfs::read_dir(&dir) {
         Ok(e) => e,

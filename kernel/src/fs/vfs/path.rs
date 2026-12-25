@@ -128,7 +128,9 @@ pub fn resolve_exfat_path(
 }
 
 pub(super) fn write_parent(exfat: &ExFatFs, path: &str, leaf: &str) -> Result<ResolvedEntry, FsError> {
-    resolve_exfat_inner(exfat, path, true, 0, Some(leaf))
+    let found = resolve_exfat_inner(exfat, path, true, 0, Some(leaf))?;
+    // Without a leaf the path names the file itself.
+    if leaf.is_empty() { Ok(found) } else { found.entered(path) }
 }
 
 fn resolve_exfat_inner(
@@ -200,6 +202,7 @@ fn resolve_exfat_inner(
             });
         }
 
+        super::enter::enter(uid, gid, mode, path)?;
         let (cluster, _) = crate::fs::exfat::decode_inode(inode);
         current_cluster = cluster;
     }

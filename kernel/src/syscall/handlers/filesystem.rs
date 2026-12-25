@@ -300,8 +300,8 @@ pub fn sys_chdir(path_ptr: u64) -> u32 {
     let raw_path = unsafe { read_user_str(path_ptr) };
     let path = resolve_path(raw_path);
     // Verify the directory exists
-    match crate::fs::vfs::read_dir(&path) {
-        Ok(_) => {
+    match crate::fs::vfs::enter_folder(&path) {
+        Ok(()) => {
             let tid = crate::task::scheduler::current_tid();
             crate::task::scheduler::set_thread_cwd(tid, &path);
             0

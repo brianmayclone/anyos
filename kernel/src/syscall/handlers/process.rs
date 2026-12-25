@@ -1758,6 +1758,11 @@ pub fn sys_exec(path_ptr: u64, args_ptr: u64) -> u32 {
     );
 
     // Read the binary from the filesystem
+    if !crate::fs::vfs::get_permissions(&path).is_ok_and(|(uid, gid, mode)| {
+        crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
+    }) {
+        return u32::MAX;
+    }
     let data = match crate::fs::vfs::read_file_to_vec(&path) {
         Ok(d) => d,
         Err(e) => {

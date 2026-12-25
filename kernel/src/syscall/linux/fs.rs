@@ -905,8 +905,8 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::read_dir(&resolved) {
-        Ok(_) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
+    match crate::fs::vfs::enter_folder(&resolved) {
+        Ok(()) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
         Err(e) => linux_fs_err(e),
     }
 }
@@ -927,8 +927,8 @@ pub(super) fn linux_fchdir(fd: u32) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    match crate::fs::vfs::read_dir(&resolved) {
-        Ok(_) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
+    match crate::fs::vfs::enter_folder(&resolved) {
+        Ok(()) => mounts::set_cwd(&linux_strip_rootfs(&resolved)),
         Err(e) => linux_fs_err(e),
     }
 }
@@ -1263,11 +1263,11 @@ fn linux_copy_regular_file(old_path: &str, new_path: &str, mode: u16, uid: u16, 
         truncate: true,
         sync: false,
     };
-    let src = match crate::fs::vfs::open(old_path, read_flags) {
+    let src = match crate::fs::vfs::open_posix(old_path, read_flags, None) {
         Ok(fd) => fd,
         Err(e) => return linux_fs_err(e),
     };
-    let dst = match crate::fs::vfs::open(new_path, write_flags) {
+    let dst = match crate::fs::vfs::open_posix(new_path, write_flags, None) {
         Ok(fd) => fd,
         Err(e) => {
             let _ = crate::fs::vfs::close(src);
