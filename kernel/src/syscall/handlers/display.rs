@@ -204,6 +204,8 @@ pub fn sys_set_resolution(width: u32, height: u32) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
+    #[cfg(target_arch = "x86_64")]
+    cover_new_mode();
     // Update kernel-side cursor bounds for the new resolution
     crate::drivers::gpu::update_cursor_bounds(width, height);
     // Update VMMDev screen size for absolute mouse coordinate scaling
@@ -218,6 +220,27 @@ fn notify_resolution_changed(width: u32, height: u32, managed: bool) {
         managed as u32, // LayoutApplied owns the compositor remap.
         0,
     ));
+}
+
+/// The kernel's own map of the picture follows the mode. The page tables of the
+/// kernel have to be active for that, without a switch to another thread.
+#[cfg(target_arch = "x86_64")]
+fn cover_new_mode() {
+    let Some((addr, (width, height, pitch, _))) =
+        crate::drivers::gpu::with_gpu(|g| (g.framebuffer_kernel_addr(), g.get_mode()))
+    else {
+        return;
+    };
+    unsafe {
+        let rflags: u64;
+        core::arch::asm!("pushfq; pop {}", out(reg) rflags, options(nomem));
+        core::arch::asm!("cli", options(nomem, nostack));
+        let old_cr3 = crate::memory::virtual_mem::current_cr3();
+        core::arch::asm!("mov cr3, {}", in(reg) crate::memory::virtual_mem::kernel_cr3(), options(nostack));
+        crate::drivers::framebuffer::resized(addr, pitch, width, height);
+        core::arch::asm!("mov cr3, {}", in(reg) old_cr3, options(nostack));
+        core::arch::asm!("push {}; popfq", in(reg) rflags, options(nomem));
+    }
 }
 
 /// sys_list_resolutions - List supported display resolutions.

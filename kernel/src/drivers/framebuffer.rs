@@ -114,6 +114,22 @@ pub fn update_of(owner: Option<(u8, u8, u8)>, addr: u64, pitch: u32, width: u32,
     }
 }
 
+/// The same picture memory got another size at runtime. The kernel's own map of
+/// it only covers the mode of the start, so the last picture and the crash
+/// screen would write past it. Needs the kernel's page tables.
+#[cfg(target_arch = "x86_64")]
+pub fn resized(addr: u64, pitch: u32, width: u32, height: u32) {
+    let Some(old) = info() else { return };
+    // Some drivers have already reported the new mode themselves.
+    if old.addr != addr || (old.pitch, old.width, old.height) == (pitch, width, height) {
+        return;
+    }
+    let size = pitch as u64 * height as u64;
+    if crate::memory::virtual_mem::map_framebuffer_region(addr, size) {
+        update_of(old.gop_owner, addr, pitch, width, height, old.bpp);
+    }
+}
+
 /// Register a hook that is called when framebuffer parameters change.
 /// Only one hook is supported (boot_console). Called during early boot,
 /// before interrupts — no synchronization needed.
