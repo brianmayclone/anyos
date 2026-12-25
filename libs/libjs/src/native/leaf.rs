@@ -118,13 +118,26 @@ impl Slot {
     }
 }
 
+impl Slot {
+    /// The code for calls without a frame and where it begins.
+    #[inline]
+    pub(crate) fn leaf(&self) -> Option<(&Native, u32)> {
+        let begin = self.leaf.begin.get();
+        if begin == 0 {
+            return None;
+        }
+        let native = self.leaf.code.get()?.as_deref()?;
+        Some((native, (begin - native.code.start as usize) as u32))
+    }
+}
+
 /// Begin the function on the operand stack without a frame. None if it has
 /// to be called in the ordinary way.
 ///
 /// # Safety
 /// As for `call_script`.
 #[inline(always)]
-pub(super) unsafe fn enter(
+pub(crate) unsafe fn enter(
     context: &mut Context, count: usize, method: u32, next: usize, at: usize, room: usize,
 ) -> Option<usize> {
     let locals = context.sp.sub(count);

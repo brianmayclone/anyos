@@ -1267,6 +1267,19 @@ impl Vm {
         let saved_receiver = self.current_this.clone();
         let saved_depth = self.frames.len();
         let stack_before = self.stack.len();
+        #[cfg(target_arch = "x86_64")]
+        if !construct {
+            let earlier = self.last_exception.take();
+            let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
+            let ran = self.run_leaf(callee, args, &this_val);
+            self.run_target_depth = prev_target;
+            if self.last_exception.is_none() {
+                self.last_exception = earlier;
+            }
+            if ran {
+                return self.finish_callback(saved_receiver, saved_depth, stack_before);
+            }
+        }
         if !construct && self.enter_callback(callee, args, &this_val) {
             return self.finish_callback(saved_receiver, saved_depth, stack_before);
         }
@@ -1321,7 +1334,9 @@ impl Vm {
     fn finish_callback(&mut self, saved_receiver: JsValue, saved_depth: usize, stack_before: usize) -> JsValue {
         let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
         // A calculation may already have left its result.
-        let result = if self.frames.len() > saved_depth {
+        let result = if core::mem::take(&mut self.unwinding) {
+            JsValue::Undefined
+        } else if self.frames.len() > saved_depth {
             self.run_callback()
         } else {
             self.stack.pop().unwrap_or(JsValue::Undefined)

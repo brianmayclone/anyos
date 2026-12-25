@@ -201,6 +201,7 @@ pub(crate) struct Context<'a> {
     pub caller: leaf::Caller,
 }
 
+pub(crate) use leaf::enter as enter_leaf;
 pub(crate) const NO_CALLER: leaf::Caller = leaf::Caller::NONE;
 
 /// Whether the context still describes the frame it was made for.

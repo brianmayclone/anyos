@@ -137,6 +137,83 @@ impl Vm {
         false
     }
 
+    /// Run a small callback on the operand stack, without a frame. False if
+    /// nothing was done. Afterwards the result lies on the stack, or a frame
+    /// above `run_target_depth` has to go on.
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn run_leaf(&mut self, callee: &JsValue, args: &[JsValue], this: &JsValue) -> bool {
+        let JsValue::Function(function) = callee else { return false };
+        let chunk = match &function.borrow().kind {
+            crate::value::FnKind::Bytecode(chunk) if chunk.native.leaf().is_some() => chunk.clone(),
+            _ => return false,
+        };
+        let Some((native, entry)) = chunk.native.leaf() else { return false };
+        #[cfg(feature = "host")]
+        if self.debug_stack_ops {
+            return false;
+        }
+        if self.pending_exception.is_some() || self.unwinding || self.steps + STEP_CHECK_INTERVAL / 4 >= self.next_check {
+            return false;
+        }
+        let Some(next) = self.frames.last().map(|frame| frame.ip) else { return false };
+        let base = self.stack.len();
+        // Such a function can not ask for more than its parameters.
+        let count = args.len().min(chunk.parameter_slots as usize);
+        self.stack.reserve(2 + count + native.depth + chunk.local_count as usize + crate::native::SPACE);
+        self.stack.push(this.clone());
+        self.stack.push(callee.clone());
+        self.stack.extend_from_slice(&args[..count]);
+        let budget = (self.next_check - self.steps).min(STEP_CHECK_INTERVAL);
+        let vm: *mut Self = self;
+        let protos = Protos {
+            array: &self.array_proto,
+            object: &self.object_proto,
+            string: &self.string_proto,
+            function: &self.function_proto,
+            array_shapes: self.initial_array_shapes,
+        };
+        // SAFETY: The context describes the end of the operand stack. The
+        // function either stays above it or gets a frame of its own.
+        unsafe {
+            let start = self.stack.as_mut_ptr();
+            let sp = start.add(self.stack.len());
+            let mut context = crate::native::Context {
+                sp,
+                locals: core::ptr::null_mut(),
+                left: budget,
+                cells: core::ptr::null(),
+                base: start.add(base),
+                limit: start.add(self.stack.capacity() - native.depth),
+                this: core::ptr::null(),
+                protos: &protos,
+                globals: &self.globals,
+                window: crate::native::address(&self.window),
+                old: [0; 2],
+                type_names: &self.type_names,
+                realm: &mut self.realm_allocations,
+                vm,
+                switched: crate::native::Switched::No,
+                caller: crate::native::NO_CALLER,
+            };
+            if crate::native::enter_leaf(&mut context, count, 1, next, 0, 0).is_none() {
+                (*vm).stack.truncate(base);
+                return false;
+            }
+            let pc = native.run(entry, &mut context);
+            let rest = context.left as u32 as i32;
+            let vm = &mut *vm;
+            vm.stack.set_len(context.sp.offset_from(vm.stack.as_ptr()) as usize);
+            vm.steps = (vm.steps + budget).saturating_add_signed(-i64::from(rest));
+            if context.switched == crate::native::Switched::Yes {
+                vm.frames.last_mut().unwrap().ip = pc;
+                if let Some(getter) = vm.getter.take() {
+                    vm.start_getter(getter);
+                }
+            }
+        }
+        true
+    }
+
     /// Run a callback until its frame, the one above `run_target_depth`, is
     /// gone. The complete loop only takes part if something unusual happens.
     pub(super) fn run_callback(&mut self) -> JsValue {
