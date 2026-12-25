@@ -2,7 +2,7 @@
 // Microsoft.XMLDOM. Immutable preorder snapshots survive document reloads.
 // Mutations publish new snapshots to the affected document's live views.
 #include "automation.h"
-#include "xml_parser.h"
+#include "xml_edit.h"
 
 extern void *malloc(size_t);
 extern void free(void *);
@@ -740,8 +740,7 @@ static void bind_node(Object *o, XmlTree *tree, u32 index) {
     o->index = index;
     link_node(o);
     if (o->kind == MAP) {
-        for (u32 j = 0; j < o->count; ++j)
-            o->items[j] = index + j + 1;
+        o->count = tree->nodes[index].attributes;
     } else if (o->live_children) {
         // Live lists may grow. Traverse sibling links instead of storing
         // indices in a fixed-size array reserved before an edit.
@@ -1043,6 +1042,8 @@ static u32 __stdcall item(Object *o, u32 i, Object **out) {
             j = o->tree->nodes[j].next;
         return node(o, j, out);
     }
+    if (o->kind == MAP)
+        return node(o, i < o->count ? o->index + 1 + i : 0, out);
     return node(o, i < o->count ? o->items[i] : 0, out);
 }
 static u32 __stdcall next(Object *o, Object **out) {
@@ -1084,14 +1085,217 @@ static u32 __stdcall attributes(Object *o, Object **out) {
     *out = NULL;
     if (o->kind != XML_ELEMENT)
         return 1;
-    u32 count = o->tree->nodes[o->index].attributes;
-    Object *map = *out = make(o, MAP, o->index, count);
+    Object *map = *out = make(o, MAP, o->index, 0);
     if (!map)
         return OOM;
-    for (u32 i = 1; i <= count; ++i)
-        map->items[map->count++] = o->index + i;
+    map->count = o->tree->nodes[o->index].attributes;
     return 0;
 }
+
+// Values and attributes. An edit makes a new tree, which all live views of the
+// document then show. Their positions change from `at` on.
+static void publish_edit(Object *doc, XmlTree *before, XmlTree *after, u32 at, int by) {
+    __atomic_add_fetch(&before->refs, 1, __ATOMIC_RELAXED);
+    XmlTree *gone = NULL;
+    for (Object *v = doc->views; v; v = v->next_view) {
+        if (v->tree != before || (v->kind == LIST && !v->live_children))
+            continue;
+        if (by < 0 && v->index == at) {
+            // A removed attribute lives on without an element.
+            if (!gone)
+                gone = xml_clone_subtree(before, at, 1);
+            if (gone)
+                bind_node(v, gone, 1);
+            continue;
+        }
+        bind_node(v, after, v->index >= at ? v->index + by : v->index);
+    }
+    if (doc->tree == before)
+        bind_node(doc, after, 0);
+    xml_release(gone);
+    xml_release(before);
+    xml_release(after);
+}
+
+static XmlSlice name_slice(const u16 *s) {
+    XmlSlice name = {s, 0};
+    while (s && s[name.len])
+        ++name.len;
+    return name;
+}
+
+static u32 write_attribute(Object *o, u32 element, XmlSlice name, XmlSlice value, u32 *at) {
+    u32 hr = 0;
+    const int added = !xml_find_attribute(o->tree, element, name);
+    XmlTree *tree = xml_set_attribute(o->tree, element, name, value, at, &hr);
+    if (tree)
+        publish_edit(document(o), o->tree, tree, added ? *at : UINT32_MAX, 1);
+    return hr;
+}
+
+static u32 write_value(Object *o, XmlSlice value) {
+    if (!o->tree || (o->kind != XML_ATTRIBUTE && o->kind != XML_TEXT && o->kind != XML_CDATA && o->kind != XML_COMMENT))
+        return INVALID;
+    const XmlNode *n = o->tree->nodes + o->index;
+    u32 hr = 0, at;
+    if (o->kind == XML_ATTRIBUTE && n->parent)
+        return write_attribute(o, n->parent, n->name, value, &at);
+    XmlTree *fresh = xml_new_node(o->kind, n->name, value, &hr), *tree = fresh;
+    if (!fresh)
+        return hr;
+    if (n->parent || o->tree->nodes[0].first) {
+        tree = xml_splice(o->tree, n->parent, o->index, fresh, 1, 0, &hr);
+        xml_release(fresh);
+        if (!tree)
+            return hr;
+    }
+    publish_edit(document(o), o->tree, tree, UINT32_MAX, 0);
+    return 0;
+}
+
+// Any value that has a text form. The result belongs to the caller.
+static u32 value_text(const Variant *v, u16 **out) {
+    Variant text;
+    VariantInit(&text);
+    const u32 hr = v->type == VT_NULL || v->type == VT_EMPTY ? BAD_TYPE : VariantChangeType(&text, v, 0, VT_BSTR);
+    *out = hr ? NULL : text.string;
+    return hr;
+}
+
+static u32 __stdcall put_node_value(Object *o, Variant v) {
+    DOM_ACCESS(o);
+    u16 *text;
+    u32 hr = value_text(&v, &text);
+    if (!hr)
+        hr = write_value(o, (XmlSlice){text, SysStringLen(text)});
+    SysFreeString(text);
+    return hr;
+}
+
+static u32 detached(Object *doc, u32 type, XmlSlice name, XmlSlice value, Object **out) {
+    if (!out)
+        return POINTER;
+    *out = NULL;
+    u32 hr = 0;
+    XmlTree *tree = xml_new_node(type, name, value, &hr);
+    if (!tree)
+        return hr;
+    Object *o = make(NULL, type, 1, 0);
+    if (!o) {
+        xml_release(tree);
+        return OOM;
+    }
+    o->tree = tree;
+    o->thread = doc->thread;
+    attach_view(o, doc);
+    *out = o;
+    return 0;
+}
+static u32 __stdcall create_element(Object *o, const u16 *name, Object **out) {
+    DOM_ACCESS(o);
+    return detached(o, XML_ELEMENT, name_slice(name), (XmlSlice){0}, out);
+}
+static u32 __stdcall create_attribute(Object *o, const u16 *name, Object **out) {
+    DOM_ACCESS(o);
+    return detached(o, XML_ATTRIBUTE, name_slice(name), (XmlSlice){0}, out);
+}
+static u32 __stdcall create_text(Object *o, const u16 *text, Object **out) {
+    DOM_ACCESS(o);
+    return detached(o, XML_TEXT, (XmlSlice){0}, name_slice(text), out);
+}
+static u32 __stdcall create_comment(Object *o, const u16 *text, Object **out) {
+    DOM_ACCESS(o);
+    return detached(o, XML_COMMENT, (XmlSlice){0}, name_slice(text), out);
+}
+static u32 __stdcall create_cdata(Object *o, const u16 *text, Object **out) {
+    DOM_ACCESS(o);
+    return detached(o, XML_CDATA, (XmlSlice){0}, name_slice(text), out);
+}
+
+// The text of an element replaces everything it contains.
+static u32 __stdcall put_text(Object *o, const u16 *s) {
+    DOM_ACCESS(o);
+    if (o->kind != XML_ELEMENT)
+        return write_value(o, name_slice(s));
+    Object *fresh = NULL, *child;
+    u32 hr = s && *s ? detached(document(o), XML_TEXT, (XmlSlice){0}, name_slice(s), &fresh) : 0;
+    while (!hr && o->tree->nodes[o->index].first) {
+        hr = node(o, o->tree->nodes[o->index].first, &child);
+        if (!hr) {
+            hr = edit_child(o, NULL, child, NULL);
+            release(child);
+        }
+    }
+    if (fresh) {
+        if (!hr)
+            hr = edit_child(o, fresh, NULL, NULL);
+        release(fresh);
+    }
+    return hr;
+}
+
+static u32 __stdcall set_attribute(Object *o, const u16 *name, Variant v) {
+    DOM_ACCESS(o);
+    u16 *text;
+    u32 at, hr = value_text(&v, &text);
+    if (!hr)
+        hr = write_attribute(o, o->index, name_slice(name), (XmlSlice){text, SysStringLen(text)}, &at);
+    SysFreeString(text);
+    return hr;
+}
+
+// Of an element or of its map. The new node takes the place of an attribute
+// with the same name.
+static u32 __stdcall set_attribute_node(Object *o, Object *fresh, Object **out) {
+    DOM_ACCESS(o);
+    if (out)
+        *out = NULL;
+    if (!fresh || fresh->vt != attribute_vt)
+        return INVALID;
+    if (fresh->thread != o->thread)
+        return WRONG_THREAD;
+    const XmlNode *n = fresh->tree->nodes + fresh->index;
+    if (n->parent && (fresh->tree != o->tree || n->parent != o->index))
+        return INVALID; // It belongs to another element.
+    if (!n->parent) {
+        u32 at, hr = write_attribute(o, o->index, n->name, n->value, &at);
+        if (hr)
+            return hr;
+        Object *doc = document(o), *previous = fresh->owner;
+        if (previous != doc) {
+            detach_view(fresh);
+            attach_view(fresh, doc);
+            release(previous);
+        }
+        bind_node(fresh, o->tree, at);
+    }
+    if (out) {
+        *out = fresh;
+        add_ref(fresh);
+    }
+    return 0;
+}
+
+static u32 __stdcall remove_named(Object *o, const u16 *name, Object **out) {
+    DOM_ACCESS(o);
+    if (out)
+        *out = NULL;
+    const u32 at = xml_find_attribute(o->tree, o->index, name_slice(name));
+    u32 hr = at ? 0 : 1;
+    if (at && out)
+        hr = node(o, at, out);
+    if (hr)
+        return hr;
+    XmlTree *tree = xml_remove_attribute(o->tree, at, &hr);
+    if (tree)
+        publish_edit(document(o), o->tree, tree, at, -1);
+    else if (out) {
+        release(*out);
+        *out = NULL;
+    }
+    return hr;
+}
+static u32 __stdcall remove_attribute(Object *o, const u16 *name) { return remove_named(o, name, NULL); }
 
 // A small, explicit XPath subset for local configuration data. Match
 // backwards along each candidate's parent chain so one preorder traversal
@@ -1766,6 +1970,11 @@ static const Member members[] = {
     {"prefix", 33, NODES, GET, 40, 0, VT_BSTR},
     {"basename", 34, NODES, GET, 41, 0, VT_BSTR},
     {"documentelement", 40, DOC, GET, 45, 0, VT_DISPATCH},
+    {"createelement", 41, DOC, METHOD, 47, VT_BSTR, VT_DISPATCH},
+    {"createtextnode", 43, DOC, METHOD, 49, VT_BSTR, VT_DISPATCH},
+    {"createcomment", 44, DOC, METHOD, 50, VT_BSTR, VT_DISPATCH},
+    {"createcdatasection", 45, DOC, METHOD, 51, VT_BSTR, VT_DISPATCH},
+    {"createattribute", 47, DOC, METHOD, 53, VT_BSTR, VT_DISPATCH},
     {"getelementsbytagname", 50, DOC, METHOD, 55, VT_BSTR, VT_DISPATCH},
     {"load", 58, DOC, METHOD, 58, VT_BSTR, VT_BOOL},
     {"readystate", -525, DOC, GET, 59, 0, VT_I4},
@@ -2014,9 +2223,9 @@ static u32 __stdcall no7(Object *o, Variant v, u32 a, u32 b, u32 c) { (void)v; r
 #define UNKNOWN query, add_ref, release
 #define DISPATCH UNKNOWN, type_info_count, no3, ids, invoke
 #define NODE DISPATCH, \
-    /*  7 */ node_name, node_value, no4, node_type, parent, children, first_child, last_child, \
+    /*  7 */ node_name, node_value, put_node_value, node_type, parent, children, first_child, last_child, \
     /* 15 */ previous_sibling, next_sibling, attributes, no6, replace_child, remove_child, append_child, has_children, owner, \
-    /* 24 */ clone_node, node_type_string, text, no1, no1, no1, typed_value, no4, data_type, no1, raw_xml, no2, \
+    /* 24 */ clone_node, node_type_string, text, put_text, no1, no1, typed_value, no4, data_type, no1, raw_xml, no2, \
     /* 36 */ select_many, select_one, node_parsed, node_namespace, node_prefix, node_base_name, no5
 
 #include "xml_transform.h"
@@ -2100,18 +2309,17 @@ static const void *const schema_vt[] = {
 };
 static const void *const factory_vt[] = {UNKNOWN, create, lock_server};
 static const void *const node_vt[] = {NODE};
-// Comment edits remain unsupported. Expose read access without changing
-// sibling order or treating comments as elements.
+// Edits of a part of a comment remain unsupported.
 static const void *const comment_vt[] = {
-    NODE, text, no1, character_length, substring_data, no1, no2, no2, no3
+    NODE, text, put_text, character_length, substring_data, no1, no2, no2, no3
 };
 static const void *const element_vt[] = {
-    NODE, node_name, get_attribute, no5, no1, attribute_node, no2, no2, tags, no0
+    NODE, node_name, get_attribute, set_attribute, remove_attribute, attribute_node, set_attribute_node, no2, tags, no0
 };
-static const void *const attribute_vt[] = {NODE, node_name, node_value, no4};
+static const void *const attribute_vt[] = {NODE, node_name, node_value, put_node_value};
 static const void *const document_vt[] = {
     NODE,
-    /* 43 */ no1, no1, document_element, no1, no2, no1, no2, no2, no2, no3, no2, no2,
+    /* 43 */ no1, no1, document_element, no1, create_element, no1, create_text, create_comment, create_cdata, no3, create_attribute, no2,
     /* 55 */ tags, no7, no2, load, ready_state, parse_error, no1, disabled, put_disabled,
     /* 64 */ no0, load_xml, save, get_validate, put_validate, disabled, put_disabled,
     /* 71 */ preserve, put_preserve, no4, no4, no4,
@@ -2120,6 +2328,6 @@ static const void *const document_vt[] = {
 };
 static const void *const list_vt[] = {DISPATCH, item, length, next, reset, no1};
 static const void *const map_vt[] = {
-    DISPATCH, attribute_node, no2, no2, item, length, no3, no3, next, reset, no1
+    DISPATCH, attribute_node, set_attribute_node, remove_named, item, length, no3, no3, next, reset, no1
 };
 static const void *const error_vt[] = {DISPATCH, error_code, error_url, reason, source_text, line, column, file_pos};

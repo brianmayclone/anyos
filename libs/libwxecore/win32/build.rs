@@ -268,6 +268,7 @@ pub fn build() {
         "stdio",
         "crt_printf",
         "legacy_crt",
+        "xml_edit",
         "legacy_kernel",
         "system_info",
         "services",
@@ -708,6 +709,7 @@ pub fn build() {
                 "/export:_setjmp3",
                 "/export:longjmp",
                 "services32.obj",
+                "xml_edit32.obj",
                 "registry32.obj",
                 "gate32.obj",
             ])

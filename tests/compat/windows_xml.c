@@ -407,6 +407,68 @@ static int append_test(Dom *doc) {
     return 0;
 }
 
+// Attributes and texts, through the early bound interfaces of setup programs.
+static int edit_test(Dom *doc) {
+    Dom *root, *b, *map, *attr, *tmp, *text, *made;
+    U count;
+    if (!parse_is(doc, L"<r k='1'><a/><b id='2' z=\"3\">old<i/></b><c/></r>", 1) || child(doc, 45, &root) ||
+        lookup(doc, 37, L"/r/b", &b) || child(b, 17, &map))
+        return 200;
+    Value value = {.type = 8, .s = SysAllocString(L"a<\"&")};
+    // createAttribute, put_nodeValue, setNamedItem: a new and an existing name
+    if (lookup(doc, 53, L"new", &attr) || SLOT(attr, 9, Value)(attr, value) ||
+        !string_is(attr, 34, L"new=\"a&lt;&quot;&amp;\"") ||
+        SLOT(map, 8, Dom *, Dom **)(map, attr, &tmp) || tmp != attr || release(tmp) != 1 ||
+        SLOT(map, 11, U *)(map, &count) || count != 3 ||
+        !string_is(b, 34, L"<b id='2' z=\"3\" new=\"a&lt;&quot;&amp;\">old<i/></b>"))
+        return 201;
+    release(attr);
+    SysFreeString(value.s);
+    value.s = SysAllocString(L"7");
+    if (lookup(doc, 53, L"id", &attr) || SLOT(attr, 9, Value)(attr, value) ||
+        SLOT(map, 8, Dom *, Dom **)(map, attr, &tmp) || tmp != attr ||
+        SLOT(map, 11, U *)(map, &count) || count != 3 ||
+        !string_is(b, 34, L"<b id=\"7\" z=\"3\" new=\"a&lt;&quot;&amp;\">old<i/></b>"))
+        return 202;
+    release(tmp);
+    // An attribute in the document changes where it is.
+    SysFreeString(value.s);
+    value.s = SysAllocString(L"88");
+    if (SLOT(attr, 45, Value)(attr, value) || SLOT(root, 45, const W *, Value)(root, L"m", value) ||
+        SLOT(b, 46, const W *)(b, L"new") || SLOT(b, 46, const W *)(b, L"none") != 1 ||
+        !string_is(doc, 34, L"<r k='1' m=\"88\"><a/><b id=\"88\" z=\"3\">old<i/></b><c/></r>"))
+        return 203;
+    // A removed attribute stays usable, those behind it move up.
+    if (SLOT(map, 9, const W *, Dom **)(map, L"id", &tmp) || tmp != attr || !string_is(attr, 34, L"id=\"88\"") ||
+        lookup(b, 47, L"z", &text) || !string_is(text, 34, L"z=\"3\"") ||
+        !string_is(b, 34, L"<b z=\"3\">old<i/></b>"))
+        return 204;
+    release(tmp);
+    release(attr);
+    release(text);
+    // Texts and new elements
+    if (child(b, 13, &text) || SLOT(text, 9, Value)(text, value) || !string_is(b, 34, L"<b z=\"3\">88<i/></b>") ||
+        SLOT(b, 27, const W *)(b, L"x & y") || !string_is(b, 34, L"<b z=\"3\">x &amp; y</b>") ||
+        !string_is(b, 26, L"x & y") || SLOT(b, 27, const W *)(b, L"") || !string_is(b, 26, L""))
+        return 205;
+    release(text);
+    if (lookup(doc, 47, L"e", &made) || lookup(doc, 49, L"1<2", &text) || append(made, text, NULL) ||
+        append(b, made, NULL) || SLOT(made, 45, const W *, Value)(made, L"q", value) ||
+        !string_is(doc, 34, L"<r k='1' m=\"88\"><a/><b z=\"3\"><e q=\"88\">1&lt;2</e></b><c/></r>"))
+        return 206;
+    release(text);
+    release(made);
+    if (lookup(doc, 47, L"1x", &made) != 0x80070057 || made || lookup(doc, 50, L"a--b", &made) != 0x80070057 ||
+        lookup(doc, 50, L" ok ", &made) || !string_is(made, 34, L"<!-- ok -->"))
+        return 207;
+    release(made);
+    SysFreeString(value.s);
+    release(map);
+    release(b);
+    release(root);
+    return 0;
+}
+
 // Grow past 65,536 nodes with a retained sibling, a live collection,
 // a document clone, and a query snapshot. The growing parent is not last.
 static int append_many(Dom *doc) {
@@ -642,7 +704,7 @@ static int exercise(Dom *o) {
     VariantInit(&val);
     W *key = SysAllocString(L"name");
     if (SLOT(entry, 44, W *, Value *)(entry, key, &val) || val.type != 8 || !equal(val.s, L"A&B") ||
-        VariantClear(&val) || val.type || SLOT(entry, 45, W *, Value)(entry, key, val) != 0x80004001)
+        VariantClear(&val) || val.type || SLOT(entry, 45, W *, Value)(entry, key, val) != 0x80020005)
         return 15;
     SysFreeString(key);
     // Early-bound lookup with a plain UTF-16 pointer. Zero padding makes
@@ -790,6 +852,8 @@ static int exercise(Dom *o) {
     int cloned = clone_test(o);
     int replaced = cloned ? cloned : replace_test(o);
     int appended = replaced ? replaced : append_test(o);
+    if (!appended)
+        appended = edit_test(o);
     int built = appended ? appended : append_many(o);
     return built ? built : save_test(o);
 }
