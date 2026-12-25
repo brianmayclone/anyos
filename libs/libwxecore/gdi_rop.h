@@ -26,6 +26,7 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   unsigned table = (op >> 16) & 255;
   int needs_source = ((table >> 2) & 0x33) != (table & 0x33), needs_brush = (table >> 4) != (table & 15);
   Context *d = context(id), *s = needs_source ? context(src) : NULL;
+  RECORD(d, wxe_meta_blit(m, id, 0, (const int[]){dx, dy, dw, dh}, needs_source ? src : 0, (const int[]){sx, sy, sw, sh}, op));
   Image *target = image(d), *source = s ? image(s) : NULL, temp = {0}, pattern = {0};
   Object *brush = d ? d->selected[BRUSH] : NULL;
   if (!target || (needs_source && !source) || (needs_brush && !brush) || !limited(dx) || !limited(dy)) return 0;

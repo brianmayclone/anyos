@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Extended text uses the same fixed face, origin mapping and DC state as
 // TextOutW. Explicit advances are logical distances between successive cells.
-unsigned wxe_glyph_text(unsigned, uint16_t *);
 
 enum { EXT_OPAQUE = 2, EXT_CLIP = 4, EXT_GLYPH = 16, EXT_PDY = 0x2000 };
 
@@ -60,6 +59,7 @@ EXPORT int ExtTextOutW(Handle id, int x, int y, unsigned flags, const Rect *rect
   if (!d || n > 8192 || (!s && n) || !limited(x) || !limited(y) ||
       (flags & ~(EXT_OPAQUE | EXT_CLIP | EXT_GLYPH | EXT_PDY | 0x1000)))
     return 0;
+  RECORD(d, record_text(d, x, y, flags, flags & (EXT_OPAQUE | EXT_CLIP) ? rect : NULL, s, n, spacing));
   Rect clip = {0};
   if (flags & (EXT_OPAQUE | EXT_CLIP)) {
     Image *im = image(d);

@@ -28,6 +28,7 @@ EXPORT Handle CreateHatchBrush(int hatch, Color value) {
   }
   for (int i = 0; i < 64; ++i) o->image.bits[i] = cells[hatch][i / 8] >> (7 - i % 8) & 1;
   o->color = swap_rb(value);
+  o->width = hatch;
   o->style = 2; // BS_HATCHED, gaps use the DC background
   o->pattern_source = o->id;
   return o->id;
@@ -113,12 +114,14 @@ EXPORT int GetPolyFillMode(Handle id) {
 EXPORT int SetPolyFillMode(Handle id, int mode) {
   Context *d = context(id);
   if (!d || (mode != 1 && mode != 2)) return 0;
+  RECORD_STATE(d, 19, mode);
   int old = GetPolyFillMode(id);
   d->fill_mode = mode;
   return old;
 }
 EXPORT int PolyPolygon(Handle id, const Point *in, const int *counts, int n) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_polygons(m, id, (const int *)in, counts, n));
   int64_t total = 0;
   for (int i = 0; counts && i < n; ++i) {
     if (counts[i] < 2) total = 1 << 21;
@@ -136,6 +139,7 @@ EXPORT int PolyPolygon(Handle id, const Point *in, const int *counts, int n) {
 EXPORT int Polygon(Handle id, const Point *in, int n) { return PolyPolygon(id, in, &n, 1); }
 EXPORT int Polyline(Handle id, const Point *in, int n) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_polyline(m, id, (const int *)in, n));
   Point *p = n >= 2 ? device_points(d, in, n) : NULL;
   if (!p) return 0;
   stroke_points(d, p, n, 0);
@@ -153,6 +157,7 @@ static int shape_bounds(Context *d, Rect *r) {
 }
 EXPORT int RoundRect(Handle id, int l, int t, int r, int b, int w, int h) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_shape(m, id, 44, (const int[]){l, t, r - 1, b - 1, w, h}, 6, (const int[]){min_i(l, r), min_i(t, b), max_i(l, r), max_i(t, b)}));
   Rect box = {l, t, r, b}, size = {0, 0, w, h}, zero = {0};
   Point p[CIRCLE + 4];
   if (!d || !shape_bounds(d, &box) || !map_bounds(d, &size, 0) || !map_bounds(d, &zero, 0)) return 0;
@@ -160,6 +165,7 @@ EXPORT int RoundRect(Handle id, int l, int t, int r, int b, int w, int h) {
 }
 EXPORT int Ellipse(Handle id, int l, int t, int r, int b) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_shape(m, id, 42, (const int[]){l, t, r - 1, b - 1}, 4, (const int[]){min_i(l, r), min_i(t, b), max_i(l, r), max_i(t, b)}));
   Rect box = {l, t, r, b};
   Point p[CIRCLE + 4];
   if (!d || !shape_bounds(d, &box)) return 0;
@@ -169,6 +175,8 @@ EXPORT int Ellipse(Handle id, int l, int t, int r, int b) {
 // the closest step of the circle, and the arc runs counterclockwise.
 static int draw_arc(Handle id, Rect box, Point from, Point to, int kind) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_shape(m, id, 45 + (unsigned)kind, (const int[]){box.left, box.top, box.right - 1, box.bottom - 1, from.x, from.y, to.x, to.y}, 8,
+                           (const int[]){min_i(box.left, box.right), min_i(box.top, box.bottom), max_i(box.left, box.right), max_i(box.top, box.bottom)}));
   Point p[CIRCLE + 2];
   if (!d || !shape_bounds(d, &box) || !map_xy(d, &from.x, &from.y, 0) || !map_xy(d, &to.x, &to.y, 0))
     return 0;
@@ -196,6 +204,7 @@ EXPORT int GetCurrentPositionEx(Handle id, Point *out) {
 }
 EXPORT int InvertRect(Handle id, const Rect *r) {
   Context *d = context(id);
+  RECORD(d, r ? wxe_meta_blit(m, id, 0, (const int[]){r->left, r->top, r->right - r->left, r->bottom - r->top}, 0, (const int[]){0, 0, 0, 0}, 0x550009) : 0);
   Image *im = image(d);
   if (!im || !r) return 0;
   Rect box = *r;
@@ -211,6 +220,7 @@ EXPORT int InvertRect(Handle id, const Rect *r) {
 // Alternate pixels are inverted, so a second call removes the rectangle.
 EXPORT int DrawFocusRect(Handle id, const Rect *r) {
   Context *d = context(id);
+  RECORD(d, r ? wxe_meta_blit(m, id, 0, (const int[]){r->left, r->top, r->right - r->left, r->bottom - r->top}, 0, (const int[]){0, 0, 0, 0}, 0x550009) : 0);
   Image *im = image(d);
   if (!im || !r) return 0;
   Rect box = *r;

@@ -152,6 +152,11 @@ fn main() {
     println!("cargo:rerun-if-changed=gdi_large_text.h");
     println!("cargo:rerun-if-changed=gdi_draw_ex.h");
     println!("cargo:rerun-if-changed=gdi_ext_text.h");
+    println!("cargo:rerun-if-changed=gdi_record.h");
+    println!("cargo:rerun-if-changed=gdi_dib_brush.h");
+    println!("cargo:rerun-if-changed=gdi_record_text.h");
+    println!("cargo:rerun-if-changed=win32/metafile/hooks.h");
+    println!("cargo:rerun-if-changed=win32/metafile/metafile.h");
     println!("cargo:rerun-if-changed=shell_folders.h");
     println!("cargo:rerun-if-changed=folder_paths.h");
     println!("cargo:rerun-if-changed=known_folder_data.h");
@@ -482,6 +487,9 @@ fn build_graphics() {
         "icons",
         "icon_bits",
         "png",
+        "metafile/file",
+        "metafile/play",
+        "metafile/record",
         "gdiplus",
         "gdiplus_window",
         "gdiplus_font",
@@ -715,7 +723,7 @@ fn build_graphics() {
             | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "debugging64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console" | "console_window" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "open_file" | "attributes_ansi" | "nt_information" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "fibers" | "input64" | "core_audio" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_record" | "resource_write" | "placeholder" | "safer" => {
                 format!("win32/{source}.c")
             }
-            name if name.starts_with("storage/") || name.starts_with("winrt/") || name.starts_with("gdiplus/") => format!("win32/{source}.c"),
+            name if ["storage/", "winrt/", "gdiplus/", "metafile/"].iter().any(|dir| name.starts_with(dir)) => format!("win32/{source}.c"),
             _ => format!("{source}.c"),
         };
         let obj = format!("{}.obj", source.replace('/', "_"));

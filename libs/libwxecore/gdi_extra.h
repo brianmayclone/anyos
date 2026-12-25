@@ -153,7 +153,10 @@ EXPORT int ExcludeClipRect(Handle id, int left, int top, int right, int bottom) 
   else if (wide && cut.bottom >= clip.bottom) clip.bottom = cut.top;
   else if (high && cut.left <= clip.left) clip.left = cut.right;
   else if (high && cut.right >= clip.right) clip.right = cut.left;
-  else return 3;
+  else {
+    RECORD_STATE(dc, 29, left, top, right, bottom);
+    return 3;
+  }
   return IntersectClipRect(id, clip.left, clip.top, clip.right, clip.bottom);
 }
 // Like SelectClipRgn, a result of several pieces clips to its bounds.

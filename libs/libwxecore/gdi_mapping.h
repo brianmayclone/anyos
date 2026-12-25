@@ -44,6 +44,12 @@ EXPORT int ModifyWorldTransform(Handle id, const World *m, unsigned mode) {
       if (!axis_aligned(next)) return 0;
     }
   }
+#ifndef WXE_HOST_TEST
+  if (d->recorder) {
+    struct { World m; unsigned mode; } change = {mode == 1 ? next : *m, mode};
+    wxe_meta_state(d->recorder, mode == 4 ? 35 : 36, &change, mode == 4 ? sizeof(World) : sizeof change);
+  }
+#endif
   d->world = next;
   return 1;
 }
@@ -59,6 +65,7 @@ EXPORT int SetMapMode(Handle id, int mode) {
   Context *d = context(id);
   if (!d || mode < 1 || mode > 8)
     return 0;
+  RECORD_STATE(d, 17, mode);
   int old = d->mode;
   d->mode = mode;
   if (mode == 1) {
@@ -106,7 +113,7 @@ static int set_origin(Context *d, Point *p, int x, int y, Point *old) {
   *p = (Point){x, y};
   return 1;
 }
-#define DC_PAIR(name, field, setter)                                      \
+#define DC_PAIR(name, field, setter, type)                                     \
   EXPORT int Get##name##Ex(Handle id, Point *out) {                       \
     Context *d = context(id);                                             \
     if (!d || !out)                                                       \
@@ -116,13 +123,15 @@ static int set_origin(Context *d, Point *p, int x, int y, Point *old) {
   }                                                                       \
   EXPORT int Set##name##Ex(Handle id, int x, int y, Point *old) {         \
     Context *d = context(id);                                             \
-    return d && setter(d, &d->field, x, y, old);                          \
+    if (!d || !setter(d, &d->field, x, y, old)) return 0;                 \
+    RECORD_STATE(d, type, x, y);                                          \
+    return 1;                                                             \
   }
-DC_PAIR(BrushOrg, brush_origin, set_origin)
-DC_PAIR(WindowOrg, window_org, set_origin)
-DC_PAIR(ViewportOrg, viewport_org, set_origin)
-DC_PAIR(WindowExt, window_ext, set_extent)
-DC_PAIR(ViewportExt, viewport_ext, set_extent)
+DC_PAIR(BrushOrg, brush_origin, set_origin, 13)
+DC_PAIR(WindowOrg, window_org, set_origin, 10)
+DC_PAIR(ViewportOrg, viewport_org, set_origin, 12)
+DC_PAIR(WindowExt, window_ext, set_extent, 9)
+DC_PAIR(ViewportExt, viewport_ext, set_extent, 11)
 #undef DC_PAIR
 EXPORT int OffsetWindowOrgEx(Handle id, int dx, int dy, Point *old) {
   Context *d = context(id);
@@ -130,7 +139,7 @@ EXPORT int OffsetWindowOrgEx(Handle id, int dx, int dy, Point *old) {
   int x, y;
   if (__builtin_add_overflow(d->window_org.x, dx, &x) ||
       __builtin_add_overflow(d->window_org.y, dy, &y)) return 0;
-  return set_origin(d, &d->window_org, x, y, old);
+  return SetWindowOrgEx(id, x, y, old);
 }
 
 static int map_axis(int *p, int from, int to, int base, int extent) {

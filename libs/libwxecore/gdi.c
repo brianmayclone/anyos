@@ -15,6 +15,8 @@
 #define IMPORT
 #endif
 #include "gdi_raster.h"
+#include "gdi_record.h"
+#include "win32/metafile/hooks.h"
 #include "display_name.h"
 typedef uintptr_t Handle;
 typedef struct {
@@ -103,6 +105,7 @@ typedef struct {
   Color text, background, dc_brush, dc_pen;
   unsigned text_align;
   struct SavedDC *saved;
+  Recorder *recorder; // set for a metafile, which has no pixels
 } Context;
 
 typedef struct SavedDC {
@@ -809,6 +812,10 @@ static void release_context(Context *d) {
   unsigned i = d->id % DCS;
   discard_states(d, 1);
   release_selection(d);
+#ifndef WXE_HOST_TEST
+  if (d->recorder) wxe_meta_drop(d->recorder);
+  d->recorder = NULL;
+#endif
   d->id = 0;
   display_thread[i] = 0;
   __atomic_store_n(&context_used[i], 0, __ATOMIC_RELEASE);
@@ -824,6 +831,7 @@ EXPORT int DeleteObject(Handle id) {
   Object *o = object(id);
   if (!o || o->refs || id - SYS_BRUSH < SYS_COLORS || o < objects + STOCK)
     return 0;
+  RECORD_FORGET(id);
   if (o->view) {
     if (!UnmapViewOfFile(o->view))
       return 0;
@@ -845,6 +853,9 @@ EXPORT int DeleteObject(Handle id) {
 EXPORT unsigned GetObjectType(Handle id) {
   if (!id)
     return 0;
+#ifndef WXE_HOST_TEST
+  if (wxe_meta_is_file(id)) return 13; // OBJ_ENHMETAFILE
+#endif
   Object *o = object(id);
   if (o) {
     switch (o->kind) {
@@ -859,7 +870,7 @@ EXPORT unsigned GetObjectType(Handle id) {
   }
   Context *d = &contexts[id % DCS];
   if (d->id == id)
-    return d->screen ? 3 : 10; // OBJ_DC / OBJ_MEMDC
+    return d->recorder ? 12 : d->screen ? 3 : 10; // OBJ_ENHMETADC / OBJ_DC / OBJ_MEMDC
   return is_display_dc(id) ? 3 : 0;
 }
 // Win32 OBJ_* values differ from our private selection indices. A display
@@ -884,9 +895,15 @@ EXPORT Handle SelectObject(Handle id, Handle obj) {
     return 0;
   Object *old = d->selected[o->kind];
   if (o->kind == BITMAP &&
-      (d->window || d->screen || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
+      (d->window || d->screen || d->recorder || (o != stock(DEFAULT_BITMAP) && o->refs && o != old)))
     return 0;
   select_into(d, o);
+#ifndef WXE_HOST_TEST
+  if (d->recorder && !wxe_meta_select(d->recorder, id, obj)) {
+    select_into(d, old);
+    return 0;
+  }
+#endif
   return old->id;
 }
 typedef struct {
@@ -1231,6 +1248,8 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
                          int sx, int sy, int sw, int sh, const void *bits,
                          const Header *h, unsigned usage, unsigned op) {
   Context *d = context(dc);
+  if (d && bits && !usage && valid_dib(h))
+    RECORD(d, wxe_meta_dib(m, dc, (const int[]){dx, dy, dw, dh}, (const int[]){sx, sy, sw, sh}, bits, h, usage, op));
   Image *target = image(d);
   if (!target || !bits || usage || op != SRCCOPY || !valid_dib(h) ||
       sx < 0 || sy < 0 || sw <= 0 || sh <= 0 ||
@@ -1293,6 +1312,7 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
                 int sy, int sw, int sh, int alpha, int premult) {
     GFX_COUNT(GS_GDI_COPY);
   Context *d = context(id);
+  RECORD(d, wxe_meta_blit(m, id, alpha >= 0, (const int[]){dx, dy, dw, dh}, src, (const int[]){sx, sy, sw, sh}, alpha >= 0 ? (unsigned)alpha << 16 | (premult ? 1u << 24 : 0) : SRCCOPY));
   Context *s = context(src);
   Image *target = image(d), *source = image(s);
   if (!target || !source || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
@@ -1377,6 +1397,7 @@ EXPORT int SetStretchBltMode(Handle id, int mode) {
   Context *d = context(id);
   if (!d || mode < 1 || mode > 4)
     return 0;
+  RECORD_STATE(d, 21, mode);
   int old = d->stretch;
   d->stretch = mode;
   return old;
@@ -1437,6 +1458,9 @@ EXPORT Color SetDCBrushColor(Handle id, Color value) {
     return UINT32_MAX;
   Color before = d->dc_brush;
   d->dc_brush = swap_rb(value);
+#ifndef WXE_HOST_TEST
+  if (d->recorder && d->selected[BRUSH] == &objects[18]) wxe_meta_select(d->recorder, id, objects[18].id);
+#endif
   return swap_rb(before);
 }
 EXPORT Color SetDCPenColor(Handle id, Color value) {
@@ -1445,6 +1469,9 @@ EXPORT Color SetDCPenColor(Handle id, Color value) {
     return UINT32_MAX;
   Color before = d->dc_pen;
   d->dc_pen = swap_rb(value);
+#ifndef WXE_HOST_TEST
+  if (d->recorder && d->selected[PEN] == &objects[19]) wxe_meta_select(d->recorder, id, objects[19].id);
+#endif
   return swap_rb(before);
 }
 static int tile_position(int coordinate, int origin, int extent) {
@@ -1535,6 +1562,7 @@ int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
 
 EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
+  RECORD(d, r && object(brush) ? wxe_meta_fill(m, id, (const int *)r, brush) : 0);
   Image *im = image(d);
   Object *b = object(brush);
   if (!im || !r || !b || b->kind != BRUSH)
@@ -1550,6 +1578,15 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
 }
 EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
+#ifndef WXE_HOST_TEST
+  if (d && d->recorder) {
+    if (!r || !object(brush)) return 0;
+    const Rect edges[] = {{r->left, r->top, r->right, r->top + 1}, {r->left, r->bottom - 1, r->right, r->bottom},
+                          {r->left, r->top, r->left + 1, r->bottom}, {r->right - 1, r->top, r->right, r->bottom}};
+    for (int i = 0; i < 4; ++i) if (!wxe_meta_fill(d->recorder, id, (const int *)&edges[i], brush)) return 0;
+    return 1;
+  }
+#endif
   Image *im = image(d);
   Object *b = object(brush);
   if (!im || !r || !b || b->kind != BRUSH || r->left >= r->right ||
@@ -1582,6 +1619,7 @@ EXPORT Color GetPixel(Handle id, int x, int y) {
 }
 EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_shape(m, id, 15, (const int[]){x, y, (int)color}, 3, (const int[]){x, y, x + 1, y + 1}) ? color & 0xffffff : UINT32_MAX);
   Color *p = pixel(d, x, y);
   if (!p)
     return UINT32_MAX;
@@ -1593,6 +1631,7 @@ EXPORT int SetROP2(Handle id, int mode) {
   Context *d = context(id);
   if (!d || (mode != 13 && mode != 6 && mode != 7))
     return 0;
+  RECORD_STATE(d, 20, mode);
   int old = d->rop;
   d->rop = mode;
   return old;
@@ -1601,6 +1640,7 @@ EXPORT int MoveToEx(Handle id, int x, int y, Point *prev) {
   Context *d = context(id);
   if (!d)
     return 0;
+  RECORD_STATE(d, 27, x, y);
   if (prev)
     *prev = d->pos;
   d->pos = (Point){x, y};
@@ -1608,6 +1648,13 @@ EXPORT int MoveToEx(Handle id, int x, int y, Point *prev) {
 }
 EXPORT int LineTo(Handle id, int x, int y) {
   Context *d = context(id);
+#ifndef WXE_HOST_TEST
+  if (d && d->recorder) {
+    int box[4] = {min_i(d->pos.x, x), min_i(d->pos.y, y), max_i(d->pos.x, x) + 1, max_i(d->pos.y, y) + 1};
+    d->pos = (Point){x, y};
+    return wxe_meta_shape(d->recorder, id, 54, (const int[]){x, y}, 2, box);
+  }
+#endif
   Image *im = image(d);
   if (!im || !limited(d->pos.x) || !limited(d->pos.y) || !limited(x) ||
       !limited(y))
@@ -1624,6 +1671,7 @@ EXPORT int LineTo(Handle id, int x, int y) {
 }
 EXPORT int Rectangle(Handle id, int l, int t, int r, int b) {
   Context *d = context(id);
+  RECORD(d, wxe_meta_shape(m, id, 43, (const int[]){l, t, r - 1, b - 1}, 4, (const int[]){min_i(l, r), min_i(t, b), max_i(l, r), max_i(t, b)}));
   Image *im = image(d);
   Rect bounds = {l, t, r, b};
   if (!im || !map_bounds(d, &bounds, 0))
@@ -1672,6 +1720,9 @@ EXPORT int SaveDC(Handle id) {
   for (unsigned i = PEN; i <= PALETTE; ++i)
     __atomic_add_fetch(&d->selected[i]->refs, 1, __ATOMIC_RELAXED);
   d->saved = frame;
+#ifndef WXE_HOST_TEST
+  if (d->recorder) wxe_meta_state(d->recorder, 33, NULL, 0);
+#endif
   return level;
 }
 EXPORT int RestoreDC(Handle id, int index) {
@@ -1680,6 +1731,7 @@ EXPORT int RestoreDC(Handle id, int index) {
   int top = d->saved->level;
   int target = index < 0 ? top + index + 1 : index;
   if (target < 1 || target > top) return 0;
+  RECORD_STATE(d, 34, target - top - 1); // counted from the newest
   discard_states(d, target + 1);
   SavedDC *frame = d->saved;
   // Surface damage and native window clipping are not saved GDI attributes.
@@ -1698,6 +1750,7 @@ EXPORT unsigned GetTextAlign(Handle id) {
 EXPORT unsigned SetTextAlign(Handle id, unsigned value) {
   Context *d = context(id);
   if (!d || (value & ~0x11fu)) return UINT32_MAX;
+  RECORD_STATE(d, 22, (int)value);
   unsigned old = d->text_align;
   d->text_align = value;
   return old;
@@ -1718,6 +1771,7 @@ EXPORT Color SetTextColor(Handle id, Color value) {
   Context *d = context(id);
   if (!d)
     return UINT32_MAX;
+  RECORD_STATE(d, 24, (int)value);
   Color old = d->text;
   d->text = swap_rb(value);
   return swap_rb(old);
@@ -1726,6 +1780,7 @@ EXPORT Color SetBkColor(Handle id, Color value) {
   Context *d = context(id);
   if (!d)
     return UINT32_MAX;
+  RECORD_STATE(d, 25, (int)value);
   Color old = d->background;
   d->background = swap_rb(value);
   return swap_rb(old);
@@ -1734,6 +1789,7 @@ EXPORT int SetBkMode(Handle id, int mode) {
   Context *d = context(id);
   if (!d || (mode != 1 && mode != 2))
     return 0;
+  RECORD_STATE(d, 18, mode);
   int old = d->bk_mode;
   d->bk_mode = mode;
   return old;
@@ -1744,7 +1800,8 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
                    Rect *box, unsigned flags) {
   Context *d = context(id);
   Image *im = image(d);
-  if (!im || !s || count < -1 || count > 65535)
+  int measure = box && flags & 0x400; // needs no pixels
+  if (!d || (!im && !measure) || !s || count < -1 || count > 65535)
     return 0;
   Rect mapped;
   if (box && !(flags & 0x400)) {
@@ -1762,13 +1819,13 @@ static int textout(Handle id, int x, int y, const void *s, int wide, int count,
     while (count < 65535 && (wide ? ws[count] : bs[count]))
       count++;
   }
+  if (measure) {
+    box->right = box->left + count * 8;
+    box->bottom = box->top + 16;
+    return 16;
+  }
   Rect clip = dc_bounds(d, image_bounds(im));
   if (box) {
-    if (flags & 0x400) {
-      box->right = box->left + count * 8;
-      box->bottom = box->top + 16;
-      return 16;
-    }
     x = box->left;
     y = box->top;
     if (flags & 1)
@@ -2170,6 +2227,12 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
         return 0;
     } else if (dc->screen) {
       box = screen_rect();
+#ifndef WXE_HOST_TEST
+    } else if (dc->recorder) {
+      int size[2];
+      wxe_meta_size(dc->recorder, size);
+      box = (Rect){0, 0, size[0], size[1]};
+#endif
     } else {
       Object *bm = dc->selected[BITMAP];
       // The initial monochrome bitmap is logical, with no pixel allocation.
@@ -2209,6 +2272,9 @@ EXPORT int SelectClipRgn(Handle id, Handle rgn) {
   Rect *r = rgn ? region(rgn) : NULL;
   if (rgn && !r)
     return 0;
+#ifndef WXE_HOST_TEST
+  if (dc->recorder && !wxe_meta_region(dc->recorder, rgn, 5)) return 0;
+#endif
   dc->clipped = !!r;
   dc->app_clip = r ? *r : (Rect){0};
   Rect box;
@@ -2230,6 +2296,7 @@ EXPORT int IntersectClipRect(Handle id, int left, int top, int right, int bottom
                max_i(left, right), max_i(top, bottom)};
   if (!map_bounds(dc, &next, 0))
     return 0;
+  RECORD_STATE(dc, 30, left, top, right, bottom);
   if (dc->clipped)
     next = restrict_bounds(dc->app_clip, next);
   if (next.left >= next.right || next.top >= next.bottom)
@@ -2730,12 +2797,16 @@ IMPORT void free(void *);
 #include "gdi_text.h"
 #undef request_text
 #endif
+#ifndef WXE_HOST_TEST
+#include "gdi_record_text.h"
+#endif
 EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
                      unsigned flags) {
     GFX_COUNT(GS_GDI_TEXT);
 #ifndef WXE_HOST_TEST
   Handle surface = WxeGetSurface(0);
   Context *d = context(id);
+  if (!(flags & 0x400)) RECORD(d, record_lines(d, s, n, r, flags));
   TextMetrics m;
   if (d && GetTextMetricsW(id, &m) && ((surface && surface != UINT32_MAX) || m.height > 256)) {
     // Drawing happens in device pixels. Measured sizes stay logical.
@@ -2826,6 +2897,10 @@ static int aligned_text(Handle id, int x, int y, const void *s, int n, int wide)
   return result;
 }
 EXPORT int TextOutW(Handle id, int x, int y, const uint16_t *s, int n) {
+#ifndef WXE_HOST_TEST
+  Context *d = context(id);
+  if (n >= 0) RECORD(d, record_text(d, x, y, 0, NULL, s, (unsigned)n, NULL));
+#endif
   return aligned_text(id, x, y, s, n, 1);
 }
 EXPORT int TextOutA(Handle id, int x, int y, const char *s, int n) {
@@ -2904,6 +2979,7 @@ unsigned wxe_gdi_count(void) {
     n += __atomic_load_n(&context_used[i], __ATOMIC_ACQUIRE) != 0;
   return n;
 }
+#include "gdi_dib_brush.h"
 #include "gdi_extra.h"
 
 // No device context has a color profile. Colors are sRGB.
