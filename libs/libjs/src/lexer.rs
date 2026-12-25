@@ -87,14 +87,76 @@ impl<'a> Lexer<'a> {
                 let prefix = Self::before_open(tokens, LBrace, RBrace);
                 match prefix.last().map(|t| &t.kind) {
                     None | Some(LBrace | RBrace | Semicolon | Else | Do | Try | Finally | Catch) => true,
-                    Some(RParen) => Self::after_control_header(prefix),
-                    _ => false,
+                    Some(RParen) if Self::after_control_header(prefix) => true,
+                    _ => Self::ends_declaration(prefix),
                 }
             }
             RBracket | PlusPlus | MinusMinus | Number(_) | BigInt(_) | String(_)
             | Template(_) | RegExp(_) | Ident(_) | PrivateIdent(_) | Bool(_)
             | Null | Undefined | This | Super => false,
             _ => true,
+        }
+    }
+
+    /// Whether the braces after these tokens belong to a declared function or
+    /// class, or to a labelled block. The same text inside an expression is a
+    /// value, which can be divided.
+    fn ends_declaration(prefix: &[Token]) -> bool {
+        use TokenKind::*;
+        let (last, before) = match prefix.split_last() {
+            Some((last, before)) => (&last.kind, before),
+            None => return true,
+        };
+        let start = match last {
+            Colon => match before.split_last() {
+                Some((label, rest)) => match label.kind {
+                    Default => return true,
+                    // After an opening brace this may be a property.
+                    Ident(_) => return matches!(rest.last().map(|t| &t.kind), None | Some(Semicolon | RBrace)),
+                    _ => return false,
+                },
+                None => return false,
+            },
+            _ => match Self::declared_at(prefix) {
+                Some(start) => start,
+                None => return false,
+            },
+        };
+        let Some(before) = prefix[..start].last() else { return true };
+        match &before.kind {
+            Semicolon | LBrace | RBrace | Else | Do | Default | Export => true,
+            // No semicolon at the end of the line above.
+            RParen | RBracket | Number(_) | String(_) | Template(_) | RegExp(_) | Ident(_) | Bool(_) | Null | This => {
+                before.span.line < prefix[start].span.line
+            }
+            _ => false,
+        }
+    }
+
+    /// Where the function or class begins whose head these tokens end with.
+    fn declared_at(prefix: &[Token]) -> Option<usize> {
+        use TokenKind::*;
+        if matches!(prefix.last()?.kind, RParen) {
+            let mut head = Self::before_open(prefix, LParen, RParen);
+            if let [rest @ .., Token { kind: Ident(_), .. }] = head {
+                head = rest;
+            }
+            if let [rest @ .., Token { kind: Star, .. }] = head {
+                head = rest;
+            }
+            if let [rest @ .., Token { kind: Function, .. }] = head {
+                return Some(rest.len() - usize::from(matches!(rest.last(), Some(Token { kind: Async, .. }))));
+            }
+        }
+        // The name and what a class extends: names, members, calls.
+        let mut head = prefix;
+        loop {
+            head = match head {
+                [rest @ .., Token { kind: Class, .. }] => return Some(rest.len()),
+                [.., Token { kind: RParen, .. }] => Self::before_open(head, LParen, RParen),
+                [rest @ .., Token { kind: Ident(_) | Dot | Extends, .. }] => rest,
+                _ => return None,
+            };
         }
     }
 
@@ -1014,6 +1076,21 @@ mod regex_context_tests {
             n"#,
         );
         assert_eq!(value.to_number(), 5.);
+    }
+
+    #[test]
+    fn a_declaration_is_followed_by_an_expression() {
+        for text in [
+            "function a(){return 1}", "async function a(){}", "function*g(){yield/a/}", "class A{m(){}}", "class A extends b.c(1){}",
+            "l:{}", "let n=1\nfunction a(){}", "if(1){function a(){}}", "{let q}", "export default function(){}",
+        ] {
+            let tokens = Lexer::tokenize(&alloc::format!("{text}/x/.test(1)"));
+            assert!(!tokens.iter().any(|t| t.kind == TokenKind::Slash), "{text}");
+        }
+        for text in ["x=function a(){}", "x=class A{}", "(async function(){})", "y=[function(){}", "x={a:{}", "x=a?b:{}", "return function(){}"] {
+            let tokens = Lexer::tokenize(&alloc::format!("{text}/x/y"));
+            assert_eq!(tokens.iter().filter(|t| t.kind == TokenKind::Slash).count(), 2, "{text}");
+        }
     }
 
     #[test]
