@@ -117,7 +117,7 @@ def main():
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 18 checks, 0 failures"),
-                   ("mac layout | grep -i -e checks -e fail", "layout: 63 checks, 0 failures"),
+                   ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
                    ("mac arrange | grep -i -e checks -e fail", "arrange: 38 checks, 0 failures"),
                    ("mac layers | grep -i -e checks -e fail", "layers: 64 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),

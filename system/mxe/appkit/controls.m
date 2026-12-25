@@ -43,6 +43,8 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (BOOL)_helps { return _bezel == 9 && ![self _pictured]; }
 // Recessed buttons have no edge and are lower than others.
 - (NSUInteger)bezelStyle { return _bezel; } - (void)setBezelStyle:(NSUInteger)b { _bezel = b; [self _changed]; } - (BOOL)_low { return _bezel == 13 && _type != NSButtonTypeSwitch && _type != NSButtonTypeRadio; }
+// The title is one line in the middle, however high the button is.
+- (CGFloat)_baseline:(BOOL)first share:(CGFloat *)k { NSFont *f = [self font]; *k = .5; return ([f ascender] + [f descender]) / 2; }
 - (BOOL)isBordered { return !_plain; } - (void)setBordered:(BOOL)y { _plain = !y; [self _changed]; } - (void)setButtonType:(NSButtonType)t { _type = t; [self _changed]; }
 // A button with a picture is another control of the desktop than one without.
 - (BOOL)_pictured { return _image && _position != NSNoImage && _type != NSButtonTypeSwitch && _type != NSButtonTypeRadio; } - (void)_changed { if (_number && ![self _draws] && [self _part] != _made) [self _remake]; else [self _show]; }

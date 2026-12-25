@@ -68,6 +68,12 @@ static void controls(void) {
   CHECK(t.frame.size.width == 180 && t.frame.size.height > 40 && NSMaxY(t.frame) == 290); CHECK(NSMaxY(f.frame) == NSMinY(t.frame) - 6 && NSMaxX(f.frame) == 190); CHECK(fabs(NSMidY(n.frame) - NSMidY(f.frame)) <= 1); CGFloat old = f.frame.origin.x; n.stringValue = @"A longer name:"; [top layoutSubtreeIfNeeded]; CHECK(f.frame.origin.x > old + 30); CGFloat h = t.frame.size.height; [top setFrameSize:NSMakeSize(400, 300)]; [top layoutSubtreeIfNeeded]; CHECK(t.frame.size.height < h);
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 60) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:YES]; NSView *b = add(w.contentView, sized(300, 200)); [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-20-[b]-20-|" options:0 metrics:nil views:@{@"b" : b}]]; [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-20-[b]-20-|" options:0 metrics:nil views:@{@"b" : b}]]; [w layoutIfNeeded]; CHECK(NSEqualSizes([w.contentView frame].size, NSMakeSize(340, 240))); FRAME(b, 20, 20, 300, 200);
 }
+// A list without a border is as low as a line of text and stands on the line of its label.
+static void lists(void) {
+  NSView *top = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)]; NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO]; [p addItemWithTitle:@"C"]; CGFloat high = p.intrinsicContentSize.height; p.bordered = NO; CHECK(p.intrinsicContentSize.height < high && p.intrinsicContentSize.height <= 24);
+  NSTextField *l = [NSTextField labelWithString:@"Line:"]; add(top, l); add(top, p); [NSLayoutConstraint activateConstraints:@[[l.leftAnchor constraintEqualToAnchor:top.leftAnchor], [l.centerYAnchor constraintEqualToAnchor:top.centerYAnchor], [p.leftAnchor constraintEqualToAnchor:l.rightAnchor constant:8], [p.firstBaselineAnchor constraintEqualToAnchor:l.firstBaselineAnchor]]]; [top layoutSubtreeIfNeeded];
+  CHECK(fabs(NSMidY(p.frame) - NSMidY(l.frame)) <= 1.5); CHECK(NSMinY(p.frame) >= 0 && NSMaxY(p.frame) <= 24);
+}
 static void ratio(void) {
   // A square picture in a row that is lower than the picture: the height decides.
   NSView *top = [[Upside alloc] initWithFrame:NSMakeRect(0, 0, 200, 28)]; NSImageView *i = add(top, [NSImageView imageViewWithImage:[[NSImage alloc] initWithSize:NSMakeSize(32, 32)]]);
@@ -84,5 +90,5 @@ static void bar(void) {
 }
 
 int main(void) { @autoreleasepool {
-  [NSApplication sharedApplication]; bar(); anchors(); priorities(); formats(); stacks(); others(); controls(); ratio(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; bar(); anchors(); priorities(); formats(); stacks(); others(); controls(); lists(); ratio(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

@@ -589,6 +589,7 @@ fn set(p: &Part, what: u32, value: u32) {
         property::PASSWORD if field => c.set_textfield_password_mode(value != 0),
         // All characters from the first number to the second one, 16 bits each.
         property::SELECTION if field => c.set_textfield_selection(value & 0xffff, value >> 16),
+        property::FLAT if p.kind == ui::KIND_DROP_DOWN => c.set_style(ui::STYLE_FLAT, value),
         property::FLAT if p.kind == ui::KIND_ICON_BUTTON => ui::IconButton::from_id(c.id()).set_flat_style(value != 0),
         property::ALIGNMENT if p.kind == ui::KIND_LABEL => c.set_state(value.min(2)),
         _ => {}
