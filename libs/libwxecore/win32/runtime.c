@@ -74,10 +74,10 @@ u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context
                                      u32 *io, const void *buf, u32 len,
                                      const int64_t *offset, const u32 *key) {
     if (!io || (!buf && len)) return 0xc000000d;
-    if (event || apc || context || key || (offset && *offset != -2))
-        return 0xc00000bb; // No APC completion or positioned I/O in this gate.
+    if (event || apc || context || key)
+        return 0xc00000bb; // No APC completion in this gate.
     uint64_t native[2] = {0};
-    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, 0);
+    u32 status = wxe_call8(5, fd, 0, 0, 0, U(native), U(buf), len, U(offset));
     io[0] = status;
     io[1] = (u32)native[1];
     return status;
@@ -100,8 +100,8 @@ static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, vo
     }
     uint64_t io[2] = {0};
     u32 status = wxe_call8(service, fd, 0, 0, 0, U(io), U(buf), len, 0);
-    if (status) {
-        SetLastError(status == 0xc000000d ? 87 : status == 0xc0000022 ? 5 : 6);
+    if (status && status != 0xc0000011) { // ReadFile succeeds at the end of the file.
+        SetLastError(status == 0xc000000d ? 87 : status == 0xc0000022 ? 5 : status == 0xc0000054 ? 33 : 6);
         return 0;
     }
     if (service == 4 && len && !io[1] && wxe_call(0x290, fd, 0, 0, 0) == 3) {

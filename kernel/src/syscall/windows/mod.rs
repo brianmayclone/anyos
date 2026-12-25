@@ -1231,8 +1231,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_NT_TERMINATE_PROCESS => nt_terminate_process(a1, a2),
         WXE_NT_TERMINATE_THREAD => nt_terminate_thread(a1, a2),
         WXE_NT_CLOSE => nt_close(a1),
-        WXE_NT_READ_FILE => nt_read_file(regs, a1, a2, a3, a4),
-        WXE_NT_WRITE_FILE => nt_write_file(regs, a1, a2, a3, a4),
+        WXE_NT_READ_FILE => overlapped::native(regs, a1, a2, false),
+        WXE_NT_WRITE_FILE => overlapped::native(regs, a1, a2, true),
         WXE_NT_DELAY_EXECUTION => nt_delay_execution(a1, a2),
         #[cfg(target_arch = "x86_64")]
         WXE_NT_QUERY_SECTION => sections::query_basic(regs),
@@ -1350,72 +1350,6 @@ fn nt_close(handle: u64) -> u32 {
         }
         None if handles::close(handle) => STATUS_SUCCESS,
         None => STATUS_INVALID_HANDLE,
-    }
-}
-
-fn nt_write_file(
-    regs: &SyscallRegs,
-    file_handle: u64,
-    _event: u64,
-    _apc: u64,
-    _apc_ctx: u64,
-) -> u32 {
-    let io_status = stack_arg(regs, 5).unwrap_or(0);
-    let buffer = match stack_arg(regs, 6) {
-        Some(v) => v,
-        None => return STATUS_ACCESS_VIOLATION,
-    };
-    let length = match stack_arg(regs, 7) {
-        Some(v) if v as u32 <= MAX_NT_IO_COPY => v as u32,
-        _ => return STATUS_INVALID_PARAMETER,
-    };
-    let Some(fd) = map_fd_handle(file_handle) else {
-        return STATUS_INVALID_HANDLE;
-    };
-    if sharing::withheld(fd, 6) || sharing::io(fd).is_some_and(|s| !s.can_write) {
-        return STATUS_ACCESS_DENIED;
-    }
-
-    let n = crate::syscall::handlers::sys_write(fd, buffer, length);
-    if is_syscall_error(n) {
-        write_io_status(io_status, STATUS_INVALID_HANDLE, 0);
-        STATUS_INVALID_HANDLE
-    } else {
-        write_io_status(io_status, STATUS_SUCCESS, n as u64);
-        STATUS_SUCCESS
-    }
-}
-
-fn nt_read_file(
-    regs: &SyscallRegs,
-    file_handle: u64,
-    _event: u64,
-    _apc: u64,
-    _apc_ctx: u64,
-) -> u32 {
-    let io_status = stack_arg(regs, 5).unwrap_or(0);
-    let buffer = match stack_arg(regs, 6) {
-        Some(v) => v,
-        None => return STATUS_ACCESS_VIOLATION,
-    };
-    let length = match stack_arg(regs, 7) {
-        Some(v) if v as u32 <= MAX_NT_IO_COPY => v as u32,
-        _ => return STATUS_INVALID_PARAMETER,
-    };
-    let Some(fd) = map_fd_handle(file_handle) else {
-        return STATUS_INVALID_HANDLE;
-    };
-    if sharing::withheld(fd, 1) || sharing::io(fd).is_some_and(|s| !s.can_read) {
-        return STATUS_ACCESS_DENIED;
-    }
-
-    let n = crate::syscall::handlers::sys_read(fd, buffer, length);
-    if is_syscall_error(n) {
-        write_io_status(io_status, STATUS_INVALID_HANDLE, 0);
-        STATUS_INVALID_HANDLE
-    } else {
-        write_io_status(io_status, STATUS_SUCCESS, n as u64);
-        STATUS_SUCCESS
     }
 }
 

@@ -442,6 +442,9 @@ Minimum console API set:
     (`.` and `..` come first, the other names follow in alphabetical order)
   - private profile functions for INI files in the ANSI code page and in
     UTF-16 with a byte order mark; an update keeps the encoding of the file
+  - `NtWriteFile`, and `NtReadFile` for 64-bit programs, with a byte offset, an
+    event (64-bit) and byte range locks; they finish before they return and
+    queue no APC
 - Memory and heap:
   - `VirtualAlloc`, `VirtualFree`, `VirtualProtect`, `VirtualQuery`
   - `HeapCreate`, `HeapDestroy`, `HeapAlloc`, `HeapFree`, `HeapReAlloc`

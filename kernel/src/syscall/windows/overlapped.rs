@@ -217,6 +217,93 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     }
 }
 
+/// `NtReadFile` and `NtWriteFile`. They finish before they return, also on an
+/// overlapped handle. No APC is queued.
+pub(super) fn native(regs: &SyscallRegs, handle: u64, event: u64, write: bool) -> u32 {
+    let io_status = stack_arg(regs, 5).unwrap_or(0);
+    let (Some(buffer), Some(len), Some(offset)) =
+        (stack_arg(regs, 6), stack_arg(regs, 7), stack_arg(regs, 8)) else {
+        return STATUS_ACCESS_VIOLATION;
+    };
+    let len = len as u32;
+    if len > MAX_NT_IO_COPY {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let Some(fd) = map_fd_handle(handle) else {
+        return STATUS_INVALID_HANDLE;
+    };
+    let state = sharing::io(fd);
+    if sharing::withheld(fd, if write { 6 } else { 1 })
+        || state.as_ref().is_some_and(|s| if write { !s.can_write } else { !s.can_read })
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    let offset = match offset {
+        0 => None,
+        at => match read_user_u64(at) {
+            Some(at) => Some(at as i64),
+            None => return STATUS_ACCESS_VIOLATION,
+        },
+    };
+    let signal = match event {
+        0 => None,
+        h => match handles::completion_event(h) {
+            Ok(signal) => Some(signal),
+            Err(5) => return STATUS_ACCESS_DENIED,
+            Err(_) => return STATUS_INVALID_HANDLE,
+        },
+    };
+    if let Some(ref signal) = signal {
+        signal.lock().set(false);
+    }
+    let result = match files::regular_file(fd) {
+        Some(id) => native_file(fd, id, state.as_ref(), offset, buffer, len, write),
+        None => transfer_bytes(fd, buffer, len, write).map_err(|()| STATUS_INVALID_HANDLE),
+    };
+    let (status, n) = match result {
+        Ok(n) => (STATUS_SUCCESS, n),
+        Err(status) => (status, 0),
+    };
+    write_io_status(io_status, status, n as u64);
+    fence(Ordering::Release);
+    if let Some(signal) = signal {
+        signal.lock().set(true);
+    }
+    status
+}
+
+fn native_file(
+    fd: u32, id: u32, state: Option<&alloc::sync::Arc<sharing::FileIo>>,
+    offset: Option<i64>, buffer: u64, len: u32, write: bool,
+) -> Result<u32, u32> {
+    use crate::fs::vfs::{get_fd_flags, lseek};
+    // Every transfer of this open file moves its cursor under one guard.
+    let _guard = state.map(|s| s.position.lock());
+    let seek = |distance, whence| lseek(id, distance, whence).map_err(|_| STATUS_INVALID_PARAMETER);
+    let old = seek(0, 1)?;
+    let start = match offset {
+        _ if write && get_fd_flags(id).is_ok_and(|f| f.append) => seek(0, 2)?,
+        None | Some(-2) => old, // FILE_USE_FILE_POINTER_POSITION
+        Some(-1) if write => seek(0, 2)?, // FILE_WRITE_TO_END_OF_FILE
+        Some(at) if at >= 0 => seek(at, 0)?,
+        Some(_) => return Err(STATUS_INVALID_PARAMETER),
+    };
+    let result = if state.is_some_and(|s| s.has_ranges() && sharing::ranges::denied(s, start, len, write)) {
+        Err(0xc000_0054) // STATUS_FILE_LOCK_CONFLICT
+    } else {
+        match transfer_bytes(fd, buffer, len, write) {
+            Err(()) => Err(STATUS_INVALID_HANDLE),
+            Ok(0) if !write && len != 0 => Err(END_OF_FILE),
+            Ok(n) => Ok(n),
+        }
+    };
+    // An overlapped handle has no cursor that a positioned transfer moves.
+    if result.is_err() || (offset.is_some() && state.is_some_and(|s| s.overlapped)) {
+        seek(old as i64, 0)?;
+    }
+    result
+}
+
 /// An OVERLAPPED on a synchronous pipe, console or null device: the offset
 /// has no meaning, the call waits and then completes the record.
 fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u64 {
