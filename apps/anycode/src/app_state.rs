@@ -42,6 +42,10 @@ pub struct AppState {
     /// Folder and name of the app that is installed after its build.
     pub install_after_build: Option<(alloc::string::String, alloc::string::String)>,
     pub run_after_build: Option<tasks::Task>,
+    /// Waits for the packages of a Python project.
+    pub after_packages: Option<alloc::boxed::Box<dyn Fn()>>,
+    /// The running build fills the environment of a Python project.
+    pub installs_packages: bool,
     /// The task whose `before` runs now.
     pub next_step: Option<tasks::Task>,
     /// A driver project runs its first build, which loads the anyOS sources.

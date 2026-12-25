@@ -229,6 +229,8 @@ pub struct Client {
     /// Passes on what is no part of the usual protocol.
     open: bool,
     focus: Option<(String, Position)>,
+    /// Sent as soon as the server is ready.
+    settings: Value,
 }
 
 impl Client {
@@ -255,6 +257,7 @@ impl Client {
             progress: Vec::new(),
             open: false,
             focus: None,
+            settings: Value::Null,
         };
         let uri = client.uri(root);
         let mut params = parse(
@@ -292,6 +295,12 @@ impl Client {
     /// For the host of extensions, which can do more than language servers.
     pub fn open(mut self) -> Self {
         self.open = true;
+        self
+    }
+
+    /// For servers that read their settings only from this message.
+    pub fn with_settings(mut self, settings: Value) -> Self {
+        self.settings = settings;
         self
     }
 
@@ -788,6 +797,10 @@ impl Client {
             capabilities["codeActionProvider"]["resolveProvider"].as_bool() == Some(true);
         self.ready = true;
         self.notify("initialized", object(&[]));
+        let settings = core::mem::replace(&mut self.settings, Value::Null);
+        if !settings.is_null() {
+            self.notify("workspace/didChangeConfiguration", object(&[("settings", settings)]));
+        }
     }
 
     fn completion(&self, path: &str, item: &Value) -> Completion {

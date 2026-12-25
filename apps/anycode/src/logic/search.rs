@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 /// So many lines are shown at most.
 pub const LIMIT: usize = 1000;
 /// Folders with files that tools have made.
-const SKIPPED: [&str; 5] = [".git", "target", "build", "node_modules", ".cache"];
+const SKIPPED: [&str; 7] = [".git", "target", "build", "node_modules", ".cache", ".venv", "__pycache__"];
 
 /// A line with at least one match.
 pub struct SearchResult {

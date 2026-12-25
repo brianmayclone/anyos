@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>@TITLE@</title>
+  <style>
+    body { font-family: sans-serif; margin: 48px auto; max-width: 480px; }
+    input, button { font: inherit; padding: 6px 12px; }
+  </style>
+</head>
+<body>
+  <h1>@TITLE@</h1>
+  <form id="form">
+    <input id="name" placeholder="Your name">
+    <button>Greet</button>
+  </form>
+  <p id="text"></p>
+  <script>
+    document.getElementById("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = encodeURIComponent(document.getElementById("name").value);
+      const answer = await fetch("/api/greeting?name=" + name);
+      document.getElementById("text").textContent = (await answer.json()).text;
+    });
+  </script>
+</body>
+</html>

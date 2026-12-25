@@ -136,6 +136,23 @@ pub const ALL: &[Workload] = &[
         // The debugger is controlled by the host of the extensions.
         toolchains: &["dotnet", "node"],
     },
+    Workload {
+        title: "Python",
+        detail: "Python, debugger, test tools and code assistance",
+        icon: "braces",
+        packages: &[
+            ("python3", super::python::SYSTEM),
+            ("python3-venv", "/usr/lib/python3.11/ensurepip/__init__.py"),
+            ("python3-pip", "/usr/bin/pip3"),
+            ("python3-pylsp", "/usr/bin/pylsp"),
+            ("python3-pyflakes", "/usr/lib/python3/dist-packages/pyflakes/__init__.py"),
+            ("python3-autopep8", "/usr/lib/python3/dist-packages/autopep8.py"),
+            ("python3-debugpy", "/usr/lib/python3/dist-packages/debugpy/__init__.py"),
+            ("python3-pytest", "/usr/bin/pytest-3"),
+        ],
+        // The debugger and the tests are controlled by the host of the extensions.
+        toolchains: &["node"],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -145,7 +162,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, WINDOWS, NODE_TOOLS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS, NODE_TOOLS] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -167,6 +184,8 @@ pub const COVERAGE: usize = 7;
 pub const WINDOWS: usize = 8;
 /// Index of the tools for C# programs.
 pub const DOTNET: usize = 9;
+/// Index of the tools for Python programs.
+pub const PYTHON: usize = 10;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -231,10 +250,16 @@ impl Needs {
         }
         if !self.packages.is_empty() {
             let yes = if verb == "install" { " -y" } else { "" };
-            out.push(format!(
-                "lxe --progress apt {verb}{yes} {}",
-                self.packages.join(" ")
-            ));
+            let start = format!("lxe --progress apt {verb}{yes}");
+            let mut command = start.clone();
+            for package in &self.packages {
+                if command.len() + 1 + package.len() > MAX_ARGS {
+                    out.push(core::mem::replace(&mut command, start.clone()));
+                }
+                command.push(' ');
+                command.push_str(package);
+            }
+            out.push(command);
         }
         out.extend(self.toolchains.iter().map(|name| format!("lxe --progress toolchain {verb} {name}")));
         debug_assert!(out.iter().all(|c| c.len() <= MAX_ARGS));
@@ -356,6 +381,7 @@ mod tests {
         assert_eq!(ALL[EXTENSIONS].title, "Extensions");
         assert_eq!(ALL[COVERAGE].title, "Rust Test Coverage");
         assert_eq!(ALL[WINDOWS].title, "Desktop Programs");
+        assert_eq!(ALL[PYTHON].title, "Python");
     }
 
     #[test]

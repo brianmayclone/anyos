@@ -49,6 +49,7 @@ pub mod window_editor;
 pub mod window_project;
 pub mod windows_project;
 pub mod project;
+pub mod python;
 pub mod rust_backend;
 pub mod search;
 pub mod find_in_files;

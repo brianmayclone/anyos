@@ -167,10 +167,11 @@ pub fn start(begin: Begin) {
         status(t("Performance can be recorded for Linux programs, anyOS apps, drivers and the kernel"));
         return;
     }
-    if !ready() {
+    if !ready() || commands::packages_first(move || start(begin)) {
         return;
     }
-    if let Some(task) = s.task_mgr.selected_build().cloned() {
+    let python = debugger::runs_python(project);
+    if let Some(task) = s.task_mgr.selected_build().filter(|_| !python).cloned() {
         commands::execute_task_direct(&task);
         if s.build_process.is_some() {
             s.debug.after_build = Some(begin);
@@ -187,6 +188,8 @@ pub fn ready() -> bool {
         status(t("Install the debugger first"));
         workloads_dialog::offer(if debugger::runs_dotnet(project) {
             workloads::DOTNET
+        } else if debugger::runs_python(project) {
+            workloads::PYTHON
         } else if project.driver.is_some() {
             workloads::DRIVERS
         } else if project.app.is_some() {
@@ -234,6 +237,12 @@ fn launch(begin: Begin) {
     }
     let dotnet = debugger::runs_dotnet(project);
     let programs = debugger::programs(project);
+    if programs.is_empty() && debugger::runs_python(project) {
+        return match debugger::open_script(project) {
+            Some(script) => launch_python(&format!("{}{script}", super::workspace::LINUX), begin),
+            None => status(t("Choose what to run first")),
+        };
+    }
     let selected = s.task_mgr.selected_run().and_then(|task| task.program.clone());
     match (selected.filter(|p| programs.contains(p)), programs.len()) {
         (Some(program), _) => run(&program, begin),
@@ -292,6 +301,24 @@ fn launch_dotnet(program: &str, begin: Begin) {
     launch_hosted(&name, configuration, begin);
 }
 
+/// Debugs a Python program.
+fn launch_python(program: &str, begin: Begin) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return };
+    let Some(file) = super::workspace::relative(program, super::workspace::LINUX) else { return };
+    let words = super::dotnet::words(s.debug.arguments(program)).iter().map(|w| w.as_str().into()).collect();
+    let name = format!("{} ({})", project.name, path::basename(program));
+    // The host knows the environment of the project.
+    let configuration = lsp::object(&[
+        ("type", "anycode-python".into()),
+        ("request", "launch".into()),
+        ("name", name.as_str().into()),
+        ("program", file.into()),
+        ("args", anyos_std::json::Value::Array(words)),
+    ]);
+    launch_hosted(&name, configuration, begin);
+}
+
 /// Starts a debugger of our own in the host of the extensions.
 fn launch_hosted(name: &str, configuration: anyos_std::json::Value, begin: Begin) {
     // The program reads the files from the disk.
@@ -317,7 +344,7 @@ pub fn possible() -> bool {
 pub fn configurable() -> bool {
     let s = app();
     s.current_project.as_ref().is_some_and(|p| {
-        debugger::supports(p) || debugger::runs_dotnet(p) || !debugger::hosted(p) && !s.extensions.debuggers.is_empty()
+        debugger::supports(p) || debugger::runs_dotnet(p) || debugger::runs_python(p) || !debugger::hosted(p) && !s.extensions.debuggers.is_empty()
     })
 }
 
@@ -404,7 +431,7 @@ pub fn choose_target(start: Option<Begin>) {
         status(t("Open a project before debugging"));
         return;
     };
-    if !debugger::supports(project) && !s.extensions.debuggers.is_empty() {
+    if !debugger::supports(project) && !debugger::hosted(project) && !s.extensions.debuggers.is_empty() {
         choose_profile(start.unwrap_or(Begin::Debug), true);
         return;
     }
@@ -452,6 +479,9 @@ fn run(program: &str, begin: Begin) {
     }
     if debugger::runs_dotnet(project) {
         return launch_dotnet(program, begin);
+    }
+    if debugger::runs_python(project) {
+        return launch_python(program, begin);
     }
     let stop_at_main = begin == Begin::StopAtMain;
     let disk = super::kernel_project::disk(&project.root);

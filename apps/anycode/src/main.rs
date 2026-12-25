@@ -286,6 +286,8 @@ fn build_and_run(
             ai_client: ai::AiClient::new(),
             build_process: None,
             run_after_build: None,
+            after_packages: None,
+            installs_packages: false,
             install_after_build: None,
             next_step: None,
             sources_wanted: false,
