@@ -3,7 +3,6 @@
 mod audio;
 mod gamepad;
 mod hid;
-mod rndis;
 use hid::Device;
 /// Frames (1 ms each) handled in one pass, and how many may wait for later ones.
 const PASS: u32 = 8;
@@ -28,7 +27,6 @@ pub(super) struct Controller {
     port: [u16; 2],
     peripheral: bool,
     audio: bool,
-    pub network: Option<rndis::Adapter>,
     speaker: audio::Speaker,
     pad: Option<gamepad::Pad>,
     pad_error: bool,
@@ -51,7 +49,6 @@ impl Default for Controller {
             port: [0x1a3; 2],
             peripheral: false,
             audio: false,
-            network: None,
             speaker: audio::Speaker::default(),
             pad: None,
             pad_error: false,
@@ -77,24 +74,11 @@ fn write(ram: &mut [u8], addr: usize, data: u32) -> Option<()> {
 impl Controller {
     // The Windows UHCI driver scans only the two standard root ports.
     // Present a second host controller for full-speed peripherals.
-    #[cfg(not(target_os = "linux"))]
-    pub fn peripherals(mode: u8, audio: bool) -> Result<Self, crate::errors::VmError> {
-        let network = if mode == 0 {
-            None
-        } else {
-            Some(rndis::Adapter::open(mode)?)
-        };
-        Ok(Self::with_ports(network, audio))
-    }
-    fn with_ports(network: Option<rndis::Adapter>, audio: bool) -> Self {
+    pub fn peripherals(audio: bool) -> Self {
         Self {
-            port: [
-                if network.is_some() { 0x83 } else { 0x80 },
-                if audio { 0x83 } else { 0x80 },
-            ],
+            port: [0x80, if audio { 0x83 } else { 0x80 }],
             peripheral: true,
             audio,
-            network,
             ..Self::default()
         }
     }
@@ -174,10 +158,7 @@ impl Controller {
                 if let Some(v) = value {
                     if v & 6 != 0 {
                         *self = if self.peripheral {
-                            if let Some(adapter) = self.network.as_mut() {
-                                adapter.reset();
-                            }
-                            let mut reset = Self::with_ports(self.network.take(), self.audio);
+                            let mut reset = Self::peripherals(self.audio);
                             if let Some(mut pad) = self.pad.take() {
                                 pad.reset();
                                 reset.pad = Some(pad);
@@ -240,11 +221,7 @@ impl Controller {
                     if flags & 0x200 != 0 {
                         flags &= !4;
                         if self.peripheral {
-                            if p == 0 {
-                                if let Some(adapter) = self.network.as_mut() {
-                                    adapter.reset();
-                                }
-                            } else {
+                            if p == 1 {
                                 if let Some(pad) = self.pad.as_mut() {
                                     pad.reset();
                                 }
@@ -359,13 +336,7 @@ impl Controller {
                 let address = ((token >> 8) & 127) as u8;
                 let mut result = Err(true);
                 if self.peripheral {
-                    if let Some(adapter) = self
-                        .network
-                        .as_mut()
-                        .filter(|a| self.port[0] & 0x1204 == 4 && a.addr == address)
-                    {
-                        result = adapter.transact(token as u8, ((token >> 15) & 15) as u8, data);
-                    } else if let Some(pad) = self
+                    if let Some(pad) = self
                         .pad
                         .as_mut()
                         .filter(|p| self.port[1] & 0x1204 == 4 && p.addr == address)

@@ -488,10 +488,10 @@ fn start_with_plan(
     let mut pci = PciBus::default();
     let mut usb = alloc::vec![uhci::Controller::default()];
     if options.kernel.is_empty() {
-        usb.push(uhci::Controller::peripherals(0, true)?);
+        usb.push(uhci::Controller::peripherals(true));
         // The third bus also exposes a hot-pluggable gamepad slot.
         pci.add_adapter();
-        usb.push(uhci::Controller::peripherals(0, false)?);
+        usb.push(uhci::Controller::peripherals(false));
     }
     let mut networks = Vec::new();
     if options.kernel.is_empty() {
@@ -1284,9 +1284,6 @@ fn inject_pending_device_irqs(
                     )
                 };
                 controller.tick(now, ram);
-                if let Some(network) = controller.network.as_mut() {
-                    network.exchange(now)
-                }
                 if controller.irq() {
                     usb[i] = line;
                 }
