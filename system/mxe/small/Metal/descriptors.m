@@ -113,13 +113,3 @@ COPIES
 // Named by programs before they ask for a device, not used yet.
 #define NONE(c) @interface c : NSObject @end @implementation c @end
 NONE(MTLResidencySetDescriptor) NONE(MTLSharedEventListener)
-// Values that a program gives a function while it is made.
-@interface MTLFunctionConstantValues : NSObject <NSCopying> { @public NSMutableDictionary *_values; }
-@end
-@implementation MTLFunctionConstantValues
-- (id)init { if ((self = [super init])) _values = [NSMutableDictionary new]; return self; } - (void)dealloc { [_values release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { MTLFunctionConstantValues *v = [MTLFunctionConstantValues new]; [v->_values setDictionary:_values]; return v; }
-// Types: float 3 to 6, half 16 to 19, int 29 to 32, uint 33 to 36, short 37 to 40, ushort 41 to 44, char 45 to 48, uchar 49 to 52, bool 53 to 56.
-static NSUInteger size_of(NSUInteger t) { static const struct { NSUInteger first, size; } all[] = {{53, 1}, {49, 1}, {45, 1}, {41, 2}, {37, 2}, {33, 4}, {29, 4}, {16, 2}, {3, 4}}; for (int i = 0; i < 9; i++) if (t >= all[i].first && t < all[i].first + 4) { NSUInteger n = t - all[i].first + 1; return all[i].size * (n == 3 ? 4 : n); } return 0; }
-- (void)setConstantValue:(const void *)p type:(NSUInteger)t atIndex:(NSUInteger)i { [_values setObject:[NSData dataWithBytes:p length:size_of(t)] forKey:@(i)]; } - (void)setConstantValue:(const void *)p type:(NSUInteger)t withName:(NSString *)n { [_values setObject:[NSData dataWithBytes:p length:size_of(t)] forKey:n]; }
-- (void)setConstantValues:(const void *)p type:(NSUInteger)t withRange:(NSRange)r { for (NSUInteger i = 0; i < r.length; i++) [self setConstantValue:(const char *)p + i * size_of(t) type:t atIndex:r.location + i]; } - (void)reset { [_values removeAllObjects]; }
-@end

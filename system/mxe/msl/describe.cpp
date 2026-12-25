@@ -29,7 +29,7 @@ bool extra(StringRef n) { return n == "flat" || n == "invariant" || n == "shared
 
 void label(ASTContext &c, const ValueDecl &d, Piece &p) {
   p.name = d.getNameAsString();
-  for (Note &n : notes(c, d)) if (extra(n.name)) p.also.push_back(n.name); else if (n.name == "index") p.also.push_back("index" + (n.words.empty() ? "0" : n.words[0])); else { p.what = n.name; p.words = n.words; }
+  for (Note &n : notes(c, d)) if (n.name == "function_constant") p.absent = !n.words.empty() && n.words[0] == "0"; else if (extra(n.name)) p.also.push_back(n.name); else if (n.name == "index") p.also.push_back("index" + (n.words.empty() ? "0" : n.words[0])); else { p.what = n.name; p.words = n.words; }
 }
 bool number(ASTContext &c, QualType t, Piece &p) {
   t = t.getCanonicalType().getUnqualifiedType(); QualType e = t; p.count = 1;
@@ -94,6 +94,11 @@ bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error
   QualType r = f.getReturnType(); e.returns = !r->isVoidType(); if (!e.returns) return true; e.result_bytes = uint64_t(c.getTypeSizeInChars(r).getQuantity()); Piece one;
   if (number(c, r, one)) { for (const Note &n : notes(c, f)) if (n.name == "color" || n.name == "position" || n.name == "depth") { one.what = n.name; one.words = n.words; } if (one.what.empty()) { one.what = e.stage == "vertex" ? "position" : "color"; if (e.stage != "vertex") one.words = {"0"}; } e.results = {one}; return true; }
   return pieces(c, r, 0, e.results, error);
+}
+
+bool constant(ASTContext &c, const VarDecl &v, Piece &p) {
+  for (Note &n : notes(c, v)) if (n.name == "function_constant" && !n.words.empty()) { p.name = v.getNameAsString(); p.words = n.words; return number(c, v.getType(), p); }
+  return false;
 }
 
 std::string inner(const Entry &e, const std::vector<std::string> &types, const std::string &result) {

@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace clang { class ASTContext; class FunctionDecl; }
+namespace clang { class ASTContext; class FunctionDecl; class VarDecl; }
 namespace llvm { class Module; }
 
 namespace msl {
@@ -19,6 +19,7 @@ struct Piece {
   uint64_t offset = 0;               ///< in its structure
   char element = 'f';                ///< f real, i whole, u whole without sign, b truth
   unsigned bits = 32, count = 1;     ///< of an element, and how many
+  bool absent = false;               ///< a function constant says that this specialization goes without it
 };
 enum class Form { Value, Pieces, Buffer, Group, Texture, Sampler, Table };
 struct Parameter {
@@ -31,6 +32,8 @@ struct Entry {
 
 /// Reads the declaration of a function. False with a reason in `error` if it cannot be started.
 bool describe(clang::ASTContext &context, const clang::FunctionDecl &function, Entry &entry, std::string &error);
+/// Reads the declaration of a function constant, `out.words` is its index. False if it is another variable.
+bool constant(clang::ASTContext &context, const clang::VarDecl &variable, Piece &out);
 /// Source of the function `entry.inner`.
 std::string inner(const Entry &entry, const std::vector<std::string> &types, const std::string &result);
 /// The parameter types as text for `inner`.

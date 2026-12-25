@@ -3,17 +3,27 @@
 @interface NSObject (CompileOptions)
 - (NSDictionary *)preprocessorMacros; - (NSUInteger)languageVersion; - (BOOL)fastMathEnabled;
 @end
+// Names and words in turn, NULL ends the list.
+static const char **listed(NSDictionary *d) { const char **all = calloc([d count] * 2 + 1, sizeof *all), **w = all; for (NSString *k in d) { *w++ = [k UTF8String]; *w++ = [[[d objectForKey:k] description] UTF8String]; } return all; }
+
+// Compiles `s`, gives its functions and their constants by name. Nil with a reason if it did not work.
+static NSMutableDictionary *compiled(NSString *s, id o, NSDictionary *values, id device, NSDictionary **constants, NSError **e) {
+  const char **macros = listed([o preprocessorMacros]), **given = listed(values); MXESource in = {[s UTF8String], macros, (uint32_t)[o languageVersion], o && ![o fastMathEnabled], given}; MXECompiled out = {0}; if (in.text) CALL(COMPILE, &in, &out, 0, 0); free(macros); free(given);
+  if (!out.code) { NSString *why = out.messages ? @(out.messages) : @"The Metal functions cannot be compiled."; CALL(COMPILED_FREE, &out, 0, 0, 0); NSLog(@"MXE: Metal functions: %@", why); if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 3, why); return nil; }
+  NSData *code = [NSData dataWithBytes:out.code length:out.bytes]; NSMutableDictionary *functions = [NSMutableDictionary dictionary], *found = [NSMutableDictionary dictionary]; NSArray *lines = [@(out.functions ? out.functions : "") componentsSeparatedByString:@"\n"]; CALL(COMPILED_FREE, &out, 0, 0, 0);
+  for (NSString *l in lines) if ([l hasPrefix:@"constant "]) { id c = MXEFunctionConstant([l substringFromIndex:9]); if (c) [found setObject:c forKey:[c name]]; }
+  for (NSString *l in lines) {
+    NSRange space = [l rangeOfString:@" "]; if (!space.length || [l hasPrefix:@"constant "]) continue; NSString *stage = [l substringToIndex:space.location], *name = [l substringFromIndex:space.location + 1];
+    MXEFunction *f = [MXEFunction new]; f->_device = [device retain]; f->_name = [name copy]; f->_type = [stage isEqual:@"vertex"] ? 1 : [stage isEqual:@"fragment"] ? 2 : 3; f->_code = [code retain]; f->_constants = [found retain]; [functions setObject:f forKey:name]; [f release];
+  }
+  if (constants) *constants = found; if (e) *e = nil; return functions;
+}
 @implementation MXELibrary (Source)
 - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e {
-  if (!(self = [super init])) return nil; _device = [v retain]; _functions = [NSMutableDictionary new]; NSDictionary *macros = [o preprocessorMacros]; const char **words = calloc([macros count] * 2 + 1, sizeof *words), **w = words;
-  for (NSString *k in macros) { *w++ = [k UTF8String]; *w++ = [[[macros objectForKey:k] description] UTF8String]; }
-  MXESource in = {[s UTF8String], words, (uint32_t)[o languageVersion], o && ![o fastMathEnabled]}; MXECompiled out = {0}; if (in.text) CALL(COMPILE, &in, &out, 0, 0); free(words);
-  if (!out.code) { NSString *why = out.messages ? @(out.messages) : @"The Metal functions cannot be compiled."; CALL(COMPILED_FREE, &out, 0, 0, 0); NSLog(@"MXE: Metal functions: %@", why); if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 3, why); [self release]; return nil; }
-  NSData *code = [NSData dataWithBytes:out.code length:out.bytes];
-  for (NSString *l in [@(out.functions ? out.functions : "") componentsSeparatedByString:@"\n"]) {
-    NSRange space = [l rangeOfString:@" "]; if (!space.length) continue; NSString *stage = [l substringToIndex:space.location], *name = [l substringFromIndex:space.location + 1];
-    MXEFunction *f = [MXEFunction new]; f->_device = [v retain]; f->_name = [name copy]; f->_type = [stage isEqual:@"vertex"] ? 1 : [stage isEqual:@"fragment"] ? 2 : 3; f->_code = [code retain]; [_functions setObject:f forKey:name]; [f release];
-  }
-  CALL(COMPILED_FREE, &out, 0, 0, 0); if (e) *e = nil; return self;
+  if (!(self = [super init])) return nil; NSMutableDictionary *f = compiled(s, o, nil, v, &_constants, e); if (!f) { [self release]; return nil; }
+  _device = [v retain]; _functions = [f retain]; [_constants retain]; _source = [s copy]; _options = [o copy]; return self;
+}
+- (id)_function:(NSString *)n values:(MTLFunctionConstantValues *)c error:(NSError **)e {
+  if (![_constants count] || ![c->_values count]) return [[_functions objectForKey:n] retain]; NSMutableDictionary *f = compiled(_source, _options, c->_values, _device, NULL, e); return [[f objectForKey:n] retain];
 }
 @end

@@ -8,6 +8,7 @@
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Transforms/IPO/GlobalDCE.h"
+#include "llvm/Transforms/IPO/GlobalOpt.h"
 #include "llvm/Transforms/Scalar/ADCE.h"
 #include "llvm/Transforms/Scalar/EarlyCSE.h"
 #include "llvm/Transforms/Scalar/IndVarSimplify.h"
@@ -53,6 +54,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   SmallVector<Type *, 16> takes; Type *near = PointerType::get(c, Device), *group = PointerType::get(c, Group), *fixed = PointerType::get(c, Constants);
   SmallVector<Metadata *, 16> inputs, outputs;
   for (const Parameter &p : e.parameters) for (const Piece &x : p.pieces) {
+    if (x.absent) continue;
     List l{c}; l.number(uint32_t(takes.size())); Type *t = type(c, x);
     switch (p.form) {
     case Form::Buffer: t = near; l.word("air.buffer"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word(p.writes ? "air.read_write" : "air.read"); l.type(p.type, x.name); break;
@@ -70,6 +72,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   }
   SmallVector<Type *, 8> gives;
   for (const Piece &x : e.results) {
+    if (x.absent) continue;
     List l{c}; gives.push_back(type(c, x));
     if (x.what == "color") { l.word("air.render_target"); l.number(first(x)); unsigned second = 0; for (const std::string &a : x.also) if (StringRef(a).starts_with("index")) StringRef(a).substr(5).getAsInteger(10, second); l.number(second); }
     else if (x.what.empty() || x.what == "user") { l.word("air.vertex_output"); l.word(link(x)); }
@@ -81,15 +84,17 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   Function *f = Function::Create(FunctionType::get(back, takes, false), GlobalValue::ExternalLinkage, e.name, m); IRBuilder<> b(BasicBlock::Create(c, "", f)); SmallVector<Value *, 16> hands; unsigned n = 0;
   auto room = [&](uint64_t bytes, uint64_t align) { auto *a = b.CreateAlloca(ArrayType::get(b.getInt8Ty(), std::max<uint64_t>(bytes, 1))); a->setAlignment(Align(std::max<uint64_t>(align, 1))); return a; };
   for (const Parameter &p : e.parameters) {
+    const bool absent = p.form != Form::Pieces && p.pieces[0].absent;
+    if (absent && (p.form == Form::Buffer || p.form == Form::Group)) { hands.push_back(ConstantPointerNull::get(b.getPtrTy())); continue; }
     if (p.form == Form::Buffer || p.form == Form::Group) { hands.push_back(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy())); continue; }
-    Value *a = room(p.bytes, p.align); hands.push_back(a);
+    Value *a = room(p.bytes, p.align); hands.push_back(a); if (any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1)); if (absent) continue;
     if (p.form == Form::Texture) { b.CreateStore(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy()), a); continue; }
     if (p.form == Form::Sampler) { b.CreateStore(b.CreatePtrToInt(f->getArg(n++), b.getInt64Ty()), a); continue; }
-    for (const Piece &x : p.pieces) store(b, f->getArg(n++), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, x.offset));
+    for (const Piece &x : p.pieces) if (!x.absent) store(b, f->getArg(n++), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, x.offset));
   }
   Value *r = nullptr; if (e.returns) hands.push_back(r = room(e.result_bytes, 16));
   if (hands.size() != in->arg_size()) { error = "the function " + e.name + " has other arguments than expected"; return false; }
-  b.CreateCall(in, hands); if (gives.empty()) b.CreateRetVoid(); else { Value *all = PoisonValue::get(back); unsigned i = 0; for (const Piece &x : e.results) all = b.CreateInsertValue(all, load(b, x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), r, x.offset)), i++); b.CreateRet(all); }
+  b.CreateCall(in, hands); if (gives.empty()) b.CreateRetVoid(); else { Value *all = PoisonValue::get(back); unsigned i = 0; for (const Piece &x : e.results) if (!x.absent) all = b.CreateInsertValue(all, load(b, x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), r, x.offset)), i++); b.CreateRet(all); }
   Metadata *whole[] = {ConstantAsMetadata::get(f), MDNode::get(c, outputs), MDNode::get(c, inputs)}; m.getOrInsertNamedMetadata("air." + e.stage)->addOperand(MDNode::get(c, whole)); return true;
 }
 
@@ -139,8 +144,15 @@ struct DirectShuffles : PassInfoMixin<DirectShuffles> {
   }
 };
 
+/// Constants outside of functions that the compiler would calculate at the start of a program get their value now.
+static void calculate(Module &m) {
+  if (!m.getNamedGlobal("llvm.global_ctors")) return;
+  LoopAnalysisManager lam; FunctionAnalysisManager fam; CGSCCAnalysisManager cam; ModuleAnalysisManager mam; PassBuilder pb; pb.registerModuleAnalyses(mam); pb.registerCGSCCAnalyses(cam); pb.registerFunctionAnalyses(fam); pb.registerLoopAnalyses(lam); pb.crossRegisterProxies(lam, fam, cam, mam);
+  ModulePassManager p; p.addPass(AlwaysInlinerPass(false)); p.addPass(createModuleToFunctionPassAdaptor(SROAPass(SROAOptions::ModifyCFG))); p.addPass(GlobalOptPass()); p.run(m, mam);
+}
+
 void place(Module &m) {
-  notes(m); constants(m); SmallVector<Function *, 8> shells;
+  calculate(m); notes(m); constants(m); SmallVector<Function *, 8> shells;
   for (StringRef stage : {"air.vertex", "air.fragment", "air.kernel"}) if (NamedMDNode *l = m.getNamedMetadata(stage)) for (MDNode *n : l->operands()) shells.push_back(mdconst::extract<Function>(n->getOperand(0)));
   if (auto *u = m.getNamedGlobal("llvm.used")) u->eraseFromParent(); if (auto *u = m.getNamedGlobal("llvm.compiler.used")) u->eraseFromParent(); if (auto *u = m.getNamedGlobal("llvm.global.annotations")) u->eraseFromParent();
   for (Function &f : m) if (!f.isDeclaration() && !is_contained(shells, &f)) { f.setLinkage(GlobalValue::InternalLinkage); f.setComdat(nullptr); f.removeFnAttr(Attribute::NoInline); f.removeFnAttr(Attribute::OptimizeNone); f.addFnAttr(Attribute::AlwaysInline); }

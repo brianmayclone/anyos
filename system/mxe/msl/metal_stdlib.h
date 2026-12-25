@@ -15,6 +15,10 @@
 #define ray_data
 #define object_data
 #define constant const
+// Values of function constants. The file mxe_values has those that the program gave.
+template <int N> struct mxe_given { static constexpr bool known = false; };
+template <int N> struct mxe_value { template <class T> constexpr operator T() const { if constexpr (mxe_given<N>::known) return T(mxe_given<N>::value()); else return T(0); } };
+#define is_function_constant_defined(x) mxe_given_##x
 #define threadgroup __attribute__((annotate("threadgroup")))
 #define threadgroup_imageblock
 #define vertex __attribute__((annotate("vertex")))
@@ -217,7 +221,7 @@ enum class coord { normalized, pixel }; enum class filter { nearest, linear, bic
 enum class address _ADDRESS; enum class s_address _ADDRESS; enum class t_address _ADDRESS; enum class r_address _ADDRESS; enum class border_color { transparent_black, opaque_black, opaque_white }; enum class compare_func { never, less, less_equal, greater, greater_equal, equal, not_equal, always, none };
 struct max_anisotropy { int n; constexpr max_anisotropy(int i) : n(i) {} }; struct lod_clamp { float a, b; constexpr lod_clamp(float x, float y) : a(x), b(y) {} };
 struct sampler {
-  ulong _b; sampler() = default;
+  ulong _b; constexpr sampler() : _b(1ul << 63 | 0x7bfful << 40 | 8ul << 16 | 0111) { }
   static constexpr ulong _in(ulong b, int at, int n, ulong v) { return (b & ~(((1ul << n) - 1) << at)) | v << at; } static constexpr ulong _half(float f) { return __builtin_bit_cast(ushort, __fp16(f > 65504 ? 65504 : f)); }
   constexpr void _set(coord c) { _b = _in(_b, 15, 1, ulong(c)); } constexpr void _set(mag_filter f) { _b = _in(_b, 9, 2, ulong(f)); } constexpr void _set(min_filter f) { _b = _in(_b, 11, 2, ulong(f)); } constexpr void _set(mip_filter f) { _b = _in(_b, 13, 2, ulong(f)); } constexpr void _set(filter f) { _set(mag_filter(f)); _set(min_filter(f)); }
   constexpr void _set(s_address a) { _b = _in(_b, 0, 3, ulong(a)); } constexpr void _set(t_address a) { _b = _in(_b, 3, 3, ulong(a)); } constexpr void _set(r_address a) { _b = _in(_b, 6, 3, ulong(a)); } constexpr void _set(address a) { _set(s_address(a)); _set(t_address(a)); _set(r_address(a)); }

@@ -27,7 +27,7 @@ static BOOL move(MXETexture *t, BOOL in, void *p, NSUInteger row, NSUInteger ima
 @end
 
 @implementation MXEFunction
-- (void)dealloc { [_code release]; [_name release]; [super dealloc]; } - (NSString *)name { return _name; } - (NSUInteger)functionType { return _type; } - (NSUInteger)options { return 0; } - (NSDictionary *)functionConstantsDictionary { return @{}; } - (NSArray *)vertexAttributes { return nil; } - (NSArray *)stageInputAttributes { return nil; } - (NSUInteger)patchType { return 0; } - (NSInteger)patchControlPointCount { return -1; }
+- (void)dealloc { [_code release]; [_name release]; [_constants release]; [super dealloc]; } - (NSString *)name { return _name; } - (NSUInteger)functionType { return _type; } - (NSUInteger)options { return 0; } - (NSDictionary *)functionConstantsDictionary { return _constants ? _constants : @{}; } - (NSArray *)vertexAttributes { return nil; } - (NSArray *)stageInputAttributes { return nil; } - (NSUInteger)patchType { return 0; } - (NSInteger)patchControlPointCount { return -1; }
 @end
 // A .metallib: a head with the places of a list of functions and of their code.
 static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, (size_t)n); return v; }
@@ -42,8 +42,15 @@ static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, 
   }
   if (!good) { if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 1, @"This is not a library of Metal functions."); [self release]; return nil; } return self;
 }
-- (void)dealloc { [_functions release]; [super dealloc]; } - (NSArray *)functionNames { return [_functions allKeys]; } - (NSUInteger)type { return 0; } - (NSString *)installName { return nil; }
-- (id)newFunctionWithName:(NSString *)n { return n ? [[_functions objectForKey:n] retain] : nil; } - (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e { id f = [self newFunctionWithName:n]; if (!f && e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 5, [NSString stringWithFormat:@"There is no function %@.", n]); return f; }
+- (void)dealloc { [_functions release]; [_constants release]; [_source release]; [_options release]; [super dealloc]; } - (NSArray *)functionNames { return [_functions allKeys]; } - (NSUInteger)type { return 0; } - (NSString *)installName { return nil; }
+- (id)newFunctionWithName:(NSString *)n { return n ? [[_functions objectForKey:n] retain] : nil; } 
+- (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e {
+  if (e) *e = nil; if (!n || ![_functions objectForKey:n]) { if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 5, [NSString stringWithFormat:@"There is no function %@.", n]); return nil; }
+  if (_source && c) return [self _function:n values:c error:e]; return [self newFunctionWithName:n];
+}
+- (void)newFunctionWithName:(NSString *)n constantValues:(id)c completionHandler:(void (^)(id, NSError *))h {
+  h = [h copy]; n = [n copy]; c = [c copy]; dispatch_async(dispatch_get_global_queue(0, 0), ^{ @autoreleasepool { NSError *e = nil; id f = [self newFunctionWithName:n constantValues:c error:&e]; h(f, e); [f release]; [h release]; [n release]; [c release]; } });
+}
 @end
 @implementation MXEPipelineState
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; } - (NSUInteger)threadExecutionWidth { return 32; } - (NSUInteger)staticThreadgroupMemoryLength { return 0; } - (BOOL)supportIndirectCommandBuffers { return NO; } - (NSUInteger)maxTotalThreadsPerThreadgroupForTile { return 0; } - (BOOL)threadgroupSizeMatchesTileSize { return NO; } - (NSUInteger)imageblockSampleLength { return 0; }
