@@ -35,6 +35,7 @@ struct Basis {
     link: Option<u64>,
     drawing: bool,
     image: bool,
+    poster: bool,
     /// What the boxes of its children depend on.
     frame: u64,
     /// Effort of its layout, in nodes. Text is measured word by word.
@@ -54,6 +55,7 @@ impl Basis {
             link: super::link_href(dom, id).map(|href| mix_text(7, &href)),
             drawing: dom.tag(id) == Some(Tag::Svg),
             image: dom.tag(id) == Some(Tag::Img) || dom.has_tag_name(id, "a-img"),
+            poster: dom.poster(id).is_some(),
         }
     }
 }
@@ -201,6 +203,9 @@ impl LayoutReuse {
         for id in 0..count {
             if self.basis[id].drawing {
                 prints[id] = mix(prints[id], size(&super::svg_inline_key(id)));
+            } else if self.basis[id].poster {
+                let shown = super::video_picture(dom, id, images);
+                prints[id] = mix(mix_text(prints[id], &shown), size(dom.poster(id).unwrap_or("")));
             } else if let Some(source) = self.basis[id].image.then(|| dom.image_source(id)).flatten() {
                 // The density of the source decides about the size as well.
                 let shown = source.css_px(1000) as u64;

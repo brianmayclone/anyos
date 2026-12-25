@@ -1067,6 +1067,15 @@ fn filled_width(dom: &Dom, node_id: NodeId, images: &ImageCache, style: &Compute
 /// Size and ratio a replaced element brings along. The attributes of an
 /// image are hints of the cascade and only give the ratio until it is loaded;
 /// without data it takes no space (HTML, 15.4.3).
+/// The image a video shows: its frame, and the poster until there is one.
+fn video_picture(dom: &Dom, id: NodeId, images: &ImageCache) -> String {
+    let frame = crate::video_snapshot_key(id, dom.attr(id, "controls").is_some());
+    match dom.poster(id).filter(|_| images.peek(&frame).is_none()) {
+        Some(poster) => String::from(poster),
+        None => frame,
+    }
+}
+
 pub(super) fn natural_size(
     dom: &Dom,
     node_id: NodeId,
@@ -1085,6 +1094,11 @@ pub(super) fn natural_size(
     let tag = dom.tag(node_id);
     if replacement.is_none() && matches!(tag, Some(Tag::Canvas | Tag::Video | Tag::Iframe)) {
         let (width, height) = attributes();
+        // The size of the poster counts until that of the video is known.
+        let poster = dom.poster(node_id).and_then(|url| images.peek(url)).map(|image| (image.width as i32, image.height as i32));
+        if let (Some(size), None, None) = (poster, width, height) {
+            return replaced::Natural { size, ratio: Some(size), fills: false };
+        }
         let ratio = (width.unwrap_or(300), height.unwrap_or(150));
         return replaced::Natural {
             size: if tag == Some(Tag::Canvas) { ratio } else { (300, 150) },

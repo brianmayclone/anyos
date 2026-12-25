@@ -4697,13 +4697,13 @@ fn start_image_loading(
         let mut infos = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for (i, node) in dom.nodes.iter().enumerate() {
-            let is_image_like = matches!(&node.node_type, NodeType::Element { tag: Tag::Img, .. })
+            let is_image_like = matches!(&node.node_type, NodeType::Element { tag: Tag::Img | Tag::Video, .. })
                 || dom.has_tag_name(i, "a-img");
             if !is_image_like {
                 continue;
             }
 
-            if let Some(src) = dom.image_url(i) {
+            if let Some(src) = dom.picture_url(i) {
                 if src.is_empty() || wv.has_decoded_image(&src) {
                     continue;
                 }

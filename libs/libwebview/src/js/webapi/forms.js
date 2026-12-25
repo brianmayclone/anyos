@@ -255,7 +255,6 @@
   });
   property(image, 'x', function () { return Math.round(this.getBoundingClientRect().left + w.scrollX); });
   property(image, 'y', function () { return Math.round(this.getBoundingClientRect().top + w.scrollY); });
-  property(image, 'currentSrc', function () { return this.src; });
   method(image, 'decode', function () {
     var node = this;
     return new Promise(function (resolve, reject) {

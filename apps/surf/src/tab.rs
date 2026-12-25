@@ -177,8 +177,8 @@ fn load_local_images(tab_index: usize, document_path: &str) -> bool {
         let view = &crate::state().tabs[tab_index].webview;
         let Some(dom) = view.dom() else { return false };
         for id in 0..dom.nodes.len() {
-            if dom.tag(id) == Some(libwebview::dom::Tag::Img) || dom.has_tag_name(id, "a-img") {
-                if let Some(src) = dom.image_url(id) {
+            if matches!(dom.tag(id), Some(libwebview::dom::Tag::Img | libwebview::dom::Tag::Video)) || dom.has_tag_name(id, "a-img") {
+                if let Some(src) = dom.picture_url(id) {
                     keys.insert(src);
                 }
             }

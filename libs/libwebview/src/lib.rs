@@ -1339,7 +1339,13 @@ impl WebView {
     pub fn present_video_frame(&mut self, id: usize, controls: bool, pixels: &mut Vec<u32>, w: u32, h: u32) {
         let Some((_, y, _, height)) = self.node_bounds(id) else { return };
         if !self.y_range_intersects_viewport(y, height) { return; }
-        self.images.swap_video_frame(video_snapshot_key(id, controls), pixels, w, h);
+        let key = video_snapshot_key(id, controls);
+        let first = self.images.peek(&key).is_none() && self.dom_val.as_ref().is_some_and(|dom| dom.poster(id).is_some());
+        self.images.swap_video_frame(key, pixels, w, h);
+        if first {
+            // The box still names the poster.
+            self.relayout();
+        }
         self.renderer.invalidate_y_range(y, height.max(1));
         self.render_viewport_at(self.last_render_scroll_y);
     }
@@ -1550,11 +1556,11 @@ impl WebView {
                     tag: dom::Tag::Img,
                     ..
                 }
-            ) || dom.has_tag_name(node_id, "a-img");
+            ) || dom.has_tag_name(node_id, "a-img") || dom.poster(node_id).is_some();
             if !is_image_like {
                 continue;
             }
-            let Some(src) = dom.image_url(node_id) else {
+            let Some(src) = dom.picture_url(node_id) else {
                 continue;
             };
             let class_attr = dom.attr(node_id, "class").unwrap_or("");
@@ -8905,6 +8911,7 @@ fn default_stylesheet() -> css::Stylesheet {
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title, area, base, basefont, datalist, noembed, noframes, param, rp,
 audio:not([controls]) { display: none; }
+video { object-fit: contain; }
 html, body { display: block; }
 body { margin: 8px; }
 h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0; }

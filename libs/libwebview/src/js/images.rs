@@ -7,10 +7,14 @@ pub(super) type Sizes = Rc<RefCell<BTreeMap<String, (u32, u32)>>>;
 pub(super) fn install(prototype: &JsValue) {
     let JsValue::Object(object) = prototype else { return };
     let mut object = object.borrow_mut();
-    let list: [(&str, fn(&mut Vm, &[JsValue]) -> JsValue); 3] = [
+    let list: [(&str, fn(&mut Vm, &[JsValue]) -> JsValue); 4] = [
         ("complete", |vm, _| {
             let source = selected(vm);
             JsValue::Bool(source.is_none_or(|url| size(vm, &url).is_some()))
+        }),
+        ("currentSrc", |vm, _| {
+            let address = selected(vm).map(|url| super::http::resolve_request_url(vm, &url)).unwrap_or_default();
+            JsValue::String(address.into())
         }),
         ("naturalWidth", |vm, _| natural(vm, |size| size.0)),
         ("naturalHeight", |vm, _| natural(vm, |size| size.1)),

@@ -938,9 +938,9 @@ pub(crate) fn queue_images(
                 tag: libwebview::dom::Tag::Img,
                 ..
             }
-        ) || dom.has_tag_name(i, "a-img");
+        ) || dom.has_tag_name(i, "a-img") || dom.tag(i) == Some(libwebview::dom::Tag::Video);
         if is_image_like {
-            if let Some(src) = dom.image_url(i) {
+            if let Some(src) = dom.picture_url(i) {
                 if src.is_empty() {
                     continue;
                 }

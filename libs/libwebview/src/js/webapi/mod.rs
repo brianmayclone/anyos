@@ -114,7 +114,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLAreaElement.prototype", "origin protocol host hostname port pathname search hash username password relList toString"),
         ("HTMLLinkElement.prototype", "relList sizes"), ("HTMLIFrameElement.prototype", "sandbox"),
         ("HTMLFormElement.prototype", "relList"), ("HTMLOutputElement.prototype", "htmlFor"),
-        ("HTMLImageElement.prototype", "decode width height x y currentSrc"),
+        ("HTMLImageElement.prototype", "decode width height x y"),
         ("", "__slotChange"), ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
         ("HTMLElement.prototype", "isContentEditable contentEditable"),
     ]),

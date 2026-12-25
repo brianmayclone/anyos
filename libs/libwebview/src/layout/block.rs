@@ -641,7 +641,7 @@ fn build_block_fresh(
 
         bx.image_src = Some(match tag {
             Some(Tag::Canvas) => crate::canvas_snapshot_key(node_id),
-            Some(Tag::Video) => crate::video_snapshot_key(node_id, dom.attr(node_id, "controls").is_some()),
+            Some(Tag::Video) => super::video_picture(dom, node_id, images),
             _ => crate::iframe_snapshot_key(node_id),
         });
         bx.image_width = Some(content_w);

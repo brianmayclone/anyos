@@ -3476,3 +3476,21 @@ fn a_height_by_content_is_not_stretched() {
     // The dialog: 3px borders, 16px paddings and the line, in the middle.
     assert_eq!(view.js_console().join(""), "0 20,0 80,0 20,80 20,200 20,121 58");
 }
+
+#[test]
+fn a_video_shows_its_poster_until_it_has_a_frame() {
+    fn shown(bx: &crate::layout::LayoutBox) -> Option<String> {
+        bx.image_src.clone().or_else(|| bx.children.iter().find_map(shown))
+    }
+    let mut view = WebView::new_headless(500, 300);
+    view.set_html_no_js("<!doctype html><style>body{margin:0}video{display:block}</style><video id=a poster=p.png></video>");
+    assert_eq!(rect(&view, "a"), (0, 0, 300, 150));
+    view.add_image("p.png", alloc::vec![0xFF00_7700; 240 * 100], 240, 100);
+    view.relayout();
+    assert_eq!(rect(&view, "a"), (0, 0, 240, 100));
+    assert_eq!(shown(view.layout_root_ref().unwrap()).as_deref(), Some("p.png"));
+    let id = view.dom().unwrap().nodes.iter().position(|node| matches!(&node.node_type, crate::dom::NodeType::Element { tag: crate::dom::Tag::Video, .. })).unwrap();
+    view.present_video_frame(id, false, &mut alloc::vec![0xFF77_0000; 48 * 20], 48, 20);
+    assert_eq!(rect(&view, "a"), (0, 0, 240, 100));
+    assert_eq!(shown(view.layout_root_ref().unwrap()), Some(crate::video_snapshot_key(id, false)));
+}

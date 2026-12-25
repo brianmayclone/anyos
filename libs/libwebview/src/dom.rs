@@ -769,6 +769,20 @@ impl Dom {
         self.image_source(id).map(|src| String::from(src.url))
     }
 
+    /// The picture that stands for an element: the source of an image, or what
+    /// a video shows before it plays.
+    pub fn picture_url(&self, id: NodeId) -> Option<String> {
+        self.poster(id).map(String::from).or_else(|| self.image_url(id))
+    }
+
+    /// https://html.spec.whatwg.org/multipage/media.html#attr-video-poster
+    pub(crate) fn poster(&self, id: NodeId) -> Option<&str> {
+        if self.tag(id) != Some(Tag::Video) {
+            return None;
+        }
+        self.attr(id, "poster").map(str::trim).filter(|url| !url.is_empty())
+    }
+
     /// Keep the selected density beside the URL. The same decoded bitmap
     /// can have different intrinsic sizes in two different image elements.
     pub(crate) fn image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
