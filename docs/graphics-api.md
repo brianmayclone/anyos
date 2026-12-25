@@ -202,12 +202,24 @@ per round, 0.64 and 0.71 ms for empty work, which is within the scatter. The
 driver inside the program took 0.13 ms for empty work then. So on an overloaded
 computer the way to another process costs much more than on a quiet one.
 
-The program in the image was measured in the same way on a computer with much
-other load, median of four alternating runs of 500 rounds: 1.0 ms with the
-driver inside the program and 1.6 ms through the service per round, 0.07 and
-0.29 ms for empty work. The driver inside the program was a newer Mesa this time,
-so the numbers include that difference. This has to get better before a layer whose programs
-bring their own driver for the processor uses the service by default.
+The program in the image was then compared with a test program that contains
+exactly the same driver (Mesa 25.0.7, LLVM 19.1.7). Both ran in turn within one
+VM, in five starts with 30 pairs of 400 rounds, on a computer with much other
+load (median):
+
+| Work | Driver in the program | Through the service |
+|---|---|---|
+| Compute and draw, per round | 0.90 ms | 0.92 ms |
+| Empty work and back | 28 us | 144 us |
+
+With real work the program was faster without the service in 15 of 30 pairs, so
+no cost of the service can be seen there. Empty work takes longer: when one side
+has gone to sleep, the next jobs often stay at 100 to 200 us instead of 30 to
+40 us, because each side then waits for the other to wake. Two attempts did not
+show a gain and were left out: looking for 200 us instead of 50 us before
+sleeping, and reading the state of the fence in shared memory before asking the
+renderer. Real applications and real cards are not measured yet. No layer that
+can bring its own driver for the processor uses the service by default.
 
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a
