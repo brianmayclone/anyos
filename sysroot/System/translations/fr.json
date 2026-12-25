@@ -2972,5 +2972,9 @@
   "Example: total is {total}": "Exemple : le total est {total}",
   "Expressions in braces are replaced by their values.": "Les expressions entre accolades sont remplacées par leur valeur.",
   "from time {} on": "à partir de la {}e fois",
-  "Always": "Toujours"
+  "Always": "Toujours",
+  "Add Cursor Above": "Ajouter un curseur au-dessus",
+  "Add Cursor Below": "Ajouter un curseur en dessous",
+  "Add Cursor at Next Match": "Ajouter un curseur à l'occurrence suivante",
+  "Add Cursors at All Matches": "Ajouter des curseurs à toutes les occurrences"
 }

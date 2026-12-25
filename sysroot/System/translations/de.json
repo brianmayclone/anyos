@@ -7155,5 +7155,9 @@
   "Example: total is {total}": "Beispiel: Summe ist {summe}",
   "Expressions in braces are replaced by their values.": "Ausdrücke in geschweiften Klammern werden durch ihren Wert ersetzt.",
   "from time {} on": "ab dem {}. Mal",
-  "Always": "Immer"
+  "Always": "Immer",
+  "Add Cursor Above": "Schreibmarke darüber hinzufügen",
+  "Add Cursor Below": "Schreibmarke darunter hinzufügen",
+  "Add Cursor at Next Match": "Schreibmarke an der nächsten gleichen Stelle",
+  "Add Cursors at All Matches": "Schreibmarken an allen gleichen Stellen"
 }

@@ -1402,6 +1402,15 @@ pub fn edit_lines(command: libanyui_client::LineCommand) {
     }
 }
 
+/// Adds carets to write in several places at once.
+pub fn add_carets(command: libanyui_client::CaretCommand) {
+    let s = app();
+    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+        editor.add_carets(command);
+        editor.focus();
+    }
+}
+
 pub fn peek_symbol_at_cursor() {
     let s = app();
     let (file_path, text, row, col) = match active_editor_context() {

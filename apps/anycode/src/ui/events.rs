@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::String;
 use libanyui_client as anyui;
-use libanyui_client::LineCommand;
+use libanyui_client::{CaretCommand, LineCommand};
 
 use crate::ui::file_actions;
 use crate::app;
@@ -387,6 +387,10 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         87 => commands::go_to_implementation(),
         88 => commands::go_back(true),
         89 => commands::go_back(false),
+        91 => commands::add_carets(CaretCommand::Above),
+        92 => commands::add_carets(CaretCommand::Below),
+        93 => commands::add_carets(CaretCommand::Next),
+        94 => commands::add_carets(CaretCommand::All),
         44 => commands::edit_lines(LineCommand::Comment),
         45 => commands::edit_lines(LineCommand::Up),
         46 => commands::edit_lines(LineCommand::Down),
@@ -1270,6 +1274,10 @@ fn execute_palette_command(cmd_id: u32) {
         238 => commands::go_to_implementation(),
         239 => commands::go_back(true),
         240 => commands::go_back(false),
+        247 => commands::add_carets(CaretCommand::Above),
+        248 => commands::add_carets(CaretCommand::Below),
+        249 => commands::add_carets(CaretCommand::Next),
+        250 => commands::add_carets(CaretCommand::All),
         241 => commands::edit_lines(LineCommand::Comment),
         242 => commands::edit_lines(LineCommand::Up),
         243 => commands::edit_lines(LineCommand::Down),

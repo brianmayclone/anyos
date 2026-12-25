@@ -2971,5 +2971,9 @@
   "Example: total is {total}": "Esempio: il totale è {totale}",
   "Expressions in braces are replaced by their values.": "Le espressioni tra parentesi graffe sono sostituite dal loro valore.",
   "from time {} on": "dalla {}ª volta",
-  "Always": "Sempre"
+  "Always": "Sempre",
+  "Add Cursor Above": "Aggiungi cursore sopra",
+  "Add Cursor Below": "Aggiungi cursore sotto",
+  "Add Cursor at Next Match": "Aggiungi cursore alla prossima occorrenza",
+  "Add Cursors at All Matches": "Aggiungi cursori a tutte le occorrenze"
 }

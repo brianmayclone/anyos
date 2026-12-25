@@ -2967,5 +2967,9 @@
   "Example: total is {total}": "Biispiil: Summe isch {summe}",
   "Expressions in braces are replaced by their values.": "Usdrück i gschweifte Chlammere werded dur ihre Wert ersetzt.",
   "from time {} on": "ab em {}. Mal",
-  "Always": "Immer"
+  "Always": "Immer",
+  "Add Cursor Above": "Schriibmarke drüber derzuetue",
+  "Add Cursor Below": "Schriibmarke drunder derzuetue",
+  "Add Cursor at Next Match": "Schriibmarke a de nöchschte gliiche Stell",
+  "Add Cursors at All Matches": "Schriibmarke a allne gliiche Stelle"
 }
