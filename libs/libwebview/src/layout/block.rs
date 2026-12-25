@@ -589,8 +589,9 @@ fn build_block_fresh(
     bx.width = bx.width.max(bx.padding.left + bx.padding.right + horizontal_border);
 
     // Handle margin:auto for in-flow boxes. Absolutely/fixed positioned boxes
-    // resolve auto margins later together with inset constraints.
-    if !matches!(style.position, Position::Absolute | Position::Fixed) {
+    // resolve auto margins later together with inset constraints. Those of
+    // floats are zero (CSS 2.1, 10.3.5).
+    if !matches!(style.position, Position::Absolute | Position::Fixed) && style.float == crate::style::FloatVal::None {
         let remaining = available_width - bx.width - bx.margin.left - bx.margin.right;
         if style.margin_left_auto && style.margin_right_auto {
             if remaining >= 0 {

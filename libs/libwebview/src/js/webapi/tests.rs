@@ -454,3 +454,13 @@ fn padded_inline_elements_cover_their_padding_on_every_line() {
     "#);
     assert!(out.contains("A 0 40 16,0 40 16,0 56 36,0 56 16,0 32 16"), "{out}");
 }
+
+#[test]
+fn automatic_margins_of_floats_are_zero() {
+    assert_eq!(run(r#"
+        document.body.innerHTML = '<div style="width:300px"><p style="float:left;width:100px;margin:0">a</p>'
+            + '<p style="float:left;width:50px;margin:auto">b</p></div>';
+        const [a, b] = document.querySelectorAll('p');
+        console.log(b.getBoundingClientRect().left - a.getBoundingClientRect().right, b.offsetTop - a.offsetTop);
+    "#), "0 0");
+}
