@@ -386,9 +386,8 @@ impl Window {
         }
         for (x, name) in [
             (0, "exFAT"),
-            (128, "CoreFS"),
-            (266, "Other"),
-            (402, "Unallocated"),
+            (128, "Other"),
+            (264, "Unallocated"),
         ] {
             let color = if name == "Unallocated" {
                 t.separator
@@ -809,20 +808,12 @@ impl Window {
             13,
             false,
         );
-        let fs = place(&w, ui::DropDown::new("exFAT|CoreFS"), 22, 92, 250, 32);
-        fs.set_selected_index(0);
-        fs.set_enabled(!active && !system);
-        let format = place(&w, ui::Button::new(tr("Format…")), 286, 92, 148, 32);
+        // anyOS uses exFAT, there is nothing to choose.
+        let format = place(&w, ui::Button::new(tr("Format…")), 22, 92, 412, 32);
         format.set_enabled(!active && !system);
         format.on_click(move |_| {
-            let a = app();
-            let action = if fs.selected_index() == 1 {
-                "format corefs"
-            } else {
-                "format exfat"
-            };
-            a.close_dialog();
-            a.request(action);
+            app().close_dialog();
+            app().request("format exfat");
         });
         if boot {
             let flag = place(
@@ -865,7 +856,6 @@ impl Window {
         let name = d.name();
         let cmd = match action {
             "format exfat" => format!("format {} exfat", name),
-            "format corefs" => format!("format {} corefs", name),
             "mount" if d.mount.is_some() => format!("unmount {}", name),
             _ => format!("{} {}", action, name),
         };
@@ -950,7 +940,6 @@ impl Window {
 fn volume_color(fs: &str) -> u32 {
     match fs {
         "exFAT" => 0xff3686ef,
-        "CoreFS" => 0xff22af93,
         _ => 0xff9574e2,
     }
 }
