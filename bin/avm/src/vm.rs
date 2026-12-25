@@ -104,6 +104,7 @@ pub struct VmInstance {
     apic: ApicState,
     msrs: MsrState,
     processors: Vec<smp::Processor>,
+    turn: smp::Turn,
     firmware: firmware::Firmware,
 }
 
@@ -503,6 +504,7 @@ fn start_with_plan(
             msrs
         },
         processors,
+        turn: smp::Turn::default(),
         firmware,
         driver_test,
         training: training::Training::default(),
@@ -529,7 +531,7 @@ pub fn poll_runtime(
         let only = debugger.as_ref().and_then(|d| d.only());
         match only {
             Some(cpu) => smp::select(instance, cpu),
-            None => smp::schedule(instance),
+            None => smp::schedule(instance, anyos_std::sys::uptime_ms()),
         }
         let vcpu = libavm::AvmVcpu::from_raw_handle(instance.vcpu_handle);
         // An interrupt would lead a single step into its handler. A halted
@@ -540,6 +542,7 @@ pub fn poll_runtime(
         let current = &mut instance.processors[instance.vcpu_id as usize];
         if current.halted && !interrupted {
             idle += 1;
+            instance.turn.end();
             if only.is_some() || idle >= instance.processors.len() {
                 anyos_std::process::sleep(1);
                 if let Some(recorder) = &mut instance.recorder {
@@ -557,6 +560,9 @@ pub fn poll_runtime(
             return Err(VmError::BackendUnavailable("avm vcpu run failed"));
         }
         record_vm_exit_sample(instance, &exit);
+        if matches!(exit.reason, exit_reason::EXTERNAL_INTERRUPT | exit_reason::PAUSE) {
+            instance.turn.end();
+        }
         if exit.reason == exit_reason::EXTERNAL_INTERRUPT && instance.recorder.is_some() {
             record::interrupted(instance, anyos_std::sys::uptime_ms());
         }
@@ -589,6 +595,7 @@ pub fn poll_runtime(
             // HLT remains asleep until an actual IRQ, INIT or SIPI arrives.
             // In particular a CPU with IF=0 must not execute past the halt.
             instance.processors[instance.vcpu_id as usize].halted = true;
+            instance.turn.end();
             continue;
         }
         match assess_runtime_exit(&exit) {

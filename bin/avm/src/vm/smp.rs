@@ -129,6 +129,10 @@ pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
         if !destination(icr, high, vm.vcpu_id, lapic) {
             continue;
         }
+        if id != vm.vcpu_id {
+            // The sender often waits for the answer.
+            vm.turn.end();
+        }
         match mode {
             0 | 1 if vector >= 16 && !cpu.waiting_for_sipi => {
                 lapic.raise(vector);
@@ -179,7 +183,45 @@ impl Processor {
     }
 }
 
-pub(super) fn schedule(vm: &mut VmInstance) {
+/// A CPU keeps its turn over many exits. An interrupt handler that talks to
+/// a slow device would otherwise wait a full time slice of every other CPU for
+/// each access, and never finish before the next interrupt is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Turn {
+    over: bool,
+    started_ms: u32,
+}
+
+impl Turn {
+    /// The CPU sleeps, waits or has used the time up to a host interrupt.
+    pub(super) fn end(&mut self) {
+        self.over = true;
+    }
+
+    fn next(&mut self, now_ms: u32) -> bool {
+        let over = self.over || now_ms != self.started_ms;
+        if over {
+            *self = Self { over: false, started_ms: now_ms };
+        }
+        over
+    }
+}
+
+#[test]
+fn a_turn_spans_exits() {
+    let mut turn = Turn::default();
+    assert!(turn.next(5));
+    assert!(!turn.next(5));
+    turn.end();
+    assert!(turn.next(5));
+    assert!(!turn.next(5));
+    assert!(turn.next(6));
+}
+
+pub(super) fn schedule(vm: &mut VmInstance, now_ms: u32) {
+    if !vm.turn.next(now_ms) {
+        return;
+    }
     let n = vm.processors.len();
     let current = vm.vcpu_id as usize;
     let next = (1..n).map(|step| (current + step) % n).find(|&i| !vm.processors[i].waiting_for_sipi);
