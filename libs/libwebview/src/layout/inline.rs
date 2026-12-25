@@ -463,6 +463,13 @@ fn last_baseline(bx: &LayoutBox) -> Option<i32> {
     })
 }
 
+/// Baseline of a flex or grid container: that of its first item, whose lower
+/// edge counts without text (CSS Flexible Box Layout, section 8.5).
+fn items_baseline(bx: &LayoutBox) -> Option<i32> {
+    let item = bx.children.iter().find(|child| !child.is_out_of_flow)?;
+    Some(item.y + first_baseline(item).unwrap_or(item.height))
+}
+
 /// Set the height of a line and the vertical position of its fragments.
 /// `advances` has the height that each fragment takes in the line.
 fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut: &Strut, styles: &[ComputedStyle]) {
@@ -503,7 +510,10 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
                     let baseline = if child.form_field.is_some() {
                         control_baseline(child)
                     } else if matches!(child.box_type, BoxType::InlineBlock) && !child.overflow_hidden {
-                        last_baseline(child).map(|baseline| child.margin.top + baseline)
+                        let items = child.node_id.and_then(|id| styles.get(id))
+                            .is_some_and(|style| matches!(style.display, Display::InlineFlex | Display::InlineGrid));
+                        if items { items_baseline(child) } else { last_baseline(child) }
+                            .map(|baseline| child.margin.top + baseline)
                     } else {
                         None
                     };

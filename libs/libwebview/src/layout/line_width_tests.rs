@@ -29,3 +29,11 @@ fn positioned_boxes_are_never_narrower_than_their_longest_word() {
     assert_eq!(eval("<style>b{position:absolute}</style><span>bbbbbbbb</span>
         <div style='position:relative;width:20px'><b>a bbbbbbbb c</b><b style='left:5px;padding:0 3px'>a bbbbbbbb c</b></div>", script), "0,6");
 }
+
+#[test]
+fn a_flex_container_in_a_line_stands_on_its_first_item() {
+    let script = "[...document.querySelectorAll('i')].map(i => i.getBoundingClientRect().top - document.querySelector('p').getBoundingClientRect().top).join()";
+    // The item ends 10 px above the container, so the container hangs lower.
+    assert_eq!(eval("<style>i{height:40px;padding:0 0 10px}b{width:10px;height:30px;flex:none}</style>
+        <p style='margin:0'><u style='display:inline-block;width:5px;height:60px'></u><i style='display:inline-flex'><b></b></i><i style='display:inline-block'></i></p>", script), "30,10");
+}
