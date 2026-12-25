@@ -6,8 +6,6 @@ use crate::block;
 use crate::math::*;
 use crate::world::World;
 
-/// Columns further apart than this are a cliff.
-const CLIFF: i32 = 40;
 /// What feet climb in one step, and how steep ground may be to walk up.
 const STEP: f32 = 0.62;
 const STEEP: f32 = 1.75;
@@ -69,13 +67,9 @@ impl Column {
 /// Height of the point between four columns, `None` if each keeps its own.
 /// `water` is the level of the water, asked for at a shore.
 pub fn corner(around: [Column; 4], water: impl FnOnce() -> f32) -> Option<f32> {
-    let (mut low, mut high, mut sum) = (i32::MAX, i32::MIN, 0);
+    let mut sum = 0;
     for c in around {
-        let y = c.cell()?;
-        (low, high, sum) = (low.min(y), high.max(y), sum + y);
-    }
-    if high - low > CLIFF {
-        return None;
+        sum += c.cell()?;
     }
     let mut held = around.iter().filter_map(|c| if let Column::Held(y) = c { Some(*y) } else { None });
     if let Some(y) = held.next() {
@@ -165,9 +159,7 @@ pub fn blocks(world: &World, x: i32, y: i32, z: i32) -> bool {
     if !world.is_solid(x, y, z) {
         return false;
     }
-    // Most cells are far away from the surface.
-    let top = world.natural(x, z);
-    if y > top || y + CLIFF < top {
+    if y > world.natural(x, z) {
         return true;
     }
     Slope::of(world, x, z).is_none_or(|s| y as f32 + 1.0 <= s.lowest() + 0.001)

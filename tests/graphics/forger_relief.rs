@@ -60,7 +60,8 @@ fn corners_follow_the_columns() {
     assert_eq!(relief::corner([open(9), open(9), Column::Held(10), open(8)], || 0.0), Some(11.0));
     assert_eq!(relief::corner([open(9), Column::Held(9), Column::Held(10), open(8)], || 0.0), None);
     assert_eq!(relief::corner([open(9), open(9), Column::Cut, open(9)], || 0.0), None);
-    assert_eq!(relief::corner([open(9), open(90), open(9), open(9)], || 0.0), None);
+    // The highest cliff is one wall, not a row of teeth.
+    assert_eq!(relief::corner([open(9), open(89), open(9), open(9)], || 0.0), Some(30.0));
     // At a shore the land ends where the water does.
     let shore = relief::corner([open(64), Column::Wet(63), Column::Wet(61), open(65)], || 65.0).unwrap();
     assert!((shore - 65.0).abs() < 0.05);

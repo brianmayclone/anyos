@@ -626,7 +626,7 @@ uniform vec2 uReach;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vTint;
-varying float vSteps;
+varying float vSoil;
 void main() {
     vec3 place = aPosition;
     float built = aGround.x < 0.0 ? 1.0 : 0.0;
@@ -639,7 +639,7 @@ void main() {
     vWorld = place;
     vNormal = aNormal;
     vTint = vec4(mix(aTint.rgb, aGround, single), aTint.w * (1.0 - single));
-    vSteps = (1.0 - built) * (1.0 - wood + single);
+    vSoil = (1.0 - built) * (1.0 - wood + single);
 }
 "
 );
@@ -689,7 +689,7 @@ pub const FS_FAR: &str = concat!(
     "varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vTint;
-varying float vSteps;
+varying float vSoil;
 ", far_uniforms!(), "void main() {
     vec3 n = normalize(vNormal);
     float wide = texture2D(uVariation, fract(vWorld.xz * 0.0117)).r;
@@ -701,23 +701,10 @@ varying float vSteps;
     float snow = clamp(n.y * 4.0 - 2.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0);
     albedo = mix(albedo * (1.0 - 0.38 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
 
-    // The land is made of steps. Close by single ones show their side and
-    // top, further away the two run together in the share one sees of them.
-    vec2 uphill = -n.xz / max(n.y, 0.2);
-    float rise = max(dot(uphill, ray.xz), 0.0);
-    float share = rise / (rise + abs(ray.y) + 0.05);
-    vec2 cell = floor(vWorld.xz * 0.5);
-    float chance = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 437.585);
-    float step = fract(vWorld.y + chance * 0.5) < share ? 1.0 : 0.0;
-    float close = clamp(1.7 - distance * 0.0065, 0.0, 1.0);
-    float side = mix(share, step, close) * vSteps * clamp(1.0 - vTint.w * 4.0, 0.0, 1.0);
-    vec3 below = length(uphill) > 0.45 ? vec3(0.105, 0.115, 0.135) : vec3(0.16, 0.095, 0.055);
-    // Sand is the same all the way down.
+    // Soil and snow slip off where it is too steep, as on the blocks.
+    float bare = clamp((0.60 - n.y + (fine - 0.43) * 0.4) * 9.0, 0.0, 1.0) * vSoil * clamp(1.0 - vTint.w * 4.0, 0.0, 1.0);
     float sand = clamp((vTint.r - vTint.b * 1.5) * 8.0, 0.0, 1.0);
-    albedo = mix(albedo, mix(below, albedo, sand) * (0.8 + 0.4 * fine), side);
-    vec2 across = abs(uphill.x) * (0.7 + 0.6 * chance) > abs(uphill.y) ? vec2(sign(uphill.x), 0.0) : vec2(0.0, sign(uphill.y));
-    vec3 flat = mix(n, vec3(0.0, 1.0, 0.0), vSteps * 0.7);
-    n = normalize(mix(flat, vec3(-across.x, 0.12, -across.y), side));
+    albedo = mix(albedo, mix(vec3(0.125, 0.132, 0.148), vec3(0.42, 0.31, 0.17), sand) * (0.7 + 0.3 * wide + 0.4 * fine), bare);
 
     vec3 light = mix(uBounce, uSkyLight, n.y * 0.5 + 0.5) + uSunLight * max(dot(n, uSunDir), 0.0);
     vec3 color = albedo * light;
