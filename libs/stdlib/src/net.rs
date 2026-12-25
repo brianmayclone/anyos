@@ -142,6 +142,11 @@ pub fn dhcp(buf: &mut [u8; 16]) -> u32 {
 /// DNS resolve. Writes resolved IP (4 bytes) to result.
 /// Returns 0 on success.
 pub fn dns(hostname: &str, result: &mut [u8; 4]) -> u32 {
+    // An address is not a name, no server has to be asked for it.
+    if let Ok(address) = hostname.parse::<core::net::Ipv4Addr>() {
+        *result = address.octets();
+        return 0;
+    }
     let mut host_buf = [0u8; 257];
     let len = hostname.len().min(256);
     host_buf[..len].copy_from_slice(&hostname.as_bytes()[..len]);
@@ -156,6 +161,10 @@ pub fn dns(hostname: &str, result: &mut [u8; 4]) -> u32 {
 /// DNS AAAA resolve. Writes resolved IPv6 address (16 bytes) to result.
 /// Returns 0 on success.
 pub fn dns6(hostname: &str, result: &mut [u8; 16]) -> u32 {
+    if let Ok(address) = hostname.parse::<core::net::Ipv6Addr>() {
+        *result = address.octets();
+        return 0;
+    }
     let mut host_buf = [0u8; 257];
     let len = hostname.len().min(256);
     host_buf[..len].copy_from_slice(&hostname.as_bytes()[..len]);
