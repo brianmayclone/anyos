@@ -2,7 +2,6 @@
 // IWICBitmapScaler, IWICFormatConverter and IWICBitmapClipper. A stage reads
 // its source for each CopyPixels call and only the rows that it needs, so
 // stages can be chained without intermediate copies of the whole image.
-enum { NOT_READY = 0x88982f0cu, WRONG_STATE = 0x88982f04u };
 enum { NEAREST, LINEAR, CUBIC, FANT, SMOOTH_CUBIC };
 typedef struct {
     Object base;

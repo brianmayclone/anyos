@@ -187,8 +187,11 @@ static void png_chunk(u8 *p, u32 kind, u32 size) {
 // Emit RGBA rows directly into zlib so only one extra scan line is needed.
 // Keep encoded streams within the decoder's existing 32 MiB limit.
 int wxe_write_image(void *, const u8 *, u32);
-int wxe_save_png(void *stream, const u32 *pixels, int width, int height, int pitch, int rgb) {
-    enum { LIMIT = 32 * 1024 * 1024, HEADER = 8 + 25 + 8, TRAILER = 4 + 12 };
+// A resolution in dots per inch other than zero goes into the file.
+int wxe_save_png_at(void *stream, const u32 *pixels, int width, int height, int pitch, int rgb, double dpi_x,
+                    double dpi_y) {
+    enum { LIMIT = 32 * 1024 * 1024, PHYSICAL = 21, TRAILER = 4 + 12 };
+    const u32 HEADER = 8 + 25 + 8 + (dpi_x > 0 && dpi_y > 0 ? PHYSICAL : 0);
     if (width < 1 || height < 1 || width > 16384 || height > 16384)
         return 2;
     u32 stride = 1 + width * 4;
@@ -212,6 +215,12 @@ int wxe_save_png(void *stream, const u32 *pixels, int width, int height, int pit
     data[25] = 6;
     data[26] = data[27] = data[28] = 0;
     png_chunk(data + 8, 0x49484452, 13);
+    if (dpi_x > 0 && dpi_y > 0) {
+        put_be(data + 41, (u32)(dpi_x / .0254 + .5)); // dots per meter
+        put_be(data + 45, (u32)(dpi_y / .0254 + .5));
+        data[49] = 1;
+        png_chunk(data + 33, 0x70485973, 9);
+    }
     z.next_out = data + HEADER;
     z.avail_out = bound;
     row[0] = 0;
@@ -231,7 +240,7 @@ int wxe_save_png(void *stream, const u32 *pixels, int width, int height, int pit
     }
     if (deflate(&z, Z_FINISH) != Z_STREAM_END)
         goto done;
-    png_chunk(data + 33, 0x49444154, z.total_out);
+    png_chunk(data + HEADER - 8, 0x49444154, z.total_out);
     png_chunk(data + HEADER + z.total_out + 4, 0x49454e44, 0);
     status = wxe_write_image(stream, data, HEADER + z.total_out + TRAILER);
 done:
@@ -239,4 +248,7 @@ done:
     free(row);
     free(data);
     return status;
+}
+int wxe_save_png(void *stream, const u32 *pixels, int width, int height, int pitch, int rgb) {
+    return wxe_save_png_at(stream, pixels, width, height, pitch, rgb, 0, 0);
 }

@@ -117,6 +117,8 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_layer.h");
     println!("cargo:rerun-if-changed=d2d_geometry.h");
     println!("cargo:rerun-if-changed=wic_stream.h");
+    println!("cargo:rerun-if-changed=wic_types.h");
+    println!("cargo:rerun-if-changed=wic_encode.h");
     println!("cargo:rerun-if-changed=d2d_state.h");
     println!("cargo:rerun-if-changed=dwrite.h");
     println!("cargo:rerun-if-changed=dwrite_layout.h");
@@ -597,6 +599,7 @@ fn build_graphics() {
         "gdi",
         "d2d",
         "wic",
+        "wic_encode",
         "d3d11/adapter",
         "d3d11/context",
         "d3d11/cpu_surface",

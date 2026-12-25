@@ -2,13 +2,9 @@
 // Win64 WIC in-memory bitmaps. Sources may be foreign COM objects.
 // Keep locks alive independently of the caller's reference to a bitmap.
 #include "graphics_stats.h"
-#include <stdint.h>
-#include <stddef.h>
+#include "wic_types.h"
+#include "wic_encode.h"
 
-typedef uint32_t Hr;
-typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
-typedef struct { int x, y, w, h; } Rect;
-typedef struct { const void *const *v; unsigned refs; } Object;
 typedef struct {
     Object base;
     Guid format;
@@ -25,42 +21,12 @@ typedef struct {
 } Lock;
 typedef struct { Object base; Bitmap *frame; } Decoder;
 
-// The PE32 unit is built with -mrtd, so that all methods are __stdcall and
-// remove their arguments. A method without an implementation must then know
-// how many 32-bit words it receives, counting the object.
-#ifdef _M_IX86
-#define IMPORT extern
-#define NATIVE __cdecl
-#define WIC_EXPORT(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes))
-#else
-#define IMPORT __declspec(dllimport)
-#define NATIVE
-#define WIC_EXPORT(name, bytes) __declspec(dllexport)
-#endif
-IMPORT uintptr_t GetProcessHeap(void);
-IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
-IMPORT int HeapFree(uintptr_t, unsigned, void *);
-
-enum {
-    POINTER = 0x80004003u, INVALID = 0x80070057u, NO_INTERFACE = 0x80004002u,
-    MEMORY = 0x8007000eu, FORMAT = 0x88982f80u, SMALL = 0x88982f8cu,
-    LOCKED = 0x88982f0du, MAX_BYTES = 64 * 1024 * 1024
-};
 static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid factory = {0xec5ec8a9,0xc395,0x4314,{0x9c,0x77,0x54,0xd7,0xa9,0x35,0xff,0x70}};
 static const Guid decoder_id = {0x9edde9e7,0x8dee,0x47ea,{0x99,0xdf,0xe6,0xfa,0xf2,0xed,0x44,0xbf}};
 static const Guid frame_id = {0x3b16811b,0x6a43,0x4ec9,{0xa8,0x13,0x3d,0x93,0x0c,0x13,0xb9,0x40}};
 static const void *const decoder_methods[14], *const frame_methods[11];
 static const void *const factory_methods[28], *const bitmap_methods[11], *const lock_methods[7];
-static int same(const Guid *a, const Guid *b) {
-    for (unsigned i = 0; i < sizeof *a; ++i)
-        if (((const uint8_t *)a)[i] != ((const uint8_t *)b)[i]) return 0;
-    return 1;
-}
-static int wic_id(const Guid *id, unsigned type) {
-    const Guid iid = {type,0xa8f2,0x4877,{0xba,0x0a,0xfd,0x2b,0x66,0x45,0xfb,0x94}};
-    return same(id, &iid);
-}
 // Eight bits per channel, in BGR or RGB order. Alpha is absent (0),
 // straight (1) or premultiplied (2).
 typedef struct { uint8_t size, alpha, rgb; } Layout;
@@ -80,11 +46,6 @@ static Layout layout(const Guid *id) {
     return (Layout){4, (uint8_t)(type - 14), 0};
 }
 static unsigned pixel_size(const Guid *id) { return layout(id).size; }
-static void *create(const void *const *methods, size_t bytes) {
-    Object *o = HeapAlloc(GetProcessHeap(), 8, bytes);
-    if (o) { o->v = methods; o->refs = 1; }
-    return o;
-}
 static unsigned retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
 static void unlock(Bitmap *b, unsigned writing) {
     if (writing) __atomic_store_n(&b->locks, 0, __ATOMIC_RELEASE);
@@ -276,7 +237,6 @@ static void convert_row(Layout from, Layout to, const uint8_t *p, uint8_t *q, un
         if (to.size == 4) q[3] = to.alpha ? (uint8_t)a : 255;
     }
 }
-#define CALL(o,i,...) ((Hr (*)(Object *, __VA_ARGS__))(o)->v[i])
 static Hr convert(Object *source, const Guid *dest, unsigned cache, Bitmap **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -335,7 +295,7 @@ static Hr decoder_from_stream(Object *f, void *stream, const Guid *vendor, unsig
     *out = NULL;
     GFX_COUNT(GS_WIC_DECODE);
     if (!stream || cache > 1) return INVALID;
-    if (vendor && !same(vendor, &microsoft)) return 0x88982f50u;
+    if (vendor && !same(vendor, &microsoft)) return NO_COMPONENT;
     uint8_t *bytes;
     unsigned n, w, h, *pixels;
     int status = wxe_read_image(stream, &bytes, &n);
@@ -436,7 +396,7 @@ UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
 #endif
 static const void *const factory_methods[] = {
     query, retain, release,
-    NO(6), decoder_from_stream, NO(5), component_info, NO(4), NO(4), MISSING(no_palette, 2), converter,
+    NO(6), decoder_from_stream, NO(5), component_info, NO(4), wxe_wic_encoder, MISSING(no_palette, 2), converter,
     scaler, clipper, NO(2), stream_create,
     MISSING(no_color, 2), MISSING(no_color, 2),
     bitmap, from_source, NO(7), from_memory, from_hbitmap, from_hicon, NO(4), NO(3), NO(3), NO(4), NO(4)

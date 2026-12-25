@@ -192,6 +192,7 @@ pub fn build() {
         "d3d9_32",
         "dwrite32",
         "wic",
+        "wic_encode",
         "ddraw",
         "dsound32",
         "winspool32",
@@ -342,7 +343,7 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args(matches!(unit, "dwrite32" | "wic").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic" | "wic_encode").then_some("-mrtd"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
@@ -350,7 +351,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "threadpool" | "wic" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "threadpool" | "wic" | "wic_encode" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -479,6 +480,7 @@ pub fn build() {
                 "d3d9_3232.obj",
                 "dwrite3232.obj",
                 "wic32.obj",
+                "wic_encode32.obj",
                 "ddraw32.obj",
                 "dsound3232.obj",
                 "winspool3232.obj",

@@ -984,6 +984,7 @@ dcomp.dll!DCompositionCreateDevice=forward:wxegdi.dll!DCompositionCreateDevice
 dcomp.dll!DCompositionCreateDevice2=forward:wxegdi.dll!DCompositionCreateDevice2
 dcomp.dll!DCompositionCreateDevice3=forward:wxegdi.dll!DCompositionCreateDevice2
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
+windowscodecs.dll!WICSetEncoderFormat_Proxy=forward:wxegdi.dll!WICSetEncoderFormat_Proxy
 windowscodecs.dll!IWICBitmapSource_GetSize_Proxy=forward:wxegdi.dll!IWICBitmapSource_GetSize_Proxy
 windowscodecs.dll!IWICBitmapSource_GetPixelFormat_Proxy=forward:wxegdi.dll!IWICBitmapSource_GetPixelFormat_Proxy
 windowscodecs.dll!IWICBitmapSource_GetResolution_Proxy=forward:wxegdi.dll!IWICBitmapSource_GetResolution_Proxy

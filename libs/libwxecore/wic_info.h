@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// IWICPixelFormatInfo for the formats of this component and
-// IWICBitmapDecoderInfo of its PNG decoder.
+// IWICPixelFormatInfo for the formats of this component, and the codec
+// information of its PNG decoder and encoder.
 typedef struct {
     Object base;
-    Guid id; // of the component: a pixel format or the decoder
+    Guid id; // of the component: a pixel format or a codec
 } Info;
-static const void *const pixel_info_methods[16], *const decoder_info_methods[26];
+static const void *const pixel_info_methods[16], *const decoder_info_methods[26], *const encoder_info_methods[24];
 static const Guid png_decoder = {0x389ea17b,0x5078,0x4cde,{0xb6,0xef,0x25,0xc1,0x51,0x75,0xc7,0x51}};
 
 static int info_id(Object *o, const Guid *id) {
@@ -13,8 +13,10 @@ static int info_id(Object *o, const Guid *id) {
     static const Guid pixels = {0xe8eda601,0x3d48,0x431a,{0xab,0x44,0x69,0x05,0x9b,0xe8,0x8b,0xbe}};
     static const Guid codec = {0xe87a44c4,0xb76e,0x4c47,{0x8b,0x09,0x29,0x8e,0xb1,0x2a,0x27,0x14}};
     static const Guid decoder = {0xd8cd007f,0xd08f,0x4191,{0x9b,0xfc,0x23,0x6e,0xa7,0xf0,0xe4,0xb5}};
+    static const Guid encoder = {0x94c9b4ee,0xa09f,0x4f92,{0x8a,0x1e,0x4a,0x9b,0xce,0x7e,0x76,0xfb}};
     if (o->v == pixel_info_methods) return same(id, &component) || same(id, &pixels);
-    return o->v == decoder_info_methods && (same(id, &component) || same(id, &codec) || same(id, &decoder));
+    if (o->v != decoder_info_methods && o->v != encoder_info_methods) return 0;
+    return same(id, &component) || same(id, &codec) || same(id, o->v == decoder_info_methods ? &decoder : &encoder);
 }
 static Hr info_create(const void *const *methods, const Guid *id, Info **out) {
     *out = create(methods, sizeof **out);
@@ -28,11 +30,16 @@ static Hr component_info(Object *f, const Guid *id, Info **out) {
     *out = NULL;
     if (!id) return INVALID;
     if (same(id, &png_decoder)) return info_create(decoder_info_methods, id, out);
-    return pixel_size(id) ? info_create(pixel_info_methods, id, out) : 0x88982f50u; // COMPONENTNOTFOUND
+    if (same(id, &wxe_png_encoder)) return wxe_wic_encoder_info((void **)out);
+    return pixel_size(id) ? info_create(pixel_info_methods, id, out) : NO_COMPONENT;
 }
 static Hr decoder_info(Decoder *d, Info **out) {
     (void)d;
     return out ? info_create(decoder_info_methods, &png_decoder, out) : POINTER;
+}
+
+Hr wxe_wic_encoder_info(void **out) {
+    return out ? info_create(encoder_info_methods, &wxe_png_encoder, (Info **)out) : POINTER;
 }
 
 // Texts are ASCII. The length includes the terminator.
@@ -48,7 +55,8 @@ static Hr info_text(const char *text, unsigned cap, uint16_t *out, unsigned *act
 }
 static Hr info_type(Info *o, unsigned *out) {
     if (!out) return INVALID;
-    *out = o->base.v == decoder_info_methods ? 1 : 0x20; // WICDecoder, WICPixelFormat
+    // WICDecoder, WICEncoder, WICPixelFormat
+    *out = o->base.v == decoder_info_methods ? 1 : o->base.v == encoder_info_methods ? 2 : 0x20;
     return 0;
 }
 static Hr info_clsid(Info *o, Guid *out) {
@@ -77,7 +85,8 @@ static Hr info_version(Info *o, unsigned cap, uint16_t *out, unsigned *actual) {
     return info_text("1.0.0.0", cap, out, actual);
 }
 static Hr info_name(Info *o, unsigned cap, uint16_t *out, unsigned *actual) {
-    return info_text(o->base.v == decoder_info_methods ? "PNG Decoder" : "Pixel Format", cap, out, actual);
+    return info_text(o->base.v == decoder_info_methods ? "PNG Decoder" : o->base.v == encoder_info_methods ?
+        "PNG Encoder" : "Pixel Format", cap, out, actual);
 }
 
 static Hr pixel_context(Info *o, void **out) { (void)o; (void)out; return unsupported(); }
@@ -155,9 +164,12 @@ static Hr codec_match(Info *o, const uint16_t *mime, int *out) {
 static const void *const pixel_info_methods[] = {
     INFO, info_clsid, pixel_context, pixel_bits, pixel_count, pixel_mask
 };
+#define CODEC INFO, codec_container, codec_formats, codec_none, codec_none, codec_none, codec_mime, codec_extension, \
+    codec_no, codec_no, codec_yes, codec_no, codec_match
 static const void *const decoder_info_methods[] = {
-    INFO, codec_container, codec_formats, codec_none, codec_none, codec_none, codec_mime, codec_extension,
-    codec_no, codec_no, codec_yes, codec_no, codec_match,
+    CODEC,
     NO(5), NO(3), NO(2) // GetPatterns, MatchesPattern, CreateInstance
 };
+static const void *const encoder_info_methods[] = {CODEC, NO(2)}; // CreateInstance
+#undef CODEC
 #undef INFO
