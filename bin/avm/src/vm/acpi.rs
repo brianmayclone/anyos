@@ -110,6 +110,14 @@ mod aml {
         out
     }
 
+    /// A range that never moves, for one device.
+    pub fn fixed(start: u32, length: u32) -> Vec<u8> {
+        let mut out = alloc::vec![0x86, 9, 0, 1];
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&length.to_le_bytes());
+        out
+    }
+
     pub fn memory(first: u32, last: u32, flags: u8) -> Vec<u8> {
         let mut out = alloc::vec![0x87, 23, 0, 0, 0x0c, flags];
         for value in [0, first, last, 0, last - first + 1] {
@@ -133,7 +141,7 @@ fn header(signature: &[u8; 4], revision: u8, body: &[u8]) -> Vec<u8> {
 }
 
 /// The devices that a system cannot find by itself.
-fn devices(cpus: u32, low_memory: u32) -> Vec<u8> {
+fn devices(cpus: u32, low_memory: u32, tpm: bool) -> Vec<u8> {
     use aml::*;
     let legacy = |id: &[u8; 4], number: &[u8; 7], resource: &[Vec<u8>]| {
         device(id, &[name(b"_HID", &eisa(number)), name(b"_CRS", &resources(resource))])
@@ -182,6 +190,13 @@ fn devices(cpus: u32, low_memory: u32) -> Vec<u8> {
             name(b"_UID", &integer(cpu as u64)),
         ]));
     }
+    if tpm {
+        content.push(device(b"TPM_", &[
+            name(b"_HID", &text("MSFT0101")),
+            name(b"_STA", &integer(15)),
+            name(b"_CRS", &resources(&[fixed(super::tpm::BASE as u32, super::tpm::BYTES as u32)])),
+        ]));
+    }
     // The type that turns the machine off, see the power module.
     let off = name(b"_S5_", &package(&[integer(0), integer(0), integer(0), integer(0)]));
     [system(&content), off].concat()
@@ -204,6 +219,14 @@ fn interrupts(cpus: u32) -> Vec<u8> {
     // Every processor receives the non-maskable interrupt at its second pin.
     body.extend_from_slice(&[4, 6, 0xff, 0, 0, 1]);
     header(b"APIC", 3, &body)
+}
+
+/// How to talk to the security chip: a client, no area for control, and the
+/// interface with registers at its fixed address.
+fn security() -> Vec<u8> {
+    let mut body = vec![0; 12];
+    body.extend_from_slice(&6u32.to_le_bytes());
+    header(b"TPM2", 4, &body)
 }
 
 /// Offsets of the addresses in the fixed table.
@@ -284,7 +307,7 @@ impl Loader {
 
 /// The files that the firmware looks for. `power` is where the firmware
 /// places the registers of the power management.
-pub(super) fn files(cpus: u32, low_memory: u32, power: u16) -> Vec<(&'static str, Vec<u8>)> {
+pub(super) fn files(cpus: u32, low_memory: u32, power: u16, tpm: bool) -> Vec<(&'static str, Vec<u8>)> {
     let mut loader = Loader::default();
     loader.allocate(TABLES, 64, false);
     loader.allocate(POINTER, 16, true);
@@ -305,15 +328,20 @@ pub(super) fn files(cpus: u32, low_memory: u32, power: u16) -> Vec<(&'static str
         tables.resize(tables.len().next_multiple_of(8), 0);
         start
     };
-    let code = add(&mut loader, header(b"DSDT", 2, &devices(cpus, low_memory)), &[]);
+    let code = add(&mut loader, header(b"DSDT", 2, &devices(cpus, low_memory, tpm)), &[]);
     let mut table = fixed(power);
     table[FACS_FIELD..FACS_FIELD + 4].fill(0);
     table[DSDT_FIELD..DSDT_FIELD + 4].copy_from_slice(&(code as u32).to_le_bytes());
     table[DSDT_FIELD_64..DSDT_FIELD_64 + 8].copy_from_slice(&(code as u64).to_le_bytes());
     let facp = add(&mut loader, table, &[(FACS_FIELD, 4), (DSDT_FIELD, 4), (DSDT_FIELD_64, 8)]);
     let madt = add(&mut loader, interrupts(cpus), &[]);
-    let list = [facp, madt].map(|at| (at as u64).to_le_bytes()).concat();
-    let root = add(&mut loader, header(b"XSDT", 1, &list), &[(36, 8), (44, 8)]);
+    let mut all = vec![facp, madt];
+    if tpm {
+        all.push(add(&mut loader, security(), &[]));
+    }
+    let list: Vec<u8> = all.iter().flat_map(|at| (*at as u64).to_le_bytes()).collect();
+    let fields: Vec<_> = (0..all.len()).map(|i| (36 + 8 * i, 8)).collect();
+    let root = add(&mut loader, header(b"XSDT", 1, &list), &fields);
 
     let mut pointer = vec![0; 36];
     pointer[..8].copy_from_slice(b"RSD PTR ");
@@ -334,7 +362,7 @@ mod tests {
     /// Does what the firmware does with the files.
     fn load(cpus: u32) -> (Vec<u8>, Vec<u8>) {
         const BASE: u64 = 0x7f00_0000;
-        let files = files(cpus, 0xc000_0000, 0x600);
+        let files = files(cpus, 0xc000_0000, 0x600, true);
         let [(_, mut tables), (_, mut pointer), (_, script)] = <[_; 3]>::try_from(files).unwrap();
         assert_eq!(script.len() % 128, 0);
         let number = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
@@ -371,7 +399,7 @@ mod tests {
         for cpus in [1, 2, 16] {
             let (tables, pointer) = load(cpus);
             assert_eq!(pointer.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
-            for name in [b"DSDT", b"FACP", b"APIC", b"XSDT"] {
+            for name in [b"DSDT", b"FACP", b"APIC", b"TPM2", b"XSDT"] {
                 let start = find(&tables, name);
                 let length = u32::from_le_bytes(tables[start + 4..start + 8].try_into().unwrap()) as usize;
                 let sum = tables[start..start + length].iter().fold(0u8, |a, b| a.wrapping_add(*b));

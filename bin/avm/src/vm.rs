@@ -31,6 +31,7 @@ mod record;
 mod registers;
 mod serial;
 mod smp;
+mod tpm;
 mod training;
 #[cfg(test)]
 mod tests;
@@ -115,6 +116,7 @@ pub struct VmInstance {
     turn: smp::Turn,
     firmware: firmware::Firmware,
     flash: flash::Flash,
+    tpm: Option<tpm::Chip>,
     /// Where AVM sees the chip, or 0 without UEFI
     flash_memory_addr: usize,
     /// Addresses at which the guest already reaches the video memory
@@ -160,6 +162,10 @@ pub struct MachineOptions<'a> {
     pub boot_iso: bool,
     /// File with the settings of the UEFI firmware. Empty for a BIOS.
     pub uefi: &'a str,
+    /// The settings of a new machine allow only signed systems.
+    pub secure: bool,
+    /// File of the security chip (TPM 2.0), or empty.
+    pub tpm: &'a str,
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
@@ -342,7 +348,7 @@ fn start_with_plan(
         return Err(VmError::InvalidArgument("a directly started kernel gets at most 3 GiB"));
     }
     let guest_memory_size = layout.span();
-    let chip = if uefi { Some(crate::boot::read_uefi(options.uefi)?) } else { None };
+    let chip = if uefi { Some(crate::boot::read_uefi(options.uefi, options.secure)?) } else { None };
     let chip_bytes = chip.as_ref().map_or(0, |(settings, program)| settings.len() + program.len());
     let video_bytes = if bios || uefi {
         vga::VGA_FB_SIZE as usize
@@ -515,9 +521,10 @@ fn start_with_plan(
         IdeController::disabled()
     };
 
+    let security = tpm::open(options.tpm)?;
     let mut driver_test = driver::DriverTest::new(options.kernel_test, ("", &[]));
     let firmware = if uefi {
-        firmware::Firmware::new(cpus, memory_mb, Vec::new(), acpi::files(cpus, layout.low() as u32, power::BASE))
+        firmware::Firmware::new(cpus, memory_mb, Vec::new(), acpi::files(cpus, layout.low() as u32, power::BASE, security.is_some()))
     } else if bios {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
             .unwrap_or_default();
@@ -536,7 +543,7 @@ fn start_with_plan(
             driver_test = driver::DriverTest::new(true, (options.program, &program));
             driver::DriverTest::files(options.driver, file, program, options.arguments)
         };
-        extra.extend(acpi::files(cpus, layout.low() as u32, power::BIOS_BASE));
+        extra.extend(acpi::files(cpus, layout.low() as u32, power::BIOS_BASE, security.is_some()));
         firmware::Firmware::new(cpus, memory_mb, video, extra)
     } else {
         firmware::Firmware::default()
@@ -582,6 +589,7 @@ fn start_with_plan(
         turn: smp::Turn::default(),
         firmware,
         flash,
+        tpm: security,
         flash_memory_addr: if uefi { guest_memory as usize + chip_at } else { 0 },
         video_at: if bios { alloc::vec![vga::VGA_FB_BASE] } else { Vec::new() },
         driver_test,
@@ -705,6 +713,9 @@ fn is_runtime_idle_hlt(exit: &VmExitInfo) -> bool {
 pub fn stop_vm(instance: &mut VmInstance) -> Result<(), VmError> {
     instance.ide.close();
     instance.save_flash(true);
+    if let Some(chip) = &mut instance.tpm {
+        chip.save(true);
+    }
     let vm = libavm::AvmVm::from_raw_handle(instance.vm_handle);
     if vm.destroy().is_err() {
         return Err(VmError::BackendUnavailable("avm destroy_vm failed"));
@@ -734,7 +745,7 @@ fn handle_emulated_exit(
     if firmware::Firmware::handle(instance, vcpu, exit)? {
         return Ok(true);
     }
-    if flash::handle(instance, vcpu, exit)? || vga::place_memory(instance, exit)? {
+    if flash::handle(instance, vcpu, exit)? || tpm::handle(instance, vcpu, exit)? || vga::place_memory(instance, exit)? {
         return Ok(true);
     }
     if handle_serial_io_exit(instance, vcpu, exit)? {
@@ -1269,6 +1280,9 @@ fn inject_pending_device_irqs(
     }
     let now = anyos_std::sys::uptime_ms();
     instance.save_flash(false);
+    if let Some(chip) = &mut instance.tpm {
+        chip.save(false);
+    }
     run_training(instance, now);
     let networks = run_networks(instance, now);
     let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);

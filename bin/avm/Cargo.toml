@@ -11,6 +11,7 @@ bench = false
 
 [dependencies]
 libavm = { path = "../../libs/libavm" }
+libtpm = { path = "../../libs/libtpm" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 anyos_std = { path = "../../libs/stdlib", features = ["host"] }

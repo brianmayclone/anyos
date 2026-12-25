@@ -76,13 +76,15 @@ pub struct SeaBiosLayout {
 
 const UEFI_PROGRAM_PATH: &str = "/System/firmware/avm/uefi-code.bin";
 const UEFI_SETTINGS_PATH: &str = "/System/firmware/avm/uefi-vars.bin";
+/// The same with the keys of Microsoft, so that only signed systems start.
+const UEFI_SECURE_PATH: &str = "/System/firmware/avm/uefi-vars-secure.bin";
 
 /// The settings of one machine and the program of the UEFI firmware. A machine
 /// without settings begins with those of the firmware.
 #[cfg(not(target_os = "linux"))]
-pub fn read_uefi(file: &str) -> Result<(Vec<u8>, Vec<u8>), VmError> {
+pub fn read_uefi(file: &str, secure: bool) -> Result<(Vec<u8>, Vec<u8>), VmError> {
     let program = read_file_bytes(UEFI_PROGRAM_PATH)?;
-    let fresh = read_file_bytes(UEFI_SETTINGS_PATH)?;
+    let fresh = read_file_bytes(if secure { UEFI_SECURE_PATH } else { UEFI_SETTINGS_PATH })?;
     let settings = match anyos_std::fs::read_to_vec(file) {
         Ok(data) if data.len() == fresh.len() => data,
         Ok(data) if !data.is_empty() => {

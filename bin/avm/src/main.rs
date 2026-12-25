@@ -285,6 +285,8 @@ fn boot(input: &str) -> Result<()> {
         iso: profile.iso,
         boot_iso: profile.boot_iso,
         uefi: profile.uefi,
+        secure: profile.secure,
+        tpm: profile.tpm,
         read_only: false,
         driver: profile.driver,
         program: "",

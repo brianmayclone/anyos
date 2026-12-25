@@ -1,0 +1,16 @@
+[package]
+name = "libtpm"
+version = "0.1.0"
+edition = "2021"
+description = "A TPM 2.0 in software, for virtual machines"
+
+[dependencies]
+aes = { version = "0.9", default-features = false }
+cfb-mode = { version = "0.9", default-features = false }
+hmac = { version = "0.13", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+rand_core = { version = "0.10", default-features = false }
+rsa = { version = "0.10", default-features = false, features = ["hazmat", "pkcs1v15"] }
+sha1 = { version = "0.11", default-features = false, features = ["oid"] }
+sha2 = { version = "0.11", default-features = false, features = ["oid"] }

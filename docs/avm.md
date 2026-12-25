@@ -56,6 +56,8 @@ disk2=/VMs/Data.avmdisk
 | --- | --- |
 | `memory` | 128 to 32768 MiB of guest RAM, default 256. A Linux kernel without firmware gets at most 3072 MiB. Allow additional memory for the desktop, hypervisor and video. |
 | `uefi` | File with the settings of the UEFI firmware. The machine then starts with UEFI instead of a BIOS. AVM creates the file at the first start. |
+| `secure` | `yes` gives a new machine with UEFI the public keys of Microsoft, so that only signed systems start. See `third_party/ovmf/README.md` for the limits. |
+| `tpm` | File of the security chip (TPM 2.0). Needs `uefi`. AVM creates the file at the first start. It holds the secrets of the chip in the clear, see `docs/libtpm.md`. |
 | `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |

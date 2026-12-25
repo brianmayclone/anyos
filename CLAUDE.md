@@ -61,6 +61,7 @@ Affected files:
 - `libs/libjs/` -- JavaScript engine
 - `libs/libregex/` -- The regular expressions of libjs alone, for programs and libraries without JavaScript
 - `libs/libwebview/` -- HTML/CSS/JS rendering engine
+- `libs/libtpm/` -- TPM 2.0 security chip in software, for virtual machines
 - `libs/libm/` / `libs/libm_client/` -- Hardware-accelerated math (SSE2 + x87 FPU)
 - `libs/libgl/` / `libs/libgl_client/` -- OpenGL ES 2.0 3D engine
 - `libs/libcorevm/` / `libs/libcorevm_client/` -- CoreVM x86 virtual machine engine
@@ -135,6 +136,7 @@ Affected files:
 - `docs/libjs-api.md` -- JavaScript engine API
 - `docs/libwebview-api.md` -- HTML/CSS/JS rendering engine API
 - `docs/graphics-api.md` -- One interface for 3D, 2D and compute, kernel calls and renderers
+- `docs/libtpm.md` -- Security chip (TPM 2.0) for virtual machines
 - `docs/libgl-api.md` -- OpenGL ES 2.0 3D engine API
 - `docs/libm-api.md` -- Hardware-accelerated math API
 - `docs/corevm-api.md` -- CoreVM x86 virtual machine API

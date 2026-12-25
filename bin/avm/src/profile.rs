@@ -17,6 +17,10 @@ pub struct Profile<'a> {
     pub boot_iso: bool,
     /// File with the settings of the UEFI firmware. Empty for a BIOS.
     pub uefi: &'a str,
+    /// A new machine with UEFI only starts signed systems.
+    pub secure: bool,
+    /// File of the security chip (TPM 2.0), or empty.
+    pub tpm: &'a str,
     pub nics: [u8; 2],
     /// The clock of the machine shows the time of day instead of UTC.
     pub local_clock: bool,
@@ -44,6 +48,8 @@ impl<'a> Profile<'a> {
             iso: "",
             boot_iso: false,
             uefi: "",
+            secure: false,
+            tpm: "",
             nics: [1, 0],
             local_clock: false,
             debug: "",
@@ -129,6 +135,18 @@ impl<'a> Profile<'a> {
                     profile.uefi = value;
                     65536
                 }
+                "secure" => {
+                    profile.secure = match value {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err("secure must be yes or no"),
+                    };
+                    1 << 17
+                }
+                "tpm" => {
+                    profile.tpm = value;
+                    1 << 18
+                }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;
                     512
@@ -175,6 +193,15 @@ impl<'a> Profile<'a> {
                 .any(|(i, file)| if i == 0 { !file.is_empty() } else { file.eq_ignore_ascii_case(profile.uefi) })
         {
             return Err("uefi needs its own file and no Linux kernel");
+        }
+        if profile.secure && profile.uefi.is_empty() {
+            return Err("secure needs uefi");
+        }
+        let others = [profile.uefi, profile.disk, profile.disk2, profile.disk3, profile.iso];
+        if !profile.tpm.is_empty()
+            && (profile.uefi.is_empty() || others.iter().any(|file| file.eq_ignore_ascii_case(profile.tpm)))
+        {
+            return Err("tpm needs its own file and uefi");
         }
         if profile.kernel.is_empty() {
             if profile.boot_iso && profile.iso.is_empty() {
@@ -226,6 +253,14 @@ mod tests {
         assert!(Profile::parse("disk=/a\nuefi=/A").is_err());
         assert!(Profile::parse("disk=/a\niso=/b\nuefi=/b").is_err());
         assert!(Profile::parse("kernel=/v\nuefi=/a.nvram").is_err());
+    }
+    #[test]
+    fn a_security_chip_needs_uefi_and_its_own_file() {
+        let p = Profile::parse("disk=/a\nuefi=/a.nvram\nsecure=yes\ntpm=/a.tpm").unwrap();
+        assert_eq!((p.secure, p.tpm), (true, "/a.tpm"));
+        for wrong in ["disk=/a\ntpm=/a.tpm", "disk=/a\nsecure=yes", "disk=/a\nuefi=/n\ntpm=/N", "disk=/a\nuefi=/n\ntpm=/a"] {
+            assert!(Profile::parse(wrong).is_err());
+        }
     }
     #[test]
     fn debugger_address() {
