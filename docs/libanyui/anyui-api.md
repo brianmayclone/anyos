@@ -736,12 +736,17 @@ ImageView::from_bytes(data: &[u8], w: u32, h: u32) -> Self
 
 fn load_from_bytes(&self, data: &[u8])
 fn load_from_file(&self, path: &str)
-fn load_ico(&self, path: &str, preferred_size: u32)
+fn load_ico(&self, path: &str, preferred_size: u32)   // Logical pixels
+fn set_system_icon(&self, name: &str, icon_type: IconType, color: u32, size: u32) -> bool
 fn set_pixels(&self, pixels: &[u32], w: u32, h: u32)  // Raw ARGB
 fn set_scale_mode(&self, mode: u32)   // SCALE_NONE/FIT/FILL/STRETCH
 fn image_size(&self) -> (u32, u32)
 fn clear(&self)
 ```
+
+Pictures are scaled smoothly when their size differs from the control. Icons
+stay sharper when they are drawn in the right size: `set_system_icon` and
+`load_ico` take logical pixels and choose the size for the scale of the display.
 
 ### StatusIndicator
 
@@ -930,7 +935,7 @@ fn row_count(&self) -> u32
 fn set_cell_colors(&self, colors: &[u32])      // ARGB text colors (0=default)
 fn set_cell_bg_colors(&self, colors: &[u32])   // ARGB background colors (0=transparent)
 fn set_char_colors(&self, char_colors: &[u32], offsets: &[u32])  // Per-character text colors
-fn set_cell_icon(&self, row: u32, col: u32, pixels: &[u32], w: u32, h: u32)
+fn set_cell_icon(&self, row: u32, col: u32, pixels: &[u32], w: u32, h: u32)   // Pixels of the screen, see dpi::scale_size
 
 // Display
 fn set_row_height(&self, height: u32)           // Min 16
