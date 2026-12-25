@@ -413,7 +413,7 @@ fn set_memory(id: u32, ptr: u64) -> u64 {
             _ => linux_err(EOPNOTSUPP),
         };
     }
-    if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3)) {
+    if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3), true) {
         0
     } else {
         crate::serial_verbose_println!("lxe kvm: rejected slot={} gpa={:#x} size={:#x}",val(0),val(1),val(2));
@@ -555,6 +555,13 @@ fn enter(id: u32, cpu: u32, page: &io::RunState, ptr: *mut u8) -> u64 {
         let Some(exit) = result else {
             return linux_err(EIO);
         };
+        // The guest uses a page of its memory for the first time.
+        const PRESENT: u64 = 1;
+        let missing = exit.reason == reason::EPT_VIOLATION && exit.qualification & PRESENT == 0;
+        let provided = missing.then(|| virt::populate(id, exit.guest_phys_addr)).flatten();
+        if provided == Some(false) {
+            return linux_err(EFAULT);
+        }
         // The kernel has dealt with these exits. Like Linux, go on with the
         // guest instead of returning. A virtual machine monitor takes its
         // global lock after every return, so its other threads would starve.
@@ -566,7 +573,7 @@ fn enter(id: u32, cpu: u32, page: &io::RunState, ptr: *mut u8) -> u64 {
                 | reason::CR_ACCESS_EMULATED
                 | reason::CACHE_EMULATED
                 | reason::MSR_EMULATED
-        );
+        ) || provided.is_some();
         if !handled {
             break exit;
         }

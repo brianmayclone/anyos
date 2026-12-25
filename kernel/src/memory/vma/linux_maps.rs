@@ -15,6 +15,13 @@ pub(crate) struct Mapping {
     pub parent_only: bool,
 }
 
+impl Mapping {
+    /// The heap has a name as well, yet its pages belong to the program alone.
+    pub fn is_file(&self) -> bool {
+        self.name.as_deref().is_some_and(|name| name != "[heap]")
+    }
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Maps {
     pub regions: Vec<Mapping>,

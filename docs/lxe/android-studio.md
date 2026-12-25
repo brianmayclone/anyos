@@ -142,8 +142,18 @@ showed the device in the **Running Devices** panel, about five minutes after
 the click with the first start of the device included. Android reported at
 that time that its launcher does not respond. This run had 16 GiB of memory.
 With 10 GiB the same step failed with "The emulator process has terminated":
-Studio, Gradle and Kotlin had left 63 MiB, and the memory of the device,
-3 GiB, is reserved at once.
+Studio, Gradle and Kotlin had left 63 MiB, and the memory of the device
+was reserved at once.
+
+On AMD processors the device now takes its memory when it uses it. With 10 GiB
+Android starts next to Studio, but memory runs out while the app is installed
+and the emulator ends with a segmentation fault. Plan 16 GiB for **Run**.
+Without Studio the start left 3976 MiB in use instead of 5974 MiB. The time
+until `sys.boot_completed` was 290 seconds instead of 517, one run each on a
+busy host. Studio gives up after 5 minutes. The device goes on starting, and
+**Run** can be pressed again. Intel processors still reserve everything at
+once. The [test](../../tests/compat/linux_kvm_memory.c) gives a machine more
+memory than the computer has free.
 See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks

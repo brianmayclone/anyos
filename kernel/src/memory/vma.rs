@@ -31,9 +31,27 @@ pub(crate) fn edit_maps(pd: PhysAddr, edit: impl FnOnce(&mut linux_maps::Maps)) 
 /// Linux table. `reserved` tells whether the page belongs to one of them.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn with_area(pd: PhysAddr, addr: u64, f: impl FnOnce(&linux_maps::Maps, bool)) {
-    if let Some(proc) = VMA_REGISTRY.lock().iter().find(|p| p.pd == pd) {
+    let registry = VMA_REGISTRY.lock();
+    if let Some(proc) = registry.iter().find(|p| p.pd == pd && !p.is_leaving(addr, addr + 1)) {
         f(&proc.maps, proc.vmas.contains(addr));
     }
+}
+
+/// Whether a virtual machine can use all of this memory as its RAM: writable,
+/// and shared with others or the program's own, see `pin_guest_page`.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn is_guest_memory(pd: PhysAddr, start: u64, size: u64) -> bool {
+    let (mut at, end) = (start, start + size);
+    edit_maps(pd, |maps| {
+        let first = maps.regions.partition_point(|m| m.end <= start);
+        for m in &maps.regions[first..] {
+            if at >= end || m.start > at || m.prot & 2 == 0 || !m.shared && m.is_file() {
+                break;
+            }
+            at = m.end;
+        }
+    });
+    at >= end
 }
 
 /// Best-effort crash annotation. Never wait for a lock, allocate, follow

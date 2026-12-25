@@ -453,7 +453,8 @@ fn map_run(root: u64, gpa: u64, frames: &[u64], backend: super::VirtType, probe:
     true
 }
 
-/// Remove a complete, verified set of 4 KiB leaves. Empty intermediate
+/// Remove a complete, verified set of 4 KiB leaves. A zero in `frames` stands
+/// for a page that was never mapped. Empty intermediate
 /// tables can be reused by an adjacent or replacement RAM slot. The caller
 /// excludes vCPU execution and page table writers for both passes.
 pub(super) fn remove_guest_pages(root: u64, gpa: u64, frames: &[u64]) -> bool {
@@ -463,6 +464,10 @@ pub(super) fn remove_guest_pages(root: u64, gpa: u64, frames: &[u64]) -> bool {
             let addr = gpa + i as u64 * 4096;
             let index = ((addr >> 12) & 511) as usize;
             let count = (512 - index).min(frames.len() - i);
+            if frames[i..i + count].iter().all(|&frame| frame == 0) {
+                i += count;
+                continue;
+            }
             unsafe {
                 let mut table = phys_to_virt(root) as *mut u64;
                 for shift in [39, 30, 21] {
@@ -476,7 +481,7 @@ pub(super) fn remove_guest_pages(root: u64, gpa: u64, frames: &[u64]) -> bool {
                 } else {
                     for j in 0..count {
                         let entry = *start.add(j);
-                        if entry == 0 || entry & ADDR_MASK != frames[i+j] { return false; }
+                        if entry & ADDR_MASK != frames[i+j] { return false; }
                     }
                 }
             }

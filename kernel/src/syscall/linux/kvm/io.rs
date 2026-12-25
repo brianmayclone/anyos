@@ -178,6 +178,13 @@ pub(super) fn fpu(id: u32, cpu: u32, ptr: u64, write: bool) -> u64 {
     0
 }
 
+/// Copy from or to guest memory, also where the guest has not been yet.
+fn guest_bytes(id: u32, gpa: u64, bytes: &mut [u8], write: bool) -> bool {
+    let last = gpa + bytes.len().saturating_sub(1) as u64;
+    [gpa, last].iter().all(|&at| virt::populate(id, at) == Some(true))
+        && virt::svm::port_bytes(id, gpa, bytes, write)
+}
+
 // Unpaged firmware I/O. Paged guests require page walks and architectural
 // fault delivery and must not be interpreted as physical addresses.
 struct StringIo {
@@ -259,7 +266,7 @@ impl StringIo {
         let mut buf = [0; 256];
         if bytes == 0
             || gpa.saturating_add(bytes as u64) > 1 << 32
-            || !svm::port_bytes(id, gpa, &mut buf[..bytes], false)
+            || !guest_bytes(id, gpa, &mut buf[..bytes], false)
         {
             return Err(linux_err(EFAULT));
         }
@@ -293,7 +300,7 @@ impl StringIo {
             for (i, b) in buf[..self.bytes].iter_mut().enumerate() {
                 *b = unsafe { data.add(i).read_volatile() };
             }
-            if !svm::port_bytes(id, self.gpa, &mut buf[..self.bytes], true) {
+            if !guest_bytes(id, self.gpa, &mut buf[..self.bytes], true) {
                 return Err(linux_err(EFAULT));
             }
             r.rdi = self.next;
@@ -353,7 +360,7 @@ impl RunState {
                 addr
             };
             let chunk = (4096 - (addr as usize & 4095)).min(bytes.len() - n);
-            if !svm::port_bytes(id, gpa, &mut bytes[n..n + chunk], false) {
+            if !guest_bytes(id, gpa, &mut bytes[n..n + chunk], false) {
                 break;
             }
             n += chunk;

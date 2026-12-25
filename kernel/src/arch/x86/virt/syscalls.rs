@@ -165,7 +165,7 @@ pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -
     // without the guest reaching memory that belongs to somebody else.
     let failed = if slot >= NATIVE_SLOTS {
         "slot"
-    } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva) {
+    } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva, false) {
         "pin"
     } else if !match super::virt_type() {
         VirtType::Vmx => super::vmx::register_memory_region(vm_id, slot, gpa, size, 0),

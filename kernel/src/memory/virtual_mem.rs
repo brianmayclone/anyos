@@ -1870,9 +1870,7 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
             Some(m) => {
-                // The heap has a name as well, yet its pages belong to the program alone.
-                let file = m.name.as_deref().is_some_and(|name| name != "[heap]");
-                if m.prot & 2 == 0 || !m.shared && file {
+                if m.prot & 2 == 0 || !m.shared && m.is_file() {
                     return;
                 }
                 m.shared
@@ -1913,6 +1911,10 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         unlock_page_table_mutation(saved);
     });
     result
+}
+
+pub(crate) fn is_user_page_present(addr: u64) -> bool {
+    read_pte(VirtAddr::new(addr)) & PAGE_PRESENT != 0
 }
 
 /// Whether this page of the current program is still the pinned one.

@@ -7,7 +7,7 @@ pub mod avm;
 pub mod ept;
 pub mod svm;
 mod pinned;
-pub(crate) use pinned::{register_guest_memory, MAX_SLOTS};
+pub(crate) use pinned::{populate, register_guest_memory, MAX_SLOTS};
 
 pub mod syscalls;
 pub mod vmx;

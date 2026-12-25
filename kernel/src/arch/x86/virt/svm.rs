@@ -119,6 +119,9 @@ pub(crate) fn access_guest_msr(
     vm: u32, cpu: u32, index: u32, value: Option<u64>,
 ) -> Option<u64> {
     if !GUEST_MSRS.contains(&index) && !(0x400..=0x427).contains(&index) { return None; }
+    if let Some(page) = value.filter(|_| pvclock::is_clock(index)) {
+        super::populate(vm, page & !1);
+    }
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm)?;
     let vcpu = vm.vcpus[vcpu_index(cpu)?].as_mut()?;
@@ -630,7 +633,18 @@ pub(crate) fn remove_guest_memory(vm_id: u32, slot: u32) -> bool {
 }
 
 pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
-    with_stopped(vm_id, |vm| vm.pinned.map(vm.npt_root, region)).unwrap_or(false)
+    let mut vms = VMS.lock();
+    find_vm_mut(&mut vms, vm_id).is_some_and(|vm| vm.pinned.map(vm.npt_root, region))
+}
+
+pub(super) fn guest_page(vm_id: u32, gpa: u64) -> super::pinned::Page {
+    let vms = VMS.lock();
+    find_vm(&vms, vm_id).map_or(super::pinned::Page::Outside, |vm| vm.pinned.page(gpa))
+}
+
+pub(super) fn fill_guest_pages(vm_id: u32, gpa: u64, user: u64, frames: &mut [u64]) -> bool {
+    let mut vms = VMS.lock();
+    find_vm_mut(&mut vms, vm_id).is_some_and(|vm| vm.pinned.fill(vm.npt_root, gpa, user, frames))
 }
 
 pub fn set_cpuid(vm_id: u32, entries: &[CpuidEntry]) -> bool {
@@ -1070,6 +1084,17 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
             if kvm && pvclock::is_clock(index) {
                 let value =
                     (exit_info1 != 0).then(|| (vcpu.guest_gprs.rdx << 32) | (input as u32 as u64));
+                if let Some(page) = value.map(|v| v & !1).filter(|&page| page != 0) {
+                    if matches!(vm.pinned.page(page), super::pinned::Page::Missing(..)) {
+                        // The instruction runs again once the page is there.
+                        return Some(VmExitInfo {
+                            reason: super::exit_reason::EPT_VIOLATION,
+                            hw_reason: exit_code as u32,
+                            guest_phys_addr: page,
+                            ..Default::default()
+                        });
+                    }
+                }
                 if let Some(result) = pvclock::access(
                     &vm.pinned,
                     &mut vm.wall_clock,
