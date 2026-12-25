@@ -172,8 +172,6 @@ u32 WIN(waveInGetNumDevs, 0) waveInGetNumDevs(void) { return 0; }
 #define NO_CAPS(name) u32 WIN(name, 12) name(u32 id, void *caps, u32 n) { return (void)id, (void)caps, (void)n, BAD_DEVICE; }
 NO_CAPS(waveInGetDevCapsA)
 NO_CAPS(waveInGetDevCapsW)
-NO_CAPS(waveOutGetDevCapsA)
-NO_CAPS(waveOutGetDevCapsW)
 u32 WIN(waveInOpen, 24) waveInOpen(u32 *out, u32 id, const void *f, u32 callback, u32 instance, u32 flags) {
     (void)id; (void)f; (void)callback; (void)instance; (void)flags;
     if (out) *out = 0;
@@ -188,7 +186,6 @@ NO_WAVE(waveInReset)
 NO_BUFFER(waveInPrepareHeader)
 NO_BUFFER(waveInUnprepareHeader)
 NO_BUFFER(waveInAddBuffer)
-NO_BUFFER(waveOutGetPosition)
 #define NO_MCI(name) u32 WIN(name, 16) name(u32 id, u32 msg, u32 flags, void *p) { return (void)id, (void)msg, (void)flags, (void)p, 266; }
 NO_MCI(mciSendCommandA) // MCIERR_CANNOT_LOAD_DRIVER
 NO_MCI(mciSendCommandW)

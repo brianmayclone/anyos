@@ -283,8 +283,6 @@ int WIN(FindVolumeClose, 4) FindVolumeClose(u32 find) { return (void)find, fail(
 
 #include "multimedia_io.h"
 
-// No waveform device beside DirectSound: both would share one mixer queue.
-u32 WIN(waveOutGetNumDevs, 0) waveOutGetNumDevs(void) { return 0; }
 // No event sounds yet. Stopping them always succeeds, playing one reports failure.
 int WIN(sndPlaySoundA, 8) sndPlaySoundA(const char *name, u32 flags) {
     (void)flags;
@@ -298,21 +296,6 @@ int WIN(PlaySoundW, 12) PlaySoundW(const u16 *name, u32 module, u32 flags) {
     (void)module; (void)flags;
     return !name;
 }
-u32 WIN(waveOutOpen, 24) waveOutOpen(u32 *out, u32 id, const void *f, u32 callback, u32 instance, u32 flags) {
-    (void)id; (void)f; (void)callback; (void)instance; (void)flags;
-    if (out) *out = 0;
-    return 6; // MMSYSERR_NODRIVER
-}
-#define NO_WAVE(name) u32 WIN(name, 4) name(u32 h) { return (void)h, 5; } // MMSYSERR_INVALHANDLE
-NO_WAVE(waveOutClose)
-NO_WAVE(waveOutReset)
-NO_WAVE(waveOutPause)
-NO_WAVE(waveOutRestart)
-#define NO_BUFFER(name) u32 WIN(name, 12) name(u32 h, void *b, u32 n) { return (void)h, (void)b, (void)n, 5; }
-NO_BUFFER(waveOutPrepareHeader)
-NO_BUFFER(waveOutUnprepareHeader)
-NO_BUFFER(waveOutWrite)
-u32 WIN(waveOutSetVolume, 8) waveOutSetVolume(u32 h, u32 volume) { return (void)h, (void)volume, 5; }
 
 void WIN(DebugBreak, 0) DebugBreak(void) { __asm__ volatile("int3"); }
 

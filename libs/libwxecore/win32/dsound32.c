@@ -2,7 +2,7 @@
 // PE32 DirectSound 8 playback. One worker mixes every playing buffer of the
 // process into the native 48 kHz stereo queue. There are no hardware voices,
 // effects, capture devices or property sets.
-#include "runtime.h"
+#include "sound_mixer.h"
 
 void *malloc(size_t);
 void free(void *);
@@ -260,6 +260,32 @@ static void render(Buffer *b, float *mix, u32 count) {
     fire(b, first, (u32)(b->at >> 32) * b->align);
 }
 
+// waveOut hands over a finished mix of its own. It waits here for the mixer.
+enum { STREAM = 4096 };
+static int16_t stream[STREAM * 2];
+static u32 stream_at, stream_count;
+static u32 mixed, unsent; // frames that left the mixer, and those not in the queue yet
+static u32 stream_end;    // value of `mixed` after the last frame of the stream
+
+// Less than a batch is only taken as the end of a sound. While more arrives,
+// a part of a batch would leave a gap.
+static int stream_ready(void) {
+    static u32 before;
+    u32 end = stream_at + stream_count;
+    int still = end == before;
+    before = end;
+    return stream_count >= BATCH || (stream_count && still);
+}
+static void add_stream(float *mix) {
+    u32 count = stream_count < BATCH ? stream_count : BATCH;
+    for (u32 i = 0; i < count; ++i, stream_at = (stream_at + 1) % STREAM) {
+        mix[2 * i] += (float)stream[2 * stream_at];
+        mix[2 * i + 1] += (float)stream[2 * stream_at + 1];
+    }
+    stream_count -= count;
+    if (count) stream_end = mixed + count;
+}
+
 static u32 CALL mixer(void *unused) {
     (void)unused;
     static float mix[BATCH * 2];
@@ -279,7 +305,9 @@ static u32 CALL mixer(void *unused) {
             continue;
         }
         enter();
-        if (!active) {
+        unsent = 0;
+        int streaming = stream_ready();
+        if (!active && !streaming) {
             leave(0);
             running = 0;
             Sleep(5);
@@ -300,6 +328,9 @@ static u32 CALL mixer(void *unused) {
             b->left = l;
             b->right = r;
         }
+        if (streaming) add_stream(mix);
+        mixed += BATCH;
+        unsent = BATCH;
         leave(0);
         for (u32 i = 0; i < BATCH * 2; ++i) {
             float v = mix[i];
@@ -308,6 +339,47 @@ static u32 CALL mixer(void *unused) {
         ready = sizeof out;
         sent = 0;
     }
+}
+
+static int start_mixer(void) {
+    if (worker) return 1;
+    u32 thread = CreateThread(NULL, 0, (void *)mixer, NULL, 0, NULL);
+    if (!thread) return 0;
+    SetThreadPriority(thread, 2);
+    CloseHandle(thread);
+    return worker = 1;
+}
+int playback_ready(void) { return available(); }
+u32 sound_add(const int16_t *stereo, u32 count) {
+    enter();
+    if (!start_mixer()) return leave(SOUND_FAILED);
+    if (count > STREAM - stream_count) count = STREAM - stream_count;
+    for (u32 i = 0; i < count; ++i) {
+        u32 at = (stream_at + stream_count++) % STREAM;
+        stream[2 * at] = stereo[2 * i];
+        stream[2 * at + 1] = stereo[2 * i + 1];
+    }
+    return leave(count);
+}
+u32 sound_waiting(void) {
+    enter();
+    return leave(stream_count);
+}
+u32 sound_pending(void) {
+    enter();
+    // The queue is asked last. Frames that enter it meanwhile count twice for
+    // a moment, but never too early as heard.
+    u32 waiting = stream_count, left = mixed - unsent, end = stream_end;
+    leave(0);
+    u32 queued = playback(5, NULL, 0);
+    if (queued == UINT32_MAX) return SOUND_FAILED;
+    int ahead = (int)(end - (left - queued));
+    return waiting + (ahead > 0 ? (u32)ahead : 0);
+}
+void sound_drop(void) {
+    enter();
+    stream_count = 0;
+    leave(0);
 }
 
 static void device_gone(Device *d) {
@@ -687,13 +759,7 @@ static u32 CALL play(Face *face, u32 reserved, u32 priority, u32 flags) {
     if ((priority || flags & ~1u) && !(b->flags & 0x40000)) return BAD;
     if (b->flags & PRIMARY) return flags & 1 ? 0 : BAD;
     enter();
-    if (!worker) {
-        u32 thread = CreateThread(NULL, 0, (void *)mixer, NULL, 0, NULL);
-        if (!thread) return leave(OOM);
-        SetThreadPriority(thread, 2);
-        CloseHandle(thread);
-        worker = 1;
-    }
+    if (!start_mixer()) return leave(OOM);
     b->looping = flags & 1;
     if (!b->playing) {
         b->playing = 1;

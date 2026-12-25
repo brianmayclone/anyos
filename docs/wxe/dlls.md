@@ -846,9 +846,10 @@ and time formats.
 
 ## 32-bit programs: fibers, sound and older names
 
-`win32/fibers.c` and `win32/core_audio.c` serve both widths. Core Audio needs `waveOut`, which
-has no output for 32-bit programs yet. Its class stays unregistered there, so that programs take
-DirectSound. Test: `build-pe-wasapi.sh`, exit code 0 for PE32+ and 3 for PE32.
+`win32/fibers.c`, `win32/core_audio.c` and `win32/wave_out.c` serve both widths. `waveOut` mixes up
+to 16 outputs. In PE32 programs it hands its mix to DirectSound's mixer, which owns the sound
+queue of the process, so both can play at once. Tests: `build-pe-wasapi.sh` and
+`build-pe-waveout.sh`, exit code 0, or 20 without a sound device.
 
 `msvcrt.dll` offers the older names that libraries packed with UPX ask for. `ws2_32.dll` and
 `wsock32.dll` also answer to numbers, and `WSAAsyncSelect` sends its window messages. Tests:
