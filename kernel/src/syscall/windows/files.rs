@@ -498,7 +498,7 @@ pub(super) fn set_handle_info(handle: u64, class: u32, data: u64, bytes: u32) ->
     if flags & 2 == 0 {
         return sharing::set_delete_pending(fd, true).map(|()| 1);
     }
-    vfs::delete(&path).map_err(file_error)?;
+    vfs::shm::unlink(&path).map_err(file_error)?;
     sharing::set_delete_pending(fd, false).map(|()| 1)
 }
 
@@ -1429,7 +1429,7 @@ pub(super) fn remove_directory(ptr: u64) -> Result<u64, u32> {
 pub(super) fn delete_file(ptr: u64) -> Result<u64, u32> {
     let path = checked_file(ptr, true)?;
     let _delete = sharing::Reservation::deletion(&path)?;
-    crate::fs::vfs::delete(&path).map_err(file_error)?;
+    crate::fs::vfs::shm::unlink(&path).map_err(file_error)?;
     Ok(1)
 }
 
@@ -1486,7 +1486,7 @@ pub(super) fn move_file(src: u64, dst: u64, flags: u32) -> Result<u64, u32> {
     if flags & 8 != 0 {
         sync_path(&old)?;
     }
-    vfs::rename(&old, &new).map_err(file_error)?;
+    vfs::shm::rename(&old, &new).map_err(file_error)?;
     Ok(1)
 }
 
@@ -1534,10 +1534,10 @@ pub(super) fn replace_file(dst: u64, src: u64, backup: u64, flags: u32) -> Resul
         sync_path(&new)?;
     }
     let Some(backup) = backup else {
-        vfs::rename(&new, &old).map_err(file_error)?;
+        vfs::shm::rename(&new, &old).map_err(file_error)?;
         return Ok(1);
     };
-    vfs::rename(&old, &backup).map_err(|_| 1175u32)?; // ERROR_UNABLE_TO_REMOVE_REPLACED
+    vfs::shm::rename(&old, &backup).map_err(|_| 1175u32)?; // ERROR_UNABLE_TO_REMOVE_REPLACED
     if vfs::rename(&new, &old).is_err() {
         // ERROR_UNABLE_TO_MOVE_REPLACEMENT: all names are as before.
         // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the old file is the backup.
