@@ -285,20 +285,19 @@ impl Scratch {
     }
 
     pub(crate) fn matches(&self, source: Input<'_>) -> bool {
-        if self.len() != Some(source.len()) {
-            return false;
-        }
-        let mut a = vec![0; BLOCK];
-        let mut b = vec![0; BLOCK];
-        for at in (0..source.len()).step_by(BLOCK) {
-            let n = (source.len() - at).min(BLOCK);
-            if !self.read_at(at, &mut a[..n])
-                || source.read_at(at, &mut b[..n]).is_none()
-                || a[..n] != b[..n]
-            {
-                return false;
-            }
-        }
-        true
+        self.len().is_some_and(|len| equal(source, len, |at, buf| self.read_at(at, buf)))
     }
+}
+
+/// Whether `source` has the same bytes as the `len` bytes behind `read_at`.
+pub(crate) fn equal(source: Input<'_>, len: usize, read_at: impl Fn(usize, &mut [u8]) -> bool) -> bool {
+    if len != source.len() {
+        return false;
+    }
+    let mut a = vec![0; BLOCK];
+    let mut b = vec![0; BLOCK];
+    (0..len).step_by(BLOCK).all(|at| {
+        let n = (len - at).min(BLOCK);
+        read_at(at, &mut a[..n]) && source.read_at(at, &mut b[..n]).is_some() && a[..n] == b[..n]
+    })
 }

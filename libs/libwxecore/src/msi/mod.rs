@@ -128,6 +128,8 @@ pub(crate) mod scratch;
 #[path = "../../../libtls/src/crypto/sha256.rs"]
 pub(crate) mod sha256;
 #[cfg(not(feature = "host"))]
+pub(crate) mod query;
+#[cfg(not(feature = "host"))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]
 pub(crate) mod service;

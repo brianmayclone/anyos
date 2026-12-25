@@ -66,6 +66,8 @@ fn receive(mut dst: &mut [u8]) -> Result<(), u32> {
 enum PackageSource {
     Memory(Vec<u8>),
     Large(Scratch),
+    /// The cached file itself, locked while this value lives.
+    Place(View),
 }
 
 impl PackageSource {
@@ -77,6 +79,11 @@ impl PackageSource {
                 len: source.len().ok_or(FAILED)?,
                 read_at: &|at, buf| source.read_at(at, buf),
             }),
+            Self::Place(source) => f(Input::Staged {
+                at: 0,
+                len: source.len(),
+                read_at: &|at, buf| source.read_at(at, buf),
+            }),
         }
     }
 
@@ -84,11 +91,14 @@ impl PackageSource {
         match self {
             Self::Memory(bytes) => matches!(source, Input::Memory(data) if data == bytes),
             Self::Large(file) => file.matches(source),
+            Self::Place(file) => super::scratch::equal(source, file.len(), |at, buf| file.read_at(at, buf)),
         }
     }
 }
 
-fn cached(drive: &str, code: &str) -> Result<Option<(String, PackageSource, String)>, u32> {
+/// The installed product `code`: its directory, package and receipt. A removal
+/// deletes the package and needs a `snapshot` of it, all others read in place.
+fn cached(drive: &str, code: &str, snapshot: bool) -> Result<Option<(String, PackageSource, String)>, u32> {
     let base = format!("{drive}/Program Files (x86)");
     let cache = cache_name(code);
     let mut found = None;
@@ -105,7 +115,11 @@ fn cached(drive: &str, code: &str) -> Result<Option<(String, PackageSource, Stri
             return Err(FAILED);
         }
         let data = if check(&path, 0).ok_or(FAILED)? > MAX_PACKAGE {
-            PackageSource::Large(Scratch::reopen(drive, &path).ok_or(FAILED)?)
+            if snapshot {
+                PackageSource::Large(Scratch::reopen(drive, &path).ok_or(FAILED)?)
+            } else {
+                PackageSource::Place(View::open(&path).ok_or(FAILED)?)
+            }
         } else {
             PackageSource::Memory(read(&path, MAX_PACKAGE).ok_or(FAILED)?)
         };
@@ -354,8 +368,8 @@ fn run_early(
     // Repeating an installation only verifies it. Like removal it plans with
     // the conditions of the first run and starts no action.
     let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
-    let stored = if install { cached(drive, code)? } else { None };
-    if let Some((_, _, stored)) = &stored {
+    let stored = if install { cached(drive, code, false)?.map(|(_, _, stored)| stored) } else { None };
+    if let Some(stored) = &stored {
         options.rows = stored_rows(stored).ok_or(FAILED)?;
     }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
@@ -816,7 +830,18 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         if !super::product_code(code) {
             return Err(INVALID);
         }
-        let (dir, data, selected) = cached(&drive, code)?.ok_or(UNKNOWN)?;
+        let (dir, data, selected) = cached(&drive, code, op == 2)?.ok_or(UNKNOWN)?;
+        if op != 2 {
+            let db = data.with_input(|source| super::query::tables(source, code))?;
+            if op == 3 {
+                return package_path(&dir, code, response);
+            }
+            match super::query::feature(&db, &selected, &line) {
+                Some(0) => return Ok(()),
+                Some(status) => return Err(status),
+                None => {}
+            }
+        }
         options.values.clear();
         let mut fields = selected.split(';');
         let local = fields.next().unwrap_or("");
@@ -849,6 +874,11 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         match data {
             PackageSource::Memory(data) => bytes = data,
             PackageSource::Large(data) => large = Some(data),
+            PackageSource::Place(_) => {
+                // The receipt leaves the answer to the complete plan.
+                let path = format!("{base}/{}/{}", existing.0, cache_name(code));
+                large = Some(Scratch::reopen(&drive, &path).ok_or(FAILED)?);
+            }
         }
         Some(existing)
     } else {
@@ -905,7 +935,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         let directory = match &existing {
             Some((directory, _, _)) => Some(directory.clone()),
             None => installed_code(&db, &pool)
-                .map(|code| cached(drive.as_str(), code))
+                .map(|code| cached(drive.as_str(), code, false))
                 .transpose()?
                 .flatten()
                 .map(|(directory, _, _)| directory),
@@ -1096,7 +1126,7 @@ fn prepare(
         if super::properties::reads_source(db, &pool).ok_or(BAD_PACKAGE)? {
             // A repetition from another place still is the same product.
             let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
-            let known = cached(drive, code)?.and_then(|(_, _, stored)| {
+            let known = cached(drive, code, false)?.and_then(|(_, _, stored)| {
                 stored.split(';').find_map(|f| f.strip_prefix("SourceDir=")).map(String::from)
             });
             let path = match known {
@@ -1384,6 +1414,17 @@ impl Drop for Attributes<'_> {
     }
 }
 
+/// Answers with the Windows path of the cached package.
+fn package_path(directory: &str, code: &str, response: &mut Vec<u8>) -> Result<(), u32> {
+    let path = format!("C:\\Program Files (x86)\\{directory}\\{}", cache_name(code));
+    if path.len() >= 256 {
+        return Err(FAILED);
+    }
+    response.resize(256, 0);
+    response[..path.len()].copy_from_slice(path.as_bytes());
+    Ok(())
+}
+
 fn complete<T: super::staged::Source>(
     package: super::Package<T>,
     source: Input<'_>,
@@ -1440,7 +1481,7 @@ fn complete<T: super::staged::Source>(
         {
             return Err(FAILED);
         }
-    } else if let Some((dir, cached_source, stored)) = cached(drive, &package.code)? {
+    } else if let Some((dir, cached_source, stored)) = cached(drive, &package.code, false)? {
         // ProductCode alone does not distinguish an identical repeat from a
         // different package. Keep conflicting versions and feature changes
         // out of the read-only maintenance path.
@@ -1462,19 +1503,6 @@ fn complete<T: super::staged::Source>(
             Some((_, false)) => Err(1611),
             None => Err(1606),
         };
-    }
-    if op == 3 {
-        let path = format!(
-            "C:\\Program Files (x86)\\{}\\{}",
-            package.directory,
-            cache_name(&package.code)
-        );
-        if path.len() >= 256 {
-            return Err(FAILED);
-        }
-        response.resize(256, 0);
-        response[..path.len()].copy_from_slice(path.as_bytes());
-        return Ok(());
     }
     if verify {
         super::staged::apply(&package, &drive, &selected, source, Mode::Verify, || false)
