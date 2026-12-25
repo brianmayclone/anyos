@@ -277,11 +277,14 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
 fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
     use crate::math::{scale, sin_cos};
     let (x, y, z) = s.player.eye_position();
+    let world = &s.sim.world;
+    if let Some((_, course)) = s.player.seat {
+        s.player.yaw = s.chase.turn(|x, y, z| world.is_solid(x, y, z), [x, y, z], [s.player.yaw, s.player.pitch], course, now);
+    }
     let (up, level) = sin_cos(-s.player.pitch);
     let (side, ahead) = sin_cos(s.player.yaw);
     let back = scale([side * level, up, -ahead * level], -1.0);
     let most = if s.player.seat.is_some() { 8.0 } else { 3.25 };
-    let world = &s.sim.world;
     // Below water it stays there, else it would show the land with the sight of a diver.
     let [cx, cy, cz] = [x, y, z].map(player::floor);
     let air = (cy..cy + 40).find(|&up| world.get_block(cx, up, cz) == block::AIR);

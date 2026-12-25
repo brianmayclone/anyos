@@ -1,7 +1,7 @@
 //! The camera behind the own vehicle or a swimmer. It looks a little ahead of
 //! the ride and gives way before a wall comes, so it stays calm in tunnels.
 
-use crate::math::{add, scale, sub, V3};
+use crate::math::{add, atan2, scale, sin_cos, sub, V3};
 
 /// Room the camera needs to every side.
 const ROOM: f32 = 0.22;
@@ -11,6 +11,10 @@ const LIFT: f32 = 0.9;
 const SOON: [f32; 8] = [0.0, 0.12, 0.25, 0.4, 0.6, 0.8, 1.0, 1.2];
 /// Seconds without anything in the way before it goes back again.
 const CALM: f32 = 0.8;
+/// A view from nearer than this shows little but walls.
+const NARROW: f32 = 3.0;
+/// Seconds without the mouse before the view may turn by itself.
+const QUIET: f32 = 1.2;
 
 /// A length that starts and stops softly.
 #[derive(Default)]
@@ -48,6 +52,16 @@ pub struct Chase {
     reach: Ease,
     /// Seconds since something was in the way.
     calm: f32,
+    /// Where the player looks, seen from the vehicle, and for how long.
+    gaze: Option<[f32; 2]>,
+    quiet: f32,
+    turns: bool,
+}
+
+/// The short way round.
+fn around(angle: f32) -> f32 {
+    use core::f32::consts::{PI, TAU};
+    angle - if angle > PI { TAU } else if angle < -PI { -TAU } else { 0.0 }
 }
 
 fn floor(v: f32) -> i32 {
@@ -89,6 +103,35 @@ fn way(solid: &impl Fn(i32, i32, i32) -> bool, from: V3, to: V3, most: f32) -> f
 impl Chase {
     pub fn forget(&mut self) {
         self.last = None;
+        (self.gaze, self.quiet, self.turns) = (None, 0.0, false);
+    }
+
+    /// Where the player looks next. In a tunnel a view from the side shows only
+    /// rock, so it turns behind the ride, unless the mouse has moved.
+    /// `course` is where the vehicle heads, the view turns with that anyway.
+    pub fn turn(&mut self, solid: impl Fn(i32, i32, i32) -> bool, eye: V3, [yaw, pitch]: [f32; 2], course: f32, now: u32) -> f32 {
+        let dt = self.last.map_or(0.0, |(_, t)| (now.wrapping_sub(t) as f32 * 0.001).min(0.1));
+        let own = around(around(yaw - course));
+        let same = self.gaze.is_some_and(|g| around(own - g[0]).abs() < 0.002 && (pitch - g[1]).abs() < 0.002);
+        self.quiet = if same { self.quiet + dt } else { 0.0 };
+        self.turns &= same;
+        let [vx, _, vz] = self.speed;
+        let mut next = yaw;
+        if vx * vx + vz * vz > 2.0 {
+            let goal = atan2(vx, -vz);
+            let off = around(around(goal - around(around(yaw))));
+            if self.quiet > QUIET && self.reach.is < NARROW && off.abs() > 0.25 {
+                let ((up, level), (side, ahead)) = (sin_cos(-pitch), sin_cos(goal));
+                let there = way(&solid, add(eye, [0.0, self.lift.is, 0.0]), scale([side * level, up, -ahead * level], -1.0), NARROW * 2.0);
+                self.turns |= there > self.reach.is + 1.0;
+            }
+            if self.turns {
+                next += (off * (dt * 2.5).min(1.0)).clamp(-1.4 * dt, 1.4 * dt);
+                self.turns = off.abs() > 0.03;
+            }
+        }
+        self.gaze = Some([around(around(next - course)), pitch]);
+        next
     }
 
     /// Where the camera is now. `back` leads away from what it looks at. It

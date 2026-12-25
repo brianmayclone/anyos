@@ -101,3 +101,40 @@ fn a_diver_is_never_seen_from_above_the_water() {
         }
     }
 }
+
+/// Rides through a long tunnel with a view to the side. `mouse` moves it.
+fn sideways(mouse: impl Fn(u32) -> f32) -> (Vec<f32>, Vec<f32>) {
+    let rock = |_: i32, y: i32, z: i32| y < 0 || !(-1..=1).contains(&z) || y > 4;
+    let mut chase = Chase::default();
+    // East is a quarter turn.
+    let course = std::f32::consts::FRAC_PI_2;
+    let (mut yaw, mut yaws, mut fars) = (course + 1.3, vec![], vec![]);
+    for i in 0..60 * 8u32 {
+        let eye = [i as f32 * 0.15, 1.9, 0.5];
+        yaw += mouse(i);
+        yaw = chase.turn(rock, eye, [yaw, 0.16], course, i * 1000 / 60);
+        let (s, c) = yaw.sin_cos();
+        let at = chase.follow(rock, eye, [-s * 0.987, 0.159, c * 0.987], 8.0, f32::MAX, i * 1000 / 60);
+        yaws.push(yaw - course);
+        fars.push(math::length(math::sub(at, eye)));
+    }
+    (yaws, fars)
+}
+
+#[test]
+fn the_view_turns_behind_the_ride_in_a_tunnel() {
+    let (yaws, fars) = sideways(|_| 0.0);
+    assert!((yaws[60] - 1.3).abs() < 0.01, "not at once");
+    assert!(yaws.windows(2).all(|w| (w[1] - w[0]).abs() < 0.03 && w[1] <= w[0] + 0.0001));
+    assert!(yaws[479].abs() < 0.05 && fars[479] > fars[60] + 2.0, "{} {} {}", yaws[479], fars[60], fars[479]);
+}
+
+#[test]
+fn the_mouse_goes_before_the_turning() {
+    // Moved all the time, even slowly, nothing else turns the view.
+    let (yaws, _) = sideways(|i| if i % 2 == 0 { 0.004 } else { -0.004 });
+    assert!(yaws.iter().all(|y| (y - 1.3).abs() < 0.01));
+    // Moved in the middle of the turn, it stops for a while.
+    let (yaws, _) = sideways(|i| if i == 110 { 0.1 } else { 0.0 });
+    assert!(yaws[109] < 1.25 && (yaws[170] - yaws[111]).abs() < 0.001, "{} {} {}", yaws[109], yaws[111], yaws[170]);
+}
