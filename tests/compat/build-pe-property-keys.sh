@@ -6,7 +6,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess@4 >"$tmp/kernel.def"
 printf '%s\n' 'LIBRARY ole32.dll' EXPORTS CoTaskMemFree@4 >"$tmp/ole.def"
-printf '%s\n' 'LIBRARY propsys.dll' EXPORTS PSGetPropertyKeyFromName@8 PSGetNameFromPropertyKey@8 >"$tmp/prop.def"
+printf '%s\n' 'LIBRARY propsys.dll' EXPORTS PSGetPropertyKeyFromName@8 PSGetNameFromPropertyKey@8 \
+    PSGetPropertyDescription@12 PSGetPropertyDescriptionByName@12 >"$tmp/prop.def"
 for target in i686 x86_64; do
     arch=i386 output=$1
     if [[ $target == x86_64 ]]; then

@@ -8,6 +8,17 @@ API void ExitProcess(U);
 API void CoTaskMemFree(void *);
 API U PSGetPropertyKeyFromName(const W *, Key *);
 API U PSGetNameFromPropertyKey(const Key *, W **);
+typedef struct Description Description;
+struct Description {
+    struct {
+        U (__stdcall *query)(Description *, const void *, Description **);
+        U (__stdcall *add)(Description *), (__stdcall *release)(Description *);
+        U (__stdcall *key)(Description *, Key *), (__stdcall *name)(Description *, W **);
+        U (__stdcall *type)(Description *, W *), (__stdcall *display)(Description *, W **);
+    } *vt;
+};
+API U PSGetPropertyDescription(const Key *, const void *, Description **);
+API U PSGetPropertyDescriptionByName(const W *, const void *, Description **);
 static int same(const void *a, const void *b, U n) {
     const unsigned char *x = a, *y = b;
     while (n && *x == *y) ++x, ++y, --n;
@@ -34,5 +45,24 @@ void mainCRTStartup(void) {
     CHECK(31, PSGetPropertyKeyFromName(L"System.Titles", &key) == 0x8002802b);
     key.id = 9999;
     CHECK(32, PSGetNameFromPropertyKey(&key, &name) == 0x8002802b && !name);
+    static const struct { U a; W b, c; unsigned char d[8]; } iid = {
+        0x6f79d558, 0x3e96, 0x4549, {0xa1, 0xd1, 0x7d, 0x75, 0xd2, 0x28, 0x88, 0x14}};
+    Description *d, *again;
+    W type = 0;
+    CHECK(40, PSGetPropertyDescription(&key, &iid, &d) == 0x8002802b && !d);
+    CHECK(41, !PSGetPropertyDescription(&known[0].key, &iid, &d) && d);
+    CHECK(42, !d->vt->key(d, &key) && same(&key, &known[0].key, sizeof key));
+    CHECK(43, !d->vt->type(d, &type) && type == 31);
+    CHECK(44, d->vt->display(d, &name) && !name);
+    CHECK(45, !d->vt->name(d, &name) && same(name, known[0].name, 46));
+    CoTaskMemFree(name);
+    CHECK(46, !d->vt->query(d, &iid, &again) && again == d);
+    again->vt->release(again);
+    CHECK(47, d->vt->query(d, &known[0].key, &again) == 0x80004002 && !again);
+    d->vt->release(d);
+    CHECK(48, !PSGetPropertyDescriptionByName(L"System.Size", &iid, &d) && !d->vt->type(d, &type) && type == 21);
+    CHECK(49, !d->vt->display(d, &name) && same(name, L"Size", 10));
+    CoTaskMemFree(name);
+    d->vt->release(d);
     ExitProcess(0);
 }
