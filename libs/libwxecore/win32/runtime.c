@@ -910,6 +910,7 @@ static const char *msi_export(u32 ordinal) {
     case 48: return "MsiGetLastErrorRecord";
     case 49: return "MsiGetActiveDatabase";
     case 50: return "MsiGetComponentStateA";
+    case 51: return "MsiGetComponentStateW";
     case 53: return "MsiGetFeatureCostA";
     case 57: return "MsiGetFeatureStateA";
     case 61: return "MsiGetFeatureValidStatesA";
@@ -924,6 +925,7 @@ static const char *msi_export(u32 ordinal) {
     case 77: return "MsiGetSummaryInformationA";
     case 79: return "MsiGetTargetPathA";
     case 80: return "MsiGetTargetPathW";
+    case 82: return "MsiGetUserInfoW";
     case 87: return "MsiInstallProductA";
     case 88: return "MsiInstallProductW";
     case 90: return "MsiLocateComponentW";
@@ -962,11 +964,13 @@ static const char *msi_export(u32 ordinal) {
     case 147: return "MsiSetTargetPathW";
     case 148: return "MsiSummaryInfoGetPropertyA";
     case 149: return "MsiSummaryInfoGetPropertyCount";
+    case 155: return "MsiUseFeatureW";
     case 158: return "MsiViewClose";
     case 159: return "MsiViewExecute";
     case 160: return "MsiViewFetch";
     case 161: return "MsiViewGetErrorA";
     case 163: return "MsiViewModify";
+    case 165: return "MsiDatabaseIsTablePersistentW";
     case 166: return "MsiViewGetColumnInfo";
     case 167: return "MsiRecordClearData";
     case 168: return "MsiEnableLogA";
@@ -975,14 +979,20 @@ static const char *msi_export(u32 ordinal) {
     case 171: return "MsiFormatRecordW";
     case 172: return "MsiGetComponentPathA";
     case 173: return "MsiGetComponentPathW";
+    case 175: return "MsiApplyPatchW";
     case 179: return "MsiGetPatchInfoW";
     case 189: return "MsiConfigureProductExA";
     case 190: return "MsiConfigureProductExW";
+    case 193: return "MsiUseFeatureExW";
     case 195: return "MsiGetFileVersionW";
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
     case 238: return "MsiSetExternalUIRecord";
+    case 246: return "MsiEnumProductsExW";
+    case 248: return "MsiGetProductInfoExW";
+    case 256: return "MsiSourceListAddSourceExW";
+    case 281: return "MsiSetExternalUIRecord";
     default: return NULL;
     }
 }
