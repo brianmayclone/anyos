@@ -348,6 +348,11 @@ pub fn array_pop(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         }
         return JsValue::Undefined;
     }
+    if let Some(array) = dense_array(vm, &this_obj) {
+        if let Some(last) = array.borrow_mut().pop_dense() {
+            return last;
+        }
+    }
     let index = len - 1;
     let elem = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", index));
     if let Some(exc) = vm.last_exception.take() {
@@ -478,11 +483,9 @@ pub fn array_shift(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     if let Some(array) = dense_array(vm, &this_obj) {
-        let mut array = array.borrow_mut();
-        let first = array.elements.pop_first().map_or(JsValue::Undefined, |(_, value)| value);
-        let rest = core::mem::take(&mut array.elements).into_values().collect();
-        array.replace_all(rest);
-        return first;
+        if let Some(first) = array.borrow_mut().shift_dense() {
+            return first;
+        }
     }
     let first = vm.get_property_invoking_getter(&this_obj, "0");
     if let Some(exc) = vm.last_exception.take() {

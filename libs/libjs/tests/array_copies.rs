@@ -34,3 +34,21 @@ fn searching_for_the_start_of_a_pattern() {
     assert_eq!(eval("var r = /b/y, o = []; r.lastIndex = 1; o.push(r.test('ab'), r.lastIndex, r.test('ab'), r.lastIndex); o"), "true,2,false,0");
     assert_eq!(eval("[/^b/.test('ab'), /^b/m.test('a\\nb'), /\\u{1F600}/u.exec('ab\\u{1F600}').index, /[^a]/.exec('aa\\u00e4').index, /b/.exec('') ]"), "false,true,2,2,");
 }
+
+#[test]
+fn taking_values_from_both_ends() {
+    let mut engine = libjs::JsEngine::new();
+    let result = engine.eval(r#"
+        const a = [1, 2, 3, 4, 5], out = [];
+        out.push(a.shift(), a.pop(), a.length, a[0], a[2], a[3]);
+        a.push(6); a.unshift(0); out.push(a.join('-'));
+        while (a.length) out.push(a.shift());
+        out.push(a.pop(), a.shift(), a.length);
+        const holes = [1, , 3]; out.push(holes.pop(), holes.length, holes.shift(), holes.length, 0 in holes);
+        const fixed = Object.freeze([1]); try { fixed.pop() } catch (e) { out.push(e.name, fixed.length) }
+        class K { static get size() { return 7 } static plain() { return 8 } }
+        out.push(K.size, K.plain(), Array[Symbol.species] === Array, Array.isArray([]));
+        out.join()
+    "#);
+    assert_eq!(result.to_js_string(), "1,5,3,2,4,,0-2-3-4-6,0,2,3,4,6,,,0,3,2,1,1,false,TypeError,1,7,8,true,true");
+}

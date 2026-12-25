@@ -1158,6 +1158,24 @@ impl JsArray {
         }
     }
 
+    /// Take the last value of an array without holes.
+    pub(crate) fn pop_dense(&mut self) -> Option<JsValue> {
+        let (_, value) = self.elements.dense(self.length)?.pop_back()?;
+        self.length -= 1;
+        Some(value)
+    }
+
+    /// Take the first value of an array without holes.
+    pub(crate) fn shift_dense(&mut self) -> Option<JsValue> {
+        let run = self.elements.dense(self.length)?;
+        let (_, value) = run.pop_front()?;
+        for (index, _) in run.iter_mut() {
+            *index -= 1;
+        }
+        self.length -= 1;
+        Some(value)
+    }
+
     /// Create from a dense Vec (e.g. array literal `[1, 2, 3]`).
     /// Exchange all elements; properties and prototype stay.
     pub fn replace_all(&mut self, values: Vec<JsValue>) {

@@ -8,12 +8,13 @@ use core::ops::{Deref, DerefMut};
 /// Marks the getter of a class static, stored next to the plain properties.
 const GETTER: &str = "__get_";
 
-/// A table that knows whether it ever held a getter. Reads of a function's
-/// members ask for one first, and hardly any function has any.
+/// A table that knows roughly which getters it ever held. Reads of a
+/// function's members ask for one first, and hardly any function has any.
 #[derive(Clone, Default)]
 pub struct FunctionProps {
     table: Table<JsValue>,
-    getters: bool,
+    /// One bit for each hash of a name, modulo 64.
+    getters: u64,
 }
 
 impl FunctionProps {
@@ -22,18 +23,24 @@ impl FunctionProps {
     }
 
     pub fn insert_key(&mut self, key: JsStr, value: JsValue) -> Option<JsValue> {
-        self.getters |= key.starts_with(GETTER);
+        if let Some(name) = key.strip_prefix(GETTER) {
+            self.getters |= bit(name);
+        }
         self.table.insert_key(key, value)
     }
 
     /// The getter of the static `name`.
     #[inline]
     pub(crate) fn getter(&self, name: &str) -> Option<&JsValue> {
-        if !self.getters {
+        if self.getters == 0 || self.getters & bit(name) == 0 {
             return None;
         }
         self.table.get(&alloc::format!("{GETTER}{name}"))
     }
+}
+
+fn bit(name: &str) -> u64 {
+    1 << (crate::table::hash(name) & 63)
 }
 
 /// For everything except adding names.
