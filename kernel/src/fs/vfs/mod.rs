@@ -6581,8 +6581,11 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
     if fs_type_id == 8 {
         return tmpfs::squashfs::mount(mount_path, device);
     }
-    if tmpfs::squashfs::route(mount_path).is_some() {
+    if tmpfs::image(mount_path).is_some() {
         return Err(FsError::Busy);
+    }
+    if fs_type_id == 1 && tmpfs::iso::is_file(device) {
+        return tmpfs::iso::mount(mount_path, device);
     }
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
@@ -7056,7 +7059,7 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
         return esp::unmount_update();
     }
     if crate::drivers::storage::network_block::is_mount(mount_path){return crate::drivers::storage::network_block::unmount(mount_path);}
-    if let Some(result) = tmpfs::squashfs::unmount(mount_path) {
+    if let Some(result) = tmpfs::squashfs::unmount(mount_path).or_else(|| tmpfs::iso::unmount(mount_path)) {
         return result;
     }
     if esp::volume(mount_path).is_some() {
@@ -7664,7 +7667,7 @@ pub fn allocation_geometry(path: &str) -> Option<(u32, u32)> {
 /// lock here used to stall the entire VFS for the duration of concurrent
 /// write I/O (Surf asset bursts → multi-hundred-ms "VFS lock held").
 pub fn statfs(path: &str) -> Option<StatFs> {
-    if let Some(tmpfs::Route::Ram(volume, _)) = tmpfs::squashfs::route(path) {
+    if let Some(tmpfs::Route::Ram(volume, _)) = tmpfs::image(path) {
         let q = &volume.quota;
         let size = ((q.max_pages - q.free_pages()) * tmpfs::PAGE) as u64;
         return Some(StatFs { total_bytes: size, used_bytes: size, free_bytes: 0 });
@@ -7826,6 +7829,7 @@ pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
                 (mp.path.clone(), fs_name, dev)
             })
             .chain(tmpfs::squashfs::list())
+            .chain(tmpfs::iso::list(uid))
             .collect()
     } else {
         Vec::new()

@@ -367,6 +367,22 @@ pub fn isatty(fd: u32) -> u32 {
     syscall1(SYS_ISATTY, fd as u64)
 }
 
+/// Mount an ISO file, for the current user and only to read. `target` is a new
+/// name in /Volumes. Returns the POSIX error number if that is not possible.
+pub fn mount_image(target: &str, file: &str) -> Result<(), u32> {
+    let (mut target_buf, mut file_buf) = ([0u8; 257], [0u8; 257]);
+    // A shortened path would name another file.
+    if target.len() > 256 || !file.starts_with('/') || file.len() > 256 {
+        return Err(22);
+    }
+    target_buf[..target.len()].copy_from_slice(target.as_bytes());
+    file_buf[..file.len()].copy_from_slice(file.as_bytes());
+    match syscall3(SYS_MOUNT, target_buf.as_ptr() as u64, file_buf.as_ptr() as u64, 1) as i32 {
+        error if error < 0 => Err(error.unsigned_abs()),
+        _ => Ok(()),
+    }
+}
+
 /// Mount a filesystem.
 /// `mount_path`: where to mount (e.g. "/mnt/cdrom0")
 /// `device`: device path (e.g. "/dev/cdrom0")

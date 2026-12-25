@@ -4,6 +4,7 @@
 //! the quota alive. No directory entries are added to the global mount table.
 use super::*;
 use crate::ipc::pty::Instance;
+pub(crate) mod iso;
 pub(crate) mod squashfs;
 pub(crate) mod sysfs;
 use crate::{fs::permissions::posix, task::scheduler};
@@ -41,6 +42,7 @@ enum Backing {
     Private { strict_atime: bool, devtmpfs: bool, char_devices: bool },
     SharedMemory,
     SquashFs,
+    Iso,
     Sysfs,
     Devpts(Instance),
 }
@@ -52,7 +54,9 @@ pub(crate) struct Quota {
     pub noexec: bool,
     shared_pages: bool,
     pub strict_atime: bool,
+    /// The volume shows an image and cannot be changed.
     pub squashfs: bool,
+    pub iso: bool,
     pub sysfs: bool,
     pub devpts: Option<Instance>,
     pub devtmpfs: bool,
@@ -65,7 +69,9 @@ pub(crate) struct Quota {
 
 impl Quota {
     fn inode_pool(&self) -> (&'static AtomicUsize, usize) {
-        if self.squashfs {
+        if self.iso {
+            (&iso::INODES, iso::MOST_INODES)
+        } else if self.squashfs {
             (&squashfs::INODES, 2 * squashfs::MAX_ENTRIES)
         } else {
             (&NODES, GLOBAL_NODES)
@@ -102,6 +108,7 @@ impl Quota {
 
 enum Storage {
     Squash(Arc<squashfs::Snapshot>, u64),
+    Disc(iso::File),
     Bytes(Vec<Vec<u8>>),
     #[cfg(target_arch = "x86_64")]
     Shared(shm::Object),
@@ -118,7 +125,7 @@ impl Storage {
 
     fn resize(&mut self, len: usize) -> Result<(), FsError> {
         let pages = match self {
-            Self::Squash(..) => return Err(FsError::ReadOnly),
+            Self::Squash(..) | Self::Disc(_) => return Err(FsError::ReadOnly),
             Self::Bytes(pages) => pages,
             #[cfg(target_arch = "x86_64")]
             Self::Shared(object) => return object.resize(len as u64),
@@ -214,6 +221,8 @@ impl Data {
     fn read(&self, start: u64, buf: &mut [u8]) -> Result<usize, FsError> {
         let pages = match &self.storage {
             Storage::Squash(image, inode) => return image.read(*inode, start, buf),
+            // Read without the lock, see `Node::disc`.
+            Storage::Disc(_) => return Err(FsError::IoError),
             Storage::Bytes(pages) => pages,
             #[cfg(target_arch = "x86_64")]
             Storage::Shared(object) => {
@@ -402,6 +411,15 @@ impl Node {
         self.data.lock().resize(&self.quota, len)
     }
 
+    /// A file of a disc image. Its content comes from another file, so no lock
+    /// of this one may be held while it is read.
+    fn disc(&self) -> Option<iso::File> {
+        match &self.data.lock().storage {
+            Storage::Disc(file) => Some(file.clone()),
+            _ => None,
+        }
+    }
+
     pub fn read_all(&self) -> Result<Vec<u8>, FsError> {
         self.check(4)?;
         if self.kind == FileType::Directory {
@@ -409,6 +427,9 @@ impl Node {
         }
         if self.link.is_some() {
             return Err(FsError::InvalidPath);
+        }
+        if let Some(file) = self.disc() {
+            return file.read_all();
         }
         let data = self.data.lock();
         let mut bytes = Vec::new();
@@ -435,9 +456,18 @@ struct Tree {
 impl Tree {
     fn find(&self, parent: u32, name: &str) -> Option<usize> {
         if self.entries[0].node.quota.squashfs {
-            return self.entries.binary_search_by(|e| {
+            let found = self.entries.binary_search_by(|e| {
                 e.parent.cmp(&parent).then_with(|| e.name.as_str().cmp(name))
             }).ok();
+            if found.is_some() || !self.entries[0].node.quota.iso {
+                return found;
+            }
+            // Discs take names in any case, like the volumes of anyOS.
+            let first = self.entries.partition_point(|e| e.parent < parent);
+            return self.entries[first..].iter()
+                .take_while(|e| e.parent == parent)
+                .position(|e| e.name.eq_ignore_ascii_case(name))
+                .map(|at| first + at);
         }
         self.entries
             .iter()
@@ -585,12 +615,14 @@ impl Volume {
         -> Result<Arc<Self>, FsError>
     {
         let shared_memory = matches!(backing, Backing::SharedMemory);
-        let squashfs = matches!(backing, Backing::SquashFs);
+        let iso = matches!(backing, Backing::Iso);
+        let squashfs = iso || matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
             Backing::PrivateData | Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
+            Backing::Iso => (usize::MAX, iso::MOST_ENTRIES),
         };
         if !(1..=max).contains(&bytes) || !(1..=max_nodes).contains(&nodes) {
             return Err(FsError::InvalidPath);
@@ -611,6 +643,7 @@ impl Volume {
             devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
             shared_memory,
             squashfs,
+            iso,
             sysfs: matches!(backing, Backing::Sysfs),
             devpts: match backing {
                 Backing::Devpts(opts) => Some(Instance { dev: 0x4000 + id, ..opts }),
@@ -1044,6 +1077,14 @@ impl Handle {
             0x108 | 0x109 => { crate::random::fill_random(buf); return Ok(buf.len()); }
             _ => return Err(FsError::PermissionDenied),
         }
+        if let Some(file) = self.node.disc() {
+            let start = offset.unwrap_or_else(|| *self.position.lock());
+            let n = file.read(start, buf)?;
+            if offset.is_none() {
+                *self.position.lock() = start + n as u64;
+            }
+            return Ok(n);
+        }
         let mut pos = self.position.lock();
         let mut data = self.node.data.lock();
         let n = data.read(offset.unwrap_or(*pos), buf)?;
@@ -1081,7 +1122,7 @@ impl Handle {
             data.resize(&self.node.quota, end as u64)?;
         }
         match &mut data.storage {
-            Storage::Squash(..) => return Err(FsError::ReadOnly),
+            Storage::Squash(..) | Storage::Disc(_) => return Err(FsError::ReadOnly),
             Storage::Bytes(pages) => {
                 let mut done = 0;
                 while done < buf.len() {
@@ -1136,7 +1177,7 @@ impl Handle {
 }
 
 pub(crate) fn get(fd: u32) -> Option<Arc<Handle>> {
-    if NODES.load(Ordering::Acquire) == 0 && squashfs::INODES.load(Ordering::Acquire) == 0 {
+    if [&NODES, &squashfs::INODES, &iso::INODES].iter().all(|used| used.load(Ordering::Acquire) == 0) {
         return None;
     }
     let vfs = vfs_lock();
@@ -1197,8 +1238,13 @@ pub(super) fn route(path: &str) -> Route {
     if path.contains('\0') {
         Route::Hidden
     } else {
-        squashfs::route(path).unwrap_or(Route::Native)
+        image(path).unwrap_or(Route::Native)
     }
+}
+
+/// The path is on an image that is mounted for all environments.
+pub(super) fn image(path: &str) -> Option<Route> {
+    squashfs::route(path).or_else(|| iso::route(path))
 }
 
 pub(crate) fn native_path(path: &str) -> bool {

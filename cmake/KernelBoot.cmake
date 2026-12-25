@@ -119,6 +119,7 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwxeui/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libiso/src/*.rs"
   # In-kernel SquashFS uses these bounded codecs and parser directly.
   "${CMAKE_SOURCE_DIR}/libs/libzip/src/crc32.rs"
   "${CMAKE_SOURCE_DIR}/libs/libzip/src/deflate.rs"

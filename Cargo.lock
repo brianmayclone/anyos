@@ -220,6 +220,7 @@ dependencies = [
  "hmac",
  "libgpu_abi",
  "libinf",
+ "libiso",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -2032,6 +2033,10 @@ dependencies = [
  "anyos_std",
  "libzip_client",
 ]
+
+[[package]]
+name = "libiso"
+version = "0.1.0"
 
 [[package]]
 name = "libjs"
