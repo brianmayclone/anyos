@@ -1108,7 +1108,10 @@ fn stop_process(name: &str) {
         return;
     }
 
-    anyos_std::process::kill(tid);
+    if anyos_std::process::kill(tid) != 0 {
+        anyos_std::println!("{}: could not be stopped, administrator rights are needed", name);
+        return;
+    }
     anyos_std::println!("{}: stopped (TID {})", name, tid);
 }
 

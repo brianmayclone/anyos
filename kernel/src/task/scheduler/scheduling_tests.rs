@@ -630,3 +630,41 @@ pub(crate) fn stranded_work(ctx: &mut TestContext) {
     ctx.expect_true(sched.per_cpu[1].run_queue.contains(interrupted_tid), "interrupted kernel work stays");
     ctx.expect_true(sched.per_cpu[1].run_queue.contains(unsaved_tid), "unsaved context stays");
 }
+
+pub(crate) fn control_of_others(ctx: &mut TestContext) {
+    use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL};
+    let mut sched = Scheduler::new();
+    let mut add = |uid: u16, space: u64, parent: u32| {
+        let mut t = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+        t.uid = uid;
+        t.is_user = space != 0;
+        t.parent_tid = parent;
+        t.page_directory = (space != 0).then(|| crate::memory::address::PhysAddr::new(space));
+        let tid = t.tid;
+        insert(&mut sched, t);
+        tid
+    };
+    let root = add(0, 0x1000, 0);
+    let user = add(1000, 0x2000, root);
+    let own = add(1000, 0x3000, 0);
+    let other = add(1001, 0x4000, 0);
+    let raised = add(0, 0x5000, user);
+    let below = add(0, 0x6000, raised);
+    let helper = add(0, 0x2000, 0);
+    let limited = add(0, 0x7000, 0);
+    let kernel = add(1000, 0, 0);
+    let at = |s: &Scheduler, tid| s.find_idx(tid).unwrap();
+    let idx = at(&sched, limited);
+    let plain = Restriction::new(ADMINISTRATORS, None, FULL);
+    sched.threads[idx].limits.process = plain;
+    sched.threads[idx].limits.current = plain;
+    let may = |from, to| sched.may_control(at(&sched, from), at(&sched, to));
+    ctx.expect_true(may(root, other) && may(root, limited), "root controls everything");
+    ctx.expect_true(may(user, own), "programs of the same user");
+    ctx.expect_false(may(user, other), "not those of another user");
+    ctx.expect_false(may(user, root), "and not a service of root, even its parent");
+    ctx.expect_true(may(user, raised) && may(user, below), "what it started, with more rights too");
+    ctx.expect_true(may(user, helper), "threads of its own process");
+    ctx.expect_false(may(limited, root) || may(limited, own), "root without its rights is no root");
+    ctx.expect_false(may(user, kernel), "no thread of the kernel");
+}

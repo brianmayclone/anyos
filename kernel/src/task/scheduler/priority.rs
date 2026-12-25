@@ -589,6 +589,50 @@ pub(crate) fn linux_signal_allowed(tid: u32) -> Option<bool> {
     Some(uid_match || (id.scope.is_none() && mask & crate::task::linux_identity::CAP_KILL != 0))
 }
 
+impl Scheduler {
+    /// May this thread end another one, send it signals or change its priority?
+    pub(super) fn may_control(&self, caller: usize, target: usize) -> bool {
+        let (task, peer) = (&self.threads[caller], &self.threads[target]);
+        if task.page_directory.is_some() && task.page_directory == peer.page_directory {
+            return true;
+        }
+        let limits = task.limits.current;
+        if task.uid == 0 && limits.is_none() {
+            return true;
+        }
+        if !peer.is_user {
+            return false;
+        }
+        // Whoever starts a program may stop it, also if it got more rights.
+        let mut parent = peer.parent_tid;
+        for _ in 0..64 {
+            let Some(idx) = self.find_idx(parent) else { break };
+            let above = &self.threads[idx];
+            if above.page_directory.is_some() && above.page_directory == task.page_directory {
+                return true;
+            }
+            parent = above.parent_tid;
+        }
+        // From a sandbox only programs with the same limits or tighter ones
+        if !limits.is_none() && limits.with(peer.limits.process) != peer.limits.process {
+            return false;
+        }
+        if peer.abi.is_linux() {
+            [peer.linux_real_uid, peer.linux_saved_uid].contains(&task.uid)
+        } else {
+            peer.uid == task.uid
+        }
+    }
+}
+
+/// See `Scheduler::may_control`. `None` if there is no such thread.
+pub(crate) fn may_control(tid: u32) -> Option<bool> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let target = sched.find_idx(tid)?;
+    Some(sched.may_control(sched.current_idx(get_cpu_id())?, target))
+}
+
 /// An explicit setgroups replaces native account membership. Keep the
 /// shared scheduler path allocation-free and compare underlying IDs.
 pub(crate) fn linux_group_member(gid: u32) -> Option<bool> {

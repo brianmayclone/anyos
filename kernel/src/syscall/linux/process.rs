@@ -1292,6 +1292,9 @@ pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
             if !crate::task::scheduler::thread_exists(tid) {
                 return linux_err(ESRCH);
             }
+            if crate::task::scheduler::may_control(tid) != Some(true) {
+                return linux_err(EPERM);
+            }
             let priority =
                 (80 - prio).clamp(1, crate::task::abi::LINUX_MAX_USER_PRIORITY as i32) as u8;
             crate::task::scheduler::set_thread_priority(tid, priority);

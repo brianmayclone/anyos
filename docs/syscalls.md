@@ -54,7 +54,7 @@ Used by 32-bit compatibility mode (libc, TCC-compiled programs).
 | 10 | `fork` | — | child_tid (parent) / 0 (child) | Fork current process. Child gets copy of address space, returns 0. Parent returns child TID |
 | 11 | `exec` | path_ptr, args_ptr | never returns / 0xFFFFFFFF | Replace current process image with new program. On failure returns error |
 | 12 | `waitpid` | tid, child_tid_ptr, options | exit_code | Block until process exits; returns its exit code. tid=0xFFFFFFFF: wait for any child (writes actual child TID to child_tid_ptr if non-zero). options bit 0 = WNOHANG (return immediately if no child exited) |
-| 13 | `kill` | tid, sig | 0 or error | Send signal to thread. sig=0 or 9→SIGKILL (force-kill), 20→SIGTSTP (stop), 18→SIGCONT (continue), others→queued for delivery |
+| 13 | `kill` | tid, sig | 0 or error | Send signal to thread. sig=0 or 9→SIGKILL (force-kill), 20→SIGTSTP (stop), 18→SIGCONT (continue), others→queued for delivery. Only root reaches programs of other users. A program may always stop what it started |
 | 29 | `try_waitpid` | tid | code, 0xFFFFFFFD, 0xFFFFFFFE, or 0xFFFFFFFF | Non-blocking: exit code if done, `STOPPED` (0xFFFFFFFD) if stopped by signal, `STILL_RUNNING` (0xFFFFFFFE) if alive, `NOT_FOUND` (0xFFFFFFFF) if invalid |
 | 247 | `getppid` | — | parent_tid | Get parent process/thread ID |
 | 713 | `task_limit` | operation, value | count, limit or status | Query or lower the caller's inherited task budget. |

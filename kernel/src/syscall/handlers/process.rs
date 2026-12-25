@@ -114,7 +114,11 @@ pub fn sys_exit(status: u32) -> u32 {
 /// If sig == 0: check existence only.
 /// If sig == SIGKILL: force-kill (existing behavior).
 /// Otherwise: set pending signal bit on the target thread.
+/// Only root ends the programs of other users, see `scheduler::may_control`.
 pub fn sys_kill(tid: u32, sig: u32) -> u32 {
+    if crate::task::scheduler::may_control(tid) != Some(true) {
+        return u32::MAX;
+    }
     sys_kill_with_info(tid, sig, crate::ipc::signal::SignalInfo::empty())
 }
 
@@ -1877,6 +1881,9 @@ pub fn sys_set_priority(tid: u32, priority: u32) -> u32 {
         tid
     };
     if target_tid == 0 {
+        return u32::MAX;
+    }
+    if crate::task::scheduler::may_control(target_tid) != Some(true) {
         return u32::MAX;
     }
     crate::task::scheduler::set_thread_priority(target_tid, priority as u8);

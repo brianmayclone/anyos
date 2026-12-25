@@ -5,6 +5,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ## Next version
 
 - **Forger:** storms break badly supported parts of buildings, rivers rise after heavy rain, and snow lies on roofs until it melts and slides off. Distant trees no longer fall through the picture: with a 3D graphics card the land up to 600 m away now consists of the same blocks and materials as nearby, also what players have built, and only gets coarser with the distance. With a 3D graphics card blocks can be drawn up to 500 m away. All players of a network game need the same version.
+- **Security:** programs of a standard user can no longer end programs or services of other users or change their priority. Administrators still can. What a program started itself, also with `sudo`, it can still stop.
 
 ## 0.5.5768 (2026-12-25)
 
