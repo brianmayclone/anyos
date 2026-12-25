@@ -850,6 +850,7 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback
 }
 #include "keynames32.h"
 #include "window_state32.h"
+#include "window_enable32.h"
 #include "clipboard64.h"
 #endif
 
@@ -1462,6 +1463,17 @@ static int poll_native(uintptr_t painting) {
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);
         target_mouse(event);
+        u32 message = event[1];
+        if ((message >= 0x100 && message <= 0x109) || (message >= 0x200 && message <= 0x20e) ||
+            message == 0x111 || message == 0x10) {
+            enter();
+            if (locked_target((u32)event[0])) {
+                --reserved;
+                leave();
+                return POLL_STAGED;
+            }
+            leave();
+        }
     }
 #else
     int status = WxeTryMessage(event);

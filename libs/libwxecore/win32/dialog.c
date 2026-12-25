@@ -5,7 +5,8 @@
 
 typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
 #include "dialog_template.h"
-typedef struct {
+typedef struct Session {
+    struct Session *below; // the dialog that was open before this one
     u32 hwnd, done, closing;
     int result;
     DialogProc proc;
@@ -20,17 +21,26 @@ int __stdcall SetWindowTextW(u32, const u16 *);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
-static Session *active;
+static Session *active; // the newest open dialog, without the pages
 static Session modeless;
 // A modal wizard can own several modeless pages. Each child has its own
 // dialog procedure, keyboard state and resource metrics.
 static Session pages[16];
 static Session *dialog_for(u32 hwnd) {
     if (!hwnd) return NULL;
-    if (active && active->hwnd == hwnd) return active;
+    for (Session *s = active; s; s = s->below)
+        if (s->hwnd == hwnd) return s;
     for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
         if (pages[i].hwnd == hwnd) return &pages[i];
     return NULL;
+}
+
+static void forget_session(Session *s) {
+    for (Session **at = &active; *at; at = &(*at)->below)
+        if (*at == s) {
+            *at = s->below;
+            return;
+        }
 }
 
 int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
@@ -409,8 +419,8 @@ int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(u32 hwnd, int id, const char *s) {
     free(wide);
     return ok;
 }
-int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
-int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
+int __stdcall EnableWindow(u32, int);
+int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     return wxe_call(0x117, hwnd, wxe_startup_show(GetWindowLongW(hwnd, -16), show), 0, 0);
@@ -420,8 +430,11 @@ uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     if (wxe_focus_refused(hwnd, GetFocus())) return 0;
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
-    if (active && wxe_dialog_target(active->hwnd, hwnd))
-        active->focus = hwnd;
+    for (Session *s = active; s; s = s->below)
+        if (wxe_dialog_target(s->hwnd, hwnd)) {
+            s->focus = hwnd;
+            break;
+        }
     return old;
 }
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {
@@ -600,8 +613,10 @@ static int dialog_answers(u32 msg) {
 }
 u32 __stdcall SetWindowLongW(u32, int, u32);
 int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
-    if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
-        return icon_message(hwnd, msg, w, l);
+    if (msg == 0x7f || msg == 0x80) {
+        const Session *s = dialog_for(hwnd);
+        if (s && !s->parent) return icon_message(hwnd, msg, w, l);
+    }
     DialogProc proc = window_proc(hwnd);
     if (proc == forward && msg < 0x400) {
         SetWindowLongW(hwnd, 0, 0);
@@ -628,16 +643,17 @@ int WIN(CheckDlgButton, 12) CheckDlgButton(u32 hwnd, int id, u32 state) {
     return IsDlgButtonChecked(hwnd, id) == state;
 }
 int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
-    if (!active || active->hwnd != hwnd || active->done) {
+    Session *s = dialog_for(hwnd);
+    if (!s || s->parent || s->done) {
         SetLastError(1400);
         return 0;
     }
-    active->result = result;
-    active->done = 1;
+    s->result = result;
+    s->done = 1;
     // EndDialog can run during a synchronous send inside GetMessage.
     // Wake the modal loop even if no posted messages are pending.
     extern int __stdcall PostMessageW(u32, u32, u32, u32);
-    if (active != &modeless)
+    if (s != &modeless)
         PostMessageW(hwnd, 0, 0, 0);
     return 1;
 }
@@ -645,6 +661,7 @@ int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
 int __stdcall GetMessageW(u32 *, u32, u32, u32);
 int __stdcall TranslateMessage(const u32 *);
 int __stdcall DispatchMessageW(const u32 *);
+void __stdcall PostQuitMessage(int);
 
 // Hardware Alt chords are resolved in wxeui. Windows clients may also
 // feed WM_SYSCHAR directly into the dialog message loop.
@@ -827,7 +844,10 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             def = i->id;
     }
     s->default_id = def;
-    if (!s->parent) active = s;
+    if (!s->parent) {
+        s->below = active;
+        active = s;
+    }
     if (tell(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
     if (s == &modeless || s->parent) {
@@ -842,10 +862,19 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     while (!s->done) {
         // UpdateWindow may already have staged input in the thread queue.
         u32 msg[7];
-        int rc = GetMessageW(msg, window, 0, 0);
-        if (s->done) break;
-        if (rc <= 0)
-            return rc < 0 ? -1 : 2;
+        int rc = GetMessageW(msg, 0, 0, 0);
+        if (rc < 0) return -1;
+        if (!rc) {
+            PostQuitMessage((int)msg[2]); // also ends the loops outside
+            return s->done ? s->result : 2;
+        }
+        if (s->done && msg[0] == window) break;
+        // The other windows of the thread keep working behind the dialog.
+        if (msg[0] != window && !wxe_dialog_target(window, msg[0])) {
+            TranslateMessage(msg);
+            DispatchMessageW(msg);
+            continue;
+        }
         u32 event = (u32)msg[1], w = (u32)msg[2], l = (u32)msg[3];
         if (dialog_key(window, msg))
             continue;
@@ -883,18 +912,18 @@ static void close_session(Session *s) {
                 close_session(&pages[i]);
         tell(s->hwnd, 2, 0, 0);
         tell(s->hwnd, 0x82, 0, 0);
-        if (active == s) active = NULL;
+        forget_session(s);
     }
     if (s->hwnd) {
         unbind_window(s->hwnd);
         wxe_call(0x119, s->hwnd, 0, 0, 0);
-        if (!s->parent && !s->owner) wxe_call(0x116, 0, 0, 0, 0);
         s->hwnd = 0;
     }
 }
 
 int __stdcall IsWindow(u32);
 u32 __stdcall VirtualQuery(const void *, u32 *, u32);
+uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 
 static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
                          u32 param, int blocking, int indirect) {
@@ -902,7 +931,13 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         SetLastError(87);
         return -1;
     }
-    if (parent ? (blocking || !IsWindow(parent)) : active != NULL) {
+    if (parent == GetDesktopWindow()) parent = 0;
+    if (parent && !IsWindow(parent)) {
+        SetLastError(1400);
+        return -1;
+    }
+    if (blocking && parent) parent = GetAncestor(parent, 2); // GA_ROOT owns it
+    if (!blocking && !parent && modeless.hwnd) {
         SetLastError(50);
         return -1;
     }
@@ -944,8 +979,12 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
     // Owned popups have their own surface. Only WS_CHILD pages live on
     // the parent dialog's surface and use coordinates relative to it.
     u32 owner = 0;
-    if (parent && !(t->frame.style & 0x40000000)) {
-        if (active || !(t->frame.style & 0x80000000)) {
+    if (blocking) {
+        t->frame.style &= ~0x40000000u; // never a page
+        owner = parent;
+        parent = 0;
+    } else if (parent && !(t->frame.style & 0x40000000)) {
+        if (modeless.hwnd || !(t->frame.style & 0x80000000)) {
             free(t);
             SetLastError(50);
             return -1;
@@ -964,9 +1003,14 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
         }
     }
     *session = (Session){.result = -1, .proc = proc, .parent = parent, .owner = owner};
+    int locked = blocking && owner && IsWindowEnabled(owner);
+    if (locked) EnableWindow(owner, 0);
     int result = modal(t, session, instance, param);
+    // Before the dialog goes, or the desktop activates another program.
+    if (locked && IsWindow(owner)) EnableWindow(owner, 1);
     if (blocking || result == -1 || session->done)
         close_session(session);
+    if (locked && IsWindow(owner)) SetForegroundWindow(owner);
     free(t);
     return result;
 }
@@ -1047,9 +1091,8 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
         close_session(s); // also after EndDialog
         return 1;
     }
-    if (active && active->hwnd == hwnd)
-        return 0;
-    if (active == &modeless && modeless.owner == hwnd && !modeless.done)
+    if (s) return 0; // DialogBox destroys its own window
+    if (modeless.hwnd && modeless.owner == hwnd && !modeless.done)
         close_session(&modeless);
     if (wxe_destruction_refused(hwnd)) return 0;
     wxe_depart(hwnd);
