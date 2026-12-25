@@ -729,6 +729,7 @@ pub fn build() -> InstallerApp {
         show_log,
         page_offset: 0,
         disks: Vec::new(),
+        installed: Vec::new(),
         selected_disk: None,
         upgrade_mode: false,
         has_upgrades: false,

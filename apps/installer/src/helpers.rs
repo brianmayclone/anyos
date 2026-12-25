@@ -91,8 +91,19 @@ fn candidates(upgrade: bool) -> Vec<DiskEntry> {
             let Ok(fingerprint) = reset_fingerprint(&device) else { continue };
             if efi {
                 let mut blank = false;
+                let table = libvolume::table::Table::load(&device).ok();
+                let empty = table.as_ref().is_some_and(|t| t.is_gpt() && t.parts.is_empty());
                 if let Ok(regions) = destinations(&device) {
+                    let shared = table.is_some_and(|t| starts_others(&device, &t, disk, &all));
                     for dest in regions {
+                        // The whole drive follows below, once is enough.
+                        if empty
+                            || (dest.replace_partition.is_some()
+                                && !shared
+                                && crate::target::fills_drive(dest.sectors, disk.size_sectors))
+                        {
+                            continue;
+                        }
                         let mut target = disk.clone();
                         target.efi = Some(dest);
                         target.blank_header = !dest.alongside;
@@ -107,6 +118,7 @@ fn candidates(upgrade: bool) -> Vec<DiskEntry> {
                     let mut target = disk.clone();
                     target.efi = Some(dest);
                     target.reset = Some(fingerprint);
+                    target.blank_header = empty;
                     targets.push(target);
                 }
                 continue;
@@ -178,7 +190,29 @@ fn candidates(upgrade: bool) -> Vec<DiskEntry> {
         }
     }
     targets.sort_by_key(|d| (d.disk_id, d.partition_index));
+    // The entire drive comes before its parts.
+    #[cfg(target_os = "none")]
+    targets.sort_by_key(|d| (d.disk_id, d.efi.is_some_and(|e| e.alongside)));
     targets
+}
+
+/// Whether the drive has a start partition that is not from anyOS while another
+/// drive has partitions, too: a system over there may start from here. Then the
+/// partition alone stays on offer.
+#[cfg(target_os = "none")]
+fn starts_others(
+    device: &impl libvolume::Disk,
+    table: &libvolume::table::Table,
+    disk: &DiskEntry,
+    all: &[DiskEntry],
+) -> bool {
+    all.iter().any(|d| {
+        d.disk_id != disk.disk_id && d.partition_index.is_some() && !d.installer_media
+    }) && table.parts.iter().filter(|p| p.protected).any(|p| {
+        let mut b = [0u8; 512];
+        device.read(p.start, &mut b).is_err()
+            || ((&b[54..57] == b"FAT" || &b[82..85] == b"FAT") && &b[3..11] != b"ANYOS   ")
+    })
 }
 
 /// Check if the system was booted via UEFI (boot_mode == 1).

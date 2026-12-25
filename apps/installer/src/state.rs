@@ -159,6 +159,8 @@ pub struct InstallerApp {
     pub next: ui::Button,
     pub show_log: ui::Button,
     pub disks: Vec<DiskEntry>,
+    /// Drives that already hold anyOS.
+    pub installed: Vec<crate::describe::Found>,
     pub selected_disk: Option<usize>,
     pub page: Page,
     pub estimate: crate::progress::Estimate,

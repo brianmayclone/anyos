@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod describe;
 mod helpers;
 mod tools;
 mod progress;
@@ -114,33 +115,10 @@ impl InstallerApp {
                 tc.card_bg
             });
             view::drawing(&row.drive, d.drawing(), 44);
-            row.name.set_text(&d.name());
+            row.name.set_text(&describe::title(d, &self.disks));
             row.size.set_text(&d.size());
             row.mark.set_visible(selected);
-            let mode = if d.reset.is_some() {
-                if d.efi.is_some() { t("Erase disk · GPT") } else { t("Erase disk · MBR") }
-            } else if d.replaces_gpt_partition() {
-                t("Erase partition · GPT")
-            } else if d.uses_unallocated_space() {
-                t("Free space · GPT")
-            } else if d.existing.is_some() {
-                t("Upgrade anyOS")
-            } else if d.partition_index.is_some() {
-                t("Existing partition")
-            } else if d.blank_header {
-                t("Unpartitioned")
-            } else {
-                t("Existing data")
-            };
-            let model: String = if let Some(old) = &d.existing {
-                format!("{} · {}", if old.esp.is_some() { "UEFI" } else { "BIOS" },
-                    old.version.as_deref().unwrap_or(t("Earlier release")))
-            } else { d.label.chars().take(28).collect() };
-            row.detail.set_text(&if model.is_empty() {
-                String::from(mode)
-            } else {
-                format!("{}  ·  {}", mode, model)
-            });
+            row.detail.set_text(&describe::detail(d, &self.disks, &self.installed));
         }
         self.corefs
             .set_visible(self.target().is_some_and(|d| d.supports_corefs()));
@@ -161,21 +139,11 @@ impl InstallerApp {
         });
         view::drawing(&self.review_drive, d.drawing(), 56);
         self.review_name
-            .set_text(&format!("{}  ·  {}", d.name(), d.size()));
-        let model: String = d.label.chars().take(30).collect();
-        let layout = if d.efi.is_some() {
-            "UEFI · GPT · EFI + exFAT"
-        } else if upgrade {
-            t("Existing anyOS")
-        } else if extra {
-            "exFAT + CoreFS"
+            .set_text(&format!("{}  ·  {}", describe::title(d, &self.disks), d.size()));
+        self.review_detail.set_text(&if extra {
+            String::from("exFAT + CoreFS")
         } else {
-            if part { "exFAT" } else { "BIOS · MBR · exFAT" }
-        };
-        self.review_detail.set_text(&if model.is_empty() {
-            String::from(layout)
-        } else {
-            format!("{}  ·  {}", model, layout)
+            describe::detail(d, &self.disks, &self.installed)
         });
         self.review_action.set_text(if d.reset.is_some() {
             t("All partitions and files on this disk will be erased.")
@@ -359,6 +327,7 @@ impl InstallerApp {
             a.editing = false;
             a.back.set_enabled(true);
             a.advanced.set_enabled(true);
+            a.installed = describe::installed();
             a.disks = helpers::detect_disks();
             a.render_disks();
         });
@@ -404,6 +373,7 @@ impl InstallerApp {
             Page::License if self.accept.get_state() != 0 => {
                 self.license_accepted = true;
                 let old = self.target().cloned();
+                self.installed = describe::installed();
                 self.disks = if self.upgrade_mode { helpers::detect_upgrades() } else { helpers::detect_disks() };
                 self.selected_disk = old
                     .and_then(|d| self.disks.iter().position(|v| *v == d))
