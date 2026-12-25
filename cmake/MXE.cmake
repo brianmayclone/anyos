@@ -37,7 +37,7 @@ endif()
 option(ANYOS_MXE_ARM64 "Run macOS programs for Apple processors" ON)
 # OpenGL is Mesa on the processor. Its sources and LLVM's are downloaded once,
 # and the first build takes long.
-option(ANYOS_MXE_OPENGL "OpenGL for macOS programs" ON)
+option(ANYOS_MXE_OPENGL "OpenGL and Metal for macOS programs" ON)
 if(MXE_READY)
   find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
   set(MXE_A64)
@@ -59,6 +59,8 @@ if(MXE_READY)
   endif()
   set(MXE_MESA)
   set(MXE_MESA_FILE)
+  set(MXE_METAL)
+  set(MXE_METAL_FILE)
   if(ANYOS_MXE_OPENGL)
     set(MXE_MESA "${CMAKE_BINARY_DIR}/mxe-mesa")
     set(MXE_MESA_FILE "${MXE_MESA}/libmesa.a")
@@ -68,8 +70,19 @@ if(MXE_READY)
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}" --jobs ${ANYOS_HEAVY_JOBS}
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
       DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
-      COMMENT "Building OpenGL for macOS programs"
+      COMMENT "Building OpenGL and Vulkan for macOS programs"
       JOB_POOL heavy
+      VERBATIM
+    )
+    set(MXE_METAL "${CMAKE_BINARY_DIR}/mxe-metal")
+    set(MXE_METAL_FILE "${MXE_METAL}/libmetal.a")
+    file(GLOB MXE_METAL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/metal/*")
+    add_custom_command(
+      OUTPUT "${MXE_METAL_FILE}"
+      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_METAL}" "${MXE_MESA}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_metal.py" "${MXE_MESA_FILE}" ${MXE_METAL_SOURCES}
+      COMMENT "Building Metal for macOS programs"
       VERBATIM
     )
   endif()
@@ -85,7 +98,7 @@ if(MXE_READY)
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
-    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}" "MXE_MESA=${MXE_MESA}"
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}" "MXE_MESA=${MXE_MESA}" "MXE_METAL=${MXE_METAL}"
             "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=/src --remap-path-prefix=$ENV{HOME}=/home"
             "${MXE_RUSTUP}" run stable cargo build --release --locked --target ${MXE_TARGET}
             --config profile.release.strip=true
@@ -94,7 +107,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
     ${MXE_LICENSES}
-    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
+    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} ${MXE_METAL_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
     COMMENT "Building the MXE runtime for macOS programs"

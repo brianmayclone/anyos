@@ -1,27 +1,56 @@
 #!/usr/bin/env python3
-"""Build OpenGL on the processor for macOS programs: Mesa's llvmpipe with OSMesa.
+"""Build OpenGL and Vulkan for macOS programs: Mesa's llvmpipe with OSMesa, and its Vulkan drivers.
 
 build_mxe_mesa.py OUTPUT
-OUTPUT receives libmesa.a and the licenses. The library is for the static
-program mxe-host and contains LLVM and its own C++ library. OSMesa draws into
-memory of the caller and needs neither a window system nor a graphics card.
+OUTPUT receives libmesa.a, the headers of Vulkan and LLVM, and the licenses. The
+library is for the static program mxe-host and contains LLVM and its own C++
+library. OSMesa draws into memory of the caller and needs neither a window system
+nor a graphics card. Metal is built on the Vulkan drivers, see VULKAN.
 """
 import argparse
 import fcntl
 import inspect
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 
 from build_a64 import LLVM as RUNTIMES, MUSL, cxx_library, musl_flags
 from build_axe import acquire
-from build_axe_lavapipe import LLVM, MESA, tools, unpack
+from build_axe_lavapipe import DRM, LLVM, MESA, tools, unpack
 from build_axe_tree import keep, key, link, run
 
 ROOT = Path(__file__).resolve().parents[1]
 CLANG = os.getenv("MXE_CLANG", "clang")
 TRIPLE = "x86_64-unknown-linux-musl"
+VULKAN = ("swrast",)  # Lavapipe, on the processor
+
+
+def stay_apart(path):
+    """Nothing is linked here, so a library of Mesa stays an archive until the end."""
+    text = path.read_text()
+    if "shared_library(" not in text:
+        raise RuntimeError(f"Mesa builds {path.parent.name} in another way")
+    head, body = text.split("shared_library(", 1)
+    body, tail = body.split("\n)\n", 1)
+    only_shared = ("link_args", "vs_module_defs", "link_depends", "soversion", "version", "darwin_versions")
+    kept = [line for line in body.split("\n") if line.split(":")[0].strip() not in only_shared]
+    path.write_text(head + "static_library(" + "\n".join(kept) + "\n)\n" + tail)
+
+
+def whole(out, work):
+    """Vulkan's functions find each other by weak names, which do not pull anything out of an archive. So these parts become one."""
+    ours, folder = re.compile(r"^(meson-generated_\.\._)?(lvp_|vk_|wsi_)"), work / "vulkan"
+    folder.mkdir()
+    names = subprocess.run(["ar", "t", out / "libmesa.a"], check=True, capture_output=True, text=True).stdout.split("\n")
+    single = sorted({n for n in names if ours.match(n)})
+    if not single or any(names.count(n) != 1 for n in single):
+        raise RuntimeError("the parts of Vulkan have other names")
+    run("ar", "x", "--output", folder, out / "libmesa.a", *single)
+    run("ld.lld", "-r", "-o", folder / "vulkan_whole.o", *(folder / n for n in single))
+    run("ar", "d", out / "libmesa.a", *single)
+    run("ar", "rs", out / "libmesa.a", folder / "vulkan_whole.o", stderr=subprocess.DEVNULL)
 
 
 def llvm(cache, jobs, work, out):
@@ -81,20 +110,15 @@ def library(cache, jobs, work, out):
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
     compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
-    # Nothing is linked here, so the libraries of Mesa stay apart until the end.
-    target = work / "mesa/src/gallium/targets/osmesa/meson.build"
-    text = target.read_text()
-    if "shared_library(" not in text:
-        raise RuntimeError("Mesa builds OSMesa in another way")
-    head, body = text.split("shared_library(", 1)
-    body, tail = body.split("\n)\n", 1)
-    only_shared = ("link_args", "vs_module_defs", "link_depends", "soversion", "version", "darwin_versions")
-    kept = [line for line in body.split("\n") if line.split(":")[0].strip() not in only_shared]
-    target.write_text(head + "static_library(" + "\n".join(kept) + "\n)\n" + tail)
+    unpack(acquire(cache, DRM), work / "drm")
+    for name in ("osmesa", "lavapipe"):
+        stay_apart(work / f"mesa/src/gallium/targets/{name}/meson.build")
     c, extra, sources = musl_flags(cache, work)
     quoted = lambda values: "[" + ", ".join(f"'{v}'" for v in values) + "]"
     finder = work / "pkg-config"
-    finder.write_text("#!/bin/sh\n[ \"$1\" = --version ] && echo 1.8 && exit 0\nexit 1\n")  # no library of this computer
+    packages = work / "pkgconfig"  # only what this build made, no library of this computer
+    packages.mkdir()
+    finder.write_text(f"#!/bin/sh\nPKG_CONFIG_LIBDIR='{packages}' PKG_CONFIG_PATH= exec {shutil.which('pkg-config')} \"$@\"\n")
     finder.chmod(0o755)
     cross = work / "cross.ini"
     cross.write_text(f"""[binaries]
@@ -116,20 +140,31 @@ endian = 'little'
 skip_sanity_check = true
 """)
     build, quiet = work / "mesa-build", dict(env=env, stdout=subprocess.DEVNULL)
+    run("meson", "setup", work / "drm-build", work / "drm", f"--cross-file={cross}", "--buildtype=release", "--default-library=static",
+        f"--prefix={work}/drm-out", "--libdir=lib", *(f"-D{name}=disabled" for name in (
+            "intel", "radeon", "amdgpu", "nouveau", "vmwgfx", "freedreno", "etnaviv", "vc4", "man-pages", "cairo-tests", "valgrind")),
+        "-Dtests=false", **quiet)
+    run("ninja", "-C", work / "drm-build", "install", **quiet)
+    shutil.copyfile(work / "drm-out/lib/pkgconfig/libdrm.pc", packages / "libdrm.pc")
     run("meson", "setup", build, work / "mesa", f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true", "-Db_staticpic=true",
-        "--default-library=static", "-Dplatforms=", "-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=", "-Dosmesa=true", "-Dopengl=true",
+        "--default-library=static", "-Dplatforms=", "-Dgallium-drivers=llvmpipe", f"-Dvulkan-drivers={','.join(VULKAN)}", "-Dosmesa=true", "-Dopengl=true",
         "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false", "-Dbuild-tests=false", "-Dvideo-codecs=",
         *(f"-D{name}=disabled" for name in ("egl", "gbm", "glx", "gles1", "gles2", "zstd", "zlib", "xmlconfig", "expat",
                                             "shader-cache", "libunwind", "valgrind", "lmsensors")), **quiet)
-    run("ninja", "-C", build, f"-j{jobs}", "src/gallium/targets/osmesa/libOSMesa.a", **quiet)
+    run("ninja", "-C", build, f"-j{jobs}", "src/gallium/targets/osmesa/libOSMesa.a", "src/gallium/targets/lavapipe/libvulkan_lvp.a", **quiet)
     objects = cxx_library(f"{CLANG}++", [*extra, *c], sources, jobs, work)
-    archives = [*sorted(build.rglob("*.a")), *sorted(compiler.glob("lib/libLLVM*.a"))]
+    archives = [*sorted(build.rglob("*.a")), work / "drm-out/lib/libdrm.a", *sorted(compiler.glob("lib/libLLVM*.a"))]
     script = [f"CREATE {out}/libmesa.a", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {a}" for a in archives), "SAVE", "END"]
     run("ar", "-M", input="\n".join(script) + "\n", text=True)
+    whole(out, work)
+    for name, folder in (("vulkan", work / "mesa/include"), ("vk_video", work / "mesa/include"), ("llvm", compiler / "include"), ("llvm-c", compiler / "include")):
+        shutil.copytree(folder / name, out / "include" / name)
     licenses = out / "licenses"
     licenses.mkdir()
     shutil.copyfile(work / "mesa/docs/license.rst", licenses / "mesa.txt")
     shutil.copyfile(compiler / "LICENSE.TXT", licenses / "llvm.txt")
+    head = (work / "drm/xf86drm.c").read_text()  # libdrm has its license in its sources
+    (licenses / "libdrm.txt").write_text(head[head.index("/*\n * Copyright"):].split("*/", 1)[0] + "*/\n")
 
 
 def name():
