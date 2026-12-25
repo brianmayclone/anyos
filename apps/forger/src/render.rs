@@ -3,6 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::materials::Reader;
 use crate::weather::Weather;
 use crate::world::World;
 use crate::mesh::{ChunkMesh, Kind, FLOATS_PER_VERTEX};
@@ -152,6 +153,8 @@ pub struct Renderer {
     painted: Vec<u8>,
     dyed: (i32, i32),
     /// With borders on graphics cards, else the same as `atlas_tex`.
+    /// Brings the large pictures while the coarse ones are in use.
+    reader: Option<Reader>,
     terrain_tex: u32,
     normal_tex: u32,
     pub sky_vbo: u32,
@@ -395,6 +398,16 @@ fn texture(width: u32, height: u32, pixels: &[u8], filter: u32) -> u32 {
     ids[0]
 }
 
+/// Materials for graphics cards. The smaller levels keep eight texels per
+/// tile. Below that neighbouring materials would run together.
+fn tiles(w: usize, h: usize, pixels: &[u8], levels: i32) -> u32 {
+    let id = texture(w as u32, h as u32, pixels, gl::GL_LINEAR);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
+    gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, levels);
+    gl::generate_mipmap(gl::GL_TEXTURE_2D);
+    id
+}
+
 pub struct SunDebugInfo {
     pub day_progress: f32,
     pub hour: u32,
@@ -423,7 +436,7 @@ impl Renderer {
         self.raytrace_enabled
     }
 
-    pub fn init() -> Self {
+    pub fn init(atlas: &crate::textures::Atlas, reader: Reader) -> Self {
         // -- Block shader program --
         let for_driver = gl::get_hw_backend();
         let mut post = post::Post::new();
@@ -461,40 +474,19 @@ impl Renderer {
         // If-conversion can sample a disabled shadow branch. Always bind a
         // valid, fully lit depth value, including on the very first frame.
         let white = texture(1, 1, &[255; 4], gl::GL_NEAREST);
-        let atlas = crate::textures::generate_atlas();
         let atlas_w = crate::textures::ATLAS_W as u32;
         let atlas_h = crate::textures::ATLAS_H as u32;
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
         let mut terrain_tex = atlas_tex;
         let normal_tex;
-        let begin = anyos_std::sys::uptime_ms();
         if rich {
-            use crate::textures::{fine_tiles, FINE, HIGH, WIDE};
-            let empty = alloc::vec![0; WIDE * HIGH * 4];
-            let pair = [(); 2].map(|_| texture(WIDE as u32, HIGH as u32, &empty, gl::GL_LINEAR));
-            let side = (FINE + FINE / 4) as i32;
-            for (at, parts) in fine_tiles() {
-                for (id, pixels) in pair.iter().zip(&parts) {
-                    gl::bind_texture(gl::GL_TEXTURE_2D, *id);
-                    gl::tex_sub_image_2d(gl::GL_TEXTURE_2D, 0, at.map(|v| v as i32), [side; 2], gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pixels);
-                }
-            }
+            let [w, h] = crate::textures::store::COARSE_SIZE;
+            let mut pair = [0; 2];
+            reader.coarse(crate::splash::rest, |i, pixels| pair[i] = tiles(w, h, pixels, 3));
             [terrain_tex, normal_tex] = pair;
         } else {
             normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
         }
-        if rich {
-            // Five smaller levels keep eight texels per tile. Below that
-            // neighbouring materials of the atlas would run together.
-            for id in [terrain_tex, normal_tex] {
-                gl::bind_texture(gl::GL_TEXTURE_2D, id);
-                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR_MIPMAP_LINEAR as i32);
-                gl::tex_parameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAX_LEVEL, 5);
-                gl::generate_mipmap(gl::GL_TEXTURE_2D);
-            }
-        }
-
-        anyos_std::println!("forger: textures painted in {} ms", anyos_std::sys::uptime_ms().wrapping_sub(begin));
 
         // -- Sky quad VBO --
         let sky_verts: [f32; 12] = [
@@ -559,6 +551,7 @@ impl Renderer {
 
         Renderer {
             raytrace_enabled: false,
+            reader: rich.then_some(reader),
             post,
             for_driver,
             u_rich,
@@ -575,7 +568,7 @@ impl Renderer {
             sky_program,
             shadow_program,
             atlas_tex,
-            painted: atlas.color,
+            painted: atlas.color.clone(),
             dyed: (-1, -1),
             terrain_tex,
             normal_tex,
@@ -717,6 +710,7 @@ impl Renderer {
         if self.for_driver != gl::get_hw_backend() {
             self.rebuild();
         }
+        self.refine();
 
         self.phases.mark(0);
         if !self.movers.vertices.is_empty() {
@@ -1174,9 +1168,36 @@ impl Renderer {
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
 
+    /// Are the large pictures of the materials still on their way?
+    pub fn refining(&self) -> bool {
+        self.reader.is_some()
+    }
+
+    /// Take over the large pictures of the materials, at most one per frame.
+    pub fn refine(&mut self) {
+        use crate::textures::{store::HEAD, HIGH, WIDE};
+        let Some(reader) = &mut self.reader else { return };
+        let Some((i, file)) = reader.next() else {
+            if reader.done() {
+                self.reader = None;
+            }
+            return;
+        };
+        let begin = anyos_std::sys::uptime_ms();
+        let fresh = tiles(WIDE, HIGH, &file[HEAD..], 5);
+        let place = if i == 0 { &mut self.terrain_tex } else { &mut self.normal_tex };
+        let old = core::mem::replace(place, fresh);
+        gl::delete_textures(&[old]);
+        anyos_std::println!("forger: large picture {} taken over in {} ms", i, anyos_std::sys::uptime_ms().wrapping_sub(begin));
+    }
+
     /// Build all programs and textures again and keep the world.
     fn rebuild(&mut self) {
-        let fresh = Self::init();
+        // An older reader has to come to its end first.
+        self.reader = None;
+        let reader = Reader::start(gl::get_hw_backend());
+        let atlas = reader.small(crate::splash::rest);
+        let fresh = Self::init(&atlas, reader);
         let old = core::mem::replace(self, fresh);
         self.chunk_vbos = old.chunk_vbos;
         self.surface.chunks = old.surface.chunks;
@@ -1484,6 +1505,7 @@ fn compute_sky_colors(sun_elev: f32) -> ([f32; 3], [f32; 3], [f32; 3], [f32; 3],
 // ---------------------------------------------------------------------------
 
 fn compile_program(vs_src: &str, fs_src: &str) -> u32 {
+    crate::splash::tick();
     let vs = gl::create_shader(gl::GL_VERTEX_SHADER);
     gl::shader_source(vs, vs_src);
     gl::compile_shader(vs);

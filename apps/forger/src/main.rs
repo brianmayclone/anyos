@@ -27,10 +27,12 @@ mod life;
 mod net;
 mod session;
 mod sim;
+mod splash;
 mod menu;
 mod demo;
 mod diving;
 mod logo;
+mod materials;
 mod math;
 mod mesh;
 mod noise;
@@ -192,6 +194,8 @@ fn main() {
     let canvas_w = canvas.get_stride();
     let canvas_h = canvas.get_height();
 
+    splash::begin(canvas);
+    splash::stage("Heating the forge", 0.12, 1);
     if !gl::init() {
         anyos_std::println!("forger: FATAL - failed to load libgl.so");
         return;
@@ -220,11 +224,15 @@ fn main() {
     }
     anyos_std::println!("forger: libphysics loaded");
 
-    let mut renderer = Renderer::init();
+    splash::stage("Mixing the materials", 0.8, 24);
+    let reader = materials::Reader::start(gl::get_hw_backend());
+    let atlas = reader.small(splash::rest);
+    let mut renderer = Renderer::init(&atlas, reader);
     renderer.phases.on = fps_log;
 
     let mut preview_world = World::with_land(42, land::NEWEST);
     anyos_std::println!("forger: generating preview chunks...");
+    splash::stage("Laying out the land", 0.7, 26);
     preview_world.load_start();
 
     let keys: Vec<(i32, i32)> = preview_world.chunks.keys().copied().collect();
@@ -234,13 +242,17 @@ fn main() {
         let vc = m.vertex_count;
         total_verts += vc;
         renderer.upload_chunk(*cx, *cz, m);
+        splash::tick();
         if let Some(chunk) = preview_world.chunks.get_mut(&(*cx, *cz)) {
             chunk.dirty = false;
         }
     }
 
-    let atlas = textures::generate_atlas();
-    let menu = menu::Menu::new(&settings, &atlas);
+    splash::linger("Polishing the surfaces", || {
+        renderer.refine();
+        renderer.refining()
+    });
+    let menu = menu::Menu::new(&settings, splash::end());
     let icons = icons::Icons::new(&atlas.color);
     let world_summaries = save::load_world_summaries();
 

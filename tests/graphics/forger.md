@@ -366,8 +366,21 @@ is hard, `--rolling` lets stones loose above a steep slope. Both were watched in
 anyOS over VirGL, the concrete scene also without a 3D card. Mixing and pouring by
 hand and guests in a shared game are not checked yet.
 
-The texture atlas has 16 by 8 places, the fine one for graphics cards 16 by 5: the
-kernel takes at most 35 MB per texture upload.
+The texture atlas has 16 by 8 places, the fine one for graphics cards 16 by 5.
+
+## Start
+
+The build paints all materials once (`tools/forger-textures`) and puts them into
+`Forger.app/textures`, about 75 MB. `materials.rs` reads them in a thread. The game
+begins with tiles of a quarter of the size and takes the large ones over when they
+are there. Every file carries a sum of the sources that painted it. A file that is
+missing, cut off or of other sources is painted in the game instead.
+
+`splash.rs` shows the start picture as soon as the window is there. It goes away
+once the large tiles are in place, after 1.3 seconds at the earliest and about 4 at
+the latest. `forger_guest.py --loading 9` takes pictures of it, which slows the guest
+down, so times come from a run without. The log tells how long every file took and
+when the menu was ready. `forger_visuals` checks files, start picture and sparks.
 
 ## Mist, light under water and heat
 

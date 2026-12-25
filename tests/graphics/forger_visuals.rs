@@ -626,3 +626,63 @@ fn coloured_panes_tell_the_shader_their_colour() {
         assert!(own <= 5, "{own}");
     }
 }
+
+#[test]
+fn finished_pictures_are_the_painted_ones_and_foreign_files_are_refused() {
+    use textures::{fine_tiles, generate_atlas, store};
+    let file = store::pack_small();
+    let (loaded, painted) = (store::small(&file).unwrap(), generate_atlas());
+    assert!(loaded.color == painted.color && loaded.normals == painted.normals);
+    assert!(store::small(&file[..file.len() - 1]).is_none(), "cut off");
+    assert!(store::small(&[]).is_none(), "missing");
+    let mut other = file.clone();
+    other[8] ^= 1;
+    assert!(store::small(&other).is_none(), "painted by other sources");
+
+    let large = store::paint_large();
+    let step = textures::FINE + textures::FINE / 4;
+    for ([x, y], parts) in fine_tiles().step_by(7) {
+        for (whole, part) in large.iter().zip(&parts) {
+            let at = ((y + step - 1) * textures::WIDE + x) * 4;
+            assert!(whole[at..at + step * 4] == part[(step - 1) * step * 4..], "last line at {x} {y}");
+        }
+    }
+}
+
+#[path = "../../apps/forger/src/logo.rs"]
+mod logo;
+#[path = "../../apps/forger/src/splash/scene.rs"]
+mod scene;
+
+#[test]
+fn coarse_tiles_and_logos_survive_their_files() {
+    use textures::store;
+    let flat = [vec![40u8; store::LARGE_BYTES], vec![90u8; store::LARGE_BYTES]];
+    let file = store::pack_coarse(&flat);
+    let both = store::open(&file, store::COARSE_BYTES).unwrap();
+    assert!(both[..store::COARSE_BYTES / 2].iter().all(|&b| b == 40) && both[store::COARSE_BYTES / 2..].iter().all(|&b| b == 90));
+    assert_eq!(store::COARSE_SIZE[0] * store::COARSE_SIZE[1] * 8, store::COARSE_BYTES);
+
+    let logos = logo::both(&textures::generate_atlas());
+    assert!(logo::open(&logo::pack(&logos)).unwrap() == logos);
+    assert!(logo::open(b"FORGTEX1").is_none());
+}
+
+#[test]
+fn the_start_picture_fits_every_window_and_leaves_the_logo_dark_ground() {
+    for (w, h) in [(1, 1), (320, 200), (800, 600), (1920, 1080), (600, 900)] {
+        let picture = scene::paint(w, h);
+        assert_eq!(picture.len(), w * h);
+        assert!(picture.iter().all(|p| p >> 24 == 255));
+    }
+    let picture = scene::paint(800, 600);
+    let light = |y: usize| (0..800).map(|x| picture[y * 800 + x]).map(|p| (p >> 16 & 255) + (p >> 8 & 255) + (p & 255)).sum::<u32>() / 800;
+    assert!(light(200) < 160, "behind the logo {}", light(200));
+    assert!(light(440) > light(60) * 2, "the valley glows");
+    for i in 0..scene::SPARKS {
+        for t in 0..200 {
+            let s = scene::spark(i, t as f32 * 0.1);
+            assert!((0.0..=1.0).contains(&s.light) && s.x.is_finite() && s.y < 1.0 && s.size > 0);
+        }
+    }
+}

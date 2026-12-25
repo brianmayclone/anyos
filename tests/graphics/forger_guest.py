@@ -46,6 +46,8 @@ def main():
     cli.add_argument("--seconds", type=int, default=6, help="play time per view")
     cli.add_argument("--audio", action="store_true", help="record what the guest plays as sound.wav")
     cli.add_argument("--series", type=int, default=0, help="take this many pictures instead of three views")
+    cli.add_argument("--loading", type=int, default=0,
+                     help="so many pictures right after the start; they slow the guest down, so do not measure then")
     cli.add_argument("--menus", action="store_true", help="also show pause, settings and the start page")
     cli.add_argument("--app", help="only open this program and take a picture, to check other users of libgl")
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
@@ -128,6 +130,9 @@ def main():
                 # A busy host sometimes doubles a key. Then type again.
                 for _ in range(3):
                     guest.enter("/Applications/Forger.app " + args.options)
+                    for i in range(args.loading):
+                        picture(f"loading{i}")
+                        time.sleep(0.2)
                     seen = guest.wait(FPS.pattern + rb"|EXCEPTION:|Thread Crash Report|PANIC: |"
                                       rb"ermission denied|not found: /App|sys_spawn: FAILED", 45)
                     if b"FAILED" not in seen and b"not found" not in seen:

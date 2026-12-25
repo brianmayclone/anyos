@@ -18,4 +18,9 @@ release=x86_64-anyos-user/release
 "$tools/anyld" -q -o "$out/libanyui.so" -e libs/libanyui/exports.def "build/check/libanyui/$release/liblibanyui.a" >&2
 "$tools/anyld" -q -o "$out/virgl.drv" -e drivers/gpu/virgl/exports.def "build/check/virgl/$release/libvirgl.a" >&2
 "$tools/anyelf" bin "build/check/forger/$release/forger.elf" "$out/Forger" >&2
+nice -n 10 rustc --edition 2021 -O -Awarnings -o "$out/forger-textures" tools/forger-textures/main.rs >&2
+"$out/forger-textures" "$out/textures" >&2
+for name in logo materials coarse colors slopes; do
+    printf '%s ' "--put $out/textures/$name.tex /Applications/Forger.app/textures/$name.tex"
+done
 echo "--put $out/Forger /Applications/Forger.app/Forger --put $out/libgl.so /Libraries/libgl.so --put $out/libanyui.so /Libraries/libanyui.so --put $out/virgl.drv /System/Drivers/gpu/virgl.drv"

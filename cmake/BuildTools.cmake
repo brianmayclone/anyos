@@ -111,6 +111,38 @@ add_custom_command(
   COMMENT "Building buildsystem tool: mkmanifest"
 )
 
+# forger-textures — paints the materials of Forger, so the game only loads them
+get_filename_component(_CARGO_DIR "${CARGO_EXECUTABLE}" DIRECTORY)
+find_program(RUSTC_EXECUTABLE rustc HINTS "${_CARGO_DIR}" "$ENV{HOME}/.cargo/bin" REQUIRED)
+set(FORGER_TEXTURES_DIR "${CMAKE_BINARY_DIR}/forger/textures")
+set(_FORGER_TEXTURES_TOOL "${CMAKE_BINARY_DIR}/buildsystem/forger-textures${CMAKE_EXECUTABLE_SUFFIX}")
+set(_FORGER_SRC "${CMAKE_SOURCE_DIR}/apps/forger/src")
+set(FORGER_TEXTURES
+  "${FORGER_TEXTURES_DIR}/logo.tex"
+  "${FORGER_TEXTURES_DIR}/materials.tex"
+  "${FORGER_TEXTURES_DIR}/coarse.tex"
+  "${FORGER_TEXTURES_DIR}/colors.tex"
+  "${FORGER_TEXTURES_DIR}/slopes.tex"
+)
+add_custom_command(
+  OUTPUT ${FORGER_TEXTURES}
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/buildsystem"
+  COMMAND ${RUSTC_EXECUTABLE} --edition 2021 -O -Awarnings
+    -o "${_FORGER_TEXTURES_TOOL}" "${CMAKE_SOURCE_DIR}/tools/forger-textures/main.rs"
+  COMMAND "${_FORGER_TEXTURES_TOOL}" "${FORGER_TEXTURES_DIR}"
+  DEPENDS
+    "${CMAKE_SOURCE_DIR}/tools/forger-textures/main.rs"
+    "${_FORGER_SRC}/block.rs"
+    "${_FORGER_SRC}/math.rs"
+    "${_FORGER_SRC}/logo.rs"
+    "${_FORGER_SRC}/textures.rs"
+    "${_FORGER_SRC}/textures/fine.rs"
+    "${_FORGER_SRC}/textures/store.rs"
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+  COMMENT "Painting the materials of Forger"
+  VERBATIM
+)
+
 # Target to build all buildsystem tools
 add_custom_target(buildsystem-tools
   DEPENDS ${ANYELF_EXECUTABLE} ${MKIMAGE_EXECUTABLE} ${ANYLD_EXECUTABLE} ${MKAPPBUNDLE_EXECUTABLE}

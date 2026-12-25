@@ -57,8 +57,8 @@ enum Action {
 }
 
 impl Menu {
-    pub fn new(settings: &GameSettings, atlas: &crate::textures::Atlas) -> Self {
-        Self { logo: logo::draw(atlas, 1), player_name: settings.name(), ..Self::default() }
+    pub fn new(settings: &GameSettings, logo: Vec<u32>) -> Self {
+        Self { logo, player_name: settings.name(), ..Self::default() }
     }
 
     pub fn key(&mut self, key: u32, ch: u32) {

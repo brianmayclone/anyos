@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 #[path = "textures/fine.rs"]
 mod fine;
+#[path = "textures/store.rs"]
+pub mod store;
 
 // The shaders of land and reflections know this grid too.
 pub const TEX_SIZE: usize = 64;

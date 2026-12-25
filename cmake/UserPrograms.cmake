@@ -580,6 +580,12 @@ function(add_app_bundle NAME SRC_DIR DISPLAY_NAME APP_DIR)
     list(APPEND _BUNDLE_ARGS -r "${SRC_DIR}/build.conf")
     list(APPEND _BUNDLE_DEPS "${SRC_DIR}/build.conf")
   endif()
+  # Resources made by the build: <name>_RESOURCES are files or folders for the
+  # bundle, <name>_RESOURCE_DEPS the files they consist of.
+  foreach(_RES ${${NAME}_RESOURCES})
+    list(APPEND _BUNDLE_ARGS -r "${_RES}")
+  endforeach()
+  list(APPEND _BUNDLE_DEPS ${${NAME}_RESOURCE_DEPS})
   add_custom_command(
     OUTPUT "${APP_DIR}/${DISPLAY_NAME}"
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${APP_DIR}"
@@ -1410,6 +1416,8 @@ add_app(ftp-settings ${CMAKE_SOURCE_DIR}/apps/ftp-settings "FTP Settings")
 add_app(mousetest   ${CMAKE_SOURCE_DIR}/apps/mousetest     "Mouse Test")
 add_app(anybench    ${CMAKE_SOURCE_DIR}/apps/anybench      "anyBench")
 add_app(gldemo      ${CMAKE_SOURCE_DIR}/apps/gldemo        "GL Demo")
+set(forger_RESOURCES "${FORGER_TEXTURES_DIR}")
+set(forger_RESOURCE_DEPS ${FORGER_TEXTURES})
 add_app(forger      ${CMAKE_SOURCE_DIR}/apps/forger        "Forger")
 add_app(iconview    ${CMAKE_SOURCE_DIR}/apps/iconview      "Icon Browser")
 add_app(store       ${CMAKE_SOURCE_DIR}/apps/store         "App Store")

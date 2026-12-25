@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use crate::textures::{self, Atlas, Face};
+use crate::textures::{self, store, Atlas, Face};
 use crate::{block, math};
 
 const LETTERS: [[u8; 7]; 6] = [
@@ -122,4 +122,22 @@ pub fn draw(atlas: &Atlas, scale: u32) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The finished logo in both sizes, painted by the build.
+pub const FILE: &str = "logo.tex";
+const POINTS: usize = (WIDTH * HEIGHT) as usize;
+
+pub fn both(atlas: &Atlas) -> [Vec<u32>; 2] {
+    [draw(atlas, 1), draw(atlas, 2)]
+}
+
+pub fn pack(logos: &[Vec<u32>; 2]) -> Vec<u8> {
+    let [small, large] = logos.each_ref().map(|l| l.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<u8>>());
+    store::pack(&[&small, &large])
+}
+
+pub fn open(file: &[u8]) -> Option<[Vec<u32>; 2]> {
+    let (small, large) = store::open(file, POINTS * 5 * 4)?.split_at(POINTS * 4);
+    Some([small, large].map(|l| l.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect()))
 }
