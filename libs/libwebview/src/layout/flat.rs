@@ -63,6 +63,30 @@ impl Slots {
         self.assigned.get(&id).copied().or(dom.nodes.get(id)?.parent)
     }
 
+    /// The node that styles are inherited from. Shadow roots have no style, so
+    /// it is the host for what stands directly in one.
+    pub fn style_parent(&self, dom: &Dom, id: NodeId) -> Option<NodeId> {
+        let parent = self.parent(dom, id)?;
+        if dom.is_shadow_root(parent) { dom.nodes[parent].parent } else { Some(parent) }
+    }
+
+    /// Like `parent`, for a single node without the slots of the document.
+    pub fn parent_of(dom: &Dom, id: NodeId) -> Option<NodeId> {
+        let host = dom.nodes.get(id)?.parent?;
+        let Some(&root) = dom.nodes[host].children.iter().find(|&&child| dom.is_shadow_root(child)).filter(|&&root| root != id) else {
+            return Some(host);
+        };
+        let name = dom.attr(id, "slot").unwrap_or("");
+        let mut pending = alloc::vec![root];
+        while let Some(node) = pending.pop() {
+            if dom.raw_tag_name(node) == Some("slot") && dom.attr(node, "name").unwrap_or("") == name {
+                return Some(node);
+            }
+            pending.extend(dom.nodes[node].children.iter().rev().filter(|&&child| !dom.is_shadow_root(child)));
+        }
+        Some(host)
+    }
+
     pub fn slot(&self, id: NodeId) -> Option<NodeId> {
         self.assigned.get(&id).copied()
     }

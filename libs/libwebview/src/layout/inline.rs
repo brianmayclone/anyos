@@ -148,6 +148,12 @@ fn push_generated_fragment(
     });
 }
 
+/// The margin, border and padding at an end of an inline element. Spaces
+/// collapse across them (CSS Text 3, section 4.1.1).
+fn is_edge(piece: &LayoutBox) -> bool {
+    piece.node_id.is_none() && piece.text.is_none() && piece.height == 0 && matches!(piece.box_type, BoxType::Inline)
+}
+
 /// Represents a single inline fragment before line-breaking.
 struct InlineFragment {
     width: i32,
@@ -775,7 +781,7 @@ pub fn layout_inline_content_with_pseudo(
         // of a line. This keeps line layout aligned with CSS whitespace
         // collapsing and prevents shrink-to-fit width mismatches.
         if is_collapsible_space
-            && line.children.iter().rev().find(|child| !child.is_out_of_flow)
+            && line.children.iter().rev().find(|child| !child.is_out_of_flow && !is_edge(child))
                 .is_none_or(|child| child.text.as_deref() == Some(" "))
         {
             continue;

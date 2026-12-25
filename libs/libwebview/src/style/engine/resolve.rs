@@ -268,7 +268,7 @@ fn resolve_styles_prepared_impl(
             }
             active_containers.pop();
         }
-        let parent = slots.parent(dom, id).filter(|&parent| parent < resolved_count);
+        let parent = slots.style_parent(dom, id).filter(|&parent| parent < resolved_count);
         if let (Some(plan), Some(old)) = (plan.as_mut(), reuse.as_ref()) {
             plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
                 // Every rem length refers to the root element.

@@ -422,3 +422,24 @@ fn windows_have_their_older_names_and_documents_can_be_copied() {
     assert!(out.contains("D denied x"), "{out}");
     assert!(out.contains("E denied"), "{out}");
 }
+
+#[test]
+fn shadow_trees_inherit_from_their_host_and_slots_decide_the_box() {
+    let out = run(r#"
+        document.body.innerHTML = '<x-k id=k style="display:flex"><u id=u>u</u></x-k>';
+        k.attachShadow({ mode: 'open' }).innerHTML =
+            '<style>.b { display: var(--none, inherit) } .c { display: block }</style><div class=b><div class=c><slot></slot></div></div>';
+        console.log('A', getComputedStyle(k.shadowRoot.querySelector('.b')).display, getComputedStyle(u).display);
+    "#);
+    assert!(out.contains("A flex inline"), "{out}");
+}
+
+#[test]
+fn spaces_after_the_margin_at_the_start_of_a_line_collapse() {
+    let out = run(r#"
+        document.body.style.margin = 0;
+        document.body.innerHTML = '<div style="display:flex"><div id=box><span style="margin-left:50px"> <b id=b style="display:inline-block;width:30px;height:30px"></b> </span></div></div>';
+        console.log('A', box.getBoundingClientRect().width, b.getBoundingClientRect().left);
+    "#);
+    assert!(out.contains("A 80 50"), "{out}");
+}

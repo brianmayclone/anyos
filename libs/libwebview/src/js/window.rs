@@ -1682,9 +1682,10 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let geometry = &bridge.geometry;
             let mut display = geometry.displays.get(id).copied()?;
             let parent = bridge.with_layout_dom(|dom| {
-                let mut parent = dom.nodes.get(id)?.parent;
+                use crate::layout::flat::Slots;
+                let mut parent = Slots::parent_of(dom, id);
                 while let Some(above) = parent.filter(|&above| geometry.displays.get(above) == Some(&Display::Contents)) {
-                    parent = dom.nodes[above].parent;
+                    parent = Slots::parent_of(dom, above);
                 }
                 Some(parent)
             })?;
