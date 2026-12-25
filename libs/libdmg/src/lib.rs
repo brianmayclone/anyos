@@ -2,7 +2,7 @@
 //!
 //! A [`Source`] supplies bytes. [`udif::Image`] unpacks a `.dmg`, [`open`]
 //! finds the file system in it and returns its [`Volume`]. [`pkg::open`] does the
-//! same for an installer package. Images are
+//! same for an installer package, [`archive::open`] for ZIP and TAR. Images are
 //! untrusted: every offset is checked, tables and depths are bounded, and
 //! there is no unsafe code.
 #![cfg_attr(not(feature = "host"), no_std)]
@@ -10,12 +10,14 @@
 extern crate alloc;
 
 pub mod apfs;
+pub mod archive;
 pub mod codec;
 mod decmpfs;
 pub mod hfs;
 pub mod pkg;
 pub mod plist;
 pub mod read;
+mod tree;
 pub mod udif;
 pub mod volume;
 pub mod xar;

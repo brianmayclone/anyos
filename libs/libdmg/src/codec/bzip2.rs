@@ -124,9 +124,20 @@ const fn crc_table() -> [u32; 256] {
 }
 static CRC: [u32; 256] = crc_table();
 
+/// Parallel compressors write several streams, one behind the other.
 pub fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    loop {
+        at += stream(&data[at..], &mut out, limit)?;
+        if !data[at..].starts_with(b"BZh") {
+            return Ok(out);
+        }
+    }
+}
+
+/// Appends one stream and returns its length.
+fn stream(data: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<usize> {
     let mut bits = Bits { data, at: 0, hold: 0, count: 0 };
-    let mut out = Vec::new();
     if bits.take(24)? != 0x425a68 {
         return Err(BAD);
     }
@@ -141,14 +152,14 @@ pub fn decode(data: &[u8], limit: usize) -> Result<Vec<u8>> {
         match magic {
             0x314159265359 => {
                 let start = out.len();
-                block(&mut bits, level as usize * 100_000, &mut out, limit)?;
+                block(&mut bits, level as usize * 100_000, out, limit)?;
                 let sum = !out[start..].iter().fold(!0u32, |c, &b| c << 8 ^ CRC[(c >> 24) as usize ^ b as usize]);
                 if sum != crc {
                     return Err(Error::Damaged("bzip2 checksum"));
                 }
                 total = total.rotate_left(1) ^ crc;
             }
-            0x177245385090 if total == crc => return Ok(out),
+            0x177245385090 if total == crc => return Ok(bits.at - bits.count as usize / 8),
             _ => return Err(BAD),
         }
     }

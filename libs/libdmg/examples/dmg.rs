@@ -28,6 +28,8 @@ fn main() {
         let package = libdmg::pkg::open(&archive, Vec::new(), &mut |_| Ok(())).unwrap_or_else(|e| panic!("{e}"));
         println!("signed {} scripts {}", archive.signature.is_some(), package.scripts);
         package.volume
+    } else if libdmg::archive::is(&*open()) {
+        libdmg::archive::open(&*open(), Vec::new(), &mut |_| Ok(())).unwrap_or_else(|e| panic!("{e}"))
     } else {
         libdmg::open(open()).unwrap_or_else(|e| panic!("{e}"))
     };

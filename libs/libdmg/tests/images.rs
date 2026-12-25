@@ -29,6 +29,7 @@ impl Random {
 fn decoders() {
     let text = sample();
     assert_eq!(bzip2::decode(BZIP2, text.len()).unwrap(), text);
+    assert_eq!(bzip2::decode(&[BZIP2, BZIP2].concat(), 2 * text.len()).unwrap(), [text.clone(), text.clone()].concat());
     assert_eq!(xz(XZ, text.len()).unwrap(), text);
     assert!(bzip2::decode(BZIP2, text.len() - 1).is_err() && xz(XZ, text.len() - 1).is_err());
     // Three literals, a short and a long match.

@@ -29,3 +29,6 @@ required-features = ["host"]
 [[test]]
 name = "packages"
 required-features = ["host"]
+[[test]]
+name = "archives"
+required-features = ["host"]

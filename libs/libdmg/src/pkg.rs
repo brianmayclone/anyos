@@ -4,8 +4,9 @@
 //! tells that there are some.
 use crate::codec::{bzip2, xz};
 use crate::read::{be64, load, Error, Result, Source};
-use crate::volume::{node, Data, Extent, Kind, Record, Volume, MAX_RECORDS};
-use crate::xar::{Archive, Entry};
+use crate::tree::{parts, Tree};
+use crate::volume::{Data, Extent, Kind, Volume};
+use crate::xar::Archive;
 use crate::xml;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec, vec::Vec};
 use libzip::gzip::GzipReader;
@@ -34,7 +35,7 @@ const BAD: Error = Error::Damaged("files of the package");
 
 /// `step` hears how many bytes were read, twice for each, and may end it.
 pub fn open<S: Scratch + 'static>(archive: &Archive, mut scratch: S, step: &mut dyn FnMut(u64) -> Result<()>) -> Result<Package> {
-    let mut tree = Tree { records: Vec::new(), known: BTreeMap::new() };
+    let mut tree = Tree::default();
     let mut scripts = false;
     let mut parts = 0;
     for info in archive.entries.iter().filter(|e| e.path == "PackageInfo" || e.path.ends_with("/PackageInfo")) {
@@ -45,7 +46,7 @@ pub fn open<S: Scratch + 'static>(archive: &Archive, mut scratch: S, step: &mut 
         let Some(payload) = archive.find(&format!("{folder}Payload")) else { continue };
         archive.verify(payload, step)?;
         let start = scratch.len();
-        unpack(archive, payload, &mut scratch, step)?;
+        unpack(&archive.plain(payload)?, &mut scratch, step)?;
         tree.cpio(&scratch, start, head.attribute("install-location").unwrap_or("/"))?;
     }
     if parts == 0 {
@@ -54,8 +55,8 @@ pub fn open<S: Scratch + 'static>(archive: &Archive, mut scratch: S, step: &mut 
     Ok(Package { volume: Volume::build(String::new(), Box::new(scratch), 0, tree.records)?, scripts })
 }
 
-fn unpack(archive: &Archive, payload: &Entry, out: &mut dyn Scratch, step: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
-    let data = archive.plain(payload)?;
+/// Appends the content of a compressed file to `out`.
+pub(crate) fn unpack(data: &dyn Source, out: &mut dyn Scratch, step: &mut dyn FnMut(u64) -> Result<()>) -> Result<()> {
     let mut magic = [0; 6];
     if data.len() < 6 {
         return if data.is_empty() { Ok(()) } else { Err(BAD) };
@@ -65,12 +66,12 @@ fn unpack(archive: &Archive, payload: &Entry, out: &mut dyn Scratch, step: &mut 
         // Chunks with their unpacked and packed size, each compressed on its own.
         let mut at = 12;
         while at < data.len() {
-            let head = load(&data, at, 16, 16)?;
+            let head = load(data, at, 16, 16)?;
             let (size, len) = (be64(&head, 0)?, be64(&head, 8)?);
             if size > CHUNK as u64 {
                 return Err(BAD);
             }
-            let chunk = load(&data, at + 16, len, CHUNK as u64)?;
+            let chunk = load(data, at + 16, len, CHUNK as u64)?;
             if chunk.starts_with(b"\xfd7zXZ\0") { out.append(&xz(&chunk, size as usize)?)? } else { out.append(&chunk)? }
             at += 16 + len;
             step(16 + len)?;
@@ -79,7 +80,7 @@ fn unpack(archive: &Archive, payload: &Entry, out: &mut dyn Scratch, step: &mut 
         if data.len() > PACKED {
             return Err(Error::Unsupported("a package of this size"));
         }
-        let packed = load(&data, 0, data.len(), PACKED)?;
+        let packed = load(data, 0, data.len(), PACKED)?;
         let mut reader = GzipReader::new(&packed).ok_or(BAD)?;
         loop {
             let piece = reader.take(1 << 20).ok_or(BAD)?;
@@ -91,13 +92,13 @@ fn unpack(archive: &Archive, payload: &Entry, out: &mut dyn Scratch, step: &mut 
         }
         step(data.len())?;
     } else if magic.starts_with(b"BZh") {
-        out.append(&bzip2::decode(&load(&data, 0, data.len(), CHUNK as u64)?, 2 * CHUNK)?)?;
+        out.append(&bzip2::decode(&load(data, 0, data.len(), CHUNK as u64)?, 2 * CHUNK)?)?;
         step(data.len())?;
     } else if magic.starts_with(b"07070") {
         let mut at = 0;
         while at < data.len() {
             let n = (data.len() - at).min(1 << 20);
-            out.append(&load(&data, at, n, n)?)?;
+            out.append(&load(data, at, n, n)?)?;
             at += n;
             step(n)?;
         }
@@ -109,50 +110,7 @@ fn unpack(archive: &Archive, payload: &Entry, out: &mut dyn Scratch, step: &mut 
     Ok(())
 }
 
-struct Tree {
-    records: Vec<Record>,
-    /// Number of the record plus one, by path. The top folder has the number 0.
-    known: BTreeMap<String, u64>,
-}
-
-/// Parts of a path without empty ones and dots.
-fn parts(path: &str) -> Result<Vec<&str>> {
-    let list: Vec<&str> = path.split('/').filter(|p| !matches!(*p, "" | ".")).collect();
-    if list.contains(&"..") || list.len() > 128 { Err(BAD) } else { Ok(list) }
-}
-
 impl Tree {
-    /// Adds an entry, and the folders above that no part of the package has named.
-    fn put(&mut self, path: &[&str], kind: Kind) -> Result<Option<usize>> {
-        let (mut parent, mut name) = (0, String::new());
-        for (depth, part) in path.iter().enumerate() {
-            if depth != 0 {
-                name.push('/');
-            }
-            name.push_str(part);
-            let last = depth + 1 == path.len();
-            let kind = if last { kind } else { Kind::Folder };
-            if let Some(&id) = self.known.get(&name) {
-                let old = &mut self.records[id as usize - 1].node;
-                if last && kind != Kind::Folder && old.kind != Kind::Folder {
-                    // A later part replaces the file of an earlier one.
-                    *old = node((*part).into(), kind);
-                } else if old.kind != kind {
-                    return Err(Error::Damaged("a file in place of a folder"));
-                }
-                parent = id;
-                continue;
-            }
-            if self.records.len() >= MAX_RECORDS {
-                return Err(Error::Damaged("too many files"));
-            }
-            self.records.push(Record { parent, id: self.records.len() as u64 + 1, node: node((*part).into(), kind) });
-            parent = self.records.len() as u64;
-            self.known.insert(name.clone(), parent);
-        }
-        Ok((parent as usize).checked_sub(1))
-    }
-
     /// Reads the list of files that begins at `at`, for a folder `place`.
     fn cpio(&mut self, data: &dyn Source, mut at: u64, place: &str) -> Result<()> {
         let place = parts(place)?;
