@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Bitmaps on a graphics object, stretched, turned and with changed colors.
-#include "image.h"
+#include "emfplus.h"
 
 typedef struct {
     const Bitmap *image;
@@ -78,6 +78,8 @@ static int draw(Graphics *g, const Bitmap *b, const PointF *to, RectF from, int 
         from = (RectF){from.x * k, from.y * k, from.w * k, from.h * k};
     }
     if (!from.w || !from.h) return GP_INVALID;
+    if (GP_META(g)) return gp_meta_image(g, b, to, from, attributes);
+    if (!b->pixels) return GP_UNSUPPORTED; // a metafile
     Matrix m = gp_to_device(g), place = gp_from_points(&from, to);
     m = gp_multiply(&place, &m);
     Source s = {.image = b, .adjust = gp_adjustment(attributes), .attributes = attributes, .back = m};
@@ -166,7 +168,7 @@ int WIN(GdipDrawImagePointsI, 16) GdipDrawImagePointsI(Graphics *g, const Bitmap
 
 // Textures
 static int texture(const Bitmap *b, RectF r, int wrap, const ImageAttributes *a, Brush **out) {
-    if (!b || b->locked) return b ? GP_BUSY : GP_INVALID;
+    if (!b || !b->pixels || b->locked) return b && b->pixels ? GP_BUSY : GP_INVALID;
     int x = (int)r.x, y = (int)r.y, w = (int)r.w, h = (int)r.h;
     if (x < 0 || y < 0 || w <= 0 || h <= 0 || x > b->width - w || y > b->height - h) return GP_INVALID;
     int status = gp_texture(b->pixels + (ptrdiff_t)y * b->pitch + x, w, h, b->pitch, b->rgb, wrap, out);

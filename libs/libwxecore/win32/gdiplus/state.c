@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The state of graphics objects: world, page, clip, and its stack.
-#include "graphics.h"
+#include "emfplus.h"
 
 void gp_state_init(State *s) {
     *s = (State){.world = gp_identity(), .base = gp_identity(), .page_scale = 1, .page_unit = 1, .contrast = 4, .smoothing = 3, .interpolation = 3};
@@ -68,7 +68,7 @@ int gp_clip_mask(const Graphics *g, Span *area, u8 **mask) {
 int WIN(GdipSetWorldTransform, 8) GdipSetWorldTransform(Graphics *g, const Matrix *m) {
     int status = m ? gp_usable(g) : GP_INVALID;
     if (!status) g->state.world = *m;
-    return status;
+    return status || !GP_META(g) ? status : gp_meta_world(g);
 }
 int WIN(GdipGetWorldTransform, 8) GdipGetWorldTransform(const Graphics *g, Matrix *out) {
     int status = out ? gp_usable(g) : GP_INVALID;
@@ -78,11 +78,12 @@ int WIN(GdipGetWorldTransform, 8) GdipGetWorldTransform(const Graphics *g, Matri
 int WIN(GdipResetWorldTransform, 4) GdipResetWorldTransform(Graphics *g) {
     int status = gp_usable(g);
     if (!status) g->state.world = gp_identity();
-    return status;
+    return status || !GP_META(g) ? status : gp_meta_state(g, PLUS_RESET_WORLD, 0, NULL, 0);
 }
 int WIN(GdipMultiplyWorldTransform, 12) GdipMultiplyWorldTransform(Graphics *g, const Matrix *m, int order) {
     int status = gp_usable(g);
-    return status ? status : gp_matrix_change(&g->state.world, m, order);
+    if (!status) status = gp_matrix_change(&g->state.world, m, order);
+    return status || !GP_META(g) ? status : gp_meta_world(g);
 }
 int WIN(GdipTranslateWorldTransform, 16) GdipTranslateWorldTransform(Graphics *g, float x, float y, int order) {
     Matrix m = {{1, 0, 0, 1, x, y}};
@@ -100,7 +101,7 @@ int WIN(GdipSetPageScale, 8) GdipSetPageScale(Graphics *g, float scale) {
     if (!(scale > 0 && scale <= 1e9f)) return GP_INVALID;
     int status = gp_usable(g);
     if (!status) g->state.page_scale = scale;
-    return status;
+    return status || !GP_META(g) ? status : gp_meta_page(g);
 }
 int WIN(GdipGetPageScale, 8) GdipGetPageScale(const Graphics *g, float *out) {
     int status = out ? gp_usable(g) : GP_INVALID;
@@ -110,14 +111,14 @@ int WIN(GdipGetPageScale, 8) GdipGetPageScale(const Graphics *g, float *out) {
 int WIN(GdipResetPageTransform, 4) GdipResetPageTransform(Graphics *g) {
     int status = gp_usable(g);
     if (!status) g->state.page_scale = 1, g->state.page_unit = 1;
-    return status;
+    return status || !GP_META(g) ? status : gp_meta_page(g);
 }
-#define STATE_VALUE(Name, type, field, test) \
+#define STATE_VALUE(Name, type, field, test, stored) \
     int WIN(GdipSet##Name, 8) GdipSet##Name(Graphics *g, type value) { \
         if (!g || !(test)) return GP_INVALID; \
         if (g->borrowed) return GP_BUSY; \
         g->state.field = value; \
-        return GP_OK; \
+        return GP_META(g) ? stored : GP_OK; \
     } \
     int WIN(GdipGet##Name, 8) GdipGet##Name(const Graphics *g, type *out) { \
         if (!g || !out) return GP_INVALID; \
@@ -125,19 +126,19 @@ int WIN(GdipResetPageTransform, 4) GdipResetPageTransform(Graphics *g) {
         *out = g->state.field; \
         return GP_OK; \
     }
-STATE_VALUE(PixelOffsetMode, int, pixel_offset, value >= 0 && value <= 4)
-STATE_VALUE(TextContrast, int, contrast, value >= 0 && value <= 12)
-STATE_VALUE(SmoothingMode, int, smoothing, value >= 0 && value <= 5)
-STATE_VALUE(InterpolationMode, int, interpolation, value >= 0 && value <= 7)
-STATE_VALUE(CompositingMode, int, compositing, value >= 0 && value <= 1)
-STATE_VALUE(CompositingQuality, int, quality, value >= 0 && value <= 4)
-STATE_VALUE(TextRenderingHint, int, text_hint, value >= 0 && value <= 5)
-STATE_VALUE(PageUnit, int, page_unit, value >= 1 && value <= 6)
+STATE_VALUE(PixelOffsetMode, int, pixel_offset, value >= 0 && value <= 4, gp_meta_state(g, PLUS_PIXEL_OFFSET, value, NULL, 0))
+STATE_VALUE(TextContrast, int, contrast, value >= 0 && value <= 12, gp_meta_state(g, PLUS_CONTRAST, value, NULL, 0))
+STATE_VALUE(SmoothingMode, int, smoothing, value >= 0 && value <= 5, gp_meta_state(g, PLUS_SMOOTHING, value << 1 | (value == 2 || value > 3), NULL, 0))
+STATE_VALUE(InterpolationMode, int, interpolation, value >= 0 && value <= 7, gp_meta_state(g, PLUS_INTERPOLATION, value, NULL, 0))
+STATE_VALUE(CompositingMode, int, compositing, value >= 0 && value <= 1, gp_meta_state(g, PLUS_COMPOSITING, value, NULL, 0))
+STATE_VALUE(CompositingQuality, int, quality, value >= 0 && value <= 4, gp_meta_state(g, PLUS_QUALITY, value, NULL, 0))
+STATE_VALUE(TextRenderingHint, int, text_hint, value >= 0 && value <= 5, gp_meta_state(g, PLUS_TEXT_HINT, value, NULL, 0))
+STATE_VALUE(PageUnit, int, page_unit, value >= 1 && value <= 6, gp_meta_page(g))
 #undef STATE_VALUE
 int WIN(GdipSetRenderingOrigin, 12) GdipSetRenderingOrigin(Graphics *g, int x, int y) {
     int status = gp_usable(g);
     if (!status) g->state.origin = (PointI){x, y};
-    return status;
+    return status || !GP_META(g) ? status : gp_meta_state(g, PLUS_ORIGIN, 0, &g->state.origin, 8);
 }
 int WIN(GdipGetRenderingOrigin, 12) GdipGetRenderingOrigin(const Graphics *g, int *x, int *y) {
     int status = x && y ? gp_usable(g) : GP_INVALID;
@@ -165,8 +166,11 @@ static int push(Graphics *g, unsigned *id) {
     *id = copy->id;
     return GP_OK;
 }
-int WIN(GdipSaveGraphics, 8) GdipSaveGraphics(Graphics *g, unsigned *id) { return push(g, id); }
-int WIN(GdipRestoreGraphics, 8) GdipRestoreGraphics(Graphics *g, unsigned id) {
+int WIN(GdipSaveGraphics, 8) GdipSaveGraphics(Graphics *g, unsigned *id) {
+    int status = push(g, id);
+    return status || !GP_META(g) ? status : gp_meta_state(g, PLUS_SAVE, 0, id, 4);
+}
+static int restore(Graphics *g, unsigned id, int record) {
     int status = gp_usable(g);
     if (status) return status;
     const State *found = g->state.below;
@@ -179,9 +183,10 @@ int WIN(GdipRestoreGraphics, 8) GdipRestoreGraphics(Graphics *g, unsigned id) {
         g->state = *top; // takes over the clip and the rest of the stack
         free(top);
     }
-    return GP_OK;
+    return GP_META(g) ? gp_meta_state(g, record, 0, &id, 4) : GP_OK;
 }
-int WIN(GdipBeginContainer2, 8) GdipBeginContainer2(Graphics *g, unsigned *id) {
+int WIN(GdipRestoreGraphics, 8) GdipRestoreGraphics(Graphics *g, unsigned id) { return restore(g, id, PLUS_RESTORE); }
+static int begin(Graphics *g, unsigned *id) {
     int status = push(g, id);
     if (status) return status;
     // The container starts anew, on top of what was in force.
@@ -192,15 +197,20 @@ int WIN(GdipBeginContainer2, 8) GdipBeginContainer2(Graphics *g, unsigned *id) {
     s->page_scale = 1, s->page_unit = 1;
     return GP_OK;
 }
+int WIN(GdipBeginContainer2, 8) GdipBeginContainer2(Graphics *g, unsigned *id) {
+    int status = begin(g, id);
+    return status || !GP_META(g) ? status : gp_meta_state(g, PLUS_BEGIN_PLAIN, 0, id, 4);
+}
 int WIN(GdipBeginContainer, 20)
 GdipBeginContainer(Graphics *g, const RectF *to, const RectF *from, int unit, unsigned *id) {
     if (!to || !from || !(from->w != 0) || !(from->h != 0) || unit < 2 || unit > 6) return GP_INVALID;
-    int status = GdipBeginContainer2(g, id);
+    int status = begin(g, id);
     if (status) return status;
     float k = gp_unit_scale(g, unit), x = to->w / (from->w * k), y = to->h / (from->h * k);
     Matrix place = {{x, 0, 0, y, to->x - from->x * k * x, to->y - from->y * k * y}};
     g->state.base = gp_multiply(&place, &g->state.base);
-    return GP_OK;
+    struct { RectF to, from; unsigned id; } data = {*to, *from, *id};
+    return GP_META(g) ? gp_meta_state(g, PLUS_BEGIN, unit, &data, sizeof data) : GP_OK;
 }
 int WIN(GdipBeginContainerI, 20)
 GdipBeginContainerI(Graphics *g, const int *a, const int *b, int unit, unsigned *id) {
@@ -208,11 +218,12 @@ GdipBeginContainerI(Graphics *g, const int *a, const int *b, int unit, unsigned 
     RectF to = {(float)a[0], (float)a[1], (float)a[2], (float)a[3]}, from = {(float)b[0], (float)b[1], (float)b[2], (float)b[3]};
     return GdipBeginContainer(g, &to, &from, unit, id);
 }
-int WIN(GdipEndContainer, 8) GdipEndContainer(Graphics *g, unsigned id) { return GdipRestoreGraphics(g, id); }
+int WIN(GdipEndContainer, 8) GdipEndContainer(Graphics *g, unsigned id) { return restore(g, id, PLUS_END_CONTAINER); }
 
 static int clip_with(Graphics *g, Region *with, int mode) {
     int status = gp_usable(g);
     Matrix m = status ? gp_identity() : gp_to_device(g);
+    if (!status && GP_META(g)) status = gp_meta_clip(g, with, mode);
     if (!status) status = gp_region_transform(with, &m);
     if (status) {
         gp_region_free(with);
@@ -244,32 +255,50 @@ int WIN(GdipSetClipRegion, 12) GdipSetClipRegion(Graphics *g, const Region *regi
 }
 int gp_region_from_handle(uintptr_t handle, Region *out);
 int gp_region_handle(const Region *r, const Matrix *m, uintptr_t *out);
-// An HRGN is in device units already.
+// A region in device units already. A metafile wants it like any other.
+static int clip_device(Graphics *g, Region *with, int mode) {
+    if (GP_META(g)) {
+        Matrix back = gp_to_device(g);
+        Region world;
+        int status = gp_invert(&back) ? gp_region_copy(with, &world) : GP_FAILURE;
+        if (!status) {
+            status = gp_region_transform(&world, &back);
+            if (!status) status = gp_meta_clip(g, &world, mode);
+            gp_region_free(&world);
+        }
+        if (status) {
+            gp_region_free(with);
+            return status;
+        }
+    }
+    return gp_region_combine(&g->state.clip, with, mode);
+}
 int WIN(GdipSetClipHrgn, 12) GdipSetClipHrgn(Graphics *g, uintptr_t handle, int mode) {
     Region with;
     int status = gp_usable(g);
     if (!status) status = gp_region_from_handle(handle, &with);
-    return status ? status : gp_region_combine(&g->state.clip, &with, mode);
+    return status ? status : clip_device(g, &with, mode);
 }
 int WIN(GdipSetClipGraphics, 12) GdipSetClipGraphics(Graphics *g, const Graphics *from, int mode) {
     Region with;
     int status = gp_usable(g);
     if (!status) status = gp_usable(from);
     if (!status) status = gp_region_copy(&from->state.clip, &with);
-    return status ? status : gp_region_combine(&g->state.clip, &with, mode);
+    return status ? status : clip_device(g, &with, mode);
 }
 int WIN(GdipResetClip, 4) GdipResetClip(Graphics *g) {
     int status = gp_usable(g);
     if (status) return status;
     gp_region_free(&g->state.clip);
     g->state.clip.kind = REGION_INFINITE;
-    return GP_OK;
+    return GP_META(g) ? gp_meta_state(g, PLUS_RESET_CLIP, 0, NULL, 0) : GP_OK;
 }
 int WIN(GdipTranslateClip, 12) GdipTranslateClip(Graphics *g, float x, float y) {
     int status = gp_usable(g);
     if (status) return status;
     Matrix d = gp_to_device(g), m = {{1, 0, 0, 1, x * d.m[0] + y * d.m[2], x * d.m[1] + y * d.m[3]}};
-    return gp_region_transform(&g->state.clip, &m);
+    status = gp_region_transform(&g->state.clip, &m);
+    return status || !GP_META(g) ? status : gp_meta_state(g, PLUS_CLIP_OFFSET, 0, &(PointF){x, y}, 8);
 }
 int WIN(GdipTranslateClipI, 12) GdipTranslateClipI(Graphics *g, int x, int y) { return GdipTranslateClip(g, (float)x, (float)y); }
 int WIN(GdipGetClip, 8) GdipGetClip(const Graphics *g, Region *out) {

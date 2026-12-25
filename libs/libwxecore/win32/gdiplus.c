@@ -4,7 +4,7 @@
 #include "../graphics_stats.h"
 #include "dispatcher.h"
 #include "gdiplus_types.h"
-#include "gdiplus/image.h"
+#include "gdiplus/emfplus.h"
 #ifndef _M_IX86
 int wxe_read_image(void *, u8 **, u32 *);
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
@@ -159,8 +159,11 @@ int WIN(GdipCreateBitmapFromScan0, 24)
 }
 static u32 *pixel(const Bitmap *b, int x, int y) { return b->pixels + y * b->pitch + x; }
 int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
-    if (!b)
+    if (!b || !out)
         return INVALID;
+#ifndef _M_IX86
+    if (b->meta) return gp_meta_clone(b, out);
+#endif
     int status = GdipCreateBitmapFromScan0(b->width, b->height, 0, b->rgb ? RGB32 : ARGB32, NULL, out);
     if (!status)
         for (int y = 0; y < b->height; y++)
@@ -219,11 +222,14 @@ int WIN(GdipGetImageHeight, 8) GdipGetImageHeight(const Bitmap *b, u32 *out) {
 }
 int WIN(GdipGetImageType, 8) GdipGetImageType(const Bitmap *b, int *out) {
     if (!b || !out) return INVALID;
-    *out = 1; // ImageTypeBitmap
+    *out = b->meta ? 2 : 1; // ImageTypeMetafile, ImageTypeBitmap
     return OK;
 }
 int WIN(GdipGetImageDimension, 12) GdipGetImageDimension(const Bitmap *b, float *w, float *h) {
     if (!b || !w || !h) return INVALID;
+#ifndef _M_IX86
+    if (b->meta) return gp_meta_size(b, w, h);
+#endif
     *w = (float)b->width;
     *h = (float)b->height;
     return OK;
@@ -234,7 +240,7 @@ int WIN(GdipGetImagePixelFormat, 8) GdipGetImagePixelFormat(const Bitmap *b, int
     return OK;
 }
 static int contains_pixels(const Bitmap *b, int x, int y, int w, int h) {
-    return b && x >= 0 && y >= 0 && w > 0 && h > 0 &&
+    return b && b->pixels && x >= 0 && y >= 0 && w > 0 && h > 0 &&
            x <= b->width - w && y <= b->height - h;
 }
 int WIN(GdipBitmapLockBits, 20)
@@ -282,6 +288,9 @@ int WIN(GdipDisposeImage, 4) GdipDisposeImage(Bitmap *b) {
         return BUSY;
     if (b->owns)
         free(b->pixels);
+#ifndef _M_IX86
+    if (b->meta) gp_meta_free(b->meta);
+#endif
     free(b);
     return OK;
 }
@@ -290,9 +299,15 @@ int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, G
         return INVALID;
     if (b->busy)
         return BUSY;
+#ifndef _M_IX86
+    if (b->meta && !b->meta->ready) return NO_MEMORY; // as Windows answers
+#endif
     *out = malloc(sizeof(Graphics));
     if (!*out)
         return NO_MEMORY;
+#ifndef _M_IX86
+    if (b->meta) b->meta->ready = 0;
+#endif
     **out = (Graphics){.target = b};
     gp_state_init(&(*out)->state);
     b->busy = 1;
@@ -348,6 +363,11 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
     *out = 0;
     if (g->borrowed) return BUSY;
     Bitmap *b = g->target;
+    if (b->meta) { // What GDI draws becomes part of the file.
+        int status = gp_meta_state(g, PLUS_GET_DC, 0, NULL, 0);
+        if (!status) *out = g->borrowed = b->meta->dc;
+        return status;
+    }
     uintptr_t dc = g->dc;
     if (dc) {
         if (!wxe_dc_valid(dc, b->pixels, b->width, b->height)) return INVALID;
@@ -376,6 +396,7 @@ int WIN(GdipGetDC, 8) GdipGetDC(Graphics *g, uintptr_t *out) {
 int WIN(GdipReleaseDC, 8) GdipReleaseDC(Graphics *g, uintptr_t dc) {
     if (!g || !dc || dc != g->borrowed) return INVALID;
     g->borrowed = 0;
+    if (g->target->meta) return OK;
     if (g->dc) return RestoreDC(dc, g->saved) ? OK : FAILURE;
     Bitmap *b = g->target;
     int valid = wxe_dc_valid(dc, g->bits, b->width, b->height);
@@ -402,6 +423,9 @@ int WIN(GdipDeleteGraphics, 4) GdipDeleteGraphics(Graphics *g) {
         return BUSY;
     g->target->busy = 0;
     int status = OK;
+#ifndef _M_IX86
+    if (g->target->meta) status = gp_meta_finish(g);
+#endif
     if (g->dc) {
         if (wxe_dc_valid(g->dc, g->target->pixels, g->target->width, g->target->height) && !GdiFlush())
             status = FAILURE;
@@ -426,7 +450,7 @@ int WIN(GdipCreateHBITMAPFromBitmap, 12)
     GdipCreateHBITMAPFromBitmap(const Bitmap *b, uintptr_t *out, u32 background) {
     if (!out) return INVALID;
     *out = 0;
-    if (!b) return INVALID;
+    if (!b || !b->pixels) return INVALID;
     if (b->locked) return BUSY;
     // Windows stores the rows from bottom to top, and programs that read the
     // pixels of the section themselves rely on it. PE32 has top-down sections

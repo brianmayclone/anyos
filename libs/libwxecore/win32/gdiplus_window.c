@@ -2,6 +2,7 @@
 // GDI+ graphics objects of windows and the screen, and their resolution.
 #include "dispatcher.h"
 #include "gdiplus_types.h"
+#include "gdiplus/emfplus.h"
 
 uintptr_t __stdcall GetDC(uintptr_t window);
 int __stdcall ReleaseDC(uintptr_t window, uintptr_t dc);
@@ -33,6 +34,10 @@ void gdip_release_window(const Graphics *g) {
 static int resolution(const Graphics *g, int cap, float *out) {
     if (!g || !out) return INVALID;
     if (g->borrowed) return BUSY;
+    if (GP_META(g)) {
+        *out = cap == LOGPIXELSX ? GP_META(g)->dpi_x : GP_META(g)->dpi_y;
+        return OK;
+    }
     uintptr_t dc = g->dc ? g->dc : g->window_dc;
     int dpi = dc ? GetDeviceCaps(dc, cap) : 0;
     *out = (float)(dpi ? dpi : 96); // bitmaps have the default resolution

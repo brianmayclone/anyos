@@ -32,4 +32,7 @@ int WIN(GdipGetDpiY, 8) GdipGetDpiY(const Graphics *g, float *out);
 int WIN(GdipGetImageGraphicsContext, 8) GdipGetImageGraphicsContext(Bitmap *b, Graphics **out);
 int WIN(GdipLoadImageFromFile, 8) GdipLoadImageFromFile(const u16 *name, Bitmap **out);
 int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap **out);
+int WIN(GdipSaveGraphics, 8) GdipSaveGraphics(Graphics *g, unsigned *id);
+int WIN(GdipRestoreGraphics, 8) GdipRestoreGraphics(Graphics *g, unsigned id);
+int WIN(GdipGetVisibleClipBounds, 8) GdipGetVisibleClipBounds(const Graphics *g, RectF *out);
 int WIN(GdipSetClipRegion, 12) GdipSetClipRegion(Graphics *g, const Region *region, int mode);

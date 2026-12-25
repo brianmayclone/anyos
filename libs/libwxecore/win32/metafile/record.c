@@ -78,6 +78,18 @@ void meta_cover(Recorder *m, Handle dc, const int *box) {
         if (y > m->bounds.bottom) m->bounds.bottom = y;
     }
 }
+void wxe_meta_extend(Handle dc, const int box[4]) { // in pixels
+    Recorder *m = wxe_dc_recorder(dc);
+    if (!m || box[0] >= box[2] || box[1] >= box[3]) return;
+    Rect r = {box[0], box[1], box[2], box[3]};
+    if (m->drawn) {
+        if (m->bounds.left < r.left) r.left = m->bounds.left;
+        if (m->bounds.top < r.top) r.top = m->bounds.top;
+        if (m->bounds.right > r.right) r.right = m->bounds.right;
+        if (m->bounds.bottom > r.bottom) r.bottom = m->bounds.bottom;
+    }
+    m->bounds = r, m->drawn = 1;
+}
 static void device_box(Handle dc, const int *box, Rect *out) {
     *out = (Rect){box[0], box[1], box[2], box[3]};
     LPtoDP(dc, (Point *)out, 2);

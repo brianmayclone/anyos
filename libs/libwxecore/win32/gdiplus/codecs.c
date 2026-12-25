@@ -115,6 +115,7 @@ static int choose(const Bitmap *image, const u8 *clsid, const u32 *parameters, c
     for (u32 i = 0; i < 15; ++i)
         if (clsid[i + 1] != clsid_tail[i]) f = NULL;
     if (!f) return 13; // UnknownImageFormat
+    if (!image->pixels) return UNSUPPORTED; // a metafile
     *out = f;
     return parameters && *parameters ? UNSUPPORTED : OK;
 }

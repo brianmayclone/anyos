@@ -128,7 +128,7 @@ int WIN(GdipSetPropertyItem, 8) GdipSetPropertyItem(Bitmap *b, const void *item)
 static u32 *at(const Bitmap *b, int x, int y) { return b->pixels + (ptrdiff_t)y * b->pitch + x; }
 int WIN(GdipCloneBitmapAreaI, 28)
 GdipCloneBitmapAreaI(int x, int y, int w, int h, int format, const Bitmap *b, Bitmap **out) {
-    if (!b || !out || x < 0 || y < 0 || w <= 0 || h <= 0 || x > b->width - w || y > b->height - h) return GP_INVALID;
+    if (!b || !b->pixels || !out || x < 0 || y < 0 || w <= 0 || h <= 0 || x > b->width - w || y > b->height - h) return GP_INVALID;
     if (b->locked) return GP_BUSY;
     int status = GdipCreateBitmapFromScan0(w, h, 0, format ? format : b->rgb ? RGB32 : ARGB32, NULL, out);
     for (int k = 0; k < h && !status; ++k)
@@ -142,7 +142,7 @@ GdipCloneBitmapArea(float x, float y, float w, float h, int format, const Bitmap
 }
 // The two low bits count quarter turns, the next one mirrors left and right.
 int WIN(GdipImageRotateFlip, 8) GdipImageRotateFlip(Bitmap *b, int kind) {
-    if (!b || kind < 0 || kind > 7) return GP_INVALID;
+    if (!b || !b->pixels || kind < 0 || kind > 7) return GP_INVALID;
     if (b->busy) return GP_BUSY;
     int w = b->width, h = b->height, side = kind & 1;
     u32 *next = kind ? malloc((size_t)w * (size_t)h * 4) : NULL;

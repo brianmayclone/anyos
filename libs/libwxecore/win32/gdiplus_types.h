@@ -13,6 +13,7 @@ typedef struct {
     float dpi_x, dpi_y; // 0 for the resolution of the screen
     int format;         // what the program asked for, 0 for ARGB32 or RGB32
     int raw;            // the kind of file it came from, see image_info.c
+    struct Metafile *meta; // then there are no pixels, see emfplus.h
     u8 *converted;      // rows of a lock in another format
 } Bitmap;
 typedef struct {

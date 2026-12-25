@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Shapes on a graphics object: filling, lines, and how pixels blend.
-#include "graphics.h"
+#include "emfplus.h"
 
 typedef struct {
     Graphics *g;
@@ -84,6 +84,7 @@ static int fill_flat(Graphics *g, Path *flat, const Brush *brush, const Matrix *
 int gp_fill_path(Graphics *g, const Path *path, const Brush *brush) {
     int status = path && brush ? gp_usable(g) : GP_INVALID;
     if (status) return status;
+    if (GP_META(g)) return gp_meta_fill(g, path, brush);
     Matrix m = gp_to_device(g);
     Path flat;
     status = gp_path_flatten(path, &m, .1f, &flat);
@@ -138,6 +139,7 @@ static int thin_path(Graphics *g, const Path *path, const Brush *brush, const Ma
 int gp_draw_path(Graphics *g, const Path *path, const Pen *pen) {
     int status = path && pen ? gp_usable(g) : GP_INVALID;
     if (status) return status;
+    if (GP_META(g)) return gp_meta_draw(g, path, pen);
     Matrix m = gp_to_device(g);
     float unit = gp_unit_scale(g, pen->unit), width = pen->width * (pen->unit ? unit : gp_scale_of(&m));
     if (width <= 1.001f && !smooth(g) && !pen->dash_style && !pen->start_shape && !pen->end_shape && pen->start < CAP_NO_ANCHOR &&
@@ -222,6 +224,16 @@ int WIN(GdipFillClosedCurveI, 16) GdipFillClosedCurveI(Graphics *g, const Brush 
 int WIN(GdipFillRegion, 12) GdipFillRegion(Graphics *g, const Brush *b, const Region *r) {
     int status = b && r ? gp_usable(g) : GP_INVALID;
     if (status) return status;
+    if (GP_META(g)) { // as a clip, too
+        RectF area = {0, 0, 0, 0};
+        unsigned id;
+        status = GdipSaveGraphics(g, &id);
+        if (!status) status = GdipSetClipRegion(g, r, COMBINE_INTERSECT);
+        if (!status) status = GdipGetVisibleClipBounds(g, &area);
+        if (!status && area.w > 0 && area.h > 0) status = GdipFillRectangles(g, b, &area, 1);
+        int after = GdipRestoreGraphics(g, id);
+        return status ? status : after;
+    }
     Region kept;
     status = gp_region_copy(&g->state.clip, &kept);
     if (status) return status;
@@ -336,6 +348,7 @@ static u32 plain(const void *source, int x, int y) {
 int WIN(GdipGraphicsClear, 8) GdipGraphicsClear(Graphics *g, u32 color) {
     int status = gp_usable(g);
     if (status) return status;
+    if (GP_META(g)) return gp_meta_state(g, PLUS_CLEAR, 0, &color, 4);
     Path all;
     gp_path_init(&all, FILL_ALTERNATE);
     status = gp_path_rect(&all, (RectF){0, 0, (float)g->target->width, (float)g->target->height});
