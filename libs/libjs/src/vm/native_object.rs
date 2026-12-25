@@ -276,13 +276,18 @@ fn to_property_key(vm: &mut Vm, val: &JsValue) -> Option<String> {
 // Object.prototype methods
 // ═══════════════════════════════════════════════════════════
 
+/// Whether an ordinary object has a property with this name.
+pub(super) fn has_own_name(receiver: &JsValue, name: Option<&JsValue>) -> Option<JsValue> {
+    let (Some(JsValue::String(key)), JsValue::Object(object)) = (name, receiver) else { return None };
+    let object = object.borrow();
+    (object.internal_tag.is_none() && object.view.is_none() && object.primitive_value.is_none())
+        .then(|| JsValue::Bool(object.properties.get_key(key).is_some()))
+}
+
 pub fn object_has_own_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // The usual question needs neither a copy of the name nor its hash.
-    if let (Some(JsValue::String(key)), JsValue::Object(object)) = (args.first(), &vm.current_this) {
-        let object = object.borrow();
-        if object.internal_tag.is_none() && object.view.is_none() && object.primitive_value.is_none() {
-            return JsValue::Bool(object.properties.get_key(key).is_some());
-        }
+    if let Some(known) = has_own_name(&vm.current_this, args.first()) {
+        return known;
     }
     let key = match args.first() {
         Some(v) => match to_property_key(vm, v) {
@@ -1088,7 +1093,7 @@ pub fn object_is(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(same_value(&a, &b))
 }
 
-fn same_value(a: &JsValue, b: &JsValue) -> bool {
+pub(super) fn same_value(a: &JsValue, b: &JsValue) -> bool {
     match (a, b) {
         (JsValue::Undefined, JsValue::Undefined) => true,
         (JsValue::Null, JsValue::Null) => true,

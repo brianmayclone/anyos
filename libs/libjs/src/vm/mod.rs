@@ -109,6 +109,7 @@ pub mod profile;
 pub mod iter;
 pub(crate) mod iterators;
 mod builtin_call;
+pub(crate) mod quick;
 mod dense;
 mod legacy_accessors;
 mod literals;

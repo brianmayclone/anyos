@@ -22,7 +22,7 @@ use crate::text::JsStr;
 use crate::value::{elements, CapturedCell, Elements, JsArray, JsObject, JsValue, Property};
 use crate::vm::fast::computed_member;
 use crate::vm::lookup::Protos;
-use crate::vm::{fusion, iterators, operands, LocalSlot, RealmAllocations, TypeNames, Vm};
+use crate::vm::{fusion, iterators, operands, quick, LocalSlot, RealmAllocations, TypeNames, Vm};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -405,7 +405,47 @@ unsafe extern "sysv64" fn call_script(
     if let Some(begin) = leaf::enter(&mut *context, count, method, next, at, room) {
         return begin;
     }
+    let first = (*context).sp.sub(count);
+    let callee = first.sub(1);
+    let receiver = if method != 0 { &*callee.sub(1) } else { &JsValue::Undefined };
+    if let Some(value) = quick::answer(&*callee, receiver, core::slice::from_raw_parts(first, count)) {
+        if method == 0 {
+            (*(*context).vm).current_this = JsValue::Undefined;
+        }
+        return finish_quick(&mut *context, callee.sub(method as usize), value, next, at);
+    }
+    if method != 0 && quick::is_call(&*callee) && quick::is_plain_script(receiver) {
+        // `f.call(self, …)` becomes `self.f(…)`: the receiver takes its place
+        // below the function, and the arguments move down.
+        let function = receiver as *const JsValue as *mut JsValue;
+        drop(callee.read());
+        callee.write(function.read());
+        if count == 0 {
+            function.write(JsValue::Undefined);
+            return call_script(context, 0, method, next, at, room);
+        }
+        function.write(first.read());
+        core::ptr::copy(first.add(1), first, count - 1);
+        (*context).sp = (*context).sp.sub(1);
+        return call_script(context, count - 1, method, next, at, room);
+    }
     call_with_frame(context, count, method, next, at, room)
+}
+
+/// The value takes the place of the call that began at `bottom`.
+unsafe fn finish_quick(context: &mut Context, bottom: *mut JsValue, value: JsValue, next: usize, at: usize) -> usize {
+    leaf::release(bottom, context.sp);
+    bottom.write(value);
+    context.sp = bottom.add(1);
+    let vm = &mut *context.vm;
+    vm.last_exception = None;
+    vm.control_flow_restored = false;
+    if at == 0 {
+        vm.frames.last_mut().unwrap().ip = next;
+        context.switched = Switched::Stopped;
+        return STOPPED;
+    }
+    at
 }
 
 unsafe fn call_with_frame(

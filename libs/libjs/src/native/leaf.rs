@@ -209,7 +209,7 @@ unsafe fn restore(context: &mut Context) {
 }
 
 #[inline(always)]
-unsafe fn release(from: *mut JsValue, to: *mut JsValue) {
+pub(super) unsafe fn release(from: *mut JsValue, to: *mut JsValue) {
     let mut at = from;
     while at < to {
         if !matches!(&*at, JsValue::Empty | JsValue::Undefined | JsValue::Null | JsValue::Bool(_) | JsValue::Number(_)) {

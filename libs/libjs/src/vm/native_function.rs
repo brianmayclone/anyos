@@ -182,6 +182,14 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
             if matches!(&kind, FnKind::Bytecode(chunk) if chunk.is_generator) {
                 return vm.call_value(func, args, this_val.clone());
             }
+            if let FnKind::Bytecode(chunk) = &kind {
+                if chunk.is_class_constructor {
+                    let name = chunk.name.as_ref().map_or("", |name| name.as_str());
+                    let error = vm.make_type_error(&alloc::format!("Class constructor {name} cannot be invoked without 'new'"));
+                    vm.throw_native(error);
+                    return JsValue::Undefined;
+                }
+            }
             let this_bind = func_rc.borrow().this_binding.clone();
             let captured_upvalues = func_rc.borrow().upvalues.clone();
             let bound_args = func_rc.borrow().bound_args.clone();

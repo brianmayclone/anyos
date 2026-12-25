@@ -12,7 +12,7 @@ pub fn math_abs(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(n) => n,
         None => return JsValue::Undefined,
     };
-    JsValue::Number(if n < 0.0 { -n } else { n })
+    JsValue::Number(n.abs())
 }
 
 pub fn math_floor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -55,9 +55,28 @@ pub fn math_trunc(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
+/// None unless all of them are numbers. Zero is larger than negative zero.
+pub(super) fn largest(args: &[JsValue]) -> Option<f64> {
+    args.iter().try_fold(f64::NEG_INFINITY, |most, value| match *value {
+        JsValue::Number(n) if most.is_nan() || n.is_nan() => Some(f64::NAN),
+        JsValue::Number(n) if n > most || (n == most && most.is_sign_negative()) => Some(n),
+        JsValue::Number(_) => Some(most),
+        _ => None,
+    })
+}
+
+pub(super) fn smallest(args: &[JsValue]) -> Option<f64> {
+    args.iter().try_fold(f64::INFINITY, |least, value| match *value {
+        JsValue::Number(n) if least.is_nan() || n.is_nan() => Some(f64::NAN),
+        JsValue::Number(n) if n < least || (n == least && n.is_sign_negative()) => Some(n),
+        JsValue::Number(_) => Some(least),
+        _ => None,
+    })
+}
+
 pub fn math_max(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if args.is_empty() {
-        return JsValue::Number(f64::NEG_INFINITY);
+    if let Some(known) = largest(args) {
+        return JsValue::Number(known);
     }
     let mut max = f64::NEG_INFINITY;
     for a in args {
@@ -76,8 +95,8 @@ pub fn math_max(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn math_min(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if args.is_empty() {
-        return JsValue::Number(f64::INFINITY);
+    if let Some(known) = smallest(args) {
+        return JsValue::Number(known);
     }
     let mut min = f64::INFINITY;
     for a in args {
