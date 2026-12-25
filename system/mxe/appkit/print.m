@@ -2,6 +2,7 @@
 // service of anyOS or becomes a file. The dialog is that of libanyui.
 #import "view.h"
 #import <AppKit/NSPrinting.h>
+#import "printsession.h"
 #include <CoreGraphics/CGPDFContext.h>
 #define KEY(k) NSString *const k = @#k;
 KEY(NSPrintPaperName) KEY(NSPrintPaperSize) KEY(NSPrintOrientation) KEY(NSPrintScalingFactor) KEY(NSPrintLeftMargin) KEY(NSPrintRightMargin) KEY(NSPrintTopMargin) KEY(NSPrintBottomMargin) KEY(NSPrintHorizontallyCentered) KEY(NSPrintVerticallyCentered)
@@ -26,7 +27,7 @@ static int paper_sized(NSSize s) { for (int i = 0; i < 5; i++) if (fabs(MIN(s.wi
 @end
 
 static NSPrintInfo *shared_info;
-@implementation NSPrintInfo { NSMutableDictionary *_all, *_settings; }
+@implementation NSPrintInfo { NSMutableDictionary *_all, *_settings; MXEPrintSession *_session; MXEPrintSettings *_choices; MXEPageFormat *_format; }
 + (NSPrintInfo *)sharedPrintInfo { if (!shared_info) shared_info = [[self alloc] init]; return shared_info; } + (void)setSharedPrintInfo:(NSPrintInfo *)i { [shared_info autorelease]; shared_info = [i retain]; } + (NSPrinter *)defaultPrinter { return [NSPrinter printerWithName:@"anyOS"]; }
 - (id)initWithDictionary:(NSDictionary *)d {
   if (!(self = [super init])) return nil; NSString *land = [[NSLocale currentLocale] objectForKey:NSLocaleCountryCode]; int p = land && [[NSArray arrayWithObjects:@"US", @"CA", @"MX", nil] containsObject:land] ? 3 : 0; NSNumber *side = [NSNumber numberWithDouble:72], *top = [NSNumber numberWithDouble:90], *one = [NSNumber numberWithInt:1], *no = [NSNumber numberWithInt:0]; _settings = [[NSMutableDictionary alloc] init];
@@ -34,7 +35,7 @@ static NSPrintInfo *shared_info;
     [NSNumber numberWithInt:NSPrintingPaginationModeClip], NSPrintHorizontalPagination, no, NSPrintVerticalPagination, [NSPrinter printerWithName:@"anyOS"], NSPrintPrinter, one, NSPrintCopies, one, NSPrintAllPages, one, NSPrintFirstPage, [NSNumber numberWithInt:INT_MAX], NSPrintLastPage, one, NSPrintMustCollate, NSPrintSpoolJob, NSPrintJobDisposition, nil];
   if (d) [_all addEntriesFromDictionary:d]; return self;
 }
-- (id)init { return [self initWithDictionary:nil]; } - (void)dealloc { [_all release]; [_settings release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { NSPrintInfo *i = [[[self class] allocWithZone:z] initWithDictionary:_all]; [i->_settings addEntriesFromDictionary:_settings]; return i; }
+- (id)init { return [self initWithDictionary:nil]; } - (void)dealloc { [_all release]; [_settings release]; [_session release]; [_choices release]; [_format release]; [super dealloc]; } - (id)copyWithZone:(NSZone *)z { NSPrintInfo *i = [[[self class] allocWithZone:z] initWithDictionary:_all]; [i->_settings addEntriesFromDictionary:_settings]; return i; }
 // Archives of programs hold the values under the same names.
 - (void)encodeWithCoder:(NSCoder *)c { NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:_all]; [d removeObjectForKey:NSPrintPrinter]; if ([c allowsKeyedCoding]) [c encodeObject:d forKey:@"NSAttributes"]; else [c encodeObject:d]; }
 - (id)initWithCoder:(NSCoder *)c { id d = [c allowsKeyedCoding] ? [c decodeObjectForKey:@"NSAttributes"] : [c decodeObject]; return [self initWithDictionary:[d isKindOfClass:[NSDictionary class]] ? d : nil]; }
@@ -50,7 +51,10 @@ NUMBER(NSPrintingPaginationMode, horizontalPagination, setHorizontalPagination, 
 - (NSString *)jobDisposition { return [_all objectForKey:NSPrintJobDisposition]; } - (void)setJobDisposition:(NSString *)s { if (s) [_all setObject:s forKey:NSPrintJobDisposition]; } - (NSPrinter *)printer { return [_all objectForKey:NSPrintPrinter]; } - (void)setPrinter:(NSPrinter *)p { if (p) [_all setObject:p forKey:NSPrintPrinter]; }
 - (NSRect)imageablePageBounds { NSSize s = [self paperSize]; return NSInsetRect(NSMakeRect(0, 0, s.width, s.height), 12, 12); } // what most printers can reach
 - (NSString *)localizedPaperName { int i = paper_named([self paperName]); return i < 0 ? [self paperName] : @(papers[i].old); } - (void)setUpPrintOperationDefaultValues { }
-- (void *)PMPrintSession { return NULL; } - (void *)PMPageFormat { return NULL; } - (void *)PMPrintSettings { return NULL; } - (void)updateFromPMPageFormat { } - (void)updateFromPMPrintSettings { }
+- (void *)PMPrintSession { if (!_session) _session = [[MXEPrintSession alloc] init]; return _session; }
+- (void *)PMPageFormat { if (!_format) _format = [[MXEPageFormat alloc] initWithValues:_all]; return _format; }
+- (void *)PMPrintSettings { if (!_choices) _choices = [[MXEPrintSettings alloc] initWithValues:_all]; return _choices; }
+- (void)updateFromPMPageFormat { } - (void)updateFromPMPrintSettings { } // they have the same dictionary
 @end
 
 // ---- The dialog
@@ -180,6 +184,14 @@ static NSArray *cuts(NSView *v, CGFloat from, CGFloat to, CGFloat room, BOOL dow
   if ([self _asks]) [[[[MXEPrintDialog alloc] initWithInfo:_info setup:NO title:[self jobTitle]] autorelease] _runFor:w then:end]; else end(YES);
 }
 @end
+
+BOOL MXEPrintDeliver(NSDictionary *d, NSData *pdf) {
+  NSString *how = [d objectForKey:NSPrintJobDisposition];
+  if ([how isEqualToString:NSPrintSaveJob]) { id to = [d objectForKey:NSPrintJobSavingURL]; return [to isKindOfClass:[NSURL class]] && [pdf writeToURL:to atomically:YES]; }
+  if (![how isEqualToString:NSPrintSpoolJob] || !confirmed) return NO;
+  confirmed--;
+  return display_print([pdf bytes], [pdf length], MAX(1, [[d objectForKey:NSPrintCopies] intValue]));
+}
 
 @implementation NSView (NSPrinting)
 - (void)print:(id)s { [[NSPrintOperation printOperationWithView:self] runOperation]; } - (BOOL)knowsPageRange:(NSRangePointer)r { return NO; } - (NSRect)rectForPage:(NSInteger)n { return NSZeroRect; } - (CGFloat)heightAdjustLimit { return .2; } - (CGFloat)widthAdjustLimit { return .2; }

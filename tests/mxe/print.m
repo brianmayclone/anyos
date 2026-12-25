@@ -88,8 +88,10 @@ static NSData *printed(NSView *v, NSPrintInfo *i, BOOL good) {
 static CGPDFDocumentRef opened(NSData *d) { CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)d); CGPDFDocumentRef doc = CGPDFDocumentCreateWithProvider(from); CGDataProviderRelease(from); return doc; }
 // The red part of a pixel; y counts from above.
 static int shade(CGPDFDocumentRef d, size_t n, int x, int y) {
+  static CGPDFDocumentRef last; static size_t page; static CGContextRef drawn; // the page asked for last
+  if (last == d && page == n) return ((uint8_t *)CGBitmapContextGetData(drawn))[((size_t)y * CGBitmapContextGetWidth(drawn) + (size_t)x) * 4];
   CGPDFPageRef p = CGPDFDocumentGetPage(d, n); CGRect r = CGPDFPageGetBoxRect(p, kCGPDFMediaBox); size_t w = (size_t)ceil(r.size.width), h = (size_t)ceil(r.size.height); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, w * 4, s, kCGImageAlphaPremultipliedLast); CGColorSpaceRelease(s); CGContextSetRGBFillColor(c, 0, 1, 1, 1); CGContextFillRect(c, CGRectMake(0, 0, w, h));
-  CGContextDrawPDFPage(c, p); int v = ((uint8_t *)CGBitmapContextGetData(c))[((size_t)y * w + (size_t)x) * 4]; CGContextRelease(c); return v;
+  CGContextDrawPDFPage(c, p); int v = ((uint8_t *)CGBitmapContextGetData(c))[((size_t)y * w + (size_t)x) * 4]; if (drawn) CGContextRelease(drawn); if (last) CGPDFDocumentRelease(last); drawn = c; last = CGPDFDocumentRetain(d); page = n; return v;
 }
 static void views(const char *folder) {
   NSPrintInfo *i = [[NSPrintInfo alloc] init]; i.paperName = @"iso-a4"; CHECK(fabs(i.paperSize.width - 595.28) < .1 && i.orientation == NSPaperOrientationPortrait); i.orientation = NSPaperOrientationLandscape; CHECK(i.paperSize.width > 841); NSPrintInfo *j = [i copy]; j.paperSize = NSMakeSize(612, 792); CHECK(j.orientation == NSPaperOrientationPortrait && [j.paperName isEqual:@"na-letter"] && i.paperSize.width > 841);
@@ -115,7 +117,62 @@ static void views(const char *folder) {
 - (void)ask:(NSWindow *)w { NSPrintOperation *o = [NSPrintOperation printOperationWithView:w.contentView]; BOOL y = [o runOperation]; NSSize s = o.printInfo.paperSize; if (failures) printf("wrong context\n"); printf("printed %d copies %d paper %.0f x %.0f\n", y, [o.printInfo.dictionary[NSPrintCopies] intValue], s.width, s.height); fflush(stdout); [NSApp terminate:nil]; }
 @end
 
+// ---- The functions PM..., used the way Qt does
+
+typedef struct { double h, v; } Resolution;
+typedef struct { double top, left, bottom, right; } Edges;
+OSStatus PMServerCreatePrinterList(void *, CFArrayRef *); void *PMPrinterCreateFromPrinterID(CFStringRef); CFStringRef PMPrinterGetID(void *); Boolean PMPrinterIsDefault(void *); OSStatus PMPrinterGetPaperList(void *, CFArrayRef *);
+OSStatus PMPrinterSetOutputResolution(void *, void *, const Resolution *); OSStatus PMPrinterGetOutputResolution(void *, void *, Resolution *);
+OSStatus PMPaperGetPPDPaperName(void *, CFStringRef *); OSStatus PMPaperGetWidth(void *, double *); OSStatus PMPaperGetHeight(void *, double *); OSStatus PMPaperCreateCustom(void *, CFStringRef, CFStringRef, double, double, const Edges *, void **);
+OSStatus PMCreatePageFormatWithPMPaper(void **, void *); OSStatus PMCopyPageFormat(void *, void *); OSStatus PMGetPageFormatPaper(void *, void **); OSStatus PMSetOrientation(void *, UInt16, Boolean); OSStatus PMGetOrientation(void *, UInt16 *);
+OSStatus PMSetCopies(void *, UInt32, Boolean); OSStatus PMSetFirstPage(void *, UInt32, Boolean); OSStatus PMSetLastPage(void *, UInt32, Boolean); OSStatus PMGetFirstPage(void *, UInt32 *); OSStatus PMGetLastPage(void *, UInt32 *); OSStatus PMPrintSettingsSetJobName(void *, CFStringRef);
+OSStatus PMSessionValidatePageFormat(void *, void *, Boolean *); OSStatus PMSessionSetDestination(void *, void *, UInt16, CFStringRef, CFURLRef); OSStatus PMSessionGetDestinationType(void *, void *, UInt16 *);
+OSStatus PMSessionBeginCGDocumentNoDialog(void *, void *, void *); OSStatus PMSessionBeginPageNoDialog(void *, void *, const Edges *); OSStatus PMSessionGetCGGraphicsContext(void *, CGContextRef *); OSStatus PMSessionEndPageNoDialog(void *); OSStatus PMSessionEndDocumentNoDialog(void *); OSStatus PMRelease(CFTypeRef);
+
+static void session(const char *folder) {
+  CFArrayRef list = NULL;
+  CHECK(PMServerCreatePrinterList(NULL, &list) == 0 && CFArrayGetCount(list) == 1);
+  void *printer = PMPrinterCreateFromPrinterID(PMPrinterGetID((void *)CFArrayGetValueAtIndex(list, 0)));
+  CHECK(printer && PMPrinterIsDefault(printer)); CFRelease(list);
+  CHECK(PMPrinterCreateFromPrinterID(CFSTR("another")) == NULL);
+  CFArrayRef papers = NULL; void *a5 = NULL;
+  CHECK(PMPrinterGetPaperList(printer, &papers) == 0 && CFArrayGetCount(papers) >= 5);
+  for (CFIndex n = 0; n < CFArrayGetCount(papers); n++) { CFStringRef name; void *p = (void *)CFArrayGetValueAtIndex(papers, n); if (PMPaperGetPPDPaperName(p, &name) == 0 && CFEqual(name, CFSTR("A5"))) a5 = p; }
+  CHECK(a5);
+
+  // What the functions change is what NSPrintInfo says, and the other way round.
+  NSPrintInfo *i = [[NSPrintInfo alloc] init];
+  void *s = i.PMPrintSession, *set = i.PMPrintSettings, *f = i.PMPageFormat, *own = NULL, *paper = NULL; UInt16 way = 0; UInt32 first = 0, last = 0; double w = 0, h = 0;
+  CHECK(s && set && f && s == i.PMPrintSession);
+  CHECK(PMCreatePageFormatWithPMPaper(&own, a5) == 0 && PMSetOrientation(own, 2, false) == 0 && PMCopyPageFormat(own, f) == 0 && PMSessionValidatePageFormat(s, f, NULL) == 0); PMRelease(own);
+  CHECK(fabs(i.paperSize.width - 595.28) < .1 && fabs(i.paperSize.height - 419.53) < .1 && i.orientation == NSPaperOrientationLandscape);
+  CHECK(PMGetFirstPage(set, &first) == 0 && PMGetLastPage(set, &last) == 0 && first == 1 && last == INT_MAX);
+  CHECK(PMSetFirstPage(set, 2, false) == 0 && PMSetLastPage(set, 3, false) == 0 && ![i.dictionary[NSPrintAllPages] boolValue] && [i.dictionary[NSPrintLastPage] intValue] == 3);
+  CHECK(PMSetCopies(set, 4, false) == 0 && [i.dictionary[NSPrintCopies] intValue] == 4 && PMSetCopies(set, 0, false) != 0);
+  i.orientation = NSPaperOrientationPortrait; CHECK(PMGetOrientation(f, &way) == 0 && way == 1);
+  CHECK(PMGetPageFormatPaper(f, &paper) == 0 && PMPaperGetWidth(paper, &w) == 0 && PMPaperGetHeight(paper, &h) == 0 && fabs(w - 419.53) < .1 && fabs(h - 595.28) < .1);
+  NSPrintInfo *other = [i copy]; CHECK(other.PMPrintSettings != set && PMSetCopies(other.PMPrintSettings, 1, false) == 0 && [i.dictionary[NSPrintCopies] intValue] == 4);
+  Resolution r = {0, 0}; CHECK(PMPrinterGetOutputResolution(printer, set, &r) != 0); r.h = r.v = 300; CHECK(PMPrinterSetOutputResolution(printer, set, &r) == 0); r.h = 0; CHECK(PMPrinterGetOutputResolution(printer, set, &r) == 0 && r.h == 300);
+
+  // Two pages into a file, on paper of the program's own size.
+  Edges edges = {10, 10, 10, 10}; void *custom = NULL; CFStringRef name = NULL; CGContextRef c = NULL;
+  CHECK(PMPaperCreateCustom(printer, CFSTR("Custom.1"), CFSTR("Card"), 200, 300, &edges, &custom) == 0 && PMPaperGetPPDPaperName(custom, &name) == 0 && CFStringGetLength(name) == 0);
+  CHECK(PMCreatePageFormatWithPMPaper(&own, custom) == 0 && PMCopyPageFormat(own, f) == 0 && i.paperSize.width == 200); PMRelease(own); PMRelease(custom);
+  NSString *file = [(folder ? @(folder) : NSTemporaryDirectory()) stringByAppendingPathComponent:@"session.pdf"]; [NSFileManager.defaultManager removeItemAtPath:file error:NULL];
+  CHECK(PMSessionSetDestination(s, set, 2, CFSTR("application/pdf"), (__bridge CFURLRef)[NSURL fileURLWithPath:file]) == 0 && PMSessionGetDestinationType(s, set, &way) == 0 && way == 2 && [i.jobDisposition isEqualToString:NSPrintSaveJob]);
+  PMPrintSettingsSetJobName(set, CFSTR("Karte")); CHECK(PMSessionGetCGGraphicsContext(s, &c) != 0 && !c);
+  CHECK(PMSessionBeginCGDocumentNoDialog(s, set, f) == 0 && PMSessionBeginCGDocumentNoDialog(s, set, f) != 0);
+  for (int n = 0; n < 2; n++) { CHECK(PMSessionBeginPageNoDialog(s, f, NULL) == 0 && PMSessionGetCGGraphicsContext(s, &c) == 0 && c); CGContextScaleCTM(c, 72 / 300., 72 / 300.); CGContextSetRGBFillColor(c, 1, 0, 0, 1); CGContextFillRect(c, CGRectMake(0, 0, n ? 400 : 100, 100)); if (!n) CHECK(PMSessionEndPageNoDialog(s) == 0); }
+  CHECK(PMSessionEndPageNoDialog(s) == 0 && PMSessionEndPageNoDialog(s) != 0 && PMSessionEndDocumentNoDialog(s) == 0);
+  CGPDFDocumentRef p = opened([NSData dataWithContentsOfFile:file]);
+  CHECK(p && CGPDFDocumentGetNumberOfPages(p) == 2 && CGPDFPageGetBoxRect(CGPDFDocumentGetPage(p, 1), kCGPDFMediaBox).size.height == 300 && shade(p, 1, 20, 290) == 255 && shade(p, 1, 90, 290) == 0 && shade(p, 2, 90, 290) == 255 && shade(p, 2, 90, 270) == 0); CGPDFDocumentRelease(p);
+
+  // Nothing goes to the printer without the dialog.
+  CHECK(PMSessionSetDestination(s, set, 1, NULL, NULL) == 0 && PMSessionBeginCGDocumentNoDialog(s, set, f) == 0 && PMSessionBeginPageNoDialog(s, f, NULL) == 0 && PMSessionEndPageNoDialog(s) == 0 && PMSessionEndDocumentNoDialog(s) != 0);
+  PMRelease(printer);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool { const char *folder = argc > 1 ? argv[1] : NULL; if (folder && !strcmp(folder, "window")) { NSApplication *a = NSApplication.sharedApplication; Asks *asks = [[Asks alloc] init]; a.delegate = asks; [a run]; return 0; }
-    drawing(folder); views(folder); printf("%d checks, %d failures\n", checks, failures); } return failures != 0;
+    drawing(folder); views(folder); session(folder); printf("%d checks, %d failures\n", checks, failures); } return failures != 0;
 }

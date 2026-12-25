@@ -39,3 +39,9 @@ void *ippAddStrings(void *i, int group, int tag, const char *name, int n, const 
 void *ippFindAttribute(void *i, const char *name, int type) { return NULL; }
 int ippGetCount(void *a) { return 0; }
 const char *ippGetString(void *a, int n, const char **language) { return NULL; }
+// Descriptions of PostScript printers. There are none.
+void *ppdOpenFile(const char *path) { return NULL; }
+void *ppdOpenFd(int fd) { return NULL; }
+void ppdClose(void *p) {}
+void *ppdFindOption(void *p, const char *name) { return NULL; }
+void *ppdFindMarkedChoice(void *p, const char *name) { return NULL; }
