@@ -26,6 +26,7 @@ int WIN(SetMessageExtraInfo, 4) SetMessageExtraInfo(int value) {
 
 int __stdcall ShowWindow(u32, int);
 int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
+#include "defer_position32.h"
 int WIN(ShowWindowAsync, 8) ShowWindowAsync(u32 h, int mode) {
     if (!IsWindow(h)) return fail(1400);
     if (GetWindowThreadProcessId(h, NULL) == me()) return ShowWindow(h, mode), 1;
@@ -51,6 +52,12 @@ u32 WIN(ActivateKeyboardLayout, 8) ActivateKeyboardLayout(u32 layout, u32 flags)
 typedef struct { int x, y; u32 found; } PointSearch;
 int __stdcall IsWindowVisible(u32);
 int __stdcall IsWindowEnabled(u32);
+u32 __stdcall GetDlgItem(u32, int);
+int __stdcall CheckDlgButton(u32, int, u32);
+int __stdcall SetDlgItemTextW(u32, int, const u16 *);
+u32 __stdcall GetDlgItemTextW(u32, int, u16 *, int);
+#include "ansi_user.h"
+#include "dialog_items.h"
 static int __stdcall point_window(u32 h, int data) {
     PointSearch *search = PTR(data);
     int r[4];

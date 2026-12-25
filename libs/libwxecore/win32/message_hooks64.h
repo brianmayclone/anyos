@@ -43,9 +43,6 @@ uintptr_t WIN(SetWindowsHookExW, 16)
         return fail(1427);
     if (!tid || type < FILTER_HOOK || type > MOUSE_HOOK + 5 || !(1u << (type + 1) & 0x21f9))
         return fail(50);
-#ifdef _M_IX86
-    if (type == CBT_HOOK) return fail(50); // the PE32 window code has no creation event yet
-#endif
     if (!ensure_queue())
         return 0;
     enter();
@@ -132,7 +129,14 @@ int WIN(CallMsgFilterA, 8) CallMsgFilterA(WinMessage *msg, int code) { return Ca
 
 // A new window is announced before its first message. The hook may replace
 // its procedure; a nonzero answer refuses the window.
-#ifdef _M_X64
+#ifdef _M_IX86
+int wxe_creation_refused(u32 h, const void *create) {
+    const struct { const void *create; uintptr_t after; } info = {create, 0};
+    return run_hook(CBT_HOOK, CBT_CREATE, h, (uintptr_t)&info) != 0;
+}
+int wxe_destruction_refused(u32 h) { return run_hook(CBT_HOOK, CBT_DESTROY, h, 0) != 0; }
+int wxe_focus_refused(u32 h, u32 old) { return h != old && run_hook(CBT_HOOK, CBT_FOCUS, h, old) != 0; }
+#else
 static int creation_refused(uintptr_t h, const void *create) {
     const struct { const void *create; uintptr_t after; } info = {create, 0};
     return run_hook(CBT_HOOK, CBT_CREATE, h, (uintptr_t)&info) != 0;

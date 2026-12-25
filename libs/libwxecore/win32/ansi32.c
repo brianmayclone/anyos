@@ -190,6 +190,14 @@ int WIN(GetOpenFileNameA, 4) GetOpenFileNameA(u32 *n) { return choose_file_a(n, 
 int WIN(GetSaveFileNameA, 4) GetSaveFileNameA(u32 *n) { return choose_file_a(n, GetSaveFileNameW); }
 
 #define WIN_INI "C:\\Windows\\win.ini"
+u32 __stdcall GetPrivateProfileIntA(const char *, const char *, u32, const char *);
+u32 __stdcall GetPrivateProfileIntW(const u16 *, const u16 *, u32, const u16 *);
+u32 WIN(GetProfileIntA, 12) GetProfileIntA(const char *section, const char *key, u32 fallback) {
+    return GetPrivateProfileIntA(section, key, fallback, WIN_INI);
+}
+u32 WIN(GetProfileIntW, 12) GetProfileIntW(const u16 *section, const u16 *key, u32 fallback) {
+    return GetPrivateProfileIntW(section, key, fallback, L"" WIN_INI);
+}
 u32 WIN(GetProfileStringA, 20) GetProfileStringA(const char *section, const char *key, const char *fallback, char *out, u32 cap) {
     return GetPrivateProfileStringA(section, key, fallback, out, cap, WIN_INI);
 }

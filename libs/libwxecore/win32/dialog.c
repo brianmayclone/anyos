@@ -6,7 +6,7 @@
 typedef int(__stdcall *DialogProc)(u32, u32, u32, u32);
 #include "dialog_template.h"
 typedef struct {
-    u32 hwnd, done;
+    u32 hwnd, done, closing;
     int result;
     DialogProc proc;
     u32 default_id, focus, parent, owner;
@@ -77,6 +77,12 @@ static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
     DialogProc proc = PTR(GetWindowLongW(hwnd, 4));
     return proc ? proc(hwnd, message, w, l) : 0;
 }
+// A CBT hook or the program may have replaced the procedure of the dialog.
+extern u32 wxe_window_proc(u32 h);
+static int tell(u32 hwnd, u32 message, u32 w, u32 l) {
+    DialogProc proc = PTR(wxe_window_proc(hwnd));
+    return proc ? proc(hwnd, message, w, l) : 0;
+}
 // Marshal WNDCLASS[A/W] and WNDCLASSEX[A/W] into the existing WXE
 // class service. The procedure always runs on the PE32 owner's stack.
 static u16 register_class(const u32 *wc, int extended, int wide) {
@@ -128,7 +134,6 @@ u16 WIN(RegisterClassExA, 4) RegisterClassExA(const u32 *wc) { return register_c
 u16 WIN(RegisterClassW, 4) RegisterClassW(const u32 *wc) { return register_class(wc, 0, 1); }
 u16 WIN(RegisterClassA, 4) RegisterClassA(const u32 *wc) { return register_class(wc, 0, 0); }
 
-extern u32 wxe_window_proc(u32 h);
 // The procedure of a window that the calling thread owns.
 extern DialogProc wxe_own_proc(u32 h);
 int __stdcall WxeClientRect(u32, int *);
@@ -149,6 +154,9 @@ static int rich_edit_class(u32 cls, int wide) {
 }
 
 int __stdcall DestroyWindow(u32);
+int wxe_creation_refused(u32, const void *);
+int wxe_destruction_refused(u32);
+int wxe_focus_refused(u32, u32);
 // A child hears of its first size and place right after WM_CREATE. Panels lay
 // out their contents then.
 static u32 created(u32 h, u32 style, u32 x, u32 y) {
@@ -223,8 +231,13 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             wxe_owner_draw(h, owner_static ? 5 : 4); // ODT_STATIC / ODT_BUTTON
             wxe_call(0x13a, parent, 0, 0, 0);
         }
+        u32 info[12] = {arg, instance, menu, parent, cy, cx, y, x, style, title, class_name, ex};
+        if (wxe_creation_refused(h, info)) {
+            DestroyWindow(h);
+            return 0;
+        }
+        hook = window_proc(h); // the CBT hook may have set one
         if (hook) {
-            u32 info[12] = {arg, instance, menu, parent, cy, cx, y, x, style, title, class_name, ex};
             // WM_NCCREATE may install the procedure of this one window.
             if (!hook(h, 0x81, 0, U(info)) || !(hook = window_proc(h)) || hook(h, 1, 0, U(info)) == -1) {
                 DestroyWindow(h);
@@ -239,6 +252,11 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
+    if (wxe_creation_refused(h, info) || !(proc = window_proc(h))) {
+        wxe_call(0x119, h, 0, 0, 0);
+        unbind_window(h);
+        return 0;
+    }
     int accepted = proc(h, 0x81, 0, U(info));
     if (derived < 128 && (style & 0x40000000)) {
         lock();
@@ -398,7 +416,9 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     return wxe_call(0x117, hwnd, wxe_startup_show(GetWindowLongW(hwnd, -16), show), 0, 0);
 }
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
+uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
+    if (wxe_focus_refused(hwnd, GetFocus())) return 0;
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);
     if (active && wxe_dialog_target(active->hwnd, hwnd))
         active->focus = hwnd;
@@ -551,6 +571,8 @@ int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
 // redispatching through the replacement GWL_WNDPROC.
 #include "edit_stream.h"
 int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
+    // The native control exists by now, so a subclass may go ahead.
+    if (msg == 0x81 || msg == 1) return msg == 0x81;
     if (msg == 0x46) return 0;
     if (msg == 0x47) return placed(hwnd, PTR(l));
     if (msg == 0x87) return wxe_button_dialog_code(hwnd); // WM_GETDLGCODE
@@ -643,7 +665,7 @@ static int push_mnemonic(u32 window, u32 key) {
             if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
             if (c != key) continue;
             u32 id = GetWindowLongW(child, -12) & 0xffff;
-            forward(window, 0x111, id, child);
+            tell(window, 0x111, id, child);
             return 1;
         }
     }
@@ -697,7 +719,7 @@ static int dialog_key(u32 window, const u32 *msg) {
     // Default buttons dispatch WM_COMMAND. The procedure can advance
     // a wizard page without ending its modal session.
     if (s)
-        forward(window, 0x111, id, button);
+        tell(window, 0x111, id, button);
     else
         SendMessageW(window, 0x111, id, button);
     return 1;
@@ -716,6 +738,18 @@ int WIN(IsDialogMessageW, 8) IsDialogMessageW(u32 window, const u32 *msg) {
 }
 int WIN(IsDialogMessageA, 8) IsDialogMessageA(u32 window, const u32 *msg) {
     return IsDialogMessageW(window, msg);
+}
+
+// The first show follows WM_INITDIALOG and tells the dialog its size and
+// place. Programs arrange their controls then.
+int __stdcall ClientToScreen(u32, int *);
+static void first_shown(Session *s, u32 window, u32 x, u32 y) {
+    int r[4], at[2] = {0, 0};
+    if (s->done || !IsWindowVisible(window) || !WxeClientRect(window, r)) return;
+    if (s->parent) at[0] = (int)x, at[1] = (int)y;
+    else ClientToScreen(window, at);
+    tell(window, 5, 0, (u16)r[2] | (u32)(u16)r[3] << 16);
+    if (!s->done) tell(window, 3, 0, (u16)at[0] | (u32)(u16)at[1] << 16);
 }
 
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
@@ -759,6 +793,16 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!bind_window(window, binding))
         return -1;
     bind_class_icon(window, 0);
+    const u32 info[12] = {param, instance, 0, parent, height, width, y, x, f->style, U(f->title), U(L"#32770"), f->extended};
+    if (wxe_creation_refused(window, info)) return -1;
+    // Only a replaced procedure can hear of the creation. The dialog
+    // procedure starts with WM_INITDIALOG.
+    DialogProc entry = window_proc(window);
+    if (entry != forward) {
+        if (!entry) return -1;
+        entry(window, 0x81, 0, U(info));
+        if (!(entry = window_proc(window)) || entry(window, 1, 0, U(info)) == -1) return -1;
+    }
     u32 focus = 0, def = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
@@ -784,14 +828,17 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     }
     s->default_id = def;
     if (!s->parent) active = s;
-    if (forward(window, 0x110, focus, param) && focus && !s->done)
+    if (tell(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
-    if (s == &modeless || s->parent)
+    if (s == &modeless || s->parent) {
+        first_shown(s, window, x, y);
         return s->hwnd == window ? (int)window : -1;
+    }
     // DialogBox displays the initialized modal window even when the
     // resource omits WS_VISIBLE. A modeless dialog keeps its template style.
     if (!s->done && !IsWindowVisible(window))
         ShowWindow(window, 5);
+    first_shown(s, window, x, y);
     while (!s->done) {
         // UpdateWindow may already have staged input in the thread queue.
         u32 msg[7];
@@ -805,7 +852,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         u32 dest = event == 0x111 && l ? GetParent(l) : msg[0];
         Session *page = dialog_for(dest);
         if (page && page->parent) {
-            forward(dest, event, w, l);
+            tell(dest, event, w, l);
             continue;
         }
         // Windows inside the dialog have procedures of their own.
@@ -820,7 +867,7 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             wxe_draw_controls(window, 0);
         if (!handled && !s->done) {
             if (event == 0x10) {
-                if (!forward(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
+                if (!tell(window, 0x111, 2, GetDlgItem(window, 2)) && !s->done)
                     EndDialog(window, 2);
             }
         }
@@ -830,12 +877,12 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
 
 static void close_session(Session *s) {
     if (s->hwnd && dialog_for(s->hwnd) == s) {
-        s->done = 1;
+        s->done = s->closing = 1;
         for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
             if (pages[i].parent == s->hwnd && !pages[i].done)
                 close_session(&pages[i]);
-        forward(s->hwnd, 2, 0, 0);
-        forward(s->hwnd, 0x82, 0, 0);
+        tell(s->hwnd, 2, 0, 0);
+        tell(s->hwnd, 0x82, 0, 0);
         if (active == s) active = NULL;
     }
     if (s->hwnd) {
@@ -996,14 +1043,15 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (wxe_departing(hwnd)) return 1; // again from its own WM_DESTROY
     Session *s = dialog_for(hwnd);
     if (s && (s == &modeless || s->parent)) {
-        if (s->done) return 0;
-        close_session(s);
+        if (s->closing || wxe_destruction_refused(hwnd)) return 0;
+        close_session(s); // also after EndDialog
         return 1;
     }
     if (active && active->hwnd == hwnd)
         return 0;
     if (active == &modeless && modeless.owner == hwnd && !modeless.done)
         close_session(&modeless);
+    if (wxe_destruction_refused(hwnd)) return 0;
     wxe_depart(hwnd);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
     if (result > 65535) {

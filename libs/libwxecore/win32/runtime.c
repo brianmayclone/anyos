@@ -1976,6 +1976,17 @@ void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {
     return malloc(n);
 }
 
+// Local memory is always fixed: the handle is the address and has no lock count.
+void *WIN(LocalLock, 4) LocalLock(void *p) {
+    if (p && HeapSize(GetProcessHeap(), 0, p) != UINT32_MAX) return p;
+    SetLastError(6);
+    return NULL;
+}
+int WIN(LocalUnlock, 4) LocalUnlock(void *p) {
+    SetLastError(p && HeapSize(GetProcessHeap(), 0, p) != UINT32_MAX ? 158 : 6); // ERROR_NOT_LOCKED
+    return 0;
+}
+
 // A fixed block only grows with LMEM_MOVEABLE, which may change the pointer.
 void *WIN(LocalReAlloc, 12) LocalReAlloc(void *p, u32 n, u32 flags) {
     enum { MOVEABLE = 2, ZEROINIT = 0x40 };

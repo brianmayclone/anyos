@@ -1563,6 +1563,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
 }
 #include "private_fonts.h"
 #include "shapes32.h"
+#include "draw_state32.h"
 
 // The display has no hardware ramp. Report the identity and refuse a change,
 // so programs correct brightness in their own shaders.

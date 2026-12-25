@@ -5051,6 +5051,7 @@ user32.dll!WxeRaiseWindow=anyui:window:raise
 user32.dll!BringWindowToTop=forward:wxegdi.dll!BringWindowToTop
 user32.dll!SetForegroundWindow=forward:wxegdi.dll!SetForegroundWindow
 user32.dll!GetNextDlgTabItem=anyui:window:next-tab
+user32.dll!GetNextDlgGroupItem=forward:wxegdi.dll!GetNextDlgGroupItem
 user32.dll!WxeEnableWindow=anyui:window:enable
 user32.dll!EnableWindow=forward:wxegdi.dll!EnableWindow
 user32.dll!WxeIsWindowEnabled=anyui:window:enabled

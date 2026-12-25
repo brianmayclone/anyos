@@ -121,31 +121,6 @@ int WIN(ShowWindowAsync, 8) ShowWindowAsync(uintptr_t h, int mode) {
 // Base units belong to the system font: average width and character height.
 int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
 
-int WIN(SetDlgItemInt, 16) SetDlgItemInt(uintptr_t h, int id, u32 value, int is_signed) {
-    u16 text[12], *p = text + 11;
-    int negative = is_signed && (int)value < 0;
-    if (negative) value = 0u - value;
-    *p = 0;
-    do *--p = (u16)('0' + value % 10); while (value /= 10);
-    if (negative) *--p = '-';
-    return SetDlgItemTextW(h, id, p);
-}
-u32 WIN(GetDlgItemInt, 16) GetDlgItemInt(uintptr_t h, int id, int *translated, int is_signed) {
-    u16 text[32];
-    uint64_t value = 0;
-    int n = (int)GetDlgItemTextW(h, id, text, 32), i = 0, ok = 0;
-    if (translated) *translated = 0;
-    while (i < n && (text[i] == ' ' || text[i] == '\t')) ++i;
-    int negative = is_signed && i < n && text[i] == '-';
-    if (negative) ++i;
-    for (; i < n && text[i] >= '0' && text[i] <= '9'; ++i, ok = 1) {
-        value = value * 10 + text[i] - '0';
-        if (value > (is_signed ? 0x7fffffffu + (u32)negative : UINT32_MAX)) return 0;
-    }
-    if (!ok || i != n) return 0;
-    if (translated) *translated = 1;
-    return negative ? 0u - (u32)value : (u32)value;
-}
 
 DISPATCH_IMPORT int FlsFree(u32);
 DISPATCH_IMPORT void *FlsGetValue(u32);

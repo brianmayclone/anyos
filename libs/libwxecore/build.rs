@@ -224,6 +224,8 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/apc.h");
     println!("cargo:rerun-if-changed=win32/menu_info64.h");
     println!("cargo:rerun-if-changed=win32/user_helpers64.h");
+    println!("cargo:rerun-if-changed=win32/ansi_user.h");
+    println!("cargo:rerun-if-changed=win32/dialog_items.h");
     println!("cargo:rerun-if-changed=win32/shell_files.h");
     println!("cargo:rerun-if-changed=win32/process_state.h");
     println!("cargo:rerun-if-changed=win32/oem_text.h");

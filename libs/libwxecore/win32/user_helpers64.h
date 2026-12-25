@@ -6,13 +6,11 @@ DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int,
 DISPATCH_IMPORT u32 MapVirtualKeyW(u32, u32);
 DISPATCH_IMPORT int LoadStringW(uintptr_t, u32, u16 *, int);
 DISPATCH_IMPORT int GetClipboardFormatNameW(u32, u16 *, int);
-DISPATCH_IMPORT uintptr_t LoadAcceleratorsW(uintptr_t, const u16 *);
 uintptr_t GetKeyboardLayout(u32);
 int ToUnicodeEx(u32, u32, const u8 *, u16 *, int, u32, uintptr_t);
 u16 *CharUpperW(u16 *);
 u16 *CharLowerW(u16 *);
 int GetStringTypeW(u32, const u16 *, int, u16 *);
-int DrawTextExW(uintptr_t, u16 *, int, UserRect *, u32, void *);
 
 u32 WIN(CharUpperBuffW, 8) CharUpperBuffW(u16 *s, u32 n) {
     if (!s) return 0;
@@ -55,6 +53,8 @@ int WIN(IsCharLowerW, 4) IsCharLowerW(u16 c) { return wide_type(c, 2); }
 int WIN(IsCharLowerA, 4) IsCharLowerA(char c) { return ansi_type(c, 2); }
 
 #include "oem_text.h"
+#include "ansi_user.h"
+#include "dialog_items.h"
 
 int WIN(LoadStringA, 16) LoadStringA(uintptr_t module, u32 id, char *out, int cap) {
     const u16 *text = NULL;
@@ -66,31 +66,6 @@ int WIN(LoadStringA, 16) LoadStringA(uintptr_t module, u32 id, char *out, int ca
     n = n ? WideCharToMultiByte(0, 0, text, n, out, cap - 1, NULL, NULL) : 0;
     out[n] = 0;
     return n;
-}
-int WIN(DrawTextExA, 24) DrawTextExA(uintptr_t dc, char *text, int n, UserRect *r, u32 flags, void *params) {
-    if (!text) return 0;
-    int units = MultiByteToWideChar(0, 0, text, n, NULL, 0);
-    u16 *wide = malloc(((size_t)units + 5) * 2);
-    if (!wide) return 0;
-    MultiByteToWideChar(0, 0, text, n, wide, units);
-    int result = DrawTextExW(dc, wide, n < 0 ? -1 : units, r, flags & ~0x10000u, params); // no DT_MODIFYSTRING
-    free(wide);
-    return result;
-}
-
-uintptr_t WIN(LoadAcceleratorsA, 8) LoadAcceleratorsA(uintptr_t module, const char *name) {
-    u16 wide[256];
-    if ((uintptr_t)name <= UINT16_MAX) return LoadAcceleratorsW(module, (const u16 *)name);
-    return MultiByteToWideChar(0, 0, name, -1, wide, 256) ? LoadAcceleratorsW(module, wide) : 0;
-}
-uintptr_t WIN(CreateAcceleratorTableA, 8) CreateAcceleratorTableA(const AccelEntry *entries, int count) {
-    return CreateAcceleratorTableW(entries, count);
-}
-int WIN(CopyAcceleratorTableA, 12) CopyAcceleratorTableA(uintptr_t id, AccelEntry *out, int cap) {
-    return CopyAcceleratorTableW(id, out, cap);
-}
-int WIN(TranslateAcceleratorA, 12) TranslateAcceleratorA(uintptr_t h, uintptr_t id, const WinMessage *msg) {
-    return TranslateAcceleratorW(h, id, msg);
 }
 
 // ---- Window state
@@ -118,11 +93,6 @@ int WIN(EnableScrollBar, 12) EnableScrollBar(uintptr_t h, u32 bar, u32 arrows) {
     if (bar > 3 || arrows > 3) return fail(87);
     if (bar == 2) return EnableWindow(h, arrows != 3) == (arrows != 3);
     return fail(50); // window scroll bars have no separate disabled state
-}
-int WIN(CheckRadioButton, 16) CheckRadioButton(uintptr_t dialog, int first, int last, int chosen) {
-    if (!IsWindow(dialog)) return fail(1400);
-    for (int id = first; id <= last; ++id) if (GetDlgItem(dialog, id)) CheckDlgButton(dialog, id, id == chosen);
-    return 1;
 }
 int WIN(GetComboBoxInfo, 8) GetComboBoxInfo(uintptr_t h, void *info) {
     if (!IsWindow(h)) return fail(1400);

@@ -36,7 +36,7 @@ u32 WIN(GetCaretBlinkTime, 0) GetCaretBlinkTime(void) { return 530; }
 int WIN(MessageBeep, 4) MessageBeep(u32 type) { return (void)type, 1; }
 // A top-level window remembers its menu. WXE does not draw a menu bar yet.
 int IsMenu(uintptr_t);
-u32 GetParent(u32);
+u32 __stdcall GetParent(u32);
 u32 WIN(GetMenu, 4) GetMenu(u32 hwnd) {
     enter();
     Owner *o = find_window(hwnd);
