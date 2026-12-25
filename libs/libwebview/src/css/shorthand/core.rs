@@ -20,6 +20,7 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::Overflow
             | Property::Background
             | Property::Mask
+            | Property::BorderImage
             | Property::TextDecoration
             | Property::Inset
             | Property::BorderInline
@@ -97,6 +98,7 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
         Property::Overflow => expand_overflow_shorthand(value_str),
         Property::Background => expand_layer_shorthand(value_str, false),
         Property::Mask => expand_layer_shorthand(value_str, true),
+        Property::BorderImage => expand_border_image_shorthand(value_str),
         Property::BorderTop => expand_border_side_shorthand(
             value_str,
             Property::BorderTopWidth,

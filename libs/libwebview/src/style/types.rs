@@ -863,6 +863,7 @@ impl ComputedStyle {
     pub(crate) fn has_images(&self) -> bool {
         self.backdrop.background_rest.is_some() || self.backdrop.background_image.url().is_some() || self.mask.mask_image.url().is_some()
             || self.mask.mask_rest.is_some()
+            || self.effects.border_image.as_ref().is_some_and(|image| image.source.url().is_some())
     }
 
     /// Addresses of all images the background, the mask and a replacement by
@@ -875,6 +876,7 @@ impl ComputedStyle {
             .chain(self.backdrop.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
             .chain(url(&self.mask.mask_image).map(|src| (src, None)))
             .chain(self.mask.mask_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
+            .chain(self.effects.border_image.iter().filter_map(move |image| url(&image.source)).map(|src| (src, None)))
             .chain(self.generated.content_url.as_deref().map(|src| (src, None)))
     }
 }

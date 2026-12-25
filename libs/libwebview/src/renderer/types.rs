@@ -160,6 +160,7 @@ pub(super) enum DrawKind {
     /// A border whose sides differ in colour or are dashed. Sides meet on
     /// the line from the outer to the inner corner.
     BorderSides(alloc::boxed::Box<BorderSides>),
+    BorderImage(alloc::boxed::Box<super::raster::border_image::Frame>),
     /// Fill a triangle with local coordinates relative to the draw command rect.
     Triangle {
         color: u32,

@@ -129,7 +129,9 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::PaddingRight => copy!(padding_right, mixed.padding_right_pct),
         Property::PaddingBottom => copy!(padding_bottom, mixed.padding_bottom_pct),
         Property::PaddingLeft => copy!(padding_left, mixed.padding_left_pct),
-        Property::Border => copy!(border_width, border_color, border_top, border_right, border_bottom, border_left),
+        Property::Border => copy!(
+            border_width, border_color, border_top, border_right, border_bottom, border_left, effects.border_image,
+        ),
         Property::BorderTop => copy!(border_top),
         Property::BorderRight => copy!(border_right),
         Property::BorderBottom => copy!(border_bottom),
@@ -255,6 +257,12 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::MaskClip => layers!(mask.mask_rest, clips, mask.mask_clip),
         Property::MaskOrigin => layers!(mask.mask_rest, origins, mask.mask_origin),
         Property::MaskComposite => copy!(mask.mask_composite),
+        Property::BorderImage => copy!(effects.border_image),
+        Property::BorderImageSource | Property::BorderImageSlice | Property::BorderImageWidth
+        | Property::BorderImageOutset | Property::BorderImageRepeat => {
+            let source = from.effects.border_image.clone();
+            change_border_image(style, |image| image.copy(source.as_deref(), property));
+        }
         Property::Transform => copy!(
             effects.transform_tx, effects.transform_ty, effects.transform_tx_pct, effects.transform_ty_pct, effects.transform_sx, effects.transform_sy, effects.transform_rotate,
         ),

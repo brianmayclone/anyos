@@ -367,6 +367,7 @@ pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox 
     set_rare!(bx, effects, filter, style.effects.filter.clone());
     set_rare!(bx, effects, clip_path, style.effects.clip_path.clone());
     set_rare!(bx, effects, clip_rect, style.effects.clip_rect);
+    set_rare!(bx, effects, border_image, style.effects.border_image.clone());
     bx
 }
 

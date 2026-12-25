@@ -369,6 +369,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     set_rare!(bx, effects, filter, style.effects.filter.clone());
     set_rare!(bx, effects, clip_path, style.effects.clip_path.clone());
     set_rare!(bx, effects, clip_rect, style.effects.clip_rect);
+    set_rare!(bx, effects, border_image, style.effects.border_image.clone());
     if let Some(ref family) = style.font_family {
         if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
             bx.custom_font_id = wf_id;

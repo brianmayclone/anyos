@@ -65,6 +65,7 @@ include!("engine/grid_values.rs");
 include!("engine/animation_values.rs");
 include!("engine/borders_shadows.rs");
 include!("engine/backgrounds.rs");
+include!("engine/border_images.rs");
 include!("engine/filters.rs");
 include!("engine/clip_paths.rs");
 include!("engine/grid_areas.rs");

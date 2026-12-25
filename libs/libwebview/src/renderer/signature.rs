@@ -112,6 +112,11 @@ impl Signature {
                 self.word(8);
                 self.debug(sides);
             }
+            DrawKind::BorderImage(frame) => {
+                self.word(13);
+                self.debug(frame);
+                self.mask_image(images, &frame.image.source);
+            }
             DrawKind::Shadow(shadow) => {
                 self.word(12);
                 self.debug(shadow);

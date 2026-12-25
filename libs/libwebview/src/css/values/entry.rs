@@ -18,7 +18,7 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
     }
     // One entry per layer. Only addresses depend on the case.
     if is_layer_list(property) {
-        let image = matches!(property, Property::BackgroundImage | Property::MaskImage);
+        let image = matches!(property, Property::BackgroundImage | Property::MaskImage | Property::BorderImageSource);
         return CssValue::Keyword(if image { String::from(s) } else { lower });
     }
     if lower.contains("var(") {
@@ -92,6 +92,8 @@ fn is_layer_list(property: &Property) -> bool {
             | Property::BackgroundOrigin | Property::BackgroundPosition | Property::BackgroundPositionX
             | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
             | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition | Property::MaskComposite
+            | Property::BorderImageSource | Property::BorderImageSlice | Property::BorderImageWidth
+            | Property::BorderImageOutset | Property::BorderImageRepeat
     )
 }
 

@@ -189,6 +189,8 @@ pub struct EffectParts {
     /// CSS `clip: rect(top, right, bottom, left)` for absolute elements.
     /// Values are in px relative to the element's own top-left corner.
     pub clip_rect: Option<[i32; 4]>,
+    /// Replaces the border lines.
+    pub border_image: Option<alloc::sync::Arc<crate::style::border_image::BorderImage>>,
     /// The legend on the top border of a fieldset. The border is not painted
     /// behind it, and moves down to the middle of a higher legend.
     pub legend: Option<[i32; 4]>,
@@ -224,6 +226,7 @@ usual!(EffectParts {
     part: None,
     clip_path: ClipPathVal::None,
     clip_rect: None,
+    border_image: None,
     legend: None,
     object_fit: ObjectFit::Fill,
     object_position_x: 5000,

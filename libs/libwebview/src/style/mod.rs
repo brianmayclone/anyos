@@ -1,3 +1,4 @@
+pub(crate) mod border_image;
 mod engine;
 mod gradient;
 mod initial;

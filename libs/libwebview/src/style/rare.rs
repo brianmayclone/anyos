@@ -166,6 +166,7 @@ pub struct StyleEffects {
     pub backdrop_filter: FilterVal,
     pub clip_path: ClipPathVal,
     pub clip_rect: Option<[i32; 4]>,
+    pub border_image: Option<alloc::sync::Arc<super::border_image::BorderImage>>,
     pub transitions: Vec<TransitionDef>,
     pub animations: Vec<AnimationDef>,
 }
@@ -197,6 +198,7 @@ usual!(StyleEffects {
     backdrop_filter: FilterVal::none(),
     clip_path: ClipPathVal::None,
     clip_rect: None,
+    border_image: None,
     transitions: Vec::new(),
     animations: Vec::new(),
 });

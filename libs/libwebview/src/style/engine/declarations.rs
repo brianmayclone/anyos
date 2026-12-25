@@ -1635,6 +1635,11 @@ pub fn apply_declaration(
         | Property::BackgroundPositionY | Property::MaskImage | Property::MaskSize | Property::MaskRepeat
         | Property::MaskClip | Property::MaskOrigin | Property::MaskPosition | Property::MaskComposite =>
             apply_layer_list(style, decl, parent_fs, root_fs),
+        // Always taken apart before.
+        Property::BorderImage => {}
+        Property::BorderImageSource | Property::BorderImageSlice | Property::BorderImageWidth
+        | Property::BorderImageOutset | Property::BorderImageRepeat =>
+            apply_border_image(style, decl, root_fs),
         // Content
         Property::Content => {
             if matches!(decl.value, CssValue::None) {

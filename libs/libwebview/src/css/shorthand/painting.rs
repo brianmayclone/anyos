@@ -28,7 +28,8 @@ fn line_shorthand(value: &str) -> [CssValue; 3] {
 
 fn expand_border_shorthand(value_str: &str) -> Vec<Declaration> {
     let [width, style, color] = line_shorthand(value_str);
-    [(Property::BorderStyle, style), (Property::BorderColor, color), (Property::BorderWidth, width)]
+    [(Property::BorderStyle, style), (Property::BorderColor, color), (Property::BorderWidth, width),
+        (Property::BorderImageSource, CssValue::None)]
         .map(|(property, value)| Declaration { property, value, important: false }).into()
 }
 
@@ -116,6 +117,47 @@ fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
         decls.push(Declaration { property: Property::BackgroundColor, value: color, important: false });
     }
     decls
+}
+
+/// `source || slice [/ width [/ outset]] || repeat`. A value with an unknown
+/// part is ignored as a whole.
+fn expand_border_image_shorthand(value: &str) -> Vec<Declaration> {
+    let mut tokens = Vec::new();
+    for part in split_top_level_whitespace(value) {
+        split_slashes(part, &mut tokens);
+    }
+    let mut source = None;
+    let mut sizes: [Vec<String>; 3] = Default::default();
+    let mut repeat = Vec::new();
+    let mut place = 0;
+    for token in tokens {
+        let lower = to_ascii_lower(token);
+        let name = lower.split('(').next().unwrap_or("");
+        if token == "/" {
+            place += 1;
+            if place > 2 {
+                return Vec::new();
+            }
+        } else if matches!(lower.as_str(), "stretch" | "repeat" | "round" | "space") {
+            repeat.push(lower);
+        } else if lower == "none" || lower.contains('(') && !is_math_function(name) {
+            if source.replace(String::from(token)).is_some() {
+                return Vec::new();
+            }
+        } else if lower == "fill" || lower == "auto" || lower.starts_with(|c: char| c.is_ascii_digit() || c == '.' || c == '+') || is_math_function(name) {
+            sizes[place].push(lower);
+        } else {
+            return Vec::new();
+        }
+    }
+    let [slice, width, outset] = sizes;
+    [(Property::BorderImageSource, source.into_iter().collect(), "none"), (Property::BorderImageSlice, slice, "100%"),
+        (Property::BorderImageWidth, width, "1"), (Property::BorderImageOutset, outset, "0"),
+        (Property::BorderImageRepeat, repeat, "stretch")]
+        .map(|(property, words, usual): (_, Vec<String>, _)| {
+            let text = if words.is_empty() { String::from(usual) } else { words.join(" ") };
+            Declaration { property, value: CssValue::Keyword(text), important: false }
+        }).into()
 }
 
 /// Split at the commas between layers.

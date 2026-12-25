@@ -632,6 +632,17 @@ impl DisplayList {
                 radii,
                 widths: [1; 4],
             });
+        } else if let Some(image) = bx.effects.border_image.as_ref().filter(|image| image.source != BackgroundImageVal::None) {
+            let widths = [
+                scaled_border(bx.border_top_width, bx.effects.transform_sy, draw_h),
+                scaled_border(bx.border_right_width, bx.effects.transform_sx, draw_w),
+                scaled_border(bx.border_bottom_width, bx.effects.transform_sy, draw_h),
+                scaled_border(bx.border_left_width, bx.effects.transform_sx, draw_w),
+            ];
+            let [top, right, bottom, left] = image.outsets(widths);
+            self.push(abs_x - left, abs_y - top, draw_w + left + right, draw_h + top + bottom, DrawKind::BorderImage(
+                alloc::boxed::Box::new(crate::renderer::raster::border_image::Frame { image: image.clone(), widths, current: bx.color }),
+            ));
         } else if has_per_side {
             // Scale each edge on its perpendicular axis. A CSS chevron
             // often shrinks its six-pixel borders along with the box.

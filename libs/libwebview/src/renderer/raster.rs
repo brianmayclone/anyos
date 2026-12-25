@@ -9,6 +9,7 @@ use super::raster_utils::{
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, PlacedGradient, PlacedShape};
 
+pub(super) mod border_image;
 pub(super) mod shadow;
 mod spans;
 
@@ -320,6 +321,7 @@ fn rasterize_draw_cmd_basic(
         DrawKind::BorderSides(sides) => {
             spans::paint_sides(buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, sides);
         }
+        DrawKind::BorderImage(frame) => border_image::paint(images, frame, buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip),
         DrawKind::Triangle { color, p0, p1, p2 } => {
             fill_triangle_buf(buf, stride, buf_h, draw_x, draw_y, *color, *p0, *p1, *p2);
         }
