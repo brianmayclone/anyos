@@ -5,7 +5,7 @@
 
 use crate::crypto::{rsa, sha256};
 use crate::error::TlsError;
-use crate::system;
+use crate::{links, system};
 use crate::x509::{self, asn1};
 use alloc::{format, string::String, vec::Vec};
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
@@ -13,7 +13,10 @@ use pki_types::{
     alg_id, AlgorithmIdentifier, CertificateDer, InvalidSignature, ServerName, SignatureVerificationAlgorithm,
     TrustAnchor, UnixTime,
 };
-use webpki::{EndEntityCert, Error, KeyUsage};
+use webpki::{
+    BorrowedCertRevocationList, CertRevocationList, EndEntityCert, Error, ExpirationPolicy, KeyUsage,
+    RevocationCheckDepth, RevocationOptionsBuilder, UnknownStatusPolicy,
+};
 
 // -- Signatures --
 
@@ -161,7 +164,7 @@ fn public_key(der: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// The parts of a certificate from its issuer on.
-fn fields(der: &[u8]) -> Option<asn1::TlvIterator<'_>> {
+pub(crate) fn fields(der: &[u8]) -> Option<asn1::TlvIterator<'_>> {
     let cert = asn1::parse_tlv(der)?;
     let body = asn1::TlvIterator::new(cert.value).next()?;
     let mut parts = asn1::TlvIterator::new(body.value);
@@ -182,8 +185,20 @@ pub(crate) fn tls13_signed(transcript_hash: &[u8]) -> Vec<u8> {
 
 // -- The chain --
 
-fn check(chain: &[u8], host: &str, now: u64, more: &[TrustAnchor<'_>]) -> Result<(), TlsError> {
-    let certificates = certificates(chain);
+/// What was found beyond the chain that the server sent.
+#[derive(Default)]
+struct Extra {
+    /// Authorities that the user added.
+    anchors: Vec<TrustAnchor<'static>>,
+    /// Certificates that the server should have sent.
+    missing: Vec<CertificateDer<'static>>,
+    /// Lists of revoked certificates.
+    revoked: Vec<Vec<u8>>,
+}
+
+fn check(chain: &[u8], host: &str, now: u64, extra: &Extra) -> Result<(), TlsError> {
+    let mut certificates = certificates(chain);
+    certificates.extend(extra.missing.iter().cloned());
     let (leaf, between) = certificates.split_first().ok_or(TlsError::CertificateError)?;
     let own = Details::of(leaf).is_some_and(|d| d.own);
     let unknown = if own { TlsError::SelfSigned } else { TlsError::UnknownIssuer };
@@ -192,22 +207,182 @@ fn check(chain: &[u8], host: &str, now: u64, more: &[TrustAnchor<'_>]) -> Result
         Error::CertNotValidYet { .. } => TlsError::CertificateNotYetValid,
         Error::CertNotValidForName(_) => TlsError::WrongName,
         Error::UnknownIssuer | Error::CaUsedAsEndEntity => unknown,
+        Error::CertRevoked => TlsError::Revoked,
         _ => TlsError::CertificateError,
     };
     // No authority issues certificates in a form that cannot be read here.
     let cert = EndEntityCert::try_from(leaf).map_err(|_| unknown)?;
     let name = ServerName::try_from(host.trim_end_matches('.')).map_err(|_| TlsError::WrongName)?;
     let known = &crate::roots().anchors;
-    let anchors: Vec<_> = known.iter().chain(more).cloned().collect();
+    let anchors: Vec<_> = known.iter().chain(&extra.anchors).cloned().collect();
     let time = UnixTime::since_unix_epoch(core::time::Duration::from_secs(now));
-    cert.verify_for_usage(ALL, &anchors, between, time, KeyUsage::server_auth(), None, None).map_err(kind)?;
+    let lists: Vec<_> = extra
+        .revoked
+        .iter()
+        .filter_map(|list| BorrowedCertRevocationList::from_der(list).ok())
+        .map(CertRevocationList::from)
+        .collect();
+    let lists: Vec<_> = lists.iter().collect();
+    // Without a list nobody knows. An old list still names the revoked ones.
+    let options = RevocationOptionsBuilder::new(&lists).ok().map(|options| {
+        options
+            .with_depth(RevocationCheckDepth::Chain)
+            .with_status_policy(UnknownStatusPolicy::Allow)
+            .with_expiration_policy(ExpirationPolicy::Ignore)
+            .build()
+    });
+    cert.verify_for_usage(ALL, &anchors, between, time, KeyUsage::server_auth(), options, None).map_err(kind)?;
     cert.verify_is_valid_for_subject_name(&name).map_err(kind)
+}
+
+/// Check a chain and get what it needs: first the authorities of the user,
+/// then certificates that the server left out, then what was revoked.
+fn complete(chain: &[u8], host: &str, now: u64) -> Result<(), TlsError> {
+    let mut extra = Extra { anchors: extra_roots(), ..Extra::default() };
+    let unknown = |result: &Result<(), TlsError>| {
+        matches!(result, Err(TlsError::UnknownIssuer | TlsError::SelfSigned))
+    };
+    let mut result = check(chain, host, now, &extra);
+    if unknown(&result) {
+        extra.anchors.extend(system::own_roots().iter().filter_map(|der| anchor(der)));
+        if !extra.anchors.is_empty() {
+            result = check(chain, host, now, &extra);
+        }
+    }
+    if unknown(&result) {
+        extra.missing = missing(&certificates(chain));
+        if !extra.missing.is_empty() {
+            result = check(chain, host, now, &extra);
+        }
+    }
+    result?;
+    let fingerprint = sha256::sha256(chain);
+    if crate::not_revoked_lately(&fingerprint, now) {
+        return Ok(());
+    }
+    let mut all_known = true;
+    for certificate in certificates(chain).iter().chain(&extra.missing).take(4) {
+        // Each address leads to the same list.
+        if let Some(url) = links::revoked(certificate).first() {
+            match system::fetch("LIST", url, LIST_WAIT) {
+                Some(list) => extra.revoked.push(list),
+                None => all_known = false,
+            }
+        }
+    }
+    if !extra.revoked.is_empty() {
+        // A damaged list says nothing. Only a clear answer counts.
+        if check(chain, host, now, &extra) == Err(TlsError::Revoked) {
+            return Err(TlsError::Revoked);
+        }
+    }
+    crate::remember_not_revoked(fingerprint, now + if all_known { 3600 } else { 60 });
+    Ok(())
+}
+
+/// How long a connection waits for a file, in milliseconds. The service goes
+/// on loading, so the next connection finds it.
+const LIST_WAIT: u32 = 2500;
+const CERTIFICATE_WAIT: u32 = 6000;
+
+/// Follow the addresses of the issuers until the chain has no gap.
+fn missing(sent: &[CertificateDer<'_>]) -> Vec<CertificateDer<'static>> {
+    let mut found: Vec<CertificateDer<'static>> = Vec::new();
+    let Some(mut last) = sent.first().map(|leaf| leaf.to_vec()) else { return found };
+    for _ in 0..8 {
+        let Some((issuer, subject)) = names(&last) else { break };
+        if issuer == subject {
+            break;
+        }
+        let known = sent.iter().chain(&found).find(|der| names(der).is_some_and(|(_, name)| name == issuer));
+        if let Some(known) = known {
+            last = known.to_vec();
+            continue;
+        }
+        if found.len() == 3 {
+            break;
+        }
+        let next = links::issuer(&last).iter().take(2).find_map(|url| system::fetch("CERT", url, CERTIFICATE_WAIT));
+        let Some(next) = next.filter(|der| names(der).is_some_and(|(_, name)| name == issuer)) else { break };
+        found.push(CertificateDer::from(next.clone()));
+        last = next;
+    }
+    found
+}
+
+/// Issuer and subject as they are written.
+fn names(der: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut parts = fields(der)?;
+    let issuer = parts.next()?.value.to_vec();
+    Some((issuer, parts.nth(1)?.value.to_vec()))
+}
+
+fn anchor(der: &[u8]) -> Option<TrustAnchor<'static>> {
+    webpki::anchor_from_trusted_cert(&CertificateDer::from(der)).ok().map(|anchor| anchor.to_owned())
+}
+
+// -- Authorities that the user adds --
+
+/// What Settings shows before the user adds an authority.
+#[derive(Debug)]
+pub struct Authority {
+    pub name: String,
+    pub sha256: String,
+    pub from: u64,
+    pub to: u64,
+    pub der: Vec<u8>,
+}
+
+/// Read a file with a certificate, as DER or PEM. None if it is unreadable or
+/// not the certificate of an authority.
+pub fn authority(file: &[u8]) -> Option<Authority> {
+    let der = match core::str::from_utf8(file).ok().and_then(from_pem) {
+        Some(der) => der,
+        None => file.to_vec(),
+    };
+    let whole = asn1::parse_tlv(&der)?.total_len == der.len();
+    if !whole || der.len() > 8000 || !links::is_authority(&der) {
+        return None;
+    }
+    anchor(&der)?;
+    let details = Details::of(&der)?;
+    Some(Authority {
+        name: plain(&details.subject),
+        sha256: hex(&sha256::sha256(&der)),
+        from: details.from,
+        to: details.to,
+        der,
+    })
+}
+
+/// The first certificate of a PEM file.
+fn from_pem(text: &str) -> Option<Vec<u8>> {
+    let (_, rest) = text.split_once("-----BEGIN CERTIFICATE-----")?;
+    let (body, _) = rest.split_once("-----END CERTIFICATE-----")?;
+    let mut out = Vec::new();
+    let (mut bits, mut count) = (0u32, 0);
+    for c in body.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// The key was proven before. Now decide about the certificate itself.
 pub(crate) fn verify(chain: &[u8], host: &str) -> Result<(), TlsError> {
-    let result = check(chain, host, system::now(), &extra_roots());
-    let Err(error) = result else { return Ok(()) };
+    let Err(error) = complete(chain, host, system::now()) else { return Ok(()) };
     if !may_be_trusted(-(error as i32)) {
         return Err(error);
     }
@@ -224,6 +399,18 @@ pub(crate) fn verify(chain: &[u8], host: &str) -> Result<(), TlsError> {
     );
     crate::remember_question(host, question);
     Err(error)
+}
+
+/// The same check for a TLS library other than this one. `certificates` is
+/// what the server sent, as DER, its own first. The library itself has to
+/// check that the server owns the key. 0 or an error like `connect`.
+pub fn check_server(certificates: &[&[u8]], host: &str) -> i32 {
+    let mut chain = Vec::new();
+    for der in certificates {
+        chain.extend((der.len() as u32).to_le_bytes());
+        chain.extend_from_slice(der);
+    }
+    verify(&chain, host).map_or_else(|error| -(error as i32), |()| 0)
 }
 
 /// Whether the user may make an exception for this result of `connect`. A
@@ -243,6 +430,7 @@ pub fn reason(code: i32) -> &'static str {
         18 => "the certificate belongs to another server",
         19 => "no known authority stands behind the certificate of the server",
         20 => "the server issued its certificate itself",
+        21 => "the certificate of the server was revoked",
         _ => "no secure connection could be agreed",
     }
 }
@@ -265,7 +453,14 @@ fn hex(data: &[u8]) -> String {
 
 /// Text of a stranger, short and without control characters.
 fn plain(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).take(200).collect()
+    text.chars().filter(|c| !is_hidden(*c)).take(200).collect()
+}
+
+/// Characters that are not visible or turn the direction of the text, so a
+/// name could look like another one.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 // -- What the user gets to see --
@@ -340,8 +535,8 @@ fn seconds(text: &[u8]) -> Option<u64> {
 // -- Authorities of a test --
 
 #[cfg(target_os = "none")]
-fn extra_roots() -> [TrustAnchor<'static>; 0] {
-    []
+fn extra_roots() -> Vec<TrustAnchor<'static>> {
+    Vec::new()
 }
 
 #[cfg(not(target_os = "none"))]

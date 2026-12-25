@@ -47,4 +47,6 @@ pub enum TlsError {
     UnknownIssuer = 19,
     /// The server issued the certificate itself.
     SelfSigned = 20,
+    /// The authority has withdrawn the certificate.
+    Revoked = 21,
 }

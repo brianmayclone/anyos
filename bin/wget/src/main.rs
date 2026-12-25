@@ -940,7 +940,7 @@ fn main() -> u32 {
             Some(c) => c,
             None => {
                 if !quiet {
-                    println!("failed: Connection refused.");
+                    println!("failed.");
                 }
                 println!(
                     "wget: unable to connect to {}:{}",

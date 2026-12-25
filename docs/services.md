@@ -7,6 +7,7 @@ The anyOS service system provides a unified mechanism for managing background da
 | **svc** | CLI tool | `system/svc/` | `/System/svc` |
 | **ami** | CLI tool | `bin/ami/` | `/System/bin/ami` |
 | **logd** | System daemon | `system/daemons/logd/` | `/System/bin/logd` |
+| **certd** | System daemon | `system/daemons/certd/` | `/System/bin/certd` |
 | **crond** | System daemon | `system/daemons/crond/` | `/System/bin/crond` |
 | **httpd** | System daemon | `system/daemons/httpd/` | `/System/bin/httpd` |
 | **ftpd** | System daemon | `system/daemons/ftpd/` | `/System/bin/ftpd` |
@@ -25,6 +26,7 @@ The following services are configured in `/System/etc/svc/` and started at boot 
 |---------|-------------|
 | **logd** | Centralized logging daemon (collects app + kernel messages) |
 | **sshd** | SSH server |
+| **certd** | Loads missing certificates and lists of revoked ones for `libtls`, see `docs/certificates.md` |
 | **crond** | Cron job scheduler (periodic task execution) |
 | **httpd** | HTTP web server |
 | **ftpd** | FTP server (PASV mode, config at `/System/etc/ftpd/`) |

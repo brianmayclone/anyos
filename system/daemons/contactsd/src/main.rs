@@ -112,7 +112,7 @@ fn preload() {
 fn identity(tid: u32) -> Option<(u16, String)> {
     let mut uid = None;
     for row in anyos_std::sys::threads()?.chunks_exact(anyos_std::sys::THREAD_RECORD) {
-        if u32::from_le_bytes(row[0..4].try_into().ok()?) == tid && row[5] <= 2 && row[32..36] != [0; 4] {
+        if u32::from_le_bytes(row[0..4].try_into().ok()?) == tid && row[5] <= 2 {
             uid = Some(u16::from_le_bytes([row[56], row[57]]));
             break;
         }

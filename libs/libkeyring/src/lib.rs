@@ -85,6 +85,22 @@ impl Keyring {
             .ok_or(Error::Protocol)
     }
 
+    /// Trust an authority for this user. `der` comes from `libtls::authority`.
+    /// Only Settings may do this.
+    pub fn add_authority(&mut self, der: &[u8]) -> Result<(), Error> {
+        self.change(&format!("ROOTADD\t{}", hex(der)))
+    }
+
+    pub fn remove_authority(&mut self, der: &[u8]) -> Result<(), Error> {
+        self.change(&format!("ROOTDEL\t{}", hex(der)))
+    }
+
+    /// The authorities that this user added, as DER.
+    pub fn authorities(&mut self) -> Result<Vec<Vec<u8>>, Error> {
+        let answer = self.request("ROOTS")?;
+        answer.split('\t').skip(1).map(unhex).collect()
+    }
+
     fn change(&mut self, command: &str) -> Result<(), Error> {
         let response = self.request(command)?;
         if response == "OK" { Ok(()) } else { Err(map_error(&response)) }
@@ -93,8 +109,17 @@ impl Keyring {
     fn request(&mut self, command: &str) -> Result<String, Error> {
         let tid = current_tid();
         let line = format!("{}\t{}\t{}\n", tid, self.reply_name, command);
-        if anyos_std::ipc::pipe_write(self.req, line.as_bytes()) == u32::MAX { return Err(Error::Unavailable); }
         let deadline = anyos_std::sys::uptime_ms().wrapping_add(5_000);
+        let mut left = line.as_bytes();
+        while !left.is_empty() {
+            // Zero: the pipe is full, or somebody is in the middle of a request.
+            match anyos_std::ipc::pipe_write(self.req, left) {
+                u32::MAX => return Err(Error::Unavailable),
+                0 if anyos_std::sys::uptime_ms().wrapping_sub(deadline) < 0x8000_0000 => return Err(Error::Unavailable),
+                0 => { anyos_std::process::sleep(2); }
+                n => left = left.get(n as usize..).unwrap_or(&[]),
+            }
+        }
         let mut data = Vec::new();
         loop {
             let mut buf = [0u8; 512];

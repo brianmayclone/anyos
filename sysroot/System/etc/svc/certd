@@ -1,0 +1,4 @@
+exec=/System/bin/certd
+args=
+startup_timeout_ms=3000
+

@@ -25,64 +25,116 @@ struct Pipe {
     guard: Guard,
 }
 
-/// The keyring decides by the thread that a request names, so the kernel
+/// Some services decide by the thread that a request names, so the kernel
 /// checks that it is the sender. Nobody else can take the requests or read
 /// the answers.
 #[derive(Clone, Copy, PartialEq)]
 enum Guard {
     None,
-    /// The requests to the service.
-    Requests,
-    /// The answers to one process, named by its first thread.
-    Answers(u32),
+    /// The requests to a service.
+    Requests { image: u32, open: Option<Unfinished> },
+    /// The answers of a service to one process, named by its first thread.
+    Answers { image: u32, owner: u32 },
 }
 
-const KEYRING: &str = "keyringd";
-const KEYRING_IMAGE: u32 = 11;
+/// A request that did not fit into the pipe yet.
+#[derive(Clone, Copy, PartialEq)]
+struct Unfinished {
+    sender: u32,
+    /// Tick of its last part.
+    since: u32,
+}
+
+/// Pipe of a service, start of the names of its answers, number of its program.
+const SERVICES: [(&str, &str, u32); 3] =
+    [("keyringd", "keyring-", 11), ("contactsd", "contacts-", 18), ("certd", "certd-", 19)];
+
+/// Whether a write to the pipe of a service may go on.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Turn {
+    Now,
+    /// The unfinished request of somebody who stopped comes first.
+    Over,
+    Later,
+    Never,
+}
 
 impl Guard {
     /// The guard of a new pipe, None if the caller must not create it.
     fn of(name: &str) -> Option<Self> {
         use crate::task::scheduler;
-        if name == KEYRING {
-            return (scheduler::current_system_image() == KEYRING_IMAGE).then_some(Self::Requests);
+        for (service, answers, image) in SERVICES {
+            if name == service {
+                return (scheduler::current_system_image() == image).then_some(Self::Requests { image, open: None });
+            }
+            if let Some(rest) = name.strip_prefix(answers) {
+                let tid = scheduler::current_tid();
+                let named = rest.split_once('-').and_then(|(tid, _)| tid.parse().ok());
+                return (named == Some(tid)).then(|| Self::Answers { image, owner: process(tid) });
+            }
         }
-        let Some(rest) = name.strip_prefix("keyring-") else { return Some(Self::None) };
-        let tid = scheduler::current_tid();
-        let named = rest.split_once('-').and_then(|(tid, _)| tid.parse().ok());
-        (named == Some(tid)).then(|| Self::Answers(process(tid)))
+        Some(Self::None)
     }
 
     fn may_read(self) -> bool {
         use crate::task::scheduler;
         match self {
             Self::None => true,
-            Self::Requests => scheduler::current_system_image() == KEYRING_IMAGE,
-            Self::Answers(owner) => process(scheduler::current_tid()) == owner,
+            Self::Requests { image, .. } => scheduler::current_system_image() == image,
+            Self::Answers { owner, .. } => process(scheduler::current_tid()) == owner,
         }
     }
 
-    fn may_write(self, data: &[u8]) -> bool {
+    fn turn(self, data: &[u8]) -> Turn {
         use crate::task::scheduler;
         match self {
-            Self::None => true,
-            Self::Requests => is_request_of(data, scheduler::current_tid()),
-            Self::Answers(_) => scheduler::current_system_image() == KEYRING_IMAGE,
+            Self::None => Turn::Now,
+            Self::Requests { open, .. } => {
+                let open = open.map(|open| (open.sender, now().wrapping_sub(open.since)));
+                turn_of(data, scheduler::current_tid(), open)
+            }
+            Self::Answers { image, .. } if scheduler::current_system_image() == image => Turn::Now,
+            Self::Answers { .. } => Turn::Never,
         }
     }
+
+    /// Remember whether the request is complete.
+    fn wrote(&mut self, part: &[u8]) {
+        if let Self::Requests { open, .. } = self {
+            let sender = crate::task::scheduler::current_tid();
+            *open = (part.last() != Some(&b'\n')).then(|| Unfinished { sender, since: now() });
+        }
+    }
+}
+
+fn now() -> u32 {
+    crate::arch::hal::timer_current_ticks()
 }
 
 fn process(tid: u32) -> u32 {
     crate::task::scheduler::process_of(tid).map_or(tid, |process| process.leader)
 }
 
-/// Exactly one line that starts with the number of the sender.
-pub(crate) fn is_request_of(data: &[u8], tid: u32) -> bool {
-    let line = data.iter().position(|&b| b == b'\n');
-    let sender = data.split(|&b| b == b'\t').next();
-    line == data.len().checked_sub(1)
-        && line.is_some()
-        && sender.and_then(|s| core::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()) == Some(tid)
+/// A request is one line that starts with the number of its sender. A large
+/// one arrives in parts. `open` is who sent the last part and how many ticks
+/// ago.
+pub(crate) fn turn_of(data: &[u8], tid: u32, open: Option<(u32, u32)>) -> Turn {
+    const PATIENCE: u32 = 10_000;
+    if data.iter().position(|&b| b == b'\n').is_some_and(|line| line + 1 != data.len()) {
+        return Turn::Never;
+    }
+    if open.is_some_and(|(sender, _)| sender == tid) {
+        return Turn::Now;
+    }
+    let named = data.split(|&b| b == b'\t').next().filter(|sender| sender.len() < data.len());
+    if named.and_then(|s| core::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()) != Some(tid) {
+        return Turn::Never;
+    }
+    match open {
+        None => Turn::Now,
+        Some((_, ticks)) if ticks > PATIENCE => Turn::Over,
+        Some(_) => Turn::Later,
+    }
 }
 
 impl Pipe {
@@ -215,8 +267,14 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
     let (written, readers) = {
         let mut pipes = PIPES.lock();
         if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
-            if !pipe.guard.may_write(data) {
-                return u32::MAX;
+            match pipe.guard.turn(data) {
+                Turn::Now => {}
+                Turn::Over => {
+                    pipe.buffer.push_back(b'\n');
+                    pipe.guard.wrote(b"\n");
+                }
+                Turn::Later => return 0,
+                Turn::Never => return u32::MAX,
             }
             let available = MAX_PIPE_BUFFER.saturating_sub(pipe.buffer.len());
             if data.len() <= ATOMIC_WRITE_LIMIT && available < data.len() {
@@ -227,6 +285,7 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
                 return 0;
             }
             pipe.buffer.extend(&data[..n]);
+            pipe.guard.wrote(&data[..n]);
             (n as u32, core::mem::take(&mut pipe.readers))
         } else {
             return u32::MAX;

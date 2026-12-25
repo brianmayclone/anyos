@@ -8,7 +8,7 @@ const SYSTEM_PARENT: u32 = u32::MAX;
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 14] = [
+const IMAGES: [(&str, u32); 16] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -23,6 +23,8 @@ const IMAGES: [(&str, u32); 14] = [
     ("/System/bin/mxe", 15),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
     ("/System/certdialog", 17),
+    ("/System/bin/contactsd", 18),
+    ("/System/bin/certd", 19),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -95,6 +97,10 @@ fn classify(path: &str) -> Option<u32> {
     let Some(env) = parts.next() else {
         return Some(SYSTEM_PARENT);
     };
+    // Everybody checks servers with these files.
+    if env.eq_ignore_ascii_case("certificates") {
+        return Some(SYSTEM_PARENT);
+    }
     if env.eq_ignore_ascii_case("lxe") {
         let Some(dir) = parts.next() else {
             return Some(LINUX_RUNTIME);
@@ -326,7 +332,7 @@ mod tests {
         for p in ["/System/Drivers/dev", "/system/drivers/DEV/list"] {
             assert_eq!(scope(p), Some(OWN_DRIVERS), "{p}");
         }
-        for p in ["/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
+        for p in ["/System/var/certificates", "/system/var/Certificates/a", "/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
         }
         for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/dev/null", "/mnt/usb/x", "/data/x"] {

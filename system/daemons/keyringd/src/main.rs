@@ -120,7 +120,7 @@ struct Sender {
 fn identity(tid: u32) -> Option<Sender> {
     let threads = anyos_std::sys::threads()?;
     let row = threads.chunks_exact(anyos_std::sys::THREAD_RECORD).find(|row| {
-        row[..4] == tid.to_le_bytes() && row[5] <= 2 && row[32..36] != [0; 4]
+        row[..4] == tid.to_le_bytes() && row[5] <= 2
     })?;
     let mut id = [0u8; 72];
     id[..4].copy_from_slice(&tid.to_le_bytes());

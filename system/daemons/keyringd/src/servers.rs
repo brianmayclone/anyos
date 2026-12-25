@@ -1,9 +1,10 @@
 //! Servers whose certificate a user trusts although the check refused it.
 //! An exception is for one user, one server and exactly one certificate. Every
 //! program of that user may ask about one, but only the dialog of the system
-//! and Settings may change them.
+//! and Settings may change them. The same holds for authorities that the user
+//! adds, for example that of a company.
 
-use crate::{load, record_path, store};
+use crate::{hex, load, record_path, store, unhex};
 use alloc::{format, string::String, vec::Vec};
 
 /// Numbers that the kernel gives these programs.
@@ -15,6 +16,8 @@ const NAME: &str = "servers";
 /// A server may answer with different certificates on different ports.
 const PER_SERVER: usize = 8;
 const TOTAL: usize = 1000;
+const AUTHORITIES: &str = "authorities";
+const MAX_AUTHORITIES: usize = 16;
 
 #[derive(Clone, PartialEq)]
 struct Entry {
@@ -32,8 +35,8 @@ pub fn handle<'a>(
     image: u16,
     master: &[u8; 32],
 ) -> Option<String> {
-    let change = matches!(verb, "TRUST" | "UNTRUST" | "TRUSTLIST");
-    if !change && verb != "TRUSTED" {
+    let change = matches!(verb, "TRUST" | "UNTRUST" | "TRUSTLIST" | "ROOTADD" | "ROOTDEL");
+    if !change && !matches!(verb, "TRUSTED" | "ROOTS") {
         return None;
     }
     if change && image != SETTINGS && image != DIALOG {
@@ -48,6 +51,9 @@ fn answer<'a>(
     uid: u16,
     master: &[u8; 32],
 ) -> Option<String> {
+    if verb.starts_with("ROOT") {
+        return authorities(verb, fields, uid, master);
+    }
     let mut entries = read(uid, master);
     if verb == "TRUSTLIST" {
         return Some(entries.iter().fold(String::from("OK"), |out, e| {
@@ -76,6 +82,38 @@ fn answer<'a>(
     }
     entries.push(Entry { host, sha256, until });
     Some(write(uid, master, &entries))
+}
+
+/// Certificates of authorities in hexadecimal digits.
+fn authorities<'a>(
+    verb: &str,
+    fields: &mut impl Iterator<Item = &'a str>,
+    uid: u16,
+    master: &[u8; 32],
+) -> Option<String> {
+    let aad = format!("{uid}\0{FOLDER}\0{AUTHORITIES}");
+    let path = record_path(uid, FOLDER, AUTHORITIES);
+    let text = load(&path, master, aad.as_bytes()).and_then(|text| String::from_utf8(text).ok()).unwrap_or_default();
+    let mut list: Vec<String> = text.lines().map(String::from).collect();
+    if verb == "ROOTS" {
+        return Some(list.iter().fold(String::from("OK"), |out, der| format!("{out}\t{der}")));
+    }
+    let given = unhex(fields.next()?).filter(|der| (1..=8000).contains(&der.len()))?;
+    if verb == "ROOTADD" {
+        // Every program reads this list, so nothing unreadable gets in.
+        let der = hex(&libtls::authority(&given)?.der);
+        list.retain(|known| *known != der);
+        if list.len() >= MAX_AUTHORITIES {
+            return Some("ERR\tio".into());
+        }
+        list.push(der);
+    } else {
+        let given = hex(&given);
+        list.retain(|known| *known != given);
+    }
+    let text = list.iter().fold(String::new(), |out, der| format!("{out}{der}\n"));
+    let stored = store(&path, master, aad.as_bytes(), text.as_bytes());
+    Some(if stored { "OK" } else { "ERR\tio" }.into())
 }
 
 fn host(text: &str) -> Option<String> {

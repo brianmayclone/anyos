@@ -32,23 +32,51 @@ mod anyos {
 
     /// Whether the user trusts exactly this certificate for this server.
     pub fn trusted(host: &str, fingerprint: &str) -> bool {
+        let question = format!("TRUSTED\t{}\t{fingerprint}", super::record_name(host));
+        request("keyringd", "keyring", &question, 3000).as_deref() == Some("OK")
+    }
+
+    /// The authorities that this user added, as DER.
+    pub fn own_roots() -> Vec<Vec<u8>> {
+        let answer = request("keyringd", "keyring", "ROOTS", 3000).unwrap_or_default();
+        answer.split('\t').skip(1).filter_map(super::unhex).collect()
+    }
+
+    /// A file that belongs to the check of certificates. The service `certd`
+    /// loads and keeps it. Nothing in it is trusted without its signature.
+    pub fn fetch(what: &str, url: &str, wait_ms: u32) -> Option<Vec<u8>> {
+        let answer = request("certd", "certd", &format!("{what}\t{url}"), wait_ms)?;
+        let name = answer.strip_prefix("OK\t").filter(|name| name.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        read(&format!("{}/{name}", super::FETCHED), super::FETCHED_MAX)
+    }
+
+    /// One question to a service and its answer.
+    fn request(service: &str, prefix: &str, question: &str, wait_ms: u32) -> Option<String> {
         static NEXT: AtomicU32 = AtomicU32::new(1);
-        let service = syscall1(SYS_PIPE_OPEN, terminated("keyringd").as_ptr() as u64) as u32;
+        let service = syscall1(SYS_PIPE_OPEN, terminated(service).as_ptr() as u64) as u32;
         if service == 0 || service == FAILED {
-            return false;
+            return None;
         }
         let tid = get_tid();
-        let name = format!("keyring-{}-t{}", tid, NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("{prefix}-{tid}-t{}", NEXT.fetch_add(1, Ordering::Relaxed));
         let reply = syscall1(SYS_PIPE_CREATE, terminated(&name).as_ptr() as u64) as u32;
         if reply == 0 || reply == FAILED {
-            return false;
+            return None;
         }
-        let request = format!("{tid}\t{name}\tTRUSTED\t{}\t{fingerprint}\n", super::record_name(host));
-        let sent = syscall3(SYS_PIPE_WRITE, service.into(), request.as_ptr() as u64, request.len() as u64) as u32;
+        let request = format!("{tid}\t{name}\t{question}\n");
+        let mut left = request.as_bytes();
         let mut answer = String::new();
         let start = uptime_ms();
-        while sent != FAILED && !answer.contains('\n') && uptime_ms().wrapping_sub(start) < 3000 {
-            let mut part = [0u8; 64];
+        while !left.is_empty() && uptime_ms().wrapping_sub(start) < wait_ms {
+            // Zero: the pipe is full, or somebody is in the middle of a request.
+            match syscall3(SYS_PIPE_WRITE, service.into(), left.as_ptr() as u64, left.len() as u64) as u32 {
+                FAILED => break,
+                0 => sleep(2),
+                n => left = left.get(n as usize..).unwrap_or(&[]),
+            }
+        }
+        while left.is_empty() && !answer.contains('\n') && uptime_ms().wrapping_sub(start) < wait_ms {
+            let mut part = [0u8; 1024];
             let n = syscall3(SYS_PIPE_READ, reply.into(), part.as_mut_ptr() as u64, part.len() as u64) as u32;
             if n == 0 || n == FAILED {
                 sleep(2);
@@ -57,7 +85,7 @@ mod anyos {
             answer.push_str(core::str::from_utf8(&part[..n as usize]).unwrap_or("\n"));
         }
         syscall1(SYS_PIPE_CLOSE, reply.into());
-        answer == "OK\n"
+        answer.strip_suffix('\n').map(String::from)
     }
 
     /// Apps have an identifier like org.example.app, other programs a name.
@@ -117,6 +145,19 @@ mod other {
     pub fn is_app() -> bool {
         false
     }
+    pub fn own_roots() -> std::vec::Vec<std::vec::Vec<u8>> {
+        std::vec::Vec::new()
+    }
+    pub fn fetch(_what: &str, url: &str, _wait_ms: u32) -> Option<std::vec::Vec<u8>> {
+        let fetch = *FETCH.lock().unwrap();
+        fetch.and_then(|fetch| fetch(url))
+    }
+    pub type Fetch = fn(&str) -> Option<std::vec::Vec<u8>>;
+    static FETCH: std::sync::Mutex<Option<Fetch>> = std::sync::Mutex::new(None);
+    /// How tests on the development computer load files.
+    pub fn set_fetch_for_tests(fetch: Fetch) {
+        *FETCH.lock().unwrap() = Some(fetch);
+    }
     pub fn read(_path: &str, _limit: usize) -> Option<alloc::vec::Vec<u8>> {
         None
     }
@@ -124,6 +165,19 @@ mod other {
 
 #[cfg(not(target_os = "none"))]
 pub use other::*;
+
+/// Where `certd` keeps its files.
+#[allow(dead_code)]
+pub const FETCHED: &str = "/System/var/certificates";
+#[allow(dead_code)]
+pub const FETCHED_MAX: usize = 8 * 1024 * 1024;
+
+#[allow(dead_code)]
+fn unhex(text: &str) -> Option<alloc::vec::Vec<u8>> {
+    let digits: Option<alloc::vec::Vec<u32>> = text.chars().map(|c| c.to_digit(16)).collect();
+    let digits = digits.filter(|digits| digits.len() % 2 == 0)?;
+    Some(digits.chunks(2).map(|pair| (pair[0] << 4 | pair[1]) as u8).collect())
+}
 
 /// The keyring names a server with its name or address in small letters.
 #[allow(dead_code)]

@@ -21,6 +21,7 @@ Android programs bring their own.
 | -18 | belongs to another server | yes |
 | -19 | unknown authority, or a part of the chain is missing | yes |
 | -20 | the server issued it itself | yes |
+| -21 | the authority revoked it | no |
 | -9 | the chain is wrong or damaged | no |
 | -10 | the server could not prove its key | no |
 
@@ -59,9 +60,30 @@ scripts/sign-roots.sh DIRECTORY    # anyos-roots.bin and .sig
 
 Both files belong to the assets of the latest release.
 
+A user can add authorities, for example that of a company, in Settings >
+Certificates. `libtls::authority(file)` reads DER or PEM, and
+`Keyring::add_authority` stores it. They count for all programs of this user,
+but only after the list of the system did not help.
+
+## Missing and revoked certificates
+
+The service `certd` loads the files that a check needs and keeps them in
+`/System/var/certificates` for everybody. The addresses are in the certificates.
+
+- If a server leaves out a certificate of its chain, libtls gets it, up to three
+  in a row. It waits six seconds at most.
+- For each certificate of the chain libtls gets the list of revoked ones and
+  waits 2.5 seconds. `certd` goes on loading, so the next connection finds the
+  list. If there is none, the connection goes on. A list counts for twelve
+  hours. If no newer one can be loaded, the old one stays in use.
+
+`certd` speaks HTTP only with public addresses on port 80. Anybody can ask it
+who may use the network. What it stores is not trusted: libtls checks the
+signature of every file.
+
 ## Limits
 
-- Own authorities cannot be added yet. Trust the single servers instead.
-- Missing intermediate certificates are not fetched.
-- Revoked certificates are not recognized.
+- Authorities that offer no list of revoked certificates, only OCSP, are not asked.
+- Windows programs do not see own authorities, exceptions and revoked
+  certificates yet. `libtls::check_server` is there for them.
 - Keys below 2048 bits RSA and signatures with SHA-1 are refused.

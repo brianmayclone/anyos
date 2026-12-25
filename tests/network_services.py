@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Started without asking. A new name here must not accept connections by itself.
-STARTED = {"contactsd", "crond", "dnsd", "domain-sync", "keyringd", "logd", "lxed", "networkd", "ntpd", "rdpd",
+STARTED = {"certd", "contactsd", "crond", "dnsd", "domain-sync", "keyringd", "logd", "lxed", "networkd", "ntpd", "rdpd",
            "spoold", "vdagent"}
 OFF = {"ftpd", "httpd", "vncd"}
 

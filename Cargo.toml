@@ -8,6 +8,7 @@ members = [
   "system/svc",
   "system/textmode_console",
   "system/daemons/amid",
+  "system/daemons/certd",
   "system/daemons/confd",
   "system/daemons/contactsd",
   "system/daemons/crond",

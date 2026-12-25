@@ -18,6 +18,7 @@ const THREAD_ENTRY_SIZE: usize = 80;
 const WATCH_POLL_MS: u32 = 100;
 
 const SERVICE_NAMES: &[&str] = &[
+    "certd",
     "crond",
     "dnsd",
     "ftpd",
@@ -36,6 +37,8 @@ const SERVICE_NAMES: &[&str] = &[
 ];
 
 const SVC_DIRS: &[&str] = &[
+    "certd",
+    "certd/config",
     "crond",
     "crond/config",
     "dnsd",
@@ -99,6 +102,13 @@ const SVC_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("httpd/config/wants", "networkd,logd"),
     default_string("httpd/config/after", "networkd,logd"),
     default_int("httpd/config/startup_timeout_ms", 5000),
+    default_string("certd/config/exec", "/System/bin/certd"),
+    default_string("certd/config/args", ""),
+    default_bool("certd/config/enabled", true),
+    default_string("certd/config/depends", ""),
+    default_string("certd/config/wants", "logd"),
+    default_string("certd/config/after", "logd"),
+    default_int("certd/config/startup_timeout_ms", 3000),
     default_string("keyringd/config/exec", "/System/bin/keyringd"),
     default_string("keyringd/config/args", ""),
     default_bool("keyringd/config/enabled", true),

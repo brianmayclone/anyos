@@ -22,10 +22,13 @@ pub mod connection;
 pub mod crypto;
 pub mod error;
 pub mod handshake;
+mod links;
 pub mod record;
 pub mod roots;
 mod system;
 pub mod trust;
+#[cfg(test)]
+mod trust_tests;
 pub mod x509;
 mod peer_certificate;
 
@@ -33,7 +36,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use connection::TlsConnection;
 pub use roots::roots;
-pub use trust::{ask, ask_from_app, may_be_trusted, reason};
+#[cfg(not(target_os = "none"))]
+pub use system::set_fetch_for_tests;
+pub use trust::{authority, check_server, ask, ask_from_app, may_be_trusted, reason};
 #[cfg(test)]
 use error::TlsError;
 
@@ -128,6 +133,9 @@ struct Table {
     questions: Vec<(String, String)>,
     /// Servers that a shared library asked about.
     asked: Vec<String>,
+    /// Chains whose lists of revoked certificates were read, and until when
+    /// that counts.
+    current: Vec<([u8; 32], u64)>,
 }
 
 struct SharedTable(UnsafeCell<Table>);
@@ -147,6 +155,7 @@ static TABLE: SharedTable = SharedTable(UnsafeCell::new(Table {
     },
     questions: Vec::new(),
     asked: Vec::new(),
+    current: Vec::new(),
 }));
 
 /// The latest refusal of each server, for a few servers.
@@ -158,6 +167,25 @@ pub(crate) fn remember_question(host: &str, question: String) {
         }
         table.questions.push((host.into(), question));
     });
+}
+
+pub(crate) fn not_revoked_lately(chain: &[u8; 32], now: u64) -> bool {
+    with_table(|table| table.current.iter().any(|(of, until)| of == chain && now < *until))
+}
+
+pub(crate) fn remember_not_revoked(chain: [u8; 32], until: u64) {
+    with_table(|table| {
+        table.current.retain(|(of, _)| *of != chain);
+        if table.current.len() >= 64 {
+            table.current.remove(0);
+        }
+        table.current.push((chain, until));
+    });
+}
+
+/// Seconds since 1970, 0 if the clock is not set.
+pub fn now() -> u64 {
+    system::now()
 }
 
 /// Whether this is the first time for a server.
