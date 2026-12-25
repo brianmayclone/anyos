@@ -84,6 +84,7 @@ mod fragment;
 pub mod html;
 pub mod inline_svg;
 pub mod svg_document;
+mod svg_text;
 pub mod js;
 pub mod layout;
 mod renderer;
@@ -198,6 +199,18 @@ pub extern "C" fn font_line_height(_font_id: u32, size: u16) -> u32 {
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_set_subpixel(_enabled: u32) {}
+
+/// Every letter is a box, half as wide as high. A blank has no shape.
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
+pub extern "C" fn font_glyph_outline(_font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32 {
+    let all = [1000i16, 500, 0, 0, 1, 500, 0, 1, 500, 700, 1, 0, 700, 3];
+    let count = if letter == 32 { 2 } else { all.len() };
+    if room as usize >= count {
+        unsafe { core::ptr::copy_nonoverlapping(all.as_ptr(), out, count) };
+    }
+    count as u32
+}
 
 /// Fonts from 5000 on are variable.
 #[cfg(all(test, feature = "host"))]

@@ -114,13 +114,23 @@ pub fn element_name(name: &str) -> Option<&'static str> {
 /// The content of an SVG element as XML.
 pub fn inner_markup(dom: &crate::dom::Dom, id: usize) -> Option<String> {
     let mut out = String::new();
+    let numbered = holds_text(dom, id, 0);
     for &child in &dom.nodes.get(id)?.children {
-        write_xml(dom, child, &mut out, 0);
+        write_xml(dom, child, &mut out, 0, numbered);
     }
     (!out.trim().is_empty()).then_some(out)
 }
 
-fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize) {
+fn holds_text(dom: &crate::dom::Dom, id: usize, depth: usize) -> bool {
+    depth < 128 && dom.nodes.get(id).is_some_and(|node| {
+        dom.raw_tag_name(id).is_some_and(|name| name.eq_ignore_ascii_case("text"))
+            || node.children.iter().any(|&child| holds_text(dom, child, depth + 1))
+    })
+}
+
+/// `numbered` drawings name the elements of the page, whose style sheets
+/// also decide about text.
+fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize, numbered: bool) {
     use crate::dom::NodeType;
     let Some(node) = dom.nodes.get(id).filter(|_| depth < 128) else { return };
     match &node.node_type {
@@ -145,13 +155,16 @@ fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize) {
                 escape_xml(&attr.value, out);
                 out.push('"');
             }
+            if numbered {
+                out.push_str(&alloc::format!(" {}=\"{id}\"", crate::svg_text::NODE));
+            }
             if node.children.is_empty() {
                 out.push_str("/>");
                 return;
             }
             out.push('>');
             for &child in &node.children {
-                write_xml(dom, child, out, depth + 1);
+                write_xml(dom, child, out, depth + 1, numbered);
             }
             out.push_str("</");
             out.push_str(name);
@@ -160,7 +173,7 @@ fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize) {
     }
 }
 
-fn escape_xml(value: &str, out: &mut String) {
+pub(crate) fn escape_xml(value: &str, out: &mut String) {
     for ch in value.chars() {
         match ch {
             '&' => out.push_str("&amp;"),
@@ -236,6 +249,9 @@ impl PaintKey {
             }
         };
         mix(svg.as_bytes());
+        if svg.contains("<text") {
+            mix(&crate::font_generation().to_le_bytes());
+        }
         for _ in 0..64 {
             let Some(id) = parent else { break };
             let node = dom.nodes.get(id)?;
@@ -256,6 +272,11 @@ impl PaintKey {
 
 /// A size attribute of a drawing. `em` is the font size around it.
 pub(crate) fn length_in_pixels(text: &str, em: f32) -> Option<f32> {
+    signed_length(text, em).filter(|length| *length > 0.0)
+}
+
+/// The same for positions, which may be negative.
+pub(crate) fn signed_length(text: &str, em: f32) -> Option<f32> {
     let text = text.trim();
     let unit = text.find(|c: char| c.is_ascii_alphabetic() && !matches!(c, 'e' | 'E') || c == '%').unwrap_or(text.len());
     let (number, unit) = text.split_at(text[..unit].strip_suffix("e").map_or(unit, str::len));
@@ -270,8 +291,7 @@ pub(crate) fn length_in_pixels(text: &str, em: f32) -> Option<f32> {
         "in" => 96.0,
         _ => return None,
     };
-    let length = number.trim().parse::<f32>().ok()? * pixels;
-    (length > 0.0).then_some(length)
+    Some(number.trim().parse::<f32>().ok()? * pixels)
 }
 
 /// Size in pixels that an SVG file asks for by its attributes or its view box.
@@ -316,7 +336,20 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
         // One unit is one pixel, whatever resolution it is drawn in.
         svg.insert_str("<svg".len(), &alloc::format!(" viewBox=\"0 0 {w} {h}\""));
     }
-    apply_matched_paints(view, root, svg)
+    let svg = apply_matched_paints(view, root, svg);
+    let look = |id: usize| view.resolved_style_ref(id).map(look_of);
+    let page = |id: usize| Some((look(id)?, look(view.dom()?.nodes.get(id)?.parent?)?));
+    match look(root).and_then(|around| crate::svg_text::outlined(&svg, around, &page)) {
+        Some(svg) => svg,
+        None => svg,
+    }
+}
+
+fn look_of(style: &crate::style::ComputedStyle) -> crate::svg_text::Look {
+    crate::svg_text::Look::new(
+        style.font_family.as_deref().unwrap_or(""), style.font_size.in_pixels() as f32, style.font_weight.0,
+        style.font_style == crate::style::FontStyleVal::Italic, style.letter_spacing as f32 / 100.0,
+    )
 }
 
 /// Replace `var()` in attributes by the values the document gives them.

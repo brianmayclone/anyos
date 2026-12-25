@@ -26,7 +26,7 @@ enum Token {
 
 /// Decode a single HTML entity starting after the `&`.
 /// Returns (decoded char(s), bytes consumed including the `;`).
-fn decode_entity(s: &[u8], attribute: bool) -> (char, usize) {
+pub(crate) fn decode_entity(s: &[u8], attribute: bool) -> (char, usize) {
     // Numeric: &#NNN; or &#xHH;
     if s.first() == Some(&b'#') {
         let (radix, start) = if s.get(1) == Some(&b'x') || s.get(1) == Some(&b'X') {

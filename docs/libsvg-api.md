@@ -247,7 +247,9 @@ Rasterize an SVG document into an ARGB8888 pixel buffer with a specified backgro
 
 ## Supported SVG Subset
 
-libsvg implements a practical subset of SVG 1.1 focused on static vector graphics. Animations, scripting, text, filters, and CSS stylesheets are not supported.
+libsvg implements a practical subset of SVG 1.1 focused on static vector graphics. Animations, scripting, text and filters are not supported.
+
+libwebview replaces text by the outlines of its letters before it hands a drawing over (`libs/libwebview/src/svg_text.rs`), both for inline drawings (`inline_svg::apply_svg_paints`) and for SVG files (`svg_document::natural_document`).
 
 ### Elements
 

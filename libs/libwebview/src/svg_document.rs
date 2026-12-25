@@ -6,6 +6,16 @@ use alloc::string::String;
 /// The markup to rasterise, and whether the drawing has a ratio but no size:
 /// the size of the raster is then a choice of the decoder.
 pub fn natural_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
+    let (document, ratio_only) = sized_document(data);
+    // Pictures know the fonts of the system only.
+    let around = crate::svg_text::Look::new("serif", 16.0, 400, false, 0.0);
+    match core::str::from_utf8(&document).ok().and_then(|text| crate::svg_text::outlined(text, around, &|_| None)) {
+        Some(text) => (Cow::Owned(text.into_bytes()), ratio_only),
+        None => (document, ratio_only),
+    }
+}
+
+fn sized_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
     let Ok(text) = core::str::from_utf8(data) else { return (Cow::Borrowed(data), false) };
     let Some((at, tag)) = open_tag(text, "svg") else { return (Cow::Borrowed(data), false) };
     // Percentages and `auto` name no size of the drawing itself.
