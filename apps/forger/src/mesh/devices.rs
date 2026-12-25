@@ -54,7 +54,7 @@ fn arm(d: usize, half: f32, height: f32) -> ([f32; 3], [f32; 3]) {
 }
 
 /// A beam from `a` to `b`, seen from above and both sides.
-pub(super) fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
+pub fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
     let along = sub(b, a);
     let right = scale(normalize(cross(along, [0.0, 1.0, 0.0])), half);
     let up = [0.0, height, 0.0];

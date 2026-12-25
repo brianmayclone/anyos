@@ -398,6 +398,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     if let Some(engine) = crate::session::engine(s) {
         draw_engine(s, engine);
     }
+    draw_line(s);
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {
         shaded(c, 14, y, line);
@@ -410,6 +411,17 @@ pub fn draw_company(s: &crate::state::GameState) {
     if s.orders {
         draw_orders(s);
     }
+}
+
+/// How tight the own line is while a fish hangs on it.
+fn draw_line(s: &crate::state::GameState) {
+    let Some(line) = s.sim.angling.line(crate::session::own(s)) else { return };
+    if line.state != crate::angling::State::Fight {
+        return;
+    }
+    let (x, y) = (s.canvas_w as i32 / 2 - BAR_W / 2, 40);
+    Painter::new(&s.canvas).panel(x - 14, y - 22, BAR_W + 28, 42, 10, 0xB8242B32, 0xC4171C21);
+    bar(&s.canvas, x, y, t("Line tension"), line.strain, if line.strain > 0.75 { 0xFFE0705A } else { ACCENT });
 }
 
 /// What a driver has to know: speed, steam, water and coal.

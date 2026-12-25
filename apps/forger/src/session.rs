@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use anyos_std::i18n::{t, tf};
 
+use crate::angling::{News as Bite, State as LineState};
 use crate::block;
 use crate::physics::craft::{self, Refusal};
 use crate::physics::train::{Call, Seen, Use};
@@ -141,6 +142,7 @@ pub fn read(s: &mut GameState) {
                 News::Said { from, text } => say(s, &from, &text),
                 News::Speech(speech) => answer(s, speech),
                 News::Cannot(why) => refuse(s, why),
+                News::Angled(what) => angled(s, what),
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
@@ -476,6 +478,7 @@ pub fn step(s: &mut GameState) {
     let (yaw, pitch) = (s.player.yaw, s.player.pitch);
     s.shake = (s.shake - STEP * 1.6).max(0.0);
     s.struck = (s.struck - STEP * 2.0).max(0.0);
+    rattle(s);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
     let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival }];
@@ -504,6 +507,7 @@ pub fn step(s: &mut GameState) {
                     s.inventory.add_block(id);
                 }
             }
+            Effect::Angled { person: HOST, news } => angled(s, news),
             Effect::Blast(at) => shake(s, at),
             // Falling masonry hurts.
             Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(pos, [0.0, 0.9, 0.0]))) < 1.4 => {
@@ -694,6 +698,89 @@ pub fn eat(s: &mut GameState) -> bool {
         sound.near(crate::audio::sounds::MUNCH, 0.9);
     }
     true
+}
+
+/// Throw out the line of the rod in the hand. False without one.
+pub fn cast(s: &mut GameState) -> bool {
+    if s.inventory.selected_block() != Some(block::ROD) || s.player.seat.is_some() {
+        return false;
+    }
+    let (me, pos) = (own(s), place(s));
+    let (sy, cy) = sin_cos(s.player.yaw);
+    let (sp, cp) = sin_cos(s.player.pitch);
+    let look = [sy * cp, -sp, -cy * cp];
+    match &mut s.session {
+        Session::Guest { client, .. } if s.sim.angling.line(me).is_none() => client.send(ToServer::Cast(look)),
+        Session::Guest { .. } => {}
+        _ => {
+            s.sim.angling.cast(me, pos, look);
+        }
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::CAST, 0.8);
+    }
+    true
+}
+
+/// Turn the reel or let it go. False without a line outside.
+pub fn reel(s: &mut GameState, on: bool) -> bool {
+    let me = own(s);
+    let Some(line) = s.sim.angling.lines.iter_mut().find(|l| l.person == me) else { return false };
+    let news = match &mut s.session {
+        Session::Guest { client, .. } => {
+            if line.reels != on {
+                line.reels = on;
+                client.send(ToServer::Reel(on));
+            }
+            None
+        }
+        _ => s.sim.angling.reel(me, on),
+    };
+    if let Some(news) = news {
+        angled(s, news);
+    }
+    true
+}
+
+/// Tell the player what the line does.
+fn angled(s: &mut GameState, news: Bite) {
+    use crate::audio::sounds;
+    let (recipe, line) = match news {
+        Bite::Splash => (sounds::PLOP, None),
+        Bite::Bites => (sounds::BITE, Some(String::from(t("Something bites! Right-click to strike.")))),
+        Bite::Hooked => (sounds::SPLASH, Some(String::from(t("Hold the right mouse button to reel in. Let go when the line gets tight.")))),
+        Bite::Snapped => (sounds::SNAP, Some(String::from(t("The line has snapped.")))),
+        Bite::Escaped => (sounds::PLOP, Some(String::from(t("The fish got away.")))),
+        Bite::Caught(kind, weight) => {
+            let grams = (weight * 10.0 + 0.5) as u32;
+            (sounds::SPLASH, Some(tf("Caught: {}, {} kg", &[&t(kind.name()), &alloc::format!("{}.{}", grams / 10, grams % 10)])))
+        }
+    };
+    if let Some(sound) = &mut s.sound {
+        sound.near(recipe, 0.9);
+    }
+    if let Some(line) = line.filter(|line| !s.talk.iter().any(|(old, _)| old == line)) {
+        say(s, "", &line);
+    }
+}
+
+/// The ratchet of the own reel, faster while a fish runs.
+fn rattle(s: &mut GameState) {
+    let me = own(s);
+    let Some(line) = s.sim.angling.line(me) else { return };
+    let wait = match line.state {
+        LineState::Fight if line.reels => 0.13,
+        LineState::Fight => 0.07,
+        LineState::Waiting if line.reels => 0.13,
+        _ => return,
+    };
+    s.rattle -= STEP;
+    if s.rattle <= 0.0 {
+        s.rattle = wait;
+        if let Some(sound) = &mut s.sound {
+            sound.near(crate::audio::sounds::RATCHET, 0.5);
+        }
+    }
 }
 
 /// What somebody of a village says, in the language of this player.

@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use crate::angling::{fish, Angling, News};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
 use crate::physics::{blast, cave, rail, train::Rails};
@@ -24,6 +25,7 @@ pub struct Sim {
     pub rails: Rails,
     pub weather: Weather,
     pub roofs: cave::Roofs,
+    pub angling: Angling,
 }
 
 /// What a step does to players.
@@ -34,6 +36,8 @@ pub enum Effect {
     Impact(Impact),
     /// Something went off here.
     Blast(V3),
+    /// Somebody who fishes gets to know this.
+    Angled { person: u32, news: News },
 }
 
 /// The cell somebody looks at from the outside, in the middle.
@@ -144,7 +148,7 @@ impl Sim {
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
         let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
         known.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -294,6 +298,12 @@ impl Sim {
         let mut out: Vec<Effect> = self.bodies.impacts.drain(..).map(Effect::Impact).collect();
         out.extend(blasts);
         out.append(&mut hits);
+        for (person, news, _) in self.angling.step(&self.world, people, dt) {
+            if let News::Caught(_, weight) = news {
+                out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
+            }
+            out.push(Effect::Angled { person, news });
+        }
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
         }

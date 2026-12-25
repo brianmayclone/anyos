@@ -92,6 +92,8 @@ pub fn food(id: u8) -> Option<f32> {
     match id {
         crate::block::EGG => Some(20.0),
         crate::block::MILK => Some(35.0),
+        crate::block::FISH => Some(12.0),
+        crate::block::GRILLED => Some(45.0),
         _ => None,
     }
 }

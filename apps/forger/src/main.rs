@@ -18,6 +18,7 @@ mod goals;
 mod icons;
 mod inventory;
 mod land;
+mod angling;
 mod life;
 mod net;
 mod session;
@@ -69,6 +70,9 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 }
 
 fn place_targeted_block(s: &mut GameState) {
+    if session::reel(s, true) {
+        return;
+    }
     if session::speak(s) || session::care(s) {
         game::sync_selected_block(&s.inventory, &mut s.player);
         return;
@@ -81,14 +85,14 @@ fn place_targeted_block(s: &mut GameState) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
             return;
         }
-        if session::eat(s) {
+        if session::cast(s) || session::eat(s) {
             return;
         }
         let vehicle = s.inventory.selected_block().is_some_and(block::is_vehicle);
         let rail = block::item(s.sim.world.get_block(hit.x, hit.y, hit.z)) == block::RAIL;
         session::put(s, if vehicle && rail { [hit.x, hit.y, hit.z] } else { [hit.prev_x, hit.prev_y, hit.prev_z] });
         game::sync_selected_block(&s.inventory, &mut s.player);
-    } else {
+    } else if !session::cast(s) {
         session::eat(s);
     }
 }
@@ -259,6 +263,7 @@ fn main() {
             chat: None,
             orders: false,
             struck: 0.0,
+            rattle: 0.0,
             hit_at: 0,
             shake: 0.0,
             icons,
@@ -328,6 +333,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--farm") {
                 s.demo = Some(demo::farm::farm(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--fishing") {
+                s.demo = Some(demo::fishing::fishing(s, opts.split_whitespace().any(|arg| arg == "--dive")));
+            }
             if opts.split_whitespace().any(|arg| arg == "--backpack" || arg == "--crafting") {
                 s.backpack = true;
                 s.crafting = opts.split_whitespace().any(|arg| arg == "--crafting");
@@ -357,7 +365,7 @@ fn main() {
             }
             // --by-hand: mouse and keys act. --reload-at=20: save and load then.
             if let Some(demo) = &mut s.demo {
-                demo.by_hand = opts.split_whitespace().any(|arg| arg == "--by-hand");
+                demo.by_hand |= opts.split_whitespace().any(|arg| arg == "--by-hand");
                 demo.skip(number("--stop=").unwrap_or(0));
                 demo.reload_at = number("--reload-at=").or(demo.reload_at);
             }
@@ -562,6 +570,9 @@ fn main() {
         if button == 0 || button == 1 {
             s.mining_active = false;
             game::reset_mining(s);
+        }
+        if button != 1 {
+            session::reel(s, false);
         }
     });
 

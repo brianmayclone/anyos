@@ -278,6 +278,23 @@ eat a quarter of it, only who eats gives wool, milk and eggs, two that were fed
 get young, and a farm waits while nobody is near. `forger_net` lets a guest
 feed, lead and shear.
 
+## Fishing
+
+`--showcase --land=2 --seed=42 --fishing` stands at a lake and fishes with the
+calls a player makes: throw, wait for the bite, strike, reel in and let go in
+time. `--dive` looks at the fish under water, `--by-hand` leaves the rod to the
+mouse.
+
+`forger_angling` checks the rules: fish never leave the water, keep together and
+flee, the float flies onto the water or comes back from the land, who misses the
+bite loses the fish, twelve fish of each kind are landed by reeling with patience
+(ten of twelve here) and torn off by pulling without a pause. `forger_net` lets a
+guest catch a fish in the lake of the host.
+
+In anyOS over VirGL the scene has 60 to 62 frames per second at 800x600. Without
+a graphics card (400x300 inside) it is a heavy view: 25 to 34, most of the time for the
+water itself.
+
 ## Railway lines
 
 `--showcase --land=2 --seed=42 --line` shows the first station, a viaduct and a

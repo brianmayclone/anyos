@@ -6,6 +6,8 @@ use crate::state::GameState;
 pub mod home;
 #[path = "demo/farm.rs"]
 pub mod farm;
+#[path = "demo/fishing.rs"]
+pub mod fishing;
 #[path = "demo/line.rs"]
 pub mod line;
 pub mod rails;
@@ -42,6 +44,8 @@ enum Scene {
     Craft(ride::Cruise),
     Passenger,
     Train(rails::Trip),
+    /// Somebody at the shore, from cast to catch.
+    Angler,
 }
 
 /// Where to stand and what to look at.
@@ -249,6 +253,8 @@ impl Demo {
         }
         match self.scene {
             Scene::Year => return self.show_year(s, second),
+            Scene::Angler if second < 2 || self.by_hand => return,
+            Scene::Angler => return fishing::angle(s),
             Scene::Reload => return,
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),

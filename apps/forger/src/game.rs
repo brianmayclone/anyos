@@ -257,7 +257,12 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0 });
     }
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
-    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, me, now);
+    // Rods of everybody who fishes, and the own one as soon as it is in the hand.
+    let mut rods: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.angling.line(o.id).is_some()).map(|o| (o.id, o.pos, crate::net::server::turned(o.yaw))).collect();
+    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() {
+        rods.push(me);
+    }
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, &s.sim.angling, &rods, me, now);
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
@@ -314,6 +319,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
+    let [cx, cy, cz] = crate::math::cell(eye);
+    s.renderer.under = s.sim.world.get_block(cx, cy, cz) == block::WATER;
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);

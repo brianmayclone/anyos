@@ -1,6 +1,8 @@
 //! Doors, ladders, furniture, generators and masts, without a window.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/angling.rs"]
+mod angling;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
 #[path = "../../apps/forger/src/circuit.rs"]

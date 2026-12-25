@@ -443,6 +443,24 @@ fn goods(out: &mut Vec<f32>, id: u8) {
     }
 }
 
+/// A fish from the side, in slices that follow its outline.
+fn fish(out: &mut Vec<f32>, id: u8) {
+    let (back, side) = if id == FISH { (textures::DARK, textures::METAL) } else { (textures::DARK, textures::HAIR) };
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    const HALF: [f32; 14] = [0.05, 0.09, 0.125, 0.15, 0.165, 0.17, 0.168, 0.16, 0.145, 0.125, 0.1, 0.075, 0.055, 0.045];
+    for (i, h) in HALF.into_iter().enumerate() {
+        let x = 0.04 + i as f32 * 0.055;
+        p.part([x, 0.4 - h, 0.5 - h * 0.42], [x + 0.056, 0.4 + h * 0.55, 0.5 + h * 0.42], side);
+        p.part([x, 0.4 + h * 0.5, 0.5 - h * 0.28], [x + 0.056, 0.4 + h, 0.5 + h * 0.28], back);
+    }
+    for i in 0..4 {
+        let (x, h) = (0.8 + i as f32 * 0.045, 0.06 + i as f32 * 0.035);
+        p.part([x, 0.4 - h, 0.485], [x + 0.046, 0.4 + h, 0.515], back);
+    }
+    p.part([0.36, 0.55, 0.49], [0.56, 0.64, 0.51], back);
+    p.part([0.095, 0.42, 0.435], [0.125, 0.45, 0.565], textures::WOOL);
+}
+
 /// Triangles of a thing as it is shown in the supplies.
 pub fn shown(id: u8) -> Vec<f32> {
     let world = World::new(0);
@@ -457,6 +475,16 @@ pub fn shown(id: u8) -> Vec<f32> {
             }
         }
         WOOL | EGG | MILK | ROPE => goods(&mut out, id),
+        ROD => {
+            for i in 0..6 {
+                let at = |i: i32| [0.05 + i as f32 * 0.16, 0.02 + i as f32 * 0.17 - (i * i) as f32 * 0.006, 0.5];
+                beam(&mut out, at(i), at(i + 1), 0.034 - i as f32 * 0.004, 0.066 - i as f32 * 0.008, if i == 0 { textures::DARK } else { WOOD_PLANKS });
+            }
+            beam(&mut out, [0.2, 0.08, 0.42], [0.3, 0.08, 0.42], 0.06, 0.12, textures::METAL);
+            beam(&mut out, [1.0, 0.81, 0.5], [1.03, 0.36, 0.5], 0.01, 0.02, textures::WOOL);
+            beam(&mut out, [0.99, 0.28, 0.5], [1.07, 0.28, 0.5], 0.04, 0.09, textures::RED);
+        }
+        FISH | GRILLED => fish(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
             fence(&mut p, [true, false, false, false]);

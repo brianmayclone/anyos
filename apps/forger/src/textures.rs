@@ -69,7 +69,9 @@ pub fn slot(id: u8) -> usize {
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
-            block::PICKAXE | block::MILK => METAL,
+            block::PICKAXE | block::MILK | block::FISH => METAL,
+            block::ROD => block::WOOD_PLANKS,
+            block::GRILLED => HAIR,
             block::HAY | block::ROPE => STRAW,
             block::WOOL | block::EGG => WOOL,
             block::FENCE => block::WOOD_LOG,

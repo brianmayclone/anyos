@@ -81,6 +81,8 @@ mod figures;
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
+#[path = "render/tackle.rs"]
+mod tackle;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/shore.rs"]
@@ -180,6 +182,8 @@ pub struct Renderer {
     pub pitch: f32,
     // Fog
     pub fog_distance: f32,
+    /// The eye is below the surface of water.
+    pub under: bool,
     pub target_fog_distance: f32,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
@@ -594,6 +598,7 @@ impl Renderer {
             yaw: 0.0,
             pitch: 0.0,
             fog_distance: 32.0,
+            under: false,
             target_fog_distance: 32.0,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
@@ -705,6 +710,9 @@ impl Renderer {
         let day_progress = day_phase(now);
         let mut sun = compute_sun_state(day_progress);
         overcast(&mut sun, &self.weather);
+        if self.under {
+            dive(&mut sun);
+        }
 
         // Smooth fog distance
         let fog_speed = 0.02;
@@ -713,6 +721,7 @@ impl Renderer {
         self.wide = self.far.as_ref().is_some_and(far::Far::ready);
         let clear = 1.0 - 0.55 * self.weather.fall;
         let (fog_start, fog_end) = if self.wide { (90.0 * clear, far::HORIZON * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
+        let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
         // Anchor the shadow volume to the player. Keep its origin stable
         // between texel boundaries instead of shifting it on every step.
@@ -983,12 +992,14 @@ impl Renderer {
         // Both the native driver and the CPU JIT run the water pass.
         // Each fragment reads immutable sky and terrain textures and blends
         // only its own destination pixel.
-        let water = &self.water[self.raytrace_enabled as usize];
+        // From below there is no land to mirror.
+        let traced = self.raytrace_enabled && !self.under;
+        let water = &self.water[traced as usize];
         gl::use_program(water.program);
         water
             .sky
             .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
-        if self.raytrace_enabled {
+        if traced {
             self.surface.bind(water, cam_x, cam_z, self.atlas_tex);
             gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
         }
@@ -1094,6 +1105,7 @@ impl Renderer {
         }
         let w = &self.weather;
         let (reach, thick) = if self.wide { (far::HORIZON, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
+        let (reach, thick) = if self.under { (DIM, 3.0) } else { (reach, thick) };
         let air = [thick / (reach * reach), reach];
         gl::uniform2f(self.u_rich[5], air[0], air[1]);
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
@@ -1328,6 +1340,20 @@ fn compute_sun_state(day_progress: f32) -> SunState {
         veil: 0.49,
         direct: 1.0,
     }
+}
+
+/// How far one sees under water, in blocks.
+const DIM: f32 = 26.0;
+
+/// Light below the surface: water swallows red first, and what is far away
+/// ends in green and blue instead of the sky.
+fn dive(sun: &mut SunState) {
+    let day = 0.12 + 0.88 * sun.brightness;
+    sun.sky_horizon = [0.09 * day, 0.33 * day, 0.39 * day];
+    sun.sky_top = [0.30 * day, 0.62 * day, 0.66 * day];
+    sun.sky_bottom = [0.03 * day, 0.16 * day, 0.21 * day];
+    sun.color = [sun.color[0] * 0.55, sun.color[1] * 0.85, sun.color[2] * 0.95];
+    sun.visible_opacity = 0.0;
 }
 
 /// Clouds take colour and light from the day, lightning gives some back.

@@ -69,9 +69,12 @@ pub const WOOL: u8 = 52;
 pub const ROPE: u8 = 53;
 pub const EGG: u8 = 54;
 pub const MILK: u8 = 55;
+pub const ROD: u8 = 56;
+pub const FISH: u8 = 57;
+pub const GRILLED: u8 = 58;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 56;
+pub const BLOCK_COUNT: usize = 59;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: u8 = 40;
 
@@ -182,7 +185,7 @@ pub fn nibbled(id: u8) -> u8 {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: u8) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED)
 }
 
 /// What keeps animals from going on, though it is only one block high.
@@ -367,6 +370,9 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Rope",
     "Egg",
     "Milk",
+    "Fishing rod",
+    "Fish",
+    "Grilled fish",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -477,6 +483,9 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         POLE | FENCE | PADDOCK => (0.40, 0.28, 0.15),
         HAY | ROPE => (0.80, 0.66, 0.32),
         WOOL | EGG | MILK => (0.92, 0.90, 0.84),
+        ROD => (0.62, 0.44, 0.26),
+        FISH => (0.55, 0.62, 0.66),
+        GRILLED => (0.50, 0.32, 0.18),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

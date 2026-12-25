@@ -150,6 +150,13 @@ pub const MUNCH: &[Layer] = &[n(900.0, 5200.0, 0.09, 0.7).swell(0.02), n(700.0, 
 pub const SHEARS: &[Layer] = &[n(2500.0, 9000.0, 0.05, 0.8), t(Sine, 2900.0, 2700.0, 0.06, 0.12), n(2500.0, 9000.0, 0.05, 0.8).after(0.18), t(Sine, 3000.0, 2750.0, 0.06, 0.12).after(0.18), n(1200.0, 4000.0, 0.14, 0.5).after(0.26).swell(0.03)];
 pub const MILKING: &[Layer] = &[n(1600.0, 7000.0, 0.16, 0.55).swell(0.03), t(Sine, 900.0, 1250.0, 0.14, 0.1), n(1400.0, 6000.0, 0.17, 0.55).after(0.3).swell(0.03), t(Sine, 980.0, 1380.0, 0.14, 0.1).after(0.3)];
 pub const ROPE: &[Layer] = &[n(500.0, 2400.0, 0.12, 0.7).swell(0.03), t(Triangle, 150.0, 190.0, 0.1, 0.14).after(0.1).swell(0.03)];
+/// A float hits the water, is pulled below, a line in the air, on the reel
+/// and torn.
+pub const PLOP: &[Layer] = &[t(Sine, 240.0, 620.0, 0.09, 0.5), n(600.0, 5000.0, 0.16, 0.5).swell(0.02), t(Sine, 380.0, 820.0, 0.06, 0.2).after(0.13)];
+pub const BITE: &[Layer] = &[t(Sine, 520.0, 210.0, 0.1, 0.6), n(500.0, 3600.0, 0.2, 0.7).swell(0.03), t(Sine, 480.0, 190.0, 0.1, 0.6).after(0.24), n(500.0, 3600.0, 0.2, 0.6).after(0.24).swell(0.03)];
+pub const CAST: &[Layer] = &[n(700.0, 3200.0, 0.28, 0.7).swell(0.14), n(2500.0, 8000.0, 0.5, 0.22).after(0.2).swell(0.05)];
+pub const RATCHET: &[Layer] = &[n(2200.0, 8000.0, 0.012, 0.6), t(Triangle, 1300.0, 900.0, 0.014, 0.2)];
+pub const SNAP: &[Layer] = &[n(1500.0, 9000.0, 0.03, 1.4), t(Triangle, 900.0, 180.0, 0.12, 0.5)];
 
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[

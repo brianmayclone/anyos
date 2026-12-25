@@ -63,6 +63,8 @@ pub struct GameState {
     pub orders: bool,
     /// Fades from one after a blow.
     pub struck: f32,
+    /// Until the next click of the reel.
+    pub rattle: f32,
     pub hit_at: u32,
     /// Trembling of the picture, from one to zero.
     pub shake: f32,

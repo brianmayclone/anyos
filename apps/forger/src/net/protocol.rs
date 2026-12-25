@@ -5,6 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::angling::{fish, News as Bite, State};
 use crate::block;
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
@@ -12,11 +13,11 @@ use crate::physics::train::{Call, Seen, MOST};
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::farm::{Farm, Tie, YOUNG};
 use crate::life::{Order, Species};
-use crate::math::V3;
+use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -66,6 +67,10 @@ pub enum ToServer {
     Moor(Cell),
     /// Eat or drink one of these.
     Eat(u8),
+    /// Throw the float of a rod this way.
+    Cast(V3),
+    /// Turn the reel or let it go.
+    Reel(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +141,20 @@ pub enum ToGuest {
     Cannot(Refusal),
     /// Everything on rails nearby.
     Cars(Vec<Car>),
+    Fishes(Vec<Swimmer>),
+    /// Person, float and strain of every line in the water.
+    Lines(Vec<(u32, V3, State, u8)>),
+    /// What happened to the own line.
+    Angled(Bite),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swimmer {
+    pub id: u32,
+    pub kind: fish::Kind,
+    pub weight: f32,
+    pub pos: V3,
+    pub vel: V3,
 }
 
 /// A vehicle with its attitude packed. The wheels turn by themselves.
@@ -312,6 +331,8 @@ impl ToServer {
             Self::Care { animal, with } => Out::new(21).u32(*animal).u8(*with).done(),
             Self::Moor(c) => Out::new(22).cell(*c).done(),
             Self::Eat(id) => Out::new(23).u8(*id).done(),
+            Self::Cast(look) => Out::new(24).v3(*look).done(),
+            Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
         }
     }
 
@@ -350,6 +371,8 @@ impl ToServer {
             21 => Self::Care { animal: r.u32()?, with: r.held()? },
             22 => Self::Moor(r.cell()?),
             23 => Self::Eat(r.held()?),
+            24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
+            25 => Self::Reel(r.flag()?),
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -448,6 +471,33 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Fishes(list) => {
+                let mut o = Out::new(22);
+                o.u16(list.len() as u16);
+                for f in list {
+                    o.u32(f.id).u8(f.kind as u8).f32(f.weight).v3(f.pos).v3(f.vel);
+                }
+                o.done()
+            }
+            Self::Lines(list) => {
+                let mut o = Out::new(23);
+                o.u16(list.len() as u16);
+                for (person, float, state, strain) in list {
+                    o.u32(*person).v3(*float).u8(state.to_u8()).u8(*strain);
+                }
+                o.done()
+            }
+            Self::Angled(news) => {
+                let (n, kind, weight) = match *news {
+                    Bite::Splash => (0, 0, 0.0),
+                    Bite::Bites => (1, 0, 0.0),
+                    Bite::Hooked => (2, 0, 0.0),
+                    Bite::Snapped => (3, 0, 0.0),
+                    Bite::Escaped => (4, 0, 0.0),
+                    Bite::Caught(kind, weight) => (5, kind as u8, weight),
+                };
+                Out::new(24).u8(n).u8(kind).f32(weight).done()
+            }
             Self::Speech(s) => {
                 let Favour { want, give } = s.favour;
                 Out::new(18).u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1).done()
@@ -528,6 +578,16 @@ impl ToGuest {
                 let [burns, whistles, works] = [0, 1, 2].map(|bit| flags >> bit & 1 == 1);
                 Some(Car { turn, seen: Seen { id, kind, pos, turn: crate::math::Turn::NONE, speed, roll: 0.0, coal, water, steam, burns, whistles, works, load } })
             }).filter(|l| l.len() <= MOST)?),
+            22 => Self::Fishes(r.list(33, |r| {
+                let (id, kind) = (r.u32()?, fish::Kind::from_u8(r.u8()?)?);
+                Some(Swimmer { id, kind, weight: r.f32()?.clamp(0.05, 50.0), pos: r.place()?, vel: r.place().filter(|v| length(*v) < 20.0)? })
+            }).filter(|l| l.len() <= MOST)?),
+            23 => Self::Lines(r.list(18, |r| Some((r.u32()?, r.place()?, State::from_u8(r.u8()?)?, r.u8()?))).filter(|l| l.len() <= 32)?),
+            24 => {
+                let (n, kind, weight) = (r.u8()?, fish::Kind::from_u8(r.u8()?)?, r.f32()?.clamp(0.0, 50.0));
+                let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight)];
+                Self::Angled(*all.get(n as usize)?)
+            }
             18 => {
                 let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
                 let thanks = r.flag()?;

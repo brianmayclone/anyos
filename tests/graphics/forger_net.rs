@@ -2,6 +2,8 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/angling.rs"]
+mod angling;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
 #[path = "../../apps/forger/src/circuit.rs"]
@@ -311,6 +313,9 @@ fn every_message_survives_the_way() {
         ToGuest::Hour(12.5),
         ToGuest::Ride { body: 7, seat: [1.0, 2.0, 3.0] },
         ToGuest::Cannot(physics::craft::Refusal::TooHeavy),
+        ToGuest::Fishes(vec![Swimmer { id: 4, kind: angling::fish::Kind::Pike, weight: 3.5, pos: [1.0; 3], vel: [0.5, 0.0, -0.5] }]),
+        ToGuest::Lines(vec![(2, [1.0, 60.0, 3.0], angling::State::Fight, 200)]),
+        ToGuest::Angled(angling::News::Caught(angling::fish::Kind::Trout, 1.25)),
     ];
     for m in all {
         let bytes = m.encode();
@@ -557,4 +562,55 @@ fn a_guest_feeds_ropes_and_shears() {
     g.guests[at].client.send(ToServer::Handle { car: 1, with: block::PICKAXE });
     g.run(4);
     assert_eq!(g.gone(g.guests[at].link), None);
+}
+
+#[test]
+fn a_guest_fishes_in_the_lake_of_the_host() {
+    use angling::{fish::Kind, State};
+    let mut g = game(true);
+    let at = g.join("Ada");
+    let who = g.server.guests[at].id;
+    let [x, y, z] = math::cell(g.guests[at].pos);
+    for (dx, dz) in (-8..=8).flat_map(|dx| (-26..=-2).map(move |dz| (dx, dz))) {
+        for up in -6..=14 {
+            let edge = dx == -8 || dx == 8 || dz == -26 || dz == -2 || up == -6;
+            let id = if up >= 0 { block::AIR } else if edge { block::STONE } else { block::WATER };
+            g.sim.world.set_block(x + dx, y + up, z + dz, id);
+        }
+    }
+    g.run(20);
+    let look = [0.0, 0.0, -1.0];
+    // Without a rod nothing flies.
+    g.guests[at].client.hold(block::ROD);
+    g.guests[at].client.send(ToServer::Cast(look));
+    g.run(6);
+    assert!(g.sim.angling.lines.is_empty());
+    assert!(g.server.guests[at].inventory.add_block(block::ROD));
+    g.guests[at].client.send(ToServer::Cast(look));
+    g.run(150);
+    assert_eq!(g.sim.angling.line(who).map(|l| l.state), Some(State::Waiting));
+    assert_eq!(g.guests[at].sim.angling.line(who).map(|l| l.state), Some(State::Waiting));
+    let float = g.sim.angling.line(who).unwrap().float;
+    g.sim.angling.shoal.fish.clear();
+    g.sim.angling.shoal.add(Kind::Perch, 0.4, math::add(float, [1.0, -1.4, 0.0]));
+    let mut caught = false;
+    for _ in 0..60 * 150 {
+        let Some(l) = g.sim.angling.line(who).cloned() else { break };
+        let on = match l.state {
+            State::Bite(_) => true,
+            State::Fight if l.reels => l.strain < 0.65 && !(l.runs && l.strain > 0.45),
+            State::Fight => l.strain < 0.35 && !l.runs,
+            _ => false,
+        };
+        if on != l.reels {
+            g.guests[at].client.send(ToServer::Reel(on));
+        }
+        g.run(1);
+        caught |= g.guests[at].news.iter().any(|n| matches!(n, News::Angled(angling::News::Caught(Kind::Perch, _))));
+    }
+    g.run(6);
+    caught |= g.guests[at].news.iter().any(|n| matches!(n, News::Angled(angling::News::Caught(Kind::Perch, _))));
+    assert!(caught, "not caught");
+    assert_eq!(g.server.guests[at].inventory.count(block::FISH), 1);
+    assert!(g.guests[at].sim.angling.lines.is_empty());
 }

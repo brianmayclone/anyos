@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::protocol::*;
 use super::server::turned;
+use crate::angling::{fish::Fish, Line};
 use crate::block;
 use crate::life::Creature;
 use crate::math::*;
@@ -33,6 +34,7 @@ pub struct Other {
 pub enum News {
     Speech(crate::life::village::Speech),
     Cannot(crate::physics::craft::Refusal),
+    Angled(crate::angling::News),
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::BLOCK_COUNT]),
@@ -57,6 +59,9 @@ pub struct Client {
     beasts: BTreeMap<u32, V3>,
     poses: BTreeMap<u32, (V3, Turn)>,
     cars: BTreeMap<u32, (V3, Turn)>,
+    /// Fish by number, floats by person.
+    fishes: BTreeMap<u32, V3>,
+    floats: BTreeMap<u32, V3>,
     /// Body and seat of the craft this player is on.
     pub ride: Option<(u32, V3)>,
     wish: [i8; 2],
@@ -79,6 +84,8 @@ impl Client {
             beasts: BTreeMap::new(),
             poses: BTreeMap::new(),
             cars: BTreeMap::new(),
+            fishes: BTreeMap::new(),
+            floats: BTreeMap::new(),
             ride: None,
             wish: [0; 2],
             hand: block::AIR,
@@ -217,6 +224,30 @@ impl Client {
                     sim.rails.seen.push(seen);
                 }
             }
+            ToGuest::Fishes(list) => {
+                self.fishes.clear();
+                let mut old = core::mem::take(&mut sim.angling.shoal.fish);
+                for f in list {
+                    self.fishes.insert(f.id, f.pos);
+                    let known = old.iter().position(|o| o.id == f.id).map(|at| old.swap_remove(at));
+                    let mut fish = known.unwrap_or_else(|| Fish::new(f.id, f.kind, f.weight, f.pos));
+                    fish.vel = f.vel;
+                    sim.angling.shoal.fish.push(fish);
+                }
+            }
+            ToGuest::Lines(list) => {
+                self.floats.clear();
+                let old = core::mem::take(&mut sim.angling.lines);
+                for (person, float, state, strain) in list {
+                    self.floats.insert(person, float);
+                    let mut line = Line::shown(person, float, state, strain as f32 / 255.0);
+                    if let Some(known) = old.iter().find(|o| o.person == person) {
+                        (line.float, line.reels) = (known.float, known.reels);
+                    }
+                    sim.angling.lines.push(line);
+                }
+            }
+            ToGuest::Angled(what) => news.push(News::Angled(what)),
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
@@ -258,6 +289,17 @@ impl Client {
             }
             c.grounded = true;
             c.pose(dt);
+        }
+        for f in &mut sim.angling.shoal.fish {
+            if let Some(&goal) = self.fishes.get(&f.id) {
+                glide(&mut f.pos, goal);
+            }
+            f.pose(dt);
+        }
+        for l in &mut sim.angling.lines {
+            if let Some(&goal) = self.floats.get(&l.person) {
+                glide(&mut l.float, goal);
+            }
         }
         for c in &mut sim.bodies.cubes {
             if c.kind != Kind::Chip {

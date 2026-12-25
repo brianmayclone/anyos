@@ -309,6 +309,8 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Steam engines, carriages and goods wagons on rails, rafts and carts
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk,
   eggs and young
+- Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
+  tears, and grilled fish as a meal
 - Villagers with favours to do, helpers, wild animals and night walkers
 - Games over the network: one hosts, others join
 - Worlds are saved with everything that stands and moves in them

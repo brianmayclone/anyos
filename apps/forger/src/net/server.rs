@@ -382,6 +382,16 @@ impl Server {
                     guest.supplies = None;
                 }
             }
+            ToServer::Cast(look) => {
+                if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
+                    sim.angling.cast(guest.id, guest.pos, normalize(look));
+                }
+            }
+            ToServer::Reel(on) => {
+                if let Some(news) = sim.angling.reel(guest.id, on) {
+                    guest.out.extend(ToGuest::Angled(news).encode());
+                }
+            }
             ToServer::Unrail(car) => {
                 if sim.rails.seen.iter().any(|s| s.id == car && length(sub(s.pos, eye)) < REACH + 1.5) {
                     for (id, n) in sim.rails.take(car).unwrap_or_default() {
@@ -552,6 +562,9 @@ impl Server {
                             guest.inventory.add_block(id);
                         }
                     }
+                    Effect::Angled { person, news } if person == guest.id => {
+                        guest.out.extend(ToGuest::Angled(news).encode());
+                    }
                     Effect::Impact(hit) if hit.speed > 5.0 && length(sub(hit.pos, add(guest.pos, [0.0, 0.9, 0.0]))) < 1.4 => {
                         guest.out.extend(ToGuest::Strike { damage: hit.speed * 1.5, from: hit.pos }.encode());
                     }
@@ -616,6 +629,11 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         farm: c.farm,
     });
     out.extend(ToGuest::Beasts(beasts.collect()).encode());
+    let fishes = sim.angling.shoal.fish.iter().filter(|f| near(f.pos, 46.0));
+    let fishes = fishes.map(|f| Swimmer { id: f.id, kind: f.kind, weight: f.weight, pos: f.pos, vel: f.vel });
+    out.extend(ToGuest::Fishes(fishes.take(crate::physics::train::MOST).collect()).encode());
+    let lines = sim.angling.lines.iter().filter(|l| near(l.float, 90.0));
+    out.extend(ToGuest::Lines(lines.map(|l| (l.person, l.float, l.state, (l.strain * 255.0).clamp(0.0, 255.0) as u8)).collect()).encode());
     let things = sim.bodies.cubes.iter().filter(|c| c.kind != Kind::Chip && near(c.pos, 64.0)).map(|c| Thing {
         key: c.key,
         item: c.kind == Kind::Item,
