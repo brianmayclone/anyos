@@ -37,7 +37,7 @@ void _start(void) {
     uint32_t sleepers[COUNT] = {0}, pipes[COUNT] = {0};
     uint32_t status = 1;
     for (unsigned i = 0; i < COUNT; ++i) {
-        sleepers[i] = spawn("/System/bin/sleep", "sleep 60000");
+        sleepers[i] = spawn("/System/bin/sleep", "sleep 60");
         if (!sleepers[i]) goto cleanup;
         pipes[i] = queue(sleepers[i]);
         if (!pipes[i]) goto cleanup;
