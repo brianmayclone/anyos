@@ -60,6 +60,7 @@ pub(crate) fn update_title() {
 /// Update the status bar text from the active tab's `status_text`.
 pub(crate) fn update_status() {
     update_navigation();
+    crate::untrusted::update();
     let st = crate::state();
     let text = st.tabs[st.active_tab].status_text.clone();
     st.status_label.set_text(&text);
@@ -300,7 +301,7 @@ pub(crate) fn switch_tab(idx: usize) {
         if let Some(p) = &mut t.media {
             p.visible(i == idx);
         }
-        t.webview.scroll_view().set_visible(i == idx && !t.media.as_ref().is_some_and(|p| p.full_tab()));
+        t.webview.scroll_view().set_visible(i == idx && t.untrusted.is_none() && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
     if st.active_tab != idx { crate::devtools::detach(); }
     st.active_tab = idx;

@@ -8,6 +8,7 @@
 //! state guarded by `AtomicBool` spinlocks since `Thread::spawn` only
 //! accepts `fn()` (not closures).
 
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -15,6 +16,7 @@ use libanyui_client as ui_lib;
 
 use crate::page_numbers::PAGES;
 use crate::http::{self, ConnPool, CookieJar, FetchError, Url};
+use crate::untrusted::Refusal;
 
 pub(crate) struct DecodedCss {
     pub sheet: libwebview::css::Stylesheet,
@@ -173,6 +175,7 @@ pub(crate) enum FetchResult {
         tab_index: usize,
         error_msg: &'static str,
         unknown_host: bool,
+        untrusted: Option<Box<Refusal>>,
         generation: u32,
     },
     /// CSS fetch completed successfully.
@@ -1977,6 +1980,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     enqueue_result(FetchResult::NavError {
                         tab_index,
                         unknown_host: matches!(e, FetchError::DnsFailure),
+                        untrusted: refusal(&e, &url, None),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2013,6 +2017,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     enqueue_result(FetchResult::NavError {
                         tab_index,
                         unknown_host: matches!(e, FetchError::DnsFailure),
+                        untrusted: refusal(&e, &url, Some(&body)),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2727,5 +2732,19 @@ fn fetch_error_msg(e: FetchError) -> &'static str {
         FetchError::NoResponse => "No response",
         FetchError::TooManyRedirects => "Too many redirects",
         FetchError::TlsHandshakeFailed => "TLS handshake failed",
+        FetchError::Untrusted { .. } => "The server could not prove its identity",
     }
+}
+
+fn refusal(error: &FetchError, url: &Url, body: Option<&str>) -> Option<Box<Refusal>> {
+    let FetchError::Untrusted { host, code } = error else { return None };
+    Some(Box::new(Refusal {
+        host: host.clone(),
+        code: *code,
+        url: crate::ui::format_url(url),
+        body: body.map(String::from),
+        replace: false,
+        asked: !libtls::may_be_trusted(*code),
+        allowed: false,
+    }))
 }

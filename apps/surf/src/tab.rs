@@ -555,6 +555,8 @@ pub(crate) struct TabState {
     pub(crate) url_text: String,
     /// Search for what was typed if its host does not exist.
     pub(crate) search_instead: Option<String>,
+    /// The server was refused; a warning covers the page.
+    pub(crate) untrusted: Option<crate::untrusted::Refusal>,
     /// The document on its way answers a form that was posted.
     pub(crate) posted: bool,
     /// Parsed URL of the currently loaded page.
@@ -648,6 +650,7 @@ impl TabState {
             deferred_video: None,
             url_text: String::new(),
             search_instead: None,
+            untrusted: None,
             posted: false,
             current_url: None,
             page_title: String::new(),
@@ -834,6 +837,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
+    st.tabs[st.active_tab].untrusted = None;
     st.tabs[st.active_tab].posted = false;
     if follow_fragment(&mut st.tabs[st.active_tab], url_str) {
         crate::ensure_anim_timer();
@@ -905,6 +909,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
+    st.tabs[st.active_tab].untrusted = None;
     st.tabs[st.active_tab].posted = true;
 
     let url = match crate::http::parse_url(url_str) {

@@ -78,6 +78,11 @@ pub fn connect(fd: u32, host: &str) -> i32 {
     libtls::connect(fd, host)
 }
 
+/// Whether `connect` failed because of the certificate, not the connection.
+pub fn refused(code: i32) -> bool {
+    matches!(code, -9 | -10) || libtls::may_be_trusted(code)
+}
+
 /// Send data over the TLS connection.
 pub fn send(handle: TlsHandle, data: &[u8]) -> i32 {
     libtls::send(handle, data)

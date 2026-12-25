@@ -109,6 +109,9 @@ mod tls {
     pub fn connect(_: u32, _: &str) -> i32 {
         unreachable!()
     }
+    pub fn refused(_: i32) -> bool {
+        unreachable!()
+    }
     pub fn send(_: u32, _: &[u8]) -> i32 {
         unreachable!()
     }

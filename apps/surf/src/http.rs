@@ -181,6 +181,8 @@ pub enum FetchError {
     NoResponse,
     TooManyRedirects,
     TlsHandshakeFailed,
+    /// The certificate of this server was refused.
+    Untrusted { host: String, code: i32 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -620,6 +622,9 @@ fn connect_fresh(
         // Reset the global BearSSL wrapper state even on failed handshakes
         // before trying the next connection.
         net::tcp_close(sock);
+        if crate::tls::refused(ret) {
+            return Err(FetchError::Untrusted { host: String::from(host), code: ret });
+        }
 
         if attempt + 1 < attempts {
             anyos_std::println!("[http] retrying TLS connection");
