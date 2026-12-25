@@ -256,12 +256,17 @@ fn resolve<'a>(
 
 /// Identity, version and number of types, as in `sltg::library_summary`.
 pub fn library_summary(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)> {
+    identity(image).filter(|&(_, _, _, count)| count != 0)
+}
+
+// A library may be empty, so that it only has a name.
+fn identity(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)> {
     if image.get(..4)? != b"MSFT" || long(image, 4)? != 0x0001_0002 {
         return None;
     }
     let count = long(image, 32)?;
     let index = 84 + if long(image, 20)? & 0x100 != 0 { 4 } else { 0 };
-    if !(1..=4096).contains(&count) {
+    if count > 4096 {
         return None;
     }
     let guids = index + count as usize * 4 + 5 * 16;
@@ -273,6 +278,39 @@ pub fn library_summary(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)> {
         .try_into()
         .ok()?;
     (id != [0; 16]).then_some((id, word(image, 24)?, word(image, 26)?, count))
+}
+
+/// What a registration needs to know about a library and its interfaces.
+pub fn registration(image: &[u8]) -> Option<crate::typelib::Registration> {
+    let (id, major, minor, count) = identity(image)?;
+    let index = 84 + if long(image, 20)? & 0x100 != 0 { 4 } else { 0 };
+    let directory = index + count as usize * 4;
+    let segment = |i: usize| {
+        if count == 0 {
+            return Some(&[][..]);
+        }
+        let start = long(image, directory + i * 16)? as usize;
+        image.get(start..start.checked_add(long(image, directory + i * 16 + 4)? as usize)?)
+    };
+    let (types, guids, names) = (segment(0)?, segment(5)?, segment(7)?);
+    let mut interfaces = Vec::new();
+    for i in 0..count as usize {
+        let ty = types.get(long(image, index + i * 4)? as usize..)?.get(..100)?;
+        let (guid, kind, flags) = (long(ty, 44)?, word(ty, 0)? & 15, word(ty, 48)?);
+        if guid == u32::MAX || !matches!(kind, 3 | 4) {
+            continue;
+        }
+        let iid = guids.get(guid as usize..)?.get(..16)?.try_into().ok()?;
+        interfaces.extend(crate::typelib::marshaled(iid, name(names, long(ty, 52)?)?, kind, flags));
+    }
+    Some(crate::typelib::Registration {
+        id,
+        major,
+        minor,
+        locale: long(image, 16)?,
+        flags: long(image, 28)?,
+        interfaces,
+    })
 }
 
 fn methods<'a>(

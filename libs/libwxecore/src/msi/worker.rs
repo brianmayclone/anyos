@@ -1177,7 +1177,7 @@ fn external(
     if let Some(directory) = directory {
         let path = format!("{drive}/Program Files (x86)/{directory}/{}", super::staged::MANIFEST);
         let manifest = read(&path, 4 * 1024 * 1024).ok_or(FAILED)?;
-        return super::external::Payload::installed(db, &pool, &manifest).ok_or(FAILED);
+        return super::external::Payload::installed(db, &pool, &manifest, drive).ok_or(FAILED);
     }
     if op != 1 {
         return Err(FAILED);

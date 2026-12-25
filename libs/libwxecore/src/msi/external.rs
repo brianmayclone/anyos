@@ -38,6 +38,8 @@ pub(crate) trait Files {
     fn hash(&self, id: &str) -> Option<[u8; 16]>;
     /// The whole file, checked like a created one.
     fn load(&self, id: &str) -> Option<Vec<u8>>;
+    /// The unchanged file of an installed product, by its path on the drive.
+    fn installed(&self, id: &str, path: &str) -> Option<Vec<u8>>;
     fn manifest(&self) -> Vec<u8>;
 }
 
@@ -86,6 +88,8 @@ pub(crate) struct Payload<S> {
     items: BTreeMap<String, Item>,
     memory: BTreeMap<String, Vec<u8>>,
     digests: RefCell<BTreeMap<String, [u8; 32]>>,
+    /// The drive that holds an installed product.
+    drive: String,
     cursor: RefCell<Option<Cursor>>,
 }
 
@@ -246,12 +250,13 @@ impl<S: Source> Payload<S> {
             items,
             memory,
             digests: RefCell::default(),
+            drive: String::new(),
             cursor: RefCell::default(),
         })
     }
 
     /// Describe an installed product from its digests, without any media.
-    pub fn installed(db: &Streams, pool: &[&str], manifest: &[u8]) -> Option<Self> {
+    pub fn installed(db: &Streams, pool: &[&str], manifest: &[u8], drive: &str) -> Option<Self> {
         let mut digests = BTreeMap::new();
         for line in core::str::from_utf8(manifest).ok()?.lines() {
             let (hex, id) = line.split_once(' ')?;
@@ -275,6 +280,7 @@ impl<S: Source> Payload<S> {
             items,
             memory: BTreeMap::new(),
             digests: RefCell::new(digests),
+            drive: drive.into(),
             cursor: RefCell::default(),
         })
     }
@@ -508,6 +514,31 @@ impl<S: Source> Files for Payload<S> {
         hash.update(&data);
         self.digests.borrow_mut().insert(id.into(), hash.finalize());
         Some(data)
+    }
+
+    fn installed(&self, id: &str, path: &str) -> Option<Vec<u8>> {
+        let item = self.items.get(id).filter(|item| item.place == Place::Installed)?;
+        let path = format!("{}/{path}", self.drive);
+        if check(&path, 0)? != item.len {
+            return None;
+        }
+        let fd = fs::open(&path, 0);
+        if fd == u32::MAX {
+            return None;
+        }
+        let mut data = vec![0; item.len];
+        let mut at = 0;
+        while at < data.len() {
+            let n = fs::read(fd, &mut data[at..]) as usize;
+            if n == 0 || n > data.len() - at {
+                break;
+            }
+            at += n;
+        }
+        let mut hash = Sha256::new();
+        hash.update(&data);
+        let known = self.digests.borrow().get(id) == Some(&hash.finalize());
+        (fs::close(fd) == 0 && at == data.len() && known).then_some(data)
     }
 
     fn manifest(&self) -> Vec<u8> {

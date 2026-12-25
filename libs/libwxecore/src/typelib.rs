@@ -1,6 +1,6 @@
 //! Read-only Automation metadata. Resolve a PE32 registration without loading
 //! its executable or running any registration callbacks.
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 
 pub fn iid_text(b: &[u8; 16]) -> String {
     format!(
@@ -17,6 +17,37 @@ pub fn iid_text(b: &[u8; 16]) -> String {
         b[14],
         b[15]
     )
+}
+
+/// The registered part of a type library.
+pub struct Registration {
+    pub id: [u8; 16],
+    pub major: u16,
+    pub minor: u16,
+    pub locale: u32,
+    pub flags: u32,
+    pub interfaces: Vec<Interface>,
+}
+
+/// An interface that a marshaler of type libraries serves.
+pub struct Interface {
+    pub iid: [u8; 16],
+    pub name: String,
+    /// Callable through IDispatch only.
+    pub dispatch: bool,
+}
+
+/// Interfaces without automation types bring their own proxy.
+pub(crate) fn marshaled(iid: [u8; 16], name: &str, kind: u16, flags: u16) -> Option<Interface> {
+    let dual = flags & 0x40 != 0;
+    let served = kind == 4 || dual || flags & 0x100 != 0;
+    (served && iid != [0; 16]).then(|| Interface { iid, name: name.into(), dispatch: kind == 4 && !dual })
+}
+
+/// Read a library, or the first one inside a program file.
+pub fn registration(file: &[u8]) -> Option<Registration> {
+    let image = if file.starts_with(b"MZ") { resource(file)? } else { file };
+    crate::msft::registration(image).or_else(|| crate::sltg::registration(image))
 }
 
 fn guid(s: &str) -> bool {

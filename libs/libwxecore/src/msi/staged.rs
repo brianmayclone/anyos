@@ -33,6 +33,15 @@ impl Content for Input<'_> {
         Some(())
     }
 
+    fn whole(&self, path: &str) -> Option<Vec<u8>> {
+        if let Self::External { id, files, .. } = self {
+            return files.load(id).or_else(|| files.installed(id, path));
+        }
+        let mut data = vec![0; self.len()];
+        self.read_at(0, &mut data)?;
+        Some(data)
+    }
+
     // Re-check the actual scratch content, never just the hash observed
     // while decompressing the cabinet before the caller flushed the spool.
     fn digest(&self) -> Option<[u8; 16]> {

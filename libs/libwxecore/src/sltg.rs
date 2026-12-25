@@ -91,6 +91,8 @@ struct Library<'a> {
     entries: Vec<Entry<'a>>,
     names: &'a [u8],
     identity: ([u8; 16], u16, u16),
+    locale: u16,
+    flags: u16,
 }
 
 /// Return the library GUID in Windows byte order and its major/minor
@@ -104,6 +106,29 @@ pub(crate) fn library_summary(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)>
     let library = directory(image)?;
     let (id, major, minor) = library.identity;
     (id != [0; 16]).then_some((id, major, minor, library.entries.len() as u32))
+}
+
+/// What a registration needs to know about a library and its interfaces.
+pub fn registration(image: &[u8]) -> Option<crate::typelib::Registration> {
+    let library = directory(image)?;
+    let (id, major, minor) = library.identity;
+    let mut interfaces = Vec::new();
+    for entry in &library.entries {
+        if !matches!(entry.kind, 3 | 4) {
+            continue;
+        }
+        let flags = word(entry.block, 26)? >> 3;
+        let label = name(library.names, entry.offset)?;
+        interfaces.extend(crate::typelib::marshaled(entry.iid, label, entry.kind, flags));
+    }
+    (id != [0; 16]).then_some(crate::typelib::Registration {
+        id,
+        major,
+        minor,
+        locale: library.locale.into(),
+        flags: library.flags.into(),
+        interfaces,
+    })
 }
 
 impl<'a> Library<'a> {
@@ -207,6 +232,8 @@ fn directory(image: &[u8]) -> Option<Library<'_>> {
             word(attrs, 14)?,
             word(attrs, 16)?,
         ),
+        locale: word(attrs, 6)?,
+        flags: word(attrs, 12)?,
     })
 }
 

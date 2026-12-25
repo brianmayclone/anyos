@@ -14,6 +14,7 @@ mod media;
 mod metadata;
 mod native_image;
 mod options;
+mod properties;
 mod registry;
 mod resources;
 mod schedule;
@@ -21,6 +22,7 @@ mod selfreg;
 mod sequence;
 mod shortcut;
 mod signature;
+mod type_libraries;
 pub mod stream;
 pub use sequence::Preview;
 
@@ -669,6 +671,14 @@ trait Content: Clone {
     fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()>;
     fn digest(&self) -> Option<[u8; 16]>;
 
+    /// All bytes. "path" is the place on the drive of a file without a source
+    /// of its own, which is the case for an installed product.
+    fn whole(&self, _path: &str) -> Option<Vec<u8>> {
+        let mut data = alloc::vec![0; self.len()];
+        self.read_at(0, &mut data)?;
+        Some(data)
+    }
+
     fn machine(&self) -> Option<usize> {
         let mut dos = [0; 64];
         self.read_at(0, &mut dos)?;
@@ -776,6 +786,7 @@ fn plan_with<T: Content>(
                     | "!Class"
                     | "!ProgId"
                     | "!AppId"
+                    | "!TypeLib"
                     | "!_Validation"
                     | "!Error"
                     | "!RegLocator"
@@ -837,6 +848,7 @@ fn plan_with<T: Content>(
     let (mut publish_assembly, mut unpublish_assembly) = (false, false);
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
+    let (mut register_types, mut unregister_types) = (false, false);
     let steps = sequence::steps(db, &pool, &preview.assignments)?;
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
@@ -927,9 +939,10 @@ fn plan_with<T: Content>(
             // No actionable rows remain after resource costing and the table
             // allowlist above.
             "MigrateFeatureStates" | "RemoveExistingProducts" if finalized && !install => {}
-            "RemoveEnvironmentStrings" | "UnregisterComPlus" | "UnregisterTypeLibraries"
-                if finalized && !install => {}
-            "PatchFiles" | "RegisterComPlus" | "RegisterTypeLibraries" if after => {}
+            "UnregisterTypeLibraries" if finalized && !install => unregister_types = true,
+            "RegisterTypeLibraries" if after => register_types = true,
+            "RemoveEnvironmentStrings" | "UnregisterComPlus" if finalized && !install => {}
+            "PatchFiles" | "RegisterComPlus" if after => {}
             "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
             | "UnpublishComponents" | "StopServices" | "DeleteServices" | "SelfUnregModules"
@@ -1044,6 +1057,10 @@ fn plan_with<T: Content>(
     if assemblies && !(options.registry && publish_assembly && unpublish_assembly) {
         return None;
     }
+    let mut libraries = type_libraries::rows(db, &pool, &paths)?;
+    if !libraries.is_empty() && !(options.registry && register_types && unregister_types) {
+        return None;
+    }
     let fonts = filled("!Font");
     if fonts && !(options.registry && register_fonts) {
         return None;
@@ -1120,7 +1137,8 @@ fn plan_with<T: Content>(
             return None;
         }
         if *active {
-            if readonly || fonts || shortcuts || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            type_libraries::read(&mut libraries, id, &path, &bytes)?;
+            if readonly || fonts || shortcuts || !libraries.is_empty() || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1183,7 +1201,7 @@ fn plan_with<T: Content>(
     select_architecture(&mut files, &versions)?;
     let mut directories = BTreeMap::new();
     let mut component_dirs = BTreeMap::new();
-    if registry_rows || shortcuts {
+    if registry_rows || shortcuts || !libraries.is_empty() {
         let table = db.get("!Directory")?;
         let n = table.len() / 6;
         let mut tree = BTreeMap::new();
@@ -1235,12 +1253,10 @@ fn plan_with<T: Content>(
         }
         value => value,
     };
-    // Registry rows may also name the properties that identify the product.
+    // Registry rows may also name properties of the package.
     let mut names = directories.clone();
-    for key in ["ProductName", "ProductCode", "ProductVersion", "Manufacturer"] {
-        if let Some(value) = prop(key) {
-            names.entry(key).or_insert_with(|| value.into());
-        }
+    for (key, value) in properties::fixed(db, &pool, options)? {
+        names.entry(key).or_insert(value);
     }
     let mut registry = registry::plan(
         db,
@@ -1253,6 +1269,7 @@ fn plan_with<T: Content>(
         &installed,
         &selection,
     )?;
+    type_libraries::publish(&libraries, all_users, &paths, &directories, &installed, &selection, &mut registry)?;
     registry.extend(resources::services(db, &pool, &paths, &installed,
         install_services && options.registry && all_users == Some("1") && sequence::privileged(),
         configure_services)?);
