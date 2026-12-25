@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 80] = [
+pub const MATERIALS: [u8; 86] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -82,6 +82,12 @@ pub const MATERIALS: [u8; 80] = [
     block::PINE_SAPLING,
     block::WHEAT,
     block::BREAD,
+    block::CEMENT,
+    block::CONCRETE_WET,
+    block::CONCRETE,
+    block::RED_GLASS,
+    block::GREEN_GLASS,
+    block::AMBER_GLASS,
 ];
 
 pub struct Recipe {
@@ -100,7 +106,7 @@ const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) ->
     Recipe { needs, product, yield_count, bench: true }
 }
 
-pub const RECIPES: [Recipe; 52] = [
+pub const RECIPES: [Recipe; 53] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -154,6 +160,7 @@ pub const RECIPES: [Recipe; 52] = [
     at_bench(&[(block::IRON, 1), (block::WOOD_PLANKS, 2)], block::RAIL, 16),
     at_bench(&[(block::IRON, 2), (block::WOOD_PLANKS, 2)], block::PICKAXE, 1),
     at_bench(&[(block::WOOD_PLANKS, 2), (block::HIDE, 1), (block::SALT, 1)], block::BED, 1),
+    by_hand(&[(block::CEMENT, 1), (block::SAND, 2), (block::GRAVEL, 1)], block::CONCRETE_WET, 4),
 ];
 
 /// Recipes of one page: things of a house, or technology.

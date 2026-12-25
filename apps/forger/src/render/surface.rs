@@ -3,7 +3,7 @@
 //! cube, so one fetch is enough to skip to its exit plane.
 
 use crate::block;
-use crate::textures::{face_block_id, Face};
+use crate::textures::{face_block_id, slot, Face};
 use crate::world::{Chunk, SEA_LEVEL};
 use alloc::boxed::Box;
 
@@ -38,8 +38,8 @@ pub(crate) fn build(chunk: &Chunk) -> Option<Tile> {
                 let id = chunk.get(x, y + BASE, z);
                 if block::is_solid(id) {
                     tile[index(x, y, z)] = [
-                        face_block_id(id, Face::North),
-                        face_block_id(id, Face::Bottom),
+                        slot(face_block_id(id, Face::North)) as u8,
+                        slot(face_block_id(id, Face::Bottom)) as u8,
                         0,
                         0,
                     ];

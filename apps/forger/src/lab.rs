@@ -9,6 +9,8 @@ use crate::block;
 use crate::physics::Cell;
 use crate::world::World;
 
+#[path = "lab/concrete.rs"]
+pub mod concrete;
 #[path = "lab/uses.rs"]
 pub mod uses;
 
@@ -32,11 +34,16 @@ pub enum Stuff {
     Fertilizer,
     Soap,
     Glass,
+    Clay,
+    Cement,
+    RedGlass,
+    GreenGlass,
+    AmberGlass,
 }
 use Stuff::*;
 
 impl Stuff {
-    pub const ALL: [Stuff; 17] = [Water, Ore, Stone, Sand, Ash, Fat, GoldOre, Sulfur, Acid, Lye, Lime, Salt, Iron, Gold, Fertilizer, Soap, Glass];
+    pub const ALL: [Stuff; 22] = [Water, Ore, Stone, Sand, Ash, Fat, GoldOre, Sulfur, Acid, Lye, Lime, Salt, Iron, Gold, Fertilizer, Soap, Glass, Clay, Cement, RedGlass, GreenGlass, AmberGlass];
 
     pub fn from_u8(n: u8) -> Option<Stuff> {
         Self::ALL.get(n as usize).copied()
@@ -50,7 +57,9 @@ impl Stuff {
             block::SAND => Sand,
             block::MEAT => Fat,
             block::GOLD_ORE => GoldOre,
-            _ => return Self::ALL.into_iter().find(|s| matches!(*s, Ash | Sulfur | Acid | Lye | Lime | Salt | Iron | Gold | Fertilizer | Soap) && s.item() == Some(id)),
+            block::CLAY => Clay,
+            block::GLASS => Glass,
+            _ => return Self::ALL.into_iter().find(|s| matches!(*s, Ash | Sulfur | Acid | Lye | Lime | Salt | Iron | Gold | Fertilizer | Soap | Cement | RedGlass | GreenGlass | AmberGlass) && s.item() == Some(id)),
         })
     }
 
@@ -73,6 +82,11 @@ impl Stuff {
             Fertilizer => block::FERTILIZER,
             Soap => block::SOAP,
             Glass => block::GLASS,
+            Clay => block::CLAY,
+            Cement => block::CEMENT,
+            RedGlass => block::RED_GLASS,
+            GreenGlass => block::GREEN_GLASS,
+            AmberGlass => block::AMBER_GLASS,
         })
     }
 
@@ -106,7 +120,7 @@ const fn when(from: f32, needs: &'static [(Stuff, f32)], gives: &'static [(Stuff
     Reaction { needs, gives, from, rate, warms, gas }
 }
 
-pub const REACTIONS: [Reaction; 12] = [
+pub const REACTIONS: [Reaction; 16] = [
     // Neutral, and hot.
     when(0.0, &[(Acid, 1.0), (Lye, 1.0)], &[(Salt, 1.0), (Water, 1.0)], [0.9, 230.0, 0.1]),
     when(0.0, &[(Ash, 1.0), (Acid, 1.0)], &[(Fertilizer, 2.0)], [0.5, 25.0, 0.8]),
@@ -122,6 +136,11 @@ pub const REACTIONS: [Reaction; 12] = [
     when(320.0, &[(Ore, 1.0)], &[(Iron, 1.0), (Sulfur, 1.0)], [0.2, 0.0, 0.4]),
     when(560.0, &[(Stone, 1.0)], &[(Lime, 1.0)], [0.2, 0.0, 0.5]),
     when(640.0, &[(Sand, 3.0), (Ash, 1.0), (Lime, 1.0)], &[(Glass, 5.0)], [0.25, 0.0, 0.1]),
+    when(620.0, &[(Lime, 1.0), (Clay, 1.0)], &[(Cement, 2.0)], [0.25, 0.0, 0.2]),
+    // A little metal or sulphur colours a lot of molten glass.
+    when(700.0, &[(Glass, 4.0), (Gold, 1.0)], &[(RedGlass, 4.0)], [0.25, 0.0, 0.1]),
+    when(700.0, &[(Glass, 4.0), (Iron, 1.0)], &[(GreenGlass, 4.0)], [0.25, 0.0, 0.1]),
+    when(700.0, &[(Glass, 4.0), (Sulfur, 1.0)], &[(AmberGlass, 4.0)], [0.25, 0.0, 0.2]),
 ];
 
 pub const ROOM: f32 = 20.0;

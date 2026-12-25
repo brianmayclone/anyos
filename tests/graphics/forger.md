@@ -360,6 +360,15 @@ ore and fertilizer on grass outside.
 that nothing comes from nothing, and what acid and fertilizer do. `forger_net.rs`
 checks that a guest works at the bench of the host with own supplies only.
 
+`forger_lab` also covers cement, coloured glass, the hardening of concrete and how
+far it reaches. `--casting` pours a bridge over boards and takes them away once it
+is hard, `--rolling` lets stones loose above a steep slope. Both were watched in
+anyOS over VirGL, the concrete scene also without a 3D card. Mixing and pouring by
+hand and guests in a shared game are not checked yet.
+
+The texture atlas has 16 by 8 places, the fine one for graphics cards 16 by 5: the
+kernel takes at most 35 MB per texture upload.
+
 ## Mist, light under water and heat
 
 `render/air.rs` decides what hangs in the air, `FS_MIST`, `FS_BEAMS` and `FS_PICTURE`

@@ -15,7 +15,7 @@ use crate::paint::{mix, Painter, ACCENT};
 /// What fits into the flask.
 const ADDS: [u8; 16] = [
     block::IRON_ORE, block::GOLD_ORE, block::COBBLESTONE, block::SAND, block::MEAT, block::ASH, block::SALT, block::SULFUR,
-    block::LIME, block::ACID, block::LYE, block::IRON, block::GOLD, block::FERTILIZER, block::SOAP, block::STONE,
+    block::LIME, block::ACID, block::LYE, block::IRON, block::GOLD, block::CLAY, block::GLASS, block::STONE,
 ];
 const SOFT: u32 = 0xFFA8B0B8;
 const GRID: (i32, i32) = (414, 78);

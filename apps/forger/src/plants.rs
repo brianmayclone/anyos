@@ -205,7 +205,7 @@ pub fn holds(id: u8, ground: u8) -> bool {
 fn open(world: &World, [x, y, z]: Cell) -> bool {
     (y + 1..=world.top(x, z)).all(|y| {
         let id = world.get_block(x, y, z);
-        id == block::GLASS || block::is_leaves(id) || !block::is_solid(id)
+        block::is_glass(id) || block::is_leaves(id) || !block::is_solid(id)
     })
 }
 

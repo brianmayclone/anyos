@@ -161,6 +161,8 @@ pub struct World {
     pub engines: alloc::collections::BTreeSet<[i32; 3]>,
     /// Fields, wheat and saplings.
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Concrete that has not set yet.
+    pub casts: alloc::collections::BTreeSet<[i32; 3]>,
 }
 
 impl World {
@@ -189,6 +191,7 @@ impl World {
             engines: Default::default(),
             hearths: Default::default(),
             plants: Default::default(),
+            casts: Default::default(),
         }
     }
 
@@ -349,6 +352,7 @@ impl World {
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
         if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };
+        if id == block::CONCRETE_WET { self.casts.insert(cell) } else { self.casts.remove(&cell) };
         if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
     }
 

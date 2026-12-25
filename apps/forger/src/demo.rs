@@ -14,6 +14,10 @@ pub mod fishing;
 pub mod garden;
 #[path = "demo/diving.rs"]
 pub mod diving;
+#[path = "demo/rolling.rs"]
+pub mod rolling;
+#[path = "demo/casting.rs"]
+pub mod casting;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
 #[path = "demo/hunt.rs"]
@@ -64,6 +68,9 @@ enum Scene {
     Diver([f32; 3]),
     /// Work at a laboratory.
     Chemist,
+    Mason,
+    /// Top of the slope and the way down.
+    Rocks([i32; 3], [i32; 2]),
 }
 
 /// Where to stand and what to look at.
@@ -281,6 +288,12 @@ impl Demo {
             Scene::Angler => return fishing::angle(s),
             Scene::Diver(deep) => return diving::act(s, second, deep),
             Scene::Chemist => return chemistry::work(s, second),
+            Scene::Rocks(top, way) if second >= 4 && second / 3 != self.stage => {
+                self.stage = second / 3;
+                return rolling::release(s, top, way);
+            }
+            Scene::Rocks(..) => return,
+            Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),
             Scene::Reload => return,

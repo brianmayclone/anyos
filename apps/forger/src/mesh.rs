@@ -372,7 +372,7 @@ fn output_for_cell<'a>(
 ) -> (&'a mut Vec<f32>, &'a mut u32) {
     if cell.block_id == block::WATER {
         (water_vertices, water_count)
-    } else if cell.block_id == block::GLASS {
+    } else if block::is_glass(cell.block_id) {
         // Counted with the water, the exact numbers follow from the lengths.
         (glass, water_count)
     } else {
@@ -404,7 +404,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.get_block(wx + dx, wy + dy, wz + dz);
-    if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor)) {
+    if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor) || block::is_glass(id) && block::is_glass(neighbor)) {
         return None;
     }
 
@@ -566,7 +566,10 @@ fn emit_quad(
     } else {
         FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 }
     };
-    let normal = FACE_NORMALS[cell.face];
+    // The normal of a pane is longer the further its colour stands in the row,
+    // the shader of the glass reads it from there.
+    let tint = 1.0 + cell.block_id.saturating_sub(block::CONCRETE) as f32 * block::is_glass(cell.block_id) as u8 as f32;
+    let normal = FACE_NORMALS[cell.face].map(|n| n * tint);
     let translucency = block::translucency(cell.block_id);
 
     for i in 0..6 {

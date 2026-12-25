@@ -162,7 +162,7 @@ impl Movers {
                     (add(c.pos, [0.0, 0.07 + wave * 0.04, 0.0]), 1.0)
                 }
             };
-            if c.kind == Kind::Item && c.id >= block::PICKAXE {
+            if c.kind == Kind::Item && c.id >= block::PICKAXE && !(block::CONCRETE_WET..=block::AMBER_GLASS).contains(&c.id) {
                 self.thing(c.id, pos, &c.turn, c.half);
                 continue;
             }

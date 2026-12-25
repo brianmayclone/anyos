@@ -6,7 +6,7 @@ use crate::relief::{meet, Column, Slope};
 
 /// Tells the shader to lay the tile over the land, not over the face. The
 /// number of the tile next to it and its share follow in steps of `TILE`, all
-/// of it stays below 0.06.
+/// of it stays below 0.085.
 const MARK: f32 = 0.01;
 const TILE: f32 = 0.0007;
 

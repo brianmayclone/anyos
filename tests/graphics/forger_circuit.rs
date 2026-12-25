@@ -205,7 +205,7 @@ fn every_state_belongs_to_a_material() {
             assert_eq!(is_slim(id), is_slim(item(id)));
         }
     }
-    assert!(!known(71) && !known(90) && !known(199) && !known(PICKAXE) && known(159));
+    assert!(!known(71) && !known(95) && !known(199) && !known(PICKAXE) && known(159));
 }
 
 #[test]

@@ -326,6 +326,10 @@ An endless land with villages, weather and seasons, drawn through libgl
   acidity by its colour. Products make fertilizer (a tree shoots up), soap, glass, and
   cheaper batteries, gates and rails. Acid eats stone and ore outside but leaves gold.
   The rules are simplified for play and are no instructions for a real bench.
+- Building materials from the laboratory: burnt lime and clay give cement, which with
+  sand and gravel makes concrete. It is poured wet, needs boards beneath it, and
+  hardens in under a minute, slower in the cold. Hard concrete spans further than
+  stone. Gold, iron and sulphur colour molten glass red, green and amber.
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
 - Plants: soil turned with the pickaxe, wheat that wants water, light and warmth,

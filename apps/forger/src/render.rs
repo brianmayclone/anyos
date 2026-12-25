@@ -469,9 +469,9 @@ impl Renderer {
         let normal_tex;
         let begin = anyos_std::sys::uptime_ms();
         if rich {
-            use crate::textures::{fine_tiles, FINE, WIDE};
-            let empty = alloc::vec![0; WIDE * WIDE * 4];
-            let pair = [(); 2].map(|_| texture(WIDE as u32, WIDE as u32, &empty, gl::GL_LINEAR));
+            use crate::textures::{fine_tiles, FINE, HIGH, WIDE};
+            let empty = alloc::vec![0; WIDE * HIGH * 4];
+            let pair = [(); 2].map(|_| texture(WIDE as u32, HIGH as u32, &empty, gl::GL_LINEAR));
             let side = (FINE + FINE / 4) as i32;
             for (at, parts) in fine_tiles() {
                 for (id, pixels) in pair.iter().zip(&parts) {

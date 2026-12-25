@@ -174,7 +174,7 @@ impl Icons {
                 if id >= PICKAXE && !is_collectible(id) {
                     return [0; SIZE * SIZE];
                 }
-                if id >= PICKAXE {
+                if id >= PICKAXE && !(CONCRETE_WET..=AMBER_GLASS).contains(&id) {
                     return model(atlas, &crate::mesh::furniture::shown(id));
                 }
                 core::array::from_fn(|i| {
@@ -190,7 +190,7 @@ impl Icons {
                     if sum[3] == 0.0 {
                         return 0;
                     }
-                    let part = if id == GLASS { 0.72 } else { 1.0 };
+                    let part = if is_glass(id) { 0.72 } else { 1.0 };
                     let c = [0, 1, 2].map(|k| (sum[k] / sum[3]).min(255.0) as u32);
                     ((sum[3] / 9.0 * part * 255.0) as u32) << 24 | c[0] << 16 | c[1] << 8 | c[2]
                 })

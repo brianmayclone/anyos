@@ -453,6 +453,12 @@ fn ware(out: &mut Vec<f32>, id: u8) {
                 p.shape([x + 0.05, y + 0.1, z + 0.04], [x + 0.83, y + 0.19, z + 0.26], tile, -0.6, 0.95);
             }
         }
+        CEMENT => {
+            // A sack of paper, sewn at both ends, with a stripe around it.
+            for (grow, low, high, tile) in [(0.0, 0.0, 0.05, textures::STRAW), (0.05, 0.05, 0.3, textures::WOOL), (0.06, 0.3, 0.46, CEMENT), (0.05, 0.46, 0.74, textures::WOOL), (0.01, 0.74, 0.82, textures::WOOL), (-0.03, 0.82, 0.87, textures::STRAW)] {
+                p.part([0.22 - grow, low, 0.32 - grow], [0.78 + grow, high, 0.68 + grow], tile);
+            }
+        }
         SOAP => {
             p.part([0.12, 0.0, 0.26], [0.88, 0.28, 0.74], textures::WOOL);
             p.part([0.17, 0.28, 0.31], [0.83, 0.33, 0.69], textures::WOOL);
@@ -736,7 +742,7 @@ pub fn shown(id: u8) -> Vec<f32> {
         WHEAT => super::crops::sheaf(&mut out),
         SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
         BREAD => super::crops::loaf(&mut out),
-        ASH..=SOAP => ware(&mut out, id),
+        ASH..=SOAP | CEMENT => ware(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
             fence(&mut p, [true, false, false, false]);

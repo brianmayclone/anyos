@@ -37,7 +37,7 @@ pub(super) struct Plants<'a> {
 impl<'a> Plants<'a> {
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground) -> Self {
         let corner = [cx * 16 - 1, cz * 16 - 1];
-        let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && id != block::GLASS;
+        let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && !block::is_glass(id);
         let roofs = (0..18 * 18)
             .map(|i| {
                 let (x, z) = (corner[0] + i % 18, corner[1] + i / 18);

@@ -21,8 +21,9 @@ fn strength(id: u8) -> u8 {
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TABLE | block::SHELF | block::DOOR => 8,
         block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 7,
-        block::GLASS => 3,
-        block::SAND | block::GRAVEL => 0,
+        block::CONCRETE => 10,
+        id if block::is_glass(id) => 3,
+        block::SAND | block::GRAVEL | block::CONCRETE_WET => 0,
         _ => 2,
     }
 }
@@ -45,7 +46,7 @@ fn natural(world: &World, cell: Cell) -> bool {
 
 /// Sand and the like slides at once when nothing is below.
 pub fn granular(id: u8) -> bool {
-    matches!(id, block::SAND | block::GRAVEL)
+    matches!(id, block::SAND | block::GRAVEL | block::CONCRETE_WET)
 }
 
 /// Groups of blocks without hold around the changed cells. The world stays

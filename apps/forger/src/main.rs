@@ -353,6 +353,12 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--rolling") {
+                s.demo = Some(demo::rolling::rolling(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--casting") {
+                s.demo = Some(demo::casting::casting(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--dive") {
                 s.demo = Some(demo::diving::dive(s));
             } else if opts.split_whitespace().any(|arg| arg == "--fishing") {

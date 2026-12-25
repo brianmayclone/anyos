@@ -118,38 +118,38 @@ uniform vec3 uFloodFrom;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
-    vec2 face = floor(vTexCoord * 8.0);
+    vec2 face = floor(vTexCoord * vec2(16.0, 8.0));
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
     // Each tile has a border of a tenth of its cell, see fine_tiles.
-    vec2 uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
+    vec2 uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.2);
     vec3 right = vec3(1.0 - side.x, 0.0, side.x);
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
     float rock = 0.0;
     if (vTexCoord.x < 0.0) {
-        uv = vec2(-vTexCoord.x, vTexCoord.y) * 8.0;
-        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * 0.125;
+        uv = vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0);
+        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.2);
         right = vec3(n.z, 0.0, -n.x);
-        if (vSurface.y > 0.01 && vSurface.y < 0.06) {
+        if (vSurface.y > 0.01 && vSurface.y < 0.085) {
             // Sloping land takes the tile from above, or from the side where it is steep.
             side = n.y > 0.5 ? vec3(0.0, 1.0, 0.0) : side.x > side.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
-            face = floor(vec2(-vTexCoord.x, vTexCoord.y) * 8.0);
+            face = floor(vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0));
             // Two materials run into each other in patches. Both sides of the
             // border have to agree, so the lower number has the noise reversed.
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
             float edge = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.35;
             float bent = edge;
-            edge *= other > face.x + face.y * 8.0 ? 1.0 : -1.0;
-            face = (code - other) * 1.1111 > 0.5 + edge ? vec2(fract(other * 0.125) * 8.0, floor(other * 0.125)) : face;
+            edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
+            face = (code - other) * 1.1111 > 0.5 + edge ? vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625)) : face;
             // Soil and snow slip off where it is too steep, below lies rock.
             float bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
-            face = bare > 0.0 ? (face.x > 6.5 && face.y < 0.5 ? vec2(7.0, 3.0) : vec2(1.0, 0.0)) : face;
+            face = bare > 0.0 ? (face.x > 6.5 && face.x < 7.5 && face.y < 0.5 ? vec2(15.0, 1.0) : vec2(1.0, 0.0)) : face;
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
             rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
             flat = mix(flat, flat * 0.29 + bent, rock);
-            uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
+            uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.2);
             right = vec3(1.0 - side.x, 0.0, side.x);
             down = vec3(0.0, side.y - 1.0, side.y);
         }

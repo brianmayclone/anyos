@@ -271,7 +271,7 @@ impl Bodies {
                 self.drop_item(id, pos);
             } else if whole {
                 settle(world, flow, cell(pos), id, !whole);
-            } else if id == block::GLASS {
+            } else if block::is_glass(id) {
                 self.chips(id, pos, 6, 4.0);
             } else if heavy > 0 {
                 heavy -= 1;

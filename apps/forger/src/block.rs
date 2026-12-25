@@ -112,6 +112,22 @@ pub fn is_plant(id: u8) -> bool {
     is_sapling(id) || wheat(id).is_some()
 }
 
+/// Concrete as it is poured, and hard. See `lab/concrete.rs`.
+pub const CONCRETE_WET: u8 = 90;
+pub const CONCRETE: u8 = 91;
+/// Glass coloured with gold, iron and sulphur.
+pub const RED_GLASS: u8 = 92;
+pub const GREEN_GLASS: u8 = 93;
+pub const AMBER_GLASS: u8 = 94;
+/// These stand in the world like the first ones, only their numbers do not
+/// follow them.
+const LATER: core::ops::RangeInclusive<u8> = CONCRETE_WET..=AMBER_GLASS;
+const LATER_NAMES: [&str; 5] = ["Wet concrete", "Concrete", "Red glass", "Green glass", "Amber glass"];
+
+pub fn is_glass(id: u8) -> bool {
+    matches!(id, GLASS | RED_GLASS..=AMBER_GLASS)
+}
+
 /// Materials to own. Cells know more blocks, the states of parts below.
 pub const BLOCK_COUNT: usize = 63;
 /// More things that are only carried. They have numbers beyond the states.
@@ -139,7 +155,9 @@ pub const GEAR: u8 = GOODS + 17;
 /// A handful of ears: to sow, or to bake.
 pub const WHEAT: u8 = GOODS + 18;
 pub const BREAD: u8 = GOODS + 19;
-const GOODS_END: u8 = BREAD + 1;
+/// Burnt lime and clay, for concrete.
+pub const CEMENT: u8 = GOODS + 20;
+const GOODS_END: u8 = CEMENT + 1;
 /// Length of a list with a place for every material.
 pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
@@ -208,9 +226,10 @@ pub fn burning(logs: u8) -> u8 {
 
 /// The name of a material.
 pub fn name(id: u8) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread"];
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
-    BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
+    let later = || LATER_NAMES.get(id.checked_sub(CONCRETE_WET)? as usize);
+    BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
 }
 
 /// A piece of furniture as a cell knows it.
@@ -382,6 +401,7 @@ pub fn known(id: u8) -> bool {
         || fuel(id).is_some()
         || is_field(id)
         || is_plant(id)
+        || LATER.contains(&id)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES)
 }
 
@@ -493,7 +513,7 @@ pub fn is_solid(id: u8) -> bool {
 }
 
 pub fn is_transparent(id: u8) -> bool {
-    matches!(id, AIR | WATER | GLASS | LEAVES | NEEDLES) || is_shaped(id)
+    matches!(id, AIR | WATER | LEAVES | NEEDLES) || is_glass(id) || is_shaped(id)
 }
 
 pub fn is_light_source(id: u8) -> bool {
@@ -510,7 +530,7 @@ pub fn translucency(id: u8) -> f32 {
 }
 
 pub fn is_collectible(id: u8) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: u8) -> bool {
@@ -526,10 +546,10 @@ pub fn material_kind(id: u8) -> MaterialKind {
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
-        DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
+        DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
-        TORCH | GLASS => MaterialKind::Fragile,
+        TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
     }
@@ -600,6 +620,11 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         WHEAT => (0.84, 0.68, 0.30),
         BREAD => (0.62, 0.40, 0.20),
         GLASS => (0.75, 0.85, 0.90),
+        CONCRETE_WET => (0.40, 0.40, 0.38),
+        CONCRETE => (0.66, 0.65, 0.62),
+        RED_GLASS => (0.80, 0.16, 0.18),
+        GREEN_GLASS => (0.22, 0.62, 0.34),
+        AMBER_GLASS => (0.88, 0.58, 0.16),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),
         GOLD_ORE => (0.70, 0.65, 0.25),

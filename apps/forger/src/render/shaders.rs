@@ -171,6 +171,11 @@ varying vec4 vRim;
     vec3 origin = vSurface;
     vec3 eyeRay = normalize(vSurface - uEye);
     vec3 n = normalize(vNormal);
+    // One is clear glass, then red, green and amber.
+    float kind = length(vNormal);
+    float dyed = clamp((kind - 1.4) * 5.0, 0.0, 1.0);
+    vec3 dye = mix(vec3(0.86, 0.05, 0.07), vec3(0.10, 0.62, 0.20), clamp((kind - 2.4) * 5.0, 0.0, 1.0));
+    dye = mix(vec3(1.0), mix(dye, vec3(0.98, 0.52, 0.07), clamp((kind - 3.4) * 5.0, 0.0, 1.0)), dyed);
     n = dot(n, eyeRay) > 0.0 ? -n : n;
     // Panes are never perfectly even.
     vec3 uneven = vec3(sin(vSurface.y * 1.9 + vSurface.z * 1.3), sin(vSurface.x * 1.7 + vSurface.z * 2.1), sin(vSurface.y * 1.5 - vSurface.x * 1.1));
@@ -197,9 +202,9 @@ varying vec4 vRim;
 }
 
 /// Blended over the picture, without refraction.
-pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 0.07 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
-    vec3 tint = vec3(0.45, 0.68, 0.62) * uBrightness;
-    vec3 color = mix(tint, sky + uSunColor * glint, clamp((fresnel * open + glint) / (fresnel * open + glint + 0.07), 0.0, 1.0));
+pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 0.07 + dyed * 0.45 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
+    vec3 tint = mix(vec3(0.45, 0.68, 0.62), dye, dyed) * uBrightness;
+    vec3 color = mix(tint, sky + uSunColor * glint, clamp((fresnel * open + glint) / (fresnel * open + glint + 0.07 + dyed * 0.45), 0.0, 1.0));
     gl_FragColor = vec4(mix(color, cut, rim), alpha);
 ");
 
@@ -216,10 +221,13 @@ uniform vec3 uCamUp;
     float way = 1.0 / max(1.0 - grazing, 0.3);
     vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
     through *= vec3(1.0) - vec3(0.075, 0.022, 0.035) * way;
-    through += vec3(0.010, 0.014, 0.014) * open * way;
+    // Light that wanders inside of it shows the colour against the dark too.
+    through *= dye;
+    through += mix(vec3(0.010, 0.014, 0.014), dye * 0.05, dyed) * open * way;
     fresnel = 0.06 + fresnel * 0.94;
     vec3 mirrored = sky * sky * 1.25 * open + uSunColor * glint * 7.0;
     vec3 color = mix(through, mix(mirrored, through, haze), fresnel) + uSunColor * glint * 0.6;
+    cut *= mix(vec3(1.0), dye * 1.3, dyed);
     gl_FragColor = vec4(mix(color, cut * cut + through * 0.35, rim * 0.62 * (1.0 - haze)), 1.0);
 ");
 
@@ -381,9 +389,9 @@ pub const FS_REFLECT: &str = water!(concat!(
             vec2 wall = vec2(mix(local.x, local.z, xFace), 1.0 - local.y);
             vec2 face = mix(wall, local.xz, underside);
             float material = floor(mix(voxel.r, voxel.g, underside) * 255.0 + 0.5);
-            float row = floor(material * 0.125);
-            vec2 tile = vec2(material - row * 8.0, row);
-            vec3 albedo = texture2D(uBlocks, (tile + face * 0.984375 + 0.0078125) * 0.125).rgb;
+            float row = floor(material * 0.0625);
+            // The texture repeats, so the column needs no remainder.
+            vec3 albedo = texture2D(uBlocks, (vec2(material, row) + face * 0.984375 + 0.0078125) * vec2(0.0625, 0.125)).rgb;
             float fade = clamp((length(probe - start) - 21.0) * 0.09, 0.0, 1.0);
             float facing = max(dot(normal, uSunDir), 0.0) * uSunOpacity;
 

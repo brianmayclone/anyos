@@ -234,6 +234,27 @@ fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
             let dark = smooth(0.75, 0.95, noise(u, v, 100, 100, 287));
             (tint([188.0, 153.0, 98.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.2 + grain * 0.45)
         }
+        block::CONCRETE_WET => {
+            // Dark, with the traces of the shovel and water on top.
+            let broad = cloud(u, v, 4, 4, 370);
+            let grain = noise(u, v, 80, 80, 374);
+            let pool = smooth(0.1, 0.5, noise(u, v, 11, 7, 375) * 0.5 + broad * 0.6);
+            (tint([104.0, 103.0, 99.0], broad * 14.0 + grain * 8.0 * (1.0 - pool) - pool * 6.0), (broad * 3.0 + grain * 0.7) * (1.0 - pool * 0.8))
+        }
+        block::CEMENT => {
+            let soft = cloud(u, v, 5, 5, 380);
+            (tint([150.0, 149.0, 144.0], soft * 16.0 + noise(u, v, 100, 100, 384) * 5.0), soft * 3.0)
+        }
+        block::CONCRETE => {
+            let broad = cloud(u, v, 3, 3, 360);
+            let grain = noise(u, v, 90, 90, 364);
+            // Bubbles of air, and the edges of the boards of its form.
+            let pore = smooth(0.62, 0.85, noise(u, v, 34, 34, 365)) * smooth(0.0, 0.4, noise(u, v, 5, 5, 366));
+            let board = v * 4.0;
+            let seam = 1.0 - smooth(0.0, 0.035, (board - floor(board + 0.5) as f32).abs());
+            let own = chance(floor(board).rem_euclid(4), 3, 367) - 0.5;
+            (tint([166.0, 163.0, 156.0], broad * 20.0 + grain * 5.0 + own * 9.0 - pore * 44.0 - seam * 13.0), broad + grain * 0.25 - pore * 3.0 + seam * 0.8)
+        }
         block::GRAVEL => gravel(u, v),
         block::BEDROCK => {
             let (gap, number) = stones(u, v, 4, 4, 300);

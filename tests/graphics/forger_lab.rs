@@ -139,3 +139,57 @@ fn acid_eats_stone() {
     }
     assert_eq!(signs, vec![uses::Sign::Eaten([0, 151, 0], None), uses::Sign::Eaten([2, 151, 0], Some(block::GOLD))]);
 }
+
+#[test]
+fn cement_and_coloured_glass_come_out_of_the_strong_flame() {
+    let (mut v, spills, _) = cook(&[(Lime, 4), (Clay, 4)], 2, 90.0);
+    assert_eq!((got(&mut v, block::CEMENT), spills), (8, 0));
+    for (with, id) in [(Gold, block::RED_GLASS), (Iron, block::GREEN_GLASS), (Sulfur, block::AMBER_GLASS)] {
+        let (mut v, ..) = cook(&[(Glass, 8), (with, 2)], 2, 90.0);
+        assert_eq!(got(&mut v, id), 8, "{with:?}");
+        let (mut v, ..) = cook(&[(Glass, 8), (with, 2)], 1, 60.0);
+        assert_eq!(got(&mut v, id), 0, "too cold");
+    }
+    // Everything the flask knows survives a save.
+    for (n, s) in lab::Stuff::ALL.into_iter().enumerate() {
+        assert_eq!((lab::Stuff::from_u8(n as u8), s as usize), (Some(s), n));
+        assert!(s.item().is_none_or(|id| lab::Stuff::of(id) == Some(s)), "{s:?}");
+    }
+}
+
+#[test]
+fn concrete_sets_later_in_the_cold_and_carries_far() {
+    use lab::concrete::{Casts, SETS};
+    let time = |cold: f32| {
+        let (mut w, mut casts, mut t) = (field(), Casts::default(), 0.0);
+        w.set_block(0, 151, 0, block::CONCRETE_WET);
+        while casts.step(&w, cold, DT).is_empty() {
+            t += DT;
+            assert!(t < 1000.0);
+        }
+        t
+    };
+    assert!((time(0.0) - SETS).abs() < 0.5);
+    assert!(time(1.0) > SETS * 3.0);
+    // Broken before it is hard, a new one begins from the start.
+    let (mut w, mut casts) = (field(), Casts::default());
+    for _ in 0..2 {
+        w.set_block(0, 151, 0, block::CONCRETE_WET);
+        assert!((0..(SETS * 0.8 / DT) as usize).all(|_| casts.step(&w, 0.0, DT).is_empty()));
+        w.set_block(0, 151, 0, block::AIR);
+        casts.step(&w, 0.0, DT);
+    }
+    // An arm of concrete holds where one of stone breaks, a wet one never.
+    let falls = |id: u8, long: i32| {
+        // A field is too large to be looked at, so on natural ground.
+        let mut w = World::new(164);
+        w.ensure_chunks_around(0, 0, 3);
+        let h = w.top(0, 0);
+        let up = h + 40;
+        (h + 1..=up).for_each(|y| w.set_block(0, y, 0, block::CONCRETE));
+        (1..=long).for_each(|x| w.set_block(x, up, 0, id));
+        !physics::structure::falling(&w, &[[long, up, 0]]).is_empty()
+    };
+    assert!(!falls(block::CONCRETE, 9) && falls(block::CONCRETE, 14));
+    assert!(falls(block::STONE, 9) && falls(block::CONCRETE_WET, 1));
+}

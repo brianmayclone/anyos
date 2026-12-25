@@ -57,10 +57,10 @@ fn voxel_skips_cover_only_empty_space_and_use_the_largest_aligned_cube() {
         if size > 0 {
             assert_eq!(pixel[2] as usize * size, 128);
         } else {
-            use textures::{face_block_id, Face};
+            use textures::{face_block_id, slot, Face};
             let id = chunk.get(x, BASE + y, z);
-            assert_eq!(pixel[0], face_block_id(id, Face::North));
-            assert_eq!(pixel[1], face_block_id(id, Face::Bottom));
+            assert_eq!(pixel[0] as usize, slot(face_block_id(id, Face::North)));
+            assert_eq!(pixel[1] as usize, slot(face_block_id(id, Face::Bottom)));
         }
     }
 }
@@ -101,7 +101,9 @@ fn reflection_cache_tracks_covered_voxels_removal_and_texture_boundaries() {
 fn atlas_faces_are_populated_and_inset() {
     use textures::*;
     let atlas = generate_atlas().color;
-    for id in 1..block::BLOCK_COUNT as u8 {
+    let later = block::CONCRETE_WET..=block::AMBER_GLASS;
+    assert!(later.clone().all(|id| slot(id) >= 64), "a place of their own");
+    for id in (1..block::BLOCK_COUNT as u8).chain(later) {
         for face in [Face::Top, Face::North, Face::Bottom] {
             let tile = face_block_id(id, face);
             let (left, top, right, bottom) = block_uv(tile);
@@ -509,7 +511,7 @@ fn large_tiles_go_on_in_their_border_and_have_true_slopes() {
     let (side, border) = (FINE + FINE / 4, FINE / 8);
     let mut count = 0;
     for ([x, y], [colors, slopes]) in fine_tiles() {
-        assert!(x + side <= WIDE && y + side <= WIDE);
+        assert!(x + side <= WIDE && y + side <= HIGH);
         assert_eq!((colors.len(), slopes.len()), (side * side * 4, side * side * 4));
         for i in (0..side).step_by(7) {
             for k in 0..border {
@@ -566,7 +568,7 @@ fn materials_share_every_border_and_no_cave_looks_out_of_a_slope() {
         let out = mesh::build_chunk_mesh(&scene, cx, cz);
         for face in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
             let v: Vec<&[f32]> = face.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
-            if !(0.0100001..0.06).contains(&v[0][9]) {
+            if !(0.0100001..0.085).contains(&v[0][9]) {
                 continue;
             }
             // The middle of the triangle, a little inside, tells the column.
@@ -578,7 +580,7 @@ fn materials_share_every_border_and_no_cave_looks_out_of_a_slope() {
                 let code = (p[9] - 0.01) / 0.0007;
                 let (other, share) = ((code + 0.02).floor(), (code - (code + 0.02).floor()) / 0.9);
                 assert!((-0.01..=0.76).contains(&share), "{share}");
-                let own = (-p[3] * 8.0).floor() + (p[4] * 8.0).floor() * 8.0;
+                let own = (-p[3] * textures::ATLAS_COLS as f32).floor() + (p[4] * textures::ATLAS_ROWS as f32).floor() * textures::ATLAS_COLS as f32;
                 if let Some(s) = &slope {
                     let ground = s.at(p[0] - bx as f32, p[2] - bz as f32);
                     assert!(p[1] <= ground + 0.01, "{p:?} above {ground}");
@@ -603,4 +605,24 @@ fn materials_share_every_border_and_no_cave_looks_out_of_a_slope() {
         }
     }
     assert!(agreed > 200, "{agreed}");
+}
+
+#[test]
+fn coloured_panes_tell_the_shader_their_colour() {
+    let row = [block::GLASS, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS];
+    for (k, id) in row.into_iter().enumerate() {
+        let mut scene = world::World::new(0);
+        let mut chunk = world::Chunk::new();
+        chunk.set(4, 20, 4, id);
+        // No face between two panes, whatever their colours.
+        chunk.set(5, 20, 4, block::GLASS);
+        scene.chunks.insert((0, 0), chunk);
+        let out = mesh::build_chunk_mesh(&scene, 0, 0);
+        let faces: Vec<&[f32]> = out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 6).collect();
+        let long = |v: &[f32]| (v[6] * v[6] + v[7] * v[7] + v[8] * v[8]).sqrt();
+        let own = faces.iter().filter(|f| f.chunks_exact(mesh::FLOATS_PER_VERTEX).all(|v| v[0] <= 5.0)).count();
+        assert!(faces.iter().any(|f| (long(f) - 1.0 - k as f32).abs() < 0.001), "{id}");
+        assert!(faces.iter().all(|f| f.chunks_exact(mesh::FLOATS_PER_VERTEX).any(|v| v[0] != 5.0)));
+        assert!(own <= 5, "{own}");
+    }
 }

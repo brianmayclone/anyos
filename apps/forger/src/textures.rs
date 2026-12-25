@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 #[path = "textures/fine.rs"]
 mod fine;
 
-// Both block and reflection shaders inset by half a texel on this grid.
+// The shaders of land and reflections know this grid too.
 pub const TEX_SIZE: usize = 64;
-pub const ATLAS_COLS: usize = 8;
+pub const ATLAS_COLS: usize = 16;
 pub const ATLAS_ROWS: usize = 8;
 pub const ATLAS_W: usize = ATLAS_COLS * TEX_SIZE;
 pub const ATLAS_H: usize = ATLAS_ROWS * TEX_SIZE;
@@ -61,10 +61,16 @@ const LAMP_LIT: u8 = COPPER_LIVE + 1;
 const BENCH_TOP: u8 = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: u8 = BENCH_TOP + 1;
-const TILE_COUNT: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
+/// Materials with numbers beyond the first ones follow the faces.
+const LATER: [u8; 6] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT];
+const LATER_FROM: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
+const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
 pub fn slot(id: u8) -> usize {
+    if let Some(n) = LATER.iter().position(|l| *l == id) {
+        return LATER_FROM + n;
+    }
     match id {
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
@@ -98,6 +104,9 @@ pub fn slot(id: u8) -> usize {
 }
 
 fn tile_at(slot: usize) -> u8 {
+    if let Some(id) = slot.checked_sub(LATER_FROM) {
+        return LATER[id];
+    }
     let n = slot as u8;
     if n < block::PAINTED { n } else { n - block::PAINTED + EXTRA }
 }
@@ -118,7 +127,7 @@ fn sign(gate: usize, x: usize, y: usize) -> bool {
     let Some(y) = y.checked_sub(20).map(|y| y / 3) else { return false };
     letters.get(x / 6).is_some_and(|rows| y < 7 && x % 6 < 5 && rows[y] >> (4 - x % 6) & 1 == 1)
 }
-const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS);
+const _: () = assert!(TILE_COUNT <= ATLAS_COLS * ATLAS_ROWS && TILE_COUNT <= ATLAS_COLS * FINE_ROWS);
 
 fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
     let [r, g, b] = rgb.map(|c| (c + light).clamp(0, 255) as u8);
@@ -423,9 +432,15 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
             (shade(base, strand / 2 + clump / 2), strand / 2)
         }
         SKIN => (shade([232, 160, 112], clump / 5 + grain / 10), 0),
-        block::GLASS => {
+        block::GLASS | block::RED_GLASS | block::GREEN_GLASS | block::AMBER_GLASS => {
             let sheen = if (x + y) % 64 / 8 == 3 { 18 } else { 0 };
-            (shade([178, 214, 216], sheen + patch / 6), 0)
+            let tone = match id {
+                block::RED_GLASS => [196, 40, 48],
+                block::GREEN_GLASS => [58, 152, 84],
+                block::AMBER_GLASS => [222, 150, 44],
+                _ => [178, 214, 216],
+            };
+            (shade(tone, sheen + patch / 6), 0)
         }
         // A crate with a warning.
         block::CHARGE => {
@@ -580,6 +595,12 @@ fn foliage(tile: &mut [(Color, i16)], id: u8) {
 /// so smaller levels and smooth edges never mix in a neighbour.
 pub const FINE: usize = 256;
 pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
+/// Large tiles need much memory, so there are only as many rows as needed.
+/// The shader of the land counts with the same number.
+pub const FINE_ROWS: usize = 5;
+pub const HIGH: usize = FINE_ROWS * (FINE + FINE / 4);
+// The kernel takes no larger picture at once, see MAX_SURFACE_BYTES there.
+const _: () = assert!(WIDE * HIGH * 4 <= 4096 * 2160 * 4);
 
 /// All tiles in the large size, one after the other: place, colours, slopes.
 pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {

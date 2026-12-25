@@ -58,7 +58,7 @@ pub struct Craft {
 fn joins(id: u8) -> bool {
     matches!(
         block::item(id),
-        block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
+        block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
     ) || id == block::TORCH
         || block::is_electric(id)
 }
@@ -69,7 +69,7 @@ fn weight(id: u8) -> f32 {
         id if block::is_slim(id) => 0.0,
         block::WOOD_PLANKS | block::WOOD_LOG | block::HELM | block::WORKBENCH => 0.45,
         block::WHEEL => 0.7,
-        block::GLASS | block::LAMP => 0.9,
+        block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP => 0.9,
         _ => 2.0,
     }
 }

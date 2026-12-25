@@ -63,7 +63,7 @@ fn clear(world: &World, from: V3, to: V3) -> bool {
     (1..parts).all(|i| {
         let [x, y, z] = cell(add(from, scale(way, i as f32 / parts as f32)));
         let id = world.get_block(x, y, z);
-        !world.is_solid(x, y, z) || id == block::GLASS
+        !world.is_solid(x, y, z) || block::is_glass(id)
     })
 }
 

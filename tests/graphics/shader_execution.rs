@@ -426,6 +426,8 @@ mod forger_water {
     }
 
     fn sample_map(unit: u32, u: f32, v: f32) -> [f32; 4] {
+        // The materials repeat from column to column.
+        let u = if unit == 2 { u.fract() } else { u };
         assert!(
             (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
             "unit={unit} {u},{v}"
@@ -438,7 +440,7 @@ mod forger_water {
                 MAP.with_borrow(|map| map[idx].map(|b| b as f32 / 255.))
             }
             2 => {
-                let tile = (v * 8.) as u32 * 8 + (u * 8.) as u32;
+                let tile = (v * 8.) as u32 * 16 + (u * 16.) as u32;
                 TILE.set(tile);
                 match tile as u8 {
                     block::BRICK => [1., 0., 0., 1.],
@@ -724,7 +726,7 @@ fn forger_terrain_uvs_and_normals_follow_the_same_material_on_cpu() {
         exec.execute(&p, &[], &uniforms, Some(&inputs), sample);
         exec.frag_color
     };
-    let tiled = [0.45, 0.06, 0., 0.];
+    let tiled = [0.2, 0.06, 0., 0.];
     let (left, top, _, _) = textures::block_uv(block::GRASS);
     let explicit = [-left, top, 0., 0.];
     let lit = draw(tiled, 3., 1.);
@@ -783,7 +785,7 @@ fn terrain_fast_path_matches_the_interpreter_with_shadows_fog_and_normal_maps() 
             for distance in [0., 3.125, 11., 17., 24., 37., 48.] {
                 let vertex = |f: f32| {
                     [
-                        [sign * (0.64 + f * 0.10), 0.24 - f * 0.10, 0., 0.],
+                        [sign * (0.64 + f * 0.04), 0.24 - f * 0.10, 0., 0.],
                         [0.84 + f * 0.18; 4],
                         [distance + f; 4],
                         [0., 0., 0., 1.],

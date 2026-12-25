@@ -2,6 +2,8 @@
 //! The linker selects it only for this exact source and interpolator layout.
 //! Both single-thread and tiled workers use this function. Texture names
 //! are captured at submission and looked up once per triangle.
+/// Tiles beside and below each other, as in the program.
+const GRID: [f32; 2] = [16.0, 8.0];
 pub const SOURCE: &str = include_str!("terrain.glsl");
 
 #[derive(Clone, Copy)]
@@ -41,7 +43,7 @@ impl Terrain {
         } else {
             // A whole greedy quad shares the atlas tile, even after clipping.
             [0, 1].map(|i| {
-                ((v[0][0][i] * 8.0) as u32 as f32 + fract(at(5, i)) * 0.984375 + 0.0078125) * 0.125
+                ((v[0][0][i] * GRID[i]) as u32 as f32 + fract(at(5, i)) * 0.984375 + 0.0078125) / GRID[i]
             })
         };
         let color = sample(0, u, v);
