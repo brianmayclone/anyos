@@ -37,8 +37,20 @@ Isolated processes get no graphics card, their filter refuses the calls.
 
 Tested in anyOS only with a virtual card that the processor of the host computes, so there are
 no useful speeds yet. No real card has been tried. Flicky Bee (Vulkan) and Shattered Pixel
-Dungeon (OpenGL ES) were played. Wild Life of 3DMark draws the same picture as with Lavapipe. Unciv, Feudal Tactics, RetroArch, Aegis, 2FAS and OsmAnd
+Dungeon (OpenGL ES) were played. Unciv, Feudal Tactics, RetroArch, Aegis, 2FAS and OsmAnd
 show their first pages.
+
+3DMark with the virtual card. The picture of Wild Life is the same as with Lavapipe. The scores
+only tell how fast the host computes the card:
+
+| Test | Score |
+|---|---|
+| Wild Life | 833 |
+| Wild Life Extreme | 48 |
+| Sling Shot Extreme, OpenGL | 1169 |
+
+Sling Shot Extreme with Vulkan ended with an error as the third test in the same session. Card
+memory came back only at the end of a program then. The other tests were not tried yet.
 
 ## Lavapipe: the processor
 
