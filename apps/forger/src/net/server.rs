@@ -392,6 +392,17 @@ impl Server {
                     sim.angling.cast(guest.id, guest.pos, normalize(look));
                 }
             }
+            ToServer::Draw => {
+                if guest.hand == block::BOW && guest.inventory.count(block::BOW) > 0 && guest.inventory.count(block::ARROW) > 0 && guest.ride.is_none() {
+                    sim.archery.draw(guest.id);
+                }
+            }
+            ToServer::Loose(look) => match look {
+                Some(look) if sim.archery.loose(guest.id, eye, look) => {
+                    guest.inventory.spend(block::ARROW);
+                }
+                _ => sim.archery.relax(guest.id),
+            },
             ToServer::Reel(on) => {
                 if let Some(news) = sim.angling.reel(guest.id, on) {
                     guest.out.extend(ToGuest::Angled(news).encode());
@@ -627,7 +638,8 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         pos: c.pos,
         ahead: c.ahead,
         stride: c.stride,
-        health: (c.health / c.species.health() * 255.0).clamp(0.0, 255.0) as u8,
+        // Zero is dead.
+        health: if c.health > 0.0 { (c.health / c.species.health() * 255.0).clamp(1.0, 255.0) as u8 } else { 0 },
         hurt: c.hurt < 0.25,
         master: c.master,
         order: c.order,
@@ -639,6 +651,9 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     out.extend(ToGuest::Fishes(fishes.take(crate::physics::train::MOST).collect()).encode());
     let lines = sim.angling.lines.iter().filter(|l| near(l.float, 90.0));
     out.extend(ToGuest::Lines(lines.map(|l| (l.person, l.float, l.state, (l.strain * 255.0).clamp(0.0, 255.0) as u8)).collect()).encode());
+    let arrows = sim.archery.arrows.iter().filter(|a| near(a.pos, 100.0)).copied().collect();
+    let draws = sim.archery.draws.iter().filter(|d| d.0 != guest.id).take(32).map(|d| (d.0, (sim.archery.pull(d.0) * 255.0) as u8)).collect();
+    out.extend(ToGuest::Arrows { arrows, draws }.encode());
     let by = |c: &Cell| near(crate::sim::middle(*c), 90.0);
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),

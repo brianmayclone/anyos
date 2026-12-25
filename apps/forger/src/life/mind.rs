@@ -31,6 +31,14 @@ pub struct Mind {
     pub home: Option<super::village::Home>,
 }
 
+impl Mind {
+    pub(super) fn tick(&mut self, dt: f32) {
+        self.wait -= dt;
+        self.strike -= dt;
+        self.work -= dt;
+    }
+}
+
 pub(super) type Others<'a> = &'a [(u32, Species, V3)];
 
 #[allow(clippy::too_many_arguments)]
@@ -46,11 +54,10 @@ pub fn think(
     fights: &mut Vec<(u32, f32, V3)>,
     dt: f32,
 ) -> Wish {
-    c.mind.wait -= dt;
-    c.mind.strike -= dt;
-    c.mind.work -= dt;
+    c.mind.tick(dt);
     match c.species {
         Species::Woolly | Species::Hopper | Species::Hen | Species::Shaggy => graze(c, world, people, others, dark, random, deeds, dt),
+        Species::Deer | Species::Boar => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, random, deeds, fights, dt),

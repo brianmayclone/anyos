@@ -571,6 +571,49 @@ pub fn shown(id: u8) -> Vec<f32> {
             beam(&mut out, [1.0, 0.81, 0.5], [1.03, 0.36, 0.5], 0.01, 0.02, textures::WOOL);
             beam(&mut out, [0.99, 0.28, 0.5], [1.07, 0.28, 0.5], 0.04, 0.09, textures::RED);
         }
+        BOW => {
+            let limb = |i: i32| { let t = i as f32 / 5.0 - 1.0; [0.16 + (1.0 - t * t) * 0.34, 0.5 + t * 0.62, 0.5] };
+            for i in 0..10 {
+                let thick = 0.04 - (i as f32 - 4.5).abs() * 0.004;
+                beam(&mut out, limb(i), limb(i + 1), thick, thick * 2.0, if (4..6).contains(&i) { textures::DARK } else { WOOD_PLANKS });
+            }
+            beam(&mut out, limb(0), add(limb(10), [0.002, 0.0, 0.0]), 0.008, 0.016, textures::WOOL);
+        }
+        ARROW => {
+            beam(&mut out, [0.08, 0.1, 0.5], [0.82, 0.84, 0.5], 0.018, 0.036, WOOD_PLANKS);
+            beam(&mut out, [0.8, 0.82, 0.5], [0.95, 0.97, 0.5], 0.045, 0.06, textures::METAL);
+            for (dx, dy) in [(0.05, -0.05), (-0.05, 0.05)] {
+                beam(&mut out, [0.1 + dx * 0.6, 0.12 + dy * 0.6, 0.5], [0.26 + dx * 0.6, 0.28 + dy * 0.6, 0.5], 0.032, 0.03, textures::WOOL);
+            }
+        }
+        MEAT | ROAST => {
+            // A leg with its bone.
+            let side = if id == MEAT { textures::RED } else { textures::HAIR };
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            for (i, h) in [0.1f32, 0.19, 0.24, 0.26, 0.24, 0.19, 0.12, 0.07].into_iter().enumerate() {
+                let x = 0.08 + i as f32 * 0.075;
+                p.part([x, 0.45 - h, 0.5 - h * 0.7], [x + 0.076, 0.45 + h, 0.5 + h * 0.7], side);
+                p.part([x, 0.45 - h * 0.7, 0.5 - h], [x + 0.076, 0.45 + h * 0.7, 0.5 + h], side);
+            }
+            p.part([0.68, 0.41, 0.46], [0.92, 0.49, 0.54], textures::WOOL);
+            p.part([0.9, 0.38, 0.43], [0.98, 0.52, 0.57], textures::WOOL);
+        }
+        HIDE => {
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            p.part([0.2, 0.0, 0.14], [0.8, 0.05, 0.86], textures::FUR);
+            for (x, z) in [(0.06, 0.1), (0.7, 0.1), (0.06, 0.74), (0.7, 0.74)] {
+                p.part([x, 0.0, z], [x + 0.24, 0.045, z + 0.16], textures::FUR);
+            }
+            p.part([0.42, 0.0, 0.02], [0.58, 0.045, 0.16], textures::FUR);
+            p.part([0.44, 0.045, 0.16], [0.56, 0.065, 0.84], textures::HAIR);
+        }
+        FEATHER => {
+            beam(&mut out, [0.1, 0.05, 0.5], [0.85, 0.95, 0.5], 0.012, 0.024, textures::DARK);
+            for i in 0..6 {
+                let (x, y, w) = (0.24 + i as f32 * 0.1, 0.22 + i as f32 * 0.12, 0.1 - (i as f32 - 2.0).abs() * 0.018);
+                beam(&mut out, [x - w, y + w * 0.6, 0.5], [x + w, y - w * 0.2, 0.5], 0.05, 0.02, textures::WOOL);
+            }
+        }
         LIGHTER => {
             // A curved steel and a flint beside it.
             let arc = [[0.12, 0.5, 0.5], [0.16, 0.72, 0.5], [0.38, 0.84, 0.5], [0.66, 0.84, 0.5], [0.88, 0.72, 0.5], [0.92, 0.5, 0.5]];

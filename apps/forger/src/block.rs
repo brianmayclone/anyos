@@ -81,7 +81,13 @@ pub const BLOCK_COUNT: usize = 60;
 const GOODS: u8 = 107;
 /// Steel and flint.
 pub const LIGHTER: u8 = GOODS;
-const GOODS_END: u8 = LIGHTER + 1;
+pub const BOW: u8 = GOODS + 1;
+pub const ARROW: u8 = GOODS + 2;
+pub const MEAT: u8 = GOODS + 3;
+pub const ROAST: u8 = GOODS + 4;
+pub const HIDE: u8 = GOODS + 5;
+pub const FEATHER: u8 = GOODS + 6;
+const GOODS_END: u8 = FEATHER + 1;
 /// Length of a list with a place for every material.
 pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
@@ -150,7 +156,7 @@ pub fn burning(logs: u8) -> u8 {
 
 /// The name of a material.
 pub fn name(id: u8) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel"];
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
 }

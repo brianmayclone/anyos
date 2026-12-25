@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 58] = [
+pub const MATERIALS: [u8; 64] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -60,6 +60,12 @@ pub const MATERIALS: [u8; 58] = [
     block::GRILLED,
     block::CAMPFIRE,
     block::LIGHTER,
+    block::BOW,
+    block::ARROW,
+    block::MEAT,
+    block::ROAST,
+    block::HIDE,
+    block::FEATHER,
 ];
 
 pub struct Recipe {
@@ -78,7 +84,7 @@ const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) ->
     Recipe { needs, product, yield_count, bench: true }
 }
 
-pub const RECIPES: [Recipe; 41] = [
+pub const RECIPES: [Recipe; 44] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -120,6 +126,9 @@ pub const RECIPES: [Recipe; 41] = [
     by_hand(&[(block::FISH, 2), (block::COAL_ORE, 1)], block::GRILLED, 2),
     by_hand(&[(block::WOOD_LOG, 2), (block::COBBLESTONE, 3)], block::CAMPFIRE, 1),
     by_hand(&[(block::IRON_ORE, 1), (block::STONE, 1)], block::LIGHTER, 1),
+    by_hand(&[(block::WOOD_PLANKS, 3), (block::ROPE, 1)], block::BOW, 1),
+    by_hand(&[(block::WOOD_PLANKS, 1), (block::STONE, 1), (block::FEATHER, 1)], block::ARROW, 4),
+    at_bench(&[(block::WOOD_PLANKS, 4), (block::HIDE, 2)], block::BED, 1),
 ];
 
 /// Whether a workbench stands in reach of somebody at `pos`.

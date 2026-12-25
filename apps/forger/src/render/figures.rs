@@ -71,7 +71,7 @@ impl Movers {
             }
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), hurt);
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), hurt, None);
             }
             _ => {
                 self.figure(c.pos, c.ahead, &[
@@ -95,14 +95,14 @@ impl Movers {
         }
     }
 
-    pub fn person(&mut self, p: &Shown) {
+    pub fn person(&mut self, p: &Shown, pull: f32) {
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, SHIRT + (p.id % 5) as u8, None, false);
+        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, SHIRT + (p.id % 5) as u8, None, false, (pull > 0.0).then_some((-p.pitch, pull)));
     }
 
     /// With an apron of this material and a straw hat, somebody of a village.
     #[allow(clippy::too_many_arguments)]
-    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: u8, apron: Option<u8>, hurt: bool) {
+    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: u8, apron: Option<u8>, hurt: bool, aims: Option<(f32, f32)>) {
         let far = length(sub(pos, self.eye));
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: if far < 14.0 { 12 } else if far < 30.0 { 8 } else { 6 } };
         let phase = stride * 3.0;
@@ -143,12 +143,18 @@ impl Movers {
             self.tube(&on, &[(head(0.022 * side, 0.228, -0.128), 0.006, 0.006), (head(0.07 * side, 0.226, -0.112), 0.005, 0.005)], HAIR, 0.0);
             self.bead(&on, head(0.122 * side, 0.18, 0.01), [0.014, 0.032, 0.022], SKIN);
             // Arms swing against the legs, with a bend in the elbow.
-            let swing = step * 0.55 * side;
+            let mut swing = step * 0.55 * side;
+            let mut bend = 0.22 + swing.max(0.0) * 0.5;
+            let mut inward = 0.0;
+            if let Some((up, pull)) = aims {
+                // One arm holds the bow, the other draws the string.
+                (swing, bend, inward) = if side < 0.0 { (1.5 + up, 0.04, 0.17) } else { (1.25 + up - pull * 0.9, 0.3 + pull * 1.9, 0.06) };
+            }
             let (s, c) = sin_cos(swing);
             let shoulder = [0.225 * side, 1.37, 0.0];
-            let elbow = add(shoulder, [0.035 * side, -0.27 * c, -0.27 * s]);
-            let (s, c) = sin_cos(swing + 0.22 + swing.max(0.0) * 0.5);
-            let below = |k: f32| add(elbow, [0.0, -0.25 * k * c, -0.25 * k * s]);
+            let elbow = add(shoulder, [(0.035 - inward) * side, -0.27 * c, -0.27 * s]);
+            let (s, c) = sin_cos(swing + bend);
+            let below = |k: f32| add(elbow, [-inward * k * side, -0.25 * k * c, -0.25 * k * s]);
             self.tube(&on, &[(add(shoulder, [-0.03 * side, 0.035, 0.0]), 0.05, 0.055), (shoulder, 0.066, 0.074), (elbow, 0.05, 0.052), (below(0.25), 0.052, 0.054)], shirt, 0.0);
             self.tube(&on, &[(below(0.15), 0.04, 0.042), (below(0.9), 0.031, 0.033), (below(1.08), 0.034, 0.045), (below(1.32), 0.018, 0.028)], SKIN, 0.0);
             // Legs in trousers and boots.

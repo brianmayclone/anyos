@@ -81,6 +81,10 @@ mod figures;
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
+#[path = "render/wildlife.rs"]
+mod wildlife;
+#[path = "render/bowmen.rs"]
+mod bowmen;
 #[path = "render/tackle.rs"]
 mod tackle;
 #[path = "render/glow.rs"]

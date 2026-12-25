@@ -161,6 +161,9 @@ impl Player {
             FLY_SPEED
         } else if swimming || climbing {
             WALK_SPEED * 0.68
+        } else if self.descend {
+            // Softly, not to be heard.
+            WALK_SPEED * 0.33
         } else {
             WALK_SPEED
         };

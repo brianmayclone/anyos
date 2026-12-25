@@ -2,6 +2,8 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/archery.rs"]
+mod archery;
 #[path = "../../apps/forger/src/angling.rs"]
 mod angling;
 #[path = "../../apps/forger/src/fire.rs"]
@@ -285,6 +287,10 @@ fn a_hostile_server_cannot_harm_a_guest() {
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),
         ToGuest::Flames { fire: vec![([1, 70, -3], 200)], spits: vec![([4, 70, -3], block::FISH, 90)] }.encode(),
+        ToGuest::Arrows {
+            arrows: vec![archery::Arrow::shown(3, [1.0, 90.0, 2.0], [0.0, 1.0, -20.0], archery::Held::Beast(4, [0.1, 0.5, 0.2]), true)],
+            draws: vec![(2, 200)],
+        }.encode(),
         ToGuest::Chat { from: "a".into(), text: "b".into() }.encode(),
     ];
     for _ in 0..3000 {
@@ -618,4 +624,39 @@ fn a_guest_fishes_in_the_lake_of_the_host() {
     assert!(caught, "not caught");
     assert_eq!(g.server.guests[at].inventory.count(block::FISH), 1);
     assert!(g.guests[at].sim.angling.lines.is_empty());
+}
+
+#[test]
+fn a_guest_shoots_only_with_bow_and_arrow() {
+    let mut g = game(true);
+    let at = g.join("Ada");
+    let who = g.server.guests[at].id;
+    let [x, y, z] = math::cell(g.guests[at].pos);
+    for (dx, dz) in (-3..=3).flat_map(|dx| (-30..=2).map(move |dz| (dx, dz))) {
+        for up in -1..=8 {
+            g.sim.world.set_block(x + dx, y + up, z + dz, if up < 0 || dz == -30 { block::DIRT } else { block::AIR });
+        }
+    }
+    g.run(20);
+    let look = [0.0, 0.05, -1.0];
+    let mut shoot = |g: &mut Game| {
+        g.guests[at].client.hold(block::BOW);
+        g.guests[at].client.send(ToServer::Draw);
+        g.run(70);
+        let seen = g.sim.archery.pull(who);
+        g.guests[at].client.send(ToServer::Loose(Some(look)));
+        g.run(12);
+        seen
+    };
+    assert_eq!(shoot(&mut g), 0.0);
+    g.server.guests[at].inventory.add_block(block::BOW);
+    assert_eq!(shoot(&mut g), 0.0, "no arrow");
+    g.server.guests[at].inventory.add_block(block::ARROW);
+    assert!(shoot(&mut g) > 0.9);
+    assert_eq!(g.server.guests[at].inventory.count(block::ARROW), 0);
+    assert_eq!(g.sim.archery.arrows.len(), 1);
+    g.run(120);
+    // The guest sees it where it is.
+    let (host, guest) = (g.sim.archery.arrows[0], g.guests[at].sim.archery.arrows[0]);
+    assert!(matches!(host.held, archery::Held::Block(_)) && host.held == guest.held, "{:?} {:?}", host, guest);
 }

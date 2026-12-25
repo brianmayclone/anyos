@@ -10,6 +10,8 @@ pub mod farm;
 pub mod blaze;
 #[path = "demo/fishing.rs"]
 pub mod fishing;
+#[path = "demo/hunt.rs"]
+pub mod hunt;
 #[path = "demo/line.rs"]
 pub mod line;
 pub mod rails;
@@ -48,6 +50,8 @@ enum Scene {
     Train(rails::Trip),
     /// Somebody at the shore, from cast to catch.
     Angler,
+    /// Somebody with a bow behind a deer.
+    Hunter,
 }
 
 /// Where to stand and what to look at.
@@ -257,6 +261,8 @@ impl Demo {
             Scene::Year => return self.show_year(s, second),
             Scene::Angler if second < 2 || self.by_hand => return,
             Scene::Angler => return fishing::angle(s),
+            Scene::Hunter if self.by_hand => return,
+            Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),
             Scene::Reload => return,
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),

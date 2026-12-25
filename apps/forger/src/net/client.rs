@@ -247,6 +247,12 @@ impl Client {
                     sim.angling.lines.push(line);
                 }
             }
+            ToGuest::Arrows { arrows, draws } => {
+                let own = self.id;
+                sim.archery.arrows = arrows;
+                sim.archery.draws.retain(|d| d.0 == own);
+                sim.archery.draws.extend(draws.into_iter().map(|(id, pull)| (id, crate::archery::held_for(pull as f32 / 255.0))));
+            }
             ToGuest::Flames { fire, spits } => {
                 sim.fire.flames = fire.into_iter().map(|(c, size)| (c, crate::fire::Flame::shown(size as f32 / 255.0))).collect();
                 sim.hearths.spits = spits.into_iter().map(|(c, id, done)| (c, (id, done as f32 / 255.0))).collect();
@@ -287,6 +293,7 @@ impl Client {
             let way = sub(o.pos, before);
             o.stride += sqrt(way[0] * way[0] + way[2] * way[2]);
         }
+        sim.archery.follow(dt);
         for c in &mut sim.life.creatures {
             if let Some(&goal) = self.beasts.get(&c.id) {
                 glide(&mut c.pos, goal);

@@ -158,6 +158,17 @@ pub const CAST: &[Layer] = &[n(700.0, 3200.0, 0.28, 0.7).swell(0.14), n(2500.0, 
 pub const RATCHET: &[Layer] = &[n(2200.0, 8000.0, 0.012, 0.6), t(Triangle, 1300.0, 900.0, 0.014, 0.2)];
 pub const SNAP: &[Layer] = &[n(1500.0, 9000.0, 0.03, 1.4), t(Triangle, 900.0, 180.0, 0.12, 0.5)];
 
+/// A bow is drawn, and the string goes.
+pub const DRAW: &[Layer] = &[n(400.0, 1800.0, 0.5, 0.18).swell(0.3), t(Triangle, 110.0, 165.0, 0.55, 0.12).swell(0.3).trembling(27.0, 0.2)];
+pub const LOOSE: &[Layer] = &[t(Triangle, 210.0, 140.0, 0.16, 0.7), n(900.0, 5000.0, 0.05, 0.9), n(2200.0, 8000.0, 0.3, 0.25).after(0.03).swell(0.05)];
+/// A short bark of alarm, and a grunt.
+const DEER: &[Layer] = &[t(Square, 420.0, 250.0, 0.16, 0.4).swell(0.01).within(250.0, 1700.0), n(500.0, 2400.0, 0.13, 0.6).swell(0.01)];
+const BOAR: &[Layer] = &[
+    t(Square, 82.0, 64.0, 0.22, 0.6).swell(0.03).trembling(23.0, 0.25).within(60.0, 900.0),
+    n(150.0, 1100.0, 0.2, 0.6).swell(0.03),
+    t(Square, 90.0, 60.0, 0.3, 0.6).after(0.32).swell(0.04).trembling(21.0, 0.25).within(60.0, 900.0),
+];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -175,6 +186,8 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Villager => VILLAGER,
         Species::Hen => HEN,
         Species::Shaggy => SHAGGY,
+        Species::Deer => DEER,
+        Species::Boar => BOAR,
     }
 }
 

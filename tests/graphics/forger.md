@@ -319,3 +319,15 @@ runs with the wind; rain ends what lies under the sky and nothing under a roof;
 water beside it ends it; charges go off; the number of burning cells is limited.
 A campfire eats one log after the other, turns to ashes, grills, and lights hay
 that stands beside it.
+
+## Hunting
+
+`--showcase --hunt` stands before a herd of deer and boars, draws the bow with the
+calls of a player and shoots the nearest deer. `--tracks` instead lets them run away
+from close by, their prints stay in grass and earth.
+
+`forger_hunt.rs` checks without a window: how close somebody gets who runs or creeps,
+against or with the wind and in rain, that a deer flees and a boar strikes back, the
+arc of an arrow by how far the bow was drawn, that it burns after a flame, sticks and
+is found again, and that it stays in an animal that falls. `forger_net.rs` checks that
+a guest shoots only with bow and arrow and sees the arrow where the host has it.

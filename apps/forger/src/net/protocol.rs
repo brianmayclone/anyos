@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::angling::{fish, News as Bite, State};
+use crate::archery::{Arrow, Held};
 use crate::block;
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
@@ -17,7 +18,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -71,6 +72,9 @@ pub enum ToServer {
     Cast(V3),
     /// Turn the reel or let it go.
     Reel(bool),
+    /// Draw the bow, and let the arrow go this way or relax.
+    Draw,
+    Loose(Option<V3>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +150,8 @@ pub enum ToGuest {
     Lines(Vec<(u32, V3, State, u8)>),
     /// What happened to the own line.
     Angled(Bite),
+    /// Arrows nearby, and who has drawn a bow how far.
+    Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
     Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, u8, u8)> },
 }
@@ -262,17 +268,21 @@ impl In<'_> {
     /// How an animal is kept.
     fn farm(&mut self) -> Option<Farm> {
         let (flags, young) = (self.u8()?, self.u8()?);
-        let tie = match flags >> 3 {
+        let tie = match flags >> 3 & 3 {
             0 => Tie::Free,
             1 => Tie::Hand(self.u32()?),
             2 => Tie::Post(self.cell()?),
             _ => return None,
         };
+        if flags > 63 {
+            return None;
+        }
         let has = |bit: u8| flags & bit != 0;
         Some(Farm {
             kept: has(1),
             wares: if has(2) { 0.0 } else { 1.0 },
             lying: has(4),
+            alert: has(32),
             young: young as f32 / 255.0 * YOUNG,
             // The host decides whether it is hungry.
             full: 0.0,
@@ -335,6 +345,8 @@ impl ToServer {
             Self::Eat(id) => Out::new(23).u8(*id).done(),
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
+            Self::Draw => Out::new(26).done(),
+            Self::Loose(look) => Out::new(27).u8(look.is_some() as u8).v3(look.unwrap_or([0.0; 3])).done(),
         }
     }
 
@@ -375,6 +387,11 @@ impl ToServer {
             23 => Self::Eat(r.held()?),
             24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             25 => Self::Reel(r.flag()?),
+            26 => Self::Draw,
+            27 => {
+                let (goes, look) = (r.flag()?, r.place()?);
+                Self::Loose(goes.then_some(look).filter(|v| (0.5..1.5).contains(&length(*v))))
+            }
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -413,7 +430,7 @@ impl ToGuest {
                     o.u32(b.id).u8(b.species as u8).v3(b.pos).f32(b.ahead[0]).f32(b.ahead[2]).f32(b.stride);
                     o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8);
                     let (kind, f) = (match b.farm.tie { Tie::Free => 0, Tie::Hand(_) => 1, Tie::Post(_) => 2 }, &b.farm);
-                    o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | kind << 3);
+                    o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | f.alert as u8 * 32 | kind << 3);
                     o.u8((f.young / YOUNG * 255.0).clamp(0.0, 255.0) as u8);
                     match f.tie {
                         Tie::Free => {}
@@ -487,6 +504,23 @@ impl ToGuest {
                 for (person, float, state, strain) in list {
                     o.u32(*person).v3(*float).u8(state.to_u8()).u8(*strain);
                 }
+                o.done()
+            }
+            Self::Arrows { arrows, draws } => {
+                let mut o = Out::new(26);
+                o.u16(arrows.len() as u16);
+                for a in arrows {
+                    let (kind, beast, at) = match a.held {
+                        Held::Flies => (0, 0, [0.0; 3]),
+                        Held::Block(_) => (1, 0, [0.0; 3]),
+                        Held::Beast(id, at) => (2, id, at),
+                    };
+                    o.u32(a.id).u8(kind | (a.burns as u8) << 4).u32(beast).v3(a.pos).v3(a.vel).v3(at);
+                }
+                o.u16(draws.len() as u16);
+                draws.iter().for_each(|(id, pull)| {
+                    o.u32(*id).u8(*pull);
+                });
                 o.done()
             }
             Self::Flames { fire, spits } => {
@@ -602,6 +636,20 @@ impl ToGuest {
                 let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight)];
                 Self::Angled(*all.get(n as usize)?)
             }
+            26 => Self::Arrows {
+                arrows: r.list(45, |r| {
+                    let (id, kind, beast) = (r.u32()?, r.u8()?, r.u32()?);
+                    let (pos, vel, at) = (r.place()?, r.place().filter(|v| length(*v) < 80.0)?, r.place().filter(|v| length(*v) < 8.0)?);
+                    let held = match kind & 15 {
+                        0 => Held::Flies,
+                        1 => Held::Block(crate::math::cell(pos)),
+                        2 => Held::Beast(beast, at),
+                        _ => return None,
+                    };
+                    Some(Arrow::shown(id, pos, vel, held, kind >> 4 == 1))
+                }).filter(|l| l.len() <= crate::archery::MOST)?,
+                draws: r.list(5, |r| Some((r.u32()?, r.u8()?))).filter(|l| l.len() <= 32)?,
+            },
             25 => Self::Flames {
                 fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
                 spits: r.list(12, |r| Some((r.cell()?, r.u8().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,

@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
@@ -30,6 +31,7 @@ pub struct Sim {
     pub angling: Angling,
     pub fire: Fire,
     pub hearths: Hearths,
+    pub archery: Archery,
     /// Seconds until heat hurts again.
     scorch: f32,
 }
@@ -156,7 +158,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -307,12 +309,14 @@ impl Sim {
         out.extend(blasts);
         out.append(&mut hits);
         self.burn(people, dt, &mut out);
+        self.shoot(people, dt, &mut out);
         for (person, news, _) in self.angling.step(&self.world, people, dt) {
             if let News::Caught(_, weight) = news {
                 out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
             }
             out.push(Effect::Angled { person, news });
         }
+        self.life.air = crate::life::wild::Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], rain: self.weather.fall };
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
         }
@@ -357,6 +361,34 @@ impl Sim {
         for (id, heat, pos) in hurt {
             out.extend(self.hit(id, heat * 7.0, add(pos, [0.4, -0.3, 0.1])));
         }
+    }
+
+    /// Arrows on their way, and what they do.
+    fn shoot(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
+        if self.archery.arrows.is_empty() && self.archery.draws.is_empty() {
+            return;
+        }
+        let places: Vec<(u32, V3)> = people.iter().map(|p| (p.id, p.pos)).collect();
+        let (fire, hearths) = (&self.fire, &self.world.hearths);
+        let lights = |p: V3| fire.heat(sub(p, [0.0, 0.8, 0.0])) > 0.35 || hearths.iter().any(|c| length(sub(p, middle(*c))) < 0.65);
+        for sign in self.archery.step(&self.world, &self.life, &places, &mut self.life.random.clone(), lights, dt) {
+            match sign {
+                archery::Sign::Hit { creature, damage, from, pos } => {
+                    self.bodies.heard.push((block::WOOL, pos, 8));
+                    out.extend(self.hit(creature, damage, from));
+                }
+                archery::Sign::Lands { cell, pos, burns } => {
+                    self.bodies.heard.push((block::WOOD_PLANKS, pos, 6));
+                    if burns {
+                        self.fire.light(&self.world, cell);
+                    }
+                }
+                archery::Sign::Breaks(pos) => self.bodies.chips(block::WOOD_PLANKS, pos, 5, 1.6),
+                archery::Sign::Found { person } => out.push(Effect::Give { person, id: block::ARROW, count: 1 }),
+                archery::Sign::Falls(pos) => self.bodies.drop_item(block::ARROW, pos),
+            }
+        }
+        self.life.random.next();
     }
 
     /// Use what is in a hand on a cell: light it, or look after a campfire.

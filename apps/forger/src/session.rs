@@ -752,6 +752,60 @@ pub fn cast(s: &mut GameState) -> bool {
     true
 }
 
+/// Begin to draw the bow in the hand. False without one.
+pub fn draw(s: &mut GameState) -> bool {
+    if s.inventory.selected_block() != Some(block::BOW) || s.player.seat.is_some() {
+        return false;
+    }
+    if s.inventory.count(block::ARROW) == 0 {
+        say(s, "", t("You have no arrows."));
+        return true;
+    }
+    let me = own(s);
+    s.sim.archery.draw(me);
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Draw);
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::DRAW, 0.8);
+    }
+    true
+}
+
+/// Let the arrow go. Another thing in the hand only relaxes the string.
+pub fn loose(s: &mut GameState) {
+    let me = own(s);
+    let pull = s.sim.archery.pull(me);
+    if pull <= 0.0 {
+        return;
+    }
+    let ready = s.inventory.selected_block() == Some(block::BOW) && s.app_mode == crate::state::AppMode::InGame;
+    let (x, y, z) = s.player.eye_position();
+    let (sy, cy) = sin_cos(s.player.yaw);
+    let (sp, cp) = sin_cos(s.player.pitch);
+    let look = [sy * cp, -sp, -cy * cp];
+    let flies = match &mut s.session {
+        Session::Guest { client, .. } => {
+            client.send(ToServer::Loose(ready.then_some(look)));
+            s.sim.archery.relax(me);
+            false
+        }
+        _ if !ready => {
+            s.sim.archery.relax(me);
+            false
+        }
+        _ => s.sim.archery.loose(me, [x, y, z], look),
+    };
+    if flies {
+        s.inventory.spend(block::ARROW);
+    }
+    if ready && pull > 0.2 {
+        if let Some(sound) = &mut s.sound {
+            sound.near(crate::audio::sounds::LOOSE, 0.5 + pull * 0.4);
+        }
+    }
+}
+
 /// Turn the reel or let it go. False without a line outside.
 pub fn reel(s: &mut GameState, on: bool) -> bool {
     let me = own(s);

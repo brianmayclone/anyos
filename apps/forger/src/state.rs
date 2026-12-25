@@ -267,7 +267,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
-        animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
+        animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })
 }

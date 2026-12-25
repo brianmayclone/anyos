@@ -4,6 +4,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::bowmen::Bowman;
 use crate::angling::Angling;
 use crate::block;
 use crate::session::Shown;
@@ -37,6 +38,7 @@ pub struct Movers {
     things: BTreeMap<u8, Vec<f32>>,
     ropes: super::beasts::Ropes,
     tackle: super::tackle::Tackle,
+    tracks: super::wildlife::Tracks,
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
@@ -100,13 +102,15 @@ impl Movers {
         self.things.insert(id, mesh);
     }
 
-    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], me: (u32, V3, V3), now: u32) {
+    pub fn build(&mut self, world: &World, bodies: &Bodies, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
+        let creatures = &life.creatures[..];
         for c in creatures {
             self.creature(c, now);
         }
         for p in people {
-            self.person(p);
+            let pull = archery.pull(p.id);
+            self.person(p, pull);
         }
         let mut hands = alloc::vec![me];
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
@@ -119,6 +123,11 @@ impl Movers {
         tackle.step(world, angling, rods, now);
         self.gear(&tackle, angling, rods);
         self.tackle = tackle;
+        let mut tracks = core::mem::take(&mut self.tracks);
+        tracks.step(world, creatures, now);
+        self.prints(&tracks);
+        self.tracks = tracks;
+        self.archers(archery, life, bowmen);
         for car in cars {
             self.vehicle(car);
         }

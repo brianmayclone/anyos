@@ -17,21 +17,21 @@ use crate::world::World;
 const YELLOW: u8 = SHIRT + 2;
 
 /// A neck that bends. Rings of a head count from it.
-struct Neck {
-    at: V3,
-    angle: f32,
+pub(super) struct Neck {
+    pub at: V3,
+    pub angle: f32,
     /// The young have large heads.
-    large: f32,
+    pub large: f32,
 }
 
 impl Neck {
-    fn place(&self, at: V3) -> V3 {
+    pub(super) fn place(&self, at: V3) -> V3 {
         let (s, c) = sin_cos(self.angle);
         let [x, y, z] = scale(at, self.large);
         add(self.at, [x, y * c - z * s, y * s + z * c])
     }
 
-    fn rings<const N: usize>(&self, rings: [Ring; N]) -> [Ring; N] {
+    pub(super) fn rings<const N: usize>(&self, rings: [Ring; N]) -> [Ring; N] {
         rings.map(|(at, w, h)| (self.place(at), w * self.large, h * self.large))
     }
 }
@@ -41,21 +41,22 @@ impl Movers {
         let far = length(sub(c.pos, self.eye));
         let phase = c.stride * 4.2 / c.growth();
         let clock = (now % 628_318) as f32 * 0.001 + c.id as f32 * 1.7;
+        let (pos, turn) = c.frame();
         let mut on = Stand {
-            pos: c.pos,
-            turn: Turn::facing(c.ahead),
+            pos,
+            turn,
             size: c.growth(),
             hurt: c.hurt < 0.25,
             sides: if far < 12.0 { 12 } else if far < 26.0 { 8 } else { 6 },
         };
         let a = Life {
             phase,
-            step: 1.0 - (c.still * 5.0).min(1.0),
+            step: if c.is_down() { 0.0 } else { 1.0 - (c.still * 5.0).min(1.0) },
             clock,
-            breath: 1.0 + sin_cos(clock * 1.6).0 * 0.018,
+            breath: if c.is_down() { 1.0 } else { 1.0 + sin_cos(clock * 1.6).0 * 0.018 },
             // Chewing, and ears and tails that never rest for long.
             chew: if c.nod > 0.8 { sin_cos(clock * 7.0).0 * 0.04 } else { 0.0 },
-            flick: (sin_cos(clock * 0.9).0 - 0.82).max(0.0) * 3.0 * sin_cos(clock * 19.0).0,
+            flick: if c.is_down() { 0.0 } else { 1.0 } * (sin_cos(clock * 0.9).0 - 0.82).max(0.0) * 3.0 * sin_cos(clock * 19.0).0,
             large: 1.0 + (1.0 - c.growth()) * 0.45,
             lies: c.farm.lying,
         };
@@ -63,12 +64,14 @@ impl Movers {
             Species::Woolly => self.woolly(c, &mut on, &a),
             Species::Shaggy => self.shaggy(c, &mut on, &a),
             Species::Hen => self.hen(c, &mut on, &a),
+            Species::Deer => self.deer(c, &mut on, &a),
+            Species::Boar => self.boar(c, &mut on, &a),
             _ => self.hare(c, &mut on, &a),
         }
     }
 
     /// Four legs in the order of a walk: every one a quarter later.
-    fn walk(&mut self, on: &Stand, a: &Life, [x, front, back]: [f32; 3], hip: f32, thick: [f32; 3], ids: [u8; 2]) {
+    pub(super) fn walk(&mut self, on: &Stand, a: &Life, [x, front, back]: [f32; 3], hip: f32, thick: [f32; 3], ids: [u8; 2]) {
         for (sx, z, late) in [(-x, front, 0.0), (x, back, 0.25), (x, front, 0.5), (-x, back, 0.75)] {
             let at = [sx, hip, z];
             if a.lies {
@@ -80,9 +83,9 @@ impl Movers {
         }
     }
 
-    fn eyes(&mut self, on: &Stand, a: &Life, neck: &Neck, [x, y, z]: V3, r: f32) {
+    pub(super) fn eyes(&mut self, on: &Stand, a: &Life, neck: &Neck, [x, y, z]: V3, r: f32) {
         // They blink, and sleep with closed eyes.
-        let shut = a.lies || sin_cos(a.clock * 1.3).0 > 0.992;
+        let shut = a.lies || a.breath == 1.0 || sin_cos(a.clock * 1.3).0 > 0.992;
         let high = if shut { r * 0.18 } else { r };
         for side in [-1.0f32, 1.0] {
             self.bead(on, neck.place([x * side, y, z]), [r * 0.5, high, r * 1.05], DARK);
@@ -262,16 +265,16 @@ impl Movers {
 }
 
 /// What moves an animal in this picture.
-struct Life {
-    phase: f32,
+pub(super) struct Life {
+    pub phase: f32,
     /// 1 while it walks, 0 on straight legs.
-    step: f32,
-    clock: f32,
-    breath: f32,
-    chew: f32,
-    flick: f32,
-    large: f32,
-    lies: bool,
+    pub step: f32,
+    pub clock: f32,
+    pub breath: f32,
+    pub chew: f32,
+    pub flick: f32,
+    pub large: f32,
+    pub lies: bool,
 }
 
 const KNOTS: usize = 11;

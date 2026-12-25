@@ -9,6 +9,8 @@ pub mod mind;
 pub mod farm;
 #[path = "life/village.rs"]
 pub mod village;
+#[path = "life/wild.rs"]
+pub mod wild;
 
 use alloc::vec::Vec;
 
@@ -41,14 +43,18 @@ pub enum Species {
     Hen = 5,
     /// Long hair and long horns, gives milk.
     Shaggy = 6,
+    /// Listens, smells and runs.
+    Deer = 7,
+    /// The same, but it strikes back.
+    Boar = 8,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar].get(v as usize).copied()
     }
     pub fn is_animal(self) -> bool {
-        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy)
+        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar)
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -60,6 +66,8 @@ impl Species {
             Self::Villager => (0.3, 1.75),
             Self::Hen => (0.2, 0.62),
             Self::Shaggy => (0.48, 1.55),
+            Self::Deer => (0.36, 1.5),
+            Self::Boar => (0.38, 0.95),
         }
     }
     pub fn health(self) -> f32 {
@@ -71,6 +79,8 @@ impl Species {
             Self::Villager => 45.0,
             Self::Hen => 8.0,
             Self::Shaggy => 45.0,
+            Self::Deer => 26.0,
+            Self::Boar => 42.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -82,6 +92,8 @@ impl Species {
             Self::Villager => 3.0,
             Self::Hen => 2.4,
             Self::Shaggy => 1.8,
+            Self::Deer => 3.5,
+            Self::Boar => 2.9,
         }
     }
 }
@@ -129,6 +141,9 @@ pub struct Creature {
     pub still: f32,
     walked: f32,
     pub mind: mind::Mind,
+    pub wary: wild::Wary,
+    /// Seconds since an animal fell.
+    pub down: f32,
 }
 
 /// A player as creatures see it.
@@ -161,16 +176,20 @@ pub struct Life {
     pub creatures: Vec<Creature>,
     pub random: Random,
     pub village: village::Village,
+    pub air: wild::Air,
+    steps: wild::Steps,
     next: u32,
     until_spawn: f32,
 }
 
+/// Seconds a dead animal lies there.
+const LIES: f32 = 3.5;
 /// In a crowd: not a creature but a player.
 const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), air: Default::default(), steps: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -184,6 +203,7 @@ impl Life {
     /// One step of everybody. `dark` is true at night.
     pub fn step(&mut self, world: &World, people: &[Person], dark: bool, dt: f32) -> Vec<Deed> {
         let mut deeds = Vec::new();
+        self.steps.listen(people, dt);
         self.until_spawn -= dt;
         if self.until_spawn <= 0.0 {
             self.until_spawn = 1.5;
@@ -202,10 +222,23 @@ impl Life {
             if c.farm.kept && (!people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR) || !world.is_loaded(x, z)) {
                 continue;
             }
+            if c.is_down() {
+                c.walk(world, Wish::default(), &[], dt);
+                c.pose(dt);
+                continue;
+            }
             if c.is_animal() {
                 c.age(dt, &mut deeds);
             }
-            let wish = mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt);
+            c.farm.alert = c.wary.alarm > 0.35 || c.wary.flees > 0.0 || c.wary.rage > 0.0;
+            let wary = (wild::is_game(c.species) && !c.farm.kept).then(|| wild::beware(c, world, people, &self.steps, self.air, &mut deeds, dt)).flatten();
+            let wish = match wary {
+                Some(wish) => {
+                    c.mind.tick(dt);
+                    wish
+                }
+                None => mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt),
+            };
             c.walk(world, wish, if c.species == Species::Husk { &others } else { &crowd }, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
@@ -214,6 +247,10 @@ impl Life {
             self.hit(id, damage, from, &mut deeds);
         }
         self.creatures.retain(|c| {
+            if c.down > LIES {
+                c.remains(&mut deeds);
+                return false;
+            }
             let near = people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR);
             // Day turns the night walkers back to dust.
             let burnt = c.species == Species::Husk && !dark && c.mind.age > 8.0;
@@ -229,11 +266,23 @@ impl Life {
     pub fn hit(&mut self, id: u32, damage: f32, from: V3, deeds: &mut Vec<Deed>) {
         let Some(at) = self.creatures.iter().position(|c| c.id == id) else { return };
         let c = &mut self.creatures[at];
+        if c.is_down() {
+            return;
+        }
         c.health -= damage;
         c.hurt = 0.0;
         let push = normalize(sub(c.pos, from));
         c.vel = [push[0] * 5.0, 4.0, push[2] * 5.0];
         if c.health > 0.0 {
+            return;
+        }
+        if c.is_animal() {
+            // It falls over and lies there for a while.
+            c.vel = [push[0] * 2.0, 1.5, push[2] * 2.0];
+            (c.health, c.farm.lying, c.farm.alert) = (0.0, false, false);
+            if core::mem::take(&mut c.farm.tie) != farm::Tie::Free {
+                deeds.push(Deed::Drop(block::ROPE, add(c.pos, [0.0, 0.5, 0.0])));
+            }
             return;
         }
         let c = self.creatures.swap_remove(at);
@@ -248,18 +297,13 @@ impl Life {
         if c.species == Species::Husk {
             deeds.push(Deed::Drop(block::COAL_ORE, middle));
         }
-        if c.species == Species::Woolly && c.ready() {
-            deeds.push(Deed::Drop(block::WOOL, middle));
-        }
-        if c.farm.tie != farm::Tie::Free {
-            deeds.push(Deed::Drop(block::ROPE, middle));
-        }
     }
 
     /// The first creature a look from `eye` meets within `reach`.
     pub fn looked_at(&self, eye: V3, ray: V3, reach: f32) -> Option<(u32, f32)> {
         self.creatures
             .iter()
+            .filter(|c| !c.is_down())
             .filter_map(|c| {
                 let (half, height) = c.size();
                 let middle = add(c.pos, [0.0, height * 0.5, 0.0]);
@@ -281,7 +325,9 @@ impl Life {
         let species = if dark && walkers < WALKERS && people.iter().any(|p| p.mortal) {
             Species::Husk
         } else if animals < ANIMALS {
-            match self.random.next() % 6 {
+            match self.random.next() % 9 {
+                6 | 7 => Species::Deer,
+                8 => Species::Boar,
                 0 => Species::Hopper,
                 1 => Species::Hen,
                 2 => Species::Shaggy,
@@ -351,6 +397,8 @@ impl Creature {
             still: 0.0,
             walked: 0.0,
             mind: mind::Mind::default(),
+            wary: wild::Wary::default(),
+            down: 0.0,
         }
     }
 
@@ -360,12 +408,46 @@ impl Creature {
         self.mind = mind::Mind::default();
     }
 
+    pub fn is_down(&self) -> bool {
+        self.health <= 0.0 && self.is_animal()
+    }
+
+    /// Where it stands and how it is turned, on its side after a fall.
+    pub fn frame(&self) -> (V3, Turn) {
+        let turn = Turn::facing(self.ahead);
+        let t = (self.down / 0.55).min(1.0);
+        if t <= 0.0 {
+            return (self.pos, turn);
+        }
+        let (s, c) = sin_cos(t * t * core::f32::consts::FRAC_PI_2);
+        let [x, y, z] = turn.0;
+        let turn = Turn([add(scale(x, c), scale(y, -s)), add(scale(x, s), scale(y, c)), z]);
+        (add(self.pos, [0.0, self.size().0 * 0.55 * s, 0.0]), turn)
+    }
+
+    fn remains(&self, deeds: &mut Vec<Deed>) {
+        let middle = add(self.frame().0, scale(self.frame().1.0[1], self.size().1 * 0.4));
+        if self.species == Species::Woolly && self.ready() {
+            deeds.push(Deed::Drop(block::WOOL, middle));
+        }
+        for &(id, count) in wild::spoils(self.species).iter().filter(|_| self.farm.young <= 0.0) {
+            for _ in 0..count {
+                deeds.push(Deed::Drop(id, middle));
+            }
+        }
+    }
+
     /// Lower the head after a while, on the host and for guests alike.
     pub fn pose(&mut self, dt: f32) {
+        if self.is_down() {
+            self.down += dt;
+            self.nod = 0.0;
+            return;
+        }
         self.still = if (self.stride - self.walked).abs() > 0.002 { 0.0 } else { self.still + dt };
         self.walked = self.stride;
         // They look up now and then.
-        let grazes = self.still > 0.9 && !self.farm.lying && sin_cos(self.still * 0.8 + self.id as f32).0 > -0.55;
+        let grazes = self.still > 0.9 && !self.farm.lying && !self.farm.alert && sin_cos(self.still * 0.8 + self.id as f32).0 > -0.55;
         self.nod += (grazes as u8 as f32 - self.nod) * (dt * 3.5).min(1.0);
     }
 

@@ -42,6 +42,8 @@ pub struct Farm {
     pub tie: Tie,
     /// Asleep on the ground.
     pub lying: bool,
+    /// Has noticed somebody or runs.
+    pub alert: bool,
 }
 
 /// What an animal gives, how much and how long it takes for more.
@@ -95,7 +97,7 @@ impl Creature {
     }
 
     pub fn care(&self, hand: u8) -> Option<Care> {
-        if !self.is_animal() {
+        if !self.is_animal() || self.is_down() {
             return None;
         }
         let tied = self.farm.tie != Tie::Free;

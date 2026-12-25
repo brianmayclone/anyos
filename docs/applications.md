@@ -312,6 +312,11 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Fire: wood, leaves, hay and dry grass burn, the wind drives the flames, rain and
   water put them out, and buildings turn to coal and come down. Campfires burn logs
   and grill fish on a spit. Fire steel lights them.
+- Hunting: deer and boars hear steps, smell what the wind carries and see what moves
+  before them, so one stalks slowly (hold C) and against the wind. Deer flee in leaps,
+  a boar that was hit strikes back, and hooves leave prints in soft ground. The longer
+  a bow is drawn the faster its arrow flies, in an arc. Arrows stick, can be picked up
+  again and catch fire in a flame. Animals fall over and leave meat, hide and feathers.
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
 - Villagers with favours to do, helpers, wild animals and night walkers

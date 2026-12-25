@@ -11,12 +11,13 @@ use crate::world::World;
 
 /// Seconds one log burns, and until food is done.
 pub const LOG: f32 = 75.0;
-pub const ROAST: f32 = 14.0;
+pub const DONE: f32 = 14.0;
 
 /// What food becomes over a fire.
 pub fn roasted(id: u8) -> Option<u8> {
     match id {
         FISH => Some(GRILLED),
+        MEAT => Some(ROAST),
         _ => None,
     }
 }
@@ -99,7 +100,7 @@ impl Hearths {
                 world.set_block(x, y, z, block::burning(n - 1));
             }
             if let Some((_, done)) = self.spits.get_mut(&cell) {
-                *done += dt / ROAST;
+                *done += dt / DONE;
             }
             // Nothing that burns easily belongs beside or over a fire.
             if self.random.unit() < dt * 1.5 {

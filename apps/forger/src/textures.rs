@@ -70,7 +70,10 @@ pub fn slot(id: u8) -> usize {
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
             block::PICKAXE | block::MILK | block::FISH | block::LIGHTER => METAL,
-            block::ROD => block::WOOD_PLANKS,
+            block::ROD | block::BOW | block::ARROW => block::WOOD_PLANKS,
+            block::MEAT => RED,
+            block::ROAST | block::HIDE => HAIR,
+            block::FEATHER => WOOL,
             block::GRILLED => HAIR,
             block::HAY | block::ROPE => STRAW,
             block::WOOL | block::EGG => WOOL,

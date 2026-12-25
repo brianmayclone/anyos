@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use libgl_client as gl;
 
+mod archery;
 mod audio;
 mod block;
 mod circuit;
@@ -72,7 +73,7 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 }
 
 fn place_targeted_block(s: &mut GameState) {
-    if session::reel(s, true) {
+    if session::reel(s, true) || session::draw(s) {
         return;
     }
     if session::speak(s) || session::care(s) {
@@ -338,6 +339,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--blaze" || arg == "--camp") {
                 s.demo = Some(demo::blaze::blaze(s, opts.split_whitespace().any(|arg| arg == "--camp")));
             }
+            if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--hunt" | "--tracks")) {
+                s.demo = Some(demo::hunt::hunt(s, arg == "--tracks"));
+            }
             if opts.split_whitespace().any(|arg| arg == "--fishing") {
                 s.demo = Some(demo::fishing::fishing(s, opts.split_whitespace().any(|arg| arg == "--dive")));
             }
@@ -578,6 +582,7 @@ fn main() {
         }
         if button != 1 {
             session::reel(s, false);
+            session::loose(s);
         }
     });
 

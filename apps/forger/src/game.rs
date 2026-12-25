@@ -263,7 +263,16 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() {
         rods.push(me);
     }
-    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, &s.sim.angling, &rods, me, now);
+    // Bows of everybody who aims, and the own one in the hand.
+    let look = |yaw: f32, pitch: f32| {
+        let ((sy, cy), (sp, cp)) = (crate::math::sin_cos(yaw), crate::math::sin_cos(pitch));
+        [sy * cp, -sp, -cy * cp]
+    };
+    let mut bowmen: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.archery.pull(o.id) > 0.0).map(|o| ([o.pos[0], o.pos[1] + player::EYE_HEIGHT, o.pos[2]], look(o.yaw, o.pitch), s.sim.archery.pull(o.id))).collect();
+    if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
+        bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
+    }
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
@@ -302,6 +311,12 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: f32, now: u3
         let Some(block::Logs::Burning(n)) = block::logs(world.get_block(x, y, z)) else { continue };
         fires.push(([x as f32 + 0.5, y as f32 + 0.12, z as f32 + 0.5], 0.17, 0.45 + n as f32 * 0.1));
         s.renderer.fires.push([x as f32 + 0.5, y as f32 + 0.6, z as f32 + 0.5]);
+    }
+    for a in s.sim.archery.arrows.iter().filter(|a| a.burns) {
+        if let Some((pos, _)) = crate::archery::place(a, &s.sim.life) {
+            fires.push((pos, 0.05, 0.22));
+            s.renderer.fires.push(pos);
+        }
     }
     s.renderer.smoke.burn(&fires, eye, wind);
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
