@@ -1707,8 +1707,8 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/compositor/dock)
 # Sysroot overlay and user provisioning
 # ============================================================
 # Copy any extra sysroot files from tools/sysroot
-file(GLOB PROFILE_ART CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/System/media/avatars/*.png")
-file(GLOB_RECURSE SYSTEM_ICONS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/System/media/icons/*")
+# A directory as dependency does not notice a changed file inside.
+file(GLOB_RECURSE SYSROOT_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sysroot/*")
 add_custom_command(
   OUTPUT ${SYSROOT_DIR}/.stamp
   COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -1737,17 +1737,7 @@ add_custom_command(
     ${SYSROOT_DIR}/System/var/asl/firmware/seabios.bin
     ${SYSROOT_DIR}/System/var/asl/firmware/vgabios-stdvga.bin
   COMMAND ${CMAKE_COMMAND} -E touch ${SYSROOT_DIR}/.stamp
-  DEPENDS ${CMAKE_SOURCE_DIR}/sysroot ${PROFILE_ART}
-          ${CMAKE_SOURCE_DIR}/sysroot/System/translations/de.json
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-regular.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-bold.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-light.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/inter-italic.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/System/fonts/jetbrains-mono.ttf
-          ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers/default.png
-          ${CMAKE_SOURCE_DIR}/sysroot/media/wallpapers
-          ${CMAKE_SOURCE_DIR}/sysroot/System/users/wallpapers
-          ${SYSTEM_ICONS}
+  DEPENDS ${SYSROOT_FILES}
   COMMENT "Populating sysroot from tools/sysroot"
 )
 
