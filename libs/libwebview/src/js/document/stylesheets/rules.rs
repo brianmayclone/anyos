@@ -574,3 +574,37 @@ fn style_elements_of_shadow_trees_have_sheets() {
     "##)]);
     assert_eq!(page.js_console().join("|"), "1 2 null true 42 42px 3 0|null true");
 }
+
+#[test]
+fn sheets_apply_in_the_order_of_their_elements() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_no_js("<head><title>x</title></head><body><p id=p>x</p></body>");
+    page.execute_js(&[String::from(r##"
+        const make = (parent, width) => { const s = document.createElement('style'); s.textContent = '#p { width: ' + width + 'px }'; parent.append(s); return s; };
+        const p = document.getElementById('p'), below = make(document.body, 20);
+        make(document.head, 10);
+        console.log(p.offsetWidth);
+        globalThis.below = below;
+    "##)]);
+    assert_eq!(page.js_console().join("|"), "20");
+    page.relayout();
+    let width = |page: &mut crate::WebView, script: &str| {
+        page.execute_js(&[String::from(script)]);
+        page.js_console().last().cloned().unwrap_or_default()
+    };
+    assert_eq!(width(&mut page, "console.log(p.offsetWidth)"), "20");
+    assert_eq!(width(&mut page, "document.head.prepend(below); console.log(p.offsetWidth)"), "10");
+    page.relayout();
+    assert_eq!(width(&mut page, "console.log(p.offsetWidth)"), "10");
+}
+
+#[test]
+fn array_methods_read_sheet_lists() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_no_js("<style>a{} b{}</style><style id=s>i{}</style>");
+    page.execute_js(&[String::from(r##"
+        const sheets = document.styleSheets, rules = sheets[0].cssRules, own = document.getElementById('s').sheet;
+        console.log([].indexOf.call(sheets, own), [].map.call(rules, r => r.selectorText).join(), 1 in rules, 2 in rules, '1' in sheets, -1 in sheets);
+    "##)]);
+    assert_eq!(page.js_console().join("|"), "1 a,b true false true false");
+}

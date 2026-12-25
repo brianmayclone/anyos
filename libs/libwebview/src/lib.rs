@@ -634,6 +634,8 @@ pub struct WebView {
     /// What the attributes of `<link>` elements say about their sheets. Pages
     /// change them, for example to let a sheet load without delaying others.
     link_media: Vec<(usize, String, css::MediaList)>,
+    /// The elements that can own a sheet, in tree order.
+    sheet_places: Vec<usize>,
     /// Whether inline sheets need re-parsing (set by JS mutations, cleared after parse).
     inline_sheets_dirty: bool,
     sheet_nodes: sheet_nodes::SheetNodes,
@@ -831,6 +833,7 @@ impl WebView {
             inline_sheets: Vec::new(),
             inline_sheet_sources: Vec::new(),
             link_media: Vec::new(),
+            sheet_places: Vec::new(),
             inline_sheets_dirty: true,
             sheet_nodes: Default::default(),
             keyframes_dirty: true,
@@ -1079,7 +1082,14 @@ impl WebView {
                 sheets.push(sheet);
             }
         }
-        sheets[1..].sort_by(|a,b| a.source_order.cmp(&b.source_order));
+        // Scripts put elements anywhere, so their numbers do not tell the
+        // order. Constructed sheets have numbers above all nodes.
+        let place = |sheet: &css::Stylesheet| {
+            let owner = sheet.source_order.first().copied().unwrap_or(0);
+            self.sheet_places.iter().position(|&id| id == owner)
+                .unwrap_or_else(|| self.sheet_places.len().saturating_add(owner))
+        };
+        sheets[1..].sort_by_cached_key(|sheet| (place(sheet), sheet.source_order.clone()));
         sheets
     }
 
@@ -1182,6 +1192,14 @@ impl WebView {
         self.js_timer_throttle_accum_ms = 0;
     }
 
+    /// Whether elements known before changed their order.
+    fn set_sheet_places(&mut self, places: Vec<usize>) -> bool {
+        let old = core::mem::replace(&mut self.sheet_places, places);
+        let (old, new) = (&old, &self.sheet_places);
+        old != new
+            && !old.iter().filter(|id| new.contains(id)).eq(new.iter().filter(|id| old.contains(id)))
+    }
+
     fn prime_inline_stylesheets_from_dom(&mut self, dom: &dom::Dom) {
         // Components insert elements all the time, but rarely touch an
         // existing sheet. Unchanged text keeps its rules and their identity,
@@ -1257,7 +1275,8 @@ impl WebView {
         self.want_late_sheets(dom);
         let same_media = known_media.iter().map(|link| (link.0, &link.1))
             .eq(self.link_media.iter().map(|link| (link.0, &link.1)));
-        if reused != previous || reused != self.inline_sheets.len() || !same_media {
+        let moved = self.set_sheet_places(self.sheet_nodes.places(dom));
+        if reused != previous || reused != self.inline_sheets.len() || !same_media || moved {
             self.keyframes_dirty = true;
             self.prepared_stylesheets = None;
         }
@@ -1282,10 +1301,12 @@ impl WebView {
         let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, link_media(sheet), &**sheet)));
         let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), sheet)));
         let sheets: Vec<_> = external.chain(inline).collect();
+        let moved = self.set_sheet_places(page.sheet_places.clone());
         self.inline_sheets_dirty = false;
         let held = self.external_sheets.iter().map(|sheet| &**sheet).chain(self.inline_sheets.iter().map(|(_, sheet)| sheet));
         // The caller starts a new copy when the text of a sheet changes.
         if self.prepared_stylesheets.is_some()
+            && !moved
             && held.map(|sheet| (sheet.owner(), &sheet.source_order))
                 .eq(sheets.iter().map(|(owner, _, sheet)| (*owner, &sheet.source_order)))
         {

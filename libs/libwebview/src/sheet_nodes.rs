@@ -2,7 +2,7 @@
 //! visiting the whole document again after each change.
 
 use crate::dom::{Dom, Tag};
-use alloc::{collections::BTreeSet, vec::Vec};
+use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 
 #[derive(Default)]
 pub(crate) struct SheetNodes {
@@ -41,6 +41,25 @@ impl SheetNodes {
     /// In the order of their numbers.
     pub fn owners(&self) -> impl Iterator<Item = usize> + '_ {
         self.owners.iter().copied()
+    }
+
+    /// The connected owners in tree order.
+    pub fn places(&self, dom: &Dom) -> Vec<usize> {
+        let mut index = BTreeMap::new();
+        let mut path = |mut id: usize| {
+            let mut path = Vec::new();
+            while let Some(parent) = dom.nodes[id].parent {
+                path.push(*index.entry(id).or_insert_with(|| {
+                    dom.nodes[parent].children.iter().position(|&child| child == id).unwrap_or(usize::MAX)
+                }));
+                id = parent;
+            }
+            path.reverse();
+            path
+        };
+        let mut owners: Vec<_> = self.owners().filter(|&id| dom.is_connected(id)).map(|id| (path(id), id)).collect();
+        owners.sort_unstable();
+        owners.into_iter().map(|(_, id)| id).collect()
     }
 
     pub fn roots(&self) -> Vec<usize> {
