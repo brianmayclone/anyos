@@ -77,7 +77,6 @@ needed.
 
 ## What was tested
 
-Ubuntu 26.04 and 24.04 build the complete system. The steps for an existing
-checkout were tested on Ubuntu 26.04 with a checkout from June 2026. On Fedora 45 only the basic
-build was tested. Arch Linux and macOS as build computers are untested. Windows is
-not supported.
+Ubuntu 26.04, Ubuntu 24.04 and Fedora 45 build the complete system. The steps for
+an existing checkout were tested on Ubuntu 26.04 with a checkout from June 2026.
+Arch Linux and macOS as build computers are untested. Windows is not supported.

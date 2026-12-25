@@ -7,6 +7,7 @@
 # the sources, patches and flags they were made from.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/mingw-names.sh"
 id=$(cd "$here" && sha256sum build-nine.sh mingw32.ini virpipe.patch nine.patch wxe_d3d9.c \
     wxe_present.h wxe_pipe.h | sha256sum | cut -c1-32)
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d9/$id
@@ -18,7 +19,10 @@ if [[ $1 == --check ]]; then
     intact && exit
     missing=()
     for tool in i686-w64-mingw32-gcc-posix i686-w64-mingw32-g++-posix meson ninja bison flex curl patch xz; do
-        command -v "$tool" >/dev/null || missing+=("$tool")
+        case $tool in
+            *-posix) posix_compiler "$tool" ;;
+            *) command -v "$tool" ;;
+        esac >/dev/null || missing+=("$tool")
     done
     python3 -c 'import mako, yaml, packaging' 2>/dev/null || missing+=(python3-mako python3-yaml python3-packaging)
     ((${#missing[@]} == 0)) && exit
@@ -30,6 +34,7 @@ fi
 sysroot=$1
 if ! intact; then
     mkdir -p "$2"
+    link_posix_names "$2/names" i686-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id
     bash "$here/build-nine.sh" "$work"
     mkdir -p "$(dirname "$store")"

@@ -15,6 +15,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -31,7 +32,19 @@ PARTITIONS = ("system", "system_ext", "product", "vendor")
 
 
 def run(*cmd, **kw):
-    subprocess.run([str(c) for c in cmd], check=True, **kw)
+    """Output sent to DEVNULL still appears when the program fails."""
+    cmd = [str(c) for c in cmd]
+    if kw.get("stdout") is not subprocess.DEVNULL:
+        subprocess.run(cmd, check=True, **kw)
+        return
+    with tempfile.TemporaryFile() as log:
+        try:
+            subprocess.run(cmd, check=True, **{**kw, "stdout": log})
+        except subprocess.CalledProcessError:
+            log.seek(0)
+            lines = log.read().decode(errors="replace").splitlines()
+            print("\n".join(lines[-80:]), file=sys.stderr, flush=True)
+            raise
 
 
 def partitions(image):

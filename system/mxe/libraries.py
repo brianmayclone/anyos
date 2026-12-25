@@ -127,7 +127,8 @@ class Builder:
         write(self.config / "__config_site", SITE)
         write(self.config / "__assertion_handler", (llvm / "libcxx/vendor/llvm/default_assertion_handler.in").read_text())
         self.common = ["-target", TARGET, "-O2", "-fPIC", "-fvisibility-inlines-hidden", "-nostdlibinc",
-                       f"-ffile-prefix-map={llvm}=llvm", f"-ffile-prefix-map={HERE}=mxe", "-DNDEBUG", "-w"]
+                       f"-ffile-prefix-map={llvm}=llvm", f"-ffile-prefix-map={HERE}=mxe", "-DNDEBUG", "-w",
+                       "-Wno-error=incompatible-pointer-types"]  # clang 23 stops at it, also in foreign code
         self.owners = {}
         self.system = ["-isystem", HERE / "include"]
         # The C++ headers wrap those of the C library and come first.

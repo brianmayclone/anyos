@@ -7,6 +7,7 @@
 # the sources, patches and flags they were made from.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/mingw-names.sh"
 id=$(cd "$here" && sha256sum build-d3d11.sh mingw64.ini dxvk.patch llvm-config.sh | sha256sum | cut -c1-32)
 store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d11/$id
 files=(wxe-d3d11.dll wxe-vulkan.dll dxvk.txt mesa.rst llvm.txt)
@@ -19,7 +20,10 @@ if [[ $1 == --check ]]; then
     missing=()
     for tool in x86_64-w64-mingw32-{gcc-posix,g++-posix,windres,strip} glslangValidator \
         cmake meson ninja bison flex curl patch xz; do
-        command -v "$tool" >/dev/null || missing+=("$tool")
+        case $tool in
+            *-posix) posix_compiler "$tool" ;;
+            *) command -v "$tool" ;;
+        esac >/dev/null || missing+=("$tool")
     done
     python3 -c 'import mako, yaml, packaging' 2>/dev/null || missing+=(python3-mako python3-yaml python3-packaging)
     ((${#missing[@]} == 0)) && exit
@@ -31,6 +35,7 @@ fi
 sysroot=$1
 if ! intact; then
     mkdir -p "$2"
+    link_posix_names "$2/names" x86_64-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id
     bash "$here/build-d3d11.sh" "$work"
     mkdir -p "$(dirname "$store")"

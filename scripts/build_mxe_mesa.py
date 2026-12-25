@@ -78,6 +78,8 @@ def llvm(cache, jobs, work, out):
     run("cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
         f"-DCMAKE_INSTALL_PREFIX={out}", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DLLVM_TARGETS_TO_BUILD=X86", "-DLLVM_TARGET_ARCH=X86_64",
         f"-DLLVM_HOST_TRIPLE={TRIPLE}", f"-DLLVM_DEFAULT_TARGET_TRIPLE={TRIPLE}",
+        # Fedora's headers let CMake find a backtrace() that musl does not have.
+        "-DCMAKE_DISABLE_FIND_PACKAGE_Backtrace=ON",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), stdout=subprocess.DEVNULL)
     run("ninja", "-C", build, f"-j{jobs}", "llvm-libraries", stdout=subprocess.DEVNULL)

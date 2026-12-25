@@ -201,7 +201,8 @@ class Build:
         return sources, flags + ["-DCONFIG_" + o for o in re.findall(r'\w+(?:="?[^\s]*)?', " ".join(options()))]
 
     def jobs(self, glue_only):
-        quiet, name = ["-w"], '-DKBUILD_MODNAME="linuxkpi"'
+        # clang 23 stops at pointer types that older versions accept.
+        quiet, name = ["-w", "-Wno-error=incompatible-pointer-types"], '-DKBUILD_MODNAME="linuxkpi"'
         if not glue_only:
             main, own = DRIVERS[self.driver]
             for part, folder in {**PARTS, self.driver: main}.items():
