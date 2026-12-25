@@ -20,7 +20,9 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet | web | go>";
+const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet | web | go | java | gradle | android>";
+/// Says that the user has read the terms of a toolchain and agrees.
+const AGREED: &str = "--accept-license";
 const FULL: &str = "Not enough disk space";
 /// Files also take room for the rest of their last cluster.
 const SPARE: u64 = 200 * 1024 * 1024;
@@ -38,8 +40,10 @@ fn complete(toolchain: &Toolchain, folder: &str) -> bool {
 }
 
 pub(super) fn command(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
-    let [verb, name] = args else {
-        return Err(USAGE);
+    let (verb, name, agreed) = match args {
+        [verb, name] => (verb, name, false),
+        [verb, name, option] if *option == AGREED => (verb, name, true),
+        _ => return Err(USAGE),
     };
     let toolchain = ALL.iter().find(|t| t.name == *name).ok_or(USAGE)?;
     let folder = linux_path_in_rootfs(&config.rootfs, toolchain.folder);
@@ -56,6 +60,11 @@ pub(super) fn command(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
                 );
             }
             Ok(())
+        }
+        "install" if !toolchain.terms.is_empty() && !agreed && !complete(toolchain, &folder) => {
+            println!("{} has its own license: {}", toolchain.title, toolchain.terms);
+            println!("Read it. If you agree, add {AGREED} to the command.");
+            Err("the license was not accepted")
         }
         "install" => install(config, toolchain, &folder, verbose),
         _ => Err(USAGE),

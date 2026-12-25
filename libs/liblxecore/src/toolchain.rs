@@ -32,6 +32,9 @@ pub(crate) struct Toolchain {
     skips: fn(&str) -> bool,
     /// Programs of which there are only sources. The toolchain builds them.
     pub builds: &'static [Build],
+    /// Address of the terms that the user has to accept first. Empty for free
+    /// software.
+    pub terms: &'static str,
 }
 
 /// A program in Go. The toolchain compares the sources with the public list
@@ -59,6 +62,7 @@ pub(crate) const RUST: Toolchain = Toolchain {
     scripts: &[],
     skips: NOTHING,
     builds: &[],
+    terms: "",
 };
 
 /// Runs the extensions of anyOS Studio and projects in JavaScript. The one of
@@ -81,6 +85,7 @@ pub(crate) const NODE: Toolchain = Toolchain {
     scripts: &[("npm", "lib/node_modules/npm/bin/npm-cli.js"), ("npx", "lib/node_modules/npm/bin/npx-cli.js")],
     skips: NOTHING,
     builds: &[],
+    terms: "",
 };
 
 /// Shows which lines of Rust programs their tests reach. The programs load the
@@ -106,6 +111,7 @@ pub(crate) const COVERAGE: Toolchain = Toolchain {
     scripts: &[],
     skips: NOTHING,
     builds: &[],
+    terms: "",
 };
 
 /// Builds, runs and debugs C# programs. The .NET SDK and the language server are
@@ -152,6 +158,7 @@ pub(crate) const DOTNET: Toolchain = Toolchain {
     scripts: &[],
     skips: NOTHING,
     builds: &[],
+    terms: "",
 };
 
 /// Code assistance for websites: TypeScript as one program, which reads
@@ -237,6 +244,7 @@ pub(crate) const WEB: Toolchain = Toolchain {
     scripts: &[],
     skips: NOTHING,
     builds: &[],
+    terms: "",
 };
 
 /// The one of Debian is years old. The debugger is GDB, for which Go brings a
@@ -264,6 +272,7 @@ pub(crate) const GO: Toolchain = Toolchain {
         ["test/", "api/"].iter().any(|folder| rel.starts_with(folder)) || rel.contains("/testdata/") || rel.ends_with("_test.go")
     },
     builds: &[Build { package: "golang.org/x/tools/gopls@v0.25.0", installed: 32141472, room: 640 << 20 }],
+    terms: "",
 };
 
 /// The language server needs a newer Java than Debian has, so programs get the
@@ -323,6 +332,7 @@ pub(crate) const JAVA: Toolchain = Toolchain {
                 && ["/LICENSE", "/ADDITIONAL_LICENSE_INFO", "/ASSEMBLY_EXCEPTION", "jdk.localedata/cldr.md"].iter().any(|end| rel.ends_with(end))
     },
     builds: &[],
+    terms: "",
 };
 
 /// Builds many projects in Java and runs with the Java above. It is under the
@@ -347,9 +357,53 @@ pub(crate) const GRADLE: Toolchain = Toolchain {
     scripts: &[],
     skips: |rel| rel.ends_with(".bat"),
     builds: &[],
+    terms: "",
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO, &JAVA, &GRADLE];
+/// What Google offers to build programs for Android. It is not free software:
+/// whoever installs it has to agree to its terms, so anyOS never contains it.
+pub(crate) const ANDROID: Toolchain = Toolchain {
+    name: "android",
+    title: "Android SDK",
+    version: "34.3-36.0.0",
+    folder: "/opt/android",
+    source: "https://dl.google.com/android/repository",
+    archives: &[
+        Archive {
+            name: "platform-34-ext7_r03",
+            size: 63180081,
+            checksum: "16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3",
+            installed: 99081264,
+            packing: Packing::Zip,
+            place: Some(("android-34/", "platforms/android-34/")),
+            ..USUAL
+        },
+        Archive {
+            name: "build-tools_r36_linux",
+            size: 63737259,
+            checksum: "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b",
+            installed: 153141817,
+            packing: Packing::Zip,
+            place: Some(("android-16/", "build-tools/36.0.0/")),
+            ..USUAL
+        },
+    ],
+    programs: &[
+        "build-tools/36.0.0/aapt",
+        "build-tools/36.0.0/aapt2",
+        "build-tools/36.0.0/aidl",
+        "build-tools/36.0.0/apksigner",
+        "build-tools/36.0.0/d8",
+        "build-tools/36.0.0/zipalign",
+    ],
+    only: &[],
+    scripts: &[],
+    skips: |_| false,
+    builds: &[],
+    terms: "https://developer.android.com/studio/terms",
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO, &JAVA, &GRADLE, &ANDROID];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -548,6 +602,17 @@ mod tests {
     use super::*;
     #[cfg(feature = "host")]
     use crate::toolchain_archive::visit;
+
+    #[test]
+    fn only_android_has_terms() {
+        assert!(ALL.iter().all(|t| t.terms.is_empty() == (t.name != "android")));
+        let [platform, tools] = ANDROID.archives else { panic!() };
+        let target = |archive: &Archive, name| archive.target(&ANDROID, name);
+        assert_eq!(target(platform, "android-34/"), Some(None));
+        assert_eq!(target(platform, "android-34/android.jar"), Some(Some("platforms/android-34/android.jar".into())));
+        assert_eq!(target(tools, "android-16/aapt2"), Some(Some("build-tools/36.0.0/aapt2".into())));
+        assert_eq!(target(tools, "android-16/../x"), None);
+    }
 
     #[test]
     fn archives_have_their_place() {
