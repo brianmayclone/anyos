@@ -147,6 +147,22 @@ pub(crate) fn linux_visible_space(tid: u32) -> Option<crate::memory::address::Ph
     target.page_directory
 }
 
+/// The working directory of a process that the caller may inspect, as a
+/// path in the root directory that both have.
+pub(crate) fn linux_visible_cwd(tid: u32) -> Option<alloc::string::String> {
+    linux_visible_space(tid)?;
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let caller = &sched.threads[sched.current_idx(get_cpu_id())?];
+    let target = &sched.threads[sched.find_idx(tid)?];
+    let text = |bytes: &[u8]| {
+        let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        core::str::from_utf8(&bytes[..len]).ok().map(alloc::string::String::from)
+    };
+    if text(&caller.linux_rootfs) != text(&target.linux_rootfs) { return None; }
+    text(&target.cwd).map(|cwd| if cwd.is_empty() { "/".into() } else { cwd })
+}
+
 /// A supervisor may inspect a direct child's standard streams even
 /// after CLONE_NEWPID and CLONE_NEWNS. Never return an open description.
 pub(crate) fn linux_child_stdio(tid: u32, fd: u32) -> Option<FdKind> {

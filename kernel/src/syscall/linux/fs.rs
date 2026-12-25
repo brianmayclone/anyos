@@ -23,6 +23,13 @@ macro_rules! lookup_path {
     }
 }
 
+/// A path for a call that follows the last link, of which /proc/PID/cwd has
+/// no entry on a volume.
+fn follow_cwd(path: String, nofollow: bool) -> String {
+    if nofollow { return path; }
+    procfs::cwd_target(&path).unwrap_or(path)
+}
+
 pub(super) fn linux_open(path_ptr: u64, linux_flags: u64, mode: u64) -> u64 {
     let raw_path = match super::handlers::helpers::read_user_str_safe(path_ptr) {
         Some(path) => path,
@@ -85,7 +92,7 @@ pub(super) fn linux_stat(path_ptr: u64, stat_ptr: u64, nofollow: bool) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = lookup_path!(raw_path);
+    let abs = follow_cwd(lookup_path!(raw_path), nofollow);
     if linux_fb_is_path(&abs) {
         return linux_fb_stat(stat_ptr);
     }
@@ -112,7 +119,7 @@ pub(super) fn linux_newfstatat(dirfd: i32, path_ptr: u64, stat_ptr: u64, flags: 
         return linux_fstat(dirfd as u32, stat_ptr);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = lookup_path!(&raw_path);
+        let abs = follow_cwd(lookup_path!(&raw_path), flags & LINUX_AT_SYMLINK_NOFOLLOW != 0);
         if linux_fb_is_path(&abs) {
             return linux_fb_stat(stat_ptr);
         }
@@ -155,7 +162,7 @@ pub(super) fn linux_access(path_ptr: u64, mode: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = lookup_path!(raw_path);
+    let abs = follow_cwd(lookup_path!(raw_path), false);
     if linux_fb_is_path(&abs) {
         return 0;
     }
@@ -190,7 +197,7 @@ fn open_tty(linux_flags: u64) -> u64 {
 }
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
-    let abs = lookup_path!(path);
+    let abs = follow_cwd(lookup_path!(path), linux_flags & 0o400000 != 0); // O_NOFOLLOW
     if crate::task::confinement::hides(&mounts::pseudo(&abs)) { return linux_err(EACCES); }
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
     if linux_flags & opath::O_PATH != 0 {
@@ -717,7 +724,7 @@ pub(super) fn linux_statx(
     }
 
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = lookup_path!(&raw_path);
+        let abs = follow_cwd(lookup_path!(&raw_path), flags & LINUX_AT_SYMLINK_NOFOLLOW != 0);
         if linux_fb_is_path(&abs) {
             return linux_fb_statx(statx_ptr);
         }
@@ -895,7 +902,7 @@ pub(super) fn linux_chdir(path_ptr: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let linux_path = lookup_path!(raw_path);
+    let linux_path = follow_cwd(lookup_path!(raw_path), false);
     let host_path = if linux_proc_file_id(&linux_path) == Some(LINUX_PROC_PID_ROOT_LINK) {
         current_linux_rootfs()
     } else {
@@ -1110,6 +1117,9 @@ fn linux_renameat_impl(
     if mounts::busy(&old_path) || mounts::busy(&new_path) {
         return linux_err(EBUSY);
     }
+    if let Some(result) = socket::unix::rename(&old_path, &new_path, flags & RENAME_NOREPLACE != 0) {
+        return result;
+    }
     let change = match fifo::prepare_move(&old_path, &new_path) {
         Ok(change) => change,
         Err(errno) => return linux_err(errno),
@@ -1128,6 +1138,7 @@ fn linux_renameat_impl(
     let ret = match renamed {
         Ok(()) => {
             change.commit();
+            socket::unix::covered(&new_path);
             linux_resolve_cache_invalidate_path(&old_path);
             linux_resolve_cache_invalidate_path(&new_path);
             opath::moved(&old_path, Some(&new_path));
@@ -1943,7 +1954,7 @@ fn linux_faccessat_impl(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64
         return linux_err(EBADF);
     }
     if raw_path.starts_with('/') || dirfd == LINUX_AT_FDCWD {
-        let abs = lookup_path!(&raw_path);
+        let abs = follow_cwd(lookup_path!(&raw_path), false);
         if let Some((file, _)) = linux_proc_node(&abs) {
             return proc_access(&abs, file, mode);
         }
@@ -2284,7 +2295,7 @@ pub(super) fn linux_statfs(path_ptr: u64, buf_ptr: u64) -> u64 {
     if raw_path.is_empty() {
         return linux_err(ENOENT);
     }
-    let abs = lookup_path!(raw_path);
+    let abs = follow_cwd(lookup_path!(raw_path), false);
     if let Some((file, id)) = linux_proc_node(&abs) {
         return virtual_statfs(file, id, buf_ptr);
     }

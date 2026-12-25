@@ -16,6 +16,7 @@ const LINUX_PROC_OVERFLOWGID: u16 = 133;
 const LINUX_PROC_NS_MNT: u16 = 134;
 const LINUX_DEV_FD_LINK: u16 = 135;
 pub(super) const LINUX_PROC_PID_ROOT_LINK: u16 = 136;
+const LINUX_PROC_PID_CWD: u16 = 167;
 const LINUX_PROC_PID_ROOT_TARGET: u16 = 137;
 const LINUX_PROC_NET: u16 = 138;
 const LINUX_PROC_NET_TCP: u16 = 139;
@@ -636,6 +637,11 @@ pub(super) fn chown_descriptor(path: &str, uid: u32, gid: u32, follow: bool) -> 
 /// supply a directory, and it must still be attached under this LXE root.
 pub(super) fn proc_directory_suffix(path: &str) -> Result<Option<String>, i32> {
     use crate::task::scheduler;
+    for (index, _) in path.match_indices("/cwd/") {
+        if let Some(cwd) = cwd_target(&crate::fs::path::normalize(&path[..index + 4])) {
+            return Ok(Some(crate::fs::path::normalize(&format!("{cwd}/{}", &path[index + 5..]))));
+        }
+    }
     for (index, _) in path.match_indices("/fd/") {
         let Some((number, suffix)) = path[index + 4..].split_once('/') else { continue };
         let parent = crate::fs::path::normalize(&path[..index + 3]);
@@ -648,6 +654,13 @@ pub(super) fn proc_directory_suffix(path: &str) -> Result<Option<String>, i32> {
         return Ok(Some(crate::fs::path::normalize(&format!("{base}/{suffix}"))));
     }
     Ok(None)
+}
+
+/// Where /proc/PID/cwd itself leads, for calls that follow the last link.
+pub(super) fn cwd_target(path: &str) -> Option<String> {
+    if !path.ends_with("/cwd") { return None; }
+    let (LINUX_PROC_PID_CWD, pid) = linux_proc_node(path)? else { return None };
+    crate::task::scheduler::linux_visible_cwd(pid).filter(|cwd| cwd.starts_with('/'))
 }
 
 fn proc_directory_path(pid: u32, fd: u32) -> Result<String, i32> {
@@ -999,6 +1012,7 @@ pub(super) fn linux_proc_content_len(file: u16, pid: u32) -> u64 {
     if file == LINUX_PROC_PID_ROOT_LINK {
         return 1;
     }
+    if file == LINUX_PROC_PID_CWD { return 0; }
     if file == LINUX_DEV_FD_LINK {
         return DEV_FD_LINKS.get(pid as usize).map_or(0, |(_, target)| target.len() as u64);
     }
@@ -1035,6 +1049,9 @@ pub(super) fn linux_proc_readlink(path: &str) -> Option<Result<String, i32>> {
     }
     if file == LINUX_PROC_PID_ROOT_LINK {
         return Some(Ok(String::from("/")));
+    }
+    if file == LINUX_PROC_PID_CWD {
+        return Some(crate::task::scheduler::linux_visible_cwd(pid).ok_or(EACCES));
     }
     if file == objects::UTS { return Some(Ok(format!("uts:[{}]", proc_inode(file, pid)))); }
     if file == objects::IPC { return Some(Ok(format!("ipc:[{}]", proc_inode(file, pid)))); }
@@ -1175,7 +1192,7 @@ SwapFree:       {:>8} kB\n",
 
 fn proc_is_link(file: u16) -> bool {
     matches!(file, LINUX_PROC_PID_FD_ENTRY | LINUX_PROC_PID_EXE |
-        LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK | LINUX_PROC_PID_ROOT_LINK)
+        LINUX_PROC_SELF_LINK | LINUX_DEV_FD_LINK | LINUX_PROC_PID_ROOT_LINK | LINUX_PROC_PID_CWD)
 }
 
 pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
@@ -1447,6 +1464,12 @@ fn split_pid(path: &str) -> Option<(u32, &str)> {
     Some((pid_str.parse().ok()?, tail))
 }
 
+/// The link leads to the root directory of the caller, so only a process that
+/// has the same one and that the caller may inspect has it.
+fn shares_root(pid: u32) -> bool {
+    same_address_space(pid) || crate::task::scheduler::linux_visible_cwd(pid).is_some()
+}
+
 fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
     match tail {
         "" => Some((LINUX_PROC_PID_DIR, pid)),
@@ -1455,7 +1478,8 @@ fn linux_proc_pid_node(pid: u32, tail: &str) -> Option<(u16, u32)> {
         "oom_score_adj" if crate::task::scheduler::linux_oom_adjustment(pid, None).is_some()
             => Some((OOM_ADJ, pid)),
         "exe" => Some((LINUX_PROC_PID_EXE, pid)),
-        "root" if same_address_space(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
+        "root" if shares_root(pid) => Some((LINUX_PROC_PID_ROOT_LINK, pid)),
+        "cwd" if crate::task::scheduler::linux_visible_cwd(pid).is_some() => Some((LINUX_PROC_PID_CWD, pid)),
         "cgroup" if crate::task::scheduler::device_membership(pid).is_some() => Some((devices::MEMBERSHIP, pid)),
         "cmdline" => Some((LINUX_PROC_PID_CMDLINE, pid)),
         "comm" => Some((LINUX_PROC_PID_COMM, pid)),
@@ -1714,7 +1738,10 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 push_dirent(&mut entries, "oom_score_adj", proc_inode(OOM_ADJ, target_pid), DT_REG);
             }
             push_dirent(&mut entries, "exe", proc_inode(LINUX_PROC_PID_EXE, target_pid), DT_LNK);
-            if same_address_space(target_pid) {
+            if crate::task::scheduler::linux_visible_cwd(target_pid).is_some() {
+                push_dirent(&mut entries, "cwd", proc_inode(LINUX_PROC_PID_CWD, target_pid), DT_LNK);
+            }
+            if shares_root(target_pid) {
                 push_dirent(&mut entries, "root", proc_inode(LINUX_PROC_PID_ROOT_LINK, target_pid), DT_LNK);
             }
             push_dirent(

@@ -312,6 +312,57 @@ pub(in crate::syscall::linux) fn unlink(path: &str) -> Option<u64> {
     Some(0)
 }
 
+/// Give a socket another name, as programs do to publish one that is ready.
+/// The new name replaces a file or another socket. None: `old` is no socket.
+pub(in crate::syscall::linux) fn rename(old: &str, new: &str, keep: bool) -> Option<u64> {
+    use crate::fs::{file::FileType, vfs};
+    let socket = node(old)?;
+    let (_, owner, _, _) = socket.metadata();
+    let uid = handlers::sys_getuid();
+    if uid != 0 && uid != owner { return Some(linux_err(EACCES)); }
+    if mounts::readonly(old) || mounts::readonly(new) { return Some(linux_err(30)); }
+    let other = node(new);
+    if other.as_ref().is_some_and(|other| Arc::ptr_eq(other, &socket)) { return Some(0); }
+    let file = vfs::lstat(new);
+    if keep && (other.is_some() || file.is_ok()) { return Some(linux_err(EEXIST)); }
+    if let Err(e) = vfs::foreign::create(new) { return Some(linux_err(fs_errno(e))); }
+    match file {
+        Ok(st) if st.file_type == FileType::Directory => return Some(linux_err(21)), // EISDIR
+        Ok(_) => {
+            let result = linux_unlink_translated(new, false);
+            if result != 0 { return Some(result); }
+        }
+        Err(_) => {}
+    }
+    let address = match Address::filesystem(new) {
+        Some(Address::Name(name, dev)) => Address::Name(Cow::Owned(name.into_owned()), dev),
+        _ => return Some(linux_err(EBUSY)),
+    };
+    let mut bindings = BINDINGS.lock();
+    for b in bindings.iter_mut() {
+        if Arc::ptr_eq(&b.node, &socket) {
+            continue;
+        }
+        if address.matches(b) { b.address = None; }
+    }
+    match bindings.iter_mut().find(|b| Arc::ptr_eq(&b.node, &socket)) {
+        Some(b) => b.address = Some(address),
+        None => return Some(linux_err(ENOENT)),
+    }
+    drop(bindings);
+    linux_resolve_cache_invalidate_path(old);
+    linux_resolve_cache_invalidate_path(new);
+    inotify::rename(old, new);
+    Some(0)
+}
+
+/// A file has taken the place of a socket.
+pub(in crate::syscall::linux) fn covered(path: &str) {
+    if let Some(key) = Address::lookup(path) {
+        if let Some(b) = BINDINGS.lock().iter_mut().find(|b| key.matches(b)) { b.address = None; }
+    }
+}
+
 /// Filesystem UNIX addresses have no backing disk inode. Update the shared
 /// socket node so bind aliases and pinned descriptors observe one owner.
 pub(in crate::syscall::linux) fn chown(path: &str, uid: u32, gid: u32) -> Option<u64> {
@@ -406,6 +457,16 @@ pub(in crate::syscall::linux) fn metadata(path: &str) -> Option<(u32, u32, u32, 
     node(path).map(|socket| socket.metadata())
 }
 
+/// The address is a file that is no socket, or one whose program has ended.
+fn names_file(ptr: u64, len: u64) -> bool {
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, len as usize, 110) else { return false };
+    let Some(name) = bytes.get(2..).and_then(|name| name.split(|b| *b == 0).next()) else { return false };
+    let Ok(path) = core::str::from_utf8(name) else { return false };
+    linux_lookup_path(path)
+        .and_then(|path| linux_resolve_translated_path(&linux_translate_absolute_path(&path), true, false))
+        .is_ok_and(|path| crate::fs::vfs::stat(&path).is_ok())
+}
+
 pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let (address, _) = match address(ptr, len, false) {
         Ok(value) => value,
@@ -418,8 +479,9 @@ pub(super) fn connect(id: u32, ptr: u64, len: u64) -> u64 {
     let (token, launcher, listener, name) = {
         let bindings = BINDINGS.lock();
         let Some(b) = bindings.iter().find(|b| address.matches(b)) else {
+            drop(bindings);
             return linux_err(
-                if address.abstract_name() || matches!(address, Address::Mounted(_)) {
+                if address.abstract_name() || matches!(address, Address::Mounted(_)) || names_file(ptr, len) {
                     ECONNREFUSED
                 } else {
                     ENOENT
