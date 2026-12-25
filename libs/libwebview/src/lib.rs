@@ -1896,6 +1896,7 @@ impl WebView {
     /// detached, but DOM-backed operations should wait until the state returns.
     pub fn take_js_execution_state(&mut self) -> Option<JsExecutionState> {
         self.offer_layout();
+        self.publish_fonts();
         if self.layout_root.is_some() {
             // Preserve URL -> node lookups alongside the geometry below.
             self.ensure_image_usage_cache();
@@ -1921,6 +1922,7 @@ impl WebView {
         state.runtime.take_arrivals(&mut self.js_runtime);
         self.js_runtime = state.runtime;
         self.js_runtime.page_scrolled(self.last_render_scroll_y);
+        self.publish_fonts();
         let mut changed = false;
         if !self.js_runtime.mutations.is_empty() {
             self.flush_pending_mutations(&mut state.dom);
@@ -7026,6 +7028,7 @@ impl WebView {
         self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
+        self.publish_fonts();
     }
 
     /// The address the page's import map gives a module specifier.

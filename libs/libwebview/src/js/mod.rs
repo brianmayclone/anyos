@@ -46,6 +46,7 @@ pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
 mod window;
 mod workers;
+pub(crate) mod fonts;
 mod own_data;
 mod performance;
 mod intersection;
@@ -732,6 +733,7 @@ struct DomBridge {
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
@@ -1749,6 +1751,7 @@ pub struct JsRuntime {
     observers: Rc<RefCell<mutation_observer::Queue>>,
     canvases: Rc<RefCell<BTreeMap<i64, canvas::Surface>>>,
     workers: Rc<RefCell<workers::Workers>>,
+    pub(crate) fonts: Rc<RefCell<fonts::Fonts>>,
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
@@ -2276,6 +2279,7 @@ impl JsRuntime {
             observers: Rc::default(),
             canvases: Rc::default(),
             workers: Rc::default(),
+            fonts: Rc::default(),
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             parent_messages: None,
@@ -2651,7 +2655,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3383,7 +3387,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -3462,6 +3466,7 @@ impl JsRuntime {
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
         self.workers = Rc::default();
+        self.fonts = Rc::default();
         self.element_wrappers.clear();
         self.live_frames.clear();
         self.late = Default::default();
@@ -4091,7 +4096,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -4335,7 +4340,7 @@ impl JsRuntime {
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
@@ -4634,7 +4639,7 @@ impl JsRuntime {
                     abort_links: self.abort_links.clone(),
                     intersections: self.intersections.clone(),
                     observers: self.observers.clone(),
-                    canvases: self.canvases.clone(), workers: self.workers.clone(),
+                    canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
                     parent_messages: self.parent_messages.clone(),
                     live_frames: core::mem::take(&mut self.live_frames),

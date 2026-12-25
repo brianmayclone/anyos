@@ -718,6 +718,9 @@ fn apply_js_host_mutations(tab_index: usize) {
     let Some(url) = st.tabs[tab_index].current_url.clone() else {
         return;
     };
+    if st.tabs[tab_index].webview.scripts_want_fonts() {
+        resources::queue_wanted_fonts(&url, tab_index);
+    }
     let mutations = st.tabs[tab_index].webview.js_runtime().take_mutations();
     for mutation in mutations {
         match mutation {

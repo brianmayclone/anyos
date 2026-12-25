@@ -62,12 +62,13 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         StyleSheet StyleSheetList CSSRule CSSRuleList CSSStyleRule CSSMediaRule CSSKeyframesRule CSSKeyframeRule \
         CSSSupportsRule CSSFontFaceRule CSSImportRule CSSGroupingRule CSSConditionRule CSSLayerBlockRule \
         CSSContainerRule CSSPropertyRule HTMLDocument XMLDocument HTMLFormControlsCollection HTMLOptionsCollection \
-        RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern \
+        RadioNodeList CanvasRenderingContext2D CanvasGradient CanvasPattern \
         PerformancePaintTiming VisualViewport \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
         PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
         ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
         ("SVGImageElement.prototype", "href")]),
+    (include_str!("fonts.js"), &[("", "FontFace FontFaceSet FontFaceSetLoadEvent"), ("Document.prototype", "fonts")]),
     (include_str!("language.js"), &[
         ("Promise", "withResolvers try"), ("Object", "groupBy"), ("Map", "groupBy"), ("Array", "fromAsync"),
         ("Intl", "Collator PluralRules RelativeTimeFormat ListFormat DisplayNames Locale Segmenter \

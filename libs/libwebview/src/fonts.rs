@@ -3,9 +3,10 @@
 //! A page may declare dozens of faces. Only those that show text are fetched.
 use crate::{css::FontFaceRule, dom::{NodeType, Tag}, style::{ComputedStyle, Display}, WebView};
 use alloc::{string::String, vec::Vec};
+use crate::js::fonts::State;
 
 /// Family in lower case, weight and slant.
-type Face = (String, u32, bool);
+pub(crate) type Face = (String, u32, bool);
 
 #[derive(Default)]
 pub(crate) struct FontRequests {
@@ -14,13 +15,70 @@ pub(crate) struct FontRequests {
     failed: Vec<Face>,
     /// Styles and sheets seen by the last look, which need no second one.
     seen: Option<(usize, u64, usize, usize)>,
+    /// The cascade and the numbers of faces scripts know about.
+    told: Option<(alloc::sync::Weak<crate::style::PreparedStylesheets>, [usize; 3])>,
 }
 
-fn key(face: &FontFaceRule) -> Face {
+pub(crate) fn key(face: &FontFaceRule) -> Face {
     (face.family.to_ascii_lowercase(), face.weight.clamp(100, 900), face.italic)
 }
 
+fn lower(face: &Face) -> Face {
+    (face.0.to_ascii_lowercase(), face.1, face.2)
+}
+
+/// One entry of a `font-family` list.
+pub(crate) fn family_name(entry: &str) -> &str {
+    entry.trim().trim_matches(['\'', '"']).trim()
+}
+
 impl WebView {
+    /// The usable rules, one for each face. Of several the last one counts
+    /// (section 11.4).
+    fn font_rules(&self) -> Vec<FontFaceRule> {
+        let mut rules: Vec<FontFaceRule> = self.all_font_faces().into_iter()
+            .filter(|rule| !rule.src_url.is_empty()).cloned().collect();
+        let mut known = alloc::collections::BTreeSet::new();
+        rules.reverse();
+        rules.retain(|rule| known.insert(key(rule)));
+        rules.reverse();
+        rules
+    }
+
+    /// Scripts have asked for fonts since the last `wanted_fonts`.
+    pub fn scripts_want_fonts(&self) -> bool {
+        self.js_runtime.fonts.borrow().news
+    }
+
+    /// Tell scripts which faces there are and what became of them.
+    pub(crate) fn publish_fonts(&mut self) {
+        if self.js_runtime.is_away() {
+            return;
+        }
+        let Some(prepared) = self.prepared_stylesheets.as_ref().map(alloc::sync::Arc::downgrade) else { return };
+        let counts = [self.fonts.asked.len(), self.fonts.failed.len(), self.web_fonts.len()];
+        if self.fonts.told.as_ref().is_some_and(|(sheets, told)| sheets.ptr_eq(&prepared) && *told == counts) {
+            return;
+        }
+        self.fonts.told = Some((prepared, counts));
+        let mut faces: Vec<_> = self.font_rules().into_iter().map(|rule| (rule, 0)).collect();
+        faces.extend(self.js_runtime.fonts.borrow().own.iter().map(|own| (own.rule.clone(), own.id)));
+        let faces = faces.into_iter().map(|(rule, own)| {
+            let face = key(&rule);
+            let state = if self.fonts.failed.contains(&face) {
+                State::Failed
+            } else if self.has_web_font_style(&face.0, face.1, face.2) {
+                State::Loaded
+            } else if self.fonts.asked.contains(&face) {
+                State::Loading
+            } else {
+                State::Unloaded
+            };
+            ((rule.family, face.1, face.2), state, own)
+        }).collect();
+        self.js_runtime.publish_fonts(faces);
+    }
+
     /// Faces that visible text needs and nobody asked for yet, in document
     /// order. To be called after a layout.
     pub fn wanted_fonts(&mut self) -> Vec<FontFaceRule> {
@@ -31,18 +89,24 @@ impl WebView {
             self.external_sheets.len(),
             self.inline_sheets.len(),
         );
-        if styles.is_empty() || self.fonts.seen == Some(state) {
+        if styles.is_empty() || self.fonts.seen == Some(state) && !self.scripts_want_fonts() {
             return Vec::new();
         }
         self.fonts.seen = Some(state);
-        let mut rules: Vec<FontFaceRule> = self.all_font_faces().into_iter()
-            .filter(|rule| !rule.src_url.is_empty()).cloned().collect();
-        // Of several rules for one face the last one counts (section 11.4).
-        let mut known = alloc::collections::BTreeSet::new();
-        rules.reverse();
-        rules.retain(|rule| known.insert(key(rule)));
-        rules.reverse();
+        let mut rules = self.font_rules();
         let mut wanted = Vec::new();
+        let asked = {
+            let mut scripts = self.js_runtime.fonts.borrow_mut();
+            scripts.news = false;
+            for own in &scripts.own {
+                let face = key(&own.rule);
+                if own.shown || scripts.asked.iter().any(|asked| lower(asked) == face) {
+                    rules.retain(|rule| key(rule) != face);
+                    rules.push(own.rule.clone());
+                }
+            }
+            core::mem::take(&mut scripts.asked)
+        };
         if rules.is_empty() {
             return wanted;
         }
@@ -50,9 +114,16 @@ impl WebView {
             let (family, weight, italic) = key(rule);
             (family, weight, italic, index as u32)
         }).collect();
+        for face in asked.iter().map(lower) {
+            let rule = rules.iter().find(|rule| key(rule) == face);
+            if let Some(rule) = rule.filter(|_| !self.fonts.asked.contains(&face)) {
+                self.fonts.asked.push(face);
+                wanted.push(rule.clone());
+            }
+        }
         for (families, weight, italic) in self.styles_of_text(&styles) {
             for family in families.split(',') {
-                let family = family.trim().trim_matches(['\'', '"']).trim();
+                let family = family_name(family);
                 let mut usable = faces.clone();
                 usable.retain(|(name, weight, italic, _)| {
                     name.eq_ignore_ascii_case(family)
@@ -67,6 +138,9 @@ impl WebView {
                 }
                 break;
             }
+        }
+        if !wanted.is_empty() {
+            self.publish_fonts();
         }
         wanted
     }
@@ -177,5 +251,56 @@ mod tests {
         }
         page.font_failed("B", 400, false);
         assert!(files(&mut page).is_empty());
+    }
+
+    fn logged(page: &mut WebView) -> String {
+        for _ in 0..8 {
+            page.tick(20);
+        }
+        let dom = page.dom_val.take().unwrap();
+        let log = page.js_runtime.eval_with_dom("log.splice(0).join(' ')", &dom).to_js_string();
+        page.dom_val = Some(dom);
+        log
+    }
+
+    #[test]
+    fn scripts_ask_for_fonts_and_hear_when_they_are_there() {
+        let mut page = page("<b>x</b>");
+        page.execute_js(&["var log = [], say = x => log.push(x), f = document.fonts;\
+            say(f.size); say(f.status); say(f instanceof FontFaceSet); say(f.check('12px b')); say(f.check('12px none'));\
+            f.ready.then(() => say('ready'));\
+            f.onloading = () => say('loading'); f.onloadingdone = e => say('done:' + e.fontfaces.map(x => x.family));\
+            f.load('italic 12px \"A\", serif').then(l => say(l.length + l[0].family + l[0].style + l[0].weight));\
+            f.load('12px none').then(l => say('none' + l.length)); f.load('12').catch(e => say(e.name));\
+            f.load('12px Icons').catch(e => say('failed:' + e.name))".into()]);
+        let first = logged(&mut page);
+        assert!(first.starts_with("5 loaded true false true") && first.contains("none0") && first.contains("SyntaxError"), "{first}");
+        assert!(page.scripts_want_fonts());
+        assert_eq!(files(&mut page), ["a4i.woff2", "i.woff2", "a7.woff2"]);
+        assert!(!page.scripts_want_fonts() && files(&mut page).is_empty());
+        page.register_web_font_with_style("A", 400, true, 7);
+        page.relayout();
+        assert_eq!(logged(&mut page), "1Aitalic400");
+        page.font_failed("Icons", 400, false);
+        page.register_web_font_with_style("A", 700, false, 8);
+        page.relayout();
+        assert_eq!(logged(&mut page), "failed:NetworkError done:A,A ready");
+        page.execute_js(&["f.ready.then(x => say(x === f)); say(f.check('italic 12px A') + f.status)".into()]);
+        assert_eq!(logged(&mut page), "trueloaded true");
+    }
+
+    #[test]
+    fn scripts_bring_fonts_of_their_own() {
+        let mut page = page("<p style='font-family:Mine'>x");
+        page.execute_js(&["var log = [], say = x => log.push(x), f = document.fonts;\
+            var m = new FontFace('Mine', 'url(m.woff2)', { weight: '700' }); say(m.status + f.size);\
+            m.loaded.then(x => say(x === m)); m.load().then(() => { f.add(m); say(f.has(m) + ':' + f.size + f.delete(m) + f.size) });\
+            var d = new FontFace('Data', new Uint8Array([1, 2, 3, 4])); say(d.status);\
+            new FontFace('Bad', 'nothing').loaded.catch(e => say(e.name))".into()]);
+        assert_eq!(logged(&mut page), "unloaded5 loading SyntaxError");
+        assert_eq!(files(&mut page), ["m.woff2", "data:font/ttf;base64,AQIDBA=="]);
+        page.register_web_font_with_style("Mine", 700, false, 9);
+        page.relayout();
+        assert_eq!(logged(&mut page), "true true:6true5");
     }
 }

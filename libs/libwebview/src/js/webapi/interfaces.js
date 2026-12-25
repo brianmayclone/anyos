@@ -72,29 +72,6 @@
   shape('MediaList', function (v) { return 'mediaText' in v; });
   define('StaticRange', class StaticRange { constructor(init) { Object.assign(this, init); } get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
 
-  class FontFace {
-    constructor(family, source, descriptors) {
-      this.family = String(family); descriptors = descriptors || {};
-      this.style = descriptors.style || 'normal'; this.weight = descriptors.weight || 'normal'; this.stretch = descriptors.stretch || 'normal';
-      this.unicodeRange = descriptors.unicodeRange || 'U+0-10FFFF'; this.display = descriptors.display || 'auto'; this.featureSettings = 'normal';
-      this.status = 'unloaded'; this._source = source; var self = this;
-      Object.defineProperty(this, '_source', { enumerable: false });
-      this.loaded = new Promise(function (resolve) { Object.defineProperty(self, '_done', { value: resolve }); });
-    }
-    load() {
-      if (this.status === 'unloaded') {
-        this.status = 'loading';
-        if (typeof this._source === 'string') {
-          // The document's own font loading fetches and registers the face.
-          var rule = document.createElement('style');
-          rule.textContent = '@font-face{font-family:' + JSON.stringify(this.family) + ';src:' + this._source + ';font-style:' + this.style + ';font-weight:' + this.weight + ';unicode-range:' + this.unicodeRange + '}';
-          document.head.appendChild(rule);
-        }
-        var self = this; Promise.resolve().then(function () { self.status = 'loaded'; self._done(self); });
-      }
-      return this.loaded;
-    }
-  }
   // Reflects an attribute. Without SMIL both values are the same.
   var texts = new WeakMap(), cache = new WeakMap(), Text = make('SVGAnimatedString');
   function read(v) { var t = texts.get(v); if (!t) throw new TypeError('Illegal invocation'); return t; }
@@ -109,6 +86,4 @@
       return known[p[1]];
     }, enumerable: true, configurable: true });
   });
-  if (typeof w.FontFace !== 'function') define('FontFace', FontFace);
-  if (document.fonts) adopt('FontFaceSet', document.fonts, w.EventTarget); else make('FontFaceSet');
 })(globalThis);

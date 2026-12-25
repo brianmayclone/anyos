@@ -2214,6 +2214,9 @@ fn main() {
                         wv.relayout();
                     }
                 }
+                if args.load_web_fonts && wv.scripts_want_fonts() {
+                    load_wanted_fonts(&mut wv, &current_url);
+                }
                 // Scripts wait for the images they insert.
                 if live::enabled() && waited / 1500 != (waited + step) / 1500 {
                     refresh_graphics(&mut wv, &current_url, args.image_backend, args.load_web_fonts, height as i32 + 768);

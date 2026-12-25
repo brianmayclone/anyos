@@ -541,7 +541,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         String::from("compatMode"),
         JsValue::String(String::from("CSS1Compat").into()),
     );
-    obj.set(String::from("fonts"), make_font_face_set(vm));
     obj.set(String::from("defaultView"), JsValue::Null);
     obj.set(String::from("currentScript"), JsValue::Null);
 
@@ -625,47 +624,6 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
 // ═══════════════════════════════════════════════════════════
 // Document methods
 // ═══════════════════════════════════════════════════════════
-
-fn make_font_face_set(vm: &Vm) -> JsValue {
-    let mut obj = JsObject::new();
-    obj.set(
-        String::from("status"),
-        JsValue::String(String::from("loaded").into()),
-    );
-    obj.set(
-        String::from("ready"),
-        native_promise::make_resolved_promise(vm, JsValue::Undefined),
-    );
-    obj.set(String::from("load"), native_fn("load", font_face_set_load));
-    obj.set(
-        String::from("check"),
-        native_fn("check", |_, _| JsValue::Bool(true)),
-    );
-    obj.set(String::from("add"), native_fn("add", font_face_set_add));
-    obj.set(
-        String::from("delete"),
-        native_fn("delete", |_, _| JsValue::Bool(true)),
-    );
-    obj.set(
-        String::from("clear"),
-        native_fn("clear", |_, _| JsValue::Undefined),
-    );
-    obj.set(
-        String::from("forEach"),
-        native_fn("forEach", |_, _| JsValue::Undefined),
-    );
-    JsValue::Object(Rc::new(RefCell::new(obj)))
-}
-
-fn font_face_set_load(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    native_promise::make_resolved_promise(vm, make_array(Vec::new()))
-}
-
-fn font_face_set_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    args.first()
-        .cloned()
-        .unwrap_or_else(|| vm.current_this.clone())
-}
 
 fn doc_get_document_element(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if let Some(bridge) = get_bridge(vm) {
