@@ -10,6 +10,7 @@ API int GdipCreateHBITMAPFromBitmap(void *, uintptr_t *, uint32_t);
 API int GdipBitmapGetPixel(void *, int, int, uint32_t *);
 API uintptr_t CreateDIBSection(uintptr_t, const uint32_t *, unsigned, uint32_t **, uintptr_t, unsigned);
 API int DeleteObject(uintptr_t);
+API int GetObjectA(uintptr_t, int, void *);
 API int GdipGetImageEncodersSize(unsigned *, unsigned *);
 API int GdipGetImageEncoders(unsigned, unsigned, void *);
 API int GdipSaveImageToStream(void *, void *, const void *, const void *);
@@ -166,6 +167,26 @@ void mainCRTStartup(void) {
             GdipBitmapGetPixel(copy, 0, 1, &color) || color != 0xff80007f ||
             GdipBitmapGetPixel(copy, 0, 2, &color) || color != 0xff0000ff ||
             GdipDisposeImage(copy)) ExitProcess(72);
+    }
+    {
+        // Rows from bottom to top, premultiplied, with the alpha value of the
+        // image. The expected values are those of Windows.
+        uint32_t src[] = {0x68686868, 0x00686868, 0xff123456, 0x68686868};
+        static const uint32_t grounds[] = {0, 0xff00ff, 0x80ff00ff}, expected[][4] = {
+            {0xff123456, 0x682a2a2a, 0x682a2a2a, 0x00000000},
+            {0xff123456, 0x68c12ac1, 0x68c12ac1, 0x00ff00ff},
+            {0xff123456, 0x68c12ac1, 0x68c12ac1, 0x00ff00ff}};
+        for (int i = 0; i < 3; i++) {
+            void *original;
+            uintptr_t bitmap = 0;
+            struct { int type, width, height, stride; uint16_t planes, depth; const uint32_t *bits; } info = {0};
+            if (GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, src, &original) ||
+                GdipCreateHBITMAPFromBitmap(original, &bitmap, grounds[i]) || GdipDisposeImage(original) ||
+                GetObjectA(bitmap, sizeof info, &info) != sizeof info || info.height != 2 || info.stride != 8 || !info.bits)
+                ExitProcess(73);
+            for (int k = 0; k < 4; k++) if (info.bits[k] != expected[i][k]) ExitProcess(74 + i);
+            DeleteObject(bitmap);
+        }
     }
     for (int h = -2; h <= 2; h += 4) {
         uint32_t header[10] = {40, 1, (uint32_t)h, 0x200001};

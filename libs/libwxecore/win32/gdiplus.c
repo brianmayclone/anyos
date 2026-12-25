@@ -543,14 +543,25 @@ typedef struct {
     u32 low, high;
 } Adjustment;
 typedef struct { Adjustment category[5]; } ImageAttributes;
+// Color times alpha plus the background, which counts as opaque. The alpha
+// value of the image stays, so AlphaBlend can use the result.
+static u32 flatten(u32 color, u32 background) {
+    u32 alpha = color >> 24, out = alpha << 24;
+    for (unsigned i = 0; i < 24; i += 8)
+        out |= ((color >> i & 255) * alpha + (background >> i & 255) * (255 - alpha) + 127) / 255 << i;
+    return out;
+}
 int WIN(GdipCreateHBITMAPFromBitmap, 12)
     GdipCreateHBITMAPFromBitmap(const Bitmap *b, uintptr_t *out, u32 background) {
     if (!out) return INVALID;
     *out = 0;
     if (!b) return INVALID;
     if (b->locked) return BUSY;
-    // Export independent, top-down rows even for a negative source stride.
-    u32 header[10] = {40, (u32)b->width, (u32)-b->height, 0x200001};
+    // Windows stores the rows from bottom to top, and programs that read the
+    // pixels of the section themselves rely on it. PE32 has top-down sections
+    // only, and its GetObject does not hand out their address.
+    int up = sizeof(void *) == 8;
+    u32 header[10] = {40, (u32)b->width, (u32)(up ? b->height : -b->height), 0x200001};
     void *bits = NULL;
     uintptr_t handle = CreateDIBSection(0, header, 0, &bits, 0, 0);
     if (!handle || !bits) {
@@ -559,9 +570,9 @@ int WIN(GdipCreateHBITMAPFromBitmap, 12)
     }
     u32 *dst = bits;
     for (int y = 0; y < b->height; ++y) {
-        const u32 *src = pixel(b, 0, y);
+        const u32 *src = pixel(b, 0, up ? b->height - 1 - y : y);
         for (int x = 0; x < b->width; ++x)
-            *dst++ = b->rgb ? src[x] | 0xff000000u : over(src[x], background, 0);
+            *dst++ = b->rgb ? src[x] | 0xff000000u : flatten(src[x], background);
     }
     *out = handle;
     return OK;
