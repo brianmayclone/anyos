@@ -157,7 +157,10 @@ mod tests {
         assert!(valid_resource_shape(&[2, 67, 10, 8192, 8192, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 67, 10, 16384, 8192, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[2, 67, 10, 8192, 8192, 1, 1, 0, 4]));
-        assert!(!valid_resource_shape(&[7, 67, 10, 8192, 8192, 1, 1, 0, 0]));
+        assert!(valid_resource_shape(&[7, 67, 10, 8192, 8192, 1, 1, 0, 0]));
+        assert!(valid_resource_shape(&[7, 67, 10, 512, 512, 1, 256, 9, 0]));
+        assert!(!valid_resource_shape(&[7, 67, 10, 512, 512, 1, 257, 9, 0]));
+        assert!(!valid_resource_shape(&[7, 67, 10, 8192, 8192, 1, 1, 0, 4]));
         assert!(!valid_resource_shape(&[2, 1, 138, 0, 649, 1, 1, 0, 0]));
         assert!(!valid_resource_shape(&[7, 1, 8, 4096, 4096, 1, 256, 0, 8]));
         assert!(!valid_resource_shape(&[4, 1, 8, 128, 128, 1, 6, 8, 0]));
