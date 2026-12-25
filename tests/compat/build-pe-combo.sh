@@ -13,7 +13,7 @@ build() { # machine target arch out
         libs+=("$work/$dll.lib")
     done <<'L'
 kernel32 ExitProcess@4 GetModuleHandleW@4
-user32 RegisterClassExW@4 CreateWindowExW@48 DestroyWindow@4 DefWindowProcW@16 SendMessageW@16 SendMessageA@16 SendDlgItemMessageW@20
+user32 RegisterClassExW@4 CreateWindowExW@48 DestroyWindow@4 DefWindowProcW@16 SendMessageW@16 SendMessageA@16 SendDlgItemMessageW@20 IsWindowUnicode@4 GetWindowTextA@12 SetWindowLongA@12 CallWindowProcA@20
 L
     clang --target="$2-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
         -fshort-wchar -Wall -Wextra -Werror -c "$(dirname "$0")/windows_combo.c" -o "$work/test.obj"

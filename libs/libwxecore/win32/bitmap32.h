@@ -234,8 +234,24 @@ int wxe_bind_bitmap(u32 dc, u32 old, u32 next, u32 **pixels, u32 *width, u32 *he
     return 1;
 }
 
+// LR_LOADTRANSPARENT: the colour of the first pixel becomes that of a window.
+// It applies to a DIB with a colour table only.
+u32 __stdcall GetSysColor(int);
+static void clear_backdrop(u8 *dib, u32 n, u32 offset) {
+    if (n < 40 || dword(dib) != 40) return;
+    u32 depth = word(dib + 14), colors = dword(dib + 32);
+    if (depth != 1 && depth != 4 && depth != 8) return;
+    if (!colors) colors = 1u << depth;
+    if (!offset) offset = 40 + 4 * colors;
+    if (colors > 256 || offset >= n || 40 + 4 * colors > offset) return;
+    u32 key = dib[offset] >> (8 - depth), window = GetSysColor(5); // COLOR_WINDOW
+    if (key >= colors) return;
+    u8 *entry = dib + 40 + 4 * key;
+    entry[0] = window >> 16, entry[1] = window >> 8, entry[2] = window;
+}
+
 static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {
-    if (!name || (flags & ~0x10u) || ((flags & 0x10) && (uintptr_t)name <= 65535)) {
+    if (!name || (flags & ~0x30u) || ((flags & 0x10) && (uintptr_t)name <= 65535)) {
         SetLastError(87);
         return 0;
     }
@@ -249,8 +265,10 @@ static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {
         if (GetFileSizeEx(file, &n) && n >= 54 && n <= 16 * 1024 * 1024) {
             u8 *p = malloc((u32)n);
             if (p && ReadFile(file, p, (u32)n, &got, NULL) && got == (u32)n &&
-                word(p) == 0x4d42 && dword(p + 10) >= 54)
+                word(p) == 0x4d42 && dword(p + 10) >= 54) {
+                if (flags & 0x20) clear_backdrop(p + 14, got - 14, dword(p + 10) - 14);
                 image = bitmap_dib(p + 14, got - 14, dword(p + 10) - 14, w, h);
+            }
             free(p);
         }
         CloseHandle(file);
@@ -258,7 +276,13 @@ static u32 load_bitmap(u32 module, const u16 *name, int w, int h, u32 flags) {
         Resource *r = FindResourceW(module, name, (const u16 *)2);
         if (!r)
             return 0;
-        image = bitmap_dib((const u8 *)r->address, r->length, 0, w, h);
+        u8 *copy = flags & 0x20 && r->length <= 16 * 1024 * 1024 ? malloc(r->length) : NULL;
+        if (copy) {
+            __builtin_memcpy(copy, (const u8 *)r->address, r->length);
+            clear_backdrop(copy, r->length, 0);
+        }
+        image = bitmap_dib(copy ? copy : (const u8 *)r->address, r->length, 0, w, h);
+        free(copy);
     }
     if (!image) {
         SetLastError(13);

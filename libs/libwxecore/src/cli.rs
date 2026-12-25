@@ -351,7 +351,8 @@ fn program_path(config: &WxeConfig, name: &str) -> String {
         let mut buf = [0u8; 1024];
         let n = fs::getcwd(&mut buf) as usize;
         if let Some(Ok(folder)) = buf.get(..n).map(core::str::from_utf8) {
-            let path = join_native(folder.trim_end_matches('\0'), &name.replace('\\', "/"));
+            // Without "." and "..", which the loader does not accept.
+            let path = normalize_windows_cwd(folder.trim_end_matches('\0'), name).replace('\\', "/");
             if crate::rootfs::path_exists(&path) {
                 return path;
             }

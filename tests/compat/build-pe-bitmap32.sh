@@ -5,9 +5,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS Sleep@4 GetModuleHandleA@4 CreateFileW@28 WriteFile@20 \
     CloseHandle@4 DeleteFileW@4 ExitProcess@4 >"$work/kernel32.def"
-printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageW@16 GetDlgItem@8 LoadImageW@24 DestroyIcon@4 \
+printf '%s\n' 'LIBRARY user32.dll' EXPORTS SendMessageW@16 GetDlgItem@8 LoadImageW@24 DestroyIcon@4 GetSysColor@4 \
     EndDialog@8 DialogBoxParamW@20 >"$work/user32.def"
-printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS GetObjectW@12 DeleteObject@4 >"$work/gdi32.def"
+printf '%s\n' 'LIBRARY gdi32.dll' EXPORTS GetObjectW@12 DeleteObject@4 \
+    CreateCompatibleDC@4 SelectObject@8 GetPixel@12 DeleteDC@4 >"$work/gdi32.def"
 for dll in kernel32 user32 gdi32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 done

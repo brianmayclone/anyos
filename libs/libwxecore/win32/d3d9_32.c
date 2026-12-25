@@ -903,6 +903,8 @@ int WIN(D3DPERF_BeginEvent, 8) D3DPERF_BeginEvent(u32 color, const u16 *name) { 
 int WIN(D3DPERF_EndEvent, 0) D3DPERF_EndEvent(void) { return -1; }
 void WIN(D3DPERF_SetMarker, 8) D3DPERF_SetMarker(u32 color, const u16 *name) { (void)color, (void)name; }
 void WIN(D3DPERF_SetRegion, 8) D3DPERF_SetRegion(u32 color, const u16 *name) { (void)color, (void)name; }
+// Messages of the debug version, which D3DX silences around its own calls.
+void WIN(DebugSetMute, 0) DebugSetMute(void) {}
 
 Object *WIN(Direct3DCreate9, 4) Direct3DCreate9(u32 sdk) {
     if ((sdk & 0x7fffffffu) != 32)

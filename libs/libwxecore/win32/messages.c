@@ -60,7 +60,7 @@ typedef struct {
     u32 bitmap, resource_bitmap;
     ScrollState scroll[3];
     Annotation *annotations;
-    int imc_detached;
+    int imc_detached, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t menu;
 } Owner;
 static u32 generation;
@@ -668,6 +668,8 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     }
     if (write)
         *field = value;
+    if (write && index == GWL_WNDPROC)
+        owner->text_kind = !value ? TEXT_OF_CLASS : wide ? TEXT_WIDE : TEXT_ANSI;
     int query_child = index == GWL_STYLE && !info->proc && owner->tid == me();
     leave();
     // The host can also change the visibility of controls in a rebar.
@@ -708,6 +710,10 @@ ScrollState *wxe_window_scroll(uintptr_t h, u32 bar) {
     Owner *o = find_window(h);
     return o ? &o->scroll[bar] : NULL;
 }
+int wxe_window_text_kind(uintptr_t h) {
+    const Owner *o = find_window(h);
+    return o ? o->text_kind : TEXT_OF_CLASS;
+}
 int *wxe_window_imc_detached(u32 h) {
     Owner *o = find_window(h);
     return o ? &o->imc_detached : NULL;
@@ -720,6 +726,10 @@ u32 wxe_window_thread(uintptr_t h) {
 ScrollState *wxe_window_scroll(uintptr_t h, u32 bar) {
     Window64 *b = h ? binding(h) : NULL;
     return b ? &b->scroll[bar] : NULL;
+}
+int wxe_window_text_kind(uintptr_t h) {
+    const Window64 *b = h ? binding(h) : NULL;
+    return b ? b->text_kind : TEXT_OF_CLASS;
 }
 int wxe_window_captured(void) {
     return capture_window && wxe_window_thread(capture_window) == me();

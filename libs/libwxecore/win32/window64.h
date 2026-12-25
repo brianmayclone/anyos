@@ -33,7 +33,7 @@ typedef struct {
     void *list_rows;
     u32 list_count, list_capacity, list_version;
     int list_view, list_busy, list_paused, list_dirty;
-    int modal_state, dialog_unit;
+    int modal_state, dialog_unit, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
@@ -383,12 +383,23 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     return old;
 }
 
-#define WINDOW_ACCESSORS(S) \
+static uintptr_t set_window_data(uintptr_t h, int index, uintptr_t value, int kind) {
+    uintptr_t old = window_data(h, index, 8, 1, value);
+    if (index == -4 && old) {
+        enter();
+        Window64 *b = binding(h);
+        if (b) b->text_kind = kind;
+        leave();
+    }
+    return old;
+}
+
+#define WINDOW_ACCESSORS(S, KIND) \
     __declspec(dllexport) uintptr_t GetWindowLongPtr##S(uintptr_t h, int i) { \
         return window_data(h, i, 8, 0, 0); \
     } \
     __declspec(dllexport) uintptr_t SetWindowLongPtr##S(uintptr_t h, int i, uintptr_t v) { \
-        return window_data(h, i, 8, 1, v); \
+        return set_window_data(h, i, v, KIND); \
     } \
     __declspec(dllexport) int GetWindowLong##S(uintptr_t h, int i) { \
         return (int)window_data(h, i, 4, 0, 0); \
@@ -399,8 +410,8 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     __declspec(dllexport) uintptr_t CallWindowProc##S(WindowProc64 proc, uintptr_t h, u32 m, uintptr_t w, uintptr_t l) { \
         return proc ? proc(h, m, w, l) : fail(87); \
     }
-WINDOW_ACCESSORS(A)
-WINDOW_ACCESSORS(W)
+WINDOW_ACCESSORS(A, TEXT_ANSI)
+WINDOW_ACCESSORS(W, TEXT_WIDE)
 #undef WINDOW_ACCESSORS
 
 // A hidden helper window is neither minimized nor maximized merely

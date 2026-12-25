@@ -21,6 +21,10 @@ unsigned wxe_queue_slot(u32 tid);
 u32 wxe_window_thread(uintptr_t h);
 // One of the three scroll bars of a window, or NULL.
 ScrollState *wxe_window_scroll(uintptr_t h, u32 bar);
+// How a window expects its texts. SetWindowLongPtrA and W decide with a new
+// procedure, before that the class does.
+enum { TEXT_OF_CLASS, TEXT_ANSI, TEXT_WIDE };
+int wxe_window_text_kind(uintptr_t h);
 #ifdef _M_IX86
 // Whether the window gave up its input context, or NULL.
 int *wxe_window_imc_detached(u32 h);

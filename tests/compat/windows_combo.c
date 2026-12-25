@@ -13,6 +13,10 @@ API int DestroyWindow(H);
 API L DefWindowProcW(H, unsigned, H, L);
 API L SendMessageW(H, unsigned, H, L);
 API L SendMessageA(H, unsigned, H, L);
+API int IsWindowUnicode(H);
+API int GetWindowTextA(H, char *, int);
+API long SetWindowLongA(H, int, long);
+API L CallWindowProcA(void *, H, unsigned, H, L);
 API L SendDlgItemMessageW(H, int, unsigned, H, L);
 
 struct cls { unsigned size, style; void *proc; int cls_extra, wnd_extra; H instance, icon, cursor, brush;
@@ -27,6 +31,15 @@ static int same_a(const char *a, const char *b) { while (*a && *a == *b) a++, b+
 static H box(H parent, H instance, int id, unsigned style) {
     return CreateWindowExW(0, L"COMBOBOX", L"", 0x50210000 | style, 10, 10 + id * 40, 200, 200, parent, id, instance, 0);
 }
+
+#ifdef _M_IX86
+static void *before;
+static int asked;
+static L __stdcall ansi(H h, unsigned m, H w, L l) {
+    asked += m == 0x0d;
+    return CallWindowProcA(before, h, m, w, l);
+}
+#endif
 
 void mainCRTStartup(void) {
     H instance = GetModuleHandleW(0);
@@ -69,6 +82,14 @@ void mainCRTStartup(void) {
     h = box(parent, instance, 2, 0x103);
     CHECK(50, h && W(0x143, 0, L"pear") == 0 && W(0x143, 0, L"Apple") == 0 && W(0x143, 0, L"mango") == 1);
     CHECK(51, W(0x14a, -1, L"banana") == 3 && W(0x148, 3, text) == 6 && same_w(text, L"banana"));
+#ifdef _M_IX86
+    // An ANSI procedure in front of the control receives ANSI requests.
+    CHECK(60, W(0x14e, 3, 0) == 3 && IsWindowUnicode(h));
+    CHECK(61, (before = (void *)SetWindowLongA(h, -4, (long)ansi)) && !IsWindowUnicode(h));
+    CHECK(62, GetWindowTextA(h, narrow, 64) == 6 && same_a(narrow, "banana") && asked == 1);
+    CHECK(63, SetWindowLongA(h, -4, (long)before) == (long)ansi && IsWindowUnicode(h));
+    CHECK(64, GetWindowTextA(h, narrow, 64) == 6 && same_a(narrow, "banana") && asked == 1);
+#endif
     DestroyWindow(parent);
     ExitProcess(0);
 }

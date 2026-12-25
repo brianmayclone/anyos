@@ -3,6 +3,7 @@
 // The kernel supplies the owning class atom for regular and helper windows.
 #pragma once
 #include "desktop_window.h"
+#include "window_table.h"
 // Access metadata under the same lock as registration and GetClassInfo.
 // A class's extra bytes are independent of every HWND's extra bytes.
 static uintptr_t class_field(uintptr_t hwnd, int index, unsigned width, int write, uintptr_t value) {
@@ -270,7 +271,12 @@ u32 __stdcall GetWindowThreadProcessId(Handle, u32 *);
 
 // The A/W choice belongs to the registered procedure. Applications can
 // create a window using either spelling of CreateWindowEx with the same atom.
+// A procedure set later decides anew.
 int WIN(IsWindowUnicode, 4) IsWindowUnicode(Handle hwnd) {
+    wxe_window_lock();
+    int kind = wxe_window_text_kind(hwnd);
+    wxe_window_unlock();
+    if (kind != TEXT_OF_CLASS) return kind == TEXT_WIDE;
     lock();
     u32 index = WxeWindowClassAtom(hwnd, 1) - FIRST_ATOM;
     if (index < COUNT && classes[index].wc.proc) {
