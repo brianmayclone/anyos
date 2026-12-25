@@ -977,6 +977,12 @@ fails, it reports a damaged installation or that object linking is unavailable.
   for every kind of access. Creating a key opens the one that is already there.
   New keys still stay in a hive of their own instead of
   `HKLM\Software\Classes`.
+- A key opened through `HKEY_CLASSES_ROOT` keeps that meaning: a relative name
+  finds its subkey in every hive with classes. Listing the subkeys still shows
+  only the hive of the opened key.
+- `RegCreateKeyEx` creates missing parents one by one if `NtCreateKey` refuses
+  several levels. The Click-to-Run libraries replace `NtCreateKey` with such a
+  function.
 - `CoRegisterClassObject` of 64-bit programs takes local and remote contexts,
   single, multiple and separate use, and suspended classes. The registering
   process finds its own classes, and other processes can
@@ -1021,6 +1027,13 @@ document. Only the user can accept it.
 
 Tests: `tests/compat/windows_unsized_dialog.c`,
 `tests/compat/windows_input_context.c`.
+
+## Hidden windows
+
+A window that is not shown gets no `WM_PAINT`, nor do the windows inside it.
+This holds for the message loop, `UpdateWindow` and `RedrawWindow`. What is to
+be painted waits until the window is shown. Word depends on it: under
+automation it works invisibly, and painting a half-built document ended it.
 
 ## Files of the package and temporary files
 
