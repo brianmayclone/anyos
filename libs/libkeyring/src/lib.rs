@@ -86,7 +86,7 @@ impl Keyring {
     }
 
     /// Trust an authority for this user. `der` comes from `libtls::authority`.
-    /// Only Settings may do this.
+    /// Only the dialog of the system (`certdialog`) may do this.
     pub fn add_authority(&mut self, der: &[u8]) -> Result<(), Error> {
         self.change(&format!("ROOTADD\t{}", hex(der)))
     }

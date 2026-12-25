@@ -655,6 +655,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libkeyring",
+ "libtls",
 ]
 
 [[package]]

@@ -2672,9 +2672,6 @@
   "Add from file…": "Us Datei hinzuefüege…",
   "For example the authority of your company or your home network.": "Zum Bispiel d Zertifizierigsstell vo dinere Firma oder vo dim Heimnetz.",
   "This file does not contain the certificate of an authority.": "Die Datei enthaltet keis Zertifikat vonere Zertifizierigsstell.",
-  "Whoever owns this authority can confirm any server to you. Add it only if you know where the file comes from.": "Wer die Stell bsitzt, cha dir jede Server bestätige. Füeg sie nur hinzue, wenn du weisch, wohär d Datei chunt.",
-  "Trust this authority": "Dere Stell vertroue",
-  "Fingerprint (SHA-256)": "Fingerabdruck (SHA-256)",
   "The authority is trusted now.": "De Zertifizierigsstell wird jetzt vertrouet.",
   "You have not added any.": "Du hesch no kei hinzuegfüegt.",
   "{} to {}": "{} bis {}",
@@ -2685,5 +2682,8 @@
   "Choose a template from this group.": "Wähl e Vorlag us dere Gruppe.",
   "CPU core": "CPU-Chärn",
   "CPU cores": "CPU-Chärne",
-  "Glassy": "Glaseffäkt"
+  "Glassy": "Glaseffäkt",
+  "This authority could then confirm any server to you.": "Die Stell chönnt dir denn jede Server bestätige.",
+  "Add it only if you know where the file comes from, for example from your company.": "Füeg sie nur hinzue, wenn du weisch, wohär d Datei chunt, zum Bispiel vo dinere Firma.",
+  "Your decision could not be saved. Nothing was changed.": "Dini Entscheidig het nöd chöne gspeicheret werde. Es isch nüt gänderet worde."
 }

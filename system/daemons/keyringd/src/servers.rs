@@ -1,7 +1,7 @@
 //! Servers whose certificate a user trusts although the check refused it.
 //! An exception is for one user, one server and exactly one certificate. Every
 //! program of that user may ask about one, but only the dialog of the system
-//! and Settings may change them. The same holds for authorities that the user
+//! may add one. Settings lists and removes them. The same holds for authorities that the user
 //! adds, for example that of a company.
 
 use crate::{hex, load, record_path, store, unhex};
@@ -39,7 +39,10 @@ pub fn handle<'a>(
     if !change && !matches!(verb, "TRUSTED" | "ROOTS") {
         return None;
     }
-    if change && image != SETTINGS && image != DIALOG {
+    // Programs that operate other windows never reach the dialog, so only a
+    // person can add trust there.
+    let add = matches!(verb, "TRUST" | "ROOTADD");
+    if change && image != DIALOG && (add || image != SETTINGS) {
         return Some("ERR\tforbidden".into());
     }
     Some(answer(verb, fields, uid, master).unwrap_or_else(|| "ERR\tinvalid".into()))

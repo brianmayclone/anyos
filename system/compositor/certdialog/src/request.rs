@@ -25,6 +25,12 @@ pub struct Request {
 
 const TEXT_MAX: usize = 80;
 
+/// The path of a certificate of an authority, after the word `authority`.
+pub fn authority(args: &str) -> Option<&str> {
+    let path = args.strip_prefix("authority\x1F")?;
+    (path.starts_with('/') && path.len() <= 256 && !path.contains(char::is_control)).then_some(path)
+}
+
 /// `host, problem, sha256, owner, issuer, from, until`, separated by `\x1F`.
 pub fn parse(args: &str) -> Option<Request> {
     let fields: Vec<_> = args.split('\x1F').collect();
@@ -57,7 +63,7 @@ pub fn parse(args: &str) -> Option<Request> {
 }
 
 /// One short line without characters that hide or turn around text.
-fn harmless(text: &str) -> String {
+pub fn harmless(text: &str) -> String {
     let mut line = String::new();
     let mut count = 0;
     for c in text.chars() {

@@ -1,16 +1,17 @@
-//! Asks whether a server may be trusted although its certificate was refused.
-//! Started by `libtls::ask`. Ends with 0 only if the user trusts this server.
+//! Asks whether a server may be trusted although its certificate was refused,
+//! started by `libtls::ask`, or whether an authority may confirm servers,
+//! started by Settings. Ends with 0 only if the user agrees.
 #![no_std]
 #![no_main]
 
 anyos_std::entry!(main);
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::cell::Cell;
 use anyos_std::i18n::{self, t, tf};
-use anyos_std::{ipc, process, timezone};
+use anyos_std::{fs, ipc, process, timezone};
 use libanyui_client as ui;
-use libkeyring::Keyring;
+use libkeyring::{Error, Keyring};
 use ui::Widget;
 
 mod request;
@@ -35,10 +36,14 @@ const GAP: i32 = 10;
 fn main() {
     let mut buf = [0u8; process::ARGS_MAX];
     let len = process::getargs(&mut buf);
-    let request = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).and_then(request::parse);
-    let Some(request) = request else {
+    let args = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
+    let subject = match request::authority(args) {
+        Some(path) => read(path).map(Subject::Authority),
+        None => request::parse(args).map(Subject::Server),
+    };
+    let Some(subject) = subject else {
         anyos_std::println!("[certdialog] unusable arguments");
-        process::exit(1);
+        process::exit(UNREADABLE);
     };
 
     // One question at a time. The one before may already have answered this one.
@@ -51,16 +56,52 @@ fn main() {
         waited = true;
         process::sleep(200);
     };
-    if waited && trusted(&request) {
-        finish(lock, true);
+    if let (true, Subject::Server(request)) = (waited, &subject) {
+        if trusted(request) {
+            finish(lock, true);
+        }
     }
     if !ui::init() {
         finish(lock, false);
     }
     i18n::init();
-    show(request, lock);
+    show(subject, lock);
     ui::run();
     finish(lock, false);
+}
+
+/// Exit code for arguments or files that are not a question.
+const UNREADABLE: u32 = 2;
+/// A certificate has a few kilobytes. Larger files are something else.
+const MAX_FILE: u32 = 64 * 1024;
+
+struct Authority {
+    name: String,
+    sha256: String,
+    from: i64,
+    until: i64,
+    der: Vec<u8>,
+}
+
+enum Subject {
+    Server(Request),
+    Authority(Authority),
+}
+
+/// The file is read once, so what the user sees is what gets stored.
+fn read(path: &str) -> Option<Authority> {
+    let mut stat = [0u32; 7];
+    if fs::stat(path, &mut stat) != 0 || stat[1] > MAX_FILE {
+        return None;
+    }
+    let found = libtls::authority(&fs::read_to_vec(path).ok()?)?;
+    Some(Authority {
+        name: request::harmless(&found.name),
+        sha256: found.sha256.to_ascii_lowercase(),
+        from: found.from as i64,
+        until: found.to as i64,
+        der: found.der,
+    })
 }
 
 fn trusted(request: &Request) -> bool {
@@ -116,7 +157,41 @@ fn lines(text: &str, font: u16, size: u16) -> u32 {
     count
 }
 
-fn show(request: Request, lock: u32) {
+impl Subject {
+    /// Question, reason and advice.
+    fn texts(&self) -> [String; 3] {
+        match self {
+            Subject::Server(request) => {
+                let host = request::end_of_name(&request.host, |name| ui::measure_text(name, 1, 16).0 + 24 <= TEXT_W);
+                [
+                    tf("anyOS cannot verify that this is really “{}”.", &[&host]),
+                    reason(request),
+                    t("Someone could pretend to be this server and read what you send. Trust it only if you know it, for example a device in your own network.").into(),
+                ]
+            }
+            Subject::Authority(authority) => [
+                tf("Trust “{}”?", &[&named(&authority.name)]),
+                t("This authority could then confirm any server to you.").into(),
+                t("Add it only if you know where the file comes from, for example from your company.").into(),
+            ],
+        }
+    }
+
+    fn save(&self, always: bool) -> Result<(), Error> {
+        let mut keyring = Keyring::connect()?;
+        match self {
+            Subject::Server(request) => {
+                let until = if always { 0 } else { timezone::now_utc() + HOUR };
+                keyring.trust_certificate(&request.host, &request.sha256, until)
+            }
+            Subject::Authority(authority) => keyring.add_authority(&authority.der),
+        }
+    }
+}
+
+fn show(subject: Subject, lock: u32) {
+    // An authority has no address to compare, so its details are always there.
+    let server = matches!(subject, Subject::Server(_));
     let tc = ui::theme::colors();
     let win = ui::Window::new_with_flags(
         t("Certificate"),
@@ -143,18 +218,12 @@ fn show(request: Request, lock: u32) {
     }
     win.add(&sign);
 
-    let host = request::end_of_name(&request.host, |name| ui::measure_text(name, 1, 16).0 + 24 <= TEXT_W);
+    let [question, reason, advice] = subject.texts();
     let mut y = 28;
     for (text, size, font, color, space) in [
-        (tf("anyOS cannot verify that this is really “{}”.", &[&host]), 16, 1, tc.text, 10),
-        (reason(&request), 13, 0, tc.text, 8),
-        (
-            t("Someone could pretend to be this server and read what you send. Trust it only if you know it, for example a device in your own network.").into(),
-            13,
-            0,
-            tc.text_secondary,
-            16,
-        ),
+        (question, 16, 1, tc.text, 10),
+        (reason, 13, 0, tc.text, 8),
+        (advice, 13, 0, tc.text_secondary, 16),
     ] {
         let h = lines(&text, font, size) * (size as u32 * 4 / 3) + 6;
         let label = ui::Label::new(&text);
@@ -169,13 +238,15 @@ fn show(request: Request, lock: u32) {
     let always = ui::Checkbox::new(t("Always trust this server"));
     always.set_position(TEXT_X, y);
     always.set_size(TEXT_W, 24);
+    always.set_visible(server);
     win.add(&always);
-    let short = y + 24 + 22;
+    let below = if server { y + 24 + 22 } else { y + 6 };
 
-    let (card, card_h) = details(&request);
-    card.set_position(PAD, short);
-    card.set_visible(false);
+    let (card, card_h) = details(&subject);
+    card.set_position(PAD, below);
+    card.set_visible(!server);
     win.add(&card);
+    let short = if server { below } else { below + card_h as i32 + 18 };
 
     let buttons = ui::View::new();
     buttons.set_position(0, short);
@@ -191,7 +262,9 @@ fn show(request: Request, lock: u32) {
     };
     let right = DIALOG_W as i32 - PAD;
     let more = button("Show certificate", PAD, 164);
-    let trust = button("Trust for 1 hour", right - 112 - GAP - 150, 150);
+    more.set_visible(server);
+    let label = if server { "Trust for 1 hour" } else { "Trust" };
+    let trust = button(label, right - 112 - GAP - 150, 150);
     let cancel = button("Cancel", right - 112, 112);
     ui::form::primary(&cancel);
     let low = short as u32 + BTN_H + 24;
@@ -212,14 +285,15 @@ fn show(request: Request, lock: u32) {
     });
 
     trust.on_click(move |_| {
-        let until = if always.get_state() != 0 { 0 } else { timezone::now_utc() + HOUR };
-        let saved = Keyring::connect()
-            .and_then(|mut keyring| keyring.trust_certificate(&request.host, &request.sha256, until));
-        match saved {
+        match subject.save(always.get_state() != 0) {
             Ok(()) => finish(lock, true),
             Err(error) => {
                 anyos_std::println!("[certdialog] cannot save: {:?}", error);
-                let text = t("Your decision could not be saved. The server stays blocked.");
+                let text = t(if server {
+                    "Your decision could not be saved. The server stays blocked."
+                } else {
+                    "Your decision could not be saved. Nothing was changed."
+                });
                 ui::MessageBox::show(ui::MessageBoxType::Warning, text, None);
             }
         }
@@ -239,16 +313,26 @@ fn row_height(lines: i32) -> i32 {
     ROW_H + (lines - 1) * 18
 }
 
+fn named(text: &str) -> String {
+    if text.is_empty() { t("Not stated").into() } else { text.into() }
+}
+
 /// What the certificate says about itself.
-fn details(request: &Request) -> (ui::Card, u32) {
+fn details(subject: &Subject) -> (ui::Card, u32) {
     let tc = ui::theme::colors();
-    let named = |text: &str| if text.is_empty() { String::from(t("Not stated")) } else { text.into() };
-    let rows = [
-        ("Issued to", named(&request.owner), 1),
-        ("Issued by", named(&request.issuer), 1),
-        ("Valid", tf("{} to {}", &[&day(request.from), &day(request.until)]), 1),
-        ("Fingerprint", request::fingerprint(&request.sha256), 2),
-    ];
+    let valid = |from, until| ("Valid", tf("{} to {}", &[&day(from), &day(until)]), 1);
+    let print = |sha256: &str| ("Fingerprint", request::fingerprint(sha256), 2);
+    let rows = match subject {
+        Subject::Server(request) => alloc::vec![
+            ("Issued to", named(&request.owner), 1),
+            ("Issued by", named(&request.issuer), 1),
+            valid(request.from, request.until),
+            print(&request.sha256),
+        ],
+        Subject::Authority(authority) => {
+            alloc::vec![valid(authority.from, authority.until), print(&authority.sha256)]
+        }
+    };
     let card = ui::Card::new();
     let height = rows.iter().map(|row| row.2).map(row_height).sum::<i32>() + 10;
     card.set_size(INNER, height as u32);

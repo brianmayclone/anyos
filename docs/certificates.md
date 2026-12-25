@@ -36,7 +36,8 @@ an hour or for good. The keyring stores it encrypted. Settings > Certificates
 shows and removes exceptions. If the server later shows another certificate,
 the system asks again.
 
-Only the dialog and Settings can add exceptions. The kernel recognizes both by
+Only the dialog can add exceptions and authorities. Settings lists and removes
+them. The assistant cannot operate the dialog. The kernel recognizes both by
 their protected files. It also accepts a request to the keyring only from the
 thread that the request names, and only the process that asked can read the
 answer (`kernel/src/ipc/pipe.rs`).
@@ -61,8 +62,10 @@ scripts/sign-roots.sh DIRECTORY    # anyos-roots.bin and .sig
 Both files belong to the assets of the latest release.
 
 A user can add authorities, for example that of a company, in Settings >
-Certificates. `libtls::authority(file)` reads DER or PEM, and
-`Keyring::add_authority` stores it. They count for all programs of this user,
+Certificates or by opening a `.crt`, `.cer`, `.der` or `.pem` file in Finder.
+Settings only starts `/System/certdialog` with the path. The dialog reads the
+file itself with `libtls::authority`, shows the name, validity and fingerprint
+and stores exactly that with `Keyring::add_authority`. They count for all programs of this user,
 but only after the list of the system did not help.
 
 ## Missing and revoked certificates

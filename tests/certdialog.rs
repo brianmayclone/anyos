@@ -68,3 +68,15 @@ fn names_match_the_keyring() {
     assert_eq!(of("[fe80::1]").as_deref(), Some("fe80::1"));
     assert!(of("a b").is_none());
 }
+
+#[test]
+fn an_authority_is_a_path() {
+    assert_eq!(authority("authority\x1F/Users/a/My Company.crt"), Some("/Users/a/My Company.crt"));
+    for bad in ["authority", "authority\x1F", "authority\x1Fa.crt", "authority\x1F/a\nb", "/a.crt"] {
+        assert_eq!(authority(bad), None, "{bad:?}");
+    }
+    assert!(authority(&format!("authority\x1F/{}", "a".repeat(256))).is_none());
+    // Neither is taken for the other.
+    assert!(parse("authority\x1F/a.crt").is_none());
+    assert!(authority(&args("authority", "16", SHA, "")).is_none());
+}

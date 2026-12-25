@@ -6741,9 +6741,6 @@
   "Add from file…": "Aus Datei hinzufügen…",
   "For example the authority of your company or your home network.": "Zum Beispiel die Zertifizierungsstelle deiner Firma oder deines Heimnetzes.",
   "This file does not contain the certificate of an authority.": "Diese Datei enthält kein Zertifikat einer Zertifizierungsstelle.",
-  "Whoever owns this authority can confirm any server to you. Add it only if you know where the file comes from.": "Wer diese Stelle besitzt, kann dir gegenüber jeden Server bestätigen. Füge sie nur hinzu, wenn du weißt, woher die Datei stammt.",
-  "Trust this authority": "Dieser Stelle vertrauen",
-  "Fingerprint (SHA-256)": "Fingerabdruck (SHA-256)",
   "The authority is trusted now.": "Der Zertifizierungsstelle wird jetzt vertraut.",
   "You have not added any.": "Du hast noch keine hinzugefügt.",
   "{} to {}": "{} bis {}",
@@ -6754,5 +6751,8 @@
   "Choose a template from this group.": "Wähle eine Vorlage aus dieser Gruppe.",
   "CPU core": "CPU-Kern",
   "CPU cores": "CPU-Kerne",
-  "Glassy": "Glaseffekt"
+  "Glassy": "Glaseffekt",
+  "This authority could then confirm any server to you.": "Diese Stelle könnte dir dann jeden Server bestätigen.",
+  "Add it only if you know where the file comes from, for example from your company.": "Füge sie nur hinzu, wenn du weißt, woher die Datei stammt, zum Beispiel von deiner Firma.",
+  "Your decision could not be saved. Nothing was changed.": "Deine Entscheidung konnte nicht gespeichert werden. Es wurde nichts geändert."
 }
