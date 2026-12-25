@@ -76,6 +76,7 @@
 PRIVATE NSMutableDictionary *parts(void); // number -> view, not retained
 PRIVATE NSMutableArray *open_windows(void); // all windows, not retained
 PRIVATE void redraw_later(void);
+PRIVATE void cell_follows(NSControl *o, id value);
 PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t color, BOOL upright); // into the current context
 @interface NSCell (Parts)
 - (nullable NSControl *)_owner; - (int)_look; - (int)_sort; - (BOOL)_edged; - (nullable NSButton *)_button;

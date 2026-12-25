@@ -32,3 +32,4 @@
 #import <AppKit/NSComboButton.h>
 #import <AppKit/NSTrees.h>
 #import <AppKit/NSTextTables.h>
+#import <AppKit/NSComboBox.h>

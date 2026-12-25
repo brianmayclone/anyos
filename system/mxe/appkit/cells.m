@@ -98,6 +98,11 @@ static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey
 // ---- From a cell to its control
 
 static char cell_key;
+// On macOS the value is kept in the cell. Here a cell that was asked for has a copy.
+void cell_follows(NSControl *o, id v) {
+  NSCell *c = objc_getAssociatedObject(o, &cell_key);
+  if (c && c->_value != v) { [c->_value autorelease]; c->_value = [v retain]; }
+}
 @implementation NSControl (NSCells)
 + (Class)cellClass { return [NSActionCell class]; }
 - (NSCell *)cell { NSCell *c = objc_getAssociatedObject(self, &cell_key); if (!c) { c = [[[[self class] cellClass] alloc] init]; c->_value = [[self objectValue] retain]; [self setCell:c]; [c release]; } return c; }

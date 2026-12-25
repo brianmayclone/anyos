@@ -92,13 +92,6 @@ static NSFontPanel *fonts; + (NSFontPanel *)sharedFontPanel { if (!fonts) fonts 
 - (void)setPanelFont:(NSFont *)f isMultiple:(BOOL)y { self.font = f; } - (NSFont *)panelConvertFont:(NSFont *)f { return self.font ? self.font : f; } - (void)dealloc { [_font release]; [super dealloc]; }
 @end
 
-// A text field with a list of proposals. The list cannot be opened yet.
-@interface NSComboBox : NSTextField { NSMutableArray *_list; } @property NSInteger numberOfVisibleItems; @property BOOL completes, usesDataSource; @property (assign) id dataSource; @end
-@implementation NSComboBox
-- (NSMutableArray *)_all { if (!_list) _list = [[NSMutableArray alloc] init]; return _list; } - (void)dealloc { [_list release]; [super dealloc]; } - (void)addItemWithObjectValue:(id)o { [[self _all] addObject:o]; } - (void)addItemsWithObjectValues:(NSArray *)a { [[self _all] addObjectsFromArray:a]; } - (void)removeAllItems { [[self _all] removeAllObjects]; } - (NSInteger)numberOfItems { return (NSInteger)[[self _all] count]; } - (NSArray *)objectValues { return [NSArray arrayWithArray:[self _all]]; } - (id)itemObjectValueAtIndex:(NSInteger)i { return [[self _all] objectAtIndex:(NSUInteger)i]; }
-- (void)selectItemAtIndex:(NSInteger)i { [self setObjectValue:[self itemObjectValueAtIndex:i]]; } - (void)selectItemWithObjectValue:(id)o { NSUInteger i = [[self _all] indexOfObject:o]; if (i != NSNotFound) [self selectItemAtIndex:(NSInteger)i]; } - (NSInteger)indexOfSelectedItem { NSUInteger i = [[self _all] indexOfObject:[self stringValue]]; return i == NSNotFound ? -1 : (NSInteger)i; } - (void)reloadData {}
-@end
-
 @implementation NSView (NSLayerPolicy)
 // Layers are drawn anew whenever their view asks for it (1, on setNeedsDisplay).
 NUMBER(NSInteger, layerContentsRedrawPolicy, setLayerContentsRedrawPolicy, numberWithInteger, 1)

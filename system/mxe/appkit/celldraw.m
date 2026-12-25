@@ -1,6 +1,7 @@
 // Controls and cells that a program draws into a place of its own. The pictures
 // come from libanyui, so they look like the controls in windows.
 #import "view.h"
+#import <objc/runtime.h>
 
 // Pictures by what they show. The same ones come again and again.
 static CGImageRef picture(int kind, int value, int look, uint32_t color, int w, int h) {
@@ -52,8 +53,19 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (void)drawWithFrame:(NSRect)r inView:(NSView *)v { [self drawBezelWithFrame:r inView:v]; [self drawInteriorWithFrame:r inView:v]; }
 @end
 @implementation NSPopUpButtonCell (Drawing)
-- (NSUInteger)arrowPosition { return 2; } - (void)setArrowPosition:(NSUInteger)p { }
-- (void)drawBezelWithFrame:(NSRect)r inView:(NSView *)v { if ([self _edged]) control_paint(r, KIND_DROPDOWN, 0, [self _look], 0, NO); }
+// 0 is none, then only the edge of a button is left.
+static char arrow_key;
+- (NSUInteger)arrowPosition { NSNumber *n = objc_getAssociatedObject(self, &arrow_key); return n ? [n unsignedIntegerValue] : 2; }
+- (void)setArrowPosition:(NSUInteger)p { objc_setAssociatedObject(self, &arrow_key, [NSNumber numberWithUnsignedInteger:p], OBJC_ASSOCIATION_RETAIN); }
+// As on macOS never quite opaque: Qt recolours what is, for the tab of a window in the background.
+- (void)drawBezelWithFrame:(NSRect)r inView:(NSView *)v {
+  if (![self _edged]) return;
+  CGContextRef c = [[NSGraphicsContext currentContext] CGContext];
+  CGContextSaveGState(c);
+  CGContextSetAlpha(c, 254 / 255.);
+  control_paint(r, [self arrowPosition] ? KIND_DROPDOWN : KIND_BUTTON, 0, [self _look], 0, NO);
+  CGContextRestoreGState(c);
+}
 - (void)drawInteriorWithFrame:(NSRect)r inView:(NSView *)v { NSButton *b = [self _button]; NSString *t = b ? [(NSPopUpButton *)b titleOfSelectedItem] : [self title]; if (![t length]) return; r.origin.x += 8; r.size.width = fmax(0, r.size.width - 30); [self _write:[[[NSAttributedString alloc] initWithString:t attributes:[self _style]] autorelease] in:r]; }
 @end
 

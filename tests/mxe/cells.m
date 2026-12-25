@@ -21,9 +21,17 @@ static BOOL differ(NSView *a, NSView *b) { NSBitmapImageRep *x = drawn(a), *y = 
 - (BOOL)isFlipped { return YES; }
 @end
 
+static void combo(void) {
+  NSComboBox *b = [[NSComboBox alloc] initWithFrame:NSMakeRect(0, 0, 120, 26)]; NSCell *c = b.cell;
+  CHECK([c isKindOfClass:NSClassFromString(@"NSComboBoxCell")] && c.controlView == b);
+  NSButtonCell *arrow = [c valueForKey:@"_buttonCell"]; arrow.highlighted = YES;
+  CHECK([arrow isKindOfClass:NSButtonCell.class] && [[c valueForKey:@"_buttonCell"] isHighlighted]);
+  b.stringValue = @"100 %"; CHECK([c.stringValue isEqual:@"100 %"]);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
-    [NSApplication sharedApplication]; NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
+    [NSApplication sharedApplication]; combo(); NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
     NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL], *main = [NSButton buttonWithTitle:@"Default" target:nil action:NULL], *check = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL], *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
     main.keyEquivalent = @"\r"; check.state = NSControlStateValueOn; NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 28) pullsDown:NO]; [list addItemsWithTitles:@[@"One", @"Two"]]; [list selectItemAtIndex:1];
     NSSlider *slide = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:NULL]; NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 160, 12)]; bar.indeterminate = NO; bar.doubleValue = 60; NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 28)]; field.stringValue = @"Text"; ((NSCell *)field.cell).bezeled = YES;
