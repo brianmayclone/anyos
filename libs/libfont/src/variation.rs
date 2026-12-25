@@ -1,4 +1,4 @@
-//! Weights of variable fonts: `fvar`, `avar` and `gvar`,
+//! Weights and widths of variable fonts: `fvar`, `avar` and `gvar`,
 //! https://learn.microsoft.com/typography/opentype/spec/otvaroverview
 use alloc::{vec, vec::Vec};
 use core::cell::Cell;
@@ -43,8 +43,9 @@ pub(crate) struct Moves {
 }
 
 impl Variation {
-    /// The cut with this weight, as near as the font has it.
-    pub(crate) fn weight(data: &[u8], glyphs: u16, weight: u16) -> Option<Self> {
+    /// The cut with this weight and width (in percent), as near as the font
+    /// has it. None if it has neither of these axes.
+    pub(crate) fn cut(data: &[u8], glyphs: u16, weight: u16, width: u16) -> Option<Self> {
         let fvar = table(data, b"fvar")?.0;
         let gvar = table(data, b"gvar")?.0;
         let axes = fvar + u16_at(data, fvar + 4)? as usize;
@@ -56,19 +57,21 @@ impl Variation {
         let mut found = false;
         for (axis, place) in place.iter_mut().enumerate() {
             let at = axes + axis * size;
-            if data.get(at..at + 4)? != b"wght" {
-                continue;
-            }
+            let value = match data.get(at..at + 4)? {
+                b"wght" => weight,
+                b"wdth" => width,
+                _ => continue,
+            };
             let bound = |at| u32_at(data, at).map(|value| value as i32 as f32 / 65536.0);
             let (low, usual, high) = (bound(at + 4)?, bound(at + 8)?, bound(at + 12)?);
             if !(low <= usual && usual <= high) {
                 return None;
             }
-            let weight = (weight as f32).clamp(low, high);
-            *place = if weight < usual {
-                (weight - usual) / (usual - low)
-            } else if weight > usual {
-                (weight - usual) / (high - usual)
+            let value = (value as f32).clamp(low, high);
+            *place = if value < usual {
+                (value - usual) / (usual - low)
+            } else if value > usual {
+                (value - usual) / (high - usual)
             } else {
                 0.0
             };
@@ -392,7 +395,7 @@ mod tests {
     }
 
     fn cut(font: &mut TtfFont, weight: u16, glyph: u16) -> (Vec<(i16, i16)>, u16, i16) {
-        let cut = font.with_weight(weight).expect("a cut");
+        let cut = font.with_cut(weight, 100).expect("a cut");
         let outline = cut.glyph_outline(glyph).expect("an outline");
         (outline.points.iter().map(|p| (p.x, p.y)).collect(), cut.advance_width(glyph), outline.x_max)
     }
@@ -429,7 +432,7 @@ mod tests {
             data[at] ^= 0xFF;
             data.truncate(whole.len() - at % 7);
             let Some(mut face) = TtfFont::parse(data) else { continue };
-            if let Some(cut) = face.with_weight(700) {
+            if let Some(cut) = face.with_cut(700, 100) {
                 for glyph in 0..3 {
                     cut.advance_width(glyph);
                     cut.glyph_outline(glyph);

@@ -619,7 +619,7 @@ fn content_width_fine(
         let custom_font_id = st
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, st.font_cut(), italic))
             .unwrap_or(0);
         let tw = super::collapsed_text_width_fine(
             measured,
@@ -824,7 +824,7 @@ fn content_width_fine(
 fn space_width(style: &ComputedStyle) -> i32 {
     let italic = super::is_italic(style);
     let font = style.font_family.as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
+        .and_then(|family| crate::lookup_web_font_variant(family, style.font_cut(), italic))
         .unwrap_or(0);
     super::measure_text_fine(" ", style.font_size, font, super::is_bold(style), italic).0
         + super::letter_spacing_fine(style.letter_spacing, " ") + fine(style.word_spacing)
@@ -1048,7 +1048,7 @@ pub fn layout_flex(
     let parent_custom_font_id = parent_style
         .font_family
         .as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, parent_style.font_weight.0, parent_italic))
+        .and_then(|family| crate::lookup_web_font_variant(family, parent_style.font_cut(), parent_italic))
         .unwrap_or(0);
 
     for item in &mut items {

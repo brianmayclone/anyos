@@ -377,6 +377,9 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_FONT_WEIGHT == 0 {
                 style.font_weight = parent.font_weight;
             }
+            if set_flags & SET_FONT_STRETCH == 0 {
+                style.font_stretch = parent.font_stretch;
+            }
             if set_flags & SET_FONT_STYLE == 0 {
                 style.font_style = parent.font_style;
             }

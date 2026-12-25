@@ -55,7 +55,7 @@ pub(super) fn native(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "list" => {
             let faces = fonts.faces.iter().map(|((family, weight, italic), state, own)| make_array(alloc::vec![
                 text(family.clone()),
-                text(alloc::format!("{weight}")),
+                text(alloc::format!("{}", weight & 0xFFFF)),
                 JsValue::Bool(*italic),
                 JsValue::Number(*state as u8 as f64),
                 JsValue::Number(*own as f64),

@@ -47,6 +47,9 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_FONT_WEIGHT == 0 {
         child.font_weight = parent.font_weight;
     }
+    if set & SET_FONT_STRETCH == 0 {
+        child.font_stretch = parent.font_stretch;
+    }
     if set & SET_FONT_STYLE == 0 {
         child.font_style = parent.font_style;
     }
@@ -158,6 +161,7 @@ fn decl_set_flag(prop: &Property) -> u32 {
         Property::ColorScheme => SET_COLOR_SCHEME,
         Property::FontSize => SET_FONT_SIZE,
         Property::FontWeight => SET_FONT_WEIGHT,
+        Property::FontStretch => SET_FONT_STRETCH,
         Property::FontStyle => SET_FONT_STYLE,
         Property::FontVariant => SET_FONT_VARIANT,
         Property::FontFamily => SET_FONT_FAMILY,

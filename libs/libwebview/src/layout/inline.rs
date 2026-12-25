@@ -34,7 +34,7 @@ fn generated_text_metrics(
     let bold = is_bold(ps);
     let italic = is_italic(ps);
     let font = ps.font_family.as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+        .and_then(|family| crate::lookup_web_font_variant(family, ps.font_cut(), italic))
         .unwrap_or(0);
     let (width, height) = match cache {
         Some(cache) => cache.measure(text, size, font, bold, italic),
@@ -440,7 +440,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     set_rare!(bx, effects, clip_rect, style.effects.clip_rect);
     set_rare!(bx, effects, border_image, style.effects.border_image.clone());
     if let Some(ref family) = style.font_family {
-        if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
+        if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_cut(), bx.italic) {
             bx.custom_font_id = wf_id;
         }
     }
@@ -470,7 +470,7 @@ impl Strut {
         let (font_size, height, ascent) = style.map_or((FontSize::MEDIUM, 19, 15), |style| {
             let (bold, italic) = (is_bold(style), is_italic(style));
             let font = style.font_family.as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, style.font_cut(), italic))
                 .unwrap_or(0);
             let size = style.font_size;
             let (height, ascent) = super::font_metrics(size, font, bold, italic);
@@ -1640,7 +1640,7 @@ fn collect_inline_fragments(
             let custom_font_id = style
                 .font_family
                 .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, style.font_cut(), italic))
                 .unwrap_or(0);
             let start_idx = out.len();
             let preserve_pre_ws = style.white_space == WhiteSpace::Pre

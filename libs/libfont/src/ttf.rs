@@ -328,12 +328,12 @@ impl TtfFont {
         })
     }
 
-    /// Another weight of a variable font. Both share the file.
-    pub(crate) fn with_weight(&mut self, weight: u16) -> Option<Self> {
+    /// Another weight or width of a variable font. Both share the file.
+    pub(crate) fn with_cut(&mut self, weight: u16, width: u16) -> Option<Self> {
         if !self.has_glyf_outlines {
             return None;
         }
-        let variation = Variation::weight(&self.data, self.num_glyphs, weight)?;
+        let variation = Variation::cut(&self.data, self.num_glyphs, weight, width)?;
         let data = match &mut self.data {
             FontData::Static(data) => FontData::Static(data),
             FontData::Shared(data) => FontData::Shared(Arc::clone(data)),

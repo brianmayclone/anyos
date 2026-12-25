@@ -50,7 +50,8 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
     let is_font = name.eq_ignore_ascii_case("font");
     if is_font && wide {
         for property in [
-            Property::FontSize, Property::FontFamily, Property::FontWeight, Property::FontStyle, Property::FontVariant,
+            Property::FontSize, Property::FontFamily, Property::FontWeight, Property::FontStretch, Property::FontStyle,
+            Property::FontVariant,
             Property::LineHeight,
         ] {
             push(property, &lower);

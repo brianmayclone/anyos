@@ -173,7 +173,7 @@ extern "C" {
     );
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
-    fn font_weight(font_id: u32, weight: u32) -> u32;
+    fn font_cut(font_id: u32, weight: u32, width: u32) -> u32;
     fn font_join(font_id: u32, other: u32) -> u32;
     fn font_measure_fine(font_id: u32, size: u16, text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32);
     fn font_set_subpixel(enabled: u32);
@@ -299,17 +299,18 @@ pub fn ascent(font_id: u32, size: u16) -> Option<u32> {
     Some(ascent)
 }
 
-/// Another weight of a variable font. None if the font has only one, and with
-/// older system libraries. `unload` of the font takes its weights along.
-pub fn weight(font_id: u32, weight: u32) -> Option<u32> {
+/// Another cut of a variable font, with the width in percent. None if the font
+/// has only one, and with older system libraries. `unload` of the font takes
+/// its cuts along.
+pub fn cut(font_id: u32, weight: u32, width: u32) -> Option<u32> {
     #[cfg(not(feature = "host"))]
     let id = {
-        let raw = dynlink::dl_sym(&lib()._handle, "font_weight")?;
-        let get: extern "C" fn(u32, u32) -> u32 = unsafe { core::mem::transmute(raw) };
-        get(font_id, weight)
+        let raw = dynlink::dl_sym(&lib()._handle, "font_cut")?;
+        let get: extern "C" fn(u32, u32, u32) -> u32 = unsafe { core::mem::transmute(raw) };
+        get(font_id, weight, width)
     };
     #[cfg(feature = "host")]
-    let id = unsafe { font_weight(font_id, weight) };
+    let id = unsafe { font_cut(font_id, weight, width) };
     (id != u32::MAX).then_some(id)
 }
 

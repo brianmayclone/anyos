@@ -308,7 +308,7 @@ pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox 
     bx.set_text_line(style.text_line());
     // Resolve web font ID from font-family.
     if let Some(ref family) = style.font_family {
-        if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
+        if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_cut(), bx.italic) {
             bx.custom_font_id = wf_id;
         }
     }
@@ -1318,7 +1318,7 @@ pub(super) fn generated_min_width(ps: &ComputedStyle, images: &crate::ImageCache
         let text = ps.generated.content.as_deref().unwrap_or("");
         let italic = matches!(ps.font_style, FontStyleVal::Italic);
         let font = ps.font_family.as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_cut(), italic))
             .unwrap_or(0);
         let measure = |word: &str| super::measure_text(word, ps.font_size, font, ps.font_weight.is_bold(), italic).0;
         super::inline_edges(ps) + if ps.white_space == crate::style::WhiteSpace::Nowrap {
@@ -1358,7 +1358,7 @@ pub(super) fn generated_outer_width(
             let text = if text.is_empty() { 0 } else {
                 let italic = matches!(ps.font_style, FontStyleVal::Italic);
                 let font = ps.font_family.as_ref()
-                    .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+                    .and_then(|family| crate::lookup_web_font_variant(family, ps.font_cut(), italic))
                     .unwrap_or(0);
                 super::measure_text(text, ps.font_size, font, ps.font_weight.is_bold(), italic).0
                     + super::letter_spacing_extent(ps.letter_spacing, text)
@@ -1612,7 +1612,7 @@ fn build_generated_box(
             tb.custom_font_id = ps
                 .font_family
                 .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, ps.font_cut(), italic))
                 .unwrap_or(0);
             tb.bg_color = 0;
             tb.visibility_hidden = pb.visibility_hidden;
@@ -1669,7 +1669,7 @@ fn build_generated_box(
         tb.custom_font_id = ps
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_cut(), italic))
             .unwrap_or(0);
         tb.bg_color = ps.background_color;
         tb.visibility_hidden = ps.visibility != Visibility::Visible;

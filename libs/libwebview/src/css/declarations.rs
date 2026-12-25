@@ -152,6 +152,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "background" => Some(Property::Background),
         "font-size" => Some(Property::FontSize),
         "font-weight" => Some(Property::FontWeight),
+        "font-stretch" | "font-width" => Some(Property::FontStretch),
         "font-style" => Some(Property::FontStyle),
         "direction" => Some(Property::Direction),
         "writing-mode" => Some(Property::WritingMode),

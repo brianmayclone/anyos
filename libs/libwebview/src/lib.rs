@@ -212,11 +212,11 @@ pub extern "C" fn font_glyph_outline(_font_id: u32, letter: u32, out: *mut i16, 
     count as u32
 }
 
-/// Fonts from 5000 on are variable.
+/// Font 5000 is variable. Its cuts are numbered by weight and width.
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
-pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
-    if font_id == 5000 { font_id + weight } else { u32::MAX }
+pub extern "C" fn font_cut(font_id: u32, weight: u32, width: u32) -> u32 {
+    if font_id == 5000 { font_id + weight + width * 1000 } else { u32::MAX }
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -468,7 +468,7 @@ pub fn lookup_web_font(family: &str) -> Option<u32> {
 /// commonly register many @font-face rules for one family (Inter 300..900,
 /// Roboto 400/700, etc.).  Keeping only the first face makes bold text render
 /// with a light cut plus synthetic emboldening, which is visibly wrong.
-pub fn lookup_web_font_variant(family: &str, weight: u16, italic: bool) -> Option<u32> {
+pub fn lookup_web_font_variant(family: &str, target_weight: u32, italic: bool) -> Option<u32> {
     if font_family_contains_ahem(family) {
         return Some(SYNTHETIC_AHEM_FONT_ID);
     }
@@ -479,7 +479,6 @@ pub fn lookup_web_font_variant(family: &str, weight: u16, italic: bool) -> Optio
         if map.page.is_empty() && map.system.is_empty() {
             return synthetic_condensed_font_for_family(family);
         }
-        let target_weight = u32::from(weight);
         // Compare in place. Nested inline layout can ask for the same
         // family thousands of times without changing the tables.
         if let Some(id) = map.lookup(family, target_weight, italic) {
@@ -509,9 +508,10 @@ pub fn lookup_web_font_variant(family: &str, weight: u16, italic: bool) -> Optio
 fn choose_web_font(
     map: &[(String, u32, bool, u32)],
     family: &str,
-    target_weight: u32,
+    target: u32,
     italic: bool,
 ) -> Option<u32> {
+    let (target_weight, target_width) = fonts::weight_and_width(target);
     let mut best: Option<(u32, u32)> = None;
     for (entry_family, entry_weight, entry_italic, font_id) in map {
         if !entry_family.eq_ignore_ascii_case(family) {
@@ -519,7 +519,10 @@ fn choose_web_font(
         }
         let italic_penalty = if *entry_italic == italic { 0 } else { 10_000 };
         // https://www.w3.org/TR/css-fonts-4/#font-style-matching
-        let weight = *entry_weight;
+        let (weight, width) = fonts::weight_and_width(*entry_weight);
+        // The width counts first. Narrow text rather takes a narrower font.
+        let other_side = width != target_width && (width < target_width) != (target_width <= 100);
+        let width_penalty = (width.abs_diff(target_width) + if other_side { 200 } else { 0 }) * 100_000;
         let distance = weight.abs_diff(target_weight);
         let wrong_side = match target_weight {
             400..=500 if weight > target_weight && weight <= 500 => 0,
@@ -529,7 +532,7 @@ fn choose_web_font(
             ..400 if weight > target_weight => 1_000,
             _ => 0,
         };
-        let score = italic_penalty + wrong_side + distance;
+        let score = width_penalty + italic_penalty + wrong_side + distance;
         if score == 0 {
             return Some(*font_id);
         }
@@ -561,7 +564,7 @@ pub(crate) fn font_synthesis(font_id: u32, bold: bool, italic: bool) -> FontSynt
     }
     let (weight, slanted) = WEB_FONT_MAP.with_borrow(|fonts| {
         let map = fonts.as_ref()?;
-        map.page.iter().chain(map.system.iter()).find(|entry| entry.3 == font_id).map(|entry| (entry.1, entry.2))
+        map.page.iter().chain(map.system.iter()).find(|entry| entry.3 == font_id).map(|entry| (entry.1 & 0xFFFF, entry.2))
     }).unwrap_or((400, false));
     FontSynthesis { bold: bold && weight < 600, italic: italic && !slanted }
 }
@@ -1057,7 +1060,7 @@ impl WebView {
         font_id: u32,
     ) {
         let lower = family.to_ascii_lowercase();
-        let weight = weight.clamp(100, 900);
+        let weight = fonts::clamped(weight);
         let cuts = self.cuts(&lower, weight, italic, font_id);
         let font_id = cuts.iter().find(|cut| cut.0 == weight).map_or(font_id, |cut| cut.1);
         let fonts = Arc::make_mut(&mut self.web_fonts);
@@ -1111,7 +1114,7 @@ impl WebView {
 
     /// Look up a style-specific web font ID by family name.
     pub fn web_font_id_for_style(&self, family: &str, weight: u32, italic: bool) -> Option<u32> {
-        let weight = weight.clamp(100, 900);
+        let weight = fonts::clamped(weight);
         choose_web_font(&self.web_fonts, family, weight, italic)
             .or_else(|| choose_web_font(&self.system_fonts, family, weight, italic))
     }
@@ -1123,7 +1126,7 @@ impl WebView {
     /// skip Inter 700 just because Inter 300 was loaded first.
     pub fn has_web_font_style(&self, family: &str, weight: u32, italic: bool) -> bool {
         let lower = family.to_ascii_lowercase();
-        let weight = weight.clamp(100, 900);
+        let weight = fonts::clamped(weight);
         self.web_fonts
             .iter()
             .any(|(f, w, i, _)| f == &lower && *w == weight && *i == italic)

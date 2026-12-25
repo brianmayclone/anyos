@@ -20,6 +20,7 @@ pub(super) struct QueryStyle {
     font_size: FontSize,
     line_height: Option<i32>,
     weight: FontWeight,
+    stretch: u8,
     slant: FontStyleVal,
     align: TextAlignVal,
     transform: TextTransform,
@@ -374,6 +375,7 @@ impl QueryStyle {
             font_size: style.font_size,
             line_height: (style.line_height_factor != Some(crate::style::line_heights::NORMAL)).then_some(style.line_height),
             weight: style.font_weight,
+            stretch: style.font_stretch,
             slant: style.font_style,
             align: style.text_align,
             transform: style.text_transform,
@@ -458,6 +460,7 @@ impl QueryStyle {
             word("fontFamily", &family_list(family));
         }
         word("fontWeight", &alloc::format!("{}", self.weight.0));
+        word("fontStretch", &alloc::format!("{}%", self.stretch));
         word("fontStyle", if self.slant == FontStyleVal::Italic { "italic" } else { "normal" });
         // The engine does not keep apart "start" and "left".
         match self.align {
@@ -657,6 +660,7 @@ pub(super) const DEFAULTS: &[(&str, &str)] = &[
     ("lineHeight", "normal"),
     ("fontStyle", "normal"),
     ("fontWeight", "400"),
+    ("fontStretch", "100%"),
     ("fontSize", "16px"),
     ("fontFamily", "serif"),
     ("color", "rgb(0, 0, 0)"),

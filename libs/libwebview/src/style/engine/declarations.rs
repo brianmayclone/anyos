@@ -287,6 +287,13 @@ pub fn apply_declaration(
                 _ => style.font_weight,
             };
         }
+        Property::FontStretch => {
+            style.font_stretch = match &decl.value {
+                CssValue::Keyword(word) => crate::css::font_width(word),
+                CssValue::Percentage(share) => u8::try_from((share / 100).clamp(50, 200)).ok(),
+                _ => None,
+            }.unwrap_or(style.font_stretch);
+        }
         Property::FontStyle => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.font_style = match kw.as_str() {

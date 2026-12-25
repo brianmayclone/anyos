@@ -540,7 +540,7 @@ fn place(spans: &[Span], letters: &[Letter], known: &mut Known, out: &mut String
     let fonts: Vec<(u32, bool, f32)> = spans.iter().map(|span| {
         let look = &span.look;
         let font = Some(look.family.as_str()).filter(|family| !family.is_empty())
-            .and_then(|family| crate::lookup_web_font_variant(family, look.weight, look.italic)).unwrap_or(0);
+            .and_then(|family| crate::lookup_web_font_variant(family, u32::from(look.weight), look.italic)).unwrap_or(0);
         let bold = look.weight >= 600;
         let id = crate::layout::resolve_font_id(font, bold, look.italic);
         (id, crate::font_synthesis(font, bold, look.italic).italic, baseline(look, font))

@@ -13,6 +13,6 @@ EXPORTS
     font_probe_char
     font_ascent
     font_glyph_outline
-    font_weight
+    font_cut
     font_join
     font_measure_fine

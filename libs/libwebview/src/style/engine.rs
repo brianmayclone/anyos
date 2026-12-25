@@ -53,6 +53,7 @@ const SET_POINTER_EVENTS: u32 = 1 << 21;
 const SET_FONT_VARIANT: u32 = 1 << 22;
 const SET_CAPTION_SIDE: u32 = 1 << 23;
 const SET_TEXT_WRAP_STYLE: u32 = 1 << 24;
+const SET_FONT_STRETCH: u32 = 1 << 25;
 
 mod containing;
 include!("engine/ua.rs");

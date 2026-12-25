@@ -991,6 +991,8 @@ pub struct ComputedStyle {
     pub font_size: FontSize,
     pub font_size_basis: FontSizeBasis,
     pub font_weight: FontWeight,
+    /// Width of the letters in percent.
+    pub font_stretch: u8,
     pub font_style: FontStyleVal,
     pub direction: Direction,
     pub writing_mode: WritingMode,
@@ -1206,6 +1208,11 @@ impl ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Weight and width of the letters, as fonts are filed by them.
+    pub(crate) fn font_cut(&self) -> u32 {
+        crate::fonts::cut_of(u32::from(self.font_weight.0), u32::from(self.font_stretch))
+    }
+
     /// A percentage counts as nothing while its basis depends on the content.
     pub(crate) fn used_column_gap(&self, width: i32) -> i32 {
         used_gap(self.column_gap, self.columns.gap_pct, width)

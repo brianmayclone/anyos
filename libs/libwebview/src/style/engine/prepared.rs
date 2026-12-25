@@ -1394,7 +1394,8 @@ fn apply_wide_keyword(
 ) {
     if matches!(property, Property::Font | Property::FontDetails) {
         let parts: &[Property] = if *property == Property::Font { &[Property::FontSize] } else {
-            &[Property::FontFamily, Property::FontWeight, Property::FontStyle, Property::FontVariant, Property::LineHeight]
+            &[Property::FontFamily, Property::FontWeight, Property::FontStretch, Property::FontStyle, Property::FontVariant,
+                Property::LineHeight]
         };
         for part in parts {
             apply_wide_keyword(style, part, keyword, parent, tag, set_flags);
@@ -1497,7 +1498,7 @@ fn coming_font_basis<'a>(
     resolve_line_height(&mut trial);
     let (bold, italic) = (trial.font_weight.is_bold(), trial.font_style == FontStyleVal::Italic);
     let font = trial.font_family.as_deref()
-        .and_then(|family| crate::lookup_web_font_variant(family, trial.font_weight.0, italic))
+        .and_then(|family| crate::lookup_web_font_variant(family, trial.font_cut(), italic))
         .unwrap_or(0);
     let zero = crate::layout::measure_text_fine("0", trial.font_size, font, bold, italic).0;
     super::lengths::FontBasis { line: trial.line_height, zero, ..super::lengths::font_basis() }

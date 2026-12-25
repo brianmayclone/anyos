@@ -44,9 +44,12 @@ pub enum FontDisplay {
 pub struct FontFaceRule {
     pub family: String,
     pub src_url: String,
+    /// The weight, and above 16 bits a width in percent that is not 100.
     pub weight: u32,
     /// The first and the last weight, which differ for variable fonts.
     pub(crate) weights: (u32, u32),
+    /// The same for the width.
+    pub(crate) widths: (u32, u32),
     pub italic: bool,
     pub display: FontDisplay,
     /// The first and last characters of `unicode-range`, empty for all.
@@ -331,6 +334,7 @@ pub enum Property {
     Background,
     FontSize,
     FontWeight,
+    FontStretch,
     FontStyle,
     Direction,
     WritingMode,

@@ -323,12 +323,12 @@ licence texts lie next to the fonts, the sources are listed in
 - **libfont_client**: Thin wrapper crate that loads libfont.so and provides safe Rust types.
 - **libanyui.so**: Loads libfont.so internally for text rendering in controls. Triggers `ensure_init()` → `font_init()` on first text draw.
 
-## Weights of variable fonts
+## Weights and widths of variable fonts
 
-`libfont_client::weight(font_id, weight) -> Option<u32>` (export `font_weight`)
-gives another weight of a loaded TrueType font with a `wght` axis as a font of
-its own. The file is kept once. `unload` of any of them removes all. `None`
-means that the font has one weight only, or that the system library is older.
+`libfont_client::cut(font_id, weight, width) -> Option<u32>` (export `font_cut`)
+gives another cut of a loaded TrueType font with a `wght` or `wdth` axis as a
+font of its own. The width is in percent, 100 for the usual one. The file is kept once. `unload` of any of them removes all. `None`
+means that the font has one cut only, or that the system library is older.
 Other axes stay at their default.
 
 `libfont_client::join(font_id, other) -> bool` (export `font_join`) completes a

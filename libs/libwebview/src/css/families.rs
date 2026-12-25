@@ -2,6 +2,22 @@
 //!
 //! An invalid list is no declaration, so an earlier one stays in force.
 
+/// The width in percent that a keyword of `font-stretch` stands for.
+pub(crate) fn width(word: &str) -> Option<u8> {
+    Some(match word.to_ascii_lowercase().as_str() {
+        "ultra-condensed" => 50,
+        "extra-condensed" => 62,
+        "condensed" => 75,
+        "semi-condensed" => 87,
+        "normal" => 100,
+        "semi-expanded" => 112,
+        "expanded" => 125,
+        "extra-expanded" => 150,
+        "ultra-expanded" => 200,
+        _ => return None,
+    })
+}
+
 /// Each entry is a string or a sequence of identifiers.
 pub(crate) fn valid(list: &str) -> bool {
     list.contains("var(") || list.contains("env(") || {

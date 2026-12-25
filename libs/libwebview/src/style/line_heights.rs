@@ -12,7 +12,7 @@ pub(crate) const NORMAL: i32 = -1;
 
 struct Known {
     family: Option<Arc<str>>,
-    weight: u16,
+    weight: u32,
     italic: bool,
     size: FontSize,
     height: i32,
@@ -33,7 +33,7 @@ impl NormalLines {
     }
 
     fn height(&mut self, style: &ComputedStyle) -> i32 {
-        let (weight, italic, size) = (style.font_weight.0, style.font_style == FontStyleVal::Italic, style.font_size);
+        let (weight, italic, size) = (style.font_cut(), style.font_style == FontStyleVal::Italic, style.font_size);
         let same_family = |known: &Known| match (&known.family, &style.font_family) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
             (a, b) => a.is_none() && b.is_none(),

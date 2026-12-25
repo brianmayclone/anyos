@@ -10,6 +10,7 @@ use crate::dom::Tag;
 use crate::style::FontSize;
 
 pub(crate) mod families;
+pub(crate) use families::width as font_width;
 mod spacing;
 include!("types.rs");
 

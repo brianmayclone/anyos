@@ -3838,7 +3838,7 @@ fn min_content_width(
         let custom_font_id = st
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, st.font_cut(), italic))
             .unwrap_or(0);
         // Lines may break between any two characters.
         if st.word_break == crate::style::WordBreak::BreakAll
@@ -3986,7 +3986,7 @@ fn measure_abs_auto_width(
             let font_id = style
                 .font_family
                 .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, style.font_cut(), italic))
                 .unwrap_or(0);
             let tw = measure_collapsed_text_width(
                 measured,

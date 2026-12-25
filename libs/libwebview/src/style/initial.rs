@@ -15,6 +15,7 @@ pub(super) fn default_style() -> ComputedStyle {
         font_size: FontSize::MEDIUM,
         font_size_basis: FontSizeBasis::Keyword,
         font_weight: FontWeight::NORMAL,
+        font_stretch: 100,
         font_style: FontStyleVal::Normal,
         direction: Direction::Ltr,
         writing_mode: WritingMode::HorizontalTb,

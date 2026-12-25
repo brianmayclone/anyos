@@ -381,8 +381,8 @@ impl FontManager {
     }
 
     /// Another weight of a variable font, as a font of its own.
-    fn add_weight(&mut self, font_id: u16, weight: u16) -> Option<u16> {
-        let cut = self.get_font_mut(font_id)?.ttf.with_weight(weight)?;
+    fn add_cut(&mut self, font_id: u16, weight: u16, width: u16) -> Option<u16> {
+        let cut = self.get_font_mut(font_id)?.ttf.with_cut(weight, width)?;
         Some(self.add_font(cut))
     }
 
@@ -871,8 +871,8 @@ pub fn unload_font(font_id: u16) {
 }
 
 /// See `font_weight`.
-pub fn weight(font_id: u16, weight: u16) -> Option<u16> {
-    ManagerLock::acquire().manager().add_weight(font_id, weight)
+pub fn cut(font_id: u16, weight: u16, width: u16) -> Option<u16> {
+    ManagerLock::acquire().manager().add_cut(font_id, weight, width)
 }
 
 /// See `font_join`.

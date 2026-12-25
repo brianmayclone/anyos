@@ -169,6 +169,7 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
             Property::FontSize,
             Property::FontFamily,
             Property::FontWeight,
+            Property::FontStretch,
             Property::FontStyle,
             Property::FontVariant,
             Property::LineHeight,
@@ -183,7 +184,7 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
         let value = parse_property_value_ast(&property, text);
         decls.push(Declaration { property, value, important: false });
     };
-    let (mut style, mut weight, mut variant) = ("normal", "normal", "normal");
+    let (mut style, mut weight, mut variant, mut stretch) = ("normal", "normal", "normal", "normal");
     let mut parts = split_top_level_whitespace(value).into_iter().peekable();
     let size = loop {
         let Some(part) = parts.next() else { return Vec::new() };
@@ -192,8 +193,9 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
             "italic" | "oblique" => style = part,
             "bold" | "bolder" | "lighter" => weight = part,
             "small-caps" => variant = part,
-            "normal" | "condensed" | "expanded" | "semi-condensed" | "semi-expanded" | "extra-condensed"
-            | "extra-expanded" | "ultra-condensed" | "ultra-expanded" => {}
+            "normal" => {}
+            "condensed" | "expanded" | "semi-condensed" | "semi-expanded" | "extra-condensed"
+            | "extra-expanded" | "ultra-condensed" | "ultra-expanded" => stretch = part,
             _ if lower.parse::<f32>().is_ok_and(|number| number >= 1.0) => weight = part,
             _ if lower.ends_with("deg") => {}
             _ => break part,
@@ -219,6 +221,7 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
     longhand(Property::FontStyle, style);
     longhand(Property::FontVariant, variant);
     longhand(Property::FontWeight, weight);
+    longhand(Property::FontStretch, stretch);
     longhand(Property::FontSize, size);
     longhand(Property::LineHeight, line_height);
     decls.push(Declaration { property: Property::FontFamily, value: CssValue::Keyword(family), important: false });

@@ -19,8 +19,24 @@ pub(crate) struct FontRequests {
     told: Option<(alloc::sync::Weak<crate::style::PreparedStylesheets>, [usize; 3])>,
 }
 
+/// A weight with a width in percent. Usual widths leave only the weight.
+pub(crate) fn cut_of(weight: u32, width: u32) -> u32 {
+    if width == 100 { weight } else { weight | width << 16 }
+}
+
+/// The parts of `cut_of`.
+pub(crate) fn weight_and_width(cut: u32) -> (u32, u32) {
+    (cut & 0xFFFF, if cut >> 16 == 0 { 100 } else { cut >> 16 })
+}
+
+/// Fonts are filed with weights from 100 to 900.
+pub(crate) fn clamped(cut: u32) -> u32 {
+    let (weight, width) = weight_and_width(cut);
+    cut_of(weight.clamp(100, 900), width)
+}
+
 pub(crate) fn key(face: &FontFaceRule) -> Face {
-    (face.family.to_ascii_lowercase(), face.weight.clamp(100, 900), face.italic)
+    (face.family.to_ascii_lowercase(), clamped(face.weight), face.italic)
 }
 
 fn lower(face: &Face) -> Face {
@@ -185,7 +201,7 @@ impl WebView {
         let mut texts: Vec<(String, u32, bool, Letters)> = Vec::new();
         self.each_text(styles, &mut |style, text| {
             let Some(families) = style.font_family.as_ref() else { return };
-            let (weight, italic) = (u32::from(style.font_weight.0), matches!(style.font_style, crate::style::FontStyleVal::Italic));
+            let (weight, italic) = (style.font_cut(), matches!(style.font_style, crate::style::FontStyleVal::Italic));
             let known = texts.iter().position(|(f, w, i, _)| **f == **families && *w == weight && *i == italic);
             let at = known.unwrap_or_else(|| {
                 texts.push((String::from(&**families), weight, italic, Letters::default()));
@@ -234,21 +250,28 @@ impl WebView {
         self.fonts.seen = None;
     }
 
-    /// The weights that a variable font has to show, with a font for each.
-    pub(crate) fn cuts(&self, family: &str, weight: u32, italic: bool, font_id: u32) -> Vec<(u32, u32)> {
-        let Some(first) = libfont_client::weight(font_id, weight) else { return Vec::new() };
-        let mut cuts = alloc::vec![(weight, first)];
-        let face = (String::from(family), weight, italic);
-        let own = self.js_runtime.fonts.borrow().own.iter().find(|own| key(&own.rule) == face).map(|own| own.rule.weights);
-        let range = own.or_else(|| self.font_rules().iter().find(|rule| key(rule) == face).map(|rule| rule.weights));
-        let Some((low, high)) = range.filter(|(low, high)| low < high) else { return cuts };
-        let mut weights: Vec<u32> = (1..10).map(|step| step * 100).collect();
-        weights.extend(self.styles_of_text(&self.resolved_styles_cache).into_iter()
+    /// The cuts that a variable font has to show, with a font for each.
+    pub(crate) fn cuts(&self, family: &str, cut: u32, italic: bool, font_id: u32) -> Vec<(u32, u32)> {
+        let load = |cut| {
+            let (weight, width) = weight_and_width(cut);
+            libfont_client::cut(font_id, weight, width)
+        };
+        let Some(first) = load(cut) else { return Vec::new() };
+        let mut cuts = alloc::vec![(cut, first)];
+        let face = (String::from(family), cut, italic);
+        let own = self.js_runtime.fonts.borrow().own.iter().find(|own| key(&own.rule) == face).map(|own| (own.rule.weights, own.rule.widths));
+        let range = own.or_else(|| self.font_rules().iter().find(|rule| key(rule) == face).map(|rule| (rule.weights, rule.widths)));
+        let Some((weights, widths)) = range.filter(|(weights, widths)| weights.0 < weights.1 || widths.0 < widths.1) else { return cuts };
+        let usual = weight_and_width(cut).1;
+        let mut wanted: Vec<u32> = (1..10).map(|step| cut_of(step * 100, usual)).collect();
+        wanted.extend(self.styles_of_text(&self.resolved_styles_cache).into_iter()
             .filter(|(families, _, _)| families.split(',').any(|entry| family_name(entry).eq_ignore_ascii_case(part_of(family).unwrap_or(family))))
-            .map(|(_, weight, _)| weight));
-        for weight in weights {
-            if (low..=high).contains(&weight) && !cuts.iter().any(|cut| cut.0 == weight) {
-                cuts.extend(libfont_client::weight(font_id, weight).map(|id| (weight, id)));
+            .map(|(_, cut, _)| cut));
+        for cut in wanted {
+            let (weight, width) = weight_and_width(cut);
+            let has = (weights.0..=weights.1).contains(&weight) && (widths.0..=widths.1).contains(&width);
+            if has && !cuts.iter().any(|known| known.0 == cut) {
+                cuts.extend(load(cut).map(|id| (cut, id)));
             }
         }
         cuts
@@ -260,7 +283,7 @@ impl WebView {
         self.each_text(styles, &mut |style, _| {
             let Some(family) = style.font_family.as_ref() else { return };
             let family: &str = family;
-            let weight = u32::from(style.font_weight.0);
+            let weight = style.font_cut();
             let italic = matches!(style.font_style, crate::style::FontStyleVal::Italic);
             if !found.iter().any(|(f, w, i)| f == family && *w == weight && *i == italic) {
                 found.push((String::from(family), weight, italic));
@@ -376,6 +399,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn letters_have_a_width_too() {
+        let mut page = page("<style>@font-face{font-family:V;src:url(v);font-weight:300 800;font-stretch:80% 100%}
+            @font-face{font-family:R;src:url(wide)}@font-face{font-family:R;src:url(narrow);font-stretch:condensed}
+            p{font-family:V}h1{font:condensed 20px R}</style><p>a<b style=font-stretch:83%>b</b><h1>c</h1>");
+        let wanted = page.wanted_fonts();
+        assert_eq!(wanted.iter().map(|face| face.src_url.as_str()).collect::<Vec<_>>(), ["v", "narrow"]);
+        page.register_web_font_with_style("V", wanted[0].weight, false, 5000);
+        page.register_web_font_with_style("R", wanted[1].weight, false, 7);
+        // The test library numbers its cuts by weight and width.
+        assert_eq!(page.web_font_id_for_style("V", 400, false), Some(5000 + 400 + 100_000));
+        assert_eq!(page.web_font_id_for_style("V", super::cut_of(700, 83), false), Some(5000 + 700 + 83_000));
+        assert_eq!(page.web_font_id_for_style("R", super::cut_of(400, 75), false), Some(7));
+    }
+
     fn logged(page: &mut WebView) -> String {
         for _ in 0..8 {
             page.tick(20);
@@ -392,12 +430,12 @@ mod tests {
             p{font-family:V}</style><p style=font-weight:180>A</p><p style=font-weight:900>B</p>");
         let face = page.wanted_fonts().remove(0);
         page.register_web_font_with_style(&face.family, face.weight, face.italic, 5000);
-        for (weight, id) in [(180, 5180), (400, 5400), (700, 5700), (900, 5800)] {
+        for (weight, id) in [(180, 105180), (400, 105400), (700, 105700), (900, 105800)] {
             assert_eq!(page.web_font_id_for_style("V", weight, false), Some(id), "{weight}");
         }
         // One weight of such a file, as font services give it.
         page.register_web_font_with_style("Other", 300, false, 5000);
-        assert_eq!(page.web_font_id_for_style("Other", 700, false), Some(5300));
+        assert_eq!(page.web_font_id_for_style("Other", 700, false), Some(105300));
     }
 
     #[test]

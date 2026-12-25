@@ -247,6 +247,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
     let mut src_url = String::new();
     let mut weight = 400u32;
     let mut weights = (400, 400);
+    let mut widths = (100, 100);
     let mut italic = false;
     let mut display = FontDisplay::Auto;
     let mut ranges = Vec::new();
@@ -278,6 +279,14 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
                 weight = if low >= 500 { 700 } else { 400 }.clamp(low, high);
                 weights = (low, high);
             }
+            "font-stretch" | "font-width" => {
+                let mut bounds = decl.value.raw.split_ascii_whitespace().filter_map(|word| {
+                    let share = word.strip_suffix('%').and_then(|number| number.parse::<f32>().ok()).map(|share| share as u32);
+                    share.or_else(|| families::width(word).map(u32::from))
+                });
+                let low = bounds.next().unwrap_or(100);
+                widths = (low, bounds.next().unwrap_or(low).max(low));
+            }
             "font-style" => italic = decl.value.raw.trim_start().starts_with(['i', 'o']),
             "unicode-range" => ranges = unicode_ranges(&decl.value.raw),
             "font-display" => {
@@ -299,8 +308,9 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
         Some(FontFaceRule {
             family,
             src_url,
-            weight,
+            weight: crate::fonts::cut_of(weight, 100.clamp(widths.0, widths.1)),
             weights,
+            widths,
             italic,
             display,
             ranges,
