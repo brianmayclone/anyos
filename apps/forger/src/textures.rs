@@ -388,6 +388,29 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
                 (shade([128, 112, 66], patch / 2 + grain / 4 - plank as i16 * 34), -(plank as i16) * 4)
             }
         }
+        block::RAIL => {
+            // Steel, worn bright along the middle.
+            let worn = 10 - (y as i16 - 32).abs() / 2;
+            (shade([134, 136, 142], worn + field(x, y, 16, 1, 91) / 3 + grain / 6), 0)
+        }
+        block::LOCO => {
+            // Green enamel, almost even.
+            (shade([30, 88, 62], patch / 9 + grain / 12), 0)
+        }
+        block::COACH => {
+            // Narrow boards under red varnish.
+            let gap = x % 8 == 0;
+            (shade([150, 34, 30], field(x, y, 2, 24, 92) / 6 + grain / 9 - gap as i16 * 40), -(gap as i16) * 6)
+        }
+        block::HOPPER => {
+            // Plates with rivets along the seams, a little rust.
+            let (u, v) = (x % 32, y % 32);
+            let seam = u < 2 || v < 2;
+            let rivet = (4..7).contains(&u) && v % 8 < 3 || (4..7).contains(&v) && u % 8 < 3;
+            let rust = (patch - 5).max(0);
+            let light = rivet as i16 * 22 - seam as i16 * 30 + grain / 6 + clump / 4;
+            (shade([88 + rust * 5, 94 + rust, 104 - rust * 2], light), rivet as i16 * 12 - seam as i16 * 8)
+        }
         block::CABLE => (shade([190, 106, 58], clump / 2 + grain / 6), clump / 3),
         COPPER_LIVE => (shade([255, 176, 84], clump / 4), 0),
         block::SWITCH => {

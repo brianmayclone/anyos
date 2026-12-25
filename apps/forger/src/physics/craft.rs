@@ -24,11 +24,12 @@ pub enum Refusal {
     TooLarge = 0,
     TooHeavy = 1,
     NoWheels = 2,
+    NoRails = 3,
 }
 
 impl Refusal {
     pub fn from_u8(n: u8) -> Option<Self> {
-        [Self::TooLarge, Self::TooHeavy, Self::NoWheels].get(n as usize).copied()
+        [Self::TooLarge, Self::TooHeavy, Self::NoWheels, Self::NoRails].get(n as usize).copied()
     }
 }
 

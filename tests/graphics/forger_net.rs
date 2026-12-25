@@ -466,3 +466,53 @@ fn guests_sail_together() {
     assert_eq!(g.sim.world.modifications.values().filter(|id| **id == block::WHEEL).count(), 4);
     same(&g.sim.world, &g.guests[b].sim.world);
 }
+
+#[test]
+fn guests_ride_a_train() {
+    let mut g = game(false);
+    let (a, b) = (g.join("Ada"), g.join("Bo"));
+    let [x, _, z] = math::cell(g.guests[a].pos);
+    let y = 140;
+    for i in -3..=40 {
+        for j in -2..=2 {
+            g.sim.world.set_block(x + i, y - 1, z + j, block::BEDROCK);
+        }
+        let at = [x + i, y, z];
+        assert!(g.sim.put(at, block::RAIL, math::sub(sim::middle(at), [1.0, 0.0, 0.0])));
+    }
+    for (i, kind) in [(6, block::LOCO), (3, block::COACH)] {
+        let at = [x + i, y, z];
+        assert!(g.sim.put(at, kind, math::sub(sim::middle(at), [1.0, 0.0, 0.0])));
+    }
+    g.sim.rails.trains.iter_mut().flat_map(|t| &mut t.cars).for_each(|c| (c.coal, c.steam) = (20, 1.0));
+    let far = [x as f32 + 30.0, y as f32, z as f32 + 1.8];
+    for (n, at) in [(a, [x as f32 + 6.5, y as f32, z as f32 + 1.8]), (b, far)] {
+        g.server.guests[n].pos = at;
+        g.guests[n].pos = at;
+    }
+    g.run(20);
+    let id = |kind| g.sim.rails.seen.iter().find(|c| c.kind == kind).unwrap().id;
+    let (loco, coach) = (id(block::LOCO), id(block::COACH));
+    g.guests[a].client.send(ToServer::Handle { car: loco, with: block::AIR });
+    // Too far away to step in.
+    g.guests[b].client.send(ToServer::Handle { car: coach, with: block::AIR });
+    g.run(20);
+    assert_eq!(g.guests[a].client.ride.map(|r| r.0), Some(loco));
+    assert!(g.guests[b].client.ride.is_none());
+    let near = [x as f32 + 3.5, y as f32, z as f32 + 1.8];
+    (g.server.guests[b].pos, g.guests[b].pos) = (near, near);
+    g.run(5);
+    g.guests[b].client.send(ToServer::Handle { car: coach, with: block::AIR });
+    g.run(20);
+    assert_eq!(g.guests[b].client.ride.map(|r| r.0), Some(coach));
+    let before = g.server.guests[b].pos;
+    g.guests[a].client.steer([1, 0]);
+    g.run(180);
+    let way = math::sub(g.server.guests[b].pos, before);
+    // The carriage was coupled when they touched, or is pulled from the start.
+    assert_eq!(g.sim.rails.trains.len(), 1);
+    assert!(math::length(way) > 3.0, "{way:?}");
+    let real = g.sim.rails.seen.iter().find(|c| c.id == loco).unwrap();
+    let seen = g.guests[b].sim.rails.seen.iter().find(|c| c.id == loco).unwrap();
+    assert!(math::length(math::sub(seen.pos, real.pos)) < 1.5);
+}

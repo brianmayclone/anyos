@@ -10,6 +10,8 @@ use crate::inventory::Inventory;
 use crate::life::{Order, Person, Species};
 use crate::math::*;
 use crate::physics::bodies::Kind;
+use crate::physics::craft::Refusal;
+use crate::physics::train::Use;
 use crate::physics::Cell;
 use crate::sim::{middle, Effect, Sim};
 use crate::survival;
@@ -273,6 +275,9 @@ impl Server {
                 if near(c) && holds && has && !taken && sim.put(c, id, from) {
                     guest.inventory.spend(id);
                 } else {
+                    if block::is_vehicle(id) {
+                        guest.out.extend(ToGuest::Cannot(Refusal::NoRails).encode());
+                    }
                     let real = sim.world.get_block(c[0], c[1], c[2]);
                     guest.out.extend(ToGuest::Edits(alloc::vec![(c, real)]).encode());
                     guest.supplies = None;
@@ -323,8 +328,32 @@ impl Server {
                     sim.bodies.join(guest.id, body, on);
                 }
             }
-            ToServer::Leave => sim.bodies.leave(guest.id),
-            ToServer::Steer(wish) => sim.bodies.steer(guest.id, wish.map(|v| v as f32)),
+            ToServer::Leave => sim.leave(guest.id),
+            ToServer::Steer(wish) => sim.steer(guest.id, wish.map(|v| v as f32)),
+            ToServer::Call(call) => sim.rails.call(guest.id, call),
+            ToServer::Handle { car, with } => {
+                if !sim.rails.seen.iter().any(|s| s.id == car && length(sub(s.pos, eye)) < REACH + 1.5) {
+                    return;
+                }
+                match sim.rails.handle(guest.id, car, with, guest.inventory.count(with)) {
+                    Use::Taken(id, n) => (0..n).for_each(|_| {
+                        guest.inventory.spend(id);
+                    }),
+                    Use::Given(id, n) => (0..n).for_each(|_| {
+                        guest.inventory.add_block(id);
+                    }),
+                    Use::Boarded | Use::Nothing => {}
+                }
+            }
+            ToServer::Unrail(car) => {
+                if sim.rails.seen.iter().any(|s| s.id == car && length(sub(s.pos, eye)) < REACH + 1.5) {
+                    for (id, n) in sim.rails.take(car).unwrap_or_default() {
+                        (0..n).for_each(|_| {
+                            guest.inventory.add_block(id);
+                        });
+                    }
+                }
+            }
             ToServer::Talk(id) => {
                 let near = sim.life.creatures.iter().any(|c| c.id == id && length(sub(c.pos, guest.pos)) < REACH);
                 let inventory = &mut guest.inventory;
@@ -443,11 +472,11 @@ impl Server {
         // Helpers leave with their masters.
         sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
         for guest in &mut self.guests {
-            match sim.bodies.riding(guest.id) {
+            match sim.riding(guest.id) {
                 Some((body, seat)) => {
-                    guest.pos = body.point(seat);
-                    if guest.ride.replace((body.id, seat)) != Some((body.id, seat)) {
-                        guest.out.extend(ToGuest::Ride { body: body.id, seat }.encode());
+                    guest.pos = sim.seat(body, seat).map_or(guest.pos, |s| s.0);
+                    if guest.ride.replace((body, seat)) != Some((body, seat)) {
+                        guest.out.extend(ToGuest::Ride { body, seat }.encode());
                     }
                 }
                 None if guest.ride.take().is_some() => {
@@ -566,6 +595,8 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     }
     guest.bodies = poses.iter().map(|p| p.id).collect();
     out.extend(ToGuest::Poses(poses).encode());
+    let cars = sim.rails.seen.iter().filter(|s| near(s.pos, 160.0)).map(|s| Car { turn: packed(&s.turn), seen: s.clone() });
+    out.extend(ToGuest::Cars(cars.collect()).encode());
     guest.out.extend(out);
 }
 

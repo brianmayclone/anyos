@@ -4,6 +4,8 @@
 use super::{push_vertex, textures, Vec, World};
 use crate::block::{self, *};
 use crate::circuit::{climbs, joins, AHEAD};
+use crate::math::*;
+use crate::physics::rail::{self, Spot};
 use crate::physics::step;
 
 /// Outward normal, direction of U and direction of V upwards.
@@ -51,8 +53,95 @@ fn arm(d: usize, half: f32, height: f32) -> ([f32; 3], [f32; 3]) {
     ([x0, 0.0, z0], [x1, height, z1])
 }
 
+/// A beam from `a` to `b`, seen from above and both sides.
+fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
+    let along = sub(b, a);
+    let right = scale(normalize(cross(along, [0.0, 1.0, 0.0])), half);
+    let up = [0.0, height, 0.0];
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    let long = (length(along)).clamp(0.1, 1.0);
+    let u1 = u0 + (u1 - u0) * long;
+    let vs = v0 + (v1 - v0) * (half * 2.0).clamp(0.1, 1.0);
+    let side = normalize(right);
+    let over = normalize(cross(right, along));
+    let mut quad = |p: [V3; 4], n: V3, v1: f32| {
+        let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
+        for i in [0, 1, 2, 0, 2, 3] {
+            push_vertex(out, p[i], uv[i], 0.95, n, if tile == RAIL { -1.0 } else { 0.0 });
+        }
+    };
+    let (al, ar, bl, br) = (sub(a, right), add(a, right), sub(b, right), add(b, right));
+    quad([add(ar, up), add(br, up), add(bl, up), add(al, up)], over, vs);
+    let low = v0 + (v1 - v0) * height.clamp(0.06, 1.0);
+    quad([ar, br, add(br, up), add(ar, up)], side, low);
+    quad([bl, al, add(al, up), add(bl, up)], scale(side, -1.0), low);
+    let end = normalize(along);
+    quad([br, bl, add(bl, up), add(br, up)], end, low);
+    quad([al, ar, add(ar, up), add(al, up)], scale(end, -1.0), low);
+}
+
+/// Sleepers on ballast and two rails on top.
+fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
+    const GAUGE: f32 = 0.33;
+    const SLEEPER: f32 = 0.05;
+    let at = |part: f32| {
+        let mut spot = Spot { cell, shape, from: 0, way: 0.0 };
+        spot.way = spot.left() * part;
+        let ahead = spot.ahead();
+        let level = normalize([ahead[0], 0.0, ahead[2]]);
+        (sub(spot.point(), [0.0, rail::TOP, 0.0]), cross(level, [0.0, 1.0, 0.0]))
+    };
+    let curve = (2..6).contains(&shape);
+    let (first, _) = at(0.0);
+    let (last, _) = at(1.0);
+    if shape < 6 {
+        let edge = if curve { 0.04 } else { 0.0 };
+        let (x, z) = if shape == 0 { (0.08, 0.0) } else if shape == 1 { (0.0, 0.08) } else { (edge, edge) };
+        cuboid(out, cell, [x, 0.0, z], [1.0 - x, SLEEPER, 1.0 - z], GRAVEL, false, 0);
+    } else {
+        // A ramp below, down to the ground.
+        let (high, low) = (first, last);
+        beam(out, low, high, 0.42, SLEEPER, GRAVEL);
+        let right = scale(at(0.5).1, 0.42);
+        let foot = [high[0], low[1], high[2]];
+        let (u0, v0, u1, v1) = textures::block_uv(GRAVEL);
+        for (k, order) in [(1.0, [0, 1, 2]), (-1.0, [1, 0, 2])] {
+            let side = scale(right, k);
+            let p = [add(low, side), add(foot, side), add(high, side)];
+            let uv = [(-u0, v1), (-u1, v1), (-u1, v0)];
+            for i in if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), side) > 0.0 { [0, 1, 2] } else { order.map(|i| if k > 0.0 { [1, 0, 2][i] } else { i }) } {
+                push_vertex(out, p[i], uv[i], 0.95, normalize(side), 0.0);
+            }
+        }
+        let back = normalize(sub(foot, [low[0], foot[1], low[2]]));
+        let p = [sub(foot, right), add(foot, right), add(high, right), sub(high, right)];
+        let p = if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), back) > 0.0 { p } else { [p[1], p[0], p[3], p[2]] };
+        let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
+        for i in [0, 1, 2, 0, 2, 3] {
+            push_vertex(out, p[i], uv[i], 0.95, back, 0.0);
+        }
+    }
+    let sleepers = if curve { 3 } else { 4 };
+    for i in 0..sleepers {
+        let (p, right) = at((i as f32 + 0.5) / sleepers as f32);
+        let p = add(p, [0.0, SLEEPER, 0.0]);
+        beam(out, sub(p, scale(right, 0.46)), add(p, scale(right, 0.46)), 0.07, 0.05, WOOD_LOG);
+    }
+    let pieces = if curve { 5 } else { 1 };
+    for side in [-GAUGE, GAUGE] {
+        for i in 0..pieces {
+            let end = |k: i32| {
+                let (p, right) = at(k as f32 / pieces as f32);
+                add(add(p, scale(right, side)), [0.0, 0.09, 0.0])
+            };
+            beam(out, end(i), end(i + 1), 0.028, rail::TOP - 0.09, RAIL);
+        }
+    }
+}
+
 pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: u8) {
     match item(id) {
+        RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {
             let on = id == CABLE_ON;
             let tile = if on { textures::COPPER_LIVE } else { CABLE };

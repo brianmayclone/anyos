@@ -8,6 +8,7 @@ use anyos_std::i18n::{t, tf};
 
 use crate::block;
 use crate::physics::craft::{self, Refusal};
+use crate::physics::train::{Call, Seen, Use};
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Person, Species};
 use crate::math::*;
@@ -176,6 +177,7 @@ fn refuse(s: &mut GameState, why: Refusal) {
     let text = match why {
         Refusal::TooLarge => "Too much hangs on this helm. A craft has at most 96 blocks.",
         Refusal::TooHeavy => "This is too heavy to float. Wood carries, stone pulls down.",
+        Refusal::NoRails => "A vehicle needs a free track of three rails or more. Use it on a rail.",
         Refusal::NoWheels => "A helm needs water around the hull or at least two wheels.",
     };
     say(s, "", t(text));
@@ -220,14 +222,14 @@ pub fn join_craft(s: &mut GameState) -> bool {
 pub fn ride(s: &mut GameState) {
     let place = match &s.session {
         Session::Guest { client, .. } => match client.ride {
-            Some((id, seat)) => match s.sim.bodies.bodies.iter().find(|b| b.id == id) {
-                Some(body) => Some((body.point(seat), body.yaw())),
+            Some((id, seat)) => match s.sim.seat(id, seat) {
+                Some(place) => Some(place),
                 // Its blocks are still on the way.
                 None => return,
             },
             None => None,
         },
-        _ => s.sim.bodies.riding(HOST).map(|(body, seat)| (body.point(seat), body.yaw())),
+        _ => s.sim.riding(HOST).and_then(|(id, seat)| s.sim.seat(id, seat)),
     };
     let Some((at, course)) = place else {
         if let Some((at, _)) = s.player.seat.take() {
@@ -246,7 +248,8 @@ pub fn ride(s: &mut GameState) {
         }
         None => {
             s.player.jump = false;
-            say(s, "", t("W A S D: steer, space: get off"));
+            let engine = engine(s).is_some();
+            say(s, "", t(if engine { "W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off" } else { "W A S D: steer, V: look from outside, space: get off" }));
         }
     }
     s.player.seat = Some((at, course));
@@ -257,9 +260,86 @@ pub fn ride(s: &mut GameState) {
     match &mut s.session {
         Session::Guest { client, .. } if off => client.send(ToServer::Leave),
         Session::Guest { client, .. } => client.steer(wish),
-        _ if off => s.sim.bodies.leave(HOST),
-        _ => s.sim.bodies.steer(HOST, wish.map(|v| v as f32)),
+        _ if off => s.sim.leave(HOST),
+        _ => s.sim.steer(HOST, wish.map(|v| v as f32)),
     }
+}
+
+/// The steam engine the player is on.
+pub fn engine(s: &GameState) -> Option<&Seen> {
+    let ride = match &s.session {
+        Session::Guest { client, .. } => client.ride,
+        _ => s.sim.riding(HOST),
+    };
+    let (id, _) = ride?;
+    s.sim.rails.seen.iter().find(|c| c.id == id && c.kind == block::LOCO)
+}
+
+pub fn call(s: &mut GameState, call: Call) {
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Call(call)),
+        _ => s.sim.rails.call(HOST, call),
+    }
+}
+
+/// The vehicle in view, if no block is before it. Somebody aboard means the
+/// own engine when looking elsewhere.
+fn vehicle_in_view(s: &GameState) -> Option<u32> {
+    let (x, y, z) = s.player.eye_position();
+    let (up, level) = sin_cos(-s.player.pitch);
+    let ray = add(scale(turned(s.player.yaw), level), [0.0, up, 0.0]);
+    let seen = s.sim.rails.in_view([x, y, z], ray, player::REACH);
+    if s.player.seat.is_some() {
+        return engine(s).map(|e| e.id).or(seen.map(|v| v.0));
+    }
+    let (id, far) = seen?;
+    let wall = player::raycast(&s.sim.world, x, y, z, s.player.yaw, s.player.pitch);
+    let wall = wall.filter(|w| block::is_solid(s.sim.world.get_block(w.x, w.y, w.z)));
+    let behind = wall.is_none_or(|w| length(sub(crate::sim::middle([w.x, w.y, w.z]), [x, y, z])) + 0.5 > far);
+    behind.then_some(id)
+}
+
+/// Step into a vehicle on rails, stoke it or load it. False if none is in view.
+pub fn handle(s: &mut GameState) -> bool {
+    let Some(car) = vehicle_in_view(s) else { return false };
+    let with = s.inventory.selected_block().unwrap_or(block::AIR);
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Handle { car, with }),
+        _ => match s.sim.rails.handle(HOST, car, with, s.inventory.count(with)) {
+            Use::Taken(id, n) => {
+                (0..n).for_each(|_| {
+                    s.inventory.spend(id);
+                });
+                if let Some(sound) = &mut s.sound {
+                    sound.near(crate::audio::sounds::material(id).touch, 0.8);
+                }
+            }
+            Use::Given(id, n) => (0..n).for_each(|_| {
+                s.inventory.add_block(id);
+            }),
+            Use::Boarded | Use::Nothing => {}
+        },
+    }
+    true
+}
+
+/// Take a vehicle off the rails into the supplies. False if none is in view.
+pub fn unrail(s: &mut GameState) -> bool {
+    if s.player.seat.is_some() {
+        return false;
+    }
+    let Some(car) = vehicle_in_view(s) else { return false };
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Unrail(car)),
+        _ => {
+            for (id, n) in s.sim.rails.take(car).unwrap_or_default() {
+                (0..n).for_each(|_| {
+                    s.inventory.add_block(id);
+                });
+            }
+        }
+    }
+    true
 }
 
 /// Use what is in view: a switch or a charge. False for other blocks.
@@ -269,7 +349,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         board(s, at);
         return true;
     }
-    if !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
+    let rail = block::item(s.sim.world.get_block(x, y, z)) == block::RAIL;
+    if rail && !crate::physics::rail::is_switch(&s.sim.world, at) {
+        return false;
+    }
+    if !rail && !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
     }
     if let Some(sound) = &mut s.sound {
@@ -387,6 +471,18 @@ pub fn dig(s: &mut GameState, at: Cell) {
 pub fn put(s: &mut GameState, at: Cell) {
     let Some(id) = s.inventory.selected_block() else { return };
     let [x, y, z] = at;
+    if block::is_vehicle(id) {
+        let by = place(s);
+        match &mut s.session {
+            // The answer comes with the supplies.
+            Session::Guest { client, .. } => client.send(ToServer::Place(at, id)),
+            _ if s.sim.put(at, id, by) => {
+                s.inventory.consume_selected();
+            }
+            _ => refuse(s, Refusal::NoRails),
+        }
+        return;
+    }
     let taken = |p: V3| {
         crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (x, y, z))
     };
@@ -492,6 +588,7 @@ pub fn look_at_goals(s: &mut GameState) {
         favours: s.goals.favours,
         lamp,
         rides: s.player.seat.is_some(),
+        steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),
     };
     let mut goals = s.goals;
     let done: Vec<&str> = goals.check(&facts).collect();

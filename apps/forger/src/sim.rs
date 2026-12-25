@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
-use crate::physics::blast;
+use crate::physics::{blast, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::life::{Deed, Life, Person};
@@ -21,6 +21,7 @@ pub struct Sim {
     pub flow: Flow,
     pub life: Life,
     pub circuit: Circuit,
+    pub rails: Rails,
     pub weather: Weather,
 }
 
@@ -58,7 +59,7 @@ impl Sim {
         // A saved circuit looks at itself once.
         let parts = world.modifications.iter().filter(|(_, id)| block::is_electric(**id));
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -72,7 +73,7 @@ impl Sim {
     pub fn dig(&mut self, at: Cell, by: V3) {
         let [x, y, z] = at;
         let id = self.world.get_block(x, y, z);
-        if !block::is_breakable(id) {
+        if !block::is_breakable(id) || block::item(id) == block::RAIL && self.rails.cells(&self.world).contains(&at) {
             return;
         }
         self.world.set_block(x, y, z, block::AIR);
@@ -83,6 +84,10 @@ impl Sim {
 
     pub fn put(&mut self, at: Cell, id: u8, by: V3) -> bool {
         let [x, y, z] = at;
+        if block::is_vehicle(id) {
+            let number = self.bodies.number();
+            return self.rails.place(&self.world, number, id, at, sub(middle(at), by)).is_ok();
+        }
         if !self.world.can_place(x, y, z) || !block::is_collectible(id) {
             return false;
         }
@@ -90,7 +95,12 @@ impl Sim {
         if block::is_slim(id) && !self.world.is_solid(x, y - 1, z) {
             return false;
         }
-        self.world.set_block(x, y, z, placed(id, at, by));
+        if id == block::RAIL {
+            let busy = self.rails.cells(&self.world);
+            rail::put(&mut self.world, at, sub(middle(at), by), &|c| busy.contains(&c));
+        } else {
+            self.world.set_block(x, y, z, placed(id, at, by));
+        }
         self.changed(at, by);
         true
     }
@@ -100,12 +110,14 @@ impl Sim {
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), dt);
         self.flow.step(&mut self.world);
+        let mut hits = self.run_trains(people, dt);
         let mut blasts = Vec::new();
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));
         }
         let mut out: Vec<Effect> = self.bodies.impacts.drain(..).map(Effect::Impact).collect();
         out.extend(blasts);
+        out.append(&mut hits);
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
         }
@@ -126,8 +138,69 @@ impl Sim {
         all
     }
 
+    /// Move the trains. They hurt whoever stands in their way.
+    fn run_trains(&mut self, people: &[Person], dt: f32) -> Vec<Effect> {
+        let lost = self.rails.step(&mut self.world, |id| people.iter().any(|p| p.id == id), dt);
+        for (pos, goods) in lost {
+            self.bodies.chips(block::IRON_ORE, pos, 24, 4.0);
+            for (id, count) in goods {
+                (0..count.min(24)).for_each(|_| self.bodies.drop_item(id, pos));
+            }
+        }
+        for pos in core::mem::take(&mut self.rails.bumps) {
+            self.bodies.chips(block::IRON_ORE, add(pos, [0.0, 0.4, 0.0]), 5, 1.6);
+        }
+        let mut out = Vec::new();
+        for (at, way) in self.rails.dangers() {
+            let hit = |pos: V3| {
+                let d = sub(pos, at);
+                d[1].abs() < 1.7 && d[0] * d[0] + d[2] * d[2] < 0.7
+            };
+            let damage = length(way) * 4.0;
+            let from = sub(at, way);
+            let mut any = false;
+            for p in people.iter().filter(|p| hit(p.pos) && self.rails.riding(p.id).is_none()) {
+                any = true;
+                out.push(Effect::Strike { person: p.id, damage, from });
+            }
+            let near: Vec<u32> = self.life.creatures.iter().filter(|c| hit(c.pos)).map(|c| c.id).collect();
+            for id in near {
+                any = true;
+                out.extend(self.hit(id, damage, from));
+            }
+            if any {
+                self.rails.struck(at);
+            }
+        }
+        out
+    }
+
+    /// Craft or vehicle somebody is on, with the seat there.
+    pub fn riding(&self, person: u32) -> Option<(u32, V3)> {
+        self.bodies.riding(person).map(|(b, seat)| (b.id, seat)).or_else(|| self.rails.riding(person))
+    }
+
+    /// Where a seat is now, and the course. `None` for an unknown craft.
+    pub fn seat(&self, id: u32, seat: V3) -> Option<(V3, f32)> {
+        let body = self.bodies.bodies.iter().find(|b| b.id == id).map(|b| (b.point(seat), b.yaw()));
+        body.or_else(|| self.rails.seen.iter().find(|s| s.id == id).map(|s| (s.point(seat), s.yaw())))
+    }
+
+    pub fn leave(&mut self, person: u32) {
+        self.bodies.leave(person);
+        self.rails.leave(person);
+    }
+
+    pub fn steer(&mut self, person: u32, wish: [f32; 2]) {
+        self.bodies.steer(person, wish);
+        self.rails.steer(person, wish);
+    }
+
     /// Flip a switch or light a charge.
     pub fn touch(&mut self, at: Cell) -> bool {
+        if block::item(self.world.get_block(at[0], at[1], at[2])) == block::RAIL {
+            return !self.rails.cells(&self.world).contains(&at) && rail::throw(&mut self.world, at);
+        }
         self.circuit.touch(&mut self.world, at)
     }
 

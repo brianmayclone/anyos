@@ -1,0 +1,708 @@
+//! Trains: a steam engine burns coal, makes steam from water and pulls what
+//! is coupled to it. Every vehicle rolls on two bogies along the rails, so it
+//! turns in curves and climbs slopes with the track.
+
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
+use super::craft::Refusal;
+use super::rail::{self, Spot, AHEAD};
+use super::{step, Cell};
+use crate::block::{self, COACH, HOPPER, LOCO};
+use crate::math::*;
+use crate::world::World;
+
+/// Vehicles of all trains together, enough for one message to a guest.
+pub const MOST: usize = 96;
+/// Pieces of coal in the bunker of an engine, goods in a wagon.
+pub const BUNKER: u16 = 32;
+pub const LOAD: u16 = 256;
+/// What one use of the hand moves.
+const SHOVEL: u16 = 32;
+/// Seconds one piece of coal burns.
+const PIECE: f32 = 40.0;
+const TOP_SPEED: f32 = 12.0;
+/// Speed the narrow curves allow.
+const CURVE: f32 = 7.0;
+/// Room between two vehicles, and radius of the wheels.
+const COUPLING: f32 = 0.16;
+pub const WHEEL: f32 = 0.27;
+
+/// Half the way between the bogies, and what stands out behind each.
+pub fn size(kind: u8) -> (f32, f32) {
+    match kind {
+        LOCO => (0.85, 0.6),
+        COACH => (0.7, 0.45),
+        _ => (0.58, 0.4),
+    }
+}
+
+/// Places for people, feet on the frame: to the right, up and back.
+fn seats(kind: u8) -> &'static [V3] {
+    match kind {
+        LOCO => &[[0.17, 0.02, 0.86], [-0.17, 0.02, 0.86]],
+        COACH => &[[0.18, 0.02, -0.4], [-0.18, 0.02, -0.4], [0.18, 0.02, 0.45], [-0.18, 0.02, 0.45]],
+        _ => &[],
+    }
+}
+
+#[derive(Clone)]
+pub struct Car {
+    pub id: u32,
+    pub kind: u8,
+    /// The bogies, the first is nearer to the head of the train.
+    pub front: Spot,
+    pub rear: Spot,
+    /// It looks to the tail of the train.
+    pub turned: bool,
+    pub coal: u16,
+    /// Seconds the piece in the fire still burns.
+    pub fire: f32,
+    pub water: f32,
+    pub steam: f32,
+    pub load: (u8, u16),
+    riders: Vec<(u32, V3)>,
+    /// What the driver wants: ahead, and which way at switches.
+    wish: [f32; 2],
+    whistle: f32,
+    roll: f32,
+}
+
+#[derive(Clone, Default)]
+pub struct Train {
+    pub cars: Vec<Car>,
+    /// Towards the head.
+    pub speed: f32,
+    hurt: f32,
+}
+
+/// A vehicle as everybody sees it, also guests.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub id: u32,
+    pub kind: u8,
+    pub pos: V3,
+    pub turn: Turn,
+    /// The way it looks counts as ahead.
+    pub speed: f32,
+    /// Angle of the wheels.
+    pub roll: f32,
+    pub coal: u8,
+    pub water: f32,
+    pub steam: f32,
+    pub burns: bool,
+    pub whistles: bool,
+    /// The driver gives steam.
+    pub works: bool,
+    pub load: (u8, u16),
+}
+
+/// What using a vehicle did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Use {
+    Nothing,
+    Boarded,
+    /// Goods go from the hand to the vehicle.
+    Taken(u8, u16),
+    /// And the other way.
+    Given(u8, u16),
+}
+
+/// Calls of the driver.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Call {
+    Whistle = 0,
+    Uncouple = 1,
+}
+
+impl Call {
+    pub fn from_u8(n: u8) -> Option<Self> {
+        [Self::Whistle, Self::Uncouple].get(n as usize).copied()
+    }
+}
+
+#[derive(Default)]
+pub struct Rails {
+    pub trains: Vec<Train>,
+    pub seen: Vec<Seen>,
+    /// Bumps of this step, for dust and noise.
+    pub bumps: Vec<V3>,
+    beat: u32,
+}
+
+impl Car {
+    pub fn new(id: u32, kind: u8, front: Spot, rear: Spot) -> Self {
+        Self { id, kind, front, rear, turned: false, coal: 0, fire: 0.0, water: 1.0, steam: 0.0, load: (block::AIR, 0), riders: Vec::new(), wish: [0.0; 2], whistle: 0.0, roll: 0.0 }
+    }
+
+    fn sign(&self) -> f32 {
+        if self.turned { -1.0 } else { 1.0 }
+    }
+
+    fn mass(&self) -> f32 {
+        match self.kind {
+            LOCO => 4.0,
+            _ => 1.0 + self.load.1 as f32 / LOAD as f32,
+        }
+    }
+
+    /// Middle and direction of the vehicle.
+    fn stands(&self) -> (V3, Turn) {
+        let (head, tail) = if self.turned { (self.rear, self.front) } else { (self.front, self.rear) };
+        let (head, tail) = (head.point(), tail.point());
+        let back = normalize(sub(tail, head));
+        let right = normalize(cross([0.0, 1.0, 0.0], back));
+        (scale(add(head, tail), 0.5), Turn([right, cross(back, right), back]))
+    }
+
+    fn moved(&self, world: &World, way: f32) -> Option<(Spot, Spot)> {
+        Some((self.front.go(world, way)?, self.rear.go(world, way)?))
+    }
+
+    fn see(&self, speed: f32) -> Seen {
+        let (pos, turn) = self.stands();
+        Seen {
+            id: self.id,
+            kind: self.kind,
+            pos,
+            turn,
+            speed: speed * self.sign(),
+            roll: self.roll,
+            coal: self.coal.min(255) as u8,
+            water: self.water,
+            steam: self.steam,
+            burns: self.fire > 0.0,
+            whistles: self.whistle > 0.0,
+            works: self.steam > 0.02 && self.wish[0] != 0.0,
+            load: self.load,
+        }
+    }
+
+    /// Everything somebody gets who takes it apart.
+    fn goods(&self) -> Vec<(u8, u16)> {
+        let mut out = alloc::vec![(self.kind, 1)];
+        out.extend((self.coal > 0).then_some((block::COAL_ORE, self.coal)));
+        out.extend((self.load.1 > 0).then_some(self.load));
+        out
+    }
+}
+
+impl Seen {
+    /// Present place of a point of the vehicle.
+    pub fn point(&self, p: V3) -> V3 {
+        add(self.pos, self.turn.apply(p))
+    }
+
+    pub fn yaw(&self) -> f32 {
+        let back = self.turn.0[2];
+        atan2(-back[0], back[2])
+    }
+}
+
+impl Train {
+    fn turn_round(&mut self) {
+        self.cars.reverse();
+        for car in &mut self.cars {
+            (car.front, car.rear) = (car.rear.back(), car.front.back());
+            car.turned = !car.turned;
+        }
+        self.speed = -self.speed;
+    }
+
+    /// Cells below the whole train.
+    fn cells(&self, world: &World, out: &mut BTreeSet<Cell>) {
+        for car in &self.cars {
+            let (half, over) = size(car.kind);
+            let ways = [-over, 0.0, half * 0.5, half, half * 1.5, half * 2.0, half * 2.0 + over];
+            out.extend(ways.iter().filter_map(|w| car.rear.go(world, *w)).map(|s| s.cell));
+        }
+    }
+
+    fn mass(&self) -> f32 {
+        self.cars.iter().map(Car::mass).sum()
+    }
+
+    /// The outermost bogie on one side, looking outwards.
+    fn end(&self, head: bool) -> (Spot, u8) {
+        if head {
+            let car = &self.cars[0];
+            (car.front, car.kind)
+        } else {
+            let car = &self.cars[self.cars.len() - 1];
+            (car.rear.back(), car.kind)
+        }
+    }
+}
+
+fn gap(a: u8, b: u8) -> f32 {
+    size(a).1 + size(b).1 + COUPLING
+}
+
+impl Rails {
+    pub fn cells(&self, world: &World) -> BTreeSet<Cell> {
+        let mut out = BTreeSet::new();
+        self.trains.iter().for_each(|t| t.cells(world, &mut out));
+        out
+    }
+
+    fn count(&self) -> usize {
+        self.trains.iter().map(|t| t.cars.len()).sum()
+    }
+
+    /// Put a vehicle on the rail in `at`. Next to a train it is coupled on.
+    pub fn place(&mut self, world: &World, id: u32, kind: u8, at: Cell, look: V3) -> Result<(), Refusal> {
+        let middle = Spot::middle(world, at, look).filter(|_| self.count() < MOST).ok_or(Refusal::NoRails)?;
+        let (half, _) = size(kind);
+        let here = middle.point();
+        for train in &mut self.trains {
+            for head in [true, false] {
+                let (end, other) = train.end(head);
+                let near = end.go(world, gap(kind, other));
+                let Some((near, far)) = near.and_then(|n| Some((n, n.go(world, half * 2.0)?))) else { continue };
+                if length(sub(scale(add(near.point(), far.point()), 0.5), here)) > 1.6 {
+                    continue;
+                }
+                // Not into the train at the other side of a ring.
+                let mut own = BTreeSet::new();
+                train.cells(world, &mut own);
+                if own.contains(&far.cell) {
+                    continue;
+                }
+                let mut car = Car::new(id, kind, far, near.back().back());
+                if !head {
+                    (car.front, car.rear) = (near.back(), far.back());
+                }
+                car.turned = dot(car.front.ahead(), look) < 0.0;
+                if head { train.cars.insert(0, car) } else { train.cars.push(car) }
+                return Ok(());
+            }
+        }
+        // On a short track it moves away from the end.
+        let spots = [0.0, 0.3, -0.3, 0.6, -0.6].into_iter().find_map(|off| {
+            Some((middle.go(world, off + half)?, middle.go(world, off - half)?))
+        });
+        let (front, rear) = spots.ok_or(Refusal::NoRails)?;
+        let train = Train { cars: alloc::vec![Car::new(id, kind, front, rear)], ..Train::default() };
+        let mut cells = BTreeSet::new();
+        train.cells(world, &mut cells);
+        if cells.iter().any(|c| self.cells(world).contains(c)) {
+            return Err(Refusal::NoRails);
+        }
+        self.trains.push(train);
+        Ok(())
+    }
+
+    fn car(&mut self, id: u32) -> Option<&mut Car> {
+        self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.id == id)
+    }
+
+    /// Use a vehicle with something in the hand, of which there are `count`.
+    pub fn handle(&mut self, person: u32, id: u32, with: u8, count: u16) -> Use {
+        let aboard = self.riding(person).is_some();
+        let Some(car) = self.car(id) else { return Use::Nothing };
+        if car.kind == LOCO && with == block::COAL_ORE && count > 0 {
+            let n = count.min(SHOVEL / 4).min(BUNKER - car.coal.min(BUNKER));
+            if n > 0 {
+                car.coal += n;
+                return Use::Taken(with, n);
+            }
+        }
+        if car.kind == HOPPER {
+            let fits = block::is_collectible(with) && !block::is_vehicle(with) && count > 0;
+            let n = count.min(SHOVEL).min(LOAD - car.load.1);
+            if fits && n > 0 && (car.load.1 == 0 || car.load.0 == with) {
+                car.load = (with, car.load.1 + n);
+                return Use::Taken(with, n);
+            }
+            let n = car.load.1.min(SHOVEL);
+            car.load.1 -= n;
+            return if n > 0 { Use::Given(car.load.0, n) } else { Use::Nothing };
+        }
+        let free = seats(car.kind).iter().find(|s| car.riders.iter().all(|r| r.1 != **s));
+        match free.filter(|_| !aboard) {
+            Some(seat) => {
+                car.riders.push((person, *seat));
+                Use::Boarded
+            }
+            None => Use::Nothing,
+        }
+    }
+
+    /// Take a vehicle off the rails. Nobody may sit in it, and it has to stand.
+    pub fn take(&mut self, id: u32) -> Option<Vec<(u8, u16)>> {
+        let at = self.trains.iter().position(|t| t.speed.abs() < 0.5 && t.cars.iter().any(|c| c.id == id && c.riders.is_empty()))?;
+        let mut train = self.trains.swap_remove(at);
+        let place = train.cars.iter().position(|c| c.id == id)?;
+        let tail = train.cars.split_off(place + 1);
+        let goods = train.cars.pop()?.goods();
+        for cars in [train.cars, tail] {
+            if !cars.is_empty() {
+                self.trains.push(Train { cars, ..Train::default() });
+            }
+        }
+        Some(goods)
+    }
+
+    pub fn leave(&mut self, person: u32) {
+        for car in self.trains.iter_mut().flat_map(|t| &mut t.cars) {
+            if car.riders.first().is_some_and(|r| r.0 == person) {
+                car.wish = [0.0; 2];
+            }
+            car.riders.retain(|r| r.0 != person);
+        }
+    }
+
+    /// Vehicle and seat of somebody.
+    pub fn riding(&self, person: u32) -> Option<(u32, V3)> {
+        self.trains.iter().flat_map(|t| &t.cars).find_map(|c| {
+            c.riders.iter().find(|r| r.0 == person).map(|r| (c.id, r.1))
+        })
+    }
+
+    fn driven(&mut self, person: u32) -> Option<&mut Car> {
+        self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.kind == LOCO && c.riders.first().is_some_and(|r| r.0 == person))
+    }
+
+    pub fn steer(&mut self, person: u32, wish: [f32; 2]) {
+        if let Some(car) = self.driven(person) {
+            car.wish = wish;
+        }
+    }
+
+    pub fn call(&mut self, person: u32, call: Call) {
+        let Some(car) = self.driven(person) else { return };
+        if call == Call::Whistle {
+            car.whistle = 0.9;
+            return;
+        }
+        // Behind the engine, seen from its driver.
+        let id = car.id;
+        for t in 0..self.trains.len() {
+            let train = &mut self.trains[t];
+            let Some(at) = train.cars.iter().position(|c| c.id == id) else { continue };
+            let cut = if train.cars[at].turned { at } else { at + 1 };
+            if cut == 0 || cut == train.cars.len() {
+                return;
+            }
+            let (cars, speed) = (train.cars.split_off(cut), train.speed);
+            let place = cars[0].front.point();
+            self.trains.push(Train { cars, speed, hurt: 0.0 });
+            self.bumps.push(place);
+            return;
+        }
+    }
+
+    /// The vehicle somebody looks at, and how far it is.
+    pub fn in_view(&self, eye: V3, ray: V3, reach: f32) -> Option<(u32, f32)> {
+        (1..=(reach * 8.0) as i32).find_map(|i| {
+            let far = i as f32 / 8.0;
+            let p = add(eye, scale(ray, far));
+            let hit = self.seen.iter().find(|s| {
+                let d = sub(p, s.pos);
+                let [x, y, z] = s.turn.0.map(|axis| dot(d, axis));
+                let (half, over) = size(s.kind);
+                let high = if s.kind == HOPPER { 1.0 } else { 1.9 };
+                x.abs() < 0.48 && (0.05..high).contains(&y) && z.abs() < half + over
+            })?;
+            Some((hit.id, far))
+        })
+    }
+
+    /// Whoever stands before a moving train: its foremost point and speed.
+    pub fn dangers(&mut self) -> Vec<(V3, V3)> {
+        let mut out = Vec::new();
+        for t in &mut self.trains {
+            if t.hurt <= 0.0 && t.speed.abs() > 3.0 {
+                let (end, kind) = t.end(t.speed > 0.0);
+                let ahead = end.ahead();
+                out.push((add(end.point(), scale(ahead, size(kind).1)), scale(ahead, t.speed.abs())));
+            }
+        }
+        out
+    }
+
+    /// Somebody was hit there. The next blow comes a while later.
+    pub fn struck(&mut self, at: V3) {
+        for t in &mut self.trains {
+            if length(sub(t.end(t.speed > 0.0).0.point(), at)) < 1.5 {
+                t.hurt = 0.7;
+            }
+        }
+    }
+
+    /// Move all trains. Returns what fell off the rails and where.
+    pub fn step(&mut self, world: &mut World, here: impl Fn(u32) -> bool, dt: f32) -> Vec<(V3, Vec<(u8, u16)>)> {
+        self.bumps.clear();
+        self.beat += 1;
+        let look = self.beat % 32 == 0;
+        for t in &mut self.trains {
+            t.hurt -= dt;
+            for car in &mut t.cars {
+                if car.riders.iter().any(|r| !here(r.0)) {
+                    car.riders.retain(|r| here(r.0));
+                    car.wish = [0.0; 2];
+                }
+                car.whistle -= dt;
+            }
+            stoke(t, world, look, dt);
+        }
+        let lost = self.derail(world);
+        self.set_switches(world);
+        let mut i = 0;
+        while i < self.trains.len() {
+            self.run(world, i, dt);
+            i += 1;
+        }
+        self.trains.retain(|t| !t.cars.is_empty());
+        self.seen.clear();
+        for t in &self.trains {
+            self.seen.extend(t.cars.iter().map(|c| c.see(t.speed)));
+        }
+        lost
+    }
+
+    /// Vehicles without a rail below come off, the others stay.
+    fn derail(&mut self, world: &World) -> Vec<(V3, Vec<(u8, u16)>)> {
+        let mut lost = Vec::new();
+        let mut torn = Vec::new();
+        for t in &mut self.trains {
+            let mut kept: Vec<Vec<Car>> = alloc::vec![Vec::new()];
+            for mut car in core::mem::take(&mut t.cars) {
+                match (car.front.renewed(world), car.rear.renewed(world)) {
+                    (Some(front), Some(rear)) => {
+                        (car.front, car.rear) = (front, rear);
+                        kept.last_mut().unwrap().push(car);
+                    }
+                    _ => {
+                        lost.push((add(car.front.point(), [0.0, 0.5, 0.0]), car.goods()));
+                        kept.push(Vec::new());
+                    }
+                }
+            }
+            let mut parts = kept.into_iter().filter(|c| !c.is_empty());
+            t.cars = parts.next().unwrap_or_default();
+            torn.extend(parts.map(|cars| Train { cars, speed: t.speed, hurt: 0.0 }));
+        }
+        self.trains.extend(torn);
+        self.trains.retain(|t| !t.cars.is_empty());
+        lost
+    }
+
+    /// Drivers set the next switch before them. One that is run into from
+    /// a side it does not lead to gives way by itself.
+    fn set_switches(&mut self, world: &mut World) {
+        let mut todo: Vec<(Cell, usize, i32)> = Vec::new();
+        for t in &self.trains {
+            let driver = t.cars.iter().find(|c| c.kind == LOCO && c.wish[0] != 0.0);
+            let turn = driver.map_or(0, |c| {
+                let backwards = c.wish[0] < 0.0;
+                if backwards { -c.wish[1] as i32 } else { c.wish[1] as i32 }
+            });
+            let speed = if t.speed.abs() > 0.05 { t.speed } else { driver.map_or(0.0, |c| c.wish[0] * c.sign()) };
+            if speed == 0.0 {
+                continue;
+            }
+            let mut spot = t.end(speed > 0.0).0;
+            if turn != 0 {
+                for _ in 0..9 {
+                    let Some((cell, from)) = rail::beyond(world, spot.cell, spot.exit()) else { break };
+                    if rail::is_switch(world, cell) {
+                        todo.push((cell, rail::ends(rail::shape(world, cell).unwrap_or(0))[from].0, turn));
+                        break;
+                    }
+                    let Some(shape) = rail::shape(world, cell) else { break };
+                    spot = Spot { cell, shape, from, way: 0.0 };
+                }
+            }
+            let end = t.end(speed > 0.0).0;
+            let (d, high) = end.exit();
+            if end.left() < 0.4 && !high && rail::beyond(world, end.cell, (d, false)).is_none() {
+                let next = step(end.cell, AHEAD[d]);
+                if rail::shape(world, next).is_some_and(|s| s < 6) {
+                    todo.push((next, (d + 2) % 4, 0));
+                }
+            }
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let busy = self.cells(world);
+        for (cell, from, turn) in todo.into_iter().filter(|t| !busy.contains(&t.0)) {
+            if turn != 0 || rail::ends(rail::shape(world, cell).unwrap_or(0)).iter().all(|e| e.0 != from) {
+                rail::set(world, cell, from, turn);
+            }
+        }
+    }
+
+    fn run(&mut self, world: &World, i: usize, dt: f32) {
+        let t = &mut self.trains[i];
+        let mass = t.mass();
+        let (mut push, mut driven, mut slope, mut curve) = (0.0, false, 0.0, false);
+        for car in &t.cars {
+            if car.kind == LOCO && !car.riders.is_empty() {
+                driven = true;
+                push += car.wish[0] * car.sign() * 30.0 * (car.steam * 4.0).min(1.0);
+            }
+            slope += car.front.ahead()[1] * car.mass() / mass;
+            curve |= (2..6).contains(&car.front.shape) || (2..6).contains(&car.rear.shape);
+        }
+        let engine = t.cars.iter().any(|c| c.kind == LOCO);
+        let wish: f32 = t.cars.iter().map(|c| c.wish[0] * c.sign()).sum();
+        let force = push / mass * (1.0 - (t.speed * push.signum() / TOP_SPEED).clamp(0.0, 1.0));
+        t.speed += (force - slope * 5.0) * dt;
+        // Rolling, the brake of an engine without a driver, and against the way.
+        let mut hold = 0.35;
+        if engine && (!driven || wish == 0.0) {
+            hold = if driven { 1.6 } else { 6.0 };
+            // It does not roll away on a slope.
+            hold += slope.abs() * 5.0;
+        }
+        if wish * t.speed < 0.0 {
+            hold = 7.0;
+        }
+        if curve && t.speed.abs() > CURVE {
+            hold += 9.0;
+        }
+        t.speed -= t.speed.signum() * (hold * dt).min(t.speed.abs());
+        if t.speed.abs() < 0.002 {
+            t.speed = 0.0;
+            return;
+        }
+        let way = t.speed.clamp(-20.0, 20.0) * dt;
+        let head = way > 0.0;
+        let (end, kind) = t.end(head);
+        if self.meets(world, i, end, kind, way.abs()) {
+            return;
+        }
+        let t = &mut self.trains[i];
+        let [x, y, z] = end.go(world, way.abs() + 0.3).unwrap_or(end).cell;
+        let moved: Vec<Option<(Spot, Spot)>> = t.cars.iter().map(|c| c.moved(world, way)).collect();
+        let lead = if head { 0 } else { moved.len() - 1 };
+        if moved[lead].is_none() || world.is_solid(x, y + 1, z) {
+            if t.speed.abs() > 2.0 {
+                self.bumps.push(end.point());
+            }
+            t.speed = 0.0;
+            return;
+        }
+        // A gap in the track below the train tears it apart.
+        let torn = if head { moved.iter().position(Option::is_none) } else { moved.iter().rposition(Option::is_none).map(|n| n + 1) };
+        if let Some(n) = torn {
+            let (cars, speed) = (t.cars.split_off(n), t.speed);
+            self.trains.push(Train { cars, speed: if head { 0.0 } else { speed }, hurt: 0.0 });
+            if !head {
+                self.trains[i].speed = 0.0;
+            }
+            return;
+        }
+        for (car, spots) in t.cars.iter_mut().zip(moved.into_iter().flatten()) {
+            (car.front, car.rear) = spots;
+            car.roll = (car.roll + way * car.sign() / WHEEL).rem_euclid_turn();
+        }
+    }
+
+    /// Whether another vehicle is right before the end of a train. Ends of
+    /// trains are coupled when they touch.
+    fn meets(&mut self, world: &World, i: usize, end: Spot, kind: u8, way: f32) -> bool {
+        // Bogies of the others: train, whether outermost, at the head, kind.
+        let mut others: Vec<(usize, bool, bool, u8, V3)> = Vec::new();
+        for (j, t) in self.trains.iter().enumerate() {
+            let last = t.cars.len() - 1;
+            for (n, c) in t.cars.iter().enumerate() {
+                let own = j == i;
+                if length(sub(c.front.point(), end.point())) > 5.0 {
+                    continue;
+                }
+                others.push((j, n == 0 && !own, true, c.kind, c.front.point()));
+                others.push((j, n == last && !own, false, c.kind, c.rear.point()));
+            }
+        }
+        let found = (1..=8).find_map(|k| {
+            let far = k as f32 * 0.2;
+            let p = end.go(world, far)?.point();
+            let hit = others.iter().find(|o| length(sub(o.4, p)) < 0.13)?;
+            Some((*hit, far))
+        });
+        let Some(((j, outermost, at_head, other, _), far)) = found else { return false };
+        if far - 0.1 > gap(kind, other) + way {
+            return false;
+        }
+        if !outermost {
+            self.trains[i].speed = 0.0;
+            return true;
+        }
+        let head = self.trains[i].speed > 0.0;
+        // The other one looks the same way when its far end is the head.
+        if at_head == head {
+            self.trains[j].turn_round();
+        }
+        let mut other = core::mem::take(&mut self.trains[j]);
+        let own = &mut self.trains[i];
+        if (own.speed - other.speed).abs() > 0.6 {
+            self.bumps.push(end.point());
+        }
+        let (a, b) = (own.mass(), other.mass());
+        own.speed = (own.speed * a + other.speed * b) / (a + b);
+        if head {
+            other.cars.append(&mut own.cars);
+            own.cars = other.cars;
+        } else {
+            own.cars.append(&mut other.cars);
+        }
+        self.trains.swap_remove(j);
+        true
+    }
+}
+
+trait Angle {
+    fn rem_euclid_turn(self) -> f32;
+}
+
+impl Angle for f32 {
+    /// The same angle within one turn.
+    fn rem_euclid_turn(self) -> f32 {
+        const ROUND: f32 = core::f32::consts::TAU;
+        self - floor(self / ROUND) as f32 * ROUND
+    }
+}
+
+/// Fire, water and steam of the engines.
+fn stoke(t: &mut Train, world: &World, look: bool, dt: f32) {
+    for i in 0..t.cars.len() {
+        if t.cars[i].kind != LOCO {
+            continue;
+        }
+        if t.cars[i].coal == 0 {
+            // A wagon with coal in the train serves as tender.
+            if let Some(tender) = t.cars.iter_mut().find(|c| c.load.0 == block::COAL_ORE && c.load.1 > 0) {
+                tender.load.1 -= 1;
+                t.cars[i].coal = 1;
+            }
+        }
+        let car = &mut t.cars[i];
+        if car.riders.is_empty() {
+            // The fire is kept, nothing burns away.
+            continue;
+        }
+        if car.fire <= 0.0 && car.coal > 0 && car.water > 0.0 {
+            car.coal -= 1;
+            car.fire = PIECE;
+        }
+        let mut gain = -0.012;
+        if car.fire > 0.0 {
+            car.fire -= dt;
+            gain = if car.water > 0.0 { 0.085 } else { gain };
+        }
+        let work = car.wish[0].abs() * 0.045 + if car.whistle > 0.0 { 0.03 } else { 0.0 };
+        car.steam = (car.steam + (gain - work) * dt).clamp(0.0, 1.0);
+        car.water = (car.water - (0.0004 + car.wish[0].abs() * 0.0016) * dt).max(0.0);
+        if look && car.water < 0.98 && water_near(world, car.stands().0) {
+            car.water = (car.water + 0.09).min(1.0);
+        }
+    }
+}
+
+fn water_near(world: &World, at: V3) -> bool {
+    let [x, y, z] = cell(at);
+    (-3..=3).any(|dx| (-3..=3).any(|dz| (-3..=3).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WATER)))
+}

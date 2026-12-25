@@ -157,7 +157,7 @@ void main() {
     float facing = dot(n, uSunDir);
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
     // Leaves and grass let light through from behind.
-    float through = vSurface.y * (0.22 + 0.4 * max(-facing, 0.0));
+    float through = max(vSurface.y, 0.0) * (0.22 + 0.4 * max(-facing, 0.0));
     float lit = 1.0;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
         vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
@@ -196,6 +196,21 @@ void main() {
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
     vec3 color = albedo * light + uSunLight * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
+
+    // Polished things have a negative value here: lacquer up to a half, then
+    // bare metal. They mirror sky, horizon and ground.
+    if (vSurface.y < -0.05) {
+        float metal = clamp(-vSurface.y * 4.0 - 2.2, 0.0, 1.0);
+        float edge = 1.0 - max(-dot(ray, bumped), 0.0);
+        float rim = edge * edge * edge * edge;
+        vec3 mirror = ray - bumped * (2.0 * dot(ray, bumped));
+        float up = clamp(mirror.y * 5.0 + 0.5, 0.0, 1.0);
+        float line = 1.0 - clamp(abs(mirror.y - 0.12) * 4.0, 0.0, 1.0);
+        vec3 seen = mix(uBounce * 0.7, uSkyLight * (1.0 + line * 0.9), up) * min(vSurface.x, 1.0);
+        float glint = pow(max(dot(mirror, uSunDir), 0.001), mix(220.0, 60.0, metal)) * lit;
+        vec3 tone = mix(vec3(0.05 + rim * 0.75), albedo * 1.5 + rim * 0.3, metal);
+        color = color * (1.0 - metal * 0.72) + tone * (seen * 1.35 + uSunLight * glint * 5.0 + vec3(1.0, 0.46, 0.15) * warm * 1.2);
+    }
 
     // Haze gathers in low places and glows around the sun.
     float low = clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0);

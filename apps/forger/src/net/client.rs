@@ -56,6 +56,7 @@ pub struct Client {
     cubes: BTreeMap<u32, V3>,
     beasts: BTreeMap<u32, V3>,
     poses: BTreeMap<u32, (V3, Turn)>,
+    cars: BTreeMap<u32, (V3, Turn)>,
     /// Body and seat of the craft this player is on.
     pub ride: Option<(u32, V3)>,
     wish: [i8; 2],
@@ -76,6 +77,7 @@ impl Client {
             cubes: BTreeMap::new(),
             beasts: BTreeMap::new(),
             poses: BTreeMap::new(),
+            cars: BTreeMap::new(),
             ride: None,
             wish: [0; 2],
             begun: false,
@@ -198,6 +200,20 @@ impl Client {
                 self.ride = (body != 0).then_some((body, seat));
                 self.wish = [0; 2];
             }
+            ToGuest::Cars(list) => {
+                self.cars.clear();
+                let old = core::mem::take(&mut sim.rails.seen);
+                for car in list {
+                    let (goal, turn) = (car.seen.pos, unpacked(car.turn));
+                    let mut seen = car.seen;
+                    self.cars.insert(seen.id, (goal, turn));
+                    seen.turn = turn;
+                    if let Some(known) = old.iter().find(|o| o.id == seen.id) {
+                        (seen.pos, seen.turn, seen.roll) = (known.pos, known.turn, known.roll);
+                    }
+                    sim.rails.seen.push(seen);
+                }
+            }
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
@@ -245,6 +261,18 @@ impl Client {
                 }
                 b.turn.spin([0.0; 3]);
             }
+        }
+        for s in &mut sim.rails.seen {
+            if let Some(&(goal, turn)) = self.cars.get(&s.id) {
+                glide(&mut s.pos, goal);
+                for (axis, to) in s.turn.0.iter_mut().zip(turn.0) {
+                    *axis = add(*axis, scale(sub(to, *axis), k));
+                }
+                s.turn.spin([0.0; 3]);
+            }
+            let round = core::f32::consts::TAU;
+            s.roll += s.speed * dt / crate::physics::train::WHEEL;
+            s.roll -= floor(s.roll / round) as f32 * round;
         }
         sim.bodies.step_chips(&sim.world, dt);
         sim.bodies.bursts.clear();

@@ -371,6 +371,9 @@ pub fn draw_company(s: &crate::state::GameState) {
     if s.backpack {
         return;
     }
+    if let Some(engine) = crate::session::engine(s) {
+        draw_engine(s, engine);
+    }
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {
         shaded(c, 14, y, line);
@@ -383,6 +386,22 @@ pub fn draw_company(s: &crate::state::GameState) {
     if s.orders {
         draw_orders(s);
     }
+}
+
+/// What a driver has to know: speed, steam, water and coal.
+fn draw_engine(s: &crate::state::GameState, e: &crate::physics::train::Seen) {
+    let c = &s.canvas;
+    let (x, y) = (14, 40);
+    let p = Painter::new(c);
+    p.panel(x, y, BAR_W + 28, 132, 10, 0xB8242B32, 0xC4171C21);
+    c.draw_text(x + 14, y + 10, 0xFFFFFFFF, 1, 14, t("Steam engine"));
+    let speed = format!("{} km/h", (e.speed.abs() * 3.6 + 0.5) as i32);
+    let wide = libanyui_client::measure_text(&speed, 1, 14).0 as i32;
+    c.draw_text(x + 14 + BAR_W - wide, y + 10, 0xFFFFFFFF, 1, 14, &speed);
+    bar(c, x + 14, y + 48, t("Steam"), e.steam, 0xFFE9EDF0);
+    bar(c, x + 14, y + 78, t("Water"), e.water, 0xFF6CC8F0);
+    let coal = format!("{}: {}", t("Coal"), e.coal);
+    bar(c, x + 14, y + 108, &coal, e.coal as f32 / crate::physics::train::BUNKER as f32, ACCENT);
 }
 
 fn draw_orders(s: &crate::state::GameState) {

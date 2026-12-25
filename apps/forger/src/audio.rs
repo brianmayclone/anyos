@@ -41,6 +41,8 @@ pub struct Sound {
     known: Vec<(u32, i32, f32)>,
     /// Crafts in earshot.
     crafts: Vec<Heard>,
+    /// Vehicles on rails: number, way since the last blow and joint, whistle.
+    cars: Vec<(u32, f32, f32, bool)>,
     look_around: u32,
     water: f32,
     fire: f32,
@@ -86,6 +88,7 @@ impl Sound {
             owned: 0,
             known: Vec::new(),
             crafts: Vec::new(),
+            cars: Vec::new(),
             look_around: now,
             water: 0.0,
             fire: 0.0,
@@ -156,7 +159,7 @@ pub fn tick(s: &mut GameState) {
             listen(a, s, now, dt);
         } else {
             a.playing = false;
-            for (slot, noise) in [sounds::HULL, sounds::ROLL] {
+            for (slot, noise) in [sounds::HULL, sounds::ROLL, sounds::HISS] {
                 a.mixer.ambience(slot, noise, 0.0, 0.0);
             }
             s.sim.bodies.heard.clear();
@@ -203,7 +206,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         sky(a, s, now, dt);
     }
     if still {
-        for (slot, noise) in [sounds::HULL, sounds::ROLL] {
+        for (slot, noise) in [sounds::HULL, sounds::ROLL, sounds::HISS] {
             a.mixer.ambience(slot, noise, 0.0, 0.0);
         }
     }
@@ -348,10 +351,59 @@ fn crafts(a: &mut Sound, s: &GameState, begins: bool, dt: f32) {
             a.at(sounds::CAST_OFF, h.at, 0.6, 7.0);
         }
     }
+    let hiss = trains(a, s, &mut roll, dt);
+    let (slot, noise) = sounds::HISS;
+    a.mixer.ambience(slot, noise, hiss.0 * 0.12, hiss.1 * 0.7);
     let (slot, noise) = sounds::HULL;
     a.mixer.ambience(slot, noise, hull.0 * 0.5, hull.1 * 0.7);
     let (slot, noise) = sounds::ROLL;
     a.mixer.ambience(slot, noise, roll.0 * 0.9, roll.1 * 0.7);
+}
+
+/// Trains: blows with the turn of the wheels, joints of the track, whistles.
+/// Returns how loud steam hisses, and raises the noise of wheels in `roll`.
+fn trains(a: &mut Sound, s: &GameState, roll: &mut (f32, f32), dt: f32) -> (f32, f32) {
+    let before = core::mem::take(&mut a.cars);
+    let mut hiss = (0.0f32, 0.0f32);
+    for car in &s.sim.rails.seen {
+        let way = sub(car.pos, a.pos);
+        let far = length(way);
+        // A whistle carries far.
+        if far > EARSHOT * 3.0 {
+            continue;
+        }
+        let mut known = before.iter().find(|k| k.0 == car.id).copied().unwrap_or((car.id, 0.0, 0.0, false));
+        let speed = car.speed.abs();
+        known.1 += speed * dt;
+        known.2 += speed * dt;
+        let near = 1.0 / (1.0 + (far / 8.0) * (far / 8.0));
+        let side = dot(way, a.right) / far.max(1.0);
+        if car.kind == block::LOCO {
+            // Fast blows run into each other, every second one is left out.
+            if known.1 > if speed > 6.0 { 1.0 } else { 0.55 } {
+                known.1 = 0.0;
+                a.at(sounds::CHUFF, car.pos, if car.works { 0.85 } else { 0.22 }, 13.0);
+            }
+            if car.whistles && !known.3 {
+                a.at(sounds::WHISTLE, car.pos, 0.9, 42.0);
+            }
+            let loudness = car.steam * near * if speed < 1.0 { 1.0 } else { 0.4 };
+            if loudness > hiss.0 {
+                hiss = (loudness, side);
+            }
+        }
+        if known.2 > 4.0 {
+            known.2 -= 4.0;
+            a.at(sounds::CLACK, car.pos, 0.2 + (speed / 12.0).min(1.0) * 0.3, 8.0);
+        }
+        known.3 = car.whistles;
+        let loudness = (speed / 10.0).min(1.0) * near;
+        if loudness > roll.0 {
+            *roll = (loudness, side);
+        }
+        a.cars.push(known);
+    }
+    hiss
 }
 
 /// Blows on the block being mined.

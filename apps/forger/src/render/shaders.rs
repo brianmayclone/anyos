@@ -34,9 +34,9 @@ void main() {
                        dot(normal, sunDir));
     vPatch = aPosition.xz * 0.047 + aPosition.y * vec2(0.012, 0.017);
     float sunBack = max(dot(-normal, sunDir), 0.0);
-    float ambient = mix(0.28, 0.69, uSunBrightness) + aTranslucency * 0.10;
+    float ambient = mix(0.28, 0.69, uSunBrightness) + max(aTranslucency, 0.0) * 0.10;
     float sunTerm = mix(0.08, 0.61, uSunBrightness) * sunDiffuse;
-    float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * aTranslucency;
+    float transmit = mix(0.04, 0.42, uSunBrightness) * sunBack * max(aTranslucency, 0.0);
     float light = mix(aLight, 1.0, clamp((aTranslucency - 0.9) * 10.0, 0.0, 1.0));
     vLighting = clamp((ambient + sunTerm + transmit) * light, 0.12, 1.15);
     vDist = gl_Position.w;
@@ -448,5 +448,25 @@ void main() {
     float far = mix(abs(vDrop.x), length(vDrop.xy), uRound);
     float shape = clamp((1.0 - far) * 2.0, 0.0, 1.0);
     gl_FragColor = vec4(uColor.rgb, uColor.a * shape * open * vDrop.z);
+}
+";
+
+pub const VS_SMOKE: &str = "attribute vec3 aPosition;
+attribute vec4 aPuff;
+uniform mat4 uMVP;
+varying vec4 vPuff;
+void main() {
+    vPuff = aPuff;
+    gl_Position = uMVP * vec4(aPosition, 1.0);
+}
+";
+
+pub const FS_SMOKE: &str = "uniform vec3 uColor;
+varying vec4 vPuff;
+void main() {
+    float far = dot(vPuff.xy, vPuff.xy);
+    float soft = clamp(1.0 - far, 0.0, 1.0);
+    vec3 lit = uColor * vPuff.z * (1.0 + vPuff.y * 0.22);
+    gl_FragColor = vec4(lit, vPuff.w * soft * soft * (3.0 - 2.0 * soft));
 }
 ";

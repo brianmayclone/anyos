@@ -1,0 +1,253 @@
+//! Rails and trains, without a window.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use block::*;
+use math::*;
+use physics::craft::Refusal;
+use physics::rail::{self, ends, shape, Spot};
+use physics::train::{Call, Rails, Use};
+use physics::Cell;
+use world::World;
+
+const DT: f32 = 1.0 / 60.0;
+const ME: u32 = 1;
+const Y: i32 = 100;
+const NORTH: V3 = [0.0, 0.0, -1.0];
+const EAST: V3 = [1.0, 0.0, 0.0];
+
+struct Yard {
+    w: World,
+    r: Rails,
+    next: u32,
+}
+
+impl Yard {
+    fn new() -> Self {
+        let mut w = World::new(164);
+        w.ensure_chunks_around(0, 0, 4);
+        for x in -30..=30 {
+            for z in -40..=40 {
+                w.set_block(x, Y - 1, z, BEDROCK);
+                for y in Y..Y + 8 {
+                    w.set_block(x, y, z, AIR);
+                }
+            }
+        }
+        Self { w, r: Rails::default(), next: 100 }
+    }
+
+    fn rail(&mut self, c: Cell, look: V3) {
+        let busy = self.r.cells(&self.w);
+        rail::put(&mut self.w, c, look, &|c| busy.contains(&c));
+    }
+
+    fn line(&mut self, from: i32, to: i32) {
+        for z in (to..=from).rev() {
+            self.rail([0, Y, z], NORTH);
+        }
+    }
+
+    fn car(&mut self, kind: u8, at: Cell) -> Result<u32, Refusal> {
+        self.next += 1;
+        self.r.place(&self.w, self.next, kind, at, NORTH)?;
+        self.r.step(&mut self.w, |_| true, DT);
+        Ok(self.next)
+    }
+
+    /// An engine under steam with its driver.
+    fn engine(&mut self, at: Cell) -> u32 {
+        let id = self.car(LOCO, at).unwrap();
+        assert_eq!(self.r.handle(ME, id, COAL_ORE, 20), Use::Taken(COAL_ORE, 8));
+        assert_eq!(self.r.handle(ME, id, STONE, 1), Use::Boarded);
+        self.run(13.0, [0.0; 2]);
+        id
+    }
+
+    fn run(&mut self, seconds: f32, wish: [f32; 2]) {
+        self.r.steer(ME, wish);
+        for _ in 0..(seconds / DT) as usize {
+            self.r.step(&mut self.w, |id| id == ME, DT);
+            self.check();
+        }
+    }
+
+    /// Vehicles of a train keep their distance.
+    fn check(&self) {
+        for t in &self.r.trains {
+            for pair in t.cars.windows(2) {
+                let d = length(sub(pair[0].rear.point(), pair[1].front.point()));
+                assert!((0.45..1.75).contains(&d), "distance {d}");
+            }
+        }
+    }
+
+    fn pos(&self, id: u32) -> V3 {
+        self.r.seen.iter().find(|s| s.id == id).unwrap().pos
+    }
+}
+
+#[test]
+fn rails_join_and_bend() {
+    let mut y = Yard::new();
+    y.rail([0, Y, 0], NORTH);
+    y.rail([0, Y, -1], EAST);
+    assert_eq!(shape(&y.w, [0, Y, -1]), Some(0), "goes on");
+    y.rail([1, Y, -1], EAST);
+    assert_eq!(ends(shape(&y.w, [0, Y, -1]).unwrap()), [(1, false), (2, false)], "bends east");
+    assert_eq!(shape(&y.w, [1, Y, -1]), Some(1));
+    // Up a step: the lower one becomes a slope.
+    y.w.set_block(2, Y, -1, STONE);
+    y.w.set_block(3, Y, -1, STONE);
+    y.rail([2, Y + 1, -1], EAST);
+    assert_eq!(shape(&y.w, [1, Y, -1]), Some(7));
+    assert!(rail::beyond(&y.w, [1, Y, -1], (1, true)).is_some());
+    // A second track beside it stays on its own.
+    y.rail([5, Y, 5], NORTH);
+    y.rail([5, Y, 4], NORTH);
+    y.rail([5, Y, 3], NORTH);
+    y.rail([6, Y, 5], NORTH);
+    y.rail([6, Y, 4], NORTH);
+    assert_eq!(shape(&y.w, [6, Y, 4]), Some(0));
+    assert_eq!(shape(&y.w, [5, Y, 4]), Some(0));
+    // Every state is known to saves and guests, and is one material.
+    for s in 0..RAIL_SHAPES {
+        assert!(known(rail_cell(s)) && is_slim(rail_cell(s)));
+        assert_eq!(item(rail_cell(s)), RAIL);
+    }
+}
+
+#[test]
+fn the_way_is_smooth() {
+    let mut y = Yard::new();
+    for (c, look) in [([0, 0], NORTH), ([0, -1], NORTH), ([1, -1], EAST), ([1, -2], NORTH), ([1, -3], NORTH)] {
+        y.rail([c[0], Y, c[1]], look);
+    }
+    y.w.set_block(1, Y, -4, STONE);
+    y.w.set_block(1, Y, -5, STONE);
+    y.rail([1, Y + 1, -4], NORTH);
+    y.rail([1, Y + 1, -5], NORTH);
+    let start = Spot::middle(&y.w, [0, Y, 0], NORTH).unwrap();
+    let mut spot = start;
+    let mut steps = 0;
+    while let Some(next) = spot.go(&y.w, 0.1) {
+        let d = length(sub(next.point(), spot.point()));
+        assert!((0.07..0.101).contains(&d), "step {d} at {:?}", spot);
+        assert!(dot(next.ahead(), spot.ahead()) > 0.6, "{:?}", spot);
+        assert!(dot(normalize(sub(next.point(), spot.point())), spot.ahead()) > 0.65, "{:?}", spot);
+        spot = next;
+        steps += 1;
+    }
+    assert_eq!(spot.cell, [1, Y + 1, -5]);
+    let home = spot.go(&y.w, -0.1 * steps as f32).unwrap();
+    assert!(length(sub(home.point(), start.point())) < 0.01);
+}
+
+#[test]
+fn an_engine_needs_coal_and_pulls_its_train() {
+    let mut y = Yard::new();
+    y.line(20, -30);
+    assert_eq!(y.car(LOCO, [5, Y, 5]), Err(Refusal::NoRails));
+    let loco = y.car(LOCO, [0, Y, 10]).unwrap();
+    assert_eq!(y.r.handle(ME, loco, STONE, 1), Use::Boarded);
+    y.run(3.0, [1.0, 0.0]);
+    assert!(y.pos(loco)[2] > 10.0, "no coal, no steam");
+    assert_eq!(y.r.handle(ME, loco, COAL_ORE, 8), Use::Taken(COAL_ORE, 8));
+    let coach = y.car(COACH, [0, Y, 13]).unwrap();
+    let hopper = y.car(HOPPER, [0, Y, 16]).unwrap();
+    assert_eq!(y.r.trains.len(), 1, "coupled");
+    assert_eq!(y.r.handle(ME, hopper, STONE, 40), Use::Taken(STONE, 32));
+    y.run(12.0, [0.0; 2]);
+    y.run(4.0, [1.0, 0.0]);
+    let (a, b, c) = (y.pos(loco)[2], y.pos(coach)[2], y.pos(hopper)[2]);
+    assert!(a < 0.0 && a < b && b < c, "{a} {b} {c}");
+    assert!(y.r.trains[0].speed > 5.0, "{}", y.r.trains[0].speed);
+    // It stops at the end of the track.
+    y.run(8.0, [1.0, 0.0]);
+    assert_eq!(y.r.trains[0].speed, 0.0);
+    assert!(y.pos(loco)[2] > -30.0);
+    // Cut off, the engine goes back alone? No: it pushes them again.
+    y.r.call(ME, Call::Uncouple);
+    assert_eq!(y.r.trains.len(), 2);
+    y.run(2.0, [-1.0, 0.0]);
+    assert_eq!(y.r.trains.len(), 1);
+    // Goods come out again.
+    y.run(4.0, [0.0; 2]);
+    assert_eq!(y.r.handle(ME, hopper, WOOD_PLANKS, 3), Use::Given(STONE, 32));
+    assert!(y.r.take(loco).is_none(), "somebody drives");
+    y.r.leave(ME);
+    y.run(3.0, [0.0; 2]);
+    assert!(y.r.take(coach).is_some());
+    assert_eq!(y.r.trains.len(), 2);
+}
+
+#[test]
+fn a_ring_with_a_switch() {
+    let mut y = Yard::new();
+    // Round a square, counter-clockwise from the south-east corner.
+    let mut ring: Vec<([i32; 2], V3)> = Vec::new();
+    ring.extend((-9..=10).rev().map(|z| ([10, z], NORTH)));
+    ring.extend((-9..=10).rev().map(|x| ([x, -10], [-1.0, 0.0, 0.0])));
+    ring.extend((-10..=9).map(|z| ([-10, z], [0.0, 0.0, 1.0])));
+    ring.extend((-10..=9).map(|x| ([x, 10], EAST)));
+    for (c, look) in ring {
+        y.rail([c[0], Y, c[1]], look);
+    }
+    let start = Spot::middle(&y.w, [10, Y, 0], NORTH).unwrap();
+    assert!(start.go(&y.w, 200.0).is_none(), "more than 64 rails at once");
+    let round = (0..100).try_fold(start, |s, _| s.go(&y.w, 2.0));
+    assert!(round.is_some(), "closed");
+    // A branch north from the upper right corner.
+    for z in (-20..=-11).rev() {
+        y.rail([10, Y, z], NORTH);
+    }
+    assert!(rail::is_switch(&y.w, [10, Y, -10]));
+    let loco = y.engine([10, Y, 5]);
+    y.car(COACH, [10, Y, 8]).unwrap();
+    y.run(7.0, [1.0, 0.0]);
+    assert!(y.pos(loco)[0] < 9.0, "round the ring {:?}", y.pos(loco));
+    y.run(12.0, [1.0, 1.0]);
+    assert!(y.pos(loco)[2] < -13.0, "right at the switch {:?}", y.pos(loco));
+    // Back out of the branch: the switch gives way.
+    y.run(4.0, [-1.0, 0.0]);
+    assert!(y.pos(loco)[2] > -12.0, "{:?}", y.pos(loco));
+}
+
+#[test]
+fn a_train_climbs_and_loses_what_has_no_rail() {
+    let mut y = Yard::new();
+    for (z, up) in [(-6, 1), (-7, 2)] {
+        for z in -20..=z {
+            y.w.set_block(0, Y + up - 1, z, STONE);
+        }
+    }
+    y.line(12, -5);
+    y.rail([0, Y + 1, -6], NORTH);
+    for z in (-20..=-7).rev() {
+        y.rail([0, Y + 2, z], NORTH);
+    }
+    let loco = y.engine([0, Y, 4]);
+    let coach = y.car(COACH, [0, Y, 7]).unwrap();
+    y.run(6.0, [1.0, 0.0]);
+    assert!(y.pos(loco)[1] > Y as f32 + 2.0 && y.pos(coach)[1] > Y as f32 + 2.0, "{:?}", y.pos(loco));
+    let [x, up, z] = cell(y.pos(coach));
+    for dz in -1..=1 {
+        y.w.set_block(x, up, z + dz, AIR);
+    }
+    let lost = y.r.step(&mut y.w, |_| true, DT);
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].1, [(COACH, 1)]);
+    assert_eq!(y.r.seen.len(), 1);
+}

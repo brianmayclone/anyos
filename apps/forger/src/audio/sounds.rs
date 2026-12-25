@@ -73,7 +73,7 @@ pub fn material(id: u8) -> &'static Material {
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE => &WOOD,
         block::LEAVES | block::NEEDLES | block::CACTUS => &LEAVES,
         block::GLASS | block::LAMP => &GLASS,
-        block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
+        block::RAIL..=block::HOPPER | block::IRON_ORE | block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
         _ => &STONE,
     }
 }
@@ -83,6 +83,15 @@ pub const SNOWY: &[Layer] = SNOW.touch;
 pub const CREAK: &[Layer] = &[t(Triangle, 128.0, 176.0, 0.34, 0.16).swell(0.12).trembling(31.0, 0.16), t(Triangle, 262.0, 214.0, 0.2, 0.07).after(0.1).swell(0.06).trembling(43.0, 0.2)];
 pub const JOLT: &[Layer] = &[t(Triangle, 120.0, 72.0, 0.08, 0.5), n(200.0, 1300.0, 0.05, 0.7)];
 pub const CAST_OFF: &[Layer] = &[t(Triangle, 170.0, 110.0, 0.12, 0.6), n(250.0, 1500.0, 0.05, 0.9), t(Triangle, 230.0, 160.0, 0.09, 0.4).after(0.13)];
+/// One blow of a steam engine, its whistle, and a wheel over a joint.
+pub const CHUFF: &[Layer] = &[n(130.0, 1300.0, 0.13, 1.5).swell(0.012), n(900.0, 4200.0, 0.09, 0.4).swell(0.01), t(Sine, 105.0, 62.0, 0.09, 0.5)];
+pub const WHISTLE: &[Layer] = &[
+    t(Sine, 590.0, 622.0, 1.15, 0.4).swell(0.07).trembling(6.0, 0.012),
+    t(Triangle, 742.0, 784.0, 1.1, 0.2).swell(0.09).trembling(6.0, 0.012),
+    t(Sine, 884.0, 932.0, 1.05, 0.24).swell(0.1).trembling(6.0, 0.012),
+    n(1800.0, 6500.0, 1.1, 0.35).swell(0.05),
+];
+pub const CLACK: &[Layer] = &[n(500.0, 3200.0, 0.03, 0.9), t(Triangle, 330.0, 270.0, 0.06, 0.35), n(500.0, 3000.0, 0.03, 0.7).after(0.09)];
 pub const CLICK: &[Layer] = &[n(1200.0, 6000.0, 0.02, 0.5), t(Sine, 520.0, 380.0, 0.05, 0.25)];
 pub const SWITCH: &[Layer] = &[n(1500.0, 7000.0, 0.02, 1.3), t(Triangle, 340.0, 240.0, 0.05, 0.5), n(1500.0, 6000.0, 0.015, 0.8).after(0.05)];
 pub const PICK_UP: &[Layer] = &[t(Sine, 420.0, 880.0, 0.09, 0.28)];
@@ -152,4 +161,6 @@ pub const DEEP: (usize, Ambience) = (3, Ambience { band: (35.0, 150.0), waves: (
 /// Water along the hull, and wheels on the ground.
 pub const HULL: (usize, Ambience) = (5, Ambience { band: (300.0, 2600.0), waves: (0.7, 0.45) });
 pub const ROLL: (usize, Ambience) = (6, Ambience { band: (55.0, 420.0), waves: (2.3, 0.35) });
+/// Steam that escapes from an engine under pressure.
+pub const HISS: (usize, Ambience) = (7, Ambience { band: (2200.0, 9000.0), waves: (0.9, 0.3) });
 pub const FIRE: (usize, Ambience) = (4, Ambience { band: (140.0, 900.0), waves: (1.7, 0.5) });

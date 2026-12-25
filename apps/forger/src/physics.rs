@@ -9,6 +9,10 @@ pub mod blast;
 pub mod craft;
 #[path = "physics/flow.rs"]
 pub mod flow;
+#[path = "physics/rail.rs"]
+pub mod rail;
+#[path = "physics/train.rs"]
+pub mod train;
 #[path = "physics/structure.rs"]
 pub mod structure;
 

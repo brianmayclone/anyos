@@ -40,9 +40,14 @@ pub const WORKBENCH: u8 = 33;
 /// Turns what is built around it into a craft.
 pub const HELM: u8 = 34;
 pub const WHEEL: u8 = 35;
+pub const RAIL: u8 = 36;
+/// Vehicles run on rails and never fill a cell.
+pub const LOCO: u8 = 37;
+pub const COACH: u8 = 38;
+pub const HOPPER: u8 = 39;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 36;
+pub const BLOCK_COUNT: usize = 40;
 
 pub const CABLE_ON: u8 = 64;
 pub const SWITCH_ON: u8 = 65;
@@ -50,6 +55,9 @@ pub const SWITCH_ON: u8 = 65;
 pub const SWITCH_LIVE: u8 = 66;
 pub const LAMP_ON: u8 = 67;
 pub const CHARGE_LIT: u8 = 68;
+/// Rails lie in ten shapes, see `physics::rail`.
+const RAILS: u8 = 72;
+pub const RAIL_SHAPES: u8 = 10;
 /// Gates: kind, direction and output, see `gate_cell`.
 const GATES: u8 = 128;
 const GATES_END: u8 = GATES + 32;
@@ -69,6 +77,19 @@ pub fn turned(id: u8, quarters: u8) -> u8 {
     gate(id).map_or(id, |(kind, direction, on)| gate_cell(kind, direction + quarters, on))
 }
 
+/// Shape of the rail in a cell.
+pub fn rail(id: u8) -> Option<u8> {
+    id.checked_sub(RAILS).filter(|n| *n < RAIL_SHAPES)
+}
+
+pub fn rail_cell(shape: u8) -> u8 {
+    RAILS + shape % RAIL_SHAPES
+}
+
+pub fn is_vehicle(id: u8) -> bool {
+    matches!(id, LOCO | COACH | HOPPER)
+}
+
 /// The material a cell is made of.
 pub fn item(id: u8) -> u8 {
     match id {
@@ -76,18 +97,19 @@ pub fn item(id: u8) -> u8 {
         SWITCH_ON | SWITCH_LIVE => SWITCH,
         LAMP_ON => LAMP,
         CHARGE_LIT => CHARGE,
+        id if rail(id).is_some() => RAIL,
         _ => gate(id).map_or(id, |(kind, ..)| kind),
     }
 }
 
 /// Whether a cell can hold this.
 pub fn known(id: u8) -> bool {
-    (id as usize) < BLOCK_COUNT || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END)
+    (id as usize) < BLOCK_COUNT || rail(id).is_some() || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END)
 }
 
 /// Small things on the ground that nobody bumps into.
 pub fn is_slim(id: u8) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | GATE_AND..=GATE_NOT)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT)
 }
 
 pub fn is_leaves(id: u8) -> bool {
@@ -154,6 +176,10 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Crafting bench",
     "Helm",
     "Wheel",
+    "Rail",
+    "Steam engine",
+    "Carriage",
+    "Goods wagon",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -195,8 +221,8 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL => MaterialKind::Wood,
-        IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL => MaterialKind::Wood,
+        LOCO | COACH | HOPPER | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -249,6 +275,10 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         WORKBENCH => (0.62, 0.44, 0.26),
         HELM => (0.55, 0.38, 0.22),
         WHEEL => (0.30, 0.24, 0.20),
+        RAIL => (0.42, 0.38, 0.35),
+        LOCO => (0.12, 0.27, 0.20),
+        COACH => (0.46, 0.13, 0.12),
+        HOPPER => (0.30, 0.32, 0.35),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

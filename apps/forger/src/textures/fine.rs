@@ -301,6 +301,11 @@ fn structure(id: u8, u: f32, v: f32) -> (f32, f32) {
             let f = fibres(u, v, 420);
             (f * 15.0, f * 0.8)
         }
+        block::COACH => {
+            let f = fibres(v, u, 470);
+            (f * 7.0, f * 0.4)
+        }
+        block::RAIL | block::HOPPER => (grain * 4.0, grain * 0.2),
         block::WORKBENCH => {
             let f = fibres(v, u, 430);
             (f * 15.0, f * 0.8)

@@ -75,6 +75,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
     crate::menu::look_for_games(s, now);
     s.renderer.movers.vertices.clear();
+    s.renderer.smoke.clear();
     // Around the village next to where players begin.
     let world = &s.sim.world;
     let village = (world.land > 0).then(|| crate::land::near(world.seed, world.start.0, world.start.1)).flatten();
@@ -228,12 +229,33 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
     }
 }
 
+/// A place behind the own vehicle, before any wall.
+fn look_from_outside(s: &crate::state::GameState) -> [f32; 3] {
+    use crate::math::{add, scale, sin_cos};
+    let (x, y, z) = s.player.eye_position();
+    let (up, level) = sin_cos(-s.player.pitch);
+    let (side, ahead) = sin_cos(s.player.yaw);
+    let back = scale([side * level, up, -ahead * level], -1.0);
+    let from = [x, y + 0.9, z];
+    let free = (1..=32).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| {
+        let [x, y, z] = p.map(player::floor);
+        !s.sim.world.is_solid(x, y, z) && !s.sim.world.is_solid(x, player::floor(p[1] - 0.3), z)
+    });
+    free.last().unwrap_or(from)
+}
+
 fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let (x, y, z) = s.player.position();
     let mut others = s.session.others();
     // Nobody wants to look into a head that stands in the same place.
     others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
-    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, now);
+    if s.outside {
+        let (id, name) = (crate::session::own(s), alloc::string::String::new());
+        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0 });
+    }
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, now);
+    let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
+    s.renderer.smoke.step(&s.sim.rails.seen, [x, y, z], wind, now);
 }
 
 fn run_ingame_tick(s: &mut crate::state::GameState) {
@@ -250,6 +272,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.phases.mark(10);
 
     let (ex, ey, ez) = s.player.eye_position();
+    s.outside &= s.player.seat.is_some();
     let ray_hit = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
     sync_selected_block(&s.inventory, &mut s.player);
@@ -257,6 +280,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         demo.play(s, now);
         s.demo = Some(demo);
     }
+    let [ex, ey, ez] = if s.outside { look_from_outside(s) } else { [ex, ey, ez] };
+    s.renderer.movers.eye = [ex, ey, ez];
     show_movers(s, now);
     show_weather(s, [ex, ey, ez], now);
     let tremble = s.shake * s.shake * 0.035;
@@ -353,7 +378,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             mining_block,
             s.backpack,
             &s.vitals,
-            s.mouse_captured,
+            s.mouse_captured || s.demo.is_some(),
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,

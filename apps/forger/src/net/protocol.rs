@@ -8,13 +8,14 @@ use alloc::vec::Vec;
 use crate::block;
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
+use crate::physics::train::{Call, Seen, MOST};
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Species};
 use crate::math::V3;
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 4;
+pub const VERSION: u16 = 5;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -51,6 +52,11 @@ pub enum ToServer {
     Steer([i8; 2]),
     /// Speak to somebody of a village.
     Talk(u32),
+    /// Use a vehicle on rails with something in the hand, or take it apart.
+    Handle { car: u32, with: u8 },
+    Unrail(u32),
+    /// Whistle or uncouple.
+    Call(Call),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +124,15 @@ pub enum ToGuest {
     /// Body and seat of the craft this guest is on, body 0 is none.
     Ride { body: u32, seat: V3 },
     Cannot(Refusal),
+    /// Everything on rails nearby.
+    Cars(Vec<Car>),
+}
+
+/// A vehicle with its attitude packed. The wheels turn by themselves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Car {
+    pub turn: [i8; 6],
+    pub seen: Seen,
 }
 
 /// Writes one frame.
@@ -255,6 +270,9 @@ impl ToServer {
             Self::Join { body, on } => Out::new(14).u32(*body).cell(*on).done(),
             Self::Leave => Out::new(15).done(),
             Self::Steer([a, b]) => Out::new(16).u8((a + 1) as u8).u8((b + 1) as u8).done(),
+            Self::Handle { car, with } => Out::new(17).u32(*car).u8(*with).done(),
+            Self::Unrail(car) => Out::new(18).u32(*car).done(),
+            Self::Call(call) => Out::new(19).u8(*call as u8).done(),
         }
     }
 
@@ -286,6 +304,9 @@ impl ToServer {
                 let mut axis = || r.u8().filter(|v| *v < 3).map(|v| v as i8 - 1);
                 Self::Steer([axis()?, axis()?])
             }
+            17 => Self::Handle { car: r.u32()?, with: r.block()? },
+            18 => Self::Unrail(r.u32()?),
+            19 => Self::Call(Call::from_u8(r.u8()?)?),
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -366,6 +387,16 @@ impl ToGuest {
             Self::Weather { season, kind, wet, snow } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).done(),
             Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
             Self::Cannot(why) => Out::new(20).u8(*why as u8).done(),
+            Self::Cars(list) => {
+                let mut o = Out::new(21);
+                o.u16(list.len().min(MOST) as u16);
+                for Car { turn, seen: s } in list.iter().take(MOST) {
+                    let flags = s.burns as u8 | (s.whistles as u8) << 1 | (s.works as u8) << 2;
+                    o.u32(s.id).u8(s.kind).v3(s.pos).turn(*turn).f32(s.speed).u8(s.coal);
+                    o.u8((s.water * 255.0) as u8).u8((s.steam * 255.0) as u8).u8(flags).u8(s.load.0).u16(s.load.1);
+                }
+                o.done()
+            }
             Self::Speech(s) => {
                 let Favour { want, give } = s.favour;
                 Out::new(18).u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1).done()
@@ -437,6 +468,14 @@ impl ToGuest {
             }
             19 => Self::Ride { body: r.u32()?, seat: r.place()? },
             20 => Self::Cannot(Refusal::from_u8(r.u8()?)?),
+            21 => Self::Cars(r.list(34, |r| {
+                let (id, kind) = (r.u32()?, r.block().filter(|k| block::is_vehicle(*k))?);
+                let (pos, turn, speed) = (r.place()?, r.turn()?, r.f32()?.clamp(-20.0, 20.0));
+                let (coal, water, steam) = (r.u8()?, r.u8()? as f32 / 255.0, r.u8()? as f32 / 255.0);
+                let (flags, load) = (r.u8()?, (r.block()?, r.u16()?));
+                let [burns, whistles, works] = [0, 1, 2].map(|bit| flags >> bit & 1 == 1);
+                Some(Car { turn, seen: Seen { id, kind, pos, turn: crate::math::Turn::NONE, speed, roll: 0.0, coal, water, steam, burns, whistles, works, load } })
+            }).filter(|l| l.len() <= MOST)?),
             18 => {
                 let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
                 let thanks = r.flag()?;

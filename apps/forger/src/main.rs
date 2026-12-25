@@ -72,7 +72,7 @@ fn place_targeted_block(s: &mut GameState) {
     if session::speak(s) {
         return;
     }
-    if session::join_craft(s) {
+    if session::join_craft(s) || session::handle(s) {
         return;
     }
     let (ex, ey, ez) = s.player.eye_position();
@@ -80,7 +80,9 @@ fn place_targeted_block(s: &mut GameState) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
             return;
         }
-        session::put(s, [hit.prev_x, hit.prev_y, hit.prev_z]);
+        let vehicle = s.inventory.selected_block().is_some_and(block::is_vehicle);
+        let rail = block::item(s.sim.world.get_block(hit.x, hit.y, hit.z)) == block::RAIL;
+        session::put(s, if vehicle && rail { [hit.x, hit.y, hit.z] } else { [hit.prev_x, hit.prev_y, hit.prev_z] });
         game::sync_selected_block(&s.inventory, &mut s.player);
     }
 }
@@ -133,6 +135,9 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
             s.player.clear_keys();
             s.chat = Some(String::new());
         }
+        Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
+        Some('v' | 'V') if s.player.seat.is_some() => s.outside = !s.outside,
+        Some('x' | 'X') if session::engine(s).is_some() => session::call(s, physics::train::Call::Uncouple),
         Some('h' | 'H') => match session::helper(s) {
             Some(_) => s.orders = true,
             None => session::call_helper(s),
@@ -258,6 +263,7 @@ fn main() {
             inventory: Inventory::new(),
             fps_log,
             fps_frame_count: 0,
+            outside: false,
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             upscale_buffer: vec![0u32; (canvas_w * canvas_h) as usize],
@@ -307,6 +313,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--cart") {
                 s.demo = Some(demo::ride::cart(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--train") {
+                s.demo = Some(demo::rails::train(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--pond") {
                 s.demo = Some(demo::pond(s));
@@ -505,7 +514,7 @@ fn main() {
             return;
         }
         match button {
-            1 if session::hit(s) => {}
+            1 if session::hit(s) || session::unrail(s) => {}
             1 => {
                 s.mining_active = true;
                 game::reset_mining(s);

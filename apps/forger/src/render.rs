@@ -69,6 +69,10 @@ mod phases;
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/smoke.rs"]
+mod smoke;
+#[path = "render/trains.rs"]
+mod trains;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/figures.rs"]
@@ -110,6 +114,7 @@ pub struct Renderer {
     u_rich: [i32; 10],
     pub weather: Weather,
     fall: fall::Fall,
+    pub smoke: smoke::Smoke,
     /// Only with the high quality picture.
     far: Option<far::Far>,
     shore: Option<shore::Shore>,
@@ -530,6 +535,7 @@ impl Renderer {
             u_rich,
             weather: Weather::new(1),
             fall: fall::Fall::new(rich),
+            smoke: smoke::Smoke::new(),
             far: rich.then(far::Far::new),
             shore: rich.then(shore::Shore::new),
             wide: false,
@@ -1035,6 +1041,11 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_normal as u32);
         gl::disable_vertex_attrib_array(self.a_translucency as u32);
         self.phases.mark(5);
+        let air = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.25 + 0.012) } else { sun.sky_horizon.map(|c| c * 0.95) };
+        // Clouds of smoke keep some grey in a red evening.
+        let grey = (air[0] + air[1] + air[2]) / 3.0;
+        let air = air.map(|c| c * 0.4 + grey * 0.6);
+        self.smoke.draw(&mvp, [cam_x, cam_y, cam_z], right, up, air);
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.
             let color = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.2 + 0.012) } else { sun.sky_horizon };

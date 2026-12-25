@@ -310,8 +310,8 @@ pub extern "C" fn drv_set_blend(enable: u32, src_factor: u32, dst_factor: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_set_depth_test(enable: u32, func: u32) {
     let s = state();
-    push_cmd(&mut s.cmd, CMD_SETRENDERSTATE, &[s.context_id, SVGA3D_RS_ZENABLE, enable]);
-    push_cmd(&mut s.cmd, CMD_SETRENDERSTATE, &[s.context_id, SVGA3D_RS_ZWRITEENABLE, enable]);
+    push_cmd(&mut s.cmd, CMD_SETRENDERSTATE, &[s.context_id, SVGA3D_RS_ZENABLE, (enable != 0) as u32]);
+    push_cmd(&mut s.cmd, CMD_SETRENDERSTATE, &[s.context_id, SVGA3D_RS_ZWRITEENABLE, (enable == 1) as u32]);
     if enable != 0 {
         push_cmd(&mut s.cmd, CMD_SETRENDERSTATE, &[s.context_id, SVGA3D_RS_ZFUNC, func]);
     }

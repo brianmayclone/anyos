@@ -865,8 +865,8 @@ pub extern "C" fn drv_set_depth_test(enable: u32, func: u32) {
     s.cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_DSA, 5);
     s.cmd.push(new_handle);
     if enable != 0 {
-        // S0: depth_enabled=1, writemask=1, func
-        let s0 = 1 | (1 << 1) | (func << 2);
+        // S0: depth_enabled=1, writemask unless the mode is 2, func
+        let s0 = 1 | (((enable != 2) as u32) << 1) | (func << 2);
         s.cmd.push(s0);
     } else {
         s.cmd.push(0);

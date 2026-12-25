@@ -478,11 +478,7 @@ pub extern "C" fn glEnable(cap: GLenum) {
     match cap {
         GL_DEPTH_TEST => {
             c.depth_test = true;
-            if unsafe { USE_HW_BACKEND } {
-                if let Some(drv) = drv_loader::drv() {
-                    (drv.drv_set_depth_test)(1, gl_func_to_pipe(c.depth_func));
-                }
-            }
+            sync_gpu_depth(c);
         }
         GL_BLEND => {
             if !c.blend {
@@ -503,11 +499,7 @@ pub extern "C" fn glDisable(cap: GLenum) {
     match cap {
         GL_DEPTH_TEST => {
             c.depth_test = false;
-            if unsafe { USE_HW_BACKEND } {
-                if let Some(drv) = drv_loader::drv() {
-                    (drv.drv_set_depth_test)(0, 0);
-                }
-            }
+            sync_gpu_depth(c);
         }
         GL_BLEND => {
             if c.blend {
@@ -548,9 +540,21 @@ pub extern "C" fn glBlendFuncSeparate(
 pub extern "C" fn glDepthFunc(func: GLenum) {
     let c = ctx();
     c.depth_func = func;
-    if c.depth_test && unsafe { USE_HW_BACKEND } {
-        if let Some(drv) = drv_loader::drv() {
-            (drv.drv_set_depth_test)(1, gl_func_to_pipe(func));
+    if c.depth_test {
+        sync_gpu_depth(c);
+    }
+}
+
+/// Tell the driver how depth is tested. Mode 1 also writes it, mode 2 only
+/// tests; drivers that know no mode 2 take it for 1.
+fn sync_gpu_depth(c: &GlContext) {
+    if !unsafe { USE_HW_BACKEND } {
+        return;
+    }
+    if let Some(drv) = drv_loader::drv() {
+        match (c.depth_test, c.depth_mask) {
+            (false, _) => (drv.drv_set_depth_test)(0, 0),
+            (true, writes) => (drv.drv_set_depth_test)(if writes { 1 } else { 2 }, gl_func_to_pipe(c.depth_func)),
         }
     }
 }
@@ -558,7 +562,12 @@ pub extern "C" fn glDepthFunc(func: GLenum) {
 /// Enable/disable writing to the depth buffer.
 #[no_mangle]
 pub extern "C" fn glDepthMask(flag: GLboolean) {
-    ctx().depth_mask = flag != 0;
+    let c = ctx();
+    let changed = c.depth_mask != (flag != 0);
+    c.depth_mask = flag != 0;
+    if changed && c.depth_test {
+        sync_gpu_depth(c);
+    }
 }
 
 /// Set face culling mode.

@@ -246,3 +246,8 @@ and swapping, `forger_net` the same for guests of a server.
 sails it in bends for twenty seconds and gets off. `forger_craft` covers rafts
 and carts: floating, steering, climbing a block, mooring and what is refused.
 `forger_net` lets two guests ride together.
+
+`--showcase --train` lays a ring of rails with a hill and a siding around a
+lake, stokes a steam engine and drives it round, first from the cab, then seen
+from outside. `forger_train` covers laying, slopes, switches, coupling, coal and
+derailing, `forger_net` a guest who drives and another one who rides along.

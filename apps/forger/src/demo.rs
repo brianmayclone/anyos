@@ -3,6 +3,7 @@
 use crate::block;
 use crate::state::GameState;
 
+pub mod rails;
 pub mod ride;
 
 /// A tower and a tree in front of the player that come down one after the
@@ -30,6 +31,7 @@ enum Scene {
     Talk,
     Craft(ride::Cruise),
     Passenger,
+    Train(rails::Trip),
 }
 
 /// Where to stand and what to look at.
@@ -150,6 +152,12 @@ impl Demo {
         )
     }
 
+    /// Vehicles with their places and goods.
+    fn vehicles(s: &GameState) -> alloc::string::String {
+        let all = s.sim.rails.trains.iter().flat_map(|t| &t.cars).map(|c| alloc::format!("{}:{:?}:{}:{:?} ", c.kind, c.front.cell, c.coal, c.load));
+        all.collect()
+    }
+
     fn check_reload(s: &mut GameState) {
         let Some(summary) = crate::save::create_world("Reload", s.sim.world.seed, s.vitals.survival) else {
             anyos_std::println!("[forger/reload] cannot create a world");
@@ -158,9 +166,10 @@ impl Demo {
         s.current_world_id = summary.id.clone();
         s.current_world_name = summary.name;
         crate::save_if_needed(s);
-        let before = Self::sums(s);
+        let (before, trains) = (Self::sums(s), Self::vehicles(s));
         crate::menu::open_world(s, &summary.id);
         let after = Self::sums(s);
+        anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
     }
 
@@ -219,6 +228,7 @@ impl Demo {
             Scene::Tour(_) => return self.travel(s, second),
             Scene::Talk => return self.converse(s, second),
             Scene::Craft(cruise) => return self.cruise(s, now, cruise),
+            Scene::Train(trip) => return self.travel_by_train(s, now, trip),
             Scene::Passenger => return self.go_aboard(s, second),
             Scene::Collapse => {}
         }

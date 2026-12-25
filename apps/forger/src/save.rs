@@ -11,6 +11,8 @@ use crate::weather::Kind;
 use crate::life::village::Address;
 use crate::life::Order;
 use crate::math::V3;
+use crate::physics::rail::Spot;
+use crate::physics::train::{Car, Train};
 use crate::net::server::Absent;
 use core::fmt::Write;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
@@ -43,6 +45,7 @@ pub struct WorldSnapshot {
     pub inventory_hotbar: [u8; HOTBAR_SLOTS],
     pub inventory_selected_slot: usize,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
+    pub trains: Vec<Train>,
     /// Guests of earlier games and what they own.
     pub guests: Vec<Absent>,
     pub helper: Option<HelperSnapshot>,
@@ -204,6 +207,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         inventory_hotbar: inventory.hotbar_snapshot(),
         inventory_selected_slot: 0,
         modifications: BTreeMap::new(),
+        trains: Vec::new(),
         guests: Vec::new(),
         weather: None,
         helper: None,
@@ -359,6 +363,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             .unwrap_or(0)
             .min((HOTBAR_SLOTS - 1) as u64) as usize,
         modifications,
+        trains: read_trains(&root["trains"]),
     })
 }
 
@@ -413,6 +418,8 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
 
     root.set("blocks", pack(&snapshot.modifications).into());
 
+    root.set("trains", write_trains(&snapshot.trains));
+
     let mut guests = Value::new_array();
     for guest in &snapshot.guests {
         let mut item = Value::new_object();
@@ -456,6 +463,74 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         root.to_json_string_pretty().as_bytes(),
     )
     .is_ok()
+}
+
+fn write_trains(trains: &[Train]) -> Value {
+    let mut all = Value::new_array();
+    for train in trains {
+        let mut cars = Value::new_array();
+        for car in &train.cars {
+            let mut item = Value::new_object();
+            for (k, n) in [("kind", car.kind as u32), ("coal", car.coal as u32), ("goods", car.load.0 as u32), ("count", car.load.1 as u32)] {
+                item.set(k, n.into());
+            }
+            for (k, n) in [("fire", car.fire), ("water", car.water), ("steam", car.steam)] {
+                item.set(k, (n as f64).into());
+            }
+            item.set("turned", car.turned.into());
+            for (k, spot) in [("front", car.front), ("rear", car.rear)] {
+                let mut at = Value::new_object();
+                for (k, n) in [("x", spot.cell[0]), ("y", spot.cell[1]), ("z", spot.cell[2]), ("shape", spot.shape as i32), ("from", spot.from as i32)] {
+                    at.set(k, (n as i64).into());
+                }
+                at.set("way", (spot.way as f64).into());
+                item.set(k, at);
+            }
+            cars.push(item);
+        }
+        all.push(cars);
+    }
+    all
+}
+
+fn read_trains(all: &Value) -> Vec<Train> {
+    let mut number = 1 << 30;
+    let mut trains = Vec::new();
+    for list in all.as_array().into_iter().flatten() {
+        let mut train = Train::default();
+        for item in list.as_array().into_iter().flatten() {
+            let whole = |k: &str| item[k].as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
+            let part = |k: &str| item[k].as_f64().unwrap_or(0.0) as f32;
+            let spot = |k: &str| {
+                let at = &item[k];
+                let n = |k: &str| at[k].as_i64().unwrap_or(0) as i32;
+                Spot {
+                    cell: [n("x"), n("y"), n("z")],
+                    shape: n("shape").clamp(0, block::RAIL_SHAPES as i32 - 1) as u8,
+                    from: n("from").clamp(0, 1) as usize,
+                    way: (at["way"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.4),
+                }
+            };
+            let kind = whole("kind").min(255) as u8;
+            if !block::is_vehicle(kind) {
+                continue;
+            }
+            number += 1;
+            let mut car = Car::new(number, kind, spot("front"), spot("rear"));
+            car.turned = item["turned"].as_bool().unwrap_or(false);
+            car.coal = whole("coal");
+            (car.fire, car.water, car.steam) = (part("fire").clamp(0.0, 60.0), part("water").clamp(0.0, 1.0), part("steam").clamp(0.0, 1.0));
+            let goods = whole("goods").min(255) as u8;
+            if block::is_collectible(goods) {
+                car.load = (goods, whole("count"));
+            }
+            train.cars.push(car);
+        }
+        if !train.cars.is_empty() {
+            trains.push(train);
+        }
+    }
+    trains
 }
 
 fn save_world_index(items: &[WorldSummary]) {

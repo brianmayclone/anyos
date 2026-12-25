@@ -76,6 +76,8 @@ pub struct GameState {
     pub fps_log: bool,
     pub fps_frame_count: u32,
     pub fps_last_ms: u32,
+    /// The own vehicle is seen from outside.
+    pub outside: bool,
     pub fps_display: u32,
     pub upscale_buffer: Vec<u32>,
     pub clock: crate::survival::Clock,
@@ -137,6 +139,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     if let Some(weather) = snapshot.weather {
         weather.restore(&mut s.sim.weather);
     }
+    s.sim.rails.trains = snapshot.trains;
     s.absent = snapshot.guests;
     if let Some(old) = snapshot.helper {
         let helper = s.sim.life.add(crate::life::Species::Helper, old.pos);
@@ -238,6 +241,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         inventory_hotbar: s.inventory.hotbar_snapshot(),
         inventory_selected_slot: s.inventory.selected_slot(),
         modifications: s.sim.moored(),
+        trains: s.sim.rails.trains.clone(),
         guests: match &s.session {
             Session::Host { server, .. } => crate::net::alone::everybody(server),
             _ => s.absent.clone(),

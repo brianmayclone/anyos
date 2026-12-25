@@ -10,6 +10,7 @@ use crate::life::Creature;
 use crate::math::*;
 use crate::mesh::{self, FLOATS_PER_VERTEX};
 use crate::physics::bodies::{Bodies, Body, Kind};
+use crate::physics::train::Seen;
 use crate::textures::{self, Face};
 use crate::world::World;
 
@@ -26,6 +27,8 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 #[derive(Default)]
 pub struct Movers {
     pub vertices: Vec<f32>,
+    /// Where the picture is taken from.
+    pub eye: V3,
     /// Meshes of falling trees in their old place, by number of the body.
     trees: BTreeMap<u32, Vec<f32>>,
 }
@@ -37,7 +40,7 @@ fn tile(id: u8, part: f32) -> [f32; 4] {
 }
 
 impl Movers {
-    fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
+    pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
         self.vertices.extend_from_slice(&[p[0], p[1], p[2], uv[0], uv[1], light, n[0], n[1], n[2], through]);
     }
 
@@ -63,13 +66,16 @@ impl Movers {
         }
     }
 
-    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], now: u32) {
+    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], cars: &[Seen], now: u32) {
         self.vertices.clear();
         for c in creatures {
             self.creature(c);
         }
         for p in people {
             self.person(p);
+        }
+        for car in cars {
+            self.vehicle(car);
         }
         self.trees.retain(|id, _| bodies.bodies.iter().any(|b| b.id == *id));
         for body in &bodies.bodies {
