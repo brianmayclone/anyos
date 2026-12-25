@@ -25,6 +25,9 @@ fn large_limit() -> usize {
     (physical::total_frames() / 2).max((512 << 20) / PAGE)
 }
 
+#[cfg(feature = "kunit")]
+pub(super) fn large_pages() -> usize { LARGE_PAGES.load(Ordering::Acquire) }
+
 /// Whether there is room for one more large object of this size.
 pub(crate) fn large_fits(size: u64) -> bool {
     let count = size.div_ceil(PAGE as u64);
@@ -92,7 +95,7 @@ impl Object {
         LARGE_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
             used.checked_add(count).filter(|&n| n <= large_limit())
         }).map_err(|_| FsError::NoSpace)?;
-        self.charged_pages = count;
+        self.charged_pages += count;
         Ok(())
     }
 
@@ -152,6 +155,11 @@ impl Object {
             for frame in frames.drain(count..) {
                 virtual_mem::release_shared_frame(frame);
             }
+            let spare = self.charged_pages.saturating_sub(count);
+            if spare != 0 {
+                self.charged_pages -= spare;
+                LARGE_PAGES.fetch_sub(spare, Ordering::Release);
+            }
             let tail = size as usize % PAGE;
             if tail != 0 {
                 let ptr = physmap::phys_to_virt(frames[count-1]).ok_or(FsError::IoError)?;
@@ -161,12 +169,17 @@ impl Object {
         Ok(())
     }
 
-    /// Provide zeroed frames for everything before end.
+    /// Provide zeroed frames for everything before end. Graphics drivers keep
+    /// all their memory in one file. Above MAX_SHM_BYTES it counts towards the
+    /// limit of large objects.
     pub(crate) fn occupy(&mut self, end: u64) -> Result<(), FsError> {
         let count = usize::try_from(end).map_err(|_| FsError::NoSpace)?.div_ceil(PAGE);
-        let frames = &mut self.frames;
-        if count > frames.len() {
-            if end > MAX_SHM_BYTES { return Err(FsError::NoSpace); }
+        if count > self.frames.len() {
+            if end > MAX_SHM_BYTES {
+                if end > MAX_SPARSE_BYTES { return Err(FsError::NoSpace); }
+                self.charge(count.saturating_sub(self.charged_pages))?;
+            }
+            let frames = &mut self.frames;
             let previous = frames.len();
             let extra = count - previous;
             // Keep at least 16 MiB for page tables and process exit.

@@ -22,6 +22,8 @@ pub(crate) mod mapped_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod readable_test;
 #[cfg(feature = "kunit")]
+pub(crate) mod shm_test;
+#[cfg(feature = "kunit")]
 pub(crate) mod enter_test;
 pub(crate) mod file_bind;
 pub(crate) mod links;

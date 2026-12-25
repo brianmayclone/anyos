@@ -35,6 +35,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::fs::vfs::mapped_test::test,
         },
         TestCase {
+            name: "large_anonymous_file",
+            run: crate::fs::vfs::shm_test::test,
+        },
+        TestCase {
             name: "links_have_rights_of_target",
             run: crate::fs::vfs::readable_test::test,
         },
