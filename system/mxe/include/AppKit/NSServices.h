@@ -34,6 +34,7 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) { NSTrackingMouseEnteredAn
 - (instancetype)animator;
 @end
 @interface NSWindow (NSPlaces)
+@property (readonly) BOOL worksWhenModal;
 @property (readonly, copy) NSString *frameAutosaveName;
 @property (readonly, copy) NSString *stringWithSavedFrame; - (void)setFrameFromString:(NSString *)s; - (BOOL)setFrameAutosaveName:(NSString *)n; - (BOOL)setFrameUsingName:(NSString *)n; - (void)saveFrameUsingName:(NSString *)n;
 @property (strong, nullable) NSViewController *contentViewController;

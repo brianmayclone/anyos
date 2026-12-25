@@ -19,6 +19,7 @@ static NSWindow *key_window;
 @end
 
 @implementation NSWindow
+- (BOOL)worksWhenModal { return NO; } // a panel may say otherwise
 - (NSMenu *)menu { return [NSApp mainMenu]; } - (void)setMenu:(NSMenu *)m { }
 // The desktop draws the title above everything the program draws, also when the content is to
 // reach below the title: then the whole frame is content, and the title is no part of it.
