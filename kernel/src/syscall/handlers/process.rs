@@ -1419,7 +1419,7 @@ pub(crate) fn sys_fork_scoped(
     } else {
         snap.priority
     };
-    let child_tid = scheduler::spawn_blocked(fork_child_trampoline, child_priority, parent_name);
+    let child_tid = scheduler::spawn_blocked_fork(fork_child_trampoline, child_priority, parent_name);
     if child_tid == 0 {
         crate::memory::vma::destroy_process(child_pd);
         crate::memory::virtual_mem::destroy_user_page_directory(child_pd);
@@ -1615,7 +1615,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     } else {
         snap.priority
     };
-    let child_tid = scheduler::spawn_blocked(fork_child_trampoline, child_priority, parent_name);
+    let child_tid = scheduler::spawn_blocked_fork(fork_child_trampoline, child_priority, parent_name);
     if child_tid == 0 {
         crate::memory::vma::destroy_process(child_pd);
         crate::memory::virtual_mem::destroy_user_page_directory(child_pd);

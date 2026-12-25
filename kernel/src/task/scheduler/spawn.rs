@@ -1,6 +1,8 @@
 //! Thread creation: spawn, spawn_blocked, create_thread_in_current_process.
 
-use super::{alloc_thread_box, clamp_priority, get_cpu_id, SCHEDULER};
+use super::{
+    alloc_thread_box, clamp_priority, get_cpu_id, reap_terminated_threads, sleep_until, ThreadBox, SCHEDULER,
+};
 use crate::fs::fd_table::{FdKind, FdTable};
 use crate::task::thread::{Thread, ThreadState, WorkerStart};
 
@@ -29,6 +31,32 @@ extern "C" {
     fn kernel_thread_start();
 }
 
+/// Build a thread. The stacks of ended ones stay for a moment and are freed by
+/// a thread that has to wait for a processor like any other. If programs start
+/// others in quick succession, all memory can lie there. So clean up and try
+/// again for a short time before the start fails.
+fn build_thread(
+    build: fn(extern "C" fn(), u8, &str) -> Option<Thread>,
+    entry: extern "C" fn(),
+    priority: u8,
+    name: &str,
+) -> Option<ThreadBox> {
+    for _ in 0..30 {
+        if let Some(thread) = build(entry, priority, name).and_then(alloc_thread_box) {
+            return Some(thread);
+        }
+        let ended = SCHEDULER.lock().as_ref()
+            .is_some_and(|s| s.threads.iter().any(|t| t.state == ThreadState::Terminated));
+        if !ended || !crate::arch::hal::interrupts_enabled() {
+            return None;
+        }
+        let now = crate::arch::hal::timer_current_ticks();
+        sleep_until(now.wrapping_add((crate::arch::hal::timer_frequency_hz() as u32 / 100).max(1)));
+        reap_terminated_threads();
+    }
+    None
+}
+
 fn spawn_kernel(
     entry: extern "C" fn(),
     priority: u8,
@@ -41,7 +69,7 @@ fn spawn_kernel(
         // comes from the task::Thread slab cache, keeping scheduler metadata
         // isolated from the general heap.
         #[allow(unused_mut)]
-        let mut thread = match build(entry, priority, name).and_then(alloc_thread_box) {
+        let mut thread = match build_thread(build, entry, priority, name) {
             Some(thread) => thread,
             None => return 0,
         };
@@ -73,18 +101,36 @@ pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
     spawn_blocked_inner(entry, priority, name, WorkerStart::Normal, false)
 }
 
+/// The same for the child of a fork. Its program is loaded already and runs the
+/// same system calls as further threads, so their smaller stack is enough.
+/// Shells and build tools start and end many of these in a short time.
+pub(crate) fn spawn_blocked_fork(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
+    spawn_blocked_with(entry, priority, name, WorkerStart::Normal, false, Thread::new_worker)
+}
+
 /// The same for the first thread of a Windows program.
 pub(crate) fn spawn_blocked_windows(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
     spawn_blocked_inner(entry, priority, name, WorkerStart::Normal, true)
 }
 
 fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: WorkerStart, windows: bool) -> u32 {
+    let build = if start == WorkerStart::Normal { Thread::new } else { Thread::new_worker };
+    spawn_blocked_with(entry, priority, name, start, windows, build)
+}
+
+fn spawn_blocked_with(
+    entry: extern "C" fn(),
+    priority: u8,
+    name: &str,
+    start: WorkerStart,
+    windows: bool,
+    build: fn(extern "C" fn(), u8, &str) -> Option<Thread>,
+) -> u32 {
     let priority = clamp_priority(priority, name);
     let tid = {
         // Allocate the Thread object BEFORE acquiring SCHEDULER — same
         // reasoning as spawn().
-        let build = if start == WorkerStart::Normal { Thread::new } else { Thread::new_worker };
-        let mut thread = match build(entry, priority, name).and_then(alloc_thread_box) {
+        let mut thread = match build_thread(build, entry, priority, name) {
             Some(thread) => thread,
             None => return 0,
         };
