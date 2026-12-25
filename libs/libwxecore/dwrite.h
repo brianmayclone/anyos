@@ -18,8 +18,10 @@ typedef struct {
     unsigned align, paragraph, wrap, reading, flow;
     DwTrim trim;
     Object *sign, *embedded;
+    Object *collection; // of the application, NULL for the system collection
     DwInlineMetrics inline_metrics;
     DwRange span;
+    struct DwStyled *styles; // typography of text ranges
     unsigned line_mode;
     float line, baseline;
     unsigned family_len, locale_len;
@@ -68,14 +70,15 @@ static unsigned dw_len(const uint16_t *s) {
     while (n < 32768 && s[n]) ++n;
     return n;
 }
-static Hr dw_create_format(Object *factory, const uint16_t *family, void *collection, unsigned weight,
+// Any collection is valid, also one implemented by the program. Text layouts
+// draw a family that the system does not have with the system face.
+static Hr dw_create_format(Object *factory, const uint16_t *family, Object *collection, unsigned weight,
                            unsigned style, unsigned stretch, float size, const uint16_t *locale, DwFormat **out) {
     (void)factory;
     if (!out) return POINTER;
     *out = NULL;
     if (!family || !locale || !*family || weight < 1 || weight > 999 || style > 2 || stretch > 9 ||
         !(size > 0 && size <= 16384)) return BAD_ARG;
-    if (collection && collection != &dw_fonts) return dw_unsupported();
     unsigned n = dw_len(family), m = dw_len(locale);
     if (n == 32768 || m == 32768) return BAD_ARG;
     DwFormat *f = create(NULL, dw_format, sizeof *f + (n + m + 2) * sizeof(uint16_t));
@@ -87,6 +90,8 @@ static Hr dw_create_format(Object *factory, const uint16_t *family, void *collec
     f->tab = size * 4;
     f->family_len = n;
     f->locale_len = m;
+    if (collection) dw_add(collection);
+    f->collection = collection;
     for (unsigned i = 0; i <= n; ++i) f->names[i] = family[i];
     for (unsigned i = 0; i <= m; ++i) f->names[n + 1 + i] = locale[i];
     *out = f;
@@ -119,11 +124,14 @@ static Hr dw_set_tab(DwFormat *f, float v) {
     f->tab = v;
     return 0;
 }
+#include "dwrite_typography.h"
 static unsigned dw_format_release(DwFormat *f) {
     unsigned left = __atomic_sub_fetch(&f->base.refs, 1, __ATOMIC_ACQ_REL);
     if (left) return left;
     if (f->embedded) ((unsigned (*)(Object *))f->embedded->methods[2])(f->embedded);
     if (f->sign) ((unsigned (*)(Object *))f->sign->methods[2])(f->sign);
+    if (f->collection) dw_drop(f->collection);
+    dw_free_styles(f->styles);
     HeapFree(GetProcessHeap(), 0, f);
     return 0;
 }
@@ -171,10 +179,16 @@ static Hr dw_family(DwFormat *f, uint16_t *out, unsigned cap) {
 static Hr dw_locale(DwFormat *f, uint16_t *out, unsigned cap) {
     return dw_name(f->names + f->family_len + 1, f->locale_len, out, cap);
 }
+static Hr dw_format_fonts(DwFormat *f, Object **out) {
+    if (!out) return POINTER;
+    *out = f->collection ? f->collection : &dw_fonts;
+    dw_add(*out);
+    return 0;
+}
 #define DW_FORMAT_METHODS \
     dw_query, retain, dw_format_release, dw_set_align, dw_set_paragraph, dw_set_wrap, dw_set_reading, \
     dw_set_flow, dw_set_tab, dw_set_trim, dw_set_line, dw_get_align, dw_get_paragraph, dw_get_wrap, \
-    dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_fonts_collection, \
+    dw_get_reading, dw_get_flow, dw_get_tab, dw_get_trim, dw_get_line, dw_format_fonts, \
     dw_get_family_len, dw_family, dw_get_weight, dw_get_style, dw_get_stretch, dw_get_size, \
     dw_get_locale_len, dw_locale
 static const void *const dw_format[] = { DW_FORMAT_METHODS };
@@ -276,7 +290,7 @@ static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
     dw_file_by_path, dw_reference, dw_font_face,
     dw_default_params, dw_monitor_params, dw_custom_params, dw_add_file, dw_remove_file,
-    dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, dw_create_numbers, dw_glyph_analysis,
+    dw_create_format, dw_create_typography, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, dw_create_numbers, dw_glyph_analysis,
     // Factory1, Factory2 and Factory3 append methods to the base ABI. Overloads
     // are in reverse order: the font face reference by file comes before the path.
     dw_eudc_fonts, dw_custom_params1,

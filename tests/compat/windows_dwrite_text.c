@@ -270,6 +270,175 @@ static unsigned test_file_face(D2Object *f, D2Object *installed) {
     return HeapFree(GetProcessHeap(), 0, copy) ? 0 : 55;
 }
 #include "windows_dwrite_color.h"
+// A format keeps the font collection of the program, and so does its layout.
+static unsigned collection_refs = 1;
+static unsigned collection_add(D2Object *o) { (void)o; return ++collection_refs; }
+static unsigned collection_drop(D2Object *o) { (void)o; return --collection_refs; }
+static unsigned test_collection(D2Object *f) {
+    static void *methods[] = {0, collection_add, collection_drop};
+    static D2Object own = {methods};
+    static const uint16_t family[] = L"Segoe UI Semibold", locale[] = L"en-us";
+    D2Object *format, *layout, *fonts, *system;
+#define FORMAT(collection) D2_FN(f, 15, unsigned, const uint16_t *, D2Object *, unsigned, unsigned, unsigned, \
+        float, const uint16_t *, D2Object **)(f, family, collection, 600, 0, 5, 12.f, locale, &format)
+    if (FORMAT(&own) || collection_refs != 2) return 90;
+    if (D2_FN(format, 19, unsigned, D2Object **)(format, &fonts) || fonts != &own || collection_refs != 3) return 91;
+    D2_DROP(fonts);
+    if (D2_FN(f, 18, unsigned, const uint16_t *, unsigned, D2Object *, float, float, D2Object **)
+            (f, family, 5, format, 100, 20, &layout) || collection_refs != 3) return 92;
+    D2_DROP(format);
+    if (D2_FN(layout, 19, unsigned, D2Object **)(layout, &fonts) || fonts != &own || collection_refs != 3) return 93;
+    D2_DROP(fonts);
+    D2_DROP(layout);
+    if (collection_refs != 1) return 94;
+    // Without a collection the format uses the one of the system.
+    if (FORMAT(NULL) || D2_FN(format, 19, unsigned, D2Object **)(format, &fonts) ||
+        D2_FN(f, 3, unsigned, D2Object **, int)(f, &system, 0) || fonts != system) return 95;
+#undef FORMAT
+    D2_DROP(system);
+    D2_DROP(fonts);
+    D2_DROP(format);
+    return 0;
+}
+// IDWriteGdiInterop between LOGFONTW, fonts and faces.
+typedef struct { int size[4], weight; uint8_t style[8]; uint16_t name[32]; } LogFont;
+static unsigned test_logfont(D2Object *f, D2Object *face) {
+    static const uint16_t *const known[] = {L"Segoe UI", L"Segoe UI Semibold", L"inter"};
+    D2Object *gdi, *font, *made;
+    LogFont lf, back;
+    int installed = 0;
+    if (D2_FN(f, 17, unsigned, D2Object **)(f, &gdi)) return 100;
+    for (unsigned k = 0; k < 3; k++) {
+        memset(&lf, 0, sizeof lf);
+        lf.size[0] = -14;
+        lf.weight = 600;
+        for (unsigned i = 0; known[k][i]; i++) lf.name[i] = known[k][i];
+        font = made = NULL;
+        if (D2_FN(gdi, 3, unsigned, const LogFont *, D2Object **)(gdi, &lf, &font) || !font ||
+            D2_FN(font, 13, unsigned, D2Object **)(font, &made) || made != face) return 101 + k;
+        D2_DROP(made);
+        memset(&back, 0x5a, sizeof back);
+        if (D2_FN(gdi, 4, unsigned, D2Object *, LogFont *, int *)(gdi, font, &back, &installed) || !installed ||
+            back.size[0] || back.weight != 400 || back.style[3] != 1 || back.name[0] != 'I' || back.name[5]) return 104;
+        D2_DROP(font);
+    }
+    memset(&back, 0x5a, sizeof back);
+    if (D2_FN(gdi, 5, unsigned, D2Object *, LogFont *)(gdi, face, &back) ||
+        back.weight != 400 || back.name[0] != 'I' || back.name[5]) return 105;
+    // A name without a terminator and a family that is not installed.
+    for (unsigned i = 0; i < 32; i++) lf.name[i] = 'x';
+    if (D2_FN(gdi, 3, unsigned, const LogFont *, D2Object **)(gdi, &lf, &font) != 0x88985002 || font ||
+        D2_FN(gdi, 3, unsigned, const LogFont *, D2Object **)(gdi, NULL, &font) != 0x80070057) return 106;
+    // IDWriteGdiInterop1
+    static const unsigned id1[] = {0x4556be70,0x4f703abd,0x1742be90,0x15f5a680};
+    D2Object *gdi1, *set, *match, *collection;
+    unsigned sign[6];
+    if (D2_QUERY(gdi, id1, &gdi1)) return 107;
+    if (D2_FN(gdi1, 8, unsigned, const LogFont *, D2Object *, D2Object **)(gdi1, &lf, NULL, &font) != 0x88985002) return 108;
+    memset(lf.name, 0, sizeof lf.name);
+    for (unsigned i = 0; known[1][i]; i++) lf.name[i] = known[1][i];
+    if (D2_FN(f, 3, unsigned, D2Object **, int)(f, &collection, 0)) return 109;
+    for (unsigned k = 0; k < 2; k++) {
+        if (D2_FN(gdi1, 8, unsigned, const LogFont *, D2Object *, D2Object **)(gdi1, &lf, k ? collection : NULL, &font)) return 109;
+        for (unsigned slot = 9; slot < 11; slot++) {
+            memset(sign, 0, sizeof sign);
+            if (D2_FN(gdi1, slot, unsigned, D2Object *, unsigned *)(gdi1, k ? font : face, sign) ||
+                sign[0] != 0xe0000aff || sign[4] != 0x19f) return 110;
+        }
+        D2_DROP(font);
+    }
+    D2_DROP(collection);
+    if (D2_FN(f, 35, unsigned, D2Object **)(f, &set) ||
+        D2_FN(gdi1, 11, unsigned, const LogFont *, D2Object *, D2Object **)(gdi1, &lf, set, &match) ||
+        D2_FN(match, 3, unsigned)(match) != 1) return 111;
+    D2_DROP(match);
+    lf.name[0] = 'x';
+    if (D2_FN(gdi1, 11, unsigned, const LogFont *, D2Object *, D2Object **)(gdi1, &lf, set, &match) ||
+        D2_FN(match, 3, unsigned)(match)) return 112;
+    D2_DROP(match);
+    D2_DROP(set);
+    D2_DROP(gdi1);
+    D2_DROP(gdi);
+    return 0;
+}
+// IDWriteFont1 to 3 answer like the face of the font.
+static unsigned test_font3(D2Object *f, D2Object *face) {
+    static const unsigned id1[] = {0xacd16696,0x4f5d8c14,0x3ffe7e87,0x3827d3c1};
+    static const unsigned id3[] = {0x29748ed6,0x4a6a8c9c,0x12d90bbe,0x448953e8};
+    D2Object *fonts, *family, *base, *font, *other, *reference;
+    int16_t a[24], b[24];
+    uint8_t panose[2][10];
+    unsigned ranges[2], count = 0, more = 0;
+    if (D2_FN(f, 3, unsigned, D2Object **, int)(f, &fonts, 0) ||
+        D2_FN(fonts, 4, unsigned, unsigned, D2Object **)(fonts, 0, &family) ||
+        D2_FN(family, 7, unsigned, unsigned, unsigned, unsigned, D2Object **)(family, 600, 5, 0, &base)) return 130;
+    if (D2_QUERY(base, id1, &font)) return 131;
+    D2_DROP(font);
+    if (D2_QUERY(base, id3, &font)) return 132;
+    memset(a, 0, sizeof a);
+    memset(b, 0, sizeof b);
+    D2_FN(font, 14, void, int16_t *)(font, a);
+    D2_FN(face, 18, void, int16_t *)(face, b);
+    for (unsigned i = 0; i < 24; i++) if (a[i] != b[i]) return 133;
+    if (a[0] != 2048) return 133;
+    D2_FN(font, 15, void, uint8_t *)(font, panose[0]);
+    D2_FN(face, 36, void, uint8_t *)(face, panose[1]);
+    for (unsigned i = 0; i < 10; i++) if (panose[0][i] != panose[1][i]) return 134;
+    if (D2_FN(font, 16, unsigned, unsigned, unsigned *, unsigned *)(font, 1, ranges, &count) != 0x8007007a ||
+        D2_FN(face, 21, unsigned, unsigned, unsigned *, unsigned *)(face, 0, NULL, &more) != 0x8007007a ||
+        count < 2 || count != more) return 135;
+    if (D2_FN(font, 17, int)(font) || D2_FN(font, 18, int)(font)) return 136;
+    if (D2_FN(font, 19, unsigned, D2Object **)(font, &other)) return 137;
+    D2_DROP(other);
+    if (!D2_FN(font, 20, int, D2Object *)(font, base) || D2_FN(font, 20, int, D2Object *)(font, NULL)) return 138;
+    if (D2_FN(font, 21, unsigned, D2Object **)(font, &reference)) return 139;
+    D2_DROP(reference);
+    if (!D2_FN(font, 22, int, unsigned)(font, 'A') || D2_FN(font, 22, int, unsigned)(font, 0x10ffff) ||
+        D2_FN(font, 23, unsigned)(font) != 2) return 140;
+    D2_DROP(font);
+    D2_DROP(base);
+    D2_DROP(family);
+    D2_DROP(fonts);
+    return 0;
+}
+typedef struct { unsigned tag, value; } Feature;
+typedef struct { unsigned first, length; } Range;
+// Typography belongs to ranges, which later calls divide or replace.
+static unsigned test_typography(D2Object *f) {
+    D2Object *format, *layout, *a, *b, *got;
+    Feature read;
+    Range where;
+    if (D2_FN(f, 16, unsigned, D2Object **)(f, &a) || D2_FN(f, 16, unsigned, D2Object **)(f, &b)) return 120;
+    for (unsigned i = 0; i < 6; i++)
+        if (D2_FN(a, 3, unsigned, Feature)(a, (Feature){0x6e72656b + i, i})) return 121; // "kern"
+    if (D2_FN(a, 4, unsigned)(a) != 6 || D2_FN(b, 4, unsigned)(b) ||
+        D2_FN(a, 5, unsigned, unsigned, Feature *)(a, 5, &read) || read.tag != 0x6e72656b + 5 || read.value != 5 ||
+        D2_FN(a, 5, unsigned, unsigned, Feature *)(a, 6, &read) != 0x80070057) return 122;
+    if (D2_FN(f, 15, unsigned, const uint16_t *, D2Object *, unsigned, unsigned, unsigned, float, const uint16_t *, D2Object **)
+            (f, u"Segoe UI", NULL, 400, 0, 5, 14, u"en-us", &format) ||
+        D2_FN(f, 18, unsigned, const uint16_t *, unsigned, D2Object *, float, float, D2Object **)
+            (f, u"0123456789", 10, format, 200, 50, &layout)) return 123;
+    D2_DROP(format);
+    if (D2_FN(layout, 55, unsigned, unsigned, D2Object **, Range *)(layout, 3, &got, &where) || got ||
+        where.first || where.length != UINT32_MAX) return 124;
+    if (D2_FN(layout, 40, unsigned, D2Object *, Range)(layout, a, (Range){0, 10}) ||
+        D2_FN(layout, 40, unsigned, D2Object *, Range)(layout, b, (Range){2, 3}) ||
+        D2_FN(layout, 40, unsigned, D2Object *, Range)(layout, NULL, (Range){7, UINT32_MAX})) return 125;
+    D2_DROP(a);
+    D2_DROP(b);
+    static const Range ranges[] = {{0, 2}, {2, 3}, {5, 2}, {7, UINT32_MAX - 7}};
+    static const uint8_t at[] = {0, 0, 1, 1, 1, 2, 2, 3, 3, 3};
+    for (unsigned i = 0; i < 10; i++) {
+        const Range *r = ranges + at[i];
+        if (D2_FN(layout, 55, unsigned, unsigned, D2Object **, Range *)(layout, i, &got, &where) ||
+            where.first != r->first || where.length != r->length || !got != (at[i] == 3)) return 126;
+        if (!got) continue;
+        if (D2_FN(got, 4, unsigned)(got) != (at[i] == 1 ? 0u : 6u)) return 127;
+        D2_DROP(got);
+    }
+    D2_DROP(layout);
+    return 0;
+}
 void mainCRTStartup(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
@@ -288,5 +457,9 @@ void mainCRTStartup(void) {
     if (!status) status = test_glyphs(a, face);
     if (!status) status = test_file_face(f, face);
     if (!status) status = test_color_font(f, face);
+    if (!status) status = test_collection(f);
+    if (!status) status = test_logfont(f, face);
+    if (!status) status = test_font3(f, face);
+    if (!status) status = test_typography(f);
     ExitProcess(status);
 }

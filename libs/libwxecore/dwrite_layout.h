@@ -31,7 +31,9 @@ static Hr dw_gdi_layout(Object *factory, const uint16_t *text, unsigned n, DwFor
     for (unsigned i = 0; i < base; ++i) l->names[i] = f->names[i];
     for (unsigned i = 0; i < n; ++i) l->names[base + i] = text[i];
     if (l->sign) ((unsigned (*)(Object *))l->sign->methods[1])(l->sign);
+    if (l->collection) dw_add(l->collection);
     l->embedded = NULL; // The source format does not supply text ranges.
+    l->styles = NULL;
     l->width = width;
     l->height = height;
     l->length = n;
@@ -364,9 +366,9 @@ static Hr dw_clusters(DwFormat *l, DwCluster *out, unsigned cap, unsigned *count
 #define DW_X DW_NO(4)
 static const void *const dw_layout[] = {
     DW_FORMAT_METHODS, dw_width, dw_height,
-    DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_set_inline, DW_X, DW_X,
+    DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_set_inline, dw_set_typography, DW_X,
     dw_get_width, dw_get_height,
-    DW_X, DW_X, DW_NO(5), DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_get_inline, DW_X, DW_X, DW_NO(5),
+    DW_X, DW_X, DW_NO(5), DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_get_inline, dw_get_typography, DW_X, DW_NO(5),
     DW_NO(5), dw_lines, dw_metrics, DW_NO(2), dw_clusters, dw_min_width, DW_NO(6), DW_NO(6), DW_NO(8)
 };
 #undef DW_X

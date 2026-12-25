@@ -7,13 +7,18 @@ static const Guid dw_list_id = {0x1a0d8438,0x1d97,0x4ec1,{0xae,0xf9,0xa2,0xfb,0x
 static const Guid dw_family_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdd}};
 static const Guid dw_strings_id = {0x08256209,0x099a,0x4b34,{0xb8,0x6d,0xc2,0x2b,0x11,0x0e,0x77,0x71}};
 static const void *const dw_fonts_methods[9], *const dw_family_methods[12], *const dw_strings_methods[9];
-static const void *const dw_font_methods[14];
+static const void *const dw_font_methods[24];
+static const Guid dw_font1_id = {0xacd16696,0x8c14,0x4f5d,{0x87,0x7e,0xfe,0x3f,0xc1,0xd3,0x27,0x38}};
+// IDWriteFont2 and IDWriteFont3 share one identifier in the Windows SDK.
+static const Guid dw_font3_id = {0x29748ed6,0x8c9c,0x4a6a,{0xbe,0x0b,0xd9,0x12,0xe8,0x53,0x89,0x44}};
 static const Guid dw_fonts1_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6c}};
 static const Guid dw_set_id = {0x53585141,0xd9f8,0x4095,{0x83,0x21,0xd7,0x3c,0xf6,0xbd,0x11,0x6b}};
 static const Guid dw_family1_id = {0xda20d8ef,0x812a,0x4c43,{0x98,0x02,0x62,0xec,0x4a,0xbd,0x7a,0xdf}};
 static const Guid dw_fallback_id = {0xefa008f9,0xf7a1,0x48bf,{0xb0,0x5c,0xf2,0x24,0x71,0x3c,0xc0,0xff}};
 static const void *const dw_set_methods[13], *const dw_fallback_methods[4];
 static Object dw_set = {dw_set_methods, 1, NULL};
+static const void *const dw_no_set_methods[13];
+static Object dw_no_set = {dw_no_set_methods, 1, NULL}; // without fonts
 static Object dw_regular = {dw_font_methods, 1, NULL};
 static Object dw_styles = {dw_strings_methods, 1, NULL};
 static Object dw_fonts = {dw_fonts_methods, 1, NULL};
@@ -34,11 +39,11 @@ static Hr dw_font_query(Object *obj, const Guid *iid, void **out) {
     if (!iid) return BAD_ARG;
     if (same(iid, &unknown) || (obj == &dw_fonts && (same(iid, &dw_fonts_id) || same(iid, &dw_fonts1_id))) ||
         (obj == &dw_eudc && same(iid, &dw_fonts_id)) ||
-        (obj == &dw_set && same(iid, &dw_set_id)) ||
+        ((obj == &dw_set || obj == &dw_no_set) && same(iid, &dw_set_id)) ||
         (obj->methods == dw_fallback_methods && same(iid, &dw_fallback_id)) ||
         (obj == &dw_primary && same(iid, &dw_family1_id)) ||
         (obj == &dw_primary && (same(iid, &dw_family_id) || same(iid, &dw_list_id))) ||
-        (obj == &dw_regular && same(iid, &dw_font_id)) ||
+        (obj == &dw_regular && (same(iid, &dw_font_id) || same(iid, &dw_font1_id) || same(iid, &dw_font3_id))) ||
         (obj->methods == dw_strings_methods && same(iid, &dw_strings_id))) return dw_return_object(obj, out);
     return NO_INTERFACE;
 }
@@ -162,11 +167,7 @@ static unsigned dw_normal_weight(Object *obj) { (void)obj; return 400; }
 static unsigned dw_normal_stretch(Object *obj) { (void)obj; return 5; }
 static unsigned dw_zero(Object *obj) { (void)obj; return 0; }
 #include "dwrite_face.h"
-static const void *const dw_font_methods[] = {
-    dw_font_query, retain, release, dw_font_parent, dw_normal_weight, dw_normal_stretch,
-    dw_zero, dw_zero, dw_style_names, dw_font_info, dw_zero, dw_font_metrics,
-    dw_has_character, dw_create_face
-};
+#include "dwrite_font3.h"
 // Both collection overloads enumerate the same installed local font.
 // There is no downloadable font provider.
 static Hr dw_system_fonts1(Object *f, int downloadable, void **out, int update) {
@@ -194,6 +195,10 @@ static Hr dw_system_fallback(Object *obj, void **out) {
 }
 static const void *const dw_set_methods[] = {
     dw_font_query, retain, release, dw_one, DW_NO(3), DW_NO(4), DW_NO(4),
+    DW_NO(3), DW_NO(4), DW_NO(5), DW_NO(3), DW_NO(6), DW_NO(4)
+};
+static const void *const dw_no_set_methods[] = {
+    dw_font_query, retain, release, dw_zero, DW_NO(3), DW_NO(4), DW_NO(4),
     DW_NO(3), DW_NO(4), DW_NO(5), DW_NO(3), DW_NO(6), DW_NO(4)
 };
 static const void *const dw_fonts_methods[] = {

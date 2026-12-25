@@ -5,7 +5,8 @@ static const Guid dw_interop_id = {0x1edd9491,0x9853,0x4299,{0x89,0x8f,0x64,0x32
 static const Guid dw_bitmap_id = {0x5e5a32a3,0x8dff,0x4773,{0x9f,0xf6,0x06,0x96,0xea,0xb7,0x72,0x67}};
 static const Guid dw_analyzer_id = {0xb7e6163e,0x7f46,0x43b4,{0x84,0xb3,0xe4,0xe6,0x24,0x9c,0x36,0x5d}};
 static const Guid dw_analyzer1_id = {0x80dad800,0xe21f,0x4e83,{0x96,0xce,0xbf,0xcc,0xe5,0x00,0xdb,0x7c}};
-static const void *const dw_interop[8], *const dw_bitmap[11], *const dw_analyzer[19];
+static const Guid dw_interop1_id = {0x4556be70,0x3abd,0x4f70,{0x90,0xbe,0x42,0x17,0x80,0xa6,0xf5,0x15}};
+static const void *const dw_interop[12], *const dw_bitmap[11], *const dw_analyzer[19];
 
 static Hr dw_service_query(Object *o, const Guid *iid, void **out) {
     if (!out) return POINTER;
@@ -14,7 +15,8 @@ static Hr dw_service_query(Object *o, const Guid *iid, void **out) {
     const Guid *type = o->methods == dw_interop ? &dw_interop_id :
                        o->methods == dw_bitmap ? &dw_bitmap_id : &dw_analyzer_id;
     if (!same(iid, &unknown) && !same(iid, type) &&
-        !(o->methods == dw_analyzer && same(iid, &dw_analyzer1_id))) return NO_INTERFACE;
+        !(o->methods == dw_analyzer && same(iid, &dw_analyzer1_id)) &&
+        !(o->methods == dw_interop && same(iid, &dw_interop1_id))) return NO_INTERFACE;
     *out = o;
     retain(o);
     return 0;
@@ -94,9 +96,11 @@ static Hr dw_new_bitmap(Object *o, Handle dc, unsigned w, unsigned h, DwBitmap *
     *out = b;
     return 0;
 }
+#include "dwrite_logfont.h"
 static const void *const dw_interop[] = {
-    dw_service_query, retain, release, DW_NO(3), DW_NO(4), DW_NO(3),
-    dw_face_from_dc, dw_new_bitmap
+    dw_service_query, retain, release, dw_font_from_logfont, dw_font_to_logfont, dw_face_to_logfont,
+    dw_face_from_dc, dw_new_bitmap,
+    dw_font_from_logfont1, dw_font_signature, dw_font_signature, dw_fonts_by_logfont
 };
 static Hr dw_get_interop(Object *factory, void **out) {
     (void)factory;

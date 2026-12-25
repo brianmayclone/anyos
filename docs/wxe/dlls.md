@@ -200,6 +200,21 @@ Not implemented: CFF outlines, font variations, simulated bold, vertical
 metrics, `CreateGlyphRunAnalysis`, `CreateFontFileReference` for a path, and
 custom collections with a font other than the installed one.
 
+`CreateTextFormat` accepts any font collection, also one that the program
+implements itself, and the format and its layouts return it. Text layouts always
+draw with the installed face, whatever the collection holds.
+
+`IDWriteGdiInterop` and `IDWriteGdiInterop1` convert between `LOGFONTW`, fonts and faces
+([`dwrite_logfont.h`](../../libs/libwxecore/dwrite_logfont.h)). A family that is
+not installed gives `DWRITE_E_NOFONT`. The weighted GDI names of Segoe UI, such
+as "Segoe UI Semibold", lead to the installed face. Office asks for
+`IDWriteGdiInterop1` and uses only its online fonts if it is missing. Fonts and
+font files of the program cannot be converted to a `LOGFONTW` yet.
+
+`IDWriteTypography` holds OpenType features, and a text layout remembers which
+text range uses them. The font service has no OpenType layout yet, so text is
+measured and drawn without these features, for example without `kern`.
+
 ### DirectWrite text analysis
 
 `IDWriteTextAnalyzer` and `IDWriteTextAnalyzer1` split text into scripts,

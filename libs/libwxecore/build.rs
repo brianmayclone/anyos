@@ -113,6 +113,9 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_layout.h");
     println!("cargo:rerun-if-changed=dwrite_inline.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");
+    println!("cargo:rerun-if-changed=dwrite_font3.h");
+    println!("cargo:rerun-if-changed=dwrite_logfont.h");
+    println!("cargo:rerun-if-changed=dwrite_typography.h");
     println!("cargo:rerun-if-changed=dwrite_raster.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=dwrite_fallback.h");
