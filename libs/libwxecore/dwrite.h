@@ -290,6 +290,8 @@ DW_EXPORT Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid || mode > 1) return BAD_ARG;
     if (!dw_factory_interface(iid) && !same(iid, &unknown)) return NO_INTERFACE;
+    // Map the font now, the process may lose the right to open files.
+    wxe_font_data(0, 0, NULL, 0);
     // Keep a single permanent process reference for the shared factory.
     static DwRegistry shared = { .base = { dw_factory, 1, NULL } };
     if (!mode) {
