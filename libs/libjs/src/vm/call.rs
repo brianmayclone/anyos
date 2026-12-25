@@ -1316,7 +1316,7 @@ impl Vm {
         let prev_target = core::mem::replace(&mut self.run_target_depth, saved_depth);
         // A calculation may already have left its result.
         let result = if self.frames.len() > saved_depth {
-            self.run()
+            self.run_callback()
         } else {
             self.stack.pop().unwrap_or(JsValue::Undefined)
         };

@@ -137,11 +137,36 @@ impl Vm {
         false
     }
 
+    /// Run a callback until its frame, the one above `run_target_depth`, is
+    /// gone. The complete loop only takes part if something unusual happens.
+    pub(super) fn run_callback(&mut self) -> JsValue {
+        if self.steps + 1 >= self.next_check || self.pending_exception.is_some() {
+            return self.run();
+        }
+        self.steps += 1;
+        self.run_fast();
+        if core::mem::take(&mut self.unwinding) {
+            return JsValue::Undefined;
+        }
+        if self.pending_exception.is_none() && self.frames.len() == self.run_target_depth + 1 {
+            let frame = &self.frames[self.run_target_depth];
+            if matches!(frame.chunk.code.get(frame.ip), Some(Op::Return)) && self.leave_frame_above(self.run_target_depth) {
+                self.steps += 1;
+                return self.stack.pop().unwrap_or(JsValue::Undefined);
+            }
+        }
+        self.run()
+    }
+
     /// Return the only operand of the frame to a caller in the same run.
     /// False if nothing was done because the complete loop has to.
     pub(crate) fn leave_frame(&mut self) -> bool {
+        self.leave_frame_above(self.run_target_depth + 1)
+    }
+
+    fn leave_frame_above(&mut self, lowest: usize) -> bool {
         let depth = self.frames.len();
-        if depth <= self.run_target_depth + 1
+        if depth <= lowest
             || self.try_handlers.last().is_some_and(|handler| handler.frame_depth >= depth)
         {
             return false;
