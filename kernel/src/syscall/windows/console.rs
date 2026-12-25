@@ -21,6 +21,8 @@ struct Console {
     pd: u64,
     input: u32,
     output: u32,
+    /// Set once the window is there.
+    pty: u32,
 }
 
 impl Console {
@@ -53,7 +55,7 @@ pub(super) fn open() -> u64 {
             return ACCESS_DENIED as u64;
         }
         // Reserves the place, so that a second thread does not open another.
-        consoles.push(Console { pd, input: 0, output: 0 });
+        consoles.push(Console { pd, input: 0, output: 0, pty: 0 });
     }
     let input = pipe::create(&format!("wxe:console:{owner}:in"));
     let output = pipe::create(&format!("wxe:console:{owner}:out"));
@@ -67,7 +69,7 @@ pub(super) fn open() -> u64 {
     if let Some(console) = CONSOLES.lock().iter_mut().find(|c| c.pd == pd) {
         (console.input, console.output) = (input, output);
     }
-    pty::set_winsize(id, 0, 0);
+    pty::clear_winsize(id);
     let args = format!("Terminal --console {output} {input} {owner}");
     let Ok(window) = crate::task::loader::load_and_run_with_args(TERMINAL, "Terminal", &args) else {
         cleanup(pd);
@@ -91,7 +93,16 @@ pub(super) fn open() -> u64 {
     if current != owner {
         scheduler::attach_thread_pty(current, id);
     }
+    if let Some(console) = CONSOLES.lock().iter_mut().find(|c| c.pd == pd) {
+        console.pty = id;
+    }
     0
+}
+
+/// The terminal of the console that the program opened. Threads that ran
+/// before AllocConsole still have the previous one.
+pub(super) fn own_pty(pd: u64) -> Option<u32> {
+    CONSOLES.lock().iter().find(|c| c.pd == pd).map(|c| c.pty).filter(|&id| id != 0)
 }
 
 /// FreeConsole. Whether the program had a console of its own.

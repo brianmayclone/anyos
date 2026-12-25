@@ -2013,7 +2013,8 @@ int __stdcall WxeLookupAddress(const char *node, u32 family, u8 *out) {
 // The terminal consumes VT output directly.
 static u32 modes[3] = {7, 3, 3};
 int WIN(SetConsoleMode, 8) SetConsoleMode(u32 handle, u32 mode) {
-    if (handle > 2 || GetFileType(handle) != 2) {
+    if (handle > 2) return wxe_call(0x215, handle, mode, 0, 0); // opened by name
+    if (GetFileType(handle) != 2) {
         SetLastError(6);
         return 0;
     }
@@ -2032,7 +2033,8 @@ int WIN(GetConsoleMode, 8) GetConsoleMode(u32 handle, u32 *mode) {
         SetLastError(87);
         return 0;
     }
-    if (handle > 2 || GetFileType(handle) != 2) {
+    if (handle > 2) return wxe_call(0x214, handle, U(mode), 0, 0); // opened by name
+    if (GetFileType(handle) != 2) {
         SetLastError(6);
         return 0;
     }

@@ -16,7 +16,8 @@ typedef struct { u32 size; int visible; } CursorInfo;
 #ifdef _M_IX86
 // PE32 programs hold the descriptors 0 to 2, the kernel expects STD_ numbers.
 static int WxeConsoleScreen(uintptr_t console, Screen *s) {
-    return console < 3 ? wxe_call(0x213, (u32)(-10 - (int)console), U(s), 0, 0) : (SetLastError(6), 0);
+    // Other descriptors are those opened as CONOUT$.
+    return wxe_call(0x213, console < 3 ? (u32)(-10 - (int)console) : console, U(s), 0, 0);
 }
 #define OUTPUT 1
 #else

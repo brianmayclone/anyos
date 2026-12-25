@@ -286,6 +286,13 @@ pub fn get_winsize(id: u32) -> Option<(u16, u16)> {
         .map(|pty| (pty.rows, pty.cols))
 }
 
+/// The size is unknown, 0 by 0, until the terminal reports it.
+pub fn clear_winsize(id: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id) {
+        (pty.rows, pty.cols) = (0, 0);
+    }
+}
+
 pub fn set_winsize(id: u32, rows: u16, cols: u16) -> bool {
     if rows == 0 || cols == 0 {
         return false;

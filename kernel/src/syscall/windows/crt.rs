@@ -258,11 +258,16 @@ fn opened_console(handle: u64) -> Option<(usize, Option<u32>)> {
 /// was started without a window.
 pub(super) fn open_console(input: bool) -> Option<u64> {
     let standard = if input { STD_INPUT_HANDLE } else { STD_OUTPUT_HANDLE };
-    if console_stream(standard).is_some() {
+    let stream = console_stream(standard);
+    // Closing this constant has no effect. PE32 programs have the descriptors
+    // themselves as standard handles, so they get another one to close.
+    let pe32 = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+    if stream.is_some() && !pe32 {
         return Some(standard);
     }
     let pd = current_process_pd()?;
-    let pty_id = crate::task::scheduler::current_thread_pty_id();
+    let pty_id = stream.and_then(|(_, pty)| pty).or_else(|| super::console::own_pty(pd))
+        .unwrap_or_else(crate::task::scheduler::current_thread_pty_id);
     let fd = crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::PtySlave { pty_id })?;
     let mut processes = WXE_PROCESSES.lock();
     if let Some(process) = processes.iter_mut().find(|p| p.pd == pd) {

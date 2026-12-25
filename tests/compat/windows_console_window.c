@@ -15,6 +15,10 @@ API int SetConsoleMode(H, U);
 API int SetConsoleTitleA(const char *);
 API int WriteFile(H, const void *, U, U *, void *);
 API void Sleep(U);
+API H CreateThread(void *, uintptr_t, U(__stdcall *)(void *), void *, U, U *);
+API int CloseHandle(H);
+API int GetConsoleMode(H, U *);
+API H CreateFileA(const char *, U, U, void *, U, U, H);
 typedef struct { short x, y; } Coord;
 typedef struct { short left, top, right, bottom; } Rect;
 typedef struct { Coord size, cursor; unsigned short attributes; Rect window; Coord maximum; } Screen;
@@ -31,9 +35,26 @@ API U WaitForSingleObject(H, U);
 #endif
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 
+// Runs since before AllocConsole and opens the new console by its name.
+static volatile U opened, result;
+static U __stdcall other(void *unused) {
+    (void)unused;
+    while (!opened) Sleep(10);
+    Screen s;
+    U n;
+    H out = CreateFileA("CONOUT$", 0xc0000000, 3, 0, 3, 0, 0);
+    int good = out != (H)-1 && GetConsoleScreenBufferInfo(out, &s) && s.size.x == 80 && s.size.y == 35;
+    good = good && WriteFile(out, "other thread\r\n", 14, &n, 0) && n == 14 && GetConsoleMode(out, &n) && SetConsoleMode(out, n);
+    // The standard output stays open.
+    good = good && CloseHandle(out) && GetConsoleScreenBufferInfo(GetStdHandle((U)-11), &s);
+    result = good ? 1 : 2;
+    return 0;
+}
+
 void mainCRTStartup(void) {
     U n;
     Screen s;
+    CHECK(24, CreateThread(0, 0, other, 0, 0, 0));
     CHECK(1, AllocConsole());
     CHECK(2, !AllocConsole() && GetLastError() == 5);
     H in = GetStdHandle((U)-10), out = GetStdHandle((U)-11);
@@ -47,6 +68,9 @@ void mainCRTStartup(void) {
     CHECK(8, SetConsoleWindowInfo(out, 1, &whole) && !SetConsoleWindowInfo(out, 1, &beyond));
     CHECK(9, SetConsoleTitleA("Console test") && SetConsoleMode(in, 0));
     CHECK(10, WriteFile(out, "first line\r\n", 12, &n, 0) && n == 12);
+    opened = 1;
+    for (n = 0; !result && n < 500; ++n) Sleep(10);
+    CHECK(25, result == 1);
 #ifdef _M_IX86
     // The text goes on in the next row, the rest behind the last cell is cut.
     CHECK(11, WriteConsoleOutputCharacterA(out, "0123456789", 10, (Coord){75, 3}, &n) && n == 10);
