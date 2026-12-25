@@ -53,6 +53,18 @@ pub fn data_files(title: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Files of a new program that keeps its data in a database.
+pub fn database_files() -> Vec<(&'static str, String)> {
+    vec![
+        ("main.py", include_str!("../../templates/python/database/main.py").into()),
+        ("books.py", include_str!("../../templates/python/database/books.py").into()),
+        ("books_test.py", include_str!("../../templates/python/database/books_test.py").into()),
+        ("schema.sql", include_str!("../../templates/python/database/schema.sql").into()),
+        ("requirements.txt", "# One package per line, for example:\n# requests\n".into()),
+        (".gitignore", format!("{IGNORED}*.db-*\n")),
+    ]
+}
+
 /// Files of a new model: a notebook that trains it and a program that uses it.
 pub fn learning_files(title: &str) -> Vec<(&'static str, String)> {
     vec![

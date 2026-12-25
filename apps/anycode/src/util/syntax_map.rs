@@ -23,6 +23,7 @@ fn syntax_filename_for_extension(ext: &str) -> Option<&'static str> {
         "asm" | "s" | "S" => Some("asm.syn"),
         "ld" | "lds" => Some("ld.syn"),
         "ini" | "conf" | "cfg" => Some("ini.syn"),
+        "sql" => Some("sql.syn"),
         _ => None,
     }
 }
@@ -88,6 +89,7 @@ pub fn language_for_filename(filename: &str) -> &'static str {
         "asm" | "s" | "S" => "Assembly",
         "ld" | "lds" => "Linker Script",
         "ini" | "conf" | "cfg" => "INI",
+        "sql" => "SQL",
         "log" => "Log",
         "def" => "Module Definition",
         _ => "Plain Text",

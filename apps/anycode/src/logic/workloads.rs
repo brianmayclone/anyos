@@ -191,6 +191,13 @@ pub const ALL: &[Workload] = &[
         ],
         toolchains: &[],
     },
+    Workload {
+        title: "Databases",
+        detail: "Tables, queries and changes in SQLite files",
+        icon: "database",
+        packages: &[("python3", super::python::SYSTEM), ("sqlite3", "/usr/bin/sqlite3")],
+        toolchains: &[],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -202,7 +209,7 @@ pub struct Scenario {
 pub const SCENARIOS: &[Scenario] = &[
     Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
-    Scenario { title: "Data and Learning", members: &[DATA, LEARNING] },
+    Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -230,6 +237,8 @@ pub const PYTHON: usize = 10;
 pub const DATA: usize = 11;
 /// Index of the tools for models that learn.
 pub const LEARNING: usize = 12;
+/// Index of the tools for databases.
+pub const DATABASE: usize = 13;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))

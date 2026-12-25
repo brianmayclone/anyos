@@ -52,6 +52,7 @@ pub mod conflict_bar;
 pub mod input_dialog;
 pub mod machine_panel;
 pub mod mcp_window;
+pub mod database_view;
 pub mod notebook_view;
 pub mod performance_panel;
 

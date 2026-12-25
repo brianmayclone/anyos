@@ -54,6 +54,8 @@ pub mod windows_project;
 pub mod project;
 pub mod markdown;
 pub mod mcp;
+pub mod database;
+pub mod databases;
 pub mod notebook;
 pub mod notebook_kernel;
 pub mod notebooks;

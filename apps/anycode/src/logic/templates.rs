@@ -22,6 +22,7 @@ pub enum Kind {
     PythonTools,
     PythonData,
     PythonLearning,
+    PythonDatabase,
 }
 
 pub struct Template {
@@ -95,6 +96,7 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Data and Learning",
         members: &[
+            template(Kind::PythonDatabase, "database", "Database Program", "Start with a small program that keeps its data in a database, and a test for it.", "MyDatabase", Some(workloads::PYTHON)),
             template(Kind::PythonData, "chart-histogram", "Data Analysis", "Start with a notebook that reads a table, adds it up and draws it.", "MyAnalysis", Some(workloads::DATA)),
             template(Kind::PythonLearning, "brain", "Machine Learning", "Start with a notebook that trains a model and a program that uses it.", "MyModel", Some(workloads::LEARNING)),
         ],

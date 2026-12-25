@@ -26,13 +26,14 @@ pub fn show() {
         ("file-plus", tc.accent, "Text File", "Ctrl+N"),
         ("apps", 0xFF38AD84, "Project", ""),
         ("notebook", 0xFF38AD84, "Notebook", ".ipynb"),
+        ("database", tc.accent, "Database", ".db"),
         ("layout", tc.accent, "UI Form", ".Designer"),
         ("sitemap", 0xFFB084DE, "Storyboard", ".Storyboard"),
         ("plug", tc.success, "Connected Service", ""),
     ];
     // The items after them write into the active project's source tree.
     for (i, &(icon, color, name, hint)) in
-        entries.iter().take(if project { 6 } else { 2 }).enumerate()
+        entries.iter().take(if project { 7 } else { 2 }).enumerate()
     {
         let row = super::welcome_tab::action(icon, color, t(name), &super::keys(hint));
         row.on_click_raw(activate, ((win_id as u64) << 32) | i as u64);
@@ -59,9 +60,10 @@ extern "C" fn activate(_: u32, _: u32, data: u64) {
         0 => commands::new_text_file(),
         1 => commands::show_new_project_dialog(),
         2 => commands::show_new_notebook_dialog(),
-        3 => commands::show_new_ui_form_dialog(),
-        4 => commands::show_new_storyboard_dialog(),
-        5 => commands::manage_connected_services(),
+        3 => commands::show_new_database_dialog(),
+        4 => commands::show_new_ui_form_dialog(),
+        5 => commands::show_new_storyboard_dialog(),
+        6 => commands::manage_connected_services(),
         _ => {}
     }
 }

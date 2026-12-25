@@ -17,6 +17,7 @@ pub enum LanguageId {
     Json,
     Toml,
     Yaml,
+    Sql,
     Xml,
     Html,
     Css,
@@ -43,6 +44,7 @@ impl LanguageId {
             Self::Json => "JSON",
             Self::Toml => "TOML",
             Self::Yaml => "YAML",
+            Self::Sql => "SQL",
             Self::Xml => "XML",
             Self::Html => "HTML",
             Self::Css => "CSS",
@@ -85,6 +87,7 @@ impl LanguageId {
             Self::Makefile => Some("#"),
             Self::Toml | Self::Yaml | Self::Ini => Some("#"),
             Self::Assembly => Some(";"),
+            Self::Sql => Some("--"),
             Self::Html | Self::Xml | Self::Css => None, // block comments only
             _ => None,
         }
@@ -93,7 +96,7 @@ impl LanguageId {
     /// Block comment delimiters.
     pub fn block_comment(&self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css | Self::Sql => {
                 Some(("/*", "*/"))
             }
             Self::Html | Self::Xml => Some(("<!--", "-->")),
@@ -597,6 +600,25 @@ static LANG_YAML: LanguageInfo = LanguageInfo {
     syntax_file: None,
 };
 
+static LANG_SQL: LanguageInfo = LanguageInfo {
+    id: LanguageId::Sql,
+    extensions: &["sql"],
+    filenames: &[],
+    keywords: &[
+        "ADD", "ALL", "ALTER", "ANALYZE", "AND", "AS", "ASC", "ATTACH", "AUTOINCREMENT", "BEGIN", "BETWEEN", "BY", "CASCADE", "CASE", "CHECK", "COLLATE", "COLUMN", "COMMIT", "CONFLICT", "CONSTRAINT", "CREATE", "CROSS", "DEFAULT", "DELETE", "DESC", "DETACH", "DISTINCT", "DROP", "EACH", "ELSE", "END", "ESCAPE", "EXCEPT", "EXISTS", "EXPLAIN", "FOREIGN", "FROM", "FULL", "GROUP", "HAVING", "IF", "IN", "INDEX", "INNER", "INSERT", "INTERSECT", "INTO", "IS", "JOIN", "KEY", "LEFT", "LIKE", "LIMIT", "NATURAL", "NOT", "NULL", "OFFSET", "ON", "OR", "ORDER", "OUTER", "OVER", "PARTITION", "PRAGMA", "PRIMARY", "RECURSIVE", "REFERENCES", "REINDEX", "RENAME", "REPLACE", "RETURNING", "RIGHT", "ROLLBACK", "ROW", "ROWS", "SELECT", "SET", "TABLE", "TEMP", "THEN", "TO", "TRANSACTION", "TRIGGER", "UNION", "UNIQUE", "UPDATE", "USING", "VACUUM", "VALUES", "VIEW", "WHEN", "WHERE", "WITH", "WITHOUT",
+    ],
+    snippets: &[
+        ("table", "CREATE TABLE ${1:name} (\n    id INTEGER PRIMARY KEY,\n    ${0}\n);"),
+        ("insert", "INSERT INTO ${1:table} (${2:columns}) VALUES (${0});"),
+    ],
+    syntax_file: Some("sql.syn"),
+};
+
+/// Whether SQL reads the name as a word of its own.
+pub fn is_sql_word(name: &str) -> bool {
+    LANG_SQL.keywords.iter().any(|word| word.eq_ignore_ascii_case(name))
+}
+
 static LANG_XML: LanguageInfo = LanguageInfo {
     id: LanguageId::Xml,
     extensions: &["xml", "xsl", "xslt", "svg", "csproj", "props", "targets", "slnx", "xaml", "config", "resx", "ui"],
@@ -758,6 +780,7 @@ static ALL_LANGUAGES: &[&LanguageInfo] = &[
     &LANG_JSON,
     &LANG_TOML,
     &LANG_YAML,
+    &LANG_SQL,
     &LANG_XML,
     &LANG_HTML,
     &LANG_CSS,

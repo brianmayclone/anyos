@@ -43,6 +43,7 @@ pub fn recolor() {
         }
     }
     super::notebook_view::recolor();
+    super::database_view::recolor();
     for (i, file) in s.side_file_mgr.files.iter().enumerate() {
         if let Some(editor) = s.side_editor_view.editor_widget(i) {
             color(editor, &file.path, &s.config.syntax_dir);
@@ -78,6 +79,8 @@ enum EditorTab {
     Image { panel: ui::View },
     /// A page of an extension. It belongs to `webviews`.
     Page { panel: ui::View },
+    /// Belongs to `database_view`.
+    Database { id: u32, panel: ui::View },
     /// Belongs to `notebook_view`.
     Notebook { id: u32, panel: ui::View },
 }
@@ -243,6 +246,13 @@ impl EditorView {
             }
         }
 
+        if !read_only && crate::logic::databases::is_database(file_path) {
+            let (id, panel) = super::database_view::open(file_path);
+            self.panel.add(&panel);
+            self.editors.push(EditorTab::Database { id, panel });
+            return self.editors.len() - 1;
+        }
+
         if !read_only && crate::logic::notebooks::is_notebook(file_path) {
             if let Some((id, panel)) = super::notebook_view::open(file_path, content.unwrap_or(&[])) {
                 self.panel.add(&panel);
@@ -348,6 +358,11 @@ impl EditorView {
         self.find_bar.attach(self.editor_widget(index));
         if let Some(EditorTab::Text { editor }) = self.editors.get(index) {
             editor.focus();
+        }
+        if let Some(EditorTab::Database { id, .. }) = self.editors.get(index) {
+            if let Some(view) = super::database_view::of(*id) {
+                view.focus();
+            }
         }
         if let Some(EditorTab::Notebook { id, .. }) = self.editors.get(index) {
             if let Some(view) = super::notebook_view::of(*id) {
@@ -473,9 +488,7 @@ impl EditorView {
         if let Some(tab) = self.editors.get(index) {
             match tab {
                 EditorTab::Text { editor } => editor.get_text(buf),
-                EditorTab::Designer { .. } | EditorTab::Window { .. } => 0,
-                EditorTab::Storyboard { .. } => 0,
-                EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => 0,
+                _ => 0,
             }
         } else {
             0
@@ -487,9 +500,7 @@ impl EditorView {
         if let Some(tab) = self.editors.get(index) {
             match tab {
                 EditorTab::Text { editor } => editor.cursor(),
-                EditorTab::Designer { .. } | EditorTab::Window { .. } => (0, 0),
-                EditorTab::Storyboard { .. } => (0, 0),
-                EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => (0, 0),
+                _ => (0, 0),
             }
         } else {
             (0, 0)
@@ -506,9 +517,7 @@ impl EditorView {
     pub fn editor_widget(&self, index: usize) -> Option<&ui::TextEditor> {
         self.editors.get(index).and_then(|tab| match tab {
             EditorTab::Text { editor } => Some(editor),
-            EditorTab::Designer { .. } | EditorTab::Window { .. } => None,
-            EditorTab::Storyboard { .. } => None,
-            EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => None,
+            _ => None,
         })
     }
 
@@ -555,7 +564,7 @@ impl EditorTab {
             EditorTab::Designer { surface } => surface.set_visible(visible),
             EditorTab::Window { surface } => surface.panel.set_visible(visible),
             EditorTab::Storyboard { surface } => surface.set_visible(visible),
-            EditorTab::Image { panel } | EditorTab::Page { panel } | EditorTab::Notebook { panel, .. } => panel.set_visible(visible),
+            EditorTab::Image { panel } | EditorTab::Page { panel } | EditorTab::Database { panel, .. } | EditorTab::Notebook { panel, .. } => panel.set_visible(visible),
         }
     }
 
@@ -568,6 +577,7 @@ impl EditorTab {
             EditorTab::Image { panel } => panel.remove(),
             EditorTab::Page { .. } => {}
             EditorTab::Notebook { id, .. } => super::notebook_view::close(*id),
+            EditorTab::Database { id, .. } => super::database_view::close(*id),
         }
     }
 }

@@ -82,6 +82,8 @@ pub struct Sidebar {
     pub focused: bool,
     pub context_menu: ui::ContextMenu,
     pub paths: Vec<String>,
+    /// What every folder in the list contained when it was read.
+    contents: Vec<(String, u64)>,
     pub virtual_nodes: Vec<bool>,
     pub context_kind: SidebarContextKind,
     mime_db: anyos_std::icons::MimeDb,
@@ -158,6 +160,7 @@ impl Sidebar {
             focused: false,
             context_menu,
             paths: Vec::new(),
+            contents: Vec::new(),
             virtual_nodes: Vec::new(),
             context_kind: SidebarContextKind::Empty,
             mime_db: anyos_std::icons::MimeDb::load(),
@@ -317,6 +320,7 @@ impl Sidebar {
     pub fn populate(&mut self, root: &str) {
         self.tree.clear();
         self.paths.clear();
+        self.contents.clear();
         self.virtual_nodes.clear();
 
         let dir_name = path::basename(root);
@@ -330,6 +334,32 @@ impl Sidebar {
 
         self.add_dir_entries(root_node, root, 0, false);
         self.tree.set_expanded(root_node, true);
+    }
+
+    /// Reads the project again. What was open, chosen and in view stays so.
+    pub fn renew(&mut self, project: &Project, task_mgr: &TaskManager) {
+        let state: Vec<(String, bool)> = self.paths.iter().enumerate().map(|(node, path)| (path.clone(), self.tree.is_expanded(node as u32))).collect();
+        let chosen = self.path_for_node(self.tree.selected()).map(String::from);
+        let scroll = self.tree.scroll();
+        self.populate_project(project, task_mgr);
+        for (node, path) in self.paths.iter().enumerate() {
+            // Mostly nothing has moved far, and the lists can be long.
+            let near = state.get(node).filter(|old| old.0 == *path).or_else(|| state.iter().find(|old| old.0 == *path));
+            if let Some((_, open)) = near.filter(|_| !path.is_empty()) {
+                self.tree.set_expanded(node as u32, *open);
+            }
+            if chosen.as_ref() == Some(path) {
+                self.tree.set_selected(node as u32);
+            }
+        }
+        self.tree.set_scroll(scroll);
+    }
+
+    /// Whether files have come or gone in a folder that is open in the list.
+    pub fn outdated(&self) -> bool {
+        self.paths.iter().enumerate().any(|(node, path)| {
+            self.tree.is_expanded(node as u32) && self.contents.iter().any(|(folder, old)| folder == path && content(path).is_some_and(|now| now != *old))
+        })
     }
 
     /// Refresh the tree from the same root.
@@ -561,7 +591,7 @@ impl Sidebar {
         let tc = ui::theme::colors();
 
         for entry in entries {
-            if matches!(entry.name.as_str(), "." | ".." | ".anycode-workspace") {
+            if is_internal(&entry.name) {
                 continue;
             }
             if entry.is_dir() && is_hidden_dir(&entry.name) {
@@ -637,11 +667,14 @@ impl Sidebar {
             Err(_) => return,
         };
 
+        if let Some(content) = content(dir_path) {
+            self.contents.push((dir_path.into(), content));
+        }
         let mut dirs: Vec<(String, String)> = Vec::new();
         let mut files: Vec<(String, String)> = Vec::new();
 
         for entry in entries {
-            if matches!(entry.name.as_str(), "." | ".." | ".anycode-workspace") {
+            if is_internal(&entry.name) {
                 continue;
             }
             // Hide common build/VCS directories
@@ -942,6 +975,21 @@ fn is_hidden_dir(name: &str) -> bool {
     )
 }
 
+/// Files that no one opens, such as those SQLite keeps while it writes.
+fn is_internal(name: &str) -> bool {
+    let database = ["-journal", "-wal", "-shm"].iter().find_map(|end| name.strip_suffix(end));
+    matches!(name, "." | ".." | ".anycode-workspace") || database.is_some_and(|name| file_symbol(name).is_some_and(|symbol| symbol.0 == "database"))
+}
+
+/// Changes with the names in the folder, whatever their order.
+fn content(folder: &str) -> Option<u64> {
+    let entries = anyos_std::fs::read_dir(folder).ok()?;
+    Some(entries.filter(|entry| !is_internal(&entry.name) && !(entry.is_dir() && is_hidden_dir(&entry.name))).fold(0u64, |sum, entry| {
+        let start = 0xCBF2_9CE4_8422_2325 ^ entry.is_dir() as u64;
+        sum.wrapping_add(entry.name.bytes().fold(start, |hash, byte| (hash ^ byte as u64).wrapping_mul(0x100_0000_01B3)))
+    }))
+}
+
 pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
     let light = ui::get_theme() == 1;
     let accent = ui::theme::colors().accent;
@@ -967,6 +1015,8 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
         _ if name.ends_with(".Designer") => ("layout", mint),
         _ if name.ends_with(".Storyboard") => ("sitemap", violet),
         _ if name.ends_with(".ipynb") => ("notebook", mint),
+        _ if [".db", ".sqlite", ".sqlite3", ".db3"].iter().any(|end| name.ends_with(end)) => ("database", accent),
+        _ if name.ends_with(".sql") => ("database", violet),
         _ if name.ends_with(".css") => ("palette", violet),
         _ if name.ends_with(".html") => ("code", amber),
         _ => return None,

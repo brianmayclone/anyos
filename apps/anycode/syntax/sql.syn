@@ -1,0 +1,15 @@
+keywords=ADD,ALL,ALTER,ANALYZE,AND,AS,ASC,ATTACH,AUTOINCREMENT,BEGIN,BETWEEN,BY,CASCADE,CASE,CHECK,COLLATE,COLUMN,COMMIT,CONFLICT,CONSTRAINT,CREATE,CROSS,DEFAULT,DELETE,DESC,DETACH,DISTINCT,DROP,EACH,ELSE,END,ESCAPE,EXCEPT,EXISTS,EXPLAIN,FOREIGN,FROM,FULL,GROUP,HAVING,IF,IN,INDEX,INNER,INSERT,INTERSECT,INTO,IS,JOIN,KEY,LEFT,LIKE,LIMIT,NATURAL,NOT,NULL,OFFSET,ON,OR,ORDER,OUTER,OVER,PARTITION,PRAGMA,PRIMARY,RECURSIVE,REFERENCES,REINDEX,RENAME,REPLACE,RETURNING,RIGHT,ROLLBACK,ROW,ROWS,SELECT,SET,TABLE,TEMP,THEN,TO,TRANSACTION,TRIGGER,UNION,UNIQUE,UPDATE,USING,VACUUM,VALUES,VIEW,WHEN,WHERE,WITH,WITHOUT,add,all,alter,analyze,and,as,asc,attach,autoincrement,begin,between,by,cascade,case,check,collate,column,commit,conflict,constraint,create,cross,default,delete,desc,detach,distinct,drop,each,else,end,escape,except,exists,explain,foreign,from,full,group,having,if,in,index,inner,insert,intersect,into,is,join,key,left,like,limit,natural,not,null,offset,on,or,order,outer,over,partition,pragma,primary,recursive,references,reindex,rename,replace,returning,right,rollback,row,rows,select,set,table,temp,then,to,transaction,trigger,union,unique,update,using,vacuum,values,view,when,where,with,without
+types=BLOB,BOOLEAN,DATE,INT,INTEGER,NUMERIC,REAL,TEXT,VARCHAR,blob,boolean,date,int,integer,numeric,real,text,varchar
+builtins=abs,avg,coalesce,count,date,datetime,group_concat,ifnull,length,lower,max,min,nullif,random,round,strftime,substr,sum,total,trim,typeof,upper,ABS,AVG,COALESCE,COUNT,DATE,DATETIME,GROUP_CONCAT,IFNULL,LENGTH,LOWER,MAX,MIN,NULLIF,RANDOM,ROUND,STRFTIME,SUBSTR,SUM,TOTAL,TRIM,TYPEOF,UPPER
+line_comment=--
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

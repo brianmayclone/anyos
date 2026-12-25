@@ -199,6 +199,8 @@ pub enum PythonKind {
     Data,
     /// Models that learn.
     Learning,
+    /// A program with a database.
+    Database,
 }
 
 /// A Python program or service for the Linux environment.
@@ -209,6 +211,7 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
         PythonKind::Tools => (python::mcp_files(name), &[], "server.py"),
         PythonKind::Data => (python::data_files(name), &[], "analysis.ipynb"),
         PythonKind::Learning => (python::learning_files(name), &[], "training.ipynb"),
+        PythonKind::Database => (python::database_files(), &[], "main.py"),
         PythonKind::Program => (python::program_files(), &[], "main.py"),
     };
     if !new_linux_project(name, root) || !write_project(root, folders, &files) {
@@ -227,7 +230,10 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
         return true;
     }
     if opened && (app().task_mgr.hint.is_some() || python::needs_packages(root)) {
-        first_build(&[super::workloads::PYTHON]);
+        match kind {
+            PythonKind::Database => first_build(&[super::workloads::PYTHON, super::workloads::DATABASE]),
+            _ => first_build(&[super::workloads::PYTHON]),
+        }
     }
     true
 }
@@ -1419,7 +1425,9 @@ pub fn open_file(file_path: &str) {
         schedule_live_check(idx);
         return;
     }
-    let Some(content) = file_manager::read_file(file_path) else {
+    // A database is read piece by piece.
+    let content = if super::databases::is_database(file_path) { Some(Vec::new()) } else { file_manager::read_file(file_path) };
+    let Some(content) = content else {
         s.status
             .set_analysis_status("Could not read the selected file");
         update_status();
@@ -1692,6 +1700,46 @@ fn create_notebook_named(name: &str) {
     }
     if anyos_std::fs::write_bytes(&file, super::notebook::Notebook::new().write().as_bytes()).is_err() {
         s.status.set_analysis_status(anyos_std::i18n::t("The file could not be created"));
+        return;
+    }
+    s.sidebar.populate_project(project, &s.task_mgr);
+    open_file(&file);
+}
+
+pub fn show_new_database_dialog() {
+    let Some(root) = app().current_project.as_ref().map(|project| project.root.clone()) else { return };
+    let default_name = core::iter::once(String::from("data"))
+        .chain((2..).map(|n| format!("data{}", n)))
+        .find(|name| !path::exists(&format!("{}/{}.db", root, name)))
+        .unwrap_or_default();
+    crate::ui::input_dialog::show(
+        crate::ui::input_dialog::Text {
+            title: t("New Database"),
+            label: t("Database name"),
+            value: &default_name,
+            accept: t("Create"),
+        },
+        |name| create_database_named(name),
+    );
+}
+
+fn create_database_named(name: &str) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return };
+    let name = name.trim().trim_end_matches(".db");
+    let file = format!("{}/{}.db", project.root, name);
+    let problem = if !is_valid_storyboard_name(name) {
+        Some("The name contains characters that a file name cannot have")
+    } else if path::exists(&file) {
+        Some("A file with this name exists already")
+    } else if anyos_std::fs::write_bytes(&file, b"").is_err() {
+        // SQLite fills an empty file with the first table.
+        Some("The file could not be created")
+    } else {
+        None
+    };
+    if let Some(problem) = problem {
+        s.status.set_analysis_status(t(problem));
         return;
     }
     s.sidebar.populate_project(project, &s.task_mgr);
@@ -2238,7 +2286,16 @@ pub fn show_side_tab(index: usize) {
 pub fn refresh_explorer() {
     let s = app();
     if let Some(ref proj) = s.current_project {
-        s.sidebar.populate_project(proj, &s.task_mgr);
+        s.sidebar.renew(proj, &s.task_mgr);
+    }
+}
+
+/// Shows files that programs have made or removed.
+pub fn watch_explorer() {
+    let s = app();
+    let free = s.current_project.is_some() && s.sidebar.explorer_panel.get_size().0 > 0 && s.sidebar.search.get_text(&mut [0u8; 4]) == 0;
+    if free && s.sidebar.outdated() {
+        refresh_explorer();
     }
 }
 
@@ -2377,8 +2434,10 @@ fn save_index(s: &mut AppState, index: usize) {
         return;
     }
     if !s.editor_view.is_text_editor(index) {
-        s.status
-            .set_analysis_status("This viewer does not edit text content");
+        s.status.set_analysis_status(match s.file_mgr.files.get(index).is_some_and(|f| super::databases::is_database(&f.path)) {
+            true => t("Changes to a database are saved at once"),
+            false => t("There is nothing to save here"),
+        });
         return;
     }
     let Some(f) = s.file_mgr.files.get(index) else {
@@ -3113,7 +3172,10 @@ pub fn update_status() {
         s.status.set_page(false);
         let filename = path::basename(&f.path);
         s.status.set_filename(filename);
-        if notebook_view::of_file(&f.path).is_some() {
+        if crate::ui::database_view::of_file(&f.path).is_some() {
+            s.status.set_page(true);
+            s.status.set_language("SQLite");
+        } else if notebook_view::of_file(&f.path).is_some() {
             s.status.set_page(true);
             s.status.set_language("Python");
         } else {

@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**467 app and platform combinations** · 206 Linux · 36 Windows · 214 Android · 11 macOS
+**468 app and platform combinations** · 207 Linux · 36 Windows · 214 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -234,6 +234,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [python-lsp-server 1.7.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions and mistakes for Python in anyOS Studio. |
 | [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
 | [scikit-learn 1.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Trained a model that reads digits, saved it and used it in a program from anyOS Studio. |
+| [SQLite 3.40.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a database while anyOS Studio changed it. Its own change was refused until Studio had finished, and the file passed the integrity check. |
 | [TypeScript 7.1.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Found mistakes and gave suggestions in a JavaScript file in anyOS Studio. |
 | [VS Code Pets 1.37.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Showed its animated page in anyOS Studio. |
 | [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. `vulkaninfo` and `vkcube` also ran over the [graphics service](graphics-api.md#programs-with-windows) of anyOS, without a graphics card. |

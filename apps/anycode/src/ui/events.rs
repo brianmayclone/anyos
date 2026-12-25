@@ -1317,6 +1317,7 @@ pub fn wire_timers() {
 
     // Output of the terminals
     anyui::set_timer(40, || app().terminals.poll());
+    anyui::set_timer(2000, commands::watch_explorer);
 }
 
 fn wire_performance_panel() {
