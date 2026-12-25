@@ -54,6 +54,7 @@ impl Demo {
         if cruise.show && second == cruise.end + 5 && !p.is_flying() {
             // From the side and a little above, where the helm now is.
             let [x, y, z] = [p.position().0, p.position().1, p.position().2];
+            p.jump = false;
             p.set_flying(true);
             p.move_to(x + 9.0, y + 5.0, z + 8.0);
             look_at(s, [x, y + 3.0, z - 1.0]);
