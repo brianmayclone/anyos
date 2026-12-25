@@ -82,8 +82,8 @@ jobject host_token(JNIEnv *e, jclass) {
   drop(binder);
   return token;
 }
-// Offer an object of this process to the others.
-void host_offer(JNIEnv *e, jclass, jobject object) {
+// Keep an object of this process and tell its address to `offer`.
+void offered(JNIEnv *e, jobject object, void (*offer)(uint64_t, uint64_t)) {
   auto native = find<void *(*)(void **, JNIEnv *, jobject)>("libandroid_runtime.so", "_ZN7android20ibinderForJavaObjectEP7_JNIEnvP8_jobject");
   auto local = find<void *(*)(void *)>("libbinder.so", "_ZN7android7BBinder11localBinderEv");
   auto weak = find<void *(*)(const void *)>("libutils.so", "_ZNK7android7RefBase11getWeakRefsEv");
@@ -95,11 +95,13 @@ void host_offer(JNIEnv *e, jclass, jobject object) {
   // RefBase is a virtual base, its place is in the table of functions.
   auto base = [](void *o) { return (char *)o + (*(ptrdiff_t **)o)[-3]; };
   hold(base(binder), nullptr);
-  axe_binder_root((uint64_t)weak(base(binder)), (uint64_t)binder);
+  offer((uint64_t)weak(base(binder)), (uint64_t)binder);
 }
-// What the first process offers. Null in that process.
-jobject host_parent(JNIEnv *e, jclass) {
-  const int handle = axe_binder_parent();
+// To the other processes of the app, and to other containers.
+void host_offer(JNIEnv *e, jclass, jobject object) { offered(e, object, axe_binder_root); }
+void host_offer_peers(JNIEnv *e, jclass, jobject object) { offered(e, object, axe_binder_peer_root); }
+
+jobject proxy_of(JNIEnv *e, int handle) {
   if (handle < 0) return nullptr;
   auto state = find<void (*)(void **)>("libbinder.so", "_ZN7android12ProcessState4selfEv");
   auto proxy = find<void (*)(void **, void *, int)>("libbinder.so", "_ZN7android12ProcessState23getStrongProxyForHandleEi");
@@ -113,6 +115,10 @@ jobject host_parent(JNIEnv *e, jclass) {
   mark(binder);  // An object that did not come in a parcel says nothing about its stability.
   return java(e, &binder);
 }
+// What the first process offers. Null in that process.
+jobject host_parent(JNIEnv *e, jclass) { return proxy_of(e, axe_binder_parent()); }
+// What another container offers, through this socket.
+jobject host_peer(JNIEnv *e, jclass, jint fd, jint user) { return proxy_of(e, axe_binder_connect(fd, user)); }
 // The C library asks the name server itself, there is no daemon for it.
 void host_network(JNIEnv *, jclass, jint server) {
   using Set = int (*)(unsigned, const char **, int, const char *, const void *);
@@ -168,6 +174,8 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"token", "()Landroid/os/IBinder;", (void *)host_token},
       {"offer", "(Landroid/os/IBinder;)V", (void *)host_offer},
       {"parent", "()Landroid/os/IBinder;", (void *)host_parent},
+      {"offerPeers", "(Landroid/os/IBinder;)V", (void *)host_offer_peers},
+      {"peer", "(II)Landroid/os/IBinder;", (void *)host_peer},
       {"spawn", "(Ljava/lang/String;ZZ)I", (void *)host_spawn},
       {"front", "(I)V", (void *)host_front},
       {"network", "(I)V", (void *)host_network},

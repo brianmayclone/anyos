@@ -6,8 +6,12 @@
 // An object belongs to the process that made it and is named by process and
 // address everywhere. Its owner counts how often others were given it, they
 // say how many of these they no longer need.
+//
+// The first process may also be connected to the one of another container, see
+// peer.h. It reaches one object there that was offered to such peers.
 #include "binder.h"
 #include "library.h"
+#include "peer.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -45,26 +49,7 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 using Lock = std::unique_lock<std::mutex>;
 
-enum Kind : u32 { CALL, REPLY, LOST, KEEP, RELEASE, GONE };
-enum { FIRST = 1, CHAIN = 8, INLINE = 32 << 10, DESCRIPTORS = 250, LIMIT = 16 << 20 };
-
-// Calls that wait for this one. One that comes back must reach the thread that waits.
-struct Step { u32 process, pad; u64 call; };
-struct Head {
-  Kind kind;
-  u32 from, to, flags;
-  u64 call, object, cookie;
-  u32 code, size, objects, descriptors;  // descriptors: without the one of a large payload
-  int32_t pid, uid;
-  u32 depth, outside;  // outside: the payload is in a file of its own
-  Step chain[CHAIN];
-};
-struct Message {
-  Head head{};
-  std::string payload;  // data, offsets (u64), owner of each object (u32)
-  std::vector<int> files;
-  void close_files() { for (int f : files) close(f); files.clear(); }
-};
+enum { INLINE = 32 << 10, DESCRIPTORS = 250, LIMIT = 16 << 20 };
 
 struct Frame { u32 process; u64 call; u32 depth; Step chain[CHAIN]; };
 struct Work {
@@ -93,7 +78,8 @@ struct Handle {
 };
 struct Buffer { std::vector<u32> handles; std::vector<u64> nodes; u64 ordered = 0; };
 struct Call { Thread *thread; u32 process; };
-struct Link { int fd = -1; pid_t pid = 0; bool isolated = false; bool dead = false; std::mutex sending; };
+struct Link { int fd = -1; pid_t pid = 0; bool isolated = false; bool dead = false; std::mutex sending;
+  u32 range = 0; uid_t uid = 0; };  // of another container
 
 std::mutex lock;
 std::condition_variable idle;
@@ -105,7 +91,8 @@ std::map<u64, Buffer> buffers;
 std::map<u64, Call> calls;
 std::map<u32, Link *> links;
 u32 self = FIRST, next_process = FIRST + 1;
-u64 next_call = 1, root_object, root_cookie;
+u64 next_call = 1, root_object, peer_object;
+u32 next_range = 1;
 int ready, requested, started, most = 15;
 
 Thread &thread() {
@@ -122,13 +109,19 @@ void queue(Work w) { todo.push_back(std::move(w)); idle.notify_one(); }
 
 Link *link_to(u32 process) {
   if (process == self) return nullptr;
-  auto l = links.find(self == FIRST ? process : (u32)FIRST);
+  auto l = links.find(self != FIRST ? (u32)FIRST : axe_range(process) ? axe_range(process) : process);
   return l == links.end() || l->second->dead ? nullptr : l->second;
 }
 
 // Never called with the lock: the other side may be slow to read.
-bool post(Link *l, Message &m) {
+bool post(Link *l, Message &original) {
   if (!l) return false;
+  Message renamed;
+  if (l->range) {
+    renamed = original;
+    if (!axe_peer_out(renamed, l->range)) return false;
+  }
+  Message &m = l->range ? renamed : original;
   int outside = -1;
   std::vector<int> files = m.files;
   m.head.descriptors = files.size();
@@ -345,17 +338,18 @@ void finish(u64 call, Work w) {
 void lost(u32 process) {  // with the lock
   for (auto c = calls.begin(); c != calls.end();) {
     auto next = std::next(c);
-    if (c->second.process == process) finish(c->first, word(BR_DEAD_REPLY));
+    if (axe_same(c->second.process, process)) finish(c->first, word(BR_DEAD_REPLY));
     c = next;
   }
-  for (Handle &h : handles) if (h.owner == process) {
+  for (Handle &h : handles) if (axe_same(h.owner, process)) {
     h.given = 0;
     for (u64 cookie : h.deaths) queue(word(BR_DEAD_BINDER, cookie));
     h.deaths.clear();
   }
-  std::vector<u64> held;
-  for (auto &[object, n] : nodes) if (n.held.count(process)) held.push_back(object);
-  for (u64 object : held) unhold(object, process, 1L << 40);
+  std::vector<std::pair<u64, u32>> held;
+  for (auto &[object, n] : nodes) for (auto &[by, count] : n.held)
+    if (axe_same(by, process)) held.push_back({object, by});
+  for (auto [object, by] : held) unhold(object, by, 1L << 40);
 }
 
 // Only the process that was called can answer.
@@ -376,7 +370,7 @@ void arrive(Message &m) {
       case CALL: {
         const bool wants = !(m.head.flags & TF_ONE_WAY);
         const bool root = !m.head.object;
-        if (root) m.head.object = root_object;
+        if (root) m.head.object = axe_range(m.head.from) ? peer_object : root_object;
         auto n = nodes.find(m.head.object);
         if (n != nodes.end() && !root && !given(m.head.object, m.head.from)) n = nodes.end();
         if (n != nodes.end()) m.head.cookie = n->second.cookie;
@@ -435,12 +429,34 @@ void arrive(Message &m) {
 // As in Android: isolated processes have the numbers from 99000.
 int isolated_user(u32 process) { return 99000 + process % 1000; }
 
+void tell_gone(u32 process) {
+  std::vector<Message> out;
+  {
+    Lock g(lock);
+    lost(process);
+    for (auto &[other, o] : links) if (!o->dead && other != axe_range(process)) {
+      if (o->range && axe_range(process)) continue;  // Peers know nothing of each other.
+      Message m;
+      m.head.kind = GONE;
+      m.head.to = other | (o->range ? (u32)FIRST : 0);
+      m.head.code = process;
+      out.push_back(std::move(m));
+    }
+  }
+  send_all(out);
+}
+
 void serve(u32 process, Link *l) {
   pthread_setname_np(pthread_self(), "axe-binder");
   for (;;) {
     Message m;
     if (!fetch(l->fd, m)) { m.close_files(); break; }
-    if (self == FIRST) {
+    if (l->range) {
+      if (!axe_peer_in(m, l->range)) { WARN("a peer broke the rules"); m.close_files(); break; }
+      m.head.pid = 0;
+      m.head.uid = l->uid;
+      if (m.head.kind == GONE) { m.close_files(); tell_gone(m.head.code); continue; }
+    } else if (self == FIRST) {
       // Who sent it is not up to the sender.
       m.head.from = process;
       m.head.pid = l->pid;
@@ -454,31 +470,21 @@ void serve(u32 process, Link *l) {
       Message answer;
       answer.head.kind = LOST;
       answer.head.from = m.head.to;
-      answer.head.to = process;
+      answer.head.to = m.head.from;
       answer.head.call = m.head.call;
       post(l, answer);
     }
     m.close_files();
   }
   if (self != FIRST) _exit(0);  // The app has ended.
-  std::vector<Message> out;
-  {
-    Lock g(lock);
-    l->dead = true;
-    lost(process);
-    for (auto &[other, o] : links) if (!o->dead) {
-      Message m;
-      m.head.kind = GONE;
-      m.head.to = other;
-      m.head.code = process;
-      out.push_back(std::move(m));
-    }
-  }
+  { Lock g(lock); l->dead = true; }
   shutdown(l->fd, SHUT_RDWR);
-  int status = 0;
-  while (waitpid(l->pid, &status, 0) < 0 && errno == EINTR) {}
-  __android_log_print(ANDROID_LOG_INFO, "AXE", "AXE_PROCESS_ENDED %d status %x", l->pid, status);
-  send_all(out);
+  if (!l->range) {
+    int status = 0;
+    while (waitpid(l->pid, &status, 0) < 0 && errno == EINTR) {}
+    __android_log_print(ANDROID_LOG_INFO, "AXE", "AXE_PROCESS_ENDED %d status %x", l->pid, status);
+  }
+  tell_gone(process);
 }
 
 // Send a parcel of this process: name its objects for others.
@@ -781,9 +787,30 @@ EXPORT int ioctl(int fd, int op, ...) {
 void axe_binder_root(u64 object, u64 cookie) {
   Lock g(lock);
   root_object = object;
-  root_cookie = cookie;
   nodes[object].cookie = cookie;
   nodes[object].held[self]++;
+}
+void axe_binder_peer_root(u64 object, u64 cookie) {
+  Lock g(lock);
+  peer_object = object;
+  nodes[object].cookie = cookie;
+  nodes[object].held[self]++;
+}
+int axe_binder_connect(int fd, uid_t uid) {
+  if (self != FIRST) return -1;
+  auto *l = new Link;
+  l->fd = fd;
+  l->uid = uid;
+  int handle;
+  {
+    Lock g(lock);
+    if (next_range > 0x7fff) { delete l; return -1; }
+    l->range = next_range++ << 16;
+    links[l->range] = l;
+    handle = handle_for(l->range | FIRST, 0, 0);
+  }
+  std::thread(serve, l->range, l).detach();
+  return handle;
 }
 // In a further process: the handle of the root of the first. -1 in the first.
 int axe_binder_parent() {

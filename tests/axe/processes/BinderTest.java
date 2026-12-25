@@ -78,8 +78,8 @@ public final class BinderTest {
             return;
         }
         Host.offer(own);
-        Host.spawn("one");
-        Host.spawn("two");
+        Host.spawn("one", false, false);
+        Host.spawn("two", false, false);
         IBinder a = ready.poll(15, TimeUnit.SECONDS), b = ready.poll(15, TimeUnit.SECONDS);
         check("both processes answer", a != null && b != null && a.pingBinder() && b.pingBinder());
         check("nested calls reach the waiting thread", nest(a, own, 7, 0) == 8);

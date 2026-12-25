@@ -37,6 +37,10 @@ final class Host {
     static native void offer(android.os.IBinder object);
     /** What the first process of the app offers. Null in that one. */
     static native android.os.IBinder parent();
+    /** Offer an object to other containers. */
+    static native void offerPeers(android.os.IBinder object);
+    /** What the container at the other end of a socket offers. Its calls arrive as this user. */
+    static native android.os.IBinder peer(int socket, int user);
     /** Start another process of the app, with a stream for its windows if wanted. */
     static native int spawn(String process, boolean isolated, boolean window);
     /** Show the windows of this process, 0 for the first one. */
