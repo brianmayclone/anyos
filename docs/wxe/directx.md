@@ -14,7 +14,7 @@ including its connection to WXE. A native building block can exist independently
 | D3D12 | Missing | Missing | libgpu offers driver operations | Need explicit queue, barrier, fence and descriptor lifetime contracts across WXE and the driver | Need queue, copy and fence test |
 | DXGI | Missing | Factory 1 to 5, adapters, surfaces, windowed blit and flip swap chains, chains for composition | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, tearing and display synchronization | windows_dxgi_surface.h, windows_swap.h, windows_dcomp.c |
 | DirectComposition | Missing | Devices of both generations, visuals, clips, transforms, surfaces and swap chains as content | Composed on the processor, drawn by the window host with per-pixel opacity | Animations, effects, 3D transforms, surfaces from handles or windows | windows_dcomp.c, windows_dcomp2.c, windows_backdrop.c |
-| Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and bitmap brushes, layers and wider effect support | windows_d2d.h |
+| Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets, gradient and image brushes, command lists, cubic scaling and further effects. Present: bitmap brushes, layers, stroke styles, blend modes, blur, shadow, scale and 2D transforms | windows_d2d.h, windows_d2d_paint.c |
 | Shader compilation and execution | Missing | DXBC through DXVK (SPIR-V) and LLVM | lavapipe | No HLSL compiler and no DXIL | windows_d3d11_draw.c |
 | DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
 | DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
@@ -102,8 +102,8 @@ to be copied or selected, and no GPU is involved. DXGI, Direct2D and
 DirectComposition stay with WXE and work on the textures of the provider, so
 windows, swap chains and composition behave the same with either device.
 
-Without the provider, and for programs whose list of feature levels includes
-9_1, WXE uses its small built-in device. It has textures, copies and clears but
+Without the provider, and for programs that ask for level 9_1 before all other
+levels, WXE uses its small built-in device. It has textures, copies and clears but
 draws nothing. `WXE_D3D11_PROVIDER=builtin` selects it for one launch.
 The provider writes a log only when `DXVK_LOG_PATH` names a folder for it.
 

@@ -607,8 +607,15 @@ geometries share one representation: flattened edges with a fill mode
 ellipses and scales radii that are too small. Bounds, widened bounds, hit
 tests, length, point at length, `Simplify` and `Stream` work on these edges.
 `Simplify` reports lines only. `CompareWithGeometry`, `CombineWithGeometry`,
-`Outline`, `Tessellate`, `ComputeArea`, `Widen` and stroke styles still
-return an error. The runtime test (`build-pe.sh`) covers the geometries.
+`Outline`, `Tessellate` and `ComputeArea` still return an error. The runtime
+test (`build-pe.sh`) covers the geometries.
+
+Stroke styles have caps, joins, dashes and fixed or hairline widths, also in
+`Widen` (`d2d_stroke.h`). Layers clip to a geometry, a brush and an opacity
+(`d2d_layer.h`). The blend modes of the target are in `d2d_blend.h`. Blur and
+shadow (`d2d_blur.h`), scale and the 2D transform are available as effects.
+`tests/compat/build-pe-d2d-paint.sh OUT.exe` builds the test for these parts,
+exit code 0.
 
 ## Network List Manager and interface names (PE32 and PE32+)
 
