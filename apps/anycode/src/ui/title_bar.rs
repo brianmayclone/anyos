@@ -16,6 +16,8 @@ pub struct State {
     pub can_run: bool,
     pub can_debug: bool,
     pub running: bool,
+    /// Whether the running program serves a page.
+    pub page: bool,
     /// Whether the debugged program stands still.
     pub debugging: Option<bool>,
 }
@@ -35,14 +37,15 @@ const STEP_OUT: Command = ("step-out", "Step Out (Shift+F11)", debugging::step_o
 const RESTART: Command = ("rotate-clockwise", "Restart", debugging::restart);
 const STOP: Command = ("player-stop", "Stop (Shift+F5)", commands::stop);
 const OUTPUT: Command = ("layout-bottombar", "Output", output);
+const PAGE: Command = ("world", "Open in Browser", commands::open_served_page);
 const PROPERTIES: Command = ("layout-sidebar-right", "Properties", commands::toggle_inspector);
 const PALETTE: Command = ("command", "Command Palette", palette);
 const SETTINGS: Command = ("settings", "Settings", commands::open_settings);
 
 /// The place in this list plus one is the number of the command.
-const ALL: [Command; 16] = [
+const ALL: [Command; 17] = [
     NEW, OPEN, BUILD, RUN, DEBUG, CONTINUE, PAUSE, STEP_OVER, STEP_INTO, STEP_OUT, RESTART, STOP, OUTPUT,
-    PROPERTIES, PALETTE, SETTINGS,
+    PROPERTIES, PALETTE, SETTINGS, PAGE,
 ];
 
 #[derive(Default)]
@@ -72,7 +75,8 @@ impl TitleBar {
             }
             // Every button keeps its place, so that a second click never starts something.
             if s.project {
-                list.extend([(BUILD, s.can_build), (RUN, s.can_run)]);
+                // There is room for eight, and nothing is built meanwhile.
+                list.extend([if s.page { (PAGE, true) } else { (BUILD, s.can_build) }, (RUN, s.can_run)]);
                 if s.can_debug {
                     list.push((DEBUG, !s.running));
                 }
@@ -84,7 +88,8 @@ impl TitleBar {
                 list.extend([OUTPUT, PROPERTIES].map(|c| (c, true)));
             }
         }
-        list.extend([PALETTE, SETTINGS].map(|c| (c, true)));
+        let palette = if s.page && s.debugging.is_some() { PAGE } else { PALETTE };
+        list.extend([palette, SETTINGS].map(|c| (c, true)));
         let actions: Vec<TitleAction> = list
             .iter()
             .filter_map(|(command, enabled)| {

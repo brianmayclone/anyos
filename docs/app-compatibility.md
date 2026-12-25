@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**465 app and platform combinations** · 204 Linux · 36 Windows · 214 Android · 11 macOS
+**467 app and platform combinations** · 206 Linux · 36 Windows · 214 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -221,7 +221,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [.NET SDK 10.0.405](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed by anyOS Studio. Created, built and ran a C# program. Its language server showed suggestions and mistakes while typing. Large solutions are untested. |
 | [Matplotlib 3.6.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Drew a line chart in a notebook of anyOS Studio. |
 | [netcoredbg 3.1.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps and variables of a C# program in anyOS Studio. |
-| [Node.js](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Ran JavaScript timers and local file operations. |
+| [Node.js 24.24.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran a web service, its tests and a debug session in anyOS Studio. |
+| [npm 11.21.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed the packages of a project and ran its scripts in anyOS Studio. |
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ? | ? | Java runtime smoke test only. |
 | [pandas 1.5.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a CSV file, summed it up by group and showed tables in anyOS Studio. |
 | [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
@@ -233,6 +234,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [python-lsp-server 1.7.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions and mistakes for Python in anyOS Studio. |
 | [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
 | [scikit-learn 1.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Trained a model that reads digits, saved it and used it in a program from anyOS Studio. |
+| [TypeScript 7.1.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Found mistakes and gave suggestions in a JavaScript file in anyOS Studio. |
 | [VS Code Pets 1.37.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Showed its animated page in anyOS Studio. |
 | [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. |
 

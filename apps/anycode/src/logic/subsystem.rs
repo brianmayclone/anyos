@@ -36,7 +36,7 @@ const RUN_INDEX: &str = "Run index.js";
 pub fn node_arguments(task: &Task) -> Vec<String> {
     match task.name.as_str() {
         RUN_INDEX => alloc::vec![String::from("index.js")],
-        script => ["/usr/bin/npm", "run", script].map(String::from).to_vec(),
+        script => [NPM, "run", script].map(String::from).to_vec(),
     }
 }
 
@@ -45,6 +45,11 @@ pub fn linux(tool: &str) -> bool {
         && file(&format!("{LINUX}/usr/local/bin/lxe-user"))
         && file(&format!("{LINUX}/usr/bin/env"))
         && file(&format!("{LINUX}/usr/bin/{tool}"))
+}
+
+/// Node.js with npm from anyOS Studio's tool setup.
+pub fn node() -> bool {
+    [NODE, NPM].iter().all(|tool| file(&format!("{LINUX}{tool}")))
 }
 
 /// A Rust compiler with Cargo, from anyOS Studio's tool setup or from Debian.
@@ -283,23 +288,21 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             tasks.push(run);
             None
         }
-        ProjectType::NodeJS if linux("node") => {
-            if linux("npm") {
-                for (key, category) in [
-                    ("start", Run),
-                    ("dev", Run),
-                    ("build", Build),
-                    ("test", Test),
-                ] {
-                    if project.npm_scripts.iter().any(|s| s.name == key) {
-                        add(category, key, "node", &format!("/usr/bin/npm run {key}"));
+        ProjectType::NodeJS if node() => {
+            for (key, category) in [("start", Run), ("dev", Run), ("build", Build), ("test", Test)] {
+                if project.npm_scripts.iter().any(|s| s.name == key) {
+                    let mut script = task(category, key, "node", &format!("{NPM} run {key}"));
+                    if let Some(script) = &mut script {
+                        script.display_label = format!("LXE · npm run {key}");
                     }
+                    tasks.extend(script);
                 }
             }
             if file(&path::join(root, "index.js")) {
-                add(Run, RUN_INDEX, "node", "index.js");
+                tasks.extend(task(Run, RUN_INDEX, "node", "index.js"));
             }
-            Some("Check npm in LXE and package.json scripts.")
+            // The open file can be run, too.
+            return None;
         }
         ProjectType::NodeJS => Some("Node.js is missing. Choose Build > Install Tools."),
         ProjectType::Python if linux("python3") => {
@@ -423,7 +426,9 @@ fn built_programs(
 
 fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &str, arguments: &str) -> Option<Task> {
     // Scripts find the same Cargo.
-    let command = if matches!(program, "cargo" | "sh") && own_rust() {
+    let command = if program == "node" {
+        super::workspace::node_command(root, arguments)
+    } else if matches!(program, "cargo" | "sh") && own_rust() {
         rust_command(root, RUST, &format!("{program} {arguments}"))
     } else {
         linux_command(root, program, arguments)

@@ -166,7 +166,18 @@ pub fn linux_command(root: &str, program: &str, args: &str) -> Option<String> {
     ))
 }
 
-/// Cargo from the toolchain in `folder`, which is not in the search path.
+/// Node.js from the tool setup of anyOS Studio.
+pub const NODE: &str = "/opt/node/bin/node";
+pub const NPM: &str = "/opt/node/lib/node_modules/npm/bin/npm-cli.js";
+
+/// Node.js in the folder of a project. Scripts find it and npm, too.
+pub fn node_command(root: &str, args: &str) -> Option<String> {
+    let dir = relative(root, LINUX).filter(|dir| !dir.contains(' '))?;
+    limited(format!(
+        "run --user /usr/bin/env -C {dir} PATH=/opt/node/bin:/usr/bin:/bin node {args}"
+    ))
+}
+
 /// `command` with the Rust toolchain in `folder`.
 pub fn rust_command(root: &str, folder: &str, command: &str) -> Option<String> {
     let dir = relative(root, LINUX)?;

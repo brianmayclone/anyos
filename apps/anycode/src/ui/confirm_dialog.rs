@@ -15,7 +15,10 @@ pub fn ask(window: &str, title: &str, detail: &str, accept: &str, done: impl Fn(
 
 fn open(window: &str, title: &str, detail: &str, accept: &str, color: u32, done: impl Fn() + 'static) {
     let tc = ui::theme::colors();
-    let win = ui::Window::new(window, -1, -1, 428, 148);
+    // Words do not fill the lines completely.
+    let lines = (ui::measure_text(detail, 0, 13).0 / 350 + 1).min(6);
+    let more = (lines - 1) * 18;
+    let win = ui::Window::new(window, -1, -1, 428, 148 + more);
     win.set_modal(&crate::app().main_window());
     let id = win.id();
     let panel = ui::View::new();
@@ -32,11 +35,11 @@ fn open(window: &str, title: &str, detail: &str, accept: &str, color: u32, done:
     let title = label(title, 18, 26);
     title.set_font_size(17);
     title.set_text_color(tc.text);
-    label(detail, 50, 24).set_text_color(tc.text_secondary);
+    label(detail, 50, 24 + more).set_text_color(tc.text_secondary);
     let button = |label: &str, x, color| {
         let button = ui::Button::new(label);
         button.set_color(color);
-        button.set_position(x, 96);
+        button.set_position(x, 96 + more as i32);
         button.set_size(124, 32);
         panel.add(&button);
         button

@@ -46,6 +46,8 @@ pub struct AppState {
     pub after_packages: Option<alloc::boxed::Box<dyn Fn()>>,
     /// The running build fills the environment of a Python project.
     pub installs_packages: bool,
+    /// The page that the running program serves.
+    pub web: crate::logic::web_address::Listener,
     /// The task whose `before` runs now.
     pub next_step: Option<tasks::Task>,
     /// A driver project runs its first build, which loads the anyOS sources.

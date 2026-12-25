@@ -135,7 +135,7 @@ pub fn stop() {
         anyui::kill_timer(s.assist.timer);
         s.assist.timer = 0;
     }
-    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::CSharp, Kind::Extensions] {
+    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::CSharp, Kind::TypeScript, Kind::Pages, Kind::Extensions] {
         s.diagnostics.remove_source(kind.name());
     }
     super::extensions::ended();
@@ -550,7 +550,7 @@ pub fn typed() -> bool {
     let comment = super::language::language_for_filename(path::basename(&file)).id.line_comment();
     if comment.is_some_and(|mark| line.get(..column).is_some_and(|head| suggest::in_comment(head, mark))) {
         hide_offer();
-    } else if suggest::triggers(&line, column) {
+    } else if suggest::triggers(&line, column) || Kind::for_file(&file) == Some(Kind::Pages) && suggest::page_triggers(&line, column) {
         request(Request::Completion);
     } else {
         hide_offer();
@@ -575,6 +575,7 @@ fn show_words(kind: Kind, context: Context, list: Vec<Completion>) {
     let Some((line, column)) = line_before_caret() else {
         return;
     };
+    let context_line = context.position.line;
     let mut all = match s.assist.found.take() {
         Some((place, all)) if place == context => all,
         _ => Vec::new(),
@@ -584,7 +585,13 @@ fn show_words(kind: Kind, context: Context, list: Vec<Completion>) {
     let list = all.iter().flat_map(|f| f.1.iter().cloned()).collect();
     s.assist.found = Some((context, all));
     let word = &line[suggest::word_start(&line, column)..column];
-    let words = suggest::select(word, list, SUGGESTIONS);
+    // The names of pages have hyphens, there the server knows where one begins.
+    let page = s.file_mgr.active_file().is_some_and(|f| Kind::for_file(&f.path) == Some(Kind::Pages));
+    let typed = |c: &Completion| {
+        let start = c.range.filter(|r| page && r.start.line == context_line).map(|r| r.start.column as usize);
+        start.and_then(|start| line.get(start..column)).unwrap_or(word)
+    };
+    let words = suggest::select(typed, list, SUGGESTIONS);
     if words.is_empty() || (words.len() == 1 && words[0].insert == word) {
         hide_offer();
         return;
@@ -658,6 +665,10 @@ fn insert(active: usize, word: Completion) {
         _ => line_before_caret().map_or(column, |(l, c)| suggest::word_start(&l, c) as u32),
     };
     editor.replace_range((row, start.min(column)), (row, column), &word.insert);
+    if word.back > 0 {
+        let (row, column) = editor.cursor();
+        editor.set_cursor(row, column.saturating_sub(word.back));
+    }
     // Imports go above the caret and move it down.
     let (mut row, column) = editor.cursor();
     let mut extra = word.extra;

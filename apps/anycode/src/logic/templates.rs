@@ -16,6 +16,8 @@ pub enum Kind {
     CppWindow,
     RustWindow,
     WindowsForm,
+    Website,
+    NodeWeb,
     PythonWeb,
     PythonTools,
     PythonData,
@@ -84,6 +86,8 @@ pub const GROUPS: &[Group] = &[
     Group {
         title: "Web and Services",
         members: &[
+            template(Kind::Website, "world", "Website", "Start with a page, a style sheet and a script. It opens in the browser.", "MySite", None),
+            template(Kind::NodeWeb, "hexagon", "Node.js Web Service", "Start with a small website, its server in JavaScript and a test for it.", "MyService", Some(workloads::NODE_TOOLS)),
             template(Kind::PythonWeb, "braces", "Python Web Service", "Start with a small website in Python and a test for it.", "MyService", Some(workloads::PYTHON)),
             template(Kind::PythonTools, "sparkles", "MCP Server", "Offer your own functions to AI assistants as tools.", "MyTools", Some(workloads::PYTHON)),
         ],

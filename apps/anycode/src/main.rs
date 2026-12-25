@@ -288,6 +288,7 @@ fn build_and_run(
             run_after_build: None,
             after_packages: None,
             installs_packages: false,
+            web: Default::default(),
             install_after_build: None,
             next_step: None,
             sources_wanted: false,
@@ -620,6 +621,7 @@ fn poll_build_output() {
                     .filter(|l| !(l.starts_with("[ERROR]") && l.contains("lxe run: ") && l.contains(" exited with status ")))
                     .collect();
             }
+            logic::commands::program_wrote(&text);
             s.build_output_buffer.push_str(&text);
             if proc.windows {
                 text = proc.launcher.filter(&text);

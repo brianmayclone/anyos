@@ -30,7 +30,7 @@ lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe apt remove <package> [package...]
-lxe toolchain <plan|install> <rust|node|coverage|dotnet>
+lxe toolchain <plan|install> <rust|node|coverage|dotnet|web>
 ```
 
 ## Remove packages
@@ -62,11 +62,11 @@ beside the old one and replaces it only when complete. An existing `/opt/rust`
 from another source is left alone. Linking needs `gcc` and `libc6-dev`.
 Add `/opt/rust/bin` to `PATH` to use it in a shell.
 
-## Node.js for extensions
+## Node.js
 
 `lxe toolchain install node` installs a pinned Node.js in `/opt/node` in the
-same way. anyOS Studio runs extensions with it. It holds only the program itself.
-For projects use `lxe apt install nodejs npm`.
+same way, with npm. anyOS Studio runs extensions and projects with it. Add
+`/opt/node/bin` to `PATH` to use `node`, `npm` and `npx` in a shell.
 
 ## Test coverage for Rust
 
@@ -79,6 +79,11 @@ well. A newer netcoredbg needs a newer C library than Debian 12 has.
 `lxe toolchain install coverage` installs `llvm-cov` and `llvm-profdata` in
 `/opt/rust-coverage`. They need the library in `/opt/rust/lib`, so start them
 with `LD_LIBRARY_PATH=/opt/rust/lib`.
+
+`lxe toolchain install web` installs in `/opt/web` the native TypeScript, which
+also reads JavaScript, and the libraries of Visual Studio Code for HTML and
+CSS. They come from the npm registry with pinned versions and hashes. Their
+licences are Apache 2.0 and MIT.
 
 ## Inspect a local Snap
 

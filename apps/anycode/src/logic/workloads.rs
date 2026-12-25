@@ -46,11 +46,12 @@ pub const ALL: &[Workload] = &[
         toolchains: &["rust"],
     },
     Workload {
-        title: "Node.js",
-        detail: "JavaScript runtime and package manager",
-        icon: "hexagon",
-        packages: &[("nodejs", "/usr/bin/node"), ("npm", "/usr/bin/npm")],
-        toolchains: &[],
+        title: "Node.js and Web",
+        detail: "JavaScript, TypeScript, HTML and CSS with debugger",
+        icon: "world",
+        packages: &[],
+        // The debugger is controlled by the host of the extensions.
+        toolchains: &["node", "web"],
     },
     Workload {
         title: "anyOS Drivers",
@@ -199,7 +200,8 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS, NODE_TOOLS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS] },
+    Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATA, LEARNING] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
@@ -238,7 +240,9 @@ fn toolchain(name: &str) -> bool {
         "rust" => ["rustc", "cargo", "rust-analyzer"].iter().all(|tool| present(&format!("{RUST}/bin/{tool}"))),
         "coverage" => ["llvm-cov", "llvm-profdata"].iter().all(|tool| present(&format!("{COVERAGE_TOOLS}/bin/{tool}"))),
         "dotnet" => super::dotnet::installed(),
-        _ => super::extensions::available(),
+        "web" => super::language_server::web(),
+        // Extensions, the debugger and projects share it.
+        _ => super::subsystem::node(),
     }
 }
 

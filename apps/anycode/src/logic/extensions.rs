@@ -13,15 +13,12 @@ use super::language_server::Kind;
 use super::linux_tool::{self, LinuxTool};
 use super::lsp;
 use super::workspace::LINUX;
-use super::{assist, commands, debugger, debugging, installer};
+use super::{assist, commands, debugger, debugging, installer, workspace::NODE};
 use crate::app;
 use crate::ui::editor_view::{self, Theme};
 use crate::ui::notice;
 use crate::util::path;
 
-const NODE: &str = "/opt/node/bin/node";
-/// Our own debugger also runs with the Node.js of Debian.
-const OTHER_NODE: &str = debugger::NODE;
 const CATALOG: &str = "https://open-vsx.org/extension";
 /// How much output of one extension is kept.
 const LOG: usize = 64 * 1024;
@@ -140,6 +137,11 @@ fn prepare() -> bool {
     })
 }
 
+/// The Node.js for our own scripts, if it is installed.
+pub fn node() -> Option<&'static str> {
+    available().then_some(NODE)
+}
+
 /// The path of one of our scripts for Linux programs.
 pub fn script(name: &str) -> Option<String> {
     prepare().then(|| format!("{}/host/{name}", home()))
@@ -153,13 +155,7 @@ fn any_installed() -> bool {
 /// Program and arguments of the host. The project follows. None when there is
 /// nothing to run.
 pub fn host() -> Option<String> {
-    let node = if available() {
-        NODE
-    } else if state().debugs && path::exists(&format!("{LINUX}{OTHER_NODE}")) {
-        OTHER_NODE
-    } else {
-        return None;
-    };
+    let node = node()?;
     ((state().debugs || any_installed()) && prepare())
         .then(|| format!("{node} {0}/host/host.js {0}", home()))
 }
@@ -864,7 +860,7 @@ fn show_document(params: &Value) {
 }
 
 /// Only pages, never files or programs.
-fn open_page(address: &str) {
+pub fn open_page(address: &str) {
     let web = address.starts_with("https://") || address.starts_with("http://");
     if web && address.len() < 240 && !address.contains(|c: char| c.is_whitespace() || c.is_control()) {
         // The answer may take a while, nobody waits for it.

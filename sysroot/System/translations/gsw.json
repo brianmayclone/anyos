@@ -2699,5 +2699,12 @@
   "Glassy": "Glaseffäkt",
   "This authority could then confirm any server to you.": "Die Stell chönnt dir denn jede Server bestätige.",
   "Add it only if you know where the file comes from, for example from your company.": "Füeg sie nur hinzue, wenn du weisch, wohär d Datei chunt, zum Bispiel vo dinere Firma.",
-  "Your decision could not be saved. Nothing was changed.": "Dini Entscheidig het nöd chöne gspeicheret werde. Es isch nüt gänderet worde."
+  "Your decision could not be saved. Nothing was changed.": "Dini Entscheidig het nöd chöne gspeicheret werde. Es isch nüt gänderet worde.",
+  "Node.js and Web": "Node.js und Web",
+  "JavaScript, TypeScript, HTML and CSS with debugger": "JavaScript, TypeScript, HTML und CSS mit Debugger",
+  "Start with a page, a style sheet and a script. It opens in the browser.": "Fangt mit ere Siite, ere Gstaltig und emene Skript aa. Sie gaht im Browser uf.",
+  "Node.js Web Service": "Node.js-Webdienscht",
+  "Start with a small website, its server in JavaScript and a test for it.": "Fangt mit ere chliine Websiite, irem Server in JavaScript und emene Test aa.",
+  "Open in Browser": "Im Browser ufmache",
+  "They are downloaded from the npm registry and stay in the folder of the project. Some run a program of their own to set themselves up.": "Sie wärded vo npm glade und bliibed im Ordner vom Projekt. Mängi startet zum Iirichte es eigets Programm."
 }

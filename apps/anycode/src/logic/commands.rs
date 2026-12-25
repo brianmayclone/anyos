@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::logic::{
     ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, intellisense, kernel_project, program_project, python, window_project, windows_project,
-    language, language_service, live_analysis, lsp, suggest, node_project, project, search,
+    language, language_service, live_analysis, lsp, suggest, node_project, project, search, web_project,
     storyboard, subsystem, symbols, tasks,
 };
 use crate::ui::notebook_view;
@@ -228,6 +228,35 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
     }
     if opened && (app().task_mgr.hint.is_some() || python::needs_packages(root)) {
         first_build(&[super::workloads::PYTHON]);
+    }
+    true
+}
+
+/// Pages for a browser, alone or with a server in Node.js.
+pub fn create_web_project_named(served: bool, project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    if !served {
+        // Pages alone need no Linux and may lie everywhere.
+        let problem = if !is_valid_project_name(name) {
+            Some("Start the name with a letter and use only letters, digits, spaces and hyphens.")
+        } else if root.is_empty() || path::exists(root) {
+            Some("Choose a new empty project folder")
+        } else if !path::is_directory(path::parent(root)) {
+            Some("Project parent folder does not exist")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            app().status.set_analysis_status(t(problem));
+            return false;
+        }
+        return write_project(root, &[], &web_project::site(name)) && open_new_project(root, "index.html");
+    }
+    if !new_linux_project(name, root) || !write_project(root, &["public", "test"], &web_project::service(name)) {
+        return false;
+    }
+    if open_new_project(root, "server.js") && !super::workloads::ALL[super::workloads::NODE_TOOLS].installed() {
+        crate::ui::workloads_dialog::offer(super::workloads::NODE_TOOLS);
     }
     true
 }
@@ -656,24 +685,33 @@ fn with_arguments(mut task: tasks::Task) -> tasks::Task {
     task
 }
 
-/// Asks before the packages of a Python project are downloaded, then goes on.
+/// Asks before the packages of a project are downloaded, then goes on.
 /// False if there is nothing to wait for.
 pub fn packages_first(go_on: impl Fn() + 'static) -> bool {
     let t = anyos_std::i18n::t;
-    let project = app().current_project.as_ref().filter(|p| super::debugger::runs_python(p));
-    if !project.is_some_and(|p| python::needs_packages(&p.root)) {
+    let Some(project) = app().current_project.as_ref() else { return false };
+    let node = super::debugger::runs_node(project) && web_project::needs_packages(&project.root);
+    if !node && !(super::debugger::runs_python(project) && python::needs_packages(&project.root)) {
         return false;
     }
     let go_on = alloc::rc::Rc::new(go_on);
     crate::ui::confirm_dialog::ask(
         t("Install Packages"),
         t("Install the packages of this project first?"),
-        t("They are downloaded from the Python Package Index and stay in the folder of the project."),
+        t(if node {
+            "They are downloaded from the npm registry and stay in the folder of the project. Some run a program of their own to set themselves up."
+        } else {
+            "They are downloaded from the Python Package Index and stay in the folder of the project."
+        }),
         t("Install"),
         move || {
             // A new list of packages may have come since the project was opened.
             refresh_project_metadata();
-            build();
+            if node {
+                restore_node_packages();
+            } else {
+                build();
+            }
             let go_on = go_on.clone();
             let runs = app().build_process.is_some();
             app().after_packages = runs.then(|| -> alloc::boxed::Box<dyn Fn()> { alloc::boxed::Box::new(move || go_on()) });
@@ -704,9 +742,34 @@ fn try_tools() -> bool {
     true
 }
 
+/// Shows the page that is being edited, or else the first one.
+fn open_page(task: &tasks::Task) {
+    save_all();
+    let edited = app().file_mgr.active_file().map(|f| f.path.clone());
+    let inside = |f: &String| f.ends_with(".html") && f.strip_prefix(task.working_dir.as_str()).is_some_and(|f| f.starts_with('/'));
+    let file = edited.filter(inside).unwrap_or_else(|| path::join(&task.working_dir, &task.args));
+    anyos_std::process::launch_app_async(&task.command, &format!("Surf file://{file}"));
+}
+
+/// A started program has written something.
+pub fn program_wrote(text: &str) {
+    if app().web.hear(text) {
+        update_action_state();
+    }
+}
+
+/// Shows what the running program serves.
+pub fn open_served_page() {
+    if let Some(address) = app().web.address() {
+        super::extensions::open_page(address);
+    }
+}
+
 /// The environment of the project has changed.
 fn packages_installed(root: &str) {
-    python::packages_installed(root);
+    if app().current_project.as_ref().is_some_and(super::debugger::runs_python) {
+        python::packages_installed(root);
+    }
     refresh_project_metadata();
     super::assist::restart();
 }
@@ -732,6 +795,9 @@ pub fn run() {
         return;
     }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {
+        if task_clone.name == tasks::OPEN_PAGE {
+            return open_page(&task_clone);
+        }
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
@@ -1781,7 +1847,7 @@ pub fn manage_crates() {
 }
 
 pub fn restore_node_packages() {
-    spawn_node_package_task("install", tasks::TaskCategory::Custom, "npm install");
+    spawn_node_package_task("install", tasks::TaskCategory::Custom, "Install Packages");
 }
 
 pub fn repair_node_generated_files_on_open() {
@@ -1846,19 +1912,14 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
         return;
     };
     if super::subsystem::managed(project) {
-        if project.project_type == project::ProjectType::NodeJS
-            && super::subsystem::linux("node")
-            && super::subsystem::linux("npm")
-        {
-            if let Some(args) = super::workspace::linux_command(
-                &project.root,
-                "node",
-                // Its moving bar is meant for a terminal.
-                &format!("/usr/bin/npm {args} --no-progress"),
-            ) {
+        if project.project_type == project::ProjectType::NodeJS && super::subsystem::node() {
+            let verb = args;
+            // Its moving bar is meant for a terminal.
+            let args = format!("{} {args} --no-progress --no-fund", super::workspace::NPM);
+            if let Some(args) = super::workspace::node_command(&project.root, &args) {
                 let mut task =
                     tasks::Task::new(label, category, "/System/bin/lxe", &args, &project.root);
-                task.display_label = format!("LXE · {label}");
+                task.display_label = format!("LXE · npm {verb}");
                 execute_task_direct(&task);
                 return;
             }
@@ -2960,7 +3021,9 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
     s.run_after_build = None;
     s.next_step = None;
-    s.installs_packages = task.name == "Install Packages" && s.current_project.as_ref().is_some_and(super::debugger::runs_python);
+    s.installs_packages = task.name == "Install Packages"
+        && s.current_project.as_ref().is_some_and(|p| super::debugger::runs_python(p) || super::debugger::runs_node(p));
+    s.web.forget();
     if s.build_process.is_some() || !save_project_files() {
         return;
     }
@@ -3129,6 +3192,7 @@ pub fn update_action_state() {
             can_run: (has_run || notebook) && !process_running,
             can_debug: supported,
             running: process_running || computing,
+            page: (process_running || debugging) && s.web.address().is_some(),
             debugging: debugging.then_some(can_step),
         },
     );

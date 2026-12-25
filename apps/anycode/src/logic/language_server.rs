@@ -9,6 +9,8 @@ use crate::util::path;
 
 /// Where anyOS Studio puts the official Rust toolchain inside LXE.
 pub const RUST: &str = "/opt/rust";
+/// The same for the assistance for websites.
+pub const WEB: &str = "/opt/web";
 const RESTARTS: u32 = 3;
 const MAX_SOURCES: usize = 1500;
 const MAX_INCLUDES: usize = 40;
@@ -19,6 +21,10 @@ pub enum Kind {
     RustAnalyzer,
     Python,
     CSharp,
+    /// JavaScript, too.
+    TypeScript,
+    /// HTML and CSS.
+    Pages,
     /// The host of all extensions. It looks at every kind of file.
     Extensions,
 }
@@ -30,6 +36,8 @@ impl Kind {
             LanguageId::Rust => Some(Self::RustAnalyzer),
             LanguageId::Python => Some(Self::Python),
             LanguageId::CSharp => Some(Self::CSharp),
+            LanguageId::JavaScript | LanguageId::TypeScript => Some(Self::TypeScript),
+            LanguageId::Html | LanguageId::Css => Some(Self::Pages),
             _ => None,
         }
     }
@@ -40,6 +48,8 @@ impl Kind {
             Self::RustAnalyzer => "rust-analyzer",
             Self::Python => "pylsp",
             Self::CSharp => "C#",
+            Self::TypeScript => "TypeScript",
+            Self::Pages => "HTML and CSS",
             Self::Extensions => "Extensions",
         }
     }
@@ -64,6 +74,13 @@ impl Kind {
                 }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
             Self::CSharp => [dotnet::HOST, dotnet::SERVER, dotnet::ICU].into_iter().all(exists).then(|| dotnet::server(allowed)),
+            // Without npm in reach it cannot load packages by itself.
+            Self::TypeScript => exists(&format!("{WEB}/typescript/lib/tsc"))
+                .then(|| format!("PATH={WEB} {WEB}/typescript/lib/tsc --lsp --stdio")),
+            Self::Pages => {
+                let node = super::extensions::node().filter(|_| web())?;
+                Some(format!("{node} {} {WEB}", super::extensions::script("web-pages.js")?))
+            }
             Self::Extensions => super::extensions::host(),
         }
     }
@@ -74,13 +91,29 @@ impl Kind {
     }
 }
 
+/// Whether the assistance for websites is installed.
+pub fn web() -> bool {
+    ["typescript/lib/tsc", "node_modules/vscode-html-languageservice/package.json", "node_modules/vscode-css-languageservice/package.json"]
+        .iter()
+        .all(|file| path::exists(&format!("{}{WEB}/{file}", workspace::LINUX)))
+}
+
 fn language_id(file: &str) -> &'static str {
+    let ending = file.rsplit('.').next().unwrap_or_default();
     match language::language_for_filename(path::basename(file)).id {
         LanguageId::Cpp => "cpp",
         LanguageId::C => "c",
         LanguageId::Rust => "rust",
         LanguageId::Python => "python",
         LanguageId::CSharp => "csharp",
+        LanguageId::JavaScript if ending == "jsx" => "javascriptreact",
+        LanguageId::JavaScript => "javascript",
+        LanguageId::TypeScript if ending == "tsx" => "typescriptreact",
+        LanguageId::TypeScript => "typescript",
+        LanguageId::Html => "html",
+        LanguageId::Css if ending == "scss" => "scss",
+        LanguageId::Css if ending == "less" => "less",
+        LanguageId::Css => "css",
         _ => "plaintext",
     }
 }
@@ -154,6 +187,9 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     }
     if kind == Kind::RustAnalyzer {
         return rust_options(root, allowed);
+    }
+    if kind == Kind::TypeScript {
+        return lsp::object(&[("disableAutomaticTypeAcquisition", Value::Bool(true))]);
     }
     let database = |dir: &str| path::exists(&path::join(dir, "compile_commands.json"));
     if kind != Kind::Clangd || database(root) || database(&path::join(root, "build")) {
@@ -257,7 +293,7 @@ impl Server {
         );
         let client = match kind {
             Kind::Extensions => client.open(),
-            Kind::CSharp => client.asking_for_problems(),
+            Kind::CSharp | Kind::TypeScript => client.asking_for_problems(),
             Kind::Python => client.with_settings(python_settings(root, directory, allowed)),
             _ => client,
         };

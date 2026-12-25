@@ -1,0 +1,27 @@
+:root {
+  --accent: #2f6fde;
+}
+
+body {
+  margin: 0;
+  font-family: sans-serif;
+  color: #222;
+  background: #f6f7f9;
+}
+
+main {
+  max-width: 560px;
+  margin: 64px auto;
+  padding: 32px;
+  border-radius: 12px;
+  background: white;
+}
+
+button {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  color: white;
+  background: var(--accent);
+}

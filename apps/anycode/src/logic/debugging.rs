@@ -336,6 +336,10 @@ fn launch_hosted(name: &str, configuration: anyos_std::json::Value, begin: Begin
 /// Whether something in this window can be debugged.
 pub fn possible() -> bool {
     let s = app();
+    // Pages without a program run in the browser.
+    if s.task_mgr.tasks.iter().any(|task| task.name == super::tasks::OPEN_PAGE) {
+        return false;
+    }
     s.current_project.as_ref().is_some_and(|p| debugger::hosted(p) || configurable())
 }
 
@@ -605,6 +609,7 @@ fn begin_session(target: Target) {
     s.output.clear();
     super::commands::forget_problems();
     s.output.clear_debug_console();
+    s.web.forget();
     s.build_output_buffer.clear();
     s.build_process = build::BuildProcess::spawn(server, &arguments);
     if s.build_process.is_none() {
@@ -745,7 +750,10 @@ fn poll() {
                 show = true;
             }
             Event::Changed => show = true,
-            Event::Console(text) => s.output.append_debug(&text),
+            Event::Console(text) => {
+                super::commands::program_wrote(&text);
+                s.output.append_debug(&text)
+            }
             Event::Value(name, value) => assist::show_value(&name, value),
             Event::Ended(code) => {
                 over = Some(match code {

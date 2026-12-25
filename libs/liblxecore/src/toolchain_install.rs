@@ -20,7 +20,7 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet>";
+const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet | web>";
 const FULL: &str = "Not enough disk space";
 /// Files also take room for the rest of their last cluster.
 const SPARE: u64 = 200 * 1024 * 1024;
@@ -156,6 +156,13 @@ fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> 
             }
         })
         .ok_or("could not unpack a verified archive")?;
+    }
+    for (name, script) in toolchain.scripts {
+        let path = format!("{new}/bin/{name}");
+        if fs::write_bytes(&path, toolchain.starter(script).as_bytes()).is_err() {
+            return Err("could not write a program of the toolchain");
+        }
+        let _ = fs::chmod(&path, crate::posix::encode(0o755, false));
     }
     if !write_bytes_atomic(&format!("{new}/{STAMP}"), toolchain.version.as_bytes()) || !complete(toolchain, new) {
         return Err("the toolchain is incomplete");

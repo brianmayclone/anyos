@@ -48,6 +48,11 @@ fn check_merge_markers(file_path: &str, text: &str) -> Vec<Diagnostic> {
 
 fn check_delimiters(file_path: &str, text: &str, language: LanguageId) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
+    // Their texts may hold any sign.
+    if matches!(language, LanguageId::Html | LanguageId::Markdown) {
+        return diagnostics;
+    }
+    let script = matches!(language, LanguageId::JavaScript | LanguageId::TypeScript);
     let mut stack: Vec<(u8, u32, u32)> = Vec::new();
     let mut line = 1u32;
     let mut col = 1u32;
@@ -123,7 +128,7 @@ fn check_delimiters(file_path: &str, text: &str, language: LanguageId) -> Vec<Di
             continue;
         }
 
-        if b == b'"' || (b == b'\'' && language != LanguageId::Rust) {
+        if b == b'"' || (script && b == b'`') || (b == b'\'' && language != LanguageId::Rust) {
             string_quote = Some(b);
             col += 1;
             i += 1;

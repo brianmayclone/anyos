@@ -5,12 +5,17 @@ use alloc::vec::Vec;
 use crate::logic::config::Config;
 use crate::logic::project::{BuildConfiguration, Project, ProjectType, TargetKind};
 use crate::logic::rust_backend::RustBuildBackend;
+use crate::util::path;
 
 // ════════════════════════════════════════════════════════════════
 //  Task definitions — run configurations for the IDE
 // ════════════════════════════════════════════════════════════════
 
 /// A task category determines how it appears in the UI.
+/// The task that shows pages without a server.
+pub const OPEN_PAGE: &str = "Open in Browser";
+pub const BROWSER: &str = "/Applications/Surf.app";
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TaskCategory {
     Build,
@@ -199,6 +204,7 @@ impl TaskManager {
         self.hint = None;
         if super::subsystem::managed(project) {
             self.hint = super::subsystem::detect(project, &mut self.tasks);
+            self.detect_page(project);
             self.normalize_selection();
             if let Some(name) = chosen {
                 self.select_run_by_name(&name);
@@ -224,7 +230,19 @@ impl TaskManager {
             self.hint =
                 Some("Configure native tools or open a project under /System/var/lxe/rootfs.");
         }
+        self.detect_page(project);
         self.normalize_selection();
+    }
+
+    /// A folder of pages without a program is opened in the browser.
+    fn detect_page(&mut self, project: &Project) {
+        let idle = self.tasks.is_empty() && project.project_type == ProjectType::Generic;
+        if idle && path::exists(&path::join(&project.root, super::web_project::FIRST)) {
+            let mut task = Task::new(OPEN_PAGE, TaskCategory::Run, BROWSER, super::web_project::FIRST, &project.root);
+            task.display_label = task.args.clone();
+            self.tasks.push(task);
+            self.hint = None;
+        }
     }
 
     fn detect_rust_folder_tasks(&mut self, project: &Project, config: &Config) {

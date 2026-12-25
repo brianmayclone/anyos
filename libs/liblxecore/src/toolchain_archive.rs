@@ -70,7 +70,7 @@ pub(crate) fn visit(
 ) -> Option<()> {
     let input = match archive.packing {
         Packing::Xz => Input::Xz(XzStream::new(&data, DICTIONARY)?),
-        Packing::Gzip => Input::Gzip(GzipReader::new(&data)?),
+        Packing::Gzip | Packing::Npm => Input::Gzip(GzipReader::new(&data)?),
         Packing::Nupkg => return visit_package(toolchain, archive, data, entry),
     };
     visit_tar(toolchain, archive, input, &mut entry)

@@ -197,6 +197,8 @@ fn start(kind: Kind, name: String, location: String) -> bool {
     match kind {
         Kind::App => commands::create_rust_ui_project_named(name, location),
         Kind::NodeApp => commands::create_node_ui_project_named(name, location),
+        Kind::Website => commands::create_web_project_named(false, name, location),
+        Kind::NodeWeb => commands::create_web_project_named(true, name, location),
         Kind::Driver => commands::create_driver_project_named(name, location),
         Kind::Kernel => commands::create_kernel_project_named(name, location),
         Kind::C => commands::create_program_project_named(Language::C, name, location),
@@ -229,7 +231,8 @@ fn default_project_path(name: &str, kind: Kind) -> String {
     if kind == Kind::WindowsForm {
         return format!("{WINDOWS}/Projects/{name}");
     }
-    let node = kind == Kind::NodeApp;
+    // Pages lie beside the other projects if there is a place for them.
+    let node = kind == Kind::NodeApp || kind == Kind::Website && !readiness::ready();
     let base = app()
         .current_project
         .as_ref()

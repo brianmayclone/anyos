@@ -31,10 +31,10 @@ fn rank(word: &str, candidate: &str) -> Option<u32> {
 
 /// The best `limit` suggestions. Equal matches keep the order of the server,
 /// and where it has none the shorter name comes first.
-pub fn select(word: &str, list: Vec<Completion>, limit: usize) -> Vec<Completion> {
+pub fn select<'a>(typed: impl Fn(&Completion) -> &'a str, list: Vec<Completion>, limit: usize) -> Vec<Completion> {
     let mut ranked: Vec<(u32, Completion)> = list
         .into_iter()
-        .filter_map(|c| Some((rank(word, &c.filter)?, c)))
+        .filter_map(|c| Some((rank(typed(&c), &c.filter)?, c)))
         .collect();
     ranked.sort_by(|(ra, a), (rb, b)| {
         (ra, &a.sort, a.filter.len()).cmp(&(rb, &b.sort, b.filter.len()))
@@ -100,6 +100,22 @@ pub fn triggers(line: &str, column: usize) -> bool {
     head.ends_with('.') || head.ends_with("->") || head.ends_with("::")
 }
 
+/// The same for HTML and CSS: after "<", within a tag and before a value.
+pub fn page_triggers(line: &str, column: usize) -> bool {
+    let Some(head) = line.get(..column) else {
+        return false;
+    };
+    let tag = head.rfind('<').filter(|at| !head[*at..].contains('>'));
+    match head.chars().last() {
+        Some('<' | '-' | '$' | '@') => true,
+        Some('/') => tag.is_some(),
+        Some(' ' | '"' | '\'') if tag.is_some() => true,
+        Some(' ') => tag.is_none() && head.trim_end().ends_with(':'),
+        Some(':') => tag.is_none(),
+        _ => false,
+    }
+}
+
 /// Whether the end of a line is inside a comment that starts with `mark`.
 pub fn in_comment(head: &str, mark: &str) -> bool {
     let mut quote = None;
@@ -132,6 +148,7 @@ mod tests {
             sort: String::new(),
             insert: name.into(),
             range: None,
+            back: 0,
             extra: Vec::new(),
         }
     }
@@ -139,18 +156,18 @@ mod tests {
     #[test]
     fn shorter_names_come_first() {
         let list = ["set_text_align", "set_text"].map(item);
-        assert_eq!(select("set_te", list.to_vec(), 5)[0].label, "set_text");
+        assert_eq!(select(|_| "set_te", list.to_vec(), 5)[0].label, "set_text");
     }
 
     #[test]
     fn best_match_comes_first() {
         let list = ["my_len", "Length", "len", "lens", "size", "le_n"].map(item);
-        let names: Vec<_> = select("len", list.to_vec(), 5)
+        let names: Vec<_> = select(|_| "len", list.to_vec(), 5)
             .into_iter()
             .map(|c| c.label)
             .collect();
         assert_eq!(names, ["len", "lens", "Length", "le_n", "my_len"]);
-        assert_eq!(select("", [item("b"), item("a")].to_vec(), 9)[0].label, "b");
+        assert_eq!(select(|_| "", [item("b"), item("a")].to_vec(), 9)[0].label, "b");
     }
 
     #[test]
@@ -163,6 +180,16 @@ mod tests {
             ("a / b", "//", false),
         ] {
             assert_eq!(in_comment(head, mark), inside, "{head}");
+        }
+    }
+
+    #[test]
+    fn page_triggers_open_in_tags_and_before_values() {
+        for (line, opens) in [
+            ("<", true), ("</", true), ("<a ", true), ("<a href=\"", true), ("<p>one ", false), ("<p>\"", false),
+            ("  color:", true), ("  color: ", true), ("  color: red ", false), ("a / ", false), ("", false), ("--", true),
+        ] {
+            assert_eq!(page_triggers(line, line.len()), opens, "{line}");
         }
     }
 

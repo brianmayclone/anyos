@@ -29,6 +29,8 @@ pub mod gtk;
 pub mod ide_model;
 pub mod installer;
 pub mod templates;
+pub mod web_address;
+pub mod web_project;
 pub mod intellisense;
 pub mod language;
 pub mod extensions;

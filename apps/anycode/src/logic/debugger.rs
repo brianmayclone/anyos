@@ -16,7 +16,7 @@ const SERVER: &str = "/System/bin/dbgserver";
 /// Printed by the server once GDB can connect.
 const WAITING: &str = "Waiting for the debugger";
 const GDB: &str = "/usr/bin/gdb";
-pub const NODE: &str = "/usr/bin/node";
+pub use super::workspace::NODE;
 
 pub struct Debugger {
     pub engine: Box<dyn Engine>,

@@ -453,7 +453,7 @@ static LANG_JAVASCRIPT: LanguageInfo = LanguageInfo {
 
 static LANG_TYPESCRIPT: LanguageInfo = LanguageInfo {
     id: LanguageId::TypeScript,
-    extensions: &["ts", "tsx"],
+    extensions: &["ts", "tsx", "mts", "cts"],
     filenames: &[],
     keywords: &[
         "interface",

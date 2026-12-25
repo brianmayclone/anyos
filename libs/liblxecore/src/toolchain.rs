@@ -19,8 +19,12 @@ pub(crate) struct Toolchain {
     pub archives: &'static [Archive],
     /// Programs which must be there afterwards, below the folder.
     pub programs: &'static [&'static str],
-    /// Only these files are installed. Empty means all but manuals.
+    /// Only these files are installed, and folders with a slash at the end.
+    /// Empty means all but manuals.
     only: &'static [&'static str],
+    /// Programs in "bin" that are only links in the archive: their name and
+    /// the script for the interpreter, below the folder. No link is unpacked.
+    pub scripts: &'static [(&'static str, &'static str)],
 }
 
 pub(crate) const RUST: Toolchain = Toolchain {
@@ -32,9 +36,11 @@ pub(crate) const RUST: Toolchain = Toolchain {
     archives: RUST_ARCHIVES,
     programs: &["bin/rustc", "bin/cargo", "bin/rust-analyzer", "bin/rustfmt", "bin/cargo-clippy"],
     only: &[],
+    scripts: &[],
 };
 
-/// Runs the extensions of anyOS Studio. The one of Debian is too old for many.
+/// Runs the extensions of anyOS Studio and projects in JavaScript. The one of
+/// Debian is too old for many. It comes with npm.
 pub(crate) const NODE: Toolchain = Toolchain {
     name: "node",
     title: "Node.js",
@@ -45,11 +51,12 @@ pub(crate) const NODE: Toolchain = Toolchain {
         name: "node-v24.24.0-linux-x64",
         size: 32331820,
         checksum: "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
-        installed: 127112569,
+        installed: 127112569 + 12287153,
         ..USUAL
     }],
-    programs: &["bin/node"],
-    only: &["bin/node", "LICENSE"],
+    programs: &["bin/node", "lib/node_modules/npm/bin/npm-cli.js"],
+    only: &["bin/node", "LICENSE", "lib/node_modules/npm/"],
+    scripts: &[("npm", "lib/node_modules/npm/bin/npm-cli.js"), ("npx", "lib/node_modules/npm/bin/npx-cli.js")],
 };
 
 /// Shows which lines of Rust programs their tests reach. The programs load the
@@ -72,6 +79,7 @@ pub(crate) const COVERAGE: Toolchain = Toolchain {
         "llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov",
         "llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata",
     ],
+    scripts: &[],
 };
 
 /// Builds, runs and debugs C# programs. The .NET SDK and the language server are
@@ -115,9 +123,93 @@ pub(crate) const DOTNET: Toolchain = Toolchain {
     ],
     programs: &["dotnet", "roslyn/Microsoft.CodeAnalysis.LanguageServer.dll", "debugger/netcoredbg"],
     only: &[],
+    scripts: &[],
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET];
+/// Code assistance for websites: TypeScript as one program, which reads
+/// JavaScript too, and the libraries for HTML and CSS. TypeScript is under the
+/// Apache license, the others are under the MIT license.
+pub(crate) const WEB: Toolchain = Toolchain {
+    name: "web",
+    title: "Web assistance",
+    version: "7.1.2",
+    folder: "/opt/web",
+    source: "https://registry.npmjs.org",
+    archives: &[
+        Archive {
+            name: "typescript-linux-x64-7.1.2",
+            size: 11185715,
+            checksum: "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866",
+            installed: 30682668,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/@typescript/typescript-linux-x64/-",
+            place: Some(("package/", "typescript/")),
+        },
+        Archive {
+            name: "vscode-html-languageservice-5.6.2",
+            size: 279402,
+            checksum: "a519e4029da8cf4d7d4cf6d882307038635f203c505862a4ef68f18fa194322a",
+            installed: 2003649,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/vscode-html-languageservice/-",
+            place: Some(("package/", "node_modules/vscode-html-languageservice/")),
+        },
+        Archive {
+            name: "vscode-css-languageservice-6.3.10",
+            size: 451792,
+            checksum: "75dfff4a7b2a9b8df08c17d5444a8224a3701e29fc30c2539db12a7a9ffc9448",
+            installed: 4674871,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/vscode-css-languageservice/-",
+            place: Some(("package/", "node_modules/vscode-css-languageservice/")),
+        },
+        Archive {
+            name: "vscode-languageserver-types-3.18.6",
+            size: 79488,
+            checksum: "6060109abc144d5179a4fbac98344d53e4cf10e928d6059f703f6f3ae0f62ed8",
+            installed: 414920,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/vscode-languageserver-types/-",
+            place: Some(("package/", "node_modules/vscode-languageserver-types/")),
+        },
+        Archive {
+            name: "vscode-languageserver-textdocument-1.0.16",
+            size: 8576,
+            checksum: "3d00e3f62041ffb10b220a14b057116a9812ee41e04cc7eef12a78ca46302599",
+            installed: 46534,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/vscode-languageserver-textdocument/-",
+            place: Some(("package/", "node_modules/vscode-languageserver-textdocument/")),
+        },
+        Archive {
+            name: "vscode-uri-3.2.0",
+            size: 59281,
+            checksum: "12fa4a47728ca404c3a679e351eda6c54030c8ed3dd9bc6762ab0be1bf04014b",
+            installed: 204769,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/vscode-uri/-",
+            place: Some(("package/", "node_modules/vscode-uri/")),
+        },
+        Archive {
+            name: "l10n-0.0.18",
+            size: 4548,
+            checksum: "f1c2dc897488595f6bb42121869f525c6c6a5f7c8dca550754199c3251ed7c5c",
+            installed: 16419,
+            packing: Packing::Npm,
+            source: "https://registry.npmjs.org/@vscode/l10n/-",
+            place: Some(("package/", "node_modules/@vscode/l10n/")),
+        },
+    ],
+    programs: &[
+        "typescript/lib/tsc",
+        "node_modules/vscode-html-languageservice/package.json",
+        "node_modules/vscode-css-languageservice/package.json",
+    ],
+    only: &[],
+    scripts: &[],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -137,6 +229,8 @@ pub(crate) struct Archive {
 pub(crate) enum Packing {
     Xz,
     Gzip,
+    /// A package of the Node.js world, with another ending.
+    Npm,
     /// A package of the .NET world, which is a zip archive.
     Nupkg,
 }
@@ -146,6 +240,7 @@ impl Packing {
         match self {
             Self::Xz => "tar.xz",
             Self::Gzip => "tar.gz",
+            Self::Npm => "tgz",
             Self::Nupkg => "nupkg",
         }
     }
@@ -218,6 +313,11 @@ impl Archive {
 }
 
 impl Toolchain {
+    /// A small program that starts a script with the Node.js beside it.
+    pub fn starter(&self, script: &str) -> String {
+        format!("#!/bin/sh\nexec {0}/bin/node {0}/{script} \"$@\"\n", self.folder)
+    }
+
     pub fn url(&self, archive: &Archive) -> String {
         let source = if archive.source.is_empty() { self.source } else { archive.source };
         format!("{source}/{}.{}", archive.name, archive.packing.ending())
@@ -244,6 +344,9 @@ impl Toolchain {
         let name = safe(name)?;
         if !self.only.is_empty() {
             let rel = name.split_once('/').map_or("", |parts| parts.1);
+            if self.only.iter().any(|only| only.ends_with('/') && rel.starts_with(only)) {
+                return Some(Some(rel));
+            }
             // Programs go to "bin", wherever the archive has them.
             let at = rel.rfind("/bin/").map_or(0, |n| n + 1);
             return Some(self.only.contains(&rel).then(|| &rel[at..]));
@@ -305,10 +408,24 @@ mod tests {
     }
 
     #[test]
+    fn web_packages_get_places_of_their_own() {
+        let target = |archive: &Archive, name| archive.target(&WEB, name);
+        let [typescript, .., l10n] = WEB.archives else { panic!() };
+        assert_eq!(target(typescript, "package/lib/tsc"), Some(Some("typescript/lib/tsc".into())));
+        assert_eq!(target(l10n, "package/dist/main.js"), Some(Some("node_modules/@vscode/l10n/dist/main.js".into())));
+        assert_eq!(target(l10n, "package/../../x"), None);
+        assert_eq!(WEB.url(l10n), "https://registry.npmjs.org/@vscode/l10n/-/l10n-0.0.18.tgz");
+    }
+
+    #[test]
     fn paths_stay_in_the_folder() {
         let target = |name| RUST.target(name);
         assert_eq!(NODE.target("node/bin/node"), Some(Some("bin/node")));
         assert_eq!(NODE.target("node/bin/npm"), Some(None));
+        assert!(NODE.scripts.iter().all(|(_, script)| script.starts_with("lib/node_modules/npm/")));
+        assert_eq!(NODE.starter("a.js"), "#!/bin/sh\nexec /opt/node/bin/node /opt/node/a.js \"$@\"\n");
+        assert_eq!(NODE.target("node/lib/node_modules/npm/bin/npm-cli.js"), Some(Some("lib/node_modules/npm/bin/npm-cli.js")));
+        assert_eq!(NODE.target("node/lib/node_modules/corepack/x.js"), Some(None));
         assert_eq!(NODE.target("node/../bin/node"), None);
         assert_eq!(NODE.target("node/LICENSE"), Some(Some("LICENSE")));
         let tool = "a/llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-cov";
@@ -347,7 +464,7 @@ mod tests {
             let mut size = 0;
             let half = data[..data.len() / 2].to_vec();
             visit(toolchain, archive, data, |rel, file, input| {
-                programs.retain(|p| rel != *p || !p.ends_with(".dll") && file.mode & 0o111 == 0);
+                programs.retain(|p| rel != *p || !p.ends_with(".dll") && !p.ends_with(".json") && file.mode & 0o111 == 0);
                 assert!(rel.len() < 170, "{rel}");
                 size += file.size;
                 input.skip(file.size)

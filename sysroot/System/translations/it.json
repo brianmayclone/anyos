@@ -2703,5 +2703,12 @@
   "Glassy": "Effetto vetro",
   "This authority could then confirm any server to you.": "Questa autorità potrebbe quindi confermarti qualsiasi server.",
   "Add it only if you know where the file comes from, for example from your company.": "Aggiungila solo se sai da dove viene il file, per esempio dalla tua azienda.",
-  "Your decision could not be saved. Nothing was changed.": "Impossibile salvare la tua decisione. Non è stato modificato nulla."
+  "Your decision could not be saved. Nothing was changed.": "Impossibile salvare la tua decisione. Non è stato modificato nulla.",
+  "Node.js and Web": "Node.js e web",
+  "JavaScript, TypeScript, HTML and CSS with debugger": "JavaScript, TypeScript, HTML e CSS con debugger",
+  "Start with a page, a style sheet and a script. It opens in the browser.": "Inizia con una pagina, un foglio di stile e uno script. Si apre nel browser.",
+  "Node.js Web Service": "Servizio web Node.js",
+  "Start with a small website, its server in JavaScript and a test for it.": "Inizia con un piccolo sito web, il suo server in JavaScript e un test.",
+  "Open in Browser": "Apri nel browser",
+  "They are downloaded from the npm registry and stay in the folder of the project. Some run a program of their own to set themselves up.": "Vengono scaricati da npm e restano nella cartella del progetto. Alcuni avviano un proprio programma per configurarsi."
 }
