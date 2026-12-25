@@ -70,6 +70,16 @@ impl Slots {
         if dom.is_shadow_root(parent) { dom.nodes[parent].parent } else { Some(parent) }
     }
 
+    /// The element whose box is around that of `id`: slots, shadow roots and
+    /// others with `display: contents` have none.
+    pub fn box_parent(&self, dom: &Dom, styles: &[crate::style::ComputedStyle], id: NodeId) -> Option<NodeId> {
+        let mut above = self.parent(dom, id);
+        while let Some(id) = above.filter(|&id| styles.get(id).is_some_and(|style| style.display == crate::style::Display::Contents)) {
+            above = self.parent(dom, id);
+        }
+        above
+    }
+
     /// Like `parent`, for a single node without the slots of the document.
     pub fn parent_of(dom: &Dom, id: NodeId) -> Option<NodeId> {
         let host = dom.nodes.get(id)?.parent?;

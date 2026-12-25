@@ -3730,15 +3730,8 @@ pub(super) fn content_min_width(
 fn takes_width(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
     let style = &styles[node_id];
     let is_item = || {
-        let mut above = pseudo.flat.slots.parent(dom, node_id);
-        while let Some(style) = above.and_then(|id| styles.get(id)) {
-            match style.display {
-                Display::Contents => above = above.and_then(|id| pseudo.flat.slots.parent(dom, id)),
-                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid => return true,
-                _ => return false,
-            }
-        }
-        false
+        pseudo.flat.slots.box_parent(dom, styles, node_id).and_then(|id| styles.get(id)).is_some_and(|style| matches!(
+            style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid))
     };
     style.display != Display::Inline
         || style.float != crate::style::FloatVal::None

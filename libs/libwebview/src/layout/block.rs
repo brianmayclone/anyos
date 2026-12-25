@@ -280,15 +280,9 @@ pub(super) fn copy_borders(bx: &mut LayoutBox, style: &ComputedStyle) {
 
 /// Whether the box is an item of a flex or grid container. `z-index` counts
 /// for those without a position too (Flexbox 5.4, Grid 1 section 10).
-fn is_item(dom: &Dom, styles: &[ComputedStyle], node_id: NodeId) -> bool {
-    let mut parent = dom.get(node_id).parent;
-    while let Some(id) = parent {
-        match styles[id].display {
-            Display::Contents => parent = dom.get(id).parent,
-            display => return matches!(display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid),
-        }
-    }
-    false
+fn is_item(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    pseudo.flat.slots.box_parent(dom, styles, node_id).is_some_and(|id| matches!(
+        styles[id].display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid))
 }
 
 /// The part of `styled_box` that generated boxes share with elements.
@@ -402,7 +396,7 @@ fn build_block_fresh(
     if let Some(part) = pseudo.part(node_id) {
         set_rare!(bx, effects, part, Some(super::rare::PartLook::new(part)));
     }
-    if style.position == Position::Static && !style.z_index_auto && is_item(dom, styles, node_id) {
+    if style.position == Position::Static && !style.z_index_auto && is_item(dom, styles, pseudo, node_id) {
         (bx.z_index, bx.z_index_auto, bx.creates_stacking_context) = (style.z_index, false, true);
     }
     if let Some([top, right, bottom, left]) = cell_borders {
@@ -490,9 +484,7 @@ fn build_block_fresh(
     // Controls keep their natural width as blocks. As items of a flex or grid
     // container their alignment decides instead.
     let explicit_w = explicit_w.or_else(|| {
-        let item = || dom.get(node_id).parent.and_then(|id| styles.get(id)).is_some_and(|parent| matches!(
-            parent.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-        ));
+        let item = || is_item(dom, styles, pseudo, node_id);
         let edges = bx.padding.left + bx.padding.right + horizontal_border;
         let outer = if tag == Some(Tag::Button) {
             if matches!(style.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)

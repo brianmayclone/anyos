@@ -652,7 +652,7 @@ pub fn layout_inline_content_with_pseudo(
     block: Option<&ComputedStyle>,
 ) -> Vec<LayoutBox> {
     // Generated content alone has no child that leads to its block.
-    let block = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(block);
+    let block = child_ids.first().and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id)).and_then(|id| styles.get(id)).or(block);
     let text_indent = block.map_or(0, |block| {
         block.text_indent.saturating_add(percent_of(available_width.max(0), block.text_indent_pct))
     });
@@ -748,8 +748,8 @@ pub fn layout_inline_content_with_pseudo(
     let mut origins: Vec<Vec<usize>> = Vec::new();
     let mut origin: Vec<usize> = Vec::new();
     let mut starts: Vec<i32> = Vec::new();
-    let can_break = break_opportunities(dom, &fragments, &leading, &trailing, styles);
-    let balanced = child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id))
+    let can_break = break_opportunities(dom, &pseudo.flat.slots, &fragments, &leading, &trailing, styles);
+    let balanced = child_ids.first().and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id)).and_then(|id| styles.get(id))
         .filter(|style| style.balances_lines && beside.as_ref().is_none_or(|beside| beside.is_free()))
         .and_then(|_| balanced_width(&fragments, &can_break, text_indent, available_width));
     for (frag_index, frag) in fragments.drain(..).enumerate() {
@@ -956,7 +956,7 @@ pub fn layout_inline_content_with_pseudo(
     place_waiting(&mut waiting, &lines, &mut beside);
 
     let ellipsis = child_ids.first()
-        .and_then(|&id| dom.get(id).parent)
+        .and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id))
         .and_then(|id| styles.get(id))
         .is_some_and(|style| style.text_overflow == crate::style::TextOverflowVal::Ellipsis
             && !matches!(style.overflow_x, OverflowVal::Visible)
@@ -976,7 +976,7 @@ pub fn layout_inline_content_with_pseudo(
     // Clamp before alignment and flex measurement, so hidden lines do not
     // displace centered labels or leave interactive fragments behind.
     if let Some(limit) = child_ids.first()
-        .and_then(|&id| dom.get(id).parent)
+        .and_then(|&id| pseudo.flat.slots.box_parent(dom, styles, id))
         .and_then(|p| styles.get(p))
         .filter(|s| !s.legacy_clamp || (s.legacy_box && s.legacy_vertical))
         .and_then(|s| s.line_clamp)
@@ -1323,6 +1323,7 @@ fn balanced_width(fragments: &[InlineFragment], can_break: &[bool], indent: i32,
 
 fn break_opportunities(
     dom: &Dom,
+    slots: &super::flat::Slots,
     fragments: &[InlineFragment],
     leading: &[usize],
     trailing: &[usize],
@@ -1335,7 +1336,7 @@ fn break_opportunities(
     };
     // Between two boxes, the element around them decides.
     let wraps_around = |fragment: &InlineFragment| {
-        fragment.layout_box.node_id.and_then(|id| dom.nodes.get(id)?.parent).and_then(|id| styles.get(id))
+        fragment.layout_box.node_id.and_then(|id| slots.style_parent(dom, id)).and_then(|id| styles.get(id))
             .is_none_or(|style| !matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre))
     };
     let ideograph = |c: char| (c as u32) >= 0x2e80;
@@ -1632,8 +1633,8 @@ fn collect_inline_fragments(
             // advance to the next line. CSS distributes extra leading
             // equally above and below the font, including negative values.
             // `finish_line` places the font within the advance.
-            let advance = node
-                .parent
+            let advance = pseudo.flat.slots
+                .style_parent(dom, node_id)
                 .and_then(|id| styles.get(id))
                 .map_or(style.line_height, |parent| parent.line_height)
                 .max(0);
@@ -1667,7 +1668,7 @@ fn collect_inline_fragments(
             }
             // A background belongs to its own box. Only a text clip uses
             // glyphs from descendants as the background's painting area.
-            let mut paint_ancestor = dom.get(node_id).parent;
+            let mut paint_ancestor = pseudo.flat.slots.parent(dom, node_id);
             while let Some(parent_id) = paint_ancestor {
                 if let Some(parent_style) = styles.get(parent_id) {
                     if matches!(
@@ -1682,7 +1683,7 @@ fn collect_inline_fragments(
                         break;
                     }
                 }
-                paint_ancestor = dom.get(parent_id).parent;
+                paint_ancestor = pseudo.flat.slots.parent(dom, parent_id);
             }
             // Resolve web font ID from font-family.
             if custom_font_id != 0 {
@@ -2046,7 +2047,7 @@ fn collect_inline_fragments(
             }
             edge(mr, false, out, text_measure_cache);
 
-            let shift = inline_shift(style, node.parent.and_then(|id| styles.get(id)));
+            let shift = inline_shift(style, pseudo.flat.slots.style_parent(dom, node_id).and_then(|id| styles.get(id)));
             if shift != 0 {
                 for frag in out.iter_mut().skip(fragment_start) {
                     frag.layout_box.baseline_shift += shift;

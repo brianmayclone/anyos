@@ -53,3 +53,15 @@ fn text_and_generated_content_have_the_shadows_of_the_page() {
     collect(page.layout_root_ref().unwrap(), &mut out);
     assert_eq!(out, [("g".into(), 4, None), ("a".into(), 4, None), ("b".into(), 0, Some(0xFFFF0000))]);
 }
+
+#[test]
+fn text_in_a_slot_has_the_lines_of_the_box_around_the_slot() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<body style='margin:0'><x-a id=a style='display:block;line-height:40px'>word</x-a></body>");
+    page.execute_js(&[alloc::string::String::from(
+        "document.getElementById('a').attachShadow({mode:'open'}).innerHTML = '<div id=b style=\"line-height:10px\"><slot></slot></div>'",
+    )]);
+    let dom = page.dom().unwrap();
+    let host = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some("a")).unwrap();
+    assert_eq!(page.node_bounds(host).unwrap().3, 10);
+}
