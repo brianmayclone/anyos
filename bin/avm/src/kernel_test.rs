@@ -41,7 +41,7 @@ pub fn run(disk: &str, socket: Option<&str>, recording: &str, cpus: u32) -> Resu
     if let Some(debugger) = &mut debugger {
         debugger.ended();
     }
-    avm::vm::stop_vm(&inst).map_err(|_| "could not stop the virtual machine")?;
+    avm::vm::stop_vm(&mut inst).map_err(|_| "could not stop the virtual machine")?;
     result?;
     if log.failed {
         println!("error: The kernel crashed.");

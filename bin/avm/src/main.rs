@@ -346,7 +346,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
             network.stop()
         }
         let reboot = inst.reset_requested();
-        avm::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
+        avm::vm::stop_vm(&mut inst).map_err(|_| "could not stop VM")?;
         result?;
         if !reboot {
             let disk_next = !machine.boot_iso || inst.dvd_ejected();

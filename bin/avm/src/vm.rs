@@ -624,7 +624,7 @@ fn is_runtime_idle_hlt(exit: &VmExitInfo) -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn stop_vm(instance: &VmInstance) -> Result<(), VmError> {
+pub fn stop_vm(instance: &mut VmInstance) -> Result<(), VmError> {
     instance.ide.close();
     let vm = libavm::AvmVm::from_raw_handle(instance.vm_handle);
     if vm.destroy().is_err() {

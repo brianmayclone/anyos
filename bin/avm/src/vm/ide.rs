@@ -198,7 +198,7 @@ impl IdeStorage {
         matches!(self, Self::Memory(_) | Self::File { writable: true, .. })
     }
 
-    fn flush(&self) -> bool {
+    fn flush(&mut self) -> bool {
         match self {
             Self::File {
                 fd,
@@ -351,15 +351,17 @@ fn open_file_disk(path: &str, writable: bool) -> Result<IdeStorage, VmError> {
 }
 
 impl IdeController {
-    pub(super) fn close(&self) {
-        if let Some(secondary) = &self.secondary {
+    pub(super) fn close(&mut self) {
+        if let Some(secondary) = &mut self.secondary {
             secondary.close();
         }
-        for storage in [&self.storage, &self.slave_storage, &self.cd.media] {
-            if let IdeStorage::File { fd, .. } = storage {
+        for storage in [&mut self.storage, &mut self.slave_storage, &mut self.cd.media] {
+            if matches!(storage, IdeStorage::File { .. }) {
                 if !storage.flush() {
                     anyos_std::println!("avm: failed to flush disk image before close");
                 }
+            }
+            if let IdeStorage::File { fd, .. } = storage {
                 if anyos_std::fs::close(*fd) != 0 {
                     anyos_std::println!("avm: failed to close disk image");
                 }
@@ -646,6 +648,14 @@ impl IdeController {
         }
     }
 
+    fn flush_selected(&mut self) -> bool {
+        if self.selected_slave() {
+            self.slave_storage.flush()
+        } else {
+            self.storage.flush()
+        }
+    }
+
     fn start_transfer(&mut self, write: bool) {
         let lba = self.selected_lba();
         let count = self.selected_sector_count();
@@ -922,7 +932,7 @@ impl IdeController {
                 self.multiple[device] = count;
             }
             0xe7 => {
-                if !self.selected_storage().flush() {
+                if !self.flush_selected() {
                     return self.set_error(ERROR_ABRT);
                 }
             }
@@ -937,7 +947,7 @@ impl IdeController {
                 }
                 0x02 | 0x82 if self.selected_storage().writable() => {
                     let enable = self.features == 0x02;
-                    if !enable && !self.selected_storage().flush() {
+                    if !enable && !self.flush_selected() {
                         return self.set_error(ERROR_ABRT);
                     }
                     self.write_cache[device] = enable;
@@ -1184,7 +1194,7 @@ mod tests {
         let name = path.to_str().unwrap();
         File::create_new(&path).unwrap().set_len(4096).unwrap();
         let start = || IdeController::open_drives(name, "", "", "");
-        let primary = start().unwrap();
+        let mut primary = start().unwrap();
         assert!(start().is_err());
         assert_eq!(
             fs::open(name, fs::O_WRITE | fs::O_EXLOCK | fs::O_TRUNC),
@@ -1194,7 +1204,7 @@ mod tests {
         primary.close();
         // A failed secondary open must also release the first image.
         assert!(IdeController::open_drives(name, "/dev/invalid", "", "").is_err());
-        let restarted = start().unwrap();
+        let mut restarted = start().unwrap();
         restarted.close();
         std::fs::remove_file(path).unwrap();
     }
@@ -1210,7 +1220,7 @@ mod tests {
             path.to_str().unwrap().to_string()
         });
         let [system, first, second, other] = &paths;
-        let running = IdeController::open_drives(system, first, second, "").unwrap();
+        let mut running = IdeController::open_drives(system, first, second, "").unwrap();
         for held in [first, second] {
             assert!(IdeController::open_drives(other, held, "", "").is_err());
             assert!(IdeController::open_drives(other, "", held, "").is_err());
@@ -1282,7 +1292,7 @@ mod tests {
         let renamed = path.with_extension("img");
         std::fs::hard_link(&path, &renamed).unwrap();
         std::fs::remove_file(path).unwrap();
-        let d = IdeController::open_drives(renamed.to_str().unwrap(), "", "", "").unwrap();
+        let mut d = IdeController::open_drives(renamed.to_str().unwrap(), "", "", "").unwrap();
         assert_eq!(d.sector_count(), sectors);
         d.close();
         std::fs::remove_file(renamed).unwrap();

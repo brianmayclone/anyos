@@ -108,7 +108,7 @@ pub fn run(file: &str, socket: Option<&str>, recording: &str, test: Option<&str>
     if let Some(debugger) = &mut debugger {
         debugger.ended();
     }
-    avm::vm::stop_vm(&inst).map_err(|_| "could not stop the test system")?;
+    avm::vm::stop_vm(&mut inst).map_err(|_| "could not stop the test system")?;
     result?;
     if log.failed {
         println!("The complete kernel log is in {}", everything);
