@@ -626,6 +626,13 @@ pub fn current_signal_set_blocked(new_mask: u64) -> u64 {
     0
 }
 
+/// The signal sets of any thread.
+pub fn signal_sets(tid: u32) -> Option<crate::ipc::signal::SignalSets> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    Some(sched.threads[sched.find_idx(tid)?].signals.sets())
+}
+
 /// Linux rt_sigpending exposes the blocked subset, including signals which
 /// have not yet been consumed by a masked wait.
 pub fn current_signal_pending_blocked() -> u64 {

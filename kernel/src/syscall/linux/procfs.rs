@@ -47,6 +47,29 @@ pub(super) fn write_oom(tid: u32, ptr: u64, len: u64) -> u64 {
     len
 }
 
+/// Only a thread of the same process may be renamed, as pthread_setname_np does.
+fn can_rename(tid: u32) -> bool {
+    let leader = |tid| crate::task::scheduler::process_of(tid).map(|p| p.leader);
+    tid == crate::task::scheduler::current_tid()
+        || leader(tid).is_some_and(|l| leader(crate::task::scheduler::current_tid()) == Some(l))
+}
+
+pub(super) fn write_comm(tid: u32, ptr: u64, len: u64) -> u64 {
+    if !can_rename(tid) { return linux_err(EINVAL); }
+    if len == 0 { return 0; }
+    let Some(name) = handlers::helpers::copy_user_bytes(ptr, len.min(15) as usize, 15) else {
+        return linux_err(EFAULT);
+    };
+    let name = name.split(|&c| c == 0 || c == b'\n').next().unwrap_or_default();
+    // A cut in the middle of a character leaves the part before it.
+    let name = match core::str::from_utf8(name) {
+        Ok(name) => name,
+        Err(e) => core::str::from_utf8(&name[..e.valid_up_to()]).unwrap_or(""),
+    };
+    crate::task::scheduler::set_thread_name(tid, name);
+    len
+}
+
 pub(super) const PING_RANGE: u16 = 166;
 
 fn can_set_ping() -> bool {
@@ -187,6 +210,10 @@ fn open_proc_file_on(abs: &str, file: u16, pid: u32, linux_flags: u64, mount: u3
         if crate::task::scheduler::linux_oom_adjustment(pid, None).is_none() {
             return linux_err(EACCES);
         }
+    } else if file == LINUX_PROC_PID_COMM && linux_flags & 3 != 0 && can_rename(pid) {
+        if linux_flags & 3 == 3 { return linux_err(EINVAL); }
+        if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
+        if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
     } else if matches!(file, IP_FORWARD | PING_RANGE) {
         if linux_flags & 3 != 0 && mounts::readonly_sysctls(abs) { return linux_err(30); }
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
@@ -834,7 +861,10 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     if mode & 2 != 0 && matches!(file, PING_RANGE | IP_FORWARD) && mounts::readonly_sysctls(path) {
         return linux_err(30);
     }
-    if file == OOM_ADJ { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
+    let renames = file == LINUX_PROC_PID_COMM && visible_proc_node(path).is_some_and(|(_, tid)| can_rename(tid));
+    if file == OOM_ADJ || renames {
+        return if mode & 1 == 0 { 0 } else { linux_err(EACCES) };
+    }
     if file == PING_RANGE {
         return if mode & 1 == 0 && (mode & 2 == 0 || can_set_ping()) { 0 } else { linux_err(EACCES) };
     }
@@ -1203,7 +1233,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
             0o555
         } else if is_link {
             0o777
-        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
+        } else if matches!(file, OOM_ADJ | LINUX_PROC_PID_COMM) || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1280,7 +1310,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
             0o555
         } else if is_link {
             0o777
-        } else if file == OOM_ADJ || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
+        } else if matches!(file, OOM_ADJ | LINUX_PROC_PID_COMM) || (file == PING_RANGE && pid != 0) || (file == IP_FORWARD && netns::current_id() == 0) {
             0o644
         } else if file == LINUX_PROC_AUXV {
             0o400
@@ -1853,6 +1883,13 @@ fn linux_proc_pid_status(pid: u32) -> String {
         gid, gid, gid, gid,
         threads,
     );
+    // Java waits for a handler of SIGQUIT here before it asks for a thread dump.
+    if let Some(s) = crate::task::scheduler::signal_sets(pid) {
+        status.push_str(&format!(
+            "SigPnd:\t{:016x}\nShdPnd:\t{:016x}\nSigBlk:\t{:016x}\nSigIgn:\t{:016x}\nSigCgt:\t{:016x}\n",
+            s.private, s.shared, s.blocked, s.ignored, s.caught,
+        ));
+    }
     // Container tools and entry scripts read their own privileges here.
     if pid == crate::task::scheduler::current_tid() {
         let id = crate::task::scheduler::current_linux_identity();

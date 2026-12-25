@@ -89,6 +89,15 @@ struct Queued {
     info: SignalInfo,
 }
 
+/// Signal sets of a thread for /proc, bit 0 is signal 1.
+pub struct SignalSets {
+    pub private: u64,
+    pub shared: u64,
+    pub blocked: u64,
+    pub ignored: u64,
+    pub caught: u64,
+}
+
 /// Per-process signal state: pending mask, blocked mask, and handler table.
 ///
 /// Handler values: 0 = SIG_DFL, 1 = SIG_IGN, >1 = user-space function address.
@@ -158,6 +167,20 @@ impl SignalState {
 
     pub fn pending(&self) -> u64 {
         self.pending | self.private_pending
+    }
+
+    /// The sets as /proc shows them, where bit 0 is signal 1.
+    pub fn sets(&self) -> SignalSets {
+        let handled = |want: fn(u64) -> bool| (1..=64u32)
+            .filter(|&sig| want(self.handlers[sig as usize]))
+            .fold(0, |set, sig| set | 1u64 << (sig - 1));
+        SignalSets {
+            private: self.private_pending.rotate_right(1),
+            shared: self.pending.rotate_right(1),
+            blocked: self.blocked.rotate_right(1),
+            ignored: handled(|h| h == 1),
+            caught: handled(|h| h > 1),
+        }
     }
 
     /// The queued signal that keeps a Linux timer from queueing its own. Timers

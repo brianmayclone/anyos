@@ -555,6 +555,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         if file & PROC_WRITABLE == 0 { return linux_err(EBADF); }
         let file = file & !(PROC_WRITABLE | PROC_WRITEONLY);
         if file == procfs::PING_RANGE { return procfs::write_ping(pid, buf_ptr, len); }
+        if file == LINUX_PROC_PID_COMM { return procfs::write_comm(pid, buf_ptr, len); }
         if file == procfs::OOM_ADJ { return procfs::write_oom(pid, buf_ptr, len); }
         if file == IP_FORWARD { return procfs::write_forwarding(buf_ptr, len); }
         if file == LINUX_DEV_URANDOM { return procfs::write_memory_device(pid, buf_ptr, len); }
