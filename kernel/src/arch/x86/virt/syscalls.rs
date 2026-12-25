@@ -113,13 +113,17 @@ pub fn sys_vm_set_memory(vm_id: u32, slot: u32, desc_ptr: u64) -> u32 {
         return u32::MAX;
     }
     let d = unsafe { (desc_ptr as *const MemRegionDesc).read() };
-    set_memory(vm_id, slot, d.guest_phys, d.size, d.host_phys)
+    set_memory(vm_id, slot, d.guest_phys, d.size, d.host_phys, 0)
 }
 
 /// Slots whose changes are recorded, see `memory_regions` of the backends.
 const NATIVE_SLOTS: u32 = 32;
 
-pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -> u32 {
+/// The guest can read and execute a region but not change it. A write ends the
+/// run with a nested page fault. The value is that of `KVM_MEM_READONLY`.
+const MEMORY_READ_ONLY: u32 = 1 << 1;
+
+pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64, flags: u32) -> u32 {
     let backend = backend_name();
     if !is_valid_user_ptr(uva, size) || gpa.checked_add(size).is_none_or(|end| end > 1u64 << 48) {
         return u32::MAX;
@@ -165,7 +169,9 @@ pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -
     // without the guest reaching memory that belongs to somebody else.
     let failed = if slot >= NATIVE_SLOTS {
         "slot"
-    } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva, false) {
+    } else if flags & !MEMORY_READ_ONLY != 0 {
+        "flags"
+    } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva, flags & MEMORY_READ_ONLY == 0, false) {
         "pin"
     } else if !match super::virt_type() {
         VirtType::Vmx => super::vmx::register_memory_region(vm_id, slot, gpa, size, 0),

@@ -17,6 +17,8 @@ pub(super) struct Region {
     /// Address of the memory in the program that runs the machine
     user: u64,
     /// Zero for a page that the guest has not used yet
+    /// Writes of the guest end at the program otherwise
+    writable: bool,
     frames: Vec<u64>,
 }
 
@@ -61,7 +63,7 @@ impl Slots {
             return false;
         };
         let start = (gpa - region.start) as usize;
-        if region.frames[start >> 12] == 0 || region.frames[(end - 1 - region.start) as usize >> 12] == 0 {
+        if !region.writable || region.frames[start >> 12] == 0 || region.frames[(end - 1 - region.start) as usize >> 12] == 0 {
             return false;
         }
         let addr = super::phys_to_virt(region.frames[start >> 12] + (start & 4095) as u64);
@@ -84,7 +86,7 @@ impl Slots {
             return false;
         };
         let start = (gpa - region.start) as usize;
-        if bytes.is_empty() || region.frames[start >> 12..=(start + bytes.len() - 1) >> 12].contains(&0) {
+        if bytes.is_empty() || write && !region.writable || region.frames[start >> 12..=(start + bytes.len() - 1) >> 12].contains(&0) {
             return false;
         }
         for (i, b) in bytes.iter_mut().enumerate() {
@@ -140,8 +142,7 @@ impl Slots {
             return false;
         }
         let whole = region.frames.first().is_some_and(|&frame| frame != 0);
-        if whole && !super::ept::map_shared_pages(root, region.start, &region.frames, virt_type())
-        {
+        if whole && !super::ept::map_shared_pages(root, region.start, &region.frames, region.writable, virt_type()) {
             return false;
         }
         self.ram.push(region);
@@ -184,7 +185,7 @@ impl Slots {
             if *own != 0 || *frame == 0 {
                 continue;
             }
-            if !super::ept::map_shared_pages(root, gpa + i as u64 * 4096, &[*frame], VirtType::Svm) {
+            if !super::ept::map_shared_pages(root, gpa + i as u64 * 4096, &[*frame], region.writable, VirtType::Svm) {
                 return false;
             }
             *own = core::mem::take(frame);
@@ -234,7 +235,15 @@ pub(crate) fn populate(vm: u32, gpa: u64) -> Option<bool> {
 
 /// With `late` the pages follow when the guest uses them, where that is
 /// supported. The program then has to keep its mapping.
-pub(crate) fn register_guest_memory(vm: u32, slot: u32, gpa: u64, size: u64, user: u64, late: bool) -> bool {
+pub(crate) fn register_guest_memory(
+    vm: u32,
+    slot: u32,
+    gpa: u64,
+    size: u64,
+    user: u64,
+    writable: bool,
+    late: bool,
+) -> bool {
     if slot >= MAX_SLOTS
         || size == 0
         || size > 4 << 30
@@ -253,6 +262,7 @@ pub(crate) fn register_guest_memory(vm: u32, slot: u32, gpa: u64, size: u64, use
         start: gpa,
         end: gpa + size,
         user,
+        writable,
         frames: Vec::new(),
     };
     if region.frames.try_reserve_exact(count).is_err() {

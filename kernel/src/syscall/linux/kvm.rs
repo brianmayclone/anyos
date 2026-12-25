@@ -413,7 +413,7 @@ fn set_memory(id: u32, ptr: u64) -> u64 {
             _ => linux_err(EOPNOTSUPP),
         };
     }
-    if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3), true) {
+    if virt::register_guest_memory(id, val(0) as u32, val(1), val(2), val(3), true, true) {
         0
     } else {
         crate::serial_verbose_println!("lxe kvm: rejected slot={} gpa={:#x} size={:#x}",val(0),val(1),val(2));

@@ -59,6 +59,9 @@ pub struct AvmBackendInfo {
     pub exit_info_size: u32,
     pub regs_size: u32,
     pub sregs_size: u32,
+    /// Memory of the computer in MiB
+    pub memory_mib: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -172,6 +175,7 @@ fn set_user_memory_region(vm_id: u32, arg: u64) -> u64 {
         region.guest_phys_addr,
         region.memory_size,
         region.userspace_addr,
+        region.flags,
     ) as u64
 }
 
@@ -210,6 +214,8 @@ fn write_backend_info(arg: u64) -> u64 {
         exit_info_size: core::mem::size_of::<super::VmExitInfo>() as u32,
         regs_size: core::mem::size_of::<GuestGprs>() as u32,
         sregs_size: core::mem::size_of::<GuestSregs>() as u32,
+        memory_mib: (crate::memory::physical::total_frames() / 256) as u32,
+        reserved: 0,
     };
     unsafe {
         *(arg as *mut AvmBackendInfo) = info;

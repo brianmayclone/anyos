@@ -392,6 +392,7 @@ pub(super) fn map_shared_pages(
     root: u64,
     gpa: u64,
     frames: &[u64],
+    writable: bool,
     backend: super::VirtType,
 ) -> bool {
     for probe in [true, false] {
@@ -399,7 +400,7 @@ pub(super) fn map_shared_pages(
         let mut rest = frames;
         while !rest.is_empty() {
             let count = rest.len().min(512 - ((addr >> 12) & 511) as usize);
-            if !map_run(root, addr, &rest[..count], backend, probe) {
+            if !map_run(root, addr, &rest[..count], writable, backend, probe) {
                 return false;
             }
             addr += count as u64 * 4096;
@@ -409,18 +410,30 @@ pub(super) fn map_shared_pages(
     true
 }
 
-fn map_run(root: u64, gpa: u64, frames: &[u64], backend: super::VirtType, probe: bool) -> bool {
-    let (parent, leaf) = match backend {
+fn map_run(
+    root: u64,
+    gpa: u64,
+    frames: &[u64],
+    writable: bool,
+    backend: super::VirtType,
+    probe: bool,
+) -> bool {
+    let (parent, mut leaf, write) = match backend {
         super::VirtType::Vmx => (
             EPT_READ | EPT_WRITE | EPT_EXECUTE,
             EPT_MEMTYPE_WB | EPT_READ | EPT_WRITE | EPT_EXECUTE,
+            EPT_WRITE,
         ),
         super::VirtType::Svm => (
             NPT_PRESENT | NPT_RW | NPT_USER,
             NPT_PRESENT | NPT_RW | NPT_USER | NPT_ACCESSED | NPT_DIRTY,
+            NPT_RW,
         ),
         super::VirtType::None => return false,
     };
+    if !writable {
+        leaf &= !write;
+    }
     let start = ((gpa >> 12) & 511) as usize;
     if frames.len() > 512 - start
         || frames.is_empty()
