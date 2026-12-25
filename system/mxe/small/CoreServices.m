@@ -85,3 +85,5 @@ CFTypeRef LSSharedFileListItemCopyProperty(CFTypeRef i, CFStringRef k) { return 
 CFURLRef LSSharedFileListItemCopyResolvedURL(CFTypeRef i, UInt32 f, CFErrorRef *e) { if (e) *e = NULL; return NULL; }
 CFArrayRef LSCopyApplicationURLsForURL(CFURLRef u, UInt32 roles) { return NULL; }
 OSStatus LSSetDefaultHandlerForURLScheme(CFStringRef s, CFStringRef id) { return -10822; }
+OSType UTGetOSTypeFromString(CFStringRef s) { uint8_t c[4] = {0}; CFIndex n = 0; if (!s || CFStringGetLength(s) != 4 || CFStringGetBytes(s, CFRangeMake(0, 4), kCFStringEncodingMacRoman, 0, false, c, 4, &n) != 4) return 0; return (OSType)c[0] << 24 | (OSType)c[1] << 16 | (OSType)c[2] << 8 | c[3]; }
+CFStringRef UTCreateStringForOSType(OSType t) { const uint8_t c[4] = {(uint8_t)(t >> 24), (uint8_t)(t >> 16), (uint8_t)(t >> 8), (uint8_t)t}; return CFStringCreateWithBytes(NULL, c, 4, kCFStringEncodingMacRoman, false); }

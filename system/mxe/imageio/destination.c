@@ -3,8 +3,8 @@
 #include "../graphics/cg.h"
 #include "../../../third_party/zlib/zlib.h"
 
-struct CGImageDestination { CFRuntimeBase base; CFMutableDataRef data; CFURLRef url; bool tiff, done; CGImageRef image; };
-static void destination_free(CFTypeRef cf) { CGImageDestinationRef d = (CGImageDestinationRef)cf; if (d->data) CFRelease(d->data); if (d->url) CFRelease(d->url); if (d->image) CGImageRelease(d->image); }
+struct CGImageDestination { CFRuntimeBase base; CFMutableDataRef data; CFURLRef url; CGDataConsumerRef to; bool tiff, done; CGImageRef image; };
+static void destination_free(CFTypeRef cf) { CGImageDestinationRef d = (CGImageDestinationRef)cf; if (d->data) CFRelease(d->data); if (d->url) CFRelease(d->url); CGDataConsumerRelease(d->to); if (d->image) CGImageRelease(d->image); }
 CG_CLASS(CGImageDestination, destination_free, NULL, NULL)
 const CFStringRef kCGImageDestinationLossyCompressionQuality = CFSTR("kCGImageDestinationLossyCompressionQuality"), kCGImageDestinationBackgroundColor = CFSTR("kCGImageDestinationBackgroundColor");
 
@@ -14,6 +14,7 @@ CGImageDestinationRef CGImageDestinationCreateWithData(CFMutableDataRef m, CFStr
   CGImageDestinationRef d = CG_NEW(CGImageDestination); d->data = (CFMutableDataRef)CFRetain(m); d->tiff = tiff; return d;
 }
 CGImageDestinationRef CGImageDestinationCreateWithURL(CFURLRef u, CFStringRef type, size_t count, CFDictionaryRef o) { if (!u) return NULL; CFMutableDataRef m = CFDataCreateMutable(NULL, 0); CGImageDestinationRef d = CGImageDestinationCreateWithData(m, type, count, o); CFRelease(m); if (d) d->url = CFRetain(u); return d; }
+CGImageDestinationRef CGImageDestinationCreateWithDataConsumer(CGDataConsumerRef c, CFStringRef type, size_t count, CFDictionaryRef o) { if (!c) return NULL; CFMutableDataRef m = CFDataCreateMutable(NULL, 0); CGImageDestinationRef d = CGImageDestinationCreateWithData(m, type, count, o); CFRelease(m); if (d) d->to = CGDataConsumerRetain(c); return d; }
 void CGImageDestinationAddImage(CGImageDestinationRef d, CGImageRef i, CFDictionaryRef o) { if (d && i && !d->image) d->image = CGImageRetain(i); }
 void CGImageDestinationAddImageFromSource(CGImageDestinationRef d, CGImageSourceRef s, size_t n, CFDictionaryRef o) { CGImageRef i = CGImageSourceCreateImageAtIndex(s, n, NULL); CGImageDestinationAddImage(d, i, o); if (i) CGImageRelease(i); }
 void CGImageDestinationSetProperties(CGImageDestinationRef d, CFDictionaryRef o) { }
@@ -42,5 +43,6 @@ static void tiff(CFMutableDataRef m, const uint8_t *p, size_t w, size_t h) {
 bool CGImageDestinationFinalize(CGImageDestinationRef d) {
   if (!d || !d->image || d->done) return false; d->done = true; size_t w = CGImageGetWidth(d->image), h = CGImageGetHeight(d->image); if (!w || !h || w > 1 << 16 || h > 1 << 16 || w * h > 1 << 28) return false;
   uint8_t *p = dots(d->image, w, h); if (!p) return false; bool good = true; if (d->tiff) tiff(d->data, p, w, h); else good = png(d->data, p, w, h); free(p);
+  if (good && d->to) { size_t n = (size_t)CFDataGetLength(d->data); good = d->to->f.putBytes(d->to->info, CFDataGetBytePtr(d->data), n) == n; }
   if (good && d->url) { char path[1024]; good = CFURLGetFileSystemRepresentation(d->url, true, (uint8_t *)path, sizeof path); FILE *f = good ? fopen(path, "wb") : NULL; size_t n = (size_t)CFDataGetLength(d->data); good = f && fwrite(CFDataGetBytePtr(d->data), 1, n, f) == n; if (f && fclose(f)) good = false; } return good;
 }

@@ -97,4 +97,32 @@ OSStatus SecKeychainItemDelete(CFTypeRef item) {
     @synchronized(items()) { [items() removeObjectIdenticalTo:(id)item]; }
     return 0;
 }
-OSStatus SecKeychainItemFreeContent(void *attributes, void *secret) { free(secret); return 0; }
+
+// What a program asks for by four letters, which are also the names in SecItem.
+typedef struct { uint32_t tag, length; void *data; } Attribute;
+typedef struct { uint32_t count; Attribute *all; } Attributes;
+OSStatus SecKeychainItemCopyContent(CFTypeRef item, uint32_t *class, Attributes *wanted, uint32_t *n, void **secret) {
+    if (!item) return WRONG;
+    @synchronized(items()) {
+        NSDictionary *d = (NSDictionary *)item;
+        const char *c = [[d objectForKey:@"class"] UTF8String];
+        if (class) *class = c && strlen(c) == 4 ? (uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | (uint32_t)c[3] : 0;
+        for (uint32_t i = 0; wanted && i < wanted->count; i++) {
+            Attribute *a = wanted->all + i;
+            id v = [d objectForKey:letters(a->tag)];
+            NSData *text = [v isKindOfClass:[NSString class]] ? [v dataUsingEncoding:NSUTF8StringEncoding] : nil;
+            a->length = (uint32_t)[text length];
+            a->data = NULL;
+            if (text) { a->data = malloc([text length] + 1); memcpy(a->data, [text bytes], [text length]); }
+        }
+        NSData *data = [d objectForKey:@"v_Data"];
+        if (n) *n = (uint32_t)[data length];
+        if (secret) { *secret = malloc([data length] + 1); memcpy(*secret, [data bytes], [data length]); }
+    }
+    return 0;
+}
+OSStatus SecKeychainItemFreeContent(Attributes *wanted, void *secret) {
+    for (uint32_t i = 0; wanted && i < wanted->count; i++) { free(wanted->all[i].data); wanted->all[i].data = NULL; }
+    free(secret);
+    return 0;
+}

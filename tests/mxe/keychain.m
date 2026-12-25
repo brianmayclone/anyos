@@ -11,6 +11,7 @@ OSStatus SecKeychainFindInternetPassword(CFTypeRef, UInt32, const char *, UInt32
 OSStatus SecKeychainAddGenericPassword(CFTypeRef, UInt32, const char *, UInt32, const char *, UInt32, const void *, CFTypeRef *);
 OSStatus SecKeychainFindGenericPassword(CFTypeRef, UInt32, const char *, UInt32, const char *, UInt32 *, void **, CFTypeRef *);
 OSStatus SecKeychainItemModifyContent(CFTypeRef, const void *, UInt32, const void *);
+OSStatus SecKeychainItemCopyContent(CFTypeRef, UInt32 *, void *, UInt32 *, void **);
 OSStatus SecKeychainItemDelete(CFTypeRef);
 OSStatus SecKeychainItemFreeContent(void *, void *);
 enum { MISSING = -25300, THERE = -25299 };
@@ -26,6 +27,9 @@ int main(void) { @autoreleasepool {
     CHECK(SecKeychainFindInternetPassword(NULL, 4, "host", 0, NULL, 4, "user", 0, NULL, 0, 0, 0, &n, &secret, &item) == 0 && n == 3 && !memcmp(secret, "abc", 3) && item);
     CHECK(SecKeychainItemFreeContent(NULL, secret) == 0);
     CHECK(SecKeychainItemModifyContent(item, NULL, 5, "other") == 0);
+    struct { UInt32 tag, length; void *data; } asked[] = {{'acct', 0, NULL}, {'none', 9, NULL}}; struct { UInt32 count; void *all; } list = {2, asked}; UInt32 size = 0, kind = 0; void *text = NULL;
+    CHECK(SecKeychainItemCopyContent(item, &kind, &list, &size, &text) == 0 && size == 5 && !memcmp(text, "other", 5) && (kind == 'genp' || kind == 'inet') && asked[0].length > 0 && asked[0].data && !asked[1].length && !asked[1].data);
+    CHECK(SecKeychainItemFreeContent(&list, text) == 0 && !asked[0].data);
 
     // Both see the same passwords.
     NSDictionary *q = @{(__bridge id)kSecClass: (__bridge id)kSecClassInternetPassword, (__bridge id)kSecAttrServer: @"host", (__bridge id)kSecAttrProtocol: @"ftp ", (__bridge id)kSecReturnData: @YES};

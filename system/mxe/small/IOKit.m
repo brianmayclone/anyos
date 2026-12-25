@@ -29,3 +29,4 @@ kern_return_t IOServiceOpen(mach_port_t s, mach_port_t t, uint32_t k, mach_port_
 kern_return_t IOCreatePlugInInterfaceForService(mach_port_t s, CFTypeRef type, CFTypeRef face, void ***out, SInt32 *score) { if (out) *out = NULL; return KERN_FAILURE; }
 CFTypeRef IORegistryEntrySearchCFProperty(mach_port_t e, const char *plane, CFStringRef k, CFAllocatorRef a, uint32_t o) { return NULL; }
 kern_return_t IORegistryEntryGetParentEntry(mach_port_t e, const char *plane, mach_port_t *out) { if (out) *out = 0; return NOT_FOUND; }
+CFDictionaryRef IODisplayCreateInfoDictionary(mach_port_t display, uint32_t o) { return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); } // nothing known
