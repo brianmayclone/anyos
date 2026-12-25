@@ -211,7 +211,7 @@ pub(super) fn lock_settled(slot: FileDescriptor) -> Result<(super::SlotWriter, s
 /// no content in memory, or is not a regular file.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn reopen(slot: FileDescriptor, flags: FileFlags) -> Option<Result<FileDescriptor, FsError>> {
-    let (path, memory, mode) = {
+    let (path, memory, mode, ram, pin, link) = {
         let vfs = vfs_lock();
         let file = vfs.as_ref()?.open_files.get(slot as usize)?.as_ref()?;
         if file.file_type != crate::fs::file::FileType::Regular {
@@ -223,21 +223,37 @@ pub(crate) fn reopen(slot: FileDescriptor, flags: FileFlags) -> Option<Result<Fi
         if file.shm.is_none() && (file.path_retired || !(matches!(file.fs_id, 3 | 6) || file.tmpfs.is_some())) {
             return None;
         }
-        (file.path.clone(), file.shm.clone(), file.mode)
+        (file.path.clone(), file.shm.clone(), file.mode, file.tmpfs.is_some(), file.mount_pin.clone(), file.link.clone())
     };
     if let Some(memory) = memory {
         return Some(super::shm::reopen(memory, flags, mode));
     }
-    // Truncate only after it is certain that this is the same file.
-    let new = match super::open(&path, FileFlags { create: false, truncate: false, ..flags }) {
+    // Truncate only after it is certain that this is the same file. A file on
+    // a disk is known by its place there. The mounts of the caller may not
+    // lead to it: it can come from another container, or be bound elsewhere.
+    let flags_now = FileFlags { create: false, truncate: false, ..flags };
+    let opened = if ram {
+        super::open(&path, flags_now)
+    } else {
+        // What a restricted process may reach counts here as for any name.
+        super::confined::open(&path, &flags)
+            .and_then(|_| super::confinement::open(&path, flags.write || flags.truncate || flags.append))
+            .and_then(|_| super::open_backing(&path, flags_now, None, 0))
+    };
+    let new = match opened {
         Ok(new) => new,
         Err(error) => return Some(Err(error)),
     };
     let same = {
-        let vfs = vfs_lock();
-        vfs.as_ref().is_some_and(|state| {
+        let mut vfs = vfs_lock();
+        vfs.as_mut().is_some_and(|state| {
             let get = |id: FileDescriptor| state.open_files.get(id as usize).and_then(Option::as_ref);
-            matches!((get(slot), get(new)), (Some(a), Some(b)) if same_file(a, b))
+            let same = matches!((get(slot), get(new)), (Some(a), Some(b)) if same_file(a, b));
+            if let Some(file) = state.open_files.get_mut(new as usize).and_then(Option::as_mut).filter(|_| same && !ram) {
+                file.mount_pin = pin;
+                file.link = link;
+            }
+            same
         })
     };
     if !same {

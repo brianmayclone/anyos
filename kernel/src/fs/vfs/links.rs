@@ -8,6 +8,7 @@ use super::*;
 use crate::fs::exfat::links as store;
 
 /// The name through which a description reached its object.
+#[derive(Clone)]
 pub(crate) struct LinkName {
     pub path: String,
     /// Removed or replaced. It must not be used to find the file again.

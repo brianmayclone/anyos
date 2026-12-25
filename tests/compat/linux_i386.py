@@ -66,6 +66,8 @@ def prepare(root, opt, glibc):
         subprocess.run(["ld", "-melf_i386", "-pie", "-rpath-link", glibc,
                         "--dynamic-linker", "/lib/ld-linux.so.2", "-o", opt / compat,
                         obj, glibc / "libc.so.6"], check=True)
+    # This one needs the headers of the C library, so it is for one ABI only.
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_reopen_fd.c", "-o", opt / "reopen64"], check=True)
 
 
 def main():
@@ -125,6 +127,10 @@ def main():
                 check(b"LXE_DEVFD_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " /dev/fd pipe and standard stream aliases failed")
             print("PASS numbered pipe and standard stream aliases on i386 and x86-64")
+            out = guest.command("lxe run --user /opt/reopen64")
+            check(b"linux_reopen_fd: container ok" in out and b"linux_reopen_fd: PASS" in out,
+                  "open files reached again by their number failed")
+            print("PASS open files reached again by their number, also in a private root")
             for program in ("close32", "close64"):
                 check(b"LXE_CLOSE_RANGE_OK" in guest.command("lxe run --user /opt/" + program),
                       program + " close_range or CLOEXEC across exec failed")
