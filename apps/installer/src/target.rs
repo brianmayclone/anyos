@@ -153,11 +153,6 @@ impl DiskEntry {
         }
     }
 
-    /// anyOS does not use CoreFS for now, so nobody can choose it.
-    pub fn supports_corefs(&self) -> bool {
-        false
-    }
-
     pub fn eligible(&self, devices: &[Self]) -> bool {
         // The BIOS installer and raw disk interface both address 32-bit sectors.
         !self.installer_media && self.size_sectors >= MIN_SECTORS
@@ -250,6 +245,5 @@ mod tests {
         assert!(!d.eligible(&[]));
         d.size_sectors = MIN_SECTORS;
         assert!(d.eligible(&[]));
-        assert!(!d.supports_corefs());
     }
 }

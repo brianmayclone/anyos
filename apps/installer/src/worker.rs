@@ -168,8 +168,6 @@ pub fn install_worker() {
     // Load install script
     if !installed_files_exist("")
         || !present("/System/sbin/mkfs.exfat")
-        || (SYSTEM_FS.load(Ordering::Acquire) == SYSTEM_FS_COREFS
-            && !present("/System/sbin/mkfs.corefs"))
     {
         fail("The installation disc is incomplete. No files were written.");
         return;
@@ -238,29 +236,11 @@ pub fn install_worker() {
                     continue;
                 }
                 let bl_dev = dev_id;
-                let want_corefs = SYSTEM_FS.load(Ordering::Acquire) == SYSTEM_FS_COREFS;
-                if want_corefs {
-                    let corefs_mib = SYSTEM_FS_COREFS_SIZE_MIB.load(Ordering::Acquire);
-                    match create_partition_dual(bl_dev, total_sectors, corefs_mib) {
-                        Ok((exfat_sectors, corefs_start, corefs_sectors)) => {
-                            log(&format!(
-                                "  Partition table: exFAT start={} size={}, CoreFS start={} size={}",
-                                PARTITION_START, exfat_sectors, corefs_start, corefs_sectors
-                            ));
-                        }
-                        Err(e) => {
-                            log(&format!("  {}", e));
-                            fail("Could not create the partition table.");
-                            return;
-                        }
-                    }
-                } else {
-                    if !create_partition(bl_dev, total_sectors) {
-                        fail("Could not create the partition table.");
-                        return;
-                    }
-                    log("  Partition table created (exFAT only)");
+                if !create_partition(bl_dev, total_sectors) {
+                    fail("Could not create the partition table.");
+                    return;
                 }
+                log("  Partition table created");
             }
             StepAction::Format => {
                 let part_id = match format_target(reviewed) {
@@ -489,9 +469,8 @@ fn install_efi(
 }
 
 fn format_target(d: &crate::target::DiskEntry) -> Result<u32, String> {
-    let dual = d.supports_corefs() && SYSTEM_FS.load(Ordering::Acquire) == SYSTEM_FS_COREFS;
-    let (id, extra) = if d.partition_index.is_some() {
-        (d.device_id, None)
+    let id = if d.partition_index.is_some() {
+        d.device_id
     } else {
         fs::sync();
         if sys::partition_rescan(d.disk_id as u32) == u32::MAX {
@@ -509,44 +488,23 @@ fn format_target(d: &crate::target::DiskEntry) -> Result<u32, String> {
                         && p.size_sectors == dest.sectors - esp
                 })
                 .ok_or("Could not verify the new GPT system partition.")?;
-            (part.device_id, None)
+            part.device_id
         } else {
-            let find = |idx, start, size| {
-                parts
-                    .iter()
-                    .find(|p| {
-                        p.disk_id == d.disk_id
-                            && p.partition_index == Some(idx)
-                            && p.start_lba == start
-                            && p.size_sectors == size
-                    })
-                    .map(|p| p.device_id)
-            };
-            let tail = if dual {
-                corefs_mib_to_sectors(SYSTEM_FS_COREFS_SIZE_MIB.load(Ordering::Acquire)) as u64
-            } else {
-                0
-            };
             let start = PARTITION_START as u64;
-            let id = find(0, start, d.size_sectors - start - tail)
-                .ok_or("Could not verify the new system partition.")?;
-            let extra = if dual {
-                Some(
-                    find(1, d.size_sectors - tail, tail)
-                        .ok_or("Could not verify the CoreFS partition.")?,
-                )
-            } else {
-                None
-            };
-            (id, extra)
+            parts
+                .iter()
+                .find(|p| {
+                    p.disk_id == d.disk_id
+                        && p.partition_index == Some(0)
+                        && p.start_lba == start
+                        && p.size_sectors == d.size_sectors - start
+                })
+                .ok_or("Could not verify the new system partition.")?
+                .device_id
         }
     };
     log(&format!("  Formatting exFAT dev={}", id));
     libvolume::guest::run_formatter("exfat", id as u32, "anyOS")?;
-    if let Some(extra) = extra {
-        log(&format!("  Formatting CoreFS dev={}", extra));
-        libvolume::guest::run_formatter("corefs", extra as u32, "system")?;
-    }
     fs::sync();
     Ok(id as u32)
 }
@@ -601,88 +559,6 @@ fn create_partition(dev_id: u32, total_sectors: u64) -> bool {
         }
     }
     sys::disk_write(dev_id, 0, 1, &mbr) == 1
-}
-
-/// Convert `mib` MiB → 512-byte sectors.  Overflow-safe for sane
-/// installer inputs (max 4 GiB, ~8 million sectors, fits in u32).
-fn corefs_mib_to_sectors(mib: u32) -> u32 {
-    mib.saturating_mul(1024 * 1024 / SECTOR_SIZE)
-}
-
-/// Write a dual-partition MBR — slot 0 = exFAT boot, slot 1 = CoreFS
-/// system — on a freshly-selected whole-disk device.
-///
-/// Returns `(exfat_sectors, corefs_start_lba, corefs_sectors)` for
-/// downstream logging.  Reserves at least 16 MiB for the boot exFAT
-/// to avoid shrinking it into uselessness.
-fn create_partition_dual(
-    dev_id: u32,
-    total_sectors: u64,
-    corefs_size_mib: u32,
-) -> Result<(u32, u32, u32), &'static str> {
-    let corefs_sectors = corefs_mib_to_sectors(corefs_size_mib);
-    if corefs_sectors == 0 {
-        return Err("CoreFS partition size must be > 0 MiB");
-    }
-    let available = total_sectors
-        .checked_sub(PARTITION_START as u64)
-        .ok_or("disk smaller than PARTITION_START")?;
-    if (corefs_sectors as u64) >= available {
-        return Err("CoreFS partition exceeds available disk space");
-    }
-    const MIN_EXFAT_SECTORS: u64 = 32 * 1024; // 16 MiB
-    let exfat_sectors_u64 = available - corefs_sectors as u64;
-    if exfat_sectors_u64 < MIN_EXFAT_SECTORS {
-        return Err("CoreFS size too large — boot exFAT would be < 16 MiB");
-    }
-    let exfat_sectors = exfat_sectors_u64 as u32;
-    let corefs_start = PARTITION_START + exfat_sectors;
-
-    let mut mbr = [0u8; 512];
-    if sys::disk_read(dev_id, 0, 1, &mut mbr) != 1 {
-        return Err("Could not read the partition table.");
-    }
-    mbr[510] = 0x55;
-    mbr[511] = 0xAA;
-
-    // Slot 0 — boot exFAT (bootable).
-    let off = 446;
-    mbr[off] = 0x80;
-    mbr[off + 1] = 0xFE;
-    mbr[off + 2] = 0xFF;
-    mbr[off + 3] = 0xFF;
-    mbr[off + 4] = FS_TYPE_EXFAT as u8;
-    mbr[off + 5] = 0xFE;
-    mbr[off + 6] = 0xFF;
-    mbr[off + 7] = 0xFF;
-    mbr[off + 8..off + 12].copy_from_slice(&PARTITION_START.to_le_bytes());
-    mbr[off + 12..off + 16].copy_from_slice(&exfat_sectors.to_le_bytes());
-
-    // Slot 1 — CoreFS system (non-bootable, type 0xCF).
-    let off1 = 446 + 16;
-    mbr[off1] = 0x00;
-    mbr[off1 + 1] = 0xFE;
-    mbr[off1 + 2] = 0xFF;
-    mbr[off1 + 3] = 0xFF;
-    mbr[off1 + 4] = FS_TYPE_COREFS as u8;
-    mbr[off1 + 5] = 0xFE;
-    mbr[off1 + 6] = 0xFF;
-    mbr[off1 + 7] = 0xFF;
-    mbr[off1 + 8..off1 + 12].copy_from_slice(&corefs_start.to_le_bytes());
-    mbr[off1 + 12..off1 + 16].copy_from_slice(&corefs_sectors.to_le_bytes());
-
-    // Slots 2 + 3 — unused.
-    for i in 2..4 {
-        let o = 446 + i * 16;
-        for b in &mut mbr[o..o + 16] {
-            *b = 0;
-        }
-    }
-
-    if sys::disk_write(dev_id, 0, 1, &mbr) != 1 {
-        return Err("Could not write the partition table.");
-    }
-    Ok((exfat_sectors, corefs_start, corefs_sectors))
 }
 
 struct CopyMeter {

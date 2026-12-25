@@ -586,11 +586,6 @@ pub fn build() -> InstallerApp {
     destination.add(&more);
     let position = center(&mut captions, destination, "", 355, 13, tc.text_secondary);
     let disk_hint = center(&mut captions, destination, "", 209, 14, tc.text_secondary);
-    let corefs = check(
-        destination,
-        "Add a CoreFS partition (128 MiB, experimental)",
-        387,
-    );
     let account = &pages[Page::Account as usize];
     heading(
         &mut captions,
@@ -701,7 +696,6 @@ pub fn build() -> InstallerApp {
         prev,
         more,
         position,
-        corefs,
         disk_hint,
         directory,
         pw_field1,

@@ -21,22 +21,6 @@ pub static mut REVIEWED_TARGET: Option<DiskEntry> = None;
 /// Offer directory enrollment after a fresh install, never during an upgrade.
 pub static DIRECTORY_SETUP: AtomicBool = AtomicBool::new(false);
 
-/// System-filesystem layout chosen by the user on Page 2.
-///
-///  * `SYSTEM_FS_EXFAT` (0, default) — classic single-partition install:
-///    one exFAT partition spanning the whole disk.
-///  * `SYSTEM_FS_COREFS` (1) — dual-partition install: exFAT boot partition
-///    plus a CoreFS system partition at the tail of the disk, sized by
-///    [`SYSTEM_FS_COREFS_SIZE_MIB`].  Matches the layout the image-build
-///    pipeline produces with `cmake -DANYOS_SYSTEM_FS=corefs`.
-pub static SYSTEM_FS: AtomicU32 = AtomicU32::new(0);
-pub const SYSTEM_FS_EXFAT: u32 = 0;
-pub const SYSTEM_FS_COREFS: u32 = 1;
-
-/// Size (MiB) of the CoreFS system partition in dual-partition mode.
-/// Only read when `SYSTEM_FS == SYSTEM_FS_COREFS`.  Default: 128 MiB.
-pub static SYSTEM_FS_COREFS_SIZE_MIB: AtomicU32 = AtomicU32::new(128);
-
 // Only the phase label is marshaled. The main thread owns progress,
 // final state, navigation and window lifetime.
 pub static mut PHASE_LABEL_ID: u32 = 0;
@@ -86,10 +70,6 @@ pub const SECTOR_SIZE: u32 = 512;
 pub const PARTITION_START: u32 = 128;
 pub const FS_TYPE_EXFAT: u32 = 7;
 
-/// MBR partition-type byte for CoreFS volumes (matches
-/// `kernel/src/fs/partition.rs:115`).
-pub const FS_TYPE_COREFS: u32 = 0xCF;
-
 pub const WIN_W: u32 = 760;
 pub const WIN_H: u32 = 494;
 pub const SIDE: u32 = 198;
@@ -132,7 +112,6 @@ pub struct InstallerApp {
     pub page_offset: usize,
     pub position: ui::Label,
     pub disk_hint: ui::Label,
-    pub corefs: ui::Checkbox,
     pub directory: ui::Checkbox,
     pub pw_field1: ui::TextField,
     pub pw_field2: ui::TextField,

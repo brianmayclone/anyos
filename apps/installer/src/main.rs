@@ -26,7 +26,6 @@ fn select_slot(row: usize) {
     let idx = a.page_offset + row;
     if a.page == Page::Destination && idx < a.disks.len() {
         a.selected_disk = Some(idx);
-        a.corefs.set_state(0);
         a.render_disks();
     }
 }
@@ -69,8 +68,6 @@ impl InstallerApp {
         }
         self.pw_field1.set_placeholder(t("At least 4 characters"));
         self.pw_field2.set_placeholder(t("Repeat your password"));
-        self.corefs
-            .set_text(t("Add a CoreFS partition (128 MiB, experimental)"));
         self.directory
             .set_text(t("Set up Active Directory or LDAP after first sign-in"));
         self.accept.set_text(t(
@@ -120,8 +117,6 @@ impl InstallerApp {
             row.mark.set_visible(selected);
             row.detail.set_text(&describe::detail(d, &self.disks, &self.installed));
         }
-        self.corefs
-            .set_visible(self.target().is_some_and(|d| d.supports_corefs()));
         self.set_action("Continue", self.target().is_some(), false);
     }
 
@@ -131,7 +126,6 @@ impl InstallerApp {
         let alongside = d.uses_unallocated_space();
         let replacement = d.replaces_gpt_partition();
         let part = d.partition_index.is_some();
-        let extra = d.supports_corefs() && self.corefs.get_state() != 0;
         self.review_title.set_text(if upgrade {
             t("Upgrade anyOS")
         } else {
@@ -140,11 +134,8 @@ impl InstallerApp {
         view::drawing(&self.review_drive, d.drawing(), 56);
         self.review_name
             .set_text(&format!("{}  ·  {}", describe::title(d, &self.disks), d.size()));
-        self.review_detail.set_text(&if extra {
-            String::from("exFAT + CoreFS")
-        } else {
-            describe::detail(d, &self.disks, &self.installed)
-        });
+        self.review_detail
+            .set_text(&describe::detail(d, &self.disks, &self.installed));
         self.review_action.set_text(if d.reset.is_some() {
             t("All partitions and files on this disk will be erased.")
         } else if alongside {
@@ -312,7 +303,6 @@ impl InstallerApp {
         self.disks.clear();
         self.selected_disk = None;
         self.page_offset = 0;
-        self.corefs.set_state(0);
         self.render_disks();
         self.disk_hint
             .set_text(t("Close Disk Utility to refresh the list."));
@@ -379,7 +369,6 @@ impl InstallerApp {
                     .and_then(|d| self.disks.iter().position(|v| *v == d))
                     .or_else(|| target::default_target(&self.disks));
                 self.page_offset = self.selected_disk.unwrap_or(0) / ROWS * ROWS;
-                self.corefs.set_state(0);
                 self.show(Page::Destination);
             }
             Page::Destination => {
@@ -424,14 +413,6 @@ impl InstallerApp {
             store_root_password(pw);
             DIRECTORY_SETUP.store(self.directory.get_state() != 0, Ordering::Release);
         }
-        SYSTEM_FS.store(
-            if d.supports_corefs() && self.corefs.get_state() != 0 {
-                SYSTEM_FS_COREFS
-            } else {
-                SYSTEM_FS_EXFAT
-            },
-            Ordering::Release,
-        );
         self.show(Page::Install);
         self.install_icon.set_visible(false);
         self.install_detail.set_visible(false);
@@ -581,7 +562,6 @@ fn main() {
         let a = app();
         a.page_offset = a.page_offset.saturating_sub(ROWS);
         a.selected_disk = None;
-        a.corefs.set_state(0);
         a.render_disks();
     });
     a.more.on_click(|_| {
@@ -589,7 +569,6 @@ fn main() {
         if a.page_offset + ROWS < a.disks.len() {
             a.page_offset += ROWS;
             a.selected_disk = None;
-            a.corefs.set_state(0);
             a.render_disks();
         }
     });
@@ -621,7 +600,6 @@ fn main() {
                     .unwrap_or(a.page_offset);
                 a.page_offset = idx / ROWS * ROWS;
                 a.selected_disk = Some(idx);
-                a.corefs.set_state(0);
                 a.render_disks();
             }
             _ => {}
