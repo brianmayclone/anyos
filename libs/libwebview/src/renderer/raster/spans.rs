@@ -5,9 +5,9 @@ use crate::renderer::types::BorderSides;
 
 type Rect = (i32, i32, i32, i32);
 
-struct RoundedBox {
-    rect: Rect,
-    radii: [i32; 4],
+pub(super) struct RoundedBox {
+    pub rect: Rect,
+    pub radii: [i32; 4],
 }
 
 impl RoundedBox {
@@ -39,7 +39,7 @@ impl RoundedBox {
 
     // Scan at eight subpixel heights. Each interval describes all covered
     // horizontal sample centers, so even a nearly horizontal arc is smooth.
-    fn span(&self, row: i32) -> Span {
+    pub fn span(&self, row: i32) -> Span {
         let (x, y, w, h) = self.rect;
         let top = row - y;
         let bottom = h - 1 - top;
@@ -57,13 +57,13 @@ impl RoundedBox {
     }
 }
 
-struct Span {
+pub(super) struct Span {
     lines: [(i64, i64); 8],
 }
 
 impl Span {
     // At either side one of the extreme scanlines always reaches farthest.
-    fn limits(&self) -> [i32; 4] {
+    pub fn limits(&self) -> [i32; 4] {
         let (a, b) = self.lines[0];
         let (c, d) = self.lines[7];
         let px = |n: i64| (n >> 3).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -75,7 +75,7 @@ impl Span {
         ]
     }
 
-    fn coverage(&self, x: i32) -> u32 {
+    pub fn coverage(&self, x: i32) -> u32 {
         let x = i64::from(x) * 8;
         self.lines
             .iter()
@@ -84,7 +84,7 @@ impl Span {
     }
 }
 
-fn inset(radius: i32, edge: i64) -> i64 {
+pub(super) fn inset(radius: i32, edge: i64) -> i64 {
     let r = i64::from(radius) * 16;
     let dy = r - edge * 2 - 1;
     if dy <= 0 {
@@ -102,7 +102,7 @@ fn inset(radius: i32, edge: i64) -> i64 {
 /// Two 16-bit lanes hold weighted red/blue and alpha/green pairs.
 const LANES: u32 = 0x00ff00ff;
 
-struct SolidColor {
+pub(super) struct SolidColor {
     color: u32,
     inverse: u32,
     rb: u32,
@@ -110,7 +110,7 @@ struct SolidColor {
 }
 
 impl SolidColor {
-    fn new(color: u32, opacity: Option<u8>) -> Self {
+    pub fn new(color: u32, opacity: Option<u8>) -> Self {
         // Group opacity previously painted one solid source into a transparent
         // scratch image, then multiplied its premultiplied channels. Compute
         // that pixel once, retaining both rounding steps.
@@ -128,7 +128,7 @@ impl SolidColor {
     }
 
     #[inline]
-    fn fill(&self, line: &mut [u32]) {
+    pub fn fill(&self, line: &mut [u32]) {
         if self.inverse == 0 {
             line.fill(self.color);
             return;

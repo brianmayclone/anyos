@@ -9,6 +9,7 @@ use super::raster_utils::{
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, PlacedGradient, PlacedShape};
 
+pub(super) mod shadow;
 mod spans;
 
 fn draw_ahem_string_buf(
@@ -312,6 +313,9 @@ fn rasterize_draw_cmd_basic(
             spans::paint_solid(
                 buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, &cmd.kind, None,
             );
+        }
+        DrawKind::Shadow(shadow) => {
+            shadow::paint(buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, shadow);
         }
         DrawKind::BorderSides(sides) => {
             spans::paint_sides(buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, sides);

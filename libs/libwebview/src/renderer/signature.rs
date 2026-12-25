@@ -112,6 +112,10 @@ impl Signature {
                 self.word(8);
                 self.debug(sides);
             }
+            DrawKind::Shadow(shadow) => {
+                self.word(12);
+                self.debug(shadow);
+            }
             DrawKind::Triangle { color, p0, p1, p2 } => {
                 self.ints(&[9, *color as i32, p0.0, p0.1, p1.0, p1.1, p2.0, p2.1]);
             }

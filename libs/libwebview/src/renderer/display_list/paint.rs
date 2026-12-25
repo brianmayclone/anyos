@@ -585,79 +585,55 @@ impl DisplayList {
         ]
     }
 
-    /// An inner shadow fills the padding box around a hole, which has the
-    /// offset of the shadow and is smaller by its spread
+    /// An outer shadow is only visible outside the border box, however
+    /// transparent the box may be. An inner one fills the padding box around
+    /// a hole, which is smaller by its spread
     /// (CSS Backgrounds 3, section 6.1).
-    fn emit_inset_shadow(
+    fn push_shadow(
         &mut self,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
+        (x, y, w, h): (i32, i32, i32, i32),
         bx: &LayoutBox,
         shadow: &crate::style::BoxShadowVal,
         radii: [i32; 4],
     ) {
-        let (left, top) = (bx.border_left_width, bx.border_top_width);
-        let w = w - left - bx.border_right_width;
-        let h = h - top - bx.border_bottom_width;
         if w <= 0 || h <= 0 || shadow.color >> 24 == 0 {
             return;
         }
-        let (x, y) = (x + left, y + top);
-        let border = left.max(top).max(bx.border_right_width).max(bx.border_bottom_width);
-        let radii = radii.map(|r| (r - border).max(0));
-        let radius = radii.iter().copied().max().unwrap_or(0);
-        self.push_clip((x, y, w, h), radii);
-        // The blur is a stack of holes, from the smallest to the largest.
-        let offsets: &[i32] = if shadow.blur > 0 { &[-88, -52, -24, 0, 24, 52, 88] } else { &[0] };
-        let mut accumulated = 0;
-        for (step, offset) in offsets.iter().enumerate() {
-            let target = ((shadow.color >> 24) * (step as u32 + 1) + offsets.len() as u32 / 2)
-                / offsets.len() as u32;
-            if target <= accumulated {
-                continue;
-            }
-            let rest = 255 - accumulated;
-            let alpha = ((target - accumulated) * 255 + rest / 2) / rest;
-            accumulated = target;
-            let color = (shadow.color & 0x00ff_ffff) | (alpha << 24);
-            let grow = shadow.blur.saturating_mul(*offset) / 100 - shadow.spread;
-            let hole = (
-                x + shadow.offset_x - grow,
-                y + shadow.offset_y - grow,
-                (w + grow * 2).max(0),
-                (h + grow * 2).max(0),
+        let blur = shadow.blur.clamp(0, 2000);
+        let changed = |by: i32| radii.map(|r| if r > 0 { (r + by).max(0) } else { 0 });
+        let (area, cast) = if shadow.inset {
+            let (left, top) = (bx.border_left_width, bx.border_top_width);
+            let (right, bottom) = (bx.border_right_width, bx.border_bottom_width);
+            let border = left.max(top).max(right).max(bottom);
+            let radii = changed(-border);
+            let around = (0, 0, w - left - right, h - top - bottom);
+            let shape = (
+                shadow.offset_x + shadow.spread,
+                shadow.offset_y + shadow.spread,
+                around.2 - shadow.spread * 2,
+                around.3 - shadow.spread * 2,
             );
-            if radius > 0 {
-                self.rounded_clip_stack.push(RoundedClip {
-                    exclude: true,
-                    rect: hole,
-                    radii: radii.map(|r| if r == 0 { 0 } else { (r + grow).max(0) }),
-                    inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
-                });
-            }
-            // Leave out the inside of the hole, which no corner reaches.
-            let corner = if radius > 0 { (radius + grow).max(0) } else { 0 };
-            let x0 = (hole.0 + corner).clamp(x, x + w);
-            let y0 = (hole.1 + corner).clamp(y, y + h);
-            let x1 = (hole.0 + hole.2 - corner).clamp(x0, x + w);
-            let y1 = (hole.1 + hole.3 - corner).clamp(y0, y + h);
-            for (rx, ry, rw, rh) in [
-                (x, y, w, y0 - y),
-                (x, y1, w, y + h - y1),
-                (x, y0, x0 - x, y1 - y0),
-                (x1, y0, x + w - x1, y1 - y0),
-            ] {
-                if rw > 0 && rh > 0 {
-                    self.push(rx, ry, rw, rh, DrawKind::Rect { color });
-                }
-            }
-            if radius > 0 {
-                self.rounded_clip_stack.pop();
-            }
+            ((x + left, y + top, around.2, around.3), Shadow {
+                color: shadow.color, blur, shape, around, around_radii: radii, inner: true,
+                radii: changed(-border).map(|r| if r > 0 { (r - shadow.spread).max(0) } else { 0 }),
+            })
+        } else {
+            let grow = shadow.spread + reach(blur);
+            let shape = (reach(blur), reach(blur), w + shadow.spread * 2, h + shadow.spread * 2);
+            let (left, top) = (shadow.offset_x - grow, shadow.offset_y - grow);
+            // An opaque background blends its soft corners with the shadow.
+            let covered = bx.bg_color >> 24 == 255 && bx.background.color_clip == BackgroundClipVal::BorderBox
+                && w > 2 && h > 2 && self.opacity_stack.last().is_none_or(|&opacity| opacity == 255);
+            let under = covered as i32;
+            ((x + left, y + top, w + grow * 2, h + grow * 2), Shadow {
+                color: shadow.color, blur, shape, radii: changed(shadow.spread),
+                around: (under - left, under - top, w - under * 2, h - under * 2),
+                around_radii: changed(-under), inner: false,
+            })
+        };
+        if area.2 > 0 && area.3 > 0 {
+            self.push(area.0, area.1, area.2, area.3, DrawKind::Shadow(alloc::boxed::Box::new(cast)));
         }
-        self.pop_clip();
     }
 
     /// Keep a cheap rectangular intersection for tile culling. Rotated or

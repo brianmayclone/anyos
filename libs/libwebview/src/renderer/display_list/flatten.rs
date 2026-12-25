@@ -512,65 +512,9 @@ impl DisplayList {
             }
             _ => (bx, abs_y, draw_h),
         };
-        // Box shadows (behind the background, outer shadows only).
-        // The shadow is only visible outside the box, however transparent
-        // the box may be (CSS Backgrounds 3, section 6.1.1).
-        let covered = (bx.bg_color >> 24) == 255
-            && bx.background.color_clip == BackgroundClipVal::BorderBox;
-        let outside = !covered && draw_w > 0 && draw_h > 0
-            && bx.box_shadows.iter().any(|shadow| !shadow.inset);
-        if outside {
-            self.rounded_clip_stack.push(RoundedClip {
-                exclude: true,
-                rect: (abs_x, abs_y, draw_w, draw_h),
-                radii,
-                inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
-            });
-        }
-        for shadow in &bx.box_shadows {
-            if !shadow.inset {
-                let sx = abs_x + shadow.offset_x - shadow.spread;
-                let sy = abs_y + shadow.offset_y - shadow.spread;
-                let sw = draw_w + shadow.spread * 2;
-                let sh = draw_h + shadow.spread * 2;
-                // Approximate a Gaussian (sigma = blur / 2) with nested
-                // contours. Distribute opacity across both sides of the edge
-                // instead of placing a hard opaque silhouette under the blur.
-                let offsets: &[i32] = if shadow.blur > 0 {
-                    &[88, 52, 24, 0, -24, -52, -88]
-                } else {
-                    &[0]
-                };
-                let mut accumulated = 0;
-                for (i, &offset) in offsets.iter().enumerate() {
-                    let ext = shadow.blur.saturating_mul(offset) / 100;
-                    let width = sw.saturating_add(ext * 2);
-                    let height = sh.saturating_add(ext * 2);
-                    if width <= 0 || height <= 0 { continue; }
-                    let target = ((shadow.color >> 24) * (i as u32 + 1)
-                        + offsets.len() as u32 / 2) / offsets.len() as u32;
-                    if target <= accumulated { continue; }
-                    let remaining = 255 - accumulated;
-                    let alpha = ((target - accumulated) * 255 + remaining / 2) / remaining;
-                    accumulated = target;
-                    let color = (shadow.color & 0x00ff_ffff) | (alpha << 24);
-                    let delta = shadow.spread.saturating_add(ext);
-                    let kind = if has_radius || ext > 0 {
-                        DrawKind::RoundedRect {
-                            color,
-                            radii: radii.map(|r| if r == 0 { ext.max(0) }
-                                else { r.saturating_add(delta).max(0) }),
-                        }
-                    } else {
-                        DrawKind::Rect { color }
-                    };
-                    self.push(sx.saturating_sub(ext), sy.saturating_sub(ext), width, height, kind);
-                }
-            }
-        }
-
-        if outside {
-            self.rounded_clip_stack.pop();
+        // Outer shadows lie behind the background.
+        for shadow in bx.box_shadows.iter().filter(|shadow| !shadow.inset) {
+            self.push_shadow((abs_x, abs_y, draw_w, draw_h), bx, shadow, radii);
         }
 
         if bx.effects.backdrop_filter_blur > 0 {
@@ -655,7 +599,7 @@ impl DisplayList {
         // Inset box shadows (inside the background).
         for shadow in &bx.box_shadows {
             if shadow.inset {
-                self.emit_inset_shadow(abs_x, abs_y, draw_w, draw_h, bx, shadow, radii);
+                self.push_shadow((abs_x, abs_y, draw_w, draw_h), bx, shadow, radii);
             }
         }
 

@@ -1,4 +1,5 @@
 use super::*;
+use super::raster::shadow::{reach, Shadow};
 
 include!("display_list/flatten.rs");
 include!("display_list/paint.rs");

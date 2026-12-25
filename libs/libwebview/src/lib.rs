@@ -7943,6 +7943,25 @@ mod tests {
         }
     }
 
+    /// Grey values beside a white box as Chrome paints them.
+    #[test]
+    fn blurred_shadows_fade_like_a_gaussian() {
+        for (css, distances, expected) in [
+            ("0 0 40px rgba(0,0,0,.3)", [1, 13, 25, 37, 46], [218, 235, 247, 253, 255]),
+            ("0 4px 24px 8px rgba(0,0,0,.2)", [1, 10, 19, 28, 37], [218, 232, 245, 253, 255]),
+            ("0 0 4px rgba(0,0,0,.5)", [1, 4, 7, 10, 13], [203, 249, 255, 255, 255]),
+        ] {
+            for radius in [0, 12] {
+                let css = alloc::format!("position:absolute;left:50px;top:-50px;width:100px;height:120px;\
+                    background:#fff;border-radius:{radius}px;box-shadow:{css}");
+                let points = distances.map(|distance| (50 - distance, 14));
+                for (shown, wanted) in painted(&css, &points).into_iter().zip(expected) {
+                    assert!((shown as u8).abs_diff(wanted) <= 1, "{css}: {} instead of {wanted}", shown as u8);
+                }
+            }
+        }
+    }
+
     #[test]
     fn inline_elements_paint_one_box_per_line() {
         let mut view = WebView::new_headless(200, 200);
