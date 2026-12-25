@@ -126,7 +126,9 @@ void main() {
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
     float rock = 0.0;
     vec2 beside = uv;
+    vec2 ledge = uv;
     float share = 0.0;
+    float bare = 0.0;
     if (vTexCoord.x < 0.0) {
         uv = vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0);
         uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.2);
@@ -147,13 +149,10 @@ void main() {
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
             vec2 next = vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625));
             // Soil and snow slip off where it is too steep, below lies rock.
-            float bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
+            bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
             bare = clamp(bare * 4.5 + 0.5, 0.0, 1.0);
-            if (bare > 0.0) {
-                face = share > 0.5 ? next : face;
-                next = face.x > 6.5 && face.x < 7.5 && face.y < 0.5 ? vec2(15.0, 1.0) : vec2(1.0, 0.0);
-                share = bare;
-            }
+            vec2 most = share > 0.5 ? next : face;
+            vec2 cliff = most.x > 6.5 && most.x < 7.5 && most.y < 0.5 ? vec2(15.0, 1.0) : vec2(1.0, 0.0);
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
             rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
@@ -161,13 +160,15 @@ void main() {
             uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
             float stone = next.x < 1.5 && next.x > 0.5 && next.y < 0.5 ? 1.0 : 0.0;
             beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
-            rock = mix(rock, stone, share);
+            float crag = cliff.x < 1.5 ? 1.0 : 0.0;
+            ledge = (cliff + fract(mix(flat, large, crag)) * 0.8 + 0.1) * vec2(0.0625, 0.2);
+            rock = mix(mix(rock, stone, share), crag, bare);
             right = vec3(1.0 - side.x, 0.0, side.x);
             down = vec3(0.0, side.y - 1.0, side.y);
         }
     }
-    vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);
-    vec4 material = texture2D(uNormalMap, share > 0.5 ? beside : uv);
+    vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), texture2D(uTexture, ledge), bare);
+    vec4 material = texture2D(uNormalMap, bare > 0.5 ? ledge : share > 0.5 ? beside : uv);
     vec3 relief = material.rgb * 2.0 - 1.0;
     float near = clamp(1.3 - vSurface.z * 0.03, 0.0, 1.0);
     vec3 bumped = normalize(right * relief.x * 1.5 * near + down * relief.y * 1.5 * near + n);
@@ -285,9 +286,10 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace(&alloc::format!("uv = (floor(uv) + fract(uv) * 0.8 + 0.1){CELL}"), "face = floor(uv);\n        uv = fract(uv);")
         .replace(&alloc::format!("uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1){CELL}"), "uv = mix(flat, large, rock);")
         .replace(&alloc::format!("beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1){CELL}"), "beside = mix(flat, large, stone);\n            layers.y = next.x + next.y * 16.0;")
-        .replace("    vec2 beside = uv;\n", "    vec2 beside = uv;\n    vec2 layers = vec2(0.0);\n")
-        .replace("vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, layers.x)), texture2DArray(uTexture, vec3(beside, layers.y)), share);")
-        .replace("vec4 material = texture2D(uNormalMap, share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x)).rg, 0.0, tex.a);");
+        .replace("    vec2 beside = uv;\n", "    vec2 beside = uv;\n    vec2 layers = vec2(0.0);\n    float under = 0.0;\n")
+        .replace(&alloc::format!("ledge = (cliff + fract(mix(flat, large, crag)) * 0.8 + 0.1){CELL}"), "ledge = mix(flat, large, crag);\n            under = cliff.x + cliff.y * 16.0;")
+        .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), texture2D(uTexture, ledge), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x)), texture2DArray(uTexture, vec3(beside, layers.y)), share), texture2DArray(uTexture, vec3(ledge, under)), bare);")
+        .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? ledge : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? vec3(ledge, under) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x)).rg, 0.0, tex.a);");
     [vs, fs]
 }
 

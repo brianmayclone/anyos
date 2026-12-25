@@ -96,6 +96,25 @@ mod rich;
 #[path = "../../apps/forger/src/render/traced_shader.rs"]
 mod traced;
 
+/// Drivers refuse a second variable of the same name, the compiler of anyOS
+/// does not notice.
+#[test]
+fn no_name_is_declared_twice_in_the_shader_of_the_land() {
+    let [_, layered] = rich::layered();
+    for land in [rich::FS_TERRAIN, &layered] {
+        let mut names = std::collections::BTreeSet::new();
+        for line in land.split("void main()").nth(1).unwrap().lines() {
+            let Some(rest) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };
+            let mut words = rest.split([' ', ';']);
+            if matches!(words.next(), Some("float" | "vec2" | "vec3" | "vec4")) {
+                let name = words.next().unwrap();
+                assert!(names.insert(name), "{name} twice");
+            }
+        }
+        assert!(names.len() > 20);
+    }
+}
+
 /// Without a match `shader` gives nothing and the game has no traced light.
 #[test]
 fn every_change_for_traced_light_fits_the_shader_of_the_land() {
@@ -148,7 +167,7 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(water.contains(rich::WATER_LINEAR) && plain.contains(rich::WATER_LINEAR));
     let [layered_vs, layered_fs] = rich::layered();
     assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.0625, 0.2") && layered_vs.contains("vLocal = "));
-    assert_eq!(layered_fs.matches("texture2DArray(").count(), 3);
+    assert_eq!(layered_fs.matches("texture2DArray(").count(), 4);
     assert_eq!(layered_fs.matches("vLocal.x").count(), 2);
     for (name, vs, fs) in [
         ("layered", &layered_vs[..], &layered_fs[..]),
