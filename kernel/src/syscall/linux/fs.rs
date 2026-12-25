@@ -2022,7 +2022,18 @@ pub(super) fn linux_check_access(st: &crate::fs::vfs::StatResult, mode: u64) -> 
         return 0;
     }
 
-    let shift = if uid == st.uid {
+    // Native programs create entries without a POSIX mode, and the shown one is
+    // made up. Programs ask before they save, so answer as opening the entry
+    // or creating a name in it would, with the owner that stat shows.
+    let made_up = crate::fs::permissions::posix::decode(st.mode).is_none()
+        && crate::task::scheduler::current_thread_abi().is_linux();
+    if made_up && mode & W_OK != 0 && st.file_type == crate::fs::file::FileType::Directory
+        && !crate::fs::permissions::check_permission(st.uid, st.gid, st.mode, crate::fs::permissions::PERM_CREATE)
+    {
+        return linux_err(EACCES);
+    }
+    let owner = if made_up { visible_owner(st.uid) } else { st.uid as u32 };
+    let shift = if uid as u32 == owner {
         6
     } else if gid == st.gid || crate::task::scheduler::linux_group_member(st.gid as u32).unwrap_or(false) {
         3
