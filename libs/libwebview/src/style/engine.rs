@@ -13,6 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::gradient::Gradient;
+use super::clip_shape::{BasicShape, ShapeRadius};
 use super::line_heights::{self, NormalLines};
 use super::parts;
 use super::initial::default_style;

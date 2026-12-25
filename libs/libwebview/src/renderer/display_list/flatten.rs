@@ -409,10 +409,10 @@ impl DisplayList {
 
         // A clip path applies to the element itself (including its background)
         // and all its descendants. Cull empty paths before changing any stacks.
-        let path = inset_clip(bx, abs_x, abs_y, draw_w, draw_h);
+        let path = path_clip(bx, abs_x, abs_y, draw_w, draw_h);
         let positioned = positioned_clip(bx, abs_x, abs_y, draw_w, draw_h);
-        let empty = |clip: RoundedClip| clip.rect.2 == 0 || clip.rect.3 == 0;
-        if path.is_some_and(empty) || positioned.is_some_and(empty) {
+        let empty = |clip: &RoundedClip| clip.rect.2 == 0 || clip.rect.3 == 0;
+        if path.as_ref().is_some_and(empty) || positioned.as_ref().is_some_and(empty) {
             return;
         }
 
@@ -445,13 +445,11 @@ impl DisplayList {
             let parent = self.rotation_stack.last().copied();
             self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.effects.transform_rotate));
         }
-        if let Some(clip) = positioned {
-            self.push_clip(clip.rect, clip.radii);
+        let clips = positioned.is_some() as usize + path.is_some() as usize;
+        for clip in positioned.into_iter().chain(path) {
+            self.push_shape(clip.rect, clip.radii, clip.shape);
         }
-        if let Some(clip) = path {
-            self.push_clip(clip.rect, clip.radii);
-        }
-        if positioned.is_some() || path.is_some() {
+        if clips > 0 {
             // These two hold for every descendant.
             self.clip_bases = (self.clip_stack.len(), self.clip_stack.len());
         }
@@ -622,6 +620,7 @@ impl DisplayList {
                 exclude: true,
                 rect: (abs_x + x, abs_y + y, w, h),
                 radii: [0; 4],
+                shape: None,
                 inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
             });
         }
@@ -1239,10 +1238,7 @@ impl DisplayList {
         if pushed_rotation {
             self.rotation_stack.pop();
         }
-        if path.is_some() {
-            self.pop_clip();
-        }
-        if positioned.is_some() {
+        for _ in 0..clips {
             self.pop_clip();
         }
     }

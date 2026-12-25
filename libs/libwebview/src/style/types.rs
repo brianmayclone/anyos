@@ -150,7 +150,7 @@ impl ColorStep {
 }
 
 /// Percentages need the final width or height of the reference box.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipLength {
     Px(i32),
     Percent(i32), // fixed point: 100% = 10_000
@@ -174,14 +174,10 @@ impl ClipLength {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipPathVal {
     None,
-    Circle {
-        radius: i32,
-        cx: i32,
-        cy: i32,
-    },
+    Shape(super::clip_shape::BasicShape),
     Inset {
         edges: [ClipLength; 4], // top, right, bottom, left
         radius: ClipLength,

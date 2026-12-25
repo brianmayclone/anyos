@@ -121,7 +121,7 @@ pub(super) struct MaskLayer {
     pub(super) joins: Option<crate::style::MaskComposite>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct RoundedClip {
     /// Paint only outside the area, as shadows do.
     pub(super) exclude: bool,
@@ -129,6 +129,8 @@ pub(super) struct RoundedClip {
     pub(super) inverse: Option<DrawRotation>,
     pub(super) rect: (i32, i32, i32, i32),
     pub(super) radii: [i32; 4],
+    /// An outline within the rectangle, and where its box begins.
+    pub(super) shape: Option<alloc::sync::Arc<(crate::style::clip_shape::Outline, [i32; 2])>>,
 }
 
 /// Sides in the order top, right, bottom, left.

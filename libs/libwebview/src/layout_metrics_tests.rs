@@ -3572,3 +3572,16 @@ fn normal_lines_take_their_height_from_the_font() {
     let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("a")).unwrap();
     assert_eq!(view.resolved_style_ref(node).unwrap().line_height, 20);
 }
+
+#[test]
+fn clip_paths_are_read_back() {
+    let mut view = WebView::new_headless(400, 300);
+    let given = ["circle(40%)", "circle(20px at left 10px)", "circle(at 0 0)", "ellipse(10px 20% at bottom)",
+        "polygon(50% 0, 100% 100%, 0 calc(100% - 5px))", "polygon(evenodd, 0 0, 1px 1px)", "inset(5px 10% round 4px)", "circle(1px 2px)", "none"];
+    let body: String = given.iter().map(|path| alloc::format!("<p style='clip-path:{path}'>x</p>")).collect();
+    view.set_html_no_js(&body);
+    view.execute_js(&["window.seen=[...document.querySelectorAll('p')].map(p=>getComputedStyle(p).clipPath).join('|')".into()]);
+    let seen = view.js_runtime.eval_with_dom("seen", view.dom_val.as_ref().unwrap()).to_js_string();
+    assert_eq!(seen, "circle(40% at 50% 50%)|circle(20px at 0% 10px)|circle(at 0px 0px)|ellipse(10px 20% at 50% 100%)|\
+        polygon(50% 0px, 100% 100%, 0px calc(100% - 5px))|polygon(evenodd, 0px 0px, 1px 1px)|inset(5px 10% round 4px)|none|none");
+}

@@ -66,10 +66,22 @@ use types::{
     DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip,
 };
 
-/// Compute an inset against the border box, shared by paint and DOM hit testing.
-fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
-    let crate::style::ClipPathVal::Inset { edges, radius } = &bx.effects.clip_path else {
-        return None;
+/// Compute a clip path against the border box, shared by paint and DOM hit testing.
+fn path_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedClip> {
+    let (edges, radius) = match &bx.effects.clip_path {
+        crate::style::ClipPathVal::None => return None,
+        crate::style::ClipPathVal::Inset { edges, radius } => (edges, radius),
+        crate::style::ClipPathVal::Shape(shape) => {
+            let outline = shape.outline(w, h);
+            let (left, top, width, height) = outline.bounds();
+            return Some(RoundedClip {
+                exclude: false,
+                inverse: None,
+                rect: (x.saturating_add(left), y.saturating_add(top), width, height),
+                radii: [0; 4],
+                shape: Some(alloc::sync::Arc::new((outline, [x, y]))),
+            });
+        }
     };
     let [top, right, bottom, left] = *edges;
     let left = left.resolve(w);
@@ -82,6 +94,7 @@ fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedC
         inverse: None,
         rect: (x.saturating_add(left), y.saturating_add(top), width, height),
         radii: [radius; 4],
+        shape: None,
     })
 }
 
@@ -104,14 +117,15 @@ fn positioned_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<Rou
             bottom.saturating_sub(top).max(0),
         ),
         radii: [0; 4],
+        shape: None,
     })
 }
 
 pub(crate) fn clip_path_contains(bx: &LayoutBox, x: i32, y: i32) -> bool {
     positioned_clip(bx, 0, 0, bx.width, bx.height)
-        .is_none_or(|clip| raster::rounded_clip_contains(clip, x, y))
-        && inset_clip(bx, 0, 0, bx.width, bx.height)
-            .is_none_or(|clip| raster::rounded_clip_contains(clip, x, y))
+        .is_none_or(|clip| raster::rounded_clip_contains(&clip, x, y))
+        && path_clip(bx, 0, 0, bx.width, bx.height)
+            .is_none_or(|clip| raster::rounded_clip_contains(&clip, x, y))
 }
 
 pub(crate) struct Renderer {

@@ -298,34 +298,18 @@ fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
         return ClipPathVal::None;
     }
 
-    if s.starts_with("circle(") {
-        let inner = s.trim_start_matches("circle(").trim_end_matches(')').trim();
-        // "50px at 100px 100px" or "50%" or "50px"
-        let parts: Vec<&str> = inner.split_whitespace().collect();
-        let radius = if !parts.is_empty() {
-            resolve_clip_dim(parts[0], parent_fs, root_fs)
-        } else {
-            50
-        };
-        let (cx, cy) = if parts.len() >= 4 && parts[1] == "at" {
-            (
-                resolve_clip_dim(parts[2], parent_fs, root_fs),
-                resolve_clip_dim(parts[3], parent_fs, root_fs),
-            )
-        } else {
-            (50, 50)
-        }; // default: center (percentage-like)
-        return ClipPathVal::Circle { radius, cx, cy };
+    let dimension = |value: &str| {
+        match parse_length_value(value, parent_fs, root_fs) {
+            CssValue::Percentage(pct) => Some(ClipLength::Percent(pct)),
+            CssValue::Calc(px, pct) => Some(ClipLength::Sum(px / 100, pct)),
+            dim => resolve_length(&dim, parent_fs, root_fs).map(ClipLength::Px),
+        }
+    };
+    if let Some(shape) = parse_basic_shape(s, &dimension) {
+        return ClipPathVal::Shape(shape);
     }
 
     if let Some(inner) = s.strip_prefix("inset(").and_then(|v| v.strip_suffix(')')) {
-        let dimension = |value: &str| {
-            match parse_length_value(value, parent_fs, root_fs) {
-                CssValue::Percentage(pct) => Some(ClipLength::Percent(pct)),
-                CssValue::Calc(px, pct) => Some(ClipLength::Sum(px / 100, pct)),
-                dim => resolve_length(&dim, parent_fs, root_fs).map(ClipLength::Px),
-            }
-        };
         let tokens = split_whitespace_respecting_parens(inner);
         let mut tokens = tokens.iter().map(|token| token.trim());
         let mut edges = [ClipLength::Px(0); 4];
@@ -333,7 +317,7 @@ fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
         let mut radius = ClipLength::Px(0);
         while let Some(token) = tokens.next() {
             if token == "round" {
-                let Some(r) = tokens.next().and_then(dimension) else {
+                let Some(r) = tokens.next().and_then(&dimension) else {
                     return ClipPathVal::None;
                 };
                 radius = r;
@@ -362,13 +346,57 @@ fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
     ClipPathVal::None
 }
 
-fn resolve_clip_dim(s: &str, parent_fs: i32, root_fs: i32) -> i32 {
-    if let Some(dim) = crate::css::try_parse_dimension_pub(s) {
-        if let Some(px) = resolve_length(&dim, parent_fs, root_fs) {
-            return px;
-        }
+/// `circle()`, `ellipse()` and `polygon()`
+fn parse_basic_shape(text: &str, dimension: &impl Fn(&str) -> Option<ClipLength>) -> Option<BasicShape> {
+    let (name, inner) = text.split_once('(')?;
+    let inner = inner.trim_end().strip_suffix(')')?;
+    if name == "polygon" {
+        let mut parts = split_comma_respecting_parens(inner).into_iter().map(|part| part.trim()).peekable();
+        let rule = parts.next_if(|part| matches!(*part, "evenodd" | "nonzero"));
+        let points = parts.map(|part| {
+            let pair = split_whitespace_respecting_parens(part);
+            let [x, y] = pair.as_slice() else { return None };
+            Some([dimension(x.trim())?, dimension(y.trim())?])
+        }).collect::<Option<Vec<_>>>()?;
+        return (!points.is_empty()).then(|| BasicShape::Polygon { even_odd: rule == Some("evenodd"), points: points.into() });
     }
-    0
+    let words = split_whitespace_respecting_parens(inner);
+    let words: Vec<&str> = words.iter().map(|word| word.trim()).collect();
+    let split = words.iter().position(|word| *word == "at").unwrap_or(words.len());
+    let at = match words.get(split + 1..) {
+        None => [ClipLength::Percent(5000); 2],
+        Some(place) => parse_shape_position(place, dimension)?,
+    };
+    let radii = words[..split].iter().map(|word| Some(match *word {
+        "closest-side" => ShapeRadius::ClosestSide,
+        "farthest-side" => ShapeRadius::FarthestSide,
+        length => ShapeRadius::Length(dimension(length)?),
+    })).collect::<Option<Vec<_>>>()?;
+    match (name, radii.as_slice()) {
+        ("circle", []) => Some(BasicShape::Circle { radius: ShapeRadius::ClosestSide, at }),
+        ("circle", &[radius]) => Some(BasicShape::Circle { radius, at }),
+        ("ellipse", []) => Some(BasicShape::Ellipse { radii: [ShapeRadius::ClosestSide; 2], at }),
+        ("ellipse", &[x, y]) => Some(BasicShape::Ellipse { radii: [x, y], at }),
+        _ => None,
+    }
+}
+
+/// One or two words of a `<position>`.
+fn parse_shape_position(words: &[&str], dimension: &impl Fn(&str) -> Option<ClipLength>) -> Option<[ClipLength; 2]> {
+    let value = |word: &str| match word {
+        "left" | "top" => Some(ClipLength::Percent(0)),
+        "center" => Some(ClipLength::Percent(5000)),
+        "right" | "bottom" => Some(ClipLength::Percent(10000)),
+        length => dimension(length),
+    };
+    let half = ClipLength::Percent(5000);
+    match *words {
+        ["top" | "bottom"] => Some([half, value(words[0])?]),
+        [x] => Some([value(x)?, half]),
+        [y @ ("top" | "bottom"), x] | [y, x @ ("left" | "right")] => Some([value(x)?, value(y)?]),
+        [x, y] => Some([value(x)?, value(y)?]),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------

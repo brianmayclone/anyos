@@ -639,6 +639,15 @@ impl DisplayList {
     /// Keep a cheap rectangular intersection for tile culling. Rotated or
     /// rounded edges also need a coverage check in the clip's local space.
     fn push_clip(&mut self, rect: (i32, i32, i32, i32), radii: [i32; 4]) {
+        self.push_shape(rect, radii, None);
+    }
+
+    fn push_shape(
+        &mut self,
+        rect: (i32, i32, i32, i32),
+        radii: [i32; 4],
+        shape: Option<alloc::sync::Arc<(crate::style::clip_shape::Outline, [i32; 2])>>,
+    ) {
         let rotation = self.rotation_stack.last().copied();
         let bounds = rotation.map_or(rect, |r| r.bounds(rect));
         let clip = if let Some(&((cx, cy, cw, ch), _)) = self.clip_stack.last() {
@@ -651,9 +660,9 @@ impl DisplayList {
             bounds
         };
         self.clip_stack.push((clip, self.rounded_clip_stack.len()));
-        if rotation.is_some() || radii.iter().any(|&radius| radius > 0) {
+        if rotation.is_some() || radii.iter().any(|&radius| radius > 0) || shape.is_some() {
             self.rounded_clip_stack.push(RoundedClip {
-                rect, radii, inverse: rotation.map(DrawRotation::inverse), exclude: false,
+                rect, radii, shape, inverse: rotation.map(DrawRotation::inverse), exclude: false,
             });
         }
     }

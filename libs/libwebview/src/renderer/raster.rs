@@ -742,16 +742,14 @@ fn composite_masked_scratch(
                 }
                 let doc_x = x + col;
                 let doc_y = tile_y_start + dst_row;
-                let mut coverage = 4;
+                let mut coverage = 16;
                 for clip in rounded_clips {
-                    let (x, y, w, h) = clip.rect;
-                    let (px, py) = clip.local_pixel(doc_x, doc_y);
-                    let inside = rounded_rect_coverage(px, py, x, y, w, h, clip.radii);
-                    coverage = coverage.min(if clip.exclude { 4 - inside } else { inside });
+                    let inside = clip.coverage(doc_x, doc_y);
+                    coverage = coverage.min(if clip.exclude { 16 - inside } else { inside });
                     if coverage == 0 { break; }
                 }
                 if coverage == 0 { continue; }
-                let mask_a = combined_mask_alpha(doc_x, doc_y, &masks) * coverage / 4;
+                let mask_a = combined_mask_alpha(doc_x, doc_y, &masks) * coverage / 16;
                 if mask_a == 0 {
                     continue;
                 }
@@ -793,7 +791,7 @@ fn combined_mask_alpha(doc_x: i32, doc_y: i32, masks: &[LayerSampler]) -> u32 {
 
 fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool {
     for clip in clips {
-        if rounded_clip_contains(*clip, doc_x, doc_y) == clip.exclude {
+        if rounded_clip_contains(clip, doc_x, doc_y) == clip.exclude {
             return false;
         }
     }
@@ -801,6 +799,21 @@ fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool 
 }
 
 impl RoundedClip {
+    /// How much of a document pixel is inside, in sixteenths.
+    fn coverage(&self, doc_x: i32, doc_y: i32) -> u32 {
+        if let Some(shape) = &self.shape {
+            let (outline, [left, top]) = &**shape;
+            let (x, y) = self.inverse.map_or((doc_x as f32, doc_y as f32), |inverse| {
+                let (x, y) = inverse.map(doc_x as f32 + 0.5, doc_y as f32 + 0.5);
+                (x - 0.5, y - 0.5)
+            });
+            return outline.coverage(x - *left as f32, y - *top as f32);
+        }
+        let (x, y, w, h) = self.rect;
+        let (px, py) = self.local_pixel(doc_x, doc_y);
+        rounded_rect_coverage(px, py, x, y, w, h, self.radii) * 4
+    }
+
     #[inline]
     fn local_pixel(&self, x: i32, y: i32) -> (i32, i32) {
         if let Some(inverse) = self.inverse {
@@ -812,7 +825,10 @@ impl RoundedClip {
     }
 }
 
-pub(super) fn rounded_clip_contains(clip: RoundedClip, doc_x: i32, doc_y: i32) -> bool {
+pub(super) fn rounded_clip_contains(clip: &RoundedClip, doc_x: i32, doc_y: i32) -> bool {
+    if clip.shape.is_some() {
+        return clip.coverage(doc_x, doc_y) >= 8;
+    }
     let (doc_x, doc_y) = clip.local_pixel(doc_x, doc_y);
     let (x, y, w, h) = clip.rect;
     if w <= 0 || h <= 0 || doc_x < x || doc_y < y || doc_x >= x + w || doc_y >= y + h {
