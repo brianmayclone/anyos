@@ -31,12 +31,12 @@ click 457 12
 wait 2
 click 463 184
 wait 5
-click 677 231
+click 677 207
 wait 2
 shot popup
-click 500 534
+click 500 510
 wait 1
-click 651 564
+click 651 540
 wait 5
 key spc
 wait 4
@@ -46,20 +46,20 @@ wait 3
 shot stopped
 key ctrl-shift-e
 wait 4
-click 618 565
+click 618 541
 wait 4
 shot export
-click 789 638
+click 789 614
 wait 6
 shot exported
 key ctrl-q
 wait 3
 shot quit
-click 420 447
+click 420 423
 wait 5
 # The project from the first start has a window and a question of its own.
 shot second
-click 420 447
+click 420 423
 wait 8
 shot after
 type "xxd -l 12 $HOME/Documents/Audacity4/Untitled.aiff"
