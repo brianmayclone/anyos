@@ -220,13 +220,13 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         None => tab.webview.link_url_for(ctrl_id),
     };
     if let Some(link_url) = link {
-        if wish.is_some_and(|wish| crate::downloads::from_page(tab.current_url.as_ref(), link_url, &wish)) {
+        if wish.is_some_and(|wish| crate::downloads::from_page(tab, link_url, &wish)) {
             return;
         }
         let resolved = if link_url.starts_with("file://") {
             String::from(link_url)
-        } else if let Some(ref base) = tab.current_url {
-            let resolved_url = crate::http::resolve_url(base, link_url);
+        } else if let Some(base) = tab.base_url() {
+            let resolved_url = crate::http::resolve_url(&base, link_url);
             crate::ui::format_url(&resolved_url)
         } else {
             String::from(link_url)
@@ -247,7 +247,7 @@ fn handle_page_click(ctrl_id: u32, canvas: Option<((i32, i32, i32), usize)>) {
         let tab = &st.tabs[tab_index];
         if let Some((action, method, enctype)) = tab.webview.form_action_for_node(node_id) {
             let data = tab.webview.collect_form_data_for_node(node_id);
-            submit_form_data(tab.current_url.as_ref(), action, method, enctype, data);
+            submit_form_data(tab, action, method, enctype, data);
         }
         return;
     }
@@ -366,11 +366,11 @@ pub(crate) extern "C" fn on_form_submit(ctrl_id: u32, _event_type: u32, _userdat
     // Collect form data.
     let data = tab.webview.collect_form_data(ctrl_id);
 
-    submit_form_data(tab.current_url.as_ref(), action, method, enctype, data);
+    submit_form_data(tab, action, method, enctype, data);
 }
 
 pub(crate) fn submit_form_data(
-    current_url: Option<&crate::http::Url>,
+    tab: &crate::tab::TabState,
     action: String,
     method: String,
     enctype: String,
@@ -378,13 +378,13 @@ pub(crate) fn submit_form_data(
 ) {
     // Resolve the action URL relative to the current page.
     let resolved_action = if action.trim().is_empty() {
-        if let Some(base) = current_url {
+        if let Some(base) = &tab.current_url {
             crate::ui::format_url(base)
         } else {
             action
         }
-    } else if let Some(base) = current_url {
-        let action_url = crate::http::resolve_url(base, &action);
+    } else if let Some(base) = tab.base_url() {
+        let action_url = crate::http::resolve_url(&base, &action);
         crate::ui::format_url(&action_url)
     } else {
         action

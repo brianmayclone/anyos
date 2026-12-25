@@ -643,7 +643,7 @@ fn load_page_inner(
     remember_referrer(wv);
     if redirect_depth < 3 {
         if let Some(refresh_url) = wv.immediate_meta_refresh_url() {
-            let abs = resolve_url(&base_url, &refresh_url);
+            let abs = resolve_url(&document_base(wv, &base_url), &refresh_url);
             eprintln!("[meta-refresh] to {}", abs);
             return load_page_inner(
                 wv,
@@ -957,6 +957,7 @@ fn load_iframe_snapshots(
     load_web_fonts: bool,
     cookies: &mut HostCookieJar,
 ) -> bool {
+    let document_base = document_base(wv, base_url);
     let frames = {
         let Some(dom) = wv.dom() else {
             return false;
@@ -986,7 +987,7 @@ fn load_iframe_snapshots(
             if src.is_empty() || src.starts_with("about:") || src.starts_with("javascript:") {
                 continue;
             }
-            let url = resolve_url(base_url, src);
+            let url = resolve_url(&document_base, src);
             let (mut w, mut h) = wv
                 .node_bounds(node_id)
                 .map(|(_, _, w, h)| (w, h))
@@ -3471,6 +3472,11 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// What relative addresses of the document start from.
+fn document_base(wv: &libwebview::WebView, page: &str) -> String {
+    wv.dom().and_then(|dom| dom.base_url(page)).unwrap_or_else(|| page.to_string())
+}
+
 pub fn resolve_url(base: &str, relative: &str) -> String {
     if relative.trim().is_empty() {
         if let Some(hash) = base.find('#') {
@@ -4276,6 +4282,7 @@ fn load_wanted_fonts(wv: &mut libwebview::WebView, base_url: &str) {
         if wanted.is_empty() {
             return;
         }
+        let base_url = &document_base(wv, base_url);
         let files: Vec<Option<Vec<u8>>> = std::thread::scope(|scope| {
             let running: Vec<_> = wanted.iter().map(|face| scope.spawn(|| {
                 if face.src_url.starts_with("data:") {
@@ -4322,9 +4329,10 @@ fn load_resources(
     load_web_fonts: bool,
 ) {
     // 1. Stylesheets: <link rel="stylesheet" href="...">
+    let document_base = document_base(wv, base_url);
     let links = wv.dom().map(stylesheet_links).unwrap_or_default();
     PAGE_LINKS.with_borrow_mut(|known| known.extend(links.iter().cloned()));
-    let css_links: Vec<_> = links.iter().map(|(link, href)| (resolve_url(base_url, href), *link)).collect();
+    let css_links: Vec<_> = links.iter().map(|(link, href)| (resolve_url(&document_base, href), *link)).collect();
 
     for (css_url, link) in &css_links {
         eprintln!("[surf-host] fetching CSS: {}", css_url);
@@ -4532,6 +4540,7 @@ fn rasterize_inline_svgs(
     base_url: &str,
     image_backend: ImageBackend,
 ) -> bool {
+    let document_base = document_base(wv, base_url);
     let svg_nodes: Vec<(usize, String, Vec<(String, String)>)> = {
         let dom = match wv.dom() {
             Some(d) => d,
@@ -4562,7 +4571,7 @@ fn rasterize_inline_svgs(
     let mut rasterized_any = false;
     for (node_id, inner, attrs) in &svg_nodes {
         let svg_markup = libwebview::inline_svg::apply_svg_paints(wv, *node_id, reconstruct_inline_svg(attrs, inner));
-        let svg_markup = expand_external_svg_uses(&svg_markup, base_url);
+        let svg_markup = expand_external_svg_uses(&svg_markup, &document_base);
         let svg_markup = apply_svg_inherited_color(
             svg_markup,
             wv.resolved_style_ref(*node_id).map(|style| style.color),
@@ -4677,6 +4686,7 @@ fn start_image_loading(
     base_url: &str,
     image_backend: ImageBackend,
 ) -> PendingImages {
+    let base_url = &document_base(wv, base_url);
     let mut img_infos = {
         let dom = match wv.dom() {
             Some(d) => d,
@@ -5094,6 +5104,7 @@ fn run_javascript(
         return false;
     }
 
+    let document_base = document_base(wv, base_url);
     let mut scripts: Vec<String> = Vec::new();
     let mut script_urls: Vec<Option<String>> = Vec::new();
     let mut script_modes: Vec<libwebview::js::ScriptMode> = Vec::new();
@@ -5108,7 +5119,7 @@ fn run_javascript(
                 if matches!(mode, libwebview::js::ScriptMode::Module) {
                     let specifier = format!("<inline-module-{}>", idx);
                     wv.js_runtime().register_module_source(&specifier, text);
-                    module_prefetch_roots.push((base_url.to_string(), text.clone()));
+                    module_prefetch_roots.push((document_base.clone(), text.clone()));
                     scripts.push(host_module_import_wrapper(&specifier));
                     script_urls.push(None);
                     script_modes.push(mode.clone());
@@ -5121,7 +5132,7 @@ fn run_javascript(
                 inline_count += 1;
             }
             libwebview::js::ScriptEntry::External { src: src_url, mode } => {
-                let full_url = resolve_url(base_url, src_url);
+                let full_url = resolve_url(&document_base, src_url);
                 eprintln!("[js] fetching script: {}", full_url);
                 if let Some(data) = fetch_resource(&full_url) {
                     if let Ok(text) = String::from_utf8(data) {
@@ -5160,7 +5171,7 @@ fn run_javascript(
     dump_debug_script_indexes(&scripts, &script_urls);
 
     let mut seen_modules = HashSet::new();
-    prefetch_modulepreload_sources(wv, base_url, &mut seen_modules);
+    prefetch_modulepreload_sources(wv, &document_base, &mut seen_modules);
     for (referrer, source) in &module_prefetch_roots {
         prefetch_module_sources(wv, base_url, referrer, source, &mut seen_modules);
     }

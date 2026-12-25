@@ -23,6 +23,7 @@ mod event_target;
 mod fetch;
 mod referrer;
 mod http;
+pub(crate) use http::resolve_from_base;
 pub(crate) mod frame_svg;
 pub(crate) mod selector;
 pub use selector::find_first as query_selector;

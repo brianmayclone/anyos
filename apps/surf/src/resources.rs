@@ -409,6 +409,7 @@ pub(crate) fn queue_stylesheets(
     tab_index: usize,
 ) -> usize {
     let Some(dom) = tab.webview.dom() else { return 0 };
+    let base_url = &crate::http::document_base(base_url, dom);
     let generation = tab.load_state.generation;
     let mut count = 0u32;
 
@@ -490,7 +491,7 @@ pub(crate) fn queue_favicon(
     }
 
     let icon_url = if let Some(href) = best_href {
-        crate::http::resolve_url(base_url, href)
+        crate::http::resolve_url(&crate::http::document_base(base_url, dom), href)
     } else {
         favicon_fallback_url(base_url)
     };
@@ -589,6 +590,8 @@ pub(crate) fn queue_wanted_fonts(base_url: &crate::http::Url, tab_index: usize) 
     if wanted.is_empty() {
         return;
     }
+    let Some(dom) = tab.webview.dom() else { return };
+    let base_url = &crate::http::document_base(base_url, dom);
     let generation = page_generation(tab_index);
     let mut embedded = false;
     for face in wanted {
@@ -866,7 +869,7 @@ pub(crate) fn requeue_evicted_images(tab_index: usize) {
         if misses.is_empty() {
             return;
         }
-        let Some(base_url) = tab.current_url.clone() else {
+        let Some(base_url) = tab.base_url() else {
             return;
         };
         (misses, base_url)
@@ -924,6 +927,7 @@ pub(crate) fn queue_images(
     tab_index: usize,
     startup_critical_only: bool,
 ) {
+    let base_url = &crate::http::document_base(base_url, dom);
     let generation = page_generation(tab_index);
     let mut count = 0u32;
     let mut immediate_count = 0u32;
@@ -1133,6 +1137,7 @@ pub(crate) fn queue_background_images(
         let Some(dom) = st.tabs[tab_index].webview.dom() else {
             return 0;
         };
+        let base_url = &crate::http::document_base(base_url, dom);
         let webview = &st.tabs[tab_index].webview;
         for (i, bg_src, size) in css_images(webview) {
             if inline_image(bg_src) {
@@ -1225,6 +1230,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
         let Some(dom) = tab.webview.dom() else {
             return 0;
         };
+        let document_base = crate::http::document_base(base_url, dom);
         for node_id in 0..dom.nodes.len() {
             if !matches!(dom.tag(node_id), Some(libwebview::dom::Tag::Iframe)) {
                 continue;
@@ -1258,7 +1264,7 @@ pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usi
                 {
                     continue;
                 }
-                let url = crate::http::resolve_url(base_url, src_attr);
+                let url = crate::http::resolve_url(&document_base, src_attr);
                 let formatted = crate::ui::format_url(&url);
                 (
                     IframeSnapshotSource::Url(url),
@@ -1643,6 +1649,15 @@ pub(crate) fn queue_inline_svgs(
 ) -> bool {
     let Some(dom) = webview.dom() else {
         return false;
+    };
+    // Sprites have to come from the origin of the document.
+    let document_base = crate::http::document_base(base_url, dom);
+    let base_url = if document_base.scheme == base_url.scheme && document_base.port == base_url.port
+        && document_base.host.eq_ignore_ascii_case(&base_url.host)
+    {
+        &document_base
+    } else {
+        base_url
     };
     let mut count = 0u32;
     let mut total = 0u32;

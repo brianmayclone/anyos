@@ -777,6 +777,12 @@ pub fn parse_url(s: &str) -> Result<Url, FetchError> {
     })
 }
 
+/// Relative addresses of a document start from its `<base>`. Decisions about
+/// its origin still use the address of the document itself.
+pub fn document_base(page: &Url, dom: &libwebview::dom::Dom) -> Url {
+    dom.base_url(&crate::ui::format_url(page)).and_then(|url| parse_url(&url).ok()).unwrap_or_else(|| clone_url(page))
+}
+
 pub fn resolve_url(base: &Url, relative: &str) -> Url {
     if relative.trim().is_empty() {
         let mut resolved = clone_url(base);

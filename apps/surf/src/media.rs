@@ -881,7 +881,7 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
         signal(&mut tab.webview, node_id, VideoEvent::Failed);
         return;
     }
-    let url = http::resolve_url(base, &src);
+    let url = http::resolve_url(&tab.base_url().unwrap_or_else(|| base.clone()), &src);
     if !matches!(url.scheme.as_str(), "http" | "https")
         || (base.scheme == "https" && url.scheme != "https")
     {

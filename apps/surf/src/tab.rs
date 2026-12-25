@@ -482,6 +482,12 @@ impl PageLoadState {
 }
 
 impl TabState {
+    /// What relative addresses of the page start from.
+    pub(crate) fn base_url(&self) -> Option<crate::http::Url> {
+        let page = self.current_url.as_ref()?;
+        Some(self.webview.dom().map_or_else(|| page.clone(), |dom| crate::http::document_base(page, dom)))
+    }
+
     /// The next script that is not async.
     pub(crate) fn next_script(&self) -> Next {
         use libwebview::js::ScriptMode;

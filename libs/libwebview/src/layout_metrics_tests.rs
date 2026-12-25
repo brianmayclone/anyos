@@ -3597,3 +3597,19 @@ fn stretched_buttons_keep_their_text_in_the_middle() {
     let seen = view.js_runtime.eval_with_dom("seen", view.dom_val.as_ref().unwrap()).to_js_string();
     assert_eq!(seen, "50 20|50 20");
 }
+
+#[test]
+fn relative_addresses_start_from_the_base_element() {
+    let base = |html: &str| crate::html::parse(html).base_url("https://site.test/a/b?c");
+    assert_eq!(base("<p>x").as_deref(), None);
+    assert_eq!(base("<base target=_top><base href='/x/'><base href='/y/'>").as_deref(), Some("https://site.test/x/"));
+    assert_eq!(base("<base href='../z/'>").as_deref(), Some("https://site.test/z/"));
+    assert_eq!(base("<base href='data:text/html,'>").as_deref(), None);
+
+    let mut view = WebView::new_headless(400, 300);
+    view.set_url("https://site.test/a/b");
+    view.set_html_no_js("<base href='//cdn.test/x/'>");
+    view.execute_js(&["window.seen=[new Request('y').url,new URL('y',document.baseURI).href].join('|')".into()]);
+    let seen = view.js_runtime.eval_with_dom("seen", view.dom_val.as_ref().unwrap()).to_js_string();
+    assert_eq!(seen, "https://cdn.test/x/y|https://cdn.test/x/y");
+}

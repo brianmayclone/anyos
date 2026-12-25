@@ -139,7 +139,7 @@ pub(crate) fn from_link(url: Url, wish: &str) {
 
 /// Follow a link with a `download` attribute. False if it has to be opened
 /// like any other: pages may only name files of their own origin.
-pub(crate) fn from_page(base: Option<&Url>, address: &str, wish: &libwebview::js::Download) -> bool {
+pub(crate) fn from_page(tab: &crate::tab::TabState, address: &str, wish: &libwebview::js::Download) -> bool {
     let address = address.trim();
     if let Some(data) = &wish.data {
         from_data(data.clone(), &wish.name);
@@ -154,9 +154,10 @@ pub(crate) fn from_page(base: Option<&Url>, address: &str, wish: &libwebview::js
     if address.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("blob:")) {
         return true; // already released
     }
-    let Some(base) = base.filter(|b| matches!(b.scheme.as_str(), "http" | "https")) else { return false };
-    let url = crate::http::resolve_url(base, address);
-    let own = url.scheme == base.scheme && url.host.eq_ignore_ascii_case(&base.host) && url.port == base.port;
+    let Some(page) = tab.current_url.as_ref().filter(|b| matches!(b.scheme.as_str(), "http" | "https")) else { return false };
+    let Some(base) = tab.base_url() else { return false };
+    let url = crate::http::resolve_url(&base, address);
+    let own = url.scheme == page.scheme && url.host.eq_ignore_ascii_case(&page.host) && url.port == page.port;
     if own {
         from_link(url, &wish.name);
     }

@@ -155,12 +155,16 @@ pub(super) fn resolve_request_url(vm: &mut Vm, url: &str) -> String {
         return String::from(url);
     }
 
-    let location = vm.get_global("location");
-    let base_href = location.get_property("href").to_js_string();
+    // Workers have no document.
+    let base_href = if vm.get_global("document").is_object() {
+        super::document::base_uri(vm, &[])
+    } else {
+        vm.get_global("location").get_property("href")
+    }.to_js_string();
     resolve_from_base(&base_href, url)
 }
 
-pub(super) fn resolve_from_base(base_href: &str, url: &str) -> String {
+pub(crate) fn resolve_from_base(base_href: &str, url: &str) -> String {
     if has_url_scheme(url) || base_href.is_empty() || base_href == "undefined" {
         return String::from(url);
     }

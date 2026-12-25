@@ -737,6 +737,24 @@ impl Dom {
         }
     }
 
+    /// The address relative ones start from, if a `<base>` changes it.
+    /// <https://html.spec.whatwg.org/#document-base-url>
+    pub fn base_url(&self, page: &str) -> Option<String> {
+        let connected = |mut id: NodeId| loop {
+            match self.nodes[id].parent {
+                Some(parent) => id = parent,
+                None => return id == 0,
+            }
+        };
+        let href = (0..self.nodes.len())
+            .filter(|&id| self.tag(id) == Some(Tag::Base))
+            .filter(|&id| connected(id))
+            .find_map(|id| self.attr(id, "href"))?;
+        let url = crate::js::resolve_from_base(page, href.trim());
+        (url.starts_with("http://") || url.starts_with("https://") || (url.starts_with("file:") && page.starts_with("file:")))
+            .then_some(url)
+    }
+
     pub fn raw_tag_name(&self, id: NodeId) -> Option<&str> {
         match &self.nodes[id].node_type {
             NodeType::Element { attrs, .. } => attrs

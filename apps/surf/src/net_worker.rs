@@ -1728,6 +1728,7 @@ fn collect_iframe_subresources(
         return (Vec::new(), FrameScripts::default());
     }
     let dom = libwebview::html::parse(&html);
+    let base = http::document_base(document_url, &dom);
     let mut stylesheets = Vec::new();
     for (node_id, node) in dom.nodes.iter().enumerate() {
         if stylesheets.len() >= MAX_IFRAME_STYLESHEETS {
@@ -1755,7 +1756,7 @@ fn collect_iframe_subresources(
         if href.trim().is_empty() {
             continue;
         }
-        let css_url = http::resolve_url(document_url, href);
+        let css_url = http::resolve_url(&base, href);
         if let Some((css_body, css_headers)) =
             fetch_cached_subresource(&css_url, http::FetchDestination::Style, pool)
         {
@@ -1790,7 +1791,7 @@ fn collect_iframe_subresources(
         match entry {
             ScriptEntry::Inline { text, mode: ScriptMode::Module } => {
                 let key = alloc::format!("<inline-module-{}>", scripts.entries.len());
-                dependencies.extend(schedule_imports(document_url, &text));
+                dependencies.extend(schedule_imports(&base, &text));
                 scripts.entries.push(crate::module_import_wrapper(&key));
                 scripts.modules.push((alloc::vec![key],text));
             }
@@ -1799,7 +1800,7 @@ fn collect_iframe_subresources(
                 if src.trim().is_empty() {
                     continue;
                 }
-                let url = http::resolve_url(document_url, &src);
+                let url = http::resolve_url(&base, &src);
                 let Some((body, headers)) =
                     fetch_cached_subresource(&url, http::FetchDestination::Script, pool)
                 else {continue};

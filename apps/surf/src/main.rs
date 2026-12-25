@@ -735,7 +735,7 @@ fn apply_js_host_mutations(tab_index: usize) {
                     let data = st.tabs[tab_index]
                         .webview
                         .collect_form_data_for_node(form_node_id);
-                    crate::callbacks::submit_form_data(Some(&url), action, method, enctype, data);
+                    crate::callbacks::submit_form_data(&st.tabs[tab_index], action, method, enctype, data);
                 }
                 return;
             }
@@ -822,18 +822,17 @@ fn drain_js_navigation_for_tab(tab_index: usize) -> bool {
     if tab_index >= st.tabs.len() {
         return false;
     }
-    let base = st.tabs[tab_index].current_url.clone();
     let mut requests = st.tabs[tab_index].webview.take_pending_navigation_requests();
     requests.retain(|nav| {
-        !nav.download.as_ref().is_some_and(|wish| downloads::from_page(base.as_ref(), &nav.url, wish))
+        !nav.download.as_ref().is_some_and(|wish| downloads::from_page(&st.tabs[tab_index], &nav.url, wish))
     });
     let Some(nav) = requests.pop() else {
         return offset.is_some_and(|delta| tab::move_within_document(tab_index, delta));
     };
     let url = nav.url;
     let replace = nav.replace;
-    let target = if let Some(ref base) = st.tabs[tab_index].current_url {
-        let resolved = http::resolve_url(base, &url);
+    let target = if let Some(base) = st.tabs[tab_index].base_url() {
+        let resolved = http::resolve_url(&base, &url);
         ui::format_url(&resolved)
     } else {
         url
@@ -2603,8 +2602,10 @@ fn handle_nav_done(
         st.tabs[tab_idx].webview.get_title().is_some(),
         st.tabs[tab_idx].webview.dom().is_some()
     );
+    let document_base = st.tabs[tab_idx].webview.dom()
+        .map_or_else(|| base_url.clone(), |dom| http::document_base(&base_url, dom));
     if let Some(refresh_url) = st.tabs[tab_idx].webview.immediate_meta_refresh_url() {
-        let resolved = http::resolve_url(&base_url, &refresh_url);
+        let resolved = http::resolve_url(&document_base, &refresh_url);
         let target = ui::format_url(&resolved);
         crate::surf_log!("[surf] meta refresh: tab={} to {}", tab_idx, target);
         if tab_idx == st.active_tab {
@@ -2684,8 +2685,8 @@ fn handle_nav_done(
                             .webview
                             .js_runtime()
                             .register_module_source(&specifier, text);
-                        queue_module_dependencies(tab_idx, &base_url, text, generation);
-                        let imports = static_imports(tab_idx, &base_url, text);
+                        queue_module_dependencies(tab_idx, &document_base, text, generation);
+                        let imports = static_imports(tab_idx, &document_base, text);
                         st.tabs[tab_idx].modules.arrived(&specifier, imports);
                         pending.push(Some(module_import_wrapper(&specifier)));
                         modules.push(specifier);
@@ -2702,7 +2703,7 @@ fn handle_nav_done(
                     }
                 }
                 libwebview::js::ScriptEntry::External { src: src_url, mode } => {
-                    let full_url = http::resolve_url(&base_url, src_url);
+                    let full_url = http::resolve_url(&document_base, src_url);
                     crate::surf_log!("[surf] queuing script fetch [{}]: {}", slot, src_url);
                     net_worker::submit(net_worker::FetchRequest::Script {
                         tab_index: tab_idx,
@@ -2753,7 +2754,7 @@ fn handle_nav_done(
             ensure_net_poll_timer();
         }
     }
-    let modulepreload_count = queue_modulepreload_dependencies(tab_idx, &base_url, generation);
+    let modulepreload_count = queue_modulepreload_dependencies(tab_idx, &document_base, generation);
     if modulepreload_count > 0 {
         crate::surf_log!(
             "[surf] modulepreloads queued: tab={} count={}",
