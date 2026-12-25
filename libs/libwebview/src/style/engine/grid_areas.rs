@@ -307,69 +307,13 @@ mod layout_regression_tests {
     }
 
     #[test]
-    fn dialog_without_open_is_not_rendered() {
-        let dom = crate::html::parse(r#"<dialog class="modal-dialog">Modal</dialog>"#);
-        let stylesheet = crate::css::parse_stylesheet("dialog { display: block; }");
-        let mut inline_style_cache = Vec::new();
-        let (styles, _) = resolve_styles(&dom, &[&stylesheet], 800, 600, &mut inline_style_cache);
-        let dialog_id = dom
-            .nodes
-            .iter()
-            .position(|node| {
-                matches!(
-                    node.node_type,
-                    NodeType::Element {
-                        tag: Tag::Dialog,
-                        ..
-                    }
-                )
-            })
-            .expect("dialog node");
-
-        assert!(matches!(styles[dialog_id].display, Display::None));
-    }
-
-    #[test]
-    fn skip_link_is_offscreen_until_focused() {
-        let dom =
-            crate::html::parse(r##"<a class="skip-link" href="#main">Weiter zum Hauptinhalt</a>"##);
-        let stylesheet = crate::css::parse_stylesheet(
-            ".skip-link { display: flex; position: absolute; padding: 24px; }",
-        );
-        let prepared = PreparedStylesheets::prepare(&[&stylesheet], 800, 600);
-        let link_id = dom
-            .nodes
-            .iter()
-            .position(|node| matches!(node.node_type, NodeType::Element { tag: Tag::A, .. }))
-            .expect("skip link node");
-        let mut inline_style_cache = Vec::new();
-        let (styles, _) = resolve_styles_prepared_with_state(
-            &dom,
-            &prepared,
-            800,
-            600,
-            &mut inline_style_cache,
-            &SelectorState::default(),
-        );
-
-        assert_eq!(styles[link_id].left_offset, Some(-10000));
-        assert_eq!(styles[link_id].width, Some(1));
-        assert_eq!(styles[link_id].height, Some(1));
-
-        let mut focused = SelectorState::default();
-        focused.focused_node = Some(link_id);
-        inline_style_cache.clear();
-        let (focused_styles, _) = resolve_styles_prepared_with_state(
-            &dom,
-            &prepared,
-            800,
-            600,
-            &mut inline_style_cache,
-            &focused,
-        );
-
-        assert_ne!(focused_styles[link_id].left_offset, Some(-10000));
-        assert_eq!(focused_styles[link_id].padding_left, 24);
+    fn pages_decide_whether_closed_dialogs_and_hidden_classes_show() {
+        let mut page = crate::WebView::new_headless(400, 300);
+        page.set_html_no_js("<style>#b{display:flex}.sr-only,.skip-link{padding:3px}</style><dialog>A</dialog><dialog id=b>B</dialog>
+            <a class=skip-link href='#x'>C</a><p class=sr-only>D</p>");
+        page.execute_js(&["console.log([...document.querySelectorAll('dialog,a,p')].map(e => \
+            getComputedStyle(e).display + ' ' + (e.offsetWidth > 1)).join())".into()]);
+        assert_eq!(page.js_console(), ["none false,flex true,inline true,block true"]);
     }
 
     #[test]

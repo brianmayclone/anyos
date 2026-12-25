@@ -8967,7 +8967,7 @@ fn default_stylesheet() -> css::Stylesheet {
 /// Browser default CSS, following "Rendering" in the HTML standard (§15.3).
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title, area, base, basefont, datalist, noembed, noframes, param, rp,
-audio:not([controls]) { display: none; }
+audio:not([controls]), dialog:not([open]) { display: none; }
 video { object-fit: contain; }
 html, body { display: block; }
 body { margin: 8px; }

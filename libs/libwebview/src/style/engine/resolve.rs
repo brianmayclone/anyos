@@ -429,22 +429,6 @@ fn resolve_styles_prepared_impl(
             }
         }
 
-        // Common accessibility utility classes keep text available to screen
-        // readers while moving it out of visual layout. Treat them as hidden
-        // for the visual renderer so labels and page titles do not leak.
-        if element_has_screen_reader_only_class(dom, id) {
-            style.display = Display::None;
-        }
-
-        // Heuristic for component-driven collapse UIs: collapsed content is
-        // usually materialized as a `data-collapse-target` subtree and only
-        // becomes visible when an ancestor gains `is-open`.
-        if element_has_attr(dom, id, "data-collapse-target")
-            && !ancestor_has_attr(dom, id, "is-open")
-        {
-            style.display = Display::None;
-        }
-
         // UA override: <input type="hidden"> → display:none (per HTML spec).
         if let NodeType::Element { tag, attrs, .. } = &node.node_type {
             if *tag == Tag::Input {
@@ -647,44 +631,8 @@ fn resolve_styles_prepared_impl(
             }
         }
 
-        // HTML <dialog> elements are not rendered unless the `open` attribute is
-        // present. Many sites keep modal templates in the DOM and rely on this
-        // behavior; painting them breaks the page under a full-screen backdrop.
-        if let NodeType::Element { tag, attrs, .. } = &node.node_type {
-            if *tag == Tag::Dialog && attrs.iter().all(|a| !eq_ignore_ascii_case(&a.name, "open")) {
-                style.display = Display::None;
-            }
-
-            if is_unfocused_skip_link(*tag, attrs, id, selector_state) {
-                apply_visually_hidden_style(&mut style);
-            } else if selector_state.focused_node != Some(id)
-                && attrs.iter().any(|a| {
-                    eq_ignore_ascii_case(&a.name, "class") && has_visually_hidden_class(&a.value)
-                })
-            {
-                apply_visually_hidden_style(&mut style);
-            }
-        }
-
         if dom.is_closed_details_content(id) {
             style.display = Display::None;
-        }
-
-        fn apply_visually_hidden_style(style: &mut ComputedStyle) {
-            style.position = Position::Absolute;
-            style.left_offset = Some(-10000);
-            style.top = Some(0);
-            style.width = Some(1);
-            style.height = Some(1);
-            style.min_width = 0;
-            style.min_height = 0;
-            style.padding_top = 0;
-            style.padding_right = 0;
-            style.padding_bottom = 0;
-            style.padding_left = 0;
-            style.overflow_x = OverflowVal::Hidden;
-            style.overflow_y = OverflowVal::Hidden;
-            set_rare!(style, effects, clip_rect, Some([0, 0, 0, 0]));
         }
 
         // (Phase 3b removed: custom properties are resolved on-demand via

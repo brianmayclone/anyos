@@ -951,46 +951,6 @@ fn has_descendant_node(dom: &Dom, root_id: NodeId, target: Option<NodeId>) -> bo
     target_id != root_id && is_ancestor_or_self(dom, root_id, target_id)
 }
 
-fn element_has_attr(dom: &Dom, node_id: NodeId, name: &str) -> bool {
-    let Some(node) = dom.nodes.get(node_id) else {
-        return false;
-    };
-    let NodeType::Element { attrs, .. } = &node.node_type else {
-        return false;
-    };
-    attrs.iter().any(|a| eq_ignore_ascii_case(&a.name, name))
-}
-
-fn element_has_screen_reader_only_class(dom: &Dom, node_id: NodeId) -> bool {
-    let Some(class_attr) = dom.attr(node_id, "class") else {
-        return false;
-    };
-    for class_name in [
-        "sr-only",
-        "visually-hidden",
-        "screen-reader-only",
-        "screenreader-only",
-        "u-hidden-visually",
-        "a11y-hidden",
-    ] {
-        if has_class(class_attr, class_name) {
-            return true;
-        }
-    }
-    false
-}
-
-fn ancestor_has_attr(dom: &Dom, node_id: NodeId, name: &str) -> bool {
-    let mut cur = dom.nodes.get(node_id).and_then(|n| n.parent);
-    while let Some(pid) = cur {
-        if element_has_attr(dom, pid, name) {
-            return true;
-        }
-        cur = dom.nodes.get(pid).and_then(|n| n.parent);
-    }
-    false
-}
-
 fn starts_with_ignore_case(haystack: &str, needle: &str) -> bool {
     if haystack.len() < needle.len() {
         return false;
@@ -1039,56 +999,6 @@ fn has_class(class_str: &str, needle: &str) -> bool {
         }
     }
     false
-}
-
-fn has_skip_link_class(class_str: &str) -> bool {
-    for tok in class_str.split(|c: char| c == ' ' || c == '\t' || c == '\n') {
-        if eq_ignore_ascii_case(tok, "skip-link")
-            || eq_ignore_ascii_case(tok, "skiplink")
-            || eq_ignore_ascii_case(tok, "skip-to-content")
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn has_visually_hidden_class(class_str: &str) -> bool {
-    for tok in class_str.split_ascii_whitespace() {
-        if eq_ignore_ascii_case(tok, "sr-only")
-            || eq_ignore_ascii_case(tok, "visually-hidden")
-            || eq_ignore_ascii_case(tok, "screen-reader-text")
-            || eq_ignore_ascii_case(tok, "u-hidden-visually")
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_unfocused_skip_link(
-    tag: Tag,
-    attrs: &[crate::dom::Attr],
-    node_id: NodeId,
-    selector_state: &SelectorState,
-) -> bool {
-    if tag != Tag::A || selector_state.focused_node == Some(node_id) {
-        return false;
-    }
-
-    let mut has_skip_class = false;
-    let mut has_fragment_href = false;
-    for attr in attrs {
-        if eq_ignore_ascii_case(&attr.name, "class") && has_skip_link_class(&attr.value) {
-            has_skip_class = true;
-        } else if eq_ignore_ascii_case(&attr.name, "href")
-            && attr.value.trim_start().starts_with('#')
-        {
-            has_fragment_href = true;
-        }
-    }
-
-    has_skip_class && has_fragment_href
 }
 
 #[derive(Clone)]
