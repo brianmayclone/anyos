@@ -14,7 +14,11 @@ use libanyui_client as anyui;
 anyos_std::entry!(main);
 
 const BG: u32 = 0xff101010;
-const CONTROLS_H: u32 = 32;
+/// The height of the toolbar of the Finder.
+const CONTROLS_H: u32 = 46;
+/// Small videos get a window in which the controls have room.
+const MIN_W: u32 = 480;
+const MIN_H: u32 = 270;
 
 enum Source {
     Video(libvideo::Decoder),
@@ -150,9 +154,10 @@ struct AppState {
     decode_ms: u64,
     blit_ms: u64,
     decoded: u64,
-    lbl_status: anyui::Label,
+    btn_play: anyui::IconButton,
+    btn_loop: anyui::IconButton,
     lbl_time: anyui::Label,
-    progress: anyui::ProgressBar,
+    progress: anyui::Slider,
     last_second: u64,
     last_pct: u32,
 }
@@ -164,6 +169,8 @@ fn error(bench: bool, why: &str) {
         anyos_std::println!("VIDEO_ERROR reason={}", why);
     } else {
         anyos_std::println!("videoplayer: {}", why);
+        let text = anyos_std::i18n::t("This video could not be played.");
+        anyui::MessageBox::show(anyui::MessageBoxType::Warning, text, None);
     }
 }
 
@@ -210,47 +217,56 @@ fn main() {
         (scr_w, scr_h)
     };
     // Preserve room for the titlebar, menu and dock even on small desktops.
-    let win_w = clip.width.max(260).min(scr_w.saturating_sub(24).max(1));
+    let (min_w, min_h) = if bench { (260, 150) } else { (MIN_W, MIN_H + CONTROLS_H) };
+    let win_w = clip.width.max(min_w).min(scr_w.saturating_sub(24).max(1));
     let win_h = clip
         .height
         .saturating_add(CONTROLS_H)
-        .max(150)
+        .max(min_h)
         .min(scr_h.saturating_sub(128).max(CONTROLS_H + 1));
     let filename = path.rsplit('/').next().unwrap_or(path);
-    let title = format!(
-        "{} ({}x{} @ {}.{:03} fps) - {}",
-        filename,
-        clip.width,
-        clip.height,
-        clip.fps_milli / 1000,
-        clip.fps_milli % 1000,
-        anyos_std::i18n::t("Video Player")
-    );
-    let win = anyui::Window::new(&title, -1, -1, win_w, win_h);
+    let win = anyui::Window::new(filename, -1, -1, win_w, win_h);
+    win.set_min_size(320, 200);
+    let tc = anyui::theme::colors();
     // Bottom controls bar (DOCK_BOTTOM, add before DOCK_FILL)
     let controls = anyui::View::new();
     controls.set_dock(anyui::DOCK_BOTTOM);
     controls.set_size(win_w, CONTROLS_H);
-    controls.set_color(anyui::theme::colors().toolbar_bg);
-
-    let lbl_status = anyui::Label::new("||");
-    lbl_status.set_position(8, 8);
-    lbl_status.set_size(20, 16);
-    lbl_status.set_text_color(anyui::theme::colors().text);
-    controls.add(&lbl_status);
+    controls.set_color(tc.toolbar_bg);
+    controls.set_padding(9, 8, 9, 8);
+    win.add(&controls);
+    let tool = |dock, tip: &str, action: fn()| {
+        let button = anyui::IconButton::new("");
+        button.set_flat_style(true);
+        button.set_dock(dock);
+        button.set_size(32, 30);
+        button.set_tooltip(anyos_std::i18n::t(tip));
+        button.on_click(move |_| action());
+        controls.add(&button);
+        button
+    };
+    let btn_play = tool(anyui::DOCK_LEFT, "Play/Pause", || app().toggle());
+    let btn_loop = tool(anyui::DOCK_RIGHT, "Loop", || app().set_loop(!app().looping));
 
     let lbl_time = anyui::Label::new("0:00 / 0:00");
-    lbl_time.set_position(28, 8);
-    lbl_time.set_size(126, 16);
-    lbl_time.set_text_color(anyui::theme::colors().text_secondary);
+    lbl_time.set_dock(anyui::DOCK_RIGHT);
+    lbl_time.set_size(104, 30);
+    lbl_time.set_padding(0, 7, 0, 0);
+    lbl_time.set_font_size(12);
+    lbl_time.set_text_align(anyui::TEXT_ALIGN_CENTER);
+    lbl_time.set_text_color(tc.text_secondary);
     controls.add(&lbl_time);
 
-    let progress = anyui::ProgressBar::new(0);
-    progress.set_position(158, 12);
-    progress.set_size(win_w.saturating_sub(168), 6);
+    let progress = anyui::Slider::new(0);
+    progress.set_dock(anyui::DOCK_FILL);
+    progress.set_margin(8, 0, 4, 0);
+    progress.on_value_changed(|e| {
+        let a = app();
+        if a.last_pct != e.value && a.clip.duration > 0 {
+            a.seek(a.clip.duration * e.value as u64 / 100, a.clock.playing);
+        }
+    });
     controls.add(&progress);
-
-    win.add(&controls);
 
     // Canvas for video frames (DOCK_FILL, add last)
     let canvas = anyui::Canvas::new(win_w, win_h.saturating_sub(CONTROLS_H));
@@ -272,13 +288,16 @@ fn main() {
             decode_ms: 0,
             blit_ms: 0,
             decoded: 0,
-            lbl_status,
+            btn_play,
+            btn_loop,
             lbl_time,
             progress,
             last_second: u64::MAX,
             last_pct: u32::MAX,
         });
     }
+    app().show_playing(true);
+    app().set_loop(!bench);
     let mut mb = anyui::MenuBarBuilder::new()
         .menu(anyos_std::i18n::t("File"))
         .item(1, anyos_std::i18n::t("Quit"), 0)
@@ -295,10 +314,7 @@ fn main() {
         1 => anyui::quit(),
         10 => app().toggle(),
         11 => app().seek(0, false),
-        12 => {
-            let a = app();
-            a.looping = !a.looping;
-        }
+        12 => app().set_loop(!app().looping),
         _ => {}
     });
     win.on_key_down(|ke| {
@@ -314,6 +330,11 @@ fn main() {
         }
     });
     win.on_resize(|_| app().resize = true);
+    win.on_theme_changed(|_| {
+        let a = app();
+        a.show_playing(a.clock.playing);
+        a.set_loop(a.looping);
+    });
     win.on_close(|_| anyui::quit());
     anyui::set_timer(4, || {
         let a = app();
@@ -332,7 +353,22 @@ fn main() {
 impl AppState {
     fn playing(&mut self, playing: bool) {
         self.clock.set_playing(uptime_ms(), playing);
-        self.lbl_status.set_text(if playing { "||" } else { ">" });
+        self.show_playing(playing);
+    }
+
+    fn show_playing(&self, playing: bool) {
+        let glyph = if playing { "player-pause" } else { "player-play" };
+        let color = anyui::theme::colors().text;
+        self.btn_play.set_system_icon(glyph, anyui::IconType::Filled, color, 19);
+    }
+
+    /// The button has the accent colour while the video repeats, like the
+    /// chosen view in the Finder.
+    fn set_loop(&mut self, on: bool) {
+        self.looping = on;
+        let tc = anyui::theme::colors();
+        let color = if on { tc.accent } else { tc.text };
+        self.btn_loop.set_system_icon("repeat", anyui::IconType::Outline, color, 19);
     }
 
     fn toggle(&mut self) {
@@ -410,7 +446,6 @@ impl AppState {
         let (rw, rh) = clock::fit(sw, sh, w, h);
         let changed = self.canvas_size != (w, h) || self.resize;
         if changed {
-            self.progress.set_size(w.saturating_sub(168) as u32, 6);
             self.canvas_size = (w, h);
             self.resize = false;
             self.columns.resize(rw, 0);
