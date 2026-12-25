@@ -1389,7 +1389,7 @@ impl Control for DataGrid {
                         // The accent colour would vanish on the selection.
                         let default_color = if cell_idx < self.cell_colors.len()
                             && self.cell_colors[cell_idx] != 0
-                            && !(selected && self.cell_colors[cell_idx] == tc.accent)
+                            && !(selected && [tc.accent, tc.text, tc.text_secondary, tc.text_disabled].contains(&self.cell_colors[cell_idx]))
                         {
                             self.cell_colors[cell_idx]
                         } else if editing_this_cell {
@@ -1898,6 +1898,7 @@ impl Control for DataGrid {
         // Right-click on a row: select it so context menu targets the right entry
         if button & 0x02 != 0 {
             if let Some(vis_row) = self.row_at_y(ly) {
+                self.last_click_col = self.column_at_x(lx).map_or(-1, |column| column as i32);
                 let data_row = self.data_row(vis_row);
                 if !self.is_row_selected(data_row) {
                     self.clear_selection();
