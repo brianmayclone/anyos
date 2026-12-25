@@ -73,7 +73,9 @@ pub(super) struct Texture {
     /// Created for drawing. The surface exists after the first bind.
     pub(super) target: bool,
     pub(super) surface: u32,
-    /// Levels a compressed texture has received, as bits.
+    /// Of a texture array, 0 for a plain texture.
+    pub(super) layers: u32,
+    /// Complete levels of a texture that programs bring in parts, as bits.
     pub(super) filled: u32,
 }
 
@@ -90,6 +92,7 @@ impl Texture {
             swizzle: VIEW_RGBA,
             target: false,
             surface: 0,
+            layers: 0,
             filled: 0,
         }
     }
@@ -100,7 +103,8 @@ impl Texture {
             *next += 1;
             cmd.push_cmd(VIRGL_CCMD_CREATE_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 6);
             cmd.words
-                .extend_from_slice(&[self.view, self.resource, self.format, 0, (self.levels - 1) << 8, self.swizzle]);
+                .extend_from_slice(&[self.view, self.resource, self.format, self.layers.saturating_sub(1) << 16,
+                    (self.levels - 1) << 8, self.swizzle]);
         }
         self.view
     }

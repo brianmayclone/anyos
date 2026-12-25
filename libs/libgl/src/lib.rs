@@ -22,7 +22,7 @@ pub mod types;
 pub mod state;
 pub mod buffer;
 pub mod texture;
-mod compressed;
+mod stored;
 pub mod shader;
 pub mod framebuffer;
 pub mod draw;
@@ -441,7 +441,7 @@ pub extern "C" fn glGetError() -> GLenum {
 #[no_mangle]
 pub extern "C" fn glGetString(name: GLenum) -> *const u8 {
     match name {
-        0x1f03 => compressed::extensions(),
+        0x1f03 => stored::extensions(),
         GL_VENDOR => b"anyOS\0".as_ptr(),
         GL_RENDERER => {
             if unsafe { USE_HW_BACKEND } {
@@ -705,7 +705,7 @@ pub extern "C" fn glDeleteTextures(n: GLsizei, textures: *const GLuint) {
         for &id in ids { release(id); }
     }
     let c = ctx();
-    for unit in &mut c.bound_textures {
+    for unit in c.bound_textures.iter_mut().chain(&mut c.bound_arrays) {
         if ids.contains(unit) { *unit = 0; }
     }
     for fbo in &mut c.fbos {
@@ -719,10 +719,13 @@ pub extern "C" fn glDeleteTextures(n: GLsizei, textures: *const GLuint) {
 #[no_mangle]
 pub extern "C" fn glBindTexture(target: GLenum, texture: GLuint) {
     let c = ctx();
-    if target != GL_TEXTURE_2D { c.set_error(GL_INVALID_ENUM); return; }
-    let unit = c.active_texture_unit as usize;
-    if unit < state::MAX_TEXTURE_UNITS {
-        c.bound_textures[unit] = texture;
+    let table = match target {
+        GL_TEXTURE_2D => &mut c.bound_textures,
+        GL_TEXTURE_2D_ARRAY => &mut c.bound_arrays,
+        _ => { c.set_error(GL_INVALID_ENUM); return; }
+    };
+    if let Some(unit) = table.get_mut(c.active_texture_unit as usize) {
+        *unit = texture;
     }
 }
 
@@ -831,10 +834,12 @@ pub extern "C" fn glTexSubImage2D(
 #[no_mangle]
 pub extern "C" fn glTexParameteri(target: GLenum, pname: GLenum, param: GLint) {
     let c = ctx();
-    if target != GL_TEXTURE_2D { c.set_error(GL_INVALID_ENUM); return; }
-    let unit = c.active_texture_unit as usize;
-    if unit >= state::MAX_TEXTURE_UNITS { return; }
-    let tex_id = c.bound_textures[unit];
+    let table = match target {
+        GL_TEXTURE_2D => &c.bound_textures,
+        GL_TEXTURE_2D_ARRAY => &c.bound_arrays,
+        _ => { c.set_error(GL_INVALID_ENUM); return; }
+    };
+    let Some(&tex_id) = table.get(c.active_texture_unit as usize) else { return };
     if let Some(tex) = c.textures.get_mut(tex_id) {
         match pname {
             GL_TEXTURE_MIN_FILTER => tex.min_filter = param as u32,
@@ -870,7 +875,7 @@ pub extern "C" fn glGenerateMipmap(target: GLenum) {
         return;
     }
     let tex_id = c.bound_textures[unit];
-    if c.textures.get(tex_id).is_some_and(|t| t.compressed != 0) {
+    if c.textures.get(tex_id).is_some_and(|t| t.stored != 0) {
         c.set_error(GL_INVALID_OPERATION);
         return;
     }

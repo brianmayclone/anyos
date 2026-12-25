@@ -139,6 +139,7 @@ impl<'a> Parser<'a> {
             Some(Token::Mat3) => Ok(TypeSpec::Mat3),
             Some(Token::Mat4) => Ok(TypeSpec::Mat4),
             Some(Token::Sampler2D) => Ok(TypeSpec::Sampler2D),
+            Some(Token::Sampler2DArray) => Ok(TypeSpec::Sampler2DArray),
             Some(tok) => Err(alloc::format!("Expected type, got {:?}", tok)),
             None => Err(String::from("Expected type, got end of input")),
         }
@@ -327,7 +328,8 @@ impl<'a> Parser<'a> {
         matches!(self.peek(),
             Some(Token::Void | Token::Float | Token::Int | Token::Bool |
                  Token::Vec2 | Token::Vec3 | Token::Vec4 |
-                 Token::Mat3 | Token::Mat4 | Token::Sampler2D))
+                 Token::Mat3 | Token::Mat4 | Token::Sampler2D |
+                 Token::Sampler2DArray))
     }
 
     // ── Expression Parsing (Pratt-style precedence climbing) ────────────

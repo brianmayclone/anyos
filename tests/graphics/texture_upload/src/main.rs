@@ -12,13 +12,19 @@ anyos_std::entry!(main);
 const SIZE: usize = 64;
 const GL_NEAREST_MIPMAP_NEAREST: u32 = 0x2700;
 
-fn program() -> Option<u32> {
+const PLAIN: &str = "varying vec2 t; uniform sampler2D a;
+          void main(){ gl_FragColor=texture2D(a,t); }";
+/// Both kinds of sampler in one program. `pick` holds the layer and the
+/// share of the plain texture.
+const ARRAY: &str = "varying vec2 t; uniform sampler2DArray layers; uniform sampler2D a; uniform vec2 pick;
+          void main(){ gl_FragColor=mix(texture2DArray(layers,vec3(t,pick.x)),texture2D(a,t),pick.y); }";
+
+fn program(fragment: &str) -> Option<u32> {
     let program = create_program();
     for (stage, source) in [
         (GL_VERTEX_SHADER, "attribute vec4 p; varying vec2 t; uniform vec4 area;
           void main(){ gl_Position=vec4(p.xy,0.0,1.0); t=area.xy+area.zw*(p.xy*0.5+0.5); }"),
-        (GL_FRAGMENT_SHADER, "varying vec2 t; uniform sampler2D a;
-          void main(){ gl_FragColor=texture2D(a,t); }"),
+        (GL_FRAGMENT_SHADER, fragment),
     ] {
         let shader = create_shader(stage);
         shader_source(shader, source);
@@ -84,7 +90,7 @@ fn check() -> bool {
         println!("[texture] no driver");
         return false;
     }
-    let Some(p) = program() else { return false };
+    let Some(p) = program(PLAIN) else { return false };
     use_program(p);
     let mut buffer = [0];
     gen_buffers(1, &mut buffer);
@@ -155,7 +161,8 @@ fn check() -> bool {
             println!("[texture] {} is not offered by this card", name);
         }
     }
-    blocks && large && corner && parts && levels && level && made
+    let arrays = arrays();
+    blocks && arrays && large && corner && parts && levels && level && made
 }
 
 /// One block of a single color, and what the card makes of it.
@@ -228,6 +235,82 @@ fn compressed(name: &str, format: u32, area: i32) -> bool {
     println!("[texture] {} {}", name, [ok, levels, part, cut, short, made, same, plain].map(|b| b as u8)
         .iter().fold(0u32, |n, b| n * 10 + *b as u32));
     ok && levels && part && cut && short && made && same && plain
+}
+
+/// A texture array with 40 layers next to a plain texture.
+fn arrays() -> bool {
+    if !has_extension("GL_EXT_texture_array") {
+        println!("[texture] arrays are not offered by this card");
+        return true;
+    }
+    let Some(p) = program(ARRAY) else {
+        println!("[texture] array shader refused");
+        return false;
+    };
+    use_program(p);
+    let (area, pick) = (get_uniform_location(p, "area"), get_uniform_location(p, "pick"));
+    // One unit has a place for each kind.
+    uniform1i(get_uniform_location(p, "layers"), 0);
+    uniform1i(get_uniform_location(p, "a"), 0);
+    let mut names = [0; 3];
+    gen_textures(3, &mut names);
+    bind_texture(GL_TEXTURE_2D, names[0]);
+    tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+    image(0, 64, [200, 100, 50, 255]);
+    let mut all = true;
+    for (name, format, texture) in [("array", GL_RGBA, names[1]), ("BC7 array", GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, names[2])] {
+        if format != GL_RGBA && !has_extension("GL_EXT_texture_compression_bptc") { continue; }
+        let content = |side: usize, shade: u8| if format == GL_RGBA {
+            (solid(side, side, [shade, 100, 50, 255]), 0xff006432 | (shade as u32) << 16)
+        } else {
+            let (one, color) = block(format, shade);
+            (one.repeat(side.div_ceil(4) * side.div_ceil(4)), color)
+        };
+        const SIDE: usize = 256;
+        const LAYERS: usize = 40;
+        bind_texture(GL_TEXTURE_2D_ARRAY, texture);
+        tex_parameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST as i32);
+        tex_parameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+        // The first two levels at once, the others layer by layer.
+        for level in 0..9 {
+            let side = SIDE >> level;
+            let shade = |layer: usize| (layer * 4 + 2 * (level & 1)) as u8;
+            let size = [side as i32, side as i32, LAYERS as i32];
+            if level < 2 {
+                let data: Vec<u8> = (0..LAYERS).flat_map(|n| content(side, shade(n)).0).collect();
+                tex_array_image(level as i32, format, size, Some(&data));
+            } else {
+                tex_array_image(level as i32, format, size, None);
+                for n in 0..LAYERS {
+                    tex_array_sub_image(level as i32, [0, 0, n as i32], [side as i32, side as i32, 1], format,
+                        &content(side, shade(n)).0);
+                }
+            }
+        }
+        let made = get_error() == GL_NO_ERROR;
+        let at = |level: i32| { let s = 0.25 * (1 << level) as f32; [0.0, 0.0, s, s] };
+        let mut shown = true;
+        for layer in [0, 1, 17, 39] {
+            for level in [0, 1, 2, 3] {
+                uniform2f(pick, layer as f32, 0.0);
+                shown &= shows(name, area, at(level), content(4, (layer * 4 + 2 * (level as usize & 1)) as u8).1);
+            }
+        }
+        uniform2f(pick, 5.0, 1.0);
+        let plain = shows("plain next to the array", area, at(0), 0xffc86432);
+        tex_array_sub_image(0, [64, 0, 6], [64, 64, 2], format, &[content(64, 200).0, content(64, 210).0].concat());
+        let layer = |n: i32, x: f32, shade: u8| {
+            uniform2f(pick, n as f32, 0.0);
+            shows("part of a layer", area, [x, 0.0, 0.25, 0.25], content(4, shade).1)
+        };
+        let part = layer(6, 0.25, 200) && layer(7, 0.25, 210) && layer(6, 0.0, 24) && layer(8, 0.25, 32) && layer(5, 0.25, 20);
+        tex_array_sub_image(0, [0, 0, 39], [64, 64, 2], format, &[content(64, 1).0, content(64, 1).0].concat());
+        let refused = get_error() != GL_NO_ERROR;
+        println!("[texture] {} made={} shown={} plain={} part={} refused={}", name, made, shown, plain, part, refused);
+        all &= made && shown && plain && part && refused;
+    }
+    delete_textures(&names);
+    all
 }
 
 fn main() {

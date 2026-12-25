@@ -34,6 +34,9 @@ pub struct Program {
     pub varyings: Vec<VarInfo>,
     /// Declared uniforms.
     pub uniforms: Vec<VarInfo>,
+    /// Registers of `TexSample` that name a texture array. The third
+    /// coordinate is then the layer. Only graphics drivers offer arrays.
+    pub arrays: Vec<Reg>,
     /// Declared local variables.
     pub locals: Vec<VarInfo>,
 }

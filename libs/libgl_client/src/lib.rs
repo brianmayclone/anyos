@@ -67,6 +67,8 @@ pub const GL_UNSIGNED_SHORT: GLenum = 0x1403;
 pub const GL_UNSIGNED_INT: GLenum = 0x1405;
 pub const GL_UNSIGNED_BYTE: GLenum = 0x1401;
 pub const GL_TEXTURE_2D: GLenum = 0x0DE1;
+/// `GL_EXT_texture_array`
+pub const GL_TEXTURE_2D_ARRAY: GLenum = 0x8C1A;
 pub const GL_TEXTURE0: GLenum = 0x84C0;
 pub const GL_RGBA: GLenum = 0x1908;
 pub const GL_RGB: GLenum = 0x1907;
@@ -165,6 +167,14 @@ struct LibGl {
         extern "C" fn(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, *const u8),
     compressed_tex_image_2d:
         extern "C" fn(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, *const u8),
+    compressed_tex_image_3d:
+        extern "C" fn(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, *const u8),
+    compressed_tex_sub_image_3d: extern "C" fn(
+        GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, *const u8),
+    tex_image_3d:
+        extern "C" fn(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, *const u8),
+    tex_sub_image_3d: extern "C" fn(
+        GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, *const u8),
     compressed_tex_sub_image_2d:
         extern "C" fn(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLsizei, *const u8),
     tex_parameteri: extern "C" fn(GLenum, GLenum, GLint),
@@ -331,6 +341,10 @@ pub fn init() -> bool {
             tex_image_2d: resolve(&handle, "glTexImage2D"),
             tex_sub_image_2d: resolve(&handle, "glTexSubImage2D"),
             compressed_tex_image_2d: resolve(&handle, "glCompressedTexImage2D"),
+            compressed_tex_image_3d: resolve(&handle, "glCompressedTexImage3D"),
+            compressed_tex_sub_image_3d: resolve(&handle, "glCompressedTexSubImage3D"),
+            tex_image_3d: resolve(&handle, "glTexImage3D"),
+            tex_sub_image_3d: resolve(&handle, "glTexSubImage3D"),
             compressed_tex_sub_image_2d: resolve(&handle, "glCompressedTexSubImage2D"),
             tex_parameteri: resolve(&handle, "glTexParameteri"),
             active_texture: resolve(&handle, "glActiveTexture"),
@@ -632,6 +646,49 @@ pub fn compressed_tex_image_2d(level: i32, format: GLenum, [width, height]: [i32
 pub fn compressed_tex_sub_image_2d(level: i32, [x, y]: [i32; 2], [width, height]: [i32; 2], format: GLenum, blocks: &[u8]) {
     (lib().compressed_tex_sub_image_2d)(
         GL_TEXTURE_2D, level, x, y, width, height, format, blocks.len() as i32, blocks.as_ptr());
+}
+
+/// Define a level of the bound texture array with `[width, height, layers]`,
+/// for `GL_RGBA` or a compressed format. Level zero comes first. The data
+/// holds one layer after the other. Without it the content is undefined.
+/// Check `has_extension` for "GL_EXT_texture_array" and the format before.
+pub fn tex_array_image(level: i32, format: GLenum, [width, height, layers]: [i32; 3], data: Option<&[u8]>) {
+    let bytes = array_bytes(format, [width, height, layers]);
+    let Some(bytes) = bytes.filter(|&n| data.is_none_or(|d| d.len() == n as usize)) else { return };
+    let data = data.map_or(core::ptr::null(), |d| d.as_ptr());
+    if format == GL_RGBA {
+        (lib().tex_image_3d)(GL_TEXTURE_2D_ARRAY, level, GL_RGBA as i32, width, height, layers, 0,
+            GL_RGBA, GL_UNSIGNED_BYTE, data);
+    } else {
+        (lib().compressed_tex_image_3d)(GL_TEXTURE_2D_ARRAY, level, format, width, height, layers, 0, bytes, data);
+    }
+}
+
+/// Replace a part of a level, from `[x, y, layer]` on.
+pub fn tex_array_sub_image(
+    level: i32, [x, y, layer]: [i32; 3], [width, height, layers]: [i32; 3], format: GLenum, data: &[u8],
+) {
+    let bytes = array_bytes(format, [width, height, layers]);
+    let Some(bytes) = bytes.filter(|&n| data.len() == n as usize) else { return };
+    if format == GL_RGBA {
+        (lib().tex_sub_image_3d)(GL_TEXTURE_2D_ARRAY, level, x, y, layer, width, height, layers,
+            GL_RGBA, GL_UNSIGNED_BYTE, data.as_ptr());
+    } else {
+        (lib().compressed_tex_sub_image_3d)(GL_TEXTURE_2D_ARRAY, level, x, y, layer, width, height, layers,
+            format, bytes, data.as_ptr());
+    }
+}
+
+/// Bytes these functions expect.
+fn array_bytes(format: GLenum, [width, height, layers]: [i32; 3]) -> Option<i32> {
+    let (side, bytes) = match format {
+        GL_RGBA => (1, 4),
+        GL_COMPRESSED_RGB_S3TC_DXT1_EXT | GL_COMPRESSED_RGBA_S3TC_DXT1_EXT => (4, 8),
+        _ => (4, 16),
+    };
+    if width <= 0 || height <= 0 || layers <= 0 { return None; }
+    let blocks = |v: i32| (v as i64 + side - 1) / side;
+    i32::try_from(blocks(width).checked_mul(blocks(height))?.checked_mul(layers as i64)?.checked_mul(bytes)?).ok()
 }
 
 /// Upload texture image data.

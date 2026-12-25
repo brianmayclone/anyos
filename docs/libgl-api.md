@@ -587,6 +587,17 @@ Row zero of a rendered texture is its top row, so a full screen pass samples at 
 
 Level zero comes first and sets the size. Bring the smaller levels along, `generate_mipmap` refuses compressed textures. A level is used once all larger ones are there. Parts start on a block and cover whole blocks, except at the right and lower edge.
 
+### Texture arrays
+
+With `GL_EXT_texture_array` one texture holds many layers of the same size, in `GL_RGBA` or a compressed format. Bind it to `GL_TEXTURE_2D_ARRAY`, fill it with `tex_array_image` and `tex_array_sub_image`, and read it in the fragment shader:
+
+```glsl
+uniform sampler2DArray layers;
+gl_FragColor = texture2DArray(layers, vec3(uv, layer));
+```
+
+Filters, wrap modes and levels work as for compressed textures, and the levels of one layer never mix with another layer. A unit has a place for a plain texture and one for an array. The software renderer has no arrays.
+
 On drivers with `drv_upload_mips_v1`, `generate_mipmap` also provides the smaller levels to the graphics card. `GL_TEXTURE_MAX_LEVEL` limits them, for example in an atlas whose tiles must not run together.
 
 ### FXAA & Backend Selection
@@ -813,6 +824,8 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glTexSubImage2D` | `(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void *data)` | Update texture sub-region |
 | `glCompressedTexImage2D` | `(GLenum target, GLint level, GLenum internalformat, GLsizei w, GLsizei h, GLint border, GLsizei size, const void *data)` | Define a level from compressed blocks |
 | `glCompressedTexSubImage2D` | `(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLsizei size, const void *data)` | Replace blocks of a level |
+| `glTexImage3D`, `glCompressedTexImage3D` | as in OpenGL ES 3.0 | Define a level of a texture array, `GL_TEXTURE_2D_ARRAY` only |
+| `glTexSubImage3D`, `glCompressedTexSubImage3D` | as in OpenGL ES 3.0 | Replace a part of a level of a texture array |
 | `glTexParameteri` | `(GLenum target, GLenum pname, GLint param)` | Set texture parameter (filter, wrap mode) |
 | `glActiveTexture` | `(GLenum texture)` | Set active texture unit (GL_TEXTURE0 + n) |
 | `glGenerateMipmap` | `(GLenum target)` | Generate mipmaps (no-op in Phase 1) |
@@ -987,6 +1000,7 @@ A rigid-body physics engine with sphere, plane, and box colliders. Supports grav
 | `mat3` | 3x3 float matrix | 9 |
 | `mat4` | 4x4 float matrix | 16 |
 | `sampler2D` | 2D texture sampler | 1 |
+| `sampler2DArray` | Texture array sampler, only with `GL_EXT_texture_array` | 1 |
 
 ### Qualifiers
 
@@ -1003,6 +1017,7 @@ A rigid-body physics engine with sphere, plane, and box colliders. Supports grav
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `texture2D` | `(sampler2D, vec2) -> vec4` | Sample 2D texture |
+| `texture2DArray` | `(sampler2DArray, vec3) -> vec4` | Sample the layer `z` of a texture array |
 | `normalize` | `(vecN) -> vecN` | Normalize vector |
 | `dot` | `(vecN, vecN) -> float` | Dot product |
 | `cross` | `(vec3, vec3) -> vec3` | Cross product |

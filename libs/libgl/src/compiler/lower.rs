@@ -18,6 +18,7 @@ struct LowerCtx {
     scratch_used: usize,
     predicate: Option<Reg>,
     literals: Vec<(u32, Reg)>,
+    arrays: Vec<Reg>,
     guards: Vec<Guard>,
     /// Variable name → register mapping.
     vars: Vec<(String, u32, u32)>, // (name, reg, components)
@@ -121,6 +122,7 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
         scratch_used: 0,
         predicate: None,
         literals: Vec::new(),
+        arrays: Vec::new(),
         guards: Vec::new(),
         vars: Vec::new(),
         shader_type,
@@ -222,6 +224,7 @@ pub fn lower(ast: &TranslationUnit, shader_type: GLenum) -> Result<Program, Stri
         attributes: ctx.attributes,
         varyings: ctx.varyings,
         uniforms: ctx.uniforms,
+        arrays: ctx.arrays,
         locals: Vec::new(),
     })
 }
@@ -456,7 +459,7 @@ fn exact_size(ctx: &LowerCtx, expr: &Expr) -> Option<u32> {
             "float" | "dot" | "length" | "distance" => Some(1),
             "vec2" => Some(2),
             "vec3" | "cross" => Some(3),
-            "vec4" | "texture2D" => Some(4),
+            "vec4" | "texture2D" | "texture2DArray" => Some(4),
             "abs" | "floor" | "fract" | "sqrt" | "inversesqrt" | "sin" | "cos" | "normalize" | "pow" | "min" | "max"
             | "clamp" | "mix" | "mod" | "reflect" => widest(args),
             _ => None,
@@ -787,11 +790,12 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
         }
 
         // ── Built-in functions ──────────────────────────────────────────
-        "texture2D" => {
-            if args.len() < 2 { return Err(String::from("texture2D requires 2 args")); }
+        "texture2D" | "texture2DArray" => {
+            if args.len() < 2 { return Err(alloc::format!("{} requires 2 args", name)); }
             let sampler = lower_expr(ctx, &args[0])?;
             let coord = lower_expr(ctx, &args[1])?;
             let r = ctx.temp();
+            if name == "texture2DArray" && !ctx.arrays.contains(&sampler) { ctx.arrays.push(sampler); }
             ctx.insts.push(Inst::TexSample(r, sampler, coord));
             Ok(r)
         }

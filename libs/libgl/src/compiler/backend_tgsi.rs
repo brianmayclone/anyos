@@ -53,6 +53,21 @@ pub fn sampler_uniforms(prog: &Program) -> ([Option<u32>; 8], usize) {
     (slots, count)
 }
 
+/// Which of these samplers read texture arrays.
+pub fn sampler_arrays(prog: &Program) -> [bool; 8] {
+    let mut regs = [u32::MAX; 8];
+    let mut arrays = [false; 8];
+    let mut count = 0;
+    for op in &prog.instructions {
+        let Inst::TexSample(_, sampler, _) = *op else { continue; };
+        if count == regs.len() || regs[..count].contains(&sampler) { continue; }
+        regs[count] = sampler;
+        arrays[count] = prog.arrays.contains(&sampler);
+        count += 1;
+    }
+    arrays
+}
+
 /// Compile an IR program to TGSI text.
 ///
 /// `is_vertex`: true for vertex shader, false for fragment shader.
@@ -322,8 +337,10 @@ impl<'a> TgsiCtx<'a> {
             let _ = write!(self.out, "DCL SAMP[{}]\n", i);
         }
         // Sampler views (for TEX instruction)
+        let arrays = sampler_arrays(self.prog);
         for i in 0..self.num_samplers {
-            let _ = write!(self.out, "DCL SVIEW[{}], 2D, FLOAT\n", i);
+            let shape = if arrays.get(i as usize) == Some(&true) { "2D_ARRAY" } else { "2D" };
+            let _ = write!(self.out, "DCL SVIEW[{}], {}, FLOAT\n", i, shape);
         }
 
         // Temporaries
@@ -548,12 +565,13 @@ impl<'a> TgsiCtx<'a> {
             }
 
             Inst::TexSample(d, sampler, coord) => {
-                // TEX dst, coord, SAMP[unit], 2D
+                // TEX dst, coord, SAMP[unit], 2D or 2D_ARRAY
                 let dst = self.dst(*d);
                 let coord_s = self.src(*coord);
                 let unit = self.sampler_map.get(*sampler as usize).copied().unwrap_or(0);
                 let mut line = String::new();
-                let _ = write!(line, "TEX {}, {}, SAMP[{}], 2D", dst, coord_s, unit);
+                let _ = write!(line, "TEX {}, {}, SAMP[{}], {}", dst, coord_s, unit,
+                    if self.prog.arrays.contains(sampler) { "2D_ARRAY" } else { "2D" });
                 self.emit(&line);
             }
 

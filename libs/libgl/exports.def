@@ -30,6 +30,10 @@ EXPORTS
     glTexSubImage2D
     glCompressedTexImage2D
     glCompressedTexSubImage2D
+    glCompressedTexImage3D
+    glCompressedTexSubImage3D
+    glTexImage3D
+    glTexSubImage3D
     glTexParameteri
     glActiveTexture
     glGenerateMipmap

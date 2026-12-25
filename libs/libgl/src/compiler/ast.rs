@@ -45,6 +45,7 @@ pub enum TypeSpec {
     Mat3,
     Mat4,
     Sampler2D,
+    Sampler2DArray,
 }
 
 impl TypeSpec {
@@ -57,7 +58,7 @@ impl TypeSpec {
             TypeSpec::Vec4 => 4,
             TypeSpec::Mat3 => 9,
             TypeSpec::Mat4 => 16,
-            TypeSpec::Sampler2D => 1,
+            TypeSpec::Sampler2D | TypeSpec::Sampler2DArray => 1,
             TypeSpec::Void => 0,
         }
     }

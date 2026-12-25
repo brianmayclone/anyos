@@ -78,6 +78,8 @@ pub const GL_FLOAT: GLenum = 0x1406;
 // ── Texture Targets ─────────────────────────────────────────────────────────
 
 pub const GL_TEXTURE_2D: GLenum = 0x0DE1;
+pub const GL_TEXTURE_2D_ARRAY: GLenum = 0x8C1A;
+pub const GL_RGBA8: GLenum = 0x8058;
 
 // ── Texture Parameters ──────────────────────────────────────────────────────
 

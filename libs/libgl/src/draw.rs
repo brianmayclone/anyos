@@ -70,6 +70,7 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
     let prog = ctx.shaders.get_program(ctx.current_program).ok_or(GL_INVALID_OPERATION)?;
     let Some(fs_ir) = &prog.fs_ir else { return Ok(()); };
     let (slots, count) = crate::compiler::backend_tgsi::sampler_uniforms(fs_ir);
+    let arrays = crate::compiler::backend_tgsi::sampler_arrays(fs_ir);
     if count == 0 { return Ok(()); }
     let upload = drv.drv_upload_texture.ok_or(GL_INVALID_OPERATION)?;
 
@@ -81,7 +82,10 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
             let at = base;
             base += match u.size { 16 => 4, 9 => 3, _ => 1 };
             (Some(at) == uniform).then_some(u.sampler_unit as usize)
-        }).and_then(|unit| ctx.bound_textures.get(unit).copied()).unwrap_or(0);
+        }).and_then(|unit| {
+            let table = if arrays[slot] { &ctx.bound_arrays } else { &ctx.bound_textures };
+            table.get(unit).copied()
+        }).unwrap_or(0);
         let shadow = tex_id != 0 && tex_id == ctx.shadow_depth_tex_id;
         if shadow && ctx.shadow_map_ready && !ctx.shadow_pass_active {
             if let Some(bind_shadow) = drv.drv_shadow_bind {
@@ -92,10 +96,13 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
 
         let mut wrap = None;
         let texture = ctx.textures.get(tex_id)
-            .filter(|t| !shadow && (t.compressed != 0 || !t.data.is_empty()) && t.width > 0 && t.height > 0);
+            .filter(|t| !shadow && (t.stored != 0 || !t.data.is_empty()) && t.width > 0 && t.height > 0)
+            .filter(|t| arrays[slot] == (t.layers != 0));
+        // There is no replacement for a missing array.
+        if arrays[slot] && texture.is_none() { return Err(GL_INVALID_OPERATION); }
         let (res_id, min, mag) = if let Some(t) = texture {
-            let id = if t.compressed != 0 {
-                t.compressed
+            let id = if t.stored != 0 {
+                t.stored
             } else if t.rendered && drv.drv_target_create.is_some() {
                 crate::targets::resource(drv, tex_id, t)
             } else {

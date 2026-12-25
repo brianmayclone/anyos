@@ -109,6 +109,8 @@ pub struct GlContext {
     pub bound_element_buffer: u32,
     pub active_texture_unit: u32,
     pub bound_textures: [u32; MAX_TEXTURE_UNITS],
+    /// The same for `GL_TEXTURE_2D_ARRAY`.
+    pub bound_arrays: [u32; MAX_TEXTURE_UNITS],
     pub current_program: u32,
     pub bound_framebuffer: u32,
 
@@ -225,6 +227,7 @@ impl GlContext {
             bound_element_buffer: 0,
             active_texture_unit: 0,
             bound_textures: [0; MAX_TEXTURE_UNITS],
+            bound_arrays: [0; MAX_TEXTURE_UNITS],
             current_program: 0,
             bound_framebuffer: 0,
 

@@ -24,19 +24,29 @@ pub fn block(target: u32, format: u32) -> Option<Block> {
     Some(Block { side: 4, bytes })
 }
 
-/// Compressed formats programs can use, as bits of a set.
+/// Formats of textures that only the graphics card holds, as bits of a set.
 pub const BC1_RGB: u32 = 1 << 0;
 pub const BC1: u32 = 1 << 1;
 pub const BC3: u32 = 1 << 2;
 pub const BC5: u32 = 1 << 3;
 pub const BC7: u32 = 1 << 4;
+/// Four bytes for each texel. In a set it stands for texture arrays.
+pub const RGBA8: u32 = 1 << 5;
 
-/// Bytes of a block of 4 x 4 texels, `None` if this is not one format.
-pub fn compressed_bytes(kind: u32) -> Option<u32> {
+/// How such a texture is stored, `None` if this is not one format.
+pub fn stored_block(kind: u32) -> Option<Block> {
     match kind {
-        BC1_RGB | BC1 => Some(8),
-        BC3 | BC5 | BC7 => Some(16),
+        BC1_RGB | BC1 => Some(Block { side: 4, bytes: 8 }),
+        BC3 | BC5 | BC7 => Some(Block { side: 4, bytes: 16 }),
+        RGBA8 => Some(Block { side: 1, bytes: 4 }),
         _ => None,
+    }
+}
+
+impl Block {
+    /// Bytes of one layer of this size.
+    pub fn layer_bytes(&self, w: u32, h: u32) -> u64 {
+        w.div_ceil(self.side) as u64 * h.div_ceil(self.side) as u64 * self.bytes as u64
     }
 }
 

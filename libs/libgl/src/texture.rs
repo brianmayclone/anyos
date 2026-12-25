@@ -31,8 +31,10 @@ pub struct GlTexture {
     pub half_float: bool,
     /// Attached to a framebuffer, so the driver holds the pixels.
     pub rendered: bool,
-    /// Resource of a compressed texture. Its pixels are only on the card.
-    pub compressed: u32,
+    /// Resource of a texture whose pixels are only on the card.
+    pub stored: u32,
+    /// Layers of a texture array, 0 for a plain texture.
+    pub layers: u32,
     /// Smallest level a graphics driver uses.
     pub max_level: usize,
 }
@@ -154,7 +156,8 @@ impl GlTexture {
             mip_count: 0,
             half_float: false,
             rendered: false,
-            compressed: 0,
+            stored: 0,
+            layers: 0,
             max_level: MAX_MIP_LEVELS - 1,
         }
     }
@@ -442,7 +445,8 @@ impl TextureStore {
             tex.width = width;
             tex.height = height;
             tex.internal_format = format;
-            tex.compressed = 0;
+            tex.stored = 0;
+            tex.layers = 0;
             tex.mip_count = if width > 0 && height > 0 { 1 } else { 0 };
             let npixels = (width * height) as usize;
             tex.data = vec![0u32; npixels];

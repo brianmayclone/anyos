@@ -15,7 +15,7 @@ extern crate alloc;
 #[path = "../../../../libs/libgpu/src/abi.rs"]
 mod abi;
 mod compose;
-mod compressed;
+mod stored;
 mod targets;
 mod paths;
 mod render_textures;
