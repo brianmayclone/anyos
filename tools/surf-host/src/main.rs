@@ -1156,7 +1156,11 @@ fn render_iframe_snapshot(
         ImageBackend::Host => |data: &[u8]| decode_svg(data, ImageBackend::Host),
         ImageBackend::Anyos => |data: &[u8]| decode_svg(data, ImageBackend::Anyos),
     };
-    frame.set_frame_svg_renderer(frame_svg_markup, decode);
+    let embedded = match image_backend {
+        ImageBackend::Host => |source: &str| decode_image_scaled(&decode_data_uri(source)?, None, None, ImageBackend::Host),
+        ImageBackend::Anyos => |source: &str| decode_image_scaled(&decode_data_uri(source)?, None, None, ImageBackend::Anyos),
+    };
+    frame.set_frame_image_renderers(frame_svg_markup, decode, Some(embedded));
     if live::enabled() {
         frame.js_runtime().set_xhr_worker(|job| {
             std::thread::spawn(move || job.run());
