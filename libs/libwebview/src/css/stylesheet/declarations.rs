@@ -18,6 +18,9 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
     }
     let lower = to_ascii_lower(raw.trim());
     let wide = matches!(lower.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer");
+    if name.eq_ignore_ascii_case("font-family") && !families::valid(raw) {
+        return;
+    }
     let mut push = |property: Property, value: &str| {
         decls.push(Declaration { property, value: CssValue::Keyword(String::from(value)), important });
     };

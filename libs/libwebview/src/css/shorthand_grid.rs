@@ -213,7 +213,7 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
         line_height = parts.next().unwrap_or("normal");
     }
     let family = parts.collect::<Vec<_>>().join(" ");
-    if family.is_empty() {
+    if !families::valid(&family) {
         return Vec::new();
     }
     longhand(Property::FontStyle, style);
