@@ -376,6 +376,8 @@ pub fn run_once() -> u32 {
                                 dismiss_popup(st);
                             }
                         }
+                        // Alt+F4 while a list is open closes the list.
+                        compositor::EVT_WINDOW_CLOSE => dismiss_popup(st),
                         compositor::EVT_KEY_DOWN => {
                             let keycode = ev[2];
                             if keycode == control::KEY_ESCAPE {
