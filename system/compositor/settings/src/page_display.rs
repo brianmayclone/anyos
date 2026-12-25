@@ -176,7 +176,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
 
             let name = &names[index];
             let path = format!("{}/{}", WALLPAPER_DIR, name);
-            let display = name.rfind('.').map(|i| &name[..i]).unwrap_or(name);
+            let display = wallpaper_title(name);
 
             // Load and decode one thumbnail
             let thumbnail = if can_decode {
@@ -203,6 +203,8 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
             let canvas = ui::Canvas::new(THUMB_W, THUMB_H);
             canvas.set_position(4, 4);
             canvas.set_size(THUMB_W, THUMB_H);
+            let (width, height) = thumb_pixels();
+            canvas.set_pixel_size(width, height);
 
             if !thumbnail.is_empty() {
                 canvas.copy_pixels_from(&thumbnail);
@@ -639,6 +641,20 @@ fn read_current_style_name() -> String {
 
 // ── Wallpaper scanning ──────────────────────────────────────────────────────
 
+/// Our own pictures have a name in the language of the user.
+fn wallpaper_title(file: &str) -> &str {
+    match file.rfind('.').map_or(file, |dot| &file[..dot]) {
+        "bridge" => i18n::t("Bridge"),
+        "default" => i18n::t("Balloons"),
+        "mountains" => i18n::t("Mountains"),
+        "night" => i18n::t("Night"),
+        "setup" => i18n::t("Twilight"),
+        "village" => i18n::t("Village"),
+        "waves" => i18n::t("Waves"),
+        other => other,
+    }
+}
+
 /// Fast directory scan — returns sorted file names only, no image decode.
 fn scan_wallpaper_names() -> Vec<String> {
     let mut names = Vec::new();
@@ -671,6 +687,12 @@ fn scan_wallpaper_names() -> Vec<String> {
 
     names.sort_unstable();
     names
+}
+
+/// A preview in pixels of the screen.
+fn thumb_pixels() -> (u32, u32) {
+    let scale = ui::theme::get_scale_factor();
+    (ui::dpi::scale_size(THUMB_W, scale), ui::dpi::scale_size(THUMB_H, scale))
 }
 
 fn load_thumbnail(
@@ -737,15 +759,16 @@ fn load_thumbnail(
         return Vec::new();
     }
 
-    let thumb_count = (THUMB_W * THUMB_H) as usize;
+    let (width, height) = thumb_pixels();
+    let thumb_count = (width * height) as usize;
     let mut thumb = vec![0u32; thumb_count];
     if libimage_client::scale_image(
         &pixel_buf[..pixel_count],
         info.width,
         info.height,
         &mut thumb,
-        THUMB_W,
-        THUMB_H,
+        width,
+        height,
         libimage_client::MODE_COVER,
     ) {
         thumb

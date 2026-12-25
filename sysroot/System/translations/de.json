@@ -7053,5 +7053,12 @@
   "Projects for Android cannot be built here yet.": "Android-Projekte lassen sich hier noch nicht bauen.",
   "Ln {}": "Zeile {}",
   "Debugger": "Debugger",
-  "Assembly": "Assembler"
+  "Assembly": "Assembler",
+  "Bridge": "Brücke",
+  "Balloons": "Ballons",
+  "Mountains": "Berge",
+  "Night": "Nacht",
+  "Twilight": "Dämmerung",
+  "Village": "Dorf",
+  "Waves": "Wellen"
 }

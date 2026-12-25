@@ -2923,5 +2923,12 @@
   "Projects for Android cannot be built here yet.": "I progetti Android non si possono ancora compilare qui.",
   "Ln {}": "Riga {}",
   "Debugger": "Debugger",
-  "Assembly": "Assembler"
+  "Assembly": "Assembler",
+  "Bridge": "Ponte",
+  "Balloons": "Mongolfiere",
+  "Mountains": "Montagne",
+  "Night": "Notte",
+  "Twilight": "Crepuscolo",
+  "Village": "Villaggio",
+  "Waves": "Onde"
 }
