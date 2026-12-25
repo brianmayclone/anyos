@@ -1575,8 +1575,8 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
         }
         if !matches!(tag.as_str(), "TITLE" | "TEXTAREA") {
             let context = crate::dom::Tag::from_str(&tag.to_ascii_lowercase());
-            let fragment = components::parse_within(vm, &value.to_js_string(), context);
-            return el_replace_children(vm, &[fragment]);
+            let nodes = components::parse_nodes(vm, &value.to_js_string(), context);
+            return el_replace_children(vm, &nodes);
         }
     }
     if name == "outerHTML" {
@@ -4552,8 +4552,14 @@ fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     js_replace_children(vm, &parent, &expanded);
     slots::children_changed(vm, &parent);
+    let address = |node: &JsValue| match node {
+        JsValue::Object(node) => alloc::rc::Rc::as_ptr(node) as usize,
+        _ => 0,
+    };
+    let mut kept: Vec<usize> = expanded.iter().map(address).collect();
+    kept.sort_unstable();
     for child in &before {
-        if !expanded.iter().any(|node| node.strict_eq(child)) {
+        if kept.binary_search(&address(child)).is_err() {
             components::removed(vm, child);
         }
     }
