@@ -6902,5 +6902,6 @@
   "Other rows depend on this one": "Andere Zeilen hängen von dieser ab",
   "Changes to a database are saved at once": "Änderungen an Datenbanken werden sofort gespeichert",
   "There is nothing to save here": "Hier gibt es nichts zu speichern",
-  "Open until COMMIT or ROLLBACK": "Offen bis COMMIT oder ROLLBACK"
+  "Open until COMMIT or ROLLBACK": "Offen bis COMMIT oder ROLLBACK",
+  "Waiting for the internet connection": "Warte auf die Internetverbindung"
 }

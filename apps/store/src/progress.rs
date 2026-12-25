@@ -69,6 +69,25 @@ pub fn read() -> Option<u32> {
     (value > 0).then_some(value)
 }
 
+/// Tells since when the progress stands still.
+#[derive(Default)]
+pub struct Stall {
+    percent: Option<u32>,
+    since: u32,
+}
+
+impl Stall {
+    const LONG_MS: u32 = 5000;
+
+    /// True if nothing has moved for a while.
+    pub fn check(&mut self, percent: Option<u32>, now: u32) -> bool {
+        if self.percent != percent || self.since == 0 {
+            *self = Self { percent, since: now.max(1) };
+        }
+        now.wrapping_sub(self.since) >= Self::LONG_MS
+    }
+}
+
 pub extern "C" fn download(done: u32, total: u32, _: u64) {
     publish(Phase::Download, done, total);
 }
@@ -185,4 +204,15 @@ fn catalog_accepts_split_records_without_updating_installation() {
     decoder.records(b"age data\nAXE-PROGRESS 105 invalid\nAXE-PROGRESS 92 Updating Android catalog\n",
                     |r| samples.push(r));
     assert_eq!(samples, [(Phase::Android, 31, 100), (Phase::Android, 92, 100)]);
+}
+
+#[cfg(test)]
+#[test]
+fn a_standstill_ends_with_the_next_percent() {
+    let mut stall = Stall::default();
+    assert!(!stall.check(Some(75), 90_000));
+    assert!(!stall.check(Some(75), 94_000));
+    assert!(stall.check(Some(75), 95_000));
+    assert!(!stall.check(Some(76), 95_100));
+    assert!(!stall.check(None, 200_000));
 }

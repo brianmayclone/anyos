@@ -2840,5 +2840,6 @@
   "Other rows depend on this one": "D'autres lignes dépendent de celle-ci",
   "Changes to a database are saved at once": "Les modifications d'une base sont enregistrées immédiatement",
   "There is nothing to save here": "Il n'y a rien à enregistrer ici",
-  "Open until COMMIT or ROLLBACK": "En attente de COMMIT ou ROLLBACK"
+  "Open until COMMIT or ROLLBACK": "En attente de COMMIT ou ROLLBACK",
+  "Waiting for the internet connection": "En attente de la connexion Internet"
 }

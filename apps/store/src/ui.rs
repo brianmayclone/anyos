@@ -515,7 +515,10 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     let header = if discover {
         t("Editor’s picks").into()
     } else if state.tab == crate::ANDROID {
-        format!("Android  ·  {} {}", rows.len(), t(if rows.len() == 1 { "app" } else { "apps" }))
+        match rows.len() {
+            1 => format!("Android  ·  {}", t("1 app")),
+            n => format!("Android  ·  {n} {}", t("apps")),
+        }
     } else if rows.len() == 1 {
         t("1 app").into()
     } else {

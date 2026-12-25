@@ -76,6 +76,7 @@ struct AppState {
     details: anyui::Button,
     progress: anyui::ProgressBar,
     dock_progress: dock::Progress,
+    stall: progress::Stall,
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
@@ -519,7 +520,13 @@ fn show_progress(state: &mut AppState) {
     if task != state.dock_progress && dock::set_progress(0, task) {
         state.dock_progress = task;
     }
-    let phase = if lxe::setting_up() {
+    // The installers try again for minutes when the connection breaks.
+    let waiting = state.stall.check(percent, anyos_std::sys::uptime_ms())
+        && !state.removing
+        && !anyos_std::net::adapters().iter().any(|a| a.enabled && a.link);
+    let phase = if waiting {
+        "Waiting for the internet connection"
+    } else if lxe::setting_up() {
         "Installing LXE"
     } else if state.removing {
         "Removing"
@@ -868,6 +875,7 @@ fn main() {
             opening: Vec::new(),
             install: None,
             dock_progress: dock::Progress::Hidden,
+            stall: progress::Stall::default(),
             installing: String::new(),
             active: None,
             rings: core::cell::RefCell::new(Vec::new()),

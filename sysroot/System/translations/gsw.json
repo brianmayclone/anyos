@@ -2835,5 +2835,6 @@
   "Other rows depend on this one": "Anderi Zile hanged vo dere ab",
   "Changes to a database are saved at once": "Änderige a Datebanke wärde sofort gspicheret",
   "There is nothing to save here": "Da git's nüt z spichere",
-  "Open until COMMIT or ROLLBACK": "Offe bis COMMIT oder ROLLBACK"
+  "Open until COMMIT or ROLLBACK": "Offe bis COMMIT oder ROLLBACK",
+  "Waiting for the internet connection": "Warte uf d Internetverbindig"
 }
