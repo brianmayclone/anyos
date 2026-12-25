@@ -98,6 +98,7 @@ Without a window, for tests:
 |------|-------|
 | Window, download, drivers and ISO file on Linux, Windows and macOS | Tested |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
+| The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |
 | Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
 | Added drivers with real devices | Mostly not tested, see *Details* in the program |
 
@@ -105,4 +106,6 @@ Without a window, for tests:
 
 - The program is not signed, and not notarized by Apple. Windows and macOS warn
   at the first start.
+- In anyOS, Device Manager does not offer to remove an added driver yet, and
+  updates do not look for newer versions of it. The driver itself works.
 - Screen readers cannot read the window yet. It can be used with the keyboard.
