@@ -2,6 +2,10 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+- **Forger:** storms break badly supported parts of buildings, rivers rise after heavy rain, and snow lies on roofs until it melts and slides off. Distant trees no longer fall through the picture. With a 3D graphics card blocks can be drawn up to 500 m away. All players of a network game need the same version.
+
 ## 0.5.5768 (2026-12-25)
 
 LXE (Linux) and WXE (Windows) are beta. AXE (Android) and MXE (macOS) are alpha.
