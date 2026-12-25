@@ -859,3 +859,45 @@ fn mat3_products_preserve_the_column_layout_in_a_local_matrix() {
     ];
     assert_eq!(pixel(&p, &matrices), [12., 24., 1., 1.]);
 }
+
+#[path = "../../apps/forger/src/render/gpu_shaders.rs"]
+mod forger_gpu;
+
+/// Where a corner of a distant tree is drawn for a viewer this far away.
+fn tree_corner(p: &ir::Program, away: f32, hole: f32) -> [f32; 4] {
+    let mut uniforms = Vec::new();
+    for u in &p.uniforms {
+        match u.name.as_str() {
+            "uMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
+            "uEye" => uniforms.push([100.0 - away, 70.0, 200.0, 0.0]),
+            "uReach" => uniforms.push([hole, 380.0, 0.0, 0.0]),
+            _ => uniforms.push([0.0; 4]),
+        }
+    }
+    let inputs: Vec<[f32; 4]> = p
+        .attributes
+        .iter()
+        .map(|a| if a.name == "aRoot" { [2.0, 1.0, 0.0, 0.5] } else { [102.0, 80.0, 201.0, 1.0] })
+        .collect();
+    let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
+    exec.execute(p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+    exec.position
+}
+
+/// Whoever walks through a wood must not see any tree move.
+#[test]
+fn distant_trees_vanish_without_falling() {
+    let p = compile(forger_gpu::VS_GROVE, GL_VERTEX_SHADER).unwrap();
+    for hole in [24.0, 60.0, 110.0] {
+        let mut moving = 0;
+        for i in 0..4000 {
+            // Two centimetres a step, slower than anybody walks.
+            let y = tree_corner(&p, hole + 40.0 - i as f32 * 0.02, hole)[1];
+            assert!(y <= 80.001);
+            moving += (y < 79.99 && y > -100.0) as i32;
+        }
+        assert!(moving <= 1, "seen falling in {moving} places at {hole}");
+        assert!((tree_corner(&p, hole + 1.0, hole)[1] - 80.0).abs() < 0.001);
+        assert!(tree_corner(&p, hole - 1.0, hole)[1] < -300.0);
+    }
+}

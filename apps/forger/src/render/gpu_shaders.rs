@@ -824,12 +824,13 @@ void main() {
 }
 ";
 
-/// The land beyond the blocks, see `far.rs`.
-/// Place of a tree or building: below the ground where the real blocks are.
-macro_rules! sink {
+// The land beyond the blocks, see `far.rs`.
+
+/// A tree or a building whose real one is there. It is gone from one picture
+/// to the next: whatever sinks slowly falls through the sight of a walker.
+macro_rules! vanish {
     ($place:literal) => {
-        concat!("    place.y -= clamp((uReach.x - length(", $place, " - uEye.xz)) * 0.1, 0.0, 1.0) * 90.0;
-")
+        concat!("clamp((uReach.x - length(", $place, " - uEye.xz)) * 40.0, 0.0, 1.0) * 500.0")
     };
 }
 
@@ -853,7 +854,11 @@ void main() {
     float wood = aTint.w > 0.45 && aTint.w < 0.55 ? 1.0 : 0.0;
     float single = wood * clamp((uReach.y - length(place.xz - uEye.xz)) * 0.02, 0.0, 1.0);
     place.y -= single * 5.5;
-", sink!("middle"), "    gl_Position = uMVP * vec4(place, 1.0);
+    float gone = ", vanish!("middle"), ";
+    // The ground goes below the real one step by step.
+    float below = clamp((uReach.x - length(place.xz - uEye.xz)) * 0.1, 0.0, 1.0) * 90.0;
+    place.y -= mix(below, gone, built);
+    gl_Position = uMVP * vec4(place, 1.0);
     vWorld = place;
     vNormal = aNormal;
     vTint = vec4(mix(aTint.rgb, aGround, single), aTint.w * (1.0 - single));
@@ -950,7 +955,8 @@ void main() {
     float distance = length(root - uEye.xz);
     // They grow out of the ground where the raised wood ends.
     place.y -= (1.0 - clamp((uReach.y - distance) * 0.02, 0.0, 1.0)) * 11.0;
-", sink!("root"), "    gl_Position = uMVP * vec4(place, 1.0);
+    place.y -= ", vanish!("root"), ";
+    gl_Position = uMVP * vec4(place, 1.0);
     vWorld = place;
     vNormal = vec3(aRoot.x, 0.25 + aRoot.w * 1.6, aRoot.y);
     vStuff = vec3(aRoot.z, aRoot.w, fract(sin(dot(root, vec2(12.9898, 78.233))) * 437.585));
