@@ -59,7 +59,7 @@ void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
 static BOOL check_due, opening;
 static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { send_menu(NO); } }
 static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { if (!redraw) return; redraw = NO; if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.
@@ -85,6 +85,7 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 - (void)_validate;
 @end
 @interface NSApplication () { @public __weak id _delegate; NSMenu *_menu, *_windowsMenu, *_services, *_help, *_dock; NSWindow *_modal; NSEvent *_current; BOOL _running, _ready, _active, _ending; NSModalResponse _code; NSApplicationActivationPolicy _policy; NSMutableArray *_shown; }
+- (void)_modalFirst;
 @end
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
@@ -155,6 +156,16 @@ struct _NSModalSession { NSWindow *window, *before; NSModalResponse code; struct
 // A window that has the keyboard already, as Qt shows it first: it belongs to the
 // modal window before it or to the front window of the program.
 static NSWindow *owner_of(NSWindow *w, NSWindow *before) { if (before && before != w && [before isVisible]) return before; for (NSWindow *o in open_windows()) if (o != w && [o isVisible] && ![o isKindOfClass:[NSPanel class]]) return o; return nil; }
+// A document that opens meanwhile must not cover the modal window: nobody could
+// answer it any more. It waits below, as the windows from before do.
+- (void)_modalFirst {
+  if (!_modal || ![_modal isVisible] || !_modal->_exists) return;
+  for (NSWindow *w in open_windows()) {
+    if (w == _modal) return;
+    if (![w isVisible] || !w->_exists || !([w styleMask] & NSWindowStyleMaskTitled) || [w level] > 0 || [w worksWhenModal] || w->_parent || [w isKindOfClass:[NSPanel class]]) continue;
+    display_words(MESSAGE_MODAL, (uint32_t)[_modal windowNumber], 1, (int)[w windowNumber]); [_modal makeKeyAndOrderFront:nil]; return;
+  }
+}
 - (NSModalSession)beginModalSessionForWindow:(NSWindow *)w { NSModalSession m = malloc(sizeof *m); *m = (struct _NSModalSession){[w retain], _modal, _code, sessions}; sessions = m; _modal = w; _code = NSModalResponseContinue; if (![w isVisible]) [w center]; NSWindow *owner = [self keyWindow]; if (!owner || owner == w) owner = owner_of(w, m->before); [w makeKeyAndOrderFront:nil]; if (owner && owner != w && owner->_exists && w->_exists) display_words(MESSAGE_MODAL, (uint32_t)[w windowNumber], 1, (int)[owner windowNumber]); return m; }
 - (NSModalResponse)runModalSession:(NSModalSession)m { if (!m || _modal != m->window) return NSModalResponseAbort; BOOL outer = modal_loop; modal_loop = YES; while (_code == NSModalResponseContinue) @autoreleasepool { NSEvent *e = [self nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSModalPanelRunLoopMode dequeue:YES]; if (!e) break; [self sendEvent:e]; } modal_loop = outer; return _code; }
 - (void)endModalSession:(NSModalSession)m { if (!m) return; if (_modal == m->window) { _modal = m->before; _code = m->code; } else for (struct _NSModalSession *n = sessions; n; n = n->next) if (n->before == m->window) { n->before = m->before; n->code = m->code; break; } for (struct _NSModalSession **n = &sessions; *n; n = &(*n)->next) if (*n == m) { *n = m->next; break; } [m->window release]; free(m); }

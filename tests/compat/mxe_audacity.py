@@ -9,20 +9,35 @@ import subprocess
 import sys
 import tempfile
 
+# More clicks than the welcome window has pages: a busy computer loses some of them.
+# When the window is gone, they meet an empty project. The new project opens while
+# the welcome window is still there and must not cover it.
 STEPS = r"""
-wait 28
-click 713 594
-wait 1.2
-click 713 594
-wait 1.2
-click 713 594
-wait 1.2
-click 713 594
-wait 1.2
-click 583 594
-wait 3
+wait 45
+click 713 620
+wait 2
 key ctrl-n
-wait 10
+wait 14
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 713 620
+wait 2
+click 583 620
+wait 2
+click 583 620
+wait 3
 click 390 12
 wait 2
 click 440 44

@@ -4785,7 +4785,8 @@ pub extern "C" fn anyui_set_modal(modal_id: ControlId, owner_id: ControlId) {
         // A shortcut can open the modal before its modifier key-up reaches
         // the owner. Blocked owners discard input, including that release.
         st.tracked_modifiers = 0;
-        // Push onto modal stack
+        // A dialog can move to another owner, it still counts once.
+        st.modal_stack.retain(|e| e.modal_win_id != modal_id);
         st.modal_stack.push(ModalEntry {
             modal_win_id: modal_id,
             owner_win_id: owner_id,
