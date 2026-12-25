@@ -570,6 +570,14 @@ fn build_graphics() {
         "typeinfo",
         "apartment",
         "winrt",
+        "winrt/object",
+        "winrt/async",
+        "winrt/text",
+        "winrt/streams",
+        "winrt/headers",
+        "winrt/content",
+        "winrt/message",
+        "winrt/client",
         "ro_metadata",
         "lsa",
         "url_cache",
@@ -654,7 +662,7 @@ fn build_graphics() {
             | "xml_parser" | "xml_edit" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "ndr_register" | "user_marshal" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "data_protection" | "protected_memory" | "account_admin" | "xml_dom" | "automation" | "automation64" | "automation_strings64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "legacy_files64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" | "msvcrt64" | "fibers64" | "input64" | "audio64" | "wer" | "scrollbar" | "sax" | "sax_attributes" | "sax_reader" | "sax_writer" | "crt_checked64" | "system_calls64" | "file_security" | "shell_calls64" | "ole_clipboard64" | "gdi_more64" | "gradient_fill64" | "input_context64" | "uia_events64" | "dde64" | "theme_calls64" | "image_list64" | "ole_values64" | "dispatch_rpc" | "system_proxy" | "service_provider_rpc" | "crt_printf" | "typelib_format" | "typelib_info" | "typelib_library" | "typelib_register" | "typelib_invoke" | "typelib_record" | "resource_write" => {
                 format!("win32/{source}.c")
             }
-            name if name.starts_with("storage/") => format!("win32/{source}.c"),
+            name if name.starts_with("storage/") || name.starts_with("winrt/") => format!("win32/{source}.c"),
             _ => format!("{source}.c"),
         };
         let obj = format!("{}.obj", source.replace('/', "_"));

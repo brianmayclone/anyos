@@ -350,8 +350,13 @@ static u32 __stdcall trust(Object *o, u32 *out) {
     return 0;
 }
 #include "stage_options.h"
+#ifdef _WIN64
+u32 rt_web_activation(const u16 *, u32, const void *, void **); // win32/winrt/client.h
+#endif
 u32 wxe_package_activation(const u16 *name, u32 length, const void *which, void **out) {
 #ifdef _WIN64
+    u32 web = rt_web_activation(name, length, which, out);
+    if (web != UNREGISTERED) return web;
     if (length == sizeof metadata_name / 2 - 1) {
         for (u32 j = 0; j < length; j++)
             if (name[j] != metadata_name[j]) return UNREGISTERED;
