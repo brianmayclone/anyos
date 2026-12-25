@@ -2662,7 +2662,7 @@
   "{} to {}": "{} au {}",
   "Your decision could not be saved. The server stays blocked.": "Votre décision n’a pas pu être enregistrée. Le serveur reste bloqué.",
   "anyOS checks the identity of every server. Here you see your exceptions.": "anyOS vérifie l’identité de chaque serveur. Voici vos exceptions.",
-  "anyOS cannot verify that this is really \u201c{}\u201d.": "anyOS ne peut pas vérifier qu’il s’agit bien de « {} ».",
+  "anyOS cannot verify that this is really \u201c{}\u201d.": "L’identité de « {} » n’est pas confirmée.",
   "The certificate of this server expired on {}.": "Le certificat de ce serveur a expiré le {}.",
   "The certificate of this server is not valid until {}. Check whether the date of this computer is right.": "Le certificat de ce serveur n’est valable qu’à partir du {}. Vérifiez la date de cet ordinateur.",
   "Always trust this server": "Toujours approuver ce serveur",

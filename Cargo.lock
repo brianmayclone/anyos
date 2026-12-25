@@ -648,6 +648,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "certdialog"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libkeyring",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3378,6 +3388,7 @@ dependencies = [
  "libdisplay_client",
  "libimage_client",
  "libkeyring",
+ "libtls",
 ]
 
 [[package]]
