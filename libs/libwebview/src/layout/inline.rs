@@ -250,7 +250,7 @@ struct InlineBox {
     empty: bool,
 }
 
-struct TextMeasureCache {
+pub(super) struct TextMeasureCache {
     /// Inline boxes of the current formatting context, outermost first.
     boxes: Vec<InlineBox>,
     /// Fragments that belong to the one after or before them.
@@ -263,7 +263,12 @@ struct TextMeasureCache {
 }
 
 impl TextMeasureCache {
-    fn acquire() -> Self {
+    /// Another one below has the remembered sizes.
+    pub(super) fn is_nested(&self) -> bool {
+        self.nested
+    }
+
+    pub(super) fn acquire() -> Self {
         let generation = crate::font_generation();
         let taken = PERSISTENT_MEASURE.replace(Some(PersistentMeasure {
             generation,
@@ -298,7 +303,7 @@ impl TextMeasureCache {
         (width, height)
     }
 
-    fn measure_fine(
+    pub(super) fn measure_fine(
         &mut self,
         text: &str,
         font_size: FontSize,

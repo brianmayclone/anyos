@@ -3853,8 +3853,16 @@ fn min_content_width(
                 .map(|c| measure_text(c.encode_utf8(&mut glyph), fs, custom_font_id, bold, italic).0)
                 .max().unwrap_or(0);
         }
+        // The lines of a long text measure the same words.
+        let mut known = (text.len() > 48).then(inline::TextMeasureCache::acquire).filter(|cache| !cache.is_nested());
         for word in shown_text(text, st).split_ascii_whitespace().flat_map(breaks::parts) {
-            let (w, _) = measure_text_fine(word, fs, custom_font_id, bold, italic);
+            let w = match &mut known {
+                Some(known) => {
+                    let (whole, _, rest) = known.measure_fine(word, fs, custom_font_id, bold, italic);
+                    whole * FINE + rest
+                }
+                None => measure_text_fine(word, fs, custom_font_id, bold, italic).0,
+            };
             let w = whole_pixels(w + letter_spacing_fine(st.letter_spacing, word));
             if w > max_w {
                 max_w = w;
