@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Overlapped WSASend, WSARecv, WSASendTo and WSARecvFrom for PE32+. A request
+// Overlapped WSASend, WSARecv, WSASendTo, WSARecvFrom and ConnectEx for PE32+. A request
 // that can finish at once does so in the call. The others wait in one list that
 // a worker serves in the order they were made; it exists while there are any.
 typedef struct Transfer {
@@ -9,7 +9,7 @@ typedef struct Transfer {
     void *address;
     int *address_size, target_size;
     unsigned *flags_out;
-    unsigned write, flags, done, count;
+    unsigned connecting, write, flags, done, count;
     uint8_t target[28];
     WsaBuffer buffers[];
 } Transfer;
@@ -17,15 +17,26 @@ static Transfer *transfers;
 static int transfer_running;
 static unsigned transfer_news;
 
-static unsigned transfer_status(unsigned error) {
-    return !error ? 0 : error == 995 ? 0xc0000120 : error == 10054 ? 0xc000020d : error == 10053 ? 0xc0000241 : 0xc0000001;
+// A socket error, the status of the request and the error of its packet.
+static const struct { unsigned socket, status, file; } transfer_errors[] = {
+    {995, 0xc0000120, 995}, {10054, 0xc000020d, 64}, {10053, 0xc0000241, 1236}, {10060, 0xc00000b5, 121},
+    {10061, 0xc0000236, 1225}, {10051, 0xc000023c, 1231}, {10065, 0xc000023d, 1232},
+};
+enum { TRANSFER_ERRORS = sizeof transfer_errors / sizeof *transfer_errors };
+static unsigned transfer_status(unsigned error, unsigned *file) {
+    *file = error;
+    if (!error) return 0;
+    for (unsigned i = 0; i < TRANSFER_ERRORS; ++i)
+        if (transfer_errors[i].socket == error) return *file = transfer_errors[i].file, transfer_errors[i].status;
+    return 0xc0000001;
 }
 // Called with the accept lock held. The program may free its storage as soon as
 // the event or the packet arrives, so the status goes first.
 static void transfer_finish(Transfer *t, unsigned error) {
     uintptr_t *ov = t->ov, tag = ov[3];
+    unsigned file_error, status = transfer_status(error, &file_error);
     ov[1] = t->done;
-    __atomic_store_n(ov, transfer_status(error), __ATOMIC_RELEASE);
+    __atomic_store_n(ov, status, __ATOMIC_RELEASE);
     if (t->port && !(tag & 1)) {
         typedef int (*Post)(Socket, unsigned, Socket, uintptr_t, unsigned);
         static Post post;
@@ -34,7 +45,6 @@ static void transfer_finish(Transfer *t, unsigned error) {
             post = module ? (Post)GetProcAddress(module, "WxeSocketPacket") : NULL;
         }
         // Completion ports report the errors of files.
-        unsigned file_error = error == 10054 ? 64 : error == 10053 ? 1236 : error;
         if (post) post(t->port, t->done, t->key, (uintptr_t)ov, file_error);
     }
     if (tag & ~(uintptr_t)1) SetEvent(tag & ~(uintptr_t)1);
@@ -48,6 +58,12 @@ static unsigned transfer_try(Transfer *t) {
     int ready = transfer_ready(t->h, t->write ? 4 : 1);
     if (ready < 0) return GetLastError();
     if (!ready) return 10035;
+    if (t->connecting) {
+        int error = 0, size = sizeof error;
+        if (getsockopt(t->h, 0xffff, 0x1007, &error, &size)) return GetLastError();
+        if (error) return (unsigned)error;
+        t->connecting = 0;
+    }
     if (!t->write) {
         unsigned flags = t->flags;
         if (gather(t->h, t->buffers, t->count, &t->done, &flags, t->address, t->address_size, NULL, 0)) return GetLastError();
@@ -118,6 +134,28 @@ int WxeCancelSocket(Socket h, const uintptr_t *ov) {
     leave_accept();
     return found;
 }
+// Lets a request wait. Called with the accept lock held, which it releases.
+static int transfer_wait(Transfer *t) {
+    uintptr_t *ov = t->ov;
+    if (!transfer_running) {
+        uintptr_t thread = CreateThread(NULL, 0, transfer_worker, NULL, 0, NULL);
+        if (!thread) {
+            leave_accept();
+            HeapFree(GetProcessHeap(), 0, t);
+            return 0;
+        }
+        CloseHandle(thread);
+        transfer_running = 1;
+    }
+    ov[1] = 0;
+    __atomic_store_n(ov, 0x103, __ATOMIC_RELEASE);
+    Transfer **end = &transfers;
+    while (*end) end = &(*end)->next;
+    *end = t;
+    transfer_news = 1;
+    leave_accept();
+    return 1;
+}
 static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, void *address, int *size,
                     uintptr_t *ov, void *routine, int write) {
     if (routine) return socket_error(10045);
@@ -160,24 +198,30 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
         if (done) *done = total;
         return complete_io(h, ov, total) ? 0 : -1;
     }
-    if (!transfer_running) {
-        uintptr_t thread = CreateThread(NULL, 0, transfer_worker, NULL, 0, NULL);
-        if (!thread) {
-            leave_accept();
-            HeapFree(GetProcessHeap(), 0, t);
-            return socket_error(10055);
-        }
-        CloseHandle(thread);
-        transfer_running = 1;
-    }
-    ov[1] = 0;
-    __atomic_store_n(ov, 0x103, __ATOMIC_RELEASE);
-    Transfer **end = &transfers;
-    while (*end) end = &(*end)->next;
-    *end = t;
-    transfer_news = 1;
-    leave_accept();
+    if (!transfer_wait(t)) return socket_error(10055);
     return socket_error(997); // WSA_IO_PENDING
+}
+
+// ConnectEx on a socket that does not block
+static int transfer_connect(Socket h, const void *addr, int size, const void *data, unsigned count, uintptr_t *ov) {
+    uintptr_t event = ov[3] & ~(uintptr_t)1;
+    if (event && !ResetEvent(event)) return !socket_error(6);
+    Transfer *t = HeapAlloc(GetProcessHeap(), 8, sizeof *t + sizeof(WsaBuffer));
+    if (!t) return !socket_error(10055);
+    enter_endpoints();
+    Endpoint s = endpoints[h & (SOCKET_COUNT - 1)];
+    leave_endpoints();
+    t->h = h, t->port = s.port, t->key = s.key, t->ov = ov;
+    t->write = t->connecting = 1;
+    if (count) t->count = 1, t->buffers[0] = (WsaBuffer){count, (char *)data};
+    if (connect(h, addr, size) && GetLastError() != 10035) {
+        unsigned error = GetLastError();
+        HeapFree(GetProcessHeap(), 0, t);
+        return !socket_error(error);
+    }
+    enter_accept();
+    if (!transfer_wait(t)) return !socket_error(10055);
+    return !socket_error(997); // WSA_IO_PENDING
 }
 
 int WSAGetOverlappedResult(Socket h, uintptr_t *ov, unsigned *bytes, int wait, unsigned *flags) {
@@ -194,5 +238,7 @@ int WSAGetOverlappedResult(Socket h, uintptr_t *ov, unsigned *bytes, int wait, u
     *bytes = (unsigned)ov[1];
     *flags = 0;
     if (!status) return 1;
-    return !socket_error(status == 0xc0000120 ? 995 : status == 0xc000020d ? 10054 : status == 0xc0000241 ? 10053 : 10022);
+    for (unsigned i = 0; i < TRANSFER_ERRORS; ++i)
+        if (transfer_errors[i].status == status) return !socket_error(transfer_errors[i].socket);
+    return !socket_error(10022);
 }

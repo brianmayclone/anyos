@@ -2734,6 +2734,7 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
             linux_socket_fionread(socket_id, a),
         13 if tcp => linux_listen(fd, a),
         16 | 17 if b <= i32::MAX as u64 => linux_recvfrom(fd, a, b, 0, c, d),
+        27 if b <= i32::MAX as u64 => linux_recvfrom(fd, a, b, blocking::MSG_PEEK, c, d),
         18 => {
             if b != 0 { crate::net::poll(); }
             socket_readiness(socket_id, (a & 5) as i16).0 as u64

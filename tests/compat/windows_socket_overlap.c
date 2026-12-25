@@ -29,6 +29,8 @@ typedef struct { U length; void *data; } Buffer;
 typedef struct { H status, bytes; uint64_t offset; H event; } Overlapped;
 API int WSASend(H, const Buffer *, U, U *, U, Overlapped *, void *);
 API int WSARecv(H, Buffer *, U, U *, U *, Overlapped *, void *);
+API int WSAIoctl(H, U, const void *, U, void *, U, U *, void *, void *);
+API int setsockopt(H, int, int, const void *, int);
 API int WSAGetOverlappedResult(H, Overlapped *, U *, int, U *);
 typedef struct { uint16_t family, port; uint8_t ip[4], zero[8]; } Address;
 enum { BIG = 3 << 20 };
@@ -123,5 +125,30 @@ void mainCRTStartup(void) {
     ioctlsocket(c, 0x8004667e, &on);
     expect(WSARecv(c, &x, 1, 0, &flags, &one, 0) == -1 && WSAGetLastError() == 997 && !closesocket(c), 35);
     packet(&one, 995, 36);
+
+    // ConnectEx without waiting, with the first bytes, then a look ahead
+    static const U connect_id[4] = {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c};
+    int (*connect_ex)(H, const void *, int, const void *, U, U *, Overlapped *) = 0;
+    H d = WSASocketW(2, 1, 6, 0, 0, 1);
+    Address any = {.family = 2};
+    expect(!WSAIoctl(d, 0xc8000006, connect_id, 16, &connect_ex, 8, &done, 0, 0) && connect_ex, 37);
+    expect(!ioctlsocket(d, 0x8004667e, &on) && !bind(d, &any, size) && CreateIoCompletionPort(d, port, 77, 0) == port, 38);
+    one = (Overlapped){0};
+    expect(!connect_ex(d, &here, size, "hello", 5, 0, &one) && WSAGetLastError() == 997, 39);
+    expect(packet(&one, 0, 40) == 5 && !setsockopt(d, 0xffff, 0x7010, 0, 0), 41);
+    H waiting = accept(server, 0, 0); // the closed socket c comes first
+    closesocket(waiting);
+    H e = accept(server, 0, 0);
+    expect(recv(e, data, 3, 2) == 3 && recv(e, data, 16, 0) == 5 && data[4] == 'o', 42);
+    closesocket(e);
+    closesocket(d);
+    // Nobody listens there any more.
+    closesocket(server);
+    d = WSASocketW(2, 1, 6, 0, 0, 1);
+    expect(!ioctlsocket(d, 0x8004667e, &on) && !bind(d, &any, size) && CreateIoCompletionPort(d, port, 77, 0) == port, 43);
+    one = (Overlapped){0};
+    expect(!connect_ex(d, &here, size, 0, 0, 0, &one) && WSAGetLastError() == 997, 44);
+    packet(&one, 1225, 45);
+    expect(!WSAGetOverlappedResult(d, &one, &done, 0, &flags) && WSAGetLastError() == 10061, 46);
     ExitProcess(0);
 }

@@ -250,12 +250,24 @@ static int timeout_side(int level, int name) {
     return level == 0xffff && (name == 0x1006 || name == 0x1005) ? name == 0x1005 : -1;
 }
 
+int API getsockopt(Socket h, int level, int name, void *value, int *len);
 int API setsockopt(Socket h, int level, int name, const void *value, int len) {
     if (level == 0xffff && name == ~4) { // SO_EXCLUSIVEADDRUSE
         if (!value || len < 4) return socket_error(WSAEFAULT);
         int enabled;
         __builtin_memcpy(&enabled, value, 4);
         return socket_op(h, 26, 1, !!enabled, 0, 0);
+    }
+    // SO_UPDATE_ACCEPT_CONTEXT and SO_UPDATE_CONNECT_CONTEXT: a socket from
+    // AcceptEx or ConnectEx is complete from the start.
+    if (level == 0xffff && (name == 0x700b || name == 0x7010)) {
+        int error, size = sizeof error;
+        return getsockopt(h, 0xffff, 0x1007, &error, &size);
+    }
+    // SO_LINGER off: closing returns at once and still sends the rest.
+    if (level == 0xffff && name == 0x80) {
+        if (!value || len < 4) return socket_error(WSAEFAULT);
+        return *(const uint16_t *)value ? socket_error(10042) : 0;
     }
     int side = timeout_side(level, name);
     if (side >= 0) {
@@ -388,18 +400,27 @@ static int tcp_endpoint(Socket h) {
     Endpoint s = endpoints[h & (SOCKET_COUNT - 1)];
     leave_endpoints();
     if (!h || h != s.handle) return !socket_error(10038);
-    if (s.kind != STREAM || s.nonblock) return !socket_error(10045);
-    return 1;
+    if (s.kind != STREAM) return !socket_error(10045);
+    return s.nonblock ? 2 : 1;
 }
 
+#ifndef _M_IX86
+static int transfer_connect(Socket, const void *, int, const void *, unsigned, uintptr_t *);
+#endif
 static int API connect_ex(Socket h, const void *addr, int size, const void *data, unsigned count,
                           unsigned *sent, uintptr_t *overlap) {
     if (!overlap || (count && !data)) return !socket_error(WSAEFAULT);
-    if (!tcp_endpoint(h)) return 0;
+    int mode = tcp_endpoint(h);
+    if (!mode) return 0;
     unsigned local[4];
     int length = sizeof(local);
     if (getsockname(h, local, &length)) return 0;
     if (!(local[0] >> 16)) return !socket_error(WSAEINVAL);
+#ifdef _M_IX86
+    if (mode == 2) return !socket_error(10045);
+#else
+    if (mode == 2) return transfer_connect(h, addr, size, data, count, overlap);
+#endif
     if (connect(h, addr, size)) return 0;
     unsigned done = 0;
     while (done < count) {
@@ -413,13 +434,15 @@ static int API connect_ex(Socket h, const void *addr, int size, const void *data
 
 static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsigned reserved) {
     if (reserved || (flags & ~2u)) return !socket_error(WSAEINVAL);
-    if (!tcp_endpoint(h)) return 0;
+    int mode = tcp_endpoint(h);
+    if (!mode) return 0;
     unsigned remote[4];
     int length = sizeof(remote);
     if (getpeername(h, remote, &length)) return 0;
     int replacement = -1;
     if ((flags & 2) && (replacement = inet_call(23, 0, STREAM, TCP, 0, 0)) < 0)
         return 0;
+    if (mode == 2 && replacement >= 0) inet_call(12, replacement, 1, 0, 0, 0);
     // TF_REUSE_SOCKET retains the SOCKET identity but starts with a new
     // unbound TCP endpoint. Otherwise only closesocket remains valid.
     enter_endpoints();
@@ -596,8 +619,9 @@ int API send(Socket h, const void *data, int n, int flags) {
     return sendto(h, data, n, flags, NULL, 0);
 }
 int API recvfrom(Socket h, void *data, int n, int flags, void *addr, int *len) {
-    if (flags) return socket_error(10045);
-    return socket_op(h, 17, (uintptr_t)data, n, (uintptr_t)addr, (uintptr_t)len);
+    enum { PEEK = 2 };
+    if (flags & ~PEEK) return socket_error(10045);
+    return socket_op(h, flags ? 27 : 17, (uintptr_t)data, n, (uintptr_t)addr, (uintptr_t)len);
 }
 int API recv(Socket h, void *data, int n, int flags) {
     return recvfrom(h, data, n, flags, NULL, NULL);

@@ -4,7 +4,7 @@ use super::*;
 use crate::{arch::hal::timer_current_ticks, task::scheduler};
 
 const ECONNRESET: i32 = 104;
-const MSG_PEEK: u64 = 2;
+pub(super) const MSG_PEEK: u64 = 2;
 const MSG_WAITALL: u64 = 0x100;
 /// SO_RCVTIMEO_NEW and SO_SNDTIMEO_NEW, with 64-bit times on both ABIs.
 const NEW_TIMEOUTS: u64 = 66;
