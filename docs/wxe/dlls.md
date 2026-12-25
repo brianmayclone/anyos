@@ -828,3 +828,16 @@ needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Setting any of them
 `wer.dll` accepts reports and discards them; nothing leaves the computer. `cabinet.dll`
 unpacks cabinets through FDI in both widths. WinHTTP answers the calls for proxy settings
 and time formats.
+
+## 32-bit programs: fibers, sound and older names
+
+`win32/fibers.c` and `win32/core_audio.c` serve both widths. Core Audio needs `waveOut`, which
+has no output for 32-bit programs yet. Its class stays unregistered there, so that programs take
+DirectSound. Test: `build-pe-wasapi.sh`, exit code 0 for PE32+ and 3 for PE32.
+
+`msvcrt.dll` offers the older names that libraries packed with UPX ask for. `ws2_32.dll` and
+`wsock32.dll` also answer to numbers, and `WSAAsyncSelect` sends its window messages. Tests:
+`build-pe-msvcrt-names32.sh`, `build-pe-socket-messages.sh`.
+
+Handles that one program copies into another also work between 32-bit and 64-bit programs.
+Test: `build-pe-mixed-handles.sh`.

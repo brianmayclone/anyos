@@ -137,3 +137,21 @@ Opening a local TCP listener alone does not establish a working WebUI.
   a completion port, an IPv4 destination socket and zero initial receive
   bytes. One provider worker services the bounded queue and exits when
   there are no outstanding requests.
+
+## Library and games
+
+Tested on 25 December 2026 with VirtIO graphics rendered by the processor and
+a personal account. Sign-in by QR code, store, library, download and
+installation of a game work.
+
+- A game with the protection of Steam starts through `x86launcher.exe`. The
+  program has to stay at its preferred address when its header does not allow
+  another one. `bash tests/compat/build-pe-fixed-base.sh OUT.exe` builds the
+  probe for that rule.
+- The protection reads the modules and the memory of its own process.
+  `bash tests/compat/build-pe-nt-process32.sh OUT.exe` checks these functions.
+- `Back to the Future: Episode 1` opens its window and then stops inside its
+  sound library. 32-bit programs have no `waveOut` output yet, so the Core
+  Audio class stays unregistered for them.
+- A game that ends while it draws must not stop the desktop. The kernel waits
+  until nobody holds the graphics card before it ends threads.
