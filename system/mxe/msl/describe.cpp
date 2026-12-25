@@ -59,6 +59,49 @@ bool pieces(ASTContext &c, QualType t, uint64_t base, std::vector<Piece> &out, s
 std::string text(ASTContext &c, QualType t) {
   PrintingPolicy p(c.getLangOpts()); p.SuppressTagKeyword = true; p.FullyQualifiedName = true; p.Bool = true; p.PrintCanonicalTypes = true; return TypeName::getFullyQualifiedName(t.getCanonicalType(), c, p, true);
 }
+/// How many elements an array has, metal::array or that of C++. 0 for another type.
+uint64_t several(ASTContext &c, QualType t, QualType &element) {
+  if (auto *a = c.getAsConstantArrayType(t)) { element = a->getElementType(); return a->getZExtSize(); }
+  auto *r = metal(t); if (!r || r->getName() != "array") return 0; auto *s = cast<ClassTemplateSpecializationDecl>(r); element = s->getTemplateArgs()[0].getAsType(); return s->getTemplateArgs()[1].getAsIntegral().getZExtValue();
+}
+bool resource(QualType t) { auto *r = metal(t); return r && (r->getName() == "sampler" || r->getName().starts_with("texture") || r->getName().starts_with("depth")); }
+
+/// Which places of buffers, textures and samplers are taken. What has no number gets the next free one.
+struct Places {
+  std::vector<bool> buffers = std::vector<bool>(31), textures = std::vector<bool>(128), samplers = std::vector<bool>(16);
+  static int next(std::vector<bool> &v, uint64_t n) { for (size_t i = 0; i + n <= v.size(); i++) { bool free = true; for (size_t k = i; k < i + n; k++) free &= !v[k]; if (free) { for (size_t k = i; k < i + n; k++) v[k] = true; return int(i); } } return -1; }
+  void known(ASTContext &c, const Decl &d, QualType t) {
+    QualType in; uint64_t many = several(c, t, in); if (!many) many = 1;
+    for (const Note &n : notes(c, d)) if (n.name == "buffer" || n.name == "texture" || n.name == "sampler") { std::vector<bool> &v = n.name == "buffer" ? buffers : n.name == "texture" ? textures : samplers; unsigned i = 0; if (!n.words.empty() && !StringRef(n.words[0]).getAsInteger(10, i)) for (uint64_t k = i; k < i + many && k < v.size(); k++) v[k] = true; }
+    if (auto *r = t->getAsCXXRecordDecl(); r && !metal(t)) for (const FieldDecl *f : r->fields()) known(c, *f, f->getType());
+  }
+};
+
+/// One argument of an entry function, or a member of a structure that brings several.
+bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &where, Places &places, Parameter &a, std::string &error) {
+  Piece w; label(c, d, w); QualType to = t->isPointerType() ? t->getPointeeType() : t.getNonReferenceType(); auto size = c.getTypeInfoInChars(to->isVoidType() ? c.CharTy : to); a.bytes = uint64_t(size.Width.getQuantity()); a.align = uint64_t(size.Align.getQuantity()); a.type = to.getUnqualifiedType().getAsString(); a.pointer = t->isPointerType();
+  int given = -1; if (!w.words.empty()) StringRef(w.words[0]).getAsInteger(10, given); bool near = llvm::is_contained(w.also, "threadgroup"), direct = t->isPointerType() || t->isReferenceType(); const CXXRecordDecl *own = metal(to.getUnqualifiedType()); QualType in; uint64_t many = several(c, to, in);
+  if (w.what == "threadgroup" || near) { a.form = Form::Group; a.place = std::max(given, 0); if (w.what.empty()) for (const Note &n : notes(c, d)) if (n.name == "threadgroup" && !n.words.empty()) StringRef(n.words[0]).getAsInteger(10, a.place); }
+  else if (own && own->getName() == "sampler") { a.form = Form::Sampler; a.place = given >= 0 ? given : places.next(places.samplers, 1); }
+  else if (own && own->getName().starts_with("texture")) {
+    a.form = Form::Texture; a.place = given >= 0 ? given : places.next(places.textures, 1); auto *s = cast<ClassTemplateSpecializationDecl>(own); Piece k; number(c, s->getTemplateArgs()[0].getAsType(), k); int64_t way = s->getTemplateArgs()[1].getAsIntegral().getExtValue(); static const char *const ways[] = {"sample", "read", "write", "read_write"};
+    a.type = own->getName().str() + "<" + k.type + ", " + ways[way & 3] + ">"; w.what = way == 2 ? "write" : way == 3 ? "read_write" : "sample"; w.words.clear();
+  }
+  else if (many && resource(in)) {
+    bool sampler = metal(in)->getName() == "sampler"; int first = given >= 0 ? given : places.next(sampler ? places.samplers : places.textures, many); if (first < 0) { error = "there is no place left for " + w.name + " of " + where; return false; } a.form = Form::Bundle; uint64_t step = uint64_t(c.getTypeSizeInChars(in).getQuantity());
+    for (uint64_t i = 0; i < many; i++) { Parameter m; if (!argument(c, d, in, where, places, m, error)) return false; m.place = first + int(i); m.offset = i * step; m.pieces[0].name += "." + std::to_string(i); if (m.place > 127) { error = "the argument " + w.name + " has a place that does not exist"; return false; } a.members.push_back(std::move(m)); }
+    return true;
+  }
+  else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); }
+  else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
+  else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }
+  else if (auto *r = to->getAsCXXRecordDecl(); r && !own && w.what.empty()) {
+    a.form = Form::Bundle; const ASTRecordLayout &l = c.getASTRecordLayout(r); for (const CXXBaseSpecifier &b : r->bases()) if (!b.getType()->getAsCXXRecordDecl()->isEmpty()) { error = "the argument " + w.name + " of " + where + " has a type that is derived from another"; return false; }
+    for (const FieldDecl *f : r->fields()) { Parameter m; if (!argument(c, *f, f->getType(), where, places, m, error)) return false; m.offset = l.getFieldOffset(f->getFieldIndex()) / 8; a.members.push_back(std::move(m)); } return true;
+  }
+  else { error = "the argument " + w.name + " of " + where + " has the type " + a.type + (w.what.empty() ? "" : " [[" + w.what + "]]") + " that MXE cannot provide yet"; return false; }
+  a.pieces = {w}; if (a.place > 127) { error = "the argument " + w.name + " has a place that does not exist"; return false; } return true;
+}
 }  // namespace
 
 void spelled(ASTContext &c, const FunctionDecl &f, std::vector<std::string> &types, std::string &result) {
@@ -72,25 +115,8 @@ bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error
   e.name = f.getNameAsString(); e.inner = "mxe_inner_" + e.name; e.call = "::" + f.getQualifiedNameAsString(); bool head = false;
   for (const Note &n : notes(c, f)) { if (n.name == "vertex" || n.name == "fragment" || n.name == "kernel") { e.stage = n.name; head = true; } if (n.name == "early_fragment_tests") e.early = true; if (n.name == "host_name" && !n.words.empty()) e.name = n.words[0]; }
   if (!head) return false;
-  std::vector<bool> buffers(31), textures(128), samplers(16);
-  for (const ParmVarDecl *p : f.parameters()) for (const Note &n : notes(c, *p)) { auto take = [&](std::vector<bool> &v) { unsigned i = 0; if (!n.words.empty() && !StringRef(n.words[0]).getAsInteger(10, i) && i < v.size()) v[i] = true; }; if (n.name == "buffer") take(buffers); else if (n.name == "texture") take(textures); else if (n.name == "sampler") take(samplers); }
-  auto next = [](std::vector<bool> &v) { for (size_t i = 0; i < v.size(); i++) if (!v[i]) { v[i] = true; return int(i); } return -1; };
-  for (const ParmVarDecl *p : f.parameters()) {
-    Parameter a; Piece w; label(c, *p, w); QualType t = p->getType(), to = t->isPointerType() ? t->getPointeeType() : t.getNonReferenceType(); auto size = c.getTypeInfoInChars(to->isVoidType() ? c.CharTy : to); a.bytes = uint64_t(size.Width.getQuantity()); a.align = uint64_t(size.Align.getQuantity()); a.type = to.getUnqualifiedType().getAsString(); a.pointer = t->isPointerType();
-    int given = -1; if (!w.words.empty()) StringRef(w.words[0]).getAsInteger(10, given); bool near = llvm::is_contained(w.also, "threadgroup"); const CXXRecordDecl *own = metal(to.getUnqualifiedType());
-    if (w.what == "threadgroup" || near) { a.form = Form::Group; a.place = std::max(given, 0); if (w.what.empty()) for (const Note &n : notes(c, *p)) if (n.name == "threadgroup" && !n.words.empty()) StringRef(n.words[0]).getAsInteger(10, a.place); }
-    else if (own && own->getName() == "sampler") { a.form = Form::Sampler; a.place = given >= 0 ? given : next(samplers); }
-    else if (own && own->getName().starts_with("texture")) {
-      a.form = Form::Texture; a.place = given >= 0 ? given : next(textures); auto *s = cast<ClassTemplateSpecializationDecl>(own); Piece k; number(c, s->getTemplateArgs()[0].getAsType(), k); int64_t way = s->getTemplateArgs()[1].getAsIntegral().getExtValue(); static const char *const ways[] = {"sample", "read", "write", "read_write"};
-      a.type = own->getName().str() + "<" + k.type + ", " + ways[way & 3] + ">"; w.what = way == 2 ? "write" : way == 3 ? "read_write" : "sample"; w.words.clear();
-    }
-    else if (t->isPointerType() || t->isReferenceType()) { a.form = Form::Buffer; a.place = given >= 0 ? given : next(buffers); a.writes = !to.isConstQualified(); }
-    else if (w.what == "stage_in") { a.form = Form::Pieces; if (!pieces(c, to, 0, a.pieces, error)) return false; }
-    else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + e.name + " comes from"; return false; } a.form = Form::Value; }
-    else { error = "the argument " + w.name + " of " + e.name + " has the type " + a.type + (w.what.empty() ? "" : " [[" + w.what + "]]") + " that MXE cannot provide yet"; return false; }
-    if (a.form != Form::Pieces) a.pieces = {w}; if (a.place > 127) { error = "the argument " + w.name + " has a place that does not exist"; return false; }
-    e.parameters.push_back(std::move(a));
-  }
+  Places places; for (const ParmVarDecl *p : f.parameters()) places.known(c, *p, p->getType());
+  for (const ParmVarDecl *p : f.parameters()) { Parameter a; if (!argument(c, *p, p->getType(), e.name, places, a, error)) return false; e.parameters.push_back(std::move(a)); }
   QualType r = f.getReturnType(); e.returns = !r->isVoidType(); if (!e.returns) return true; e.result_bytes = uint64_t(c.getTypeSizeInChars(r).getQuantity()); Piece one;
   if (number(c, r, one)) { for (const Note &n : notes(c, f)) if (n.name == "color" || n.name == "position" || n.name == "depth") { one.what = n.name; one.words = n.words; } if (one.what.empty()) { one.what = e.stage == "vertex" ? "position" : "color"; if (e.stage != "vertex") one.words = {"0"}; } e.results = {one}; return true; }
   return pieces(c, r, 0, e.results, error);

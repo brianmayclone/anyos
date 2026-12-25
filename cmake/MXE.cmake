@@ -86,19 +86,31 @@ if(MXE_READY)
       VERBATIM
     )
   endif()
+  set(MXE_VIDEO "${CMAKE_BINARY_DIR}/mxe-video")
+  set(MXE_VIDEO_FILE "${MXE_VIDEO}/libvideo.a")
+  file(GLOB MXE_VIDEO_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/video/*")
+  add_custom_command(
+    OUTPUT "${MXE_VIDEO_FILE}"
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
+            "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_video.py" "${MXE_VIDEO}" --jobs ${ANYOS_HEAVY_JOBS}
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_video.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" ${MXE_VIDEO_SOURCES}
+    COMMENT "Building the decoders for films of macOS programs"
+    JOB_POOL heavy
+    VERBATIM
+  )
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
        "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
        "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libpdf/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
   # A new sysroot needs the licence texts even when both libraries are built.
   set(MXE_LICENSES)
-  foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA)
+  foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA MXE_VIDEO)
     list(APPEND MXE_LICENSES COMMAND ${CMAKE_COMMAND} -E copy_directory
          "${_mxe_part}/licenses" "${SYSROOT_DIR}/System/mxe/licenses")
   endforeach()
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
-    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}" "MXE_MESA=${MXE_MESA}" "MXE_METAL=${MXE_METAL}"
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}" "MXE_MESA=${MXE_MESA}" "MXE_METAL=${MXE_METAL}" "MXE_VIDEO=${MXE_VIDEO}"
             "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=/src --remap-path-prefix=$ENV{HOME}=/home"
             "${MXE_RUSTUP}" run stable cargo build --release --locked --target ${MXE_TARGET}
             --config profile.release.strip=true
@@ -107,7 +119,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
     ${MXE_LICENSES}
-    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} ${MXE_METAL_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
+    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} ${MXE_METAL_FILE} ${MXE_VIDEO_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
     COMMENT "Building the MXE runtime for macOS programs"

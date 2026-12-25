@@ -61,7 +61,6 @@ OSStatus VTCompressionSessionGetTimeRangesForNextPass(CFTypeRef s, CFIndex *coun
   return NO_ENCODER;
 }
 CFTypeRef VTCompressionSessionGetPixelBufferPool(CFTypeRef s) { return NULL; }
-OSStatus VTSessionCopyProperty(CFTypeRef s, CFStringRef key, CFAllocatorRef a, CFTypeRef *out) { return none(out, NO_ENCODER); }
 
 OSStatus VTMultiPassStorageCreate(CFAllocatorRef a, CFURLRef file, const void *range, CFDictionaryRef options, CFTypeRef *out) { return none(out, NO_STORAGE); }
 OSStatus VTMultiPassStorageClose(CFTypeRef s) { return NO_STORAGE; }
@@ -69,9 +68,6 @@ OSStatus VTMultiPassStorageClose(CFTypeRef s) { return NO_STORAGE; }
 OSStatus VTPixelRotationSessionCreate(CFAllocatorRef a, CFTypeRef *out) { return none(out, NO_ROTATION); }
 void VTPixelRotationSessionInvalidate(CFTypeRef s) {}
 OSStatus VTPixelRotationSessionRotateImage(CFTypeRef s, CFTypeRef from, CFTypeRef to) { return NO_ROTATION; }
-
-void VTRegisterProfessionalVideoWorkflowVideoDecoders(void) {}
-void VTRegisterSupplementalVideoDecoderIfAvailable(uint32_t codec) {}
 
 // Sessions never exist, so what else is passed does not matter.
 OSStatus VTCompressionSessionEncodeFrame(CFTypeRef s) { return NO_ENCODER; }

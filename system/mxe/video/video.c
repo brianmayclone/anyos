@@ -109,12 +109,33 @@ static uint64_t copy(Decoder *d, const MXEVideoTarget *t) {
   return sws_scale(d->scale, (const uint8_t *const *)f->data, f->linesize, 0, f->height, to, rows) > 0;
 }
 
+static enum AVPixelFormat known(uint32_t name, int *full) {
+  for (size_t n = 0; n < sizeof formats / sizeof *formats; n++) if (formats[n].name == name) { *full = formats[n].full; return formats[n].format; }
+  return AV_PIX_FMT_NONE;
+}
+
+static uint64_t convert(const MXEVideoTarget *from, const MXEVideoTarget *to, uint64_t matrix, uint64_t other) {
+  int full = 0, wanted = 0;
+  enum AVPixelFormat a = known(from->format, &full), b = known(to->format, &wanted);
+  if (a == AV_PIX_FMT_NONE || b == AV_PIX_FMT_NONE) return 0;
+  struct SwsContext *s = sws_getContext(from->width, from->height, a, to->width, to->height, b,
+                                        from->width == to->width && from->height == to->height ? SWS_POINT : SWS_BICUBIC, NULL, NULL, NULL);
+  if (!s) return 0;
+  sws_setColorspaceDetails(s, sws_getCoefficients((int)matrix), full, sws_getCoefficients((int)other), wanted, 0, 1 << 16, 1 << 16);
+  int in[4], out[4];
+  for (int i = 0; i < 4; i++) { in[i] = (int)from->row[i]; out[i] = (int)to->row[i]; }
+  int done = sws_scale(s, (const uint8_t *const *)from->plane, in, 0, from->height, to->plane, out);
+  sws_freeContext(s);
+  return done > 0;
+}
+
 uint64_t mxe_video(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
   switch (call) {
     case MXE_VIDEO_KNOWS: return codec((uint32_t)a) != AV_CODEC_ID_NONE;
     case MXE_VIDEO_OPEN: return (uint64_t)start((const MXEVideoFormat *)a);
     case MXE_VIDEO_DECODE: return decode((Decoder *)a, (const uint8_t *)b, c, (MXEVideoPicture *)d);
     case MXE_VIDEO_COPY: return copy((Decoder *)a, (const MXEVideoTarget *)b);
+    case MXE_VIDEO_CONVERT: return convert((const MXEVideoTarget *)a, (const MXEVideoTarget *)b, c, d);
     case MXE_VIDEO_CLOSE: if (a) stop((Decoder *)a); return 1;
   }
   return 0;

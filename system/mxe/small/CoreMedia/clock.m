@@ -4,10 +4,8 @@
 #include <pthread.h>
 #include <time.h>
 typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } Time;
-typedef struct { Time length, shown, decoded; } Timing;
-const Timing kCMTimingInfoInvalid = {{0}, {0}, {0}};
-extern Time CMTimeMake(int64_t, int32_t), CMTimeMakeWithSeconds(double, int32_t), CMSampleBufferGetDuration(CFTypeRef); extern double CMTimeGetSeconds(Time); extern long CMSampleBufferGetNumSamples(CFTypeRef); extern const Time kCMTimeInvalid;
-enum { NANO = 1000000000, NOT_AVAILABLE = -12780 };
+extern Time CMTimeMake(int64_t, int32_t), CMTimeMakeWithSeconds(double, int32_t); extern double CMTimeGetSeconds(Time); extern const Time kCMTimeInvalid;
+enum { NANO = 1000000000 };
 
 @interface MXEClock : NSObject
 - (Time)time;
@@ -35,10 +33,3 @@ OSStatus CMTimebaseSetRate(CFTypeRef t, double r) { if (!t) return -50; [(MXETim
 double CMTimebaseGetRate(CFTypeRef t) { return t ? ((MXETimebase *)t)->_rate : 0; }
 OSStatus CMTimebaseSetTime(CFTypeRef t, Time v) { if (!t) return -50; [(MXETimebase *)t setTime:CMTimeGetSeconds(v)]; return 0; }
 Time CMTimebaseGetTime(CFTypeRef t) { return CMClockGetTime(t); }
-
-// ---- the rest of what programs ask of samples; those here hold plain sound
-Time CMSampleBufferGetOutputDuration(CFTypeRef b) { return CMSampleBufferGetDuration(b); }
-size_t CMSampleBufferGetTotalSampleSize(CFTypeRef b) { extern const void *CMAudioFormatDescriptionGetStreamBasicDescription(CFTypeRef); const struct { double rate; UInt32 v[8]; } *f = b ? CMAudioFormatDescriptionGetStreamBasicDescription(b) : NULL; return f ? (size_t)CMSampleBufferGetNumSamples(b) * f->v[4] : 0; }
-CFTypeRef CMFormatDescriptionGetExtension(CFTypeRef f, CFStringRef k) { return NULL; }
-CFDictionaryRef CMCopyDictionaryOfAttachments(CFAllocatorRef a, CFTypeRef of, uint32_t mode) { return NULL; }
-OSStatus CMSampleBufferCreateReadyWithImageBuffer(CFAllocatorRef a, CFTypeRef image, CFTypeRef format, const Timing *t, CFTypeRef *out) { if (out) *out = NULL; return NOT_AVAILABLE; }

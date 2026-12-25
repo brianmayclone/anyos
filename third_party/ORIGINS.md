@@ -114,7 +114,8 @@ The [license text](ffmpeg/COPYING.LGPLv2.1) accompanies the loadable
 [video provider](../docs/video-codecs.md). Its build options are in
 [`build-codecs.sh`](../libs/libvideo/build-codecs.sh). MXE builds its AAC
 encoder and decoder for macOS programs, see
-[`build.sh`](../system/mxe/codec/build.sh).
+[`build.sh`](../system/mxe/codec/build.sh), and decoders for films, see
+[`build_mxe_video.py`](../scripts/build_mxe_video.py).
 
 ## LLVM runtimes
 

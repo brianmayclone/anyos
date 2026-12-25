@@ -311,7 +311,7 @@ fn own(t: &mut Table) {
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
         "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "_availability_version_check" => misc::availability,
         "_mxe_gl_create" => crate::gl::create, "_mxe_gl_destroy" => crate::gl::destroy, "_mxe_gl_current" => crate::gl::current,
-        "_mxe_gl_many" => crate::gl::many, "_mxe_metal" => crate::gl::metal, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
+        "_mxe_gl_many" => crate::gl::many, "_mxe_metal" => crate::gl::metal, "_mxe_video" => crate::gl::video, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
         "pthread_jit_write_protect_np" => misc::zero, "pthread_jit_write_protect_supported_np" => misc::zero, "__clear_cache" => misc::clear_cache,
         "__vsprintf_chk" => misc::vsprintf_chk, "mxe_tlv_allocate" => tlv::mxe_tlv_allocate, "madvise" => misc::madvise, "mincore" => misc::mincore, "dup" => misc::dup, "dup2" => misc::dup2, "msync" => misc::msync,
         "malloc_size" => zones::malloc_size, "malloc_good_size" => misc::good_size,

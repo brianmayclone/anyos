@@ -81,6 +81,8 @@ CF_CLASSES = "object string format collections value extra place zone loop index
 # On macOS the files are below `Versions`, with links to them. Here they have the
 # places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"
+# Small frameworks that use others.
+USES = {"CoreMedia": ("CoreVideo",), "VideoToolbox": ("CoreMedia", "CoreVideo")}
 UMBRELLAS = {
     "Cocoa": ["AppKit", "Foundation", "CoreFoundation"],
     "Carbon": ["HIToolbox", "CoreServices"],
@@ -339,10 +341,11 @@ class Builder:
         below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
                 "QuartzCore": layers, "IOSurface": surface}
-        for name, objects in small.items():
+        # A framework comes after those that it uses.
+        for name in sorted(small, key=lambda n: (n in USES, n == "VideoToolbox", n)):
             if name in UMBRELLAS:
                 continue
-            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", objects, "-ObjC", *below)
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", small[name], "-ObjC", *(made[u] for u in USES.get(name, ())), *below)
         write(self.work / "empty.c", "")
         empty = self.objects("small", [self.work / "empty.c"], [])
         for name, parts in UMBRELLAS.items():
@@ -451,6 +454,9 @@ class Builder:
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
+        film = [video, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreMedia", "VideoToolbox"))]
+        parts = self.objects("test", [source / "film.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
+        run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "film")
         for name in ("network", "remote", "service", "undo", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)

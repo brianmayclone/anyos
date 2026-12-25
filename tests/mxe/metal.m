@@ -14,7 +14,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 - (id)newTextureWithDescriptor:(id)d; - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l; - (void)replaceRegion:(Box)g mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)r; - (id)newSamplerStateWithDescriptor:(id)d;
 - (id)renderCommandEncoderWithDescriptor:(id)d; - (id)computeCommandEncoder; - (id)blitCommandEncoder; - (void)endEncoding; - (void)setRenderPipelineState:(id)p; - (void)setComputePipelineState:(id)p;
 - (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
-- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setTexture:(id)t atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
+- (void)setBytes:(const void *)b length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setSamplerState:(id)s atIndex:(NSUInteger)i; - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setTexture:(id)t atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
 @end
 @interface MTLFunctionConstantValues : NSObject
 - (void)setConstantValue:(const void *)p type:(NSUInteger)t atIndex:(NSUInteger)i; - (void)setConstantValue:(const void *)p type:(NSUInteger)t withName:(NSString *)n;
@@ -93,6 +93,25 @@ static void media(id<Metal> d, id<Metal> queue) {
   const float *f = [b[0] contents], want[] = {3, 12, 6, 2, .5, 1, -.75, 2, 0, -6, 2, 1, .75, 0, 3, 3, 10}; for (int i = 0; i < 17; i++) { if (f[i] != want[i]) printf("value %d: %g, not %g\n", i, f[i], want[i]); check(f[i] == want[i], "value for films"); }
   check(*(float *)[b[3] contents] == 32, "sum of all threads");
 }
+// Textures, samplers and buffers that come together in a structure or an array.
+static NSString *const bundled = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Sources { texture2d<float> a [[texture(0)]]; texture2d<float, access::write> out [[texture(3)]]; sampler s [[sampler(1)]]; constant float *gain [[buffer(2)]]; array<texture2d<float>, 2> more [[texture(1)]]; };
+kernel void grouped(Sources in, uint2 at [[thread_position_in_grid]]) { in.out.write(in.a.read(at) * in.gain[0] + in.more[0].read(at) + in.more[1].sample(in.s, float2(.25)), at); }
+kernel void listed(array<texture2d<float>, 3> all [[texture(0)]], texture2d<float, access::write> out [[texture(3)]], uint2 at [[thread_position_in_grid]]) { float4 v = 0; for (int i = 0; i < 3; i++) v += all[i].read(at); out.write(v, at); }
+kernel void chosen(array<texture2d<float>, 3> all [[texture(0)]], texture2d<float, access::write> out [[texture(3)]], uint2 at [[thread_position_in_grid]]) { out.write(all[at.x + 1].read(at), at); }
+)";
+static void bundles(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:bundled options:nil error:&e]; check(l != nil, "text with bundles"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:125 width:2 height:2 mipmapped:NO]; t.usage = 3; id<Metal> x[4]; for (int i = 0; i < 4; i++) { float v[16]; for (int k = 0; k < 16; k++) v[k] = i + 1; x[i] = [d newTextureWithDescriptor:t]; [x[i] replaceRegion:(Box){0, 0, 0, {2, 2, 1}} mipmapLevel:0 withBytes:v bytesPerRow:32]; }
+  float gain = 10; id<Metal> s = [d newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]]; NSString *names[] = {@"grouped", @"listed", @"chosen"}; float want[][2] = {{15, 15}, {6, 6}, {2, 3}};
+  for (int n = 0; n < 3; n++) {
+    id<Metal> k = [d newComputePipelineStateWithFunction:[l newFunctionWithName:names[n]] error:&e], c = [queue commandBuffer], y = [c computeCommandEncoder]; check(k != nil, "kernel with bundles"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; } [y setComputePipelineState:k];
+    for (int i = 0; i < 4; i++) [y setTexture:x[i] atIndex:i]; [y setSamplerState:s atIndex:1]; [y setBytes:&gain length:4 atIndex:2]; [y dispatchThreadgroups:(Extent){2, 2, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [y endEncoding]; [c commit]; [c waitUntilCompleted];
+    float out[16] = {0}; [x[3] getBytes:out bytesPerRow:32 fromRegion:(Box){0, 0, 0, {2, 2, 1}} mipmapLevel:0]; if (out[0] != want[n][0] || out[15] != want[n][1]) printf("%g %g, not %g %g\n", out[0], out[15], want[n][0], want[n][1]); check(out[0] == want[n][0] && out[15] == want[n][1], "value from a bundle");
+  }
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); check([d supportsFamily:1001], "family"); NSError *e = nil;
@@ -149,7 +168,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue);
+    media(d, queue); bundles(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

@@ -128,3 +128,19 @@ pub unsafe extern "C" fn metal(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64
         0
     }
 }
+
+/// Everything that VideoToolbox.framework asks for, see system/mxe/video/video.h. Zero without the decoders.
+pub unsafe extern "C" fn video(call: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    #[cfg(mxe_video)]
+    {
+        extern "C" {
+            fn mxe_video(call: u64, a: u64, b: u64, c: u64, d: u64) -> u64;
+        }
+        mxe_video(call, a, b, c, d)
+    }
+    #[cfg(not(mxe_video))]
+    {
+        let _ = (call, a, b, c, d);
+        0
+    }
+}

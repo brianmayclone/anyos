@@ -21,9 +21,11 @@ struct Piece {
   unsigned bits = 32, count = 1;     ///< of an element, and how many
   bool absent = false;               ///< a function constant says that this specialization goes without it
 };
-enum class Form { Value, Pieces, Buffer, Group, Texture, Sampler, Table };
+enum class Form { Value, Pieces, Buffer, Group, Texture, Sampler, Table, Bundle };
 struct Parameter {
   Form form = Form::Value; std::vector<Piece> pieces; uint64_t bytes = 0, align = 1; bool writes = false, pointer = false; int place = -1; std::string type;
+  uint64_t offset = 0; std::vector<Parameter> members;  ///< of a structure or an array with textures, samplers and buffers in it
+  template <class F> void leaves(F &&f, uint64_t at = 0) const { if (form != Form::Bundle) f(*this, at + offset); else for (const Parameter &m : members) m.leaves(f, at + offset); }
 };
 struct Entry {
   std::string stage, name, inner;    ///< `inner` is the C function that takes everything by address

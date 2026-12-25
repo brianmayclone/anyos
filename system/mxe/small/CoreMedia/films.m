@@ -18,7 +18,7 @@ typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } 
 typedef struct { Time start, length; } Range;
 const Range kCMTimeRangeInvalid = {{0, 0, 0, 0}, {0, 0, 0, 0}};
 
-enum { WRONG = -12710, FULL = -12773, NO_FORMAT = -12718 };
+enum { WRONG = -12710, FULL = -12773 };
 
 // Notes on any object, as long as it lives.
 static char notes_key;
@@ -42,6 +42,21 @@ CFTypeRef CMGetAttachment(CFTypeRef of, CFStringRef key, uint32_t *mode) {
     return note[0];
   }
 }
+
+void CMSetAttachments(CFTypeRef to, CFDictionaryRef all, uint32_t mode) { for (id k in (NSDictionary *)all) CMSetAttachment(to, (CFStringRef)k, (CFTypeRef)[(NSDictionary *)all objectForKey:k], mode); }
+CFDictionaryRef CMCopyDictionaryOfAttachments(CFAllocatorRef a, CFTypeRef of, uint32_t mode) {
+  if (!of) return NULL;
+  @synchronized ((id)of) {
+    NSDictionary *all = objc_getAssociatedObject((id)of, &notes_key);
+    NSMutableDictionary *out = [[NSMutableDictionary alloc] init];
+    for (id k in all) if ([all[k][1] unsignedIntValue] == mode) [out setObject:all[k][0] forKey:k];
+    if (![out count]) { [out release]; return NULL; }
+    return (CFDictionaryRef)out;
+  }
+}
+void CMRemoveAttachment(CFTypeRef of, CFStringRef key) { if (of && key) @synchronized ((id)of) { [objc_getAssociatedObject((id)of, &notes_key) removeObjectForKey:(id)key]; } }
+void CMRemoveAllAttachments(CFTypeRef of) { if (of) objc_setAssociatedObject((id)of, &notes_key, nil, OBJC_ASSOCIATION_RETAIN); }
+void CMPropagateAttachments(CFTypeRef from, CFTypeRef to) { CFDictionaryRef d = CMCopyDictionaryOfAttachments(NULL, from, 1); if (d) { CMSetAttachments(to, d, 1); CFRelease(d); } }
 
 // A ring of pointers that a thread fills and another one empties.
 @interface MXEQueue : NSObject { @public pthread_mutex_t lock; const void **ring; int32_t room, count, first; } @end
@@ -81,18 +96,3 @@ const void *CMSimpleQueueDequeue(CFTypeRef queue) {
   pthread_mutex_unlock(&q->lock);
   return item;
 }
-
-// Formats and samples of pictures come from decoders, of which there are none.
-Boolean CMBlockBufferIsRangeContiguous(CFTypeRef b, size_t at, size_t length) { return b != NULL; }
-CFDictionaryRef CMFormatDescriptionGetExtensions(CFTypeRef f) { return NULL; }
-CFArrayRef CMSampleBufferGetSampleAttachmentsArray(CFTypeRef b, Boolean create) { return NULL; }
-OSStatus CMSampleBufferCreateForImageBuffer(CFAllocatorRef a, CFTypeRef image, Boolean ready, void *make, void *context, CFTypeRef format, const void *timing, CFTypeRef *out) {
-  if (out) *out = NULL;
-  return NO_FORMAT;
-}
-OSStatus CMVideoFormatDescriptionCreateForImageBuffer(CFAllocatorRef a, CFTypeRef image, CFTypeRef *out) {
-  if (out) *out = NULL;
-  return NO_FORMAT;
-}
-OSStatus CMVideoFormatDescriptionGetH264ParameterSetAtIndex(CFTypeRef f, size_t n, const uint8_t **data, size_t *size, size_t *count, int *header) { return NO_FORMAT; }
-OSStatus CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(CFTypeRef f, size_t n, const uint8_t **data, size_t *size, size_t *count, int *header) { return NO_FORMAT; }

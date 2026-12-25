@@ -9,4 +9,3 @@ const CFStringRef kVTProfileLevel_H264_High_AutoLevel = CFSTR("H264_High_AutoLev
 const CFStringRef kVTProfileLevel_H264_Main_AutoLevel = CFSTR("H264_Main_AutoLevel");
 const CFStringRef kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder = CFSTR("EnableHardwareAcceleratedVideoEncoder");
 const CFStringRef kVTVideoEncoderSpecification_EnableLowLatencyRateControl = CFSTR("EnableLowLatencyRateControl");
-OSStatus VTSessionCopySupportedPropertyDictionary(CFTypeRef s, CFDictionaryRef *out) { if (out) *out = NULL; return -12903; } // no session

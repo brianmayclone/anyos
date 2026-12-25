@@ -1,5 +1,6 @@
 // Builds the shells around entry functions, and finds out where pointers lead.
 #include "shell.h"
+#include "choice.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
@@ -53,7 +54,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   LLVMContext &c = m.getContext(); Function *in = m.getFunction(e.inner); if (!in) { error = "the function " + e.name + " got lost"; return false; }
   SmallVector<Type *, 16> takes; Type *near = PointerType::get(c, Device), *group = PointerType::get(c, Group), *fixed = PointerType::get(c, Constants);
   SmallVector<Metadata *, 16> inputs, outputs;
-  for (const Parameter &p : e.parameters) for (const Piece &x : p.pieces) {
+  auto declare = [&](const Parameter &p, uint64_t) { for (const Piece &x : p.pieces) {
     if (x.absent) continue;
     List l{c}; l.number(uint32_t(takes.size())); Type *t = type(c, x);
     switch (p.form) {
@@ -64,12 +65,13 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     default:
       if (e.stage == "vertex" && x.what == "attribute") { l.word("air.vertex_input"); l.word("air.location_index"); l.number(first(x)); l.number(1); }
       else if (e.stage == "fragment" && (x.what.empty() || x.what == "user")) { l.word("air.fragment_input"); l.word(link(x)); ways(l, x); }
-      else if (x.what.empty()) { error = "nothing says where " + x.name + " comes from"; return false; }
+      else if (x.what.empty()) { error = "nothing says where " + x.name + " comes from"; return; }
       else l.word("air." + x.what);
       l.type(x.type, x.name);
     }
     takes.push_back(t); inputs.push_back(l.done());
-  }
+  } };
+  for (const Parameter &p : e.parameters) p.leaves(declare); if (!error.empty()) return false;
   SmallVector<Type *, 8> gives;
   for (const Piece &x : e.results) {
     if (x.absent) continue;
@@ -83,14 +85,19 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
   if (Function *old = m.getFunction(e.name)) old->setName(e.name + ".cxx");
   Function *f = Function::Create(FunctionType::get(back, takes, false), GlobalValue::ExternalLinkage, e.name, m); IRBuilder<> b(BasicBlock::Create(c, "", f)); SmallVector<Value *, 16> hands; unsigned n = 0;
   auto room = [&](uint64_t bytes, uint64_t align) { auto *a = b.CreateAlloca(ArrayType::get(b.getInt8Ty(), std::max<uint64_t>(bytes, 1))); a->setAlignment(Align(std::max<uint64_t>(align, 1))); return a; };
+  // Puts what one argument brings to its place in memory.
+  auto fill = [&](const Parameter &p, Value *a) {
+    if (p.form != Form::Pieces && p.pieces[0].absent) return;
+    if (p.form == Form::Texture || p.form == Form::Buffer || p.form == Form::Group) { b.CreateStore(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy()), a); return; }
+    if (p.form == Form::Sampler) { b.CreateStore(b.CreatePtrToInt(f->getArg(n++), b.getInt64Ty()), a); return; }
+    for (const Piece &x : p.pieces) if (!x.absent) store(b, f->getArg(n++), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, x.offset));
+  };
   for (const Parameter &p : e.parameters) {
-    const bool absent = p.form != Form::Pieces && p.pieces[0].absent;
+    const bool absent = p.form != Form::Pieces && p.form != Form::Bundle && p.pieces[0].absent;
     if (absent && (p.form == Form::Buffer || p.form == Form::Group)) { hands.push_back(ConstantPointerNull::get(b.getPtrTy())); continue; }
     if (p.form == Form::Buffer || p.form == Form::Group) { hands.push_back(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy())); continue; }
-    Value *a = room(p.bytes, p.align); hands.push_back(a); if (any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1)); if (absent) continue;
-    if (p.form == Form::Texture) { b.CreateStore(b.CreateAddrSpaceCast(f->getArg(n++), b.getPtrTy()), a); continue; }
-    if (p.form == Form::Sampler) { b.CreateStore(b.CreatePtrToInt(f->getArg(n++), b.getInt64Ty()), a); continue; }
-    for (const Piece &x : p.pieces) if (!x.absent) store(b, f->getArg(n++), b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, x.offset));
+    Value *a = room(p.bytes, p.align); hands.push_back(a); if (p.form == Form::Bundle || any_of(p.pieces, [](const Piece &x) { return x.absent; })) b.CreateMemSet(a, b.getInt8(0), p.bytes, Align(1));
+    p.leaves([&](const Parameter &x, uint64_t at) { fill(x, b.CreateConstInBoundsGEP1_64(b.getInt8Ty(), a, at)); });
   }
   Value *r = nullptr; if (e.returns) hands.push_back(r = room(e.result_bytes, 16));
   if (hands.size() != in->arg_size()) { error = "the function " + e.name + " has other arguments than expected"; return false; }
@@ -161,6 +168,7 @@ void place(Module &m) {
   ModulePassManager first; first.addPass(AlwaysInlinerPass(false)); first.addPass(GlobalDCEPass()); FunctionPassManager p = calm();
   p.addPass(createFunctionToLoopPassAdaptor(LoopRotatePass())); p.addPass(createFunctionToLoopPassAdaptor(IndVarSimplifyPass())); p.addPass(LoopUnrollPass(LoopUnrollOptions(2).setPartial(false).setRuntime(false).setPeeling(false))); p.addPass(calm()); p.addPass(InferAddressSpacesPass(Thread));
   first.addPass(createModuleToFunctionPassAdaptor(std::move(p))); first.run(m, mam);
+  for (Function *f : shells) if (choose(*f)) { fam.invalidate(*f, PreservedAnalyses::none()); calm().run(*f, fam); }
   for (Function *f : shells) for (int i = 0; i < 4 && loaded(*f); i++) { fam.invalidate(*f, PreservedAnalyses::none()); FunctionPassManager again; again.addPass(InferAddressSpacesPass(Thread)); again.addPass(EarlyCSEPass(false)); again.run(*f, fam); }
   ModulePassManager last; last.addPass(GlobalDCEPass()); last.run(m, mam);
 }

@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-enum MXEVideoCall { MXE_VIDEO_OPEN = 1, MXE_VIDEO_DECODE, MXE_VIDEO_COPY, MXE_VIDEO_CLOSE, MXE_VIDEO_KNOWS };
+enum MXEVideoCall { MXE_VIDEO_OPEN = 1, MXE_VIDEO_DECODE, MXE_VIDEO_COPY, MXE_VIDEO_CLOSE, MXE_VIDEO_KNOWS, MXE_VIDEO_CONVERT };
 
 typedef struct MXEVideoFormat {
   uint32_t codec;         ///< four letters as in a film: 'avc1', 'hvc1', 'apcn', ...
@@ -31,4 +31,5 @@ typedef struct MXEVideoTarget {
 /// MXE_VIDEO_DECODE(decoder, bytes, length, MXEVideoPicture *) -> 1 with a picture, 0 without one, 2 if the data is damaged
 /// MXE_VIDEO_COPY(decoder, MXEVideoTarget *) -> 1 if the last picture was written, 0 if the format is unknown
 /// MXE_VIDEO_CLOSE(decoder)
+/// MXE_VIDEO_CONVERT(from, to, matrix of the first, of the second) -> 1 if the picture was written in the other format and size
 uint64_t mxe_video(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint64_t d);
