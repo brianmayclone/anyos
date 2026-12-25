@@ -394,7 +394,13 @@ fn render_batch() {
             }
         };
 
-        if let Some(icon) = anyui::Icon::system(icon_name, icon_type, color, ICON_SIZE) {
+        if let Some(icon) = anyui::Icon::system(
+            icon_name,
+            icon_type,
+            color,
+            // The picture fills the height of its field.
+            anyui::dpi::scale_size(ICON_SIZE + 8, anyui::theme::get_scale_factor()),
+        ) {
             icon.apply_to(&s.cells[j].image);
         }
     }

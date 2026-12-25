@@ -22,12 +22,11 @@ pub fn label(
 }
 
 fn glyph(parent: &anyui::View, name: &str, x: i32, y: i32, size: u32, color: u32) {
-    if let Some(icon) = anyui::Icon::system(name, IconType::Outline, color, size) {
-        let v = anyui::ImageView::new(size, size);
-        v.set_pixels(&icon.pixels, size, size);
-        v.set_position(x, y);
-        parent.add(&v);
-    }
+    let v = anyui::ImageView::new(size, size);
+    v.set_position(x, y);
+    // Without a picture it would be a grey box.
+    v.set_visible(v.set_system_icon(name, IconType::Outline, color, size));
+    parent.add(&v);
 }
 
 fn item(panel: &anyui::View, y: i32, icon: &str, name: &str, action: impl Fn() + 'static) {

@@ -23,6 +23,8 @@ mod identity;
 mod types;
 #[path = "../system/compositor/dock/src/starting.rs"]
 mod starting;
+#[path = "../libs/libanyui/src/resample.rs"]
+mod resample;
 #[path = "../libs/libpeinfo/src/lib.rs"]
 mod pe;
 #[path = "../system/compositor/shared/src/program_start.rs"]

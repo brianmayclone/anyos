@@ -83,6 +83,7 @@ mod motion;
 mod sort_key;
 mod glide;
 mod popup;
+mod resample;
 mod popup_layout;
 mod transition;
 pub mod syscall;

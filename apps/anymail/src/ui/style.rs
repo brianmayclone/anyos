@@ -210,9 +210,7 @@ impl Nav {
             bg.set_visible(false);
             parent.add(&bg);
             let icon = anyui::ImageView::new(18, 18);
-            if let Some(ic) = anyui::Icon::system(glyph, anyui::IconType::Outline, tc.accent, 18) {
-                icon.set_pixels(&ic.pixels, 18, 18);
-            }
+            icon.set_system_icon(glyph, anyui::IconType::Outline, tc.accent, 18);
             icon.set_position(x + 10, yy + 7);
             parent.add(&icon);
             let label = text(name, x + 38, yy + 6, w - 44, 13, tc.text, false);

@@ -230,9 +230,7 @@ impl App {
             }
             ScreenMode::Done => ("circle-check", tc.success),
         };
-        if let Some(icon) = ui::Icon::system(symbol, ui::IconType::Outline, color, 36) {
-            self.icon.set_pixels(&icon.pixels, 36, 36);
-        }
+        self.icon.set_system_icon(symbol, ui::IconType::Outline, color, 36);
         self.title.set_text_color(tc.text);
         self.body.set_text_color(tc.text);
         self.hint.set_text_color(tc.text_secondary);

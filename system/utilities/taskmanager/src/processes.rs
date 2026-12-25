@@ -227,7 +227,7 @@ impl Table {
             let icon = self.icons.get(t.name());
             if !icon.is_empty() {
                 self.grid
-                    .set_cell_icon(idx as u32, 0, icon, ICON_SIZE, ICON_SIZE);
+                    .set_cell_icon(idx as u32, 0, icon, icon.len().isqrt() as u32, icon.len().isqrt() as u32);
             } else {
                 self.grid.set_cell_icon(idx as u32, 0, &[0], 1, 1);
             }

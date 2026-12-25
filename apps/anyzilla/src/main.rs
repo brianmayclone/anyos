@@ -786,16 +786,17 @@ fn icon_index(icon: FileIcon) -> usize {
 /// Apply file type icons to all rows in a grid after populate_grid.
 fn apply_file_icons(grid: &anyui::DataGrid, files: &[FileEntry]) {
     let tc = anyui::theme::colors();
+    let size = anyui::dpi::scale_size(18, anyui::theme::get_scale_factor());
     let cache = ["arrow-up", "folder", "file-text", "photo", "file-zip", "terminal",
         "music", "video", "file"].map(|name| {
         let color = if name == "folder" { tc.accent } else { tc.text_secondary };
-        anyui::Icon::system(name, IconType::Outline, color, 18)
-            .or_else(|| anyui::Icon::system("file", IconType::Outline, color, 18))
+        anyui::Icon::system(name, IconType::Outline, color, size)
+            .or_else(|| anyui::Icon::system("file", IconType::Outline, color, size))
     });
     for (row, entry) in files.iter().enumerate() {
         let idx = icon_index(icon_for_name(&entry.name, entry.is_dir));
         if let Some(icon) = &cache[idx] {
-            grid.set_cell_icon(row as u32, 0, &icon.pixels, 18, 18);
+            grid.set_cell_icon(row as u32, 0, &icon.pixels, icon.width, icon.height);
         }
     }
 }

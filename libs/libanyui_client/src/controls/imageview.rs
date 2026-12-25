@@ -61,8 +61,9 @@ impl ImageView {
         }
     }
 
-    /// Load an ICO file at a specific icon size.
+    /// Load an ICO file at a specific icon size in logical pixels.
     pub fn load_ico(&self, path: &str, preferred_size: u32) {
+        let preferred_size = crate::dpi::scale_size(preferred_size, crate::theme::get_scale_factor());
         if let Ok(data) = anyos_std::fs::read_to_vec(path) {
             if let Some(info) = libimage_client::probe_ico_size(&data, preferred_size) {
                 let pixel_count = (info.width as usize) * (info.height as usize);
@@ -90,6 +91,17 @@ impl ImageView {
     /// Set raw ARGB pixel data directly.
     pub fn set_pixels(&self, pixels: &[u32], w: u32, h: u32) {
         (lib().imageview_set_pixels)(self.ctrl.id, pixels.as_ptr(), w, h);
+    }
+
+    /// Show an icon of the system font in `size` logical pixels, drawn for the
+    /// scale of the display. False if there is no such icon.
+    pub fn set_system_icon(&self, name: &str, icon_type: crate::IconType, color: u32, size: u32) -> bool {
+        let pixels = crate::dpi::scale_size(size, crate::theme::get_scale_factor());
+        let icon = crate::Icon::system(name, icon_type, color, pixels);
+        if let Some(icon) = &icon {
+            self.set_pixels(&icon.pixels, icon.width, icon.height);
+        }
+        icon.is_some()
     }
 
     /// Set scale mode: SCALE_NONE, SCALE_FIT, SCALE_FILL, SCALE_STRETCH.

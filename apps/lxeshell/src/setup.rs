@@ -38,9 +38,7 @@ pub fn offer(win: &ui::Window, availability: &LxeShellAvailability) -> bool {
 
     let icon = ui::ImageView::new(48, 48);
     icon.set_position((WIDTH as i32 - 48) / 2, 0);
-    if let Some(symbol) = ui::Icon::system("terminal-2", ui::IconType::Outline, tc.accent, 48) {
-        icon.set_pixels(&symbol.pixels, 48, 48);
-    }
+    icon.set_system_icon("terminal-2", ui::IconType::Outline, tc.accent, 48);
     panel.add(&icon);
     let line = |text: &str, y, size, color| {
         let label = ui::Label::new(text);

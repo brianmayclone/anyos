@@ -4,13 +4,26 @@
 //! The server (this DLL) stores and blits the pre-decoded pixel buffer.
 
 use crate::control::{Control, ControlBase, ControlKind};
+use crate::resample::{resize, Part};
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 /// Scale mode for ImageView.
 pub const SCALE_NONE: u32 = 0; // original size, top-left aligned
 pub const SCALE_FIT: u32 = 1; // scale to fit, preserve aspect (letterbox)
 pub const SCALE_FILL: u32 = 2; // scale to fill, preserve aspect (crop)
 pub const SCALE_STRETCH: u32 = 3; // stretch to fill control bounds
+
+/// Larger results are not kept, they would take too much memory.
+const MAX_SCALED: u64 = 16 << 20;
+
+/// The picture in the size of the control, for the next painting.
+struct Scaled {
+    part: Part,
+    w: u32,
+    h: u32,
+    pixels: Vec<u32>,
+}
 
 pub struct ImageView {
     pub(crate) base: ControlBase,
@@ -21,6 +34,7 @@ pub struct ImageView {
     pub(crate) img_h: u32,
     /// Scale mode: 0=None, 1=Fit, 2=Fill, 3=Stretch.
     pub(crate) scale_mode: u32,
+    scaled: RefCell<Option<Scaled>>,
 }
 
 impl ImageView {
@@ -31,6 +45,7 @@ impl ImageView {
             img_w: 0,
             img_h: 0,
             scale_mode: SCALE_FIT,
+            scaled: RefCell::new(None),
         }
     }
 
@@ -40,6 +55,7 @@ impl ImageView {
         if data.len() < expected {
             return;
         }
+        self.scaled.get_mut().take();
         self.pixels.clear();
         self.pixels.extend_from_slice(&data[..expected]);
         self.img_w = w;
@@ -49,15 +65,35 @@ impl ImageView {
 
     /// Clear pixel data.
     pub fn clear(&mut self) {
+        self.scaled.get_mut().take();
         self.pixels.clear();
         self.img_w = 0;
         self.img_h = 0;
         self.base.mark_dirty();
     }
+
+    /// Draws a part of the picture with soft edges.
+    fn draw_scaled(&self, surface: &crate::draw::Surface, x: i32, y: i32, w: u32, h: u32, part: Part) {
+        if w == 0 || h == 0 {
+            return;
+        }
+        if (part.w, part.h) == (w, h) || w as u64 * h as u64 > MAX_SCALED {
+            return blit_scaled_crop(surface, x, y, w, h, &self.pixels, self.img_w, part.x, part.y, part.w, part.h);
+        }
+        let mut scaled = self.scaled.borrow_mut();
+        if !scaled.as_ref().is_some_and(|s| (s.part, s.w, s.h) == (part, w, h)) {
+            let pixels = resize(&self.pixels, self.img_w, part, w, h);
+            *scaled = Some(Scaled { part, w, h, pixels });
+        }
+        if let Some(s) = &*scaled {
+            blit_scaled_crop(surface, x, y, w, h, &s.pixels, w, 0, 0, w, h);
+        }
+    }
 }
 
 impl Control for ImageView {
     fn recolor(&mut self, change: &crate::theme::PaletteChange) {
+        self.scaled.get_mut().take();
         change.symbol(&mut self.pixels);
     }
 
@@ -82,6 +118,7 @@ impl Control for ImageView {
             return;
         }
 
+        let whole = Part { x: 0, y: 0, w: self.img_w, h: self.img_h };
         match self.scale_mode {
             SCALE_NONE => {
                 // Blit at original size, top-left aligned
@@ -94,37 +131,16 @@ impl Control for ImageView {
                 if dw < cw || dh < ch {
                     crate::draw::fill_rect(surface, x, y, cw, ch, 0x00000000);
                 }
-                blit_scaled(
-                    surface,
-                    x + dx,
-                    y + dy,
-                    dw,
-                    dh,
-                    &self.pixels,
-                    self.img_w,
-                    self.img_h,
-                );
+                self.draw_scaled(surface, x + dx, y + dy, dw, dh, whole);
             }
             SCALE_FILL => {
                 // Scale to fill, preserving aspect ratio (may crop)
                 let (sx, sy, sw, sh) = fill_crop(self.img_w, self.img_h, cw, ch);
-                blit_scaled_crop(
-                    surface,
-                    x,
-                    y,
-                    cw,
-                    ch,
-                    &self.pixels,
-                    self.img_w,
-                    sx,
-                    sy,
-                    sw,
-                    sh,
-                );
+                self.draw_scaled(surface, x, y, cw, ch, Part { x: sx, y: sy, w: sw, h: sh });
             }
             SCALE_STRETCH | _ => {
                 // Stretch to fill physical control bounds
-                blit_scaled(surface, x, y, cw, ch, &self.pixels, self.img_w, self.img_h);
+                self.draw_scaled(surface, x, y, cw, ch, whole);
             }
         }
     }
@@ -159,67 +175,6 @@ fn fill_crop(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (u32, u32, u32, 
     let sx = (src_w.saturating_sub(sw)) / 2;
     let sy = (src_h.saturating_sub(sh)) / 2;
     (sx, sy, sw, sh)
-}
-
-/// Blit source pixels to destination with nearest-neighbor scaling.
-fn blit_scaled(
-    surface: &crate::draw::Surface,
-    x: i32,
-    y: i32,
-    dw: u32,
-    dh: u32,
-    src: &[u32],
-    sw: u32,
-    sh: u32,
-) {
-    if dw == 0 || dh == 0 || sw == 0 || sh == 0 || src.is_empty() {
-        return;
-    }
-    let surf_w = surface.width as i32;
-    let surf_h = surface.height as i32;
-    let clip_x0 = surface.clip_x.max(0);
-    let clip_y0 = surface.clip_y.max(0);
-    let clip_x1 = (surface.clip_x + surface.clip_w as i32).min(surf_w);
-    let clip_y1 = (surface.clip_y + surface.clip_h as i32).min(surf_h);
-
-    for dy in 0..dh as i32 {
-        let py = y + dy;
-        if py < clip_y0 || py >= clip_y1 {
-            continue;
-        }
-        let sy = (dy as u64 * sh as u64 / dh as u64) as usize;
-        if sy >= sh as usize {
-            continue;
-        }
-        let src_row = sy * sw as usize;
-
-        let x0 = x.max(clip_x0);
-        let x1 = (x + dw as i32).min(clip_x1);
-        if x0 >= x1 {
-            continue;
-        }
-
-        let dst_row = py as usize * surf_w as usize;
-        for px in x0..x1 {
-            let dx = (px - x) as u64;
-            let sx = (dx * sw as u64 / dw as u64) as usize;
-            if sx >= sw as usize {
-                continue;
-            }
-            let pixel = src[src_row + sx];
-            let a = pixel >> 24;
-            if a >= 255 {
-                unsafe {
-                    *surface.pixels.add(dst_row + px as usize) = pixel;
-                }
-            } else if a > 0 {
-                let dst = unsafe { *surface.pixels.add(dst_row + px as usize) };
-                unsafe {
-                    *surface.pixels.add(dst_row + px as usize) = alpha_blend(pixel, dst);
-                }
-            }
-        }
-    }
 }
 
 /// Blit a cropped+scaled region of source pixels.

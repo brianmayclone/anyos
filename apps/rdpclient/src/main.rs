@@ -500,12 +500,10 @@ fn main() {
     let hint = ui::Card::new();
     hint.set_position(0, 82);
     hint.set_size(444, 68);
-    if let Some(i) = ui::Icon::system("settings", ui::IconType::Outline, tc.accent, 21) {
-        let symbol = ui::ImageView::new(21, 21);
-        symbol.set_position(14, 22);
-        symbol.set_pixels(&i.pixels, 21, 21);
-        hint.add(&symbol);
-    }
+    let symbol = ui::ImageView::new(21, 21);
+    symbol.set_position(14, 22);
+    symbol.set_system_icon("settings", ui::IconType::Outline, tc.accent, 21);
+    hint.add(&symbol);
     label(&hint, anyos_std::i18n::t("On the target device"), 48, 9, 355, 13, tc.text, true);
     label(
         &hint,

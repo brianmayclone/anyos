@@ -1119,9 +1119,8 @@ fn sidebar_row(name: &str, glyph: &str, tint: u32, eject_index: Option<usize>) -
     row.add(&label);
     let image = ui::ImageView::new(18, 18);
     image.set_position(10, 6);
-    if let Some(icon) = Icon::system(glyph, ui::IconType::Outline, tint, 18)
-        .or_else(|| Icon::system("folder", ui::IconType::Outline, tint, 18)) {
-        image.set_pixels(&icon.pixels, icon.width, icon.height);
+    if !image.set_system_icon(glyph, ui::IconType::Outline, tint, 18) {
+        image.set_system_icon("folder", ui::IconType::Outline, tint, 18);
     }
     row.add(&image);
     (row, label, image)
@@ -2567,13 +2566,11 @@ fn draw_path() {
     bg.on_click_raw(crumb_click, 0);
     s.crumbs.add(&bg);
     let glyph = if s.cwd == "/" { "server" } else { "folder" };
-    if let Some(icon) = Icon::system(glyph, ui::IconType::Outline, tc.accent, 17) {
-        let image = ui::ImageView::new(17, 17);
-        image.set_position(11, 6);
-        image.set_pixels(&icon.pixels, icon.width, icon.height);
-        image.on_click_raw(crumb_click, 0);
-        s.crumbs.add(&image);
-    }
+    let image = ui::ImageView::new(17, 17);
+    image.set_position(11, 6);
+    image.set_system_icon(glyph, ui::IconType::Outline, tc.accent, 17);
+    image.on_click_raw(crumb_click, 0);
+    s.crumbs.add(&image);
 
     // Always keep the current folder. Fit ancestors from right to left,
     // preserving UTF-8 boundaries and the original paths for navigation.

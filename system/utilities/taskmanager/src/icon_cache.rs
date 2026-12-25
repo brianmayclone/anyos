@@ -67,7 +67,9 @@ fn load_app_icon(icon_path: &str) -> Vec<u32> {
         return Vec::new();
     }
 
-    let info = match libimage_client::probe_ico_size(&data, ICON_SIZE) {
+    // The table draws icons in pixels of the screen.
+    let size = libanyui_client::dpi::scale_size(ICON_SIZE, libanyui_client::theme::get_scale_factor());
+    let info = match libimage_client::probe_ico_size(&data, size) {
         Some(i) => i,
         None => match libimage_client::probe(&data) {
             Some(i) => i,
@@ -89,7 +91,7 @@ fn load_app_icon(icon_path: &str) -> Vec<u32> {
     let mut scratch = vec![0u8; info.scratch_needed as usize];
 
     let ok = if info.format == libimage_client::FMT_ICO {
-        libimage_client::decode_ico_size(&data, ICON_SIZE, &mut pixels, &mut scratch).is_ok()
+        libimage_client::decode_ico_size(&data, size, &mut pixels, &mut scratch).is_ok()
     } else {
         libimage_client::decode(&data, &mut pixels, &mut scratch).is_ok()
     };
@@ -97,18 +99,18 @@ fn load_app_icon(icon_path: &str) -> Vec<u32> {
         return Vec::new();
     }
 
-    if src_w == ICON_SIZE && src_h == ICON_SIZE {
+    if src_w == size && src_h == size {
         return pixels;
     }
 
-    let mut dst = vec![0u32; (ICON_SIZE * ICON_SIZE) as usize];
+    let mut dst = vec![0u32; (size * size) as usize];
     libimage_client::scale_image(
         &pixels,
         src_w,
         src_h,
         &mut dst,
-        ICON_SIZE,
-        ICON_SIZE,
+        size,
+        size,
         libimage_client::MODE_SCALE,
     );
     dst

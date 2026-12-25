@@ -130,9 +130,7 @@ pub(crate) fn welcome() {
     brand.set_position(28, 26);
     win.add(&brand);
     let glyph = anyui::ImageView::new(36, 36);
-    if let Some(ic) = anyui::Icon::system("mail", anyui::IconType::Outline, 0xffffffff, 36) {
-        glyph.set_pixels(&ic.pixels, 36, 36);
-    }
+    glyph.set_system_icon("mail", anyui::IconType::Outline, 0xffffffff, 36);
     glyph.set_position(39, 37);
     win.add(&glyph);
     win.add(&style::text(t("Welcome to anyMail"), 104, 26, 420, 23, tc.text, true));
