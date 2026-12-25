@@ -182,6 +182,7 @@ enum { SESSION = 1, CONNECTION, REQUEST, SLOTS = 1024, MAX_HEADERS = 65536 };
 typedef struct {
     Handle id, parent, rx;
     u32 kind, flags, access, timeouts[4], mask, disabled, secure_protocols;
+    u32 fault; // WINHTTP_CALLBACK_STATUS_FLAG of the last secure failure
     Notify notify, internet_notify;
     uintptr_t context;
     unsigned short port;

@@ -6,10 +6,8 @@ license = "MIT"
 
 [dependencies]
 anyos_std = { path = "../stdlib" }
+libtls = { path = "../libtls" }
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 
 [features]
-host = ["anyos_std/host"]
-
-[build-dependencies]
-webpki-roots = "=1.0.12"
+host = ["anyos_std/host", "libtls/host"]

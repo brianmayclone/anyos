@@ -2,6 +2,7 @@
 // Outbound Win64 SSPI. Reuse the native TLS profile, certificates and
 // entropy, moving records through SSPI buffers rather than a private socket.
 #include "../../libhttps/https.c"
+#include "server_check.h"
 #include <stddef.h>
 
 #define EXPORT __declspec(dllexport)
@@ -39,15 +40,14 @@ enum {
     ALTERED = 0x8009030f, SEQUENCE = 0x80090310, CONTINUE = 0x90312,
     EXPIRED = 0x90317, INCOMPLETE = 0x80090318, SHORT_BUFFER = 0x80090321,
     PRINCIPAL = 0x80090322, UNTRUSTED = 0x80090325, ILLEGAL = 0x80090326,
-    CERT_EXPIRED = 0x80090328, MISMATCH = 0x80090331,
+    CERT_UNKNOWN = 0x80090327, CERT_EXPIRED = 0x80090328, CERT_REVOKED = 0x80092010, MISMATCH = 0x80090331,
     DATA = 1, TOKEN = 2, MISSING = 4, EXTRA = 5, TRAILER = 6, HEADER = 7,
     ALLOCATE = 0x100, STREAM = 0x8000, MANUAL = 8, CRED = 0x53434352, CONTEXT = 0x53435458,
 };
 IMPORT U WxeRandomStrong(void *, U);
-IMPORT void GetSystemTimeAsFileTime(uint64_t *);
 extern void *malloc(size_t);
 extern void free(void *);
-extern U wxe_validate_tls(const Byte *const *, const U *, U, const char *, U);
+extern U wxe_tls_revoked(const Byte *chain, size_t size, U flags);
 extern uintptr_t CertOpenStore(uintptr_t, U, uintptr_t, U, const void *);
 extern int CertAddEncodedCertificateToStore(uintptr_t, U, const Byte *, U, U, const void **);
 extern int CertCloseStore(uintptr_t, U);
@@ -73,69 +73,21 @@ static int package(const void *name, int wide) {
     return equal(name, wide, UNISP) || equal(name, wide, "Schannel");
 }
 
-// Forward every certificate fragment to libhttps' unmodified validator.
-// Keep the original DER for WinTrust usage and revocation policy checks.
-typedef struct {
-    const br_x509_class *vtable;
-    const br_x509_class **validator;
-    Byte *der[16];
-    U sizes[16], count, used, failed;
-    // The caller judges the certificates. Only the key of the first counts.
-    int manual;
-    br_x509_decoder_context leaf;
-} Peer;
-static void start_chain(const br_x509_class **x, const char *name) {
-    Peer *p = (Peer *)x;
-    (*p->validator)->start_chain(p->validator, name);
+// https.c asks this about the server before any key is agreed.
+int https_check(const unsigned char *chain, size_t size, const char *name) {
+    return wxe_check_server(chain, (U)size, name);
 }
-static void start_cert(const br_x509_class **x, U size) {
-    Peer *p = (Peer *)x;
-    (*p->validator)->start_cert(p->validator, size);
-    if (!size || size > 65536 || p->count >= 16 || !(p->der[p->count] = malloc(size))) {
-        p->failed = 1;
-        return;
+// The certificate number i as the server has sent it.
+static const Byte *sent(const struct server *s, U i, U *size) {
+    const Byte *at = s->chain;
+    for (;; at += 4 + *size) {
+        memcpy(size, at, 4);
+        if (!i--) return at + 4;
     }
-    p->sizes[p->count++] = size;
-    p->used = 0;
-    if (p->count == 1) br_x509_decoder_init(&p->leaf, NULL, NULL);
 }
-static void append_cert(const br_x509_class **x, const Byte *data, size_t n) {
-    Peer *p = (Peer *)x;
-    (*p->validator)->append(p->validator, data, n);
-    if (p->failed || !p->count || n > p->sizes[p->count - 1] - p->used) {
-        p->failed = 1;
-        return;
-    }
-    memcpy(p->der[p->count - 1] + p->used, data, n);
-    if (p->count == 1) br_x509_decoder_push(&p->leaf, data, n);
-    p->used += n;
-}
-static void end_cert(const br_x509_class **x) {
-    Peer *p = (Peer *)x;
-    (*p->validator)->end_cert(p->validator);
-    if (!p->count || p->used != p->sizes[p->count - 1]) p->failed = 1;
-}
-static unsigned end_chain(const br_x509_class **x) {
-    Peer *p = (Peer *)x;
-    unsigned status = (*p->validator)->end_chain(p->validator);
-    if (p->failed || !p->count) return BR_ERR_X509_INVALID_VALUE;
-    return p->manual ? (unsigned)br_x509_decoder_last_error(&p->leaf) : status;
-}
-static const br_x509_pkey *key(const br_x509_class *const *x, unsigned *usage) {
-    const Peer *p = (const Peer *)x;
-    if (p->manual) {
-        if (usage) *usage = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
-        return br_x509_decoder_get_pkey((br_x509_decoder_context *)&p->leaf);
-    }
-    return (*p->validator)->get_pkey(p->validator, usage);
-}
-static const br_x509_class capture = {
-    sizeof(Peer), start_chain, start_cert, append_cert, end_cert, end_chain, key
-};
 
 typedef struct {
     struct session tls;
-    Peer peer;
     char host[256];
     const char *protocols[1];
     U flags, established, closing;
@@ -143,7 +95,6 @@ typedef struct {
 } Session;
 
 static void discard(Session *s) {
-    for (U i = 0; i < s->peer.count; ++i) free(s->peer.der[i]);
     if (s->store) CertCloseStore(s->store, 0);
     wipe(s, sizeof *s);
     free(s);
@@ -268,7 +219,18 @@ static Buffer *find(Buffers *set, U type) {
             if (set->buffers[i].type == type) return set->buffers + i;
     return NULL;
 }
-static U failure(br_ssl_engine_context *eng) {
+static U failure(const struct session *tls) {
+    switch (https_tls_refused(tls)) {
+    case 0: break;
+    case SERVER_EXPIRED:
+    case SERVER_TOO_NEW: return CERT_EXPIRED;
+    case SERVER_OTHER_NAME: return PRINCIPAL;
+    case SERVER_UNKNOWN_ISSUER:
+    case SERVER_OWN_ISSUER: return UNTRUSTED;
+    case SERVER_REVOKED: return CERT_REVOKED;
+    default: return CERT_UNKNOWN;
+    }
+    const br_ssl_engine_context *eng = &tls->client.eng;
     switch (br_ssl_engine_last_error(eng)) {
     case BR_ERR_OK: return EXPIRED;
     case BR_ERR_X509_BAD_SERVER_NAME: return PRINCIPAL;
@@ -281,7 +243,8 @@ static U failure(br_ssl_engine_context *eng) {
 
 // SSPI callers replay the input after INCOMPLETE. Never acknowledge
 // a partial record to the TLS engine before the entire record is present.
-static U receive(br_ssl_engine_context *eng, Byte *src, U size, U *used) {
+static U receive(struct session *tls, Byte *src, U size, U *used) {
+    br_ssl_engine_context *eng = &tls->client.eng;
     *used = 0;
     if (size < 5) return INCOMPLETE;
     U len = 5 + ((U)src[3] << 8) + src[4];
@@ -295,7 +258,7 @@ static U receive(br_ssl_engine_context *eng, Byte *src, U size, U *used) {
         memcpy(b, src + *used, n);
         br_ssl_engine_recvrec_ack(eng, n);
         *used += n;
-        if (br_ssl_engine_current_state(eng) & BR_SSL_CLOSED) return failure(eng);
+        if (br_ssl_engine_current_state(eng) & BR_SSL_CLOSED) return failure(tls);
     }
     return 0;
 }
@@ -331,20 +294,12 @@ static U setup(Session *s, const void *target, int wide, Buffers *input) {
         if (!ch) break;
     }
     Byte random[32];
-    uint64_t now;
-    GetSystemTimeAsFileTime(&now);
-    now /= 10000000;
-    if (now < 11644473600ULL) return INTERNAL;
-    now -= 11644473600ULL;
     int ok = WxeRandomStrong(random, 32) == 32 &&
-        https_tls_init(&s->tls, s->host, random, 719528 + now / 86400, now % 86400, NULL, NULL, NULL);
+        https_tls_init(&s->tls, s->host, random, NULL, NULL, NULL);
     wipe(random, sizeof random);
     if (!ok) return INTERNAL;
     br_ssl_engine_context *eng = &s->tls.client.eng;
-    s->peer.vtable = &capture;
-    s->peer.validator = &s->tls.validator.vtable;
-    s->peer.manual = !!(s->flags & MANUAL);
-    br_ssl_engine_set_x509(eng, &s->peer.vtable);
+    s->tls.server.manual = !!(s->flags & MANUAL);
     Buffer *alpn = find(input, 18);
     if (alpn) {
         const Byte *b = alpn->data;
@@ -373,7 +328,7 @@ static U advance(Session *s, Buffers *input, Buffer *out, U req) {
     while (in && consumed < in->size) {
         unsigned state = br_ssl_engine_current_state(eng);
         if (!(state & BR_SSL_RECVREC) || state & (BR_SSL_SENDAPP | BR_SSL_SENDREC)) break;
-        U used, status = receive(eng, (Byte *)in->data + consumed, in->size - consumed, &used);
+        U used, status = receive(&s->tls, (Byte *)in->data + consumed, in->size - consumed, &used);
         if (status == INCOMPLETE && consumed) break;
         if (status) return status;
         consumed += used;
@@ -386,10 +341,10 @@ static U advance(Session *s, Buffers *input, Buffer *out, U req) {
     U status = emit(eng, out, req);
     if (status || s->closing) return status;
     unsigned state = br_ssl_engine_current_state(eng);
-    if (state & BR_SSL_CLOSED) return failure(eng);
+    if (state & BR_SSL_CLOSED) return failure(&s->tls);
     if (!(state & BR_SSL_SENDAPP)) return CONTINUE;
-    Peer *p = &s->peer;
-    status = p->manual ? 0 : wxe_validate_tls((const Byte *const *)p->der, p->sizes, p->count, s->host, s->flags);
+    const struct server *p = &s->tls.server;
+    status = p->manual ? 0 : wxe_tls_revoked(p->chain, p->used, s->flags);
     if (status) return status;
     s->established = 1;
     return 0;
@@ -461,14 +416,19 @@ static U query(Session *s, U attr, void *out) {
         return 0;
     }
     case 0x53: {
+        const struct server *p = &s->tls.server;
+        U size;
         // The store with the other certificates lives as long as the session.
         const void *cert = NULL;
         if (!s->store) {
             s->store = CertOpenStore(2, 0, 0, 0, NULL);
-            for (U i = 1; s->store && i < s->peer.count; ++i)
-                CertAddEncodedCertificateToStore(s->store, 1, s->peer.der[i], s->peer.sizes[i], 4, NULL);
+            for (U i = 1; s->store && i < p->count; ++i) {
+                const Byte *der = sent(p, i, &size);
+                CertAddEncodedCertificateToStore(s->store, 1, der, size, 4, NULL);
+            }
         }
-        if (!s->store || !CertAddEncodedCertificateToStore(s->store, 1, s->peer.der[0], s->peer.sizes[0], 2, &cert))
+        const Byte *leaf = sent(p, 0, &size);
+        if (!s->store || !CertAddEncodedCertificateToStore(s->store, 1, leaf, size, 2, &cert))
             return INTERNAL;
         *(const void **)out = cert;
         return 0;
@@ -548,7 +508,7 @@ static U decrypt(Session *s, Buffers *msg) {
     U used, size = d->size;
     Byte *src = d->data;
     U header = aes(eng) ? 13 : 5;
-    U status = receive(eng, src, size, &used);
+    U status = receive(&s->tls, src, size, &used);
     if (status == INCOMPLETE) {
         U need = size < 5 ? 5 : 5 + ((U)src[3] << 8) + src[4];
         d[1] = (Buffer){need - size, MISSING, NULL};

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 use std::path::{Path, PathBuf};
 use std::process::Command;
-mod anchors;
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in dir.read_dir().unwrap() {
@@ -31,7 +30,6 @@ fn main() {
     let ssl = root.join("third_party/bearssl");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
-    anchors::generate(&out);
     let inc = root.join("libs/libc64/include");
     println!("cargo:rerun-if-changed=https.c");
     println!("cargo:rerun-if-changed={}", ssl.join("inc").display());

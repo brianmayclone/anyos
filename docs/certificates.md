@@ -9,8 +9,8 @@ wget, Git, Node, the App Store, System Update and everything on `libhttp`.
 3. which is valid today and
 4. names the server that was asked for.
 
-Windows programs use the same list of authorities through Schannel. Linux and
-Android programs bring their own.
+Windows programs get the same answer, see [below](#windows-programs). Linux and
+Android programs bring their own check.
 
 ## Exceptions
 
@@ -41,6 +41,33 @@ them. The assistant cannot operate the dialog. The kernel recognizes both by
 their protected files. It also accepts a request to the keyring only from the
 thread that the request names, and only the process that asked can read the
 answer (`kernel/src/ipc/pipe.rs`).
+
+## Windows programs
+
+WinHTTP, WinINet, `Windows.Web.Http`, Schannel, `CertGetCertificateChain` and the
+TLS policy of `CertVerifyCertificateChainPolicy` all ask `libtls::check_server`,
+so exceptions, own authorities and revoked certificates count for them, too.
+The check does not run inside of the Windows program: its native helper
+(`libs/libwxecore/src/http_certificate.rs`) answers through a pipe. Without an
+answer the server is refused. BearSSL still proves that the server owns its key.
+
+| Code | WinHTTP callback | WinINet | Schannel | Chain and policy |
+| --- | --- | --- | --- | --- |
+| -16, -17 | `CERT_DATE_INVALID` | 12037 | `SEC_E_CERT_EXPIRED` | `CERT_E_EXPIRED` |
+| -18 | `CERT_CN_INVALID` | 12038 | `SEC_E_WRONG_PRINCIPAL` | `CERT_E_CN_NO_MATCH` |
+| -19, -20 | `INVALID_CA` | 12045 | `SEC_E_UNTRUSTED_ROOT` | `CERT_E_UNTRUSTEDROOT` |
+| -21 | `CERT_REVOKED` | 12170 | `CRYPT_E_REVOKED` | `CERT_E_REVOKED` |
+| other | `INVALID_CERT` | 12169 | `SEC_E_CERT_UNKNOWN` | `CERT_E_CHAINING` |
+
+- A chain is built before the program names a server. A certificate for another
+  server is therefore an error of the policy, not of the chain.
+- A program that asks for revocation gets an error if there is no signed list.
+  It can allow that with the usual flags.
+- A chain for another day than today uses the list of the build, without
+  exceptions and own authorities.
+- A program that judges certificates itself can do so, as in Windows.
+
+`tests/compat/windows_server_certificates.c` compares these ways.
 
 ## Authorities
 

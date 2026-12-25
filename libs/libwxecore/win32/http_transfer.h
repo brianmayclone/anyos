@@ -144,10 +144,26 @@ static u32 write_core(Http *p, const void *data, u32 size) {
         finish_body(p);
     return 0;
 }
+// The helper names the fault of a certificate like WinINet. WinHTTP has one
+// error for all of them and tells the fault to the callback.
+static u32 secure_failure(Http *p, u32 error) {
+    p->fault = 0x80000000u; // SECURITY_CHANNEL_ERROR
+    if (p->internet)
+        return error;
+    switch (error) {
+    case 12037: p->fault = 0x20; break; // CERT_DATE_INVALID
+    case 12038: p->fault = 0x10; break; // CERT_CN_INVALID
+    case 12045: p->fault = 8; break;    // INVALID_CA
+    case 12169: p->fault = 2; break;    // INVALID_CERT
+    case 12170: p->fault = 4; break;    // CERT_REVOKED
+    default: return error;
+    }
+    return 12175; // ERROR_WINHTTP_SECURE_FAILURE
+}
 static u32 one_response(Http *p) {
     u32 error = 0, n = 0;
     if (!read_all(p->rx, &error, 4) || error)
-        return error ? error : 12030;
+        return error ? secure_failure(p, error) : 12030;
     if (!read_all(p->rx, &p->status, 4) || !read_all(p->rx, &n, 4) || n > MAX_HEADERS || !n)
         return 12152;
     char *raw = malloc(n + 1);
@@ -316,7 +332,7 @@ static void announce(Http *p, u32 op, u32 error, void *data, u32 n) {
     static const u32 events[] = {0, 0x20000, 0x40000, 0x80000, 0x100000, 0x400000, 0, 0};
     enter();
     Notify cb = p->notify;
-    u32 mask = p->mask, flags = 0x80000000u; // SECURITY_CHANNEL_ERROR
+    u32 mask = p->mask, flags = p->fault;
     uintptr_t context = p->context;
     Handle id = p->id;
     p->calls++;

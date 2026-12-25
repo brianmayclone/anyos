@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // TLS server chains. Supplied contexts are untrusted candidates.
-// Their sole trust source is the native HTTPS anchor table, including its
-// exclusion of roots with unsupported external name constraints.
+// A chain for today is judged by the common check of anyOS (server_check.h).
+// Only for another day, which that check does not know, the list of the build
+// decides, without roots that have unsupported external name constraints.
 size_t wxe_verify_strlen(const char *text) {
     size_t n = 0;
     while (text[n]) ++n;
@@ -31,12 +32,15 @@ typedef struct TlsChain {
     const Element *ordered[16];
     TlsCert certs[16];
     u32 count, refs, days, seconds, anchor, validation;
+    int central; // Judged by the common check
     u32 root_kind; // Of a code signing chain: 1 or 2 for a Microsoft root
     struct TlsChain *next;
 } TlsChain;
 static TlsChain *tls_chains;
 #include "tls_revocation.h"
 #include "code_chain.h"
+#include "server_check.h"
+extern void __stdcall GetSystemTimeAsFileTime(WxeFileTime *);
 
 // Select the issuer from the fixed anchor table. BearSSL still verifies
 // the signature and the complete server path against that anchor.
@@ -119,6 +123,72 @@ static u32 tls_check(TlsChain *v, const char *host) {
     case BR_ERR_X509_NOT_TRUSTED: return 0x800b0109u;
     default: return 0x800b010au;
     }
+}
+
+// Ask the common check about the server with this name.
+static u32 tls_ask(TlsChain *v, const char *host) {
+    size_t size = 0;
+    for (u32 i = 0; i < v->count; ++i) size += 4 + (size_t)v->certs[i]->size;
+    u8 *chain = malloc(size), *at = chain;
+    if (!chain) return 0x8007000eu;
+    for (u32 i = 0; i < v->count; at += 4 + v->certs[i]->size, ++i) {
+        memcpy(at, &v->certs[i]->size, 4);
+        memcpy(at + 4, v->certs[i]->encoded, v->certs[i]->size);
+    }
+    int code = size <= UINT32_MAX ? wxe_check_server(chain, (u32)size, host) : SERVER_UNCHECKED;
+    free(chain);
+    switch (code) {
+    case 0: return 0;
+    case SERVER_EXPIRED:
+    case SERVER_TOO_NEW: return 0x800b0101u;
+    case SERVER_OTHER_NAME: return 0x800b010fu;
+    case SERVER_UNKNOWN_ISSUER:
+    case SERVER_OWN_ISSUER: return AUTH_UNTRUSTED_ROOT;
+    case SERVER_REVOKED: return AUTH_REVOKED;
+    default: return 0x800b010au;
+    }
+}
+// The first server that a certificate names. A chain is built before the
+// caller tells which server it wants, and the policy checks that one.
+static void tls_own_name(TlsCert c, char out[254]) {
+    static const u8 alternative[] = {85, 29, 17};
+    AuthCertificate cert;
+    out[0] = 0;
+    if (!wxe_certificate_metadata((Bytes){c->encoded, c->size}, &cert)) return;
+    Bytes fields = cert.extensions, item, id, text, list, name;
+    while (fields.n) {
+        if (!der(&fields, 0x30, &item, NULL) || !oid(&item, &id)) return;
+        if (!equals_oid(id, alternative, sizeof alternative)) continue;
+        if ((item.n && *item.p == 1 && !der(&item, 1, NULL, NULL)) || !der(&item, 4, &text, NULL) ||
+            !der(&text, 0x30, &list, NULL)) return;
+        while (list.n) {
+            unsigned tag = *list.p;
+            if (!der(&list, tag, &name, NULL)) return;
+            if (tag != 0x82 || !name.n || name.n > 253) continue;
+            for (u32 i = 0; i < name.n; ++i) out[i] = name.p[i] ? (char)name.p[i] : 1;
+            if (out[0] == '*') out[0] = 'a'; // "*" stands for any label
+            out[name.n] = 0;
+            return;
+        }
+    }
+}
+static u32 tls_ask_today(TlsChain *v) {
+    for (u32 i = 0; i < v->count; ++i)
+        if (!tls_usage(v->certs[i])) return 0x800b0110u;
+    char name[254];
+    tls_own_name(v->certs[0], name);
+    u32 status = tls_ask(v, name[0] ? name : "unnamed.invalid");
+    return status == 0x800b010fu ? 0 : status;
+}
+// Callers often pass the time of a moment ago instead of none.
+static int tls_today(const WxeFileTime *at) {
+    if (!at) return 1;
+    WxeFileTime clock;
+    uint64_t now, then;
+    GetSystemTimeAsFileTime(&clock);
+    memcpy(&now, &clock, 8);
+    memcpy(&then, at, 8);
+    return (now > then ? now - then : then - now) < 6000000000u; // 10 minutes
 }
 
 // A published chain stays in the list until its last reference is gone.
@@ -291,9 +361,11 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
         u32 error = GetLastError();
         if (error != 0x80092004u) { tls_drop(v); return tls_error(error); }
     }
-    u32 status = tls_anchor(v) ? tls_check(v, NULL) : AUTH_UNTRUSTED_ROOT;
+    int anchored = tls_anchor(v);
+    v->central = tls_today(at);
+    u32 status = v->central ? tls_ask_today(v) : anchored ? tls_check(v, NULL) : AUTH_UNTRUSTED_ROOT;
     if (!status && (flags & 0x70000000u))
-        status = flags & REVOCATION_CACHE_ONLY ? (u32)AUTH_OFFLINE : tls_revocation(v, budget);
+        status = flags & REVOCATION_CACHE_ONLY || !anchored ? (u32)AUTH_OFFLINE : tls_revocation(v, budget);
     v->validation = status;
 built:
     if (!v->validation && named && !tls_named_usage(v, usage, params->requested.match)) v->validation = 0x800b0110u;
@@ -457,10 +529,15 @@ static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *ou
     TlsChain *v = tls_find(chain, 1);
     if (!v) return tls_error(6);
     u32 status = v->root_kind ? 0x800b0109u : v->validation;
+    // The common check knows the server by its name, with what the user allowed.
+    int asked = v->central && named && status != (u32)AUTH_OFFLINE && status != 0x800b0110u;
+    if (asked) status = tls_ask(v, host);
     if ((status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) || (status == 0x800b0101u && flags & 1) ||
-        ((status == 0x800b0109u || status == 0x800b010au) && flags & 0x10) || (status == 0x800b0110u && flags & 0x20))
+        ((status == 0x800b0109u || status == 0x800b010au) && flags & 0x10) || (status == 0x800b0110u && flags & 0x20)) {
         status = 0;
-    if (!status && named && !tls_names(v->certs[0], host)) status = 0x800b010fu; // CERT_E_CN_NO_MATCH
+        asked = 0;
+    }
+    if (!status && named && !asked && !tls_names(v->certs[0], host)) status = 0x800b010fu; // CERT_E_CN_NO_MATCH
     tls_drop(v);
     *out = (PolicyResult){out->size, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
     return 1;

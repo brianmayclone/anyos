@@ -3,6 +3,8 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::fs;
 use libhttps::{exchange_with_timeouts, Result, Timeouts};
+#[path = "http_certificate.rs"]
+mod certificate;
 #[path = "http_response.rs"]
 mod response;
 
@@ -44,6 +46,9 @@ fn request(started: &mut bool) -> Result<()> {
     }
     let [magic, host_len, port, secure, method_len, path_len, header_len, body_len, resolve, connect, send_ms, receive] =
         words;
+    if magic == certificate::MAGIC {
+        return certificate::check(&words);
+    }
     if magic != 0x31504857 || port == 0 || port > 65535 || secure > 1 || body_len > 16 * 1024 * 1024
     {
         return Err("Invalid request");
@@ -140,14 +145,14 @@ pub(super) fn run() {
         let code: u32 = if started {
             u32::MAX
         } else {
-            match error {
-                "DNS lookup failed" => 12007,
-                "Timeout" => 12002,
-                "Cannot connect to server" => 12029,
-                "TLS handshake or authenticated write failed"
-                | "Invalid system clock"
-                | "TLS needs clock and entropy" => 12175,
-                "Invalid request" => 87,
+            match (libhttps::refusal(error), error) {
+                (Some(code), _) => certificate::internet_error(code),
+                (_, "DNS lookup failed") => 12007,
+                (_, "Timeout") => 12002,
+                (_, "Cannot connect to server") => 12029,
+                (_, "Connection lost") => 12030,
+                (_, "TLS handshake or authenticated write failed" | "TLS needs entropy") => 12175,
+                (_, "Invalid request") => 87,
                 _ => 12152,
             }
         };

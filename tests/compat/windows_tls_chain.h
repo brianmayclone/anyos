@@ -18,9 +18,14 @@ static void check_server_chain(void) {
             ExitProcess(21);
     static Parameters params = {sizeof(Parameters), {0}};
     const Chain *chain;
-    if (CertGetCertificateChain(0, leaf, 0, tmp, &params, 0x20000000, 0, &chain)) ExitProcess(22);
+    // Without a signed list for each certificate the state stays unknown.
+    if (!CertGetCertificateChain(0, leaf, 0, tmp, &params, 0xa0000000, 0, &chain) ||
+        !chain || chain->errors != 0x01000040) ExitProcess(22);
+    CertFreeCertificateChain(chain);
+    // Missing issuers are fetched from the address in the certificate. Without
+    // the Internet the authority stays unknown, nothing else may come out.
     if (!CertGetCertificateChain(0, leaf, 0, 0, &params, 0, 0, &chain) ||
-        !chain || !chain->errors) ExitProcess(23);
+        !chain || (chain->errors && chain->errors != 32)) ExitProcess(23);
     CertFreeCertificateChain(chain);
     uint64_t before = 116760096000000000ULL;
     if (!CertGetCertificateChain(0, leaf, &before, tmp, &params, 0, 0, &chain) ||

@@ -1,11 +1,11 @@
 //! Single-connection transport for native HTTP clients. The TLS path
-//! requires a trusted chain, a matching host name and a valid clock.
+//! accepts the servers that libtls accepts, see docs/certificates.md.
 //! Response framing and any redirect policy belong to the caller.
 #![no_std]
 extern crate alloc;
 #[cfg(feature = "host")]
 extern crate std;
-use alloc::{format, vec};
+use alloc::{format, vec, vec::Vec};
 use zeroize::Zeroizing;
 pub type Result<T> = core::result::Result<T, &'static str>;
 
@@ -26,12 +26,12 @@ extern "C" {
         state: Handle,
         name: *const u8,
         entropy: *const u8,
-        days: u32,
-        seconds: u32,
         ctx: *mut Socket,
         rd: extern "C" fn(*mut Socket, *mut u8, usize) -> i32,
         wr: extern "C" fn(*mut Socket, *const u8, usize) -> i32,
     ) -> i32;
+    fn https_tls_refused(state: Handle) -> i32;
+    fn https_tls_lost(state: Handle) -> i32;
     fn https_tls_send(state: Handle, buf: *const u8, len: usize) -> i32;
     fn https_tls_read(state: Handle, buf: *mut u8, len: usize) -> i32;
 }
@@ -86,47 +86,8 @@ mod native {
             -1
         }
     }
-    pub fn clock_and_entropy(entropy: &mut [u8; 32]) -> Result<(u32, u32)> {
-        let mut d = [0u8; 8];
-        if sys::random(entropy) != 32 || sys::time(&mut d) != 0 {
-            return Err("TLS needs clock and entropy");
-        }
-        let y = u16::from_le_bytes([d[0], d[1]]) as u32;
-        let leap = |year: u32| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-        let months = [
-            31,
-            28 + leap(y) as u8,
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ];
-        if !(2020..=9999).contains(&y)
-            || !(1..=12).contains(&d[2])
-            || d[3] == 0
-            || d[3] > months[d[2] as usize - 1]
-            || d[4] > 23
-            || d[5] > 59
-            || d[6] > 59
-        {
-            return Err("Invalid system clock");
-        }
-        let prior = y - 1;
-        let days = 366 + prior * 365 + prior / 4 - prior / 100
-            + prior / 400
-            + months[..d[2] as usize - 1]
-                .iter()
-                .map(|&m| m as u32)
-                .sum::<u32>()
-            + d[3] as u32
-            - 1;
-        Ok((days, d[4] as u32 * 3600 + d[5] as u32 * 60 + d[6] as u32))
+    pub fn entropy(out: &mut [u8; 32]) -> Result<()> {
+        (sys::random(out) == 32).then_some(()).ok_or("TLS needs entropy")
     }
 }
 #[cfg(feature = "host")]
@@ -135,7 +96,7 @@ mod native {
     use std::{
         io::{Read, Write},
         net::TcpStream,
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::Duration,
     };
     pub struct Socket(TcpStream);
     impl Socket {
@@ -156,18 +117,43 @@ mod native {
             self.0.write(data).map(|n| n as i32).unwrap_or(-1)
         }
     }
-    pub fn clock_and_entropy(random: &mut [u8; 32]) -> Result<(u32, u32)> {
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(random))
-            .map_err(|_| "rng")?;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "clock")?
-            .as_secs();
-        Ok(((now / 86400) as u32 + 719528, (now % 86400) as u32))
+    pub fn entropy(out: &mut [u8; 32]) -> Result<()> {
+        std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(out)).map_err(|_| "rng")
     }
 }
 use native::Socket;
+
+/// The certificates of a server as https.c collects them, each behind its
+/// length in 32 bits. None if the block is damaged.
+pub fn certificates(mut chain: &[u8]) -> Option<Vec<&[u8]>> {
+    let mut list = Vec::new();
+    while !chain.is_empty() {
+        let (size, rest) = chain.split_first_chunk::<4>()?;
+        let size = u32::from_le_bytes(*size) as usize;
+        if size == 0 || size > rest.len() {
+            return None;
+        }
+        list.push(&rest[..size]);
+        chain = &rest[size..];
+    }
+    Some(list)
+}
+
+/// The code of `libtls::check_server` behind an error of `exchange`, if the
+/// certificate of the server was the reason.
+pub fn refusal(error: &str) -> Option<i32> {
+    (-21..=-16).chain([-9]).find(|&code| libtls::reason(code) == error)
+}
+
+#[no_mangle]
+extern "C" fn https_check(chain: *const u8, size: usize, name: *const core::ffi::c_char) -> i32 {
+    // https.c passes its own buffer and the server name of the session.
+    let (chain, name) = unsafe { (core::slice::from_raw_parts(chain, size), core::ffi::CStr::from_ptr(name)) };
+    match (certificates(chain), name.to_str()) {
+        (Some(list), Ok(name)) => libtls::check_server(&list, name),
+        _ => -9,
+    }
+}
 extern "C" fn read(s: *mut Socket, out: *mut u8, n: usize) -> i32 {
     let n = unsafe { (*s).read(core::slice::from_raw_parts_mut(out, n)) };
     if n <= 0 {
@@ -236,15 +222,13 @@ pub fn exchange_with_timeouts<T>(
     ]);
     if secure {
         let mut entropy = Zeroizing::new([0u8; 32]);
-        let (days, sec) = native::clock_and_entropy(&mut entropy)?;
+        native::entropy(&mut entropy)?;
         // The socket, state allocation and SNI name outlive all C calls.
         if unsafe {
             https_tls_init(
                 state.as_mut_ptr(),
                 name.as_ptr(),
                 entropy.as_ptr(),
-                days,
-                sec,
                 &mut socket,
                 read,
                 write,
@@ -252,7 +236,11 @@ pub fn exchange_with_timeouts<T>(
         } != 1
             || unsafe { https_tls_send(state.as_mut_ptr(), req.as_ptr(), req.len()) } != 1
         {
-            return Err("TLS handshake or authenticated write failed");
+            return Err(match unsafe { https_tls_refused(state.as_mut_ptr()) } {
+                0 if unsafe { https_tls_lost(state.as_mut_ptr()) } != 0 => "Connection lost",
+                0 => "TLS handshake or authenticated write failed",
+                code => libtls::reason(code),
+            });
         }
     } else {
         let mut rest = req;
