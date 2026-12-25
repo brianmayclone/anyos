@@ -25,7 +25,7 @@
 #define _DO(n) __asm(n) __attribute__((nothrow))
 
 typedef unsigned char uchar; typedef unsigned short ushort; typedef unsigned int uint; typedef unsigned long ulong;
-typedef __fp16 half; typedef __SIZE_TYPE__ size_t; typedef __PTRDIFF_TYPE__ ptrdiff_t;
+typedef __SIZE_TYPE__ size_t; typedef __PTRDIFF_TYPE__ ptrdiff_t;
 typedef signed char int8_t; typedef short int16_t; typedef int int32_t; typedef long int64_t; typedef uchar uint8_t; typedef ushort uint16_t; typedef uint uint32_t; typedef ulong uint64_t; typedef ulong uintptr_t; typedef long intptr_t;
 #define _VECTORS(t, n) typedef t n##2 __attribute__((ext_vector_type(2))); typedef t n##3 __attribute__((ext_vector_type(3))); typedef t n##4 __attribute__((ext_vector_type(4)));
 _VECTORS(bool, bool) _VECTORS(signed char, char) _VECTORS(uchar, uchar) _VECTORS(short, short) _VECTORS(ushort, ushort) _VECTORS(int, int) _VECTORS(uint, uint) _VECTORS(long, long) _VECTORS(ulong, ulong) _VECTORS(half, half) _VECTORS(float, float)
@@ -184,6 +184,7 @@ template <class T, int C, int R> _IN matrix<T, C, R> operator+(matrix<T, C, R> a
 template <class T, int C, int R> _IN matrix<T, C, R> operator*(matrix<T, C, R> a, typename _vec<T, 1>::type s) { return a *= s; } template <class T, int C, int R> _IN matrix<T, C, R> operator*(typename _vec<T, 1>::type s, matrix<T, C, R> a) { return a *= s; }
 template <class T, int C, int R> _IN vec<T, R> operator*(const matrix<T, C, R> &m, typename _vec<T, C>::type v) { vec<T, R> s = m.columns[0] * v[0]; for (int i = 1; i < C; i++) s += m.columns[i] * v[i]; return s; }
 template <class T, int C, int R> _IN vec<T, C> operator*(typename _vec<T, R>::type v, const matrix<T, C, R> &m) { vec<T, C> s; for (int i = 0; i < C; i++) s[i] = dot(v, m.columns[i]); return s; }
+template <class T, int C> _IN thread vec<T, C> &operator*=(thread vec<T, C> &v, const matrix<T, C, C> &m) { return v = v * m; }
 template <class T, int C, int R, int K> _IN matrix<T, K, R> operator*(const matrix<T, C, R> &a, const matrix<T, K, C> &b) { matrix<T, K, R> m; for (int i = 0; i < K; i++) m.columns[i] = a * b.columns[i]; return m; }
 template <class T, int C, int R> _IN bool operator==(const matrix<T, C, R> &a, const matrix<T, C, R> &b) { bool y = true; for (int i = 0; i < C; i++) y = y && all(a.columns[i] == b.columns[i]); return y; }
 template <class T, int C, int R> _IN matrix<T, R, C> transpose(const matrix<T, C, R> &m) { matrix<T, R, C> t; for (int c = 0; c < C; c++) for (int r = 0; r < R; r++) t.columns[r][c] = m.columns[c][r]; return t; }

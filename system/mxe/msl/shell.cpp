@@ -3,6 +3,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
@@ -118,13 +119,33 @@ static bool loaded(Function &f) {
   for (LoadInst *l : all) { IRBuilder<> b(l); auto *n = b.CreateAlignedLoad(b.getPtrTy(Device), l->getPointerOperand(), l->getAlign()); l->replaceAllUsesWith(b.CreateAddrSpaceCast(n, l->getType())); l->eraseFromParent(); } return !all.empty();
 }
 
+// Vectors of truth values pass through wider ones that Vulkan does not know.
+// A choice from a choice takes its elements from the first source.
+struct DirectShuffles : PassInfoMixin<DirectShuffles> {
+  PreservedAnalyses run(Function &f, FunctionAnalysisManager &) {
+    bool changed = false;
+    for (Instruction &i : make_early_inc_range(instructions(f))) {
+      auto *outer = dyn_cast<ShuffleVectorInst>(&i);
+      auto *inner = outer ? dyn_cast<ShuffleVectorInst>(outer->getOperand(0)) : nullptr;
+      if (!inner || !isa<UndefValue>(outer->getOperand(1)))
+        continue;
+      SmallVector<int, 8> mask;
+      for (int k : outer->getShuffleMask())
+        mask.push_back(k >= 0 && k < int(inner->getShuffleMask().size()) ? inner->getMaskValue(k) : PoisonMaskElem);
+      auto *direct = new ShuffleVectorInst(inner->getOperand(0), inner->getOperand(1), mask, "", outer->getIterator());
+      outer->replaceAllUsesWith(direct); outer->eraseFromParent(); changed = true;
+    }
+    return changed ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  }
+};
+
 void place(Module &m) {
   notes(m); constants(m); SmallVector<Function *, 8> shells;
   for (StringRef stage : {"air.vertex", "air.fragment", "air.kernel"}) if (NamedMDNode *l = m.getNamedMetadata(stage)) for (MDNode *n : l->operands()) shells.push_back(mdconst::extract<Function>(n->getOperand(0)));
   if (auto *u = m.getNamedGlobal("llvm.used")) u->eraseFromParent(); if (auto *u = m.getNamedGlobal("llvm.compiler.used")) u->eraseFromParent(); if (auto *u = m.getNamedGlobal("llvm.global.annotations")) u->eraseFromParent();
   for (Function &f : m) if (!f.isDeclaration() && !is_contained(shells, &f)) { f.setLinkage(GlobalValue::InternalLinkage); f.setComdat(nullptr); f.removeFnAttr(Attribute::NoInline); f.removeFnAttr(Attribute::OptimizeNone); f.addFnAttr(Attribute::AlwaysInline); }
   LoopAnalysisManager lam; FunctionAnalysisManager fam; CGSCCAnalysisManager cam; ModuleAnalysisManager mam; PassBuilder pb; pb.registerModuleAnalyses(mam); pb.registerCGSCCAnalyses(cam); pb.registerFunctionAnalyses(fam); pb.registerLoopAnalyses(lam); pb.crossRegisterProxies(lam, fam, cam, mam);
-  auto calm = [] { FunctionPassManager p; p.addPass(SROAPass(SROAOptions::ModifyCFG)); p.addPass(EarlyCSEPass(false)); p.addPass(InstSimplifyPass()); p.addPass(SimplifyCFGPass()); p.addPass(ADCEPass()); return p; };
+  auto calm = [] { FunctionPassManager p; p.addPass(SROAPass(SROAOptions::ModifyCFG)); p.addPass(EarlyCSEPass(false)); p.addPass(DirectShuffles()); p.addPass(InstSimplifyPass()); p.addPass(SimplifyCFGPass()); p.addPass(ADCEPass()); return p; };
   ModulePassManager first; first.addPass(AlwaysInlinerPass(false)); first.addPass(GlobalDCEPass()); FunctionPassManager p = calm();
   p.addPass(createFunctionToLoopPassAdaptor(LoopRotatePass())); p.addPass(createFunctionToLoopPassAdaptor(IndVarSimplifyPass())); p.addPass(LoopUnrollPass(LoopUnrollOptions(2).setPartial(false).setRuntime(false).setPeeling(false))); p.addPass(calm()); p.addPass(InferAddressSpacesPass(Thread));
   first.addPass(createModuleToFunctionPassAdaptor(std::move(p))); first.run(m, mam);

@@ -1,8 +1,6 @@
-diff --git a/include/clang/Basic/LangOptions.def b/include/clang/Basic/LangOptions.def
-index 834a6f6..8cd18ad 100644
 --- a/include/clang/Basic/LangOptions.def
 +++ b/include/clang/Basic/LangOptions.def
-@@ -280,6 +280,7 @@ LANGOPT(NoGPULib  , 1, 0, "Indicate a build without the standard GPU libraries."
+@@ -280,6 +280,7 @@
  LANGOPT(RenderScript      , 1, 0, "RenderScript")
  
  LANGOPT(HLSL, 1, 0, "HLSL")
@@ -10,11 +8,58 @@ index 834a6f6..8cd18ad 100644
  ENUM_LANGOPT(HLSLVersion, HLSLLangStd, 16, HLSL_Unset, "HLSL Version")
  LANGOPT(HLSLStrictAvailability, 1, 0,
          "Strict availability diagnostic mode for HLSL built-in functions.")
-diff --git a/lib/Parse/ParseDeclCXX.cpp b/lib/Parse/ParseDeclCXX.cpp
-index ce827c6..8fa16f4 100644
+--- a/lib/CodeGen/CGExprScalar.cpp
++++ b/lib/CodeGen/CGExprScalar.cpp
+@@ -5213,8 +5213,9 @@
+ 
+   // OpenCL: If the condition is a vector, we can treat this condition like
+   // the select function.
+-  if ((CGF.getLangOpts().OpenCL && condExpr->getType()->isVectorType()) ||
+-      condExpr->getType()->isExtVectorType()) {
++  if (!CGF.getLangOpts().Metal &&
++      ((CGF.getLangOpts().OpenCL && condExpr->getType()->isVectorType()) ||
++       condExpr->getType()->isExtVectorType())) {
+     CGF.incrementProfileCounter(E);
+ 
+     llvm::Value *CondV = CGF.EmitScalarExpr(condExpr);
+--- a/lib/CodeGen/CodeGenFunction.cpp
++++ b/lib/CodeGen/CodeGenFunction.cpp
+@@ -2623,14 +2623,20 @@
+ 
+ void CodeGenFunction::EmitVarAnnotations(const VarDecl *D, llvm::Value *V) {
+   assert(D->hasAttr<AnnotateAttr>() && "no annotate attribute");
+-  for (const auto *I : D->specific_attrs<AnnotateAttr>())
++  for (const auto *I : D->specific_attrs<AnnotateAttr>()) {
++    // Metal: the others only describe the parameters.
++    if (getLangOpts().Metal && I->getAnnotation() != "threadgroup")
++      continue;
+     EmitAnnotationCall(CGM.getIntrinsic(llvm::Intrinsic::var_annotation,
+                                         {V->getType(), CGM.ConstGlobalsPtrTy}),
+                        V, I->getAnnotation(), D->getLocation(), I);
++  }
+ }
+ 
+ Address CodeGenFunction::EmitFieldAnnotations(const FieldDecl *D,
+                                               Address Addr) {
++  if (CGM.getLangOpts().Metal) // They only describe the parameters.
++    return Addr;
+   assert(D->hasAttr<AnnotateAttr>() && "no annotate attribute");
+   llvm::Value *V = Addr.emitRawPointer(*this);
+   llvm::Type *VTy = V->getType();
+--- a/lib/CodeGen/CodeGenModule.cpp
++++ b/lib/CodeGen/CodeGenModule.cpp
+@@ -3374,6 +3374,8 @@
+ 
+ void CodeGenModule::AddGlobalAnnotations(const ValueDecl *D,
+                                          llvm::GlobalValue *GV) {
++  if (getLangOpts().Metal) // They only describe the parameters.
++    return;
+   assert(D->hasAttr<AnnotateAttr>() && "no annotate attribute");
+   // Get the struct elements for these annotations.
+   for (const auto *I : D->specific_attrs<AnnotateAttr>())
 --- a/lib/Parse/ParseDeclCXX.cpp
 +++ b/lib/Parse/ParseDeclCXX.cpp
-@@ -4913,6 +4913,46 @@ void Parser::ParseCXX11AttributeSpecifierInternal(ParsedAttributes &Attrs,
+@@ -4913,6 +4913,46 @@
        }
      }
  
@@ -61,11 +106,18 @@ index ce827c6..8fa16f4 100644
      // Parse attribute arguments
      if (Tok.is(tok::l_paren))
        AttrParsed = ParseCXX11AttributeArgs(AttrName, AttrLoc, Attrs, EndLoc,
-diff --git a/lib/Sema/SemaExpr.cpp b/lib/Sema/SemaExpr.cpp
-index 687b1be..bb2683b 100644
 --- a/lib/Sema/SemaExpr.cpp
 +++ b/lib/Sema/SemaExpr.cpp
-@@ -10091,7 +10091,7 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+@@ -3819,7 +3819,7 @@
+   } else if (Literal.isFloatingLiteral()) {
+     QualType Ty;
+     if (Literal.isHalf){
+-      if (getLangOpts().HLSL ||
++      if (getLangOpts().HLSL || getLangOpts().Metal ||
+           getOpenCLOptions().isAvailableOption("cl_khr_fp16", getLangOpts()))
+         Ty = Context.HalfTy;
+       else {
+@@ -10091,7 +10091,7 @@
      return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
  
    // This operation may not be performed on boolean vectors.
@@ -74,7 +126,7 @@ index 687b1be..bb2683b 100644
        (LHSType->isExtVectorBoolType() || RHSType->isExtVectorBoolType()))
      return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
  
-@@ -12529,7 +12529,7 @@ QualType Sema::GetSignedVectorType(QualType V) {
+@@ -12529,7 +12529,7 @@
    unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
  
    if (isa<ExtVectorType>(VTy)) {
@@ -83,11 +135,9 @@ index 687b1be..bb2683b 100644
        return Context.getExtVectorType(Context.BoolTy, VTy->getNumElements());
      if (TypeSize == Context.getTypeSize(Context.CharTy))
        return Context.getExtVectorType(Context.CharTy, VTy->getNumElements());
-diff --git a/lib/Sema/SemaExprCXX.cpp b/lib/Sema/SemaExprCXX.cpp
-index de50786..a1f891c 100644
 --- a/lib/Sema/SemaExprCXX.cpp
 +++ b/lib/Sema/SemaExprCXX.cpp
-@@ -1618,6 +1618,54 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
+@@ -1618,6 +1618,57 @@
          Context, Ty.getNonReferenceType(), TInfo, LParenOrBraceLoc, Exprs,
          RParenOrBraceLoc, ListInitialization);
  
@@ -135,14 +185,17 @@ index de50786..a1f891c 100644
 +            RParenOrBraceLoc, ListInitialization);
 +      auto *List = new (Context) InitListExpr(Context, LParenOrBraceLoc, Parts, RParenOrBraceLoc);
 +      List->setType(Ty.getUnqualifiedType());
-+      return List;
++      // A bare list would be converted once more as an argument of a call.
++      return CXXFunctionalCastExpr::Create(
++          Context, Ty.getUnqualifiedType(), VK_PRValue, TInfo, CK_NoOp, List,
++          nullptr, CurFPFeatureOverrides(), LParenOrBraceLoc, RParenOrBraceLoc);
 +    }
 +  }
 +
    // C++ [expr.type.conv]p1:
    // If the expression list is a parenthesized single expression, the type
    // conversion expression is equivalent (in definedness, and if defined in
-@@ -6723,7 +6771,8 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+@@ -6723,7 +6774,8 @@
      return {};
    }
  
@@ -152,11 +205,9 @@ index de50786..a1f891c 100644
        Context.getTypeSize(CondElementTy)) {
      Diag(QuestionLoc, diag::err_conditional_vector_element_size) << CondType
                                                                   << ResultType;
-diff --git a/lib/Sema/TreeTransform.h b/lib/Sema/TreeTransform.h
-index 0ae3935..77fcd2b 100644
 --- a/lib/Sema/TreeTransform.h
 +++ b/lib/Sema/TreeTransform.h
-@@ -14776,7 +14776,7 @@ TreeTransform<Derived>::TransformCXXUnresolvedConstructExpr(
+@@ -14776,7 +14776,7 @@
  
    if (!getDerived().AlwaysRebuild() &&
        T == E->getTypeSourceInfo() &&

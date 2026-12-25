@@ -29,7 +29,7 @@ using sv::Words;
 namespace {
 enum Stage { Vertex = 0, Fragment = 4, Kernel = 5 };
 enum Space { Private = 0, Device = 1, Constants = 2, Group = 3 };
-enum Capabilities { Shader = 1, Float16 = 9, Float64 = 10, Int64 = 11, Int16 = 22, Int8 = 39, ImageQuery = 50, ReadAny = 55, WriteAny = 56, Demote = 5379, Addresses = 5347, Sampled1D = 43, Image1D = 44, SampledBuffer = 46, DrawIndex = 4427, MultiViewport = 57, Layered = 5254, Geometry = 2, SampleRate = 35, ClipDistance = 32 };
+enum Capabilities { Shader = 1, Float16 = 9, Float64 = 10, Int64 = 11, Int16 = 22, Int8 = 39, ImageQuery = 50, ReadAny = 55, WriteAny = 56, Demote = 5379, Addresses = 5347, Sampled1D = 43, Image1D = 44, SampledBuffer = 46, DrawParameters = 4427, MultiViewport = 57, LayerIndex = 69, ViewportIndex = 70, Geometry = 2, SampleRate = 35, ClipDistance = 32 };
 
 /// The parts of a description in the metadata: a list of names, each perhaps with values.
 struct Note {
@@ -301,6 +301,8 @@ private:
       else if (is("air.primitive_id")) { s.capability(Geometry); v = fit(input(7, u32), 1, t); }
       else if (is("air.vertex_id")) v = fit(input(42, u32), 1, t);
       else if (is("air.instance_id")) v = fit(input(43, u32), 1, t);
+      else if (is("air.base_vertex")) { s.capability(DrawParameters); v = fit(input(4424, u32), 1, t); }
+      else if (is("air.base_instance")) { s.capability(DrawParameters); v = fit(input(4425, u32), 1, t); }
       else if (is("air.thread_position_in_grid")) v = fit(input(28, u3), 3, t);
       else if (is("air.thread_position_in_threadgroup")) v = fit(input(27, u3), 3, t);
       else if (is("air.threadgroup_position_in_grid")) v = fit(input(26, u3), 3, t);
@@ -334,7 +336,7 @@ private:
     for (unsigned i = 0; i < results->getNumOperands(); i++) {
       Note n{cast<MDNode>(results->getOperand(i))}; Type *e = many ? many->getElementType(i) : t; Id x = many ? s.value(sv::CompositeExtract, type(e), {whole, i}) : whole; Type *p = plain(e); Id builtin = 0; bool sign = kind(n.text("air.arg_type_name")) == 'i';
       if (n.has("air.position")) builtin = 1; else if (n.has("air.point_size")) builtin = 2; else if (n.has("air.depth")) { builtin = 23; depth = true; }
-      else if (n.has("air.render_target_array_index")) { s.capability(Layered); builtin = 10; } else if (n.has("air.viewport_array_index")) { s.capability(Layered); builtin = 11; }
+      else if (n.has("air.render_target_array_index")) { s.capability(LayerIndex); builtin = 10; } else if (n.has("air.viewport_array_index")) { s.capability(ViewportIndex); builtin = 11; }
       x = grow(x, e, sign); Id o;
       if (builtin) { o = s.variable(pointer(sv::Output, type(p)), sv::Output); s.decorate(o, sv::BuiltIn, {builtin == 23 ? 22u : builtin == 1 ? 0u : builtin == 2 ? 1u : builtin == 10 ? 9u : 10u}); }
       else if (n.has("air.vertex_output")) { o = s.variable(pointer(sv::Output, type(p)), sv::Output); s.decorate(o, sv::Location, {next}); layout += ("varying " + Twine(next++) + " " + n.text("air.vertex_output") + "\n").str(); }
