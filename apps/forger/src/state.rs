@@ -61,6 +61,8 @@ pub struct GameState {
     pub goals: crate::goals::Goals,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
+    /// How often it was said how a lift works.
+    pub lift_hints: u8,
     /// The line being written.
     pub chat: Option<String>,
     /// The orders for the helper are open.
@@ -167,6 +169,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.sim.life.village.done = snapshot.favours;
     s.sim.life.village.markets = snapshot.markets;
+    s.sim.machines.lifts.told = snapshot.lifts;
     s.sim.charts = [(crate::net::server::HOST, snapshot.charts)].into_iter().collect();
     s.sim.life.lore = snapshot.lore;
     s.sim.labs.vessels = snapshot.labs;
@@ -283,6 +286,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         favours: s.sim.life.village.done.clone(),
         lore: s.sim.life.lore.clone(),
         markets: s.sim.life.village.markets.clone(),
+        lifts: s.sim.machines.lifts.heights().into_iter().collect(),
         charts: s.sim.charts.get(&crate::net::server::HOST).cloned().unwrap_or_default(),
         labs: s.sim.labs.vessels.clone(),
         shoots: s.sim.plants.trees.shoots.clone(),

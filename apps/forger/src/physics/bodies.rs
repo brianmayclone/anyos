@@ -446,6 +446,13 @@ impl Cube {
         Self { key, kind, id, pos, vel: [0.0; 3], turn: Turn::NONE, spin: [0.0; 3], half, age: 1.0, resting: 0.0, slips: 0 }
     }
 
+    /// A loose block that somebody can pick up from now on.
+    pub fn become_item(&mut self) {
+        if self.kind == Kind::Loose && block::is_collectible(block::item(self.id)) {
+            (self.kind, self.id, self.half, self.age) = (Kind::Item, block::item(self.id), 0.14, 0.0);
+        }
+    }
+
     fn touches(&self, world: &World, pos: V3) -> bool {
         // Loose blocks are a bit slimmer to the world, so they fit into gaps.
         let r = self.half * 0.94;

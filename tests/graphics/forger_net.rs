@@ -30,6 +30,8 @@ mod noise;
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
+#[path = "../../apps/forger/src/machines.rs"]
+mod machines;
 #[path = "../../apps/forger/src/sim.rs"]
 mod sim;
 #[path = "../../apps/forger/src/diving.rs"]
@@ -61,6 +63,7 @@ struct Guest {
     client: Client,
     sim: Sim,
     pos: V3,
+    pitch: f32,
     news: Vec<News>,
 }
 
@@ -81,7 +84,7 @@ impl Game {
     fn join(&mut self, name: &str) -> usize {
         let link = self.guests.len() + 10;
         assert!(self.server.open(link));
-        self.guests.push(Guest { link, client: Client::new(name), sim: Sim::new(World::new(1)), pos: [0.0; 3], news: Vec::new() });
+        self.guests.push(Guest { link, client: Client::new(name), sim: Sim::new(World::new(1)), pos: [0.0; 3], pitch: 0.1, news: Vec::new() });
         self.run(3);
         let g = self.guests.last_mut().unwrap();
         let Some(News::Begin { spawn, .. }) = g.news.first() else { panic!("{:?}", g.news) };
@@ -93,7 +96,7 @@ impl Game {
     fn run(&mut self, steps: usize) {
         for _ in 0..steps {
             for g in &mut self.guests {
-                g.client.step(&mut g.sim, g.pos, 0.3, 0.1, DT);
+                g.client.step(&mut g.sim, g.pos, 0.3, g.pitch, DT);
                 let bytes = std::mem::take(&mut g.client.out);
                 self.server.receive(g.link, &bytes, &mut self.sim, 9.0);
             }
@@ -172,7 +175,7 @@ fn two_guests_share_a_world() {
     // Back again with the same supplies.
     let link = 99;
     g.server.open(link);
-    g.guests[b] = Guest { link, client: Client::new("Ada 2"), sim: Sim::new(World::new(1)), pos: [0.0; 3], news: vec![] };
+    g.guests[b] = Guest { link, client: Client::new("Ada 2"), sim: Sim::new(World::new(1)), pos: [0.0; 3], pitch: 0.1, news: vec![] };
     g.run(5);
     assert!(g.guests[b].news.iter().any(|n| matches!(n, News::Supplies(c) if c[block::BRICK as usize] == 63)));
 }
@@ -725,4 +728,37 @@ fn a_guest_opens_a_chest_and_gets_what_is_in_it() {
     let after: u32 = g.server.guests[0].inventory.counts_snapshot().iter().map(|n| *n as u32).sum();
     assert_eq!(after, before + more);
     assert!(block::set(g.sim.world.get_block(at[0], at[1], at[2])).unwrap().open);
+}
+
+#[test]
+fn a_guest_rides_a_lift_that_everybody_sees() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    g.run(20);
+    let [x, y, z] = math::cell(g.guests[a].pos);
+    // A free shaft around the guest with a floor beside it, and power.
+    for h in 0..12 {
+        (-1..=2).for_each(|dx| g.sim.world.set_block(x + dx, y + h, z, block::AIR));
+    }
+    g.sim.world.set_block(x, y - 1, z, block::LIFT);
+    g.sim.world.set_block(x, y - 1, z + 1, block::BATTERY);
+    g.sim.world.set_block(x + 1, y + 4, z, block::BRICK);
+    g.run(60);
+    let block = [x, y - 1, z];
+    assert_eq!(g.guests[a].sim.machines.lifts.cabs.len(), 1);
+    g.guests[a].pitch = -0.8;
+    g.run(10);
+    g.guests[a].client.send(ToServer::Touch(block));
+    for _ in 0..240 {
+        g.run(1);
+        // The feet of a guest follow the platform as it sees it.
+        let pos = g.guests[a].pos;
+        if let Some(floor) = g.guests[a].sim.machines.lifts.floor(pos) {
+            g.guests[a].pos[1] = floor;
+        }
+    }
+    assert_eq!(g.sim.machines.lifts.heights(), [(block, 5.0)]);
+    let seen = g.guests[a].sim.machines.lifts.heights()[0].1;
+    assert!((seen - 5.0).abs() < 0.05, "{seen}");
+    assert!((g.server.guests[0].pos[1] - (y as f32 + 5.0)).abs() < 0.1, "{:?}", g.server.guests[0].pos);
 }

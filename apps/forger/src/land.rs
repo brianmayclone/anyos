@@ -10,6 +10,8 @@ mod crypt;
 pub mod hoard;
 #[path = "land/places.rs"]
 mod places;
+#[path = "land/river.rs"]
+pub mod river;
 
 use crate::block;
 use crate::math::sin_cos;
@@ -111,10 +113,7 @@ fn wild(seed: u32, wx: i32, wz: i32) -> Column {
         let crest = 1.0 - noise(8, 0.021).abs();
         height += desert * (3.0 + crest * crest * 7.0);
     }
-    // A river winds along the line where a field is zero.
-    let (x, z) = at(10, 0.0021);
-    let bend = 0.16;
-    let stream = noise2d(x + noise(11, 0.009) * bend, z + noise(12, 0.009) * bend).abs();
+    let stream = river::stream(seed, wx, wz).abs();
     let bank = smooth(0.030, 0.105 + rock * 0.05, stream);
     let bed = 58.5 + smooth(0.0, 0.034, stream) * 5.0;
     if bank < 1.0 && height > bed {

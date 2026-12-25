@@ -33,6 +33,8 @@ mod noise;
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
+#[path = "../../apps/forger/src/machines.rs"]
+mod machines;
 #[path = "../../apps/forger/src/sim.rs"]
 mod sim;
 #[path = "../../apps/forger/src/weather.rs"]

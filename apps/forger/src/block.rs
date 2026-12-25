@@ -128,6 +128,16 @@ pub fn is_glass(id: u8) -> bool {
     matches!(id, GLASS | RED_GLASS..=AMBER_GLASS)
 }
 
+/// Machines, see `machines.rs`. Belts look north, east, south or west.
+pub const WATER_WHEEL: u8 = 71;
+pub const LIFT: u8 = 95;
+pub const BELT: u8 = 199;
+const BELTS: [u8; 4] = [BELT, 200, 214, 215];
+
+pub fn is_machine(id: u8) -> bool {
+    matches!(id, WATER_WHEEL | LIFT) || BELTS.contains(&id)
+}
+
 /// Materials to own. Cells know more blocks, the states of parts below.
 pub const BLOCK_COUNT: usize = 63;
 /// More things that are only carried. They have numbers beyond the states.
@@ -159,7 +169,7 @@ pub const BREAD: u8 = GOODS + 19;
 pub const CEMENT: u8 = GOODS + 20;
 const GOODS_END: u8 = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = 128;
+pub const KINDS: usize = BELT as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: u8 = 40;
 
@@ -232,8 +242,12 @@ pub fn name(id: u8) -> &'static str {
     const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     let later = || LATER_NAMES.get(id.checked_sub(CONCRETE_WET)? as usize);
-    if id >= CHEST {
-        return "Old chest";
+    match item(id) {
+        CHEST => return "Old chest",
+        WATER_WHEEL => return "Water wheel",
+        LIFT => return "Lift",
+        BELT => return "Conveyor belt",
+        _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
 }
@@ -258,6 +272,7 @@ pub fn set(id: u8) -> Option<Set> {
         LADDERS..CHAIRS => of(LADDER, id - LADDERS, false, false),
         CHAIRS..SHELVES => of(CHAIR, id - CHAIRS, false, false),
         SHELVES..POLE_ON => of(SHELF, id - SHELVES, false, false),
+        id if BELTS.contains(&id) => of(BELT, BELTS.iter().position(|b| *b == id)? as u8, false, false),
         _ => None,
     }
 }
@@ -272,6 +287,7 @@ pub fn set_cell(set: Set) -> u8 {
         LADDER => LADDERS + d,
         CHAIR => CHAIRS + d,
         SHELF => SHELVES + d,
+        BELT => BELTS[d as usize],
         item => item,
     }
 }
@@ -330,7 +346,7 @@ pub fn yields(id: u8) -> bool {
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: u8) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT)
 }
 
 /// Not a full cube.
@@ -410,6 +426,7 @@ pub fn known(id: u8) -> bool {
         || is_field(id)
         || is_plant(id)
         || LATER.contains(&id)
+        || is_machine(id)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..)
 }
 
@@ -424,7 +441,7 @@ pub fn is_leaves(id: u8) -> bool {
 
 /// Parts of a circuit.
 pub fn is_electric(id: u8) -> bool {
-    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE)
+    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE | WATER_WHEEL | LIFT | BELT)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -514,7 +531,7 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
 
 pub fn is_solid(id: u8) -> bool {
     match item(id) {
-        AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE => false,
+        AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE | WATER_WHEEL => false,
         DOOR | PADDOCK => !set(id).is_some_and(|s| s.open),
         _ => !is_slim(id),
     }
@@ -538,7 +555,7 @@ pub fn translucency(id: u8) -> f32 {
 }
 
 pub fn is_collectible(id: u8) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: u8) -> bool {
@@ -556,8 +573,8 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL => MaterialKind::Wood,
+        LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -615,8 +632,8 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         RAIL => (0.42, 0.38, 0.35),
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
-        HOPPER | GENERATOR | PICKAXE => (0.30, 0.32, 0.35),
-        LADDER | DOOR | TABLE | CHAIR | SHELF => (0.72, 0.56, 0.35),
+        HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
+        LADDER | DOOR | TABLE | CHAIR | SHELF | WATER_WHEEL => (0.72, 0.56, 0.35),
         BED => (0.72, 0.24, 0.22),
         POLE | FENCE | PADDOCK => (0.40, 0.28, 0.15),
         HAY | ROPE => (0.80, 0.66, 0.32),

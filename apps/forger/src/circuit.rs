@@ -36,7 +36,7 @@ pub struct Circuit {
 }
 
 /// Block of a cell, also beyond the loaded land. Parts are always changes.
-fn at(world: &World, [x, y, z]: Cell) -> u8 {
+pub fn at(world: &World, [x, y, z]: Cell) -> u8 {
     match world.modifications.get(&(x, y, z)) {
         Some(&id) => id,
         None => world.get_block(x, y, z),
@@ -61,11 +61,11 @@ pub fn lines(world: &World, head: Cell) -> Vec<Cell> {
 /// A cell that feeds `to` by itself.
 fn feeds(world: &World, from: Cell, to: Cell) -> bool {
     let id = at(world, from);
-    id == BATTERY || fuel(id).is_some_and(|n| n > 0) || gate(id).is_some_and(|(_, d, on)| on && step(from, AHEAD[d as usize]) == to)
+    id == BATTERY || id == WATER_WHEEL && world.running.contains_key(&from) || fuel(id).is_some_and(|n| n > 0) || gate(id).is_some_and(|(_, d, on)| on && step(from, AHEAD[d as usize]) == to)
 }
 
 /// Whether a part in `cell` gets power from its neighbour `from`.
-fn live(world: &World, from: Cell, cell: Cell) -> bool {
+pub fn live(world: &World, from: Cell, cell: Cell) -> bool {
     matches!(at(world, from), CABLE_ON | SWITCH_LIVE | POLE_ON | SHAFT_ON) || feeds(world, from, cell)
 }
 
@@ -77,7 +77,7 @@ pub fn joins(world: &World, cell: Cell, next: Cell) -> bool {
             let port = |turn: u8| step(next, AHEAD[(d + turn) as usize % 4]) == cell;
             port(0) || if kind == GATE_NOT { port(2) } else { port(1) || port(3) }
         }
-        None => wire(id) || matches!(item(id), BATTERY | LAMP | CHARGE | SWITCH | GENERATOR),
+        None => wire(id) || matches!(item(id), BATTERY | LAMP | CHARGE | SWITCH | GENERATOR | WATER_WHEEL | BELT | LIFT),
     }
 }
 

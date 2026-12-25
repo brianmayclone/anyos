@@ -20,6 +20,8 @@ pub mod rolling;
 pub mod casting;
 #[path = "demo/apprentice.rs"]
 pub mod apprentice;
+#[path = "demo/works.rs"]
+pub mod works;
 #[path = "demo/crypt.rs"]
 pub mod crypt;
 #[path = "demo/portraits.rs"]
@@ -84,6 +86,7 @@ enum Scene {
     Apprentice([i32; 3]),
     /// The middle of the tower.
     Crypt([i32; 3]),
+    Works(works::Yard),
     Portraits([i32; 3]),
     /// Nothing happens here.
     Look,
@@ -243,6 +246,7 @@ impl Demo {
         let lore = s.sim.life.lore.clone();
         let charts = s.sim.charts.clone();
         let markets = s.sim.life.village.markets.clone();
+        let lifts = s.sim.machines.lifts.heights();
         crate::menu::open_world(s, &summary.id);
         let kept = flasks.iter().all(|(at, v)| s.sim.labs.vessels.get(at).is_some_and(|n| n.burner == v.burner && (n.full() - v.full()).abs() < 0.01 && (n.heat - v.heat).abs() < 0.1));
         anyos_std::println!("[forger/reload] flasks same={} {}", kept && flasks.len() == s.sim.labs.vessels.len(), flasks.len());
@@ -256,6 +260,7 @@ impl Demo {
         let same = now.now == markets.now && now.all.len() == markets.all.len() && markets.all.iter().all(|(at, m)| now.all.get(at).is_some_and(|n| near(m, n)));
         anyos_std::println!("[forger/reload] markets same={} {}", same, now.all.len());
         anyos_std::println!("[forger/reload] charts same={} {}", charts == s.sim.charts, charts.values().map(|c| c.len()).sum::<usize>());
+        anyos_std::println!("[forger/reload] lifts {:?} told {:?}", lifts, s.sim.machines.lifts.told);
         let after = Self::sums(s);
         anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
@@ -323,6 +328,10 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
+            Scene::Works(yard) if second != self.stage => {
+                self.stage = second;
+                return works::act(s, yard, second);
+            }
             Scene::Crypt(at) if second != self.stage => {
                 self.stage = second;
                 return crypt::act(s, at, second);
@@ -336,7 +345,7 @@ impl Demo {
                 self.stage = second;
                 return sandbox::act(s, second);
             }
-            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
+            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

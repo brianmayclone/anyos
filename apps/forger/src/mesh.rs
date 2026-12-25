@@ -13,6 +13,8 @@ mod devices;
 pub use devices::{beam, rope};
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
+#[path = "mesh/machines.rs"]
+pub mod machines;
 #[path = "mesh/cactus.rs"]
 mod cactus;
 #[path = "mesh/ground.rs"]
@@ -391,6 +393,9 @@ fn prepare_mask(mask: &mut Vec<Option<MaskCell>>, used: &mut Vec<bool>, len: usi
         used.resize(len, false);
     }
 }
+
+/// Height of the surface of rivers and lakes, a little above the waves.
+pub const SURFACE: f32 = crate::world::SEA_LEVEL as f32 + 1.02;
 
 fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> Option<MaskCell> {
     let id = world.get_block(wx, wy, wz);

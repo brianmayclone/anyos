@@ -47,6 +47,10 @@ pub struct Player {
     pub look_speed: f32,
     /// Place of the feet on a craft, and its direction at that moment.
     pub seat: Option<([f32; 3], f32)>,
+    /// What a belt or a river adds to the own steps.
+    pub carried: [f32; 3],
+    /// Height of the platform of a lift below the feet.
+    pub floor: Option<f32>,
     /// Stands on a slope, which the bodies of the library do not know.
     footed: bool,
 }
@@ -73,6 +77,8 @@ impl Player {
             look_down: false,
             look_speed: 1.0,
             seat: None,
+            carried: [0.0; 3],
+            floor: None,
             footed: false,
         }
     }
@@ -98,6 +104,8 @@ impl Player {
             look_down: false,
             look_speed: 1.0,
             seat: None,
+            carried: [0.0; 3],
+            floor: None,
             footed: false,
         }
     }
@@ -185,8 +193,9 @@ impl Player {
             WALK_SPEED
         };
 
-        let mut vx = dx * speed;
-        let mut vz = dz * speed;
+        let carried = if flying { [0.0; 3] } else { self.carried };
+        let mut vx = dx * speed + carried[0];
+        let mut vz = dz * speed + carried[2];
 
         let vy = if flying {
             let mut v = 0.0f32;
@@ -233,7 +242,13 @@ impl Player {
             way = relief::tread(world, at, next(vx, vz));
         }
         let stood = core::mem::replace(&mut self.footed, false);
-        if let Tread::Ground(ground) = way {
+        let ground = if let Tread::Ground(ground) = way { Some(ground) } else { None };
+        // The platform of a lift is no block.
+        let ground = match (ground, self.floor) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(ground) = ground {
             // Down a slope the feet stay on it.
             let holds = stood && vy <= 0.0 && y - ground < 0.3 && !flying && !swimming && !climbing;
             let lands = y + vy.min(0.0) * dt <= ground && vy <= 0.0 || y + vy * dt < ground;

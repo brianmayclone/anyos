@@ -238,6 +238,7 @@ impl Client {
                     sim.angling.shoal.fish.push(fish);
                 }
             }
+            ToGuest::Lifts(list) => sim.machines.lifts.told.extend(list),
             ToGuest::Lines(list) => {
                 self.floats.clear();
                 let old = core::mem::take(&mut sim.angling.lines);
@@ -303,6 +304,8 @@ impl Client {
             o.stride += sqrt(way[0] * way[0] + way[2] * way[2]);
         }
         sim.archery.follow(dt);
+        sim.machines.look(&mut sim.world, dt);
+        sim.machines.lifts.follow(k);
         for c in &mut sim.life.creatures {
             if let Some(&goal) = self.beasts.get(&c.id) {
                 glide(&mut c.pos, goal);

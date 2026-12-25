@@ -324,6 +324,18 @@ impl Rails {
         self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.id == id)
     }
 
+    /// Whether a goods wagon catches something that falls into it.
+    pub fn catch(&mut self, at: V3, id: u8) -> bool {
+        let over = |s: &&Seen| s.kind == HOPPER && {
+            let way = sub(at, s.pos);
+            way[0] * way[0] + way[2] * way[2] < 1.1 && (0.0..2.2).contains(&way[1])
+        };
+        let Some(id_of) = self.seen.iter().find(over).map(|s| s.id) else { return false };
+        let Some(car) = self.car(id_of).filter(|c| c.load.1 < LOAD && (c.load.1 == 0 || c.load.0 == id)) else { return false };
+        car.load = (id, car.load.1 + 1);
+        true
+    }
+
     /// Use a vehicle with something in the hand, of which there are `count`.
     pub fn handle(&mut self, person: u32, id: u32, with: u8, count: u16) -> Use {
         let aboard = self.riding(person).is_some();

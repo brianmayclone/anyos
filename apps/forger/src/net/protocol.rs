@@ -23,7 +23,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 17;
+pub const VERSION: u16 = 18;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -159,6 +159,8 @@ pub enum ToGuest {
     /// Everything on rails nearby.
     Cars(Vec<Car>),
     Fishes(Vec<Swimmer>),
+    /// Heights of the platforms of lifts, by their first block.
+    Lifts(Vec<(Cell, f32)>),
     /// Person, float and strain of every line in the water.
     Lines(Vec<(u32, V3, State, u8)>),
     /// What happened to the own line.
@@ -541,6 +543,14 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Lifts(list) => {
+                let mut o = Out::new(30);
+                o.u16(list.len() as u16);
+                list.iter().for_each(|(c, h)| {
+                    o.cell(*c).f32(*h);
+                });
+                o.done()
+            }
             Self::Lines(list) => {
                 let mut o = Out::new(23);
                 o.u16(list.len() as u16);
@@ -711,6 +721,7 @@ impl ToGuest {
                 let (id, kind) = (r.u32()?, fish::Kind::from_u8(r.u8()?)?);
                 Some(Swimmer { id, kind, weight: r.f32()?.clamp(0.05, 50.0), pos: r.place()?, vel: r.place().filter(|v| length(*v) < 20.0)? })
             }).filter(|l| l.len() <= MOST)?),
+            30 => Self::Lifts(r.list(8, |r| Some((r.cell()?, r.f32().filter(|h| (0.0..200.0).contains(h))?)))?),
             23 => Self::Lines(r.list(18, |r| Some((r.u32()?, r.place()?, State::from_u8(r.u8()?)?, r.u8()?))).filter(|l| l.len() <= 32)?),
             24 => {
                 let (n, kind, weight) = (r.u8()?, fish::Kind::from_u8(r.u8()?)?, r.f32()?.clamp(0.0, 50.0));

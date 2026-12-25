@@ -29,6 +29,8 @@ mod noise;
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
+#[path = "../../apps/forger/src/machines.rs"]
+mod machines;
 #[path = "../../apps/forger/src/sim.rs"]
 mod sim;
 #[path = "../../apps/forger/src/weather.rs"]
@@ -205,7 +207,7 @@ fn every_state_belongs_to_a_material() {
             assert_eq!(is_slim(id), is_slim(item(id)));
         }
     }
-    assert!(!known(71) && !known(95) && !known(199) && !known(PICKAXE) && known(159));
+    assert!(!known(PICKAXE) && known(159));
 }
 
 #[test]

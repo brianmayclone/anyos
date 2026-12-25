@@ -8,8 +8,8 @@ use crate::math::*;
 use crate::physics::{step, Cell};
 
 /// A thing in one cell, drawn as if somebody looks north and turned after.
-struct Piece<'a> {
-    out: &'a mut Vec<f32>,
+pub(super) struct Piece<'a> {
+    pub(super) out: &'a mut Vec<f32>,
     cell: Cell,
     turn: u8,
     /// How far a door is open, 0 to 1.
@@ -21,7 +21,11 @@ struct Piece<'a> {
     lid: f32,
 }
 
-impl Piece<'_> {
+impl<'a> Piece<'a> {
+    pub(super) fn new(out: &'a mut Vec<f32>, cell: Cell, turn: u8) -> Self {
+        Piece { out, cell, turn, open: 0.0, hinge: 0.5, lid: 0.0 }
+    }
+
     fn place(&self, p: V3) -> V3 {
         let (mut x, mut z) = (p[0] - 0.5, p[2] - 0.5);
         if self.open > 0.0 {
@@ -44,7 +48,7 @@ impl Piece<'_> {
         [self.cell[0] as f32 + 0.5 + x, self.cell[1] as f32 + y, self.cell[2] as f32 + 0.5 + z]
     }
 
-    fn part(&mut self, low: V3, high: V3, tile: u8) {
+    pub(super) fn part(&mut self, low: V3, high: V3, tile: u8) {
         self.shape(low, high, tile, if matches!(tile, textures::METAL | textures::COPPER_LIVE) { -0.6 } else { 0.0 }, 0.95);
     }
 
@@ -112,6 +116,10 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
             p.open = 0.0;
             chest(&mut p, open);
         }
+        BELT => super::machines::belt(&mut p),
+        LIFT => super::machines::base(&mut p),
+        // The movers draw it, it turns.
+        WATER_WHEEL => {}
         LADDER => ladder(&mut p),
         DOOR => door(&mut p, set.is_some_and(|s| s.second)),
         BED => bed(&mut p, set.is_some_and(|s| s.second)),
@@ -736,6 +744,11 @@ pub fn shown(id: u8) -> Vec<f32> {
             }
         }
         WOOL | EGG | MILK | ROPE => goods(&mut out, id),
+        WATER_WHEEL => out = super::machines::wheel(),
+        LIFT => {
+            piece(&mut out, &world, [0, 0, 0], id);
+            super::machines::platform(&mut out, [0, 0, 0], 0.5, [true; 4]);
+        }
         ROD => {
             for i in 0..6 {
                 let at = |i: i32| [0.05 + i as f32 * 0.16, 0.02 + i as f32 * 0.17 - (i * i) as f32 * 0.006, 0.5];

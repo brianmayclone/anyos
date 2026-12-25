@@ -4,6 +4,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+#[path = "sim/works.rs"]
+mod works;
 #[path = "sim/finds.rs"]
 mod finds;
 
@@ -45,6 +47,7 @@ pub struct Sim {
     pub plants: Plants,
     /// Places players have heard of.
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
+    pub machines: crate::machines::Machines,
     /// What helpers have to say with the next step.
     words: Vec<Effect>,
     /// Seconds until heat hurts again.
@@ -107,6 +110,7 @@ pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>
             one = block::SHAFT;
         }
         block::LADDER => one = wall(world, at, block::set(one)?.direction)?,
+        block::WATER_WHEEL if !works::axle_rests(world, at) => return None,
         _ => {}
     }
     if block::is_sapling(id) && !plants::holds(id, world.get_block(at[0], at[1] - 1, at[2])) {
@@ -175,7 +179,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -254,6 +258,7 @@ impl Sim {
                     }
                     false
                 }
+                block::WATER_WHEEL => !works::axle_rests(&self.world, cell),
                 block::DOOR | block::BED if whole(&self.world, cell).len() < 2 => true,
                 block::POLE => whole(&self.world, cell).len() < MAST as usize,
                 block::CHAIR | block::BED | block::CAMPFIRE => !self.world.is_solid(x, y - 1, z),
@@ -369,6 +374,7 @@ impl Sim {
 
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
         self.weather.step(dt, false);
+        self.work_machines(people, dt);
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), dt);
         self.flow.step(&mut self.world);

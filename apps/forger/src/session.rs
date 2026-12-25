@@ -355,6 +355,56 @@ pub fn unrail(s: &mut GameState) -> bool {
 }
 
 /// Use what is in view: a switch or a charge. False for other blocks.
+/// Look up or down on the platform of a lift, and off it goes.
+pub fn lift(s: &mut GameState) -> bool {
+    let pos = place(s);
+    let Some(cab) = s.sim.lift_at(pos).filter(|_| s.player.pitch.abs() > 0.45) else { return false };
+    let (powered, at) = (cab.powered, cab.cells[0]);
+    if !powered {
+        say(s, "", &t("The lift has no power."));
+    } else if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Touch(at));
+    } else if s.sim.ride_lift(pos, s.player.pitch) == Some(false) {
+        say(s, "", &t("The lift goes no further. It stops where a floor begins beside its shaft."));
+    }
+    true
+}
+
+/// Somebody new to lifts is told how they work.
+pub fn on_a_lift(s: &mut GameState) {
+    if s.lift_hints < 2 {
+        s.lift_hints += 1;
+        say(s, "", &t("Lift: look up or down and press the right button."));
+    }
+}
+
+/// Why a machine stands still, or that it runs.
+fn inspect(s: &mut GameState, at: Cell, id: u8) -> bool {
+    use crate::machines::wheel::State;
+    let text = match block::item(id) {
+        block::WATER_WHEEL => match crate::machines::wheel::state(&s.sim.world, at) {
+            State::Turns(_) => "The wheel turns and gives power.",
+            State::Dry => "The paddles do not reach the water. The wheel has to hang one block above it.",
+            State::Deep => "The wheel is too deep in the water. It has to hang one block above it.",
+            State::Blocked => "Something is in the way of the paddles.",
+            State::Still => "The water stands still here. Rivers flow, and fastest in their middle.",
+        },
+        block::BELT if !s.sim.world.running.contains_key(&at) => "The belt needs power, or a water wheel beside it.",
+        block::LIFT if s.sim.machines.lifts.cabs.iter().any(|c| c.cells.contains(&at) && !c.powered) => "The lift has no power.",
+        block::LIFT => {
+            if let Session::Guest { client, .. } = &mut s.session {
+                client.send(ToServer::Touch(at));
+            } else {
+                s.sim.machines.lifts.call(at);
+            }
+            return true;
+        }
+        _ => return false,
+    };
+    say(s, "", &t(text));
+    true
+}
+
 pub fn touch(s: &mut GameState, at: Cell) -> bool {
     let [x, y, z] = at;
     if s.sim.world.get_block(x, y, z) == block::HELM {
@@ -373,6 +423,10 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
             found.goods.iter().for_each(|&(id, n)| s.inventory.gain(id, n));
             show_find(s, &found);
         }
+        return true;
+    }
+    // With something in the hand one builds on.
+    if block::is_machine(id) && (hand == block::AIR || !block::is_collectible(hand) || block::is_carried(hand) || block::item(id) == block::WATER_WHEEL) && inspect(s, at, id) {
         return true;
     }
     if id == block::LAB {
@@ -1024,6 +1078,7 @@ pub fn look_at_goals(s: &mut GameState) {
         favours: s.goals.favours,
         places: s.goals.places,
         lamp,
+        wheel: world.running.keys().any(|c| world.get_block(c[0], c[1], c[2]) == block::WATER_WHEEL && length(sub(crate::sim::middle(*c), pos)) < 8.0),
         rides: s.player.seat.is_some(),
         steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),
     };

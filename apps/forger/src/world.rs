@@ -175,6 +175,9 @@ pub struct World {
     /// Campfires in flames.
     pub hearths: alloc::collections::BTreeSet<[i32; 3]>,
     pub engines: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Wheels, belts and lifts, and the speed of those that run.
+    pub machines: alloc::collections::BTreeSet<[i32; 3]>,
+    pub running: BTreeMap<[i32; 3], f32>,
     /// Fields, wheat and saplings.
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
     /// Concrete that has not set yet.
@@ -205,6 +208,8 @@ impl World {
             loosened: alloc::vec::Vec::new(),
             poles: Default::default(),
             engines: Default::default(),
+            machines: Default::default(),
+            running: Default::default(),
             hearths: Default::default(),
             plants: Default::default(),
             casts: Default::default(),
@@ -374,6 +379,7 @@ impl World {
             if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
+        if block::is_machine(id) { self.machines.insert(cell) } else { self.machines.remove(&cell) };
         if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };
         if id == block::CONCRETE_WET { self.casts.insert(cell) } else { self.casts.remove(&cell) };
         if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
@@ -394,6 +400,11 @@ impl World {
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
         block::is_solid(self.get_block(x, y, z))
+    }
+
+    /// How the water of a river moves here. Old worlds have none.
+    pub fn current(&self, x: i32, z: i32) -> crate::math::V3 {
+        if self.land == 0 { [0.0; 3] } else { land::river::current(self.seed, x, z) }
     }
 
     /// Whether the ground around a column is there yet.

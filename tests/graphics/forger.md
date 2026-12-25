@@ -252,6 +252,12 @@ broken houses make people refuse for a while. In the guest,
 `--showcase --land=2 --seed=42 --talk --tasks --reload-at=28` swaps at a station
 village and compares the markets after loading (`[forger/reload] markets same=true`).
 
+`forger_machines` hangs a wheel into a river, runs belts around a corner and
+rides a lift, `forger_net` does the last as a guest. `--showcase --land=3
+--seed=42 --works --reload-at=35` builds a yard with all of it beside a river
+(`forger: works running=14`, `[forger/reload] lifts ...` has the same heights
+twice). All 256 numbers of cells are in use now, the next block needs wider cells.
+
 `forger_finds` walks from the gate of every old tower to its chest, looks for the
 hidden room, opens chests once and follows charts; `forger_net` does so as a
 guest. New worlds have land 3 for this, `forger_land` pins the sums of the older

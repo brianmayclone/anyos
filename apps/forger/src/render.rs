@@ -99,6 +99,8 @@ mod diver;
 pub mod glassware;
 #[path = "render/automaton.rs"]
 mod automaton;
+#[path = "render/machines.rs"]
+mod machines;
 #[path = "render/bowmen.rs"]
 mod bowmen;
 #[path = "render/tackle.rs"]

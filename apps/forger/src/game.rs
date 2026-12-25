@@ -159,6 +159,12 @@ fn simulate(s: &mut crate::state::GameState) {
     // Whoever gives the gear away does not wear it any more.
     s.vitals.breath.worn &= s.inventory.count(block::GEAR) > 0;
     s.player.fins = s.vitals.breath.worn;
+    s.player.carried = s.sim.carries([x, y, z]);
+    let floor = s.sim.machines.lifts.floor([x, y, z]);
+    if s.player.floor.is_none() && floor.is_some() {
+        crate::session::on_a_lift(s);
+    }
+    s.player.floor = floor;
     s.player.update(&s.sim.world, STEP, wet, climbs);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
@@ -275,7 +281,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
-    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);

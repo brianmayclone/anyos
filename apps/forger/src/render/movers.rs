@@ -37,6 +37,7 @@ pub struct Movers {
     pieces: BTreeMap<u8, Vec<f32>>,
     things: BTreeMap<u8, Vec<f32>>,
     ropes: super::beasts::Ropes,
+    pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
     tracks: super::wildlife::Tracks,
 }
@@ -75,7 +76,7 @@ impl Movers {
     }
 
     /// A shape around its middle, turned and in another size.
-    fn shape(&mut self, mesh: &[f32], pos: V3, turn: &Turn, size: f32) {
+    pub(super) fn shape(&mut self, mesh: &[f32], pos: V3, turn: &Turn, size: f32) {
         for v in mesh.chunks_exact(FLOATS_PER_VERTEX) {
             let p = add(pos, turn.apply(scale([v[0], v[1], v[2]], size)));
             let n = turn.apply([v[6], v[7], v[8]]);
@@ -102,7 +103,7 @@ impl Movers {
         self.things.insert(id, mesh);
     }
 
-    pub fn build(&mut self, world: &World, bodies: &Bodies, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
+    pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         let creatures = &life.creatures[..];
         for c in creatures {
@@ -128,6 +129,7 @@ impl Movers {
         self.prints(&tracks);
         self.tracks = tracks;
         self.archers(archery, life, bowmen);
+        self.machines(world, lifts, now);
         for car in cars {
             self.vehicle(car);
         }

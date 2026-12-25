@@ -27,6 +27,7 @@ mod life;
 mod net;
 mod session;
 mod sim;
+mod machines;
 mod splash;
 mod menu;
 mod demo;
@@ -87,6 +88,9 @@ fn place_targeted_block(s: &mut GameState) {
         return;
     }
     if session::join_craft(s) || session::handle(s) {
+        return;
+    }
+    if session::lift(s) {
         return;
     }
     let (ex, ey, ez) = s.player.eye_position();
@@ -282,6 +286,7 @@ fn main() {
             deal: None,
             goals: goals::Goals::default(),
             goals_in: 0,
+            lift_hints: 0,
             chat: None,
             orders: false,
             struck: 0.0,
@@ -370,6 +375,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--rolling") {
                 s.demo = Some(demo::rolling::rolling(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--works") {
+                s.demo = Some(demo::works::works(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--crypt") {
                 s.demo = Some(demo::crypt::crypt(s));

@@ -21,6 +21,8 @@ use crate::net::server::Absent;
 use core::fmt::Write;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
 
+#[path = "save/machines.rs"]
+mod machines;
 #[path = "save/charts.rs"]
 mod charts;
 #[path = "save/lore.rs"]
@@ -68,6 +70,7 @@ pub struct WorldSnapshot {
     pub favours: BTreeMap<Address, u16>,
     pub markets: crate::life::market::Markets,
     pub charts: Vec<crate::land::hoard::Chart>,
+    pub lifts: BTreeMap<[i32; 3], f32>,
     /// What helpers and night walkers have learnt.
     pub lore: crate::life::learn::Lore,
     /// Flasks and what is in them.
@@ -300,6 +303,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         favours: BTreeMap::new(),
         markets: Default::default(),
         charts: Vec::new(),
+        lifts: BTreeMap::new(),
         goals: crate::goals::Goals::default(),
         summary: WorldSummary {
             id: String::new(),
@@ -468,6 +472,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
+        lifts: machines::read(&root["lifts"]),
         guests,
         helper,
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
@@ -587,6 +592,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
 
     root.set("lore", lore::write(&snapshot.lore));
     root.set("charts", charts::write(&snapshot.charts));
+    root.set("lifts", machines::write(&snapshot.lifts));
     root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();
     snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));

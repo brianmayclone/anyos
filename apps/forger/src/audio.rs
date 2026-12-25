@@ -204,6 +204,14 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
             a.near(sounds::PICK_UP, 0.6);
         }
         sky(a, s, now, dt);
+        let world = &s.sim.world;
+        let wheels = world.running.keys().filter(|c| world.get_block(c[0], c[1], c[2]) == block::WATER_WHEEL).map(|c| crate::sim::middle(*c));
+        if let Some(pos) = wheels.filter(|p| length(sub(*p, a.pos)) < 18.0).min_by(|p, q| length(sub(*p, a.pos)).total_cmp(&length(sub(*q, a.pos)))) {
+            if a.random.unit() < dt * 0.9 {
+                let loud = 0.3 + a.random.unit() * 0.35;
+                a.at(sounds::CREAK, pos, loud, 6.0);
+            }
+        }
         let near = s.renderer.fires.iter().map(|f| (length(sub(*f, a.pos)), *f)).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, pos)) = near.filter(|n| n.0 < 24.0) {
             if a.random.unit() < dt * 5.0 {

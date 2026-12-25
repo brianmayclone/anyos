@@ -319,6 +319,7 @@ impl Server {
                 guest.shown = guest.pos;
                 guest.out.extend(ToGuest::Teleport(guest.pos).encode());
             }
+            ToServer::Touch(_) if sim.ride_lift(guest.pos, guest.pitch).is_some() => {}
             ToServer::Touch(c) => {
                 let hand = guest.hand;
                 let used = (near(c) && guest.inventory.count(hand) > 0).then(|| sim.tend(c, hand)).flatten();
@@ -331,6 +332,7 @@ impl Server {
                         guest.inventory.spend(block::COAL_ORE);
                     });
                     sim.touch(c);
+                    sim.machines.lifts.call(c);
                     if let Some(found) = sim.open_chest(guest.id, c) {
                         found.goods.iter().for_each(|&(id, n)| guest.inventory.gain(id, n));
                         guest.out.extend(ToGuest::Found(found).encode());
@@ -683,6 +685,10 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     let fishes = sim.angling.shoal.fish.iter().filter(|f| near(f.pos, 46.0));
     let fishes = fishes.map(|f| Swimmer { id: f.id, kind: f.kind, weight: f.weight, pos: f.pos, vel: f.vel });
     out.extend(ToGuest::Fishes(fishes.take(crate::physics::train::MOST).collect()).encode());
+    let lifts: Vec<_> = sim.machines.lifts.heights().into_iter().filter(|(c, h)| near([c[0] as f32, guest.pos[1].clamp(c[1] as f32, c[1] as f32 + h + 1.0), c[2] as f32], 90.0)).take(64).collect();
+    if !lifts.is_empty() {
+        out.extend(ToGuest::Lifts(lifts).encode());
+    }
     let lines = sim.angling.lines.iter().filter(|l| near(l.float, 90.0));
     out.extend(ToGuest::Lines(lines.map(|l| (l.person, l.float, l.state, (l.strain * 255.0).clamp(0.0, 255.0) as u8)).collect()).encode());
     let arrows = sim.archery.arrows.iter().filter(|a| near(a.pos, 100.0)).copied().collect();
