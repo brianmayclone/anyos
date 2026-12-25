@@ -69,6 +69,20 @@ static OSStatus direct(UInt32 d, const Stamp *now, const Buffers *in, const Stam
 }
 static int finished; static void used(void *x, void *q, Piece *p) { finished++; }
 
+// Lists of universal MIDI packets: events of one time share a packet.
+#include <dlfcn.h>
+#pragma pack(push, 4)
+typedef struct { uint64_t time; uint32_t count, words[64]; } Words;
+#pragma pack(pop)
+static void universal(void) {
+  void *l = dlopen("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI", RTLD_NOW); CHECK(l); if (!l) return;
+  Words *(*begin)(void *, int32_t) = dlsym(l, "MIDIEventListInit"); Words *(*add)(void *, unsigned long, Words *, uint64_t, unsigned long, const uint32_t *) = dlsym(l, "MIDIEventListAdd"); CHECK(begin && add); if (!begin || !add) return;
+  uint32_t room[24], note[] = {0x20903c7f}, off[] = {0x20803c00}; Words *p = begin(room, 1); CHECK((void *)p == room + 2 && room[1] == 0);
+  p = add(room, sizeof room, p, 5, 1, note); p = add(room, sizeof room, p, 5, 1, off); CHECK(room[1] == 1 && p->count == 2 && p->words[1] == off[0]);
+  Words *q = add(room, sizeof room, p, 6, 1, off); CHECK(room[1] == 2 && (uint32_t *)q == p->words + 2 && q->time == 6);
+  uint32_t many[16] = {0}; CHECK(!add(room, sizeof room, q, 7, 16, many) && room[1] == 2);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     formats(); aac(1, 0); aac(2, 0); aac(6, 0); aac(6, 121 << 16 | 6); Address a = {'dOut', 'glob', 0}; UInt32 d = 0, n = 4; CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &d));
@@ -91,5 +105,6 @@ int main(int argc, char **argv) {
 
     Tone w = {0, 48000, 2000}; void *proc = NULL; CHECK(!AudioDeviceCreateIOProcID(d, direct, &w, &proc) && proc); NSDate *from = [NSDate date]; CHECK(!AudioDeviceStart(d, proc)); usleep(500000); CHECK(!AudioDeviceStop(d, proc)); double heard = -from.timeIntervalSinceNow * 48000; CHECK(!w.wrong); CHECK(w.at > heard - 4000 && w.at < heard + 12000); if (!(w.at > heard - 4000 && w.at < heard + 12000)) printf("%g frames in the time of %g\n", w.at, heard); CHECK(!AudioDeviceDestroyIOProcID(d, proc));
   }
+  universal();
   printf("sound: %d checks, %d failures\n", checks, failures); return failures != 0;
 }

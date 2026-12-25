@@ -1,8 +1,7 @@
-// The old names of file types, and small helpers.
+// Small helpers of the services for files and programs.
 #import <Foundation/Foundation.h>
+extern const CFStringRef kUTTagClassFilenameExtension, kUTTagClassMIMEType, kUTTagClassOSType; // typenames.m
 #define NAME(k, v) const CFStringRef k = CFSTR(v);
-NAME(kUTTypeItem, "public.item") NAME(kUTTypeData, "public.data") NAME(kUTTypeText, "public.text") NAME(kUTTypePlainText, "public.plain-text") NAME(kUTTypeUTF8PlainText, "public.utf8-plain-text") NAME(kUTTypeHTML, "public.html") NAME(kUTTypeRTF, "public.rtf") NAME(kUTTypeImage, "public.image") NAME(kUTTypePNG, "public.png") NAME(kUTTypeJPEG, "public.jpeg") NAME(kUTTypeTIFF, "public.tiff") NAME(kUTTypeGIF, "com.compuserve.gif") NAME(kUTTypePDF, "com.adobe.pdf") NAME(kUTTypeURL, "public.url") NAME(kUTTypeFileURL, "public.file-url") NAME(kUTTypeFolder, "public.folder") NAME(kUTTypeDirectory, "public.directory") NAME(kUTTypeBundle, "com.apple.bundle") NAME(kUTTypeApplication, "com.apple.application") NAME(kUTTypeApplicationBundle, "com.apple.application-bundle") NAME(kUTTypePackage, "com.apple.package") NAME(kUTTypeAudio, "public.audio") NAME(kUTTypeMovie, "public.movie") NAME(kUTTypeZipArchive, "public.zip-archive") NAME(kUTTypeArchive, "public.archive")
-NAME(kUTTagClassFilenameExtension, "public.filename-extension") NAME(kUTTagClassMIMEType, "public.mime-type") NAME(kUTTagClassOSType, "com.apple.ostype")
 NAME(kLSQuarantineTypeKey, "LSQuarantineType") NAME(kLSQuarantineAgentNameKey, "LSQuarantineAgentName") NAME(kLSQuarantineOriginURLKey, "LSQuarantineOriginURL") NAME(kLSQuarantineDataURLKey, "LSQuarantineDataURL") NAME(kLSQuarantineTypeWebDownload, "LSQuarantineTypeWebDownload") NAME(kLSQuarantineTypeOtherDownload, "LSQuarantineTypeOtherDownload")
 OSStatus CSBackupSetItemExcluded(CFURLRef u, Boolean y, Boolean by) { return 0; }
 Boolean CSBackupIsItemExcluded(CFURLRef u, Boolean *by) { if (by) *by = false; return false; }
@@ -59,7 +58,7 @@ CFDictionaryRef UTTypeCopyDeclaration(CFStringRef t) { return NULL; } OSStatus L
 CFArrayRef LSCopyAllHandlersForURLScheme(CFStringRef s) { return NULL; } CFStringRef LSCopyDefaultHandlerForURLScheme(CFStringRef s) { return NULL; } CFArrayRef LSCopyAllRoleHandlersForContentType(CFStringRef t, UInt32 r) { return NULL; }
 CFArrayRef LSCopyApplicationURLsForBundleIdentifier(CFStringRef i, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; }
 CFStringRef UTTypeCopyDescription(CFStringRef n) { return (CFStringRef)[[type(n) localizedDescription] copy]; }
-NAME(kUTTypeVolume, "public.volume") NAME(kUTTypeXML, "public.xml") NAME(kMDItemFSName, "kMDItemFSName") NAME(kMDItemTextContent, "kMDItemTextContent")
+NAME(kMDItemFSName, "kMDItemFSName") NAME(kMDItemTextContent, "kMDItemTextContent")
 
 // ---- Opening, comparing names, and the lists of the Finder, which programs find empty.
 @interface NSObject (Opening)

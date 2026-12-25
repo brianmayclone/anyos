@@ -29,6 +29,8 @@ unsigned long MIDIGetNumberOfExternalDevices(void) { return 0; }
 Object MIDIGetSource(unsigned long i) { return 0; }
 Object MIDIGetDestination(unsigned long i) { return 0; }
 Object MIDIGetDevice(unsigned long i) { return 0; }
+// Nothing has a number that lasts, so none is found.
+OSStatus MIDIObjectFindByUniqueID(SInt32 number, Object *out, int *type) { if (out) *out = 0; return UNKNOWN_ENDPOINT; }
 OSStatus MIDIObjectGetStringProperty(Object o, CFStringRef k, CFStringRef *out) { if (out) *out = NULL; return UNKNOWN; }
 OSStatus MIDIObjectGetIntegerProperty(Object o, CFStringRef k, SInt32 *out) { return UNKNOWN; }
 OSStatus MIDISend(Object p, Object to, const void *list) { return UNKNOWN_ENDPOINT; }
