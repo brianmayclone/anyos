@@ -6,8 +6,12 @@ mod management;
 mod new_devices;
 mod session;
 mod shutdown;
+mod supervisor;
 mod system_events;
 
 pub fn run() {
-    bootstrap::run();
+    match supervisor::start() {
+        Some(start) => bootstrap::run(start),
+        None => supervisor::watch(),
+    }
 }

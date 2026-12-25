@@ -42,6 +42,24 @@ The compositor fades the desktop to black and shows the logo, the ring of the st
 the user (`desktop/farewell.rs`), before it ends the programs. It passes 2 (off) or 3 (restart) to the `shutdown`
 syscall, so the kernel leaves this picture alone. If a program calls the syscall with 0 or 1, the kernel draws the logo itself.
 
+### Signing in and out
+
+The kernel starts `/System/compositor/compositor` once. This first process (`app/supervisor.rs`) stays root, never touches
+the screen and starts the desktop as its child. The desktop takes the identity of the user who signs in. A process cannot
+get back to root, so:
+
+- After root signs out, the same desktop shows the login screen again.
+- After a standard user signs out, the desktop ends with all programs and services of the session. The supervisor starts a
+  new one, which skips `init`, keeps the picture on the screen and puts the pointer where it was.
+- After a crash of the desktop the supervisor ends `Sessionhost`, the starter of programs, and the login screen appears again.
+
+Programs with windows that were detached from the session notice within a second that their desktop is gone
+(`process::desktop()` in `libanyui`) and end as if their windows had been closed. Screen memory that the desktop mapped
+into programs is taken away before the next desktop starts (`screen_grants.rs`).
+
+The kernel frees the screen (`register_compositor`) and the monitor layout (`register_display_owner`) only when the last
+thread of the old process is gone. Only root can take them.
+
 See **[Bootloader Documentation](bootloader.md)** for the complete reference including boot.cfg format, memory layout, and source file inventory.
 
 ---

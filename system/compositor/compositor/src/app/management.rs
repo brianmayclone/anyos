@@ -636,6 +636,15 @@ pub(crate) fn management_loop(
             if logout {
                 opening.clear();
                 perform_logout(dock_spawned, service_tids);
+                if process::getuid() != 0 {
+                    // This process cannot become root again.
+                    ipc::evt_chan_unsubscribe(compositor_channel, compositor_sub);
+                    ipc::evt_sys_unsubscribe(sys_sub);
+                    acquire_lock();
+                    let desktop = unsafe { desktop_ref() };
+                    let (x, y) = (desktop.mouse_x, desktop.mouse_y);
+                    super::supervisor::sign_out(x, y);
+                }
                 reset_sessionhost_tracking_after_logout();
                 // The programs of the login screen ended with the session.
                 login_due = true;

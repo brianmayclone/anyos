@@ -124,26 +124,30 @@ pub(super) fn spawn_initial_login(programs: anyos_std::Vec<config::Program>) -> 
     process::spawn("/System/login", "")
 }
 
-pub fn run() {
+/// The kernel hands the screen over once nothing of the last desktop is left.
+fn take_screen() -> bool {
+    for _ in 0..250 {
+        if ipc::register_compositor() == 0 {
+            return true;
+        }
+        process::sleep(20);
+    }
+    false
+}
+
+pub(super) fn run(start: super::supervisor::Start) {
     println!("compositor: starting userspace compositor...");
     ensure_bootstrap_env();
     anyos_std::i18n::init();
 
-    let mut setup_mode = false;
-    {
-        let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
-        let args_str = anyos_std::process::args(&mut args_buf);
-        for token in args_str.split_ascii_whitespace() {
-            if token == "setupmode" {
-                setup_mode = true;
-                println!("compositor: SETUP MODE — no login, no dock");
-            }
-        }
+    let setup_mode = start.setup;
+    if setup_mode {
+        println!("compositor: SETUP MODE — no login, no dock");
     }
 
     sys::set_critical();
 
-    if ipc::register_compositor() != 0 {
+    if !take_screen() {
         println!("compositor: FAILED — another compositor is already registered");
         return;
     }
@@ -160,7 +164,9 @@ pub fn run() {
         "compositor: framebuffer mapped at 0x{:08X} ({}x{}, pitch={})",
         fb_info.fb_addr, fb_info.width, fb_info.height, fb_info.pitch
     );
-    clear_primary_framebuffer(&fb_info);
+    if start.again.is_none() {
+        clear_primary_framebuffer(&fb_info);
+    }
 
     let width = fb_info.width;
     let height = fb_info.height;
@@ -287,7 +293,8 @@ pub fn run() {
         println!("compositor: setup mode — skipping config restore");
     }
 
-    let (splash_x, splash_y) = ipc::cursor_takeover();
+    let splash = ipc::cursor_takeover();
+    let (splash_x, splash_y) = start.again.unwrap_or(splash);
     desktop.set_cursor_pos(splash_x, splash_y);
     if desktop.has_hw_cursor() {
         desktop.init_hw_cursor();
@@ -297,6 +304,14 @@ pub fn run() {
         );
     } else {
         println!("compositor: SW cursor (pos={},{})", splash_x, splash_y);
+    }
+
+    if start.again.is_some() {
+        // The picture of the last desktop is still on the screen. Continue
+        // with the same one.
+        process::publish_desktop_session(false);
+        desktop.set_menubar_visible(false);
+        desktop.load_default_wallpaper_pub();
     }
 
     // Submit the first frame once. The render thread takes over below
@@ -327,7 +342,7 @@ pub fn run() {
     }
     spawn_render_thread();
 
-    if !setup_mode {
+    if !setup_mode && start.again.is_none() {
         // Step 3: Load wallpaper (synchronous — must complete before init)
         acquire_lock();
         let desktop = unsafe { desktop_ref() };
@@ -350,7 +365,7 @@ pub fn run() {
 
     // Init waits for confd. Read the login program list only after that wait.
     let mut init_pending = false;
-    if !setup_mode {
+    if !setup_mode && start.again.is_none() {
         let init_tid = process::spawn("/System/init", "");
         if init_tid != u32::MAX {
             track_init_process(init_tid);
