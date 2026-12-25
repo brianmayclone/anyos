@@ -4350,6 +4350,11 @@ fn load_resources(
                 let css_text = resolve_css_resource_urls(&css_text, css_url);
                 let mut sheet = libwebview::css::parse_stylesheet(&css_text);
                 sheet.source_order = vec![*link, usize::MAX];
+                // The cache here keeps no headers. Take servers at their word
+                // that they allow what a page asks for with `crossorigin`.
+                if wv.sheet_is_readable(*link, css_url, Some("*")) {
+                    sheet.text = Some(css_text.as_str().into());
+                }
                 if std::env::var("SURF_DEBUG_HEISE").ok().as_deref() == Some("1") {
                     eprintln!(
                         "[surf-host] parsed CSS: rules={} media={} layers={} imports={}",

@@ -6,7 +6,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 mod chunk;
 use chunk::{response_headers, ChunkDecoder};
 
-pub(super) fn same_origin(a: &Url, b: &Url) -> bool {
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme == b.scheme && a.port == b.port && a.host.eq_ignore_ascii_case(&b.host)
 }
 

@@ -75,6 +75,7 @@ use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
 pub(crate) use late::LateReply;
+pub(crate) use element::live_frame::same_origin;
 pub use transport::{Destination, FirstPartyCookies, Referrer, ReferrerPolicy, ScriptRequest, ScriptResponse};
 
 /// Optional progressive Fetch transport. The callback receives the

@@ -21,7 +21,7 @@ pub(crate) mod download;
 mod partial;
 #[path = "http/event_stream.rs"]
 mod event_stream;
-pub(crate) use event_stream::event_stream;
+pub(crate) use event_stream::{event_stream, same_origin};
 #[path = "http/web_socket.rs"]
 mod web_socket;
 pub(crate) use web_socket::web_socket;

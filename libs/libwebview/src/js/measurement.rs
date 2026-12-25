@@ -41,6 +41,12 @@ impl PendingLayout {
         self.css.as_ref().is_some_and(|css| css.sheet_owners.contains(&(id as usize)))
     }
 
+    /// The text of a linked sheet, if scripts may read it.
+    pub(super) fn sheet_text(&self, id: i64) -> Option<alloc::sync::Arc<str>> {
+        let texts = &self.css.as_ref()?.sheet_texts;
+        texts.iter().find(|(owner, _)| *owner as i64 == id).map(|(_, text)| text.clone())
+    }
+
     pub(super) fn new(runtime: &JsRuntime) -> Self {
         Self {
             css: runtime.measurement_css.clone(),

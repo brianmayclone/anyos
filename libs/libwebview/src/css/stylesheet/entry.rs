@@ -23,6 +23,8 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         user_agent: false,
         source_order: Vec::new(),
         owned_by: None,
+        text: None,
+        edited: None,
         rules: Vec::new(),
         layer_order: Vec::new(),
         media_rules: Vec::new(),

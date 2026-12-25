@@ -18,7 +18,13 @@ use crate::http::{self, ConnPool, CookieJar, FetchError, Url};
 
 pub(crate) struct DecodedCss {
     pub sheet: libwebview::css::Stylesheet,
+    /// What the sheet was made from, with complete addresses.
+    pub text: String,
 }
+
+/// Header line of ours, also in the cache: a redirect led to another origin,
+/// so the address of the request does not tell who sent the answer.
+pub(crate) const LEFT_ORIGIN: &str = "x-surf-left-origin";
 
 pub(crate) struct DecodedRaster {
     pub pixels: Vec<u32>,
@@ -2035,6 +2041,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 let css_text = crate::resources::resolve_css_resource_urls(&css_text, &url);
                 let parsed = Some(DecodedCss {
                     sheet: libwebview::css::parse_stylesheet(&css_text),
+    text: css_text,
                 });
                 enqueue_result(FetchResult::CssDone {
                     link_serial,
@@ -2062,12 +2069,16 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
             ) {
                 Ok(mut resp) if resp.status >= 200 && resp.status < 400 => {
                     stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
+                    if !resp.final_url.as_ref().is_some_and(|last| http::same_origin(last, &url)) {
+                        resp.headers.push_str(&alloc::format!("\r\n{LEFT_ORIGIN}: 1\r\n"));
+                    }
                     // Cache the response for future requests.
                     cache_put(key, resp.body.clone(), resp.headers.clone());
                     let css_text = crate::resources::decode_http_body(&resp.body, &resp.headers);
                     let css_text = crate::resources::resolve_css_resource_urls(&css_text, &url);
                     let parsed = Some(DecodedCss {
                         sheet: libwebview::css::parse_stylesheet(&css_text),
+    text: css_text,
                     });
                     enqueue_result(FetchResult::CssDone {
                         link_serial,

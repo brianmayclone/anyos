@@ -281,9 +281,16 @@ fn list(vm: &mut Vm) -> JsValue {
         String::from(&*text)
     } else {
         let id = sheet.get_property("\0ownerId").to_number() as i64;
-        // The applied snapshot has no verified origin-clean flag for linked sheets.
         if !super::super::super::read_tag_name(vm, id).eq_ignore_ascii_case("style") {
-            return fail(vm, "SecurityError");
+            let id = get_bridge(vm).and_then(|b| b.resolve_node_id(id)).map_or(id, |n| n as i64);
+            // Only loaded sheets of the same origin or with CORS have a text.
+            let Some(text) = get_bridge(vm).and_then(|b| b.measurement.sheet_text(id)) else {
+                return fail(vm, "SecurityError");
+            };
+            if matches!(sheet.get_property("\0source"), JsValue::String(old) if *old == *text) {
+                return sheet.get_property("\0rules");
+            }
+            return parse(&sheet, String::from(&*text));
         }
         let owner = element::make_element(vm, id);
         element::live_descendant_text(vm, &owner)
@@ -293,6 +300,11 @@ fn list(vm: &mut Vm) -> JsValue {
             return sheet.get_property("\0rules");
         }
     }
+    parse(&sheet, source)
+}
+
+/// Make the rules of a sheet from its text.
+fn parse(sheet: &JsValue, source: String) -> JsValue {
     sheet.set_hidden_property("\0edited".into(), JsValue::Bool(false));
     let items = crate::css::cssom_rules(&source, false)
         .unwrap_or_default()
@@ -441,6 +453,17 @@ impl JsRuntime {
             return;
         }
         *text = text_of(&sheet.get_property("\0rules").get_property("\0items"));
+    }
+
+    /// What scripts made of a linked sheet, None within if it is unchanged.
+    /// Nothing if no script has read this text.
+    pub(crate) fn linked_sheet_edits(&self, id: usize, text: &str) -> Option<Option<String>> {
+        let sheet = self.element_wrappers.get(&(id as i64))?.get_property("\0sheet");
+        if !matches!(sheet.get_property("\0source"), JsValue::String(source) if *source == *text) {
+            return None;
+        }
+        let edited = sheet.get_property("\0edited").to_boolean();
+        Some(edited.then(|| text_of(&sheet.get_property("\0rules").get_property("\0items"))))
     }
 
     /// Adopted sheets in cascade order: the shadow root, or None for the
@@ -646,4 +669,47 @@ fn array_methods_read_sheet_lists() {
         console.log([].indexOf.call(sheets, own), [].map.call(rules, r => r.selectorText).join(), 1 in rules, 2 in rules, '1' in sheets, -1 in sheets);
     "##)]);
     assert_eq!(page.js_console().join("|"), "1 a,b true false true false");
+}
+
+#[test]
+fn linked_sheets_are_open_to_their_origin_and_with_cors() {
+    let mut page = crate::WebView::new_headless(900, 547);
+    page.set_url("https://example.test/a/");
+    page.set_html_no_js(
+        r#"<head><link rel=stylesheet href="/own.css"><link rel=stylesheet href="https://cdn.test/x.css" crossorigin>
+        <link rel=stylesheet href="https://cdn.test/y.css"></head><body><div id=x>abc</div></body>"#,
+    );
+    let dom = page.dom().unwrap();
+    let links: alloc::vec::Vec<_> = (0..dom.nodes.len()).filter(|&n| dom.tag(n) == Some(crate::dom::Tag::Link)).collect();
+    let find = |id: &str| (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+    let x = find("x");
+    assert!(page.sheet_is_readable(links[0], "https://example.test/own.css", None));
+    assert!(!page.sheet_is_readable(links[0], "http://example.test/own.css", None));
+    assert!(!page.sheet_is_readable(links[1], "https://cdn.test/x.css", None));
+    assert!(!page.sheet_is_readable(links[1], "https://cdn.test/x.css", Some("https://other.test")));
+    assert!(page.sheet_is_readable(links[1], "https://cdn.test/x.css", Some("https://example.test")));
+    assert!(page.sheet_is_readable(links[1], "https://cdn.test/x.css", Some("*")));
+    // Not asked for with CORS.
+    assert!(!page.sheet_is_readable(links[2], "https://cdn.test/y.css", Some("*")));
+    for (at, css) in [(0, "#x { width: 30px } p { color: red }"), (2, "#x { height: 9px }")] {
+        let mut sheet = crate::css::parse_stylesheet(css);
+        sheet.source_order = alloc::vec![links[at], usize::MAX];
+        sheet.text = (at == 0).then(|| css.into());
+        page.add_parsed_stylesheet(sheet);
+    }
+    page.relayout();
+    page.execute_js(&[String::from(
+        r##"
+        const own = document.styleSheets[0], log = [own.cssRules.length, own.cssRules[1].selectorText];
+        try { document.styleSheets[1].cssRules } catch (e) { log.push(e.name) }
+        own.insertRule("#x { width: 42px }", 2);
+        log.push(own.cssRules.length, document.getElementById("x").offsetWidth);
+        console.log(log.join("|"));
+    "##,
+    )]);
+    assert_eq!(page.js_console().join(" "), "2|p|SecurityError|3|42");
+    assert_eq!(page.node_bounds(x).unwrap().2, 42);
+    page.execute_js(&[String::from("document.styleSheets[0].deleteRule(2); console.log(document.styleSheets[0].cssRules.length)")]);
+    assert_eq!(page.node_bounds(x).unwrap().2, 30);
+    assert!(page.js_console().join(" ").ends_with("SecurityError|3|42 2"));
 }

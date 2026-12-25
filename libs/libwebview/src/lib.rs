@@ -1299,6 +1299,7 @@ impl WebView {
                 }
             }
         }
+        let linked_edits = self.apply_linked_sheet_edits();
         for (at, (tree, text)) in self.js_runtime.adopted_sheets(self.sheet_nodes.roots()).into_iter().enumerate() {
             // They follow all sheets of the document.
             let order = usize::MAX - 65536 + at;
@@ -1325,7 +1326,7 @@ impl WebView {
         let same_media = known_media.iter().map(|link| (link.0, &link.1))
             .eq(self.link_media.iter().map(|link| (link.0, &link.1)));
         let moved = self.set_sheet_places(self.sheet_nodes.places(dom));
-        if reused != previous || reused != self.inline_sheets.len() || !same_media || moved {
+        if reused != previous || reused != self.inline_sheets.len() || !same_media || moved || linked_edits {
             self.keyframes_dirty = true;
             self.prepared_stylesheets = None;
         }
@@ -1333,6 +1334,38 @@ impl WebView {
             "[webview] primed {} inline <style> blocks without initial relayout",
             self.inline_sheets.len()
         );
+    }
+
+    /// Bring linked sheets up to date with what scripts did to their rules.
+    fn apply_linked_sheet_edits(&mut self) -> bool {
+        let mut changed = false;
+        for sheet in &mut self.external_sheets {
+            let (Some(text), [id, usize::MAX]) = (&sheet.text, sheet.source_order.as_slice()) else { continue };
+            let Some(edited) = self.js_runtime.linked_sheet_edits(*id, text) else { continue };
+            if edited == sheet.edited {
+                continue;
+            }
+            let mut new = css::parse_stylesheet(edited.as_deref().unwrap_or(text));
+            new.source_order = sheet.source_order.clone();
+            new.owned_by = sheet.owned_by;
+            new.imports = sheet.imports.clone();
+            new.text = sheet.text.clone();
+            new.edited = edited;
+            *sheet = Arc::new(new);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Whether scripts may read a loaded sheet (CSSOM, 6.2: origin-clean).
+    /// `address` is where it came from after all redirects, `allowed` the
+    /// `Access-Control-Allow-Origin` of an answer to a request without cookies.
+    pub fn sheet_is_readable(&self, link: usize, address: &str, allowed: Option<&str>) -> bool {
+        let own = |address: &str| js::same_origin(&self.current_url, address);
+        let cors = self.dom_val.as_ref().and_then(|dom| dom.attr(link, "crossorigin"));
+        own(address)
+            || cors.is_some_and(|mode| !mode.trim().eq_ignore_ascii_case("use-credentials"))
+                && allowed.map(str::trim).is_some_and(|allowed| allowed == "*" || own(allowed))
     }
 
     /// Take over the sheets of a page whose nodes have copies here, with the

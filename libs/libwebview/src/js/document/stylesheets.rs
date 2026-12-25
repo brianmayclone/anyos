@@ -1,5 +1,6 @@
 //! Document-owned stylesheet metadata. Only expose external sheets recorded
-//! in the last applied CSS snapshot. No cross-origin rule text is exposed.
+//! in the last applied CSS snapshot. The text of a cross-origin sheet is only
+//! exposed if its server allows it.
 mod rules;
 pub(in crate::js) use rules::{adopted_sheets_property, construct, populate_prototype, register_property};
 use crate::js::lists;

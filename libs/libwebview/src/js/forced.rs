@@ -426,9 +426,9 @@ impl DomBridge {
         view.inline_sheets_dirty = true;
         let made: BTreeMap<usize, i64> = self.forced.ids.iter().map(|(&script, &id)| (id, script)).collect();
         for id in 0..dom.nodes.len() {
-            // Rules edited by script belong to the style element's wrapper,
-            // adopted sheets to that of the shadow root.
-            if dom.tag(id) == Some(Tag::Style) || dom.is_shadow_root(id) {
+            // Rules edited by script belong to the wrapper of the style or link
+            // element, adopted sheets to that of the shadow root.
+            if matches!(dom.tag(id), Some(Tag::Style | Tag::Link)) || dom.is_shadow_root(id) {
                 let script = made.get(&id).copied().unwrap_or(id as i64);
                 if let Some(wrapper) = self.element_wrappers.get(&script) {
                     view.js_runtime.element_wrappers.insert(id as i64, wrapper.clone());

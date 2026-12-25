@@ -205,6 +205,9 @@ impl WebView {
                     root.open.push((serial, place));
                     root.requested += 1;
                 }
+                if order.len() == 2 && self.sheet_is_readable(order[0], &reply.resolve(""), None) {
+                    sheet.text = Some(Arc::from(text));
+                }
                 sheet.source_order = order;
                 self.external_sheets.push(Arc::new(sheet));
                 self.prepared_stylesheets = None;

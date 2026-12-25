@@ -2891,7 +2891,14 @@ fn handle_css_done(
         debug_text_prefix(&css_text, 120)
     );
 
-    let Some(mut sheet) = parsed.map(|p| p.sheet) else { return };
+    let Some(net_worker::DecodedCss { mut sheet, text }) = parsed else { return };
+    if let [link, usize::MAX] = source_order[..] {
+        let left = http::find_header_value(&headers, net_worker::LEFT_ORIGIN).is_some();
+        let allowed = http::find_header_value(&headers, "access-control-allow-origin");
+        if !left && st.tabs[tab_index].webview.sheet_is_readable(link, &href, allowed) {
+            sheet.text = Some(text.into());
+        }
+    }
     sheet.source_order = source_order.clone();
     st.tabs[tab_index].webview.add_parsed_stylesheet(sheet);
     crate::surf_log!("[surf] applied CSS: {}", href);

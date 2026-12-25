@@ -236,7 +236,7 @@ pub(in crate::js) fn origin(url: &str) -> Option<(&str, &str, u16)> {
     Some((scheme, host, port))
 }
 
-pub(in crate::js) fn same_origin(a: &str, b: &str) -> bool {
+pub(crate) fn same_origin(a: &str, b: &str) -> bool {
     match (origin(a), origin(b)) {
         (Some((sa, ha, pa)), Some((sb, hb, pb))) => {
             sa == sb && ha.eq_ignore_ascii_case(hb) && pa == pb

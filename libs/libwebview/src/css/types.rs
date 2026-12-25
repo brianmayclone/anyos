@@ -7,6 +7,11 @@ pub struct Stylesheet {
     /// Set if the owner is not the first entry of `source_order`: the shadow
     /// root that adopted the sheet, or None for the document.
     pub(crate) owned_by: Option<Option<usize>>,
+    /// The text of a linked sheet that scripts may read, see
+    /// `WebView::sheet_is_readable`.
+    pub text: Option<alloc::sync::Arc<str>>,
+    /// What scripts made of `text`. The rules are those of this text.
+    pub(crate) edited: Option<String>,
     pub rules: Vec<Rule>,
     pub layer_order: Vec<String>,
     pub media_rules: Vec<MediaRule>,

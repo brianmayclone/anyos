@@ -601,6 +601,8 @@ pub struct PreparedStylesheets {
     /// Owners of applied top-level sheets. Imported rules belong to their
     /// containing sheet and must not extend document.styleSheets.
     pub(crate) sheet_owners: Vec<usize>,
+    /// Those of them that scripts may read, with their text.
+    pub(crate) sheet_texts: Vec<(usize, Arc<str>)>,
     rules: Vec<(Rule, usize)>,
     rule_owners: Vec<RuleOwner>,
     /// The applied sheets in the order of their rules.
@@ -784,6 +786,10 @@ impl PreparedStylesheets {
             has_svg_paint: false,
             sheet_owners: stylesheets.iter().filter_map(|sheet| match sheet.source_order.as_slice() {
                 [id, usize::MAX] => Some(*id),
+                _ => None,
+            }).collect(),
+            sheet_texts: stylesheets.iter().filter_map(|sheet| match sheet.source_order.as_slice() {
+                [id, usize::MAX] => Some((*id, sheet.text.clone()?)),
                 _ => None,
             }).collect(),
             rules: Vec::new(),
