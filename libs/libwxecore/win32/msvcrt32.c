@@ -14,6 +14,7 @@ char *__stdcall GetCommandLineA(void);
 // The start code of every program calls __set_app_type before anything else.
 // It fills the command line that WinMain programs read as a variable.
 CRT char *_acmdln;
+CRT char **__p__acmdln(void) { return &_acmdln; }
 CRT void __set_app_type(int type) {
     _acmdln = GetCommandLineA();
     _set_app_type(type);
@@ -28,6 +29,8 @@ CRT int __getmainargs(int *argc, char ***argv, char ***env, int wildcards, const
     if (start) _set_new_mode(*start);
     return 0;
 }
+// The Windows code page 1252 has no characters of two bytes.
+CRT int _ismbblead(unsigned c) { return (void)c, 0; }
 // 33 characters hold every number in every base.
 CRT u16 *_itow(int value, u16 *out, int base) {
     _itow_s(value, out, 33, base);

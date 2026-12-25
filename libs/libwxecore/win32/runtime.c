@@ -1560,6 +1560,12 @@ CRT int *__p___argc(void) { return &argc; }
 CRT char ***__p___argv(void) { return &argv; }
 CRT u16 ***__p___wargv(void) { return &wargv; }
 CRT char ***__p__environ(void) { return &envp; }
+// The environment that main gets as its third argument.
+CRT char ***__p___initenv(void) {
+    static char **initial;
+    if (!initial) initial = envp;
+    return &initial;
+}
 CRT u16 ***__p__wenviron(void) { return &wenvp; }
 static int configure_argv(int mode, int wide) {
     if (!mode)

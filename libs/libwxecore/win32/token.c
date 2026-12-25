@@ -699,6 +699,11 @@ int WIN(RevertToSelf, 0) RevertToSelf(void) {
     u32 identity;
     return WxeCurrentPrincipal(&identity) ? 1 : error(5);
 }
+// There is no anonymous user here that a thread could act as. Say so, then the
+// caller knows that it still has its own rights.
+int WIN(ImpersonateAnonymousToken, 4) ImpersonateAnonymousToken(uintptr_t thread) {
+    return error(thread ? 5 : 6);
+}
 int WIN(IsValidSid, 4) IsValidSid(const u8 *s) { return s && s[0] == 1 && s[1] <= 15; }
 u32 WIN(GetLengthSid, 4) GetLengthSid(const u8 *s) { return IsValidSid(s) ? 8 + 4 * s[1] : error(1337); }
 WIN(GetSidSubAuthorityCount, 4) u8 *GetSidSubAuthorityCount(u8 *s) {
