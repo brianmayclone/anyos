@@ -26,6 +26,18 @@ fn plain(tag: &str) -> bool {
 fn version(tag: &str) -> String {
     tag.trim_start_matches('v').split('-').next().unwrap_or(tag).into()
 }
+/// The numbers of a version, to compare: 0.5.5400 is above 0.4.9999, and
+/// 0.5.10000 above 0.5.9999
+fn rank(tag: &str) -> Vec<u32> {
+    version(tag).split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+/// Whether a release came after the one that was known last
+pub fn newer(tag: &str, known: &str) -> bool {
+    rank(tag) > rank(known)
+}
+fn sort(all: &mut [Release]) {
+    all.sort_by(|a, b| rank(&b.tag).cmp(&rank(&a.tag)).then_with(|| b.date.cmp(&a.date)));
+}
 /// `Thu, 24 Dec 2026 07:53:37 GMT` as year, month, day
 fn day(http: &str) -> Option<String> {
     let mut f = http.split_whitespace().skip(1);
@@ -66,7 +78,7 @@ pub fn parse(text: &str) -> Vec<Release> {
         })
     };
     let mut found: Vec<_> = all.as_array().into_iter().flatten().filter_map(read).collect();
-    found.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.tag.cmp(&a.tag)));
+    sort(&mut found);
     found
 }
 /// The newest finished one, or the newest at all
@@ -86,7 +98,8 @@ pub fn list(cache: &Path) -> Result<(Vec<Release>, bool)> {
             let mut old = parse(&fs::read_to_string(file).unwrap_or_default());
             if let Ok(new) = latest() {
                 if !old.iter().any(|r| r.tag == new.tag) {
-                    old.insert(0, new);
+                    old.push(new);
+                    sort(&mut old);
                 }
                 return Ok((old, true));
             }
@@ -179,6 +192,24 @@ mod tests {
         let tags: Vec<_> = found.iter().map(|r| r.tag.as_str()).collect();
         assert_eq!(tags, ["v0.4.3-media", "v0.4.2", "v0.4.1"]);
         assert_eq!((newest(&found), found[0].version.as_str()), (1, "0.4.3"));
+    }
+    #[test]
+    fn compares_versions_by_number() {
+        let both = [IMAGE, SUMS];
+        let best = |tags: &[(&str, &str)]| {
+            let all: Vec<_> = tags.iter().map(|(tag, day)| entry(tag, &format!("2027-01-{day}T00:00:00Z"), false, &both)).collect();
+            let found = parse(&Value::from(all).to_string());
+            found[newest(&found)].version.clone()
+        };
+        // Usual order, the same day, and a late correction of the old line
+        assert_eq!(best(&[("v0.4.4850", "01"), ("v0.5.5400", "02")]), "0.5.5400");
+        assert_eq!(best(&[("v0.4.9999", "02"), ("v0.5.5400", "02")]), "0.5.5400");
+        assert_eq!(best(&[("v0.5.5400", "02"), ("v0.4.5500", "09")]), "0.5.5400");
+        assert_eq!(best(&[("v0.5.9999", "02"), ("v0.5.10000", "02")]), "0.5.10000");
+        assert_eq!(best(&[("v0.9.1", "02"), ("v0.10.1", "02")]), "0.10.1");
+        // The note about a new version
+        assert!(newer("v0.5.5400", "v0.4.4850") && newer("v0.4.4850", ""));
+        assert!(!newer("v0.4.4850", "v0.5.5400") && !newer("v0.5.5400", "v0.5.5400"));
     }
     #[test]
     fn reads_the_date_of_a_file() {

@@ -617,7 +617,7 @@ impl Pages {
         c.block(text, W / 2.0, height + 66.0, W - 2.0 * EDGE - 20.0, 15.0, Center, col.soft);
     }
     fn version(&mut self, c: &mut Canvas) {
-        let new = !self.known.is_empty() && self.releases.get(release::newest(&self.releases)).is_some_and(|r| r.tag != self.known);
+        let new = !self.known.is_empty() && self.releases.get(release::newest(&self.releases)).is_some_and(|r| release::newer(&r.tag, &self.known));
         let note = match self.list {
             List::Ready { current: false } => t("No connection. These versions were known last time.", "Keine Verbindung. Diese Versionen waren zuletzt bekannt."),
             _ if new => t("A new version has been released since last time.", "Seit dem letzten Mal ist eine neue Version erschienen."),
