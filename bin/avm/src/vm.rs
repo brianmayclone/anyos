@@ -239,6 +239,11 @@ impl VmInstance {
             self.platform_io.ps2.key(code);
         }
     }
+    /// The guest removed the medium that the machine started with.
+    pub fn dvd_ejected(&self) -> bool {
+        self.ide.dvd_ejected()
+    }
+
     pub fn insert_dvd(&mut self, data: alloc::vec::Vec<u8>) -> bool {
         self.ide.insert_dvd(data)
     }

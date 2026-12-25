@@ -13,6 +13,10 @@ pub mod lan;
 #[cfg(not(target_os = "linux"))]
 pub mod gamepad;
 
+/// Exit code of `avm boot` when the guest wants to start from its disk next
+/// time: it restarted during an installation or ejected the medium.
+pub const EXIT_DISK_NEXT: u32 = 3;
+
 pub const AVM_SYSTEM_HANDLE: u64 = 0;
 pub const AVM_API_VERSION: u32 = 1;
 

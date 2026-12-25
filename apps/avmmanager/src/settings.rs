@@ -10,7 +10,10 @@ pub struct Settings {
     memory: Choice,
     cpus: Choice,
     disks: [ui::TextField; 3],
+    /// Disconnect, New… and Choose… of each disk.
+    disk_buttons: [[ui::Button; 3]; 3],
     medium: ui::TextField,
+    eject: ui::Button,
     medium_caption: ui::Label,
     order: (ui::View, ui::Toggle),
     network: (ui::Label, ui::Card),
@@ -53,30 +56,42 @@ impl Settings {
         let cpus = Choice::new(&card, t("Processors"), true);
 
         let (_, card) = form::section(&body, t("Disks"));
+        let mut disk_buttons = anyos_std::Vec::new();
         let disks = core::array::from_fn(|i| {
             path_line(&card, t(DISK_NAMES[i]), t("None"), i == 2, |row, field| {
-                line_button(row, t("Disconnect"), 104, move || field.set_text(""));
-                line_button(row, t("New…"), 80, move || app().new_disk_page(i));
-                line_button(row, t("Choose…"), 96, choose_file(field, || {}));
+                disk_buttons.push([
+                    line_button(row, t("Disconnect"), 104, move || {
+                        field.set_text("");
+                        app().settings.show_buttons();
+                    }),
+                    line_button(row, t("New…"), 80, move || app().new_disk_page(i)),
+                    line_button(
+                        row,
+                        t("Choose…"),
+                        96,
+                        choose_file(field, || app().settings.show_buttons()),
+                    ),
+                ]);
             })
             .1
         });
         form::note(&body, t("Disconnecting a disk keeps its file."));
 
         let (medium_caption, card) = form::section(&body, t("Installation medium"));
+        let mut eject = None;
         let (_, medium) = path_line(&card, t("File"), t("None"), false, |row, field| {
-            line_button(row, t("Eject"), 104, move || {
+            eject = Some(line_button(row, t("Eject"), 104, move || {
                 field.set_text("");
-                app().settings.show_order();
-            });
+                app().settings.show_buttons();
+            }));
             line_button(
                 row,
                 t("Choose…"),
                 96,
-                choose_file(field, || app().settings.show_order()),
+                choose_file(field, || app().settings.show_buttons()),
             );
         });
-        medium.on_text_changed(|_| app().settings.show_order());
+        medium.on_text_changed(|_| app().settings.show_buttons());
         let row = form::line(&card, "", true);
         let toggle = ui::Toggle::new(false);
         toggle.set_dock(ui::DOCK_RIGHT);
@@ -119,7 +134,9 @@ impl Settings {
             memory,
             cpus,
             disks,
+            disk_buttons: core::array::from_fn(|i| disk_buttons[i]),
             medium,
+            eject: eject.unwrap(),
             medium_caption,
             order,
             network,
@@ -131,8 +148,16 @@ impl Settings {
         }
     }
 
-    fn show_order(&self) {
+    /// Only buttons that do something, so that the paths have room.
+    fn show_buttons(&self) {
+        for (field, [disconnect, new, choose]) in self.disks.iter().zip(&self.disk_buttons) {
+            let attached = !value(*field).is_empty();
+            disconnect.set_visible(attached);
+            new.set_visible(!attached);
+            choose.set_visible(!attached);
+        }
         let attached = !value(self.medium).is_empty();
+        self.eject.set_visible(attached);
         self.order.1.set_enabled(attached);
         if !attached {
             self.order.1.set_state(0);
@@ -153,7 +178,7 @@ impl Settings {
             .set_text(t(if direct { "Linux kernel" } else { "Installation medium" }));
         self.order.0.set_visible(!direct);
         self.order.1.set_state(vm.iso_first as u32);
-        self.show_order();
+        self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
         for (list, mode) in self.nics.iter().zip(vm.nics) {
@@ -272,6 +297,7 @@ impl App {
         match io::create_disk(&folder, &value(disk.name), disk.size.get()) {
             Ok(path) => {
                 self.settings.disks[disk.slot].set_text(&path);
+                self.settings.show_buttons();
                 self.show(Page::Settings);
             }
             Err(e) => self.error(e),

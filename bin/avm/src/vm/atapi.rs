@@ -27,6 +27,8 @@ pub(super) struct Atapi {
     sense: (u8, u8),
     locked: bool,
     changed: bool,
+    /// The guest removed a medium.
+    pub(super) ejected: bool,
     event: u8,
     pub(super) irq: bool,
 }
@@ -49,6 +51,7 @@ impl Atapi {
             sense: (0, 0),
             locked: false,
             changed: false,
+            ejected: false,
             event: 0,
             irq: false,
         };
@@ -90,6 +93,9 @@ impl Atapi {
 
     fn exchange(&mut self, data: Vec<u8>) {
         self.event = if data.is_empty() { 3 } else { 2 };
+        if let IdeStorage::File { fd, .. } = self.media {
+            anyos_std::fs::close(fd);
+        }
         self.media = IdeStorage::Memory(data);
         self.cached.clear();
         self.phase.clear();
@@ -330,12 +336,15 @@ impl Atapi {
                 self.finish();
             }
             0x1b => {
-                if c[4] & 3 == 2 && blocks != 0 && matches!(self.media, IdeStorage::Memory(_)) {
+                let removable =
+                    matches!(self.media, IdeStorage::Memory(_) | IdeStorage::File { .. });
+                if c[4] & 3 == 2 && blocks != 0 && removable {
                     if self.locked {
                         self.fail(5, 0x53);
                         return;
                     }
                     self.exchange(Vec::new());
+                    self.ejected = true;
                 }
                 self.finish();
             }
@@ -435,9 +444,12 @@ mod tests {
         assert_eq!(bytes, [0, 0, 0, 1, 0, 0, 8, 0]);
         packet(&mut d, [0x1e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], 2048);
         assert!(!d.insert(alloc::vec![0; BLOCK]));
+        let eject = [0x1b, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
+        packet(&mut d, eject, 2048);
+        assert_eq!((d.sense, d.ejected, d.blocks()), ((5, 0x53), false, 2));
         packet(&mut d, [0x1e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2048);
-        packet(&mut d, [0x1b, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], 2048);
-        assert_eq!(d.blocks(), 0);
+        packet(&mut d, eject, 2048);
+        assert_eq!((d.ejected, d.blocks()), (true, 0));
         packet(&mut d, event, 2048);
         d.read_data(&mut bytes);
         assert_eq!(bytes, [0, 6, 4, 16, 3, 0, 0, 0]);

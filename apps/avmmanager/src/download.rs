@@ -162,6 +162,7 @@ impl Download {
 
     fn busy(&self, active: bool) {
         self.start.set_enabled(!active);
+        self.bar.set_visible(active);
         self.folder.set_read_only(active);
         self.name.set_read_only(active);
         self.choose.set_enabled(!active);

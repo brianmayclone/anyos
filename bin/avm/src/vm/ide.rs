@@ -367,6 +367,10 @@ impl IdeController {
         }
     }
 
+    pub(super) fn dvd_ejected(&self) -> bool {
+        self.cd.ejected
+    }
+
     pub(super) fn insert_dvd(&mut self, data: Vec<u8>) -> bool {
         self.cd.insert(data)
     }

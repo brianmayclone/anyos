@@ -180,6 +180,7 @@ fn linux(input: &str) -> Result<()> {
         0,
         None,
     )
+    .map(|_| ())
 }
 
 fn boot(input: &str) -> Result<()> {
@@ -213,10 +214,14 @@ fn boot(input: &str) -> Result<()> {
     } else {
         Some(avm::vm::Debugger::new(profile.debug, profile.debug_wait).ok_or("cannot wait for a debugger there")?)
     };
-    start(opts, profile.display_shm, debugger)
+    if start(opts, profile.display_shm, debugger)? {
+        process::exit(libavm::EXIT_DISK_NEXT);
+    }
+    Ok(())
 }
 
-fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::Debugger>) -> Result<()> {
+/// True if a machine that started from its medium should use its disk next.
+fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::Debugger>) -> Result<bool> {
     let mut screen = display::Display::open(display)?;
     let uniprocessor = if opts.cpus > 1 { "" } else { "nolapic nosmp" };
     let mut frequency = 0;
@@ -266,7 +271,8 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
         avm::vm::stop_vm(&inst).map_err(|_| "could not stop VM")?;
         result?;
         if !reboot {
-            return Ok(());
+            let disk_next = !machine.boot_iso || inst.dvd_ejected();
+            return Ok(opts.boot_iso && !opts.disk.is_empty() && disk_next);
         }
         // Keep installation media attached for the second stage, but prefer
         // the newly installed disk on a guest-driven reset.

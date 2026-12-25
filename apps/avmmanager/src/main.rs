@@ -303,8 +303,21 @@ impl App {
         true
     }
 
+    /// After an installation the machine starts from its disk. The medium
+    /// stays inserted until the user ejects it.
+    fn prefer_disk(&mut self, name: &str) {
+        let mut changed = self.vms.clone();
+        let Some(vm) = changed.iter_mut().find(|vm| vm.name == name) else {
+            return;
+        };
+        if vm.iso_first && !vm.disk.is_empty() && !io::disk_is_empty(&vm.disk) {
+            vm.iso_first = false;
+            self.persist(changed);
+        }
+    }
+
     // Guest output shares a pipe with messages of the worker. Only a click
-    // of the user may change the saved boot medium.
+    // of the user or the exit code may change how a machine starts.
     fn eject(&mut self) {
         let Some(index) = self.selected else { return };
         if self.running.as_deref() == self.vms.get(index).map(|vm| vm.name.as_str()) {
@@ -491,7 +504,9 @@ impl App {
             self.win.exit_fullscreen();
         }
         let name = self.running.take().unwrap_or_default();
-        if code != 0 {
+        if code == libavm::EXIT_DISK_NEXT {
+            self.prefer_disk(&name);
+        } else if code != 0 {
             self.notice = Some((name, Mark::Error, "The machine stopped with an error."));
         }
         if self.page.get() == Page::Console {

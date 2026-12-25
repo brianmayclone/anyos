@@ -9,6 +9,10 @@ use crate::{
 };
 use libanyui_client as ui;
 
+/// Both Alt keys arrive with this code. Only the modifiers differ.
+const ALT: u32 = 0x38;
+const ALTGR: u8 = 0xb8;
+
 fn scan(code: u32) -> Option<u8> {
     Some(match code {
         ui::KEY_ENTER => 0x1c,
@@ -35,6 +39,7 @@ fn scan(code: u32) -> Option<u8> {
 
 pub fn register(win: &ui::Window, screen: ui::Canvas) {
     win.on_key_down(|e| {
+        let altgr = e.keycode == ALT && e.altgr() && !app().held(ALTGR);
         if app().console.import.visible {
             if e.keycode == ui::KEY_ESCAPE {
                 app().dismiss_import();
@@ -48,12 +53,20 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
             }
             return;
         }
-        if let Some(sc) = scan(e.keycode) {
+        if let Some(sc) = if altgr { Some(ALTGR) } else { scan(e.keycode) } {
             app().key(sc, true);
         }
     });
     win.on_key_up(|e| {
-        if let Some(sc) = scan(e.keycode) {
+        if e.keycode == ALT {
+            // The state tells which of the two keys is still held.
+            if !e.altgr() {
+                app().key(ALTGR, false);
+            }
+            if !e.alt() {
+                app().key(ALT as u8, false);
+            }
+        } else if let Some(sc) = scan(e.keycode) {
             app().key(sc, false);
         }
     });
@@ -86,6 +99,11 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
 }
 
 impl App {
+    fn held(&self, scan: u8) -> bool {
+        let display = self.session.as_ref().and_then(|s| s.display.as_ref());
+        display.is_some_and(|d| d.keys[scan as usize])
+    }
+
     fn key(&mut self, scan: u8, down: bool) {
         if !self.console.viewing {
             return;
