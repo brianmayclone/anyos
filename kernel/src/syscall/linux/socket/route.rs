@@ -169,6 +169,8 @@ pub(super) struct Route {
     pub groups: u32,
     pub cursor: u64,
     pub raw_read: bool,
+    /// Opened as SOCK_RAW. Both kinds work alike, only SO_TYPE tells them apart.
+    pub raw: bool,
     kind: u16,
     single: bool,
     ack: Option<[u8; 16]>,
