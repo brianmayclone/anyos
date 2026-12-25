@@ -483,6 +483,7 @@ private:
     if (what == "convert" && parts.size() >= 6) {
       Type *o = i.getArgOperand(0)->getType(); bool to_real = parts[2] == "f", of_real = parts[4] == "f", minus = parts[4] == "s"; if (type(o) == y) return same(i, a(0));
       if (o->isIntOrIntVectorTy(1)) { Constant *yes = to_real ? ConstantFP::get(t, 1) : ConstantInt::get(t, 1); return set(i, sv::Select, {a(0), constant(yes), constant(Constant::getNullValue(t))}); }
+      if (t->isIntOrIntVectorTy(1)) return set(i, of_real ? sv::FUnordNotEqual : sv::INotEqual, {a(0), constant(Constant::getNullValue(o))});
       return set(i, to_real ? of_real ? sv::FConvert : minus ? sv::ConvertSToF : sv::ConvertUToF : of_real ? parts[2] == "s" ? sv::ConvertFToS : sv::ConvertFToU : minus ? sv::SConvert : sv::UConvert, {a(0)});
     }
     if (what == "dfdx" || what == "dfdy" || what == "fwidth") {

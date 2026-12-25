@@ -37,8 +37,11 @@ define <4 x float> @plain(<4 x float> %c) {
   %w = extractelement <4 x float> %c, i32 3
   %on = fptoui float %w to i1
   %k = select i1 %on, <4 x float> %c, <4 x float> zeroinitializer
-  ret <4 x float> %k
+  %each = call <4 x i1> @air.convert.u.v4i1.f.v4f32(<4 x float> %k)
+  %r = select <4 x i1> %each, <4 x float> %k, <4 x float> zeroinitializer
+  ret <4 x float> %r
 }
+declare <4 x i1> @air.convert.u.v4i1.f.v4f32(<4 x float>)
 declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
 define <4 x float> @pictured(<2 x float> %t, <4 x float> %c, ptr addrspace(1) %p, ptr addrspace(2) %s) {
   %1 = call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %p, ptr addrspace(2) %s, <2 x float> %t, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.0, float 0.0, i32 0)
