@@ -48,8 +48,8 @@ pub fn sidebar(a: &AppState) {
         if active {
             cv.round(
                 Rect::new(8, y, w - 16, s - 4),
-                9,
-                mix(tc.sidebar_bg, tc.accent, if a.light { 42 } else { 63 }),
+                12,
+                tc.control_bg,
             );
         }
         let icon = symbol(view);

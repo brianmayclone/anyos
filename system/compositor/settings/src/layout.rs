@@ -31,15 +31,9 @@ pub fn accent() -> u32 {
     ui::theme::colors().accent
 }
 
-/// Blend the active accent over the sidebar, keeping the theme's text colour.
+/// The chosen row of the sidebar, as in the Finder.
 pub fn selection() -> u32 {
-    let base = ui::theme::colors().sidebar_bg;
-    let tint = accent();
-    let channel = |shift: u32| {
-        let v = (((base >> shift) & 255) * 3 + ((tint >> shift) & 255)) / 4;
-        v << shift
-    };
-    0xFF000000 | channel(16) | channel(8) | channel(0)
+    ui::theme::colors().control_bg
 }
 
 /// Symbols on screen, to draw them again when the display scale changes.
