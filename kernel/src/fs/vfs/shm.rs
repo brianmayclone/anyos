@@ -399,6 +399,8 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
         let object = Anonymous::new(Object::load(id, size)?, Label::Unlinked(String::from(path)), false);
         let _leaving = Leaving::start(slots);
         remove()?;
+        #[cfg(feature = "kunit")]
+        super::extent_test::removed();
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {

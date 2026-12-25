@@ -141,6 +141,12 @@ pub(super) fn resized(state: &mut VfsState, path: &str, inode: u32, size: u64, t
     }
 }
 
+/// Whether an open file was deleted or replaced. Look at it with the gate held.
+pub(super) fn removed(state: &VfsState, slot: FileDescriptor) -> bool {
+    state.open_files.get(slot as usize).and_then(Option::as_ref)
+        .is_some_and(|file| file.path_retired && matches!(file.fs_id, 3 | 6))
+}
+
 fn appends(state: &VfsState, slot: FileDescriptor) -> bool {
     state.open_files.get(slot as usize).and_then(Option::as_ref)
         .is_some_and(|file| file.flags.append && matches!(file.fs_id, 3 | 6))
