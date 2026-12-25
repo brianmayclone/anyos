@@ -2,6 +2,7 @@
 //! it to a USB stick or into an ISO file. See docs/install-preparation.md.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 extern crate alloc;
+mod access;
 mod chips;
 mod drivers;
 mod iso;
@@ -22,7 +23,7 @@ fn pictures(folder: &str, scale: f32, dark: bool) {
     let mut all = pages::Pages::new(cache(), std::sync::Arc::new(|| {}));
     all.wait();
     all.dark = dark;
-    let list = [("1-welcome", Welcome, false), ("2-version", Version, false), ("2-older", Version, true), ("3-rights", Rights, false), ("4-drivers", Classes, false), ("5-models", Chips(chips::Class::Wifi), false), ("6-target", Target, true), ("7-erase", Erase, true), ("8-loading", Work, false), ("8-writing", Work, true), ("9-done-stick", Done, true), ("9-done-file", Done, false), ("9-failed", Failed, true)];
+    let list = [("1-welcome", Welcome, false), ("2-version", Version, false), ("2-older", Version, true), ("3-rights", Rights, false), ("4-drivers", Classes, false), ("5-models", Chips(chips::Class::Wifi), false), ("6-target", Target, true), ("7-erase", Erase, true), ("8-loading", Work, false), ("8-writing", Work, true), ("9-done-stick", Done, true), ("9-done-file", Done, false), ("9-failed-small", Failed, true), ("9-failed-space", Failed, false)];
     for (name, page, stick) in list {
         all.sample(page, stick);
         let mut c = paint::Canvas::new(&shop, pages::W, pages::H, scale);

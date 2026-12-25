@@ -32,6 +32,14 @@ Installers and driver packages stay in the cache folder of the user, so that a
 second run needs only seconds. The checksum of an installer and the signature
 of a driver are checked every time, also for files from the cache.
 
+An interrupted or cancelled download continues where it stopped, also after a
+new start of the program. *Older versions* removes what is no longer needed.
+
+Before anything is loaded, the program checks that the target can be written,
+that there is enough free space, and that the stick is large enough. With new
+drivers the exact size is known only later, so it is checked once more before
+writing.
+
 ## Drivers
 
 Packages come from the Microsoft Update Catalog, straight to the computer of
@@ -68,6 +76,15 @@ it was, so the file still starts from a disc and from a USB stick.
 - That part checks the drive again before it opens it.
 - The first block is written last, so an interrupted stick does not start.
 - Afterwards everything is read back and compared.
+
+## Keyboard and screen readers
+
+Everything works with Tab, Space, Enter and Escape. Through
+[AccessKit](https://accesskit.dev) a screen reader gets every text, choice and
+button, and the progress. A new page is read out from its title on.
+
+`tests/reader.py <program>` walks through all steps on Linux the way a screen
+reader does, on a hidden screen and without a network.
 
 ## Build
 
@@ -106,4 +123,5 @@ Without a window, for tests:
 
 - The program is not signed, and not notarized by Apple. Windows and macOS warn
   at the first start.
-- Screen readers cannot read the window yet. It can be used with the keyboard.
+- The interface for screen readers is tested automatically, but not yet with
+  people who use one.

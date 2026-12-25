@@ -4,7 +4,7 @@ use crate::{
     drivers, iso,
     net::{Error, Result, Stop},
     release::Release,
-    stick::{self, Drive, Order, Step},
+    stick::{self, Drive, Order},
 };
 use std::{
     collections::BTreeMap,
@@ -44,13 +44,16 @@ pub enum Stage {
 pub enum Failure {
     Network,
     Download,
-    /// Bytes that are missing
-    Space(u64),
+    /// Bytes that are missing, and where
+    Space(u64, PathBuf),
+    /// The disk became full on the way.
+    Full,
     Disk(String),
     Denied,
     Gone,
     Busy,
-    Small,
+    /// Bytes that the stick needs
+    Small(u64),
     /// The stick returned something else.
     Stick,
     Stopped,
@@ -66,6 +69,7 @@ impl From<Error> for Failure {
         match e {
             Error::Network(_) => Self::Network,
             Error::Damaged => Self::Download,
+            Error::Disk(e) if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) => Self::Full,
             Error::Disk(e) => Self::Disk(e.to_string()),
             Error::Stopped => Self::Stopped,
         }
@@ -96,9 +100,41 @@ fn space(at: &Path) -> Option<u64> {
 }
 fn room(at: &Path, bytes: u64) -> std::result::Result<(), Failure> {
     match space(at) {
-        Some(free) if free < bytes => Err(Failure::Space(bytes - free)),
+        Some(free) if free < bytes => Err(Failure::Space(bytes - free, at.into())),
         _ => Ok(()),
     }
+}
+#[cfg(unix)]
+fn same_disk(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((fs::metadata(a), fs::metadata(b)), (Ok(a), Ok(b)) if a.dev() == b.dev())
+}
+#[cfg(windows)]
+fn same_disk(a: &Path, b: &Path) -> bool {
+    matches!((a.components().next(), b.components().next()), (Some(a), Some(b)) if a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))
+}
+/// Usual size of a package that is not there yet
+const PACKAGE: u64 = 12 << 20;
+/// Look for enough space before anything is loaded. The size of new packages
+/// is an estimate, so the result is measured again before it is written.
+fn ready(plan: &Plan, folder: &Path) -> std::result::Result<(), Failure> {
+    let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache.join("drivers"), c)).count() as u64 * PACKAGE;
+    let load = if plan.release.kept(&plan.cache) { 0 } else { plan.release.bytes - plan.release.begun(&plan.cache) };
+    let copy = match &plan.target {
+        Target::Stick(d) => {
+            fits(plan.release.bytes, d)?;
+            if plan.chips.is_empty() { 0 } else { plan.release.bytes + missing }
+        }
+        Target::File(_) => plan.release.bytes + missing,
+    };
+    if same_disk(&plan.cache, folder) {
+        return room(folder, load + missing + copy);
+    }
+    room(&plan.cache, load + missing)?;
+    room(folder, copy)
+}
+fn fits(bytes: u64, drive: &Drive) -> std::result::Result<(), Failure> {
+    if bytes.next_multiple_of(4096) > drive.bytes { Err(Failure::Small(bytes)) } else { Ok(()) }
 }
 
 /// How long the parts take, in megabytes of a download
@@ -106,8 +142,8 @@ struct Weights([f32; 6]);
 impl Weights {
     fn of(plan: &Plan) -> Self {
         let size = plan.release.bytes as f32 / 1e6;
-        let load = if plan.release.kept(&plan.cache) { size * 0.1 } else { size };
-        let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache, c)).count();
+        let load = if plan.release.kept(&plan.cache) { size * 0.1 } else { size - plan.release.begun(&plan.cache) as f32 / 1e6 * 0.9 };
+        let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache.join("drivers"), c)).count();
         let stick = if matches!(plan.target, Target::Stick(_)) { size } else { 0.0 };
         Self([load, missing as f32 * 30.0 + plan.chips.len() as f32, size * 0.15, 0.0, stick * 2.0, stick])
     }
@@ -186,11 +222,9 @@ fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, stop: &Stop,
 
 /// Start the part with administrator rights and follow it.
 fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> std::result::Result<(), Failure> {
-    let disk = |e: io::Error| Failure::Disk(e.to_string());
+    let disk = |e: io::Error| Failure::from(Error::Disk(e));
     let bytes = fs::metadata(image).map_err(disk)?.len();
-    if bytes.next_multiple_of(4096) > drive.bytes {
-        return Err(Failure::Small);
-    }
+    fits(bytes, drive)?;
     tell(Stage::Permission, 0.0);
     let door = TcpListener::bind(("127.0.0.1", 0)).map_err(disk)?;
     door.set_nonblocking(true).map_err(disk)?;
@@ -246,7 +280,7 @@ fn put(drive: &Drive, image: &Path, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> s
                 return Err(match rest {
                     "damaged" => Failure::Stick,
                     "drive" => Failure::Gone,
-                    "size" => Failure::Small,
+                    "size" => Failure::Small(bytes),
                     "busy" => Failure::Busy,
                     other => Failure::Disk(other.into()),
                 })
@@ -277,18 +311,6 @@ fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result:
     let at = |stage, part| tell(Event::At(stage, weights.at(stage, part)));
     at(Stage::Installer, 0.0);
     fs::create_dir_all(&plan.cache).map_err(Error::Disk)?;
-    if !plan.release.kept(&plan.cache) {
-        room(&plan.cache, plan.release.bytes)?;
-    }
-    let installer = plan.release.get(&plan.cache, stop, &mut |load, check| at(Stage::Installer, load * 0.9 + check * 0.1))?;
-    let (files, count, missing) = if plan.chips.is_empty() {
-        Default::default()
-    } else {
-        at(Stage::Drivers, 0.0);
-        collect(plan, stop, &at)?
-    };
-    at(Stage::Building, 0.0);
-    let need = plan.release.bytes + files.values().map(|b| b.len() as u64 + 4096).sum::<u64>();
     // The result appears under its name only when it is complete.
     let (folder, work) = match &plan.target {
         Target::File(to) => {
@@ -298,15 +320,31 @@ fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result:
         }
         Target::Stick(_) => (plan.cache.clone(), plan.cache.join("stick.part")),
     };
+    // A place that cannot be written is better known before a long download.
+    // This also clears what an earlier run left there.
+    fs::create_dir_all(&folder).and_then(|_| fs::File::create(&work)).map_err(Error::Disk)?;
+    let _ = fs::remove_file(&work);
+    ready(plan, &folder)?;
+    let installer = plan.release.get(&plan.cache, stop, &mut |load, check| at(Stage::Installer, load * 0.9 + check * 0.1))?;
+    let (files, count, missing) = if plan.chips.is_empty() {
+        Default::default()
+    } else {
+        at(Stage::Drivers, 0.0);
+        collect(plan, stop, &at)?
+    };
+    at(Stage::Building, 0.0);
+    let need = plan.release.bytes + files.values().map(|b| b.len() as u64 + 4096).sum::<u64>();
+    if let Target::Stick(drive) = &plan.target {
+        fits(need, drive)?;
+    }
     let unchanged = files.is_empty() && matches!(plan.target, Target::Stick(_));
     let end = (|| {
         if !unchanged {
-            fs::create_dir_all(&folder).map_err(Error::Disk)?;
             room(&folder, need)?;
             build(&installer, &work, &files, stop, &|part| at(Stage::Building, part))?;
         }
         match &plan.target {
-            Target::File(to) => fs::rename(&work, to).map_err(|e| Failure::Disk(e.to_string())),
+            Target::File(to) => Ok(fs::rename(&work, to).map_err(Error::Disk)?),
             Target::Stick(drive) => put(drive, if unchanged { &installer } else { &work }, stop, &at),
         }
     })();
@@ -314,4 +352,46 @@ fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result:
         let _ = fs::remove_file(&work);
     }
     end.map(|()| (count, missing))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A plan with an installer that is already there
+    fn plan(name: &str, target: impl Fn(&Path) -> Target, bytes: u64) -> Plan {
+        let cache = std::env::temp_dir().join(format!("anyos-prep-{}-{name}", std::process::id()));
+        fs::create_dir_all(cache.join("iso")).unwrap();
+        let nowhere = "http://127.0.0.1:9/".to_string();
+        let release = Release { tag: "v1".into(), version: "1".into(), date: String::new(), preview: false, bytes, image: nowhere.clone(), sums: nowhere };
+        Plan { target: target(&cache), cache, release, chips: Vec::new() }
+    }
+    fn end(plan: &Plan) -> std::result::Result<(usize, Vec<&'static str>), Failure> {
+        let result = work(plan, &Stop::default(), &|_| {});
+        fs::remove_dir_all(&plan.cache).unwrap();
+        result
+    }
+    #[test]
+    fn says_first_that_a_stick_is_too_small() {
+        let stick = |_: &Path| Target::Stick(Drive { id: "none".into(), name: "none".into(), bytes: 1 << 20 });
+        assert!(matches!(end(&plan("small", stick, 5 << 20)), Err(Failure::Small(n)) if n == 5 << 20));
+    }
+    #[test]
+    fn says_first_that_space_is_missing() {
+        let p = plan("space", |c| Target::File(c.join("a.iso")), 1 << 60);
+        let cache = p.cache.clone();
+        // Installer and result are on one disk: both count.
+        assert!(matches!(end(&p), Err(Failure::Space(n, at)) if at == cache && n > 1 << 60));
+    }
+    #[test]
+    fn says_first_that_a_place_cannot_be_written() {
+        let p = plan("place", |c| Target::File(c.join("file/a.iso")), 1);
+        fs::write(p.cache.join("file"), "x").unwrap();
+        assert!(matches!(end(&p), Err(Failure::Disk(_))));
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn knows_a_full_disk() {
+        let e = fs::write("/dev/full", "x").unwrap_err();
+        assert!(matches!(Failure::from(Error::Disk(e)), Failure::Full));
+    }
 }

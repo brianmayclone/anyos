@@ -124,11 +124,14 @@ pub struct Canvas<'a> {
     pub map: Pixmap,
     pub scale: f32,
     pub shop: &'a Shop,
+    /// What was written and where its middle is, for screen readers
+    pub words: Vec<((f32, f32), String)>,
+    pub quiet: bool,
 }
 impl<'a> Canvas<'a> {
     pub fn new(shop: &'a Shop, w: f32, h: f32, scale: f32) -> Self {
         let n = |v: f32| (v * scale).round().max(1.0) as u32;
-        Self { map: Pixmap::new(n(w), n(h)).unwrap(), scale, shop }
+        Self { map: Pixmap::new(n(w), n(h)).unwrap(), scale, shop, words: Vec::new(), quiet: false }
     }
     /// A picture as plain RGBA
     pub fn icon(shop: &Shop, svg: &'static str, size: u32) -> Vec<u8> {
@@ -197,6 +200,11 @@ impl<'a> Canvas<'a> {
     }
     /// One line. `y` is the middle of the small letters' line box.
     pub fn text(&mut self, text: &str, x: f32, y: f32, face: Face, size: f32, align: Align, c: u32) {
+        if !self.quiet {
+            let half = self.width(text, face, size) / 2.0;
+            let middle = if align == Align::Center { x } else if align == Align::Left { x + half } else { x - half };
+            self.words.push(((middle, y), text.into()));
+        }
         let px = self.size(face, size);
         let font = self.shop.fonts[face as usize].as_scaled(px);
         let shift = match align {
@@ -247,14 +255,27 @@ impl<'a> Canvas<'a> {
         }
         lines
     }
+    /// The whole text behind a shortened one that was just written
+    pub fn whole(&mut self, text: &str) {
+        if let Some(w) = self.words.last_mut() {
+            w.1 = text.into();
+        }
+    }
     /// Several lines. Returns the height.
     pub fn block(&mut self, text: &str, x: f32, y: f32, width: f32, size: f32, align: Align, c: u32) -> f32 {
         let step = size * 1.5;
         let lines = self.wrap(text, Face::Regular, size, width);
+        let (height, quiet) = (step * lines.len() as f32, self.quiet);
+        if !quiet && !text.is_empty() {
+            let middle = if align == Align::Center { x } else if align == Align::Left { x + width / 2.0 } else { x - width / 2.0 };
+            self.words.push(((middle, y + height / 2.0), text.replace('\n', " ")));
+        }
+        self.quiet = true;
         for (i, line) in lines.iter().enumerate() {
             self.text(line, x, y + step * (i as f32 + 0.5), Face::Regular, size, align, c);
         }
-        step * lines.len() as f32
+        self.quiet = quiet;
+        height
     }
     /// One line, shortened at the end if needed
     pub fn short(&self, text: &str, face: Face, size: f32, width: f32) -> String {

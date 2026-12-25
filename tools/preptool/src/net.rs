@@ -103,41 +103,62 @@ pub fn bytes(url: &str, limit: usize, stop: &Stop, progress: &mut dyn FnMut(u64,
     }
     Ok(out)
 }
+/// Pauses before a lost connection is tried again, in seconds
+const PAUSES: [u64; 4] = [1, 3, 6, 10];
 /// Load a file, continuing one that is there. The checksum is up to the caller.
 pub fn file(url: &str, to: &Path, size: u64, stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     let mut have = fs::metadata(to).map_or(0, |m| m.len());
     if have > size {
         have = 0;
     }
-    let mut misses = 0;
+    let (mut misses, mut any) = (0, false);
     while have < size {
-        let answer = call(url, None, have, stop)?;
-        let resumed = answer.status() == 206;
-        if !resumed {
-            have = 0;
-        }
-        let mut out = fs::OpenOptions::new().create(true).write(true).truncate(!resumed).append(false).open(to).map_err(Error::Disk)?;
-        io::Seek::seek(&mut out, io::SeekFrom::Start(have)).map_err(Error::Disk)?;
         let start = have;
-        let mut from = answer.into_reader();
-        let mut part = vec![0; 256 << 10];
-        loop {
-            stop.check()?;
-            // A lost connection continues from here.
-            let Ok(n @ 1..) = from.read(&mut part) else { break };
-            out.write_all(&part[..n]).map_err(Error::Disk)?;
-            have += n as u64;
-            if have > size {
-                return Err(Error::Damaged);
-            }
-            progress(have, size);
+        match part(url, to, &mut have, size, stop, progress) {
+            Ok(()) => {}
+            // The server has no such place: from the beginning.
+            Err(Error::Network(e)) if e == "HTTP 416" && have > 0 => have = 0,
+            // An interruption passes. Without any connection waiting is no use.
+            Err(Error::Network(e)) if any && !e.starts_with("HTTP ") => {}
+            Err(e) => return Err(e),
         }
+        any |= have > start;
         misses = if have > start { 0 } else { misses + 1 };
-        if misses == 3 {
-            return Err(failed("interrupted"));
+        if have < size {
+            let Some(pause) = PAUSES.get(misses) else { return Err(failed("interrupted")) };
+            for _ in 0..pause * 5 {
+                stop.check()?;
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
     }
     Ok(())
+}
+/// Load from `have` until the end or an interruption.
+fn part(url: &str, to: &Path, have: &mut u64, size: u64, stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    let answer = call(url, None, *have, stop)?;
+    let resumed = answer.status() == 206;
+    if resumed && !answer.header("Content-Range").is_some_and(|r| r.starts_with(&format!("bytes {have}-"))) {
+        *have = 0;
+        return Err(failed("range"));
+    }
+    if !resumed {
+        *have = 0;
+    }
+    let mut out = fs::OpenOptions::new().create(true).write(true).truncate(!resumed).open(to).map_err(Error::Disk)?;
+    io::Seek::seek(&mut out, io::SeekFrom::Start(*have)).map_err(Error::Disk)?;
+    let mut from = answer.into_reader();
+    let mut b = vec![0; 256 << 10];
+    loop {
+        stop.check()?;
+        let Ok(n @ 1..) = from.read(&mut b) else { return Ok(()) };
+        if *have + n as u64 > size {
+            return Err(Error::Damaged);
+        }
+        out.write_all(&b[..n]).map_err(Error::Disk)?;
+        *have += n as u64;
+        progress(*have, size);
+    }
 }
 /// SHA-256 of a file
 pub fn digest(path: &Path, stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<[u8; 32]> {
@@ -153,5 +174,73 @@ pub fn digest(path: &Path, stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> R
         hash.update(&part[..n]);
         done += n as u64;
         progress(done, total);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::BufRead, net::TcpListener};
+    const SIZE: usize = 900_000;
+    fn content() -> Vec<u8> {
+        (0..SIZE).map(|i| (i * 7 >> 4) as u8).collect()
+    }
+    /// A server that breaks off after `cut` bytes and notes where it was asked
+    /// to begin
+    fn server(ranges: bool, cut: usize) -> (String, Arc<std::sync::Mutex<Vec<usize>>>) {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.iso", door.local_addr().unwrap());
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let note = asked.clone();
+        std::thread::spawn(move || {
+            for mut line in door.incoming().flatten() {
+                let mut from = 0;
+                for l in io::BufReader::new(line.try_clone().unwrap()).lines().map_while(|l| l.ok()).take_while(|l| !l.is_empty()) {
+                    if let Some(n) = l.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        from = n.trim_end_matches('-').parse().unwrap();
+                    }
+                }
+                note.lock().unwrap().push(from);
+                let start = if ranges { from } else { 0 };
+                let head = if start > 0 { format!("206 Partial Content\r\nContent-Range: bytes {start}-{}/{SIZE}", SIZE - 1) } else { "200 OK".into() };
+                let _ = write!(line, "HTTP/1.1 {head}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", SIZE - start);
+                let _ = line.write_all(&content()[start..SIZE.min(start + cut)]);
+            }
+        });
+        (url, asked)
+    }
+    fn place(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!("anyos-prep-{}-{name}", std::process::id()));
+        let _ = fs::remove_file(&p);
+        p
+    }
+    #[test]
+    fn continues_after_an_interruption() {
+        let ((url, asked), to) = (server(true, 400_000), place("resume"));
+        file(&url, &to, SIZE as u64, &Stop::default(), &mut |_, _| {}).unwrap();
+        assert!(fs::read(&to).unwrap() == content());
+        assert_eq!(*asked.lock().unwrap(), [0, 400_000, 800_000]);
+        fs::remove_file(to).unwrap();
+    }
+    #[test]
+    fn continues_after_a_cancellation() {
+        let ((url, asked), to) = (server(true, SIZE), place("cancel"));
+        let stop = Stop::default();
+        let end = file(&url, &to, SIZE as u64, &stop, &mut |_, _| stop.set());
+        assert!(matches!(end, Err(Error::Stopped)));
+        let have = fs::metadata(&to).unwrap().len() as usize;
+        assert!(have > 0 && have < SIZE);
+        file(&url, &to, SIZE as u64, &Stop::default(), &mut |_, _| {}).unwrap();
+        assert!(fs::read(&to).unwrap() == content());
+        assert_eq!(*asked.lock().unwrap(), [0, have]);
+        fs::remove_file(to).unwrap();
+    }
+    #[test]
+    fn starts_over_where_a_server_cannot_continue() {
+        let ((url, _), to) = (server(false, SIZE), place("whole"));
+        fs::write(&to, [9; 5000]).unwrap();
+        file(&url, &to, SIZE as u64, &Stop::default(), &mut |_, _| {}).unwrap();
+        assert!(fs::read(&to).unwrap() == content());
+        fs::remove_file(to).unwrap();
     }
 }

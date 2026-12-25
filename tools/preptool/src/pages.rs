@@ -48,6 +48,10 @@ fn size(bytes: u64) -> String {
     let text = if gb >= 100.0 { format!("{gb:.0} GB") } else if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", bytes as f64 / 1e6) };
     if german() { text.replace('.', ",") } else { text }
 }
+/// Whole gigabytes, as printed on sticks
+fn at_least(bytes: u64) -> String {
+    format!("{} GB", bytes.div_ceil(1_000_000_000))
+}
 fn day(date: &str) -> String {
     let mut p = date.split('-');
     let (y, m, d) = (p.next().unwrap_or(""), p.next().unwrap_or(""), p.next().unwrap_or(""));
@@ -107,6 +111,14 @@ pub enum Action {
 pub struct Hit {
     pub area: Area,
     pub action: Action,
+    /// Can be used
+    pub on: bool,
+    /// Chosen or not, for what can be chosen
+    pub chosen: Option<bool>,
+    /// What stands there
+    pub said: Vec<String>,
+    /// Top and height within a list
+    place: Option<(f32, f32)>,
 }
 
 enum List {
@@ -119,7 +131,8 @@ enum News {
     Releases(Result<(Vec<Release>, bool), net::Error>),
     Drives(Vec<Drive>),
     Chosen(Option<PathBuf>),
-    Job(Event),
+    /// From the run with this number
+    Job(u32, Event),
 }
 pub struct Pages {
     pub page: Page,
@@ -150,6 +163,14 @@ pub struct Pages {
     result: (usize, Vec<&'static str>),
     failure: Failure,
     stop: Stop,
+    run: u32,
+    job: Option<std::thread::JoinHandle<()>>,
+    /// Counts the pages that were shown
+    pub visit: u64,
+    /// What stands on the page outside of `hits`, the title first
+    pub texts: Vec<String>,
+    /// Height of the visible part of a list
+    view: f32,
     pub scroll: f32,
     pub reach: f32,
     pub hits: Vec<Hit>,
@@ -227,6 +248,11 @@ impl Pages {
             result: (0, Vec::new()),
             failure: Failure::Stopped,
             stop: Stop::default(),
+            run: 0,
+            job: None,
+            visit: 0,
+            texts: Vec::new(),
+            view: 0.0,
             scroll: 0.0,
             reach: 0.0,
             hits: Vec::new(),
@@ -291,13 +317,14 @@ impl Pages {
                         self.to_file = true;
                     }
                 }
-                News::Job(Event::At(stage, part)) => (self.stage, self.part) = (stage, self.part.max(part)),
-                News::Job(Event::Done(n, missing)) => {
+                // A cancelled run may still report.
+                News::Job(run, _) if run != self.run => {}
+                News::Job(_, Event::At(stage, part)) => (self.stage, self.part) = (stage, self.part.max(part)),
+                News::Job(_, Event::Done(n, missing)) => {
                     self.result = (n, missing);
                     self.go(Page::Done);
                 }
-                News::Job(Event::Failed(Failure::Stopped)) => self.go(Page::Target),
-                News::Job(Event::Failed(e)) => {
+                News::Job(_, Event::Failed(e)) => {
                     self.failure = e;
                     self.go(Page::Failed);
                 }
@@ -311,6 +338,7 @@ impl Pages {
     }
     fn go(&mut self, page: Page) {
         self.page = page;
+        self.visit += 1;
         self.scroll = 0.0;
         self.focus = None;
         if page == Page::Target {
@@ -353,10 +381,31 @@ impl Pages {
         self.go(Page::Work);
         let (plan, stop, send) = (self.plan(), self.stop.clone(), self.send());
         let send = std::sync::Mutex::new(send);
-        std::thread::spawn(move || job::run(&plan, &stop, &|e| (send.lock().unwrap())(News::Job(e))));
+        self.run += 1;
+        let (run, before) = (self.run, self.job.take());
+        self.job = Some(std::thread::spawn(move || {
+            // A cancelled run may still wait for the network. Both use the
+            // same files.
+            if let Some(b) = before {
+                let _ = b.join();
+            }
+            job::run(&plan, &stop, &|e| (send.lock().unwrap())(News::Job(run, e)));
+        }));
     }
+    /// Stop and let the job clear away what is not complete.
     pub fn close(&self) {
         self.stop.set();
+        for _ in 0..30 {
+            if self.job.as_ref().is_none_or(|j| j.is_finished()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    /// Back to the choice of the target
+    fn again(&mut self) {
+        self.seen.retain(|p| *p != Page::Erase && *p != Page::Target);
+        self.go(Page::Target);
     }
     /// Label of the main button and whether it can be used
     fn main(&self) -> Option<(&'static str, Action, bool)> {
@@ -405,13 +454,14 @@ impl Pages {
                 self.chips.clear();
                 self.forward(Page::Target);
             }
-            Action::Cancel => self.stop.set(),
+            Action::Cancel => {
+                self.stop.set();
+                self.run += 1;
+                self.again();
+            }
             Action::Quit => return true,
             Action::Retry if self.page == Page::Version => self.ask(),
-            Action::Retry => {
-                self.seen.retain(|p| *p != Page::Erase && *p != Page::Target);
-                self.go(Page::Target);
-            }
+            Action::Retry => self.again(),
             Action::Release(i) => self.release = i,
             Action::Forget(i) => {
                 self.releases[i].forget(&self.cache);
@@ -474,7 +524,24 @@ impl Pages {
         a.has(self.mouse.0, self.mouse.1)
     }
     fn hit(&mut self, area: Area, action: Action) {
-        self.hits.push(Hit { area, action });
+        self.hits.push(Hit { area, action, on: true, chosen: None, said: Vec::new(), place: None });
+    }
+    /// Give what was written to the hits it stands in, from `first` on.
+    fn gather(&mut self, c: &mut Canvas, first: usize) {
+        for ((x, y), text) in std::mem::take(&mut c.words) {
+            let text = text.replace("  ·  ", ", ");
+            match self.hits[first..].iter_mut().rev().find(|h| h.area.has(x, y)) {
+                Some(h) => h.said.push(text),
+                None => self.texts.push(text),
+            }
+        }
+    }
+    /// Move the keyboard to something and bring it into view.
+    pub fn show(&mut self, action: Action) {
+        self.focus = Some(action);
+        if let Some((y, h)) = self.hits.iter().find(|h| h.action == action).and_then(|h| h.place) {
+            self.scroll = self.scroll.min(y - 2.0).max(y + h + 2.0 - self.view).clamp(0.0, self.reach);
+        }
     }
     fn link(&mut self, c: &mut Canvas, text: &str, x: f32, y: f32, align: Align, action: Action) {
         let w = c.width(text, Regular, 14.0);
@@ -516,11 +583,13 @@ impl Pages {
         let focus = self.focus == Some(action);
         c.frame(a, 12.0, if on || focus { 2.0 } else { 1.0 }, if on || focus { col.accent } else { col.border });
         self.hit(a, action);
+        self.hits.last_mut().unwrap().chosen = Some(on);
     }
     /// A list that scrolls. `paint` gets the row and its place.
     fn rows(&mut self, c: &mut Canvas, top: f32, bottom: f32, n: usize, height: f32, paint: &mut dyn FnMut(&mut Self, &mut Canvas, usize, Area)) {
         let step = height + 8.0;
         let view = bottom - top;
+        self.view = view;
         self.reach = (n as f32 * step - 8.0 + 4.0 - view).max(0.0);
         self.scroll = self.scroll.clamp(0.0, self.reach);
         let col = self.colors();
@@ -528,18 +597,33 @@ impl Pages {
         let mouse = self.mouse;
         let inside = mouse.1 >= top && mouse.1 < bottom;
         self.mouse = if inside { (mouse.0, mouse.1 - top) } else { (-1.0, -1.0) };
+        // The title comes before what is in the list.
+        self.gather(c, 0);
         let before = self.hits.len();
         for i in 0..n {
             let y = 2.0 + i as f32 * step - self.scroll;
-            if y + height > 0.0 && y < view {
-                paint(self, &mut inner, i, area(EDGE, y, W - 2.0 * EDGE, height));
+            // Also what is out of view, for the keyboard and screen readers
+            let first = self.hits.len();
+            paint(self, &mut inner, i, area(EDGE, y, W - 2.0 * EDGE, height));
+            self.gather(&mut inner, first);
+            // "Details" alone does not say of what.
+            for i in first + 1..self.hits.len() {
+                let a = self.hits[i].area;
+                let (x, y) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+                let row = self.hits[first..i].iter().find(|h| h.chosen.is_some() && h.area.has(x, y));
+                if let Some(title) = row.and_then(|h| h.said.first().cloned()) {
+                    self.hits[i].said.push(title);
+                }
+            }
+            for h in &mut self.hits[first..] {
+                h.place = Some((2.0 + i as f32 * step, height));
             }
         }
         // Only what is visible can be clicked.
         for h in &mut self.hits[before..] {
             let end = (h.area.y + h.area.h).min(view);
             h.area.y = h.area.y.max(0.0);
-            h.area.h = end - h.area.y;
+            h.area.h = (end - h.area.y).max(0.0);
             h.area.y += top;
         }
         self.mouse = mouse;
@@ -553,6 +637,7 @@ impl Pages {
 
     pub fn draw(&mut self, c: &mut Canvas) {
         self.hits.clear();
+        self.texts.clear();
         self.reach = 0.0;
         let col = self.colors();
         c.fill(area(0.0, 0.0, W, H), 0.0, col.back);
@@ -569,6 +654,7 @@ impl Pages {
             Page::Failed => self.failed(c),
         }
         self.footer(c);
+        self.gather(c, 0);
     }
     fn footer(&mut self, c: &mut Canvas) {
         let col = self.colors();
@@ -588,9 +674,8 @@ impl Pages {
             if self.focus == Some(action) && on {
                 c.frame(a.grow(4.0), 13.0, 2.0, col.accent);
             }
-            if on {
-                self.hit(a, action);
-            }
+            self.hit(a, action);
+            self.hits.last_mut().unwrap().on = on;
         }
         match self.page {
             Page::Version | Page::Rights | Page::Classes | Page::Target | Page::Erase => self.link(c, t("Back", "Zurück"), EDGE, y, Left, Action::Back),
@@ -666,10 +751,11 @@ impl Pages {
                         }
                     }
                     let kept = s.kept.get(i) == Some(&true);
-                    let more = if kept { t("already downloaded", "bereits geladen") } else { "" };
-                    let line = [day(&r.date), size(r.bytes), more.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
+                    let begun = if kept { 0 } else { r.begun(&s.cache) * 100 / r.bytes.max(1) };
+                    let more = if kept { t("already downloaded", "bereits geladen").into() } else if begun > 0 { format!("{begun} % {}", t("downloaded", "geladen")) } else { String::new() };
+                    let line = [day(&r.date), size(r.bytes), more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ·  ");
                     c.text(&line, a.x + 54.0, y + 12.0, Regular, 13.0, Left, col.soft);
-                    if kept {
+                    if kept || begun > 0 {
                         s.link(c, t("Remove", "Entfernen"), a.x + a.w - 18.0, y, Right, Action::Forget(i));
                     }
                 });
@@ -751,6 +837,7 @@ impl Pages {
                 let wide = a.w - 108.0 - 36.0 - c.width(change, Regular, 14.0);
                 let path = c.short_path(&s.file.to_string_lossy(), 13.0, wide);
                 c.text(&path, a.x + 108.0, y + 12.0, Regular, 13.0, Left, col.soft);
+                c.whole(&s.file.to_string_lossy());
                 s.link(c, change, a.x + a.w - 18.0, y, Right, Action::Browse);
                 return;
             }
@@ -764,7 +851,7 @@ impl Pages {
                 return;
             };
             let on = !s.to_file && s.drive.as_ref() == Some(&d);
-            let fits = d.bytes > need;
+            let fits = d.bytes >= need;
             if fits {
                 s.row(c, a, on, Action::Drive(i));
             } else {
@@ -775,7 +862,8 @@ impl Pages {
             c.picture(art!("devices/stick.svg"), picture);
             let name = c.short(&d.name, Bold, 15.0, a.w - 130.0);
             c.text(&name, a.x + 108.0, y - 11.0, Bold, 15.0, Left, if fits { col.text } else { col.soft });
-            let more = if fits { t("everything on it will be erased", "alles darauf wird gelöscht") } else { t("too small", "zu klein") };
+            c.whole(&d.name);
+            let more = if fits { t("everything on it will be erased", "alles darauf wird gelöscht").into() } else { format!("{} {}", t("too small, needs at least", "zu klein, nötig sind mindestens"), at_least(need)) };
             c.text(&format!("{}  ·  {more}", size(d.bytes)), a.x + 108.0, y + 12.0, Regular, 13.0, Left, col.soft);
         });
     }
@@ -789,6 +877,7 @@ impl Pages {
         c.picture(art!("devices/stick.svg"), area(a.x + 20.0, a.y + 16.0, 64.0, 64.0));
         let name = c.short(&d.name, Bold, 18.0, a.w - 130.0);
         c.text(&name, a.x + 104.0, a.y + 36.0, Bold, 18.0, Left, col.text);
+        c.whole(&d.name);
         c.text(&size(d.bytes), a.x + 104.0, a.y + 62.0, Regular, 14.0, Left, col.soft);
         let b = area(EDGE, BODY + 116.0, a.w, 52.0);
         self.row(c, b, self.erase, Action::Erase);
@@ -812,7 +901,9 @@ impl Pages {
         } else {
             c.arc(x, y, r, 0.0, self.shown.max(0.004), 12.0, 0xFFFFFFFF);
             let gap = if german() { " " } else { "" };
+            c.quiet = true;
             c.text(&format!("{:.0}{gap}%", (self.shown * 100.0).floor()), x, y, Light, 46.0, Center, 0xFFFFFFFF);
+            c.quiet = false;
         }
         let (title, note) = match self.stage {
             Stage::Installer => (t("anyOS is being loaded", "anyOS wird geladen"), t("It is kept, so next time is quicker.", "Es bleibt gespeichert. Beim nächsten Mal geht es schneller.")),
@@ -851,6 +942,9 @@ impl Pages {
             c.short_path(&self.file.to_string_lossy(), 15.0, W - 2.0 * EDGE)
         };
         y += c.block(&text, W / 2.0, y, W - 2.0 * EDGE - 20.0, 15.0, Center, col.soft) + 14.0;
+        if !stick {
+            c.whole(&self.file.to_string_lossy());
+        }
         let n = self.result.0;
         let text = match (n, german()) {
             (0, false) => "It contains anyOS without additional drivers.".into(),
@@ -871,16 +965,36 @@ impl Pages {
         let text = match &self.failure {
             Failure::Network => t("The connection was interrupted. What was loaded so far is kept.", "Die Verbindung wurde unterbrochen. Was schon geladen ist, bleibt erhalten.").into(),
             Failure::Download => t("A download was damaged and has been discarded. Please try again.", "Ein Download war beschädigt und wurde verworfen. Bitte versuche es erneut.").into(),
-            Failure::Space(n) => format!("{} {}", size(*n), t("of free disk space are missing.", "freier Speicherplatz fehlen.")),
+            Failure::Space(n, at) => {
+                let n = size((*n).max(1_000_000));
+                let first = if german() { format!("Es fehlen {n} freier Speicherplatz in") } else { format!("{n} more free space is needed in") };
+                // The folder for downloads is not a choice.
+                let own = !self.to_file || self.file.parent() != Some(at);
+                let hint = if own { t("Delete something you no longer need.", "Lösche etwas, das du nicht mehr brauchst.") } else { t("Delete something there or choose another place.", "Lösche dort etwas oder wähle einen anderen Ort.") };
+                format!("{first}\n{}\n{hint}", at.display())
+            }
+            Failure::Full => t("The disk is full. Free some space and try again. What was loaded so far is kept.", "Der Datenträger ist voll. Schaffe etwas Platz und versuche es erneut. Was schon geladen ist, bleibt erhalten.").into(),
             Failure::Denied => t("Without administrator rights the stick cannot be written.", "Ohne Administratorrechte lässt sich der Stick nicht beschreiben.").into(),
             Failure::Gone => t("The stick is no longer there. Its content may be incomplete.", "Der Stick ist nicht mehr da. Sein Inhalt ist möglicherweise unvollständig.").into(),
             Failure::Busy => t("Another program is using the stick. Close its files and windows.", "Ein anderes Programm benutzt den Stick. Schließe seine Dateien und Fenster.").into(),
-            Failure::Small => t("The stick is too small.", "Der Stick ist zu klein.").into(),
+            Failure::Small(n) => format!("{} {}.\n{}", t("The stick is too small. It needs at least", "Der Stick ist zu klein. Nötig sind mindestens"), at_least(*n), t("Take a larger one or choose fewer drivers.", "Nimm einen größeren oder wähle weniger Treiber.")),
             Failure::Stick => t("The stick did not return what was written. It is probably defective.", "Der Stick lieferte nicht zurück, was geschrieben wurde. Wahrscheinlich ist er defekt.").into(),
             Failure::Disk(e) => format!("{}\n{e}", t("Reading or writing failed.", "Lesen oder Schreiben ist fehlgeschlagen.")),
             Failure::Stopped => String::new(),
         };
         c.block(&text, W / 2.0, y, W - 2.0 * EDGE - 40.0, 15.0, Center, self.colors().soft);
+    }
+
+    /// Done so far in percent, while the job runs and can be measured
+    pub fn percent(&self) -> Option<f64> {
+        (self.page == Page::Work && self.stage != Stage::Permission).then(|| (self.shown as f64 * 100.0).floor())
+    }
+    /// The page changes by itself.
+    pub fn live(&self) -> bool {
+        matches!(self.page, Page::Work | Page::Version)
+    }
+    pub fn tongue() -> &'static str {
+        t("en", "de")
     }
 
     /// Example contents, for pictures of every page
@@ -896,7 +1010,7 @@ impl Pages {
         self.named = true;
         (self.stage, self.part, self.shown) = (if stick { Stage::Writing } else { Stage::Drivers }, 0.64, 0.64);
         self.result = (31, Vec::new());
-        self.failure = Failure::Stick;
+        self.failure = if stick { Failure::Small(1_834_000_000) } else { Failure::Space(1_400_000_000, "/home/anna/Downloads".into()) };
         self.page = page;
     }
     pub fn wait(&mut self) {

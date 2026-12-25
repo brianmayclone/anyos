@@ -36,7 +36,7 @@ use Class::*;
 use Tested::*;
 
 pub const CHIPS: &[Chip] = &[
-    chip("wlan-intel-ax201", "Intel AX201", Wifi, &[(0x8086, 0x02F0), (0x8086, 0xA0F0)], No),
+    chip("wlan-intel-ax201", "Intel AX201", Wifi, &[(0x8086, 0x02F0), (0x8086, 0xA0F0)], Device),
     chip("wlan-intel-ax200", "Intel AX200", Wifi, &[(0x8086, 0x2723)], No),
     chip("wlan-intel-ax210", "Intel AX210, AX211", Wifi, &[(0x8086, 0x2725), (0x8086, 0x51F0)], No),
     chip("wlan-intel-be200", "Intel BE200", Wifi, &[(0x8086, 0x272B)], No),

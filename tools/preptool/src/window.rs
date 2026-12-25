@@ -1,5 +1,6 @@
 //! The window: input, transitions and showing the picture
 use crate::{
+    access,
     pages::{Action, Page, Pages, H, W},
     paint::{Canvas, Shop},
 };
@@ -14,7 +15,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
     event::{ElementState, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle},
     keyboard::{Key, NamedKey},
     window::{CursorIcon, Theme, Window, WindowId},
 };
@@ -33,13 +34,27 @@ struct App {
     drawn: Page,
     shift: bool,
     display: OwnedDisplayHandle,
+    /// Connection to screen readers
+    reader: Option<accesskit_winit::Adapter>,
+    proxy: EventLoopProxy<Ping>,
+}
+enum Ping {
+    /// Another thread has something for the pages.
+    News,
+    Reader(accesskit_winit::Event),
+}
+impl From<accesskit_winit::Event> for Ping {
+    fn from(e: accesskit_winit::Event) -> Self {
+        Self::Reader(e)
+    }
 }
 
 pub fn run(cache: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-    let events = EventLoop::<()>::with_user_event().build()?;
-    let proxy = std::sync::Mutex::new(events.create_proxy());
+    let events = EventLoop::<Ping>::with_user_event().build()?;
+    let proxy = events.create_proxy();
+    let waker = std::sync::Mutex::new(proxy.clone());
     let wake = Arc::new(move || {
-        let _ = proxy.lock().unwrap().send_event(());
+        let _ = waker.lock().unwrap().send_event(Ping::News);
     });
     let display = events.owned_display_handle();
     let mut app = App {
@@ -51,6 +66,8 @@ pub fn run(cache: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         drawn: Page::Welcome,
         shift: false,
         display,
+        reader: None,
+        proxy,
     };
     events.run_app(&mut app)?;
     app.pages.close();
@@ -119,13 +136,16 @@ impl App {
         window.pre_present_notify();
         let _ = out.present();
         self.last = Some(c.map);
+        if let Some(r) = &mut self.reader {
+            r.update_if_active(|| access::tree(&self.pages, scale, left as f32));
+        }
     }
     fn under(&self) -> Option<Action> {
         let (x, y) = self.pages.mouse;
-        self.pages.hits.iter().rev().find(|h| h.area.has(x, y)).map(|h| h.action)
+        self.pages.hits.iter().rev().find(|h| h.on && h.area.has(x, y)).map(|h| h.action)
     }
 }
-impl ApplicationHandler for App {
+impl ApplicationHandler<Ping> for App {
     fn resumed(&mut self, on: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -143,17 +163,31 @@ impl ApplicationHandler for App {
         let size = LogicalSize::new(W * part, H * part);
         let icon = Canvas::icon(self.shop, include_str!("../../../assets/icons/apps/installer.svg"), 64);
         let icon = winit::window::Icon::from_rgba(icon, 64, 64).ok();
-        let how = Window::default_attributes().with_window_icon(icon).with_title("anyOS Install-Preparation").with_inner_size(size).with_resizable(false);
+        let how = Window::default_attributes().with_window_icon(icon).with_title("anyOS Install-Preparation").with_inner_size(size).with_resizable(false).with_visible(false);
         let how = if let Some(at) = at { how.with_position(at) } else { how };
         let Ok(window) = on.create_window(how).map(Arc::new) else { return on.exit() };
         let context = softbuffer::Context::new(self.display.clone());
         let surface = context.and_then(|c| softbuffer::Surface::new(&c, window.clone()));
         let Ok(surface) = surface else { return on.exit() };
         self.pages.dark = window.theme() == Some(Theme::Dark);
+        // Must exist before the window is visible
+        self.reader = Some(accesskit_winit::Adapter::with_event_loop_proxy(on, &window, self.proxy.clone()));
+        window.set_visible(true);
         self.window = Some((window, surface));
         self.again();
     }
-    fn user_event(&mut self, _: &ActiveEventLoop, _: ()) {
+    fn user_event(&mut self, on: &ActiveEventLoop, ping: Ping) {
+        if let Ping::Reader(e) = ping {
+            if let accesskit_winit::WindowEvent::ActionRequested(r) = e.window_event {
+                if let Some(a) = access::wanted(&self.pages, &r) {
+                    match r.action {
+                        accesskit::Action::Click => self.act(on, a),
+                        _ => self.pages.show(a),
+                    }
+                }
+            }
+            return self.again();
+        }
         if self.pages.poll() {
             self.turn(false);
             self.again();
@@ -169,6 +203,9 @@ impl ApplicationHandler for App {
         on.set_control_flow(if busy { ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)) } else { ControlFlow::Wait });
     }
     fn window_event(&mut self, on: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let (Some(r), Some((w, _))) = (&mut self.reader, &self.window) {
+            r.process_event(w, &event);
+        }
         match event {
             WindowEvent::CloseRequested => on.exit(),
             WindowEvent::RedrawRequested => self.draw(),
@@ -209,7 +246,7 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => self.shift = m.state().shift_key(),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => match event.logical_key {
                 Key::Named(NamedKey::Tab) => {
-                    let all: Vec<_> = self.pages.hits.iter().map(|h| h.action).collect();
+                    let all: Vec<_> = self.pages.hits.iter().filter(|h| h.on).map(|h| h.action).collect();
                     if !all.is_empty() {
                         let n = all.len();
                         let at = self.pages.focus.and_then(|f| all.iter().position(|a| *a == f));
@@ -220,7 +257,7 @@ impl ApplicationHandler for App {
                             (Some(i), false) => i + 1,
                             (Some(i), true) => (i + n - 1) % n,
                         };
-                        self.pages.focus = Some(all[next]);
+                        self.pages.show(all[next]);
                     }
                     self.again();
                 }

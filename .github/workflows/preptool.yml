@@ -43,6 +43,16 @@ jobs:
           test -z "$(findmnt -n /tmp/at)"
       - name: Prepare an ISO
         run: target/$T/release/anyos-prep make /tmp/out.iso lan- && sha256sum /tmp/out.iso
+      - name: Say that a small disk is too small
+        run: |
+          mkdir /tmp/small && sudo mount -t tmpfs -o size=20m,mode=777 small /tmp/small
+          if target/$T/release/anyos-prep make /tmp/small/out.iso lan- | tee log.txt; test "${PIPESTATUS[0]}" = 0; then exit 1; fi
+          grep 'failed: Space(.*"/tmp/small")' log.txt
+          test -z "$(ls -A /tmp/small)"
+      - name: Use it like a screen reader
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy xvfb at-spi2-core python3-gi gir1.2-atspi-2.0
+          /usr/bin/python3 tests/reader.py target/$T/release/anyos-prep
       - run: |
           mkdir out && python3 licenses.py > LICENSES.txt
           tar -czf out/anyOS-Install-Preparation-linux-x86_64.tar.gz -C target/$T/release anyos-prep -C "$PWD" LICENSES.txt
@@ -97,6 +107,28 @@ jobs:
           & "target\$env:T\release\anyos-prep.exe" make "$env:RUNNER_TEMP\out.iso" lan- | Tee-Object log.txt
           if ((Get-Content log.txt -Raw) -notmatch 'packages, missing \[\]') { exit 1 }
           Get-FileHash "$env:RUNNER_TEMP\out.iso"
+      - name: Use it like a screen reader
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $p = Start-Process "target\$env:T\release\anyos-prep.exe" -PassThru
+          function Find($name) {
+            $a = [System.Windows.Automation.AutomationElement]
+            foreach ($i in 1..60) {
+              $own = New-Object System.Windows.Automation.PropertyCondition $a::ProcessIdProperty, $p.Id
+              $window = $a::RootElement.FindFirst("Children", $own)
+              if ($window) {
+                $named = New-Object System.Windows.Automation.PropertyCondition $a::NameProperty, $name
+                $found = $window.FindFirst("Descendants", $named)
+                if ($found) { return $found }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            throw "not found: $name"
+          }
+          (Find "Get started").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+          $title = Find "Choose a version of anyOS"
+          "{0}: {1}" -f $title.Current.LocalizedControlType, $title.Current.Name
+          Stop-Process $p
       - name: Show the window
         run: |
           mkdir pictures | Out-Null
@@ -161,6 +193,8 @@ jobs:
       - name: Show the window
         run: |
           mkdir pictures; open "out/anyOS Install-Preparation.app"; sleep 8
+          # Only where the runner allows it: what VoiceOver would get
+          osascript -e 'tell application "System Events" to tell process "anyos-prep" to get {role, title, description} of UI elements of window 1' || true
           pgrep -x anyos-prep; screencapture -x pictures/macos-1.png || true; pkill -x anyos-prep
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}

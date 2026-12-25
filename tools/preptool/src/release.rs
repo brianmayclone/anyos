@@ -16,8 +16,8 @@ pub struct Release {
     pub date: String,
     pub preview: bool,
     pub bytes: u64,
-    image: String,
-    sums: String,
+    pub image: String,
+    pub sums: String,
 }
 /// A tag becomes a file name.
 fn plain(tag: &str) -> bool {
@@ -114,6 +114,10 @@ impl Release {
     }
     pub fn kept(&self, cache: &Path) -> bool {
         self.path(cache).is_file()
+    }
+    /// Bytes of an unfinished download
+    pub fn begun(&self, cache: &Path) -> u64 {
+        fs::metadata(self.path(cache).with_extension("part")).map_or(0, |m| m.len().min(self.bytes))
     }
     pub fn forget(&self, cache: &Path) {
         for end in ["iso", "part", "sha256"] {
