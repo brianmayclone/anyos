@@ -179,10 +179,9 @@ static void *file_reader(void *unused) {
   close(f);
   return unused;
 }
-/* The kernel itself writes into the memory while it goes away. Linux refuses
- * the read. A SIGSEGV is allowed too: the program broke its own memory. */
+/* The kernel itself writes into the memory while it goes away. The read is
+ * refused and the program goes on. */
 static void file_race(int rounds) {
-  int ended = 0;
   for (int i = 0; i < rounds; i++) {
     pid_t p = fork();
     CHECK(p >= 0);
@@ -199,11 +198,9 @@ static void file_race(int rounds) {
       _exit(0);
     }
     int status;
-    CHECK(waitpid(p, &status, 0) == p);
-    CHECK(status == 0 || (WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV));
-    ended += status != 0;
+    CHECK(waitpid(p, &status, 0) == p && status == 0);
   }
-  printf("FREE %d times during a file read, %d programs ended by SIGSEGV\n", rounds, ended);
+  printf("FREE %d times during a file read\n", rounds);
 }
 static void race(int rounds) {
   int go[2], back[2];
