@@ -107,7 +107,10 @@ capability get access. A result of zero means unavailable or rejected.
 | 2 map | bytes, up to 4 MiB | where to write the resource number | 0 | instance | address |
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
-| 7 capabilities | buffer | 256 | 0 | 0 | bytes written |
+| 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
+
+Programs with a driver of their own for the processor ask with 1. They get 0 if the graphics
+service would do the work, and it is not started.
 
 An instance belongs to one address space. A child after `fork` opens its own.
 
@@ -115,7 +118,8 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | --- | --- |
 | Linux, 64-bit: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations |
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
-| Android, macOS, native programs | Planned |
+| Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
+| macOS, native programs | Planned |
 
 ## Speed and fallback
 

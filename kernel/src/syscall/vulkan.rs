@@ -22,6 +22,9 @@ const CONTROL: u64 = 3;
 const MEMORY: u64 = 4;
 /// What the renderer can do, 256 bytes.
 const CAPS: u64 = 7;
+/// For CAPS: only if a card does the work. Does not start the service. For
+/// programs that bring a driver of their own for the processor.
+const ONLY_A_CARD: u64 = 1;
 
 const MAP_LIMIT: u64 = 4 << 20;
 const MEMORY_LIMIT: u64 = 256 << 20;
@@ -60,7 +63,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
             service_start::ready().then(service::open).flatten().unwrap_or(0) as u64
         }
         (CLOSE, 1..) if in_service && [a, b, c] == [0; 3] => service::close(instance) as u64,
-        (CAPS, 0) if b == 256 && c == 0 => handlers::sys_gpu_3d_query(6, a, b) as u64,
+        (CAPS, 0) if !in_service && b == 256 && matches!(c, 0 | ONLY_A_CARD) => handlers::sys_gpu_3d_query(6, a, b) as u64,
         (OPEN, 0) | (CLOSE, 1..) if [a, b, c] == [0; 3] => {
             gpu::with_renderer(|g| g.venus_instance(instance)).unwrap_or(0) as u64
         }

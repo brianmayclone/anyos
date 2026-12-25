@@ -30,6 +30,8 @@ thread_local! {
     static ABI: Cell<task::abi::AbiPersonality> = const { Cell::new(task::abi::AbiPersonality::LinuxX86_64) };
     static OWNER: Cell<u64> = const { Cell::new(0x1000) };
     static CALLS: Cell<u32> = const { Cell::new(0) };
+    /// How often the service was asked for.
+    static READY: Cell<u32> = const { Cell::new(0) };
 }
 mod task {
     pub mod abi {
@@ -88,6 +90,7 @@ mod drivers {
             /// The service must never be started if a card does the work.
             pub fn ready() -> bool {
                 assert!(!crate::CARD.get());
+                crate::READY.set(crate::READY.get() + 1);
                 crate::STARTS.get()
             }
         }
@@ -169,6 +172,7 @@ use entry::dispatch;
 #[test]
 fn allowed_api() {
     assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 156);
+    assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 156);
     assert_eq!(dispatch([0; 6]), 42);
     assert_eq!(dispatch([4194304, 4096, 0, 42, 2, 0]), 1 << 32);
     assert_eq!(
@@ -213,6 +217,7 @@ fn deny_before_renderer_access() {
         [1, 4096, 2, 42, 5, 0],
         [1, 4096, 2, 42, 6, 0],
         [4096, 255, 0, 0, 7, 0],
+        [4096, 256, 2, 0, 7, 0],
         [189, 15, 0, 42, 3, 0],
         [189, 0x1_0000_0010, 0, 42, 3, 0],
         [0, 16, 0, 42, 3, 0],
@@ -222,6 +227,15 @@ fn deny_before_renderer_access() {
         assert_eq!(dispatch(input), 0, "{input:?}");
     }
     assert_eq!(CALLS.get(), 0);
+}
+
+#[test]
+fn asking_for_a_card_starts_no_service() {
+    CARD.set(false);
+    assert_eq!(dispatch([4096, 256, 1, 0, 7, 0]), 0);
+    assert_eq!(READY.get(), 0);
+    assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
+    assert_eq!(READY.get(), 1);
 }
 
 #[test]
