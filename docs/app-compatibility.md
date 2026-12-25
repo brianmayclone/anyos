@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**304 app and platform combinations** · 90 Linux · 36 Windows · 167 Android · 11 macOS
+**347 app and platform combinations** · 90 Linux · 36 Windows · 210 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -171,13 +171,12 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 
 **AXE · Experimental** · [APK installation and launch profiles](axe/README.md)
 
-AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, but cannot record it. [More modern apps and games](axe/apps.md) were only checked for starting.
+AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, and record it after you agree. The [test record](axe/apps.md) also names apps that were only started on a Linux host.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Android · AXE | ✓ | ✓ | Completed onboarding and manual pairing with a synthetic account. [Persistence is limited](axe/2fas.md). Camera pairing and backup remain unverified. |
-| [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ? | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 4 frames per second without a graphics processor. Their Unlimited variants and the stress tests of Wild Life, Wild Life Extreme and Solar Bay did as well. Steel Nomad Light, its Unlimited variant and its stress test did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. |
-| [Aegis 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ? | Opened an interactive empty vault. Session data disappears on exit. |
+| [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ✓ | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 4 frames per second without a graphics processor. Their Unlimited variants and the stress tests of Wild Life, Wild Life Extreme and Solar Bay did as well. Steel Nomad Light, its Unlimited variant and its stress test did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. |
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
@@ -193,17 +192,16 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
-
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
 | [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |
 | [MuPDF viewer 1.28.5a](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
-| [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ? | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
-| [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
+| [NotallyX - Quick Notes/Tasks 7.11.4](axe/apps.md) | Android · AXE | ✓ | ✓ | Wrote a note, saved a backup to the desktop and imported it again. |
+| [GoDroid 1.6.1](axe/apps.md) | Android · AXE | ✓ | ✓ | ARM64. Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | [Armbat 0.2.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its empty start page. No app was added. |
 | [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Skipped the first download and opened the overview map with its towns. No detailed map was loaded. |
 | [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
-| [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ? | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
+| [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ✓ | ✓ | Searched, opened the article of the day with its pictures and scrolled in it. |
 | [SuperTuxKart 1.4](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Clicked through the menus and drove in the tutorial race with music. |
 | [BlockDrop: Block Puzzle 1.0.82](axe/apps.md) | Android · AXE | ? | ✓ | Placed blocks in a running game. |
 | [Runny: Pixel Endless Runner 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a run with music, score and coins. |
@@ -223,7 +221,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ✓ | Played a local video that was opened from the Finder. The sound was not checked. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ✓ | Downloaded the world map, moved and enlarged it and opened the details of a country. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a video and played it with picture and sound. Two live streams did not play: the app got no address for them. |
-| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
+| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ✓ | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ✓ | Entered an event with a title, the month shows it. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a podcast and played an episode from the internet with sound. A folder of the user can be added as a podcast, it was not played. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
@@ -235,13 +233,13 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ✓ | Searched for a place and showed its weather and the forecast, also after a restart. |
 | [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
 | [Tusky 33.1](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
-| [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ? | ✗ | Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
+| [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ? | ✗ | Ended at start on a processor with AVX-512, which anyOS did not offer to programs then. Not tried again since anyOS offers it. |
 | [Droid-ify 0.7.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet, which took about a minute. No app was installed. |
 | [K-9 Mail 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to adding an account. No account was added. |
 | [Jellyfin 2.7.3](axe/apps.md) | Android · AXE | ? | ? | Opened the search for servers. It needs an own server. |
 | [Mastodon 2.13.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of servers from the internet. No sign-in. |
 | [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ✓ | Created a vault on the desktop of anyOS, added an entry, and opened the vault with it again after a restart. |
-| [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Took over files that were shared from Finder. Nothing was sent. |
+| [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ✓ | ? | ARM64. Flutter. Took over files that were shared from Finder. Nothing was sent. |
 | [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
 | [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded 12 seconds of video with sound after anyOS had asked for camera and microphone. The camera was an emulated one. |
 | [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Created an account that exists only on the computer and opened the contacts. No message was sent. |
@@ -314,7 +312,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Torch Client 0.1.16](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened. It needs game data from another company, which was not loaded. |
 | [Unciv 5.0.7](axe/apps.md) | Android · AXE | ? | ✓ | Quick start in German: played a turn of a new game. |
 | [Water Sort 1.0.27](axe/apps.md) | Android · AXE | ? | ✓ | Poured a first color into the empty glass. |
-| [Aegis Authenticator 3.4.3](axe/apps.md) | Android · AXE | ? | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
+| [Aegis Authenticator 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ✓ | Set up a vault with a password and added an entry with test data, its code is shown. |
 | [AndStatus 62.03](axe/apps.md) | Android · AXE | ? | ? | Opened the page to add an account. No account was added. |
 | [AnkiDroid: Flashcards 2.25.3](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a front and a back, the deck shows it as due. |
 | [Catima — Loyalty Card Wallet 2.46.1](axe/apps.md) | Android · AXE | ? | ✓ | Added a card with a number and a name. Scanned a QR code with the camera, which filled in a new card. |
@@ -336,13 +334,57 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Xtra 2.61.1](axe/apps.md) | Android · AXE | ? | ✓ | Opened a live stream from the internet with its chat. |
 | [Mahjong Solitaire 1.0.8](axe/apps.md) | Android · AXE | ? | ✓ | Took a first pair of tiles away. |
 | [Mahjong Solitaire 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Removed pairs of tiles in the first level. |
-| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
+| [Audio Recorder 2.6.0](axe/apps.md) | Android · AXE | ✓ | ✓ | Recorded a test tone after anyOS had asked, and saved it as M4A. The app showed the recording. Before the permission and without a microphone it records silence. |
 | [Audio Spectrum Analyzer 3.2](axe/apps.md) | Android · AXE | ? | ✓ | Showed a test tone of 1 kHz at 999.9 Hz. |
 | [Tuner (Bill Farmer) 1.58](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. After the recording was refused or stopped in anyOS it heard nothing. |
 | [Tuner (Michael Moessner) 10.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the note of a test tone. |
 | [Voice Recorder (Fossify) 1.7.5](axe/apps.md) | Android · AXE | ? | ✓ | Recorded a test tone into the folder Documents of its storage after anyOS had asked, and listed the recording. |
 | [Fossify Clock 1.6.0](axe/apps.md) | Android · AXE | ? | ✓ | A timer of four seconds ran out, and its notification appeared on the desktop. |
 | [Gramophone 1.1.2](axe/apps.md) | Android · AXE | ? | ✓ | Asked for the music of the user, listed the songs with their covers and played one of them. |
+| [Fossify Music Player 1.8.6](axe/README.md) | Android · AXE | ? | ✓ | Played a test tone, also with the window minimized. The recorded sound had the right pitch. |
+| [Diary 1.105](axe/README.md) | Android · AXE | ✓ | ? | Installed from the App Store, opened, removed and installed again. No entry was written. |
+| [KC3ICT Ham Study 1.0.1](axe/README.md) | Android · AXE | ? | ? | Opened its page in a separate process and reacted to a click. No question was answered. |
+| [Link Clear 1.1.0](axe/README.md) | Android · AXE | ✓ | ? | Installed from an APK, opened and removed again. No link was cleaned. |
+| [uNote 1.9.1](axe/README.md) | Android · AXE | ✓ | ✓ | Installed from an APK, wrote a note, and found it again after the app was closed. |
+| [508.dev Soundboard 0.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Alarmetrics 2.7.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Belarusian for AnySoftKeyboard 5.1.6158](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Bitcoin Wallet 11.03](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Blokish 3.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Car Coop 1.0.5](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [Change Detection 3.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Ching Machine 1.19](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [DbCleaner for Whatsapp 2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Duress 1.0.11](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Freifunk-Karte 1.5.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [Headi - Your headache diary 1.20.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Health Disconnect 1.2.4](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Héméra 1.2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Improvement Roll 1.5.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [LaunchTime Homescreen 0.8.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Lexica 3.13.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Libre Librivox listener 3.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [LinCal 1.3.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [MinLauncher 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [OpenKuma 0.5.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Orgzly Revived 1.26.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Paperless Native 1.4.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [PaperTerm 0.1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Persian for AnySoftKeyboard 5.1.6158](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Pie Launcher 1.29.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Port Knocker 1.0.13](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [ruNNNpe bridge 0.1.6](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Simple Frame 2.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Sound Center 1.3.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [TagMacro 1.2](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Termux:Widget 0.15.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [Time Clock 1.0.1](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [VaultPony 2.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [VitoshaPokerOdds 2.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [WallApp 1.1.3](../tests/axe/drive.c) | Android · AXE | ? | ? | Started and kept running in an automatic check, which could not tell whether its picture was complete. |
+| [whatIwatch 0.1.4](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
+| [WriteOn: Simple Notepad 1.8](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check and followed a new window size. The tap of the check changed nothing. |
+| [YooFree 1.1.0](../tests/axe/drive.c) | Android · AXE | ? | ? | Opened in an automatic check, reacted to a tap and to a new window size. Its main task was not tried. |
 
 ## macOS apps
 
