@@ -7,6 +7,7 @@
 //! REQUEST_SENSE, START_STOP_UNIT (eject).
 
 use super::{uas, ControllerType, UsbDevice, UsbInterface, UsbSpeed};
+use crate::drivers::storage::optical::{sense::{self, Sense}, Answer, Drive};
 use crate::memory::{address::PhysAddr, physical, physmap};
 
 /// Controllers consume physical addresses. Kernel threads can be running
@@ -757,6 +758,11 @@ fn read_attached(disk_id: u8, optical: Option<u64>, lba: u32, count: u32, buf: &
                 return false;
             }
             bot_error_recovery(dev);
+            if dev.is_cdrom {
+                if let Ok(sense) = scsi_request_sense(dev) {
+                    Drive::Usb(dev.disk_id, dev.cdrom_index).heard(&sense);
+                }
+            }
         }
         if !ok {
             return false;
@@ -978,6 +984,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     let max_retries = if stor_dev.is_cdrom { 20 } else { 10 };
     let delay_ms = if stor_dev.is_cdrom { 500 } else { 200 };
     let mut ready = false;
+    let mut empty = false;
     for attempt in 0..max_retries {
         if scsi_test_unit_ready(&mut stor_dev).is_ok() {
             ready = true;
@@ -987,30 +994,24 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             // No valid completion, so retrying the same tag is unsafe.
             return false;
         }
-        // For CDROMs, check REQUEST_SENSE for "becoming ready" (ASC=0x04, ASCQ=0x01)
-        if stor_dev.is_cdrom {
+        // Ask for the reason. A drive without a disc needs no more attempts.
+        if uas.is_none() {
             if let Ok(sense) = scsi_request_sense(&mut stor_dev) {
-                let asc = sense[12];
-                let ascq = sense[13];
-                if asc == 0x04 && ascq == 0x01 {
-                    crate::serial_verbose_println!(
-                        "  USB Storage: CDROM spinning up (attempt {})",
-                        attempt + 1
-                    );
-                } else if asc == 0x3A {
-                    crate::serial_verbose_println!("  USB Storage: no medium in CDROM drive");
-                    return false;
+                if sense::judge(&sense) == Sense::Empty {
+                    empty = true;
+                    break;
                 }
             }
-        } else {
-            crate::serial_verbose_println!(
-                "  USB Storage: TEST_UNIT_READY attempt {} failed",
-                attempt + 1
-            );
         }
+        crate::serial_verbose_println!("  USB Storage: not ready (attempt {})", attempt + 1);
         crate::arch::x86::pit::delay_ms(delay_ms);
     }
-    if !ready {
+    // An optical drive without a disc is kept, a disc may follow. An empty
+    // card reader is not. Most drives only say in INQUIRY what they are.
+    if !ready && uas.is_none() {
+        empty = scsi_inquiry(&mut stor_dev).is_ok_and(|i| i[0] & 0x1F == SCSI_DEVTYPE_CDROM);
+    }
+    if !ready && !empty {
         crate::serial_verbose_println!("  USB Storage: device not ready after retries");
         return false;
     }
@@ -1048,7 +1049,8 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     }
 
     // READ_CAPACITY
-    match scsi_read_capacity(&mut stor_dev) {
+    let capacity = if empty { Ok((0, 2048)) } else { scsi_read_capacity(&mut stor_dev) };
+    match capacity {
         Ok((blocks, block_size)) => {
             stor_dev.block_count = blocks;
             stor_dev.block_size = block_size;
@@ -1145,10 +1147,59 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     true
 }
 
-/// Return the disk_id of the first USB CDROM device (for ISO 9660 integration).
+/// Disk number and attachment of all optical drives, also without a disc.
+pub(crate) fn optical_drives() -> Vec<(u8, u64)> {
+    USB_STORAGE_DEVICES.lock().iter().filter(|d| d.is_cdrom).map(|d| (d.disk_id, d.cdrom_index)).collect()
+}
+
+fn with_disc<T>(disk: u8, index: u64, f: impl FnOnce(&mut UsbStorageDevice) -> T) -> Option<T> {
+    let mut devs = USB_STORAGE_DEVICES.lock();
+    devs.iter_mut().find(|d| d.is_cdrom && d.disk_id == disk && d.cdrom_index == index).map(f)
+}
+
+/// Send a command without data to an optical drive.
+pub(crate) fn disc_command(disk: u8, index: u64, command: &[u8; 6]) -> Answer {
+    with_disc(disk, index, |dev| {
+        let tag = dev.next_tag();
+        let mut cb = [0; 16];
+        cb[..6].copy_from_slice(command);
+        let cbw = Cbw {
+            signature: CBW_SIGNATURE,
+            tag,
+            data_transfer_length: 0,
+            flags: CBW_FLAG_OUT,
+            lun: 0,
+            cb_length: 6,
+            cb,
+        };
+        if send_command(dev, &cbw).and_then(|_| finish_command(dev, tag)).is_ok() {
+            return Some(Ok(()));
+        }
+        match scsi_request_sense(dev) {
+            Ok(sense) => Some(Err(sense)),
+            Err(_) => {
+                bot_error_recovery(dev);
+                None
+            }
+        }
+    })?
+}
+
+/// Ask for the size of a disc that has just been put in.
+pub(crate) fn disc_size(disk: u8, index: u64) {
+    with_disc(disk, index, |dev| {
+        (dev.block_count, dev.block_size) = scsi_read_capacity(dev).unwrap_or((0, 2048));
+    });
+}
+
+pub(crate) fn disc_read(disk: u8, index: u64, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    read_attached(disk, Some(index), lba, count, buf)
+}
+
+/// Return the disk_id of the first USB optical drive that has a disc.
 pub fn first_cdrom_disk_id() -> Option<u8> {
     let devs = USB_STORAGE_DEVICES.lock();
-    devs.iter().find(|d| d.is_cdrom).map(|d| d.disk_id)
+    devs.iter().find(|d| d.is_cdrom && d.block_count != 0).map(|d| d.disk_id)
 }
 
 /// Does a file system on one of these disks belong to the running system?

@@ -266,7 +266,7 @@ pub struct Child {
 | `partition_create` | `fn partition_create(disk_id: u32, entry: &[u8; 16]) -> u32` | Create/update an MBR partition entry. Returns 0 on success. |
 | `partition_delete` | `fn partition_delete(disk_id: u32, index: u32) -> u32` | Delete an MBR partition entry. Returns 0 on success. |
 | `partition_rescan` | `fn partition_rescan(disk_id: u32) -> u32` | Re-scan partition table. Returns partition count found. |
-| `disk_eject` | `fn disk_eject(disk_id: u32) -> u32` | Safely eject a removable disk. Returns 0 on success. |
+| `disk_eject` | `fn disk_eject(disk_id: u32) -> u32` | Safely eject a removable disk, or with `sys::DISC` the disc in the optical drive. Returns 0 on success. |
 
 ### Console API (nogui mode)
 

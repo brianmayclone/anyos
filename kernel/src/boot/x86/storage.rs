@@ -418,7 +418,7 @@ fn maybe_mount_cdrom_root() {
     }
 
     if fs::vfs::has_root_fs() {
-        fs::vfs::mount("/mnt/cdrom0", fs::vfs::FsType::Iso9660, u32::MAX);
+        // storage::optical mounts the disc once the system runs.
         return;
     }
 

@@ -4,6 +4,8 @@
 //! ISO 9660 uses 2048-byte logical blocks. The Primary Volume Descriptor
 //! is at LBA 16 and contains the root directory record.
 
+#[cfg(target_arch = "x86_64")]
+use crate::drivers::storage::optical::Drive;
 use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
 use alloc::string::String;
@@ -23,10 +25,19 @@ const VD_TYPE_TERMINATOR: u8 = 255;
 /// Standard identifier for ISO 9660 Volume Descriptors.
 const ISO_STANDARD_ID: &[u8; 5] = b"CD001";
 
+/// Where the blocks come from
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// A disk with 512-byte sectors, by its block device
+    Disk(u8),
+    #[cfg(target_arch = "x86_64")]
+    Disc(Drive),
+}
+
 /// Parsed ISO 9660 filesystem state.
 pub struct Iso9660Fs {
     /// Stable block device ID for a raw ISO on disk, or None for optical media.
-    raw_device: Option<u8>,
+    source: Source,
     /// Root directory extent (LBA).
     root_lba: u32,
     /// Root directory extent size in bytes.
@@ -46,26 +57,46 @@ struct DirRecord {
 }
 
 impl Iso9660Fs {
-    /// Try to mount an ISO 9660 filesystem by reading the Primary Volume Descriptor.
+    /// Mount the disc of the first optical drive that has one with files.
     pub fn new() -> Result<Self, FsError> {
-        Self::new_on(None)
+        #[cfg(target_arch = "x86_64")]
+        for drive in crate::drivers::storage::optical::drives() {
+            if let Ok(fs) = Self::on_disc(drive) {
+                return Ok(fs);
+            }
+        }
+        Err(FsError::NotFound)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn on_disc(drive: Drive) -> Result<Self, FsError> {
+        Self::new_on(Source::Disc(drive))
     }
 
     /// Mount an ISO stored directly on a 512-byte-sector disk.
     pub fn new_on_disk(device_id: u8) -> Result<Self, FsError> {
-        Self::new_on(Some(device_id))
+        Self::new_on(Source::Disk(device_id))
     }
 
     /// Whether this mount is backed by a raw disk, rather than an optical drive.
     pub(crate) fn is_raw_disk(&self) -> bool {
-        self.raw_device.is_some()
+        matches!(self.source, Source::Disk(_))
     }
 
-    fn new_on(raw_device: Option<u8>) -> Result<Self, FsError> {
+    /// The optical drive that holds this disc.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn drive(&self) -> Option<Drive> {
+        match self.source {
+            Source::Disc(drive) => Some(drive),
+            Source::Disk(_) => None,
+        }
+    }
+
+    fn new_on(source: Source) -> Result<Self, FsError> {
         let mut buf = vec![0u8; ISO_BLOCK_SIZE];
 
         for lba in 16u32..32 {
-            if !read_iso_blocks(raw_device, lba, 1, &mut buf) {
+            if !read_iso_blocks(source, lba, 1, &mut buf) {
                 return Err(FsError::IoError);
             }
 
@@ -79,14 +110,14 @@ impl Iso9660Fs {
             }
 
             if vd_type == VD_TYPE_PRIMARY {
-                return Self::parse_pvd(&buf, raw_device);
+                return Self::parse_pvd(&buf, source);
             }
         }
 
         Err(FsError::NotFound)
     }
 
-    fn parse_pvd(pvd: &[u8], raw_device: Option<u8>) -> Result<Self, FsError> {
+    fn parse_pvd(pvd: &[u8], source: Source) -> Result<Self, FsError> {
         let total_blocks = u32::from_le_bytes([pvd[80], pvd[81], pvd[82], pvd[83]]);
 
         let block_size = u16::from_le_bytes([pvd[128], pvd[129]]);
@@ -111,7 +142,7 @@ impl Iso9660Fs {
         );
 
         Ok(Iso9660Fs {
-            raw_device,
+            source,
             root_lba,
             root_size,
             volume_id: String::from(vol_id),
@@ -124,7 +155,7 @@ impl Iso9660Fs {
         let blocks_needed = (extent_size as usize + ISO_BLOCK_SIZE - 1) / ISO_BLOCK_SIZE;
         let mut data = vec![0u8; blocks_needed * ISO_BLOCK_SIZE];
 
-        if !read_iso_blocks(self.raw_device, extent_lba, blocks_needed as u32, &mut data) {
+        if !read_iso_blocks(self.source, extent_lba, blocks_needed as u32, &mut data) {
             return Err(FsError::IoError);
         }
 
@@ -260,7 +291,7 @@ impl Iso9660Fs {
         // Handle first partial block (if offset is not block-aligned)
         if offset_in_block != 0 {
             let mut block_buf = [0u8; ISO_BLOCK_SIZE];
-            if !read_iso_blocks(self.raw_device, extent_lba + cur_block as u32, 1, &mut block_buf) {
+            if !read_iso_blocks(self.source, extent_lba + cur_block as u32, 1, &mut block_buf) {
                 return Err(FsError::IoError);
             }
             let available = ISO_BLOCK_SIZE - offset_in_block;
@@ -277,7 +308,7 @@ impl Iso9660Fs {
             let batch = blocks_left.min(ISO_READ_BATCH_BLOCKS);
             let batch_bytes = batch * ISO_BLOCK_SIZE;
             if !read_iso_blocks(
-                self.raw_device,
+                self.source,
                 extent_lba + cur_block as u32,
                 batch as u32,
                 &mut buf[bytes_read..bytes_read + batch_bytes],
@@ -294,7 +325,7 @@ impl Iso9660Fs {
         // Handle last partial block
         if bytes_read < to_read {
             let mut block_buf = [0u8; ISO_BLOCK_SIZE];
-            if !read_iso_blocks(self.raw_device, extent_lba + cur_block as u32, 1, &mut block_buf) {
+            if !read_iso_blocks(self.source, extent_lba + cur_block as u32, 1, &mut block_buf) {
                 if bytes_read > 0 {
                     return Ok(bytes_read);
                 }
@@ -372,42 +403,21 @@ fn iso_name_to_string(bytes: &[u8]) -> String {
     result
 }
 
-/// Translate ISO logical blocks to physical disk sectors when using raw media.
-fn read_iso_blocks(raw_device: Option<u8>, lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    if let Some(id) = raw_device {
-        let Some(dev) = crate::drivers::storage::blockdev::get_device(id) else {
-            return false;
-        };
-        let (Some(start), Some(sectors)) = (lba.checked_mul(4), count.checked_mul(4)) else {
-            return false;
-        };
-        // A detached USB transport slot may be reused, but a retired
-        // block-device ID never identifies its replacement.
-        dev.read_sectors(start, sectors, buf)
-            && crate::drivers::storage::blockdev::get_device(id).is_some()
-    } else {
-        read_cd_blocks(lba, count, buf)
-    }
-}
-
-/// Read `count` 2048-byte CD blocks starting at `lba` into `buf`.
-/// Uses USB CDROM, AHCI ATAPI, or IDE ATAPI (whichever is available).
-#[cfg(target_arch = "x86_64")]
-fn read_cd_blocks(lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    // Try USB CDROM first (via storage I/O override)
-    if let Some(disk_id) = crate::drivers::usb::storage::first_cdrom_disk_id() {
-        return crate::drivers::storage::read_via_override(disk_id, lba, count, buf);
-    }
-    // Try AHCI ATAPI CD-ROM (e.g. CoreVM, modern QEMU)
-    if crate::drivers::storage::ahci::optical::present() {
-        return crate::drivers::storage::ahci::optical::read(lba, count, buf);
-    }
-    // Fall back to IDE ATAPI CD-ROM
-    crate::drivers::storage::atapi::read_sectors(lba, count, buf)
-}
-
-/// ARM64 stub: no CD-ROM support yet.
-#[cfg(target_arch = "aarch64")]
-fn read_cd_blocks(_lba: u32, _count: u32, _buf: &mut [u8]) -> bool {
-    false
+/// Read `count` ISO blocks of 2048 bytes.
+fn read_iso_blocks(source: Source, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    let id = match source {
+        Source::Disk(id) => id,
+        #[cfg(target_arch = "x86_64")]
+        Source::Disc(drive) => return drive.read(lba, count, buf),
+    };
+    let Some(dev) = crate::drivers::storage::blockdev::get_device(id) else {
+        return false;
+    };
+    let (Some(start), Some(sectors)) = (lba.checked_mul(4), count.checked_mul(4)) else {
+        return false;
+    };
+    // A detached USB transport slot may be reused, but a retired
+    // block-device ID never identifies its replacement.
+    dev.read_sectors(start, sectors, buf)
+        && crate::drivers::storage::blockdev::get_device(id).is_some()
 }

@@ -2,7 +2,7 @@
 //! CD, DVD and Blu-ray drives on any SATA controller, also on one without a
 //! disk. Commands are polled. One drive is in use, the first that is found.
 use super::*;
-use media::{judge, Sense};
+use crate::drivers::storage::optical::{sense::Sense, Answer, Drive};
 
 const TASK_FILE_ERROR: u32 = 1 << 30;
 const MAX_BLOCKS: u32 = BOUNCE_BUF_SIZE as u32 / 2048;
@@ -81,11 +81,12 @@ fn pause(ms: u64) {
 }
 
 impl Optical {
-    /// Send one packet and receive up to `bytes` into the bounce buffer.
+    /// Send one packet and receive up to `bytes` into the bounce buffer. A
+    /// command without data has none.
     unsafe fn packet(&self, command: &[u8], bytes: u32) -> bool {
         let header = dma_ptr::<CmdHeader>(self.clb_phys);
         (*header).flags = 5 | 1 << 5; // five words, packet command
-        (*header).prdtl = 1;
+        (*header).prdtl = (bytes != 0) as u16;
         (*header).prdbc = 0;
         let table = dma_ptr::<CmdTable>(self.ctba_phys);
         core::ptr::write_bytes((*table).cfis.as_mut_ptr(), 0, 64);
@@ -94,12 +95,12 @@ impl Optical {
         (*fis).fis_type = FIS_TYPE_REG_H2D;
         (*fis).flags = 0x80;
         (*fis).command = ATA_CMD_PACKET;
-        (*fis).features_lo = 1; // DMA
+        (*fis).features_lo = (bytes != 0) as u8; // DMA
         core::ptr::copy_nonoverlapping(command.as_ptr(), (*table).acmd.as_mut_ptr(), command.len());
         (*table).prdt[0].dba = self.bounce_phys as u32;
         (*table).prdt[0].dbau = (self.bounce_phys >> 32) as u32;
         (*table).prdt[0]._reserved = 0;
-        (*table).prdt[0].dbc = bytes - 1;
+        (*table).prdt[0].dbc = bytes.saturating_sub(1);
 
         port_write(self.mmio_base, self.port, PORT_IS, u32::MAX);
         dma_publish_before_command();
@@ -147,6 +148,13 @@ impl Optical {
         start_port(self.mmio_base, self.port);
     }
 
+    /// Ask why the last command was refused.
+    unsafe fn sense(&self) -> Option<[u8; 18]> {
+        let sense = dma_ptr::<[u8; 18]>(self.bounce_phys);
+        *sense = [0; 18];
+        self.packet(&[3, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0], 18).then(|| *sense)
+    }
+
     unsafe fn read(&self, lba: u32, count: u32) -> bool {
         let [a, b, c, d] = lba.to_be_bytes();
         let command = [0x28, 0, a, b, c, d, 0, (count >> 8) as u8, count as u8, 0, 0, 0];
@@ -156,19 +164,28 @@ impl Optical {
             if self.packet(&command, count * 2048) {
                 return true;
             }
-            let sense = dma_ptr::<[u8; 18]>(self.bounce_phys);
-            *sense = [0; 18];
-            if !self.packet(&[3, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0], 18) {
-                return false;
-            }
-            match judge(&*sense) {
-                Sense::Again if left > 0 => left -= 1,
+            let Some(sense) = self.sense() else { return false };
+            match Drive::Sata.heard(&sense) {
+                Sense::Again | Sense::Changed if left > 0 => left -= 1,
                 // Ten seconds for a disc that was just put in
                 Sense::Wait if elapsed_ms(start) < 10_000 => pause(200),
                 _ => return false,
             }
         }
     }
+}
+
+/// Send a command without data.
+pub(crate) fn command(command: &[u8; 6]) -> Answer {
+    let drive = drive()?;
+    let mut answer = None;
+    drive.slot.flush(|| {
+        answer = unsafe {
+            if drive.packet(command, 0) { Some(Ok(())) } else { drive.sense().map(Err) }
+        };
+        true
+    });
+    answer
 }
 
 /// Read `count` blocks of 2048 bytes.

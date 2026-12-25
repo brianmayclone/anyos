@@ -562,10 +562,14 @@ fn partition_type_to_id(pt: &crate::fs::partition::PartitionType) -> u8 {
 /// SYS_DISK_EJECT - Safely eject a removable disk.
 /// Flushes all dirty data, unmounts all partitions on the disk, removes
 /// block device entries, and emits EVT_VOLUME_EJECTED.
-/// arg1 = disk_id
+/// arg1 = disk_id, or 255 for the disc in the optical drive
 /// Returns 0 on success, u32::MAX on error.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_disk_eject(disk_id: u32) -> u32 {
+    use crate::drivers::storage::optical;
+    if disk_id == optical::DISC {
+        return if optical::eject() { 0 } else { u32::MAX };
+    }
     let Ok(disk) = u8::try_from(disk_id) else {
         return u32::MAX;
     };

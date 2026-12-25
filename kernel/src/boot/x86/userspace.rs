@@ -48,6 +48,10 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
     task::scheduler::spawn(drivers::audio::mixer::worker, 105, "audio_mix");
     task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+    // The installer runs from its disc.
+    if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
+        task::scheduler::spawn(drivers::storage::optical::worker, 50, "optical");
+    }
     if drivers::rts522a::native::enabled() {
         task::scheduler::spawn(drivers::rts522a::native::worker, 50, "rts522a_hotplug");
     }

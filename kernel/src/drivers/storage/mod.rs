@@ -17,6 +17,8 @@ pub mod atapi;
 pub mod blockdev;
 pub mod lsi_scsi;
 pub mod nvme;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod optical;
 pub mod network_nvme;
 pub mod network_iscsi;
 pub mod network_spec;

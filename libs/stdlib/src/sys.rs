@@ -599,6 +599,10 @@ pub fn partition_rescan(disk_id: u32) -> u32 {
     syscall1(SYS_PARTITION_RESCAN, disk_id as u64)
 }
 
+/// In place of a disk number: the disc in the CD, DVD or Blu-ray drive.
+/// Ejecting it opens the tray.
+pub const DISC: u32 = 255;
+
 /// Safely eject a removable disk. Flushes data, unmounts all partitions,
 /// and removes the block device. Returns 0 on success.
 pub fn disk_eject(disk_id: u32) -> u32 {

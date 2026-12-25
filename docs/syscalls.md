@@ -704,7 +704,7 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 | 274 | `partition_create` | disk_id, entry_ptr, entry_size | 0 or error | Create a new partition entry |
 | 275 | `partition_delete` | disk_id, index | 0 or error | Delete a partition |
 | 276 | `partition_rescan` | disk_id | 0 or error | Rescan disk partitions |
-| 277 | `disk_eject` | disk_id | 0 or error | Safely eject a removable disk: flush all dirty data, unmount all partitions, remove block device |
+| 277 | `disk_eject` | disk_id | 0 or error | Safely eject a removable disk: flush all dirty data, unmount all partitions, remove block device. 255 takes out the disc of the optical drive and opens the tray |
 
 ## Filesystem Sync
 

@@ -6953,6 +6953,52 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
     Some(paths.into_iter().map(|(_, id)| id).collect())
 }
 
+/// The optical drive whose disc is mounted.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn disc() -> Option<crate::drivers::storage::optical::Drive> {
+    vfs_lock().as_ref()?.iso9660_fs.as_ref()?.drive()
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn disc_mounts() -> Vec<String> {
+    vfs_lock().as_ref().map_or_else(Vec::new, |state| {
+        state.mount_points.iter().filter(|mp| mp.fs_type == FsType::Iso9660).map(|mp| mp.path.clone()).collect()
+    })
+}
+
+/// The disc is no longer in its drive: its files are gone, also open ones.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bool {
+    mapped::sweep();
+    let mut vfs = vfs_lock();
+    let Some(state) = vfs.as_mut() else { return false };
+    let here = state.iso9660_fs.as_ref().and_then(|iso| iso.drive()) == Some(drive);
+    let paths: Vec<String> = state
+        .mount_points
+        .iter()
+        .filter(|mp| mp.fs_type == FsType::Iso9660)
+        .map(|mp| mp.path.clone())
+        .collect();
+    if !here || paths.iter().any(|path| path == "/") {
+        return false;
+    }
+    for f in state.open_files.iter_mut().flatten() {
+        if paths.iter().any(|path| on_volume(&f.path, path)) {
+            // The descriptor stays occupied until close and never leads to
+            // the next disc.
+            f.path.clear();
+            f.flags.write = false;
+            f.entry_dirty = false;
+            f.append_buffer.clear();
+        }
+    }
+    state.mount_points.retain(|mp| mp.fs_type != FsType::Iso9660);
+    state.iso9660_fs = None;
+    drop(vfs);
+    MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    true
+}
+
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     protected::mount(mount_path)?;
     #[cfg(target_arch = "x86_64")]

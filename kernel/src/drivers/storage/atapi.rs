@@ -4,6 +4,7 @@
 //! CD-ROM/DVD-ROM devices use 2048-byte logical blocks.
 //! Scans primary and secondary IDE channels for ATAPI devices.
 
+use super::optical::{sense::Sense, Answer, Drive};
 use crate::arch::x86::port::{inb, inw, outb, outw};
 
 static SECONDARY_IO: crate::sync::mutex::Mutex<()> = crate::sync::mutex::Mutex::new(());
@@ -306,6 +307,26 @@ fn send_packet_read(drive: &AtapiDrive, packet: &[u8; 12], buf: &mut [u8]) -> bo
     }
 }
 
+/// Ask why the last command was refused.
+fn request_sense(drive: &AtapiDrive) -> Option<[u8; 18]> {
+    let mut sense = [0u8; 18];
+    send_packet_read(drive, &[3, 0, 0, 0, 18, 0, 0, 0, 0, 0, 0, 0], &mut sense).then_some(sense)
+}
+
+/// Send a command without data.
+pub(crate) fn command(command: &[u8; 6]) -> Answer {
+    let drive = unsafe { &*(&raw const ATAPI_DRIVE) };
+    if !drive.present {
+        return None;
+    }
+    let mut packet = [0u8; 12];
+    packet[..6].copy_from_slice(command);
+    if send_packet_read(drive, &packet, &mut []) {
+        return Some(Ok(()));
+    }
+    request_sense(drive).map(Err)
+}
+
 /// Initialize ATAPI: scan primary and secondary channels for CD/DVD drives.
 pub fn init() {
     let positions: [(u16, u16, bool, &str); 4] = [
@@ -386,8 +407,14 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         packet[7] = ((batch >> 8) & 0xFF) as u8;
         packet[8] = (batch & 0xFF) as u8;
 
-        if !send_packet_read(drive, &packet, &mut buf[offset..offset + batch_bytes]) {
-            return false;
+        let mut left = 4;
+        while !send_packet_read(drive, &packet, &mut buf[offset..offset + batch_bytes]) {
+            // The first command after a change of the disc is always refused.
+            let Some(sense) = request_sense(drive) else { return false };
+            if left == 0 || !matches!(Drive::Ide.heard(&sense), Sense::Again | Sense::Changed) {
+                return false;
+            }
+            left -= 1;
         }
 
         offset += batch_bytes;
