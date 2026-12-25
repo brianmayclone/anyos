@@ -261,21 +261,12 @@ static void render(Buffer *b, float *mix, u32 count) {
 }
 
 // waveOut hands over a finished mix of its own. It waits here for the mixer.
-enum { STREAM = 4096 };
+enum { STREAM = 4096, LATE = 720 };
 static int16_t stream[STREAM * 2];
 static u32 stream_at, stream_count;
 static u32 mixed, unsent; // frames that left the mixer, and those not in the queue yet
 static u32 stream_end;    // value of `mixed` after the last frame of the stream
 
-// Less than a batch is only taken as the end of a sound. While more arrives,
-// a part of a batch would leave a gap.
-static int stream_ready(void) {
-    static u32 before;
-    u32 end = stream_at + stream_count;
-    int still = end == before;
-    before = end;
-    return stream_count >= BATCH || (stream_count && still);
-}
 static void add_stream(float *mix) {
     u32 count = stream_count < BATCH ? stream_count : BATCH;
     for (u32 i = 0; i < count; ++i, stream_at = (stream_at + 1) % STREAM) {
@@ -306,8 +297,14 @@ static u32 CALL mixer(void *unused) {
         }
         enter();
         unsent = 0;
-        int streaming = stream_ready();
-        if (!active && !streaming) {
+        // The rest of a batch would be silent. Wait for more of the stream as
+        // long as the queue lasts.
+        if (stream_count && stream_count < BATCH && pending > LATE) {
+            leave(0);
+            Sleep(2);
+            continue;
+        }
+        if (!active && !stream_count) {
             leave(0);
             running = 0;
             Sleep(5);
@@ -328,7 +325,7 @@ static u32 CALL mixer(void *unused) {
             b->left = l;
             b->right = r;
         }
-        if (streaming) add_stream(mix);
+        add_stream(mix);
         mixed += BATCH;
         unsent = BATCH;
         leave(0);

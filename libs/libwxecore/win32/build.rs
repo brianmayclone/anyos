@@ -401,6 +401,7 @@ pub fn build() {
                 "/export:RtlUnwind=_RtlUnwind@16",
                 "profile32.obj",
                 "codepages32.obj",
+                "/export:_TrackMouseEvent=_TrackMouseEvent@4",
                 "/export:_lopen=__lopen@8",
                 "/export:_lcreat=__lcreat@8",
                 "/export:_lread=__lread@12",

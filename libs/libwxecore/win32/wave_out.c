@@ -369,3 +369,13 @@ u32 WIN(waveOutGetVolume, 8) waveOutGetVolume(Handle id, u32 *volume) {
     *volume = v ? v->volume : device_volume;
     return leave(0);
 }
+u32 WIN(waveOutGetID, 8) waveOutGetID(Handle id, u32 *device) {
+    if (!take(id)) return leave(BADHANDLE);
+    if (!device) return leave(BADPARAM);
+    *device = 0;
+    return leave(0);
+}
+// Messages for a driver. There is no driver that could answer.
+u32 WIN(waveOutMessage, 16) waveOutMessage(Handle id, u32 code, Handle first, Handle second) {
+    return (void)id, (void)code, (void)first, (void)second, UNSUPPORTED;
+}
