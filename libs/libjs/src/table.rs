@@ -62,6 +62,46 @@ pub(crate) fn hash(key: &str) -> u32 {
     (state >> 32) as u32
 }
 
+/// A name of the engine itself whose hash the compiler works out.
+pub(crate) struct KnownName {
+    text: &'static str,
+    hash: u32,
+}
+
+impl KnownName {
+    /// Does the same as `hash`, step by step because constants allow no more.
+    const fn new(text: &'static str) -> Self {
+        const FACTOR: u64 = 0x9e37_79b9_7f4a_7c15;
+        let bytes = text.as_bytes();
+        let mut state = bytes.len() as u64;
+        let mut at = 0;
+        while at + 8 <= bytes.len() {
+            let mut word = 0;
+            let mut i = 0;
+            while i < 8 {
+                word |= (bytes[at + i] as u64) << (8 * i);
+                i += 1;
+            }
+            state = (state.rotate_left(23) ^ word).wrapping_mul(FACTOR);
+            at += 8;
+        }
+        let mut tail = 0;
+        while at < bytes.len() {
+            tail = tail << 8 | bytes[at] as u64;
+            at += 1;
+        }
+        state = (state.rotate_left(23) ^ tail).wrapping_mul(FACTOR);
+        Self { text, hash: (state >> 32) as u32 }
+    }
+}
+
+/// An object whose prototype was set as a property.
+pub(crate) static PROTO: KnownName = KnownName::new("__proto__");
+/// An object that takes no further properties.
+pub(crate) static NON_EXTENSIBLE: KnownName = KnownName::new("__non_extensible__");
+/// An object that ends its prototype chain on purpose.
+pub(crate) static NULL_PROTO: KnownName = KnownName::new("__null_proto__");
+
 /// Compare names, which are short, without a call.
 #[inline]
 fn same_text(a: &str, b: &str) -> bool {
@@ -305,6 +345,12 @@ impl<V> Table<V> {
         self.entries.get(index).map(|entry| (&entry.key, &entry.value))
     }
 
+    /// `contains_key` for a name the engine knows beforehand.
+    #[inline]
+    pub(crate) fn has(&self, name: &KnownName) -> bool {
+        self.get_hashed(name.text, name.hash).is_some()
+    }
+
     pub fn contains_key(&self, key: &str) -> bool {
         self.find(key).is_some()
     }
@@ -511,6 +557,13 @@ mod tests {
             for at in 0..30 {
                 assert_eq!(table.get(&format!("n{at}")).copied(), (at % 3 != 0).then_some(at));
             }
+        }
+    }
+
+    #[test]
+    fn known_names_have_the_usual_hash() {
+        for name in [&PROTO, &NON_EXTENSIBLE, &NULL_PROTO, &KnownName::new(""), &KnownName::new("12345678")] {
+            assert_eq!(name.hash, hash(name.text));
         }
     }
 

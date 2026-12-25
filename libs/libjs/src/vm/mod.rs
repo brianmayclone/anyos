@@ -640,7 +640,7 @@ impl Vm {
             this_binding: None,
             upvalues: Captures::default(),
             prototype: None,
-            own_props: crate::table::Table::new(),
+            own_props: Default::default(),
             arity: None,
             extras: crate::value::FunctionExtras::arguments(bound_args),
         })))
@@ -1527,7 +1527,7 @@ impl Vm {
             this_binding: None,
             upvalues: Captures::default(),
             prototype: None,
-            own_props: crate::table::Table::new(),
+            own_props: Default::default(),
             arity: None,
             extras: Default::default(),
         };
@@ -2819,7 +2819,7 @@ impl Vm {
                             Rc::new(upvalue_cells)
                         },
                         prototype: None,
-                        own_props: crate::table::Table::new(),
+                        own_props: Default::default(),
                         arity: Some(chunk.param_count as u32),
                         extras: crate::value::FunctionExtras::scopes(&self.frames[frame_idx].with_scopes),
                     });
@@ -4950,7 +4950,7 @@ impl Vm {
                     this_binding: None,
                     upvalues: self.no_captures.clone(),
                     prototype: None,
-                    own_props: crate::table::Table::new(),
+                    own_props: Default::default(),
                     arity: Some(chunk.param_count as u32),
                     extras: Default::default(),
                 };
@@ -5245,7 +5245,7 @@ impl Vm {
                     .get(key)
                     .map(|p| !p.writable && !p.is_accessor())
                     .unwrap_or(false);
-                let non_extensible = borrowed.properties.contains_key("__non_extensible__");
+                let non_extensible = borrowed.properties.has(&crate::table::NON_EXTENSIBLE);
                 drop(borrowed);
                 if accessor_without_setter || readonly || (!exists && non_extensible) {
                     let err = self.make_type_error("Cannot assign to property");
@@ -5270,7 +5270,7 @@ impl Vm {
                     .get(key)
                     .map(|p| !p.writable && !p.is_accessor())
                     .unwrap_or(false);
-                let non_extensible = borrowed.properties.contains_key("__non_extensible__");
+                let non_extensible = borrowed.properties.has(&crate::table::NON_EXTENSIBLE);
                 drop(borrowed);
                 if accessor_without_setter || readonly || (!exists && non_extensible) {
                     let err = self.make_type_error("Cannot assign to property");
@@ -5315,7 +5315,7 @@ impl Vm {
             if object.internal_tag.is_none()
                 && object.primitive_value.is_none()
                 && !object.properties.contains_key(&key)
-                && !object.properties.contains_key("__non_extensible__")
+                && !object.properties.has(&crate::table::NON_EXTENSIBLE)
             {
                 object.properties.insert(key.into(), crate::value::Property::data(value));
                 return true;
@@ -5499,7 +5499,7 @@ impl Vm {
             }
             // Natives create plain objects without a link; data properties
             // fall back to Object.prototype and accessors have to as well.
-            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.contains_key("__null_proto__") {
+            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.has(&crate::table::NULL_PROTO) {
                 drop(o);
                 return self.find_getter(&JsValue::Object(self.object_proto.clone()), key);
             }
@@ -5522,10 +5522,8 @@ impl Vm {
         // Static getters on Function objects (class constructors).
         if let JsValue::Function(fn_rc) = val {
             let f = fn_rc.borrow();
-            if lookup::has_static_accessor(&f, key) {
-                if let Some(getter) = f.own_props.get(&alloc::format!("__get_{}", key)) {
-                    return Some(getter.clone());
-                }
+            if let Some(getter) = f.own_props.getter(key) {
+                return Some(getter.clone());
             }
             if f.own_props.contains_key(key) || matches!(key, "name" | "length" | "prototype") {
                 return None;
@@ -5581,7 +5579,7 @@ impl Vm {
                 if let Some(prop) = o.properties.get(key) {
                     return prop.is_accessor() || !prop.writable;
                 }
-                if o.properties.contains_key("__non_extensible__") {
+                if o.properties.has(&crate::table::NON_EXTENSIBLE) {
                     return true;
                 }
                 if let Some(ref proto) = o.prototype {
@@ -5596,7 +5594,7 @@ impl Vm {
                 if let Some(prop) = a.properties.get(key) {
                     return prop.is_accessor() || !prop.writable;
                 }
-                a.properties.contains_key("__non_extensible__")
+                a.properties.has(&crate::table::NON_EXTENSIBLE)
             }
             JsValue::Function(func) => {
                 let f = func.borrow();
@@ -5625,7 +5623,7 @@ impl Vm {
             }
             // Natives create plain objects without a link; data properties
             // fall back to Object.prototype and accessors have to as well.
-            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.contains_key("__null_proto__") {
+            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.has(&crate::table::NULL_PROTO) {
                 drop(o);
                 return self.find_setter(&JsValue::Object(self.object_proto.clone()), key);
             }
@@ -6498,7 +6496,7 @@ pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
         this_binding: None,
         upvalues: Captures::default(),
         prototype: None,
-        own_props: crate::table::Table::new(),
+        own_props: Default::default(),
         arity: None,
         extras: Default::default(),
     })))
@@ -6568,7 +6566,7 @@ pub fn native_fn_with_length(
         this_binding: None,
         upvalues: Captures::default(),
         prototype: None,
-        own_props: crate::table::Table::new(),
+        own_props: Default::default(),
         arity: Some(length as u32),
         extras: Default::default(),
     })))

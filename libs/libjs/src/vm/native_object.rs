@@ -844,8 +844,8 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
     match &existing {
         None => {
             let closed = match &target {
-                JsValue::Object(object) => object.borrow().properties.contains_key("__non_extensible__"),
-                JsValue::Array(array) => array.borrow().properties.contains_key("__non_extensible__"),
+                JsValue::Object(object) => object.borrow().properties.has(&crate::table::NON_EXTENSIBLE),
+                JsValue::Array(array) => array.borrow().properties.has(&crate::table::NON_EXTENSIBLE),
                 _ => false,
             };
             if closed {
@@ -1633,11 +1633,11 @@ pub fn object_is_extensible(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
-            JsValue::Bool(!o.properties.contains_key("__non_extensible__"))
+            JsValue::Bool(!o.properties.has(&crate::table::NON_EXTENSIBLE))
         }
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
-            JsValue::Bool(!a.properties.contains_key("__non_extensible__"))
+            JsValue::Bool(!a.properties.has(&crate::table::NON_EXTENSIBLE))
         }
         Some(JsValue::Function(_)) => JsValue::Bool(true),
         _ => JsValue::Bool(false),
@@ -1733,7 +1733,7 @@ pub fn object_is_sealed(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             let all_non_configurable = o.properties.values().all(|p| !p.configurable);
-            JsValue::Bool(all_non_configurable && o.properties.contains_key("__non_extensible__"))
+            JsValue::Bool(all_non_configurable && o.properties.has(&crate::table::NON_EXTENSIBLE))
         }
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
@@ -1743,7 +1743,7 @@ pub fn object_is_sealed(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             });
             let length_sealed = a.properties.get("length").is_none_or(|p| !p.configurable);
             JsValue::Bool(
-                a.properties.contains_key("__non_extensible__")
+                a.properties.has(&crate::table::NON_EXTENSIBLE)
                     && all_elements_sealed
                     && length_sealed,
             )
@@ -1766,7 +1766,7 @@ pub fn object_is_frozen(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .properties
                 .values()
                 .all(|p| (p.is_accessor() || !p.writable) && !p.configurable);
-            JsValue::Bool(all_frozen && o.properties.contains_key("__non_extensible__"))
+            JsValue::Bool(all_frozen && o.properties.has(&crate::table::NON_EXTENSIBLE))
         }
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
@@ -1781,7 +1781,7 @@ pub fn object_is_frozen(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 .get("length")
                 .is_some_and(|p| !p.writable && !p.configurable);
             JsValue::Bool(
-                a.properties.contains_key("__non_extensible__")
+                a.properties.has(&crate::table::NON_EXTENSIBLE)
                     && all_elements_frozen
                     && length_frozen,
             )

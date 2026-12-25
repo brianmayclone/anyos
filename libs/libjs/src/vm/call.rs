@@ -79,7 +79,7 @@ impl Vm {
                 let func = func_rc.borrow();
                 let mut obj = JsObject::new();
                 obj.prototype = Some(self.function_proto.clone());
-                for (key, val) in &func.own_props {
+                for (key, val) in func.own_props.iter() {
                     obj.properties
                         .insert(key.clone().into(), Property::data(val.clone()));
                 }
@@ -476,7 +476,8 @@ impl Vm {
         let bound_this = function.this_binding.clone();
         let mut locals = self.spare_locals.pop().unwrap_or_default();
         let upvalue_cells = function.upvalues.clone();
-        let with_scopes = function.with_scopes.clone();
+        // Hardly any function was made within `with`.
+        let with_scopes = if function.with_scopes.is_empty() { Vec::new() } else { function.with_scopes.clone() };
         drop(function);
 
         if let Some(special) = &chunk.special_locals {

@@ -638,7 +638,7 @@ pub(super) fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsV
             this_binding: None,
             upvalues: Captures::default(),
             prototype: None,
-            own_props: crate::table::Table::new(),
+            own_props: Default::default(),
             arity: None,
             extras: Default::default(),
         },

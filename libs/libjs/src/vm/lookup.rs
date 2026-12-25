@@ -96,28 +96,12 @@ fn find_in(receiver: &JsObject, name: &str, hash: u32) -> Found {
     let found = walk(parent, name, hash, receiver.internal_tag.is_none(), MAX_DEPTH);
     match found {
         Found::Value(JsValue::Undefined)
-            if name == "_DumpException" || receiver.properties.contains_key("__proto__") =>
+            if name == "_DumpException" || receiver.properties.has(&crate::table::PROTO) =>
         {
             Found::Unknown
         }
         found => found,
     }
-}
-
-/// Class statics keep their accessors under a prefixed name.
-pub(super) fn has_static_accessor(function: &JsFunction, name: &str) -> bool {
-    const PREFIX: &[u8] = b"__get_";
-    if function.own_props.is_empty() {
-        return false;
-    }
-    let mut key = [0u8; 80];
-    let end = PREFIX.len() + name.len();
-    if end > key.len() {
-        return true;
-    }
-    key[..PREFIX.len()].copy_from_slice(PREFIX);
-    key[PREFIX.len()..end].copy_from_slice(name.as_bytes());
-    core::str::from_utf8(&key[..end]).map_or(true, |key| function.own_props.contains_key(key))
 }
 
 /// The property of any value, see `Vm::find_named`.
@@ -137,7 +121,7 @@ pub(super) fn find(protos: &Protos, value: &JsValue, name: &str, hash: u32) -> F
                 if let Some(property) = array.properties.get_hashed(name, hash) {
                     return descriptor(property);
                 }
-                if array.properties.contains_key("__proto__") {
+                if array.properties.has(&crate::table::PROTO) {
                     return Found::Unknown;
                 }
             }
@@ -148,7 +132,7 @@ pub(super) fn find(protos: &Protos, value: &JsValue, name: &str, hash: u32) -> F
         }
         JsValue::Function(function) => {
             let function = function.borrow();
-            if has_static_accessor(&function, name) {
+            if function.own_props.getter(name).is_some() {
                 return Found::Unknown;
             }
             if let Some(value) = function.own_props.get_hashed(name, hash) {

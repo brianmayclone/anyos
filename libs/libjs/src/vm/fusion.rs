@@ -34,7 +34,7 @@ pub(crate) fn store(
         prop.value = core::mem::replace(value, JsValue::Undefined);
         return true;
 }
-    if obj.properties.contains_key("__non_extensible__") {
+    if obj.properties.has(&crate::table::NON_EXTENSIBLE) {
         return false;
 }
     if obj.prototype.as_ref().is_some_and(|proto| may_intercept(proto, key, key.key_hash(), 16)) {

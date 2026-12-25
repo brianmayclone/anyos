@@ -159,7 +159,7 @@ impl Vm {
             }
             JsValue::Function(func) => {
                 let f = func.borrow();
-                for (key, val) in &f.own_props {
+                for (key, val) in f.own_props.iter() {
                     if key.starts_with("__get_")
                         || key.starts_with("__set_")
                         || key.starts_with("__desc_")

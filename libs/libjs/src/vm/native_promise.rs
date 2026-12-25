@@ -176,7 +176,7 @@ fn make_bound_native(
         this_binding: None,
         upvalues: Captures::default(),
         prototype: None,
-        own_props: crate::table::Table::new(),
+        own_props: Default::default(),
         arity: None,
         extras: crate::value::FunctionExtras::arguments(bound_args),
     })))
@@ -444,7 +444,7 @@ fn enqueue_promise_reaction(
         this_binding: None,
         upvalues: Captures::default(),
         prototype: None,
-        own_props: crate::table::Table::new(),
+        own_props: Default::default(),
         arity: None,
         extras: Default::default(),
     };

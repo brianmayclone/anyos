@@ -1075,7 +1075,9 @@ impl JsObject {
 
 pub(crate) mod elements;
 mod extras;
+mod function_props;
 pub use elements::Elements;
+pub use function_props::FunctionProps;
 pub use extras::{Extras, FunctionExtras, ObjectExtras};
 
 /// A JavaScript array with packed and sparse storage.
@@ -1387,7 +1389,7 @@ pub struct JsFunction {
     /// The function's `.prototype` object (instance methods for classes, shared across `new` calls).
     pub prototype: Option<Rc<RefCell<JsObject>>>,
     /// Own properties stored directly on the function (e.g. static class methods).
-    pub own_props: crate::table::Table<JsValue>,
+    pub own_props: FunctionProps,
     /// Explicit arity for native functions (overrides params.len() for Function.length).
     pub arity: Option<u32>,
     /// Bound arguments and other parts that few functions have.
@@ -1739,7 +1741,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         upvalues: Captures::default(),
                         prototype: None,
-                        own_props: crate::table::Table::new(),
+                        own_props: Default::default(),
                         arity: None,
                         extras: Default::default(),
                     })));
@@ -1752,7 +1754,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         upvalues: Captures::default(),
                         prototype: None,
-                        own_props: crate::table::Table::new(),
+                        own_props: Default::default(),
                         arity: None,
                         extras: Default::default(),
                     })));
@@ -1769,7 +1771,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         upvalues: Captures::default(),
                         prototype: None,
-                        own_props: crate::table::Table::new(),
+                        own_props: Default::default(),
                         arity: None,
                         extras: Default::default(),
                     })));
@@ -1782,7 +1784,7 @@ impl JsValue {
                         this_binding: Some(self.clone()),
                         upvalues: Captures::default(),
                         prototype: None,
-                        own_props: crate::table::Table::new(),
+                        own_props: Default::default(),
                         arity: None,
                         extras: Default::default(),
                     })));

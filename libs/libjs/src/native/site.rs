@@ -28,8 +28,6 @@ pub(super) struct Site {
     /// only where a search begins.
     above: Cell<usize>,
     above_name: RefCell<JsStr>,
-    /// Under this name a function keeps a getter for the property.
-    getter: JsStr,
 }
 
 pub(super) const SITE_SLOT: i32 = core::mem::offset_of!(Site, slot) as i32;
@@ -57,7 +55,6 @@ impl Site {
                 && !matches!(key.as_str(), "length" | "__proto__" | "_DumpException" | "name" | "prototype"),
             above: Cell::new(usize::MAX),
             above_name: RefCell::new(key.clone()),
-            getter: alloc::format!("__get_{}", key.as_str()).into(),
             key,
         }
     }
@@ -85,7 +82,7 @@ impl Site {
                             None => self.above(protos.function, false),
                             Some(_) => Answer::Open,
                         }
-                    } else if own.get_key(&self.getter).is_some() {
+                    } else if own.getter(&self.key).is_some() {
                         Answer::Open
                     } else {
                         match own.get_hashed(&self.key, self.hash) {
@@ -125,7 +122,7 @@ impl Site {
         }
         match &object.prototype {
             // The end of the chain says nothing if it continues elsewhere.
-            Some(parent) => self.above(parent, object.internal_tag.is_none() && !object.properties.contains_key("__proto__")),
+            Some(parent) => self.above(parent, object.internal_tag.is_none() && !object.properties.has(&crate::table::PROTO)),
             None => Answer::Open,
         }
     }
@@ -157,7 +154,7 @@ impl Site {
                 plain &= object.internal_tag.is_none() && object.primitive_value.is_none();
                 match &object.prototype {
                     Some(parent) => parent.clone(),
-                    None if plain && !object.properties.contains_key("__proto__") => return Answer::Value(JsValue::Undefined),
+                    None if plain && !object.properties.has(&crate::table::PROTO) => return Answer::Value(JsValue::Undefined),
                     None => return Answer::Open,
                 }
             };

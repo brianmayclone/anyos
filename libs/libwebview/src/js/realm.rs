@@ -84,7 +84,7 @@ impl JsRuntime {
                         pending.extend(extras.with_scopes.into_iter().map(JsValue::Object));
                     }
                     pending.extend(
-                        take(&mut f.own_props)
+                        take(&mut *f.own_props)
                             .into_values()
                             .filter(|v| !is_scalar(v)),
                     );

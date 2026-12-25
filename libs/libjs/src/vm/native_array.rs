@@ -1492,7 +1492,7 @@ pub(super) fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: u
     match target {
         JsValue::Array(arr) => {
             let mut arr = arr.borrow_mut();
-            let non_extensible = arr.properties.contains_key("__non_extensible__");
+            let non_extensible = arr.properties.has(&crate::table::NON_EXTENSIBLE);
             if non_extensible && !arr.has(index) {
                 let err = vm.make_type_error("Cannot define property on non-extensible array");
                 vm.throw_native(err);
@@ -1504,7 +1504,7 @@ pub(super) fn concat_define_result_index(vm: &mut Vm, target: &JsValue, index: u
         JsValue::Object(obj) => {
             let key = name();
             let mut obj = obj.borrow_mut();
-            let non_extensible = obj.properties.contains_key("__non_extensible__");
+            let non_extensible = obj.properties.has(&crate::table::NON_EXTENSIBLE);
             if let Some(existing) = obj.properties.get(&key) {
                 if !existing.configurable {
                     let err = vm.make_type_error("Cannot define property on target object");

@@ -759,7 +759,7 @@ pub fn reflect_metadata(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         this_binding: None,
         upvalues: Captures::default(),
         prototype: None,
-        own_props: crate::table::Table::new(),
+        own_props: Default::default(),
         arity: Some(2),
         extras: crate::value::FunctionExtras::arguments(bound_args),
     })))
