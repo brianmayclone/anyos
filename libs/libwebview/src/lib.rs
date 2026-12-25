@@ -6152,7 +6152,7 @@ impl WebView {
             self.link_cb_ud,
             self.submit_cb,
             self.submit_cb_ud,
-            false,
+            true,
         );
         self.last_render_scroll_y = render_scroll_y;
     }
