@@ -2787,5 +2787,14 @@
   "Unsaved work in the machine is lost.": "Le travail non enregistré dans la machine sera perdu.",
   "Use Linux or Windows next to your anyOS programs.": "Utilisez Linux ou Windows à côté de vos programmes anyOS.",
   "Which system do you want to use in it?": "Quel système voulez-vous y utiliser ?",
-  "You have reached the limit of 32 machines.": "La limite de 32 machines est atteinte."
+  "You have reached the limit of 32 machines.": "La limite de 32 machines est atteinte.",
+  "Connect gamepad": "Connecter la manette",
+  "Disconnect": "Déconnecter",
+  "Disconnect USB gamepad": "Déconnecter la manette USB",
+  "Gamepad unavailable": "Manette indisponible",
+  "Insert DVD": "Insérer le DVD",
+  "No compatible USB gamepad": "Aucune manette USB compatible",
+  "Preparing DVD": "Préparation du DVD",
+  "Starting\u2026": "Démarrage…",
+  "USB gamepad": "Manette USB"
 }

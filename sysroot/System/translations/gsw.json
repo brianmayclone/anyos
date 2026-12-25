@@ -2782,5 +2782,14 @@
   "Unsaved work in the machine is lost.": "Nid gspychereti Arbeit i der Maschine geit verlore.",
   "Use Linux or Windows next to your anyOS programs.": "Bruuch Linux oder Windows näbe dyne anyOS-Programm.",
   "Which system do you want to use in it?": "Weles System wosch drin bruuche?",
-  "You have reached the limit of 32 machines.": "Meh als 32 Maschine sy nid müglech."
+  "You have reached the limit of 32 machines.": "Meh als 32 Maschine sy nid müglech.",
+  "Connect gamepad": "Gamepad verbinde",
+  "Disconnect": "Trenne",
+  "Disconnect USB gamepad": "USB-Gamepad trenne",
+  "Gamepad unavailable": "Gamepad nid verfüegbar",
+  "Insert DVD": "DVD ylege",
+  "No compatible USB gamepad": "Kes passends USB-Gamepad",
+  "Preparing DVD": "DVD wird vorbereitet",
+  "Starting\u2026": "Startet…",
+  "USB gamepad": "USB-Gamepad"
 }

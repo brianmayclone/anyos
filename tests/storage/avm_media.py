@@ -19,7 +19,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.desktop import desktop, options
-from graphics.avm import choose_preset, download_form, open_app
+from graphics.avm import (PRIMARY, SECONDARY, WELCOME, choose_system, download_form,
+                          open_app)
 
 
 # Reference bytes measured independently of the anyOS HTTP implementation.
@@ -95,11 +96,11 @@ def transfer(args, image, kind, checkpoint=None):
     with desktop(args, network=True, memory_mib=3072, extra_drives=drives,
                  extra_devices=["ide-hd,drive=data,bus=ahci0.1"]) as (guest, mouse):
         open_app(guest)
-        choose_preset(mouse.drag, kind)
+        choose_system(mouse.drag, kind, WELCOME)
         name, size, _, _ = IMAGES[kind]
         download_form(guest, mouse.drag, name)
         guest.screenshot("ready")
-        mouse.drag(774, 580)
+        mouse.drag(*PRIMARY)
         if checkpoint == "resume":
             result = guest.wait(rb"AVMFETCH VERIFY \d+", 30)
             assert int(result.rsplit(b" ", 1)[1]) >= 64 << 20
@@ -119,7 +120,7 @@ def transfer(args, image, kind, checkpoint=None):
                 guest.send("stop")
                 return
             if checkpoint == "resume" and done >= 76 << 20:
-                mouse.drag(637, 580)
+                mouse.drag(*SECONDARY)
                 result = guest.wait(rb"avmmanager: Fetch exited 1", 60)
                 assert b"Download cancelled." in result
                 time.sleep(.8)

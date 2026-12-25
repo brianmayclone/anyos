@@ -8,48 +8,39 @@ storage and virtual devices supported by that guest.
 See the [AVM hardware and command-line guide](avm.md) for boot profiles,
 the guest device model and the display protocol.
 
-![The new machine assistant in anyOS](avm/custom-iso.png)
+![The overview of a machine](avm/overview.png)
 
-## First launch
+## First machine
 
-Allow **Hardware virtualization**. Hover over the processor in the title
-bar to see the detected backend. Click it to run **Test hardware**. Return
-with the arrow, Enter or Escape after the test. In a virtual anyOS
-installation, the outer hypervisor needs to expose AMD-V or VT-x.
-Permissions can be changed in Settings under Apps. Reopen AVM after changing
-them.
+Allow **Hardware virtualization** when AVM asks for it. Permissions can be
+changed later in Settings under Apps. In a virtual anyOS installation the
+outer hypervisor has to pass on AMD-V or VT-x. **Machine > Test hardware**
+runs a short check.
 
-1. Choose **Custom ISO** to browse for a local x86-64 installer, including
-   another Linux distribution. This option needs no separate kernel file.
-   **Ubuntu Desktop** and **Windows** offer downloads for Ubuntu Desktop LTS
-   and the German Windows Server 2022 Evaluation. **Linux kernel** accepts
-   a local x86-64 kernel image with optional initrd and kernel parameters.
-2. On Hardware, choose RAM and the requested processor count. The profile
-   carries 128, 256, 512, 1024, 2048 or 3072 MiB and 1 to 16 vCPUs. The Ubuntu
-   Desktop preset starts with two vCPUs and Windows with one. Both start
-   with 2048 MiB. The host needs additional memory for anyOS.
-3. Choose **New** beside System disk for an installation target. Optionally
-   attach a second disk. With **Custom ISO**, saving a selected ISO
-   without a system disk opens the disk creation assistant. Select ISO first for an installer or live system.
-   Leave the ISO field empty to start from a bootable disk.
-4. Save the profile, then click its preview, name or play icon to start.
-   After installation, shut down the guest, open the gear beside its name,
-   eject the ISO and start from the system disk.
-   Media changes take effect at the next boot.
+1. Click **New machine…** and choose the system. The choice sets a suitable
+   amount of memory, processors and disk space. **Another system** takes any
+   x86-64 installer. **Linux kernel** starts a kernel file without an
+   installation and is meant for developers.
+2. Enter the installation medium, an `.iso` file. For Ubuntu Desktop and
+   Windows Server 2022, **Download…** loads it from the manufacturer.
+3. Click **Create**. The disk is a file that starts empty and grows as the
+   machine stores data. **Existing file…** uses a disk you already have.
+4. Click **Start** and install the system. Shut it down afterwards, click
+   **Eject** and start again from the disk.
+
+A machine can have 128 to 3072 MB of memory and 1 to 16 processors. anyOS
+needs additional memory for itself. **Settings…** changes a machine while it
+is off: three disks, the installation medium and two network adapters.
 
 ## Installation downloads
 
-![Selecting a virtual volume and ISO name for Ubuntu in anyOS](avm/installer.png)
+![Loading an installer from the manufacturer](avm/download.png)
 
-Choose a destination folder and ISO filename. Each ISO exceeds the capacity
-of the 4 GiB development system image. On this image use a larger exFAT
-volume such as `/Volumes/disk1` for the ISO and allow extra room for
-the growing virtual disk on its own backing volume. The displayed
-space requirement includes a 16 MiB reserve. AVM calls
-`/System/bin/avmfetch` asynchronously. It attaches the destination only
-after the worker reports success and the file exists. Cancelling asks the
-worker to remove the temporary data. An existing image remains separate
-and can be attached with **Browse**.
+Choose a folder and a file name. The page shows the space that is needed and
+free. Each file is larger than the free space of the development image, so
+use a further exFAT volume such as `/Volumes/disk1`. AVM runs
+`/System/bin/avmfetch` for the transfer and uses the file only after it has
+been checked. **Cancel** removes what was loaded so far.
 
 ### Sources and interrupted transfers
 
@@ -65,7 +56,7 @@ The worker requests at most 4 MiB at a time and records progress on disk.
 After a restart, select the same installer, folder and name. **Resume**
 rechecks the saved prefix and requests the remaining bytes. The ISO is
 published only after the combined digest matches. **Cancel** removes the
-staging files. If a release moves on the publisher’s site, use **Browse**
+staging files. If a release moves on the publisher’s site, choose your own file
 or update the entire catalog entry after checking the new release.
 
 The same worker can run from a terminal. The last line is for resuming
@@ -79,20 +70,14 @@ avmfetch linux --resume /Volumes/disk1/ubuntu.iso
 
 ## Data and console
 
-![Three example profiles in the AVM library](avm/library.png)
+The list on the left shows all machines. Select one with the mouse or the
+arrow keys and press Enter to start it. **Remove…** takes a machine off the
+list and keeps its files. Ctrl+N starts a new machine, Escape goes back.
 
-AVM opens the assistant when the library is empty. To add another machine,
-use **+** in the title bar or press **Ctrl+N** in the library. Press Escape
-or use the back arrow to leave the picker. The library shows up to three
-profiles at a time. Use the title bar arrows or Page Up and Page Down to
-change pages. The gear beside a machine opens its settings, including
-**Remove**. Click its preview, name or play icon to start it.
-
-The [native title bar](libanyui/anyui-api.md#title-bar-actions) shows a
-short description when you point to an icon. Drag the title to move the
-window. Release an icon outside its bounds to cancel the click. The library
-uses 96 fewer logical pixels vertically, setup uses 48 fewer and the console
-uses 42 fewer while preserving its 822 × 451 guest viewport.
+While a machine runs, the title bar has buttons for the list of machines, a
+gamepad, the text output, special keys, full screen and turning it off.
+Alt+Enter leaves full screen. The machine keeps running while you look at
+the list.
 
 * The per-user ConfD entry `apps/avm/library` stores up to 32 machine
   profiles. Removing a machine keeps its files. Creating a disk writes
@@ -113,8 +98,8 @@ uses 42 fewer while preserving its 822 × 451 guest viewport.
   physical display size. PS/2 mouse input is relative. The guest may
   apply its own pointer acceleration.
 * Shut down the guest through its own operating system whenever possible.
-  The power icon and the close button both ask you to confirm **Turn off
-  virtual machine** while a guest is running. This stops the worker and
+  The power icon and the close button both ask before they turn off a
+  running machine. This stops the worker and
   can interrupt disk writes. Escape dismisses the menu.
 
 ### Copy files into a running guest
@@ -201,7 +186,7 @@ The test used one vCPU, 2 GiB of RAM and a 64 GiB virtual disk.
    automatic restarts. If prompted to boot from DVD again, let the prompt expire.
 2. Finish the Administrator setup. Open AVM's keyboard menu and send
    **Ctrl + Alt + Del** to sign in.
-3. Shut down from Windows. In AVM, choose **Eject ISO and start from disk**.
+3. Shut down from Windows. In AVM, click **Eject** and start the machine again.
    Sign in again to verify that the installation persists.
 4. Use the guest keyboard menu for **Ctrl + Shift + Esc** (Task Manager)
    or **Super + R** (Run). Both shortcuts reached Windows in the disk-only test.

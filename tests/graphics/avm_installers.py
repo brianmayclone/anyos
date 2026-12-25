@@ -17,7 +17,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.desktop import desktop, options
 from compat.run import check
-from graphics.avm import choose_preset, open_app, power_off, write
+from graphics.avm import (MEDIUM, PRIMARY, START, WELCOME, choose_system, fill, open_app,
+                          power_off, saved)
 from storage.avm_media import IMAGES, verify
 
 
@@ -132,20 +133,13 @@ def run(args):
                  extra_devices=["ide-hd,drive=data,bus=ahci0.1"]) as (guest, mouse):
         check(b"/Volumes/disk1 type exfat" in guest.command("mount"), "volume missing")
         open_app(guest)
-        choose_preset(mouse.drag, kind)
-        mouse.drag(447, 339)
-        write(guest, "/Volumes/disk1/" + IMAGES[kind][0])
-        guest.screenshot("medium")
-        mouse.drag(783, 580)
-        mouse.drag(705, 286)
-        mouse.drag(772, 580)
-        mouse.drag(438, 496)
-        guest.screenshot("hardware")
-        mouse.drag(783, 633)
-        guest.wait(rb"avmmanager: library saved, 1 machines", 15)
-        time.sleep(.8)
-        guest.screenshot("library")
-        mouse.drag(310, 410)
+        choose_system(mouse.drag, kind, WELCOME)
+        fill(guest, mouse.drag, MEDIUM, "/Volumes/disk1/" + IMAGES[kind][0])
+        guest.screenshot("machine")
+        mouse.drag(*PRIMARY)
+        saved(guest, 1)
+        guest.screenshot("overview")
+        mouse.drag(*START)
         cpus = b"2" if args.linux else b"1"
         guest.wait(rb"AVM START  cpus=" + cpus + rb" memory=2048 MiB boot=iso", 35)
         guest.wait(rb"Booting from DVD/CD", 90)
