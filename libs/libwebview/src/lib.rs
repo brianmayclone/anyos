@@ -6034,6 +6034,7 @@ impl WebView {
             && self.resolved_styles_viewport_width == self.viewport_width
             && self.resolved_styles_viewport_height == self.viewport_height
             && self.resolved_selector_state == self.selector_state
+            && !self.style_reuse.misses_fonts()
     }
 
     fn can_reuse_cached_styles_for_full_relayout(&self, dom: &dom::Dom) -> bool {

@@ -444,9 +444,9 @@ fn register_system_fonts(wv: &mut libwebview::WebView) {
 
     // Serif fonts: Georgia, Times New Roman, Times → NotoSerif / DejaVuSerif
     let serif_paths = [
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
     ];
     let serif_names = &[
         "serif",
@@ -477,40 +477,23 @@ fn register_system_fonts(wv: &mut libwebview::WebView) {
         }
     }
 
-    // Sans-serif: register aliases that might not match the default font_id=0
-    // so that font-family:"Arial" etc. explicitly resolve.
-    let sans_paths = [
+    // The names other browsers know on Linux. They skip the rest, such as
+    // Verdana or Segoe UI, and take the next family of the list.
+    let sans_names = &["sans-serif", "arial", "helvetica", "liberation sans"][..];
+    for path in &[
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ];
-    let sans_names = &[
-        "sans-serif",
-        "arial",
-        "helvetica",
-        "helvetica neue",
-        "verdana",
-        "tahoma",
-        "trebuchet ms",
-        "system-ui",
-        "-apple-system",
-        "blinkmacsystemfont",
-        "segoe ui",
-        "roboto",
-        "lato",
-        "open sans",
-        "source sans pro",
-        "noto sans",
-        "ubuntu",
-        "cantarell",
-        "fira sans",
-        "droid sans",
-        "liberation sans",
-    ][..];
-    for path in &sans_paths {
+    ] {
         if try_load(path, sans_names) {
             break;
         }
+    }
+    for (path, names) in [
+        ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", &["system-ui", "noto sans"][..]),
+        ("/usr/share/fonts/truetype/lato/Lato-Regular.ttf", &["lato"][..]),
+    ] {
+        try_load(path, names);
     }
 
     // Monospace fonts

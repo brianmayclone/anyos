@@ -378,7 +378,7 @@ pub fn apply_declaration(
                     style.line_height = ((style.font_size as i64 * *v as i64 + 5000) / 10000)
                         .min(i32::MAX as i64) as i32;
                 }
-                CssValue::Keyword(kw) if kw == "normal" => style.line_height_factor = Some(120),
+                CssValue::Keyword(kw) if kw == "normal" => style.line_height_factor = Some(line_heights::NORMAL),
                 CssValue::Inherit => {
                     if let Some(parent) = parent_style {
                         style.line_height_factor = parent.line_height_factor;

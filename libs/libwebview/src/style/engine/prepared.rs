@@ -1224,6 +1224,7 @@ fn resolve_pseudo_matches(
     rule_scopes: &[RuleScope],
     selector_context: &SelectorContext,
     part: PseudoElement,
+    lines: &mut NormalLines,
 ) -> Option<ComputedStyle> {
     // A pseudo-element is a child. Cloning the originating element also
     // copied its positioning, insets, transforms and percentage sizes.
@@ -1268,7 +1269,7 @@ fn resolve_pseudo_matches(
     if ps.text_decoration == TextDeco::None {
         propagate_decoration(&mut ps, base);
     }
-    resolve_line_height(&mut ps);
+    lines.settle(&mut ps);
     ps.settle();
     Some(ps)
 }

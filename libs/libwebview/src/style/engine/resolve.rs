@@ -195,6 +195,8 @@ fn resolve_styles_prepared_impl(
     let mut pseudo = PseudoStyles::empty(0);
     let mut uses: Vec<u64> = Vec::new();
     let mut inline_definitions = false;
+    let mut lines = NormalLines::default();
+    let mut same_fonts = true;
     if let Some(old) = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable)) {
         // Usually nobody else holds the previous styles any more.
         styles = alloc::sync::Arc::unwrap_or_clone(core::mem::take(&mut old.styles));
@@ -203,6 +205,10 @@ fn resolve_styles_prepared_impl(
         pseudo = old.pseudo.take().unwrap_or(pseudo);
         uses = core::mem::take(&mut old.uses);
         inline_definitions = old.inline_definitions;
+        same_fonts = old.fonts == crate::font_generation();
+        if !same_fonts {
+            lines.refresh(&mut styles, &mut pseudo);
+        }
     }
     let known = styles.len();
     let mut replaced = Vec::new();
@@ -726,7 +732,7 @@ fn resolve_styles_prepared_impl(
             }
         }
 
-        resolve_line_height(&mut style);
+        lines.settle(&mut style);
         style.settle();
 
         if Some(id) == root {
@@ -750,7 +756,7 @@ fn resolve_styles_prepared_impl(
         hidden.display = Display::None;
         styles.resize(count, hidden);
         // The unresolved tail can contain parents of resolved nodes.
-        inherit_unset_in_dom_order(dom, &slots, &mut styles, &set_flags_by_node);
+        inherit_unset_in_dom_order(dom, &slots, &mut styles, &set_flags_by_node, &mut lines);
     }
 
     crate::debug_surf!("[style] resolve_styles done: {} styles", styles.len());
@@ -892,6 +898,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                     PseudoElement::Before,
+                    &mut lines,
                 );
                 pseudo.store(id, false, made.map(alloc::sync::Arc::new));
             }
@@ -906,6 +913,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                     PseudoElement::After,
+                    &mut lines,
                 );
                 pseudo.store(id, true, made.map(alloc::sync::Arc::new));
             }
@@ -920,6 +928,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                     part,
+                    &mut lines,
                 );
                 if let Some(style) = made {
                     pseudo.parts.insert(id, alloc::sync::Arc::new(style));
@@ -937,6 +946,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                     PseudoElement::FirstLetter,
+                    &mut lines,
                 );
                 if let Some(style) = made {
                     pseudo.letters.styles.insert(id, (parent, alloc::sync::Arc::new(style)));
@@ -956,7 +966,8 @@ fn resolve_styles_prepared_impl(
             _ => None,
         }).collect();
         old.scopes = rule_scopes;
-        old.replaced = plan.usable.then_some(replaced);
+        old.replaced = (plan.usable && same_fonts).then_some(replaced);
+        old.fonts = crate::font_generation();
         old.prints = plan.prints;
         old.near = plan.near;
         old.formless = plan.formless;

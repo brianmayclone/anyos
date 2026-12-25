@@ -3,6 +3,7 @@ mod engine;
 mod gradient;
 mod initial;
 mod lengths;
+pub(crate) mod line_heights;
 pub(crate) mod parts;
 pub mod rare;
 mod types;

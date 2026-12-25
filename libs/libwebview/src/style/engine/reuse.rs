@@ -38,6 +38,8 @@ pub struct StyleReuse {
     root_font: i32,
     /// The width of 100vw.
     unit_width: i32,
+    /// Which fonts the line heights come from.
+    fonts: u64,
     /// Number of the last pass, never zero after one.
     pass: u64,
     /// Entries the last pass replaced, unless it started from nothing.
@@ -463,6 +465,11 @@ impl StyleReuse {
     /// Whether these are the styles the next pass wants to build on.
     pub fn holds(&self, styles: &alloc::sync::Arc<Vec<ComputedStyle>>) -> bool {
         !styles.is_empty() && alloc::sync::Arc::ptr_eq(&self.styles, styles)
+    }
+
+    /// Fonts have changed since the last pass, and line heights with them.
+    pub fn misses_fonts(&self) -> bool {
+        !self.styles.is_empty() && self.fonts != crate::font_generation()
     }
 
     /// The complete previous styles, if the pass did not build on them.

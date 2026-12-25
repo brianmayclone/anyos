@@ -1588,8 +1588,8 @@ fn stylesheet_sized_text_buttons_use_their_css_boxes() {
     assert_eq!((w, h), (135, 42));
     let (_, _, w, h) = rect(&view, "block");
     assert_eq!((w, h), (140, 40));
-    // A line of 16 pixels with the default border and padding.
-    assert_eq!(rect(&view, "plain").3, 22);
+    // A line as high as the font with the default border and padding.
+    assert_eq!(rect(&view, "plain").3, 19);
 }
 
 #[test]
@@ -3356,7 +3356,7 @@ fn margins_pass_through_empty_blocks() {
         const r = e.getBoundingClientRect(); return e.id + ' ' + r.y + ' ' + r.height }).join('|');")]);
     let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
     assert_eq!(seen.to_js_string(), "a 10 65|b 55 20|c 85 20|d 130 20|e 130 20|\
-        f 160 37|g 177 20|h 222 0|j 222 53|k 316 19");
+        f 160 37|g 177 20|h 222 0|j 222 53|k 316 16");
 }
 
 #[test]
@@ -3557,4 +3557,18 @@ fn a_font_survives_a_reset_of_everything_before_it() {
     };
     assert_eq!(family("a").as_deref(), Some("Own"));
     assert_eq!(family("b"), None);
+}
+
+#[test]
+fn normal_lines_take_their_height_from_the_font() {
+    let mut view = WebView::new_headless(600, 300);
+    view.set_html_no_js("<style>p{margin:0;font:20px Page}</style><p id=a>x</p><p id=b style='line-height:1.5'>x</p>");
+    let normal = |font| crate::layout::font_metrics(20, font, false, false).0;
+    assert_eq!((rect(&view, "a").3, rect(&view, "b").3), (normal(0), 30));
+    view.register_web_font("Page", crate::SYNTHETIC_AHEM_FONT_ID);
+    view.relayout();
+    assert_eq!((rect(&view, "a").3, rect(&view, "b").3), (20, 30));
+    let dom = view.dom().unwrap();
+    let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("a")).unwrap();
+    assert_eq!(view.resolved_style_ref(node).unwrap().line_height, 20);
 }

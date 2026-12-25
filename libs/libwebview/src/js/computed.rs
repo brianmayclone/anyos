@@ -16,7 +16,7 @@ pub(super) struct QueryStyle {
     color: u32,
     background: u32,
     font_size: i32,
-    line_height: i32,
+    line_height: Option<i32>,
     weight: FontWeight,
     slant: FontStyleVal,
     align: TextAlignVal,
@@ -370,7 +370,7 @@ impl QueryStyle {
             color: style.color,
             background: if style.background_color_is_current { style.color } else { style.background_color },
             font_size: style.font_size,
-            line_height: style.line_height,
+            line_height: (style.line_height_factor != Some(crate::style::line_heights::NORMAL)).then_some(style.line_height),
             weight: style.font_weight,
             slant: style.font_style,
             align: style.text_align,
@@ -507,9 +507,7 @@ impl QueryStyle {
         set("color", color(self.color));
         set("backgroundColor", color(self.background));
         set("fontSize", format!("{}px", self.font_size));
-        if self.line_height > 0 {
-            set("lineHeight", format!("{}px", self.line_height));
-        }
+        set("lineHeight", self.line_height.map_or(String::from("normal"), |px| format!("{px}px")));
         set("zIndex", self.z_index.map_or(String::from("auto"), |z| format!("{z}")));
         set("outlineColor", color(self.color));
         self.more.as_deref().unwrap_or(&More::INITIAL).expose(&mut set);

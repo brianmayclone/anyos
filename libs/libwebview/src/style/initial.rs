@@ -22,7 +22,7 @@ pub(super) fn default_style() -> ComputedStyle {
         text_align_set: false,
         text_decoration: TextDeco::None,
         line_height: 0,
-        line_height_factor: Some(120),
+        line_height_factor: Some(super::line_heights::NORMAL),
         margin_top: 0,
         margin_right: 0,
         margin_bottom: 0,

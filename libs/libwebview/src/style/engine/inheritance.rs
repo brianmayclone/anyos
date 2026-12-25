@@ -1,7 +1,7 @@
 fn resolve_line_height(style: &mut ComputedStyle) {
-    if let Some(scale) = style.line_height_factor {
-        style.line_height =
-            ((style.font_size as i64 * scale as i64 + 50) / 100).clamp(0, i32::MAX as i64) as i32;
+    // The font is not settled before the end of the cascade.
+    if let Some(factor) = style.line_height_factor {
+        style.line_height = line_heights::scaled(style.font_size, if factor == line_heights::NORMAL { 120 } else { factor });
     }
 }
 
@@ -124,6 +124,7 @@ fn inherit_unset_in_dom_order(
     slots: &crate::layout::flat::Slots,
     styles: &mut [ComputedStyle],
     set_flags: &[u32],
+    lines: &mut NormalLines,
 ) {
     for id in tree_order(dom, slots, styles.len()).0 {
         // Nodes in a slot inherit from the slot.
@@ -138,7 +139,7 @@ fn inherit_unset_in_dom_order(
             (&mut left[id], &right[0])
         };
         inherit_unset(child, parent, set_flags.get(id).copied().unwrap_or(0));
-        resolve_line_height(child);
+        lines.settle(child);
     }
 }
 
