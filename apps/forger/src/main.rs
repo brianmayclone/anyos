@@ -432,6 +432,10 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--reload") {
                 s.demo = Some(demo::Demo::reload());
             }
+            // --open=A,B: check these saved worlds.
+            if let Some(ids) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--open=")) {
+                demo::Demo::check_saves(s, ids);
+            }
             // --by-hand: mouse and keys act. --reload-at=20: save and load then.
             if let Some(demo) = &mut s.demo {
                 demo.by_hand |= opts.split_whitespace().any(|arg| arg == "--by-hand");

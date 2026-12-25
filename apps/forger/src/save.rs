@@ -374,6 +374,23 @@ pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummar
     Some(summary)
 }
 
+/// Counts up when an older game could not read all of a world. Since 2 there
+/// are blocks beyond 255.
+const FORMAT: u32 = 2;
+
+pub(crate) fn original_path(id: &str, format: u32) -> String {
+    format!("{}/world.format{}.json", world_dir_path(id), format)
+}
+
+/// Keep a world as an older game wrote it, once, before it is written anew.
+fn keep_original(id: &str, format: u32, text: &str) {
+    let path = original_path(id, format);
+    if anyos_std::fs::read_to_string(&path).is_err() && anyos_std::fs::write_bytes(&path, text.as_bytes()).is_err() {
+        anyos_std::println!("forger: no copy of the old world {}", id);
+    }
+}
+
+/// None, and the file stays as it is, if it is damaged or from a newer game.
 pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let Ok(text) = anyos_std::fs::read_to_string(&world_file_path(id)) else {
         return None;
@@ -381,6 +398,11 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let Ok(root) = Value::parse(&text) else {
         return None;
     };
+    match root["format"].as_u64().unwrap_or(1) as u32 {
+        FORMAT => {}
+        old if old < FORMAT => keep_original(id, old, &text),
+        _ => return None,
+    }
 
     let name = root["name"].as_str().unwrap_or(id);
     let seed = root["seed"].as_u64().unwrap_or(42) as u32;
@@ -514,6 +536,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     mkdir_p(&world_dir);
 
     let mut root = Value::new_object();
+    root.set("format", FORMAT.into());
     root.set("id", snapshot.summary.id.clone().into());
     root.set("name", snapshot.summary.name.clone().into());
     root.set("seed", snapshot.summary.seed.into());
@@ -726,7 +749,7 @@ fn world_dir_path(id: &str) -> String {
     format!("{}/{}", worlds_root(), id)
 }
 
-fn world_file_path(id: &str) -> String {
+pub(crate) fn world_file_path(id: &str) -> String {
     format!("{}/world.json", world_dir_path(id))
 }
 

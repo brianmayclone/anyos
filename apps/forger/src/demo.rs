@@ -233,6 +233,25 @@ impl Demo {
         all.chain(farm).collect()
     }
 
+    /// Open saved worlds one after the other, say what is in them and whether
+    /// a file changed that could not be opened.
+    pub fn check_saves(s: &mut GameState, ids: &str) {
+        for id in ids.split(',') {
+            let text = || anyos_std::fs::read_to_string(&crate::save::world_file_path(id)).unwrap_or_default();
+            let before = text();
+            s.current_world_id.clear();
+            crate::menu::open_world(s, id);
+            let opened = s.current_world_id == id;
+            if opened {
+                anyos_std::println!("[forger/open] {} {}", id, Self::sums(s));
+                anyos_std::println!("[forger/open] {} trains {}", id, Self::vehicles(s));
+            }
+            crate::save_if_needed(s);
+            let copy = anyos_std::fs::read_to_string(&crate::save::original_path(id, 1)).is_ok_and(|kept| kept == before);
+            anyos_std::println!("[forger/open] {} opened={} bytes={} untouched={} copy={}", id, opened, before.len(), before == text(), copy);
+        }
+    }
+
     fn check_reload(s: &mut GameState) {
         let Some(summary) = crate::save::create_world("Reload", s.sim.world.seed, s.vitals.survival) else {
             anyos_std::println!("[forger/reload] cannot create a world");
