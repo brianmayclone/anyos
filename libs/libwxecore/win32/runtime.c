@@ -207,10 +207,28 @@ void release_children(void);
 void wxe_registry_exit(void);
 // DLL clients skip waiting for worker threads once the process is ending.
 static u8 process_shutdown;
+static u32 exiting_thread, exit_status;
+// Windows ends every other thread before the DLLs are told that the process
+// ends. Here they run until the kernel retires them, so one that asks for its
+// thread data after a DLL gave its slot back would see an error that no
+// program expects. Such a thread ends here, and whoever waits for it goes on.
+static void stop_after_exit(void) {
+    u32 leader = __atomic_load_n(&exiting_thread, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(leader != 0, 0) && leader != GetCurrentThreadId())
+        for (;;) {
+            if (teb() != process_block()) wxe_call(2, 0, exit_status, 0, 0);
+            Sleep(1000); // the first thread cannot leave alone
+        }
+}
 u8 WIN(RtlDllShutdownInProgress, 0) RtlDllShutdownInProgress(void) {
     return __atomic_load_n(&process_shutdown, __ATOMIC_ACQUIRE);
 }
 __declspec(noreturn) void WIN(ExitProcess, 4) ExitProcess(u32 code) {
+    stop_after_exit();
+    u32 nobody = 0;
+    __atomic_compare_exchange_n(&exiting_thread, &nobody, GetCurrentThreadId(), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    stop_after_exit(); // another thread was faster
+    exit_status = code;
     __atomic_store_n(&process_shutdown, 1, __ATOMIC_RELEASE);
     dll_notify(0);
     release_children();
@@ -452,6 +470,7 @@ static u32 *slot_value(Slot *slots, u32 i) {
     return value;
 }
 static int set_slot(Slot *slots, u32 i, void *v) {
+    stop_after_exit();
     lock_slots();
     u32 *p = slot_value(slots, i);
     if (p)
@@ -460,6 +479,7 @@ static int set_slot(Slot *slots, u32 i, void *v) {
     return p != NULL;
 }
 static void *get_slot(Slot *slots, u32 i) {
+    stop_after_exit();
     lock_slots();
     u32 *p = slot_value(slots, i);
     void *result = p ? PTR(*p) : NULL;
@@ -505,6 +525,7 @@ static void notify_thread(u32 reason) {
 __declspec(noreturn) void WIN(ExitThread, 4) ExitThread(u32 status) {
     if (teb() == process_block())
         ExitProcess(status);
+    stop_after_exit();
     if (!DWORD(teb() + 0x814)) {
         DWORD(teb() + 0x814) = 1;
         extern void wxe_drop_apcs(void);
@@ -659,6 +680,7 @@ int WIN(TryEnterCriticalSection, 4) TryEnterCriticalSection(CS *c) {
     return 1;
 }
 void WIN(EnterCriticalSection, 4) EnterCriticalSection(CS *c) {
+    u32 waited = 0;
     while (!TryEnterCriticalSection(c)) {
         u32 spins = __atomic_load_n(&c->spin, __ATOMIC_RELAXED);
         if (spins > 4096) spins = 4096;
@@ -667,6 +689,10 @@ void WIN(EnterCriticalSection, 4) EnterCriticalSection(CS *c) {
             if (!__atomic_load_n(&c->owner, __ATOMIC_RELAXED) && TryEnterCriticalSection(c))
                 return;
         }
+        stop_after_exit();
+        // Its owner may have stopped for good. Windows ends the process then too.
+        if (__atomic_load_n(&exiting_thread, __ATOMIC_ACQUIRE) && ++waited > 200)
+            wxe_call(1, 0, exit_status, 0, 0);
         Sleep(1);
     }
 }
