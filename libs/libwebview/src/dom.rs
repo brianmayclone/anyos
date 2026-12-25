@@ -1163,6 +1163,12 @@ impl Dom {
         true
     }
 
+    /// Whether selectors count this child: shadow roots are stored among the
+    /// children of their host, but are none.
+    pub(crate) fn counts_as_child(&self, id: NodeId) -> bool {
+        self.tag(id).is_some() && !self.is_shadow_root(id)
+    }
+
     pub(crate) fn is_shadow_root(&self, id: NodeId) -> bool {
         // No markup can write this name, so it needs no folding of case.
         matches!(&self.nodes[id].node_type, NodeType::Element { attrs, .. } if attrs.iter().any(|a| a.name == "\0shadow"))

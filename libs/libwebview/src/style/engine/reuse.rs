@@ -196,7 +196,7 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
                     own = mix_text(own, text);
                 }
             }
-            Some(NodeType::Element { .. }) => empty = false,
+            Some(NodeType::Element { .. }) if !dom.is_shadow_root(child) => empty = false,
             _ => {}
         }
     }
@@ -219,7 +219,7 @@ fn place_children(dom: &Dom, parent: NodeId, features: &AttrRecalcFeatures, prin
         *print = mix(mix(*print, behind.min(reach)), of_type);
     };
     for &child in dom.nodes[parent].children.iter().rev() {
-        if child >= dom.nodes.len() || dom.nodes[child].parent != Some(parent) || dom.tag(child).is_none() {
+        if child >= dom.nodes.len() || dom.nodes[child].parent != Some(parent) || !dom.counts_as_child(child) {
             continue;
         }
         let mut of_type = 0;

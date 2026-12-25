@@ -93,7 +93,7 @@ impl<'a> SelectorContext<'a> {
                 let mut previous = usize::MAX;
                 let mut index = 0;
                 for &child in &node.children {
-                    if dom.nodes[child].parent == Some(parent) && dom.tag(child).is_some() {
+                    if dom.nodes[child].parent == Some(parent) && dom.counts_as_child(child) {
                         index += 1;
                         positions[child] = ElementPosition {
                             previous,
@@ -484,7 +484,7 @@ fn preceding_element_sibling(dom: &Dom, node_id: NodeId) -> Option<NodeId> {
     let pos = children.iter().position(|&c| c == node_id)?;
     // Walk backwards from pos-1 to find first element
     for i in (0..pos).rev() {
-        if matches!(dom.nodes[children[i]].node_type, NodeType::Element { .. }) {
+        if dom.counts_as_child(children[i]) {
             return Some(children[i]);
         }
     }
@@ -650,7 +650,7 @@ fn pseudo_class_matches(
                 let children = &dom.nodes[pid].children;
                 children
                     .iter()
-                    .find(|&&c| matches!(dom.nodes[c].node_type, NodeType::Element { .. }))
+                    .find(|&&c| dom.counts_as_child(c))
                     == Some(&node_id)
             } else {
                 false
@@ -662,7 +662,7 @@ fn pseudo_class_matches(
                 children
                     .iter()
                     .rev()
-                    .find(|&&c| matches!(dom.nodes[c].node_type, NodeType::Element { .. }))
+                    .find(|&&c| dom.counts_as_child(c))
                     == Some(&node_id)
             } else {
                 false
@@ -921,7 +921,7 @@ fn relative_matches(
         match axis {
             Child | Descendant => {
                 for &child in &dom.nodes[node].children {
-                    if dom.tag(child).is_some() && candidate(child) {
+                    if dom.counts_as_child(child) && candidate(child) {
                         return true;
                     }
                 }
@@ -929,7 +929,7 @@ fn relative_matches(
             AdjacentSibling | GeneralSibling => {
                 let Some(parent) = dom.nodes[node].parent else { continue };
                 for &sibling in dom.nodes[parent].children.iter().skip_while(|&&n| n != node).skip(1) {
-                    if dom.tag(sibling).is_none() {
+                    if !dom.counts_as_child(sibling) {
                         continue;
                     }
                     if candidate(sibling) {
@@ -1094,7 +1094,7 @@ fn sibling_place(dom: &Dom, id: NodeId, from_end: bool, of_type: bool) -> Option
     let children = &dom.nodes[dom.nodes[id].parent?].children;
     let mut place = 0;
     let mut reached = |&&child: &&NodeId| {
-        place += (dom.tag(child).is_some() && (!of_type || same_type(dom, child, id))) as u32;
+        place += (dom.counts_as_child(child) && (!of_type || same_type(dom, child, id))) as u32;
         child == id
     };
     let found = if from_end { children.iter().rev().find(&mut reached) } else { children.iter().find(&mut reached) };

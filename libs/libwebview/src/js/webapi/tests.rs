@@ -497,3 +497,33 @@ fn abort_controllers_have_their_members_on_the_prototype() {
         console.log('signal' in P, 'abort' in P, Object.keys(a).length, one, a.signal.aborted, a.signal.reason, n, bad, o.signal.aborted)"),
         "true true 0 true true why 1 TypeError true");
 }
+
+#[test]
+fn a_shadow_tree_is_no_child_for_selectors() {
+    // Enough nodes for the numbered positions, too.
+    for filler in [0, 40] {
+        let script = alloc::format!("for (let i = 0; i < {filler}; i++) document.body.append(document.createElement('i'));") + r##"
+            const style = document.createElement('style');
+            style.textContent = `x-a > :last-child { margin-right: 16px } x-a > :nth-last-child(2) { margin-left: 5px }
+                x-a > b:only-child { margin-top: 3px } x-a > s:last-of-type { margin-bottom: 2px }
+                x-a:empty { margin-top: 7px } x-a:has(> :only-child) { margin-top: 8px } x-a > u + s { padding-top: 4px }`;
+            document.head.append(style);
+            const host = document.createElement('x-a');
+            document.body.append(host);
+            const look = (...nodes) => nodes.map(n => { const c = getComputedStyle(n);
+                return [c.marginTop, c.marginRight, c.marginBottom, c.marginLeft, c.paddingTop].map(parseFloat).join('') }).join(' ');
+            const out = [];
+            const children = ['b', 's', 'u'].map(name => document.createElement(name));
+            host.append(children[0]);
+            host.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';
+            out.push(look(host, children[0]));
+            host.append(children[1]);
+            out.push(look(host, children[0], children[1]));
+            children[1].before(children[2]);
+            out.push(look(...children));
+            children.forEach(child => child.remove());
+            out.push(look(host));
+            console.log(out.join(' | '));"##;
+        assert_eq!(run(&script), "80000 316000 | 00000 00050 016200 | 00000 016204 00050 | 70000");
+    }
+}
