@@ -206,7 +206,7 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_CONDITION, MSI_BLOCK = 65536 };
 IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
 #include "msi_signature.h"
 
@@ -349,6 +349,10 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = action == 1 && deferred_request(out[0], in[1], &source);
             continue;
         }
+        if (status == MSI_CONDITION) {
+            ok = action == 1 && condition_request(out[0], in[1], &source, &live);
+            continue;
+        }
         if (status == 0x52564735u) {
             ok = action == 1 && action_request(out[0], in[1], &source, &live);
             continue;
@@ -371,8 +375,17 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     }
     discard(chunk);
     CloseHandle(in[1]);
-    if (!ok)
+    if (!ok) {
+        // Requests have consecutive numbers from REG_QUERY on.
+        char line[] = "[wxe-msi] the transaction ended at request 00\n";
+        const unsigned request = status - REG_QUERY;
+        if (request < 100) {
+            line[43] = (char)('0' + request / 10);
+            line[44] = (char)('0' + request % 10);
+            OutputDebugStringA(line);
+        }
         status = 1601;
+    }
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {

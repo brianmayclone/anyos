@@ -128,7 +128,8 @@ fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
     let n = rows(table, 4, 512)?;
     for i in 0..n {
         let name = *pool.get(word(table, 2 * i)?)?;
-        let (_, ext) = name.rsplit_once('.')?;
+        // Only icons of shortcuts need the extension of their target.
+        let ext = name.rsplit_once('.').map_or("ico", |(_, ext)| ext);
         // Data is an object marker, not a string-pool index. Metadata
         // decoding retains the presence of validated nonempty streams.
         if !key(name)

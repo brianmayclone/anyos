@@ -37,6 +37,57 @@ static unsigned action_row(unsigned db, const Unit *query, const Unit *key, unsi
     return status;
 }
 
+#include "msi_paths.h"
+
+/// An action that asks for a deferred one adds it to the script. It travels to
+/// the worker like a row of the package, with the value of the property of its
+/// name, which becomes CustomActionData. NO_MORE: not a deferred action.
+static unsigned schedule_action(unsigned session, const Unit *name) {
+    unsigned db = MsiGetActiveDatabase(session), row = 0, count = 0;
+    if (!db)
+        return NO_MORE;
+    unsigned status = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
+    const unsigned kind = status ? 0 : (unsigned)MsiRecordGetInteger(row, 2);
+    const int plain = !status && (MsiRecordGetFieldCount(row) < 5 || MsiRecordIsNull(row, 5));
+    MsiCloseHandle(row);
+    MsiCloseHandle(db);
+    if (!(kind & 1024))
+        return NO_MORE;
+    if (!plain)
+        return NOT_SUPPORTED;
+    enum { HEAD = 160, MAX_DATA = 32767 - HEAD };
+    Unit key[] = {ROW_MARK, 'S', 'c', 'r', 'i', 'p', 't', ROW_MARK, 0, 0, 0, 0, 0};
+    Unit *text = allocate((HEAD + MAX_DATA + 1) * sizeof(Unit));
+    if (!text)
+        return NO_MEMORY;
+    lock_slots();
+    struct Slot *slot = lookup(session, SESSION);
+    if (!slot || slot->session->script_mode) {
+        discard(text);
+        return finish(slot ? NOT_SUPPORTED : BAD_HANDLE);
+    }
+    for (struct Override *p = slot->session->props->changes; p; p = p->next)
+        count += p->text[0] == ROW_MARK && p->text[1] == 'S';
+    finish(0);
+    for (unsigned i = 0, unit = 1000; i < 4; ++i, unit /= 10)
+        key[8 + i] = (Unit)('0' + count / unit % 10);
+    unsigned at = 0;
+    while (name[at] && at < 128) {
+        text[at] = name[at];
+        ++at;
+    }
+    text[at++] = 31;
+    for (unsigned unit = 10000; unit; unit /= 10)
+        text[at++] = (Unit)('0' + kind / unit % 10);
+    text[at++] = 31;
+    unsigned n = MAX_DATA;
+    status = count > 9999 ? NO_MEMORY : MsiGetPropertyW(session, name, text + at, &n);
+    if (!status)
+        status = store_change(session, SESSION, key, text);
+    discard(text);
+    return status;
+}
+
 static unsigned action_path(Unit *path) {
     // The package cannot control the staging path. Require a fresh name and
     // exclusive creation, and keep the writer open without delete/write sharing.
@@ -124,12 +175,6 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
         return BAD_PLATFORM;
 #else
     if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
-        // The PE32 helper has no restricted deferred-session protocol.
-        lock_slots();
-        struct Slot *slot = lookup(session, SESSION);
-        unsigned blocked = !slot || slot->session->script_mode;
-        finish(0);
-        if (blocked) return BAD_PLATFORM;
         *hosted = 1;
         return run_host32(session, entry, image, size);
     }
@@ -325,8 +370,29 @@ static unsigned run_property_action(unsigned session, unsigned row) {
     return status;
 }
 
+// Setup programs rarely tell which action has failed.
+static void action_note(const Unit *name, unsigned status) {
+    char line[200];
+    unsigned n = 0;
+    for (const char *text = "[wxe-msi] action "; *text; ++text)
+        line[n++] = *text;
+    for (unsigned i = 0; name && name[i] && i < 128; ++i)
+        line[n++] = name[i] < 127 ? (char)name[i] : '?';
+    for (const char *text = " failed: "; *text; ++text)
+        line[n++] = *text;
+    for (unsigned unit = 1000000000; unit; unit /= 10)
+        if (status >= unit || unit == 1)
+            line[n++] = (char)('0' + status / unit % 10);
+    line[n++] = '\n';
+    line[n] = 0;
+    OutputDebugStringA(line);
+}
+
 unsigned API MsiDoActionW(unsigned session, const Unit *name) {
-    return dispatch_action(session, name, 0);
+    const unsigned status = dispatch_action(session, name, 0);
+    if (status)
+        action_note(name, status);
+    return status;
 }
 
 // Some packages declare optional tables without storing any rows. Check
@@ -439,6 +505,11 @@ static unsigned validate_ui_action(unsigned session, unsigned db, struct Databas
 static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kind) {
     if (!name || !*name)
         return NOT_SUPPORTED;
+    if (!kind) {
+        const unsigned scheduled = schedule_action(session, name);
+        if (scheduled != NO_MORE)
+            return scheduled;
+    }
     lock_slots();
     struct Slot *slot = lookup(session, SESSION);
     if (!slot || slot->action_running || (slot->session->script_mode != 0) != (kind != 0))
@@ -480,6 +551,10 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
             break;
         case 1 | 0x40: // Continue, whatever the DLL reports
             run_dll_action(session, state, db, row, type);
+            break;
+        case 19: // The condition for ending the installation holds.
+            OutputDebugStringA("[wxe-msi] the package ends the installation with a message\n");
+            result = ACTION_FAILED;
             break;
         case 51:
             result = run_property_action(session, row);

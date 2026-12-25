@@ -92,6 +92,8 @@ static unsigned substitute_fields(struct Message *m, unsigned record, const Unit
     return 0;
 }
 
+static unsigned append_place(struct Message *, unsigned, const Unit *);
+
 static unsigned append_property(struct Message *m, unsigned session, const Unit *key) {
     if (*key == '%' && key[1]) {
         unsigned need = GetEnvironmentVariableW(key + 1, NULL, 0);
@@ -105,9 +107,10 @@ static unsigned append_property(struct Message *m, unsigned session, const Unit 
         m->len += n;
         return 0;
     }
-    // Before CostFinalize, file and component paths have no value.
-    if (!session || !*key || *key == '#' || *key == '$' || *key == '!')
+    if (!session || !*key)
         return 0;
+    if (*key == '#' || *key == '$' || *key == '!')
+        return append_place(m, session, key);
     unsigned n = 0;
     unsigned result = MsiGetPropertyW(session, key, NULL, &n);
     if (result || !n)
@@ -197,6 +200,24 @@ unsigned API MsiFormatRecordW(unsigned session, unsigned record, Unit *out, unsi
     return result;
 }
 
+// What the actions of a package report belongs to the installation log. Errors,
+// warnings and notes also go to the system log, where they explain a failure.
+IMPORT void OutputDebugStringA(const char *);
+static void message_note(unsigned category, const Unit *text) {
+    char line[320];
+    unsigned n = 0;
+    if (category > 2 && category != 4)
+        return;
+    for (const char *prefix = "[msi] "; *prefix; ++prefix)
+        line[n++] = *prefix;
+    for (; *text && n < sizeof line - 2; ++text)
+        if (*text != '\n' && *text != '\r')
+            line[n++] = *text >= 32 && *text < 127 ? (char)*text : '?';
+    line[n++] = '\n';
+    line[n] = 0;
+    OutputDebugStringA(line);
+}
+
 int API MsiProcessMessage(unsigned session, unsigned kind, unsigned record) {
     unsigned category = kind >> 24;
     if (!session || category >= 32)
@@ -243,7 +264,8 @@ int API MsiProcessMessage(unsigned session, unsigned kind, unsigned record) {
         discard(encoded);
     } else if (handler) {
         response = handler(context, kind, text);
-    }
+    } else
+        message_note(category, text);
     discard(message.text);
     return response;
 }

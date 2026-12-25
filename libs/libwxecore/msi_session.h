@@ -27,6 +27,17 @@ struct PropertyMap {
     struct Override *changes, *directories;
     Unit *source_file;
 };
+// Package-local cost accounting. String pool IDs are shared across the
+// Component, Feature and File streams of a decoded database.
+struct CostEntry {
+    uint64_t bytes;
+    unsigned directory, level, condition, selected;
+    int feature;
+};
+struct CostPlan {
+    unsigned count, files_ready, finished;
+    struct CostEntry entries[];
+};
 struct Session {
     struct PropertyMap *props;
     struct ActionModule *modules;

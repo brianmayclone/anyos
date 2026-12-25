@@ -23,6 +23,7 @@ mod selfreg;
 mod sequence;
 mod shortcut;
 mod signature;
+mod tables;
 mod type_libraries;
 pub mod stream;
 pub use sequence::Preview;
@@ -555,6 +556,9 @@ const TRANSITIVE: usize = 64;
 /// belongs to somebody else, whether or not this is set.
 const NEVER_OVERWRITE: usize = 128;
 const WIN64: usize = 256;
+/// Registry reflection, components of superseded patches and components shared
+/// among patches: without an effect on a product that has no patches.
+const PATCHES_ONLY: usize = 512 | 1024 | 2048;
 type ComponentPaths<'a> = BTreeMap<&'a str, (String, &'a str, bool, usize)>;
 
 /// Resolve each component into a single new application tree.
@@ -636,7 +640,7 @@ fn targets<'a>(
         // during fresh costing and verified again on receipt replay.
         if id != costed_id
             || id.is_empty()
-            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | NEVER_OVERWRITE | WIN64) != 0)
+            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | NEVER_OVERWRITE | WIN64 | PATCHES_ONLY) != 0)
         {
             return None;
         }
@@ -770,6 +774,7 @@ fn plan_with<T: Content>(
             && !(key == "!SelfReg" && options.registry && options.deferred)
             && !(key == "!Upgrade" && options.unrelated)
             && !(key == "!Binary" && (options.immediate || options.deferred))
+            && !(options.deferred && tables::custom(key) && !native_image::table(key))
             && !matches!(
                 key.as_str(),
                 "!_Columns"
@@ -809,6 +814,7 @@ fn plan_with<T: Content>(
                     | "!Error"
                     | "!RegLocator"
                     | "!DrLocator"
+                    | "!CompLocator"
                     | "!Signature"
                     | "!AppSearch"
                     | "!File"
@@ -894,6 +900,14 @@ fn plan_with<T: Content>(
             "LaunchConditions" | "FindRelatedProducts" | "CCPSearch" | "RMCCPSearch" | "IsolateComponents") {
             continue;
         }
+        // Without rows there is no earlier product to look for.
+        if matches!(step.name, "CCPSearch" | "RMCCPSearch")
+            && !custom_action
+            && !finalized
+            && db.get("!CCPSearch").is_none_or(|t| t.is_empty())
+        {
+            continue;
+        }
         // Removal keeps its own rollback data and never honours this switch.
         if matches!(step.name, "DisableRollback" | "CCPSearch" | "RMCCPSearch")
             && !custom_action
@@ -954,6 +968,8 @@ fn plan_with<T: Content>(
             // The source is already opened and validated. Only one
             // transaction boundary is supported, after file installation.
             "ResolveSource" if !finalized => {}
+            // The table allowlist excludes rows of the IsolatedComponent table.
+            "IsolateComponents" if !finalized => {}
             "InstallExecute" if after => {}
             // No actionable rows remain after resource costing and the table
             // allowlist above.
@@ -997,6 +1013,7 @@ fn plan_with<T: Content>(
         replay.immediate = options.immediate;
         replay.cost_action = options.cost_action.clone();
         replay.script_actions = options.script_actions.clone();
+        replay.scheduled = options.scheduled.clone();
         replay.rows = options.rows.clone();
         replay.registry = options.registry;
         replay.deferred = options.deferred;

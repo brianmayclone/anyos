@@ -7,6 +7,8 @@ use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 pub(super) const DIRECTORY: u32 = 0x20;
 const FILE_PARENT: u32 = 0x21;
 const FILE: u32 = 0x22;
+/// A component of an installed product, looked up in the packages.
+pub(super) const COMPONENT: u32 = 0x23;
 
 #[derive(Default, Clone)]
 pub(super) struct Search {
@@ -158,6 +160,19 @@ pub(super) fn query(
             return Err(1620);
         }
     }
+    let located = db.get("!CompLocator").map(Vec::as_slice).unwrap_or_default();
+    let n = located.len() / 6;
+    if n > 1024 || located.len() != 6 * n {
+        return Err(1620);
+    }
+    let mut components = BTreeMap::new();
+    for i in 0..n {
+        let id = text(located, 2 * i)?;
+        let component = text(located, 2 * (n + i))?;
+        if !identifier(id) || !super::product_code(component) || components.insert(id, component).is_some() {
+            return Err(1620);
+        }
+    }
     let mut remaining = 1024 * 1024usize;
     for i in 0..rows {
         let prop = text(table, 2 * i)?;
@@ -177,7 +192,14 @@ pub(super) fn query(
             result.unsupported += 1;
             continue;
         }
-        let found = if let Some(name) = signatures.get(id) {
+        let found = if let Some(component) = components.get(id) {
+            // Nothing tells the path of a component that is there.
+            if read(COMPONENT, component, "")?.is_some() {
+                result.unsupported += 1;
+                continue;
+            }
+            None
+        } else if let Some(name) = signatures.get(id) {
             // Support only a plain file below a concrete parent directory.
             // Never ignore bounds such as version, size or language.
             let file = (|| {

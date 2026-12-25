@@ -267,8 +267,18 @@ void mainCRTStartup(void) {
         }
         if (status != 259 || count < 2) ExitProcess(97);
     }
+    // Texts sort by their number in the string table: any fixed order, but all rows.
     if (MsiCloseHandle(v) ||
-        !MsiDatabaseOpenViewW(db, L"SELECT * FROM InstallExecuteSequence ORDER BY Action", &v) ||
+        MsiDatabaseOpenViewW(db, L"SELECT Sequence, Action FROM InstallExecuteSequence ORDER BY Action", &v) ||
+        MsiViewExecute(v, 0))
+        ExitProcess(98);
+    unsigned sorted = 0, entry;
+    while (!MsiViewFetch(v, &entry)) {
+        ++sorted;
+        MsiCloseHandle(entry);
+    }
+    if (sorted < 2 || MsiCloseHandle(v) ||
+        !MsiDatabaseOpenViewW(db, L"SELECT * FROM InstallExecuteSequence ORDER BY Nothing", &v) ||
         !MsiDatabaseOpenViewW(db, L"SELECT * FROM InstallExecuteSequence ORDER BY Sequence DESC", &v))
         ExitProcess(98);
 #endif
@@ -284,6 +294,10 @@ void mainCRTStartup(void) {
           L"SELECT `Feature`.`Feature`, `FeatureComponents`.`Feature_` FROM "
           L"`FeatureComponents`, `Feature` WHERE `Feature`.`Feature`=`FeatureComponents`.`Feature_`",
           LINKS, 4);
+    check(db,
+          L"SELECT `Feature_`, `Component_` FROM `FeatureComponents`, `Feature` "
+          L"WHERE `Feature`=`Feature_` ORDER BY `Feature`, `Component_`",
+          LINKS, 5);
     if (!MsiDatabaseOpenViewW(db, L"SELECT A.x FROM Feature, FeatureComponents "
                                    L"WHERE Feature.Feature=FeatureComponents.Feature_", &v) || v ||
         !MsiDatabaseOpenViewW(db, L"SELECT Feature.Title FROM Feature, FeatureComponents "

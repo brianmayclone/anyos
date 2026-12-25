@@ -326,14 +326,45 @@ pub(super) fn after_commit<'a>(db: &'a Streams) -> Option<Vec<&'a str>> {
     (names.len() <= 128).then_some(names)
 }
 
-/// Live steps up to the last immediate DLL action of the script generation,
-/// without those in `done`, and the names of these actions. Everything in
-/// between has to be known to change nothing yet.
+/// A step of the live session. The session itself has to evaluate a condition
+/// that depends on what an earlier DLL action has done.
+#[derive(Debug, PartialEq)]
+pub(super) struct Live<'a> {
+    pub name: &'a str,
+    pub condition: Option<&'a str>,
+}
+
+/// Standard actions that only add operations to the script. Nothing of it
+/// happens before the script runs. The planner checks their conditions.
+fn writes_script(name: &str) -> bool {
+    matches!(
+        name,
+        "ProcessComponents" | "UnpublishComponents" | "MsiUnpublishAssemblies" | "UnpublishFeatures"
+            | "StopServices" | "DeleteServices" | "UnregisterComPlus" | "SelfUnregModules"
+            | "UnregisterTypeLibraries" | "RemoveODBC" | "UnregisterFonts" | "RemoveRegistryValues"
+            | "UnregisterClassInfo" | "UnregisterExtensionInfo" | "UnregisterProgIdInfo"
+            | "UnregisterMIMEInfo" | "RemoveIniValues" | "RemoveShortcuts" | "RemoveEnvironmentStrings"
+            | "RemoveDuplicateFiles" | "RemoveFiles" | "RemoveFolders" | "CreateFolders" | "MoveFiles"
+            | "InstallFiles" | "PatchFiles" | "DuplicateFiles" | "BindImage" | "CreateShortcuts"
+            | "RegisterClassInfo" | "RegisterExtensionInfo" | "RegisterProgIdInfo" | "RegisterMIMEInfo"
+            | "WriteRegistryValues" | "WriteIniValues" | "WriteEnvironmentStrings" | "RegisterFonts"
+            | "InstallODBC" | "RegisterTypeLibraries" | "SelfRegModules" | "RegisterComPlus"
+            | "InstallServices" | "MsiConfigureServices" | "StartServices" | "RegisterUser"
+            | "RegisterProduct" | "PublishComponents" | "MsiPublishAssemblies" | "PublishFeatures"
+            | "PublishProduct"
+    )
+}
+
+/// Live steps up to the last immediate DLL action before the script runs,
+/// without those in `done`, and the names of the actions among them that the
+/// session decides about. Everything in between has to be known to change
+/// nothing yet.
 pub(super) fn before_files<'a>(
     db: &'a Streams,
+    options: &super::options::Options,
     done: &[&str],
     fresh: impl FnOnce(&str) -> Option<bool>,
-) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+) -> Option<(Vec<Live<'a>>, Vec<&'a str>)> {
     let none = Some((Vec::new(), Vec::new()));
     let Some(table) = db.get("!CustomAction") else {
         return none;
@@ -343,63 +374,88 @@ pub(super) fn before_files<'a>(
     let steps = ordered_steps(db, &pool)?;
     let count = actions.len();
     let field = |row, col| pool.get(word(table, 2 * (col * count + row))?).copied();
-    let Some(start) = steps.iter().position(|s| s.name == "InstallInitialize" && s.order > 0) else {
+    let at = |name| steps.iter().position(|s| s.name == name && s.order > 0);
+    let Some(start) = at("CostFinalize").or_else(|| at("InstallInitialize")) else {
         return none;
     };
-    // The first standard action after the start of the script that writes.
+    // The script runs at the first of these actions.
     let end = steps[start..]
         .iter()
-        .position(|s| {
-            matches!(s.name, "ProcessComponents" | "CreateFolders" | "InstallFiles"
-                | "RemoveFiles" | "RemoveRegistryValues" | "WriteRegistryValues")
-        })
+        .position(|s| matches!(s.name, "InstallExecute" | "InstallExecuteAgain" | "InstallFinalize"))
         .map_or(steps.len(), |i| start + i);
-    let active = |s: &super::sequence::Step| super::sequence::first_condition(db, &pool, s.condition);
     let is_dll = |s: &super::sequence::Step| {
-        matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
+        matches!(actions.get(s.name), Some((1 | 65 | 193 | 257, 0, _)))
             && !super::lifecycle::hook(s.name)
             && !super::native_image::action(s.name)
     };
-    let names: Vec<&str> = steps[start..end]
+    let known = |s: &super::sequence::Step| super::sequence::first_condition(db, &pool, s.condition);
+    let Some(last) = steps[..end]
         .iter()
-        .filter(|s| is_dll(s) && active(s) == Some(true))
-        .map(|s| s.name)
-        .collect();
-    let Some(last) = steps[..end].iter().rposition(|s| names.contains(&s.name)) else {
+        .enumerate()
+        .rposition(|(i, s)| i >= start && is_dll(s) && known(s) == Some(true))
+    else {
         return none;
     };
     if !fresh(product_code(db, &pool)?)? {
         return None;
     }
     let empty = |key: &str| db.get(key).is_none_or(|t| t.is_empty());
-    let mut plan = Vec::new();
+    let (mut plan, mut names) = (Vec::new(), Vec::new());
+    // Whether a DLL action may have changed any property.
+    let mut touched = steps[..start].iter().any(|s| is_dll(s) && done.contains(&s.name));
     for (i, step) in steps[..=last].iter().enumerate() {
-        if step.order <= 0 || active(step) == Some(false) {
+        if step.order <= 0 || super::native_image::action(step.name) {
             continue;
         }
-        if active(step).is_none() {
-            return None;
+        let action = actions.get(step.name);
+        if action.is_none() && writes_script(step.name) {
+            continue;
+        }
+        let active = known(step).or_else(|| {
+            (!touched).then(|| super::sequence::given_condition(db, &pool, options, step.condition))?
+        });
+        if active == Some(false) {
+            continue;
         }
         for other in steps[i + 1..].iter().take_while(|s| s.order == step.order) {
-            if active(other) != Some(false) && !independent(&pool, table, &actions, step, other)? {
+            let standard = action.is_none() && !actions.contains_key(other.name);
+            if !standard
+                && known(other) != Some(false)
+                && !independent(&pool, table, &actions, step, other)?
+            {
                 return None;
             }
         }
         if done.contains(&step.name) {
             continue;
         }
-        match (step.name, actions.get(step.name)) {
-            (_, Some((51, 0, _))) => plan.push(step.name),
-            (_, Some(&(35, 0, row))) if unused_directory(db, &pool, field(row, 2)?)? => (),
-            (_, Some(&(1 | 193 | 257, 0, row))) => {
-                validate_dll(db, &pool, table, count, row)?;
-                plan.push(step.name);
+        let live = Live { name: step.name, condition: active.is_none().then_some(step.condition) };
+        match (step.name, action) {
+            // The planner adds deferred actions to the script.
+            (_, Some(&(kind, 0, _))) if kind & 1024 != 0 => (),
+            (_, Some(&(19, 0, _))) if i < start => (),
+            (_, Some(&(19, 0, _))) => {
+                names.push(step.name);
+                plan.push(live);
             }
+            // The planner needs to know the value of an assignment.
+            (_, Some(_)) if active.is_none() && !is_dll(step) => return None,
+            (_, Some((51, 0, _))) => plan.push(live),
+            (_, Some(&(35, 0, row))) if unused_directory(db, &pool, field(row, 2)?)? => (),
+            (_, Some(&(1 | 65 | 193 | 257, 0, row))) => {
+                validate_dll(db, &pool, table, count, row)?;
+                if i >= start {
+                    names.push(step.name);
+                }
+                touched = true;
+                plan.push(live);
+            }
+            _ if active.is_none() => return None,
             (
                 "AppSearch" | "LaunchConditions" | "ValidateProductID" | "CostInitialize"
                 | "FileCost" | "CostFinalize",
                 None,
-            ) => plan.push(step.name),
+            ) => plan.push(live),
             ("IsolateComponents", None) if empty("!IsolatedComponent") => (),
             ("CCPSearch" | "RMCCPSearch", None) if empty("!CCPSearch") => (),
             ("SetODBCFolders", None) if empty("!ODBCDriver") => (),
@@ -488,13 +544,14 @@ fn independent(
 
 #[cfg(test)]
 pub(super) fn early(db: &Streams) -> Option<Vec<&str>> {
-    early_for(db, |_| None)
+    early_for(db, &Default::default(), |_| None)
 }
 
-pub(super) fn early_for(
-    db: &Streams,
+pub(super) fn early_for<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
     fresh: impl FnOnce(&str) -> Option<bool>,
-) -> Option<Vec<&str>> {
+) -> Option<Vec<&'a str>> {
     let Some(table) = db.get("!CustomAction") else {
         return Some(Vec::new());
     };
@@ -510,7 +567,7 @@ pub(super) fn early_for(
             s.order > 0
                 && matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
                 // Actions for maintenance do not extend the prefix.
-                && super::sequence::first_condition(db, &pool, s.condition) != Some(false)
+                && super::sequence::given_condition(db, &pool, options, s.condition) != Some(false)
         })
     else {
         return Some(Vec::new());
@@ -647,12 +704,16 @@ mod tests {
             ])
         };
         let db = sample("Set");
-        let expected = (vec!["Set", "Run"], vec!["Run"]);
-        assert_eq!(before_files(&db, &[], |_| Some(true)), Some(expected));
-        assert_eq!(before_files(&db, &["Set"], |_| Some(true)).unwrap().0, ["Run"]);
-        assert!(before_files(&db, &[], |_| Some(false)).is_none());
+        let options = Default::default();
+        let live = |name| Live { name, condition: None };
+        // The files of "After" are not there before the script runs either.
+        let expected = (vec![live("Set"), live("Run"), live("After")], vec!["Run", "After"]);
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some(expected));
+        let rest = before_files(&db, &options, &["Set"], |_| Some(true)).unwrap().0;
+        assert_eq!(rest, [live("Run"), live("After")]);
+        assert!(before_files(&db, &options, &[], |_| Some(false)).is_none());
         // An unknown step in front of the action could change something.
-        assert!(before_files(&sample("Unknown"), &[], |_| Some(true)).is_none());
+        assert!(before_files(&sample("Unknown"), &options, &[], |_| Some(true)).is_none());
     }
 
     #[test]
@@ -796,7 +857,7 @@ mod tests {
                 Some("ISCleanUpSuspend"),
             ]
         );
-        let prefix = early_for(&db, |_| Some(true)).unwrap();
+        let prefix = early_for(&db, &Default::default(), |_| Some(true)).unwrap();
         assert!(prefix.contains(&"ISMsiServerStartup"));
         assert!(!prefix.iter().any(|a| a.starts_with("ISCleanUp")));
         assert_eq!(
@@ -955,17 +1016,17 @@ mod tests {
             words(&[2, 1, 3, 7, 0, 0, 0x8002, 0x8001, 0x8003]),
         );
         // A later condition must be settled before dispatching the server.
-        assert!(early_for(&db, |_| None).is_none());
-        assert!(early_for(&db, |_| Some(false)).is_none());
+        assert!(early_for(&db, &Default::default(), |_| None).is_none());
+        assert!(early_for(&db, &Default::default(), |_| Some(false)).is_none());
         assert_eq!(
-            early_for(&db, |id| Some(id == code)).unwrap(),
+            early_for(&db, &Default::default(), |id| Some(id == code)).unwrap(),
             ["First", "Second"]
         );
         db.get_mut("!CustomAction").unwrap()[10] = 2;
-        assert!(early_for(&db, |_| Some(true)).is_none());
+        assert!(early_for(&db, &Default::default(), |_| Some(true)).is_none());
         db.get_mut("!CustomAction").unwrap()[10] = 1;
         // Async without Continue requires waiting for a return code.
         db.get_mut("!CustomAction").unwrap()[4] = 0x81;
-        assert!(early_for(&db, |_| Some(true)).is_none());
+        assert!(early_for(&db, &Default::default(), |_| Some(true)).is_none());
     }
 }

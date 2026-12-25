@@ -11,8 +11,11 @@ pub(super) struct Options {
     pub registry: bool,
     pub immediate: bool,
     pub cost_action: Option<String>,
-    /// DLL actions between InstallInitialize and the first change, already run.
+    /// DLL actions between CostFinalize and the start of the script that the
+    /// live session has already run or passed over.
     pub script_actions: Vec<String>,
+    /// What these actions have added to the script themselves.
+    pub scheduled: Vec<super::deferred::Scheduled>,
     pub deferred: bool,
     pub replay: bool,
     pub empty_native_schedule: bool,

@@ -2,6 +2,8 @@
 // The worker sends action names and data only. Resolve every action from the original
 // package in the caller, with the caller's Windows identity and registry.
 unsigned API MsiDoActionW(unsigned, const Unit *);
+static void action_note(const Unit *, unsigned);
+int API MsiEvaluateConditionW(unsigned, const Unit *);
 static unsigned dispatch_action(unsigned, const Unit *, unsigned);
 static unsigned action_row(unsigned, const Unit *, const Unit *, unsigned *);
 #include "msi_program.h"
@@ -143,6 +145,8 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSo
             finish(0);
             unsigned previous = enter_execution_temp();
             reply[0] = dispatch_action(session, name, kind);
+            if (reply[0])
+                action_note(name, reply[0]);
             leave_execution_temp(previous);
             lock_slots();
             slot = lookup(session, SESSION);
@@ -179,4 +183,24 @@ static int action_request(unsigned read_fd, unsigned write_fd, struct ActionSour
              send_bytes(write_fd, (const Byte *)props.text, reply[1] * 2);
     discard(props.text);
     return ok;
+}
+
+// A condition in the middle of the sequence. Like an action, the first one
+// brings the properties of the command line along.
+static int condition_request(unsigned read_fd, unsigned write_fd, struct ActionSource *source,
+                             unsigned *session) {
+    unsigned header[2];
+    if (!read_bytes(read_fd, header, sizeof header) || header[0] > 1024 || header[1] > LIMIT / 2 ||
+        (*session && header[1]))
+        return 0;
+    Unit *text = allocate((header[0] + 1) * sizeof(Unit));
+    if (!text || !read_bytes(read_fd, text, 2 * header[0]) ||
+        (!*session && (action_session(source, session) || receive_changes(*session, read_fd, header[1], 0)))) {
+        discard(text);
+        return 0;
+    }
+    text[header[0]] = 0;
+    unsigned result = (unsigned)MsiEvaluateConditionW(*session, text);
+    discard(text);
+    return send_bytes(write_fd, (const Byte *)&result, sizeof result);
 }

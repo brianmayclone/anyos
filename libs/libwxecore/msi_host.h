@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
 // A PE32 action runs under the same caller in a separate WXE process.
 // Only package bytes, a single export name, and bounded property data are
-// sent. Wire fields never contain pointers, native paths or commands.
+// sent. Wire fields never contain pointers, native paths or commands. The
+// child reads a large package from the open file of its parent instead, which
+// waits and always sets the position before it reads.
+enum { HOST_MODE = 63, HOST_FILE = 64, PACKAGE_STREAM = 2, MAX_PLACES = 4 * LIMIT };
+// Sizes of what follows: package, name of the function, property changes,
+// resolved folders and entries of the cost plan. All of it comes from the same
+// version of this library, so a plan has the same layout on both sides.
+struct HostHeader {
+    unsigned package, entry, changes, mode, places, plan;
+};
 struct PropertyBlock {
     Unit *text;
     unsigned units, revision;
@@ -25,11 +34,8 @@ static unsigned snapshot_changes(unsigned h, struct PropertyBlock *block) {
     return finish(0);
 }
 
-// Decode a whole response before exchanging the list. A concurrently
-// modified parent session must never be overwritten by a stale snapshot.
-static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigned revision) {
-    if (units > LIMIT / 2)
-        return INVALID;
+// Decode a list of names and values, each with a terminating zero.
+static unsigned read_list(unsigned fd, unsigned units, struct Override **out) {
     Unit *text = allocate((units + 1) * sizeof(Unit));
     if (!text)
         return NO_MEMORY;
@@ -64,6 +70,21 @@ static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigne
         head = node;
     }
     discard(text);
+    if (error) {
+        free_overrides(head);
+        head = NULL;
+    }
+    *out = head;
+    return error;
+}
+
+// Decode a whole response before exchanging the list. A concurrently
+// modified parent session must never be overwritten by a stale snapshot.
+static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigned revision) {
+    if (units > LIMIT / 2)
+        return INVALID;
+    struct Override *head = NULL;
+    unsigned error = read_list(fd, units, &head);
     if (!error) {
         lock_slots();
         struct Slot *slot = lookup(h, SESSION);
@@ -78,11 +99,7 @@ static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigne
         }
         finish(0);
     }
-    while (head) {
-        struct Override *next = head->next;
-        discard(head);
-        head = next;
-    }
+    free_overrides(head);
     return error;
 }
 
@@ -90,42 +107,79 @@ static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigne
 IMPORT unsigned GetModuleHandleA(const char *);
 IMPORT void *GetProcAddress(unsigned, const char *);
 
+// The folders and component states that CostFinalize has settled.
+static unsigned receive_costs(unsigned session, unsigned fd, unsigned places, unsigned entries) {
+    struct Override *directories = NULL;
+    unsigned status = places ? read_list(fd, places, &directories) : 0;
+    if (status)
+        return status;
+    lock_slots();
+    struct Slot *slot = lookup(session, SESSION);
+    const unsigned size = entries * sizeof(struct CostEntry);
+    if (entries && entries != slot->db->pool.n / 4)
+        status = INVALID;
+    struct CostPlan *plan = !status && entries ? allocate(sizeof(*plan) + size) : NULL;
+    slot->session->cost = plan;
+    slot->session->props->directories = directories;
+    finish(0);
+    if (entries && !status)
+        status = !plan ? NO_MEMORY : read_bytes(fd, plan, sizeof(*plan) + size) && plan->count == entries ? 0 : 1603;
+    return status;
+}
+
 unsigned API WxeMsiActionHost(void) {
-    unsigned header[3];
-    if (!read_bytes(0, header, sizeof header) || header[0] < 512 || header[0] > 32 * LIMIT ||
-        !header[1] || header[1] > 255 || header[2] > LIMIT / 2)
+    struct HostHeader header;
+    if (!read_bytes(0, &header, sizeof header) || header.package < 512 ||
+        header.package > (header.mode & HOST_FILE ? 1024u : 32u) * LIMIT || !header.entry ||
+        header.entry > 255 || header.changes > LIMIT / 2 || header.places > MAX_PLACES)
         return INVALID;
     char entry[256];
-    if (!read_bytes(0, entry, header[1]))
+    if (!read_bytes(0, entry, header.entry))
         return 1603;
-    entry[header[1]] = 0;
+    entry[header.entry] = 0;
     struct Database *db = allocate(sizeof(*db));
     if (!db)
         return NO_MEMORY;
     db->refs = 1;
-    db->size = header[0];
-    db->bytes = allocate(db->size);
-    if (!db->bytes || !read_bytes(0, db->bytes, db->size)) {
+    db->size = header.package;
+    db->backed = (header.mode & HOST_FILE) != 0;
+    db->file = PACKAGE_STREAM;
+    db->bytes = allocate(db->backed ? 512 : db->size);
+    if (!db->bytes || (db->backed && !SetFilePointerEx(db->file, 0, NULL, 0)) ||
+        !read_bytes(db->backed ? PACKAGE_STREAM : 0, db->bytes, db->backed ? 512 : db->size)) {
         release_db(db);
         return 1603;
     }
     unsigned session = 0;
     unsigned status = open_session(db, &session);
     if (!status)
-        status = receive_changes(session, 0, header[2], 0);
+        status = receive_changes(session, 0, header.changes, 0);
+    if (!status)
+        status = receive_costs(session, 0, header.places, header.plan);
+    const unsigned script = header.mode & HOST_MODE;
+    if (!status && script) {
+        lock_slots();
+        struct Slot *slot = lookup(session, SESSION);
+        if (slot)
+            slot->session->script_mode = script;
+        finish(0);
+    }
+    unsigned invoked = 0;
     if (!status) {
         unsigned module = GetModuleHandleA("Action.dll");
         typedef unsigned(API *Callback)(unsigned);
         Callback action = module ? (Callback)GetProcAddress(module, entry) : NULL;
+        invoked = action != NULL;
         status = action ? call_custom_action(action, session) : 1603;
     }
+    // An action of the script reports its result only.
     struct PropertyBlock result = {0};
-    if (!status)
+    if (!status && !script)
         status = snapshot_changes(session, &result);
     MsiCloseHandle(session);
-    unsigned reply[2] = {status, result.units};
+    unsigned reply[2] = {status, script ? invoked : result.units};
     int sent = send_bytes(1, (const Byte *)reply, sizeof reply) &&
-               (status || send_bytes(1, (const Byte *)result.text, result.units * sizeof(Unit)));
+               (status || script || send_bytes(1, (const Byte *)result.text, result.units * sizeof(Unit)));
     discard(result.text);
     return sent ? 0 : 1603;
 }
@@ -146,10 +200,7 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
         return status;
     // The calling action pins this session until exchange_action returns.
     const struct Database *db = slots[session % SLOTS].db;
-    if (db->backed) {
-        discard(props.text);
-        return NOT_SUPPORTED;
-    }
+    struct Session *state = slots[session % SLOTS].session;
     unsigned n = 0;
     while (entry[n])
         ++n;
@@ -164,25 +215,44 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
         CloseHandle(input[1]);
         return 1603;
     }
-    unsigned streams[3] = {input[0], output[1], output[1]};
+    unsigned streams[3] = {input[0], output[1], db->backed ? (unsigned)db->file : output[1]};
     unsigned tid = 0;
     // Keep parent endpoints close-on-exec. Publish only the child's
     // endpoints for the duration of the ordinary WXE child launch.
-    if (!WxeDescriptor(input[0], 2, 0) && !WxeDescriptor(output[1], 2, 0))
+    if (!WxeDescriptor(input[0], 2, 0) && !WxeDescriptor(output[1], 2, 0) &&
+        (!db->backed || !WxeDescriptor(db->file, 2, 0)))
         tid = WxeSpawnChild(host, NULL, 1, streams);
     CloseHandle(input[0]);
     CloseHandle(output[1]);
-    unsigned header[3] = {db->size, n, props.units};
-    int sent = tid && send_bytes(input[1], (const Byte *)header, sizeof header) &&
+    if (db->backed)
+        WxeDescriptor(db->file, 2, 1);
+    const struct CostPlan *plan = state->cost;
+    struct HostHeader header = {db->size, n, props.units, state->script_mode | (db->backed ? HOST_FILE : 0u),
+                                0, plan ? plan->count : 0};
+    for (struct Override *p = state->props->directories; p; p = p->next)
+        header.places += p->units;
+    int sent = tid && header.places <= MAX_PLACES &&
+               send_bytes(input[1], (const Byte *)&header, sizeof header) &&
                send_bytes(input[1], (const Byte *)entry, n) &&
-               send_bytes(input[1], db->bytes, db->size) &&
+               (db->backed || send_bytes(input[1], db->bytes, db->size)) &&
                send_bytes(input[1], (const Byte *)props.text, props.units * sizeof(Unit));
+    for (struct Override *p = state->props->directories; sent && p; p = p->next)
+        sent = send_bytes(input[1], (const Byte *)p->text, p->units * sizeof(Unit));
+    if (sent && plan)
+        sent = send_bytes(input[1], (const Byte *)plan,
+                          sizeof(*plan) + plan->count * sizeof(struct CostEntry));
     CloseHandle(input[1]);
     discard(props.text);
     unsigned reply[2];
     status = 1603;
-    if (sent && read_bytes(output[0], reply, sizeof reply))
+    const int answered = sent && read_bytes(output[0], reply, sizeof reply);
+    if (answered && state->script_mode) {
+        status = reply[0];
+        state->invoked = reply[1] != 0;
+    } else if (answered)
         status = reply[0] ? reply[0] : receive_changes(session, output[0], reply[1], props.revision);
+    else if (sent)
+        state->invoked = 1; // The action may have run in part.
     CloseHandle(output[0]);
     if (tid) {
         unsigned code = 0, state;

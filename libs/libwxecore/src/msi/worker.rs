@@ -318,6 +318,27 @@ fn immediate_call(name: &str, initial: &[u8]) -> Result<super::options::Options,
     decode_changes(&text)
 }
 
+/// The live session evaluates a condition with what its actions have set.
+fn live_condition(text: &str, initial: &[u8]) -> Result<bool, u32> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let mut request = Vec::new();
+    request.extend_from_slice(&0x5256473eu32.to_le_bytes());
+    request.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    request.extend_from_slice(&((initial.len() / 2) as u32).to_le_bytes());
+    for unit in units {
+        request.extend_from_slice(&unit.to_le_bytes());
+    }
+    send(&request)?;
+    send(initial)?;
+    let mut reply = [0; 4];
+    receive(&mut reply)?;
+    match u32::from_le_bytes(reply) {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(BAD_PACKAGE),
+    }
+}
+
 fn run_early(
     terminal: &mut Terminal,
     db: &super::Streams,
@@ -325,6 +346,7 @@ fn run_early(
     install: bool,
     drive: &str,
 ) -> Result<(), u32> {
+    use super::deferred::Scheduled;
     // Product recovery validates the original fresh-install prefix but
     // returns below without issuing any callbacks. A new execution must
     // establish that the product is absent before a Not Installed action.
@@ -337,14 +359,14 @@ fn run_early(
         options.rows = stored_rows(stored).ok_or(FAILED)?;
     }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
-    let actions = super::schedule::early_for(db, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    let actions = super::schedule::early_for(db, options, |_| Some(true)).ok_or(BAD_PACKAGE)?;
     let mut cost = Vec::new();
     if let Some(last) = actions.last() {
         cost = super::schedule::cost_prefix(db, last, |_| Some(true)).ok_or(BAD_PACKAGE)?;
         options.cost_action = cost.last().map(|name| String::from(*name));
     }
     let done = [&actions[..], &cost[..]].concat();
-    let (late, names) = super::schedule::before_files(db, &done, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    let (late, names) = super::schedule::before_files(db, options, &done, |_| Some(true)).ok_or(BAD_PACKAGE)?;
     let after = super::schedule::after_commit(db).ok_or(BAD_PACKAGE)?;
     if done.is_empty() && late.is_empty() && after.is_empty() {
         // Without an initial session there is no live handle for cleanup.
@@ -377,9 +399,29 @@ fn run_early(
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
     // InstallFinalize. Both generation hooks precede its first file change.
-    for name in done.into_iter().chain(generate).chain(late) {
+    for name in done.into_iter().chain(generate) {
         changes = immediate_call(name, &initial)?;
         initial.clear();
+    }
+    let scheduled = |changes: &super::options::Options| {
+        changes.values.keys().filter(|key| key.starts_with(Scheduled::MARK)).count()
+    };
+    let mut known = scheduled(&changes);
+    for step in late {
+        if let Some(text) = step.condition.filter(|text| !text.trim().is_empty()) {
+            let holds = live_condition(text, &initial)?;
+            initial.clear();
+            if !holds {
+                continue;
+            }
+        }
+        changes = immediate_call(step.name, &initial)?;
+        initial.clear();
+        // The numbers of the marks give their order.
+        for (_, text) in changes.values.iter().filter(|(key, _)| key.starts_with(Scheduled::MARK)).skip(known) {
+            options.scheduled.push(Scheduled::parse(step.name, text).ok_or(BAD_PACKAGE)?);
+        }
+        known = scheduled(&changes);
     }
     terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
     // The first action of the session brings the command line along.
@@ -387,6 +429,9 @@ fn run_early(
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
+        if key.starts_with(Scheduled::MARK) {
+            continue;
+        }
         if let Some(id) = key.strip_prefix(Row::MARK) {
             if options.rows.len() == MAX_ROWS {
                 return Err(50);
@@ -458,9 +503,9 @@ fn search_range(mut offset: usize, out: &mut [u8]) -> Option<()> {
     Some(())
 }
 
-fn session_search(db: super::Streams, line: &str, response: &mut Vec<u8>) -> Result<(), u32> {
+fn session_search(db: super::Streams, line: &str, drive: &str, response: &mut Vec<u8>) -> Result<(), u32> {
     let mut options = decode_changes(line)?;
-    let search = super::appsearch::query(&db, &options, query_registry)?;
+    let search = search(&db, &options, drive)?;
     if search.unsupported != 0 {
         return Err(50);
     }
@@ -736,7 +781,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
             super::compound::decode(&bytes)
         }
         .ok_or(BAD_PACKAGE)?;
-        return session_search(db, &line, response);
+        return session_search(db, &line, &drive, response);
     }
     let mut options = if op == 4 {
         if !super::sequence::identifier(&line) {
@@ -907,10 +952,12 @@ fn upgrade_covers(found: &str, min: &str, max: &str, flags: usize) -> Option<boo
     Some(above && below)
 }
 
-// Code, upgrade code and version of every product with a cached package.
-fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
+/// Visits the tables of every product with a cached package.
+fn each_product(
+    drive: &str,
+    mut visit: impl FnMut(&super::Streams, &[&str]) -> Result<(), u32>,
+) -> Result<(), u32> {
     let base = format!("{drive}/Program Files (x86)");
-    let mut result = Vec::new();
     for entry in fs::read_dir(&base).map_err(|_| FAILED)? {
         if entry.file_type != 1 || entry.is_symlink || !super::safe(&entry.name) {
             continue;
@@ -934,14 +981,59 @@ fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
                 })
             }
             .ok_or(FAILED)?;
-            let pool = super::strings(&db).ok_or(FAILED)?;
-            result.push(
-                ["ProductCode", "UpgradeCode", "ProductVersion"]
-                    .map(|key| property(&db, &pool, key).unwrap_or("").into()),
-            );
+            visit(&db, &super::strings(&db).ok_or(FAILED)?)?;
         }
     }
+    Ok(())
+}
+
+// Code, upgrade code and version of every product with a cached package.
+fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
+    let mut result = Vec::new();
+    each_product(drive, |db, pool| {
+        result.push(
+            ["ProductCode", "UpgradeCode", "ProductVersion"]
+                .map(|key| property(db, pool, key).unwrap_or("").into()),
+        );
+        Ok(())
+    })?;
     Ok(result)
+}
+
+/// Whether another product than `own` has this component.
+fn has_component(drive: &str, own: &str, id: &str) -> Result<bool, u32> {
+    let mut found = false;
+    each_product(drive, |db, pool| {
+        if installed_code(db, pool).is_some_and(|code| code.eq_ignore_ascii_case(own)) {
+            return Ok(());
+        }
+        let table = db.get("!Component").map_or(&[][..], |t| &t[..]);
+        let rows = table.len() / 12;
+        found |= (0..rows).any(|r| {
+            super::word(table, 2 * (rows + r))
+                .and_then(|i| pool.get(i))
+                .is_some_and(|other| other.eq_ignore_ascii_case(id))
+        });
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The searches of the AppSearch table. A repetition or a removal finds what
+/// the first installation found, so the product itself does not count.
+fn search(
+    db: &super::Streams,
+    options: &super::options::Options,
+    drive: &str,
+) -> Result<super::appsearch::Search, u32> {
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+    super::appsearch::query(db, options, |root, key, name| {
+        if root == super::appsearch::COMPONENT {
+            return Ok(has_component(drive, own, key)?.then(|| (0, Vec::new())));
+        }
+        query_registry(root, key, name)
+    })
 }
 
 // Replacing an installed product is not supported. An absent one needs no work.
@@ -985,7 +1077,7 @@ fn prepare(
     drive: &str,
 ) -> Result<super::options::Options, u32> {
     if db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
-        options.search = Some(super::appsearch::query(db, &options, query_registry)?);
+        options.search = Some(search(db, &options, drive)?);
     }
     if op == 1 {
         let pool = super::strings(db).ok_or(BAD_PACKAGE)?;

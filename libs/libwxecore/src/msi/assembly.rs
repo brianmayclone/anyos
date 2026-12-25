@@ -240,6 +240,7 @@ pub(super) fn publish(
         }
     }
     let entries = entries(db, pool)?;
+    let mut shared = BTreeSet::new();
     let mut owners = BTreeMap::new();
     if entries.iter().any(|e| e.native) {
         owners = file_owners(db, pool)?;
@@ -275,6 +276,11 @@ pub(super) fn publish(
         if !entry.application.is_empty() {
             name.push('|');
             name.push_str(files.get(entry.application)?);
+        }
+        // The global assembly cache holds an identity once, even if a 32-bit and
+        // a 64-bit component of the package both bring it.
+        if !entry.native && entry.application.is_empty() && !shared.insert(name.to_ascii_uppercase()) {
+            continue;
         }
         let compact = index_name(&name);
         let index = compact.as_ref().unwrap_or(&name);

@@ -253,7 +253,7 @@ mod tests {
         let bytes = std::fs::read(std::env::var("WXE_TEST_INTEGRATION_MSI").unwrap()).unwrap();
         let db = super::super::compound::decode(&bytes).unwrap();
         // Two merge module aliases share the first sequence number.
-        let early = super::super::schedule::early_for(&db, |_| Some(true)).unwrap();
+        let early = super::super::schedule::early_for(&db, &Default::default(), |_| Some(true)).unwrap();
         assert_eq!(early.len(), 3);
         assert!(early[2].starts_with("CheckOnTablet."));
         for (installed, files, values) in [(false, 71, 370), (true, 199, 12763)] {

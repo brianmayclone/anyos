@@ -37,6 +37,28 @@ impl Action {
     }
 }
 
+/// A deferred action that an immediate one has asked for. It takes the place of
+/// that action in the script.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Scheduled {
+    pub caller: String,
+    pub name: String,
+    pub kind: usize,
+    pub data: String,
+}
+
+impl Scheduled {
+    /// Property changes of a session mark such an action with this prefix.
+    pub const MARK: &'static str = "\u{1}Script\u{1}";
+
+    pub fn parse(caller: &str, text: &str) -> Option<Self> {
+        let mut parts = text.splitn(3, '\u{1f}');
+        let (name, kind, data) = (parts.next()?, parts.next()?.parse().ok()?, parts.next()?);
+        Action::new(name, kind, data)?;
+        Some(Self { caller: caller.into(), name: name.into(), kind, data: data.into() })
+    }
+}
+
 pub(super) fn supported(kind: usize) -> bool {
     // DLL or program + in-script, optionally Continue, NoImpersonate, Rollback or Commit.
     // NoImpersonate never grants a different identity on anyOS.

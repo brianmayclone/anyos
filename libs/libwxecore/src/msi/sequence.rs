@@ -222,6 +222,51 @@ pub(super) fn first_condition(db: &Streams, pool: &[&str], text: &str) -> Option
     condition(text, &props)
 }
 
+/// The same before any DLL action has run: the command line and the package
+/// give the properties, and a public one that nothing sets is empty.
+pub(super) fn given_condition(
+    db: &Streams,
+    pool: &[&str],
+    options: &super::options::Options,
+    text: &str,
+) -> Option<bool> {
+    let result = first_condition(db, pool, text);
+    if result.is_some() {
+        return result;
+    }
+    let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed("")))
+        .chain(system()).collect();
+    let table = db.get("!Upgrade").map_or(&[][..], |t| &t[..]);
+    let rows = table.len() / 16;
+    for r in 0..rows {
+        props.insert(pool.get(word(table, 14 * rows + 2 * r)?)?, Cow::Borrowed(""));
+    }
+    let table = db.get("!Property").map_or(&[][..], |t| &t[..]);
+    let rows = table.len() / 4;
+    for r in 0..rows {
+        let value = *pool.get(word(table, 2 * (rows + r))?)?;
+        props.insert(pool.get(word(table, 2 * r)?)?, Cow::Borrowed(value));
+    }
+    for (key, value) in &options.values {
+        props.insert(key, Cow::Borrowed(value));
+    }
+    public_inputs(text, &mut props);
+    // What a search or an assignment sets is not known here.
+    let table = db.get("!AppSearch").map_or(&[][..], |t| &t[..]);
+    for r in 0..table.len() / 4 {
+        props.remove(*pool.get(word(table, 2 * r)?)?);
+    }
+    if let Some(table) = db.get("!CustomAction") {
+        let rows = table.len() / super::action_width(db, pool)?;
+        for r in 0..rows {
+            if matches!(word(table, 2 * (rows + r))? ^ 0x8000, 35 | 51) {
+                props.remove(*pool.get(word(table, 2 * (2 * rows + r))?)?);
+            }
+        }
+    }
+    condition(text, &props)
+}
+
 fn condition(s: &str, props: &Props) -> Option<bool> {
     if s.trim().is_empty() {
         return Some(true);
@@ -658,6 +703,45 @@ pub(super) fn cost<'a>(
     cost_for_user(db, options, strict, privileged())
 }
 
+/// The part of the transaction that an action of the script belongs to.
+fn script_phase(
+    db: &Streams,
+    actions: &[Step],
+    order: i16,
+    installed: bool,
+    folders_created: bool,
+) -> Option<super::deferred::Phase> {
+    use super::deferred::Phase;
+    // Registry and class writes form one atomic publication.
+    // Never let a callback observe only part of that batch.
+    let publication = |a: &&Step<'_>| {
+        let table = match a.name {
+            "WriteRegistryValues" => "!Registry",
+            "RegisterClassInfo" => "!Class",
+            "RegisterProgIdInfo" => "!ProgId",
+            "MsiPublishAssemblies" => "!MsiAssembly",
+            "SelfRegModules" => "!SelfReg",
+            "InstallServices" => "!ServiceInstall",
+            _ => return false,
+        };
+        db.get(table).is_some_and(|t| !t.is_empty())
+    };
+    let mut writes = actions.iter().filter(publication);
+    Some(if !installed {
+        if folders_created { Phase::BeforeFiles } else { Phase::BeforeFolders }
+    } else if let Some(first) = writes.next() {
+        if first.order > order {
+            Phase::BeforeRegistry
+        } else if writes.any(|a| a.order > order) {
+            return None;
+        } else {
+            Phase::Late
+        }
+    } else {
+        Phase::Late
+    })
+}
+
 fn cost_for_user<'a>(
     db: &'a Streams,
     options: &super::options::Options,
@@ -908,7 +992,9 @@ fn cost_for_user<'a>(
         }
         let value = formatted(value, &props);
         match (condition(action.condition, &props), value) {
-            (Some(false), _) => {}
+            (Some(false), _) => {
+                skipped.insert(action.name);
+            }
             (Some(true), Some(v)) => {
                 props.insert(key, v);
             }
@@ -1117,6 +1203,22 @@ fn cost_for_user<'a>(
                     || super::resources::empty_scheduler(db, step.name, ty, key, value))
             {
                 result.handled_actions.push(step.name);
+                for item in options.scheduled.iter().filter(|s| s.caller == step.name && !options.replay) {
+                    if !initialized
+                        || result.script.len() >= 128
+                        || !matches!(custom.get(item.name.as_str()), Some((kind, _, _)) if *kind == item.kind)
+                    {
+                        return None;
+                    }
+                    let phase = script_phase(db, &actions, step.order, installed, folders_created)?;
+                    if result.script.last().is_some_and(|prev| prev.phase > phase) {
+                        return None;
+                    }
+                    result.deferred.record(item.kind, Some(true));
+                    let mut action = super::deferred::Action::new(&item.name, item.kind, &item.data)?;
+                    action.phase = phase;
+                    result.script.push(action);
+                }
                 continue;
             }
             if strict && options.registry && known_inputs {
@@ -1230,39 +1332,7 @@ fn cost_for_user<'a>(
                     }
                     result.handled_actions.push(step.name);
                     if !options.replay && active? {
-                        use super::deferred::Phase;
-                        // Registry and class writes form one atomic publication.
-                        // Never let a callback observe only part of that batch.
-                        let publication = |a: &&Step<'_>| {
-                            let table = match a.name {
-                                "WriteRegistryValues" => "!Registry",
-                                "RegisterClassInfo" => "!Class",
-                                "RegisterProgIdInfo" => "!ProgId",
-                                "MsiPublishAssemblies" => "!MsiAssembly",
-                                "SelfRegModules" => "!SelfReg",
-                                "InstallServices" => "!ServiceInstall",
-                                _ => return false,
-                            };
-                            db.get(table).is_some_and(|t| !t.is_empty())
-                        };
-                        let mut writes = actions.iter().filter(publication);
-                        let phase = if !installed {
-                            if folders_created {
-                                Phase::BeforeFiles
-                            } else {
-                                Phase::BeforeFolders
-                            }
-                        } else if let Some(first) = writes.next() {
-                            if first.order > step.order {
-                                Phase::BeforeRegistry
-                            } else if writes.any(|a| a.order > step.order) {
-                                return None;
-                            } else {
-                                Phase::Late
-                            }
-                        } else {
-                            Phase::Late
-                        };
+                        let phase = script_phase(db, &actions, step.order, installed, folders_created)?;
                         // DuplicateFile rows share the file write batch.
                         if result.script.len() >= 128
                             || result.script.last().is_some_and(|prev| prev.phase > phase)

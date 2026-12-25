@@ -216,13 +216,22 @@ static int decode_db(struct Database *db) {
     if (!db->offsets)
         return 0;
     db->codepage = u16(db->pool.p);
-    unsigned total = 0;
+    unsigned total = 0, count = 1;
     for (unsigned i = 1; i < db->pool.n / 4; ++i) {
         unsigned n = u16(db->pool.p + 4 * i);
+        // A text of 64 KiB and more has its length in a second entry, which
+        // does not count as a text of its own.
+        if (!n && u16(db->pool.p + 4 * i + 2)) {
+            if (++i == db->pool.n / 4)
+                return 0;
+            n = u32(db->pool.p + 4 * i);
+        }
         if (n > db->data.n - total)
             return 0;
-        db->offsets[i + 1] = total += n;
+        db->offsets[++count] = total += n;
     }
+    // From here on the pool only stands for the number of its texts.
+    db->pool.n = 4 * count;
     return total == db->data.n;
 }
 
@@ -574,32 +583,120 @@ struct JoinField {
     unsigned side, index;
 };
 
-// Resolve a fully qualified column. Unqualified columns in a multi-table
-// query are rejected rather than silently selecting the wrong table.
+// Resolve a column, with or without its table. A name that both tables have
+// is rejected rather than silently selecting the wrong one.
 static int join_field(struct Database *db, const Unit **q, Unit tables[2][64],
                       struct View inputs[2], struct JoinField *out) {
     Unit name[64];
-    if (!identifier(q, name) || **q != '.')
-        return 0;
-    unsigned side = compare(name, tables[0]) ? 1 : 0;
-    if (side && compare(name, tables[1]))
-        return 0;
-    ++*q;
+    unsigned first = 0, last = 1, found = 0;
     if (!identifier(q, name))
         return 0;
-    for (unsigned i = 0; i < inputs[side].fields; ++i) {
-        if (matches(db, inputs[side].columns[i].name, name)) {
-            *out = (struct JoinField){side, i};
-            return 1;
-        }
+    if (**q == '.') {
+        first = last = compare(name, tables[0]) ? 1 : 0;
+        if (first && compare(name, tables[1]))
+            return 0;
+        ++*q;
+        if (!identifier(q, name))
+            return 0;
     }
-    return 0;
+    for (unsigned side = first; side <= last; ++side)
+        for (unsigned i = 0; i < inputs[side].fields; ++i)
+            if (matches(db, inputs[side].columns[i].name, name)) {
+                *out = (struct JoinField){side, i};
+                ++found;
+            }
+    return found == 1;
+}
+
+// A condition or an order may refer to a column that the caller did not
+// project. It then follows the others. Returns the count of fields at failure.
+static unsigned join_column(struct JoinField *columns, unsigned *count, struct JoinField field) {
+    unsigned i = 0;
+    while (i < *count && (columns[i].side != field.side || columns[i].index != field.index))
+        ++i;
+    if (i == *count && *count < MAX_FIELDS)
+        columns[(*count)++] = field;
+    return i;
 }
 
 static unsigned key_at(struct View *v, unsigned index, unsigned row) {
     const struct Column *col = &v->columns[index];
     const Byte *p = v->data.p + col->offset + row * col->width;
     return col->width == 2 ? u16(p) : u32(p);
+}
+
+enum { MAX_ORDER = 8 };
+
+static int follows(struct View *v, const unsigned *cols, unsigned count, unsigned a, unsigned b) {
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned x = key_at(v, cols[i], a), y = key_at(v, cols[i], b);
+        if (x != y)
+            return x > y;
+    }
+    return 0;
+}
+
+// MSI stores signed integers biased by their sign bit, with zero
+// reserved for NULL. Unsigned comparison thus sorts NULL first, then
+// negative and positive sequence numbers. Texts sort by their number in the
+// string pool, not by the alphabet. Keep physical record IDs intact.
+static int order_rows(struct View *v, const unsigned *cols, unsigned count) {
+    if (v->rows > LIMIT)
+        return 0;
+    if (v->rows < 2)
+        return 1;
+    unsigned *rows = allocate(v->rows * sizeof(unsigned));
+    unsigned *tmp = allocate(v->rows * sizeof(unsigned));
+    if (!rows || !tmp) {
+        discard(rows);
+        discard(tmp);
+        return 0;
+    }
+    for (unsigned i = 0; i < v->rows; ++i)
+        rows[i] = i;
+    for (unsigned span = 1; span < v->rows; span *= 2) {
+        for (unsigned start = 0; start < v->rows; start += span * 2) {
+            unsigned mid = start + span, end = mid + span;
+            if (mid > v->rows) mid = v->rows;
+            if (end > v->rows) end = v->rows;
+            unsigned a = start, b = mid;
+            for (unsigned i = start; i < end; ++i) {
+                int left = b == end || (a < mid && !follows(v, cols, count, rows[a], rows[b]));
+                tmp[i] = left ? rows[a++] : rows[b++];
+            }
+        }
+        unsigned *swap = rows;
+        rows = tmp;
+        tmp = swap;
+    }
+    discard(tmp);
+    v->order = rows;
+    return 1;
+}
+
+static int order_table(struct Database *db, struct View *v, const Unit *table, const Unit *q) {
+    unsigned cols[MAX_ORDER], count = 0;
+    if (!keyword(&q, "ORDER") || !keyword(&q, "BY"))
+        return 0;
+    do {
+        Unit name[64];
+        if (count)
+            ++q;
+        if (count == MAX_ORDER || !identifier(&q, name))
+            return 0;
+        if (*q == '.') {
+            ++q;
+            if (compare(name, table) || !identifier(&q, name))
+                return 0;
+        }
+        unsigned col = 0;
+        while (col < v->physical && !matches(db, v->columns[col].name, name))
+            ++col;
+        if (col == v->physical || v->columns[col].binary)
+            return 0;
+        cols[count++] = col;
+    } while (*q == ',');
+    return !*q && order_rows(v, cols, count);
 }
 
 // Materialize the projection in the same column-major layout as a native
@@ -713,77 +810,42 @@ static int prepare_join(struct Database *db, struct View *out, const Unit *field
     if (!join_field(db, &q, tables, input, &a) || *q++ != '=' ||
         !join_field(db, &q, tables, input, &b) || a.side == b.side)
         goto done;
-    unsigned projected = count;
-    if (*q) {
-        struct JoinField filter;
-        if (!keyword(&q, "AND") || !join_field(db, &q, tables, input, &filter) ||
-            !input[filter.side].columns[filter.index].text || !predicate_tail(out, q))
+    unsigned projected = count, order[MAX_ORDER], keys = 0;
+    struct JoinField field;
+    if (upper(*q) == 'A') {
+        if (!keyword(&q, "AND") || !join_field(db, &q, tables, input, &field) ||
+            !input[field.side].columns[field.index].text || !predicate_tail(out, q))
             goto done;
-        // A predicate may refer to a column the caller did not project.
-        unsigned i = 0;
-        while (i < count && (columns[i].side != filter.side || columns[i].index != filter.index))
-            ++i;
-        if (i == count) {
-            if (count == MAX_FIELDS)
+        out->filter = join_column(columns, &count, field) + 1;
+        if (out->filter > MAX_FIELDS)
+            goto done;
+    } else if (*q) {
+        if (!keyword(&q, "ORDER") || !keyword(&q, "BY"))
+            goto done;
+        do {
+            if (keys)
+                ++q;
+            if (keys == MAX_ORDER || !join_field(db, &q, tables, input, &field) ||
+                input[field.side].columns[field.index].binary)
                 goto done;
-            columns[count++] = filter;
-        }
-        out->filter = i + 1;
+            order[keys] = join_column(columns, &count, field);
+            if (order[keys++] == MAX_FIELDS)
+                goto done;
+        } while (*q == ',');
+        if (*q)
+            goto done;
     }
     unsigned key[2];
     key[a.side] = a.index;
     key[b.side] = b.index;
     out->fields = count;
-    ok = join_rows(db, out, input, columns, key);
+    ok = join_rows(db, out, input, columns, key) && (!keys || order_rows(out, order, keys));
     out->fields = projected;
 done:
     discard(input[0].data.p);
     discard(input[1].data.p);
     discard(input);
     return ok;
-}
-
-// MSI stores signed integers biased by their sign bit, with zero
-// reserved for NULL. Unsigned comparison thus sorts NULL first, then
-// negative and positive sequence numbers. Keep physical record IDs intact.
-static int order_by_number(struct Database *db, struct View *v, const Unit *q) {
-    Unit name[64];
-    if (!keyword(&q, "ORDER") || !keyword(&q, "BY") || !identifier(&q, name) || *q)
-        return 0;
-    unsigned col = 0;
-    while (col < v->physical && !matches(db, v->columns[col].name, name))
-        ++col;
-    if (col == v->physical || v->columns[col].text || v->rows > LIMIT)
-        return 0;
-    if (v->rows < 2)
-        return 1;
-    unsigned *rows = allocate(v->rows * sizeof(unsigned));
-    unsigned *tmp = allocate(v->rows * sizeof(unsigned));
-    if (!rows || !tmp) {
-        discard(rows);
-        discard(tmp);
-        return 0;
-    }
-    for (unsigned i = 0; i < v->rows; ++i)
-        rows[i] = i;
-    for (unsigned span = 1; span < v->rows; span *= 2) {
-        for (unsigned start = 0; start < v->rows; start += span * 2) {
-            unsigned mid = start + span, end = mid + span;
-            if (mid > v->rows) mid = v->rows;
-            if (end > v->rows) end = v->rows;
-            unsigned a = start, b = mid;
-            for (unsigned i = start; i < end; ++i) {
-                int left = b == end || (a < mid && key_at(v, col, rows[a]) <= key_at(v, col, rows[b]));
-                tmp[i] = left ? rows[a++] : rows[b++];
-            }
-        }
-        unsigned *swap = rows;
-        rows = tmp;
-        tmp = swap;
-    }
-    discard(tmp);
-    v->order = rows;
-    return 1;
 }
 
 static int prepare(struct Database *db, struct View *v, const Unit *q) {
@@ -817,7 +879,7 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
         return 0;
     unsigned total = v->fields;
     if (upper(*q) == 'O') {
-        if (!order_by_number(db, v, q))
+        if (!order_table(db, v, table, q))
             return 0;
     } else if (*q) {
         if (!keyword(&q, "WHERE") || !identifier(&q, name))

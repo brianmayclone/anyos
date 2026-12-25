@@ -1,15 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Package-local cost accounting. String pool IDs are shared across the
-// Component, Feature and File streams of a decoded database.
-struct CostEntry {
-    uint64_t bytes;
-    unsigned directory, level, condition, selected;
-    int feature;
-};
-struct CostPlan {
-    unsigned count, files_ready, finished;
-    struct CostEntry entries[];
-};
+// The cost accounting of a session, see struct CostPlan.
 
 static int cost_column(struct Database *db, struct View *v, unsigned col,
                        const Unit *name, unsigned width, unsigned text) {
