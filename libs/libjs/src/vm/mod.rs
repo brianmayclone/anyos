@@ -1486,7 +1486,11 @@ impl Vm {
 
     fn with_scope_get(&mut self, frame_idx: usize, name: &str, captured: bool) -> Option<JsValue> {
         match self.with_binding(frame_idx, name, captured) {
-            Ok(Some(scope)) => Some(self.get_property_invoking_getter(&scope, name)),
+            Ok(Some(scope)) => Some(match self.get_property_invoking_getter(&scope, name) {
+                JsValue::Undefined if self.pending_exception.is_none() =>
+                    self.find_named_property(&scope, name).unwrap_or(JsValue::Undefined),
+                value => value,
+            }),
             Ok(None) => None,
             Err(()) => Some(JsValue::Undefined),
         }
@@ -1502,6 +1506,10 @@ impl Vm {
         // throw or create a global binding.
         if matches!(&scope, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG)) {
             native_proxy::proxy_set(self, &scope, name, val);
+        } else if let Some(setter) = self.find_setter(&scope, name) {
+            let previous = core::mem::replace(&mut self.current_property_name, String::from(name).into());
+            self.call_value(&setter, &[val.clone()], scope);
+            self.current_property_name = previous;
         } else {
             scope.set_property(String::from(name), val.clone());
         }
@@ -3889,8 +3897,7 @@ impl Vm {
                     let Some(key_str) = self.coerce_property_key(key) else {
                         return JsValue::Undefined;
                     };
-                    let result = self.has_property(&obj, &key_str).unwrap_or(false)
-                        || self.pending_exception.is_none() && self.find_named_property(&obj, &key_str).is_some();
+                    let result = self.has_property(&obj, &key_str).unwrap_or(false);
                     if let Some(error) = self.pending_exception.take() {
                         if !self.handle_exception(error) {
                             return JsValue::Undefined;
@@ -5139,6 +5146,11 @@ impl Vm {
     }
 
     pub fn has_property(&mut self, obj: &JsValue, key: &str) -> Option<bool> {
+        Some(self.has_ordinary_property(obj, key)?
+            || self.pending_exception.is_none() && self.find_named_property(obj, key).is_some())
+    }
+
+    fn has_ordinary_property(&mut self, obj: &JsValue, key: &str) -> Option<bool> {
         if let Some(listed) = self.lists_index(obj, key) {
             return Some(listed);
         }
@@ -5152,7 +5164,7 @@ impl Vm {
         }
         if let Some(foreign) = native_object::foreign_prototype(self, obj) {
             let own = matches!(obj, JsValue::Object(o) if o.borrow().has(key));
-            return if own { Some(true) } else { self.has_property(&foreign, key) };
+            return if own { Some(true) } else { self.has_ordinary_property(&foreign, key) };
         }
         let has = match obj {
             JsValue::Object(o) => {
@@ -5201,7 +5213,7 @@ impl Vm {
                     };
                     match parent {
                         Some(JsValue::Function(next)) => current = next,
-                        Some(parent) => return self.has_property(&parent, key),
+                        Some(parent) => return self.has_ordinary_property(&parent, key),
                         None => return Some(self.function_proto.borrow().has(key)),
                     }
                 }

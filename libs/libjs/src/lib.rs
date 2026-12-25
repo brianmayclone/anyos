@@ -1710,6 +1710,14 @@ b`.length, (function () { return `${arguments.length}${this.k}` }).call({ k: 'k'
     }
 
     #[test]
+    fn with_scope_assigns_through_setters() {
+        let mut engine = JsEngine::new();
+        engine.eval("var log = []; class Box { get size() { return 1 } set size(v) { log.push(v, this === box) } }
+            var box = new Box; with (box) { size = 5; } log.push(box.size, Object.keys(box).length);");
+        assert_eq!(engine.eval("log.join()").to_js_string(), "5,true,1,0");
+    }
+
+    #[test]
     fn with_scope_respects_exclusions_and_abrupt_traps() {
         let mut engine = JsEngine::new();
         engine.eval(r#"
