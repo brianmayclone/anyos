@@ -228,12 +228,8 @@ fn patient<T>(mut ask: impl FnMut() -> Result<T, ConfError>) -> Result<T, ConfEr
 }
 
 fn register_manifest() -> bool {
-    anyos_std::println!("svc: register_manifest begin");
     match patient(|| SVC_SCHEMA.register()) {
-        Ok(_) => {
-            anyos_std::println!("svc: register_manifest end");
-            true
-        }
+        Ok(_) => true,
         Err(err) => {
             anyos_std::println!("svc: register_manifest failed: {:?}", err);
             false
@@ -246,13 +242,10 @@ fn service_path(name: &str, field: &str) -> String {
 }
 
 fn read_config(name: &str) -> Option<ServiceConfig> {
-    anyos_std::println!("svc: read_config('{}') begin", name);
     if !register_manifest() {
         return None;
     }
-    anyos_std::println!("svc: read_config('{}') connect", name);
     let mut client = patient(|| ConfClient::connect("svc")).ok()?;
-    anyos_std::println!("svc: read_config('{}') connected", name);
     read_config_with_client(&mut client, name)
 }
 
@@ -264,7 +257,6 @@ fn retired_name(name: &str) -> bool {
 
 fn read_config_with_client(client: &mut ConfClient, name: &str) -> Option<ServiceConfig> {
     let config_path = format!("{}/{}/config", SVC_NAMESPACE, name);
-    anyos_std::println!("svc: read_config('{}') list '{}'", name, config_path);
     let items = match client.list(RegistryScope::System, &config_path) {
         Ok(items) => items,
         Err(err) => {
@@ -277,15 +269,8 @@ fn read_config_with_client(client: &mut ConfClient, name: &str) -> Option<Servic
             return None;
         }
     };
-    anyos_std::println!(
-        "svc: read_config('{}') list '{}' -> {} items",
-        name,
-        config_path,
-        items.len()
-    );
 
     let exec = config_string(&items, name, "exec")?;
-    anyos_std::println!("svc: read_config('{}') exec='{}'", name, exec);
     let args = config_string(&items, name, "args").unwrap_or_default();
     let enabled = config_bool(&items, name, "enabled").unwrap_or(true);
     let removed = config_bool(&items, name, "removed").unwrap_or(false);
@@ -359,7 +344,6 @@ fn list_service_names(client: &mut ConfClient) -> Vec<String> {
     let mut discovered = Vec::new();
 
     if let Ok(items) = client.list_children(RegistryScope::System, SVC_NAMESPACE) {
-        anyos_std::println!("svc: list_service_names -> {} items", items.len());
         for item in items {
             if item.kind != NodeKind::Directory {
                 continue;
@@ -392,26 +376,21 @@ fn list_service_names(client: &mut ConfClient) -> Vec<String> {
 }
 
 fn for_each_service(mut f: impl FnMut(&str)) {
-    anyos_std::println!("svc: for_each_service begin");
     if !register_manifest() {
         return;
     }
-    anyos_std::println!("svc: for_each_service connect");
     let Ok(mut client) = ConfClient::connect("svc") else {
-        anyos_std::println!("svc: for_each_service connect FAILED");
+        anyos_std::println!("svc: cannot reach confd");
         return;
     };
-    anyos_std::println!("svc: for_each_service connected");
 
     let discovered = list_service_names(&mut client);
     for name in &discovered {
         f(name);
     }
-    anyos_std::println!("svc: for_each_service end");
 }
 
 fn collect_service_plan() -> Vec<ServicePlan> {
-    anyos_std::println!("svc: collect_service_plan begin");
     let mut plan = Vec::new();
     if !register_manifest() {
         return plan;
@@ -429,7 +408,6 @@ fn collect_service_plan() -> Vec<ServicePlan> {
             });
         }
     }
-    anyos_std::println!("svc: collect_service_plan -> {}", plan.len());
     plan
 }
 
