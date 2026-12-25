@@ -68,13 +68,14 @@ pub(crate) fn update_status() {
     let text = st.tabs[st.active_tab].status_text.clone();
     st.status_label.set_text(&text);
 
-    // Update the URL progress bar visibility.
+    show_load_line();
+}
+
+fn show_load_line() {
+    let st = crate::state();
+    let tc = ui::theme::colors();
     let loading = st.tabs[st.active_tab].is_loading;
-    st.url_progress.set_visible(loading && !st.fullscreen);
-    if loading {
-        // Indeterminate style: show full bar animating.
-        st.url_progress.set_state(100);
-    }
+    st.load_line.set_color(if loading { tc.accent } else { tc.toolbar_bg });
 }
 
 /// Rebuild the tab-bar labels from all open tabs and highlight the active one.
@@ -88,8 +89,14 @@ pub(crate) fn update_tab_labels() {
         labels.push_str(&tab_bar_label(tab));
     }
     st.tab_bar_view.set_text(&labels);
+    let color = ui::theme::colors().text_secondary;
     for (i, tab) in st.tabs.iter().enumerate() {
-        if !tab.favicon_pixels.is_empty() && tab.favicon_w > 0 && tab.favicon_h > 0 {
+        let loading = tab.is_loading
+            .then(|| ui::Icon::system("loader-2", ui::IconType::Outline, color, 16))
+            .flatten();
+        if let Some(icon) = loading {
+            st.tab_bar_view.set_tab_icon(i as u32, &icon.pixels, icon.width, icon.height);
+        } else if !tab.favicon_pixels.is_empty() && tab.favicon_w > 0 && tab.favicon_h > 0 {
             st.tab_bar_view.set_tab_icon(
                 i as u32,
                 &tab.favicon_pixels,
@@ -160,7 +167,7 @@ pub(crate) fn apply_theme() {
         .set_system_icon("bookmark", ui::IconType::Outline, tc.text, 20);
     st.btn_menu
         .set_system_icon("menu-2", ui::IconType::Outline, tc.text, 20);
-    st.url_progress.set_color(tc.accent);
+    show_load_line();
     crate::downloads::apply_theme();
     st.status_label.set_color(tc.toolbar_bg);
     st.status_label.set_text_color(tc.text_secondary);
@@ -221,12 +228,6 @@ pub(crate) fn add_tab() {
         .set_link_callback(crate::callbacks::on_link_click, 0);
     tab.webview
         .set_submit_callback(crate::callbacks::on_form_submit, 0);
-    st.content_view.add(tab.webview.scroll_view());
-    tab.webview.scroll_view().set_dock(ui::DOCK_FILL);
-    tab.webview.scroll_view().on_scroll(|_| {
-        crate::mark_scroll_activity();
-    });
-
     // Hide all existing tabs while we add the new one.
     for t in &mut st.tabs {
         if let Some(p) = &mut t.media {
@@ -234,6 +235,16 @@ pub(crate) fn add_tab() {
         }
         t.webview.scroll_view().set_visible(false);
     }
+    // It fills the window from its first picture on.
+    let (w, h) = st.content_view.get_size();
+    if w > 0 && h > 0 {
+        tab.webview.resize(w, h);
+    }
+    st.content_view.add(tab.webview.scroll_view());
+    tab.webview.scroll_view().set_dock(ui::DOCK_FILL);
+    tab.webview.scroll_view().on_scroll(|_| {
+        crate::mark_scroll_activity();
+    });
 
     crate::devtools::detach();
     st.tabs.push(tab);

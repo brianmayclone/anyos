@@ -124,7 +124,7 @@ pub(crate) fn changed(active: bool) {
     st.tab_bar_view.set_visible(!active);
     st.status_label.set_visible(!active);
     let tab = &mut st.tabs[st.active_tab];
-    st.url_progress.set_visible(!active && tab.is_loading);
+    st.load_line.set_visible(!active);
     if let Some(player) = tab.media.as_mut() {
         if let Target::Embedded(node, _, controls) = &player.target {
             if request.is_some() || (!active && player.overlay.is_some()) {

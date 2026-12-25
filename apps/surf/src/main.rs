@@ -299,8 +299,9 @@ struct AppState {
     /// What Surf itself put into the address field. Any other text there is
     /// an address that is being typed.
     url_shown: String,
-    /// Loading progress bar below the toolbar.
-    url_progress: ui_lib::ProgressBar,
+    /// Line below the toolbar, coloured while a page loads. It always keeps
+    /// its place, so that nothing below it moves.
+    load_line: ui_lib::View,
     tab_bar_view: ui_lib::TabBar,
     content_view: ui_lib::View,
     status_label: ui_lib::Label,
@@ -3614,13 +3615,12 @@ fn main() {
     }
     toolbar.add(&url_field);
 
-    // Loading progress bar (DOCK_TOP, 3px, below toolbar).
-    let url_progress = ui_lib::ProgressBar::new(0);
-    url_progress.set_dock(ui_lib::DOCK_TOP);
-    url_progress.set_size(0, 3);
-    url_progress.set_color(tc.accent);
-    url_progress.set_visible(false);
-    win.add(&url_progress);
+    // Line that shows loading (DOCK_TOP, 3px, below toolbar).
+    let load_line = ui_lib::View::new();
+    load_line.set_dock(ui_lib::DOCK_TOP);
+    load_line.set_size(0, 3);
+    load_line.set_color(tc.toolbar_bg);
+    win.add(&load_line);
 
     // Hamburger context menu.
     let menu_items = anyos_std::format!(
@@ -3698,7 +3698,7 @@ fn main() {
             btn_menu,
             url_field,
             url_shown: String::new(),
-            url_progress,
+            load_line,
             tab_bar_view,
             content_view,
             status_label,

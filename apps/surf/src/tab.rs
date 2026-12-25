@@ -727,7 +727,6 @@ impl TabState {
     }
 
     /// Short text used as the tab-bar label for this tab.
-    /// Shows a spinner prefix while loading.
     pub(crate) fn tab_label(&self) -> String {
         let base = if let Some(refusal) = &self.not_opened {
             &refusal.host
@@ -738,13 +737,7 @@ impl TabState {
         } else {
             "New Tab"
         };
-        if self.is_loading {
-            let mut s = String::from("\u{27F3} "); // ⟳
-            s.push_str(base);
-            s
-        } else {
-            String::from(base)
-        }
+        String::from(base)
     }
 }
 
