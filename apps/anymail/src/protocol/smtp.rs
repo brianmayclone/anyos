@@ -95,14 +95,23 @@ impl SmtpClient {
 
     /// STARTTLS upgrade.
     pub fn starttls(&mut self) -> Result<(), SmtpError> {
+        if let Err(error) = self.upgrade()? {
+            let ConnError::Trusted { host, port } = error else { return Err(error.into()) };
+            self.connect(&host, port, false)?;
+            self.ehlo("localhost")?;
+            self.upgrade()??;
+        }
+        // Re-EHLO after TLS upgrade
+        Ok(())
+    }
+
+    fn upgrade(&mut self) -> Result<Result<(), ConnError>, SmtpError> {
         let resp = self.send_command("STARTTLS")?;
         let code = parse_smtp_code(&resp);
         if code != 220 {
             return Err(SmtpError::ServerError(code, resp));
         }
-        self.stream_mut()?.upgrade_to_tls()?;
-        // Re-EHLO after TLS upgrade
-        Ok(())
+        Ok(self.stream_mut()?.upgrade_to_tls())
     }
 
     /// AUTH LOGIN (base64 encoded user/pass).

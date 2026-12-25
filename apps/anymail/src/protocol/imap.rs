@@ -124,13 +124,21 @@ impl ImapClient {
         Ok(())
     }
 
-    /// STARTTLS upgrade.
-    pub fn starttls(&mut self) -> Result<(), ImapError> {
+    fn upgrade(&mut self) -> Result<Result<(), ConnError>, ImapError> {
         let resp = self.command("STARTTLS")?;
         if !resp.contains("OK") {
             return Err(ImapError::ServerError(resp));
         }
-        self.stream_mut()?.upgrade_to_tls()?;
+        Ok(self.stream_mut()?.upgrade_to_tls())
+    }
+
+    /// STARTTLS upgrade.
+    pub fn starttls(&mut self) -> Result<(), ImapError> {
+        if let Err(error) = self.upgrade()? {
+            let ConnError::Trusted { host, port } = error else { return Err(error.into()) };
+            self.connect(&host, port, false)?;
+            self.upgrade()??;
+        }
         self.capability()?;
         Ok(())
     }

@@ -85,6 +85,9 @@ impl core::fmt::Display for ConnError {
             ConnError::DnsFailure => "server name could not be resolved (DNS)",
             ConnError::ConnectFailed => "could not connect to the server",
             ConnError::TlsHandshakeFailed => "secure (TLS) connection could not be established",
+            ConnError::Untrusted | ConnError::Trusted { .. } => anyos_std::i18n::t(
+                "The identity of the server is not confirmed. If you trust it now, please try again.",
+            ),
             ConnError::SendFailed => "sending data to the server failed",
             ConnError::RecvFailed => "receiving data from the server failed",
             ConnError::Timeout => "the server did not answer in time",
@@ -98,10 +101,31 @@ pub enum ConnError {
     DnsFailure,
     ConnectFailed,
     TlsHandshakeFailed,
+    /// The certificate was refused.
+    Untrusted,
+    /// The certificate was refused, then the user decided to trust the
+    /// server. The connection is gone, a new one will work.
+    Trusted { host: String, port: u16 },
     SendFailed,
     RecvFailed,
     Timeout,
     Closed,
+}
+
+/// Log a failed handshake. Asks the user if the certificate is the reason.
+fn refused(host: &str, port: u16, code: i32) -> ConnError {
+    if matches!(code, -9 | -10) || libtls::may_be_trusted(code) {
+        crate::applog::error("", &alloc::format!("Certificate of {}:{} refused (error {})", host, port, code));
+        if libtls::may_be_trusted(code) && crate::trust::offer(host) {
+            return ConnError::Trusted { host: String::from(host), port };
+        }
+        return ConnError::Untrusted;
+    }
+    crate::applog::error(
+        "",
+        &alloc::format!("TLS handshake with {}:{} failed (error {}): the port may not speak TLS", host, port, code),
+    );
+    ConnError::TlsHandshakeFailed
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +137,7 @@ pub struct TcpStream {
     use_tls: bool,
     tls_handle: Option<tls::TlsHandle>,
     host: String,
+    port: u16,
     /// Internal line-read buffer.
     read_buf: Vec<u8>,
     read_pos: usize,
@@ -124,6 +149,13 @@ impl TcpStream {
 
     /// Connect to host:port, optionally with TLS.
     pub fn connect(host: &str, port: u16, use_tls: bool) -> Result<Self, ConnError> {
+        match Self::connect_once(host, port, use_tls) {
+            Err(ConnError::Trusted { .. }) => Self::connect_once(host, port, use_tls),
+            other => other,
+        }
+    }
+
+    fn connect_once(host: &str, port: u16, use_tls: bool) -> Result<Self, ConnError> {
         // DNS resolve
         let mut ip = [0u8; 4];
         if let Some(lit) = parse_ipv4_literal(host) {
@@ -153,14 +185,7 @@ impl TcpStream {
                 Ok(handle) => Some(handle),
                 Err(code) => {
                     net::tcp_close(sock);
-                    crate::applog::error(
-                        "",
-                        &alloc::format!(
-                            "TLS handshake with {}:{} failed (error {}): certificate not trusted, wrong host name or port does not speak TLS",
-                            host, port, code
-                        ),
-                    );
-                    return Err(ConnError::TlsHandshakeFailed);
+                    return Err(refused(host, port, code));
                 }
             }
         } else {
@@ -175,6 +200,7 @@ impl TcpStream {
             use_tls,
             tls_handle,
             host: String::from(host),
+            port,
             read_buf,
             read_pos: 0,
             read_len: 0,
@@ -183,8 +209,8 @@ impl TcpStream {
 
     /// Upgrade an existing plaintext connection to TLS (for STARTTLS).
     pub fn upgrade_to_tls(&mut self) -> Result<(), ConnError> {
-        let handle =
-            tls::connect(self.socket_id, &self.host).map_err(|_| ConnError::TlsHandshakeFailed)?;
+        let handle = tls::connect(self.socket_id, &self.host)
+            .map_err(|code| refused(&self.host, self.port, code))?;
         self.use_tls = true;
         self.tls_handle = Some(handle);
         // Clear read buffer after upgrade

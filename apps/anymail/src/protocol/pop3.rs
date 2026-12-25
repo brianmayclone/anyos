@@ -71,12 +71,20 @@ impl Pop3Client {
 
     /// STLS (STARTTLS upgrade).
     pub fn starttls(&mut self) -> Result<(), Pop3Error> {
+        if let Err(error) = self.upgrade()? {
+            let ConnError::Trusted { host, port } = error else { return Err(error.into()) };
+            self.connect(&host, port, false)?;
+            self.upgrade()??;
+        }
+        Ok(())
+    }
+
+    fn upgrade(&mut self) -> Result<Result<(), ConnError>, Pop3Error> {
         let resp = self.send_command("STLS")?;
         if !resp.starts_with("+OK") {
             return Err(Pop3Error::ServerError(resp));
         }
-        self.stream_mut()?.upgrade_to_tls()?;
-        Ok(())
+        Ok(self.stream_mut()?.upgrade_to_tls())
     }
 
     /// Login with USER/PASS commands.

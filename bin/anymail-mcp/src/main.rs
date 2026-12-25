@@ -28,6 +28,7 @@ mod storage;
 mod organize;
 mod text;
 mod tools;
+mod trust;
 
 anyos_std::entry!(main);
 

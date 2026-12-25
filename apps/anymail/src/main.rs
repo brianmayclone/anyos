@@ -8,6 +8,7 @@
 #![no_std]
 #![no_main]
 
+mod account_test;
 mod account_prefs;
 mod account_sync;
 mod inbox_id;
@@ -44,6 +45,7 @@ mod state;
 mod storage;
 mod sync_worker;
 mod testaccount;
+mod trust;
 mod unsub;
 mod vacation;
 mod ui;
@@ -769,6 +771,7 @@ fn connect_imap_client_inner(account: &Account) -> Result<ImapClient, String> {
 fn main() {
     // Optional: remote image loading degrades gracefully if libhttp is missing.
     let _ = libhttp_client::init();
+    trust::init();
     if !anyui::init() {
         return;
     }
@@ -3055,7 +3058,7 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                 } else {
                     &acc.smtp_host
                 }]));
-            match test_account_settings(&acc) {
+            let started = account_test::start(acc, |acc, result| match result {
                 Ok(()) => {
                     applog::info(&acc.email, "Connection test successful");
                     set_status(anyos_std::i18n::t("Connection test successful!"));
@@ -3070,6 +3073,9 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
                     set_status(&anyos_std::i18n::tf("Connection failed: {}", &[&err]));
                     anyui::MessageBox::show(anyui::MessageBoxType::Alert, anyos_std::i18n::t(&err), Some("OK"));
                 }
+            });
+            if !started {
+                set_status(anyos_std::i18n::t("A connection test is already running."));
             }
         }
     });
