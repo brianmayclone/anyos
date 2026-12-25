@@ -802,7 +802,7 @@ impl DisplayList {
                     self.text_shadows(bx, abs_x, abs_y);
                 }
                 #[cfg(feature = "host")]
-                if std::env::var_os("SURF_DEBUG_FLATTEN_TEXT").is_some()
+                if libjs::debug_flag!("SURF_DEBUG_FLATTEN_TEXT")
                     && !text.trim().is_empty()
                     && (abs_y >= -200 && abs_y < 1200
                         || text.contains("Your")

@@ -222,7 +222,7 @@ fn synthetic_bold_passes(font_size: FontSize) -> i32 {
 fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i32, draw_y: i32) {
     let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text } = kind else { return };
     #[cfg(feature = "host")]
-    if std::env::var_os("SURF_DEBUG_PAINT_TEXT").is_some()
+    if libjs::debug_flag!("SURF_DEBUG_PAINT_TEXT")
         && draw_y >= -200
         && draw_y < buf_h as i32
         && !text.trim().is_empty()

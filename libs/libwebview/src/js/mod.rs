@@ -303,7 +303,7 @@ macro_rules! js_trace {
 
 #[cfg(feature = "host")]
 fn debug_class_mutations_enabled() -> bool {
-    std::env::var_os("SURF_DEBUG_CLASS_MUTATIONS").is_some()
+    libjs::debug_flag!("SURF_DEBUG_CLASS_MUTATIONS")
 }
 
 #[cfg(feature = "host")]
@@ -315,7 +315,7 @@ fn debug_all_class_mutations_enabled() -> bool {
 
 #[cfg(feature = "host")]
 fn debug_dom_apply_enabled() -> bool {
-    std::env::var_os("SURF_DEBUG_DOM_APPLY").is_some()
+    libjs::debug_flag!("SURF_DEBUG_DOM_APPLY")
 }
 
 #[cfg(not(feature = "host"))]
@@ -587,7 +587,7 @@ fn apply_react_motion_final_styles(
         let while_in_view = props.get_property("whileInView");
         if while_in_view.is_object() {
             #[cfg(feature = "host")]
-            if std::env::var_os("SURF_DEBUG_MOTION_PROPS").is_some() {
+            if libjs::debug_flag!("SURF_DEBUG_MOTION_PROPS") {
                 eprintln!("[js-dom-debug] motion whileInView nid={}", node_id);
             }
             while_in_view
@@ -595,7 +595,7 @@ fn apply_react_motion_final_styles(
             let animate = props.get_property("animate");
             if animate.is_object() {
                 #[cfg(feature = "host")]
-                if std::env::var_os("SURF_DEBUG_MOTION_PROPS").is_some() {
+                if libjs::debug_flag!("SURF_DEBUG_MOTION_PROPS") {
                     eprintln!("[js-dom-debug] motion animate nid={}", node_id);
                 }
                 animate
@@ -608,7 +608,7 @@ fn apply_react_motion_final_styles(
     let opacity = final_style.get_property("opacity");
     let final_opacity = if !opacity.is_undefined() && !opacity.is_null() {
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_MOTION_PROPS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_MOTION_PROPS") {
             eprintln!(
                 "[js-dom-debug] motion opacity nid={} value={}",
                 node_id,
@@ -4422,7 +4422,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             eprintln!("[js-dom-debug] drain microtasks");
         }
 
@@ -4476,7 +4476,7 @@ impl JsRuntime {
         self.engine.vm().drain_microtasks();
 
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             if let Some(ref exc) = self.engine.vm().last_exception {
                 eprintln!(
                     "[js-dom-debug] microtask exception: {}",
@@ -4719,7 +4719,7 @@ impl JsRuntime {
                 }
                 // Timer is due — execute callback.
                 #[cfg(feature = "host")]
-                if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+                if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
                     eprintln!(
                         "[js-dom-debug] fire timer id={} delay={} raf={} elapsed={}",
                         t.id, t.delay_ms, t.kind == TimerKind::AnimationFrame, t.elapsed_ms
@@ -4801,7 +4801,7 @@ impl JsRuntime {
                 self.engine.vm().drain_microtasks();
 
                 #[cfg(feature = "host")]
-                if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+                if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
                     if let Some(ref exc) = self.engine.vm().last_exception {
                         eprintln!(
                             "[js-dom-debug] timer id={} exception: {}",
@@ -9290,7 +9290,7 @@ fn native_set_timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let id = bridge.next_timer_id;
         bridge.next_timer_id += 1;
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             eprintln!("[js-dom-debug] setTimeout id={} delay={}", id, delay);
         }
         push_pending_timer(
@@ -9321,7 +9321,7 @@ fn native_set_interval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let id = bridge.next_timer_id;
         bridge.next_timer_id += 1;
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             eprintln!("[js-dom-debug] setInterval id={} delay={}", id, delay);
         }
         push_pending_timer(
@@ -9348,7 +9348,7 @@ fn native_set_immediate(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let id = bridge.next_timer_id;
         bridge.next_timer_id += 1;
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             eprintln!("[js-dom-debug] setImmediate id={}", id);
         }
         push_pending_timer(
@@ -9391,7 +9391,7 @@ fn native_request_animation_frame(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let id = bridge.next_timer_id;
         bridge.next_timer_id += 1;
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_TIMERS").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_TIMERS") {
             eprintln!("[js-dom-debug] requestAnimationFrame id={}", id);
         }
         push_pending_timer(

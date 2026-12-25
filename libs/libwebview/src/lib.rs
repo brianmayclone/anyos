@@ -6153,7 +6153,7 @@ impl WebView {
         self.js_runtime.update_geometry(root, dom, styles, basis, self.style_reuse.variables(), &self.resolved_pseudo_styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
+        if libjs::debug_flag!("SURF_DEBUG_RENDER_REFRESH") {
             eprintln!(
                 "[libwebview] refresh render surface: doc={}x{} root_h={}",
                 doc_w, doc_h, root.height

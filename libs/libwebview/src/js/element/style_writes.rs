@@ -163,7 +163,7 @@ fn declare(node_id: i64, name: &str, mut text: String) {
         }
     }
     #[cfg(feature = "host")]
-    if std::env::var_os("SURF_DEBUG_STYLE_WRITES").is_some() && (name == "opacity" || name == "transform") {
+    if libjs::debug_flag!("SURF_DEBUG_STYLE_WRITES") && (name == "opacity" || name == "transform") {
         eprintln!("[js-dom-debug] style write nid={node_id} {name}={text}");
     }
     let Some(target) = super::super::hook_target() else { return };

@@ -669,7 +669,7 @@ impl LiveFrame {
             anyos_std::println!("[js-frame] selector={} matches={}", sel, ids.len());
         }
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+        if libjs::debug_flag!("SURF_HOST_TRACE_FRAMES") {
             eprintln!(
                 "[frame] selector={sel:?} matches={} nodes={}",
                 ids.len(),
@@ -792,7 +792,7 @@ impl LiveFrame {
         let result_id = self.node_number(&result);
         self.dirty = true;
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+        if libjs::debug_flag!("SURF_HOST_TRACE_FRAMES") {
             eprintln!("[frame] call={name} node={result_id:?} error={failure:?}");
         }
         if let Some(error) = failure {
@@ -911,7 +911,7 @@ impl LiveFrame {
         let target = target.clone();
         self.commit_changes();
         #[cfg(feature = "host")]
-        if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some() {
+        if libjs::debug_flag!("SURF_HOST_TRACE_FRAMES") {
             let listeners = self
                 .page
                 .js_runtime

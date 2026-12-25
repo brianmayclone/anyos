@@ -1926,7 +1926,7 @@ pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         name = String::from("class");
     }
     #[cfg(feature = "host")]
-    if std::env::var_os("SURF_DEBUG_CLASS_MUTATIONS").is_some()
+    if libjs::debug_flag!("SURF_DEBUG_CLASS_MUTATIONS")
         && name.eq_ignore_ascii_case("class")
     {
         eprintln!(
@@ -3156,7 +3156,7 @@ fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = super::event_target_node_id(vm);
     let event = arg_string(vm, args, 0);
     #[cfg(feature="host")]
-    if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some(){
+    if libjs::debug_flag!("SURF_HOST_TRACE_FRAMES"){
         eprintln!("[frame] listener={event} node={nid}");
     }
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
