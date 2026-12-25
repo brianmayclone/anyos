@@ -67,14 +67,24 @@ impl Drop for ScaledRows {
     }
 }
 
+/// What the pixels of an image say about its natural size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Extent {
+    /// They have it.
+    Fixed,
+    /// Vector viewport with an intrinsic ratio but no intrinsic CSS size.
+    Ratio,
+    /// A vector picture with neither: it takes any size, one unit a pixel.
+    Free,
+}
+
 /// Image cache entry (decoded pixel data).
 pub struct ImageEntry {
     pub src: String,
     pub pixels: Vec<u32>,
     pub width: u32,
     pub height: u32,
-    /// Vector viewport with an intrinsic ratio but no intrinsic CSS size.
-    pub(crate) ratio_only: bool,
+    pub(crate) extent: Extent,
     /// Independent of URL, tab, allocator address and LRU touches.
     pub(super) revision: u64,
     pub(super) opaque: bool,
@@ -96,7 +106,7 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels, width, height, ratio_only: false, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
+        Some(Self { src, pixels, width, height, extent: Extent::Fixed, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
     }
 
     fn next_revision() -> u64 {
@@ -142,23 +152,23 @@ impl ImageCache {
     }
 
     /// What a layout needs to know about the images.
-    pub(crate) fn sizes(&self) -> Vec<(String, u32, u32, bool)> {
-        self.entries.iter().map(|e| (e.src.clone(), e.width, e.height, e.ratio_only)).collect()
+    pub(crate) fn sizes(&self) -> Vec<(String, u32, u32, Extent)> {
+        self.entries.iter().map(|e| (e.src.clone(), e.width, e.height, e.extent)).collect()
     }
 
-    pub(crate) fn has_sizes(&self, sizes: &[(String, u32, u32, bool)]) -> bool {
+    pub(crate) fn has_sizes(&self, sizes: &[(String, u32, u32, Extent)]) -> bool {
         self.entries.len() == sizes.len()
-            && self.entries.iter().zip(sizes).all(|(e, size)| (&e.src, e.width, e.height, e.ratio_only) == (&size.0, size.1, size.2, size.3))
+            && self.entries.iter().zip(sizes).all(|(e, size)| (&e.src, e.width, e.height, e.extent) == (&size.0, size.1, size.2, size.3))
     }
 
-    pub(crate) fn with_sizes(sizes: &[(String, u32, u32, bool)]) -> Self {
+    pub(crate) fn with_sizes(sizes: &[(String, u32, u32, Extent)]) -> Self {
         let mut cache = Self::new();
-        cache.entries.extend(sizes.iter().map(|(src, width, height, ratio_only)| ImageEntry {
+        cache.entries.extend(sizes.iter().map(|(src, width, height, extent)| ImageEntry {
             src: src.clone(),
             pixels: Vec::new(),
             width: *width,
             height: *height,
-            ratio_only: *ratio_only,
+            extent: *extent,
             revision: ImageEntry::next_revision(),
             opaque: false,
             scaled_rows: RefCell::new(None),
@@ -278,6 +288,9 @@ impl ImageCache {
     /// Give a vector picture its document.
     pub(crate) fn set_drawing(&mut self, src: &str, drawing: super::Drawing) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
+            if drawing.is_free() {
+                entry.extent = Extent::Free;
+            }
             entry.drawing = Some(drawing);
         }
     }
@@ -374,7 +387,7 @@ mod prepared_image_tests {
         assert_eq!(cache.release(), 0);
         assert_eq!(cache.total_bytes, 16);
         assert!(cache.has_pixels_for("__svg_7__"));
-        assert_eq!(cache.sizes()[0], ("photo.jpg".into(), 4, 2, false));
+        assert_eq!(cache.sizes()[0], ("photo.jpg".into(), 4, 2, Extent::Fixed));
         assert!(cache.take_evicted_misses().is_empty());
         cache.get_ref("photo.jpg");
         assert_eq!(cache.take_evicted_misses(), ["photo.jpg"]);

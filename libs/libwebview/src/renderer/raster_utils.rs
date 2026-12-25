@@ -68,7 +68,9 @@ pub(super) fn blit_image_scaled(
     // background-size:auto and object-fit:none both use the default
     // sizing algorithm. Without intrinsic dimensions it contains the
     // natural aspect ratio in the available area.
-    let fit = if image.ratio_only && matches!(fit, ObjectFit::None | ObjectFit::ScaleDown) {
+    let fit = if image.extent == Extent::Free {
+        ObjectFit::Fill
+    } else if image.extent == Extent::Ratio && matches!(fit, ObjectFit::None | ObjectFit::ScaleDown) {
         ObjectFit::Contain
     } else {
         fit
@@ -124,9 +126,9 @@ pub(super) fn blit_image_scaled(
 fn automatic_image_size_distinguishes_svg_coordinates_from_pixel_dimensions() {
     let mut entry = ImageEntry::prepare("icon".into(), alloc::vec![0xff123456; 50*50], 50, 50).unwrap();
     let mut target = [0u32; 32*64];
-    for (ratio_only, first_y, end_y) in [(false, 7, 57), (true, 16, 48)] {
+    for (extent, first_y, end_y) in [(Extent::Fixed, 7, 57), (Extent::Ratio, 16, 48)] {
         target.fill(0);
-        entry.ratio_only = ratio_only;
+        entry.extent = extent;
         blit_image_scaled(target.as_mut_ptr(), 32, 64, 0, 0, 32, 64, (0, 0, 32, 64),
             [0; 4], &entry, [1000; 2], crate::style::ObjectFit::None, 5000, true, 5000, true);
         for (index, &pixel) in target.iter().enumerate() {

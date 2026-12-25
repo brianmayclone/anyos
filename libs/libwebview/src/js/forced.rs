@@ -39,7 +39,7 @@ pub(crate) struct Page {
 }
 
 /// Address, width, height and whether only the ratio counts.
-pub(crate) type ImageSizes = Vec<(String, u32, u32, bool)>;
+pub(crate) type ImageSizes = Vec<(String, u32, u32, crate::renderer::Extent)>;
 
 pub(super) type Slot = Rc<RefCell<Option<Copy>>>;
 

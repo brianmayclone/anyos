@@ -31,6 +31,7 @@ use crate::style::{ContentSize, FontSize, TablePart,
     Display, FlexDirection, FloatVal, FontStyleVal, FontWeight, InlineAxisAlignment, ListStyle,
     ListStylePosition, OverflowVal, Position, PseudoStyles, TextAlignVal, TextDeco, TextTransform,
 };
+use crate::renderer::Extent;
 use crate::ImageCache;
 
 mod breaks;
@@ -1053,8 +1054,12 @@ pub(super) fn natural_size(
     }
     // A file with a view box alone has a ratio but no size.
     let source = replacement.or_else(|| dom.image_source(node_id).map(|src| src.url));
-    if let Some(image) = source.and_then(|src| images.peek(src)).filter(|image| image.ratio_only) {
+    let vector = source.and_then(|src| images.peek(src)).filter(|image| image.extent != Extent::Fixed);
+    if let Some(image) = vector {
         let (w, h) = (image.width as i32, image.height as i32);
+        if image.extent == Extent::Free {
+            return replaced::Natural { size: (w, h), ratio: None, fills: false };
+        }
         let size = (300, (300 * h as i64 / w.max(1) as i64) as i32);
         return replaced::Natural { size, ratio: Some((w, h)), fills: true };
     }

@@ -1430,7 +1430,7 @@ impl WebView {
     /// Tells whether the layout changes.
     pub fn add_ratio_only_svg(&mut self, src: &str, pixels: Vec<u32>, w: u32, h: u32) -> bool {
         let Some(mut entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else { return false };
-        entry.ratio_only = true;
+        entry.extent = renderer::Extent::Ratio;
         self.store_decoded_image(src, entry)
     }
 
@@ -1446,7 +1446,7 @@ impl WebView {
     }
 
     pub fn is_ratio_only(&self, src: &str) -> bool {
-        self.images.peek(src).is_some_and(|entry| entry.ratio_only)
+        self.images.peek(src).is_some_and(|entry| entry.extent == renderer::Extent::Ratio)
     }
 
     /// Notify script listeners once the host has attempted to decode an image.

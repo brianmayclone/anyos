@@ -185,7 +185,7 @@ impl LayoutReuse {
         // Backgrounds have no influence on the size of a box.
         let sizes: BTreeMap<&str, u64> = images.entries.iter().map(|image| {
             let size = u64::from(image.width) << 32 | u64::from(image.height);
-            (image.src.as_str(), size << 1 | u64::from(image.ratio_only))
+            (image.src.as_str(), size << 2 | image.extent as u64)
         }).collect();
         let size = |src: &str| sizes.get(src).copied().unwrap_or(0);
         match self.seen.update(dom) {

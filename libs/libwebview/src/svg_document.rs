@@ -3,6 +3,10 @@
 use alloc::borrow::Cow;
 use alloc::string::String;
 
+/// Size of drawings that name neither a size nor a ratio (CSS 2, 10.3.2). In
+/// a larger box they show more of themselves instead of growing.
+pub(crate) const UNSIZED: &str = " width=\"300\" height=\"150\" data-size=\"none\"";
+
 /// The markup to rasterise, and whether the drawing has a ratio but no size:
 /// the size of the raster is then a choice of the decoder.
 pub fn natural_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
@@ -30,7 +34,14 @@ fn sized_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
     }
     // Sprites with a single symbol: it fills whatever size the file gets, so
     // its view box says everything about the whole drawing.
-    let Some(size) = lone_symbol(&text[at + tag.len()..]) else { return (Cow::Borrowed(data), false) };
+    let Some(size) = lone_symbol(&text[at + tag.len()..]) else {
+        let mut out = String::with_capacity(text.len() + UNSIZED.len());
+        out.push_str(&text[..at + 4]);
+        out.push_str(UNSIZED);
+        out.push_str(&without_size(&tag[4..]));
+        out.push_str(&text[at + tag.len()..]);
+        return (Cow::Owned(out.into_bytes()), false);
+    };
     let mut out = String::with_capacity(text.len() + 32);
     out.push_str(&text[..at + 4]);
     out.push_str(" viewBox=\"0 0 ");
@@ -40,6 +51,19 @@ fn sized_document(data: &[u8]) -> (Cow<'_, [u8]>, bool) {
     out.push('"');
     out.push_str(&text[at + 4..]);
     (Cow::Owned(out.into_bytes()), true)
+}
+
+/// The attributes without `width` and `height`.
+fn without_size(attributes: &str) -> String {
+    let mut out = String::from(attributes);
+    for name in ["width", "height"] {
+        let Some(value) = attribute(&out, name) else { continue };
+        let value = value.as_ptr() as usize - out.as_ptr() as usize..value.as_ptr() as usize - out.as_ptr() as usize + value.len();
+        if let Some(start) = out[..value.start].rfind(name) {
+            out.replace_range(start..value.end + 1, "");
+        }
+    }
+    out
 }
 
 /// Extent of the only symbol, if the document draws nothing but that.
@@ -107,12 +131,18 @@ mod tests {
             (r##"<svg viewBox="0 0 2 2" preserveAspectRatio="none"><path/></svg>"##, false),
             (r##"<svg width="9" viewBox="0 0 2 2"><path/></svg>"##, false),
             (r##"<svg width="100%" height="auto" viewBox="0 0 2 2"><path/></svg>"##, true),
-            (r##"<svg><path stroke-width="2"/></svg>"##, false),
-            (r##"<svg><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a" width="5"/></svg>"##, false),
-            (r##"<svg><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a"/><path/></svg>"##, false),
         ] {
             let (out, found) = natural_document(other.as_bytes());
             assert_eq!((&*out, found), (other.as_bytes(), ratio), "{other}");
+        }
+        for (other, rest) in [
+            (r##"<svg><path stroke-width="2"/></svg>"##, r##"><path stroke-width="2"/></svg>"##),
+            (r##"<svg id="b" width="100%" height='auto'/>"##, r##" id="b"  />"##),
+            (r##"<svg><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a"/><path/></svg>"##,
+                r##"><symbol id="a" viewBox="0 0 2 2"></symbol><use href="#a"/><path/></svg>"##),
+        ] {
+            let (out, ratio) = natural_document(other.as_bytes());
+            assert_eq!((core::str::from_utf8(&out).unwrap(), ratio), (&*alloc::format!("<svg{UNSIZED}{rest}"), false));
         }
     }
 }

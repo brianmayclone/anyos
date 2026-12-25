@@ -32,6 +32,7 @@ mod tile;
 mod types;
 pub use drawing::{Drawing, SvgRenderer};
 
+pub(crate) use cache::Extent;
 pub use cache::{
     ImageCache, ImageEntry, PROGRESSIVE_BAND_VIEWPORTS_AFTER, PROGRESSIVE_BAND_VIEWPORTS_BEFORE,
 };

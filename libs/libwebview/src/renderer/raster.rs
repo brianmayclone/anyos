@@ -6,8 +6,8 @@ use super::raster_utils::{
     fit_contain_size, fit_cover_size,
     interpolate_gradient_color, lighten_color, resolve_object_position_offset, sin_approx,
 };
-use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
-use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, FontSize, PlacedGradient, PlacedShape};
+use super::{DrawCmd, DrawKind, Extent, ImageCache, MaskLayer, RoundedClip};
+use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, FontSize, LayerLength, PlacedGradient, PlacedShape};
 
 pub(super) mod backdrop;
 pub(super) mod border_image;
@@ -810,17 +810,27 @@ impl<'a> LayerSampler<'a> {
         }
         let mut sized = layer.clone();
         // A vector with only a ratio fills the area as far as that allows.
-        if entry.is_some_and(|entry| entry.ratio_only) && sized.size == BackgroundSizeVal::Auto {
+        let free = entry.is_some_and(|entry| entry.extent == Extent::Free);
+        if let (true, BackgroundSizeVal::Explicit(w, h)) = (free, sized.size.resolved(layer.origin_rect.2, layer.origin_rect.3)) {
+            // An automatic side has no ratio to follow and takes the area.
+            if w < 0 || h < 0 {
+                sized.size = BackgroundSizeVal::Relative(
+                    if w < 0 { LayerLength::Percent(10000) } else { LayerLength::Px(w) },
+                    if h < 0 { LayerLength::Percent(10000) } else { LayerLength::Px(h) },
+                );
+            }
+        }
+        if entry.is_some_and(|entry| entry.extent == Extent::Ratio) && sized.size == BackgroundSizeVal::Auto {
             sized.size = BackgroundSizeVal::Contain;
         }
-        sampler.tile = resolve_mask_image_rect(&sized, entry.map(|entry| (entry.width, entry.height)));
+        sampler.tile = resolve_mask_image_rect(&sized, entry.filter(|_| !free).map(|entry| (entry.width, entry.height)));
         let (_, _, w, h) = sampler.tile;
         sampler.art = (0, 0, w, h);
         if let BackgroundImageVal::Gradient(gradient) = &layer.image {
             sampler.gradient = Some(gradient.place(w, h, layer.current));
         }
         // The viewport of a vector takes the size, its artwork keeps the ratio.
-        if let (BackgroundImageVal::Url(src), Some(entry)) = (&layer.image, entry) {
+        if let (BackgroundImageVal::Url(src), Some(entry)) = (&layer.image, entry.filter(|_| !free)) {
             if src.starts_with("data:image/svg+xml") || src.split(['?', '#']).next().is_some_and(|path| path.ends_with(".svg")) {
                 let (fit_w, fit_h) = fit_contain_size(w, h, entry.width, entry.height);
                 sampler.art = ((w - fit_w) / 2, (h - fit_h) / 2, fit_w, fit_h);
