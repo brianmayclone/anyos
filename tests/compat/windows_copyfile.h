@@ -166,6 +166,22 @@ static int test_remove_directory(void) {
            !RemoveDirectoryW(dir) && GetLastError() == 3;
 }
 
+// The copy has the write time of its source, not the time of copying.
+static int copy_keeps_time(const uint16_t *src, const uint16_t *dst) {
+    uintptr_t module = GetModuleHandleA("kernel32.dll");
+    int (__stdcall *set)(uintptr_t, const void *, const void *, const uint64_t *) =
+        (void *)GetProcAddress(module, "SetFileTime");
+    int (__stdcall *get)(const uint16_t *, unsigned, void *) =
+        (void *)GetProcAddress(module, "GetFileAttributesExW");
+    const uint64_t old = 126227808000000000ull; // 2001-01-01
+    unsigned a[9], b[9];
+    uintptr_t h = CreateFileW(src, 0x40000000u, 0, 0, 3, 0, 0);
+    if (h == UINTPTR_MAX || !set || !get) return 0;
+    int ok = set(h, 0, 0, &old);
+    return CloseHandle(h) && ok && CopyFileW(src, dst, 0) && get(src, 0, a) && get(dst, 0, b) &&
+           a[5] == (unsigned)old && a[6] == (unsigned)(old >> 32) && b[5] == a[5] && b[6] == a[6];
+}
+
 static int test_copy_file(void) {
     if (!test_remove_directory())
         return 210;
@@ -188,6 +204,9 @@ static int test_copy_file(void) {
 #endif
     int code = 213;
     if (!DeleteFileW(dst) || !CopyFileW(src, dst, 1) || !copy_contents(dst, 0))
+        goto cleanup;
+    code = 218;
+    if (!copy_keeps_time(src, dst))
         goto cleanup;
     code = 214;
     uintptr_t h = CreateFileW(src, 0x40000000u, 0, 0, 3, 0, 0);

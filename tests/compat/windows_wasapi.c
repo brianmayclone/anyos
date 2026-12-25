@@ -10,26 +10,41 @@ typedef unsigned short W;
 #define API __declspec(dllimport)
 typedef struct { U a; W b, c; unsigned char d[8]; } Guid;
 typedef struct Com { void **v; } Com;
-#define CALL(o, slot, ...) (((U(*)(Com *, ...))(o)->v[slot])(o, ##__VA_ARGS__))
-API __declspec(noreturn) void ExitProcess(U);
-API H CreateEventW(void *, int, int, const W *);
-API U WaitForSingleObject(H, U);
-API U CoInitializeEx(void *, U);
-API U CoCreateInstance(const Guid *, void *, U, const Guid *, void **);
-API void CoTaskMemFree(void *);
-API void *ConvertThreadToFiber(void *);
-API void *CreateFiber(uint64_t, void (*)(void *), void *);
-API void SwitchToFiber(void *);
-API void DeleteFiber(void *);
-API int ConvertFiberToThread(void);
-API int IsThreadAFiber(void);
+#ifdef _M_IX86
+#define STD __stdcall
+#else
+#define STD
+#endif
+// A method with the types of its arguments, which decide who cleans the stack
+#define T(x) __typeof__(x)
+#define M0(o, n) ((U(STD *)(Com *))(o)->v[n])(o)
+#define M1(o, n, a) ((U(STD *)(Com *, T(a)))(o)->v[n])(o, a)
+#define M2(o, n, a, b) ((U(STD *)(Com *, T(a), T(b)))(o)->v[n])(o, a, b)
+#define M3(o, n, a, b, c) ((U(STD *)(Com *, T(a), T(b), T(c)))(o)->v[n])(o, a, b, c)
+#define M4(o, n, a, b, c, d) ((U(STD *)(Com *, T(a), T(b), T(c), T(d)))(o)->v[n])(o, a, b, c, d)
+#define M6(o, n, a, b, c, d, e, f) \
+    ((U(STD *)(Com *, T(a), T(b), T(c), T(d), T(e), T(f)))(o)->v[n])(o, a, b, c, d, e, f)
+#define PICK(o, n, a, b, c, d, e, f, m, ...) m
+#define CALL(...) PICK(__VA_ARGS__, M6, M5, M4, M3, M2, M1, M0)(__VA_ARGS__)
+API __declspec(noreturn) void STD ExitProcess(U);
+API H STD CreateEventW(void *, int, int, const W *);
+API U STD WaitForSingleObject(H, U);
+API U STD CoInitializeEx(void *, U);
+API U STD CoCreateInstance(const Guid *, void *, U, const Guid *, void **);
+API void STD CoTaskMemFree(void *);
+API void *STD ConvertThreadToFiber(void *);
+API void *STD CreateFiber(H, void(STD *)(void *), void *);
+API void STD SwitchToFiber(void *);
+API void STD DeleteFiber(void *);
+API int STD ConvertFiberToThread(void);
+API int STD IsThreadAFiber(void);
 API int sprintf(char *, const char *, ...);
 API int strcmp(const char *, const char *);
 
-int _fltused;
+int _fltused = 1;
 static void *home;
 static int turns;
-static void other(void *data) {
+static void STD other(void *data) {
     for (;; SwitchToFiber(home)) turns += *(int *)data;
 }
 static int fibers(void) {
@@ -59,13 +74,13 @@ void mainCRTStartup(void) {
     Com *e = 0, *d = 0, *c = 0, *r = 0;
     CoInitializeEx(0, 0);
     if (CoCreateInstance(&cls, 0, 23, &list, (void **)&e)) ExitProcess(3);
-    if (CALL(e, 4, (uint64_t)0, (uint64_t)0, &d)) ExitProcess(20);
-    if (CALL(d, 3, &client, (uint64_t)23, (void *)0, &c)) ExitProcess(4);
+    if (CALL(e, 4, (H)0, (H)0, &d)) ExitProcess(20);
+    if (CALL(d, 3, &client, (H)23, (void *)0, &c)) ExitProcess(4);
     void *format = 0;
     if (CALL(c, 8, &format)) ExitProcess(5);
     const W *f = format;
     if (f[1] != 2 || *(const U *)(f + 2) != 48000 || f[7] != 32) ExitProcess(6);
-    if (CALL(c, 3, (uint64_t)0, (uint64_t)0x40000, (int64_t)0, (int64_t)0, format, (void *)0)) ExitProcess(7);
+    if (CALL(c, 3, (H)0, (H)0x40000, (int64_t)0, (int64_t)0, format, (void *)0)) ExitProcess(7);
     H event = CreateEventW(0, 0, 0, 0);
     U size = 0, sent = 0, late = 0;
     if (CALL(c, 13, event) || CALL(c, 4, &size) || !size || CALL(c, 14, &render, &r)) ExitProcess(8);
@@ -77,9 +92,9 @@ void mainCRTStartup(void) {
         if (started && !used) ++late;
         U n = size - used;
         if (n) {
-            if (CALL(r, 3, (uint64_t)n, &out)) ExitProcess(11);
+            if (CALL(r, 3, (H)n, &out)) ExitProcess(11);
             for (U i = 0; i < n; ++i) out[2 * i] = out[2 * i + 1] = sine(sent + i);
-            if (CALL(r, 4, (uint64_t)n, (uint64_t)0)) ExitProcess(12);
+            if (CALL(r, 4, (H)n, (H)0)) ExitProcess(12);
             sent += n;
         }
         if (!started && CALL(c, 10)) ExitProcess(13);

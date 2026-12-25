@@ -43,7 +43,6 @@ u32 WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
 OS void GetSystemTimeAsFileTime(int64_t *);
 int OpenProcessToken(Handle, u32, Handle *);
 int OpenThreadToken(Handle, u32, int, Handle *);
-int SetThreadToken(const Handle *, Handle);
 
 static u32 last_status(void) {
     switch (GetLastError()) {
@@ -55,20 +54,6 @@ static u32 last_status(void) {
     case 1008: return NT_NO_TOKEN;
     default: return NT_BAD_ARG;
     }
-}
-
-// Unknown classes fail like on a Windows version without them.
-NTAPI u32 NtSetInformationProcess(Handle process, u32 class, const void *info, u32 length) {
-    (void)process, (void)class;
-    return length && !info ? NT_FAULT : NT_BAD_CLASS;
-}
-NTAPI u32 NtSetInformationThread(Handle thread, u32 class, const void *info, u32 length) {
-    enum { THREAD_IMPERSONATION_TOKEN = 5, THREAD_HIDE_FROM_DEBUGGER = 17 };
-    if (class == THREAD_HIDE_FROM_DEBUGGER) return length ? NT_SIZE_MISMATCH : 0; // There is no debugger to hide from.
-    if (class != THREAD_IMPERSONATION_TOKEN) return length && !info ? NT_FAULT : NT_BAD_CLASS;
-    if (length != sizeof(Handle)) return NT_SIZE_MISMATCH;
-    if (!info) return NT_FAULT;
-    return SetThreadToken(thread == (Handle)-2 ? NULL : &thread, *(const Handle *)info) ? 0 : last_status();
 }
 
 // ---- Waits. A negative time is relative, both count units of 100 ns.

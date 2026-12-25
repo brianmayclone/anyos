@@ -188,6 +188,16 @@ static void set_traverse(uintptr_t handle, u32 state) {
 }
 #ifndef _M_IX86
 #include "restricted.h"
+#else
+// A process stays in the session it was started in.
+int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind, const void *info, u32 length) {
+    enum { SESSION = 12 };
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    if (kind != SESSION) return error(50);
+    if (!info || length < sizeof(u32)) return error(24);
+    return *(const u32 *)info == token.session ? 1 : error(1314);
+}
 #endif
 // The new handle stands for the token of this process.
 static void own_token(uintptr_t handle) {
@@ -1940,3 +1950,15 @@ int WIN(IsUserAnAdmin, 0) IsUserAnAdmin(void) {
 #include "session.h"
 #include "absolute_sd.h"
 #include "user_environment.h"
+
+#ifdef _M_IX86
+// WXE keeps one registry view per key and never copies between them.
+u32 WIN(RegDisableReflectionKey, 4) RegDisableReflectionKey(u32 key) { return key ? 0 : 6; }
+u32 WIN(GetExplicitEntriesFromAclA, 12) GetExplicitEntriesFromAclA(const WxeAcl *acl, u32 *count, void **entries) {
+    (void)acl;
+    if (!count || !entries) return 87;
+    *count = 0;
+    *entries = NULL;
+    return 50;
+}
+#endif

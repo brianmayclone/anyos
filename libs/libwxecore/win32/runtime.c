@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Bootstrap for x86 applications running directly in IA-32e compatibility mode.
+#include "dll_directory32.h"
 #include "runtime.h"
 #include "atl_thunk.h"
 extern void Wxe32Missing(void);
@@ -792,8 +793,11 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
 }
 
 // Memory of other processes is not reachable from PE32 programs.
+u32 WIN(GetProcessId, 4) GetProcessId(u32);
 static int own_process(u32 process) {
-    if (process == UINT32_MAX) return 1;
+    const u32 id = process == UINT32_MAX ? 0 : GetProcessId(process);
+    if (!id && process != UINT32_MAX) return 0; // ERROR_INVALID_HANDLE
+    if (!id || id == GetCurrentProcessId()) return 1;
     SetLastError(5);
     return 0;
 }
@@ -877,6 +881,10 @@ u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     return 28;
 }
 
+u32 WIN(VirtualQueryEx, 16) VirtualQueryEx(u32 process, const void *p, u32 *out, u32 bytes) {
+    return own_process(process) ? VirtualQuery(p, out, bytes) : 0;
+}
+
 // Check the current mapping without fetching or executing guest code.
 int WIN(IsBadCodePtr, 4) IsBadCodePtr(const void *p) {
     u32 info[7];
@@ -913,7 +921,9 @@ static const u32 shlwapi_module = 0;
 static const u32 oleaut32_module = 1;
 static const u32 msi_module = 2;
 static const u32 comctl32_module = 4;
+static const u32 ws2_32_module = 5, wsock32_module = 6;
 #include "dpnhpast.h"
+#include "winsock_ordinals.h"
 
 // Keep the MSI namespace separate from Winsock (notably ordinal 112).
 // Mirror the PE32 static import table, resolving by name in wxe32.dll.
@@ -1117,6 +1127,8 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "comctl32.dll")) return U(&comctl32_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
+        if (equals(name, "ws2_32.dll")) return U(&ws2_32_module);
+        if (equals(name, "wsock32.dll")) return U(&wsock32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
     }
     if ((search & 0x200) && prefer_system)
@@ -1273,17 +1285,20 @@ static u32 map_sibling(const void *raw, int wide, u32 datafile, u32 search) {
         }
     }
     static const u16 system_folder[] = u"C:\\Windows\\SysWOW64\\";
-    for (int place = 0; place < 2; ++place) {
+    for (int place = 0; place < 3; ++place) {
         u32 pos = 0;
         if (place == 0) {
             pos = GetModuleFileNameW(0, path, cap);
             if (pos >= cap) return 0;
             while (pos && path[pos - 1] != '\\') --pos;
+        } else if (place == 1) {
+            // SetDllDirectory, for a search without own flags or with USER_DIRS
+            if (!(search & 0x400) || !(pos = wxe_dll_directory(path, cap))) continue;
         } else {
             if (!(search & 0x800)) break;
             for (; system_folder[pos]; ++pos) path[pos] = system_folder[pos];
         }
-        if (!pos) return 0;
+        if (!pos) continue; // the program is outside drive C
         if (!append_name(path, pos, cap, raw, wide)) return 0;
         u32 base = datafile ? wxe_open_datafile(path, 1, datafile) : map_plugin(path, 1);
         if (base || GetLastError() == 1114) return base;
@@ -1426,7 +1441,8 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     }
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
-        base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) || application_module(base))
+        base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) ||
+        base == U(&ws2_32_module) || base == U(&wsock32_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1442,9 +1458,11 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
         SetLastError(127);
         return NULL;
     }
-    if (base == U(&oleaut32_module) || base == U(&msi_module)) {
+    const int sockets = base == U(&ws2_32_module) || base == U(&wsock32_module);
+    if (sockets || base == U(&oleaut32_module) || base == U(&msi_module)) {
         if (U(name) <= 65535) {
-            name = base == U(&msi_module) ? msi_export(U(name)) : automation_export(U(name));
+            name = sockets ? socket_export(U(name), base == U(&wsock32_module))
+                   : base == U(&msi_module) ? msi_export(U(name)) : automation_export(U(name));
             if (!name) {
                 SetLastError(127);
                 return NULL;
@@ -2209,17 +2227,19 @@ int WIN(SetFilePointerEx, 20) SetFilePointerEx(u32 h, int64_t distance, int64_t 
 int wxe_duplicate_token(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
 int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target, u32 *out,
                                               u32 access, int inherit, u32 flags) {
-    if (!out || (flags & ~3u)) {
+    // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    if ((!out && !(flags & 1)) || (flags & ~3u)) {
         SetLastError(87);
         return 0;
     }
-    if (object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
+    if (out && object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
         return wxe_duplicate_token(source, object, target, (uintptr_t *)out, access, inherit, flags);
     // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
     uint64_t value = 0;
     if (!wxe_call8(0x273, source, object, target, U(&value), access, inherit, flags, 0))
         return 0;
-    *out = (u32)value;
+    if (out)
+        *out = (u32)value;
     return 1;
 }
 

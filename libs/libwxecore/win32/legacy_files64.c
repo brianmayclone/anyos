@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Functions that Windows still has for programs written for its 16-bit
-// versions: files by _lopen and OpenFile, WinExec and a few more. PE32
-// programs get theirs from legacy_kernel.c.
+// versions: files by _lopen, WinExec and a few more. PE32 programs
+// get theirs from legacy_kernel.c. OpenFile is in open_file.c.
 #include "dispatcher.h"
 #include <stddef.h>
 #define EXPORT __declspec(dllexport)
@@ -11,11 +11,7 @@ int WriteFile(uintptr_t, const void *, u32, u32 *, void *);
 int SetEndOfFile(uintptr_t);
 u32 SetFilePointer(uintptr_t, int, int *, u32);
 int CloseHandle(uintptr_t);
-int DeleteFileA(const char *);
-int GetFileTime(uintptr_t, void *, void *, uint64_t *);
 u32 GetLastError(void);
-u32 SearchPathA(const char *, const char *, const char *, u32, char *, char **);
-u32 GetFullPathNameA(const char *, u32, char *, char **);
 int GetVolumeInformationW(const u16 *, u16 *, u32, u32 *, u32 *, u32 *, u16 *, u32);
 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
@@ -59,61 +55,6 @@ EXPORT int _llseek(int file, int offset, int origin) {
     return (int)SetFilePointer(handle(file), offset, NULL, (u32)origin);
 }
 EXPORT int _lclose(int file) { return CloseHandle(handle(file)) ? 0 : FILE_ERROR; }
-
-typedef struct { uint8_t bytes, fixed; u16 error, reserved[2]; char path[128]; } OpenedFile; // OFSTRUCT
-_Static_assert(sizeof(OpenedFile) == 136, "OFSTRUCT");
-enum { OF_PARSE = 0x100, OF_DELETE = 0x200, OF_VERIFY = 0x400, OF_CREATE = 0x1000, OF_EXIST = 0x4000, OF_REOPEN = 0x8000 };
-
-// OF_PROMPT and OF_CANCEL have no effect since Windows 95. A file is found
-// like a program: beside it, in the current and the system directories.
-EXPORT int OpenFile(const char *name, OpenedFile *out, u32 style) {
-    OpenedFile found = {.bytes = sizeof found, .fixed = 1};
-    if (!out || (!name && !(style & OF_REOPEN))) return fail(87) - 1;
-    if (style & OF_REOPEN) __builtin_memcpy(found.path, out->path, sizeof found.path);
-    else {
-        const int full = style & (OF_PARSE | OF_CREATE);
-        u32 n = full ? GetFullPathNameA(name, sizeof found.path, found.path, NULL)
-                     : SearchPathA(NULL, name, NULL, sizeof found.path, found.path, NULL);
-        u32 error = n >= sizeof found.path ? 206 /* ERROR_FILENAME_EXCED_RANGE */ : n ? 0 : GetLastError();
-        if (error) {
-            found.path[0] = 0;
-            found.error = (u16)error;
-            *out = found;
-            return fail(error) - 1;
-        }
-    }
-    found.path[sizeof found.path - 1] = 0;
-    uint64_t time = 0;
-    uintptr_t file = 0;
-    int done = 1;
-    if (style & OF_PARSE) *out = found;
-    if (style & OF_PARSE) return 0;
-    if (style & OF_DELETE) done = DeleteFileA(found.path);
-    else {
-        file = style & OF_CREATE
-                   ? CreateFileA(found.path, READ | WRITE, share_of[style >> 4 & 7], NULL, CREATE_ALWAYS, 0x80, 0)
-                   : CreateFileA(found.path, access_of[style & 3], share_of[style >> 4 & 7], NULL, OPEN_EXISTING, 0x80, 0);
-        done = file != UINTPTR_MAX;
-    }
-    if (done && file && GetFileTime(file, NULL, NULL, &time)) {
-        // The time of the last change stands in the reserved fields.
-        const u16 now[2] = {(u16)(time >> 24), (u16)(time >> 40)};
-        if (style & OF_VERIFY && (now[0] != out->reserved[0] || now[1] != out->reserved[1])) {
-            CloseHandle(file);
-            return fail(2) - 1;
-        }
-        found.reserved[0] = now[0];
-        found.reserved[1] = now[1];
-    }
-    if (!done) found.error = (u16)GetLastError();
-    *out = found;
-    if (!done) return fail(found.error) - 1;
-    if (style & OF_EXIST && file) {
-        CloseHandle(file);
-        return 1; // it existed, the handle is of no use any more
-    }
-    return file ? (int)file : 1;
-}
 
 // ---- Volumes, programs and memory
 EXPORT int GetVolumeInformationA(const char *root, char *name, u32 room, u32 *serial, u32 *longest, u32 *flags,

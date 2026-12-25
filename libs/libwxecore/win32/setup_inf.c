@@ -652,6 +652,18 @@ int WIN(SetupDiGetDeviceRegistryPropertyA, 28)
     if (required) *required = 0;
     return inf_fail(INF_NO_PROPERTY);
 }
+#ifdef _M_IX86
+int WIN(SetupDiGetDeviceRegistryPropertyW, 28)
+    SetupDiGetDeviceRegistryPropertyW(uintptr_t set, void *device, u32 property, u32 *kind, void *out, u32 size, u32 *required) {
+    return SetupDiGetDeviceRegistryPropertyA(set, device, property, kind, out, size, required);
+}
+int WIN(SetupDiGetDeviceInstanceIdA, 20)
+    SetupDiGetDeviceInstanceIdA(uintptr_t set, void *device, char *out, u32 size, u32 *required) {
+    (void)set; (void)device; (void)out; (void)size;
+    if (required) *required = 0;
+    return inf_fail(6);
+}
+#endif
 int WIN(SetupDiSetDeviceRegistryPropertyA, 20)
     SetupDiSetDeviceRegistryPropertyA(uintptr_t set, void *device, u32 property, const void *data, u32 size) {
     (void)set; (void)device; (void)property; (void)data; (void)size;

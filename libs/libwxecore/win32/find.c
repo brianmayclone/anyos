@@ -423,6 +423,7 @@ u32 WIN(SearchPathA, 24) SearchPathA(const char *list, const char *name, const c
     return result;
 }
 
+DISPATCH_IMPORT int __stdcall SetFileTime(uintptr_t, const FileTicks *, const FileTicks *, const FileTicks *);
 typedef struct {
     u16 src[PATH_CAP], dst[PATH_CAP], temporary[260];
     unsigned char data[BLOCK];
@@ -519,6 +520,9 @@ static u32 copy_regular(const u16 *from, const u16 *to, int exclusive, CopyBuffe
         error = copy_error();
     else {
         error = copy_bytes(in, out, buf->data, options);
+        // A copy is as old as its source. Updaters compare these times.
+        FileTicks written;
+        if (!error && GetFileTime(in, NULL, NULL, &written)) SetFileTime(out, NULL, NULL, &written);
         if (!CloseHandle(out) && !error)
             error = 29;
     }

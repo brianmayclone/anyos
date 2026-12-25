@@ -43,7 +43,7 @@ SetServiceObjectSecurity(Handle h, u32 info, const u32 *sd) {
         return 0;
     if (info != DACL_INFO)
         return fail(UNSUPPORTED);
-    if (!sd || (sd[0] & 0x8004ffff) != 0x80040001)
+    if (!sd || (sd[0] & 0x0004ffff) != 0x00040001)
         return fail(INVALID_SD);
     // Only the owner (uid 0 for machine services) or WRITE_DAC holders
     // can replace the DACL. Never widen permissions on an existing handle.
@@ -52,13 +52,16 @@ SetServiceObjectSecurity(Handle h, u32 info, const u32 *sd) {
         return fail(DENIED);
     if ((identity & 0xffff) && !lookup(h, SERVICE, WRITE_DAC, NULL))
         return 0;
-    u32 offset = sd[4], bytes = 20;
-    if (offset && (offset < 20 || offset % 4 || offset > MAX_CONFIG - 8))
-        return fail(INVALID_SD);
-    const uint8_t *acl = (const uint8_t *)sd + offset;
-    if (offset) {
+    // The list follows in the same block, or a pointer leads to it.
+    const int block = sd[0] >> 31;
+    const uint8_t *acl = block ? (sd[4] ? (const uint8_t *)sd + sd[4] : NULL)
+                               : ((const uint8_t *const *)sd)[4];
+    u32 bytes = 20;
+    if (acl) {
+        if (block && (sd[4] < 20 || sd[4] % 4 || sd[4] > MAX_CONFIG - 8))
+            return fail(INVALID_SD);
         u32 n = acl[2] | ((u32)acl[3] << 8);
-        if (n < 8 || n > MAX_CONFIG - offset)
+        if (n < 8 || n > MAX_CONFIG - (block ? sd[4] : 20))
             return fail(INVALID_SD);
         bytes += n;
     }
@@ -67,8 +70,8 @@ SetServiceObjectSecurity(Handle h, u32 info, const u32 *sd) {
     if (!copy)
         return fail(8);
     // Project the requested DACL only, without owner, group or SACL.
-    copy[0] = (sd[0] & 0x950c0000u) | 1;
-    if (offset) {
+    copy[0] = (sd[0] & 0x150c0000u) | 0x80000001u;
+    if (acl) {
         copy[4] = 20;
         __builtin_memcpy(copy + 5, acl, bytes - 20);
     }

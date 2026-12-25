@@ -24,7 +24,6 @@ int WIN(TerminateThread, 8) TerminateThread(u32 thread, u32 code) {
     (void)code;
     return fail(NOT_IMPLEMENTED);
 }
-int WIN(IsThreadAFiber, 0) IsThreadAFiber(void) { return 0; }
 u32 __stdcall GetCurrentThreadId(void);
 u32 WIN(GetThreadId, 4) GetThreadId(u32 thread) {
     return thread == UINT32_MAX - 1 ? GetCurrentThreadId() : wxe_call(0x311, thread, 0, 0, 0);
@@ -165,6 +164,20 @@ u32 WIN(CM_Locate_DevNodeW, 12) CM_Locate_DevNodeW(u32 *node, const u16 *id, u32
     if (node) *node = 0;
     return CR_NO_SUCH_DEVNODE;
 }
+#ifdef _M_IX86
+u32 WIN(CM_Locate_DevNodeA, 12) CM_Locate_DevNodeA(u32 *node, const char *id, u32 flags) {
+    (void)id;
+    return CM_Locate_DevNodeW(node, NULL, flags);
+}
+u32 WIN(CM_Enable_DevNode, 8) CM_Enable_DevNode(u32 node, u32 flags) {
+    (void)node, (void)flags;
+    return CR_NO_SUCH_DEVNODE;
+}
+u32 WIN(CM_Disable_DevNode, 8) CM_Disable_DevNode(u32 node, u32 flags) {
+    (void)node, (void)flags;
+    return CR_NO_SUCH_DEVNODE;
+}
+#endif
 #define NO_NODE(name, bytes, ...) \
     u32 WIN(name, bytes) name(__VA_ARGS__)
 NO_NODE(CM_Get_Child, 12, u32 *out, u32 node, u32 flags) {

@@ -39,6 +39,54 @@ u32 WIN(GetActiveProcessorCount, 4) GetActiveProcessorCount(u16 group) {
 }
 #endif
 
+#ifdef _M_IX86
+// SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX, see process.c for PE32+. Every
+// processor is a core of its own, in one package, node and group.
+typedef struct {
+    u32 relationship, size;
+    uint8_t attributes[22];
+    u16 groups;
+    u32 mask;
+    u16 group, reserved[3];
+} ProcessorEx;
+typedef struct {
+    u32 relationship, size;
+    u16 maximum, active;
+    uint8_t reserved[20], maximum_cpus, active_cpus, padding[38];
+    u32 mask;
+} GroupEx;
+_Static_assert(sizeof(ProcessorEx) == 44 && offsetof(ProcessorEx, mask) == 32, "processor ABI");
+_Static_assert(sizeof(GroupEx) == 76 && offsetof(GroupEx, mask) == 72, "group ABI");
+int WIN(GetLogicalProcessorInformationEx, 12) GetLogicalProcessorInformationEx(u32 relation, void *buffer, u32 *length) {
+    enum { CORE = 0, NUMA = 1, CACHE = 2, PACKAGE = 3, GROUP = 4, ALL = 0xffff };
+    uintptr_t allowed, active;
+    if (!length || (relation > GROUP && relation != ALL)) return fail(87);
+    if (relation == CACHE) return fail(50); // no sizes are known
+    if (!GetProcessAffinityMask(UINTPTR_MAX, &allowed, &active)) return 0;
+    const u32 count = (u32)__builtin_popcount(active), room = *length;
+    const u32 rows = relation == ALL ? count + 2 : relation == CORE ? count : relation != GROUP;
+    *length = rows * sizeof(ProcessorEx) + (relation == ALL || relation == GROUP ? sizeof(GroupEx) : 0);
+    if (room < *length) return fail(122);
+    if (!buffer) return fail(87);
+    ProcessorEx *out = buffer;
+    if (relation == ALL || relation == CORE)
+        for (u32 bits = active; bits; bits &= bits - 1)
+            *out++ = (ProcessorEx){CORE, sizeof *out, {0}, 1, bits & -bits, 0, {0}};
+    if (relation == ALL || relation == NUMA) *out++ = (ProcessorEx){NUMA, sizeof *out, {0}, 1, active, 0, {0}};
+    if (relation == ALL || relation == PACKAGE) *out++ = (ProcessorEx){PACKAGE, sizeof *out, {0}, 1, active, 0, {0}};
+    if (relation == ALL || relation == GROUP)
+        *(GroupEx *)out = (GroupEx){GROUP, sizeof(GroupEx), 1, 1, {0}, count, count, {0}, active};
+    return 1;
+}
+#endif
+
+#ifdef _M_IX86
+// The graphics queue has no priority classes.
+u32 WIN(D3DKMTSetProcessSchedulingPriorityClass, 8) D3DKMTSetProcessSchedulingPriorityClass(u32 process, u32 class) {
+    (void)process, (void)class;
+    return 0xc00000bb; // STATUS_NOT_SUPPORTED
+}
+#endif
 // One processor group and one NUMA node cover the whole computer.
 typedef struct {
     uintptr_t mask;

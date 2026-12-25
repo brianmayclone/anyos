@@ -822,11 +822,11 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_browser_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_wbem_class(id))
         return wxe_wbem_factory(iid, out);
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_audio_class(id))
-        return wxe_audio_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_ribbon_class(id))
         return wxe_ribbon_factory(iid, out);
 #endif
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_audio_class(id))
+        return wxe_audio_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
@@ -855,16 +855,15 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     // Try a same-user factory, then a registered local service via SCM.
     if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) &&
         !(context & ~0x17u))
-        return local_class(id, iid, out, apt, owner);
-#endif
-#ifndef _M_IX86
+        hr = local_class(id, iid, out, apt, owner);
+#else
     if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) && !(context & ~0x17u)) {
         hr = remote_class(id, iid, out);
         if (!hr) return 0;
     }
+#endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG)
         com_log("class", id, "is not registered", 0);
-#endif
     if (!match)
         return hr;
     Object *object = match->object;

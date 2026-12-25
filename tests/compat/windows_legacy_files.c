@@ -3,23 +3,28 @@
 // first check that failed.
 typedef unsigned U;
 typedef unsigned short W;
+#ifdef _M_IX86
+#define CALL __stdcall
+#else
+#define CALL
+#endif
 #define API __declspec(dllimport)
 typedef struct { unsigned char bytes, fixed; W error, reserved[2]; char path[128]; } Opened;
-API int OpenFile(const char *, Opened *, U);
-API int _lopen(const char *, int);
-API int _lcreat(const char *, int);
-API U _lread(int, void *, U);
-API U _lwrite(int, const char *, U);
-API long _hread(int, void *, long);
-API long _hwrite(int, const char *, long);
-API int _llseek(int, int, int);
-API int _lclose(int);
-API int GetVolumeInformationA(const char *, char *, U, U *, U *, U *, char *, U);
-API int IsBadCodePtr(const void *);
-API U GetLastError(void);
-API U WinExec(const char *, U);
-API U GetFileAttributesA(const char *);
-API __declspec(noreturn) void ExitProcess(U);
+API int CALL OpenFile(const char *, Opened *, U);
+API int CALL _lopen(const char *, int);
+API int CALL _lcreat(const char *, int);
+API U CALL _lread(int, void *, U);
+API U CALL _lwrite(int, const char *, U);
+API long CALL _hread(int, void *, long);
+API long CALL _hwrite(int, const char *, long);
+API int CALL _llseek(int, int, int);
+API int CALL _lclose(int);
+API int CALL GetVolumeInformationA(const char *, char *, U, U *, U *, U *, char *, U);
+API int CALL IsBadCodePtr(const void *);
+API U CALL GetLastError(void);
+API U CALL WinExec(const char *, U);
+API U CALL GetFileAttributesA(const char *);
+API __declspec(noreturn) void CALL ExitProcess(U);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 #define NAME "C:\\Users\\Public\\old-files.txt"
 static int same(const char *a, const char *b) {

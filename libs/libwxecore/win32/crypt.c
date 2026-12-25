@@ -410,6 +410,9 @@ static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertifi
 }
 
 #include "cert_store.h"
+uintptr_t WIN(CertOpenSystemStoreW, 8) CertOpenSystemStoreW(uintptr_t provider, const u16 *name) {
+    return CertOpenStore(10, 0, provider, 1u << 16, name); // of the current user
+}
 
 u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
                      WxeCertContext *contexts, u8 *buffer) {

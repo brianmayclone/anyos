@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: MIT
-// PE32+ Core Audio (WASAPI) playback in shared mode: the device enumerator,
+// Core Audio (WASAPI) for PE32 and PE32+, playback in shared mode: the device enumerator,
 // its one output, IAudioClient and the services for rendering, the clock and
 // the volume. Sound goes through waveOut of winmm.dll, whose mixer is the only
 // owner of the kernel queue. Recording and exclusive mode are not available.
 #include "dispatcher.h"
+#include "divide64.h"
 typedef uint8_t u8;
 typedef uint64_t u64;
+#define API __stdcall // of every method, too
 DISPATCH_IMPORT void *calloc(size_t, size_t);
 DISPATCH_IMPORT void free(void *);
-DISPATCH_IMPORT uintptr_t CreateThread(void *, size_t, u32 (*)(void *), void *, u32, u32 *);
-DISPATCH_IMPORT int SetEvent(uintptr_t);
-DISPATCH_IMPORT uintptr_t LoadLibraryW(const u16 *);
-DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
-DISPATCH_IMPORT int QueryPerformanceCounter(int64_t *);
-DISPATCH_IMPORT int QueryPerformanceFrequency(int64_t *);
-void *CoTaskMemAlloc(size_t);
+DISPATCH_IMPORT uintptr_t API CreateThread(void *, size_t, u32(API *)(void *), void *, u32, u32 *);
+DISPATCH_IMPORT int API SetEvent(uintptr_t);
+DISPATCH_IMPORT uintptr_t API LoadLibraryW(const u16 *);
+DISPATCH_IMPORT void *API GetProcAddress(uintptr_t, const char *);
+DISPATCH_IMPORT int API QueryPerformanceCounter(int64_t *);
+DISPATCH_IMPORT int API QueryPerformanceFrequency(int64_t *);
+void *API CoTaskMemAlloc(size_t);
 
 enum { POINTER = 0x80004003u, NO_INTERFACE = 0x80004002u, NO_AGGREGATION = 0x80040110u, OOM = 0x8007000eu,
        INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u, NOT_FOUND = 0x80070490u, DENIED = 0x80070005u,
@@ -54,12 +56,12 @@ typedef struct WaveHeader {
     uintptr_t reserved;
 } WaveHeader;
 static struct {
-    u32 (*count)(void);
-    u32 (*open)(uintptr_t *, u32, const Format *, uintptr_t, uintptr_t, u32);
-    u32 (*close)(uintptr_t);
-    u32 (*reset)(uintptr_t);
-    u32 (*prepare)(uintptr_t, WaveHeader *, u32);
-    u32 (*write)(uintptr_t, WaveHeader *, u32);
+    u32(API *count)(void);
+    u32(API *open)(uintptr_t *, u32, const Format *, uintptr_t, uintptr_t, u32);
+    u32(API *close)(uintptr_t);
+    u32(API *reset)(uintptr_t);
+    u32(API *prepare)(uintptr_t, WaveHeader *, u32);
+    u32(API *write)(uintptr_t, WaveHeader *, u32);
 } wave;
 static int wave_ready(void) {
     static const char *const names[] = {"waveOutGetNumDevs", "waveOutOpen", "waveOutClose",
@@ -124,8 +126,8 @@ static Object *make(u32 kind) {
     if (o) o->v = tables[kind], o->kind = kind, o->refs = 1;
     return o;
 }
-static u32 retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
-static u32 release(Object *o) {
+static u32 API retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
+static u32 API release(Object *o) {
     u32 left = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (left) return left;
     if (o->client) release(o->client);
@@ -139,11 +141,11 @@ static u32 release(Object *o) {
     free(o);
     return 0;
 }
-static u32 query(Object *o, const Guid *iid, void **out);
+static u32 API query(Object *o, const Guid *iid, void **out);
 
 // The class and the enumerator
 
-static u32 factory_create(Object *o, void *outer, const Guid *iid, void **out) {
+static u32 API factory_create(Object *o, void *outer, const Guid *iid, void **out) {
     (void)o;
     if (!out) return POINTER;
     *out = NULL;
@@ -154,7 +156,7 @@ static u32 factory_create(Object *o, void *outer, const Guid *iid, void **out) {
     release(made);
     return hr;
 }
-static u32 factory_lock(Object *o, int lock) { return (void)o, (void)lock, 0; }
+static u32 API factory_lock(Object *o, int lock) { return (void)o, (void)lock, 0; }
 int wxe_audio_class(const void *id) { return same(id, &enumerator_class); }
 u32 wxe_audio_factory(const void *iid, void **out) {
     Object *f = make(FACTORY);
@@ -172,7 +174,7 @@ static u32 new_device(Object **out) {
     *out = d;
     return d ? 0 : OOM;
 }
-static u32 enum_endpoints(Object *o, u32 flow, u32 states, Object **out) {
+static u32 API enum_endpoints(Object *o, u32 flow, u32 states, Object **out) {
     (void)o;
     if (!out) return POINTER;
     *out = NULL;
@@ -183,7 +185,7 @@ static u32 enum_endpoints(Object *o, u32 flow, u32 states, Object **out) {
     *out = c;
     return 0;
 }
-static u32 enum_default(Object *o, u32 flow, u32 role, Object **out) {
+static u32 API enum_default(Object *o, u32 flow, u32 role, Object **out) {
     (void)o;
     if (!out) return POINTER;
     *out = NULL;
@@ -191,7 +193,7 @@ static u32 enum_default(Object *o, u32 flow, u32 role, Object **out) {
     return flow == RENDER_FLOW && wave_ready() ? new_device(out) : NOT_FOUND;
 }
 static const u16 device_name[] = L"{0.0.0.00000000}.{8d4b2c10-3c57-4b0a-9d1e-616e794f5301}";
-static u32 enum_get(Object *o, const u16 *name, Object **out) {
+static u32 API enum_get(Object *o, const u16 *name, Object **out) {
     (void)o;
     if (!name || !out) return POINTER;
     *out = NULL;
@@ -200,14 +202,14 @@ static u32 enum_get(Object *o, const u16 *name, Object **out) {
     return name[i] || device_name[i] || !wave_ready() ? NOT_FOUND : new_device(out);
 }
 // The one output does not change, so nobody is ever notified.
-static u32 enum_notify(Object *o, void *client) { return (void)o, client ? 0 : POINTER; }
+static u32 API enum_notify(Object *o, void *client) { return (void)o, client ? 0 : POINTER; }
 
-static u32 collection_count(Object *o, u32 *out) {
+static u32 API collection_count(Object *o, u32 *out) {
     if (!out) return POINTER;
     *out = o->queued;
     return 0;
 }
-static u32 collection_item(Object *o, u32 index, Object **out) {
+static u32 API collection_item(Object *o, u32 index, Object **out) {
     if (!out) return POINTER;
     *out = NULL;
     return index < o->queued ? new_device(out) : INVALID;
@@ -220,7 +222,7 @@ static u32 copy(const void *data, size_t size, void **out) {
     __builtin_memcpy(*out, data, size);
     return 0;
 }
-static u32 device_activate(Object *o, const Guid *iid, u32 context, void *params, void **out) {
+static u32 API device_activate(Object *o, const Guid *iid, u32 context, void *params, void **out) {
     (void)o, (void)context, (void)params;
     if (!iid || !out) return POINTER;
     *out = NULL;
@@ -231,18 +233,18 @@ static u32 device_activate(Object *o, const Guid *iid, u32 context, void *params
     *out = c;
     return 0;
 }
-static u32 device_store(Object *o, u32 access, Object **out) {
+static u32 API device_store(Object *o, u32 access, Object **out) {
     (void)o;
     if (!out) return POINTER;
     *out = NULL;
     if (access) return DENIED; // STGM_READ only
     return (*out = make(STORE)) ? 0 : OOM;
 }
-static u32 device_id(Object *o, void **out) {
+static u32 API device_id(Object *o, void **out) {
     (void)o;
     return out ? copy(device_name, sizeof device_name, out) : POINTER;
 }
-static u32 device_state(Object *o, u32 *out) {
+static u32 API device_state(Object *o, u32 *out) {
     (void)o;
     if (!out) return POINTER;
     *out = ACTIVE;
@@ -250,10 +252,10 @@ static u32 device_state(Object *o, u32 *out) {
 }
 
 static Object *owner(void *view) { return (Object *)((char *)view - offsetof(Object, endpoint)); }
-static u32 endpoint_query(void *view, const Guid *iid, void **out) { return query(owner(view), iid, out); }
-static u32 endpoint_retain(void *view) { return retain(owner(view)); }
-static u32 endpoint_release(void *view) { return release(owner(view)); }
-static u32 endpoint_flow(void *view, u32 *out) {
+static u32 API endpoint_query(void *view, const Guid *iid, void **out) { return query(owner(view), iid, out); }
+static u32 API endpoint_retain(void *view) { return retain(owner(view)); }
+static u32 API endpoint_release(void *view) { return release(owner(view)); }
+static u32 API endpoint_flow(void *view, u32 *out) {
     (void)view;
     if (!out) return POINTER;
     *out = RENDER_FLOW;
@@ -275,20 +277,20 @@ static const Key keys[] = {
     {{0xf19f064d, 0x082c, 0x4e27, {0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c}}, 0}, // device format
 };
 enum { KEYS = sizeof keys / sizeof *keys };
-static u32 store_count(Object *o, u32 *out) {
+static u32 API store_count(Object *o, u32 *out) {
     (void)o;
     if (!out) return POINTER;
     *out = KEYS;
     return 0;
 }
-static u32 store_at(Object *o, u32 index, Key *out) {
+static u32 API store_at(Object *o, u32 index, Key *out) {
     (void)o;
     if (!out) return POINTER;
     if (index >= KEYS) return INVALID;
     *out = keys[index];
     return 0;
 }
-static u32 store_get(Object *o, const Key *key, Value *out) {
+static u32 API store_get(Object *o, const Key *key, Value *out) {
     static const u16 name[] = L"anyOS Audio";
     (void)o;
     if (!key || !out) return POINTER;
@@ -309,8 +311,8 @@ static u32 store_get(Object *o, const Key *key, Value *out) {
     else out->pointer = data;
     return 0;
 }
-static u32 store_set(Object *o, const Key *key, const Value *value) { return (void)o, (void)key, (void)value, DENIED; }
-static u32 store_commit(Object *o) { return (void)o, DENIED; }
+static u32 API store_set(Object *o, const Key *key, const Value *value) { return (void)o, (void)key, (void)value, DENIED; }
+static u32 API store_commit(Object *o) { return (void)o, DENIED; }
 
 // The client
 
@@ -360,7 +362,7 @@ static u32 pending(Object *o) {
     return n;
 }
 // One period after the other, also when the program delivers nothing.
-static u32 work(void *data) {
+static u32 API work(void *data) {
     Object *o = data;
     for (;;) {
         enter(o);
@@ -380,7 +382,7 @@ static u32 work(void *data) {
 }
 
 enum { SHARED, LOOPBACK = 0x20000, WITH_EVENT = 0x40000, CONVERT = (int)0x80000000 };
-static u32 client_initialize(Object *o, u32 mode, u32 flags, int64_t length, int64_t period, const Format *f,
+static u32 API client_initialize(Object *o, u32 mode, u32 flags, int64_t length, int64_t period, const Format *f,
                              const Guid *session) {
     (void)period, (void)session;
     if (!f) return POINTER;
@@ -393,7 +395,9 @@ static u32 client_initialize(Object *o, u32 mode, u32 flags, int64_t length, int
     enter(o);
     if (o->initialized) return leave(o, ALREADY_INITIALIZED);
     if (length > 20000000) length = 20000000; // two seconds
-    u32 frames = (u32)((u64)length * f->rate / 10000000), least = SHORTEST;
+    u64 wanted = (u64)length * f->rate;
+    divide(&wanted, 10000000);
+    u32 frames = (u32)wanted, least = SHORTEST;
     o->capacity = frames < least ? least : frames;
     o->ring = calloc(o->capacity, 4);
     o->buffer = calloc(o->capacity, f->align);
@@ -414,17 +418,17 @@ static u32 client_initialize(Object *o, u32 mode, u32 flags, int64_t length, int
     o->initialized = 1;
     return leave(o, 0);
 }
-static u32 client_size(Object *o, u32 *out) {
+static u32 API client_size(Object *o, u32 *out) {
     if (!out) return POINTER;
     *out = o->capacity;
     return o->initialized ? 0 : NOT_INITIALIZED;
 }
-static u32 client_latency(Object *o, int64_t *out) {
+static u32 API client_latency(Object *o, int64_t *out) {
     if (!out) return POINTER;
     *out = BLOCKS * 100000;
     return o->initialized ? 0 : NOT_INITIALIZED;
 }
-static u32 client_padding(Object *o, u32 *out) {
+static u32 API client_padding(Object *o, u32 *out) {
     if (!out) return POINTER;
     *out = 0;
     if (!o->initialized) return NOT_INITIALIZED;
@@ -432,11 +436,11 @@ static u32 client_padding(Object *o, u32 *out) {
     *out = pending(o);
     return leave(o, 0);
 }
-static u32 client_mix(Object *o, void **out) {
+static u32 API client_mix(Object *o, void **out) {
     (void)o;
     return out ? copy(&mix_format, sizeof mix_format, out) : POINTER;
 }
-static u32 client_supported(Object *o, u32 mode, const Format *f, void **closest) {
+static u32 API client_supported(Object *o, u32 mode, const Format *f, void **closest) {
     if (closest) *closest = NULL;
     if (!f || (mode == SHARED && !closest)) return POINTER;
     if (mode > 1) return INVALID;
@@ -445,14 +449,14 @@ static u32 client_supported(Object *o, u32 mode, const Format *f, void **closest
     u32 hr = client_mix(o, closest);
     return hr ? hr : 1; // S_FALSE with the nearest format
 }
-static u32 client_period(Object *o, int64_t *usual, int64_t *least) {
+static u32 API client_period(Object *o, int64_t *usual, int64_t *least) {
     (void)o;
     if (!usual && !least) return POINTER;
     if (usual) *usual = 100000;
     if (least) *least = 100000;
     return 0;
 }
-static u32 client_start(Object *o) {
+static u32 API client_start(Object *o) {
     if (!o->initialized) return NOT_INITIALIZED;
     enter(o);
     if (o->running) return leave(o, NOT_STOPPED);
@@ -472,14 +476,14 @@ static u32 client_start(Object *o) {
     }
     return leave(o, 0);
 }
-static u32 client_stop(Object *o) {
+static u32 API client_stop(Object *o) {
     if (!o->initialized) return NOT_INITIALIZED;
     enter(o);
     int was = o->running;
     o->running = 0; // the few queued blocks still play
     return leave(o, was ? 0 : 1);
 }
-static u32 client_reset(Object *o) {
+static u32 API client_reset(Object *o) {
     if (!o->initialized) return NOT_INITIALIZED;
     enter(o);
     if (o->running) return leave(o, NOT_STOPPED);
@@ -489,14 +493,14 @@ static u32 client_reset(Object *o) {
     o->written = 0;
     return leave(o, 0);
 }
-static u32 client_event(Object *o, uintptr_t event) {
+static u32 API client_event(Object *o, uintptr_t event) {
     if (!event) return INVALID;
     if (!o->initialized) return NOT_INITIALIZED;
     if (!(o->flags & WITH_EVENT)) return EVENT_EXPECTED;
     o->event = event;
     return 0;
 }
-static u32 client_service(Object *o, const Guid *iid, void **out) {
+static u32 API client_service(Object *o, const Guid *iid, void **out) {
     if (!iid || !out) return POINTER;
     *out = NULL;
     if (!o->initialized) return NOT_INITIALIZED;
@@ -514,7 +518,7 @@ static u32 client_service(Object *o, const Guid *iid, void **out) {
 
 // The services
 
-static u32 render_get(Object *s, u32 frames, void **out) {
+static u32 API render_get(Object *s, u32 frames, void **out) {
     Object *o = s->client;
     if (!out) return POINTER;
     *out = NULL;
@@ -525,7 +529,7 @@ static u32 render_get(Object *s, u32 frames, void **out) {
     *out = o->buffer;
     return leave(o, 0);
 }
-static u32 render_release(Object *s, u32 frames, u32 flags) {
+static u32 API render_release(Object *s, u32 frames, u32 flags) {
     Object *o = s->client;
     if (flags & ~2u) return INVALID;
     enter(o);
@@ -544,12 +548,12 @@ static u32 render_release(Object *s, u32 frames, u32 flags) {
     feed(o);
     return leave(o, 0);
 }
-static u32 clock_frequency(Object *s, u64 *out) {
+static u32 API clock_frequency(Object *s, u64 *out) {
     if (!out) return POINTER;
     *out = s->client->rate;
     return 0;
 }
-static u32 clock_position(Object *s, u64 *out, u64 *when) {
+static u32 API clock_position(Object *s, u64 *out, u64 *when) {
     Object *o = s->client;
     if (!out) return POINTER;
     enter(o);
@@ -559,33 +563,36 @@ static u32 clock_position(Object *s, u64 *out, u64 *when) {
         int64_t now, rate;
         QueryPerformanceCounter(&now);
         QueryPerformanceFrequency(&rate);
-        *when = (u64)(now / rate) * 10000000 + (u64)(now % rate) * 10000000 / (u64)rate;
+        u64 seconds = (u64)now, part;
+        part = (u64)divide(&seconds, (u32)rate) * 10000000;
+        divide(&part, (u32)rate);
+        *when = seconds * 10000000 + part;
     }
     return 0;
 }
-static u32 clock_traits(Object *s, u32 *out) {
+static u32 API clock_traits(Object *s, u32 *out) {
     (void)s;
     if (!out) return POINTER;
     *out = 1; // AUDIOCLOCK_CHARACTERISTIC_FIXED_FREQ
     return 0;
 }
-static u32 volume_set(Object *s, float level, const Guid *context) {
+static u32 API volume_set(Object *s, float level, const Guid *context) {
     (void)context;
     if (!(level >= 0 && level <= 1)) return INVALID;
     s->client->volume = level;
     return 0;
 }
-static u32 volume_get(Object *s, float *out) {
+static u32 API volume_get(Object *s, float *out) {
     if (!out) return POINTER;
     *out = s->client->volume;
     return 0;
 }
-static u32 mute_set(Object *s, int mute, const Guid *context) {
+static u32 API mute_set(Object *s, int mute, const Guid *context) {
     (void)context;
     s->client->mute = mute != 0;
     return 0;
 }
-static u32 mute_get(Object *s, int *out) {
+static u32 API mute_get(Object *s, int *out) {
     if (!out) return POINTER;
     *out = s->client->mute;
     return 0;
@@ -606,7 +613,7 @@ static const void *const volume_table[] = {COMMON, volume_set, volume_get, mute_
 static const void *const *const tables[KINDS] = {factory_table, enumerator_table, collection_table, device_table,
     store_table, client_table, render_table, clock_table, volume_table};
 
-static u32 query(Object *o, const Guid *iid, void **out) {
+static u32 API query(Object *o, const Guid *iid, void **out) {
     if (!iid || !out) return POINTER;
     *out = NULL;
     if (same(iid, &unknown) || same(iid, &ids[o->kind])) *out = o;

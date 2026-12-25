@@ -50,7 +50,8 @@ typedef struct {
 } Stream;
 #ifdef _M_IX86
 _Static_assert(sizeof(Stream) == 32 && offsetof(Stream, base) == 8, "FILE ABI");
-static Stream iob[20];
+CRT Stream _iob[20]; // msvcrt.dll exports the array itself
+#define iob _iob
 CRT Stream *__p__iob(void) { return iob; }
 CRT Stream *__iob_func(void) { return iob; }
 CRT Stream *__acrt_iob_func(unsigned i) {
