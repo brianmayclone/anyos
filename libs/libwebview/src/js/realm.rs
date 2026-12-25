@@ -121,3 +121,18 @@ pub(super) fn is_scalar(value: &JsValue) -> bool {
             | JsValue::BigInt(_)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::rc::Rc;
+
+    #[test]
+    fn a_dropped_view_releases_its_scripts() {
+        let mut page = crate::WebView::new_headless(400, 300);
+        page.set_html("<p>x<script>var a = document.querySelector('p'); a.me = a; var f = () => f</script>");
+        let globals = Rc::downgrade(&page.js_runtime().engine.vm().globals);
+        assert!(globals.upgrade().is_some());
+        drop(page);
+        assert!(globals.upgrade().is_none());
+    }
+}

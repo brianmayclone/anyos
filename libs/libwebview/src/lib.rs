@@ -801,6 +801,8 @@ impl WebView {
             Self::new_with_views(ui::ScrollView::from_id(0), ui::View::from_id(0), w, h);
         webview.headless = true;
         webview.renderer.set_headless();
+        // Otherwise the cycles of the script world outlive the view.
+        webview.js_runtime.own_document_realm();
         webview
     }
 

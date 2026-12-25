@@ -2257,7 +2257,7 @@ impl JsRuntime {
 
     pub fn new() -> Self {
         let engine: core::cell::LazyCell<JsEngine> = core::cell::LazyCell::new(new_engine);
-        Self {
+        let runtime = Self {
             engine,
             console: Vec::new(),
             mutations: Vec::new(),
@@ -2320,7 +2320,15 @@ impl JsRuntime {
             native_api_initialized: false,
             native_api_url: String::new(),
             shelf: Default::default(),
-        }
+        };
+        // Tests drop hundreds of these; the embedder decides otherwise.
+        #[cfg(test)]
+        let runtime = {
+            let mut runtime = runtime;
+            runtime.own_document_realm();
+            runtime
+        };
+        runtime
     }
 
     pub fn set_viewport(&mut self, width: u32, height: u32) {
