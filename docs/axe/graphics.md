@@ -40,16 +40,54 @@ machine had four processors.
 
 | Test | Draws with | Code | Score | Frames per second | Where |
 | --- | --- | --- | ---: | ---: | --- |
-| Wild Life | Vulkan | x86-64 | 298 | 1.79 | anyOS |
-| Wild Life Extreme | Vulkan | x86-64 | 88 | 0.53 | anyOS |
-| Sling Shot | OpenGL ES 3.0 | x86-64 | 628 | 1.85 and 2.79 | anyOS |
-| Solar Bay, with ray tracing | Vulkan | x86-64 | 177 | 0.67 | anyOS |
-| Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 445 | 1.67 and 1.46 | anyOS |
-| Sling Shot Extreme | Vulkan | x86-64 | 620 | not noted | anyOS |
+| Wild Life | Vulkan | x86-64 | 307 | 1.84 | anyOS |
+| Wild Life Extreme | Vulkan | x86-64 | 96 | 0.58 | anyOS |
+| Sling Shot | OpenGL ES 3.0 | x86-64 | 926 | 3.08 and 3.62 | anyOS |
+| Solar Bay, with ray tracing | Vulkan | x86-64 | 182 | 0.69 | anyOS |
+| Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 424 | 1.64 and 1.35 | anyOS |
+| Sling Shot Extreme | Vulkan | x86-64 | 835 | 3.48 and 2.66 | anyOS |
 | Steel Nomad Light | Vulkan | ARM64, translated | 33 | 0.25 | anyOS |
 
-The computer had other work during all runs, so the same test varies: Wild Life had 221
-points in a later run, Sling Shot 393, Sling Shot Extreme 230 in an earlier one.
+The Unlimited variants draw a fixed number of frames at a fixed size, without waiting for the
+screen. They took 15 to 48 minutes each. Sling Shot ran while the computer had less other work:
+
+| Unlimited test | Score | Frames per second |
+| --- | ---: | ---: |
+| Wild Life | 340 | 2.04 |
+| Wild Life Extreme | 105 | 0.63 |
+| Solar Bay | 176 | 0.67 |
+| Sling Shot Extreme, OpenGL ES 3.1 | 414 | 1.77 and 1.21 |
+| Sling Shot, OpenGL ES 3.0 | 773 | 4.09 and 1.98 |
+
+The stress tests repeat a test 20 times. Stability is the lowest score divided by the best:
+
+| Stress test | Best | Lowest | Stability |
+| --- | ---: | ---: | ---: |
+| Wild Life | 358 | 263 | 73.5 % |
+| Wild Life Extreme | 121 | 71 | 58.7 % |
+| Solar Bay | 214 | 196 | 91.6 % |
+
+The computer had other work meanwhile. During the drop in Wild Life Extreme its load rose
+sharply, so these values do not show how steady AXE itself is.
+
+3DMark measures Sling Shot with the time of day. A run across midnight gets 0 points, because
+the time since the start becomes negative.
+
+Once Sling Shot stayed at "The benchmark is running" after its last part. 3DMark had evaluated the
+result twice at the same time and damaged its own file. This happens if its background thread
+has read the system information before the main thread asks for it. Closing the app and starting
+it again helps.
+
+3DMark sends every result to 3dmark.com and has no setting against it. The files held the
+measurements, a random number of the installation, "anyOS" as the device and the model of the
+processor. Tests with the data already installed also run without a network connection.
+
+The x86-64 tests of the first table ran one after the other. The computer always had other
+work, so the same test varies: earlier Wild Life had 221 to 298 points, Sling Shot 393 and 628,
+Sling Shot Extreme 230 and 445 with OpenGL and 620 with Vulkan.
+
+Sling Shot Extreme draws the same scenes about twice as fast with Vulkan as with OpenGL, which
+AXE translates to Vulkan.
 
 The test of opacity micromaps ran with 0.82 frames per second without them and 1.10 with them
 (ARM64, translated). The x86-64 code of this test ends with an error.
@@ -64,8 +102,8 @@ Steel Nomad Light needs about 9 GB of memory, mostly for textures that the softw
 driver has to unpack. With 10 GB in the virtual machine it ended for lack of memory, with
 16 GB it ran through.
 
-The physics part of Sling Shot, which only measures the processor, ran at 38, 31 and
-19 frames per second. The x86-64 code of Steel Nomad Light ends with an error at the end
+The physics part of Sling Shot, which only measures the processor, ran at 45, 33 and
+23 frames per second. The x86-64 code of Steel Nomad Light ends with an error at the end
 of loading, on the Linux host as well: it stores an object at an address that its
 own instructions do not accept. The ARM64 code of the same package does not have
 this problem. `axe window PACKAGE arm64` starts it for tests.

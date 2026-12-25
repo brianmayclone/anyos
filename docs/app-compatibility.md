@@ -175,7 +175,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
 | [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Android · AXE | ✓ | ✓ | Completed onboarding and manual pairing with a synthetic account. [Persistence is limited](axe/2fas.md). Camera pairing and backup remain unverified. |
-| [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ? | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 3 frames per second without a graphics processor. Steel Nomad Light did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. |
+| [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ? | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 4 frames per second without a graphics processor. Their Unlimited variants and the stress tests of Wild Life, Wild Life Extreme and Solar Bay did as well. Steel Nomad Light did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. |
 | [Aegis 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ? | Opened an interactive empty vault. Session data disappears on exit. |
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
