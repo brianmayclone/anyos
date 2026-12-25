@@ -10,10 +10,17 @@ pub fn set(key: &str, value: &str) -> u32 {
     key_buf[..klen].copy_from_slice(&key.as_bytes()[..klen]);
     key_buf[klen] = 0;
 
-    let mut val_buf = [0u8; 257];
-    let vlen = value.len().min(256);
+    // The kernel reads up to 4095 bytes.
+    let vlen = value.len().min(4095);
+    let mut short = [0u8; 257];
+    let mut long = crate::Vec::new();
+    let val_buf = if vlen < short.len() {
+        &mut short[..]
+    } else {
+        long.resize(vlen + 1, 0);
+        &mut long[..]
+    };
     val_buf[..vlen].copy_from_slice(&value.as_bytes()[..vlen]);
-    val_buf[vlen] = 0;
 
     syscall2(SYS_SETENV, key_buf.as_ptr() as u64, val_buf.as_ptr() as u64)
 }
