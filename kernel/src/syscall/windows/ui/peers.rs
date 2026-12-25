@@ -172,6 +172,11 @@ fn find(hwnd: u64) -> Option<(WindowState, Option<ChildClass>, u64)> {
     })
 }
 
+/// Native host of the top-level window behind a handle, or zero.
+pub(super) fn host(hwnd: u64) -> u32 {
+    if hwnd == 0 { 0 } else { find(hwnd).map_or(0, |(window, ..)| window.host) }
+}
+
 /// Screen position of a window's client area. Embedded windows add up.
 pub(super) fn client_origin(mut hwnd: u64) -> (i32, i32) {
     let mut sum = (0i32, 0i32);

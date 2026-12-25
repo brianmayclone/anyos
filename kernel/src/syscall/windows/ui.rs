@@ -1751,6 +1751,9 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
     surface.embedded.store((embedded != 0) as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
+    if embedded == 0 {
+        surface.owner_host.store(peers::host(creation[3]), Ordering::Relaxed);
+    }
     let mode = desktop(pd, |d| d.display_mode).flatten().map_or(0, |(w, h)| w | (h << 16));
     surface.display_mode.store(mode, Ordering::Relaxed);
     surface.window_style.store(regs.r9 as u32, Ordering::Release);

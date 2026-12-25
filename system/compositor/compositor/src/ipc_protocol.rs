@@ -322,6 +322,10 @@ pub const CMD_REFRESH_LANGUAGE: u32 = 0x1045;
 /// Single-window owner command: [cmd, tid, inside, 0, 0]. The window now lives
 /// inside a window of another process. The kernel supplies relation and place.
 pub const CMD_SET_EMBEDDED: u32 = 0x1046;
+/// Single-window owner command: [cmd, tid, owner_tid, disabled, 0]. The window
+/// stays above the one of `owner_tid` (0: none), which another process may
+/// show. A disabled window leaves clicks and focus to the windows it owns.
+pub const CMD_SET_HOST_OWNER: u32 = 0x1048;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

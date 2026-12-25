@@ -447,6 +447,8 @@ pub struct Surface {
     pub layered: AtomicU32,
     /// The last call that showed the window asked not to activate it.
     pub passive: AtomicU32,
+    /// Native host of the window that owns this one, or zero.
+    pub owner_host: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -456,12 +458,12 @@ pub const FRAME_CHILD: u32 = 3;
 pub const FRAME_CHILD_ALPHA: u32 = 4;
 
 const WS_EX_TOOLWINDOW: u32 = 0x80;
+pub const WS_CAPTION: u32 = 0x00c0_0000;
 
 /// Popups and tool windows often paint their own frame. Keep the system
 /// title bar when explicitly requested, including captioned tool palettes.
 pub fn borderless_window(style: u32, extended: u32) -> bool {
     const WS_POPUP: u32 = 0x80000000;
-    const WS_CAPTION: u32 = 0x00c00000;
     style & WS_CAPTION != WS_CAPTION
         && (style & WS_POPUP != 0 || extended & WS_EX_TOOLWINDOW != 0)
 }

@@ -22,7 +22,15 @@ fn embed(inside: bool) {
         &[0x1046, anyos_std::process::getpid(), inside as u32, 0, 0]);
 }
 
+/// Tell the compositor which window this one stays above, and whether it
+/// leaves the input to its own dialogs.
+fn relate((owner, disabled): (u32, bool)) {
+    ipc::evt_chan_emit(ui::get_compositor_channel(),
+        &[0x1048, anyos_std::process::getpid(), owner, disabled as u32, 0]);
+}
+
 const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+const WS_DISABLED: u32 = 0x0800_0000;
 
 /// What the styles of a window mean for its native frame.
 #[derive(Clone, Copy, PartialEq)]
@@ -114,6 +122,7 @@ pub fn run(args: &str) {
         surface.window_owned.load(Ordering::Acquire) != 0,
     );
     let mut listed = task_for(style);
+    let mut related = (0, false);
     if !listed {
         flags |= ui::WIN_FLAG_SKIP_TASKBAR;
     }
@@ -551,6 +560,18 @@ pub fn run(args: &str) {
             if show && own {
                 surface.push(WM_PAINT, 0, 0);
             }
+        }
+        // Menus, lists and hints of a program have no caption and stay on
+        // top without this.
+        let owner = if show && style & WS_CAPTION == WS_CAPTION {
+            surface.owner_host.load(Ordering::Acquire)
+        } else {
+            0
+        };
+        let relation = (owner, style & WS_DISABLED != 0);
+        if relation != related {
+            relate(relation);
+            related = relation;
         }
         if show {
             let request = surface.show_request.swap(0, Ordering::AcqRel);

@@ -519,6 +519,10 @@ impl Desktop {
                 self.set_embedded(cmd[1], cmd[2] != 0);
                 None
             }
+            proto::CMD_SET_HOST_OWNER => {
+                self.set_host_owner(cmd[1], cmd[2], cmd[3] != 0);
+                None
+            }
             proto::CMD_SET_TASK_VISIBILITY => {
                 let tid = cmd[1];
                 if tid == 0 || cmd[2] > 1 {

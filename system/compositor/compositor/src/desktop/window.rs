@@ -474,6 +474,8 @@ pub struct WindowInfo {
     pub modal_owner: u32,
     /// The owner still takes input. Such a window only stays above it.
     pub owner_usable: bool,
+    /// The program takes no input here. Its visible dialogs get it instead.
+    pub disabled: bool,
     /// Set while the window lives inside a window of another program.
     pub(super) embedded: Option<super::embedding::Embedded>,
     /// The glass surface inside a window with transparent margins, in logical pixels.
@@ -829,6 +831,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             owner_usable: false,
+            disabled: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -1172,7 +1175,43 @@ impl Desktop {
 
     /// A modal dialog of this window takes the input instead of it.
     pub(crate) fn blocked_by_dialog(&self, id: u32) -> bool {
-        self.windows.iter().any(|w| w.modal_owner == id && !w.owner_usable)
+        self.dialog_of(&[id]).is_some()
+    }
+
+    /// The frontmost dialog that takes the input of one of these windows.
+    fn dialog_of(&self, family: &[u32]) -> Option<u32> {
+        let disabled = |id| self.windows.iter().any(|w| w.id == id && w.disabled);
+        self.windows
+            .iter()
+            .rev()
+            .filter(|w| w.modal_owner != 0 && family.contains(&w.modal_owner))
+            .find(|w| !w.owner_usable || (w.minimized_at.is_none() && disabled(w.modal_owner)))
+            .map(|w| w.id)
+    }
+
+    /// Relation between the only windows of two hosts, see CMD_SET_HOST_OWNER.
+    pub(crate) fn set_host_owner(&mut self, tid: u32, owner_tid: u32, disabled: bool) {
+        let only = |tid: u32| {
+            let mut owned = self.windows.iter().enumerate().filter(|(_, w)| tid != 0 && w.owner_tid == tid);
+            let first = owned.next().map(|(idx, w)| (idx, w.id));
+            first.filter(|_| owned.next().is_none())
+        };
+        let Some((idx, id)) = only(tid) else { return };
+        let owner = only(owner_tid).map_or(0, |(_, owner)| owner);
+        self.windows[idx].disabled = disabled;
+        if owner == id || self.windows[idx].modal_owner == owner {
+            return;
+        }
+        self.windows[idx].modal_owner = owner;
+        self.windows[idx].owner_usable = true;
+        if owner != 0 {
+            if self.windows[idx].shortcut_slot != 0 {
+                self.release_fkey_slot(id);
+                self.render_titlebar(id);
+            }
+            self.raise_with_dialogs(id);
+            self.ensure_top_layers();
+        }
     }
 
     /// Put a window over the middle of its owner, on the same screen.
@@ -1201,12 +1240,7 @@ impl Desktop {
         for _ in 0..16 {
             // prevent infinite loops
             let family = self.containers(target_id);
-            if let Some(modal_child_id) = self
-                .windows
-                .iter()
-                .find(|w| w.modal_owner != 0 && !w.owner_usable && family.contains(&w.modal_owner))
-                .map(|w| w.id)
-            {
+            if let Some(modal_child_id) = self.dialog_of(&family) {
                 target_id = modal_child_id;
             } else {
                 break;
@@ -2374,6 +2408,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             owner_usable: false,
+            disabled: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -2462,6 +2497,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             owner_usable: false,
+            disabled: false,
             embedded: None,
             surface: None,
             fullscreen: false,
@@ -2560,6 +2596,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             owner_usable: false,
+            disabled: false,
             embedded: None,
             surface: None,
             fullscreen: false,
