@@ -35,18 +35,15 @@ pub fn device(name: &str) -> Option<Vec<u32>> {
 pub struct Icons(Vec<(String, Vec<u32>)>);
 
 impl Icons {
-    /// `None` if the program has no icon of its own or has already ended.
+    /// A program without an icon of its own, or one that has already ended,
+    /// gets the general icon of a program.
     pub fn of(&mut self, tid: u32) -> Option<Vec<u32>> {
-        let name = process_name(&sys::threads()?, tid)?;
+        let name = sys::threads().and_then(|records| process_name(&records, tid)).unwrap_or_default();
         if let Some((_, pixels)) = self.0.iter().find(|(known, _)| *known == name) {
             return Some(pixels.clone());
         }
         let program = icons::find_app_bundle_by_name(&name).unwrap_or_else(|| alloc::format!("/System/bin/{name}"));
-        let path = icons::app_icon_path(&program);
-        if path == icons::DEFAULT_APP_ICON {
-            return None;
-        }
-        let pixels = load(&path)?;
+        let pixels = load(&icons::app_icon_path(&program)).or_else(|| load(icons::DEFAULT_APP_ICON))?;
         if self.0.len() == 16 {
             self.0.remove(0);
         }
