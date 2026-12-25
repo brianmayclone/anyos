@@ -17,7 +17,7 @@ use crate::{
     WebView,
 };
 
-mod preload;
+pub(crate) mod preload;
 
 type Pixels = (Vec<u32>, u32, u32);
 /// Decode a raster or vector picture.
@@ -178,7 +178,7 @@ impl WebView {
                 let id = self.late.loaders.and_then(|(_, load)| load(&face, Some(&reply?.body)));
                 self.late_font(&face, id);
                 changed = true;
-            } else if !self.finish_preload(serial, reply.is_some()) {
+            } else if !self.finish_preload(serial, reply.as_ref()) {
                 changed |= self.late_sheet(serial, reply);
             }
         }
@@ -213,9 +213,7 @@ impl WebView {
                     sheet.text = Some(Arc::from(text));
                 }
                 sheet.source_order = order;
-                self.external_sheets.push(Arc::new(sheet));
-                self.prepared_stylesheets = None;
-                self.keyframes_dirty = true;
+                self.add_parsed_stylesheet(sheet);
             }
             None => root.failed = true,
         }

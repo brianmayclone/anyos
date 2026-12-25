@@ -411,6 +411,7 @@ const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "open",
     "placeholder",
     "readonly",
+    "rel",
     "required",
     "selected",
     "type",
@@ -1015,6 +1016,10 @@ impl WebView {
 
     /// Cache an already parsed external CSS stylesheet.
     pub fn add_parsed_stylesheet(&mut self, sheet: css::Stylesheet) {
+        // A preloaded sheet stood in for this one.
+        if let [link, usize::MAX] = sheet.source_order[..] {
+            self.inline_sheets_dirty |= self.inline_sheet_sources.iter().any(|(owner, _, _)| *owner == link);
+        }
         self.external_sheets.push(Arc::new(sheet));
         self.keyframes_dirty = true;
         self.prepared_stylesheets = None;
@@ -1272,6 +1277,19 @@ impl WebView {
                 let media = if alternate || dom.attr(i, "disabled").is_some() { "not all" } else { media };
                 if !media.is_empty() {
                     self.link_media.push((i, String::from(media), css::MediaList::parse(media)));
+                }
+                if let Some((href, sheet)) = self.preloaded_sheet(dom, i) {
+                    let source = (i, String::from(media), href);
+                    let sheet = if let Some(sheet) = known.remove(&source) {
+                        reused += 1;
+                        sheet
+                    } else {
+                        let mut sheet = sheet.clone();
+                        sheet.source_order = alloc::vec![i, usize::MAX];
+                        (css::MediaList::parse(media), sheet)
+                    };
+                    self.inline_sheets.push(sheet);
+                    self.inline_sheet_sources.push(source);
                 }
             }
             if let dom::NodeType::Element {
@@ -1902,6 +1920,7 @@ impl WebView {
             scroll_gutter: images.is_some() && (!self.headless || self.scroll_gutter),
             url: self.current_url.clone(),
             sheets: self.external_sheets.clone(),
+            preloaded: self.preloaded_sheets(),
             web_fonts: self.web_fonts.clone(),
             system_fonts: self.system_fonts.clone(),
             images,

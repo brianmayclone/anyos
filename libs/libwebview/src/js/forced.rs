@@ -29,6 +29,7 @@ pub(crate) struct Page {
     pub(crate) scroll_gutter: bool,
     pub(crate) url: String,
     pub(crate) sheets: Vec<Arc<crate::css::Stylesheet>>,
+    pub(crate) preloaded: Arc<Vec<crate::late::preload::Ready>>,
     pub(crate) web_fonts: Arc<crate::WebFonts>,
     pub(crate) system_fonts: Arc<crate::WebFonts>,
     /// None for a frame, which lends its images during the pass.
@@ -397,6 +398,7 @@ impl DomBridge {
             view.prepared_stylesheets = None;
             view.keyframes_dirty = true;
         }
+        view.set_preloaded_sheets(page.preloaded.clone());
         view.scroll_gutter = page.scroll_gutter;
         view.web_fonts = page.web_fonts.clone();
         view.system_fonts = page.system_fonts.clone();
