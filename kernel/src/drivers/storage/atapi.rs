@@ -202,6 +202,12 @@ fn read_capacity(drive: &AtapiDrive) -> Option<(u32, u32)> {
     }
 }
 
+/// Blocks of the disc in the drive, and their size
+pub(crate) fn capacity() -> Option<(u32, u32)> {
+    let drive = unsafe { &*(&raw const ATAPI_DRIVE) };
+    if drive.present { read_capacity(drive) } else { None }
+}
+
 /// Send a 12-byte SCSI packet and read response data.
 fn send_packet_read(drive: &AtapiDrive, packet: &[u8; 12], buf: &mut [u8]) -> bool {
     let _channel = if drive.base == PRIMARY_BASE {

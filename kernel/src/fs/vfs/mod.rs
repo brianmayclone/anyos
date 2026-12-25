@@ -6400,6 +6400,14 @@ pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), F
     Ok(())
 }
 
+/// Mount the disc in a drive for everybody.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn mount_disc(path: &str, drive: crate::drivers::storage::optical::Drive, blocks: u32) -> Result<(), FsError> {
+    tmpfs::iso::mount_disc(path, drive, blocks, true)?;
+    MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
 /// Mount a drive that was found, not one that somebody asked for.
 pub(crate) fn mount_found(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
     mount_fs_inner(mount_path, device, fs_type_id)?;
@@ -6428,6 +6436,12 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
     }
     if fs_type_id == 1 && tmpfs::iso::is_file(device) {
         return tmpfs::iso::mount(mount_path, device);
+    }
+    // A system that runs from its disc has it open already.
+    #[cfg(target_arch = "x86_64")]
+    if fs_type_id == 1 && vfs_lock().as_ref().is_some_and(|state| state.iso9660_fs.is_none()) {
+        let (drive, blocks) = crate::drivers::storage::optical::inserted().ok_or(FsError::NotFound)?;
+        return tmpfs::iso::mount_disc(mount_path, drive, blocks, false);
     }
     if esp::volume(mount_path).is_some() {
         return Err(FsError::PermissionDenied);
@@ -6826,20 +6840,26 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 /// The optical drive whose disc is mounted.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn disc() -> Option<crate::drivers::storage::optical::Drive> {
-    vfs_lock().as_ref()?.iso9660_fs.as_ref()?.drive()
+    tmpfs::iso::drive().or_else(|| vfs_lock().as_ref()?.iso9660_fs.as_ref()?.drive())
 }
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn disc_mounts() -> Vec<String> {
-    vfs_lock().as_ref().map_or_else(Vec::new, |state| {
-        state.mount_points.iter().filter(|mp| mp.fs_type == FsType::Iso9660).map(|mp| mp.path.clone()).collect()
-    })
+    let mut paths = tmpfs::iso::disc_mounts();
+    if let Some(state) = vfs_lock().as_ref() {
+        paths.extend(state.mount_points.iter().filter(|mp| mp.fs_type == FsType::Iso9660).map(|mp| mp.path.clone()));
+    }
+    paths
 }
 
 /// The disc is no longer in its drive: its files are gone, also open ones.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bool {
     mapped::sweep();
+    if tmpfs::iso::release(drive) {
+        MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+        return true;
+    }
     let mut vfs = vfs_lock();
     let Some(state) = vfs.as_mut() else { return false };
     let here = state.iso9660_fs.as_ref().and_then(|iso| iso.drive()) == Some(drive);

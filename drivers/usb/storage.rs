@@ -1186,10 +1186,11 @@ pub(crate) fn disc_command(disk: u8, index: u64, command: &[u8; 6]) -> Answer {
 }
 
 /// Ask for the size of a disc that has just been put in.
-pub(crate) fn disc_size(disk: u8, index: u64) {
+pub(crate) fn disc_size(disk: u8, index: u64) -> Option<(u32, u32)> {
     with_disc(disk, index, |dev| {
         (dev.block_count, dev.block_size) = scsi_read_capacity(dev).unwrap_or((0, 2048));
-    });
+        (dev.block_count as u32, dev.block_size as u32)
+    })
 }
 
 pub(crate) fn disc_read(disk: u8, index: u64, lba: u32, count: u32, buf: &mut [u8]) -> bool {

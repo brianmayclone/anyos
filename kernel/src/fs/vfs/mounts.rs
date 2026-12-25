@@ -9,7 +9,7 @@ use crate::task::scheduler;
 
 /// Owner of volumes that were mounted because the drive was found. They belong
 /// to the user who is signed in at the computer.
-const SEAT: u16 = u16::MAX;
+pub(super) const SEAT: u16 = u16::MAX;
 
 /// Owner and rights of a folder on the way to a mount point.
 pub(crate) type Folder = (u16, u16, u16);
@@ -35,9 +35,13 @@ impl MountPoint {
     }
 
     fn may_release(&self, uid: u16) -> bool {
-        uid == 0 || uid == self.owner && uid != SEAT
-            || self.owner == SEAT && crate::syscall::handlers::sessionhost_uid() == Some(uid)
+        releases(self.owner, uid)
     }
+}
+
+pub(super) fn releases(owner: u16, uid: u16) -> bool {
+    uid == 0 || uid == owner && uid != SEAT
+        || owner == SEAT && crate::syscall::handlers::sessionhost_uid() == Some(uid)
 }
 
 /// Folders for mount points. Everybody may add one there.

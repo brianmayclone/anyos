@@ -188,6 +188,21 @@ pub(crate) fn command(command: &[u8; 6]) -> Answer {
     answer
 }
 
+/// Blocks of the disc in the drive, and their size
+pub(crate) fn capacity() -> Option<(u32, u32)> {
+    let drive = drive()?;
+    let mut answer = None;
+    drive.slot.flush(|| {
+        answer = unsafe {
+            drive.packet(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8)
+                .then(|| *dma_ptr::<[u8; 8]>(drive.bounce_phys))
+        };
+        true
+    });
+    let [a, b, c, d, size @ ..] = answer?;
+    Some((u32::from_be_bytes([a, b, c, d]).checked_add(1)?, u32::from_be_bytes(size)))
+}
+
 /// Read `count` blocks of 2048 bytes.
 pub(crate) fn read(lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let Some(drive) = drive() else { return false };

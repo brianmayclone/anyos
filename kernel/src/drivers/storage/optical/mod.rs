@@ -3,7 +3,7 @@
 //! notices when one is put in or taken out, mounts it and opens the tray.
 use super::{ahci, atapi};
 use crate::drivers::usb::storage as usb;
-use crate::fs::{iso9660::Iso9660Fs, vfs};
+use crate::fs::vfs::{self, FsError};
 use crate::ipc::event_bus as bus;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -58,6 +58,21 @@ impl Drive {
             Drive::Ide => 2,
             Drive::Usb(disk, _) => 4 << (disk & 31),
         }
+    }
+
+    /// Another disc has been put in, and the old one is still mounted.
+    pub(crate) fn changed(self) -> bool {
+        CHANGED.load(Ordering::Acquire) & self.bit() != 0
+    }
+
+    /// Blocks of 2048 bytes on the disc
+    fn blocks(self) -> Option<u32> {
+        let (blocks, size) = match self {
+            Drive::Usb(disk, index) => usb::disc_size(disk, index),
+            Drive::Sata => ahci::optical::capacity(),
+            Drive::Ide => atapi::capacity(),
+        }?;
+        (blocks != 0 && size == 2048).then_some(blocks)
     }
 
     /// Judge a refusal and remember if it announces a new disc.
@@ -124,16 +139,27 @@ fn gone(drive: Drive) {
     }
 }
 
-fn mount(drive: Drive) {
-    if let Drive::Usb(disk, index) = drive {
-        usb::disc_size(disk, index);
+/// The first disc that a program can mount
+pub(crate) fn inserted() -> Option<(Drive, u32)> {
+    drives().into_iter().find_map(|drive| match drive.state() {
+        State::Ready => Some((drive, drive.blocks()?)),
+        _ => None,
+    })
+}
+
+/// False if it has to be tried again.
+fn mount(drive: Drive) -> bool {
+    let result = drive.blocks().ok_or(FsError::NotFound).and_then(|blocks| vfs::mount_disc(MOUNT, drive, blocks));
+    match result {
+        Ok(()) => {
+            crate::serial_println!("  Optical drive: disc mounted at {}", MOUNT);
+            announce(bus::EVT_VOLUME_MOUNTED);
+        }
+        // Somebody is just opening an ISO file.
+        Err(FsError::Busy) => return false,
+        Err(e) => crate::serial_println!("  Optical drive: no files on the disc ({:?})", e),
     }
-    // The first read is slow. Do it before the file systems are locked, and
-    // leave discs without files alone.
-    if Iso9660Fs::on_disc(drive).is_ok() && vfs::mount_found(MOUNT, "", 1).is_ok() {
-        crate::serial_println!("  Optical drive: disc mounted at {}", MOUNT);
-        announce(bus::EVT_VOLUME_MOUNTED);
-    }
+    true
 }
 
 /// Take the disc out of the system and open the tray. Fails while one of its
@@ -178,22 +204,25 @@ pub(crate) extern "C" fn worker() {
         for k in known.iter_mut().filter(|k| k.silent < PATIENCE) {
             let state = k.drive.state();
             k.silent = if state == State::Silent { k.silent + 1 } else { 0 };
-            let changed = CHANGED.fetch_and(!k.drive.bit(), Ordering::AcqRel) & k.drive.bit() != 0;
+            let changed = k.drive.changed();
             if changed || state == State::Empty {
                 moved |= k.offered || changed;
                 k.offered = false;
                 gone(k.drive);
             }
+            if changed {
+                // Only now, so that no file of the old disc gets data of the new one.
+                CHANGED.fetch_and(!k.drive.bit(), Ordering::AcqRel);
+            }
             if state != State::Ready || k.offered {
                 continue;
             }
-            match vfs::disc() {
+            k.offered = match vfs::disc() {
                 // One disc at a time. This one follows when the other is out.
                 Some(other) if other != k.drive => continue,
-                Some(_) => {}
+                Some(_) => true,
                 None => mount(k.drive),
-            }
-            k.offered = true;
+            };
         }
         let ticks = crate::arch::x86::pit::TICK_HZ * if moved { 1 } else { 4 } / 2;
         crate::task::scheduler::sleep_until(crate::arch::x86::pit::get_ticks().wrapping_add(ticks));
