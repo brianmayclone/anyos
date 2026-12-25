@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Firefox for macOS opens a page of this computer, takes text, saves a file,
-plays a sound, quits and knows its data after the next start. Takes the options
+"""Firefox for macOS opens a page of this computer, takes text, runs WebAssembly
+with its faults, saves a file, plays a sound, quits and knows its data after the next start. Takes the options
 of mxe_app.py; --app is Firefox.app, which is not part of the repository.
 The profile is new and the usual sandbox of Firefox stays on."""
 import array
@@ -28,8 +28,23 @@ const text = document.querySelector('textarea'), done = {};
 const once = (word, act) => { if (text.value.includes(word) && !done[word]) { done[word] = 1; tell('typed', text.value); act(); } };
 text.oninput = () => { once('load', () => file.click()); once('play', () => sound.play().catch(e => tell('silent', e))); };
 sound.onended = () => tell('played', sound.currentTime);
-onload = () => tell('visit', visits);
+onload = () => { tell('visit', visits); wasm(); };
+const wasm = async () => {
+  const results = [], add = f => { try { results.push(f()); } catch (e) { results.push(e.constructor.name); } };
+  try {
+    const {instance: {exports: x}} = await WebAssembly.instantiate(Uint8Array.from('WASM'.match(/../g), h => parseInt(h, 16)));
+    add(() => x.add(40, 2)); add(() => x.load(0)); add(() => x.load(70000)); add(() => x.load(-16)); add(() => x.trap());
+    add(() => x.div(1, 0)); add(() => x.fib(20));
+  } catch (e) { results.push(String(e)); }
+  tell(results.join() === '42,0,RuntimeError,RuntimeError,RuntimeError,RuntimeError,6765' ? 'wasm' : 'nowasm', results.join());
+};
 </script>"""
+
+# Functions load(i32), add(i32, i32), trap(), div(i32, i32) and fib(i32), with 64 KB of memory.
+WASM = ("0061736d0100000001140460017f017f60027f7f017f60000060017f017e03060500010201030503010001072105046c6f61"
+        "640000036164640001047472617000020364697600030366696200040a3b05070020002802000b0700200020016a0b030000"
+        "0b0700200020016d0b1d002000410248047e2000ac05200041016b1004200041026b10047c0b0b")
+PAGE = PAGE.replace("WASM", WASM)
 
 START = "mxe run /Applications/Firefox.app/Contents/MacOS/firefox -profile /Users/brian/ff http://10.0.2.100/ &"
 # The first click makes the page active, whatever Firefox has opened around it.
@@ -38,6 +53,7 @@ type "mkdir /Users/brian/ff"
 type "cp /Users/Shared/user.js /Users/brian/ff/user.js"
 type "{START}"
 until TOLD/visit-1 240
+until TOLD/wasm-1 30
 wait 3
 click 500 500
 wait 2

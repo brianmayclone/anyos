@@ -509,7 +509,13 @@ unsafe fn run(t: &Thread, function: u64) {
                     Some(special) => special.call(t, pc as usize),
                 }
             }
-            _ if fault.is_some_and(|f| faults::start_handler(t, f)) => {}
+            _ if fault.is_some_and(|f| faults::raise(t, f) || faults::start_handler(t, f)) => {}
+            FAULT => {
+                if crate::debug() {
+                    report();
+                }
+                crate::sys::signal::end_by_fault(fault.unwrap())
+            }
             _ => {
                 let what = if why == BREAKPOINT { "stopped itself" } else { "contains an instruction that MXE does not know" };
                 eprintln!("mxe: this program {what} ({:08x} at {})", (pc as *const u32).read_unaligned(), place(pc as usize));

@@ -64,6 +64,11 @@ The translator, `libs/liba64`, is shared with AXE
   stack if there is one. The handler can change registers and the program
   counter or leave with `siglongjmp`. Java needs this: HotSpot finds null
   pointers and stops its threads through such faults.
+- A thread can also have its faults sent to a port (`thread_set_exception_ports`,
+  `runtime/src/sys/exception.rs`), in Intel code too. It waits while the receiver
+  reads and changes its registers with `thread_get_state` and `thread_set_state`.
+  SpiderMonkey offers WebAssembly only with this. Ports of the whole process
+  and registers of threads that run are refused.
 - Translated code is shared by the threads and kept for the next start in
   `~/Library/Caches/org.anyos.mxe` (`MXE_KEEP=0` turns the file off). It holds
   native code, so only a file that belongs to the user and that nobody else can

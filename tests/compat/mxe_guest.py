@@ -18,7 +18,7 @@ GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
 TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
-         "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults",
+         "values", "editor", "panel", "layout", "arrange", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
          "share", "sound", "more", "video", "drag", "print", "service", "keychain", "undo", "xpc", "cells", "watch", "events", "ports", "zones", "surfaces", "places", "libs")
 ACCESS = "/tmp/mxe-access"
 
@@ -133,6 +133,7 @@ def main():
                    ("mac sound | grep -i -e checks -e fail", "sound: 196 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
+                   ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
                    ("mac more | grep -i -e checks -e fail", "more: 100 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),

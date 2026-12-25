@@ -6,6 +6,7 @@ pub mod confine;
 pub mod catalog;
 pub mod digest;
 pub mod errno;
+pub mod exception;
 pub mod extra;
 pub mod names;
 pub mod fs;

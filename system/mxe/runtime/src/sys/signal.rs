@@ -1,5 +1,5 @@
 //! Signals. One native handler translates numbers and structures.
-use super::{errno, get, put};
+use super::{errno, exception, get, put};
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 
@@ -86,10 +86,17 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     let signal = number(linux);
     let action = &ACTIONS[signal as usize & 31];
     let handler = action.handler.load(Acquire);
-    if handler <= 1 {
+    let own_fault = FAULTS.contains(&linux) && (*info).si_code > 0;
+    if handler <= 1 && !(own_fault && exception::wanted(signal)) {
+        if handler == 0 && FAULTS.contains(&linux) {
+            // Only caught for the ports of another thread.
+            end_by(linux);
+            if !own_fault {
+                libc::raise(linux);
+            }
+        }
         return;
     }
-    let own_fault = matches!(linux, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE | libc::SIGTRAP) && (*info).si_code > 0;
     if crate::arm64::active() && crate::arm64::interrupt() {
         if own_fault {
             let registers = &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
@@ -109,6 +116,16 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     }
     let saved = *libc::__errno_location();
     let context = &mut *(context as *mut libc::ucontext_t);
+    if own_fault && exception::wanted(signal) {
+        let handled = raise_native(signal, info, context);
+        *libc::__errno_location() = saved;
+        if handled {
+            return;
+        }
+        if handler <= 1 {
+            return end_by(linux);
+        }
+    }
 
     let mut mac_info = [0u64; 13];
     let i = mac_info.as_mut_ptr() as *mut u8;
@@ -173,6 +190,73 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         f(signal);
     }
     *libc::__errno_location() = saved;
+}
+
+const FAULTS: [c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE, libc::SIGTRAP];
+
+/// The signal ends the process when it comes again.
+unsafe fn end_by(linux: c_int) {
+    if crate::debug() {
+        eprintln!("mxe: nobody took care of signal {linux}");
+    }
+    libc::signal(linux, libc::SIG_DFL);
+}
+/// Ends the process like a fault that nobody takes care of.
+pub unsafe fn end_by_fault(f: Fault) -> ! {
+    let linux = to_linux(f.signal).unwrap_or(libc::SIGABRT);
+    end_by(linux);
+    let mut only = std::mem::zeroed();
+    libc::sigemptyset(&mut only);
+    libc::sigaddset(&mut only, linux);
+    libc::pthread_sigmask(libc::SIG_UNBLOCK, &only, std::ptr::null_mut());
+    libc::raise(linux);
+    libc::abort()
+}
+/// Catches the faults of a program that has no handlers for them.
+pub fn catch_faults() {
+    for linux in FAULTS {
+        if ACTIONS[number(linux) as usize & 31].handler.load(Acquire) <= 1 {
+            unsafe {
+                let mut native: libc::sigaction = std::mem::zeroed();
+                native.sa_sigaction = deliver as *const () as usize;
+                native.sa_flags = libc::SA_SIGINFO | if crate::arm64::active() { 0 } else { libc::SA_ONSTACK };
+                libc::sigaction(linux, &native, std::ptr::null_mut());
+            }
+        }
+    }
+}
+/// A fault of Intel code as a message to the port of the thread.
+unsafe fn raise_native(signal: c_int, info: *const libc::siginfo_t, context: &mut libc::ucontext_t) -> bool {
+    const THREAD_STATE: c_int = 4;
+    const FLOAT_STATE: c_int = 5;
+    let mut words = [0u64; 21];
+    for (slot, register) in REGISTERS {
+        words[slot] = context.uc_mcontext.gregs[register as usize] as u64;
+    }
+    words[18] = 0x2b;
+    // Both systems have the form of FXSAVE there, macOS between other words.
+    // Their pointer follows the registers, musl gives it no name.
+    let floats = *context.uc_mcontext.gregs.as_ptr().add(23).cast::<*mut u32>();
+    let mut all = vec![0u32; 131];
+    if !floats.is_null() {
+        std::ptr::copy_nonoverlapping(floats, all.as_mut_ptr().add(2), 128);
+    }
+    let mut state = exception::State {
+        registers: (THREAD_STATE, words.iter().flat_map(|w| [*w as u32, (*w >> 32) as u32]).collect()),
+        floats: (FLOAT_STATE, all),
+    };
+    if !exception::raise(signal, (*info).si_code, (*info).si_addr() as usize, 0, &mut state) {
+        return false;
+    }
+    let new = &state.registers.1;
+    for (slot, register) in REGISTERS {
+        context.uc_mcontext.gregs[register as usize] = (new[slot * 2] as u64 | (new[slot * 2 + 1] as u64) << 32) as i64;
+    }
+    if !floats.is_null() {
+        // The bytes after the registers belong to Linux.
+        std::ptr::copy_nonoverlapping(state.floats.1.as_ptr().add(2), floats, 104);
+    }
+    true
 }
 
 /// An instruction of a translated program that failed.
@@ -335,6 +419,10 @@ pub unsafe extern "C" fn sigaction(signal: c_int, new: *const u8, old: *mut u8) 
             0 if crate::debug() && matches!(linux, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE) => {
                 native.sa_flags |= libc::SA_SIGINFO | libc::SA_NODEFER;
                 fault as *const () as usize
+            }
+            0 | 1 if exception::used() && FAULTS.contains(&linux) => {
+                native.sa_flags |= libc::SA_SIGINFO;
+                deliver as *const () as usize
             }
             0 => libc::SIG_DFL,
             1 => libc::SIG_IGN,

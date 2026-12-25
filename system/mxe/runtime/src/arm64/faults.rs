@@ -2,6 +2,7 @@
 //! own ones: the handler runs like on macOS, with the registers as they were
 //! before the instruction, and may change them.
 use super::{a64_fault, a64_get, a64_set, end, Thread, CURRENT, LINK, PC, SP, STATE};
+use crate::sys::{exception, signal::Fault};
 use std::sync::atomic::Ordering::*;
 
 /// For the handler of a signal: if an instruction of the program caused this
@@ -9,6 +10,37 @@ use std::sync::atomic::Ordering::*;
 pub unsafe fn fault(ip: &mut u64) -> bool {
     let t = CURRENT.get();
     !t.is_null() && (*t).running.load(Relaxed) && a64_fault((*t).cpu, ip) != 0
+}
+
+/// Sends a fault to the port that the thread has for it. True if the receiver
+/// took care of it.
+pub(super) unsafe fn raise(t: &Thread, f: Fault) -> bool {
+    const THREAD_STATE: i32 = 6;
+    const VECTOR_STATE: i32 = 17;
+    if !exception::wanted(f.signal) {
+        return false;
+    }
+    let state = STATE.map(|r| a64_get(t.cpu, r));
+    let mut registers: Vec<u32> = (0..=PC).flat_map(|n| [t.x(n) as u32, (t.x(n) >> 32) as u32]).collect();
+    registers.extend([state[0] as u32, 0]);
+    let mut vectors = vec![0u32; 132];
+    std::ptr::copy_nonoverlapping(t.v as *const u32, vectors.as_mut_ptr(), 128);
+    vectors[128] = state[2] as u32;
+    vectors[129] = state[1] as u32;
+    let mut all = exception::State { registers: (THREAD_STATE, registers), floats: (VECTOR_STATE, vectors) };
+    let word = if f.signal == 4 { (t.x(PC) as *const u32).read_unaligned() } else { 0 };
+    if !exception::raise(f.signal, f.code, f.address, word, &mut all) {
+        return false;
+    }
+    let (new, vectors) = (&all.registers.1, &all.floats.1);
+    for n in 0..=PC {
+        t.set(n, new[n * 2] as u64 | (new[n * 2 + 1] as u64) << 32);
+    }
+    std::ptr::copy_nonoverlapping(vectors.as_ptr(), t.v as *mut u32, 128);
+    for (r, value) in STATE.into_iter().zip([new[66] & 0xf000_0000, vectors[129], vectors[128]]) {
+        a64_set(t.cpu, r, value as u64);
+    }
+    true
 }
 
 /// What a handler of the program gets for a fault, on its stack as on macOS.
@@ -27,7 +59,7 @@ struct Frame {
 }
 /// Starts the handler for a fault of the instruction at PC. The program goes
 /// on where the handler says, or leaves it with `longjmp`.
-pub(super) unsafe fn start_handler(t: &Thread, f: crate::sys::signal::Fault) -> bool {
+pub(super) unsafe fn start_handler(t: &Thread, f: Fault) -> bool {
     let Some((handler, stack, mask)) = crate::sys::signal::begin_handler(f.signal, t.x(SP) as usize) else {
         return false;
     };
