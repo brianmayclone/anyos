@@ -9,6 +9,9 @@ fn main() {
         time::{SystemTime, UNIX_EPOCH},
     };
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|mode| mode == "--changes") {
+        return changes(&args[1..]);
+    }
     if let [mode, path] = args.as_slice() {
         if mode == "--upstream" {
             let p = repo::original();
@@ -50,16 +53,17 @@ fn main() {
         bad[at] ^= 1;
         if let Some(e) = repo::entry(bad, now, source) {
             // Unused fields of the archive are outside the signature.
-            assert!(e.digest == entry.digest && e.size == entry.size && e.timestamp == entry.timestamp);
+            assert!(e.index.digest == entry.index.digest && e.index.size == entry.index.size && e.timestamp == entry.timestamp);
         }
     }
-    let mut index = fs::read(&args[1]).unwrap();
-    index[0] ^= 1;
-    assert!(repo::catalog(&index, &entry, source, |_| panic!("published invalid index")).is_none());
-    index[0] ^= 1;
+    let index = fs::read(&args[1]).unwrap();
+    let mut bad = index.clone();
+    bad[0] ^= 1;
+    assert!(repo::Snapshot::whole(&entry, bad).is_none());
+    let whole = repo::Snapshot::whole(&entry, index).expect("valid signed catalog");
     let mut tested = false;
     let mut icons = 0;
-    let count = repo::catalog(&index, &entry, source, |p| {
+    let count = repo::catalog(&whole, source, |p| {
         icons += p.icon.is_some() as usize;
         assert!(p.url().starts_with(source.base));
         if args.get(2) != Some(&p.id) {
@@ -83,4 +87,48 @@ fn check_apk(mut p: repo::Package, path: &str) {
     assert!(repo::verify_apk(apk.clone(), &p).is_err());
     p.digest = repo::hex(&sha256(&apk));
     assert!(repo::verify_apk(apk, &p).is_err());
+}
+
+/// SOURCE entry.jar index-v2.json OLD-index-v2.json changes.json: the old
+/// catalog with the changes has to hold the same packages as the new one.
+fn changes(args: &[String]) {
+    use std::{collections::BTreeMap, fs, time::Instant};
+    let source = libaxe::source(&args[0]).expect("known source");
+    let read = |n: usize| fs::read(&args[n]).unwrap();
+    let entry = repo::base(read(1), source).expect("signed entry.jar");
+    let (old, patch) = (read(3), read(4));
+    let text = std::str::from_utf8(&old[..old.len().min(1 << 20)]).unwrap_or("");
+    let time = text.split("\"timestamp\":").nth(1).or_else(|| std::str::from_utf8(&old).unwrap().split("\"timestamp\":").nth(1));
+    let digits: String = time.unwrap().trim_start().chars().take_while(char::is_ascii_digit).collect();
+    // The entry.jar of the old catalog is gone, only its file was kept.
+    let base = repo::Entry {
+        timestamp: digits.parse().unwrap(),
+        index: repo::Signed { size: old.len(), digest: repo::hex(&libtls::crypto::sha256::sha256(&old)) },
+        changes: Vec::new(),
+    };
+    let list = |snapshot: &repo::Snapshot| {
+        let mut all = BTreeMap::new();
+        let start = Instant::now();
+        repo::catalog(snapshot, source, |p| {
+            let row = (p.title.clone(), p.version.clone(), p.code, p.digest.clone(), p.signer.clone(), p.url(), p.size, p.summary.clone(), p.icon.clone());
+            assert!(all.insert(p.id.clone(), row).is_none(), "{} twice", p.id);
+        })
+        .expect("catalog");
+        println!("read in {} ms", start.elapsed().as_millis());
+        all
+    };
+    let mut bad = patch.clone();
+    bad[patch.len() / 2] ^= 1;
+    assert!(repo::Snapshot::changed(&entry, &base, old.clone(), bad).is_none(), "changed patch");
+    let mut bad = old.clone();
+    bad[old.len() / 2] ^= 1;
+    assert!(repo::Snapshot::changed(&entry, &base, bad, patch.clone()).is_none(), "changed base");
+    let before = list(&repo::Snapshot::whole(&base, old.clone()).unwrap());
+    let new = list(&repo::Snapshot::whole(&entry, read(2)).expect("new catalog"));
+    let merged = list(&repo::Snapshot::changed(&entry, &base, old, patch).expect("changes for this catalog"));
+    assert_ne!(before, new);
+    for id in new.keys().chain(merged.keys()) {
+        assert_eq!(new.get(id), merged.get(id), "{id}");
+    }
+    println!("PASS {}: {} packages, the same with changes", source.name, merged.len());
 }

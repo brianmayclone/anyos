@@ -7,7 +7,7 @@ mod cache;
 pub(crate) mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
-use crate::repo::{self, original, Entry, Package, TWO_FAS};
+use crate::repo::{self, original, Entry, Package, Snapshot, TWO_FAS};
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use libaxe::{Source, SOURCES};
 use anyos_std::{fs, println, sys};
@@ -149,39 +149,120 @@ fn stored(dir: &str, source: &Source, name: &str) -> String {
         format!("{dir}/{}-{name}", source.key)
     }
 }
-fn snapshot(dir: &str, source: &Source, online: bool) -> Result<(Entry, Vec<u8>)> {
-    let index_path = stored(dir, source, "index-v2.json");
-    let entry_path = stored(dir, source, "entry.jar");
-    let now = now()?;
-    let cached = read(&entry_path, 65536)
-        .ok()
-        .and_then(|b| repo::entry(b, now, source));
-    if !online {
-        let entry = cached.ok_or("Refresh the app catalog first")?;
-        let index = read(&index_path, entry.size)?;
-        return Ok((entry, index));
+/// Files of one source: `entry.jar` is the newest signature. `index-v2.json`
+/// belongs to it, or to the older `base.jar` together with `changes-TIME.json`.
+struct Files<'a> {
+    dir: &'a str,
+    source: &'static Source,
+}
+impl Files<'_> {
+    fn at(&self, name: &str) -> String {
+        stored(self.dir, self.source, name)
     }
-    println!("AXE-PROGRESS 1 Checking the signature of {}", source.name);
-    let stage = fetch(&format!("{}/entry.jar", source.base), &entry_path, 65536)?;
-    let signed = repo::entry(read(&stage.0, 65536)?, now, source)
-        .ok_or("Invalid or expired catalog signature")?;
-    if cached.is_some_and(|e| e.timestamp > signed.timestamp) {
-        return Err("The catalog is older than the stored one");
+    fn changes(&self, entry: &Entry) -> String {
+        self.at(&format!("changes-{}.json", entry.timestamp))
     }
-    if let Ok(index) = read(&index_path, signed.size) {
-        if index.len() == signed.size && repo::hex(&sha256(&index)) == signed.digest {
-            stage.publish(&entry_path)?;
-            return Ok((signed, index));
+    fn base(&self) -> Option<Entry> {
+        let jar = |name| read(&self.at(name), 65536).ok().and_then(|jar| repo::base(jar, self.source));
+        jar("base.jar").or_else(|| jar("entry.jar"))
+    }
+    /// What is stored for `entry`, checked.
+    fn load(&self, entry: &Entry) -> Option<Snapshot> {
+        let index = read(&self.at("index-v2.json"), repo::INDEX_LIMIT).ok()?;
+        if index.len() == entry.index.size {
+            if let Some(whole) = Snapshot::whole(entry, index) {
+                return Some(whole);
+            }
+            return None;
+        }
+        let base = self.base()?;
+        let size = entry.since(base.timestamp)?.size;
+        Snapshot::changed(entry, &base, index, read(&self.changes(entry), size).ok()?)
+    }
+    /// Changes of other catalogs than `entry` have no use any more.
+    fn tidy(&self, entry: &Entry) {
+        let keep = self.changes(entry);
+        let start = self.at("changes-");
+        for item in fs::read_dir(self.dir).into_iter().flatten() {
+            let path = format!("{}/{}", self.dir, item.name);
+            if path.starts_with(&start) && path != keep && !item.is_dir() && !item.is_symlink {
+                fs::unlink(&path);
+            }
         }
     }
-    let download = fetch(&format!("{}/index-v2.json", source.base), &index_path, signed.size)?;
-    let index = read(&download.0, signed.size)?;
-    if index.len() != signed.size || repo::hex(&sha256(&index)) != signed.digest {
+}
+fn stored_catalog(dir: &str, source: &'static Source) -> Result<Snapshot> {
+    let files = Files { dir, source };
+    let now = now()?;
+    let entry = read(&files.at("entry.jar"), 65536).ok().and_then(|jar| repo::entry(jar, now, source));
+    let entry = entry.ok_or("Refresh the app catalog first")?;
+    files.load(&entry).ok_or("The catalog does not match its signature")
+}
+/// Bring the catalog of one source up to date. Only the short moments that
+/// replace files hold the lock of all transactions, so an app can be
+/// installed during a long download.
+fn refresh(dir: &str, source: &'static Source) -> Result<()> {
+    let files = Files { dir, source };
+    let entry_path = files.at("entry.jar");
+    let index_path = files.at("index-v2.json");
+    println!("AXE-PROGRESS 1 Checking the signature of {}", source.name);
+    let stage = fetch(&format!("{}/entry.jar", source.base), &entry_path, 65536)?;
+    let signed = repo::entry(read(&stage.0, 65536)?, now()?, source).ok_or("Invalid or expired catalog signature")?;
+    let known = read(&entry_path, 65536).ok().and_then(|jar| repo::base(jar, source));
+    if known.is_some_and(|e| e.timestamp > signed.timestamp) {
+        return Err("The catalog is older than the stored one");
+    }
+    if files.load(&signed).is_some() {
+        let _guard = lock()?;
+        stage.publish(&entry_path)?;
+        return Ok(());
+    }
+    let base = files.base().filter(|base| {
+        read(&index_path, base.index.size).is_ok_and(|index| base.index.matches(&index))
+    });
+    if let Some((base, changes)) = base.and_then(|base| Some((base.timestamp, signed.since(base.timestamp)?))) {
+        let url = format!("{}{}", source.base, repo::changes_name(base));
+        let target = files.changes(&signed);
+        if let Ok(download) = fetch(&url, &target, changes.size) {
+            if read(&download.0, changes.size).is_ok_and(|bytes| changes.matches(&bytes)) {
+                let _guard = lock()?;
+                if info(&files.at("base.jar")).is_none() {
+                    publish(&files.at("base.jar"), &read(&entry_path, 65536)?)?;
+                }
+                download.publish(&target)?;
+                stage.publish(&entry_path)?;
+                files.tidy(&signed);
+                println!("AXE_CATALOG_CHANGES {} {}", source.key, changes.size);
+                return Ok(());
+            }
+        }
+    }
+    let download = fetch(&format!("{}/index-v2.json", source.base), &index_path, signed.index.size)?;
+    if !signed.index.matches(&read(&download.0, signed.index.size)?) {
         return Err("The catalog does not match its signature");
     }
+    let _guard = lock()?;
     download.publish(&index_path)?;
     stage.publish(&entry_path)?;
-    Ok((signed, index))
+    fs::unlink(&files.at("base.jar"));
+    files.tidy(&signed);
+    println!("AXE_CATALOG_WHOLE {} {}", source.key, signed.index.size);
+    Ok(())
+}
+/// The lock of everything that changes the store of a user. It belongs to the
+/// kernel and ends with the process.
+fn lock() -> Result<fs::File> {
+    let start = sys::uptime_ms();
+    loop {
+        if let Ok(file) = fs::File::open_with("/System/bin/axe", fs::O_EXLOCK) {
+            return Ok(file);
+        }
+        // Somebody else only replaces files or reads the catalog.
+        if sys::uptime_ms().wrapping_sub(start) > 20_000 {
+            return Err("Another AXE transaction is running");
+        }
+        anyos_std::process::sleep(100);
+    }
 }
 fn path(dir: &str, id: &str) -> String {
     if id == AEGIS {
@@ -292,24 +373,16 @@ pub fn run(action: &str, id: &str, file: Option<&str>) -> core::result::Result<(
     }
     transaction(action, id)
 }
-/// The packages of all sources, each app once. One source that cannot be
-/// reached does not hide the others: its last verified catalog stays in use.
-fn catalog(dir: &str, online: bool) -> Result<Vec<Package>> {
+/// The packages of all sources, each app once. One source that is missing
+/// does not hide the others.
+fn catalog(dir: &str) -> Result<Vec<Package>> {
     let apps = crate::apps::installed();
     let mut packages: Vec<Package> = Vec::new();
     let mut known: BTreeMap<String, usize> = BTreeMap::new();
     let mut problem = None;
     for source in &SOURCES {
-        let found = match snapshot(dir, source, online) {
-            Err(message) if online => {
-                println!("axe: {}: {}", source.name, message);
-                problem = problem.or(Some(message));
-                snapshot(dir, source, false)
-            }
-            found => found,
-        };
-        let (entry, index) = match found {
-            Ok(found) => found,
+        let snapshot = match stored_catalog(dir, source) {
+            Ok(snapshot) => snapshot,
             Err(message) => {
                 problem = problem.or(Some(message));
                 continue;
@@ -330,7 +403,7 @@ fn catalog(dir: &str, online: bool) -> Result<Vec<Package>> {
                 packages.push(p);
             }
         };
-        if repo::catalog(&index, &entry, source, &mut add).is_none() {
+        if repo::catalog(&snapshot, source, &mut add).is_none() {
             problem = problem.or(Some("Invalid app catalog"));
         }
     }
@@ -340,8 +413,28 @@ fn catalog(dir: &str, online: bool) -> Result<Vec<Package>> {
     packages.push(original());
     Ok(packages)
 }
+/// A source that cannot be reached keeps its last verified catalog.
+fn refresh_all(dir: &str) -> Result<()> {
+    // One refresh at a time. The next one finds its work done.
+    let path = format!("{dir}/refresh.lock");
+    if info(&path).is_none() {
+        fs::write_bytes(&path, b"").map_err(|_| "Store directory unavailable")?;
+    }
+    let _guard = loop {
+        match fs::File::open_with(&path, fs::O_EXLOCK) {
+            Ok(file) => break file,
+            Err(_) => anyos_std::process::sleep(200),
+        }
+    };
+    for source in &SOURCES {
+        if let Err(message) = refresh(dir, source) {
+            println!("axe: {}: {}", source.name, message);
+        }
+    }
+    Ok(())
+}
 fn transaction_list(dir: &str) -> Result<()> {
-    render(dir, &catalog(dir, false)?)
+    render(dir, &catalog(dir)?)
 }
 fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     if !id.is_empty() && !repo::valid_id(id) {
@@ -352,8 +445,10 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         directory("/System/axe")?;
     }
     directory(&dir)?;
-    let _guard = fs::File::open_with("/System/bin/axe", fs::O_EXLOCK)
-        .map_err(|_| "Another AXE transaction is running")?;
+    if action == "catalog" {
+        refresh_all(&dir)?;
+    }
+    let _guard = lock()?;
     if action == "open" {
         // The fixed profile has its own release pin. An expired catalog
         // does not prevent offline launch of an already verified release.
@@ -388,7 +483,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         let _ = transaction_list(&dir);
         return Ok(());
     }
-    let packages = catalog(&dir, action == "catalog")?;
+    let packages = catalog(&dir)?;
     println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
         cache::prune(&dir, &packages, None);

@@ -1,7 +1,7 @@
 //! The signed entry.jar of a source authenticates index-v2.json, including the
 //! digest, manifest package ID and expected signing certificate of each APK.
 extern crate alloc;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use anyos_std::json::Value;
 use libaxe::{Source, SOURCES, UPSTREAM};
 use libtls::crypto::sha256::sha256;
@@ -52,12 +52,53 @@ pub(crate) fn member(zip: &ZipReader, name: &str, limit: usize) -> Option<Vec<u8
         .then_some(bytes)
 }
 
-pub struct Entry {
-    pub timestamp: u64,
+/// A signed file of a source.
+pub struct Signed {
     pub size: usize,
     pub digest: String,
 }
+impl Signed {
+    pub fn matches(&self, bytes: &[u8]) -> bool {
+        bytes.len() == self.size && hex(&sha256(bytes)) == self.digest
+    }
+}
+pub struct Entry {
+    pub timestamp: u64,
+    pub index: Signed,
+    /// What has changed since an earlier catalog, by its timestamp.
+    pub changes: Vec<(u64, Signed)>,
+}
+impl Entry {
+    /// The changes since `base`, if they are worth it: the ones of an old
+    /// catalog are large, and every reading has to apply them again.
+    pub fn since(&self, base: u64) -> Option<&Signed> {
+        self.changes.iter().find(|c| c.0 == base).map(|c| &c.1).filter(|c| c.size <= self.index.size / 5)
+    }
+}
+/// The parts of a catalog. Only checks against the signatures create one.
+pub struct Snapshot {
+    index: Vec<u8>,
+    changes: Option<Vec<u8>>,
+}
+impl Snapshot {
+    pub fn whole(entry: &Entry, index: Vec<u8>) -> Option<Self> {
+        entry.index.matches(&index).then_some(Self { index, changes: None })
+    }
+    /// The signed old catalog with the signed changes since then.
+    pub fn changed(entry: &Entry, base: &Entry, index: Vec<u8>, changes: Vec<u8>) -> Option<Self> {
+        (base.index.matches(&index) && entry.since(base.timestamp)?.matches(&changes))
+            .then_some(Self { index, changes: Some(changes) })
+    }
+}
 pub fn entry(jar: Vec<u8>, now: u64, source: &Source) -> Option<Entry> {
+    signed(jar, Some(now), source)
+}
+/// The entry of the catalog that changes refer to. It may be old: only
+/// together with changes of a current entry does it say anything.
+pub fn base(jar: Vec<u8>, source: &Source) -> Option<Entry> {
+    signed(jar, None, source)
+}
+fn signed(jar: Vec<u8>, now: Option<u64>, source: &Source) -> Option<Entry> {
     if jar.len() > 65536 {
         return None;
     }
@@ -98,23 +139,32 @@ pub fn entry(jar: Vec<u8>, now: u64, source: &Source) -> Option<Entry> {
         None if source.key == SOURCES[0].key => return None,
         None => u64::MAX / 86400000,
     };
-    let index = &doc["index"];
-    let size = index["size"].as_u64()? as usize;
-    let digest = index["sha256"].as_str()?;
-    if timestamp > now.saturating_add(86400000)
-        || now.saturating_sub(timestamp) > days * 86400000
-        || size > INDEX_LIMIT
-        || !is_hash(digest)
-        || index["name"].as_str()? != "/index-v2.json"
+    if now.is_some_and(|now| timestamp > now.saturating_add(86400000)
+        || now.saturating_sub(timestamp) > days * 86400000)
     {
         return None;
     }
-    Some(Entry {
-        timestamp,
-        size,
-        digest: digest.into(),
-    })
+    let file = |doc: &Value, name: &str| {
+        let size = doc["size"].as_u64()? as usize;
+        let digest = doc["sha256"].as_str()?;
+        (size <= INDEX_LIMIT && is_hash(digest) && doc["name"].as_str()? == name)
+            .then(|| Signed { size, digest: digest.into() })
+    };
+    // Unusable changes only cost a complete download.
+    let changes = doc["diffs"].as_object().map(|all| {
+        all.iter()
+            .filter_map(|(since, doc)| {
+                let since = since.parse().ok().filter(|&t: &u64| t < timestamp)?;
+                Some((since, file(doc, &changes_name(since))?))
+            })
+            .collect()
+    });
+    Some(Entry { timestamp, index: file(&doc["index"], "/index-v2.json")?, changes: changes.unwrap_or_default() })
 }
+pub fn changes_name(since: u64) -> String {
+    format!("/diff/{since}.json")
+}
+
 fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -263,11 +313,10 @@ fn object(data: &str) -> Option<(&str, &str)> {
     }
     None
 }
-pub fn catalog(index: &[u8], entry: &Entry, source: &'static Source, mut emit: impl FnMut(Package)) -> Option<usize> {
-    if index.len() != entry.size || hex(&sha256(index)) != entry.digest {
-        return None;
-    }
-    let text = core::str::from_utf8(index).ok()?.trim();
+/// Every package of `{"repo": ..., "packages": {...}}` as text, without the
+/// memory that a tree of the whole catalog would need.
+fn packages<'a>(document: &'a [u8], mut each: impl FnMut(&'a str, &'a str)) -> Option<()> {
+    let text = core::str::from_utf8(document).ok()?.trim();
     let repo = text
         .strip_prefix('{')?
         .trim_start()
@@ -286,22 +335,82 @@ pub fn catalog(index: &[u8], entry: &Entry, source: &'static Source, mut emit: i
         .trim_start()
         .strip_prefix('{')?
         .trim_start();
-    let mut count = 0;
+    if let Some(tail) = rest.strip_prefix('}') {
+        return (tail.trim() == "}").then_some(());
+    }
     loop {
         let (id, tail) = rest.strip_prefix('"')?.split_once('"')?;
-        let (body, next) = object(tail.trim_start().strip_prefix(':')?.trim_start())?;
-        if valid_id(id) && body.len() <= 2 * 1024 * 1024 {
-            if let Some(p) = Value::parse(body).ok().and_then(|v| package(id, &v, source)) {
-                emit(p);
-                count += 1;
-            }
-        }
+        let tail = tail.trim_start().strip_prefix(':')?.trim_start();
+        let (body, next) = match tail.strip_prefix("null") {
+            Some(next) => ("null", next),
+            None => object(tail)?,
+        };
+        each(id, body);
         let next = next.trim_start();
         if let Some(tail) = next.strip_prefix('}') {
-            return (tail.trim() == "}" && count > 0).then_some(count);
+            return (tail.trim() == "}").then_some(());
         }
         rest = next.strip_prefix(',')?.trim_start();
     }
+}
+/// JSON Merge Patch, RFC 7396: null removes, an object goes deeper and
+/// anything else replaces.
+fn merge(target: &mut Value, patch: &Value, depth: usize) -> Option<()> {
+    let Some(changes) = patch.as_object() else {
+        *target = patch.clone();
+        return Some(());
+    };
+    if depth == 0 {
+        return None;
+    }
+    if target.as_object().is_none() {
+        *target = Value::new_object();
+    }
+    let object = target.as_object_mut()?;
+    for (key, change) in changes.iter() {
+        if change.is_null() {
+            object.remove(key);
+        } else {
+            if !object.contains_key(key) {
+                object.insert(key.into(), Value::Null);
+            }
+            merge(object.get_mut(key)?, change, depth - 1)?;
+        }
+    }
+    Some(())
+}
+/// The packages of a catalog whose parts were checked.
+pub fn catalog(snapshot: &Snapshot, source: &'static Source, mut emit: impl FnMut(Package)) -> Option<usize> {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let mut changed = BTreeMap::new();
+    if let Some(changes) = &snapshot.changes {
+        packages(changes, |id, body| {
+            changed.insert(id, body);
+        })?;
+    }
+    let mut count = 0;
+    let mut add = |id: &str, old: Option<&str>, patch: Option<&str>| {
+        if !valid_id(id) || old.map_or(0, str::len) > LIMIT || patch.map_or(0, str::len) > LIMIT {
+            return;
+        }
+        let found = || {
+            let mut doc = old.map_or(Some(Value::Null), |body| Value::parse(body).ok())?;
+            if let Some(patch) = patch {
+                merge(&mut doc, &Value::parse(patch).ok()?, 32)?;
+            }
+            package(id, &doc, source)
+        };
+        if let Some(p) = found() {
+            emit(p);
+            count += 1;
+        }
+    };
+    packages(&snapshot.index, |id, body| add(id, Some(body), changed.remove(id)))?;
+    // What the old catalog did not have.
+    for (id, body) in changed {
+        add(id, None, Some(body));
+    }
+    (count > 0).then_some(count)
 }
 
 pub fn verify_apk(bytes: Vec<u8>, p: &Package) -> Result<Vec<u8>, &'static str> {
