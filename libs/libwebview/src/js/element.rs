@@ -3743,9 +3743,11 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
             let dom = bridge.dom();
             if let ElementQuery::Selector(query) = query {
                 let scratch = selector::Query::live(bridge, root);
-                return selector::tree_order(dom, real, false).skip(1)
-                    .filter(|&id| query.matches_live(bridge, id as i64, &scratch))
-                    .take(if first { 1 } else { usize::MAX }).map(|id| id as i64).collect();
+                // Queued attributes are not in the index.
+                let keys = || query.keys().filter(|_| scratch.pending.changed().next().is_none());
+                let test = |id: usize| query.matches_live(bridge, id as i64, &scratch);
+                return selector::find_below(dom, real, keys, test, if first { 1 } else { usize::MAX })
+                    .into_iter().map(|id| id as i64).collect();
             }
             let root = real;
             for id in selector::tree_order(dom, root, false).skip(1) {

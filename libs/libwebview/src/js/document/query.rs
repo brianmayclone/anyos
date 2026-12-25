@@ -1,5 +1,6 @@
 //! Tree-order lookup against committed DOM nodes and pending script edits.
 use super::super::lists::{self, List};
+use super::selector::Key;
 use super::{element, get_bridge, selector, Dom, JsValue, Tag, Vec, Vm};
 
 pub(super) enum Query<'a> {
@@ -46,15 +47,13 @@ impl<'a> Query<'a> {
         }
     }
 
-    /// All committed nodes that can match, or None if any may.
-    fn candidates(&self, dom: &Dom) -> Option<Vec<usize>> {
+    /// Names that lead to every element this finds, or None if any may match.
+    fn keys(&self) -> Option<Vec<Key<'_>>> {
         match self {
-            Self::Id(id) => Some(dom.nodes_with_id(id)),
-            Self::Name(name) => Some(dom.nodes_with_name(name)),
-            Self::Classes(classes) => Some(classes.split_ascii_whitespace().next()
-                .map_or(Vec::new(), |class| dom.nodes_with_class(class))),
-            Self::Css(css) => css.candidates(dom),
-            Self::Tag(_) => None,
+            Self::Id(id) => Some(alloc::vec![Key::Id(id)]),
+            Self::Classes(classes) => Some(classes.split_ascii_whitespace().next().map(Key::Class).into_iter().collect()),
+            Self::Css(css) => css.keys(),
+            Self::Name(_) | Self::Tag(_) => None,
         }
     }
 
@@ -126,32 +125,49 @@ impl<'a> Query<'a> {
         }
     }
 
-    /// The one element that can have this ID, or none. The outer None asks
-    /// for a walk through the tree.
-    fn only_id(bridge: &super::super::DomBridge, pending: &selector::Pending, id: &str) -> Option<Option<i64>> {
-        let dom = bridge.dom();
-        if id.is_empty() {
-            return Some(None);
-        }
+    /// The one element of the document that matches, or none. The outer None
+    /// asks for a walk through the tree, which knows the order of several.
+    fn only(&self, bridge: &super::super::DomBridge, scratch: &selector::Query) -> Option<Option<i64>> {
+        const MANY: usize = 64;
+        let (dom, pending, keys) = (bridge.dom(), &scratch.pending, self.keys()?);
         // The document stays as it is during a turn. Only the nodes with
-        // queued attributes can have another ID than at its start.
-        let mut nodes: Vec<usize> = dom.nodes_with_id(id).into_iter()
-            .chain(pending.changed())
-            .filter(|&node| pending.attr(dom, node, "id") == Some(id))
-            .collect();
+        // queued attributes can have other names than at its start.
+        let mut nodes: Vec<usize> = keys.iter().flat_map(|key| key.nodes(dom)).chain(pending.changed()).collect();
         nodes.sort_unstable();
         nodes.dedup();
-        let committed = nodes.into_iter().map(|node| node as i64);
         // The committed node of a virtual one is among those above.
-        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, |node| {
-            node.attrs.iter().any(|(name, value)| name.eq_ignore_ascii_case("id") && value == id)
-        });
-        let mut found = committed.chain(created);
-        let Some(first) = found.next() else { return Some(None) };
-        if found.next().is_some() {
+        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, |node| keys.iter().any(|key| key.is_on(node)));
+        if nodes.len() + created.len() > MANY {
             return None;
         }
-        Some(Self::in_document(bridge, pending, first)?.then_some(first))
+        let mut found = None;
+        for node in nodes.into_iter().map(|node| node as i64).chain(created) {
+            if self.matches_now(bridge, node, scratch) && Self::in_document(bridge, pending, node)? {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(node);
+            }
+        }
+        Some(found)
+    }
+
+    /// Match a node that may be new or have changed attributes.
+    fn matches_now(&self, bridge: &super::super::DomBridge, node: i64, scratch: &selector::Query) -> bool {
+        if let Self::Css(css) = self {
+            return css.matches_live(bridge, node, scratch);
+        }
+        let dom = bridge.dom();
+        match (bridge.resolve_node_id(node), self.attribute()) {
+            (Some(real), Some(name)) => dom.tag(real).is_some()
+                && scratch.pending.attr(dom, real, name).is_some_and(|value| self.matches_value(value)),
+            (Some(real), None) => self.matches(dom, real, scratch),
+            (None, attribute) => bridge.get_virtual(node).is_some_and(|own| match attribute {
+                Some(name) => own.attrs.iter()
+                    .any(|(known, value)| known.eq_ignore_ascii_case(name) && self.matches_value(value)),
+                None => self.matches_value(&own.tag),
+            }),
+        }
     }
 
     /// Whether a walk from the document's root arrives at this node. None if
@@ -212,13 +228,13 @@ impl<'a> Query<'a> {
     ) {
         let scratch = selector::Query::live(bridge, 0);
         let pending = scratch.pending.clone();
-        if let (Self::Id(id), None) = (self, &roots) {
-            let known = Self::only_id(bridge, &pending, id);
+        if roots.is_none() && !pending.is_in_place() {
+            let known = self.only(bridge, &scratch);
             #[cfg(test)]
             if let Some(found) = known {
-                let mut first = None;
-                self.walk(bridge, &scratch, None, |node| { first = Some(node); false });
-                assert_eq!(found, first, "getElementById({id:?})");
+                let mut all = Vec::new();
+                self.walk(bridge, &scratch, None, |node| { all.push(node); true });
+                assert_eq!(Vec::from_iter(found), all);
             }
             if let Some(found) = known {
                 if let Some(node) = found {
@@ -242,16 +258,15 @@ impl<'a> Query<'a> {
         let (parents, cleared) = (&pending.parents, &pending.cleared);
         let attr = self.attribute();
         if roots.is_none() && pending.is_in_place() {
-            let matches = |&node: &usize| match attr {
+            let matches = |node: usize| match attr {
                 Some(name) => dom.tag(node).is_some()
                     && pending.attr(dom, node, name).is_some_and(|value| self.matches_value(value)),
                 None => self.matches(dom, node, scratch),
             };
-            let branches = self.candidates(dom)
-                .map(|nodes| selector::Branches::new(dom, 0, nodes.into_iter().chain(pending.changed())));
-            let found = selector::tree_order_along(dom, 0, false, branches).filter(matches);
+            let changed: Vec<usize> = pending.changed().collect();
+            let found = selector::find_along(dom, 0, self.keys(), &changed, matches);
             #[cfg(test)]
-            let mut everywhere = selector::document_order(dom).filter(matches);
+            let mut everywhere = selector::document_order(dom).filter(|&node| matches(node));
             for node in found {
                 #[cfg(test)]
                 assert_eq!(everywhere.next(), Some(node));

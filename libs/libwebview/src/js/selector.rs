@@ -49,10 +49,10 @@ pub(super) fn document_order(dom: &Dom) -> impl Iterator<Item = usize> + '_ {
 
 /// The nodes between the root and the candidates. A walk that keeps to them
 /// finds the candidates in tree order without looking at the other elements.
-pub(super) struct Branches(Vec<u64>);
+struct Branches(Vec<u64>);
 
 impl Branches {
-    pub(super) fn new(dom: &Dom, root: usize, candidates: impl IntoIterator<Item = usize>) -> Self {
+    fn new(dom: &Dom, root: usize, candidates: impl IntoIterator<Item = usize>) -> Self {
         let mut marks = alloc::vec![0u64; dom.nodes.len() / 64 + 1];
         // Whether this is the first time.
         let mut mark = |id: usize| {
@@ -84,7 +84,7 @@ pub(super) fn tree_order(
     tree_order_along(dom, root, include_shadow, None)
 }
 
-pub(super) fn tree_order_along(
+fn tree_order_along(
     dom: &Dom,
     root: usize,
     include_shadow: bool,
@@ -823,6 +823,31 @@ fn state_named(name: &str) -> Option<State> {
     })
 }
 
+/// A name that leads to the elements a query can find.
+pub(super) enum Key<'a> {
+    Id(&'a str),
+    Class(&'a str),
+}
+
+impl Key<'_> {
+    /// The committed nodes with this name. Changes that wait for a commit
+    /// are not among them.
+    pub(super) fn nodes(&self, dom: &Dom) -> Vec<usize> {
+        match self {
+            Self::Id(id) => dom.nodes_with_id(id),
+            Self::Class(class) => dom.nodes_with_class(class),
+        }
+    }
+
+    pub(super) fn is_on(&self, node: &super::VirtualNode) -> bool {
+        node.attrs.iter().any(|(name, value)| match self {
+            Self::Id(id) => name.eq_ignore_ascii_case("id") && value == id,
+            Self::Class(class) => name.eq_ignore_ascii_case("class")
+                && value.split_ascii_whitespace().any(|own| own == *class),
+        })
+    }
+}
+
 /// Compiled groups of a selector list. Nested lists in :not(), :is() and
 /// :has() are parsed once, even on large documents. No groups at all means
 /// that the text is not a valid selector.
@@ -837,22 +862,20 @@ impl<'a> Selector<'a> {
         !self.0.is_empty()
     }
 
-    /// All committed nodes that can match, if each group ends with an ID or
-    /// a class. Changes that wait for a commit are not among them.
-    pub(super) fn candidates(&self, dom: &Dom) -> Option<Vec<usize>> {
-        let mut found = Vec::new();
-        for group in &self.0 {
+    /// What a match must have, one name for each group. None if a group does
+    /// not end with an ID or a class.
+    pub(super) fn keys(&self) -> Option<Vec<Key<'_>>> {
+        self.0.iter().map(|group| {
             let own = &group.last()?.compound;
             let id = own.iter().find_map(|part| match part {
-                CompoundPart::Id(id) => Some(dom.nodes_with_id(id)),
+                CompoundPart::Id(id) => Some(Key::Id(id)),
                 _ => None,
             });
-            found.extend(id.or_else(|| own.iter().find_map(|part| match part {
-                CompoundPart::Class(class) => Some(dom.nodes_with_class(class)),
+            id.or_else(|| own.iter().find_map(|part| match part {
+                CompoundPart::Class(class) => Some(Key::Class(class)),
                 _ => None,
-            }))?);
-        }
-        Some(found)
+            }))
+        }).collect()
     }
 
     fn compile(selector: &'a str, depth: u8, relative: bool) -> Option<Self> {
@@ -900,20 +923,64 @@ pub(super) fn query_nodes(
     }
     let limit = if all { usize::MAX } else { 1 };
     let query = Query { scope: root.unwrap_or(0) as i64, ..Query::default() };
-    let start = root.unwrap_or(0);
-    let candidates = match &selector {
-        Some(selector) => selector.candidates(dom),
-        None => Some(dom.nodes_with_id(sel)),
+    let test = |id: usize| match &selector {
+        Some(selector) => selector.matches(dom, id, &query),
+        None => dom.attr(id, "id") == Some(sel),
     };
-    let branches = candidates.filter(|_| start < dom.nodes.len()).map(|nodes| Branches::new(dom, start, nodes));
-    tree_order_along(dom, start, false, branches)
-        .skip(usize::from(root.is_some()))
-        .filter(|&id| match &selector {
-            Some(selector) => selector.matches(dom, id, &query),
-            None => dom.attr(id, "id") == Some(sel),
-        })
-        .take(limit)
-        .collect()
+    let keys = || match &selector {
+        Some(selector) => selector.keys(),
+        None => Some(alloc::vec![Key::Id(sel)]),
+    };
+    match root {
+        Some(root) => find_below(dom, root, keys, test, limit),
+        None => find_along(dom, 0, keys(), &[], test).take(limit).collect(),
+    }
+}
+
+/// The matching nodes in tree order, the root among them. `keys` lead to all
+/// of them except for those in `more`.
+pub(super) fn find_along<'a>(
+    dom: &'a Dom,
+    root: usize,
+    keys: Option<Vec<Key<'_>>>,
+    more: &[usize],
+    test: impl Fn(usize) -> bool + 'a,
+) -> impl Iterator<Item = usize> + 'a {
+    let branches = keys.filter(|_| root < dom.nodes.len()).map(|keys| {
+        let nodes = keys.iter().flat_map(|key| key.nodes(dom));
+        Branches::new(dom, root, nodes.chain(more.iter().copied()))
+    });
+    tree_order_along(dom, root, false, branches).filter(move |&id| test(id))
+}
+
+/// The matching nodes below the root. Most searches below an element see a
+/// few nodes, while its classes may be all over the page.
+pub(super) fn find_below<'k>(
+    dom: &Dom,
+    root: usize,
+    keys: impl FnOnce() -> Option<Vec<Key<'k>>>,
+    test: impl Fn(usize) -> bool,
+    limit: usize,
+) -> Vec<usize> {
+    const FEW: usize = 64;
+    let mut found = Vec::new();
+    for (count, id) in tree_order(dom, root, false).skip(1).enumerate() {
+        if count == FEW {
+            if let Some(keys) = keys() {
+                return find_along(dom, root, Some(keys), &[], |id| id != root && test(id)).take(limit).collect();
+            }
+            return found.into_iter()
+                .chain(tree_order(dom, root, false).skip(1 + FEW).filter(|&id| test(id)))
+                .take(limit).collect();
+        }
+        if test(id) {
+            found.push(id);
+            if found.len() == limit {
+                break;
+            }
+        }
+    }
+    found
 }
 
 pub fn find_first(dom: &Dom, selector: &str) -> Option<usize> {
