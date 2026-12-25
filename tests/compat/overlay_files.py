@@ -196,7 +196,9 @@ def _install(root, src, dst):
     if old and old.IsDir():
         raise IsADirectoryError(dst)
     uid = old.sReserved2 if old else bytes(2)
-    gid_mode = old.dwCTime if old else _native_mode(dst.lower(), src.lstat().st_mode & 0o111) << 16
+    mode = _native_mode(dst.lower(), src.lstat().st_mode & 0o111)
+    # A file of the image keeps its rights, but a program must be one.
+    gid_mode = old.dwCTime if old and mode != 0xF311 else mode << 16
     if not old:
         _align(folder, name)
     target = folder.create(name)
