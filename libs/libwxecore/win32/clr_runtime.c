@@ -52,34 +52,6 @@ int WIN(SetKernelObjectSecurity, 12) SetKernelObjectSecurity(uintptr_t object, u
     return fail(!info || !IsValidSecurityDescriptor(descriptor) ? 87 : 50);
 }
 
-// ---- Software restriction levels. No policy exists, so a program is fully
-// trusted. A lower level needs a restricted token, which is not made here.
-enum { FULLY_TRUSTED = 0x40000, LEVEL = 0x5afe0000, NULL_IF_EQUAL = 1, COMPARE_ONLY = 2 };
-int API DuplicateTokenEx(uintptr_t, u32, const void *, u32, u32, uintptr_t *);
-int WIN(SaferCreateLevel, 20) SaferCreateLevel(u32 scope, u32 id, u32 flags, uintptr_t *level, void *reserved) {
-    if ((scope != 1 && scope != 2) || flags != 1 || !level || reserved) return fail(87);
-    if (id != FULLY_TRUSTED && id != 0x20000 && id != 0x10000 && id != 0x1000 && id) return fail(87);
-    *level = LEVEL | id >> 12;
-    return 1;
-}
-int WIN(SaferCloseLevel, 4) SaferCloseLevel(uintptr_t level) {
-    return (level & ~(uintptr_t)0xffff) == LEVEL ? 1 : fail(6);
-}
-int WIN(SaferComputeTokenFromLevel, 20)
-SaferComputeTokenFromLevel(uintptr_t level, uintptr_t token, uintptr_t *out, u32 flags, u32 *result) {
-    if ((level & ~(uintptr_t)0xffff) != LEVEL) return fail(6);
-    if ((level & 0xffff) != FULLY_TRUSTED >> 12) return fail(50);
-    if (flags & COMPARE_ONLY) {
-        if (!result) return fail(87);
-        *result = 0;
-        return 1;
-    }
-    if (!out) return fail(87);
-    *out = 0;
-    if (flags & NULL_IF_EQUAL) return 1;
-    return token ? DuplicateTokenEx(token, 0, 0, 2, 1, out) : fail(50);
-}
-
 // ---- Memory and heaps
 // VirtualAlloc refuses MEM_WRITE_WATCH, so no address belongs to such a region.
 u32 WIN(GetWriteWatch, 24)
