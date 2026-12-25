@@ -19,6 +19,8 @@ mod ldr;
 #[cfg(target_arch = "x86_64")]
 mod managed;
 #[cfg(target_arch = "x86_64")]
+mod resources;
+#[cfg(target_arch = "x86_64")]
 mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
@@ -1281,6 +1283,9 @@ pub(crate) fn load_plugin(
     }
     let (mut data, mut info) = image::dll64(path)?;
     if info.i386 {
+        if resources::only(&data, &info) {
+            return managed::place(pd, path, &data, info);
+        }
         return managed::load(pd, path, &data, info);
     }
     if info.image_base % PAGE_SIZE != 0 {
