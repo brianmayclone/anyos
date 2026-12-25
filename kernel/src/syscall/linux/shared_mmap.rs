@@ -16,7 +16,8 @@
 //!
 //! Fork shares resident frames and inherits the VMA backing metadata.
 //! Independently created file mappings still lack a unified page cache.
-//! SIGKILL skips write-back, but teardown always drops the metadata.
+//! A process that ends by a signal skips the write-back here. The file system
+//! then writes the pages, see fs/vfs/file_pages.rs.
 
 use super::*;
 use crate::memory::address::{PhysAddr, VirtAddr};

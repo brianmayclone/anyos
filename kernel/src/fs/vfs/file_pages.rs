@@ -2,6 +2,10 @@
 //! on an exFAT volume uses the same frames, whichever process or open made
 //! it. Writes to the file reach these frames as well, and reads see stores
 //! that no write-back has carried to the disk yet.
+//!
+//! A process can end without writing its stores back, for example by SIGKILL.
+//! The frames of a file with stores therefore stay until `settle` has found
+//! them equal to the disk.
 use super::*;
 use crate::memory::{address::{PhysAddr, VirtAddr}, physmap, virtual_mem};
 use alloc::{collections::BTreeMap, sync::Weak};
@@ -11,7 +15,13 @@ const PAGE: u64 = 4096;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// How many of them have `stores` set. Only then do reads have to look.
 static STORING: AtomicUsize = AtomicUsize::new(0);
-static FILES: Mutex<Vec<Weak<FilePages>>> = Mutex::new(Vec::new());
+static FILES: Mutex<Files> = Mutex::new(Files { known: Vec::new(), stored: Vec::new() });
+
+struct Files {
+    known: Vec<Weak<FilePages>>,
+    /// Files with stores, whether or not a process still maps them.
+    stored: Vec<Arc<FilePages>>,
+}
 
 pub(super) fn try_files() -> Option<impl Drop> {
     FILES.try_lock()
@@ -24,6 +34,8 @@ pub(crate) struct FilePages {
     stores: AtomicBool,
     /// Counts writes, to notice one between reading the disk and joining.
     changes: AtomicU64,
+    /// Counts new mappings, to notice one while `settle` looks at the frames.
+    uses: AtomicU64,
     /// By page of the file. Each frame has one reference from here.
     frames: Mutex<BTreeMap<u64, PhysAddr>>,
 }
@@ -49,10 +61,57 @@ impl FilePages {
         self.changes.load(Ordering::Acquire)
     }
 
-    pub fn note_stores(&self) {
+    pub fn note_stores(self: &Arc<Self>) {
         if !self.stores.swap(true, Ordering::AcqRel) {
             STORING.fetch_add(1, Ordering::Release);
+            FILES.lock().stored.push(self.clone());
         }
+    }
+
+    /// Write the frames that differ from the disk. Tells whether there were
+    /// any.
+    fn write_changed(&self) -> Result<bool, FsError> {
+        // Nobody can open a file that is gone.
+        let Some(path) = self.path() else { return Ok(false) };
+        let flags = FileFlags { read: true, write: true, append: false, create: false, truncate: false, sync: false };
+        let slot = open_mapped(&path, true, flags)?;
+        let result = self.write_changed_to(slot);
+        let _ = close(slot);
+        result
+    }
+
+    fn write_changed_to(&self, slot: FileDescriptor) -> Result<bool, FsError> {
+        let size = fstat(slot)?.1 as u64;
+        // Frames stay as long as this object, so the lock is not needed for I/O.
+        let frames: Vec<_> = self.frames.lock().iter().map(|(&n, &frame)| (n, frame)).collect();
+        let (mut ours, mut disk) = (alloc::vec![0u8; PAGE as usize], alloc::vec![0u8; PAGE as usize]);
+        let mut changed = false;
+        for (n, frame) in frames {
+            let offset = n * PAGE;
+            let len = size.saturating_sub(offset).min(PAGE) as usize;
+            let Some(ptr) = physmap::phys_to_virt(frame).filter(|_| len != 0) else { continue };
+            // SAFETY: len is at most the size of the frame.
+            unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, ours.as_mut_ptr(), len) };
+            let mut at = 0;
+            while at < len {
+                match read_disk_at(slot, offset + at as u64, &mut disk[at..len])? {
+                    0 => break,
+                    read => at += read,
+                }
+            }
+            if at == len && ours[..len] == disk[..len] {
+                continue;
+            }
+            changed = true;
+            let mut at = 0;
+            while at < len {
+                match write_back_at(slot, offset + at as u64, &ours[at..len])? {
+                    0 => return Err(FsError::IoError),
+                    written => at += written,
+                }
+            }
+        }
+        Ok(changed)
     }
 
     /// Exchange the pages of a new mapping for those of the file, and
@@ -104,8 +163,36 @@ impl FilePages {
     }
 }
 
+/// Carry stores of ended processes to the disk, and with `all` also those of
+/// running ones. Frames go once a whole pass has found no difference. After a
+/// write they stay for another pass: a write() between the disk and the frames
+/// may have been overtaken.
+pub(super) fn settle(all: bool) {
+    if STORING.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let files: Vec<_> = FILES.lock().stored.iter().filter(|f| all || Arc::strong_count(f) == 1).cloned().collect();
+    for file in files {
+        let uses = file.uses.load(Ordering::Acquire);
+        let changes = file.changes();
+        let result = file.write_changed();
+        if let Err(error) = &result {
+            crate::serial_println!("file pages: changes of a mapped file were not written: {:?}", error);
+        }
+        if matches!(result, Ok(true)) {
+            continue;
+        }
+        let mut files = FILES.lock();
+        // Mappings are made under this lock. The two owners are the list and
+        // this function.
+        if Arc::strong_count(&file) == 2 && file.uses.load(Ordering::Acquire) == uses && file.changes() == changes {
+            files.stored.retain(|f| !Arc::ptr_eq(f, &file));
+        }
+    }
+}
+
 fn find(path: &str) -> Option<Arc<FilePages>> {
-    FILES.lock().iter().filter_map(Weak::upgrade)
+    FILES.lock().known.iter().filter_map(Weak::upgrade)
         .find(|f| f.path.lock().as_deref().is_some_and(|p| p.eq_ignore_ascii_case(path)))
 }
 
@@ -122,20 +209,22 @@ fn source(slot: FileDescriptor) -> Option<(String, u64)> {
 pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<FilePages>> {
     let (path, _) = source(slot)?;
     let mut files = FILES.lock();
-    files.retain(|f| f.strong_count() != 0);
-    let known = files.iter().filter_map(Weak::upgrade)
+    files.known.retain(|f| f.strong_count() != 0);
+    let known = files.known.iter().filter_map(Weak::upgrade)
         .find(|f| f.path.lock().as_deref().is_some_and(|p| p.eq_ignore_ascii_case(&path)));
-    if known.is_some() {
-        return known;
+    if let Some(file) = known {
+        file.uses.fetch_add(1, Ordering::AcqRel);
+        return Some(file);
     }
     LIVE.fetch_add(1, Ordering::Release);
     let file = Arc::new(FilePages {
         path: Mutex::new(Some(path)),
         stores: AtomicBool::new(false),
         changes: AtomicU64::new(0),
+        uses: AtomicU64::new(0),
         frames: Mutex::new(BTreeMap::new()),
     });
-    files.push(Arc::downgrade(&file));
+    files.known.push(Arc::downgrade(&file));
     Some(file)
 }
 
@@ -210,7 +299,7 @@ pub(super) fn renamed(old: &str, new: &str) {
     if !old.eq_ignore_ascii_case(new) {
         removed(new);
     }
-    for file in FILES.lock().iter().filter_map(Weak::upgrade) {
+    for file in FILES.lock().known.iter().filter_map(Weak::upgrade) {
         let mut path = file.path.lock();
         let moved = path.as_deref().and_then(|p| {
             let rest = p.get(old.len()..)?;

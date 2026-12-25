@@ -6694,6 +6694,8 @@ fn sync_all_inner(flush_hardware: bool) {
 
 /// Flush all dirty filesystem metadata and storage write caches.
 pub fn sync_all() {
+    #[cfg(target_arch = "x86_64")]
+    file_pages::settle(true);
     sync_all_inner(true);
 }
 
@@ -6720,6 +6722,8 @@ pub extern "C" fn writeback_daemon() {
         let flush_hardware = cycle % HARDWARE_FLUSH_EVERY == 0;
         WRITEBACK_BUSY.store(true, Ordering::SeqCst);
         if !WRITEBACK_OVER.load(Ordering::SeqCst) {
+            #[cfg(target_arch = "x86_64")]
+            file_pages::settle(false);
             sync_all_inner(flush_hardware);
             #[cfg(target_arch = "x86_64")]
             mapped::sweep();
@@ -6770,6 +6774,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
             && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
     };
     mapped::sweep();
+    if !gone { file_pages::settle(false); }
     let (paths, exfat) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref()?;
