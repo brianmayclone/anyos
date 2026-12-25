@@ -868,6 +868,12 @@ pub fn gpu_venus_test_queue(index: u32) -> bool {
     syscall2(SYS_GPU_VENUS, 2, index as u64) == 1
 }
 
+/// The shared Vulkan calls, see `libgpu_abi::vulkan` and docs/graphics-api.md.
+/// Zero means unavailable or rejected.
+pub fn gpu_vulkan(operation: u64, instance: u32, a: u64, b: u64, c: u64) -> u64 {
+    syscall5(vulkan::SYS_GPU_VULKAN, a, b, c, instance as u64, operation)
+}
+
 /// Open one process-local Venus context. Released on address space teardown.
 pub fn gpu_venus_open() -> bool {
     syscall1(SYS_GPU_VENUS, 0) == 1

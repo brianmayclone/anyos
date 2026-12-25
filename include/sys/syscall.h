@@ -307,6 +307,7 @@
 #define SYS_GPU_3D_SURFACE_DMA     515
 #define SYS_GPU_3D_SURFACE_DMA_READ 516
 #define SYS_GPU_COMPUTE             520
+#define SYS_GPU_VULKAN             525  /* docs/graphics-api.md */
 
 /* ---- Hardware virtualization (VT-x / AMD-V) ---- */
 /* VM lifecycle */

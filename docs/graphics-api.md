@@ -110,6 +110,12 @@ capability get access. A result of zero means unavailable or rejected.
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
 | 8 free | address | resource number | 0 | instance | 1 |
+| 9 numbered | bytes, as for 2 or 4 | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
+
+Operation 9 is for virtual machines. The guest writes its own resource numbers
+into its commands, so the host must use the same ones. A number is unique within
+the program and below 2^31. This works with the graphics service only. On a
+virtual card all programs share one set of numbers, and the kernel gives them out.
 
 Programs with a driver of their own for the processor ask with 1. They get 0 if the graphics
 service would do the work, and it is not started.
@@ -119,9 +125,10 @@ The graphics service supports it, and a program may hold 4096 pieces of memory
 there. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
 other in a VM with 4 GiB, and then 1000 pieces at the same time.
 
-A virtual card supports it too, with 256 pieces per program. The pages leave
+A virtual card supports it too, with 1024 pieces per program. The pages leave
 the program at once. The host drops the memory only when a place or a number is
-needed, or when the program ends. Taking a mapping out costs QEMU milliseconds,
+needed, or after the program has ended, one piece at a time, so that others get
+their turn. Taking a mapping out costs QEMU milliseconds,
 and the card answers nobody meanwhile. A piece of 4 MiB took 5 ms with the
 library while there was room, and 10 ms on average over 1500 pieces. If the program has
 moved or removed a part of the memory itself, free returns zero and the place
@@ -135,7 +142,8 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | Linux, 64-bit: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations |
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
 | Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
-| macOS, native programs | Planned |
+| Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, there is no Vulkan library for native programs yet |
+| macOS | Planned |
 
 ## Speed and fallback
 

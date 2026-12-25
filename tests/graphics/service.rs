@@ -118,11 +118,11 @@ fn every_program_has_a_worker_of_its_own() {
     assert!(a & MARK != 0 && a != b);
     for _ in 0..50 {
         assert!(as_process(100, || service::control(a, &[190])));
-        assert!(as_process(101, || service::memory(b, 4096, 0)).is_some());
+        assert!(as_process(101, || service::memory(b, 4096, 0, None)).is_some());
     }
     // Another program's instance is out of reach.
     assert!(!as_process(101, || service::control(a, &[190])));
-    assert!(as_process(101, || service::memory(a, 4096, 0)).is_none());
+    assert!(as_process(101, || service::memory(a, 4096, 0, None)).is_none());
     assert!(!as_process(101, || service::close(a)));
     assert!(as_process(100, || service::close(a)));
     assert_eq!(KILLED.lock().unwrap().len(), 1);
@@ -248,7 +248,7 @@ fn memory_goes_back_at_once() {
     let _turn = turn();
     let (thread, seen) = worker(10);
     let a = as_process(100, service::open).unwrap();
-    let new = |bytes| as_process(100, || service::memory(a, bytes, 0)).map(|(_, id)| id);
+    let new = |bytes| as_process(100, || service::memory(a, bytes, 0, None)).map(|(_, id)| id);
     let pieces: Vec<u32> = (0..4096).map(|_| new(8192).unwrap()).collect();
     assert!(new(4096).is_none(), "the limit");
     let free = |space, instance, id| as_process(space, || service::free(instance, id));
@@ -264,4 +264,34 @@ fn memory_goes_back_at_once() {
     assert_eq!(jobs[4097..], [Op::Free as u32, Op::Memory as u32, Op::Control as u32]);
     assert!(as_process(100, || service::close(a)));
     thread.join().unwrap();
+}
+
+#[test]
+fn a_program_can_choose_numbers() {
+    let _turn = turn();
+    let (first, _a) = worker(10);
+    let (second, _b) = worker(11);
+    let a = as_process(100, service::open).unwrap();
+    let b = as_process(101, service::open).unwrap();
+    let new = |space, instance, n| {
+        as_process(space, || service::memory(instance, 4096, 0, std::num::NonZeroU32::new(n))).map(|(_, id)| id)
+    };
+    assert_eq!(new(100, a, 7), Some(7));
+    assert_eq!(new(100, a, 7), None, "in use");
+    assert_eq!(new(101, b, 7), Some(7), "another program has its own numbers");
+    assert_eq!(new(100, a, MARK | 7), None);
+    // The kernel's own numbers avoid those of the program.
+    let next = new(100, a, 0).unwrap();
+    let own = next + 20..next + 40;
+    for n in own.clone() {
+        assert_eq!(new(100, a, n), Some(n));
+    }
+    let more: Vec<u32> = (0..40).map(|_| new(100, a, 0).unwrap()).collect();
+    assert!(more.iter().all(|n| !own.contains(n)) && more.iter().any(|&n| n > next + 40));
+    assert_eq!(as_process(100, || service::free(a, 7)), Some(4096));
+    assert_eq!(new(100, a, 7), Some(7), "free again");
+    assert!(as_process(100, || service::close(a)));
+    assert!(as_process(101, || service::close(b)));
+    first.join().unwrap();
+    second.join().unwrap();
 }

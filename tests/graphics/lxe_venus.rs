@@ -108,9 +108,9 @@ mod drivers {
             pub fn caps() -> Option<[u8; 256]> { Some([7; 256]) }
             pub fn open() -> Option<u32> { Some(MARK | 5) }
             pub fn close(instance: u32) -> bool { instance == MARK | 5 }
-            pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(&'static str, u32)> {
+            pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<std::num::NonZeroU32>) -> Option<(&'static str, u32)> {
                 assert!(matches!((bytes, object), (4096, 0 | 9)));
-                (instance == MARK | 5).then_some(("pages", 0x1234))
+                (instance == MARK | 5).then_some(("pages", wanted.map_or(0x1234, |n| n.get())))
             }
             pub fn free(instance: u32, resource: u32) -> Option<u64> {
                 ((instance, resource) == (MARK | 5, 0x1234)).then_some(4096)
@@ -234,6 +234,7 @@ fn deny_before_renderer_access() {
         [1, 4096, 0, 42, 4, 0],
         [1, 4096, 2, 42, 5, 0],
         [1, 4096, 2, 42, 6, 0],
+        [4096, 77, 0, 42, 9, 0],
         [4097, 0x1234, 0, 42, 8, 0],
         [0, 0x1234, 0, 42, 8, 0],
         [4096, 0x1234, 1, 42, 8, 0],
@@ -295,6 +296,12 @@ fn service_instead_of_a_card() {
     // Whole pages are mapped.
     assert_eq!(dispatch([100, 4096, 0, OURS, 2, 0]), 2 << 32);
     assert_eq!(dispatch([4096, 4096, 9, OURS, 4, 0]), 2 << 32);
+    // The caller's own number: nothing is written back.
+    assert_eq!(dispatch([4096, 77, 0, OURS, 9, 0]), 2 << 32);
+    assert_eq!(dispatch([4096, 77, 9, OURS, 9, 0]), 2 << 32);
+    for bad in [[0, 77, 0], [4096, 0, 0], [4096, 1 << 32 | 77, 0], [(4 << 20) + 1, 77, 0], [(256 << 20) + 1, 77, 9]] {
+        assert_eq!(dispatch([bad[0], bad[1], bad[2], OURS, 9, 0]), 0, "{bad:?}");
+    }
     assert_eq!(dispatch([189, 16, 0, OURS, 3, 0]), 1);
     assert_eq!(dispatch([189, 16, 0, OURS + 1, 3, 0]), 0);
     assert_eq!(dispatch([2 << 32, 0x1234, 0, OURS, 8, 0]), 1);

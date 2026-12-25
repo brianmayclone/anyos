@@ -14,6 +14,7 @@
 //!
 //! Worker and service may stop at any time. Jobs then fail, and memory that
 //! programs have mapped stays valid, because the mappings hold it.
+use core::num::NonZeroU32;
 use crate::{
     arch::hal,
     drivers::module::device::Held,
@@ -259,11 +260,14 @@ pub fn close(instance: u32) -> bool {
     true
 }
 
-/// The pages, which the caller maps, and the number of the resource.
-pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(Memory, u32)> {
+/// The pages, which the caller maps, and the number of the resource. The
+/// program may ask for a number that it does not use yet.
+pub fn memory(instance: u32, bytes: u64, object: u64, wanted: Option<NonZeroU32>) -> Option<(Memory, u32)> {
     let owner = space()?;
-    let resource = number();
-    {
+    if wanted.is_some_and(|n| n.get() & MARK != 0) {
+        return None;
+    }
+    let resource = {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut()?;
         if !service.owns(owner, instance) {
@@ -273,8 +277,15 @@ pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(Memory, u32)> {
         if client.resources.len() >= RESOURCES {
             return None;
         }
+        let used = |id| client.resources.iter().any(|r| r.id == id);
+        let resource = match wanted {
+            Some(n) if used(n.get()) => return None,
+            Some(n) => n.get(),
+            None => core::iter::repeat_with(number).find(|&id| id != 0 && !used(id))?,
+        };
         client.resources.push(Resource { id: resource, instance, bytes });
-    }
+        resource
+    };
     let answer = ask(Job { resource, bytes, memory: object, ..job(Op::Memory, instance) });
     let pages = answer.filter(|a| a.ok).and_then(|a| a.memory);
     if pages.is_none() {

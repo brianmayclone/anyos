@@ -25,6 +25,11 @@ const MEMORY: u64 = 4;
 const CAPS: u64 = 7;
 /// Give memory back: its address and the number of its resource.
 const FREE: u64 = 8;
+/// Memory whose number the caller chooses, for virtual machines: the guest has
+/// already written that number into its commands. b is the number, c the object
+/// or zero. Only for the graphics service. On a virtual card all programs share
+/// the numbers, so there the kernel gives them out.
+const NUMBERED: u64 = 9;
 /// For CAPS: only if a card does the work. Does not start the service. For
 /// programs that bring a driver of their own for the processor.
 const ONLY_A_CARD: u64 = 1;
@@ -72,6 +77,10 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         }
         (MAP, 1..) if c == 0 && a <= MAP_LIMIT => map(instance, a as u32, 0, b),
         (MEMORY, 1..) if c != 0 && a <= MEMORY_LIMIT => map(instance, a as u32, c, b),
+        (NUMBERED, 1..) if in_service && a != 0 && a <= if c == 0 { MAP_LIMIT } else { MEMORY_LIMIT } => {
+            let Some(number) = u32::try_from(b).ok().and_then(core::num::NonZeroU32::new) else { return 0 };
+            pages(instance, a, c, Some(number)).map_or(0, |(addr, _)| addr)
+        }
         (FREE, 1..) if c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
         (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
         _ => 0,
@@ -84,9 +93,7 @@ fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
         return 0;
     }
     let mapped = if instance & service::MARK != 0 {
-        let size = (bytes as u64).next_multiple_of(4096);
-        service::memory(instance, size, memory)
-            .and_then(|(pages, id)| Some((vulkan_service::show(pages, size)?, id)))
+        pages(instance, bytes as u64, memory, None)
     } else {
         gpu::with_renderer(|g| g.venus_map(instance, bytes, memory, None)).flatten()
     };
@@ -94,6 +101,17 @@ fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
         Some((addr, id)) if helpers::copy_to_user_bytes(id_at, &id.to_le_bytes(), 4) => addr,
         _ => 0,
     }
+}
+
+/// Memory of the graphics service in the calling program: address and number.
+fn pages(instance: u32, bytes: u64, memory: u64, number: Option<core::num::NonZeroU32>) -> Option<(u64, u32)> {
+    let size = bytes.next_multiple_of(4096);
+    let (pages, id) = service::memory(instance, size, memory, number)?;
+    let addr = vulkan_service::show(pages, size);
+    if addr.is_none() {
+        service::free(instance, id);
+    }
+    Some((addr?, id))
 }
 
 fn free(instance: u32, at: u64, resource: u64) -> u64 {

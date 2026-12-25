@@ -3,7 +3,8 @@
  * gcc -O2 -static -pthread tests/graphics/venus_free.c -o venus_free
  * venus_free FILE: FILE holds 16 MiB in which every word is its own number and
  * that nobody has read since the start, so that the disk driver gets our pages.
- * venus_free hold N: the end of a program that still has N blocks. */
+ * venus_free hold N: the end of a program that still has N blocks.
+ * venus_free next N M: another one that wants M blocks starts right after it. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>

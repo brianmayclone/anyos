@@ -7,6 +7,7 @@ pub mod glass;
 /// 520(GLASS, header, scene, blurred_inout, pixel_count).
 pub const GPU_COMPUTE_GLASS: u32 = 32;
 pub mod video;
+pub mod vulkan;
 pub mod encode;
 pub mod texture;
 pub use texture::{SurfaceWrite, SYS_GPU_3D_SURFACE_WRITE};
