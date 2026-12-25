@@ -573,7 +573,12 @@ pub fn sys_disk_eject(disk_id: u32) -> u32 {
     let Ok(disk) = u8::try_from(disk_id) else {
         return u32::MAX;
     };
-    if crate::drivers::storage::blockdev::detach(disk, false) {
+    let devices: alloc::vec::Vec<u32> = crate::drivers::storage::blockdev::list_devices()
+        .iter()
+        .filter(|d| d.disk_id == disk)
+        .map(|d| d.id as u32)
+        .collect();
+    if crate::fs::vfs::may_eject(&devices) && crate::drivers::storage::blockdev::detach(disk, false) {
         0
     } else {
         u32::MAX

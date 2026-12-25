@@ -56,7 +56,7 @@ fn mount() -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     state.mounted_exfat.push((String::from(MOUNT), driver));
-    state.mount_points.push(MountPoint { path: String::from(MOUNT), fs_type: FsType::ExFat, device_id: DISK as u32 });
+    state.mount_points.push(MountPoint { path: String::from(MOUNT), fs_type: FsType::ExFat, device_id: DISK as u32, owner: 0, way: Vec::new() });
     Ok(())
 }
 

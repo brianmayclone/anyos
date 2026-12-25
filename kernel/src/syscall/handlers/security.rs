@@ -555,6 +555,14 @@ pub fn sys_register_sessionhost() -> u32 {
     }
 }
 
+/// The user who is signed in at the desktop.
+pub fn sessionhost_uid() -> Option<u16> {
+    match SESSIONHOST_TID.load(Ordering::SeqCst) {
+        0 => None,
+        tid => crate::task::scheduler::thread_app_identity(tid).map(|(_, uid, _, _)| uid),
+    }
+}
+
 /// Check if the given TID is the registered Sessionhost (or a thread in the same process).
 pub fn is_sessionhost(tid: u32) -> bool {
     let sh_tid = SESSIONHOST_TID.load(Ordering::SeqCst);

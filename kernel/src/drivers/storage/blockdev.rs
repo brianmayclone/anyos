@@ -484,7 +484,7 @@ pub fn auto_mount_removable(disk_id: u8) {
             continue;
         }
         // 0 also accepts FAT and refuses everything else.
-        if vfs::mount_fs(&path, &alloc::format!("{}", d.id), if exfat { 7 } else { 0 }).is_ok() {
+        if vfs::mount_found(&path, &alloc::format!("{}", d.id), if exfat { 7 } else { 0 }).is_ok() {
             crate::serial_println!("  [auto-mount] {} -> {} ({})", d.name(), path, d.id);
             bus::system_emit(bus::EventData::new(
                 bus::EVT_VOLUME_MOUNTED,

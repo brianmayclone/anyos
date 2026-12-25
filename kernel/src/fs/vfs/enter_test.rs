@@ -101,7 +101,64 @@ fn places() -> bool {
     used && back && enter::places() == free
 }
 
-fn run() -> Result<[bool; 14], FsError> {
+/// Volumes inside closed folders, and who may mount and unmount.
+fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
+    let closed = folder("closed", 0xF00)?;
+    let at = format!("{closed}/volume");
+    let file = format!("{at}/public/sub/file");
+    {
+        // The test volume once more, at a second place.
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        let (driver, id) = {
+            let driver = state.mounted_exfat.iter().find(|(path, _)| path == MOUNT).map(|(_, driver)| Arc::clone(driver));
+            let mount = state.mount_points.iter().find(|mp| mp.path == MOUNT).ok_or(FsError::NotFound)?;
+            (driver.ok_or(FsError::NotFound)?, mount.device_id)
+        };
+        state.mounted_exfat.push((at.clone(), driver));
+        state.mount_points.push(MountPoint { path: at.clone(), fs_type: FsType::ExFat, device_id: id, owner: 0, way: Vec::new() });
+    }
+    let own = format!("{MOUNT}/own");
+    mkdir(&own)?;
+    set_owner(&own, CALLER, CALLER)?;
+    mkdir(&format!("{own}/drive"))?;
+    set_owner(&format!("{own}/drive"), CALLER, CALLER)?;
+    create_symlink(&format!("{own}/link"), "../closed")?;
+    let become_user = |uid| scheduler::set_thread_identity(tid, uid, uid);
+    let refused = |result: Result<(), FsError>| matches!(result, Err(FsError::PermissionDenied));
+
+    become_user(OWNER);
+    mounts::claim(&at, false);
+    let owner = stat(&file).is_ok() && mounts::may_unmount(&at).is_ok();
+    become_user(CALLER);
+    let hidden = refused(stat(&file).map(|_| ())) && refused(opens(&file, FileFlags::READ_ONLY));
+    become_user(0);
+    set_mode(&closed, 0xFFF)?;
+    become_user(CALLER);
+    let opened = stat(&file).is_ok();
+    become_user(0);
+    set_mode(&closed, 0xF00)?;
+    let kept = matches!(rename(&closed, &format!("{MOUNT}/moved")), Err(FsError::Busy));
+    become_user(CALLER);
+    let hidden = hidden && opened && refused(stat(&file).map(|_| ()));
+    let unmount = refused(mounts::may_unmount(&at)) && kept;
+    let places = refused(mounts::may_mount(&closed))
+        && refused(mounts::may_mount(&format!("{closed}/sub")))
+        && refused(mounts::may_mount(&format!("{own}/link/sub")))
+        && refused(mounts::may_mount(&format!("{MOUNT}/public")))
+        && matches!(mounts::may_mount(MOUNT), Err(FsError::AlreadyExists))
+        && mounts::may_mount(&format!("{own}/drive")).is_ok()
+        && mounts::may_mount("/Volumes/kunit-new").is_ok();
+    become_user(0);
+
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    state.mount_points.retain(|mp| mp.path != at);
+    state.mounted_exfat.retain(|(path, _)| *path != at);
+    Ok([owner, hidden, unmount, places])
+}
+
+fn run() -> Result<[bool; 18], FsError> {
     let private = folder("private", 0xF00)?;
     let linux = folder("linux", posix::encode(0o700, true))?;
     let passage = folder("passage", posix::encode(0o711, true))?;
@@ -148,7 +205,8 @@ fn run() -> Result<[bool; 14], FsError> {
         && read_dir(&private).is_ok_and(|names| names.iter().any(|entry| entry.name == "sub"));
     scheduler::set_thread_identity(tid, 0, 0);
     let [a, b, c, d, e, f] = refused;
-    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places()])
+    let [g, h, i, j] = volumes(tid)?;
+    Ok([a, b, c, d, e, f, through, open_to_all, linked, missing, kernel, own, homes()?, places(), g, h, i, j])
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {
@@ -167,6 +225,10 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "the owner",
         "folders of accounts get their owner",
         "places of threads that ended",
+        "a volume in a closed folder for its owner",
+        "a volume in a closed folder for others",
+        "only the owner unmounts, the folder keeps its name",
+        "where users may mount",
     ];
     match on_test_volume(run) {
         Some(Ok(checks)) => for (ok, name) in checks.into_iter().zip(names) { ctx.expect_true(ok, name); },

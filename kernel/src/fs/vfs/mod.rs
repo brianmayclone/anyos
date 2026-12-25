@@ -8,7 +8,9 @@ pub(crate) mod confined;
 pub(crate) mod enter;
 mod protected;
 pub(crate) mod foreign;
+pub(crate) use mounts::may_eject;
 pub(crate) use protected::{shared_library, system_image};
+mod mounts;
 mod esp;
 mod fat_drive;
 mod extent;
@@ -34,7 +36,7 @@ mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;
 
-use self::path::{dev_name, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
+use self::path::{dev_name, enter_submount, find_submount, is_dev_path, resolve_exfat_path, split_parent_name};
 pub use self::types::{Filesystem, FsError, FsType, StatFs, StatResult};
 use crate::fs::devfs::DevFs;
 use crate::fs::exfat::{ExFatFs, ExFatFsDriver};
@@ -1254,7 +1256,7 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
         return Err(FsError::TooManyOpenFiles);
     }
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         let q = if relative_path.is_empty() {
             "/"
@@ -1454,7 +1456,7 @@ fn prepare_detached_delete(path: &str) -> Result<Option<DetachedDelete>, FsError
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
             FsType::ExFat => {
@@ -1511,7 +1513,7 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
             FsType::ExFat => {
@@ -1590,9 +1592,9 @@ fn prepare_detached_rename(
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    let old_sub = find_submount(old_path, &state.mount_points)
+    let old_sub = enter_submount(old_path, &state.mount_points)
         .map(|(mp, rel, t)| (String::from(mp), String::from(rel), t));
-    let new_sub = find_submount(new_path, &state.mount_points)
+    let new_sub = enter_submount(new_path, &state.mount_points)
         .map(|(mp, rel, t)| (String::from(mp), String::from(rel), t));
 
     match (old_sub, new_sub) {
@@ -1664,7 +1666,7 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
             FsType::ExFat => {
@@ -1743,7 +1745,7 @@ fn stat_plan<'a>(state: &VfsState, path: &'a str, follow_last: bool) -> Option<D
     }
 
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         let q = if relative_path.is_empty() {
             "/"
@@ -1785,7 +1787,7 @@ fn prepare_detached_attrs(
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         let q = if relative_path.is_empty() {
             String::from("/")
@@ -1842,7 +1844,7 @@ fn prepare_detached_readlink(path: &str) -> Option<DetachedReadlink> {
     let vfs = vfs_lock();
     let state = vfs.as_ref()?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         let q = if relative_path.is_empty() {
             String::from("/")
@@ -1951,6 +1953,9 @@ pub(crate) struct MountPoint {
     pub(crate) path: String,
     pub(crate) fs_type: FsType,
     pub(crate) device_id: u32,
+    /// The user who may unmount it, see `mounts`.
+    pub(crate) owner: u16,
+    pub(crate) way: Vec<mounts::Folder>,
 }
 
 /// Local filesystem lookup, including ownership from the same directory entry.
@@ -2184,6 +2189,8 @@ pub fn mount(path: &str, fs_type: FsType, device_id: u32) {
         path: String::from(path),
         fs_type: actual_type,
         device_id,
+        owner: 0,
+        way: Vec::new(),
     });
 }
 
@@ -2204,6 +2211,8 @@ pub(crate) fn mount_installer_disk(dev: &crate::drivers::storage::blockdev::Bloc
         path: String::from("/"),
         fs_type: FsType::Iso9660,
         device_id: dev.id as u32,
+        owner: 0,
+        way: Vec::new(),
     });
     Ok(())
 }
@@ -2243,6 +2252,8 @@ pub fn mount_fuse(mount_path: &str, session_id: u32) -> Result<(), FsError> {
         path: String::from(mount_path),
         fs_type: FsType::Fuse,
         device_id: session_id,
+        owner: 0,
+        way: Vec::new(),
     });
     crate::serial_verbose_println!("  Mounted FUSE session {} at '{}'", session_id, mount_path);
     Ok(())
@@ -2260,6 +2271,8 @@ pub fn mount_devfs() {
         path: String::from("/dev"),
         fs_type: FsType::DevFs,
         device_id: 0,
+        owner: 0,
+        way: Vec::new(),
     });
     crate::serial_verbose_println!("  Mounted DevFs at '/dev'");
 }
@@ -2439,7 +2452,7 @@ fn open_backing(
     }
 
     // --- Mount point path (e.g. /mnt/cdrom0/..., /mnt/share/...) ---
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         match mnt_fs_type {
             FsType::Iso9660 => {
@@ -5059,7 +5072,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
     }
 
     // --- Mount point path (e.g. /mnt/cdrom0/..., /mnt/share/...) ---
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         match mnt_fs_type {
             FsType::Iso9660 => {
@@ -5337,7 +5350,7 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         if let Some((mount_path, relative_path, mnt_fs_type)) =
-            find_submount(path, &state.mount_points)
+            enter_submount(path, &state.mount_points)
         {
             match mnt_fs_type {
                 FsType::Iso9660 => {
@@ -5478,7 +5491,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
     // --- Mount point path (SMB / FUSE delete) ---
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
@@ -5565,6 +5578,7 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     protected::change(old_path)?;
     protected::change(new_path)?;
     foreign::rename(old_path, new_path)?;
+    mounts::may_move(old_path)?;
     let _change = file_bind::changing(old_path, Some(new_path))?;
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
@@ -5588,10 +5602,10 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
 
 
     // --- FUSE rename (same-mount only) -----------------------------------
-    let fuse_old = find_submount(old_path, &state.mount_points)
+    let fuse_old = enter_submount(old_path, &state.mount_points)
         .filter(|(_, _, t)| *t == FsType::Fuse)
         .map(|(mp, rel, _)| (String::from(mp), String::from(rel)));
-    let fuse_new = find_submount(new_path, &state.mount_points)
+    let fuse_new = enter_submount(new_path, &state.mount_points)
         .filter(|(_, _, t)| *t == FsType::Fuse)
         .map(|(mp, rel, _)| (String::from(mp), String::from(rel)));
     match (fuse_old, fuse_new) {
@@ -5675,7 +5689,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
     // --- Mount point path (e.g. /mnt/target/...) ---
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
@@ -5889,7 +5903,7 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     }
 
     // --- Mount point path ---
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         match mnt_fs_type {
             FsType::Iso9660 => {
@@ -6365,7 +6379,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
     // Mounted filesystems with driver-specific resize support.
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
@@ -6520,6 +6534,8 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
         path: String::from(root),
         fs_type: FsType::Smb,
         device_id: 0,
+        owner: crate::task::scheduler::current_thread_uid(),
+        way: Vec::new(),
     });
     state.smbfs.push((String::from(root), smb));
     Ok(())
@@ -6534,7 +6550,17 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
     protected::mount(mount_path)?;
+    mounts::may_mount(mount_path)?;
     mount_fs_inner(mount_path, device, fs_type_id)?;
+    mounts::claim(mount_path, false);
+    MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+/// Mount a drive that was found, not one that somebody asked for.
+pub(crate) fn mount_found(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
+    mount_fs_inner(mount_path, device, fs_type_id)?;
+    mounts::claim(mount_path, true);
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
     Ok(())
 }
@@ -6615,6 +6641,8 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
                         path: String::from(mount_path),
                         fs_type: FsType::ExFat,
                         device_id: dev_id as u32,
+                        owner: 0,
+                        way: Vec::new(),
                     });
                     crate::serial_verbose_println!("  Mounted exFAT at '{}'", mount_path);
                     Ok(())
@@ -6646,6 +6674,8 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
                 path: String::from(mount_path),
                 fs_type: FsType::Iso9660,
                 device_id: u32::MAX,
+                owner: 0,
+                way: Vec::new(),
             });
             crate::serial_verbose_println!("  Mounted ISO 9660 at '{}'", mount_path);
             Ok(())
@@ -6666,6 +6696,8 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
                 path: String::from(mount_path),
                 fs_type: FsType::Ntfs,
                 device_id: 0,
+                owner: 0,
+                way: Vec::new(),
             });
             crate::serial_verbose_println!("  Mounted NTFS (read-only) at '{}'", mount_path);
             Ok(())
@@ -6690,6 +6722,8 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
                 path: String::from(mount_path),
                 fs_type: FsType::Smb,
                 device_id: 0,
+                owner: 0,
+                way: Vec::new(),
             });
             state.smbfs.push((String::from(mount_path), smb));
             crate::serial_verbose_println!("  Mounted SMB at '{}'", mount_path);
@@ -7008,6 +7042,7 @@ pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bo
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     protected::mount(mount_path)?;
+    mounts::may_unmount(mount_path)?;
     #[cfg(target_arch = "x86_64")]
     mapped::sweep();
     umount_fs_inner(mount_path)?;
@@ -7138,7 +7173,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
 
     // Symlinks via driver.
     if let Some((mount_path, relative_path, mnt_fs_type)) =
-        find_submount(link_path, &state.mount_points)
+        enter_submount(link_path, &state.mount_points)
     {
         if mnt_fs_type == FsType::ExFat {
             let mount_path_owned = String::from(mount_path);
@@ -7203,7 +7238,7 @@ fn prepare_detached_symlink(
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
     if let Some((mount_path, relative_path, mnt_fs_type)) =
-        find_submount(link_path, &state.mount_points)
+        enter_submount(link_path, &state.mount_points)
     {
         let path = if relative_path.is_empty() {
             String::from("/")
@@ -7287,7 +7322,7 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
     // FUSE mounts take precedence over legacy backends.
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         match mnt_fs_type {
             FsType::ExFat => {
@@ -7474,6 +7509,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     foreign::set_mode(path)?;
     links::following(path, |path| {
         set_stored_mode(path, mode)?;
+        mounts::rights_changed(path);
         let mut vfs = vfs_lock();
         if let Some(state) = vfs.as_mut() {
             for file in state.open_files.iter_mut().flatten() {
@@ -7497,7 +7533,7 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::NotFound)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
@@ -7539,7 +7575,9 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
-    links::following(path, |path| set_stored_owner(path, uid, gid))
+    links::following(path, |path| set_stored_owner(path, uid, gid))?;
+    mounts::rights_changed(path);
+    Ok(())
 }
 
 fn set_stored_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
@@ -7550,7 +7588,7 @@ fn set_stored_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::NotFound)?;
 
-    if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
+    if let Some((mount_path, relative_path, mnt_fs_type)) = enter_submount(path, &state.mount_points)
     {
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;

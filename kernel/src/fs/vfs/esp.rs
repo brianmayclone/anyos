@@ -48,6 +48,8 @@ pub fn mount_uefi_boot() {
         path: "/boot".into(),
         fs_type: FsType::Fat,
         device_id: dev.id as u32,
+        owner: 0,
+        way: Vec::new(),
     });
     set_boot_blockdev_id(dev.id);
     crate::serial_println!("  Mounted /boot (anyOS FAT16 ESP, device {})", dev.id);
@@ -193,6 +195,8 @@ pub(super) fn mount_update(device: &str) -> Result<(), FsError> {
         path: UPDATE.into(),
         fs_type: FsType::Fat,
         device_id: dev.id as u32,
+        owner: 0,
+        way: Vec::new(),
     });
     Ok(())
 }

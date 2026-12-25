@@ -52,7 +52,7 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
         return Err(FsError::AlreadyExists);
     }
     state.fat_drives.push((path.into(), Arc::new(Mutex::new(volume))));
-    state.mount_points.push(MountPoint { path: path.into(), fs_type: FsType::Fat, device_id: device.id as u32 });
+    state.mount_points.push(MountPoint { path: path.into(), fs_type: FsType::Fat, device_id: device.id as u32, owner: 0, way: Vec::new() });
     MOUNTED.store(state.fat_drives.len() as u32, Ordering::Release);
     Ok(())
 }
@@ -79,7 +79,7 @@ pub(super) fn volume(path: &str) -> Option<(Drive, &str)> {
     }
     let vfs = vfs_lock();
     let state = vfs.as_ref()?;
-    let (_, rest, _) = find_submount(path, &state.mount_points)?;
+    let (_, rest, _) = enter_submount(path, &state.mount_points)?;
     Some((handle(state, path).ok()?, rest))
 }
 

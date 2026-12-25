@@ -51,6 +51,23 @@ pub fn find_submount<'a>(
     path: &'a str,
     mount_points: &[MountPoint],
 ) -> Option<(&'a str, &'a str, FsType)> {
+    submount(path, mount_points, |_| true)
+}
+
+/// The same for somebody who names a file: a volume behind a closed folder is
+/// not found. The walk on the volume before it then fails at that folder.
+pub fn enter_submount<'a>(
+    path: &'a str,
+    mount_points: &[MountPoint],
+) -> Option<(&'a str, &'a str, FsType)> {
+    submount(path, mount_points, |mount| mount.reachable(path))
+}
+
+fn submount<'a>(
+    path: &'a str,
+    mount_points: &[MountPoint],
+    reachable: impl Fn(&MountPoint) -> bool,
+) -> Option<(&'a str, &'a str, FsType)> {
     let mut best_len = 0usize;
     let mut best_type = FsType::Fat;
     let mut found = false;
@@ -62,7 +79,7 @@ pub fn find_submount<'a>(
         }
         let mount_path = mount_point.path.as_str();
         if path == mount_path {
-            if mount_path.len() > best_len {
+            if mount_path.len() > best_len && reachable(mount_point) {
                 best_len = mount_path.len();
                 best_type = mount_point.fs_type;
                 found = true;
@@ -71,6 +88,7 @@ pub fn find_submount<'a>(
             && path.as_bytes()[mount_path.len()] == b'/'
             && path.starts_with(mount_path)
             && mount_path.len() > best_len
+            && reachable(mount_point)
         {
             best_len = mount_path.len();
             best_type = mount_point.fs_type;

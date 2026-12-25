@@ -130,7 +130,7 @@ fn mount(drive: Drive) {
     }
     // The first read is slow. Do it before the file systems are locked, and
     // leave discs without files alone.
-    if Iso9660Fs::on_disc(drive).is_ok() && vfs::mount_fs(MOUNT, "", 1).is_ok() {
+    if Iso9660Fs::on_disc(drive).is_ok() && vfs::mount_found(MOUNT, "", 1).is_ok() {
         crate::serial_println!("  Optical drive: disc mounted at {}", MOUNT);
         announce(bus::EVT_VOLUME_MOUNTED);
     }
