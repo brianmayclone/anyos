@@ -831,19 +831,24 @@ pub fn place(address: usize) -> String {
 }
 /// Addresses that the functions of this thread return to, the last one first.
 pub fn calls(most: usize) -> Vec<usize> {
-    let t = current();
-    let (mut frame, low, high) = unsafe { (t.x(29) as usize, t.stack.0, t.stack.0 + t.stack.1 - 16) };
-    let mut all = vec![unsafe { t.x(LINK) } as usize];
-    while all.len() < most && frame % 8 == 0 && (low..high).contains(&frame) {
-        let [next, back] = unsafe { *(frame as *const [usize; 2]) };
-        all.push(back);
-        if next <= frame {
-            break;
-        }
-        frame = next;
-    }
+    let mut all = Vec::new();
+    each_call(|call| {
+        all.push(call);
+        all.len() < most
+    });
     all.truncate(most);
     all
+}
+/// The same without memory of its own, for a signal. `more` says whether to go on.
+pub fn each_call(mut more: impl FnMut(usize) -> bool) {
+    let t = current();
+    let (mut frame, low, high) = unsafe { (t.x(29) as usize, t.stack.0, t.stack.0 + t.stack.1 - 16) };
+    let mut go = more(unsafe { t.x(LINK) } as usize);
+    while go && frame % 8 == 0 && (low..high).contains(&frame) {
+        let [next, back] = unsafe { *(frame as *const [usize; 2]) };
+        go = more(back) && next > frame;
+        frame = next;
+    }
 }
 fn show_calls() {
     eprint!("{}", list_calls());

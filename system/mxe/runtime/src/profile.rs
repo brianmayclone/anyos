@@ -3,6 +3,7 @@
 //!
 //! The timer of the kernel interrupts whichever thread runs. The handler counts the
 //! place in a table without locks; a thread writes the table to the file now and then.
+//! `FILE.PID.calls` says where every thread is, also the ones that wait.
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,51 @@ pub fn on() -> bool {
     ON.load(Relaxed)
 }
 
+/// The calls of the thread that was asked last, and how many there are. Zero while it has not answered.
+static CALLS: [AtomicUsize; 48] = [const { AtomicUsize::new(0) }; 48];
+static ANSWER: AtomicUsize = AtomicUsize::new(0);
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// Asks every thread where it is. One that waits is woken for a moment and waits again.
+fn calls() -> String {
+    let mut text = String::new();
+    let me = unsafe { libc::syscall(libc::SYS_gettid) };
+    let Ok(all) = std::fs::read_dir("/proc/self/task") else { return "no list of threads\n".into() };
+    for thread in all.flatten().filter_map(|t| t.file_name().to_str()?.parse::<libc::c_long>().ok()).filter(|t| *t != me) {
+        ANSWER.store(0, Release);
+        ASKED.store(thread as u64, Release);
+        unsafe { libc::syscall(libc::SYS_tgkill, std::process::id(), thread, libc::SIGPROF) };
+        let mut n = 0;
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(1));
+            n = ANSWER.load(Acquire);
+            if n != 0 {
+                break;
+            }
+        }
+        text += &format!("thread {thread}{}\n", if n == 0 { ": no answer" } else { "" });
+        for call in CALLS.iter().take(n.saturating_sub(1)) {
+            let at = call.load(Relaxed);
+            text += &format!("  {}\n", crate::dyld::describe(at).unwrap_or_else(|| format!("{at:#x}")));
+        }
+    }
+    text
+}
+
 unsafe extern "C" fn sample(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
+    let me = libc::syscall(libc::SYS_gettid) as u64;
+    if ASKED.compare_exchange(me, 0, AcqRel, Relaxed).is_ok() {
+        let mut n = 0;
+        if crate::arm64::caller().is_some() {
+            crate::arm64::each_call(|call| {
+                CALLS[n].store(call, Relaxed);
+                n += 1;
+                n < CALLS.len()
+            });
+        }
+        ANSWER.store(n + 1, Release);
+        return;
+    }
     let at = (*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
     // Translated code has no address that means anything. The function that it
     // returns to does, and it is in the registers of the program at any time.
@@ -94,6 +139,9 @@ pub fn start() {
     let _ = std::thread::Builder::new().spawn(move || loop {
         std::thread::sleep(Duration::from_secs(2));
         write(&path, since);
+        let mut other = path.clone().into_os_string();
+        other.push(".calls");
+        let _ = std::fs::write(other, calls());
     });
 }
 
