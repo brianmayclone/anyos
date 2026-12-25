@@ -623,6 +623,7 @@ add_custom_command(
     ${ISO_LXE}
     ${ISO_SYSROOT_DEPS}
     ${APP_BINS}
+    ${DRIVER_TEST_SYSTEM}
     ${CMAKE_SOURCE_DIR}/scripts/installer_iso.py
     ${CMAKE_SOURCE_DIR}/scripts/pack_update.py
     ${CMAKE_SOURCE_DIR}/config/release-users.conf
