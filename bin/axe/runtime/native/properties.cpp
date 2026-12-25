@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/system_properties.h>
+#include <unistd.h>
 
 // Properties live in a fixed table. Entries are never removed.
 struct prop_info { char name[96]; char value[PROP_VALUE_MAX * 4]; uint32_t serial; };
@@ -42,6 +44,13 @@ static void load(const char *path) {
   }
   if (f) fclose(f);
 }
+// Whether anyOS offers a graphics card, see docs/graphics-api.md. If not, the
+// processor draws, with the same interface.
+static bool graphics_card() {
+  enum { VULKAN = 0x4159564e, CAPS = 7, ONLY_A_CARD = 1 };  // Lavapipe is here already, so no service for the processor.
+  uint32_t caps[64] = {};
+  return syscall(VULKAN, caps, sizeof caps, ONLY_A_CARD, 0, CAPS, 0) >= 156 && caps[4] && caps[38];  // The driver asks for the same.
+}
 static void init_props() {
   load("/system/build.prop");
   static const char *const values[][2] = {
@@ -62,10 +71,11 @@ static void init_props() {
       {"sys.boot_completed", "1"}, {"servicemanager.ready", "true"}, {"hwservicemanager.ready", "true"}, {"sys.use_memfd", "true"}, {"dev.bootcomplete", "1"}, {"init.svc.bootanim", "stopped"},
       {"ro.opengles.version", "196609"},
       // There is no OMX service. Encoders get their input surface from Codec2.
-      {"debug.stagefright.c2inputsurface", "-1"}, {"ro.hardware.egl", "angle"}, {"ro.hardware.vulkan", "lavapipe"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
+      {"debug.stagefright.c2inputsurface", "-1"}, {"ro.hardware.egl", "angle"}, {"debug.stagefright.ccodec", "4"}, {"ro.crypto.state", "encrypted"},
       {"ro.vndk.version", "34"}, {"ro.surface_flinger.running_without_sync_framework", "true"},
   };
   for (auto &v : values) put(v[0], v[1]);
+  put("ro.hardware.vulkan", graphics_card() ? "venus" : "lavapipe");
   if (const char *locale = getenv("AXE_LOCALE")) put("persist.sys.locale", locale);
   if (const char *zone = getenv("AXE_TIMEZONE")) put("persist.sys.timezone", zone);
   if (const char *extra = getenv("AXE_PROPERTIES")) load(extra);

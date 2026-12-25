@@ -1,0 +1,203 @@
+#version 460
+/* SPDX-License-Identifier: MIT
+ *
+ * ETC2 and EAC, unpacked by the graphics card. One invocation unpacks one
+ * block of 4x4 texels from one buffer into another. See vn_unpack.c.
+ * The names follow the Khronos Data Format Specification, chapters 21 and 22.
+ */
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Packed { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Texels { uint words[]; };
+
+/* struct vn_unpack_params */
+layout(push_constant, std430) uniform Params {
+   uvec2 src;
+   uvec2 dst;
+   uvec2 luts;
+   uvec2 blocks;
+   uint src_row;    /* words from one row of blocks to the next */
+   uint src_slice;
+   uint dst_row;    /* words from one row of texels to the next */
+   uint dst_slice;
+   uint kind;
+   uint table;
+} p;
+
+/* enum vn_unpack_kind */
+const uint RGB = 0u, RGB_A1 = 1u, RGBA = 2u, R11 = 3u, R11_SIGNED = 4u, RG11 = 5u, RG11_SIGNED = 6u;
+
+const ivec2 MODIFIERS[8] = ivec2[](ivec2(2, 8), ivec2(5, 17), ivec2(9, 29), ivec2(13, 42),
+                                   ivec2(18, 60), ivec2(24, 80), ivec2(33, 106), ivec2(47, 183));
+const int DISTANCES[8] = int[](3, 6, 11, 16, 23, 32, 41, 64);
+/* The other half of each row is -1 - value. */
+const ivec4 EAC[16] = ivec4[](ivec4(-3, -6, -9, -15), ivec4(-3, -7, -10, -13), ivec4(-2, -5, -8, -13),
+                              ivec4(-2, -4, -6, -13), ivec4(-3, -6, -8, -12), ivec4(-3, -7, -9, -11),
+                              ivec4(-4, -7, -8, -11), ivec4(-3, -5, -8, -11), ivec4(-2, -6, -8, -10),
+                              ivec4(-2, -5, -8, -10), ivec4(-2, -4, -8, -10), ivec4(-2, -5, -7, -10),
+                              ivec4(-3, -4, -7, -10), ivec4(-1, -2, -3, -10), ivec4(-4, -6, -8, -9),
+                              ivec4(-3, -5, -7, -9));
+
+/* The bytes of a block are in big-endian order. */
+uint swap(uint v)
+{
+   return (v >> 24) | ((v >> 8) & 0xff00u) | ((v << 8) & 0xff0000u) | (v << 24);
+}
+
+int bits(uint word, int first, int count)
+{
+   return int(bitfieldExtract(word, first, count));
+}
+
+ivec3 bits3(uint word, int r, int g, int b, int count)
+{
+   return ivec3(bits(word, r, count), bits(word, g, count), bits(word, b, count));
+}
+
+uint pack(ivec3 color, uint alpha)
+{
+   const uvec3 c = uvec3(clamp(color, 0, 255));
+   return c.r | (c.g << 8) | (c.b << 16) | (alpha << 24);
+}
+
+/* The colors of a block, alpha is 0 or 255. */
+void unpack_rgb(uint hi, uint lo, bool punch, out uint texels[16])
+{
+   const bool diff = (hi & 2u) != 0u;
+   const bool opaque = !punch || diff;
+   ivec3 paint[4];
+   ivec3 base1, base2;
+   bool painted = false;
+
+   if (!punch && !diff) {
+      base1 = bits3(hi, 28, 20, 12, 4) * 17;
+      base2 = bits3(hi, 24, 16, 8, 4) * 17;
+   } else {
+      base1 = bits3(hi, 27, 19, 11, 5);
+      const ivec3 d = bitfieldExtract(ivec3(int(hi) >> 24, int(hi) >> 16, int(hi) >> 8), 0, 3);
+      base2 = base1 + d;
+      if (base2.r < 0 || base2.r > 31) {          /* T */
+         const ivec3 c1 = ivec3((bits(hi, 27, 2) << 2) | bits(hi, 24, 2), bits(hi, 20, 4), bits(hi, 16, 4)) * 17;
+         const ivec3 c2 = bits3(hi, 12, 8, 4, 4) * 17;
+         const int dist = DISTANCES[(bits(hi, 2, 2) << 1) | bits(hi, 0, 1)];
+         paint = ivec3[](c1, c2 + dist, c2, c2 - dist);
+         painted = true;
+      } else if (base2.g < 0 || base2.g > 31) {   /* H */
+         const ivec3 c1 = ivec3(bits(hi, 27, 4), (bits(hi, 24, 3) << 1) | bits(hi, 20, 1),
+                                (bits(hi, 19, 1) << 3) | bits(hi, 15, 3));
+         const ivec3 c2 = bits3(hi, 11, 7, 3, 4);
+         const int order = ((c1.r << 8) | (c1.g << 4) | c1.b) >= ((c2.r << 8) | (c2.g << 4) | c2.b) ? 1 : 0;
+         const int dist = DISTANCES[(bits(hi, 2, 1) << 2) | (bits(hi, 0, 1) << 1) | order];
+         paint = ivec3[](c1 * 17 + dist, c1 * 17 - dist, c2 * 17 + dist, c2 * 17 - dist);
+         painted = true;
+      } else if (base2.b < 0 || base2.b > 31) {   /* planar */
+         ivec3 o = ivec3(bits(hi, 25, 6), (bits(hi, 24, 1) << 6) | bits(hi, 17, 6),
+                         (bits(hi, 16, 1) << 5) | (bits(hi, 11, 2) << 3) | bits(hi, 7, 3));
+         ivec3 h = ivec3((bits(hi, 2, 5) << 1) | bits(hi, 0, 1), bits(lo, 25, 7), bits(lo, 19, 6));
+         ivec3 v = ivec3(bits(lo, 13, 6), bits(lo, 6, 7), bits(lo, 0, 6));
+         const ivec3 up = ivec3(2, 1, 2), down = ivec3(4, 6, 4);
+         o = (o << up) | (o >> down);
+         h = (h << up) | (h >> down);
+         v = (v << up) | (v >> down);
+         for (int i = 0; i < 16; i++)
+            texels[i] = pack(((i & 3) * (h - o) + (i >> 2) * (v - o) + 4 * o + 2) >> 2, 255u);
+         return;
+      } else {
+         base1 = (base1 << 3) | (base1 >> 2);
+         base2 = (base2 << 3) | (base2 >> 2);
+      }
+   }
+
+   const bool flip = (hi & 1u) != 0u;
+   for (int i = 0; i < 16; i++) {
+      const int x = i & 3, y = i >> 2;
+      const int bit = x * 4 + y;
+      const int index = (bits(lo, 16 + bit, 1) << 1) | bits(lo, bit, 1);
+      if (!opaque && index == 2) {
+         texels[i] = 0u;
+      } else if (painted) {
+         texels[i] = pack(paint[index], 255u);
+      } else {
+         const bool second = (flip ? y : x) >= 2;
+         const ivec2 mods = MODIFIERS[second ? bits(hi, 2, 3) : bits(hi, 5, 3)];
+         int mod = (index & 1) != 0 ? mods.y : opaque ? mods.x : 0;
+         if (index >= 2)
+            mod = -mod;
+         texels[i] = pack((second ? base2 : base1) + mod, 255u);
+      }
+   }
+}
+
+/* The modifier of texel i, the indices are the low 48 bits. */
+int eac_modifier(uint hi, uint lo, int i)
+{
+   const int shift = 45 - 3 * ((i & 3) * 4 + (i >> 2));
+   uint index;
+   if (shift >= 32)
+      index = hi >> (shift - 32);
+   else if (shift > 29)
+      index = (lo >> shift) | ((hi & 0xffffu) << (32 - shift));
+   else
+      index = lo >> shift;
+   const int value = EAC[bits(hi, 16, 4)][index & 3u];
+   return (index & 4u) != 0u ? -1 - value : value;
+}
+
+uint eac_alpha(uint hi, uint lo, int i)
+{
+   return uint(clamp(bits(hi, 24, 8) + eac_modifier(hi, lo, i) * bits(hi, 20, 4), 0, 255));
+}
+
+/* 16 bits per channel, with the 11 bits of the format repeated. */
+uint eac_channel(uint hi, uint lo, int i, bool is_signed)
+{
+   const int factor = bits(hi, 20, 4);
+   const int mod = eac_modifier(hi, lo, i) * (factor == 0 ? 1 : factor * 8);
+   if (is_signed) {
+      const int v = clamp(max(int(hi) >> 24, -127) * 8 + mod, -1023, 1023);
+      const int wide = (abs(v) << 5) | (abs(v) >> 5);
+      return uint(v < 0 ? -wide : wide) & 0xffffu;
+   }
+   const int v = clamp(bits(hi, 24, 8) * 8 + 4 + mod, 0, 2047);
+   return uint((v << 5) | (v >> 6));
+}
+
+void main()
+{
+   const uvec3 at = gl_GlobalInvocationID;
+   if (any(greaterThanEqual(at.xy, p.blocks)))
+      return;
+
+   Packed src = Packed(p.src);
+   Texels dst = Texels(p.dst);
+   const bool wide = p.kind == RGBA || p.kind == RG11 || p.kind == RG11_SIGNED;
+   const uint from = at.z * p.src_slice + at.y * p.src_row + at.x * (wide ? 4u : 2u);
+   const uint a = swap(src.words[from]), b = swap(src.words[from + 1u]);
+   const uint c = wide ? swap(src.words[from + 2u]) : 0u, d = wide ? swap(src.words[from + 3u]) : 0u;
+   const uint to = at.z * p.dst_slice + at.y * 4u * p.dst_row;
+
+   if (p.kind == R11 || p.kind == R11_SIGNED) {
+      /* two texels per word */
+      for (int i = 0; i < 16; i += 2) {
+         dst.words[to + uint(i >> 2) * p.dst_row + at.x * 2u + uint((i & 3) >> 1)] =
+            eac_channel(a, b, i, p.kind == R11_SIGNED) | (eac_channel(a, b, i + 1, p.kind == R11_SIGNED) << 16);
+      }
+      return;
+   }
+
+   uint texels[16];
+   if (p.kind == RGBA)
+      unpack_rgb(c, d, false, texels);
+   else if (p.kind <= RGB_A1)
+      unpack_rgb(a, b, p.kind == RGB_A1, texels);
+   for (int i = 0; i < 16; i++) {
+      if (p.kind == RGBA)
+         texels[i] = (texels[i] & 0xffffffu) | (eac_alpha(a, b, i) << 24);
+      else if (wide)
+         texels[i] = eac_channel(a, b, i, p.kind == RG11_SIGNED) | (eac_channel(c, d, i, p.kind == RG11_SIGNED) << 16);
+      dst.words[to + uint(i >> 2) * p.dst_row + at.x * 4u + uint(i & 3)] = texels[i];
+   }
+}

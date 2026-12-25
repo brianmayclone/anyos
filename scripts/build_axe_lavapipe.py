@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Build lavapipe, Mesa's Vulkan on the processor, for the Android tree of AXE.
+"""Build Mesa's Vulkan for the Android tree of AXE: lavapipe and Venus.
 
 build_axe_lavapipe.py OUTPUT --ndk BIN
-OUTPUT receives vulkan.lavapipe.so and the licenses. LLVM is linked in,
-because lavapipe compiles shaders to machine code with it.
+OUTPUT receives vulkan.lavapipe.so, vulkan.venus.so and the licenses. Lavapipe
+draws on the processor. LLVM is linked in, because it compiles shaders to
+machine code with it. Venus hands the work to the graphics interface of anyOS,
+see docs/graphics-api.md. It shares its changes with LXE, only the way of a
+picture to an Android window is its own.
 """
 import argparse
 import inspect
@@ -29,6 +32,10 @@ DRM = ("libdrm-2.4.124.tar.xz", "https://dri.freedesktop.org/libdrm/libdrm-2.4.1
        "ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379")
 SOURCES = (MESA, LLVM, DRM)
 PATCHES = tuple(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-micromap", "-samplers", "-window"))
+SHARED = Path(__file__).resolve().parent / "lxe-mesa"
+VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", RUNTIME / "venus/window.patch", RUNTIME / "venus/unpack.patch")
+VENUS_FILES = (SHARED / "vn_renderer_lxe.c", *(RUNTIME / "venus" / name for name in (
+    "vn_android_axe.c", "vn_unpack.c", "vn_unpack.h", "unpack_etc2.comp")))
 PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")
 # Program and the Debian or Ubuntu package it comes from.
 TOOLS = {"m4": "m4", "bison": "bison", "flex": "flex", "glslangValidator": "glslang-tools"}
@@ -94,7 +101,9 @@ def library(cache, ndk, toolchain, jobs, work, out):
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
     unpack(acquire(cache, DRM), work / "drm")
-    run("git", "apply", "--directory=mesa", *PATCHES, cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+    run("git", "apply", "--unidiff-zero", "--directory=mesa", *PATCHES, *VENUS, cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+    for file in VENUS_FILES:
+        shutil.copy2(file, work / "mesa/src/virtio/vulkan")
     # Apart, so that a change to the patch does not build it again.
     compiler = keep(cache, "llvm-" + key(inspect.getsource(llvm), LLVM[2], NDK[2]),
                     lambda work, out: llvm(cache, toolchain, jobs, work, out))
@@ -136,23 +145,27 @@ endian = 'little'
     build = work / "mesa-build"
     run("meson", "setup", build, work / "mesa", f"--cross-file={cross}", "--buildtype=release", "-Db_ndebug=true",
         "-Dplatforms=android", "-Dplatform-sdk-version=34", "-Dandroid-stub=true", "-Dandroid-strict=false",
-        "-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
+        "-Dgallium-drivers=llvmpipe", "-Dvulkan-drivers=swrast,virtio", "-Dllvm=enabled", "-Dshared-llvm=disabled", "-Dcpp_rtti=false",
         "-Dopengl=false", "-Dbuild-tests=false", "-Dvideo-codecs=", *(f"-D{name}=disabled" for name in (
             "android-libbacktrace", "egl", "gles1", "gles2", "gbm", "glx", "shared-glapi", "zstd", "xmlconfig", "expat")), **quiet)
-    built = "src/gallium/targets/lavapipe/libvulkan_lvp.so"
-    run("ninja", "-C", build, f"-j{jobs}", built, **quiet)
-    run(ndk / "llvm-strip", "-o", out / "vulkan.lavapipe.so", build / built)
+    built = {"lavapipe": "src/gallium/targets/lavapipe/libvulkan_lvp.so", "venus": "src/virtio/vulkan/libvulkan_virtio.so"}
+    run("ninja", "-C", build, f"-j{jobs}", *built.values(), **quiet)
+    for name, path in built.items():
+        run(ndk / "llvm-strip", "-o", out / f"vulkan.{name}.so", build / path)
     licenses = out / "licenses"
     licenses.mkdir()
     shutil.copyfile(work / "mesa/docs/license.rst", licenses / "mesa.txt")
     shutil.copyfile(compiler / "LICENSE.TXT", licenses / "llvm.txt")
+    # The shader for ASTC has other authors than the rest of Mesa.
+    shader = (work / "mesa/src/compiler/glsl/astc_decoder.glsl").read_text()
+    (licenses / "astc-decoder.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", shader, re.S) if "Permission is" in c) + "\n")
     text = (work / "drm/xf86drm.h").read_text()
     (licenses / "libdrm.txt").write_text(next(c for c in re.findall(r"/\*.*?\*/", text, re.S) if "Permission is" in c) + "\n")
 
 
 def name():
     """Of the cache entry: everything that decides about its content."""
-    return "lavapipe-" + key(Path(__file__), *PATCHES, NDK[2])
+    return "lavapipe-" + key(Path(__file__), *PATCHES, *VENUS, *VENUS_FILES, NDK[2])
 
 
 def main():

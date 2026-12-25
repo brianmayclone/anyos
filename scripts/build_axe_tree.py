@@ -344,7 +344,8 @@ def main():
             dest.mkdir(parents=True)
             link(base, dest)
             link(shared, dest)
-            copy(vulkan / "vulkan.lavapipe.so", dest / "tree/vendor/lib64/hw/vulkan.lavapipe.so")
+            for driver in vulkan.glob("vulkan.*.so"):
+                copy(driver, dest / "tree/vendor/lib64/hw" / driver.name)
             for text in (vulkan / "licenses").iterdir():
                 copy(text, dest / "licenses" / f"lavapipe-{text.name}")
         listed.unlink(missing_ok=True)

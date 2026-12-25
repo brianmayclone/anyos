@@ -1,0 +1,111 @@
+Venus: windows of Android apps, see vn_android_axe.c.
+Goes on top of scripts/lxe-mesa/venus.patch. The renderer needs no shared memory with AXE.
+
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -105,8 +105,8 @@
+ endif
+ 
+ if with_platform_android
+-  libvn_files += files('vn_android.c')
+-  vn_deps += [dep_android, idep_u_gralloc]
++  libvn_files += files('vn_android_axe.c')
++  vn_deps += [dep_android]
+ endif
+ 
+ libvulkan_virtio = shared_library(
+--- a/src/virtio/vulkan/vn_android.h
++++ b/src/virtio/vulkan/vn_android.h
+@@ -26,6 +26,9 @@
+                           const VkAllocationCallbacks *alloc,
+                           struct vn_image **out_img);
+ 
++void
++vn_android_window_destroy(struct vn_device *dev, struct vn_image *img);
++
+ struct vn_device_memory *
+ vn_android_get_wsi_memory_from_bind_info(
+    struct vn_device *dev, const VkBindImageMemoryInfo *bind_info);
+@@ -59,6 +62,11 @@
+ 
+ #else
+ 
++static inline void
++vn_android_window_destroy(UNUSED struct vn_device *dev, UNUSED struct vn_image *img)
++{
++}
++
+ static inline VkResult
+ vn_android_image_from_anb(UNUSED struct vn_device *dev,
+                           UNUSED const VkImageCreateInfo *image_info,
+--- a/src/virtio/vulkan/vn_device.c
++++ b/src/virtio/vulkan/vn_device.c
+@@ -270,7 +270,7 @@
+       app_exts->KHR_swapchain || app_exts->ANDROID_native_buffer ||
+       app_exts->ANDROID_external_memory_android_hardware_buffer;
+    if (has_wsi) {
+-      if (!app_exts->KHR_swapchain && !app_exts->EXT_image_drm_format_modifier) {
++      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer && !app_exts->EXT_image_drm_format_modifier) {
+          extra_exts[extra_count++] =
+             VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME;
+ 
+@@ -281,7 +281,7 @@
+          }
+       }
+ 
+-      if (!app_exts->KHR_swapchain && !app_exts->EXT_queue_family_foreign) {
++      if (!app_exts->KHR_swapchain && !app_exts->ANDROID_native_buffer && !app_exts->EXT_queue_family_foreign) {
+          extra_exts[extra_count++] =
+             VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME;
+       }
+@@ -296,13 +296,6 @@
+       }
+ 
+       if (app_exts->ANDROID_native_buffer) {
+-         /* see vn_QueueSignalReleaseImageANDROID */
+-         if (!app_exts->KHR_external_fence_fd) {
+-            assert(physical_dev->renderer_sync_fd.fence_exportable);
+-            extra_exts[extra_count++] =
+-               VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME;
+-         }
+-
+          block_exts[block_count++] = VK_ANDROID_NATIVE_BUFFER_EXTENSION_NAME;
+       }
+ 
+--- a/src/virtio/vulkan/vn_image.c
++++ b/src/virtio/vulkan/vn_image.c
+@@ -720,6 +720,7 @@
+    if (!img)
+       return;
+ 
++   vn_android_window_destroy(dev, img);
+    if (img->wsi.memory && img->wsi.memory_owned) {
+       VkDeviceMemory mem_handle = vn_device_memory_to_handle(img->wsi.memory);
+       vn_FreeMemory(device, mem_handle, pAllocator);
+--- a/src/virtio/vulkan/vn_image.h
++++ b/src/virtio/vulkan/vn_image.h
+@@ -83,6 +83,9 @@
+ 
+       /* For VK_ANDROID_native_buffer, the WSI image owns the memory. */
+       bool memory_owned;
++
++      /* The way of the picture to an Android window. */
++      struct vn_android_window *window;
+    } wsi;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vn_image,
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -950,6 +950,12 @@
+ #endif /* DETECT_OS_ANDROID */
+    }
+ 
++#if DETECT_OS_ANDROID
++   /* see vn_QueueSignalReleaseImageANDROID */
++   if (physical_dev->renderer_sync_fd.semaphore_importable)
++      exts->ANDROID_native_buffer = true;
++#endif
++
+ #ifdef VN_USE_WSI_PLATFORM
+    if (
+        physical_dev->renderer_sync_fd.semaphore_importable) {

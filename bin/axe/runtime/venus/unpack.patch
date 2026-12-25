@@ -1,0 +1,551 @@
+Venus: textures of phones that the graphics card does not know, see vn_unpack.c.
+
+--- a/src/compiler/glsl/astc_decoder.glsl
++++ b/src/compiler/glsl/astc_decoder.glsl
+@@ -29,7 +29,68 @@
+  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  */
+ 
+-#ifdef VULKAN
++#ifdef AXE_BUFFERS
++#undef VULKAN
++
++/* One buffer in, one buffer out, see vn_unpack.c for Venus in anyOS. */
++#extension GL_EXT_buffer_reference : require
++#extension GL_EXT_buffer_reference_uvec2 : require
++layout(local_size_x_id = 0, local_size_y_id = 1, local_size_z = 1) in;
++
++layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Packed { uint words[]; };
++layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Texels { uint words[]; };
++
++/* struct vn_unpack_params */
++layout(push_constant, std430) uniform pc {
++   uvec2 src;
++   uvec2 dst;
++   uvec2 luts;
++   uvec2 blocks;
++   uint src_row;
++   uint src_slice;
++   uint dst_row;
++   uint dst_slice;
++   uint kind;
++   uint table;
++};
++
++const bool DECODE_8BIT = true;
++
++/* The first words of the tables say where each of them starts. */
++uint lut_word(int lut, int i)
++{
++   Packed l = Packed(luts);
++   return l.words[l.words[lut] + uint(i)];
++}
++
++uvec4 lut_endpoint_quantizer(int i)
++{
++   uint a = lut_word(0, i * 2), b = lut_word(0, i * 2 + 1);
++   return uvec4(a & 0xffffu, a >> 16, b & 0xffffu, b >> 16);
++}
++
++uvec4 lut_weight_quantizer(int i)
++{
++   uint a = lut_word(2, i);
++   return uvec4(a & 0xffu, (a >> 8) & 0xffu, (a >> 16) & 0xffu, a >> 24);
++}
++
++#define LUTRemainingBitsToEndpointQuantizer(i) lut_endpoint_quantizer(i)
++#define LUTEndpointUnquantize(i) uvec4(lut_word(1, i))
++#define LUTWeightQuantizer(i) lut_weight_quantizer(i)
++#define LUTWeightUnquantize(i) uvec4(lut_word(3, i))
++#define LUTTritQuintDecode(i) uvec4(lut_word(4, i))
++#define texelFetch(lut, i) lut(i)
++
++#define imageStore(image, at, color) store_texel(at, color)
++void store_texel(ivec2 at, uvec4 color)
++{
++   Texels t = Texels(dst);
++   t.words[gl_WorkGroupID.z * dst_slice + uint(at.y) * dst_row + uint(at.x)] =
++      color.r | (color.g << 8) | (color.b << 16) | (color.a << 24);
++}
++
++#elif defined(VULKAN)
+ 
+ precision highp utextureBuffer;
+ precision highp utexture2DArray;
+@@ -154,9 +215,13 @@
+ 
+ ivec4 build_coord()
+ {
++#ifdef AXE_BUFFERS
++    ivec2 payload_coord = ivec2(gl_WorkGroupID.xy);
++#else
+     ivec2 payload_coord = ivec2(gl_WorkGroupID.xy) * 2;
+     payload_coord.x += int(gl_LocalInvocationID.z) & 1;
+     payload_coord.y += (int(gl_LocalInvocationID.z) >> 1) & 1;
++#endif
+ #ifdef VULKAN
+     payload_coord += texel_blk_start;
+ #endif /* VULKAN */
+@@ -1257,7 +1322,7 @@
+ #ifdef VULKAN
+     if (any(greaterThanEqual(coord.xy, texel_end.xy)))
+         return;
+-#else /* VULKAN */
++#elif !defined(AXE_BUFFERS)
+     if (any(greaterThanEqual(coord.xy, imageSize(OutputImage))))
+         return;
+ #endif /* VULKAN */
+@@ -1270,6 +1335,10 @@
+         payload = texelFetch(PayloadInput3D, ivec3(coord.zw, gl_WorkGroupID.z), 0);
+     else
+         payload = texelFetch(PayloadInput2Darray,ivec3(coord.zw, gl_WorkGroupID.z), 0);
++#elif defined(AXE_BUFFERS)
++    uint from = gl_WorkGroupID.z * src_slice + uint(coord.w) * src_row + uint(coord.z) * 4u;
++    Packed blocks_in = Packed(src);
++    payload = uvec4(blocks_in.words[from], blocks_in.words[from + 1u], blocks_in.words[from + 2u], blocks_in.words[from + 3u]);
+ #else /* VULKAN */
+     payload = texelFetch(PayloadInput, coord.zw, 0);
+ #endif /* VULKAN */
+@@ -1297,6 +1366,9 @@
+ #ifdef VULKAN
+             int lut_width = int(gl_WorkGroupSize.x) * 32;
+             partition_index = int(texelFetch(LUTPartitionTable, lut_y * lut_width + lut_x).x);
++#elif defined(AXE_BUFFERS)
++            int at = lut_y * int(gl_WorkGroupSize.x) * 32 + lut_x;
++            partition_index = int((Packed(luts).words[table + uint(at >> 2)] >> (8 * (at & 3))) & 0xffu);
+ #else /* VULKAN */
+             partition_index = int(texelFetch(LUTPartitionTable, ivec2(lut_x, lut_y), 0).x);
+ #endif /* VULKAN */
+--- a/src/virtio/vulkan/meson.build
++++ b/src/virtio/vulkan/meson.build
+@@ -50,6 +50,21 @@
+ # Deprecated: replaced by VK_DRIVER_FILES above
+ devenv.append('VK_ICD_FILENAMES', _dev_icd.full_path())
+ 
++# Textures of phones, see vn_unpack.c
++vn_unpack_spv = []
++foreach s : [['unpack_etc2', files('unpack_etc2.comp'), []],
++             ['unpack_astc', files('../../compiler/glsl/astc_decoder.glsl'), ['-DAXE_BUFFERS']]]
++  vn_unpack_spv += custom_target(
++    s[0] + '.spv.h',
++    input : s[1],
++    output : s[0] + '.spv.h',
++    command : [
++      prog_glslang, '-V', '--target-env', 'spirv1.3', '-S', 'comp', '-x', s[2],
++      '-o', '@OUTPUT@', '@INPUT@', glslang_quiet,
++    ],
++  )
++endforeach
++
+ libvn_files = files(
+   'vn_buffer.c',
+   'vn_command_buffer.c',
+@@ -68,6 +83,7 @@
+   'vn_queue.c',
+   'vn_render_pass.c',
+   'vn_ring.c',
++  'vn_unpack.c',
+   'vn_renderer_internal.c',
+   'vn_renderer_util.c',
+   'vn_renderer_lxe.c',
+@@ -111,7 +127,7 @@
+ 
+ libvulkan_virtio = shared_library(
+   'vulkan_virtio',
+-  [libvn_files, vn_entrypoints, sha1_h],
++  [libvn_files, vn_entrypoints, vn_unpack_spv, sha1_h],
+   include_directories : [
+     inc_include, inc_src, inc_virtio,
+   ],
+--- a/src/virtio/vulkan/vn_command_buffer.c
++++ b/src/virtio/vulkan/vn_command_buffer.c
+@@ -724,6 +724,7 @@
+    pool->queue_family_index = pCreateInfo->queueFamilyIndex;
+    list_inithead(&pool->command_buffers);
+    list_inithead(&pool->free_query_records);
++   list_inithead(&pool->unpack_chunks);
+ 
+    vn_cached_storage_init(&pool->storage, alloc);
+ 
+@@ -755,6 +756,8 @@
+       vn_query_feedback_cmd_free(cmd->linked_qfb_cmd);
+       cmd->linked_qfb_cmd = NULL;
+    }
++
++   vn_unpack_cmd_reset(cmd);
+ }
+ 
+ void
+@@ -787,6 +790,7 @@
+                             &pool->free_query_records, head)
+       vk_free(alloc, record);
+ 
++   vn_unpack_pool_trim(pool);
+    vn_cached_storage_fini(&pool->storage);
+ 
+    vn_object_base_fini(&pool->base);
+@@ -815,6 +819,8 @@
+ 
+       vn_cached_storage_fini(&pool->storage);
+       vn_cached_storage_init(&pool->storage, &pool->allocator);
++
++      vn_unpack_pool_trim(pool);
+    }
+ 
+    vn_async_vkResetCommandPool(dev->primary_ring, device, commandPool, flags);
+@@ -830,6 +836,7 @@
+    VN_TRACE_FUNC();
+    struct vn_device *dev = vn_device_from_handle(device);
+ 
++   vn_unpack_pool_trim(vn_command_pool_from_handle(commandPool));
+    vn_async_vkTrimCommandPool(dev->primary_ring, device, commandPool, flags);
+ }
+ 
+@@ -872,6 +879,7 @@
+                          VN_CS_ENCODER_STORAGE_SHMEM_POOL, 16 * 1024);
+ 
+       list_inithead(&cmd->builder.query_records);
++      list_inithead(&cmd->unpack.chunks);
+ 
+       list_addtail(&cmd->head, &pool->command_buffers);
+ 
+@@ -1145,6 +1153,10 @@
+                    VkPipelineBindPoint pipelineBindPoint,
+                    VkPipeline pipeline)
+ {
++   struct vn_unpack_cmd *unpack = &vn_command_buffer_from_handle(commandBuffer)->unpack;
++   if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE && !unpack->busy)
++      unpack->pipeline = pipeline;
++
+    VN_CMD_ENQUEUE(vkCmdBindPipeline, commandBuffer, pipelineBindPoint,
+                   pipeline);
+ }
+@@ -1401,6 +1413,18 @@
+    VN_CMD_ENQUEUE(vkCmdCopyBuffer2, commandBuffer, pCopyBufferInfo);
+ }
+ 
++/* Images whose texels the driver unpacked cannot give back what they came from. */
++static bool
++vn_copy_loses_packed_texels(VkImage src, VkImage dst)
++{
++   const bool src_packed = vn_image_from_handle(src)->packed_format;
++   const bool dst_packed = dst && vn_image_from_handle(dst)->packed_format;
++   if (src_packed == dst_packed)
++      return false;
++   vn_log(NULL, "left out a copy of packed texels");
++   return true;
++}
++
+ void
+ vn_CmdCopyImage(VkCommandBuffer commandBuffer,
+                 VkImage srcImage,
+@@ -1410,6 +1434,9 @@
+                 uint32_t regionCount,
+                 const VkImageCopy *pRegions)
+ {
++   if (vn_copy_loses_packed_texels(srcImage, dstImage))
++      return;
++
+    VN_CMD_ENQUEUE(vkCmdCopyImage, commandBuffer, srcImage, srcImageLayout,
+                   dstImage, dstImageLayout, regionCount, pRegions);
+ }
+@@ -1418,6 +1445,9 @@
+ vn_CmdCopyImage2(VkCommandBuffer commandBuffer,
+                  const VkCopyImageInfo2 *pCopyImageInfo)
+ {
++   if (vn_copy_loses_packed_texels(pCopyImageInfo->srcImage, pCopyImageInfo->dstImage))
++      return;
++
+    VN_CMD_ENQUEUE(vkCmdCopyImage2, commandBuffer, pCopyImageInfo);
+ }
+ 
+@@ -1450,6 +1480,12 @@
+                         uint32_t regionCount,
+                         const VkBufferImageCopy *pRegions)
+ {
++   struct vn_command_buffer *cmd = vn_command_buffer_from_handle(commandBuffer);
++   if (vn_image_from_handle(dstImage)->packed_format && !cmd->unpack.busy) {
++      vn_unpack_copy_to_image(cmd, srcBuffer, dstImage, dstImageLayout, regionCount, pRegions);
++      return;
++   }
++
+    VN_CMD_ENQUEUE(vkCmdCopyBufferToImage, commandBuffer, srcBuffer, dstImage,
+                   dstImageLayout, regionCount, pRegions);
+ }
+@@ -1459,6 +1495,27 @@
+    VkCommandBuffer commandBuffer,
+    const VkCopyBufferToImageInfo2 *pCopyBufferToImageInfo)
+ {
++   struct vn_command_buffer *cmd = vn_command_buffer_from_handle(commandBuffer);
++   const VkCopyBufferToImageInfo2 *info = pCopyBufferToImageInfo;
++   if (vn_image_from_handle(info->dstImage)->packed_format) {
++      STACK_ARRAY(VkBufferImageCopy, regions, info->regionCount);
++      for (uint32_t i = 0; i < info->regionCount; i++) {
++         const VkBufferImageCopy2 *region = &info->pRegions[i];
++         regions[i] = (VkBufferImageCopy){
++            .bufferOffset = region->bufferOffset,
++            .bufferRowLength = region->bufferRowLength,
++            .bufferImageHeight = region->bufferImageHeight,
++            .imageSubresource = region->imageSubresource,
++            .imageOffset = region->imageOffset,
++            .imageExtent = region->imageExtent,
++         };
++      }
++      vn_unpack_copy_to_image(cmd, info->srcBuffer, info->dstImage, info->dstImageLayout,
++                              info->regionCount, regions);
++      STACK_ARRAY_FINISH(regions);
++      return;
++   }
++
+    VN_CMD_ENQUEUE(vkCmdCopyBufferToImage2, commandBuffer,
+                   pCopyBufferToImageInfo);
+ }
+@@ -1502,6 +1559,9 @@
+                         uint32_t regionCount,
+                         const VkBufferImageCopy *pRegions)
+ {
++   if (vn_copy_loses_packed_texels(srcImage, VK_NULL_HANDLE))
++      return;
++
+    struct vn_command_buffer *cmd =
+       vn_command_buffer_from_handle(commandBuffer);
+ 
+@@ -1521,6 +1581,9 @@
+    VkCommandBuffer commandBuffer,
+    const VkCopyImageToBufferInfo2 *pCopyImageToBufferInfo)
+ {
++   if (vn_copy_loses_packed_texels(pCopyImageToBufferInfo->srcImage, VK_NULL_HANDLE))
++      return;
++
+    struct vn_command_buffer *cmd =
+       vn_command_buffer_from_handle(commandBuffer);
+    struct VkCopyImageToBufferInfo2 copy_info = *pCopyImageToBufferInfo;
+@@ -1896,6 +1959,9 @@
+                     uint32_t size,
+                     const void *pValues)
+ {
++   vn_unpack_track_push(&vn_command_buffer_from_handle(commandBuffer)->unpack, layout,
++                        stageFlags, offset, size, pValues);
++
+    VN_CMD_ENQUEUE(vkCmdPushConstants, commandBuffer, layout, stageFlags,
+                   offset, size, pValues);
+ }
+--- a/src/virtio/vulkan/vn_command_buffer.h
++++ b/src/virtio/vulkan/vn_command_buffer.h
+@@ -14,6 +14,7 @@
+ #include "vn_common.h"
+ 
+ #include "vn_cs.h"
++#include "vn_unpack.h"
+ 
+ struct vn_command_pool {
+    struct vn_object_base base;
+@@ -43,6 +44,10 @@
+ 
+    /* for scrubbing VK_IMAGE_LAYOUT_PRESENT_SRC_KHR */
+    struct vn_cached_storage storage;
++
++   /* memory for the next textures to unpack, and how much it is */
++   struct list_head unpack_chunks;
++   VkDeviceSize unpack_kept;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(vn_command_pool,
+                                base.base,
+@@ -92,6 +97,8 @@
+ 
+    struct vn_query_feedback_cmd *linked_qfb_cmd;
+ 
++   struct vn_unpack_cmd unpack;
++
+    struct list_head head;
+ };
+ VK_DEFINE_HANDLE_CASTS(vn_command_buffer,
+--- a/src/virtio/vulkan/vn_device.c
++++ b/src/virtio/vulkan/vn_device.c
+@@ -463,8 +463,14 @@
+    if (group && group->physicalDeviceCount)
+       dev->device_mask = (1 << group->physicalDeviceCount) - 1;
+ 
+-   result = vn_call_vkCreateDevice(dev->primary_ring, physical_dev_handle,
+-                                   create_info, NULL, &dev_handle);
++   VkDeviceCreateInfo unpack_info;
++   void *unpack_storage;
++   const VkDeviceCreateInfo *renderer_info = vn_unpack_fix_device_info(
++      physical_dev, create_info, alloc, &unpack_info, &unpack_storage);
++   result = renderer_info ? vn_call_vkCreateDevice(dev->primary_ring, physical_dev_handle,
++                                                   renderer_info, NULL, &dev_handle)
++                          : VK_ERROR_OUT_OF_HOST_MEMORY;
++   vk_free(alloc, unpack_storage);
+ 
+    /* free the fixed extensions here since no longer needed below */
+    if (create_info == &local_create_info)
+@@ -496,6 +502,7 @@
+ 
+    vn_buffer_reqs_cache_init(dev);
+    vn_image_reqs_cache_init(dev);
++   vn_unpack_init(&dev->unpack);
+ 
+    /* This is a WA to allow fossilize replay to detect if the host side shader
+     * cache is no longer up to date.
+@@ -584,6 +591,7 @@
+    if (!dev)
+       return;
+ 
++   vn_unpack_fini(dev);
+    vn_image_reqs_cache_fini(dev);
+    vn_buffer_reqs_cache_fini(dev);
+ 
+--- a/src/virtio/vulkan/vn_device.h
++++ b/src/virtio/vulkan/vn_device.h
+@@ -17,6 +17,7 @@
+ #include "vn_device_memory.h"
+ #include "vn_feedback.h"
+ #include "vn_image.h"
++#include "vn_unpack.h"
+ 
+ struct vn_device_memory_report {
+    PFN_vkDeviceMemoryReportCallbackEXT callback;
+@@ -52,6 +53,8 @@
+ 
+    struct vn_buffer_reqs_cache buffer_reqs_cache;
+    struct vn_image_reqs_cache image_reqs_cache;
++
++   struct vn_unpack unpack;
+ };
+ VK_DEFINE_HANDLE_CASTS(vn_device,
+                        base.base.base,
+--- a/src/virtio/vulkan/vn_image.c
++++ b/src/virtio/vulkan/vn_image.c
+@@ -630,6 +630,20 @@
+    struct vn_image *img;
+    VkResult result;
+ 
++   const VkFormat plain =
++      vn_unpack_format(&dev->physical_device->unpack, pCreateInfo->format);
++   if (plain != VK_FORMAT_UNDEFINED) {
++      VkImageCreateInfo plain_info = *pCreateInfo;
++      plain_info.pNext = NULL;
++      plain_info.format = plain;
++      result = vn_image_create(dev, &plain_info, alloc, &img);
++      if (result != VK_SUCCESS)
++         return vn_error(dev->instance, result);
++      img->packed_format = pCreateInfo->format;
++      *pImage = vn_image_to_handle(img);
++      return VK_SUCCESS;
++   }
++
+    const struct wsi_image_create_info *wsi_info = NULL;
+    const VkNativeBufferANDROID *anb_info = NULL;
+    const VkImageSwapchainCreateInfoKHR *swapchain_info = NULL;
+@@ -925,6 +939,15 @@
+       assert(pCreateInfo->format != VK_FORMAT_UNDEFINED);
+    }
+ 
++   VkImageViewCreateInfo plain_info;
++   const VkFormat plain =
++      vn_unpack_format(&dev->physical_device->unpack, pCreateInfo->format);
++   if (plain != VK_FORMAT_UNDEFINED) {
++      plain_info = *pCreateInfo;
++      plain_info.format = plain;
++      pCreateInfo = &plain_info;
++   }
++
+    struct vn_image_view *view =
+       vk_zalloc(alloc, sizeof(*view), VN_DEFAULT_ALIGN,
+                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+@@ -1089,6 +1112,18 @@
+ {
+    struct vn_device *dev = vn_device_from_handle(device);
+ 
++   const VkFormat plain =
++      vn_unpack_format(&dev->physical_device->unpack, pInfo->pCreateInfo->format);
++   if (plain != VK_FORMAT_UNDEFINED) {
++      VkImageCreateInfo plain_info = *pInfo->pCreateInfo;
++      plain_info.pNext = NULL;
++      plain_info.format = plain;
++      VkDeviceImageMemoryRequirements plain_reqs = *pInfo;
++      plain_reqs.pCreateInfo = &plain_info;
++      vn_GetDeviceImageMemoryRequirements(device, &plain_reqs, pMemoryRequirements);
++      return;
++   }
++
+    uint8_t key[SHA1_DIGEST_LENGTH] = { 0 };
+    const bool cacheable =
+       vn_image_get_image_reqs_key(dev, pInfo->pCreateInfo, key);
+--- a/src/virtio/vulkan/vn_image.h
++++ b/src/virtio/vulkan/vn_image.h
+@@ -60,6 +60,9 @@
+ 
+    VkSharingMode sharing_mode;
+ 
++   /* what the app takes it for if the driver unpacks its texels */
++   VkFormat packed_format;
++
+    struct vn_image_memory_requirements requirements[4];
+ 
+    /* For VK_ANDROID_external_memory_android_hardware_buffer, real image
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -1359,6 +1359,7 @@
+    vn_physical_device_init_properties(physical_dev);
+    if (physical_dev->sparse_binding_disabled)
+       vn_physical_device_disable_sparse_binding(physical_dev);
++   vn_unpack_init_physical_device(physical_dev);
+ 
+    vn_physical_device_init_memory_properties(physical_dev);
+ 
+@@ -1827,6 +1828,13 @@
+       vn_physical_device_from_handle(physicalDevice);
+    struct vn_ring *ring = physical_dev->instance->ring.ring;
+ 
++   const VkFormat plain = vn_unpack_format(&physical_dev->unpack, format);
++   if (plain != VK_FORMAT_UNDEFINED) {
++      vn_GetPhysicalDeviceFormatProperties2(physicalDevice, plain, pFormatProperties);
++      vn_unpack_limit_format_features(pFormatProperties);
++      return;
++   }
++
+    /* VkFormatProperties3 is cached if its the only struct in pNext */
+    VkFormatProperties3 *props3 = NULL;
+    if (pFormatProperties->pNext) {
+@@ -2315,6 +2323,20 @@
+    const VkExternalMemoryHandleTypeFlags supported_handle_types =
+       physical_dev->external_memory.supported_handle_types;
+ 
++   const VkFormat plain = vn_unpack_format(&physical_dev->unpack, pImageFormatInfo->format);
++   if (plain != VK_FORMAT_UNDEFINED) {
++      if (!vn_unpack_image_supported(pImageFormatInfo)) {
++         memset(&pImageFormatProperties->imageFormatProperties, 0,
++                sizeof(pImageFormatProperties->imageFormatProperties));
++         return vn_error(physical_dev->instance, VK_ERROR_FORMAT_NOT_SUPPORTED);
++      }
++      VkPhysicalDeviceImageFormatInfo2 plain_info = *pImageFormatInfo;
++      plain_info.pNext = NULL;
++      plain_info.format = plain;
++      return vn_GetPhysicalDeviceImageFormatProperties2(physicalDevice, &plain_info,
++                                                        pImageFormatProperties);
++   }
++
+    const struct wsi_image_create_info *wsi_info = vk_find_struct_const(
+       pImageFormatInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    const VkPhysicalDeviceImageDrmFormatModifierInfoEXT *modifier_info =
+--- a/src/virtio/vulkan/vn_physical_device.h
++++ b/src/virtio/vulkan/vn_physical_device.h
+@@ -12,6 +12,7 @@
+ #define VN_PHYSICAL_DEVICE_H
+ 
+ #include "vn_common.h"
++#include "vn_unpack.h"
+ 
+ #include "util/sparse_array.h"
+ 
+@@ -107,6 +108,9 @@
+    struct util_sparse_array format_properties;
+ 
+    struct vn_image_format_properties_cache image_format_cache;
++
++   /* texture formats that the driver unpacks */
++   struct vn_unpack_support unpack;
+ };
+ VK_DEFINE_HANDLE_CASTS(vn_physical_device,
+                        base.base.base,
