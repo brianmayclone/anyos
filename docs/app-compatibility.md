@@ -195,7 +195,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
-| [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). Intel processors are untested. |
+| [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). On Intel processors it is untested. There a virtual device takes all of its memory at once, not step by step. |
 | [Android Studio Rabbit 3 2026.2.3 Patch 1](lxe/android-studio.md) | Linux · LXE | ? | ✓ | Set up the SDK, created a project, built an APK and ran the app on a virtual device. **Run** needs 16 GiB of memory. With 10 GiB Android starts, but installing the app fails. |
 | [Android SDK Platform 34 and Build Tools 36.0.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built a small Android app in Java from anyOS Studio with Android Gradle Plugin 9.5.3 and ran its unit test. The app was not started. |
 | [Apache Maven 3.9.16](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built Java projects and ran their tests from anyOS Studio. It loaded its parts from the internet. |
