@@ -15,8 +15,7 @@ bash scripts/run.sh --kvm --std --snapshot
 ```
 
 1. The setup script names what is missing and asks before it uses the package
-   manager. It also places [CoreFS](https://github.com/corevm-team/corefs) next to
-   the anyOS folder. It must end with `Ready`.
+   manager. It must end with `Ready`.
 2. The build must end with `Build complete`. A line that starts with `Note: this
    system lacks` names a part that could not be included.
 3. The last command starts the system in QEMU and discards all changes on exit.
@@ -37,14 +36,8 @@ bash scripts/run.sh --kvm --std --snapshot
 ```
 
 1. Commit your own changes first if `git status` lists any.
-2. The setup script does not change an existing `../corefs`. If it warns that this
-   folder is not at the tested commit, save your work there and switch:
-
-   ```bash
-   git -C ../corefs fetch
-   git -C ../corefs checkout --detach COMMIT_FROM_THE_WARNING
-   ```
-
+2. A `corefs` folder next to the checkout is no longer needed. The build ignores
+   it.
 3. `--clean` deletes the whole `build` folder, including disk images with programs
    you installed. Copy images you want to keep to another folder first. Finished
    parts of the large runtimes stay in `~/.cache/anyos` and are used again. Later

@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 
 
-def stage(root, corefs, toolchain):
+def stage(root, toolchain):
     base = root / "System/var/lxe/rootfs/opt/selfhost"
     base.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(HERE / "build.sh", base / "build.sh")
@@ -21,14 +21,14 @@ def stage(root, corefs, toolchain):
         raise RuntimeError(f"install rust-src for {toolchain}")
     for directory in ("lib", "bin"):
         shutil.copytree(rust / directory, base / "rust" / directory)
-    stage_sources(base, corefs)
+    stage_sources(base)
 
 
-def stage_sources(base, corefs):
+def stage_sources(base):
     # Keep dotfiles (including .cargo/config.toml) in the tar. The image
     # builder intentionally omits dotfiles when copying a sysroot.
     with tarfile.open(base / "source.tar", "w") as archive:
-        for repo, name in [(REPO, "anyos"), (corefs, "corefs")]:
+        for repo, name in [(REPO, "anyos")]:
             paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=repo)
             files = {Path(os.fsdecode(f)) for f in paths.split(b"\0") if f}
             if name == "anyos":
@@ -91,7 +91,6 @@ def stage_sources(base, corefs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sysroot", type=Path)
-    parser.add_argument("--corefs", type=Path, default=REPO.parent / "corefs")
     parser.add_argument("--toolchain", default="nightly-2026-06-11")
     args = parser.parse_args()
-    stage(args.sysroot, args.corefs.resolve(), args.toolchain)
+    stage(args.sysroot, args.toolchain)

@@ -58,7 +58,7 @@ fdisk DISK           Interactive editor
 fdisk create DISK START SIZE [HEX]
 fdisk initialize DISK gpt|mbr    Setup only, erases every partition
 fdisk resize PART SIZE
-fdisk format PART exfat|corefs
+fdisk format PART exfat
 fdisk type PART HEX | boot PART | delete PART
 fdisk mount PART | unmount PART
 
@@ -156,7 +156,6 @@ fn mount(dev: &Device, action: &str, apply: bool) -> Result<String> {
         }
         let path = format!("/Volumes/{}", dev.name());
         let code = match probe(dev) {
-            "CoreFS" => 6,
             "FAT" | "exFAT" => 0,
             "NTFS" => 4,
             _ => return Err("Unknown volume format."),
@@ -263,15 +262,15 @@ fn edit(args: &[&str], apply: bool) -> core::result::Result<String, String> {
                 partition_type_name(kind(code)?)
             ),
         ),
-        ("format", [fs @ ("exfat" | "corefs")]) => {
+        ("format", [fs @ "exfat"]) => {
             if table.part(partition()?)?.active {
                 return Err("Active boot volume is protected.".into());
             }
-            let current = format_target(dev.id as u32, if *fs == "corefs" { 0xcf } else { 7 })?;
+            let current = format_target(dev.id as u32, 7)?;
             if dev != current {
                 return Err("Selected volume changed.".into());
             }
-            if dev.sectors < if *fs == "corefs" { 32768 } else { 257 } {
+            if dev.sectors < 257 {
                 return Err("Volume too small for this format.".into());
             }
             if apply {
@@ -353,7 +352,7 @@ fn interactive(disk: Device) -> Result<()> {
                     "d" => format!("delete {name}"),
                     "t" => format!("type {name} {}", prompt("Type (hex)> ")),
                     "r" => format!("resize {name} {}", prompt("New size> ")),
-                    "f" => format!("format {name} {}", prompt("exfat or corefs> ")),
+                    "f" => format!("format {name} exfat"),
                     _ => format!("boot {name}"),
                 }
             }

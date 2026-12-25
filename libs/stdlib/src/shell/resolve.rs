@@ -60,7 +60,7 @@ pub fn resolve_cmd_path(cmd: &str, cwd: &str) -> String {
         if let Some(p) = resolve_from_applications(cmd) {
             return p;
         }
-        // Check /System/sbin/ for admin tools (fdisk, mkfs.corefs, etc.)
+        // Check /System/sbin/ for admin tools (fdisk, mkfs.exfat, etc.)
         let sbin_path = format!("/System/sbin/{}", cmd);
         {
             let mut st = [0u32; 7];

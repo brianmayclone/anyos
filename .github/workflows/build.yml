@@ -49,7 +49,7 @@ jobs:
           if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
           printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAcquire::Retries "3";\n' "$source_list" |
             sudo tee /etc/apt/apt.conf.d/99anyos >/dev/null
-          # The same script as for developers. It also fetches CoreFS.
+          # The same script as for developers.
           bash scripts/setup_toolchain.sh --install --tests --yes
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
           df -h / /mnt

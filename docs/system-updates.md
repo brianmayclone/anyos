@@ -42,6 +42,10 @@ are the exception: init removes the former bundle with the next start, once
 the new one is complete (system/init/src/retire_code.rs). The updater does not
 replace a bootloader, change partitions or migrate data between filesystems.
 
+Drives with a CoreFS partition after the system still start, but the partition
+itself can no longer be opened. If the system itself is on a CoreFS partition,
+do not update it: it would no longer start and needs a new installation.
+
 The native client verifies an RSA-3072 signature on the manifest using either
 embedded public key. It checks paths, sizes, architecture and per-file
 SHA-256 hashes, stages changed files and reads them back before publishing.
@@ -75,7 +79,7 @@ sysupdate install-local /pkg VERSION
 
 Run [anyOS Release](https://github.com/brianmayclone/anyos/actions/workflows/build.yml)
 from **Actions → Run workflow** and select the source revision. Pushes,
-pull requests and tags do not start builds. The workflow pins CoreFS and
+pull requests and tags do not start builds. The workflow pins
 Rust, runs the test suite, checks the ISO boot catalog and verifies both
 compressed disk images. Each run also retains a downloadable artifact.
 

@@ -125,7 +125,7 @@ mod tests {
     }
     #[test]
     fn variants_follow_the_target_mount() {
-        let mounts = "/\texfat\t0\n/root/usr\tcorefs\t1\n/root/usr/lib\tfat16\t2\n";
+        let mounts = "/\texfat\t0\n/root/usr\tntfs\t1\n/root/usr/lib\tfat16\t2\n";
         let check = |root, files: &[&str]| {
             case_variants(mounts, root, files.len() as u32, |i| Some(files[i as usize].into()))
                 .into_iter().collect::<alloc::vec::Vec<_>>()

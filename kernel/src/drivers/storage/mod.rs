@@ -951,8 +951,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
     // Clamp readahead so the fetch never extends past the disk's last sector.
     // Ohne diesen Clamp versucht der Treiber am Disk-Ende einen Read über die
     // Kapazität hinaus — QEMU/AHCI hängt dann 5 s im Kommando-Timeout, was
-    // z.B. `df` auf CoreFS-Mounts massiv verlangsamt (Secondary-Superblock
-    // liegt genau im letzten Block des Volumes). Bei unbekannter Kapazität
+    // Zugriffe auf den letzten Block eines Volumes massiv verlangsamt. Bei unbekannter Kapazität
     // (disk_sector_count == 0) lassen wir den Readahead unverändert.
     let readahead = {
         let disk_sectors = disk_sector_count(disk_id);

@@ -9,9 +9,8 @@ use super::helpers::{
 };
 use crate::fs::permissions::{check_permission, PERM_CREATE};
 
-// Keep VFS writes small. CoreFS currently shows intermittent corruption when a
-// single userspace write is forwarded as several large 64 KiB appends before
-// metadata is flushed; 16 KiB matches the stable download/write path.
+// Volumes that gain from larger pieces ask for them, see
+// `vfs::preferred_write_chunk`.
 const WRITE_COPY_CHUNK: usize = 16 * 1024;
 const MAX_FILE_WRITE_COPY_CHUNK: usize = 128 * 1024;
 const FILE_READ_COPY_CHUNK: usize = 128 * 1024;

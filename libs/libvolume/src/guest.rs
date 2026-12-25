@@ -11,7 +11,6 @@ const RESCAN: &str = "Saved. Disk rescan failed. Reboot before using this disk."
 pub fn run_formatter(fs: &str, device_id: u32, label: &str) -> core::result::Result<(), String> {
     let path = match fs {
         "exfat" => "/System/sbin/mkfs.exfat",
-        "corefs" => "/System/sbin/mkfs.corefs",
         _ => return Err(String::from("Unknown filesystem.")),
     };
     let pipe = ipc::pipe_create(&format!("mkfs-{}", process::getpid()));
@@ -154,7 +153,6 @@ impl Disk for Raw {
 
 pub fn probe(dev: &Device) -> &'static str {
     let mut boot = [0; 512];
-    let mut sb = [0; 512];
     if dev.sectors < 9 || sys::disk_read(dev.id as u32, 0, 1, &mut boot) != 1 {
         return "Unknown";
     }
@@ -164,8 +162,6 @@ pub fn probe(dev: &Device) -> &'static str {
         "NTFS"
     } else if &boot[54..57] == b"FAT" || &boot[82..85] == b"FAT" {
         "FAT"
-    } else if sys::disk_read(dev.id as u32, 8, 1, &mut sb) == 1 && &sb[..8] == b"COREFSDF" {
-        "CoreFS"
     } else {
         "Unknown"
     }
@@ -267,7 +263,7 @@ pub fn format_target(id: u32, kind: u8) -> Result<Device> {
 /// rescan, and keeps its ID, boot flag and CHS bytes.
 pub fn finish_format(dev: &Device, kind: u8) -> Result<()> {
     fs::sync();
-    if probe(dev) != if kind == 0xcf { "CoreFS" } else { "exFAT" } {
+    if probe(dev) != "exFAT" {
         return Err("Could not verify the new filesystem.");
     }
     if let Some(i) = dev.index {

@@ -43,23 +43,6 @@ if(NOT ANYOS_BOOT_MODE MATCHES "^(uefi|bios)$")
 endif()
 message(STATUS "Default boot mode: ${ANYOS_BOOT_MODE}")
 
-# System-filesystem selection. `exfat` is the system filesystem for now.
-# CoreFS remains buildable as an explicit experimental option, but it is not
-# used for the default system/root partition.
-set(ANYOS_SYSTEM_FS "exfat" CACHE STRING "System filesystem: exfat")
-set_property(CACHE ANYOS_SYSTEM_FS PROPERTY STRINGS exfat)
-set(ANYOS_SYSTEM_FS_SIZE_MIB "128" CACHE STRING
-    "Size of the CoreFS system partition in MiB (only used when ANYOS_SYSTEM_FS=corefs)")
-if(ANYOS_SYSTEM_FS STREQUAL "corefs")
-  message(FATAL_ERROR
-    "CoreFS as system filesystem is temporarily disabled; use ANYOS_SYSTEM_FS=exfat")
-endif()
-if(NOT ANYOS_SYSTEM_FS STREQUAL "exfat")
-  message(FATAL_ERROR
-    "ANYOS_SYSTEM_FS must be 'exfat', got '${ANYOS_SYSTEM_FS}'")
-endif()
-message(STATUS "System filesystem: exfat")
-
 # Dual-partition image layout (Phase 5):
 #   Partition 1 (exFAT /boot, small)     — kernel + boot assets
 #   Partition 2 (optional)               — /System, /Applications, /Users, ...

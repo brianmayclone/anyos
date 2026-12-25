@@ -6,7 +6,7 @@
 //! # Status: Phase 5.6 — Skeleton
 //!
 //! Dieses Modul legt das Grundgerüst für ein in-Kernel-FUSE-Subsystem, das
-//! es einem Userspace-Daemon (z. B. `corefsd`) erlaubt, einen VFS-Mount zu
+//! es einem Userspace-Daemon (z. B. `fusedemo`) erlaubt, einen VFS-Mount zu
 //! bedienen. Die konkrete Bindung an den VFS-Dispatch (neue `FsType::Fuse`-
 //! Variante, Character-Device `/dev/fuse`, Reply-Queue-Scheduling) ist
 //! noch nicht verdrahtet — sie ist als **Phase 5.7** dokumentiert.
@@ -37,7 +37,7 @@
 //!   noch nicht exponiert.
 //! - Keine Wire-Encodierung innerhalb des Moduls — der
 //!   `/dev/fuse`-Adapter reicht opake Bytes durch, Ser/De passiert im
-//!   Userspace-Daemon via `corefs_fuse_proto`.
+//!   Userspace-Daemon via `fuse_proto`.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -48,7 +48,7 @@ use crate::sync::mutex::Mutex;
 pub mod inode_map;
 
 /// Eindeutige Request-ID — gespiegelt vom Daemon in der passenden Reply.
-/// Kompatibel zu `corefs_fuse_proto::Unique`.
+/// Kompatibel zu `fuse_proto::Unique`.
 pub type Unique = u64;
 
 /// Ein einzelner, noch nicht beantworteter Request in der Queue.
@@ -272,7 +272,7 @@ struct Registry {
     next_id: SessionId,
     /// Default-Session, gegen die der Char-Device-Adapter arbeitet, solange
     /// das Multi-Session-Protokoll noch nicht steht. Entspricht der
-    /// Single-FUSE-Mount-Erwartung, die `corefsd` heute liefert.
+    /// Single-FUSE-Mount-Erwartung, die `fusedemo` heute liefert.
     default_id: Option<SessionId>,
 }
 
@@ -384,7 +384,7 @@ pub fn devfs_write(buf: &[u8]) -> Option<usize> {
 // fuse_call — VFS-Helper für Request/Reply-Round-Trip
 // ---------------------------------------------------------------------------
 
-use corefs_fuse_proto::{
+use fuse_proto::{
     Reply as ProtoReply, ReplyPayload as ProtoReplyPayload, Request as ProtoRequest,
 };
 
@@ -460,7 +460,7 @@ pub fn fuse_call_error_to_fs_error(e: FuseCallError) -> crate::fs::vfs::FsError 
     }
 }
 
-/// Mappt [`corefs_fuse_proto::Attr::kind`] (1=File, 2=Dir, 3=Symlink, …)
+/// Mappt [`fuse_proto::Attr::kind`] (1=File, 2=Dir, 3=Symlink, …)
 /// auf den kernelseitigen [`crate::fs::file::FileType`]. Unbekannte Kinds
 /// werden als `Regular` behandelt — konservativer Default.
 pub fn attr_kind_to_file_type(kind: u8) -> crate::fs::file::FileType {
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn fuse_call_decodes_ok_reply() {
-        use corefs_fuse_proto::{Attr, Reply as PR, ReplyPayload, Request as PQ};
+        use fuse_proto::{Attr, Reply as PR, ReplyPayload, Request as PQ};
         let s = FuseSession::new();
         // Pre-deposit a reply for unique=1 (next id), simulating daemon
         // already answered before block.
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn fuse_call_decodes_err_reply_to_remote() {
-        use corefs_fuse_proto::{ReplyPayload, Request as PQ};
+        use fuse_proto::{ReplyPayload, Request as PQ};
         let s = FuseSession::new();
         let payload = ReplyPayload::Err {
             errno: 2,

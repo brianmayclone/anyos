@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the repository root with CoreFS checked out beside anyOS.
+# Run from the repository root.
 set -euo pipefail
 . scripts/toolchain_env.sh
 version=$(python3 scripts/version.py)

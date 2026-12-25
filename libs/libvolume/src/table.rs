@@ -113,8 +113,10 @@ impl Table {
         let mut mbr = read(d, 0, 1)?;
         let mut parts = Vec::new();
         if mbr.iter().all(|v| *v == 0) {
-            if &read(d, 8, 1)?[..8] == b"COREFSDF"
-                || read(d, 1, 1)?.iter().any(|b| *b != 0)
+            // A volume without a partition table is not an empty disk. Many
+            // formats leave the first sector to a boot loader: ext4 starts at
+            // sector 2, ISO 9660 at 64, Btrfs at 128.
+            if read(d, 0, 2048)?.iter().any(|b| *b != 0)
                 || &read(d, d.sectors() - 1, 1)?[..8] == b"EFI PART"
             {
                 return Err(BAD);

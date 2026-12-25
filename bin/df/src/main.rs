@@ -220,7 +220,7 @@ fn main() {
                 );
             }
         } else {
-            // No statfs (e.g. corefs, fuse) — show mount without size info.
+            // No statfs (e.g. fuse) — show mount without size info.
             anyos_std::println!(
                 "{:<20}{:>8}  {:>8}  {:>8}  {:>4}  {}",
                 dev_name,

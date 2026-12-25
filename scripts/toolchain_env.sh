@@ -15,10 +15,6 @@ if ! rustup run "$RUSTUP_TOOLCHAIN" rustc --version >/dev/null 2>&1; then
     echo "Rust toolchain $RUSTUP_TOOLCHAIN is missing. Run: scripts/setup_toolchain.sh --install" >&2
     exit 1
 fi
-if [ ! -f "$_root/../corefs/corefs-core/Cargo.toml" ]; then
-    echo "CoreFS is missing beside the anyOS checkout. Run: scripts/setup_toolchain.sh --install" >&2
-    exit 1
-fi
 
 # libwxecore links PE32 helpers with lld-link. Distribution LLD releases can be
 # too old, so use the toolchain's rust-lld (it picks the COFF flavor from the

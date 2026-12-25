@@ -807,13 +807,6 @@ struct VfsState {
     mounted_exfat: Vec<(String, Arc<ExFatFsDriver>)>,
     /// OverlayFS: writable RAM layer over ISO 9660 (active when booting from CD).
     overlay_fs: Option<OverlayFs>,
-    /// CoreFS-Root-Treiber. Aktiv nur wenn die Root-Partition CoreFS ist.
-    /// Für zusätzliche CoreFS-Sub-Mounts siehe `mounted_corefs`.
-    corefs_driver: Option<Arc<crate::fs::corefs::CoreFsDriver>>,
-    /// Zusätzliche CoreFS-Sub-Mounts (mount_path, driver). Analog zu
-    /// `mounted_exfat` — jede Partition bekommt ihren eigenen Treiber, so
-    /// dass `statfs` und File-I/O pro Mountpunkt korrekt dispatchen.
-    mounted_corefs: Vec<(String, Arc<crate::fs::corefs::CoreFsDriver>)>,
     // -----------------------------------------------------------------
     // Per-FS typed root drivers (Phase 6).
     //
@@ -848,7 +841,6 @@ struct VfsState {
 enum DetachedReadBackend {
     Fat(fat_drive::Drive),
     Esp(esp::Volume),
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1042,7 +1034,6 @@ pub(crate) fn exfat_readahead_decision(
 
 enum DetachedWriteBackend {
     Esp(esp::Volume),
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1081,7 +1072,6 @@ struct PendingExFatAppendFlush {
 
 enum DetachedWriteResult {
     Esp { inode: u32 },
-    CoreFs { bytes_written: usize },
     ExFat(DetachedExFatWriteResult),
 }
 
@@ -1108,7 +1098,6 @@ enum ExFatAppendBufferWrite {
 }
 
 enum DetachedStatBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1119,7 +1108,6 @@ struct DetachedStat<'a> {
 }
 
 enum DetachedAttrsBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1135,7 +1123,6 @@ struct DetachedAttrs {
 }
 
 enum DetachedReadlinkBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1145,12 +1132,10 @@ struct DetachedReadlink {
 }
 
 enum DetachedDeleteBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
 enum DetachedOpenBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1182,22 +1167,18 @@ struct DetachedOpenResult {
 }
 
 enum DetachedReadDirBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
 enum DetachedSymlinkBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
 enum DetachedRenameBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
 enum DetachedMkdirBackend {
-    CoreFs(Arc<crate::fs::corefs::CoreFsDriver>),
     ExFat(Arc<ExFatFsDriver>),
 }
 
@@ -1234,12 +1215,6 @@ struct DetachedMkdir {
 }
 
 fn root_stat_backend(state: &VfsState) -> Option<DetachedStatBackend> {
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return state
-            .corefs_driver
-            .as_ref()
-            .map(|driver| DetachedStatBackend::CoreFs(Arc::clone(driver)));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return state
             .exfat_fs
@@ -1282,21 +1257,6 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
             relative_path
         };
         return match mnt_fs_type {
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, d)| Arc::clone(d))
-                    .ok_or(FsError::NotFound)?;
-                Ok(Some(DetachedOpen {
-                    backend: DetachedOpenBackend::CoreFs(driver),
-                    path: String::from(path),
-                    lookup_path: String::from(q),
-                    flags,
-                    fs_id: 8,
-                }))
-            }
             FsType::ExFat => {
                 let driver = state
                     .mounted_exfat
@@ -1320,15 +1280,6 @@ fn prepare_detached_open(path: &str, flags: FileFlags) -> Result<Option<Detached
         return Ok(None);
     }
 
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return Ok(state.corefs_driver.as_ref().map(|driver| DetachedOpen {
-            backend: DetachedOpenBackend::CoreFs(Arc::clone(driver)),
-            path: String::from(path),
-            lookup_path: String::from(if path.is_empty() { "/" } else { path }),
-            flags,
-            fs_id: 8,
-        }));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return Ok(state.exfat_fs.as_ref().map(|driver| DetachedOpen {
             backend: DetachedOpenBackend::ExFat(Arc::clone(driver)),
@@ -1346,56 +1297,6 @@ fn execute_detached_open(
     plan: DetachedOpen, mode: Option<u16>, required: u16,
 ) -> Result<DetachedOpenResult, FsError> {
     match plan.backend {
-        DetachedOpenBackend::CoreFs(driver) => {
-            let q = if plan.lookup_path.is_empty() {
-                "/"
-            } else {
-                plan.lookup_path.as_str()
-            };
-            let (inode, file_type, size, stored_mode) = match driver.lookup_with_metadata(q) {
-                Ok(r) => {
-                    r.check_open_access(required)?;
-                    let size = if plan.flags.truncate && plan.flags.write {
-                        driver.truncate_file(r.inode, 0)?;
-                        0
-                    } else {
-                        r.size
-                    };
-                    (r.inode, r.file_type, size, r.mode)
-                }
-                Err(FsError::NotFound) if plan.flags.create => {
-                    let (parent, name) = split_delete_parent_name(q)?;
-                    let (parent_inode, parent_type, _) =
-                        Filesystem::lookup(driver.as_ref(), &parent)?;
-                    if parent_type != FileType::Directory {
-                        return Err(FsError::NotADirectory);
-                    }
-                    let new_inode = Filesystem::create_with_mode(
-                        driver.as_ref(),
-                        parent_inode,
-                        &name,
-                        FileType::Regular,
-                        mode,
-                    )?;
-                    (new_inode, FileType::Regular, 0, mode.unwrap_or(0xF11))
-                }
-                Err(e) => return Err(e),
-            };
-
-            Ok(DetachedOpenResult {
-                dos_attrs: 0,
-                mode: stored_mode,
-                swap_reservation: SWAP_RESERVATION.load(Ordering::Acquire),
-                times: FileTimes::default(),
-                path: plan.path,
-                file_type,
-                flags: plan.flags,
-                size,
-                fs_id: plan.fs_id,
-                inode,
-                parent_cluster: 0,
-            })
-        }
         DetachedOpenBackend::ExFat(driver) => {
             let mut exfat = driver.lock_inner();
             let q = if plan.lookup_path.is_empty() {
@@ -1551,25 +1452,6 @@ fn prepare_detached_delete(path: &str) -> Result<Option<DetachedDelete>, FsError
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, d)| Arc::clone(d))
-                    .ok_or(FsError::NotFound)?;
-                let rel = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                let (parent_path, name) = split_delete_parent_name(rel)?;
-                Ok(Some(DetachedDelete {
-                    backend: DetachedDeleteBackend::CoreFs(driver),
-                    parent_path,
-                    name,
-                }))
-            }
             FsType::ExFat => {
                 let driver = state
                     .mounted_exfat
@@ -1598,13 +1480,6 @@ fn prepare_detached_delete(path: &str) -> Result<Option<DetachedDelete>, FsError
     }
 
     let (parent_path, name) = split_delete_parent_name(path)?;
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return Ok(state.corefs_driver.as_ref().map(|driver| DetachedDelete {
-            backend: DetachedDeleteBackend::CoreFs(Arc::clone(driver)),
-            parent_path,
-            name,
-        }));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return Ok(state.exfat_fs.as_ref().map(|driver| DetachedDelete {
             backend: DetachedDeleteBackend::ExFat(Arc::clone(driver)),
@@ -1617,14 +1492,6 @@ fn prepare_detached_delete(path: &str) -> Result<Option<DetachedDelete>, FsError
 
 fn execute_detached_delete(plan: DetachedDelete) -> Result<(), FsError> {
     match plan.backend {
-        DetachedDeleteBackend::CoreFs(driver) => {
-            let (parent_inode, parent_type, _) =
-                Filesystem::lookup(driver.as_ref(), &plan.parent_path)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            Filesystem::delete(driver.as_ref(), parent_inode, &plan.name)
-        }
         DetachedDeleteBackend::ExFat(driver) => {
             driver.delete_at(&plan.parent_path, &plan.name)
         }
@@ -1642,26 +1509,6 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, d)| Arc::clone(d))
-                    .ok_or(FsError::NotFound)?;
-                let q = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                Ok(Some(DetachedReadDir {
-                    backend: DetachedReadDirBackend::CoreFs(driver),
-                    path: String::from(q),
-                    add_dev: false,
-                    add_mnt: false,
-                    add_boot: false,
-                }))
-            }
             FsType::ExFat => {
                 let driver = state
                     .mounted_exfat
@@ -1697,15 +1544,6 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
             .iter()
             .any(|mp| mp.path.starts_with("/mnt/"));
     let q = if path.is_empty() { "/" } else { path };
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return Ok(state.corefs_driver.as_ref().map(|driver| DetachedReadDir {
-            backend: DetachedReadDirBackend::CoreFs(Arc::clone(driver)),
-            path: String::from(q),
-            add_dev,
-            add_mnt,
-            add_boot: path == "/" && state.esp.is_some(),
-        }));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return Ok(state.exfat_fs.as_ref().map(|driver| DetachedReadDir {
             backend: DetachedReadDirBackend::ExFat(Arc::clone(driver)),
@@ -1720,15 +1558,6 @@ fn prepare_detached_read_dir(path: &str) -> Result<Option<DetachedReadDir>, FsEr
 
 fn execute_detached_read_dir(plan: DetachedReadDir) -> Result<Vec<DirEntry>, FsError> {
     let (inode, file_type, mut entries) = match plan.backend {
-        DetachedReadDirBackend::CoreFs(driver) => {
-            let (inode, file_type, _) = Filesystem::lookup(driver.as_ref(), &plan.path)?;
-            let entries = if file_type == FileType::Directory {
-                Filesystem::readdir(driver.as_ref(), inode)?
-            } else {
-                Vec::new()
-            };
-            (inode, file_type, entries)
-        }
         DetachedReadDirBackend::ExFat(driver) => {
             let (inode, file_type, _) = Filesystem::lookup(driver.as_ref(), &plan.path)?;
             let entries = if file_type == FileType::Directory {
@@ -1762,9 +1591,7 @@ fn prepare_detached_rename(
     match (old_sub, new_sub) {
         (Some((old_mp, old_rel, old_type)), Some((new_mp, new_rel, new_type))) => {
             if old_mp != new_mp || old_type != new_type {
-                if matches!(old_type, FsType::CoreFs | FsType::ExFat)
-                    || matches!(new_type, FsType::CoreFs | FsType::ExFat)
-                {
+                if old_type == FsType::ExFat || new_type == FsType::ExFat {
                     return Err(FsError::PermissionDenied);
                 }
                 return Ok(None);
@@ -1780,19 +1607,6 @@ fn prepare_detached_rename(
                 new_rel.as_str()
             };
             match old_type {
-                FsType::CoreFs => {
-                    let driver = state
-                        .mounted_corefs
-                        .iter()
-                        .find(|(p, _)| p == &old_mp)
-                        .map(|(_, d)| Arc::clone(d))
-                        .ok_or(FsError::NotFound)?;
-                    Ok(Some(DetachedRename {
-                        backend: DetachedRenameBackend::CoreFs(driver),
-                        old_path: String::from(old_q),
-                        new_path: String::from(new_q),
-                    }))
-                }
                 FsType::ExFat => {
                     let driver = state
                         .mounted_exfat
@@ -1810,7 +1624,7 @@ fn prepare_detached_rename(
             }
         }
         (Some((_, _, t)), None) | (None, Some((_, _, t)))
-            if matches!(t, FsType::CoreFs | FsType::ExFat) =>
+            if t == FsType::ExFat =>
         {
             Err(FsError::PermissionDenied)
         }
@@ -1818,13 +1632,6 @@ fn prepare_detached_rename(
         (None, None) => {
             if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
                 return Ok(None);
-            }
-            if state.root_fs_type == Some(FsType::CoreFs) {
-                return Ok(state.corefs_driver.as_ref().map(|driver| DetachedRename {
-                    backend: DetachedRenameBackend::CoreFs(Arc::clone(driver)),
-                    old_path: String::from(old_path),
-                    new_path: String::from(new_path),
-                }));
             }
             if state.root_fs_type == Some(FsType::ExFat) {
                 return Ok(state.exfat_fs.as_ref().map(|driver| DetachedRename {
@@ -1840,9 +1647,6 @@ fn prepare_detached_rename(
 
 fn execute_detached_rename(plan: DetachedRename) -> Result<(), FsError> {
     match plan.backend {
-        DetachedRenameBackend::CoreFs(driver) => {
-            Filesystem::rename(driver.as_ref(), &plan.old_path, &plan.new_path)
-        }
         DetachedRenameBackend::ExFat(driver) => {
             Filesystem::rename(driver.as_ref(), &plan.old_path, &plan.new_path)
         }
@@ -1856,25 +1660,6 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
         return match mnt_fs_type {
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, d)| Arc::clone(d))
-                    .ok_or(FsError::NotFound)?;
-                let rel = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                let (parent_path, name) = split_delete_parent_name(rel)?;
-                Ok(Some(DetachedMkdir {
-                    backend: DetachedMkdirBackend::CoreFs(driver),
-                    parent_path,
-                    name,
-                }))
-            }
             FsType::ExFat => {
                 let driver = state
                     .mounted_exfat
@@ -1903,13 +1688,6 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
     }
 
     let (parent_path, name) = split_delete_parent_name(path)?;
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return Ok(state.corefs_driver.as_ref().map(|driver| DetachedMkdir {
-            backend: DetachedMkdirBackend::CoreFs(Arc::clone(driver)),
-            parent_path,
-            name,
-        }));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return Ok(state.exfat_fs.as_ref().map(|driver| DetachedMkdir {
             backend: DetachedMkdirBackend::ExFat(Arc::clone(driver)),
@@ -1922,28 +1700,12 @@ fn prepare_detached_mkdir(path: &str) -> Result<Option<DetachedMkdir>, FsError> 
 
 fn execute_detached_mkdir(plan: DetachedMkdir, mode: Option<u16>) -> Result<(), FsError> {
     match plan.backend {
-        DetachedMkdirBackend::CoreFs(driver) => {
-            let (parent_inode, parent_type, _) =
-                Filesystem::lookup(driver.as_ref(), &plan.parent_path)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            Filesystem::create_with_mode(
-                driver.as_ref(),
-                parent_inode,
-                &plan.name,
-                FileType::Directory,
-                mode,
-            )?;
-            Ok(())
-        }
         DetachedMkdirBackend::ExFat(driver) => driver.mkdir_at(&plan.parent_path, &plan.name, mode),
     }
 }
 
 fn execute_detached_stat(plan: &DetachedStat<'_>) -> Result<StatResult, FsError> {
     match &plan.backend {
-        DetachedStatBackend::CoreFs(driver) => Filesystem::stat(driver.as_ref(), plan.path),
         DetachedStatBackend::ExFat(driver) => {
             let fs = driver.lock_inner();
             let entry = resolve_exfat_path(&fs, plan.path, plan.follow_last)?;
@@ -1982,15 +1744,6 @@ fn stat_plan<'a>(state: &VfsState, path: &'a str, follow_last: bool) -> Option<D
             relative_path
         };
         return match mnt_fs_type {
-            FsType::CoreFs => state
-                .mounted_corefs
-                .iter()
-                .find(|(p, _)| p == mount_path)
-                .map(|(_, driver)| DetachedStat {
-                    backend: DetachedStatBackend::CoreFs(Arc::clone(driver)),
-                    path: q,
-                    follow_last,
-                }),
             FsType::ExFat => {
                 state
                     .mounted_exfat
@@ -2033,19 +1786,6 @@ fn prepare_detached_attrs(
             String::from(relative_path)
         };
         return match mnt_fs_type {
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, driver)| Arc::clone(driver))
-                    .ok_or(FsError::NotFound)?;
-                Ok(Some(DetachedAttrs {
-                    backend: DetachedAttrsBackend::CoreFs(driver),
-                    path: q,
-                    op,
-                }))
-            }
             FsType::ExFat => {
                 let driver = state
                     .mounted_exfat
@@ -2064,13 +1804,6 @@ fn prepare_detached_attrs(
     }
 
     let q = String::from(if path.is_empty() { "/" } else { path });
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return Ok(state.corefs_driver.as_ref().map(|driver| DetachedAttrs {
-            backend: DetachedAttrsBackend::CoreFs(Arc::clone(driver)),
-            path: q,
-            op,
-        }));
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return Ok(state.exfat_fs.as_ref().map(|driver| DetachedAttrs {
             backend: DetachedAttrsBackend::ExFat(Arc::clone(driver)),
@@ -2084,14 +1817,6 @@ fn prepare_detached_attrs(
 
 fn execute_detached_attrs(plan: DetachedAttrs) -> Result<(), FsError> {
     match plan.backend {
-        DetachedAttrsBackend::CoreFs(driver) => match plan.op {
-            DetachedAttrsOp::Mode(mode) => {
-                Filesystem::set_mode_by_path(driver.as_ref(), &plan.path, mode)
-            }
-            DetachedAttrsOp::Owner { uid, gid } => {
-                Filesystem::set_owner_by_path(driver.as_ref(), &plan.path, uid, gid)
-            }
-        },
         DetachedAttrsBackend::ExFat(driver) => match plan.op {
             DetachedAttrsOp::Mode(mode) => {
                 Filesystem::set_mode_by_path(driver.as_ref(), &plan.path, mode)
@@ -2118,14 +1843,6 @@ fn prepare_detached_readlink(path: &str) -> Option<DetachedReadlink> {
             String::from(relative_path)
         };
         return match mnt_fs_type {
-            FsType::CoreFs => state
-                .mounted_corefs
-                .iter()
-                .find(|(p, _)| p == mount_path)
-                .map(|(_, driver)| DetachedReadlink {
-                    backend: DetachedReadlinkBackend::CoreFs(Arc::clone(driver)),
-                    path: q,
-                }),
             FsType::ExFat => {
                 let mount_path_owned = String::from(mount_path);
                 state
@@ -2141,12 +1858,6 @@ fn prepare_detached_readlink(path: &str) -> Option<DetachedReadlink> {
         };
     }
 
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        return state.corefs_driver.as_ref().map(|driver| DetachedReadlink {
-            backend: DetachedReadlinkBackend::CoreFs(Arc::clone(driver)),
-            path: String::from(if path.is_empty() { "/" } else { path }),
-        });
-    }
     if state.root_fs_type == Some(FsType::ExFat) {
         return state.exfat_fs.as_ref().map(|driver| DetachedReadlink {
             backend: DetachedReadlinkBackend::ExFat(Arc::clone(driver)),
@@ -2158,14 +1869,6 @@ fn prepare_detached_readlink(path: &str) -> Option<DetachedReadlink> {
 
 fn execute_detached_readlink(plan: DetachedReadlink) -> Result<String, FsError> {
     match plan.backend {
-        DetachedReadlinkBackend::CoreFs(driver) => {
-            let st = Filesystem::stat(driver.as_ref(), &plan.path)?;
-            if !st.is_symlink {
-                return Err(FsError::InvalidPath);
-            }
-            let (inode, _, _) = Filesystem::lookup(driver.as_ref(), &plan.path)?;
-            Filesystem::readlink(driver.as_ref(), inode)
-        }
         DetachedReadlinkBackend::ExFat(driver) => {
             let fs = driver.lock_inner();
             let r = resolve_exfat_path(&fs, &plan.path, false)?;
@@ -2192,9 +1895,6 @@ impl VfsState {
         if let Some(d) = self.ntfs_fs.as_ref() {
             return Some(d);
         }
-        if let Some(d) = self.corefs_driver.as_ref() {
-            return Some(d.as_ref());
-        }
         self.root_other.as_deref()
     }
 
@@ -2203,65 +1903,7 @@ impl VfsState {
         self.exfat_fs.is_some()
             || self.fat_fs.is_some()
             || self.ntfs_fs.is_some()
-            || self.corefs_driver.is_some()
             || self.root_other.is_some()
-    }
-
-    /// Find the CoreFS driver serving `mount_path`. `mount_path` must be
-    /// the *exact* mount point string (e.g. "/", "/mnt/corefs", "/System").
-    /// Returns `None` if no CoreFS is mounted at that path.
-    fn corefs_for_mount(&self, mount_path: &str) -> Option<&crate::fs::corefs::CoreFsDriver> {
-        if mount_path == "/" {
-            if self.root_fs_type == Some(FsType::CoreFs) {
-                return self.corefs_driver.as_deref();
-            }
-            return None;
-        }
-        self.mounted_corefs
-            .iter()
-            .find(|(p, _)| p == mount_path)
-            .map(|(_, d)| d.as_ref())
-    }
-
-    /// Find the CoreFS driver that serves the absolute file path `path`.
-    /// Uses sub-mount dispatch when applicable and otherwise falls back to
-    /// the CoreFS root driver. Returns `None` if no CoreFS driver owns the
-    /// path (including when the root is not CoreFS and the path lives on
-    /// another filesystem).
-    fn corefs_for_path(&self, path: &str) -> Option<&crate::fs::corefs::CoreFsDriver> {
-        if let Some((mp, _rel, t)) = path::find_submount(path, &self.mount_points) {
-            if t == FsType::CoreFs {
-                return self
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mp)
-                    .map(|(_, d)| d.as_ref());
-            }
-            return None;
-        }
-        if self.root_fs_type == Some(FsType::CoreFs) {
-            self.corefs_driver.as_deref()
-        } else {
-            None
-        }
-    }
-
-    fn corefs_handle_for_path(&self, path: &str) -> Option<Arc<crate::fs::corefs::CoreFsDriver>> {
-        if let Some((mp, _rel, t)) = path::find_submount(path, &self.mount_points) {
-            if t == FsType::CoreFs {
-                return self
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mp)
-                    .map(|(_, d)| Arc::clone(d));
-            }
-            return None;
-        }
-        if self.root_fs_type == Some(FsType::CoreFs) {
-            self.corefs_driver.as_ref().map(Arc::clone)
-        } else {
-            None
-        }
     }
 
     fn mounted_exfat_handle_for_path(&self, path: &str) -> Option<Arc<ExFatFsDriver>> {
@@ -2353,9 +1995,7 @@ pub fn init() {
         devfs: None,
         smbfs: Vec::new(),
         mounted_exfat: Vec::new(),
-        mounted_corefs: Vec::new(),
         overlay_fs: None,
-        corefs_driver: None,
         exfat_fs: None,
         fat_fs: None,
         fat_drives: Vec::new(),
@@ -2397,7 +2037,7 @@ pub fn has_root_fs() -> bool {
 // pick the new FS up automatically.  No further VFS changes required.
 
 struct RootFsProbe {
-    /// Human-readable name for diagnostics ("exFAT", "CoreFS", …).
+    /// Human-readable name for diagnostics ("exFAT", "NTFS", …).
     name: &'static str,
     /// FsType to record in the resulting `MountPoint` (drives later
     /// dispatch decisions in `find_submount` etc.).
@@ -2414,16 +2054,10 @@ struct RootFsProbe {
 }
 
 /// Registry of root-mount-capable filesystems, ordered by uniqueness
-/// of magic so the most-specific format wins.  CoreFS first
-/// (4-byte ODF magic at LBA 1), then exFAT (8-byte OEM "EXFAT   "),
+/// of magic so the most-specific format wins: exFAT (8-byte OEM "EXFAT   "),
 /// NTFS ("NTFS    "), and finally FAT (BPB heuristics — least
 /// strict, must come last).
 const ROOT_FS_PROBES: &[RootFsProbe] = &[
-    RootFsProbe {
-        name: "CoreFS",
-        fs_type: FsType::CoreFs,
-        try_mount: probe_mount_corefs,
-    },
     RootFsProbe {
         name: "exFAT",
         fs_type: FsType::ExFat,
@@ -2440,16 +2074,6 @@ const ROOT_FS_PROBES: &[RootFsProbe] = &[
         try_mount: probe_mount_fat,
     },
 ];
-
-fn probe_mount_corefs(state: &mut VfsState, dev: u32, lba: u32, sectors: u64) -> bool {
-    match crate::fs::corefs::try_mount_root_typed(dev, lba, sectors) {
-        Some(driver) => {
-            state.corefs_driver = Some(Arc::new(driver));
-            true
-        }
-        None => false,
-    }
-}
 
 fn probe_mount_exfat(state: &mut VfsState, dev: u32, lba: u32, sectors: u64) -> bool {
     match crate::fs::exfat::try_mount_root_typed(dev, lba, sectors) {
@@ -2501,7 +2125,7 @@ pub fn mount(path: &str, fs_type: FsType, device_id: u32) {
     let state = vfs.as_mut().expect("VFS not initialized");
 
     let actual_type =
-        if fs_type == FsType::Fat || fs_type == FsType::ExFat || fs_type == FsType::CoreFs {
+        if fs_type == FsType::Fat || fs_type == FsType::ExFat {
             // Generic root-FS probe loop.  Whichever probe successfully
             // constructs a driver wins — the input fs_type parameter is
             // effectively a hint and we honour what's actually on disk.
@@ -2590,69 +2214,6 @@ pub fn remove_mount(path: &str) {
     }
 }
 
-/// Mount a CoreFS volume read-only.
-///
-/// Boot-Code ruft diese Funktion auf, nachdem
-/// [`crate::fs::corefs::probe::detect`] für die Partition `true` geliefert
-/// hat. `partition_sectors` beschreibt die Länge der Partition in 512-Byte-
-/// Sektoren (aus MBR/GPT). Bei Erfolg ist der Treiber unter `path` im VFS
-/// registriert; read/write-Dispatch durch die klassischen VFS-Pfade folgt
-/// in einem separaten Schritt (aktuell exponiert der Treiber seinen Read-
-/// Pfad über [`crate::fs::corefs::CoreFsDriver`] direkt).
-pub fn mount_corefs(
-    path: &str,
-    disk_id: u8,
-    partition_lba: u32,
-    partition_sectors: u64,
-    device_id: u32,
-) -> Result<(), FsError> {
-    let adapter = crate::fs::corefs::BlockDeviceAdapter::new(
-        disk_id,
-        partition_lba,
-        partition_sectors,
-        /* read_only = */ false,
-    )
-    .map_err(|e| crate::fs::corefs::corefs_to_fs_error(&e))?;
-    let driver = crate::fs::corefs::CoreFsDriver::mount_writable(adapter)?;
-    if driver.has_hard_links() && !ofd::link_mount(path) {
-        return Err(FsError::PermissionDenied);
-    }
-    let mut vfs = vfs_lock();
-    let state = vfs.as_mut().ok_or(FsError::IoError)?;
-    if path == "/" {
-        // Root mount — populated by the generic `probe_mount_corefs` path
-        // during boot, or explicitly via root-level dispatch.
-        if state.corefs_driver.is_some() {
-            return Err(FsError::AlreadyExists);
-        }
-        state.corefs_driver = Some(Arc::new(driver));
-    } else {
-        // Sub-mount — each partition lives in its own driver slot so that
-        // statfs / read / write dispatch per mount path.
-        if state.mounted_corefs.iter().any(|(p, _)| p == path)
-            || state.mount_points.iter().any(|mp| mp.path == path)
-        {
-            return Err(FsError::AlreadyExists);
-        }
-        state
-            .mounted_corefs
-            .push((String::from(path), Arc::new(driver)));
-    }
-    state.mount_points.push(MountPoint {
-        path: String::from(path),
-        fs_type: FsType::CoreFs,
-        device_id,
-    });
-    crate::serial_verbose_println!(
-        "  Mounted CoreFS at '{}' (disk={}, lba={}, sectors={})",
-        path,
-        disk_id,
-        partition_lba,
-        partition_sectors
-    );
-    Ok(())
-}
-
 /// Mount a FUSE-Session als VFS-Dateisystem.
 ///
 /// Die eigentliche Dateisystem-Logik lebt im Userspace-Daemon, der über die
@@ -2683,28 +2244,6 @@ pub fn mount_fuse(mount_path: &str, session_id: u32) -> Result<(), FsError> {
     });
     crate::serial_verbose_println!("  Mounted FUSE session {} at '{}'", session_id, mount_path);
     Ok(())
-}
-
-/// Flush the currently-mounted CoreFS driver to disk (if any).
-///
-/// Intended as a shutdown / sync hook — persists any pending mutations
-/// collected by the in-memory [`crate::fs::corefs::CoreFsDriver`] via
-/// `save_state_native`. On read-only mounts this is a no-op.
-///
-/// Returns `Ok(false)` when no CoreFS volume is mounted.
-pub fn sync_corefs() -> Result<bool, FsError> {
-    let vfs = vfs_lock();
-    let state = vfs.as_ref().ok_or(FsError::IoError)?;
-    let mut any = false;
-    if let Some(driver) = state.corefs_driver.as_ref() {
-        driver.flush()?;
-        any = true;
-    }
-    for (_, driver) in &state.mounted_corefs {
-        driver.flush()?;
-        any = true;
-    }
-    Ok(any)
 }
 
 /// Mount the device filesystem at /dev, bridging built-in virtual devices
@@ -3072,79 +2611,6 @@ fn open_backing(
                 state.open_files[slot_id as usize] = Some(file);
                 return Ok(slot_id);
             }
-            FsType::CoreFs => {
-                let driver = state
-                    .corefs_for_mount(mount_path)
-                    .ok_or(FsError::NotFound)?;
-                let q = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                let lookup_result = Filesystem::lookup(driver, q);
-                let (inode, file_type, size) = match lookup_result {
-                    Ok(r) => {
-                        if flags.truncate && flags.write {
-                            driver.truncate_file(r.0, 0)?;
-                            (r.0, r.1, 0)
-                        } else {
-                            r
-                        }
-                    }
-                    Err(FsError::NotFound) if flags.create => {
-                        // Split into parent + name and create via driver.
-                        let rel = q.trim_end_matches('/');
-                        let (parent, name) = match rel.rfind('/') {
-                            Some(0) => ("/", &rel[1..]),
-                            Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                            None => ("/", rel),
-                        };
-                        let (parent_inode, parent_type, _) = Filesystem::lookup(driver, parent)?;
-                        if parent_type != FileType::Directory {
-                            return Err(FsError::NotADirectory);
-                        }
-                        let new_inode =
-                            Filesystem::create_with_mode(driver, parent_inode, name, FileType::Regular, mode)?;
-                        (new_inode, FileType::Regular, 0)
-                    }
-                    Err(e) => return Err(e),
-                };
-                let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
-                let position = if flags.append { size } else { 0 };
-                let file = OpenFile {
-                    dos_attrs: 0,
-                    mount_pin: None,
-                    path_retired: false,
-                    link: None,
-                    mode: 0,
-                    times: FileTimes::default(),
-                    fd: slot_id,
-                    path: String::from(path),
-                    file_type,
-                    flags,
-                    position,
-                    size,
-                    fs_id: 8, // CoreFS
-                    inode,
-                    parent_cluster: 0,
-                    refcount: 1,
-                    seek_cache_offset: 0,
-                    seek_cache_cluster: 0,
-                    entry_dirty: false,
-                    append_buffer_offset: 0,
-                    append_buffer: Vec::new(),
-                    advisory_lock: None,
-                    lock_cookie: 0,
-                    ofd_locks: Vec::new(),
-                    listing: None,
-                    #[cfg(target_arch = "x86_64")]
-                    shm: None,
-                    tmpfs: None,
-                    readahead: ReadAheadState::new(position),
-                };
-                state.open_files[slot_id as usize] = Some(file);
-                return Ok(slot_id);
-            }
             FsType::Fuse => {
                 let mount_path_owned = String::from(mount_path);
                 let rel_owned = String::from(relative_path);
@@ -3421,71 +2887,6 @@ fn open_backing(
         return Ok(slot_id);
     }
 
-    // --- CoreFS root path (Phase 6 generic dispatch) ---
-    if state.corefs_driver.is_some() {
-        let driver = state.corefs_driver.as_ref().unwrap().as_ref();
-        let q = if path.is_empty() { "/" } else { path };
-        let (inode, file_type, size) = match Filesystem::lookup(driver, q) {
-            Ok(r) => {
-                if flags.truncate && flags.write {
-                    driver.truncate_file(r.0, 0)?;
-                    (r.0, r.1, 0)
-                } else {
-                    r
-                }
-            }
-            Err(FsError::NotFound) if flags.create => {
-                let rel = q.trim_end_matches('/');
-                let (parent, name) = match rel.rfind('/') {
-                    Some(0) => ("/", &rel[1..]),
-                    Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                    None => ("/", rel),
-                };
-                let (parent_inode, parent_type, _) = Filesystem::lookup(driver, parent)?;
-                if parent_type != FileType::Directory {
-                    return Err(FsError::NotADirectory);
-                }
-                let new_inode = Filesystem::create_with_mode(driver, parent_inode, name, FileType::Regular, mode)?;
-                (new_inode, FileType::Regular, 0)
-            }
-            Err(e) => return Err(e),
-        };
-        let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
-        let position = if flags.append { size } else { 0 };
-        let file = OpenFile {
-            dos_attrs: 0,
-            mount_pin: None,
-            path_retired: false,
-            link: None,
-            mode: 0,
-            times: FileTimes::default(),
-            fd: slot_id,
-            path: String::from(path),
-            file_type,
-            flags,
-            position,
-            size,
-            fs_id: 8, // CoreFS
-            inode,
-            parent_cluster: 0,
-            refcount: 1,
-            seek_cache_offset: 0,
-            seek_cache_cluster: 0,
-            entry_dirty: false,
-            append_buffer_offset: 0,
-            append_buffer: Vec::new(),
-            advisory_lock: None,
-            lock_cookie: 0,
-            ofd_locks: Vec::new(),
-            listing: None,
-            #[cfg(target_arch = "x86_64")]
-            shm: None,
-            tmpfs: None,
-            readahead: ReadAheadState::new(position),
-        };
-        state.open_files[slot_id as usize] = Some(file);
-        return Ok(slot_id);
-    }
 
     // --- OverlayFS root (CD-ROM boot with writable RAM overlay) ---
     if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
@@ -3613,7 +3014,6 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     let mut do_writeback = false;
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut exfat_commit = false;
-    let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
     let mut fuse_release: Option<(Arc<crate::fs::fuse::FuseSession>, fuse_proto::Request)> = None;
     let mut free_after_commit = false;
     {
@@ -3650,18 +3050,6 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
                 }
                 exfat_commit = true;
                 do_writeback = durable;
-            }
-            if was_writable && fs_id == 8 {
-                if let Some(path) = state
-                    .open_files
-                    .get(slot_id as usize)
-                    .and_then(|e| e.as_ref())
-                    .map(|f| f.path.clone())
-                {
-                    if let Some(driver) = state.corefs_handle_for_path(&path) {
-                        corefs_to_flush = Some(driver);
-                    }
-                }
             }
             if fs_id == 9 {
                 // Send Release to the FUSE daemon. Failures are logged but
@@ -3705,9 +3093,6 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     // Flush write-back cache outside VFS lock (may block on disk I/O)
     if do_writeback {
         flush_blockcache_for_disks(&disks_to_flush);
-    }
-    if let Some(driver) = corefs_to_flush {
-        result = driver.flush();
     }
     result
 }
@@ -3770,7 +3155,7 @@ pub(crate) fn try_incref(slot_id: u32) -> bool {
 /// Preferred userspace copy chunk for writes into this global file slot.
 ///
 /// exFAT benefits from larger chunks because the write path can coalesce full
-/// cluster runs into fewer storage commands. CoreFS deliberately stays on the
+/// cluster runs into fewer storage commands. The others stay on the
 /// conservative syscall chunk size selected by `sys_write`.
 pub fn preferred_write_chunk(slot_id: FileDescriptor) -> usize {
     let mut vfs = vfs_lock();
@@ -3829,12 +3214,6 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                     .mounted_exfat_handle_for_path(&path)
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::ExFat(driver)
-            }
-            8 => {
-                let driver = state
-                    .corefs_handle_for_path(&path)
-                    .ok_or(FsError::IoError)?;
-                DetachedReadBackend::CoreFs(driver)
             }
             id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
             fat_drive::ID => DetachedReadBackend::Fat(fat_drive::handle(state, &path)?),
@@ -3942,7 +3321,7 @@ fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<Detached
                 (Some(read_plan), hint)
             }
         }
-        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => (None, None),
+        DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => (None, None),
     };
 
     {
@@ -4107,12 +3486,6 @@ fn prepare_detached_read_at(
                     .ok_or(FsError::IoError)?;
                 DetachedReadBackend::ExFat(driver)
             }
-            8 => {
-                let driver = state
-                    .corefs_handle_for_path(&path)
-                    .ok_or(FsError::IoError)?;
-                DetachedReadBackend::CoreFs(driver)
-            }
             id @ (esp::ID | esp::UPDATE_ID) => DetachedReadBackend::Esp(esp::handle(state, id, &path)?),
             fat_drive::ID => DetachedReadBackend::Fat(fat_drive::handle(state, &path)?),
             _ => return Ok(DetachedReadPrep::Unsupported),
@@ -4135,7 +3508,7 @@ fn prepare_detached_read_at(
             let exfat = driver.lock_inner();
             Some(exfat.get_file_read_plan_range(inode, size, offset, reserved, seek_hint))
         }
-        DetachedReadBackend::CoreFs(_) | DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => None,
+        DetachedReadBackend::Esp(_) | DetachedReadBackend::Fat(_) => None,
     };
 
     let exfat_read_hint = exfat_plan.as_ref().and_then(|plan| {
@@ -4229,9 +3602,6 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
                     return Err(FsError::BadFd);
                 }
                 fs.read_file(plan.inode, offset as u32, chunk)
-            }
-            DetachedReadBackend::CoreFs(driver) => {
-                Filesystem::read(driver.as_ref(), plan.inode, offset, chunk)
             }
             DetachedReadBackend::ExFat(driver) => {
                 Filesystem::read(driver.as_ref(), plan.inode, offset, chunk)
@@ -4345,12 +3715,6 @@ fn prepare_detached_write(
                 .mounted_exfat_handle_for_path(&path)
                 .ok_or(FsError::IoError)?;
             DetachedWriteBackend::ExFat(driver)
-        }
-        8 => {
-            let driver = state
-                .corefs_handle_for_path(&path)
-                .ok_or(FsError::IoError)?;
-            DetachedWriteBackend::CoreFs(driver)
         }
         id @ (esp::ID | esp::UPDATE_ID) => DetachedWriteBackend::Esp(esp::handle(state, id, &path)?),
         _ => return Ok(DetachedWritePrep::Unsupported),
@@ -4476,10 +3840,6 @@ fn execute_detached_write(
             let inode = driver.lock().append(rel, plan.inode, plan.position, buf)?;
             Ok(DetachedWriteResult::Esp { inode })
         }
-        DetachedWriteBackend::CoreFs(driver) => {
-            let bytes_written = Filesystem::write(driver.as_ref(), plan.inode, plan.position, buf)?;
-            Ok(DetachedWriteResult::CoreFs { bytes_written })
-        }
         DetachedWriteBackend::ExFat(driver) => {
             if plan.overwrites() {
                 // Discover just the overwritten clusters outside the global VFS
@@ -4544,32 +3904,6 @@ fn finish_detached_write(
             file.size = plan.position + plan.reserved as u64;
             file.inode = inode;
             Ok(plan.reserved)
-        }
-        DetachedWriteResult::CoreFs { bytes_written } => {
-            let unread = plan.reserved.saturating_sub(bytes_written);
-            if unread > 0 {
-                rollback_detached_write(slot_id, plan, unread);
-            }
-            {
-                let mut vfs = vfs_lock();
-                let state = vfs.as_mut().ok_or(FsError::IoError)?;
-                let file = state
-                    .open_files
-                    .get_mut(slot_id as usize)
-                    .and_then(|e| e.as_mut())
-                    .ok_or(FsError::BadFd)?;
-                if file.fs_id != plan.fs_id || file.inode != plan.inode || file.path != plan.path {
-                    return Err(FsError::BadFd);
-                }
-                let written_end = plan.position.saturating_add(bytes_written as u64);
-                file.size = core::cmp::max(file.size, core::cmp::max(plan.old_size, written_end));
-            }
-            if plan.sync_write {
-                if let DetachedWriteBackend::CoreFs(driver) = &plan.backend {
-                    driver.flush()?;
-                }
-            }
-            Ok(bytes_written)
         }
         DetachedWriteResult::ExFat(exfat_result) => {
             finish_detached_exfat_write(slot_id, plan, exfat_result)
@@ -4685,7 +4019,7 @@ fn execute_exfat_append_flush(
                 hint_cluster,
             })
         }
-        DetachedWriteBackend::CoreFs(_) | DetachedWriteBackend::Esp(_) => Err(FsError::IoError),
+        DetachedWriteBackend::Esp(_) => Err(FsError::IoError),
     }
 }
 
@@ -5066,27 +4400,6 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
         return Ok(bytes_read);
     }
 
-    // --- CoreFS file ---
-    if file.fs_id == 8 {
-        if file.position >= file.size {
-            return Ok(0);
-        }
-        let remaining = (file.size - file.position) as usize;
-        let to_read = buf.len().min(remaining);
-        let file_inode = file.inode;
-        let file_position = file.position;
-        let file_path = file.path.clone();
-        let driver = state.corefs_for_path(&file_path).ok_or(FsError::IoError)?;
-        let bytes_read = Filesystem::read(driver, file_inode, file_position, &mut buf[..to_read])?;
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        file.position += bytes_read as u64;
-        return Ok(bytes_read);
-    }
-
     // --- FUSE file ---
     if file.fs_id == 9 {
         if file.position >= file.size {
@@ -5208,7 +4521,7 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
     let vfs = positional_read_lock(slot_id)?;
     // Executable images on live installer media are pinned by a VFS
     // handle and loaded with positional I/O. ISO9660 and its writable
-    // overlay do not produce detached exFAT/CoreFS read plans. Use their
+    // overlay do not produce detached exFAT read plans. Use their
     // normal read dispatch under the VFS lock without moving f_pos.
     {
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -5565,46 +4878,6 @@ fn write_locked(
         return Ok(buf.len());
     }
 
-    // --- CoreFS file ---
-    if file.fs_id == 8 {
-        let file_inode = file.inode;
-        let file_position = file.position;
-        let sync_write = file.flags.sync;
-        let file_path = file.path.clone();
-        let driver = state.corefs_for_path(&file_path).ok_or(FsError::IoError)?;
-        let bytes_written = Filesystem::write(driver, file_inode, file_position, buf)?;
-        // Re-query the driver for the updated size — the write may have
-        // extended the file beyond its previous end.
-        let new_size = {
-            let mount_rel = find_submount(&file_path, &state.mount_points)
-                .map(|(_, rel, _)| String::from(rel))
-                .unwrap_or_else(|| String::from("/"));
-            let driver = state.corefs_for_path(&file_path).ok_or(FsError::IoError)?;
-            let prev_size = state
-                .open_files
-                .get(slot_id as usize)
-                .and_then(|e| e.as_ref())
-                .map(|f| f.size)
-                .unwrap_or(0);
-            Filesystem::lookup(driver, &mount_rel)
-                .map(|(_, _, s)| s)
-                .unwrap_or(prev_size)
-        };
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        file.position += bytes_written as u64;
-        file.size = core::cmp::max(new_size, file.position);
-        file.readahead.reset(file.position);
-        if sync_write {
-            let driver = state.corefs_for_path(&file_path).ok_or(FsError::IoError)?;
-            driver.flush()?;
-        }
-        return Ok(bytes_written);
-    }
-
     // --- FUSE file ---
     if file.fs_id == 9 {
         let (sid, session) = fuse_session_of(file)?;
@@ -5840,21 +5113,6 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 }
                 return smb.read_dir(inode);
             }
-            FsType::CoreFs => {
-                let driver = state
-                    .corefs_for_mount(mount_path)
-                    .ok_or(FsError::NotFound)?;
-                let q = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                let (inode, file_type, _size) = Filesystem::lookup(driver, q)?;
-                if file_type != FileType::Directory {
-                    return Err(FsError::NotADirectory);
-                }
-                return Filesystem::readdir(driver, inode);
-            }
             FsType::Fuse => {
                 let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
                 let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -5938,20 +5196,6 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
         return Ok(entries);
     }
 
-    // --- CoreFS root path (Phase 6 generic dispatch) ---
-    if let Some(driver) = state.corefs_driver.as_ref() {
-        let driver = driver.as_ref();
-        let q = if path.is_empty() { "/" } else { path };
-        let (inode, file_type, _size) = Filesystem::lookup(driver, q)?;
-        if file_type != FileType::Directory {
-            return Err(FsError::NotADirectory);
-        }
-        let mut entries = Filesystem::readdir(driver, inode)?;
-        if path == "/" {
-            add_virtual_root_entries(state, &mut entries);
-        }
-        return Ok(entries);
-    }
 
     // --- OverlayFS root (CD-ROM boot with writable RAM overlay) ---
     if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
@@ -6072,11 +5316,6 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
         Fat(FileReadPlan),
         ExFat(ExFatReadPlan),
         Ntfs(NtfsReadPlan),
-        CoreFs {
-            driver: Arc<crate::fs::corefs::CoreFsDriver>,
-            inode: u32,
-            size: u64,
-        },
     }
 
     // Device files are streaming — can't read to vec
@@ -6174,18 +5413,6 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
                 return Err(FsError::IsADirectory);
             }
             ReadPlan::Fat(fat.get_file_read_plan(cluster, size))
-        } else if let Some(driver) = state.corefs_driver.as_ref() {
-            let driver = Arc::clone(driver);
-            let q = if path.is_empty() { "/" } else { path };
-            let (inode, file_type, size) = Filesystem::lookup(driver.as_ref(), q)?;
-            if file_type == FileType::Directory {
-                return Err(FsError::IsADirectory);
-            }
-            ReadPlan::CoreFs {
-                driver,
-                inode,
-                size,
-            }
         } else if let Some(ref iso) = state.iso9660_fs {
             return iso.read_file_to_vec(path);
         } else {
@@ -6198,16 +5425,6 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
         ReadPlan::Fat(p) => p.execute(),
         ReadPlan::ExFat(p) => p.execute(),
         ReadPlan::Ntfs(p) => p.execute(),
-        ReadPlan::CoreFs {
-            driver,
-            inode,
-            size,
-        } => {
-            let mut buf = alloc::vec![0u8; size as usize];
-            let n = Filesystem::read(driver.as_ref(), inode, 0, &mut buf)?;
-            buf.truncate(n);
-            Ok(buf)
-        }
     };
     result
 }
@@ -6253,33 +5470,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    // --- Mount point path (SMB / CoreFS delete) ---
+    // --- Mount point path (SMB / FUSE delete) ---
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let rel = rel.trim_end_matches('/');
-            let (parent, name) = match rel.rfind('/') {
-                Some(0) => ("/", &rel[1..]),
-                Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                None => ("/", rel),
-            };
-            if name.is_empty() {
-                return Err(FsError::InvalidPath);
-            }
-            let (parent_inode, parent_type, _) = Filesystem::lookup(driver, parent)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            return Filesystem::delete(driver, parent_inode, name);
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -6386,50 +5579,6 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    // CoreFS rename/move — currently supported only when source and target
-    // live on the same CoreFS mount.
-    let corefs_old = find_submount(old_path, &state.mount_points)
-        .filter(|(_, _, t)| *t == FsType::CoreFs)
-        .map(|(mp, rel, _)| (String::from(mp), String::from(rel)));
-    let corefs_new = find_submount(new_path, &state.mount_points)
-        .filter(|(_, _, t)| *t == FsType::CoreFs)
-        .map(|(mp, rel, _)| (String::from(mp), String::from(rel)));
-    match (corefs_old, corefs_new) {
-        (Some((mp_old, rel_old)), Some((mp_new, rel_new))) if mp_old == mp_new => {
-            let driver = state.corefs_for_mount(&mp_old).ok_or(FsError::NotFound)?;
-            fn split_rel(rel: &str) -> Result<(String, String), FsError> {
-                let rel_owned: String = if rel.is_empty() {
-                    String::from("/")
-                } else {
-                    String::from(rel)
-                };
-                let trimmed = rel_owned.trim_end_matches('/');
-                let (p, n): (String, String) = match trimmed.rfind('/') {
-                    Some(0) => (String::from("/"), String::from(&trimmed[1..])),
-                    Some(pos) => (
-                        String::from(&trimmed[..pos]),
-                        String::from(&trimmed[pos + 1..]),
-                    ),
-                    None => (String::from("/"), String::from(trimmed)),
-                };
-                if n.is_empty() {
-                    return Err(FsError::InvalidPath);
-                }
-                Ok((p, n))
-            }
-            let (op, on) = split_rel(&rel_old)?;
-            let (np, nn) = split_rel(&rel_new)?;
-            let (old_parent_ino, _, _) = Filesystem::lookup(driver, &op)?;
-            let (new_parent_ino, _, _) = Filesystem::lookup(driver, &np)?;
-            driver.rename_entry(old_parent_ino, &on, new_parent_ino, &nn)?;
-            drop(vfs);
-            retarget_open_exfat_paths_after_rename(old_path, new_path);
-            return Ok(());
-        }
-        (Some(_), Some(_)) => return Err(FsError::PermissionDenied), // cross-mount
-        (Some(_), None) | (None, Some(_)) => return Err(FsError::PermissionDenied),
-        _ => {}
-    }
 
     // --- FUSE rename (same-mount only) -----------------------------------
     let fuse_old = find_submount(old_path, &state.mount_points)
@@ -6521,31 +5670,6 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     // --- Mount point path (e.g. /mnt/target/...) ---
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let rel = rel.trim_end_matches('/');
-            let (parent, name) = match rel.rfind('/') {
-                Some(0) => ("/", &rel[1..]),
-                Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                None => ("/", rel),
-            };
-            if name.is_empty() {
-                return Err(FsError::InvalidPath);
-            }
-            let (parent_inode, parent_type, _) = Filesystem::lookup(driver, parent)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            Filesystem::create_with_mode(driver, parent_inode, name, FileType::Directory, mode)?;
-            return Ok(());
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -6585,7 +5709,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
 
     // --- Generic root-FS dispatch via Filesystem trait (Phase 6 Step 6).
     //
-    // Previously this had per-FS branches for CoreFS / exFAT / FAT; the
+    // Previously this had per-FS branches for exFAT / FAT; the
     // exFAT branch followed intermediate symlinks in the parent via
     // `resolve_exfat_path`, the others did not.  Trait lookup is a plain
     // path walk for all four root FSes — mkdir through a symlinked
@@ -6809,22 +5933,6 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                 let (_inode, file_type, size) = smb.lookup(relative_path)?;
                 return Ok(default_stat(file_type, size, false));
             }
-            FsType::CoreFs => {
-                let driver = state
-                    .corefs_for_mount(mount_path)
-                    .ok_or(FsError::NotFound)?;
-                // Rewrite relative_path so that the CoreFsDriver's internal
-                // path layout ("/foo/bar") matches — CoreFS stores everything
-                // under "/", so the relative-to-mount path already starts
-                // with '/'. If the caller asked for the mount root itself,
-                // map to "/".
-                let q = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                return Filesystem::stat(driver, q);
-            }
             FsType::Fuse => {
                 let session_id = state
                     .mount_points
@@ -6899,12 +6007,6 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
         });
     }
 
-    // --- CoreFS root path (Phase 6 generic dispatch) ---
-    if let Some(driver) = state.corefs_driver.as_ref() {
-        let driver = driver.as_ref();
-        let q = if path.is_empty() { "/" } else { path };
-        return Filesystem::stat(driver, q);
-    }
 
     // --- OverlayFS root (CD-ROM boot with writable RAM overlay) ---
     if state.overlay_fs.is_some() && state.iso9660_fs.is_some() {
@@ -7258,21 +6360,6 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     // Mounted filesystems with driver-specific resize support.
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let (inode, ft, _sz) = Filesystem::lookup(driver, rel)?;
-            if ft == FileType::Directory {
-                return Err(FsError::IsADirectory);
-            }
-            return driver.truncate_file(inode, new_size);
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -7435,7 +6522,7 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 ///
 /// `mount_path`: where to mount (e.g. "/mnt/cdrom0")
 /// `device`: device ID ("3"), device path ("/dev/sda1"), or "//ip/share" (SMB)
-/// `fs_type_id`: 0=FAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=CoreFS, 7=exFAT
+/// `fs_type_id`: 0=FAT, 1=ISO9660, 4=NTFS, 5=SMB, 7=exFAT
 ///
 /// Returns Ok(()) on success.
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
@@ -7495,7 +6582,7 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
                 .ok_or(FsError::PermissionDenied)?;
             let dev_id = bdev.id;
             if state.mount_points.iter().any(|mp| {
-                matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
+                mp.fs_type == FsType::ExFat
                     && if mp.path == "/" {
                         root_blockdev_id() == Some(dev_id)
                     } else {
@@ -7601,59 +6688,6 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
             crate::serial_verbose_println!("  Mounted SMB at '{}'", mount_path);
             Ok(())
         }
-        6 => {
-            // CoreFS mount by device ID ("3") or device path ("/dev/sda1")
-            let bdev = resolve_mount_device(device)?;
-            #[cfg(target_arch = "x86_64")]
-            let _guard = crate::drivers::storage::blockdev::try_change(bdev.disk_id)
-                .ok_or(FsError::PermissionDenied)?;
-            let dev_id = bdev.id;
-            if state.mount_points.iter().any(|mp| {
-                matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs)
-                    && if mp.path == "/" {
-                        root_blockdev_id() == Some(dev_id)
-                    } else {
-                        mp.device_id == dev_id as u32
-                    }
-            }) {
-                return Err(FsError::AlreadyExists);
-            }
-            // Partition-only: whole-disk devices cannot be CoreFS-mounted
-            if bdev.partition.is_none() {
-                crate::serial_verbose_println!(
-                    "  mount_fs: device {} is a whole disk, not a partition",
-                    dev_id
-                );
-                return Err(FsError::InvalidPath);
-            }
-            let start_lba = u32::try_from(bdev.start_lba).map_err(|_| FsError::IoError)?;
-            let size_sectors = bdev.size_sectors;
-            // Probe for CoreFS superblock magic
-            if !crate::fs::corefs::detect(bdev.disk_id, start_lba) {
-                crate::serial_verbose_println!(
-                    "  mount_fs: device {} (disk={} lba={}) has no CoreFS signature",
-                    dev_id,
-                    bdev.disk_id,
-                    start_lba
-                );
-                return Err(FsError::InvalidPath);
-            }
-            // Reject duplicate mount at the same path; multiple CoreFS
-            // partitions at distinct paths are allowed (mounted_corefs Vec).
-            if state.mount_points.iter().any(|mp| mp.path == mount_path) {
-                crate::serial_verbose_println!("  mount_fs: already mounted at '{}'", mount_path);
-                return Err(FsError::AlreadyExists);
-            }
-            // Drop VFS lock — mount_corefs acquires it internally
-            drop(vfs);
-            mount_corefs(
-                mount_path,
-                bdev.disk_id,
-                start_lba,
-                size_sectors,
-                dev_id as u32,
-            )
-        }
         _ => Err(FsError::InvalidPath),
     }
 }
@@ -7679,7 +6713,6 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
     let writer = slot_writer(slot_id)?;
     flush_exfat_append_locked(slot_id, &writer)?;
     let mut exfat_commit = false;
-    let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
     {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7694,13 +6727,6 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
             3 | 6 => {
                 exfat_commit = true;
             }
-            8 => {
-                corefs_to_flush = Some(
-                    state
-                        .corefs_handle_for_path(&file.path)
-                        .ok_or(FsError::IoError)?,
-                );
-            }
             esp::ID | esp::UPDATE_ID => {
                 let volume = esp::handle(state, file.fs_id, &file.path)?;
                 drop(vfs);
@@ -7714,9 +6740,6 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
     if exfat_commit {
         return sync_exfat_commit(slot_id);
     }
-    if let Some(driver) = corefs_to_flush {
-        driver.flush()?;
-    }
     crate::drivers::storage::flush();
     Ok(())
 }
@@ -7725,7 +6748,6 @@ fn sync_all_inner(flush_hardware: bool) {
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut pending_slots = Vec::new();
     let mut exfat_drivers: Vec<Arc<ExFatFsDriver>> = Vec::new();
-    let mut corefs_drivers: Vec<Arc<crate::fs::corefs::CoreFsDriver>> = Vec::new();
     {
         let mut vfs = vfs_lock();
         let Some(state) = vfs.as_mut() else {
@@ -7745,12 +6767,6 @@ fn sync_all_inner(flush_hardware: bool) {
         }
         for (_path, exfat) in &state.mounted_exfat {
             exfat_drivers.push(Arc::clone(exfat));
-        }
-        if let Some(driver) = state.corefs_driver.as_ref() {
-            corefs_drivers.push(Arc::clone(driver));
-        }
-        for (_, driver) in &state.mounted_corefs {
-            corefs_drivers.push(Arc::clone(driver));
         }
     }
 
@@ -7783,9 +6799,6 @@ fn sync_all_inner(flush_hardware: bool) {
         let mut exfat = driver.lock_inner();
         let _ = exfat.flush_metadata();
         queue_disk_flush(&mut disks_to_flush, exfat.device_id as u8);
-    }
-    for driver in corefs_drivers {
-        let _ = driver.flush();
     }
     // Flush write-back block cache to disk (coalesced writes)
     flush_blockcache_for_disks(&disks_to_flush);
@@ -7868,12 +6881,12 @@ fn on_volume(path: &str, mount: &str) -> bool {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>> {
     let belongs = |mp: &MountPoint| {
-        matches!(mp.fs_type, FsType::ExFat | FsType::CoreFs | FsType::Fat)
+        matches!(mp.fs_type, FsType::ExFat | FsType::Fat)
             && ids.contains(&mp.device_id)
             && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
     };
     mapped::sweep();
-    let (paths, exfat, corefs) = {
+    let (paths, exfat) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref()?;
         let paths: Vec<_> = state
@@ -7892,20 +6905,11 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
             .filter(|(p, _)| within(p))
             .map(|(_, driver)| Arc::clone(driver))
             .collect();
-        let corefs: Vec<_> = state
-            .mounted_corefs
-            .iter()
-            .filter(|(p, _)| within(p))
-            .map(|(_, driver)| Arc::clone(driver))
-            .collect();
-        (paths, exfat, corefs)
+        (paths, exfat)
     };
     if !gone {
         for driver in &exfat {
             driver.lock_inner().flush_metadata().ok()?;
-        }
-        for driver in &corefs {
-            driver.flush().ok()?;
         }
         if !crate::fs::blockcache::writeback_flush_checked(disk).1
             || !crate::drivers::storage::flush_disk_checked(disk)
@@ -7945,9 +6949,6 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
     fat_drive::forget(state, |p| paths.iter().any(|(path, _)| p == path));
     state
         .mounted_exfat
-        .retain(|(p, _)| !paths.iter().any(|(path, _)| p == path));
-    state
-        .mounted_corefs
         .retain(|(p, _)| !paths.iter().any(|(path, _)| p == path));
     Some(paths.into_iter().map(|(_, id)| id).collect())
 }
@@ -8038,25 +7039,6 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
             }
         }
 
-        // If it was CoreFS, flush pending writes and drop the driver.
-        // Sub-mounts live in `mounted_corefs`; only the root mount ("/")
-        // uses the typed `corefs_driver` slot.
-        if mp.fs_type == FsType::CoreFs {
-            if let Some(idx) = state
-                .mounted_corefs
-                .iter()
-                .position(|(p, _)| p == mount_path)
-            {
-                let (_, driver) = state.mounted_corefs.remove(idx);
-                let _ = driver.flush();
-                crate::serial_verbose_println!("  Unmounted CoreFS '{}'", mount_path);
-            } else if mount_path == "/" {
-                if let Some(driver) = state.corefs_driver.take() {
-                    let _ = driver.flush();
-                    crate::serial_verbose_println!("  Unmounted CoreFS '/'");
-                }
-            }
-        }
 
         // If it was SMB, remove and disconnect the SmbFs instance
         if mp.fs_type == FsType::Smb {
@@ -8101,7 +7083,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    // CoreFS symlinks via driver.
+    // Symlinks via driver.
     if let Some((mount_path, relative_path, mnt_fs_type)) =
         find_submount(link_path, &state.mount_points)
     {
@@ -8133,31 +7115,6 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
             exfat.create_symlink(parent_cluster, name, target)?;
             return Ok(());
         }
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let rel = rel.trim_end_matches('/');
-            let (parent, name) = match rel.rfind('/') {
-                Some(0) => ("/", &rel[1..]),
-                Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                None => ("/", rel),
-            };
-            if name.is_empty() {
-                return Err(FsError::InvalidPath);
-            }
-            let (parent_inode, parent_type, _) = Filesystem::lookup(driver, parent)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            driver.create_symlink(parent_inode, name, target)?;
-            return Ok(());
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -8178,7 +7135,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
 
     // --- Generic root-FS dispatch (Phase 6 Step 6).  FAT/NTFS inherit
     // the trait default `NotSupported` since they have no symlink
-    // support; ExFat and CoreFS override with actual implementations.
+    // support; ExFat overrides it.
     state
         .root_fs()
         .ok_or(FsError::PermissionDenied)?
@@ -8215,19 +7172,6 @@ fn prepare_detached_symlink(
                     target: String::from(target),
                 }))
             }
-            FsType::CoreFs => {
-                let driver = state
-                    .mounted_corefs
-                    .iter()
-                    .find(|(p, _)| p == mount_path)
-                    .map(|(_, fs)| Arc::clone(fs))
-                    .ok_or(FsError::NotFound)?;
-                Ok(Some(DetachedSymlink {
-                    backend: DetachedSymlinkBackend::CoreFs(driver),
-                    path,
-                    target: String::from(target),
-                }))
-            }
             _ => Ok(None),
         };
     }
@@ -8240,18 +7184,6 @@ fn prepare_detached_symlink(
             .ok_or(FsError::IoError)?;
         return Ok(Some(DetachedSymlink {
             backend: DetachedSymlinkBackend::ExFat(driver),
-            path: String::from(link_path),
-            target: String::from(target),
-        }));
-    }
-    if state.root_fs_type == Some(FsType::CoreFs) {
-        let driver = state
-            .corefs_driver
-            .as_ref()
-            .map(Arc::clone)
-            .ok_or(FsError::IoError)?;
-        return Ok(Some(DetachedSymlink {
-            backend: DetachedSymlinkBackend::CoreFs(driver),
             path: String::from(link_path),
             target: String::from(target),
         }));
@@ -8277,15 +7209,6 @@ fn execute_detached_symlink(plan: &DetachedSymlink) -> Result<(), FsError> {
             let pr = path::write_parent(&exfat, parent, name)?;
             let parent_cluster = exfat.folder_for_new(&pr, name)?;
             exfat.create_symlink(parent_cluster, name, &plan.target)
-        }
-        DetachedSymlinkBackend::CoreFs(driver) => {
-            let (parent_inode, parent_type, _) = Filesystem::lookup(driver.as_ref(), parent)?;
-            if parent_type != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            driver
-                .create_symlink(parent_inode, name, &plan.target)
-                .map(|_| ())
         }
     }
 }
@@ -8329,22 +7252,6 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
                 }
                 return exfat.readlink(r.inode, r.size);
             }
-            FsType::CoreFs => {
-                let driver = state
-                    .corefs_for_mount(mount_path)
-                    .ok_or(FsError::NotFound)?;
-                let rel = if relative_path.is_empty() {
-                    "/"
-                } else {
-                    relative_path
-                };
-                let st = Filesystem::stat(driver, rel)?;
-                if !st.is_symlink {
-                    return Err(FsError::InvalidPath);
-                }
-                let (inode, _, _) = Filesystem::lookup(driver, rel)?;
-                return Filesystem::readlink(driver, inode);
-            }
             FsType::Fuse => {
                 let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
                 let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -8373,15 +7280,6 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
         }
         return exfat.readlink(r.inode, r.size);
     }
-    if let Some(driver) = state.corefs_driver.as_ref() {
-        let driver = driver.as_ref();
-        let st = Filesystem::stat(driver, path)?;
-        if !st.is_symlink {
-            return Err(FsError::InvalidPath);
-        }
-        let (inode, _, _) = Filesystem::lookup(driver, path)?;
-        return Filesystem::readlink(driver, inode);
-    }
     Err(FsError::PermissionDenied)
 }
 
@@ -8400,11 +7298,9 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
 
     // --- Generic root-FS dispatch via Filesystem::stat (Phase 6 Step 6).
     //
-    // Previously: exFAT used its inherent `get_permissions(path)`, CoreFS
-    // used `Filesystem::stat(path)`, FAT/NTFS fell through to defaults.
-    // All three now derive from `stat(path)`, which carries uid/gid/mode
-    // when the driver populates them (ExFat: dirent, CoreFS: inode
-    // metadata; FAT/NTFS return the trait's `0o777` default).
+    // Previously: exFAT used its inherent `get_permissions(path)`,
+    // FAT/NTFS fell through to defaults. All now derive from `stat(path)`, which carries uid/gid/mode
+    // when the driver populates them (ExFat: dirent; FAT/NTFS return the trait's `0o777` default).
     if let Some(plan) = prepare_detached_stat(path, true) {
         match execute_detached_stat(&plan) {
             Ok(st) => return Ok((st.uid, st.gid, st.mode)),
@@ -8541,18 +7437,6 @@ fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
 
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let (inode, _, _) = Filesystem::lookup(driver, rel)?;
-            return driver.set_mode(inode, mode as u32);
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -8606,18 +7490,6 @@ fn set_stored_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
 
     if let Some((mount_path, relative_path, mnt_fs_type)) = find_submount(path, &state.mount_points)
     {
-        if mnt_fs_type == FsType::CoreFs {
-            let driver = state
-                .corefs_for_mount(mount_path)
-                .ok_or(FsError::NotFound)?;
-            let rel = if relative_path.is_empty() {
-                "/"
-            } else {
-                relative_path
-            };
-            let (inode, _, _) = Filesystem::lookup(driver, rel)?;
-            return driver.set_owner(inode, uid as u32, gid as u32);
-        }
         if mnt_fs_type == FsType::Fuse {
             let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
             let session = crate::fs::fuse::session(session_id).ok_or(FsError::NotFound)?;
@@ -8677,7 +7549,6 @@ pub fn allocation_geometry(path: &str) -> Option<(u32, u32)> {
             Some((sector, sector * fat.sectors_per_cluster as u32))
         }
         FsType::Iso9660 => Some((2048, 2048)),
-        FsType::CoreFs => Some((512, corefs_core::storage::ondisk::layout::BLOCK_SIZE as u32)),
         _ => None,
     }
 }
@@ -8687,7 +7558,7 @@ pub fn allocation_geometry(path: &str) -> Option<(u32, u32)> {
 ///
 /// Lock discipline: the global VFS lock is only held to *collect* per-mount
 /// sources (cheap field reads and Arc clones). Anything that can block —
-/// CoreFS internals, FUSE round-trips to userspace — runs after the guard is
+/// FUSE round-trips to userspace — runs after the guard is
 /// dropped. exFAT answers from a lock-free snapshot: waiting on its inner
 /// lock here used to stall the entire VFS for the duration of concurrent
 /// write I/O (Surf asset bursts → multi-hundred-ms "VFS lock held").
@@ -8705,7 +7576,6 @@ pub fn statfs(path: &str) -> Option<StatFs> {
     }
     enum StatfsSource {
         Ready(StatFs),
-        CoreFs(alloc::sync::Arc<crate::fs::corefs::CoreFsDriver>),
         Fuse(alloc::sync::Arc<crate::fs::fuse::FuseSession>),
     }
 
@@ -8769,22 +7639,6 @@ pub fn statfs(path: &str) -> Option<StatFs> {
                 }),
                 FsType::Smb => state.smbfs.iter().find(|(mount,smb)|mount==path && smb.visible_to(crate::task::scheduler::current_thread_uid())).and_then(|(_,smb)|smb.cached_volume_stats()).map(|(total,free)|StatfsSource::Ready(StatFs{total_bytes:total,free_bytes:free,used_bytes:total.saturating_sub(free)})),
                 FsType::DevFs | FsType::Overlay => None,
-                FsType::CoreFs => {
-                    let drv = if path == "/" {
-                        if state.root_fs_type == Some(FsType::CoreFs) {
-                            state.corefs_driver.clone()
-                        } else {
-                            None
-                        }
-                    } else {
-                        state
-                            .mounted_corefs
-                            .iter()
-                            .find(|(mnt_path, _)| mnt_path == path)
-                            .map(|(_, drv)| drv.clone())
-                    };
-                    drv.map(StatfsSource::CoreFs)
-                }
                 FsType::Fuse => fuse_session_id_for(state, mp.path.as_str())
                     .and_then(crate::fs::fuse::session)
                     .map(StatfsSource::Fuse),
@@ -8798,13 +7652,6 @@ pub fn statfs(path: &str) -> Option<StatFs> {
     for source in sources {
         let result = match source {
             StatfsSource::Ready(stats) => Some(stats),
-            StatfsSource::CoreFs(driver) => {
-                driver.statfs().ok().map(|(total, used, free)| StatFs {
-                    total_bytes: total,
-                    used_bytes: used,
-                    free_bytes: free,
-                })
-            }
             StatfsSource::Fuse(session) => {
                 let req = fuse_proto::Request::Statfs;
                 crate::fs::fuse::fuse_call(&session, &req)
@@ -8842,7 +7689,7 @@ pub fn statfs(path: &str) -> Option<StatFs> {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn mounted(ids: &[u32]) -> bool {
     vfs_lock().as_ref().is_some_and(|s| s.mount_points.iter().any(|m| {
-        matches!(m.fs_type, FsType::ExFat | FsType::CoreFs | FsType::Fat | FsType::Ntfs | FsType::Iso9660)
+        matches!(m.fs_type, FsType::ExFat | FsType::Fat | FsType::Ntfs | FsType::Iso9660)
             && ids.contains(&m.device_id)
     }))
 }
@@ -8866,7 +7713,6 @@ pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
                     FsType::DevFs => "devfs",
                     FsType::Smb => "smb",
                     FsType::Overlay => "overlay",
-                    FsType::CoreFs => "corefs",
                     FsType::Fuse => "fuse",
                 };
                 let dev = if mp.fs_type == FsType::Iso9660 {
@@ -8889,7 +7735,6 @@ pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
 // FUSE dispatch helpers
 // ---------------------------------------------------------------------------
 
-use corefs_fuse_proto as fuse_proto;
 
 /// Findet die Session-ID (device_id) eines FUSE-Mounts am gegebenen mount_path.
 fn fuse_session_id_for(state: &VfsState, mount_path: &str) -> Option<u32> {

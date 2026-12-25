@@ -16,14 +16,13 @@ fn main() -> u32 {
     }
 
     let Some(fs_type) = fs_type_arg(&argv) else {
-        println!("fsck: filesystem type required; use -t exfat or -t corefs");
+        println!("fsck: filesystem type required; use -t exfat");
         usage();
         return 1;
     };
 
     let target = match fs_type.as_str() {
         "exfat" | "fat" | "vfat" => "/System/sbin/fsck.exfat",
-        "corefs" => "/System/sbin/fsck.corefs",
         other => {
             println!("fsck: unsupported filesystem type '{}'", other);
             usage();
@@ -45,10 +44,9 @@ fn main() -> u32 {
 
 fn usage() {
     println!("Usage: fsck -t TYPE [checker options]");
-    println!("Types: exfat, corefs");
+    println!("Types: exfat");
     println!("Examples:");
     println!("  fsck -t exfat sda2");
-    println!("  fsck -t corefs --device 2 --capacity 1073741824");
 }
 
 fn has_help(argv: &[String]) -> bool {
@@ -68,7 +66,7 @@ fn fs_type_arg(argv: &[String]) -> Option<String> {
             }
             arg if arg.starts_with("--type=") => return Some(String::from(&arg[7..])),
             arg if arg.starts_with("--fstype=") => return Some(String::from(&arg[9..])),
-            "exfat" | "fat" | "vfat" | "corefs" => return Some(argv[i].clone()),
+            "exfat" | "fat" | "vfat" => return Some(argv[i].clone()),
             _ => {}
         }
         i += 1;
@@ -89,7 +87,7 @@ fn forward_args(argv: &[String]) -> String {
             i += 1;
             continue;
         }
-        if arg == "exfat" || arg == "fat" || arg == "vfat" || arg == "corefs" {
+        if arg == "exfat" || arg == "fat" || arg == "vfat" {
             i += 1;
             continue;
         }

@@ -33,58 +33,6 @@ pub(crate) enum Op {
     Unlock,
 }
 
-/// Restrict this extension to an isolated, unprotected mount. Neither a
-/// rename nor moving a parent directory can cross the mount boundary.
-pub(super) fn link_mount(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("/System/var/wxe/drive_c/") else { return false; };
-    rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
-        && !rest.split('/').next().unwrap_or("").eq_ignore_ascii_case("Windows")
-}
-
-/// Link two names only within a single native inode namespace. No VFS
-/// lock is held while locking the driver or committing its journal.
-pub(crate) fn hard_link(source: &str, target: &str) -> Result<(), FsError> {
-    if !matches!(tmpfs::route(source), tmpfs::Route::Native)
-        || !matches!(tmpfs::route(target), tmpfs::Route::Native)
-    {
-        return Err(FsError::NotSupported);
-    }
-    let mount = {
-        let vfs = vfs_lock();
-        let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        let safe = find_submount(source, &state.mount_points)
-            .is_some_and(|(path, _, kind)| kind == FsType::CoreFs && link_mount(path));
-        if !safe {
-            return Err(FsError::NotSupported);
-        }
-        state.corefs_handle_for_path(source).ok_or(FsError::NotSupported)?
-    };
-    // A grant for protected runtime files must not outlive the operation
-    // through an alias in an unrestricted directory.
-    if protected::scope(source).is_some() || protected::scope(target).is_some() {
-        return Err(FsError::PermissionDenied);
-    }
-    let _change = file_bind::changing(target, None)?;
-    let plan = prepare_detached_rename(source, target)?.ok_or(FsError::NotSupported)?;
-    let DetachedRenameBackend::CoreFs(driver) = plan.backend else {
-        return Err(FsError::NotSupported);
-    };
-    if !Arc::ptr_eq(&mount, &driver) { return Err(FsError::Busy); }
-    driver.hard_link(&plan.old_path, &plan.new_path)
-}
-
-pub(crate) fn corefs_details(slot: FileDescriptor) -> Option<(u32, u32, u64, u64, u32, bool)> {
-    let (driver, id) = {
-        let vfs = vfs_lock();
-        let state = vfs.as_ref()?;
-        let file = state.open_files.get(slot as usize)?.as_ref()?;
-        if file.fs_id != 8 { return None; }
-        (state.corefs_handle_for_path(&file.path)?, file.inode)
-    };
-    let (serial, size, allocated, links, directory) = driver.file_details(id)?;
-    Some((serial, id, size, allocated, links, directory))
-}
-
 /// Use the same serial as open-file identity. Release the VFS lock before
 /// reading the optional volume label from the root directory.
 pub(crate) fn exfat_volume(root: &str, with_label: bool) -> Result<(u32, Vec<u16>), FsError> {

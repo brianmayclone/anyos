@@ -7,7 +7,7 @@
 //! 2. Alle weiteren Aufrufe rechnen die vergangene Zeit seit dem RTC-Sample
 //!    per `pit::elapsed_ns()` aus — ohne erneuten CMOS-Poll.
 //!
-//! Alle Subsysteme (CoreFS, Logging, …) sollen diese API nutzen statt eigene
+//! Alle Subsysteme (Logging, …) sollen diese API nutzen statt eigene
 //! RTC-Initialisierung zu duplizieren.
 
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};

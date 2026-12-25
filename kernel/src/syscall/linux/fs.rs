@@ -2360,7 +2360,7 @@ fn linux_statfs_translated(path: &str, buf_ptr: u64) -> u64 {
         "iso9660" => 0x9660,
         "ntfs" => 0x5346_544e,
         "fuse" => 0x6573_5546,
-        _ => 0, // No matching Linux magic, e.g. native CoreFS.
+        _ => 0, // No matching Linux magic.
     };
     write_statfs_info(buf_ptr, magic, device, stats.total_bytes, stats.free_bytes, None, mounts::disk_flags(path))
 }

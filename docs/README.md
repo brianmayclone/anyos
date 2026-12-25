@@ -27,8 +27,7 @@
 common problems. This is the short version.
 
 Use an x86-64 Linux host. The setup script checks the required packages, the
-pinned Rust nightly and [CoreFS](https://github.com/corevm-team/corefs), which
-belongs next to the anyOS checkout. Without an option it changes nothing. With
+pinned Rust nightly. Without an option it changes nothing. With
 `--install` it adds what is missing and asks before it uses the package manager.
 
 ```bash
@@ -85,7 +84,7 @@ command-line tools and [libs](../libs/) for shared libraries.
 - [libcompositor API](libcompositor-api.md) · [libgl API](libgl-api.md) · [libm API](libm-api.md)
 - [libdb API](libdb-api.md) · [libzip API](libzip-api.md) · [libpdf API](libpdf-api.md) · [libsvg API](libsvg-api.md) · [libsynth API](libsynth-api.md)
 - [libjs API](libjs-api.md) · [libwebview API](libwebview-api.md) · [Services](services.md)
-- [CoreFS](corefs.md) · [CPU scheduling and power profiles](scheduler-power-management.md)
+- [CPU scheduling and power profiles](scheduler-power-management.md)
 - [anyui](libanyui/anyui-api.md) · [Surf and WebView](surf.md) · [JavaScript execution](../libs/libjs/EXECUTION.md)
 
 ## Contributing

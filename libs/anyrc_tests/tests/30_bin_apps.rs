@@ -115,13 +115,6 @@ ccargo_crate_tests! {
     bin_chmod, "bin/chmod";
     bin_chown, "bin/chown";
     bin_clear, "bin/clear";
-    bin_corefs_defrag, "bin/corefs-defrag";
-    bin_corefs_dump, "bin/corefs-dump";
-    bin_corefs_resize, "bin/corefs-resize";
-    bin_corefs_scrub, "bin/corefs-scrub";
-    bin_corefs_snapshot, "bin/corefs-snapshot";
-    bin_corefs_tier, "bin/corefs-tier";
-    bin_corefsd, "bin/corefsd";
     bin_cp, "bin/cp";
     bin_crontab, "bin/crontab";
     bin_date, "bin/date";
@@ -145,9 +138,7 @@ ccargo_crate_tests! {
     bin_file, "bin/file";
     bin_find, "bin/find";
     bin_free, "bin/free";
-    bin_fsck_corefs, "bin/fsck.corefs";
     bin_ftp, "bin/ftp";
-    bin_fusedemo, "bin/fusedemo";
     bin_grep, "bin/grep";
     bin_gzip, "bin/gzip";
     bin_head, "bin/head";
@@ -166,7 +157,6 @@ ccargo_crate_tests! {
     bin_ln, "bin/ln";
     bin_ls, "bin/ls";
     bin_mkdir, "bin/mkdir";
-    bin_mkfs_corefs, "bin/mkfs.corefs";
     bin_mode, "bin/mode";
     bin_more, "bin/more";
     bin_mount, "bin/mount";

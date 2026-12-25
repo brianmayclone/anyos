@@ -46,7 +46,6 @@ def refresh(root, args):
         with tempfile.TemporaryDirectory(dir=root) as work:
             folder = Path(work)
             source, build = folder / "source", folder / "build"
-            (folder / "corefs").symlink_to((repo.parent / "corefs").resolve(strict=True))
             subprocess.run(["git", "worktree", "add", "--detach", source, commit], cwd=repo, check=True)
             try:
                 subprocess.run(["cmake", "-S", source, "-B", build, "-G", "Ninja",

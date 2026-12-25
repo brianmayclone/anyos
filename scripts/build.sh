@@ -28,8 +28,6 @@ VER_MODE="patch"
 ANYOS_ARCH="x86_64"
 IMAGE_SIZE_MIB="4096"
 # UEFI is the default boot path, but exFAT remains the system filesystem for now.
-SYSTEM_FS="exfat"
-SYSTEM_FS_SIZE_MIB=""
 CMAKE_PASSTHROUGH=()
 BASIC=0
 ALLOW_MISSING=0
@@ -138,50 +136,6 @@ while [ $i -lt ${#argv[@]} ]; do
                 exit 1
             fi
             ;;
-        --system-fs)
-            i=$((i + 1))
-            next="${argv[$i]:-}"
-            case "$next" in
-                exfat)
-                    SYSTEM_FS="$next"
-                    ;;
-                *)
-                    echo "Error: --system-fs currently supports only 'exfat', got '$next'"
-                    exit 1
-                    ;;
-            esac
-            ;;
-        --system-fs=*)
-            val="${arg#--system-fs=}"
-            case "$val" in
-                exfat)
-                    SYSTEM_FS="$val"
-                    ;;
-                *)
-                    echo "Error: --system-fs currently supports only 'exfat', got '$val'"
-                    exit 1
-                    ;;
-            esac
-            ;;
-        --system-fs-size)
-            i=$((i + 1))
-            next="${argv[$i]:-}"
-            if [[ "$next" =~ ^[0-9]+$ ]] && [ "$next" -gt 0 ]; then
-                SYSTEM_FS_SIZE_MIB="$next"
-            else
-                echo "Error: --system-fs-size expects a positive integer (MiB), got '$next'"
-                exit 1
-            fi
-            ;;
-        --system-fs-size=*)
-            val="${arg#--system-fs-size=}"
-            if [[ "$val" =~ ^[0-9]+$ ]] && [ "$val" -gt 0 ]; then
-                SYSTEM_FS_SIZE_MIB="$val"
-            else
-                echo "Error: --system-fs-size expects a positive integer (MiB), got '$val'"
-                exit 1
-            fi
-            ;;
         -D*)
             # Transparent CMake pass-through — allow any -D<VAR>=<VAL>
             # flag to be forwarded to cmake without build.sh having to
@@ -192,7 +146,6 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
             echo "       [--basic | --allow-missing] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
-            echo "       [--system-fs exfat]"
             echo "       [-D<VAR>=<VAL> ...]"
             echo ""
             echo "  --clean       Force full rebuild of all components"
@@ -212,7 +165,6 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --nover       Use the base VERSION without commit numbering"
             echo "  --arm64       Build for AArch64 (ARM64) instead of x86_64"
             echo "  --image-size  Disk image size: bare/M/MiB = MiB, G/GiB = GiB (default 4096M)"
-            echo "  --system-fs   System filesystem: exfat (default; CoreFS rollout disabled)"
             echo "  -D<VAR>=<VAL>    Pass additional CMake variables through"
             exit 1
             ;;
@@ -234,16 +186,10 @@ echo "Version: ${ANYOS_VERSION}"
 # CMake flags
 CMAKE_EXTRA_FLAGS="-DANYOS_DEBUG_VERBOSE=$([ "$DEBUG_VERBOSE" -eq 1 ] && echo ON || echo OFF) -DANYOS_DEBUG_SURF=$([ "$DEBUG_SURF" -eq 1 ] && echo ON || echo OFF) -DANYOS_RESET=$([ "$RESET" -eq 1 ] && echo ON || echo OFF) -UANYOS_VERSION -DANYOS_ARCH=${ANYOS_ARCH} -DANYOS_IMAGE_SIZE_MIB=${IMAGE_SIZE_MIB} -DANYOS_BOOT_MODE=uefi"
 
-# System filesystem.  Force exFAT back into CMake so existing CoreFS caches
-# do not keep using the withdrawn CoreFS-root rollout.
 if [ "$VER_MODE" = none ]; then
     CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_VERSION=$ANYOS_VERSION"
 fi
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_SYSTEM_FS=${SYSTEM_FS}"
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_DUAL_PARTITION=OFF"
-if [ -n "$SYSTEM_FS_SIZE_MIB" ]; then
-    CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DANYOS_SYSTEM_FS_SIZE_MIB=${SYSTEM_FS_SIZE_MIB}"
-fi
 
 # Keep user definitions as separate arguments, including values with spaces.
 if [ "$CLEAN" -eq 1 ]; then

@@ -41,7 +41,7 @@ handling. Keep tests of the image builder distinct from application tests.
 ## Refresh a test round
 
 Use a Linux build host with Python 3.11+, Git, QEMU utilities and the anyOS
-build dependencies, including the sibling CoreFS checkout. Run from the
+build dependencies. Run from the
 repository root with the usual toolchain environment.
 
 ```sh
@@ -60,7 +60,7 @@ overlays on the new base and migrate only application data. Existing guests
 keep their original disks until shutdown.
 
 An unchanged revision reuses the published disk. Pass `--force`
-when changing the toolchain, CoreFS checkout or CMake definitions. Use
+when changing the toolchain or CMake definitions. Use
 `-DNAME=VALUE` for local CMake paths. `--clean` selects a minimal update
 without downloading the LXE package set. A normal refresh stages the locked
 packages from a verified cache and publishes both variants.

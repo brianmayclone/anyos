@@ -183,18 +183,11 @@ pub fn mount(path: &str, uri: &str, kind: u32) -> Result<(), FsError> {
                 return Err(FsError::InvalidPath);
             }
             Some(0)
-        } else if size >= 16 {
-            let mut sb = [0; 4096];
-            if shared.lock().read(start + 8, 8, &mut sb) && &sb[..8] == b"COREFSDF" {
-                Some(6)
-            } else {
-                None
-            }
         } else {
             None
         };
         if let Some(fs) = fs {
-            if spec.fs.map_or(true, |f| f == fs) && !(fs == 6 && part.is_none()) {
+            if spec.fs.map_or(true, |f| f == fs) {
                 candidates.push((part, start, size, fs));
             }
         }

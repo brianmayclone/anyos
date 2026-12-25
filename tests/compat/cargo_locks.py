@@ -14,8 +14,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 # Not part of any build.
 SKIPPED = {
-    "libs/libcorefs-tools_tests/Cargo.lock",  # CoreFS is not developed further
-    "tools/mkfs-corefs-host/Cargo.lock",
     "libs/uisys_client/Cargo.lock",  # old library outside of the workspace
 }
 

@@ -2214,8 +2214,7 @@ def main():
     parser.add_argument("--dual-partition", action="store_true",
                         help=("BIOS mode: create a dual-partition layout — "
                               "Partition 1 (exFAT /boot) + Partition 2 "
-                              "(exFAT /).  Matches the `--system-fs=corefs`-"
-                              "style layout described in the Phase-5 plan."))
+                              "(exFAT /)."))
     parser.add_argument("--boot-partition-size-mib", type=int, default=32,
                         help=("Size of the /boot partition in MiB when "
                               "--dual-partition is set (default: 32)."))

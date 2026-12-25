@@ -274,7 +274,7 @@ impl Project {
 
     /// A file that is there once these sources are loaded.
     pub fn sources_mark(&self) -> &'static str {
-        if self.kernel { "corefs/Cargo.toml" } else { "sdk/commit" }
+        if self.kernel { "anyos/VERSION" } else { "sdk/commit" }
     }
 
     pub fn display_context(&self) -> String {
@@ -872,11 +872,11 @@ pub fn valid_entry(path: &str) -> bool {
 /// The project that a file belongs to: the nearest folder that can be built.
 pub fn around(file: &str) -> Option<String> {
     let mut folder = path::parent(file);
-    // The checkouts of a kernel project have manifests of their own.
+    // The checkout of a kernel project has manifests of its own.
     let mut outer = folder;
     while !matches!(outer, "" | "/" | ".") {
         let parent = path::parent(outer);
-        if matches!(path::basename(outer), "anyos" | "corefs")
+        if path::basename(outer) == "anyos"
             && anyos_std::fs::read_to_string(&path::join(parent, "Makefile"))
                 .is_ok_and(|text| super::kernel_project::is_kernel(&text))
         {

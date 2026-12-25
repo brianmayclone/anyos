@@ -37,9 +37,7 @@ for arg in "$@"; do
 done
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-COREFS_DIR="$(dirname "$PROJECT_DIR")/corefs"
 RUST_NIGHTLY="${RUSTUP_TOOLCHAIN:-$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$PROJECT_DIR/rust-toolchain.toml")}"
-COREFS_COMMIT=75e0d8a6355ce751f49c2eba1ba9c371a3b7f627
 MUSL=x86_64-unknown-linux-musl
 PATH="$PATH:$HOME/.cargo/bin:/usr/sbin:/sbin"
 
@@ -176,9 +174,6 @@ musl_ready() {
     targets=$(rustup target list --toolchain stable --installed 2>/dev/null) || return 1
     [[ $targets == *"$MUSL"* ]]
 }
-corefs_ready() {
-    [ "$(git -C "$COREFS_DIR" rev-parse HEAD 2>/dev/null)" = "$COREFS_COMMIT" ]
-}
 
 echo "Packages"
 scan
@@ -223,21 +218,6 @@ if [ "$FULL" = 1 ] && [ "$(uname -s)" = Linux ]; then
     fi
     if musl_ready; then echo "  stable with $MUSL complete"
     else echo "  missing: stable with target $MUSL"; FAILED=1; fi
-fi
-
-echo "CoreFS"
-if [ ! -e "$COREFS_DIR" ] && [ "$INSTALL" = 1 ]; then
-    git clone -q https://github.com/corevm-team/corefs.git "$COREFS_DIR"
-    git -C "$COREFS_DIR" checkout -q --detach "$COREFS_COMMIT"
-fi
-if corefs_ready; then
-    echo "  complete: $COREFS_DIR"
-elif [ -e "$COREFS_DIR" ]; then
-    # Never change a checkout that may contain somebody's work.
-    echo "  warning: $COREFS_DIR is not at the tested commit $COREFS_COMMIT"
-else
-    echo "  missing: $COREFS_DIR"
-    FAILED=1
 fi
 
 echo

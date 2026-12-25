@@ -348,7 +348,7 @@ impl Drop for Leaving {
 }
 
 /// Whether a file was opened by this name. exFAT finds every spelling of a
-/// name, CoreFS only the one it has.
+/// name, the others only the one they have.
 pub(super) fn has_name(file: &crate::fs::file::OpenFile, path: &str) -> bool {
     if matches!(file.fs_id, 3 | 6) { file.path.eq_ignore_ascii_case(path) } else { file.path == path }
 }

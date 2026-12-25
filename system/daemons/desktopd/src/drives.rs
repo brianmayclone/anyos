@@ -32,7 +32,7 @@ pub fn style(root: bool, fs: &str, bus: u8, removable: bool) -> (Case, Mark) {
         _ if removable => Case::Portable,
         _ => Case::Metal,
     };
-    let mark = if root || fs.eq_ignore_ascii_case("corefs") {
+    let mark = if root {
         Mark::Any
     } else if fs.eq_ignore_ascii_case("ntfs") {
         Mark::Windows

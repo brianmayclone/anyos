@@ -13,10 +13,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from compat.desktop import desktop, options
 
 
+SECOND = 80 * 2048
+FOREIGN = b"\x5aforeign volume\x5a" * 32
+
+
 def exercise(args, folder):
     disk = folder / "secondary.img"
+    size = 40 * 2048
     with disk.open("xb") as f:
         f.truncate(128 * 1024 * 1024)
+        # Stands for a volume that anyOS does not know.
+        f.seek(SECOND * 512 + 4096)
+        f.write(FOREIGN)
     if args.gpt:
         subprocess.run(["sfdisk", "--no-reread", "--no-tell-kernel", disk],
                        input=b"label: gpt\n", check=True)
@@ -45,19 +53,13 @@ def exercise(args, folder):
         check("fdisk resize sdb1 16m --apply", b"VOLUME ERROR Unmount", True)
         check("fdisk unmount sdb1 --apply")
         check("fdisk create sdb 80m 40m --apply")
-        check("fdisk format sdb2 corefs --apply")
-        check("fdisk resize sdb2 32m --apply")
-        check("fdisk resize sdb2 44m --apply")
-        check("fdisk mount sdb2 --apply")
-        check("fdisk unmount sdb2 --apply")
+        # Visible, explained and left alone.
+        check("fdisk mount sdb2 --apply", b"Unknown volume format", True)
+        check("fdisk resize sdb2 32m --apply", b"exFAT data partition", True)
         check("fdisk resize sdb1 81m --apply", b"VOLUME ERROR", True)
-        listing = check("fdisk -l", b"CoreFS")
-        number = re.search(rb"sdb2\s+163840\s+90112[^\n]*CoreFS[^\n]*#(\d+)", listing)
-        assert number, listing
-        corefs = f"corefs-resize --device {int(number[1])}"
-        check(corefs + " --capacity 44m --new-size 46m", b"Invalid capacity", True)
-        check(corefs + " --capacity 44m --new-size 36m", b"volume resize")
-        check(corefs + " --capacity 36m --new-size 44m", b"volume resize")
+        listing = check("fdisk -l", b"sdb2")
+        number = re.search(rb"sdb2\s+163840\s+(\d+)[^\n]*Unknown", listing)
+        assert number and int(number[1]) == size, listing
         guest.screenshot("cli")
         if args.gui:
             guest.key("alt-r")
@@ -87,16 +89,15 @@ def exercise(args, folder):
     assert table["label"] == ("gpt" if args.gpt else "dos")
     first, second = table["partitions"]
     assert first["start"] == 2048 and first["size"] == (40 if args.gui else 78) * 2048
-    assert second["start"] == 80 * 2048 and second["size"] == 44 * 2048
+    assert second["start"] == SECOND and second["size"] == size
     part = folder / "resized.img"
     with disk.open("rb") as f:
         f.seek(first["start"] * 512)
         part.write_bytes(f.read(first["size"] * 512))
-        for index in [1, 44 * 128, 44 * 256 - 1]:
-            f.seek(second["start"] * 512 + index * 4096)
-            assert f.read(8) == b"COREFSDF"
+        f.seek(second["start"] * 512 + 4096)
+        assert f.read(len(FOREIGN)) == FOREIGN
     subprocess.run(["fsck.exfat", "-n", part], check=True)
-    print("PASS: verified partition table, exFAT and CoreFS superblock positions")
+    print("PASS: verified partition table, exFAT and the untouched unknown volume")
 
 
 if __name__ == "__main__":

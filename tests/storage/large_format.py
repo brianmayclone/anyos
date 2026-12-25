@@ -29,11 +29,11 @@ def exercise(args, folder):
     command(args.output / "partition.log", "sfdisk", "--no-reread", "--no-tell-kernel",
             disk, data=f"label: gpt\nstart={START}, size={SECTORS-START-33}, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n".encode())
     with StorageSetup(args, folder, disk) as guest:
-        guest.check("fdisk format sda1 " + args.format, b"VOLUME PLAN", "preview")
-        guest.check("fdisk format sda1 " + args.format + " --apply", b"VOLUME OK", "format")
+        guest.check("fdisk format sda1 exfat", b"VOLUME PLAN", "preview")
+        guest.check("fdisk format sda1 exfat --apply", b"VOLUME OK", "format")
         guest.check("fdisk mount sda1 --apply", b"VOLUME OK", "mount")
         guest.enter("echo storagecheck > /Volumes/sda1/probe")
-        # Closing a CoreFS writer can flush metadata for a large volume.
+        # Closing a file can flush metadata for a large volume.
         # Do not inject the next command while that shell operation runs.
         time.sleep(12)
         guest.check("fdisk unmount sda1 --apply", b"VOLUME OK", "unmount")
@@ -53,7 +53,6 @@ if __name__ == "__main__":
     parser.add_argument("iso", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--firmware", type=Path, default=Path("/usr/share/OVMF"))
-    parser.add_argument("--format", choices=["exfat", "corefs"], default="corefs")
     args = parser.parse_args()
     args.iso = args.iso.resolve(strict=True)
     args.output = args.output.resolve()

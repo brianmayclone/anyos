@@ -345,54 +345,6 @@ fn gpt_mirrors_and_checksums() {
 }
 
 #[test]
-fn corefs_offline_and_live_block_guards() {
-    use corefs_core::storage::ondisk::{
-        bitmap::Bitmap, checksum::Crc32c, layout::*, superblock::Superblock,
-    };
-    let mut d = image();
-    d.bytes[450] = 0xcf;
-    let geom = LayoutGeometry::plan(LayoutParams::with_defaults(4096)).unwrap();
-    let mut bits = Bitmap::new(geom.total_blocks);
-    for b in 0..geom.data_start {
-        bits.set(b).unwrap();
-    }
-    for b in [2048, 4095, 2500] {
-        bits.set(b).unwrap();
-    }
-    let mut sb = Superblock::for_new_volume(&geom, [9; 16], "Data", 0);
-    sb.free_blocks = 4096 - bits.popcount();
-    sb.block_bitmap_crc = Crc32c::hash(bits.as_bytes());
-    d.write(2048 + 16, bits.as_bytes()).unwrap();
-    for b in [1, 2048, 4095] {
-        d.write(2048 + 8 * b, &sb.encode_block()).unwrap();
-    }
-    d.write(2048 + 8 * 2500, &[0x82; 4096]).unwrap();
-    d.writes = 0;
-    for n in [2400, 2501, 5000] {
-        assert!(
-            prepare(&d, Edit::Resize(0, n * 8)).is_err(),
-            "occupied block for {n}"
-        );
-    }
-    d.bytes[(2048 + 8 * 2048) * 512 + 20] ^= 1;
-    assert!(prepare(&d, Edit::Resize(0, 3500 * 8)).is_err());
-    d.bytes[(2048 + 8 * 2048) * 512 + 20] ^= 1;
-    assert_eq!(d.writes, 0);
-    for n in [3500, 5300, 4096] {
-        prepare(&d, Edit::Resize(0, n * 8))
-            .unwrap()
-            .apply(&mut d)
-            .unwrap();
-        let data = read(&d, 2048 + 8, 8).unwrap();
-        let current = Superblock::decode_block(&data).unwrap();
-        assert_eq!(current.total_blocks, n);
-        assert_eq!(read(&d, 2048 + 8 * (n - 1), 8).unwrap(), data);
-        assert_eq!(read(&d, 2048 + 8 * (n / 2), 8).unwrap(), data);
-        assert_eq!(read(&d, 2048 + 8 * 2500, 8).unwrap(), vec![0x82; 4096]);
-    }
-}
-
-#[test]
 fn setup_reinitializes_both_tables_and_rejects_stale_plans() {
     let mut disk = gpt();
     let plan = table::installer::initialize(&disk, None).unwrap();
@@ -417,4 +369,31 @@ fn installer_media_and_its_partitions_are_busy() {
     entries[69] = 1;
     let list = decode(&entries, 2, "/\tiso9660\t0").unwrap();
     assert!(list.iter().all(|d| d.mount.is_some()));
+}
+
+#[test]
+fn unknown_volumes_are_neither_empty_nor_resized() {
+    let empty = || Image { bytes: vec![0; 24 * 1024 * 1024], writes: 0, fail: 0 };
+    assert!(table::Table::load(&empty()).is_ok());
+    // ext4, a volume with its header at 4 KiB, LUKS2's second header,
+    // ISO 9660, Btrfs and the last byte that is looked at.
+    for (at, magic) in [
+        (1080, &b"\x53\xef"[..]),
+        (4096, b"\x01"),
+        (16384, b"SKUL\xba\xbe"),
+        (32769, b"CD001"),
+        (65600, b"_BHRfS_M"),
+        (1024 * 1024 - 1, b"\x01"),
+    ] {
+        let mut disk = empty();
+        disk.bytes[at..at + magic.len()].copy_from_slice(magic);
+        assert!(table::Table::load(&disk).is_err(), "{at}");
+        assert!(prepare(&disk, Edit::Create(2048, 32768, 7)).is_err(), "{at}");
+    }
+    let mut disk = image();
+    disk.bytes[450] = 0xcf;
+    disk.bytes[2048 * 512..2057 * 512].fill(0x5a);
+    let before = disk.bytes.clone();
+    assert!(prepare(&disk, Edit::Resize(0, 32768)).is_err());
+    assert!(disk.bytes == before && disk.writes == 0);
 }

@@ -1,7 +1,6 @@
 # iSCSI and NVMe/TCP mounts
 
-Shell and anySonar attach a LUN/namespace and mount its existing exFAT volume or CoreFS
-partition. No formatting or repartitioning occurs.
+Shell and anySonar attach a LUN/namespace and mount its existing exFAT volume. No formatting or repartitioning occurs.
 
 ```sh
 mount -t iscsi 'iscsi://192.168.1.10:3260/iqn.2026-01.example:disk?lun=0&fs=auto' /mnt/iscsi
@@ -10,7 +9,7 @@ umount /mnt/iscsi
 ```
 
 The URI also permits type autodetection. Options are `lun` (0–255, default 0), `nsid`
-(nonzero 32-bit, default 1), `fs` (auto/exfat/corefs), and `part` (one-based partition, 0
+(nonzero 32-bit, default 1), `fs` (auto/exfat), and `part` (one-based partition, 0
 selects a whole volume). Quote URIs containing `&`. Automatic selection requires exactly
 one recognized volume. Use numeric IPv4 hosts.
 

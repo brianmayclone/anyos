@@ -21,7 +21,6 @@ const FSX_QUICK_OPS: u32 = 96;
 const FSX_NORMAL_OPS: u32 = 384;
 const FSX_HEAVY_OPS: u32 = 1536;
 const FS_TYPE_EXFAT: u32 = 7;
-const FS_TYPE_COREFS: u32 = 6;
 const WORKER_CONFIG_ENV: &str = "VFSSTRESS_WORKER_CONFIG";
 const WORKER_BATCH_ENV: &str = "VFSSTRESS_WORKER_BATCH";
 
@@ -99,7 +98,7 @@ impl Config {
             seed: 0xA11C_E5ED,
             enospc_kb: 4096,
             scratch_device: String::new(),
-            scratch_fs: String::from("corefs"),
+            scratch_fs: String::from("exfat"),
             scratch_mount: String::from("/tmp/vfsstress-scratch"),
             seconds: 0,
             json: false,
@@ -870,11 +869,11 @@ fn parse_config() -> Option<Config> {
             "--scratch-fs" => {
                 i += 1;
                 if i >= args.len() {
-                    println!("vfsstress: --scratch-fs braucht corefs|exfat");
+                    println!("vfsstress: --scratch-fs braucht exfat");
                     return None;
                 }
                 match args[i] {
-                    "corefs" | "exfat" => cfg.scratch_fs = String::from(args[i]),
+                    "exfat" => cfg.scratch_fs = String::from(args[i]),
                     other => {
                         println!("vfsstress: unbekanntes Scratch-FS '{}'", other);
                         return None;
@@ -946,7 +945,7 @@ fn print_usage() {
     println!("  --seed N          deterministischer Seed fuer Random-Workloads");
     println!("  --enospc-kb N     Schreiblimit fuer ENOSPC/Accounting-Probe");
     println!("  --scratch-device ID  GEFAEHRLICH: Device fuer mkfs/mount/remount-Test");
-    println!("  --scratch-fs FS      corefs | exfat (default: corefs)");
+    println!("  --scratch-fs FS      exfat");
     println!("  --scratch-mount PATH Mountpoint fuer Scratch-Test");
     println!("  --keep            Testdateien behalten");
     println!("  --help, -h        diese Hilfe anzeigen");
@@ -2155,7 +2154,7 @@ fn scratch_lifecycle_case(cfg: &Config) -> TestOutcome {
     if cfg.scratch_device.is_empty() {
         return TestOutcome::Warn("skip: --scratch-device nicht gesetzt".into());
     }
-    if cfg.scratch_fs.as_str() != "corefs" && cfg.scratch_fs.as_str() != "exfat" {
+    if cfg.scratch_fs.as_str() != "exfat" {
         return TestOutcome::Fail("scratch-fs");
     }
 
@@ -2257,21 +2256,13 @@ fn scratch_lifecycle_case(cfg: &Config) -> TestOutcome {
     if fs::umount(&cfg.scratch_mount) == u32::MAX {
         return TestOutcome::Fail("umount-after-remount");
     }
-    if cfg.scratch_fs.as_str() == "corefs" && run_corefs_scrub(cfg).is_err() {
-        return TestOutcome::Fail("corefs-scrub");
-    }
 
     TestOutcome::Ok(format!(
-        "device {} als {} formatiert, fsck, mount/remount/readback, metadata chmod={}, chown={}, rename{} ok",
+        "device {} als {} formatiert, fsck, mount/remount/readback, metadata chmod={}, chown={}, rename ok",
         cfg.scratch_device,
         cfg.scratch_fs,
         if chmod_persist { "persist" } else { "unsupported" },
         if chown_persist { "persist" } else { "unsupported" },
-        if cfg.scratch_fs.as_str() == "corefs" {
-            "/scrub"
-        } else {
-            ""
-        }
     ))
 }
 
@@ -2574,13 +2565,8 @@ fn format_and_mount_scratch(cfg: &Config) -> Result<u32, &'static str> {
     let _ = fs::umount(&cfg.scratch_mount);
     mkdir_parents(&cfg.scratch_mount);
 
-    let mkfs_bin = if cfg.scratch_fs.as_str() == "exfat" {
-        "/System/sbin/mkfs.exfat"
-    } else {
-        "/System/sbin/mkfs.corefs"
-    };
     let mkfs_args = format!("--device {} --label vfsstress", cfg.scratch_device);
-    let mkfs_tid = process::spawn(mkfs_bin, &mkfs_args);
+    let mkfs_tid = process::spawn("/System/sbin/mkfs.exfat", &mkfs_args);
     if mkfs_tid == u32::MAX {
         return Err("spawn-mkfs");
     }
@@ -2598,8 +2584,6 @@ fn format_and_mount_scratch(cfg: &Config) -> Result<u32, &'static str> {
 fn scratch_fs_type_id(cfg: &Config) -> Result<u32, &'static str> {
     if cfg.scratch_fs.as_str() == "exfat" {
         Ok(FS_TYPE_EXFAT)
-    } else if cfg.scratch_fs.as_str() == "corefs" {
-        Ok(FS_TYPE_COREFS)
     } else {
         Err("scratch-fs")
     }
@@ -2607,19 +2591,8 @@ fn scratch_fs_type_id(cfg: &Config) -> Result<u32, &'static str> {
 
 fn run_scratch_fsck(cfg: &Config) -> Result<(), &'static str> {
     let device_id = parse_u32(&cfg.scratch_device).ok_or("scratch-device-id")?;
-    let (bin, args) = if cfg.scratch_fs.as_str() == "exfat" {
-        (
-            "/System/sbin/fsck.exfat",
-            format!("--device {} --json", device_id),
-        )
-    } else {
-        let sectors = device_size_sectors(device_id).ok_or("scratch-device-size")?;
-        (
-            "/System/sbin/fsck.corefs",
-            format!("--device {} --capacity {} --json", device_id, sectors * 512),
-        )
-    };
-    let tid = process::spawn(bin, &args);
+    let args = format!("--device {} --json", device_id);
+    let tid = process::spawn("/System/sbin/fsck.exfat", &args);
     if tid == u32::MAX {
         return Err("spawn-fsck");
     }
@@ -2627,25 +2600,6 @@ fn run_scratch_fsck(cfg: &Config) -> Result<(), &'static str> {
         Ok(())
     } else {
         Err("fsck-failed")
-    }
-}
-
-fn run_corefs_scrub(cfg: &Config) -> Result<(), &'static str> {
-    let device_id = parse_u32(&cfg.scratch_device).ok_or("scratch-device-id")?;
-    let sectors = device_size_sectors(device_id).ok_or("scratch-device-size")?;
-    let args = format!(
-        "--device {} --capacity {} --mode read-only --json",
-        device_id,
-        sectors * 512
-    );
-    let tid = process::spawn("/System/sbin/corefs-scrub", &args);
-    if tid == u32::MAX {
-        return Err("spawn-scrub");
-    }
-    if process::waitpid(tid) == 0 {
-        Ok(())
-    } else {
-        Err("scrub-failed")
     }
 }
 

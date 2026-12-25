@@ -69,7 +69,6 @@ pub fn parse(uri: &str, nvme: bool) -> Option<Spec> {
                 s.fs = match v {
                     "auto" => None,
                     "exfat" => Some(0),
-                    "corefs" => Some(6),
                     _ => return None,
                 }
             }

@@ -5,7 +5,7 @@
 //! 2. RDRAND (Intel/AMD hardware RNG)
 //! 3. TSC + Thread-ID + Code-Adresse (PRNG-Fallback, schwächste Quelle)
 //!
-//! Alle Kernel-Subsysteme (CoreFS, Netzwerk-Stack, …) sollen ausschließlich
+//! Alle Kernel-Subsysteme (Netzwerk-Stack, …) sollen ausschließlich
 //! diese API nutzen statt eigene Entropie-Logik zu implementieren.
 
 use core::sync::atomic::{AtomicU64, Ordering};

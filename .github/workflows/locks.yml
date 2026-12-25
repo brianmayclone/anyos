@@ -22,12 +22,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Cargo reads the manifests of all dependencies, also of this one.
-      - name: CoreFS manifests
-        run: |
-          commit=$(sed -n 's/^COREFS_COMMIT=//p' scripts/setup_toolchain.sh)
-          git clone -q https://github.com/corevm-team/corefs.git ../corefs
-          git -C ../corefs checkout -q --detach "$commit"
       - name: Cargo
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)

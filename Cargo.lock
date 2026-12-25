@@ -49,22 +49,12 @@ dependencies = [
 
 [[package]]
 name = "aead"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0"
-dependencies = [
- "crypto-common 0.1.7",
- "generic-array",
-]
-
-[[package]]
-name = "aead"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1973cfbc1a2daf9cf550e74e1f088c28e7f7d8c1e1418fb6c9dc5184b7e84c99"
 dependencies = [
  "crypto-common 0.2.2",
- "inout 0.2.6",
+ "inout",
 ]
 
 [[package]]
@@ -73,7 +63,7 @@ version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
 dependencies = [
- "cipher 0.5.2",
+ "cipher",
  "cpubits",
  "cpufeatures 0.3.2",
  "zeroize",
@@ -96,18 +86,6 @@ dependencies = [
  "anyos_std",
  "libgit",
  "libstd",
-]
-
-[[package]]
-name = "ahash"
-version = "0.8.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75"
-dependencies = [
- "cfg-if",
- "once_cell",
- "version_check",
- "zerocopy",
 ]
 
 [[package]]
@@ -238,8 +216,7 @@ dependencies = [
  "aes",
  "bincode",
  "bt-classic-sbc",
- "corefs-core",
- "corefs-fuse-proto",
+ "fuse-proto",
  "hmac",
  "libgpu_abi",
  "libinf",
@@ -539,7 +516,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62ce3946557b35e71d1bbe07ec385073ce9eda05043f95de134eb578fcf1a298"
 dependencies = [
  "byteorder",
- "cipher 0.5.2",
+ "cipher",
 ]
 
 [[package]]
@@ -632,8 +609,8 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0be9b34d99d395af800e996c5784f810f8400ccd64202f91859dc677825b5378"
 dependencies = [
- "aead 0.6.1",
- "cipher 0.5.2",
+ "aead",
+ "cipher",
  "ctr",
  "ctutils",
 ]
@@ -665,30 +642,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
-name = "chacha20"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3613f74bd2eac03dad61bd53dbe620703d4371614fe0bc3b9f04dd36fe4e818"
-dependencies = [
- "cfg-if",
- "cipher 0.4.4",
- "cpufeatures 0.2.17",
-]
-
-[[package]]
-name = "chacha20poly1305"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10cd79432192d1c0f4e1a0fef9527696cc039165d729fb41b3f4f4f354c2dc35"
-dependencies = [
- "aead 0.5.2",
- "chacha20",
- "cipher 0.4.4",
- "poly1305",
- "zeroize",
-]
-
-[[package]]
 name = "chmod"
 version = "0.1.0"
 dependencies = [
@@ -704,24 +657,13 @@ dependencies = [
 
 [[package]]
 name = "cipher"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
-dependencies = [
- "crypto-common 0.1.7",
- "inout 0.1.4",
- "zeroize",
-]
-
-[[package]]
-name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
 dependencies = [
  "block-buffer 0.12.2",
  "crypto-common 0.2.2",
- "inout 0.2.6",
+ "inout",
  "zeroize",
 ]
 
@@ -758,7 +700,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac78aa94ce13e432b332a4d1bf2eff167d3a2520188ee05b337180a42fd2e62e"
 dependencies = [
- "cipher 0.5.2",
+ "cipher",
  "dbl",
  "digest 0.11.3",
 ]
@@ -863,100 +805,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "corefs-core"
-version = "0.1.19"
-dependencies = [
- "bincode",
- "chacha20poly1305",
- "hashbrown",
- "serde",
-]
-
-[[package]]
-name = "corefs-defrag"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
-name = "corefs-dump"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
-name = "corefs-fuse-adapter"
-version = "0.1.19"
-dependencies = [
- "corefs-core",
- "corefs-fuse-proto",
- "serde",
-]
-
-[[package]]
-name = "corefs-fuse-proto"
-version = "0.1.19"
-dependencies = [
- "bincode",
- "serde",
-]
-
-[[package]]
-name = "corefs-resize"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
- "libvolume",
-]
-
-[[package]]
-name = "corefs-scrub"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
-name = "corefs-snapshot"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
-name = "corefs-tier"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
-name = "corefsd"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "bincode",
- "corefs-core",
- "corefs-fuse-adapter",
- "corefs-fuse-proto",
- "libcorefs-tools",
-]
-
-[[package]]
 name = "cp"
 version = "0.1.0"
 dependencies = [
@@ -1046,7 +894,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "baaca1c4b237092596f64d571e9db6ce4109c4ef9742e27590f1709594461f21"
 dependencies = [
- "cipher 0.5.2",
+ "cipher",
 ]
 
 [[package]]
@@ -1055,7 +903,7 @@ version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6ae47d18aa4f3701bc9b644cf9a74a45e6eace39feabeab15864728aa1e45a9"
 dependencies = [
- "cipher 0.5.2",
+ "cipher",
 ]
 
 [[package]]
@@ -1564,15 +1412,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fsck_corefs"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
-]
-
-[[package]]
 name = "fsck_exfat"
 version = "0.1.0"
 dependencies = [
@@ -1607,13 +1446,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuse-proto"
+version = "0.1.19"
+dependencies = [
+ "bincode",
+ "serde",
+]
+
+[[package]]
 name = "fusedemo"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "bincode",
- "corefs-fuse-adapter",
- "corefs-fuse-proto",
+ "fuse-proto",
 ]
 
 [[package]]
@@ -1704,16 +1550,6 @@ checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
 dependencies = [
  "digest 0.11.3",
  "elliptic-curve",
-]
-
-[[package]]
-name = "hashbrown"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
-dependencies = [
- "ahash",
- "serde",
 ]
 
 [[package]]
@@ -1836,15 +1672,6 @@ dependencies = [
  "libconf_schema",
  "libimage_client",
  "libinstall",
-]
-
-[[package]]
-name = "inout"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "879f10e63c20629ecabbb64a8010319738c66a5cd0c29b02d63d272b03751d01"
-dependencies = [
- "generic-array",
 ]
 
 [[package]]
@@ -2044,14 +1871,6 @@ dependencies = [
  "anyos_std",
  "libsyscall",
  "libvcard",
-]
-
-[[package]]
-name = "libcorefs-tools"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
 ]
 
 [[package]]
@@ -2435,7 +2254,6 @@ name = "libvolume"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
- "corefs-core",
 ]
 
 [[package]]
@@ -2680,16 +2498,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mkfs_corefs"
-version = "0.1.0"
-dependencies = [
- "anyos_std",
- "corefs-core",
- "libcorefs-tools",
- "libvolume",
-]
-
-[[package]]
 name = "mkfs_exfat"
 version = "0.1.0"
 dependencies = [
@@ -2895,12 +2703,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "opaque-debug"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
-
-[[package]]
 name = "open"
 version = "0.1.0"
 dependencies = [
@@ -3010,17 +2812,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "poly1305"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8159bd90725d2df49889a078b54f4f79e87f1f8a8444194cdca81d38f5393abf"
-dependencies = [
- "cpufeatures 0.2.17",
- "opaque-debug",
- "universal-hash",
-]
-
-[[package]]
 name = "powerfmt"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3115,7 +2906,7 @@ version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "840038b674daa9f7a7957440d937951d15c0143c056e631e529141fd780e0c92"
 dependencies = [
- "cipher 0.5.2",
+ "cipher",
 ]
 
 [[package]]
@@ -3870,16 +3661,6 @@ name = "uniq"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
-]
-
-[[package]]
-name = "universal-hash"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc1de2c688dc15305988b563c3854064043356019f97a4b46276fe734c4f07ea"
-dependencies = [
- "crypto-common 0.1.7",
- "subtle",
 ]
 
 [[package]]

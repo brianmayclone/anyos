@@ -131,7 +131,7 @@ The same run executes `/opt/modes32` and `/opt/modes64`. Both check
 `open` with `O_CREAT`, `creat`, `chmod`, `fchmod`, `fchmodat`, `statx`,
 rename and the effect of `umask` across pthread creation and fork.
 An independent exFAT reboot test preserved the six-byte payload, UID
-1000, mode 0755 and execute access. CoreFS, FUSE and SMB have only
+1000, mode 0755 and execute access. FUSE and SMB have only
 been checked at build time for this change.
 
 The scheduler probes `sched32` and `sched64` switch individual Linux

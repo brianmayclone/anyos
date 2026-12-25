@@ -4,7 +4,7 @@
 //! Per-Mount Inode-Mapping für FUSE-Mounts.
 //!
 //! Der VFS identifiziert Inodes über `u32`, das FUSE-Protokoll (und
-//! `corefs-fuse-proto`) verwendet `u64`. Für einen FUSE-Mount hält der
+//! `fuse-proto`) verwendet `u64`. Für einen FUSE-Mount hält der
 //! Kernel daher eine bidirektionale Mapping-Tabelle, die eingehenden
 //! [`InodeNo`]-Werten aus dem Daemon stabile VFS-`u32`-IDs zuordnet.
 //!

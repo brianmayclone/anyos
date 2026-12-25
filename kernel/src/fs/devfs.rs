@@ -46,7 +46,7 @@ impl DevFs {
         devfs.register_callback("console", None, Some(dev_console_write));
 
         // FUSE character device — backed by the kernel FUSE session
-        // registry. Userspace daemons (corefsd) open `/dev/fuse` and
+        // registry. Userspace daemons open `/dev/fuse` and
         // read/write opaque request/reply frames through it.
         devfs.devices.push(DeviceEntry {
             inode: devfs.next_inode,

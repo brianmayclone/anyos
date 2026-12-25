@@ -182,7 +182,7 @@ fn installer_checks_the_complete_hardware_record() {
 fn installer_excludes_mounted_disks_and_rejects_incomplete_mount_lists() {
     // A pseudo-mount with dev_id=0 does not make the first disk busy.
     // A single real mount excludes both partitions of its parent disk.
-    MOUNTS.set(Some(b"/dev\tdevfs\t0\n/\tcorefs\t6\n"));
+    MOUNTS.set(Some(b"/dev\tdevfs\t0\n/\texfat\t6\n"));
     let targets = installer::detect_disks();
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].device_id, 0);

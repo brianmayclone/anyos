@@ -111,10 +111,6 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
   list(APPEND PROVISION_DEPS ${DRIVER_TEST_SYSTEM})
 endif()
 
-# CoreFS system-image generation is intentionally disabled for now.
-set(COREFS_POST_CMD "")
-set(COREFS_POST_DEPS "")
-
 # Image layout:
 #
 #   * Single-partition (default exFAT system image)  — built by the fast C mkimage
@@ -132,7 +128,6 @@ if(ANYOS_DUAL_PARTITION)
   # Dual-partition path uses the same C mkimage, with --dual-partition
   # + --boot-partition-size-mib switching it to the two-partition
   # layout (see buildsystem/mkimage/src/mkimage.c:create_bios_image_dual).
-  set(DUAL_ROOT_FS_ARGS "")
 
   set(IMAGE_BUILD_CMD
     ${MKIMAGE_EXECUTABLE}
@@ -148,7 +143,6 @@ if(ANYOS_DUAL_PARTITION)
       --boot-font ${BOOT_FONT_BIN}
       --dual-partition
       --boot-partition-size-mib ${ANYOS_BOOT_PARTITION_SIZE_MIB}
-      ${DUAL_ROOT_FS_ARGS}
       ${MKIMAGE_RESET_FLAG})
   set(IMAGE_BUILD_DEP ${MKIMAGE_EXECUTABLE})
   set(IMAGE_COMMENT "Creating dual-partition disk image (${ANYOS_IMAGE_SIZE_MIB} MiB, /boot ${ANYOS_BOOT_PARTITION_SIZE_MIB} MiB + / exFAT)")
@@ -173,7 +167,6 @@ endif()
 add_custom_command(
   OUTPUT ${DISK_IMAGE}
   COMMAND ${IMAGE_BUILD_CMD}
-  ${COREFS_POST_CMD}
   DEPENDS
     ${CMAKE_BINARY_DIR}/stage1.bin
     ${CMAKE_BINARY_DIR}/stage2.bin
@@ -194,7 +187,6 @@ add_custom_command(
     ${BOOT_FONT_BIN}
     ${BOOT_CFG}
     ${BOOT_LOGO}
-    ${COREFS_POST_DEPS}
   COMMENT "${IMAGE_COMMENT}"
 )
 

@@ -153,8 +153,8 @@ protection still limit writes. The DACL belongs to the section for
 subsequent opens. Named opens, custom owners, groups and audit ACLs
 remain unsupported.
 
-Writable mappings require a readable and writable file. On exFAT and
-CoreFS, `FlushViewOfFile` and `UnmapViewOfFile` write dirty pages back
+Writable mappings require a readable and writable file. On exFAT,
+`FlushViewOfFile` and `UnmapViewOfFile` write dirty pages back
 without changing the caller's file position. Explicitly flush or unmap
 before exiting. Independent sections take separate snapshots and cannot
 track external writes. Named sections, file growth, executable views and

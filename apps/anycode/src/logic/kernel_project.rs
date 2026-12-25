@@ -30,7 +30,7 @@ pub fn disk(root: &str) -> String {
 
 /// File names below the project folder and their content.
 pub fn files() -> [(&'static str, &'static str); 3] {
-    [("Makefile", MAKEFILE), (".cargo/config.toml", CONFIG), (".gitignore", "/build/\n/.cache/\n/.anycode-workspace\n/anyos/\n/corefs/\n")]
+    [("Makefile", MAKEFILE), (".cargo/config.toml", CONFIG), (".gitignore", "/build/\n/.cache/\n/.anycode-workspace\n/anyos/\n")]
 }
 
 const CONFIG: &str = r#"# The kernel has its own target and builds the Rust library for it.
@@ -71,18 +71,18 @@ debug = "full"
 
 const MAKEFILE: &str = r#"# anyOS kernel for x86-64
 #
-# anyos/ has the kernel with its drivers, corefs/ the CoreFS file system. Both
-# are Git checkouts for you to change. They are loaded when they are missing,
+# anyos/ has the kernel with its drivers, a Git checkout for you to change. It is
+# loaded when it is missing,
 # in the version ANYOS, as printed by /System/bin/uname -v. anyOS Studio passes it.
 PROFILE ?= debug
 ANYOS ?=
 # A system built from changed sources is closest to the commit it started from.
 VERSION := $(firstword $(subst +, ,$(ANYOS)))
 ANYOS_URL := https://github.com/brianmayclone/anyos.git
-COREFS_URL := https://github.com/corevm-team/corefs.git
 # Large libraries that only programs use stay away. More folders can be added
 # at any time: git -C anyos sparse-checkout add /apps/
 ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ /third_party/wpa_core/ \
+	/third_party/fuse-proto/ \
 	/libs/ !/libs/libwx*/ /libs/libwxeui/ /libs/libwxecore/oleaut32.def !/libs/libwebview/ !/libs/libjs/ !/libs/anyrc*/ \
 	!/libs/libanyui*/ !/libs/libgl*/ !/libs/libc*/ !/libs/libfont*/ \
 	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/**/*.rs \
@@ -101,7 +101,7 @@ export GIT_TERMINAL_PROMPT := 0
 
 # The first call may have to load the sources, the second one builds.
 .PHONY: all image clean
-all: anyos/VERSION corefs/Cargo.toml
+all: anyos/VERSION
 	@$(MAKE) --no-print-directory image
 
 image: export ANYOS_VERSION := $(shell cat anyos/VERSION 2>/dev/null)
@@ -143,16 +143,10 @@ anyos/VERSION:
 	git fetch -q --depth 1 --filter=blob:none origin $(VERSION) && \
 	git sparse-checkout set --no-cone $(patsubst %,'%',$(ANYOS_KERNEL_FOLDERS)) && \
 	git checkout -q --force -B my-kernel $(VERSION) && \
-	cp Cargo.lock kernel/Cargo.lock && git update-index --assume-unchanged kernel/Cargo.lock || { \
+	cp Cargo.lock kernel/Cargo.lock && { git update-index --assume-unchanged kernel/Cargo.lock || \
+	echo /kernel/Cargo.lock >> .git/info/exclude; } || { \
 	cat .git/anycode.log; rm -f VERSION; echo "error: The sources of this anyOS could not be loaded."; \
 	echo "Check the network. Versions that were not published have none."; exit 1; }
-# The state of CoreFS at the time of that anyOS version
-corefs/Cargo.toml: | anyos/VERSION
-	@echo "Loading the sources of CoreFS"
-	@{ test -d corefs/.git || git clone -q --filter=blob:none --no-checkout $(COREFS_URL) corefs; } && \
-	git -C corefs checkout -q --force -B my-kernel \
-	  $$(git -C corefs rev-list -1 --before="$$(git -C anyos log -1 --format=%cI $(VERSION))" origin/HEAD) || { \
-	echo "error: The sources of CoreFS could not be loaded. Check the network."; exit 1; }
 
 # The sources with your changes stay.
 clean:

@@ -212,9 +212,8 @@ while(I LESS USER_COUNT)
 
     # Ensure home dir, Documents and .config exist. User-space apps (Terminal,
     # ClipMan, etc.) store per-user state under ~/.config/<app>/ and expect
-    # the .config parent to already exist — their `mkdir -p` helpers can't
-    # recover on runtime-CoreFS because the chained mkdir calls ignore errors
-    # and never actually force-create missing ancestors.
+    # the .config parent to already exist — their `mkdir -p` helpers
+    # ignore errors and never force-create missing ancestors.
     file(MAKE_DIRECTORY "${SYSROOT_HOME}")
     file(MAKE_DIRECTORY "${SYSROOT_HOME}/Documents")
     file(MAKE_DIRECTORY "${SYSROOT_HOME}/.config")

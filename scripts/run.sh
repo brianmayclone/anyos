@@ -66,11 +66,6 @@
 #                   disks. Example: --disk data.img:4G --disk /tmp/extra.img
 #   --uefi        Boot via UEFI (OVMF firmware; default)
 #   --bios        Boot via the legacy BIOS image instead
-#   --system-fs exfat
-#                   Choose the image layout for the system partition and
-#                   (re)configure CMake accordingly.  `exfat` is the default
-#                   and only supported system filesystem for now. Equivalent to:
-#                   `cmake .. -DANYOS_SYSTEM_FS=exfat`
 #
 # ── CPU / Acceleration ────────────────────────────────────────────────────────
 #   --kvm         Enable hardware virtualization (KVM on Linux, HVF on macOS).
@@ -195,11 +190,6 @@ SPICE_MODE=false
 SPICE_APP_MODE=false
 CLIPBOARD_MODE=false
 PERSIST_POWER=false
-# Empty unless --system-fs / --system-fs-size is explicitly given.
-SYSTEM_FS_OPT=""
-SYSTEM_FS_SIZE_OPT=""
-EXPECT_SYSTEM_FS=false
-EXPECT_SYSTEM_FS_SIZE=false
 RAM_MB=4096
 EXPECT_RAM=false
 MIN_RES_W=1024
@@ -387,31 +377,6 @@ for arg in "$@"; do
         continue
     fi
 
-    if [ "$EXPECT_SYSTEM_FS" = true ]; then
-        EXPECT_SYSTEM_FS=false
-        case "$arg" in
-            exfat)
-                SYSTEM_FS_OPT="$arg"
-                ;;
-            *)
-                echo "Error: --system-fs currently supports only 'exfat', got '$arg'"
-                exit 1
-                ;;
-        esac
-        continue
-    fi
-
-    if [ "$EXPECT_SYSTEM_FS_SIZE" = true ]; then
-        EXPECT_SYSTEM_FS_SIZE=false
-        if [[ "$arg" =~ ^[0-9]+$ ]] && [ "$arg" -gt 0 ]; then
-            SYSTEM_FS_SIZE_OPT="$arg"
-        else
-            echo "Error: --system-fs-size expects a positive integer (MiB), got '$arg'"
-            exit 1
-        fi
-        continue
-    fi
-
     if [ "$EXPECT_RAM" = true ]; then
         EXPECT_RAM=false
         if [[ "$arg" =~ ^([0-9]+)([MmGg]?)$ ]]; then
@@ -478,12 +443,6 @@ for arg in "$@"; do
             ;;
         --disk)
             EXPECT_DISK=true
-            ;;
-        --system-fs)
-            EXPECT_SYSTEM_FS=true
-            ;;
-        --system-fs-size)
-            EXPECT_SYSTEM_FS_SIZE=true
             ;;
         --ram|-m)
             EXPECT_RAM=true
@@ -670,43 +629,6 @@ fi
 if [ "$EXPECT_DISK" = true ]; then
     echo "Error: --disk requires an argument (PATH[:SIZE], e.g. data.img:4G)"
     exit 1
-fi
-
-if [ "$EXPECT_SYSTEM_FS" = true ]; then
-    echo "Error: --system-fs requires an argument (exfat)"
-    exit 1
-fi
-if [ "$EXPECT_SYSTEM_FS_SIZE" = true ]; then
-    echo "Error: --system-fs-size requires a positive integer (MiB)"
-    exit 1
-fi
-
-# ── Propagate --system-fs / --system-fs-size to CMake ───────────────────────
-#
-# The two knobs are build-time CMake options, not QEMU runtime flags, so
-# we reconfigure the build directory and trigger a rebuild before
-# dispatching to QEMU.  A no-op when the cache already reflects the
-# requested values (CMake exits quickly without rewriting files).
-if [ -n "$SYSTEM_FS_OPT" ] || [ -n "$SYSTEM_FS_SIZE_OPT" ]; then
-    RECONFIG_BUILD_DIR="${SCRIPT_DIR}/../build"
-    if [ ! -d "$RECONFIG_BUILD_DIR" ]; then
-        echo "Error: build directory '$RECONFIG_BUILD_DIR' not found."
-        echo "       Run 'cmake .. -G Ninja' from build/ first."
-        exit 1
-    fi
-    CMAKE_DEFS=()
-    if [ -n "$SYSTEM_FS_OPT" ]; then
-        CMAKE_DEFS+=("-DANYOS_SYSTEM_FS=${SYSTEM_FS_OPT}")
-        CMAKE_DEFS+=("-DANYOS_DUAL_PARTITION=OFF")
-    fi
-    [ -n "$SYSTEM_FS_SIZE_OPT" ] && CMAKE_DEFS+=("-DANYOS_SYSTEM_FS_SIZE_MIB=${SYSTEM_FS_SIZE_OPT}")
-    echo ">>> reconfiguring build dir with ${CMAKE_DEFS[*]}"
-    (cd "$RECONFIG_BUILD_DIR" && cmake "${CMAKE_DEFS[@]}" .)
-    echo ">>> rebuilding image (ninja)"
-    if ! ninja -C "$RECONFIG_BUILD_DIR"; then
-        echo "Error: ninja build failed — cannot launch QEMU."
-        exit 1
-    fi
 fi
 
 # ── VMware Workstation mode ─────────────────────────────────────────────────

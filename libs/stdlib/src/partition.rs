@@ -19,7 +19,6 @@ pub const PART_LINUX_SWAP: u8 = 0x82;
 pub const PART_LINUX: u8 = 0x83;
 pub const PART_GPT_BASIC_DATA: u8 = 0xBD;
 pub const PART_GPT_LINUX: u8 = 0xBE;
-pub const PART_COREFS: u8 = 0xCF;
 pub const PART_GPT_PROTECTIVE: u8 = 0xEE;
 pub const PART_EFI_SYSTEM: u8 = 0xEF;
 
@@ -66,10 +65,6 @@ pub const KNOWN_PARTITION_TYPES: &[PartitionTypeInfo] = &[
         name: "GPT Linux",
     },
     PartitionTypeInfo {
-        code: PART_COREFS,
-        name: "CoreFS",
-    },
-    PartitionTypeInfo {
         code: PART_GPT_PROTECTIVE,
         name: "GPT protective",
     },
@@ -97,7 +92,6 @@ pub fn partition_type_name(code: u8) -> &'static str {
         PART_LINUX => "Linux",
         PART_GPT_BASIC_DATA => "GPT Basic Data",
         PART_GPT_LINUX => "GPT Linux",
-        PART_COREFS => "CoreFS",
         PART_GPT_PROTECTIVE => "GPT protective",
         PART_EFI_SYSTEM => "EFI System",
         _ => "Unknown",

@@ -5,7 +5,6 @@
 extern crate alloc;
 
 use alloc::{format, string::String, vec, vec::Vec};
-mod corefs;
 mod exfat;
 pub mod exfat_check;
 #[cfg(any(target_os = "none", test))]
@@ -224,34 +223,18 @@ pub fn resize_candidate(p: table::Part, gpt: bool, fs: &str) -> bool {
                     p.kind == 0x07
                 }
             }
-            "CoreFS" => {
-                if gpt {
-                    p.kind == 0xbd
-                } else {
-                    p.kind == 0xcf
-                }
-            }
             "NTFS" => if gpt { p.kind == 0xbd } else { p.kind == 0x07 },
             _ => false,
         }
 }
 
-const NOT_DATA: &str = "Resize requires a matching, unprotected exFAT or CoreFS data partition.";
+const NOT_DATA: &str = "Resize requires a matching, unprotected exFAT data partition.";
 
-fn data_is_exfat(d: &impl Disk, p: table::Part, gpt: bool) -> Result<bool> {
-    if p.sectors < 9 {
+fn check_exfat(d: &impl Disk, p: table::Part, gpt: bool) -> Result<()> {
+    if &read(d, p.start, 1)?[3..11] != b"EXFAT   " || !resize_candidate(p, gpt, "exFAT") {
         return Err(NOT_DATA);
     }
-    let boot = read(d, p.start, 1)?;
-    let exfat = &boot[3..11] == b"EXFAT   ";
-    let corefs = &read(d, p.start + 8, 1)?[..8] == b"COREFSDF";
-    if exfat == corefs
-        || &boot[3..11] == b"NTFS    "
-        || !resize_candidate(p, gpt, if exfat { "exFAT" } else { "CoreFS" })
-    {
-        return Err(NOT_DATA);
-    }
-    Ok(exfat)
+    Ok(())
 }
 
 /// Resolve a partition-relative request to one transaction. Table::edit is
@@ -270,12 +253,8 @@ pub fn prepare(d: &impl Disk, change: table::Edit) -> Result<Plan> {
         if p.sectors < 24 || n < 24 {
             return Err("Partition is too small.");
         }
-        let exfat = data_is_exfat(d, p, table.is_gpt())?;
-        if exfat {
-            exfat::resize(d, p, n, &mut plan)?;
-        } else {
-            corefs::resize(d, p, n, &mut plan)?;
-        }
+        check_exfat(d, p, table.is_gpt())?;
+        exfat::resize(d, p, n, &mut plan)?;
     }
     table.edit(d, change, &mut plan)?;
     Ok(plan)
@@ -314,23 +293,4 @@ pub fn size(s: &str) -> Result<u64> {
         .and_then(|v| v.checked_mul(factor))
         .filter(|n| *n != 0)
         .ok_or("Enter a positive size in sectors, K, M or G.")
-}
-
-/// Legacy corefs-resize changes the logical size only. The caller-supplied
-/// old size must match the actual superblock. Both sizes must fit inside
-/// the partition, even when a larger sibling gap is available.
-pub fn prepare_corefs(d: &impl Disk, i: u8, old_bytes: u64, new_bytes: u64) -> Result<Plan> {
-    let table = table::Table::load(d)?;
-    let mut p = table.part(i)?;
-    if data_is_exfat(d, p, table.is_gpt())? {
-        return Err(NOT_DATA);
-    }
-    if new_bytes.max(old_bytes) > p.sectors * 512 || new_bytes % 4096 != 0 || old_bytes % 4096 != 0
-    {
-        return Err("Invalid capacity. Use fdisk resize to change partition bounds.");
-    }
-    p.sectors = old_bytes / 512;
-    let mut plan = Plan::default();
-    corefs::resize(d, p, new_bytes / 512, &mut plan)?;
-    Ok(plan)
 }

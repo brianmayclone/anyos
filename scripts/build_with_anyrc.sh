@@ -22,8 +22,6 @@ NO_CROSS=1
 RESET=0
 ANYOS_ARCH="x86_64"
 ANYOS_VERSION="$(tr -d '[:space:]' < "${PROJECT_DIR}/VERSION")"
-SYSTEM_FS="exfat"
-SYSTEM_FS_SIZE_MIB=""
 CMAKE_PASSTHROUGH=()
 
 usage() {
@@ -44,8 +42,6 @@ Options:
   --no-cross             Keep C/C++ cross toolchain disabled (default).
   --with-cross           Let CMake try external C/C++ cross builds.
   --reset                Recreate the disk image.
-  --system-fs exfat
-  --system-fs-size <MiB>
   --version <VERSION>    Override ANYOS_VERSION for this build.
   -D<VAR>=<VAL>          Pass an additional CMake cache definition.
   -h, --help             Show this help.
@@ -88,20 +84,6 @@ while [[ $# -gt 0 ]]; do
     --reset)
       RESET=1
       ;;
-    --system-fs)
-      shift
-      SYSTEM_FS="${1:-}"
-      ;;
-    --system-fs=*)
-      SYSTEM_FS="${1#--system-fs=}"
-      ;;
-    --system-fs-size)
-      shift
-      SYSTEM_FS_SIZE_MIB="${1:-}"
-      ;;
-    --system-fs-size=*)
-      SYSTEM_FS_SIZE_MIB="${1#--system-fs-size=}"
-      ;;
     --version)
       shift
       ANYOS_VERSION="${1:-}"
@@ -125,19 +107,6 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-
-case "$SYSTEM_FS" in
-  ""|exfat) ;;
-  *)
-    echo "build_with_anyrc: --system-fs currently supports only 'exfat', got '${SYSTEM_FS}'"
-    exit 2
-    ;;
-esac
-
-if [[ -n "$SYSTEM_FS_SIZE_MIB" && ! "$SYSTEM_FS_SIZE_MIB" =~ ^[0-9]+$ ]]; then
-  echo "build_with_anyrc: --system-fs-size expects a positive integer"
-  exit 2
-fi
 
 if [[ "$CLEAN" -eq 1 ]]; then
   rm -rf "$BUILD_DIR"
@@ -406,11 +375,7 @@ cmake_args=(
   "-DANYOS_ARCH=${ANYOS_ARCH}"
   "-DANYOS_BOOT_MODE=uefi"
 )
-cmake_args+=("-DANYOS_SYSTEM_FS=${SYSTEM_FS}")
 cmake_args+=("-DANYOS_DUAL_PARTITION=OFF")
-if [[ -n "$SYSTEM_FS_SIZE_MIB" ]]; then
-  cmake_args+=("-DANYOS_SYSTEM_FS_SIZE_MIB=${SYSTEM_FS_SIZE_MIB}")
-fi
 cmake_args+=("${CMAKE_PASSTHROUGH[@]}")
 cmake_args+=("$PROJECT_DIR")
 

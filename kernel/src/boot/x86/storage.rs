@@ -67,7 +67,6 @@ pub(super) fn init_storage_and_userspace(
         assert!(!setup || fs::vfs::has_overlay(), "Installer optical media unavailable");
     }
     if !SETUP_MODE.load(Ordering::Relaxed) {
-        try_mount_corefs_partitions();
         drivers::storage::blockdev::mount_secondary_disks();
     }
     crate::boot::reset_root_tmp_dir_or_halt();
@@ -232,9 +231,6 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     // Criteria:
     //  - Partition slot assigned (skips the whole-disk pseudo-entry).
     //  - Not a GPT EFI System Partition (ESP is bootloader-only).
-    //  - Not CoreFS — CoreFS partitions are mounted separately under
-    //    /mnt/corefs* (or /System with the opt-in flag from Phase 1),
-    //    not used as the classic Root-FS.
     //
     // The sort key is the partition-table index so we always see the
     // partitions in the same order the MBR lists them, regardless of
@@ -248,7 +244,6 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
 
     // A private installer ESP can follow foreign partitions. Resolve its
     // adjacent volume before applying the older single/dual image heuristic.
-    let mut private_root = false;
     if let Some(esp) = esp {
         if let Some(boot) = devices.iter().find(|d| d.disk_id == boot_disk
             && d.part_type == PartitionType::GptEsp && d.start_lba == esp
@@ -257,33 +252,20 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
             let start = esp + boot.size_sectors;
             data_parts.retain(|d| d.start_lba == start && d.part_type == PartitionType::GptBasicData);
             assert!(data_parts.len() == 1, "Missing anyOS partition after installer ESP");
-            private_root = true;
         }
     }
 
-    // Single-partition + appended-CoreFS layout detection:
-    //   * Slot 0 = exFAT/FAT/NTFS with the full sysroot (the real `/`).
-    //   * Slot 1 = CoreFS, appended by tools/anyos_append_corefs.py as an
-    //     empty sandbox (Targets.cmake deliberately does NOT populate it
-    //     in single-partition mode).
-    // Dual-partition + CoreFS-root layout (Phase 6) looks superficially
-    // identical in the MBR, but there the boot partition (slot 0) is
-    // much smaller than the CoreFS root (slot 1).  Use relative size:
-    // if slot 0 is at least as large as slot 1, the CoreFS slot is the
-    // appended sandbox — drop it from root selection so the FAT is
-    // picked, and suppress the Phase-5c auto-mount as /System (the
-    // sandbox is empty and would shadow the real /System on FAT).
-    let appended_corefs_sandbox = data_parts.len() >= 2
-        && data_parts[1].part_type == PartitionType::CoreFs
-        && data_parts[0].part_type != PartitionType::CoreFs
-        && data_parts[0].size_sectors >= data_parts[1].size_sectors;
-    if appended_corefs_sandbox {
-        let sandbox = data_parts.remove(1);
-        serial_println!(
-            "  Appended CoreFS sandbox detected on sda{} ({} sectors) — not used as root",
-            sandbox.partition.unwrap() + 1,
-            sandbox.size_sectors
-        );
+    // Only a volume that can be mounted as `/` or `/boot` counts. Drives of
+    // earlier versions have a second partition in a format that is gone.
+    // Without any such volume the list stays, so the log names the partition.
+    let mountable = |d: &blockdev::BlockDevice| {
+        fs::partition::detect_fs_from_vbr(
+            |lba, buf| buf.try_into().is_ok_and(|sector| d.read_sector(lba as u32, sector)),
+            0,
+        ) != PartitionType::Unknown(0)
+    };
+    if data_parts.len() > 1 && data_parts.iter().any(|d| mountable(d)) {
+        data_parts.retain(|d| mountable(d));
     }
 
     for dev in &devices {
@@ -342,88 +324,6 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
                 boot.start_lba,
                 boot.id
             );
-        }
-    }
-
-    // Phase 5c — auto-activate CoreFS-as-/System when the dual-partition
-    // image carries a *separate* CoreFS system partition (MBR type 0xCF)
-    // on the boot disk that is not already serving as `/`.  In Phase 6
-    // the dual-partition layout can also use CoreFS *as the root*
-    // (FAT /boot + CoreFS /), in which case the partition is mounted
-    // by the generic root probe and we must NOT also try to attach it
-    // under /System — that would be a double mount.
-    //
-    // Detection: CoreFS counts as "extra system partition" only when it
-    // is not the chosen root.  data_parts[1] is the root in dual-
-    // partition mode, data_parts[0] in single-partition mode.
-    let root_part_lba = match data_parts.len() {
-        0 => None,
-        1 => Some(data_parts[0].start_lba),
-        _ => Some(data_parts[1].start_lba),
-    };
-    let extra_corefs = !private_root && !appended_corefs_sandbox
-        && devices.iter().any(|d| {
-            d.disk_id == boot_disk
-                && d.partition.is_some()
-                && d.part_type == PartitionType::CoreFs
-                && Some(d.start_lba) != root_part_lba
-        });
-    if extra_corefs {
-        fs::corefs::enable_mount_as_system();
-        serial_println!(
-            "  Extra CoreFS partition detected on boot disk — /System will be served from CoreFS"
-        );
-    }
-}
-
-fn try_mount_corefs_partitions() {
-    use drivers::storage::blockdev;
-
-    let devices = blockdev::list_devices();
-    let root_disk_id = fs::vfs::root_blockdev_id().and_then(blockdev::get_device)
-        .map_or(0, |root| root.disk_id);
-    let root_lba = fs::vfs::root_partition_lba();
-    let mut mount_index: u32 = 0;
-    let mut system_mounted = false;
-    let want_system_mount = fs::corefs::mount_as_system_enabled();
-
-    for dev in &devices {
-        // Skip the "whole-disk" pseudo-entry (partition == None) and any
-        // entry that obviously can't host a filesystem (size 0).
-        if dev.partition.is_none() || dev.size_sectors == 0 {
-            continue;
-        }
-        // Skip the partition that is already serving as `/` — re-mounting
-        // it under /mnt/corefs* or /System would be a duplicate of the
-        // root mount the generic FS-probe loop already performed.
-        if dev.disk_id == root_disk_id && dev.start_lba as u32 == root_lba {
-            continue;
-        }
-        // Ersten CoreFS-Hit auf der Root-Disk optional nach /System mounten,
-        // damit `/System/bin/*`, `/System/lib/*` usw. aus CoreFS bedient
-        // werden können. Alle weiteren CoreFS-Partitionen landen wie gehabt
-        // unter /mnt/corefs*. Nach VFS-Dispatch verhält sich `/System` wie
-        // jeder andere Sub-Mount — siehe `fs::vfs::path::find_submount`.
-        let mount_path = if want_system_mount && !system_mounted && dev.disk_id == root_disk_id {
-            alloc::string::String::from("/System")
-        } else if mount_index == 0 {
-            alloc::string::String::from("/mnt/corefs")
-        } else {
-            alloc::format!("/mnt/corefs{}", mount_index)
-        };
-        let did_mount = fs::corefs::try_auto_mount_corefs(
-            &mount_path,
-            dev.disk_id,
-            dev.start_lba as u32,
-            dev.size_sectors,
-            dev.id as u32,
-        );
-        if did_mount {
-            if mount_path == "/System" {
-                system_mounted = true;
-            } else {
-                mount_index += 1;
-            }
         }
     }
 }

@@ -25,8 +25,6 @@ für libc, XCB, Xau und Xdmcp benötigt. Im Testsystem war die Firmware unter
 `--ovmf` beim Test angeben. Ohne Zugriff auf KVM steht `--tcg` zur Verfügung.
 Die Installationsphase benötigt Zugriff auf das Debian-Paketarchiv.
 
-Der Build erwartet neben dem anyOS-Checkout das Projekt
-[corefs](https://github.com/corevm-team/corefs) in `../corefs`.
 Folgende Befehle im anyOS-Verzeichnis verwenden das getestete Toolchain-Datum.
 
 ```bash

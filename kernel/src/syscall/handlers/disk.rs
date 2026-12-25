@@ -552,7 +552,6 @@ fn partition_type_to_id(pt: &crate::fs::partition::PartitionType) -> u8 {
         PartitionType::NtfsExfat => 0x07,
         PartitionType::LinuxSwap => 0x82,
         PartitionType::LinuxNative => 0x83,
-        PartitionType::CoreFs => 0xCF,
         PartitionType::GptEsp => 0xEF,
         PartitionType::GptBasicData => 0xBD,
         PartitionType::GptLinuxFs => 0xBE,

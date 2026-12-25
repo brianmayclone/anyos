@@ -4029,8 +4029,7 @@ use crate::sync::mutex::Mutex;
 
 /// Trait-shaped wrapper around [`ExFatFs`].  Owns the underlying FS
 /// behind a [`Mutex`] so the trait's `&self` methods can mutate the
-/// FAT cache / bitmap / dirent buffers via interior locking — same
-/// pattern as `CoreFsDriver`.
+/// FAT cache / bitmap / dirent buffers via interior locking.
 pub struct ExFatFsDriver {
     pub(crate) volume_serial: u32,
     inner: Mutex<ExFatFs>,

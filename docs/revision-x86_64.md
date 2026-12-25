@@ -2,8 +2,7 @@
 
 ## Bauen und starten
 
-Die [Bauanleitung](README.md#build-and-boot) beschreibt Toolchain, CoreFS,
-Firmware und die Befehle für UEFI und BIOS. Starte nach Änderungen ein
+Die [Bauanleitung](README.md#build-and-boot) beschreibt Toolchain, Firmware und die Befehle für UEFI und BIOS. Starte nach Änderungen ein
 frisches System mit dem neu gebauten Abbild. Nutze für jeden Gast einen
 eigenen Snapshot. Die [Testanleitung](../tests/compat/README.md) beschreibt
 die Abhängigkeiten und benötigten Testdaten.

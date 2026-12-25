@@ -397,7 +397,7 @@ pub(crate) fn try_change(disk: u8) -> Option<DiskChange> {
 pub(crate) fn try_modify_unmounted(disk: u8) -> Option<DiskChange> {
     let guard = try_change(disk)?;
     let mounted = crate::fs::vfs::list_mounts().iter().any(|(path, fs, id)| {
-        if !matches!(*fs, "exfat" | "corefs" | "fat16" | "ntfs") {
+        if !matches!(*fs, "exfat" | "fat16" | "ntfs") {
             return false;
         }
         if path == "/" {

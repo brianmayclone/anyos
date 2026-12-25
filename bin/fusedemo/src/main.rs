@@ -3,17 +3,14 @@
 
 //! `fusedemo` — minimal hello-world FUSE daemon.
 //!
-//! Reference implementation that demonstrates the FUSE integration is
-//! protocol-agnostic: it speaks the `corefs-fuse-proto` wire format but
-//! carries no CoreFS dependency. The exported filesystem is a read-only
-//! in-memory layout:
+//! Example for programs that serve a filesystem through `/dev/fuse` in the
+//! format of `third_party/fuse-proto`. The filesystem is read-only and lives
+//! in memory:
 //!
 //! - `/`         — root directory (ino 1)
 //! - `/hello.txt` — static "Hello, world!\n" file (ino 2)
 //!
-//! Useful for validating `/dev/fuse` IPC, the session loop in
-//! `corefs-fuse-adapter` and VFS integration without pulling in the
-//! CoreFS stack.
+//! Useful for checking the kernel side without a real filesystem.
 
 #![no_std]
 #![no_main]
@@ -22,9 +19,9 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use corefs_fuse_adapter::{FuseHandler, HandlerResult, SessionLoop, Transport};
-use corefs_fuse_proto::{
-    Attr, DirEntry, FrameHeader, Reply, ReplyFrame, Request, RequestFrame, StatFs, PROTOCOL_VERSION,
+use fuse_proto::{
+    Attr, DirEntry, FrameHeader, Reply, ReplyFrame, ReplyPayload, Request, RequestFrame, StatFs,
+    PROTOCOL_VERSION,
 };
 
 anyos_std::entry!(main);
@@ -41,10 +38,8 @@ const HELLO_NAME: &str = "hello.txt";
 const HELLO_BODY: &[u8] = b"Hello, world!\n";
 
 // ---------------------------------------------------------------------------
-// HelloHandler — stateless, read-only hello-world FS
+// Requests — stateless, read-only hello-world FS
 // ---------------------------------------------------------------------------
-
-struct HelloHandler;
 
 fn root_attr() -> Attr {
     Attr {
@@ -78,97 +73,95 @@ fn hello_attr() -> Attr {
     }
 }
 
-impl FuseHandler for HelloHandler {
-    fn handle(&mut self, request: Request) -> HandlerResult {
-        match request {
-            Request::Init { .. } => HandlerResult::Ok(Reply::Init {
-                version: PROTOCOL_VERSION,
-            }),
-            Request::Destroy => HandlerResult::Ok(Reply::Destroy),
-            Request::Getattr { ino } => match ino {
-                ROOT_INO => HandlerResult::Ok(Reply::Getattr(root_attr())),
-                HELLO_INO => HandlerResult::Ok(Reply::Getattr(hello_attr())),
-                _ => err(ENOENT, "no such inode"),
-            },
-            Request::Lookup { parent, name } => {
-                if parent != ROOT_INO {
-                    return err(ENOENT, "unknown parent");
-                }
-                if name == HELLO_NAME {
-                    HandlerResult::Ok(Reply::Lookup(hello_attr()))
-                } else {
-                    err(ENOENT, "no such entry")
-                }
+fn handle(request: Request) -> ReplyPayload {
+    match request {
+        Request::Init { .. } => ReplyPayload::Ok(Reply::Init {
+            version: PROTOCOL_VERSION,
+        }),
+        Request::Destroy => ReplyPayload::Ok(Reply::Destroy),
+        Request::Getattr { ino } => match ino {
+            ROOT_INO => ReplyPayload::Ok(Reply::Getattr(root_attr())),
+            HELLO_INO => ReplyPayload::Ok(Reply::Getattr(hello_attr())),
+            _ => err(ENOENT, "no such inode"),
+        },
+        Request::Lookup { parent, name } => {
+            if parent != ROOT_INO {
+                return err(ENOENT, "unknown parent");
             }
-            Request::Readdir { ino, offset } => {
-                if ino != ROOT_INO {
-                    return err(ENOENT, "readdir on non-directory");
-                }
-                if offset > 0 {
-                    return HandlerResult::Ok(Reply::Readdir(Vec::new()));
-                }
-                HandlerResult::Ok(Reply::Readdir(vec![DirEntry {
-                    ino: HELLO_INO,
-                    kind: 1,
-                    name: HELLO_NAME.to_string(),
-                    next_offset: 1,
-                }]))
+            if name == HELLO_NAME {
+                ReplyPayload::Ok(Reply::Lookup(hello_attr()))
+            } else {
+                err(ENOENT, "no such entry")
             }
-            Request::Open { ino, .. } => match ino {
-                HELLO_INO => HandlerResult::Ok(Reply::Open { fh: 1, flags: 0 }),
-                ROOT_INO => err(EISDIR, "cannot open directory as file"),
-                _ => err(ENOENT, "no such inode"),
-            },
-            Request::Read {
-                ino, offset, size, ..
-            } => {
-                if ino != HELLO_INO {
-                    return err(ENOENT, "read on non-file");
-                }
-                let start = offset as usize;
-                if start >= HELLO_BODY.len() {
-                    return HandlerResult::Ok(Reply::Read { data: Vec::new() });
-                }
-                let end = (start + size as usize).min(HELLO_BODY.len());
-                HandlerResult::Ok(Reply::Read {
-                    data: HELLO_BODY[start..end].to_vec(),
-                })
-            }
-            Request::Release { .. } => HandlerResult::Ok(Reply::Release),
-            Request::Statfs => HandlerResult::Ok(Reply::Statfs(StatFs {
-                bsize: 4096,
-                blocks: 1,
-                bfree: 0,
-                bavail: 0,
-                files: 2,
-                ffree: 0,
-                namelen: 255,
-            })),
-            Request::Flush { .. } => HandlerResult::Ok(Reply::Flush),
-            Request::Fsync { .. } => HandlerResult::Ok(Reply::Fsync),
-            // Read-only FS: reject every mutating op honestly.
-            Request::Write { .. }
-            | Request::Create { .. }
-            | Request::Mkdir { .. }
-            | Request::Unlink { .. }
-            | Request::Setattr { .. }
-            | Request::Rmdir { .. }
-            | Request::Rename { .. }
-            | Request::Symlink { .. } => err(ENOSYS, "read-only demo fs"),
-            Request::Readlink { .. } => err(ENOSYS, "no symlinks in demo fs"),
         }
+        Request::Readdir { ino, offset } => {
+            if ino != ROOT_INO {
+                return err(ENOENT, "readdir on non-directory");
+            }
+            if offset > 0 {
+                return ReplyPayload::Ok(Reply::Readdir(Vec::new()));
+            }
+            ReplyPayload::Ok(Reply::Readdir(vec![DirEntry {
+                ino: HELLO_INO,
+                kind: 1,
+                name: HELLO_NAME.to_string(),
+                next_offset: 1,
+            }]))
+        }
+        Request::Open { ino, .. } => match ino {
+            HELLO_INO => ReplyPayload::Ok(Reply::Open { fh: 1, flags: 0 }),
+            ROOT_INO => err(EISDIR, "cannot open directory as file"),
+            _ => err(ENOENT, "no such inode"),
+        },
+        Request::Read {
+            ino, offset, size, ..
+        } => {
+            if ino != HELLO_INO {
+                return err(ENOENT, "read on non-file");
+            }
+            let start = offset as usize;
+            if start >= HELLO_BODY.len() {
+                return ReplyPayload::Ok(Reply::Read { data: Vec::new() });
+            }
+            let end = (start + size as usize).min(HELLO_BODY.len());
+            ReplyPayload::Ok(Reply::Read {
+                data: HELLO_BODY[start..end].to_vec(),
+            })
+        }
+        Request::Release { .. } => ReplyPayload::Ok(Reply::Release),
+        Request::Statfs => ReplyPayload::Ok(Reply::Statfs(StatFs {
+            bsize: 4096,
+            blocks: 1,
+            bfree: 0,
+            bavail: 0,
+            files: 2,
+            ffree: 0,
+            namelen: 255,
+        })),
+        Request::Flush { .. } => ReplyPayload::Ok(Reply::Flush),
+        Request::Fsync { .. } => ReplyPayload::Ok(Reply::Fsync),
+        // Read-only FS: reject every mutating op honestly.
+        Request::Write { .. }
+        | Request::Create { .. }
+        | Request::Mkdir { .. }
+        | Request::Unlink { .. }
+        | Request::Setattr { .. }
+        | Request::Rmdir { .. }
+        | Request::Rename { .. }
+        | Request::Symlink { .. } => err(ENOSYS, "read-only demo fs"),
+        Request::Readlink { .. } => err(ENOSYS, "no symlinks in demo fs"),
     }
 }
 
-fn err(errno: i32, msg: &str) -> HandlerResult {
-    HandlerResult::Err {
+fn err(errno: i32, msg: &str) -> ReplyPayload {
+    ReplyPayload::Err {
         errno,
         message: Some(msg.to_string()),
     }
 }
 
 // ---------------------------------------------------------------------------
-// DevFuseTransport — thin copy of corefsd's /dev/fuse transport
+// DevFuseTransport — frames over /dev/fuse
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -207,10 +200,8 @@ impl Drop for DevFuseTransport {
     }
 }
 
-impl Transport for DevFuseTransport {
-    type Error = DevFuseError;
-
-    fn recv_request(&mut self) -> Result<Option<RequestFrame>, Self::Error> {
+impl DevFuseTransport {
+    fn recv_request(&mut self) -> Result<Option<RequestFrame>, DevFuseError> {
         let n = anyos_std::fs::read(self.fd, &mut self.scratch);
         if n == u32::MAX {
             return Err(DevFuseError::ShortFrame);
@@ -236,7 +227,7 @@ impl Transport for DevFuseTransport {
         }))
     }
 
-    fn send_reply(&mut self, reply: &ReplyFrame) -> Result<(), Self::Error> {
+    fn send_reply(&mut self, reply: &ReplyFrame) -> Result<(), DevFuseError> {
         let body = bincode::serde::encode_to_vec(&reply.payload, bincode::config::legacy())
             .map_err(|_| DevFuseError::EncodeFailed)?;
         let total = 8 + body.len();
@@ -258,18 +249,32 @@ impl Transport for DevFuseTransport {
 // main
 // ---------------------------------------------------------------------------
 
+/// Answer requests until the kernel ends the session.
+fn serve(transport: &mut DevFuseTransport) -> Result<(), DevFuseError> {
+    while let Some(frame) = transport.recv_request()? {
+        let last = matches!(frame.op, Request::Destroy);
+        transport.send_reply(&ReplyFrame {
+            header: frame.header,
+            payload: handle(frame.op),
+        })?;
+        if last {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> u32 {
     anyos_std::println!("fusedemo: hello-world FUSE daemon");
     anyos_std::println!("fusedemo: protocol version {}", PROTOCOL_VERSION);
-    let transport = match DevFuseTransport::open() {
+    let mut transport = match DevFuseTransport::open() {
         Ok(t) => t,
         Err(_) => {
             anyos_std::println!("fusedemo: /dev/fuse not available, exiting");
             return 1;
         }
     };
-    let mut session = SessionLoop::new(transport, HelloHandler);
-    match session.run() {
+    match serve(&mut transport) {
         Ok(()) => {
             anyos_std::println!("fusedemo: session ended cleanly");
             0
@@ -292,12 +297,11 @@ mod tests {
     use super::*;
     #[test]
     fn lookup_hello_returns_file_attr() {
-        let mut h = HelloHandler;
-        match h.handle(Request::Lookup {
+        match handle(Request::Lookup {
             parent: ROOT_INO,
             name: HELLO_NAME.to_string(),
         }) {
-            HandlerResult::Ok(Reply::Lookup(a)) => {
+            ReplyPayload::Ok(Reply::Lookup(a)) => {
                 assert_eq!(a.ino, HELLO_INO);
                 assert_eq!(a.kind, 1);
             }

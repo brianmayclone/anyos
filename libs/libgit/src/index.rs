@@ -254,7 +254,7 @@ mod tests {
     fn parses_serialized_index() {
         let mut index = Index::new();
         index.add(IndexEntry::new(
-            "corefs-core/src/services/versioning.rs",
+            "kernel/src/services/versioning.rs",
             Oid::from_hex("20ec4845296dd46da3d87ba1acef27b3ceb4f8a5").unwrap(),
             0o100644,
             4915,
@@ -278,7 +278,7 @@ mod tests {
     fn rejects_truncated_index_instead_of_returning_partial_entries() {
         let mut index = Index::new();
         index.add(IndexEntry::new(
-            "corefs-core/src/services/versioning.rs",
+            "kernel/src/services/versioning.rs",
             Oid::from_hex("20ec4845296dd46da3d87ba1acef27b3ceb4f8a5").unwrap(),
             0o100644,
             4915,

@@ -6,7 +6,7 @@ Choose **Resize** or **Create** and enter the final size in whole MiB.
 **Preview** validates the request. **Apply** writes the change to disk.
 **Cancel** discards it. **More** contains format, delete and MBR boot options.
 
-Resize requires an inactive MBR data entry matching exFAT, CoreFS or NTFS, or
+Resize requires an inactive MBR data entry matching exFAT or NTFS, or
 an unflagged GPT basic data entry with one of those filesystems. The editor
 rejects conflicting signatures, EFI system partitions and recognizable
 system directories on exFAT. Never rely on those checks to identify all
@@ -54,10 +54,9 @@ one current preview or `q` to discard it.
   stream chains and the allocation bitmap. It can relocate file data and
   directories and grow the FAT. The scan budget covers 65,536 streams and
   16 MiB of directory and system file contents.
-- Clean single-group CoreFS with unchanged bitmap geometry and three valid
-  superblocks. A resize stops if the new boundary or backup superblocks
-  would overwrite live data. CoreFS does not relocate file blocks.
-  `corefs-resize` changes the logical filesystem inside its current partition.
+- Volumes in a format that anyOS does not know are listed as `Unknown`. They
+  can be deleted or formatted after a warning. Mounting and resizing are refused
+  and leave their data unchanged. This includes CoreFS from earlier versions.
 - With the x86-64 NTFS helper installed, **Shrink…** uses NTFS-3G to
   relocate data on a clean offline NTFS volume. Fully shut down Windows
   first. BitLocker volumes and hibernated or dirty filesystems are
@@ -103,6 +102,10 @@ python3 tests/storage/volumes.py --gui
 python3 tests/storage/volumes.py --gui --gpt
 python3 tests/storage/fsck.py
 ```
+
+`tests/storage/system_partition.py` starts a small kernel image with a second
+partition and checks which one becomes the system. It covers drives of earlier
+versions with a CoreFS partition.
 
 The NTFS helper test uses ntfs-3g host tools. The Setup regression boots
 the installer ISO with KVM and OVMF, uses a disposable GPT disk and

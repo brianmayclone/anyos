@@ -29,7 +29,7 @@ Manifest status values:
 - `adapted`: implemented with API/tool differences, same bug class.
 - `covered`: covered by an existing anyOS test.
 - `blocked`: feature, API, or harness support is missing.
-- `unsupported`: intentionally not part of CoreFS/exFAT.
+- `unsupported`: intentionally not part of exFAT.
 - `not-applicable`: belongs to another filesystem/protocol target.
 - `todo`: imported but not classified yet.
 

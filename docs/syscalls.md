@@ -187,7 +187,7 @@ status layout as the adapter descriptor.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=CoreFS, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). Device string is numeric device_id for FAT/exFAT/CoreFS, device path for ISO9660, or `//ip/share` for SMB. |
+| 93 | `mount` | mount_path_ptr, device_path_ptr, fs_type | 0 or error | Mount filesystem. fs_type: 0=FAT/exFAT, 1=ISO9660, 4=NTFS, 5=SMB, 6=removed, never use it again, 8=SquashFS, 9=iSCSI, 10=NVMe/TCP. Types 9/10 take target URIs and require network and filesystem capabilities; see [network block mounts](network-block-storage.md). Device string is numeric device_id for FAT/exFAT/CoreFS, device path for ISO9660, or `//ip/share` for SMB. |
 | 94 | `umount` | mount_path_ptr | 0 or error | Unmount filesystem |
 | 95 | `list_mounts` | buf_ptr, buf_len | bytes_written | List mounted filesystems ("mount_path\tfs_type\n" format) |
 | 721 | `smb_dfs` | input, len, output, capacity | bytes or error | Request [DFS referrals](smb.md) from an IPv4 server. Input is four address bytes followed by a UTF-8 path starting with one backslash. Output is a raw MS-DFSC response up to 65536 bytes. Requires network. |

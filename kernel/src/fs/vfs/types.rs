@@ -22,15 +22,10 @@ pub enum FsType {
     Smb,
     /// Overlay filesystem (RamFS over ISO 9660).
     Overlay,
-    /// CoreFS (bare-metal native filesystem, `no_std`).
-    ///
-    /// Siehe [`crate::fs::corefs`]. Aktuell read-only-Mount über
-    /// `corefs_core::storage::ondisk::reader::OdfReader`.
-    CoreFs,
     /// FUSE userspace filesystem.
     ///
     /// Der tatsächliche Treiber lebt in einem Userspace-Daemon (z. B.
-    /// `corefsd`), der Requests via `/dev/fuse` empfängt und Replies
+    /// `fusedemo`), der Requests via `/dev/fuse` empfängt und Replies
     /// zurückschreibt. Der Kernel hält für diesen Mount nur die
     /// [`crate::fs::fuse::FuseSession`] und leitet VFS-Calls darauf
     /// weiter. Dispatch-Integration ist aktuell minimal (Phase 5.7) —
@@ -51,7 +46,7 @@ pub enum FsType {
 /// represented as opaque `u32` cookies.  Cluster-based filesystems
 /// (FAT/exFAT/NTFS) encode their cluster number into the `u32`
 /// internally — see `crate::fs::exfat::decode_inode`.  Path-based
-/// filesystems (CoreFS) use a monotonic counter.  The VFS never
+/// filesystems use a monotonic counter.  The VFS never
 /// inspects the encoding.
 ///
 /// # Defaults
@@ -197,7 +192,7 @@ pub trait Filesystem: Send + Sync {
 
     /// Flush dirty metadata / caches to the underlying device.
     /// Default is a no-op — drivers with in-memory state should
-    /// override (CoreFS, ExFat).
+    /// override (ExFat).
     fn sync(&self) -> Result<(), FsError> {
         Ok(())
     }
@@ -225,7 +220,7 @@ pub trait Filesystem: Send + Sync {
     /// Commit the file's directory-entry metadata (size, first cluster,
     /// mtime) after writes.  Cluster-based filesystems (exFAT, FAT)
     /// override to write the dirent back to disk; transactional
-    /// filesystems (CoreFS) inherit the no-op default because writes
+    /// filesystems inherit the no-op default because writes
     /// persist immediately via [`Filesystem::write`].
     ///
     /// `parent_inode`/`name` identify the directory entry; `new_inode`

@@ -125,7 +125,7 @@ pub(super) fn mount_update(device: &str) -> Result<(), FsError> {
                     || (mp.device_id == u32::from(dev.id)
                         && matches!(
                             mp.fs_type,
-                            FsType::Fat | FsType::ExFat | FsType::CoreFs | FsType::Ntfs
+                            FsType::Fat | FsType::ExFat | FsType::Ntfs
                         ))
             })
             || state

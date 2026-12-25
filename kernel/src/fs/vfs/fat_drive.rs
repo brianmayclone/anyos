@@ -47,7 +47,7 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     if state.mount_points.iter().any(|mp| {
         // "/" is listed as device 0, which can also be a stick that was there at the start.
         let id = if mp.path == "/" { root } else { Some(mp.device_id) };
-        mp.path == path || id == Some(device.id as u32) && matches!(mp.fs_type, FsType::Fat | FsType::ExFat | FsType::CoreFs)
+        mp.path == path || id == Some(device.id as u32) && matches!(mp.fs_type, FsType::Fat | FsType::ExFat)
     }) {
         return Err(FsError::AlreadyExists);
     }

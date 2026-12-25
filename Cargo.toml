@@ -93,7 +93,6 @@ exclude = [
   "tools/preptool",
   "tools/anymail-host",
   "tools/test262-runner",
-  "tools/mkfs-corefs-host",
 ]
 resolver = "2"
 
