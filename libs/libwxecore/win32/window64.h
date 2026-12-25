@@ -73,6 +73,10 @@ static Window64 *binding(uintptr_t h) {
             return &bindings[i];
     return NULL;
 }
+uintptr_t WIN(GetWindow, 8) GetWindow(uintptr_t, u32);
+DISPATCH_IMPORT uintptr_t GetForegroundWindow(void);
+int WIN(GetWindowLongW, 8) GetWindowLongW(uintptr_t, int);
+#include "window_order.h"
 typedef int (*EnumProc64)(uintptr_t, intptr_t);
 static uintptr_t child_parent(const Window64 *b) {
     return b->child_of ? b->child_of : (b->style & 0x40000000) ? b->parent : 0;
@@ -82,8 +86,7 @@ static uintptr_t child_parent(const Window64 *b) {
 // it. Snapshot the initial membership and recheck each binding generation.
 static int enumerate_windows(uintptr_t root, u32 tid, EnumProc64 fn, intptr_t data) {
     if (!fn) return fail(87);
-    typedef struct { uintptr_t h; u32 serial; } Item;
-    Item *items = malloc(WINDOWS * sizeof(*items));
+    OrderedWindow *items = malloc(WINDOWS * sizeof(*items));
     if (!items) return fail(8);
     unsigned n = 0;
     enter();
@@ -99,9 +102,10 @@ static int enumerate_windows(uintptr_t root, u32 tid, EnumProc64 fn, intptr_t da
             }
         }
         if (parent == root)
-            items[n++] = (Item){b->h, b->serial};
+            items[n++] = (OrderedWindow){.h = b->h, .owner = b->parent, .serial = b->serial};
     }
     leave();
+    if (!root) order_windows(items, n);
     int result = !tid || n;
     for (unsigned i = 0; i < n; ++i) {
         enter();

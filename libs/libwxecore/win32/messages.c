@@ -807,12 +807,15 @@ int WIN(IsChild, 8) IsChild(uintptr_t parent, uintptr_t hwnd) {
 }
 
 #ifdef _M_IX86
+u32 __stdcall GetForegroundWindow(void);
+u32 __stdcall GetWindow(u32, u32);
+#include "window_order.h"
 typedef int (__stdcall *EnumChildProc)(u32, intptr_t);
 static int enumerate_windows(u32 parent, u32 tid, EnumChildProc callback, intptr_t data) {
     if (!callback) return fail(87);
     // Snapshot generations under the queue lock. A callback can destroy
     // an entire page and create new controls in those same slots.
-    struct { u32 slot, serial; } items[WINDOWS];
+    OrderedWindow items[WINDOWS];
     unsigned count = 0;
     enter();
     for (unsigned i = 0; i < WINDOWS; ++i) {
@@ -820,11 +823,12 @@ static int enumerate_windows(u32 parent, u32 tid, EnumChildProc callback, intptr
         if (!o->h || o->info.parent == UINT32_MAX - 2 || (tid && o->tid != tid))
             continue;
         if (parent ? child_locked(parent, o->h) : !(o->info.style & 0x40000000u)) {
-            items[count].slot = i;
-            items[count++].serial = o->serial;
+            items[count++] = (OrderedWindow){
+                .h = o->h, .owner = o->info.parent, .serial = o->serial, .slot = i};
         }
     }
     leave();
+    if (!parent) order_windows(items, count);
     for (unsigned i = 0; i < count; ++i) {
         enter();
         const Owner *o = owners + items[i].slot;
