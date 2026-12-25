@@ -16,7 +16,7 @@ impl DisplayList {
             rounded_clip_stack: Vec::new(),
             opacity_stack: Vec::new(),
             colors: None,
-            rotation_stack: Vec::new(),
+            transform_stack: Vec::new(),
             cull_y_range: None,
             selection: None,
         }
@@ -49,7 +49,7 @@ impl DisplayList {
         self.rounded_clip_stack.clear();
         self.opacity_stack.clear();
         self.colors = None;
-        self.rotation_stack.clear();
+        self.transform_stack.clear();
         for row in &mut self.tile_cmds {
             row.clear();
         }
@@ -365,7 +365,7 @@ impl DisplayList {
             // The unrotated Y interval omits content rotated into the band.
             // Still cull individual commands against their transformed bounds.
             if !bx.subtree_has_viewport_positioned && !bx.subtree_has_rotation
-                && self.rotation_stack.is_empty()
+                && self.transform_stack.is_empty()
             {
                 let subtree_abs_top = orig_abs_y + bx.subtree_top;
                 let subtree_abs_bottom = orig_abs_y + bx.subtree_bottom;
@@ -382,30 +382,7 @@ impl DisplayList {
             }
         }
 
-        // Apply CSS transform: scale around the resolved transform origin.
-        let (abs_x, abs_y, draw_w, draw_h) = if bx.effects.transform_sx != 1000 || bx.effects.transform_sy != 1000 {
-            let sx = bx.effects.transform_sx as f32 / 1000.0;
-            let sy = bx.effects.transform_sy as f32 / 1000.0;
-            let cx = resolve_axis_origin(
-                orig_abs_x,
-                bx.width,
-                bx.effects.transform_origin_x,
-                bx.effects.transform_origin_x_is_percent,
-            );
-            let cy = resolve_axis_origin(
-                orig_abs_y,
-                bx.height,
-                bx.effects.transform_origin_y,
-                bx.effects.transform_origin_y_is_percent,
-            );
-            let new_w = (bx.width as f32 * sx) as i32;
-            let new_h = (bx.height as f32 * sy) as i32;
-            let new_x = cx + ((orig_abs_x - cx) as f32 * sx) as i32;
-            let new_y = cy + ((orig_abs_y - cy) as f32 * sy) as i32;
-            (new_x, new_y, new_w, new_h)
-        } else {
-            (orig_abs_x, orig_abs_y, bx.width, bx.height)
-        };
+        let (abs_x, abs_y, draw_w, draw_h) = (orig_abs_x, orig_abs_y, bx.width, bx.height);
 
         // A clip path applies to the element itself (including its background)
         // and all its descendants. Cull empty paths before changing any stacks.
@@ -434,16 +411,17 @@ impl DisplayList {
             false
         };
 
-        let pushed_rotation = bx.effects.transform_rotate != 0;
-        if pushed_rotation {
+        let scale = [bx.effects.transform_sx, bx.effects.transform_sy];
+        let transformed = bx.effects.transform_rotate != 0 || scale != [1000; 2];
+        if transformed {
             // Preserve fractional pivots, notably the center of odd-sized boxes.
             let origin = |start: i32, size: i32, value: i32, pct: bool| {
                 start as f32 + if pct { size as f32 * value as f32 / 10000.0 } else { value as f32 }
             };
             let ox = origin(abs_x, draw_w, bx.effects.transform_origin_x, bx.effects.transform_origin_x_is_percent);
             let oy = origin(abs_y, draw_h, bx.effects.transform_origin_y, bx.effects.transform_origin_y_is_percent);
-            let parent = self.rotation_stack.last().copied();
-            self.rotation_stack.push(DrawRotation::around(parent, ox, oy, bx.effects.transform_rotate));
+            let parent = self.transform_stack.last().copied();
+            self.transform_stack.push(DrawTransform::around(parent, ox, oy, bx.effects.transform_rotate, scale));
         }
         let clips = positioned.is_some() as usize + path.is_some() as usize;
         for clip in positioned.into_iter().chain(path) {
@@ -472,7 +450,7 @@ impl DisplayList {
                 y: crate::style::LayerPosition { value: mask.position_y, percent: mask.position_y_is_percent, offset: mask.offset[1] },
             };
             for (at, layer) in core::iter::once(&first).chain(mask.rest.iter().map(|(_, layer)| layer)).enumerate() {
-                self.mask_stack.push(MaskLayer {
+                let mut layer = MaskLayer {
                     clip_rect: self.box_area_rect(abs_x, abs_y, bx, layer.clip),
                     origin_rect: self.box_area_rect(abs_x, abs_y, bx, layer.origin),
                     image: layer.image.clone(),
@@ -486,7 +464,11 @@ impl DisplayList {
                     offset: [layer.x.offset, layer.y.offset],
                     scale: [1000; 2],
                     joins: mask.rest.get(at).map(|(way, _)| *way),
-                });
+                };
+                if let Some(scaling) = self.transform_stack.last().and_then(Scaling::of) {
+                    scaling.layer(&mut layer);
+                }
+                self.mask_stack.push(layer);
             }
         }
 
@@ -602,15 +584,6 @@ impl DisplayList {
         }
 
         // Per-side borders (litehtml-style: each side can have different width/color/style).
-        fn scaled_border(width: i32, scale: i32, limit: i32) -> i32 {
-            if width <= 0 || scale <= 0 || limit <= 0 {
-                return 0;
-            }
-            if scale == 1000 {
-                return width;
-            }
-            ((i64::from(width) * i64::from(scale) + 500) / 1000).clamp(1, i64::from(limit)) as i32
-        }
         let has_per_side = bx.border_top_width > 0
             || bx.border_right_width > 0
             || bx.border_bottom_width > 0
@@ -621,7 +594,7 @@ impl DisplayList {
                 rect: (abs_x + x, abs_y + y, w, h),
                 radii: [0; 4],
                 shape: None,
-                inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
+                inverse: self.transform_stack.last().copied().map(DrawTransform::inverse),
             });
         }
         if bx.native_look {
@@ -633,22 +606,20 @@ impl DisplayList {
             });
         } else if let Some(image) = bx.effects.border_image.as_ref().filter(|image| image.source != BackgroundImageVal::None) {
             let widths = [
-                scaled_border(bx.border_top_width, bx.effects.transform_sy, draw_h),
-                scaled_border(bx.border_right_width, bx.effects.transform_sx, draw_w),
-                scaled_border(bx.border_bottom_width, bx.effects.transform_sy, draw_h),
-                scaled_border(bx.border_left_width, bx.effects.transform_sx, draw_w),
+                bx.border_top_width.max(0),
+                bx.border_right_width.max(0),
+                bx.border_bottom_width.max(0),
+                bx.border_left_width.max(0),
             ];
             let [top, right, bottom, left] = image.outsets(widths);
             self.push(abs_x - left, abs_y - top, draw_w + left + right, draw_h + top + bottom, DrawKind::BorderImage(
                 alloc::boxed::Box::new(crate::renderer::raster::border_image::Frame { image: image.clone(), widths, current: bx.color }),
             ));
         } else if has_per_side {
-            // Scale each edge on its perpendicular axis. A CSS chevron
-            // often shrinks its six-pixel borders along with the box.
-            let top = scaled_border(bx.border_top_width, bx.effects.transform_sy, draw_h);
-            let bottom = scaled_border(bx.border_bottom_width, bx.effects.transform_sy, draw_h);
-            let left = scaled_border(bx.border_left_width, bx.effects.transform_sx, draw_w);
-            let right = scaled_border(bx.border_right_width, bx.effects.transform_sx, draw_w);
+            let top = bx.border_top_width.max(0);
+            let bottom = bx.border_bottom_width.max(0);
+            let left = bx.border_left_width.max(0);
+            let right = bx.border_right_width.max(0);
             let widths = [top, right, bottom, left];
             let w = draw_w;
             let h = draw_h;
@@ -690,7 +661,9 @@ impl DisplayList {
                 let next = (i + 1) % 4;
                 widths[i].min(widths[next]) > 0 && widths[i].max(widths[next]) > 1 && colors[i] != colors[next]
             });
-            let sides = (dashes.iter().all(Option::is_some) && (has_radius || mitred || dashes.iter().flatten().any(|dash| dash.0 > 0))).then(|| {
+            // Sides drawn one by one could come apart when they are enlarged.
+            let whole = has_radius || mitred || !self.transform_stack.is_empty();
+            let sides = (dashes.iter().all(Option::is_some) && (whole || dashes.iter().flatten().any(|dash| dash.0 > 0))).then(|| {
                 DrawKind::BorderSides(alloc::boxed::Box::new(crate::renderer::types::BorderSides {
                     colors: core::array::from_fn(|i| if matches!(styles[i], Side::None | Side::Hidden) { 0 } else { colors[i] }),
                     widths,
@@ -772,8 +745,8 @@ impl DisplayList {
             }
         } else if bx.border_width > 0 && bx.border_color != 0 && bx.border_color != 0x00000000 {
             // Fallback: unified border (legacy path)
-            let bw = scaled_border(bx.border_width, bx.effects.transform_sx, draw_w);
-            let bh = scaled_border(bx.border_width, bx.effects.transform_sy, draw_h);
+            let bw = bx.border_width.max(0);
+            let bh = bx.border_width.max(0);
             let w = draw_w;
             let h = draw_h;
             self.push(
@@ -1090,7 +1063,7 @@ impl DisplayList {
             let oy = abs_y - ow - off;
             let ow_total = draw_w + (ow + off) * 2;
             let oh_total = draw_h + (ow + off) * 2;
-            if has_radius {
+            if has_radius || !self.transform_stack.is_empty() {
                 self.push(ox, oy, ow_total, oh_total, DrawKind::RoundedBorder {
                     color: bx.effects.outline_color,
                     radii: radii.map(|r| if r == 0 { 0 } else { (r + ow + off).max(0) }),
@@ -1183,8 +1156,8 @@ impl DisplayList {
         if pushed_opacity {
             self.opacity_stack.pop();
         }
-        if pushed_rotation {
-            self.rotation_stack.pop();
+        if transformed {
+            self.transform_stack.pop();
         }
         for _ in 0..clips {
             self.pop_clip();

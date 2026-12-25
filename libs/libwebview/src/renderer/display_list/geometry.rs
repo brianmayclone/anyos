@@ -1,42 +1,49 @@
-impl DrawRotation {
-    /// Compose in document coordinates. A child rotates around its *own*
-    /// untransformed origin before inheriting its parent's transform.
-    fn around(parent: Option<Self>, ox: f32, oy: f32, angle: i32) -> Self {
+impl DrawTransform {
+    /// Compose in document coordinates. A child rotates and grows around its
+    /// *own* untransformed origin before inheriting its parent's transform.
+    /// `scale` is in thousandths.
+    fn around(parent: Option<Self>, ox: f32, oy: f32, angle: i32, scale: [i32; 2]) -> Self {
         let (sin, cos) = rotation_components(angle);
-        let tx = ox * (1.0 - cos) + oy * sin;
-        let ty = oy * (1.0 - cos) - ox * sin;
-        if let Some(p) = parent {
-            let (tx, ty) = p.map(tx, ty);
-            Self {
-                cos: p.cos * cos - p.sin * sin,
-                sin: p.sin * cos + p.cos * sin,
-                tx,
-                ty,
-            }
-        } else {
-            Self { sin, cos, tx, ty }
-        }
+        let [sx, sy] = scale.map(|scale| scale as f32 / 1000.0);
+        let (x, y) = ([cos * sx, sin * sx], [-sin * sy, cos * sy]);
+        let tx = ox - ox * x[0] - oy * y[0];
+        let ty = oy - ox * x[1] - oy * y[1];
+        let Some(p) = parent else { return Self { x, y, tx, ty } };
+        let (tx, ty) = p.map(tx, ty);
+        let turn = |[a, b]: [f32; 2]| [p.x[0] * a + p.y[0] * b, p.x[1] * a + p.y[1] * b];
+        Self { x: turn(x), y: turn(y), tx, ty }
     }
 
     #[inline]
     pub(super) fn map(self, x: f32, y: f32) -> (f32, f32) {
         (
-            self.tx + (x * self.cos - y * self.sin),
-            self.ty + (x * self.sin + y * self.cos),
+            self.tx + (x * self.x[0] + y * self.y[0]),
+            self.ty + (x * self.x[1] + y * self.y[1]),
         )
+    }
+
+    /// Quarter turns and mirrors keep every pixel as it is.
+    pub(super) fn keeps_pixels(self) -> bool {
+        self.x.into_iter().chain(self.y).all(|part| part.abs() < 0.0005 || (part.abs() - 1.0).abs() < 0.0005)
+    }
+
+    /// Rectangles stay parallel to the edges of the page.
+    pub(super) fn is_upright(self) -> bool {
+        let none = |[a, b]: [f32; 2]| a.abs().min(b.abs()) < 0.0005;
+        none(self.x) && none(self.y)
     }
 
     /// The precomputed CPU sampling coefficients invert exactly the same
     /// matrix used for paint bounds and the GPU's four vertices.
     pub(super) fn inverse(self) -> Self {
-        let inv = 1.0 / (self.cos * self.cos + self.sin * self.sin);
-        let cos = self.cos * inv;
-        let sin = -self.sin * inv;
+        let inv = 1.0 / (self.x[0] * self.y[1] - self.x[1] * self.y[0]);
+        let x = [self.y[1] * inv, -self.x[1] * inv];
+        let y = [-self.y[0] * inv, self.x[0] * inv];
         Self {
-            cos,
-            sin,
-            tx: self.ty * sin - self.tx * cos,
-            ty: -self.tx * sin - self.ty * cos,
+            x,
+            y,
+            tx: -self.tx * x[0] - self.ty * y[0],
+            ty: -self.tx * x[1] - self.ty * y[1],
         }
     }
 

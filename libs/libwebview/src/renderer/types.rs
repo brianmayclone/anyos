@@ -87,14 +87,15 @@ pub(super) struct DrawCmd {
     pub(super) opacity: u8,
     /// Colour filters of the element and its ancestors, innermost first.
     pub(super) colors: Option<alloc::sync::Arc<[crate::style::ColorStep]>>,
-    /// Composed rotation inherited from ancestors and this element.
-    pub(super) rotation: Option<DrawRotation>,
+    /// Composed rotation and scale inherited from ancestors and this element.
+    pub(super) rotation: Option<DrawTransform>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DrawRotation {
-    pub(super) cos: f32,
-    pub(super) sin: f32,
+pub(super) struct DrawTransform {
+    /// What one step along each axis of the source means on the page.
+    pub(super) x: [f32; 2],
+    pub(super) y: [f32; 2],
     pub(super) tx: f32,
     pub(super) ty: f32,
 }
@@ -126,7 +127,7 @@ pub(super) struct RoundedClip {
     /// Paint only outside the area, as shadows do.
     pub(super) exclude: bool,
     /// Document pixels map into the local coordinates of the clipping ancestor.
-    pub(super) inverse: Option<DrawRotation>,
+    pub(super) inverse: Option<DrawTransform>,
     pub(super) rect: (i32, i32, i32, i32),
     pub(super) radii: [i32; 4],
     /// An outline within the rectangle, and where its box begins.
@@ -233,8 +234,8 @@ pub(crate) struct DisplayList {
     pub(super) opacity_stack: Vec<u8>,
     /// Colour filters of the element and its ancestors, innermost first.
     pub(super) colors: Option<alloc::sync::Arc<[crate::style::ColorStep]>>,
-    /// Active rotation transforms during flatten.
-    pub(super) rotation_stack: Vec<DrawRotation>,
+    /// Active rotations and scales during flatten.
+    pub(super) transform_stack: Vec<DrawTransform>,
     /// Maximum command height seen — used as search margin for binary search.
     pub(super) max_h: i32,
     /// Optional document-space Y cull range for fast initial paints.

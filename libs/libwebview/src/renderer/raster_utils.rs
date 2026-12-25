@@ -1,14 +1,6 @@
 use super::raster::{blit_fitted_image, blit_image_buf_clipped, fill_rect_buf};
 use super::*;
 
-pub(super) fn resolve_axis_origin(start: i32, size: i32, value: i32, is_percent: bool) -> i32 {
-    if is_percent {
-        start + (size as i64 * value as i64 / 10000) as i32
-    } else {
-        start + value
-    }
-}
-
 pub(super) fn resolve_object_position_offset(free_space: i32, value: i32, is_percent: bool) -> i32 {
     if is_percent {
         (free_space as i64 * value as i64 / 10000) as i32

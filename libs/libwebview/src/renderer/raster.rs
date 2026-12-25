@@ -476,8 +476,9 @@ pub(super) fn rasterize_draw_cmd(
 
     // One inverse map per sample, regardless of transform depth.
     let inverse = rotation.inverse();
-    // Quarter turns keep every pixel as it is. All others need smooth edges.
-    let slanted = rotation.cos.abs() > 0.0005 && rotation.sin.abs() > 0.0005;
+    // All others need smooth edges.
+    let slanted = !rotation.keeps_pixels();
+    let upright = slanted && rotation.is_upright();
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
         for row in 0..(y1-y0) {
             for col in 0..(x1-x0) {
@@ -485,9 +486,17 @@ pub(super) fn rasterize_draw_cmd(
                     (tile_x_start + x0 + col) as f32 + 0.5,
                     (tile_y_start + y0 + row) as f32 + 0.5,
                 );
+                let (mut x, mut y) = (sx - cmd.src_x as f32, sy - cmd.src_y as f32);
+                // Upright edges lie between pixels and stay sharp.
+                if upright && x >= 0.0 && y >= 0.0 && x < sw as f32 && y < sh as f32 {
+                    x = x.max(0.5).min(sw as f32 - 0.5);
+                    y = y.max(0.5).min(sh as f32 - 0.5);
+                } else if upright {
+                    continue;
+                }
                 let pixel = dest.wrapping_add(row as usize * pitch as usize + col as usize);
                 if slanted {
-                    let src = turned::sample(sx - cmd.src_x as f32, sy - cmd.src_y as f32, sw, sh, |x, y| {
+                    let src = turned::sample(x, y, sw, sh, |x, y| {
                         solid.unwrap_or_else(|| scratch[y as usize * sw as usize + x as usize])
                     });
                     if src >> 24 != 0 {

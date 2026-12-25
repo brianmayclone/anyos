@@ -360,13 +360,10 @@ impl DisplayList {
             return;
         }
         if !Self::fills_area(layer, bx) {
-            let scaled = |(x, y, w, h): (i32, i32, i32, i32)| {
-                (x, y, (w as i64 * bx.effects.transform_sx as i64 / 1000) as i32, (h as i64 * bx.effects.transform_sy as i64 / 1000) as i32)
-            };
-            let clip_rect = scaled((bg_x, bg_y, bg_w, bg_h));
+            let clip_rect = (bg_x, bg_y, bg_w, bg_h);
             let mut kind = crate::renderer::MaskLayer {
                 clip_rect,
-                origin_rect: scaled(self.box_area_rect(abs_x, abs_y, bx, layer.origin)),
+                origin_rect: self.box_area_rect(abs_x, abs_y, bx, layer.origin),
                 image: layer.image.clone(),
                 current: bx.color,
                 size: layer.size,
@@ -376,7 +373,7 @@ impl DisplayList {
                 position_y: layer.y.value,
                 position_y_is_percent: layer.y.percent,
                 offset: [layer.x.offset, layer.y.offset],
-                scale: [bx.effects.transform_sx, bx.effects.transform_sy],
+                scale: [1000; 2],
                 joins: None,
             };
             if clip_rect.2 > 0 && clip_rect.3 > 0 {
@@ -416,19 +413,10 @@ impl DisplayList {
                     // once the source dimensions are known. Moving the clip box
                     // itself would cull sprites whose origin lies outside it.
                     let explicit = matches!(layer.size, crate::style::BackgroundSizeVal::Explicit(..));
-                    let intrinsic_scale = [bx.effects.transform_sx, bx.effects.transform_sy];
-                    let scale = |n: i32, factor: i32| {
-                        (n as i64 * factor as i64 / 1000).clamp(i32::MIN as i64, i32::MAX as i64) as i32
-                    };
-                    let bg_w = scale(bg_w, bx.effects.transform_sx);
-                    let bg_h = scale(bg_h, bx.effects.transform_sy);
-                    let img_w = scale(img_w, bx.effects.transform_sx);
-                    let img_h = scale(img_h, bx.effects.transform_sy);
                     if bg_w <= 0 || bg_h <= 0 || img_w <= 0 || img_h <= 0 {
                         return;
                     }
-                    let position = |origin: i32, free: i32, value: i32, percent: bool, factor: i32| {
-                        let value = if percent { value } else { scale(value, factor) };
+                    let position = |origin: i32, free: i32, value: i32, percent: bool| {
                         if explicit {
                             let delta = crate::renderer::raster_utils::resolve_object_position_offset(free, value, percent);
                             (origin.saturating_add(delta), if fit_svg { 5000 } else { 0 }, true)
@@ -437,10 +425,10 @@ impl DisplayList {
                         }
                     };
                     let (img_x, object_position_x, object_position_x_is_percent) = position(
-                        bg_x, bg_w - img_w, layer.x.value, layer.x.percent, bx.effects.transform_sx,
+                        bg_x, bg_w - img_w, layer.x.value, layer.x.percent,
                     );
                     let (img_y, object_position_y, object_position_y_is_percent) = position(
-                        bg_y, bg_h - img_h, layer.y.value, layer.y.percent, bx.effects.transform_sy,
+                        bg_y, bg_h - img_h, layer.y.value, layer.y.percent,
                     );
                     self.push_clip((bg_x, bg_y, bg_w, bg_h), [0; 4]);
                     self.push(
@@ -451,7 +439,7 @@ impl DisplayList {
                         DrawKind::Image {
                             src: src.clone(),
                             radii: self.background_clip_radii(bx, layer.clip, bg_w, bg_h),
-                            intrinsic_scale,
+                            intrinsic_scale: [1000; 2],
                             object_fit,
                             object_position_x,
                             object_position_x_is_percent,
@@ -648,7 +636,13 @@ impl DisplayList {
         radii: [i32; 4],
         shape: Option<alloc::sync::Arc<(crate::style::clip_shape::Outline, [i32; 2])>>,
     ) {
-        let rotation = self.rotation_stack.last().copied();
+        let mut rotation = self.transform_stack.last().copied();
+        let (mut rect, mut radii) = (rect, radii);
+        if let (Some(scaling), None) = (rotation.as_ref().and_then(Scaling::of), &shape) {
+            if let Some(scaled) = scaling.radii(radii) {
+                (rect, radii, rotation) = (scaling.rect(rect), scaled, None);
+            }
+        }
         let bounds = rotation.map_or(rect, |r| r.bounds(rect));
         let clip = if let Some(&((cx, cy, cw, ch), _)) = self.clip_stack.last() {
             let x0 = bounds.0.max(cx);
@@ -662,7 +656,7 @@ impl DisplayList {
         self.clip_stack.push((clip, self.rounded_clip_stack.len()));
         if rotation.is_some() || radii.iter().any(|&radius| radius > 0) || shape.is_some() {
             self.rounded_clip_stack.push(RoundedClip {
-                rect, radii, shape, inverse: rotation.map(DrawRotation::inverse), exclude: false,
+                rect, radii, shape, inverse: rotation.map(DrawTransform::inverse), exclude: false,
             });
         }
     }

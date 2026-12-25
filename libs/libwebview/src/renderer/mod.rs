@@ -52,7 +52,7 @@ pub struct TextSelectionPoints {
 
 use raster::{parse_date_value, parse_time_value, rasterize_draw_cmd, rasterize_masked_cmd};
 use raster_utils::{
-    alpha_blend, darken_color, lighten_color, resolve_axis_origin,
+    alpha_blend, darken_color, lighten_color,
 };
 pub(crate) use raster_utils::interpolate_gradient_color;
 use tile::{
@@ -65,7 +65,7 @@ use tile::{
 };
 use display_list::TextSelection;
 use types::{
-    DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip,
+    DisplayList, DrawCmd, DrawKind, DrawTransform, HitRegion, MaskLayer, RoundedClip,
 };
 
 /// Compute a clip path against the border box, shared by paint and DOM hit testing.

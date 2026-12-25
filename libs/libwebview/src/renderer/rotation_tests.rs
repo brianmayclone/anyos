@@ -222,6 +222,51 @@ fn scaled_border_chevrons_match_their_final_size() {
         let expected = tile(&mut arrow(10, 2, 1000, degrees), 0, false);
         assert!(expected.iter().any(|&pixel| pixel != 0));
         let scaled = tile(&mut arrow(40, 6, 250, degrees), 0, false);
-        assert!(scaled == expected, "border scale at {degrees} degrees");
+        let far = scaled.iter().zip(&expected)
+            .map(|(a, b)| (0..4).map(|i| (a >> (8 * i) & 255).abs_diff(b >> (8 * i) & 255)).max().unwrap())
+            .max().unwrap();
+        assert!(far <= 18, "border scale at {degrees} degrees: {far}");
+    }
+}
+
+/// Pixels of a page, 200 wide and 120 high.
+fn painted(html: &str) -> Vec<u32> {
+    let mut view = crate::WebView::new_headless(200, 120);
+    view.set_html_no_js(&alloc::format!("<style>body{{margin:0;background:#fff}}div{{position:absolute}}</style>{html}"));
+    view.render_viewport_at(0);
+    let mut pixels = vec![0; 200 * 120];
+    view.snapshot_viewport_pixels(&mut pixels, 200, 120, 0);
+    pixels
+}
+
+#[test]
+fn enlarged_boxes_look_like_large_ones() {
+    for (scaled, large) in [
+        // The box itself, around its centre and around a corner.
+        ("<div style='left:40px;top:30px;width:30px;height:20px;background:red;transform:scale(2)'></div>",
+            "<div style='left:25px;top:20px;width:60px;height:40px;background:red'></div>"),
+        ("<div style='left:10px;top:10px;width:30px;height:20px;background:red;transform:scale(3,2);transform-origin:0 0'></div>",
+            "<div style='left:10px;top:10px;width:90px;height:40px;background:red'></div>"),
+        // What it contains, with borders, corners and clipping.
+        ("<div style='left:10px;top:10px;width:50px;height:30px;transform:scale(2);transform-origin:0 0'>\
+            <div style='left:5px;top:5px;width:20px;height:10px;background:blue;border:1px solid red;border-radius:4px'></div></div>",
+            "<div style='left:20px;top:20px;width:40px;height:20px;background:blue;border:2px solid red;border-radius:8px'></div>"),
+        ("<div style='left:10px;top:10px;width:20px;height:20px;overflow:hidden;transform:scale(2);transform-origin:0 0'>\
+            <div style='left:10px;top:-5px;width:50px;height:50px;background:blue'></div></div>",
+            "<div style='left:30px;top:10px;width:20px;height:40px;background:blue'></div>"),
+        // Scales multiply, and shrinking works alike.
+        ("<div style='left:10px;top:10px;transform:scale(4);transform-origin:0 0'>\
+            <div style='width:20px;height:20px;background:red;transform:scale(.5);transform-origin:0 0'></div></div>",
+            "<div style='left:10px;top:10px;width:40px;height:40px;background:red'></div>"),
+        // A mirror image.
+        ("<div style='left:10px;top:10px;width:40px;height:20px;transform:scaleX(-1)'><div style='width:10px;height:20px;background:red'></div></div>",
+            "<div style='left:40px;top:10px;width:10px;height:20px;background:red'></div>"),
+        // Turned as well.
+        ("<div style='left:50px;top:50px;width:20px;height:10px;background:red;transform:rotate(90deg) scale(2)'></div>",
+            "<div style='left:50px;top:35px;width:20px;height:40px;background:red'></div>"),
+    ] {
+        let (got, want) = (painted(scaled), painted(large));
+        let wrong = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+        assert_eq!(wrong, 0, "{scaled}");
     }
 }

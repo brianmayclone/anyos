@@ -399,11 +399,22 @@ impl DisplayList {
         }
     }
 
-    fn push(&mut self, x: i32, y: i32, w: i32, h: i32, kind: DrawKind) {
-        let rotation = self.rotation_stack.last().copied();
-        let rect = (x, y, w, h);
+    fn push(&mut self, x: i32, y: i32, w: i32, h: i32, mut kind: DrawKind) {
+        let mut rotation = self.transform_stack.last().copied();
+        let mut rect = (x, y, w, h);
+        if let Some(scaling) = rotation.as_ref().and_then(Scaling::of) {
+            if scaling.apply(&mut kind) {
+                (rect, rotation) = (scaling.rect(rect), None);
+            }
+        } else if let Some((turn, scaling)) = rotation.and_then(|turn| Some((turn, Scaling::split(&turn)?))) {
+            if scaling.apply(&mut kind) {
+                rect = scaling.rect(rect);
+                rotation = Some(scaling.rest(turn, (x, y), (rect.0, rect.1)));
+            }
+        }
+        let (x, y, w, h) = rect;
         let (draw_x, draw_y, draw_w, draw_h) = rotation.map_or(rect, |r| r.bounds(rect));
-        if !self.rotation_stack.is_empty() {
+        if !self.transform_stack.is_empty() {
             crate::debug_surf!(
                 "[renderer] push rotated src=({},{} {}x{}) dst=({},{} {}x{}) rotations={}",
                 x,
@@ -414,7 +425,7 @@ impl DisplayList {
                 draw_y,
                 draw_w,
                 draw_h,
-                self.rotation_stack.len()
+                self.transform_stack.len()
             );
         }
         if let Some((y_start, y_end)) = self.cull_y_range {
