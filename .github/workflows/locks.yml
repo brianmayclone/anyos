@@ -32,5 +32,7 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal
+          # Otherwise the first calls of cargo all fetch the parts for building.
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
       - name: Lock files
         run: python3 tests/compat/cargo_locks.py
