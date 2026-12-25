@@ -6332,6 +6332,8 @@
   "Linux application": "Linux-Programm",
   "LXE is updating the Linux environment.": "LXE aktualisiert die Linux-Umgebung.",
   "Your app will open when the update finishes.": "Dein Programm öffnet sich danach.",
+  "Still running without a window. Click its icon in the menu bar to open it.": "Läuft ohne Fenster weiter. Ein Klick auf das Symbol oben in der Menüleiste öffnet es.",
+  "Still running without a window. You can end it in Activity Monitor.": "Läuft ohne Fenster weiter. In der Aktivitätsanzeige kannst du es beenden.",
   "Cancel launch": "Start abbrechen",
   "Consolidate idle cores": "Kerne schlafen lassen",
   "Spread work": "Arbeit verteilen",

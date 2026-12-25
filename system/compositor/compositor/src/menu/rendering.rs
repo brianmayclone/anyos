@@ -60,6 +60,7 @@ impl MenuBar {
             if raster.len() != (size * size) as usize {
                 continue;
             }
+            let ink = icon.ink();
             let iy = ((menubar_height() as i32 - size) / 2).max(0);
             for row in 0..size {
                 let py = iy + row;
@@ -76,6 +77,7 @@ impl MenuBar {
                     if a == 0 {
                         continue;
                     }
+                    let src = ink.map_or(src, |rgb| a << 24 | rgb);
                     let didx = (py as u32 * stride + px as u32) as usize;
                     if didx < pixels.len() {
                         if a >= 255 {

@@ -13,6 +13,7 @@ static SEQUENCE: AtomicU16 = AtomicU16::new(0);
 
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod background;
 mod buttons;
 mod xi;
 mod drawable;
@@ -2634,6 +2635,7 @@ pub(super) fn serve(
     let mut mesa_retries = 0u8;
     let mut last_traffic = last_frame;
     let mut last_desktop = last_frame;
+    let mut background = background::Background::default();
     loop {
         // A console installer can run for minutes before XOpenDisplay.
         // Splash screens and toolkit probes may disconnect during updates.
@@ -2769,6 +2771,7 @@ pub(super) fn serve(
             }
             index += 1;
         }
+        background.check(now, &clients, child, application);
         let visible = clients.iter().any(|c| c.display.visible());
         if visible && (!pending || now.wrapping_sub(last_frame) >= 16) {
             // The toolkit may use a separate X connection for its tray.
@@ -2784,6 +2787,7 @@ pub(super) fn serve(
             if !ui::run_once() {
                 return Ok(());
             }
+            background.observe(now, &clients);
             for client in &mut clients {
                 let Some(socket) = client.socket.as_ref() else {
                     for view in client.display.views.values() {

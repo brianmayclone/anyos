@@ -2,6 +2,8 @@
 extern crate alloc;
 #[path = "../../bin/lxegui/src/x11/drawable.rs"]
 mod drawable;
+#[path = "../../bin/lxegui/src/x11/background/timing.rs"]
+mod background;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
 #[path = "../../bin/lxegui/src/x11/present.rs"]
@@ -3140,4 +3142,39 @@ fn keyring_records_belong_to_one_program() {
     let mut short = req(keyring::OPCODE, 2, 12);
     put32(&mut short, 8, 400);
     assert_eq!(keyring::answer(9, &short, one, &mut records)[..2], [0, 16]);
+}
+
+#[test]
+fn hint_when_a_program_goes_on_without_a_window() {
+    let start = u32::MAX - 500; // the clock wraps around
+    let at = |ms: u32| start.wrapping_add(ms);
+    // Closed by the user, with an icon in the menu bar.
+    let mut state = background::Background::default();
+    assert!(!state.due(at(0), true, true));
+    state.action(at(1000));
+    assert!(!state.due(at(1100), false, true));
+    assert!(!state.due(at(2500), false, true));
+    assert!(state.due(at(2700), false, true));
+    state.told = true;
+    assert!(!state.due(at(2800), false, true));
+    // Without an icon the program gets more time to end.
+    let mut state = background::Background::default();
+    state.due(at(0), true, false);
+    state.action(at(1000));
+    state.due(at(1100), false, false);
+    assert!(!state.due(at(5000), false, false));
+    assert!(state.due(at(7200), false, false));
+    // The next window of the program is open in time.
+    let mut state = background::Background::default();
+    state.due(at(0), true, true);
+    state.action(at(1000));
+    state.due(at(1100), false, true);
+    state.due(at(1500), true, true);
+    assert!(!state.due(at(9000), true, true));
+    // A splash screen that closes by itself, or no window at all.
+    let mut state = background::Background::default();
+    assert!(!state.due(at(0), false, true));
+    state.due(at(100), true, true);
+    state.due(at(200), false, true);
+    assert!(!state.due(at(9000), false, true));
 }

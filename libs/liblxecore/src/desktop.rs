@@ -46,8 +46,19 @@ pub(crate) fn executable(root: &str, name: &str) -> Option<String> {
 /// Read the installed desktop name only when its executable matches this launch.
 pub fn application_name(config: &LxeConfig, program: &str) -> Option<String> {
     let binary = program.rsplit('/').next()?;
-    let app = lookup(config, &format!("{binary}.desktop"))?;
-    (app.argv.first()?.as_str() == program).then_some(app.name)
+    let named = |id: &str| {
+        let app = lookup(config, id)?;
+        (app.argv.first()?.rsplit('/').next()? == binary).then_some(app.name)
+    };
+    // Many programs prefix the file name with their domain, for example
+    // com.anthropic.Claude.desktop for claude-desktop.
+    named(&format!("{binary}.desktop")).or_else(|| {
+        let word = binary.split(['-', '_', '.']).next().filter(|w| w.len() > 2)?.to_ascii_lowercase();
+        let dir = resolve_rootfs_symlink_path(&config.rootfs, &linux_path_in_rootfs(&config.rootfs, SOURCE))?;
+        fs::read_dir(&dir).ok()?
+            .filter(|item| item.name.to_ascii_lowercase().contains(&word))
+            .find_map(|item| named(&item.name))
+    })
 }
 
 pub(crate) fn lookup(config: &LxeConfig, id: &str) -> Option<Entry> {

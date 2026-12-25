@@ -214,6 +214,27 @@ pub struct StatusIcon {
 impl StatusIcon {
     /// Retain the source across DPI changes and reuse the scaled raster on
     /// unrelated menu redraws.
+    /// Color for an icon of one dark or light tone that would vanish in the
+    /// menu bar. Programs draw such icons for the bar of another desktop.
+    pub(super) fn ink(&self) -> Option<u32> {
+        let luma = |p: u32| ((p >> 16 & 255) * 3 + (p >> 8 & 255) * 6 + (p & 255)) / 10;
+        let (mut low, mut high, mut opaque) = (255, 0, 0);
+        for &p in self.scaled.iter().filter(|&&p| p >> 24 > 64) {
+            let (r, g, b) = (p >> 16 & 255, p >> 8 & 255, p & 255);
+            if r.max(g).max(b) - r.min(g).min(b) > 24 {
+                return None;
+            }
+            low = low.min(luma(p));
+            high = high.max(luma(p));
+            opaque += 1;
+        }
+        let bar = luma(crate::desktop::theme::color_menubar_bg());
+        // A filled square is a picture, not a symbol.
+        let symbol = opaque != 0 && opaque < self.scaled.len() && high - low <= 48;
+        (symbol && low.abs_diff(bar) < 80 && high.abs_diff(bar) < 80)
+            .then(|| crate::desktop::theme::color_menubar_text() & 0xFF_FFFF)
+    }
+
     pub(super) fn refresh_raster(&mut self) {
         let slot = status_icon_size() as u32;
         if self.scaled.len() == (slot * slot) as usize {

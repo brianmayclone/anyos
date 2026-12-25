@@ -613,6 +613,12 @@ registered but hidden until they become active again. Icon names without
 pixmaps, context menus and the separate freedesktop namespace remain
 unsupported. Native XEmbed clients continue to work independently.
 
+A program can go on after its last window has closed. If the user closed
+it, anyOS shows a notification once per start. It names the program and
+says how to open it again: with its icon in the menu bar, or, without an
+icon, that Activity Monitor can end it. Dark or light icons of one tone get
+the text color of the menu bar if they would be hard to see there.
+
 The optional helper builds on x86-64 Linux hosts with XCB headers, libxcb
 and libsystemd.so.0. Install `libxcb1` and the D-Bus packages in Debian.
 To run the tray checks in a disposable guest, build with these libraries,
