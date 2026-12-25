@@ -4,7 +4,7 @@ extern crate alloc;
 extern crate self as libaxe;
 #[path = "../../libs/libaxe/src/source.rs"]
 mod axe_source;
-pub use axe_source::{source, UPSTREAM};
+pub use axe_source::{shared_icon, source, UPSTREAM};
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
 #[path = "../../apps/store/src/source.rs"]
@@ -128,4 +128,29 @@ fn the_bundled_android_list_is_complete() {
     let icons = include_str!("../../apps/store/android-icons.tsv");
     let known = icons.lines().filter_map(bundled_android::icon).count();
     assert!(known * 100 > icons.lines().count() * 95, "{known} usable icons");
+}
+
+/// The icon stays the same when a program gets installed.
+#[test]
+fn vendor_icons_are_the_same_after_the_installation() {
+    let store = include_str!("../../apps/store/vendor-icons.tsv");
+    let linux = include_str!("../../libs/liblxecore/src/vendor_icon.rs");
+    for id in ["claude-code", "teams-web"] {
+        let row = store.lines().find(|line| line.starts_with(&format!("{id}\t"))).unwrap();
+        let [_, size, digest, url] = row.split('\t').collect::<Vec<_>>()[..] else { panic!("{row}") };
+        for value in [format!("size: {size},"), format!("digest: \"{digest}\""), format!("url: \"{url}\"")] {
+            assert!(linux.contains(&value), "{id}: {value}");
+        }
+    }
+}
+
+/// Every choice names a package of the list and one of its own icons.
+#[test]
+fn icons_of_packages_with_several_programs() {
+    let packages: Vec<&str> = DEBIAN.lines().filter_map(|line| line.split('\t').next()).collect();
+    for line in include_str!("../../apps/store/debian-icons.tsv").lines() {
+        let (package, icon) = line.split_once('\t').unwrap();
+        assert!(packages.contains(&package), "{package}");
+        assert!(icon.starts_with(&format!("{package}_")) && icon.ends_with(".png"), "{icon}");
+    }
 }

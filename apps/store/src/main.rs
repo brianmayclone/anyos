@@ -7,13 +7,13 @@ anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/program_start.rs"]
 mod program_start;
 mod android;
-mod android_art;
 mod apkg;
 mod art;
 mod axe;
 mod catalog;
 mod feed;
 mod lxe;
+mod originals;
 mod progress;
 mod source;
 mod ui;
@@ -179,7 +179,7 @@ impl AppState {
         self.bundles.clear();
         apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
         if let Some(rows) = axe::catalog() {
-            self.artwork.android.get_mut().reload();
+            self.artwork.originals.get_mut().reload();
             self.packages.extend(rows);
         }
         self.launchers.clear();
@@ -307,7 +307,7 @@ impl AppState {
         self.catalog_ring = None;
         self.android_filter.set_visible(self.tab == ANDROID && self.detail.is_none() && !self.starting);
         self.rings.get_mut().clear();
-        self.artwork.android.get_mut().forget();
+        self.artwork.originals.get_mut().forget();
         self.content.clear();
         let (w, h) = self.win.get_size();
         let w = w.max(MIN_W);
@@ -697,7 +697,7 @@ fn poll() {
         }
         return;
     }
-    state.artwork.android.get_mut().poll();
+    state.artwork.originals.get_mut().poll();
     // Never change a selected package while the user is confirming it.
     if state.detail.is_some() {
         return;

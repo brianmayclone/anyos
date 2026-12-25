@@ -14,7 +14,7 @@ aegisub	Aegisub	media
 aeolus	Aeolus	audio
 aeskulap	Aeskulap Viewer	graphics
 agenda.app	SimpleAgenda	office
-aghermann	Edfhed	education
+aghermann	Aghermann	education
 airstrike	Airstrike	games
 aisleriot	AisleRiot Solitaire	games
 akira	Akira	graphics
@@ -77,7 +77,7 @@ autokey-gtk	AutoKey	utils
 autokey-qt	AutoKey (Qt)	utils
 avahi-discover	Avahi Zeroconf Browser	system
 avahi-ui-utils	Avahi VNC Server Browser	network
-backintime-qt	Back In Time (root)	system
+backintime-qt	Back In Time	system
 bacula-console-qt	Bacula Administration Tool	system
 bacula-tray-monitor	Bacula Monitor	system
 ballz	B.A.L.L.Z.	games
@@ -147,7 +147,7 @@ caja-eiciel	MATE Eiciel	system
 calamares-settings-debian	Install Debian	system
 calc-common	Calc	education
 calf-plugins	Calf Plugin Pack for JACK	audio
-calibre	LRF viewer	office
+calibre	calibre	office
 calligra-gemini	Gemini	office
 calligraplan	Plan	office
 calligrasheets	Calligra Sheets	office
@@ -163,7 +163,7 @@ cataclysm-dda-sdl	Cataclysm: Dark Days Ahead	games
 catfish	Catfish	utils
 caveexpress	CaveExpress	games
 cavepacker	CavePacker	games
-cb2bib	c2bImport	office
+cb2bib	cb2Bib	office
 cecilia	cecilia	audio
 ceferino	Ceferino	games
 celluloid	Celluloid	media
@@ -177,7 +177,7 @@ chessx	ChessX	games
 chewing-editor	Chewing Editor	utils
 chiaki	Chiaki	games
 chirp	CHIRP	utils
-chocolate-doom	Chocolate Hexen	games
+chocolate-doom	Chocolate Doom	games
 choqok	Choqok	network
 chroma	Chroma	games
 chromium	Chromium Web Browser	network
@@ -190,7 +190,7 @@ claws-mail	Claws Mail	network
 clementine	Clementine Music Player	audio
 clipit	ClipIt	utils
 clips	CLIPS	dev
-cloudcompare	CloudCompare Viewer	graphics
+cloudcompare	CloudCompare	graphics
 clusterssh	ClusterSSH	network
 cmake-qt-gui	CMake	dev
 cmst	cmst	network
@@ -215,7 +215,7 @@ cppcheck-gui	Cppcheck	dev
 cpu-x	CPU-X	system
 cqrlog	CQRLOG	network
 crimson	Crimson Fields	games
-crispy-doom	Crispy Heretic	games
+crispy-doom	Crispy Doom	games
 cronometer	CRON-o-Meter	utils
 crossfire-client	Crossfire Client	games
 crystal-facet-uml	crystal-facet-uml	dev
@@ -275,7 +275,7 @@ ding	Ding	office
 dino-im	Dino	network
 diodon	Diodon	utils
 direwolf	Dire Wolf	network
-displaycal	Curve Viewer	graphics
+displaycal	DisplayCAL	graphics
 distccmon-gnome	distcc monitor	dev
 djview4	DjView4	graphics
 dkopp	dkopp	system
@@ -343,7 +343,7 @@ evince	Document Viewer	graphics
 evolution	Evolution	office
 exadrums	eXaDrums	media
 exfalso	Ex Falso	audio
-expeyes	Phoenix-AlphaSpec	education
+expeyes	expEYES	education
 expeyes-doc-common	expEYES Manual	education
 explosive-c4	Explosive C4	games
 extremetuxracer	Extreme Tux Racer	games
@@ -372,7 +372,7 @@ flamerobin	FlameRobin	dev
 flameshot	Flameshot	graphics
 flamp	flamp	network
 flare-engine	Flare	games
-fldigi	Flarq	network
+fldigi	Fldigi	network
 flent	Flent	network
 flight-of-the-amazon-queen	Flight of the Amazon Queen	games
 flightgear	FlightGear	games
@@ -393,7 +393,7 @@ fontforge	FontForge	graphics
 fontmatrix	Fontmatrix	graphics
 foo-yc20	Foo YC20	audio
 foobillardplus	FooBillard++	games
-foot	Foot Server	system
+foot	Foot	system
 formiko	Formiko	office
 four-in-a-row	Four-in-a-row	games
 foxtrotgps	FoxtrotGPS	utils
@@ -600,7 +600,7 @@ gperiodic	GPeriodic	education
 gpick	Gpick	graphics
 gpicview	Image Viewer	graphics
 gpodder	gPodder	audio
-gpomme	pommed GTK client configuration GUI	utils
+gpomme	pommed GTK client	utils
 gpredict	Gpredict	network
 gprename	GPRename	utils
 gprompter	gprompter	utils
@@ -744,7 +744,7 @@ juce-tools	Projucer	dev
 juffed	JuffEd text editor	utils
 jugglinglab	JugglingLab	education
 juk	JuK	media
-jumpnbump	Jump 'n Bump Menu	games
+jumpnbump	Jump 'n Bump	games
 jupyter-notebook	Jupyter Notebook	dev
 jupyter-qtconsole	Jupyter Qt console	dev
 jverein	JVerein	office
@@ -837,7 +837,7 @@ kluppe	Kluppe	audio
 klystrack	Klystrack	media
 kmag	KMag	utils
 kmahjongg	KMahjongg	games
-kmail	KTnef	network
+kmail	KMail	network
 kmenuedit	Menu Edit	system
 kmetronome	Drumstick Metronome	audio
 kmines	KMines	games
@@ -1024,7 +1024,7 @@ minetest	Minetest	games
 minexpert2	Mass spectrometry software	education
 minigalaxy	Minigalaxy	games
 minitube	Minitube	media
-mintstick	USB Stick Formatter	utils
+mintstick	USB Image Writer	utils
 minuet	Minuet	education
 mirage	Mirage	graphics
 mixxx	Mixxx DJ Software	audio
@@ -1197,7 +1197,7 @@ pingus	Pingus	games
 pinhole	Camera	media
 pink-pony	Pink Pony	games
 pinot	Pinot Metasearch Tool	network
-pioneers	Pioneers Editor	games
+pioneers	Pioneers	games
 pipenightdreams	Pipenightdreams	games
 piper	Piper	utils
 pipewalker	Pipewalker	games
@@ -1256,7 +1256,7 @@ pyacidobasic	pyAcidoBasic	media
 pybik	Pybik	games
 pychess	PyChess	games
 pyhoca-gui	PyHoca-GUI	network
-pymca	Peakidentifier	education
+pymca	PyMca	education
 pympress	pympress	office
 pyqso	PyQSO	utils
 pysiogame	pySioGame	games
@@ -1289,7 +1289,7 @@ qimgv	qimgv	graphics
 qjackctl	QjackCtl	audio
 qjackrcd	QJackRcd	audio
 qjoypad	QJoyPad	games
-qlcplus	QLC+ Fixture Definition Editor	media
+qlcplus	Q Light Controller Plus	media
 qlipper	Qlipper	utils
 qmidiarp	QMidiArp	audio
 qmmp	Qmmp	audio
@@ -1310,7 +1310,7 @@ qsynth	Qsynth	audio
 qtcreator	Qt Creator	dev
 qtel	Qtel	network
 qterm	QTerm	network
-qterminal	QTerminal drop down	system
+qterminal	QTerminal	system
 qtikz	QtikZ	office
 qtox	qTox	network
 qtpass	QtPass	utils
@@ -1389,7 +1389,7 @@ sasview	SasView	education
 satellite-gtk	Satellite	utils
 sayonara	Sayonara	audio
 schism	Schism Tracker	audio
-scilab	Xcos	education
+scilab	Scilab	education
 scilab-cli	Scilab	education
 scite	SciTE Text Editor	dev
 scolasync	ScolaSync	education
@@ -1560,7 +1560,7 @@ therion	Therion	education
 therion-viewer	Therion loch viewer	education
 thonny	Thonny	dev
 threadscope	threadscope	dev
-thunar	Bulk Rename	utils
+thunar	Thunar File Manager	system
 thunderbird	Thunderbird	office
 tiatracker	TIATracker	media
 tickr	Tickr - Feed Reader	network
@@ -1610,7 +1610,7 @@ tuxpuck	TuxPuck	games
 tuxtype	Tux Typing	education
 tvtime	TVtime Television Viewer	media
 twinkle	Twinkle	network
-twinvoicerecalc	Taiwan Invoice Calculator	utils
+twinvoicerecalc	Taiwan Invoice ReCalculator	utils
 typecatcher	TypeCatcher	graphics
 ucrpf1host	ucrpf1host	graphics
 udav	UDAV	education
@@ -1684,7 +1684,7 @@ wordwarvi	Word War vi	games
 worker	Worker	system
 workrave	Workrave	utils
 wpagui	wpa_gui	network
-wsjtx	Message Aggregator	audio
+wsjtx	wsjtx	audio
 wxhexeditor	wxHexEditor	utils
 wxmaxima	wxMaxima	education
 x-tile	x-tile	utils
@@ -1734,7 +1734,7 @@ xscorch	Xscorch	games
 xsensors	XSensors	system
 xsnow	xsnow	games
 xsok	Xsokoban	games
-xterm	UXTerm	system
+xterm	XTerm	system
 xvile	XVile	utils
 xye	Xye	games
 xygrib	XyGrib GRIB file viewer	utils

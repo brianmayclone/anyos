@@ -4,20 +4,77 @@ use anyos_std::{fs, process};
 use libanyui_client as ui;
 use ui::Widget;
 
-// Debian AppStream (bookworm main) supplies per-package PNGs. The optional
-// release cache and the first-launch download use the same pinned archive.
-const ICONS: &str = "dep11-bookworm-64.tar.gz";
-const ICON_URL: &str = "https://deb.debian.org/debian/dists/bookworm/main/dep11/icons-64x64.tar.gz";
-const ICON_SHA: &str = "7c4f3b5d1dc6a49c10df54032c4f640cca1906ea6fbcadedbd52b8a9eb540390";
+/// Icons of Debian AppStream (bookworm main) in one size. The optional release
+/// cache and the download on the first start use the same pinned archive.
+struct Pinned {
+    file: &'static str,
+    url: &'static str,
+    size: u32,
+    digest: &'static str,
+}
+
+/// The sharper ones first. Debian has them for two of three programs.
+const ARCHIVES: [Pinned; 2] = [
+    Pinned {
+        file: "dep11-bookworm-128.tar.gz",
+        url: "https://deb.debian.org/debian/dists/bookworm/main/dep11/icons-128x128.tar.gz",
+        size: 11_061_713,
+        digest: "22f0511f48584b20eeb1442da2f0e436baeace5648b6fb13a2285e1110a27957",
+    },
+    Pinned {
+        file: "dep11-bookworm-64.tar.gz",
+        url: "https://deb.debian.org/debian/dists/bookworm/main/dep11/icons-64x64.tar.gz",
+        size: 7_294_983,
+        digest: "7c4f3b5d1dc6a49c10df54032c4f640cca1906ea6fbcadedbd52b8a9eb540390",
+    },
+];
+
+/// Icon of the main program, for packages with several.
+const CHOICE: &str = include_str!("../debian-icons.tsv");
+
+/// Programs without an icon of their own.
+const PLAIN: [&str; 3] = ["vulkan-tools", "xloadimage", "mosaic"];
+
+struct Archive {
+    // Retain one handle to the decoded tar, extracting only visible icons.
+    tar: libzip_client::TarReader,
+    index: BTreeMap<String, u32>,
+}
+
+impl Pinned {
+    fn open(&self, path: &str) -> Option<Archive> {
+        let mut st = [0; 7];
+        if fs::lstat(path, &mut st) != 0 || st[0] != 0 || st[1] != self.size || st[2] & 1 != 0 {
+            return None;
+        }
+        let bytes = fs::read_to_vec(path).ok()?;
+        if !crate::sha256_matches(&bytes, self.digest) {
+            return None;
+        }
+        let tar = libzip_client::TarReader::from_bytes(&bytes)?;
+        let mut index = BTreeMap::new();
+        for i in 0..tar.entry_count() {
+            let entry = tar.entry_name(i);
+            let name = entry.trim_start_matches("./");
+            if let Some((package, _)) = name.split_once('_') {
+                let main = CHOICE.lines().find_map(|line| line.split_once('\t').filter(|row| row.0 == package));
+                if main.is_none_or(|row| row.1 == name) {
+                    index.entry(package.into()).or_insert(i);
+                }
+            }
+        }
+        Some(Archive { tar, index })
+    }
+}
+
 const COVER: &[u8] = include_bytes!("../../../assets/screenshots/anyos-blender-cycles.png");
 
 pub struct Artwork {
-    pub android: core::cell::RefCell<crate::android_art::Icons>,
+    pub originals: core::cell::RefCell<crate::originals::Originals>,
     cover: Vec<u32>,
-    // Retain one handle to the decoded tar, extracting only visible icons.
-    archive: Option<libzip_client::TarReader>,
-    index: BTreeMap<String, u32>,
-    download: Option<(u32, String)>,
+    /// In the order of `ARCHIVES`.
+    archives: [Option<Archive>; 2],
+    downloads: Vec<(usize, u32, String)>,
 }
 
 impl Artwork {
@@ -34,81 +91,63 @@ impl Artwork {
             })
             .unwrap_or_default();
         let mut art = Self {
-            android: Default::default(),
+            originals: Default::default(),
             cover,
-            archive: None,
-            index: BTreeMap::new(),
-            download: None,
+            archives: [None, None],
+            downloads: Vec::new(),
         };
         if !libzip_client::init() {
             return art;
         }
         let folder = crate::feed::store();
-        let shared = format!("/System/etc/apkg/{ICONS}");
-        if !art.load(&shared) && !art.load(&format!("{folder}/{ICONS}")) {
-            let path = format!("{folder}/.icons-{}.part", process::getpid());
-            let _ = fs::unlink(&path);
-            let pid = process::spawn("/System/bin/wget", &format!("wget -q -O {path} {ICON_URL}"));
-            if pid != u32::MAX {
-                art.download = Some((pid, path));
+        for (i, archive) in ARCHIVES.iter().enumerate() {
+            art.archives[i] = archive
+                .open(&format!("/System/etc/apkg/{}", archive.file))
+                .or_else(|| archive.open(&format!("{folder}/{}", archive.file)));
+            if art.archives[i].is_none() {
+                let path = format!("{folder}/.icons-{}-{i}.part", process::getpid());
+                let _ = fs::unlink(&path);
+                let pid = process::spawn("/System/bin/wget", &format!("wget -q -O {path} {}", archive.url));
+                if !matches!(pid, 0 | u32::MAX) {
+                    art.downloads.push((i, pid, path));
+                }
             }
         }
         art
     }
 
-    fn load(&mut self, path: &str) -> bool {
-        let mut st = [0; 7];
-        if fs::lstat(path, &mut st) != 0 || st[0] != 0 || st[1] != 7_294_983 || st[2] & 1 != 0 {
-            return false;
-        }
-        let Ok(bytes) = fs::read_to_vec(path) else {
-            return false;
-        };
-        if !crate::sha256_matches(&bytes, ICON_SHA) {
-            return false;
-        }
-        let Some(tar) = libzip_client::TarReader::from_bytes(&bytes) else {
-            return false;
-        };
-        for i in 0..tar.entry_count() {
-            if let Some((id, _)) = tar.entry_name(i).split_once('_') {
-                self.index.entry(id.into()).or_insert(i);
+    /// Whether new icons have arrived.
+    pub fn poll(&mut self) -> bool {
+        let mut arrived = false;
+        let archives = &mut self.archives;
+        self.downloads.retain(|(i, pid, path)| {
+            if process::try_waitpid(*pid) == process::STILL_RUNNING {
+                return true;
             }
-        }
-        self.archive = Some(tar);
-        true
+            archives[*i] = ARCHIVES[*i].open(path);
+            if archives[*i].is_some() {
+                let kept = format!("{}/{}", crate::feed::store(), ARCHIVES[*i].file);
+                let _ = fs::unlink(&kept);
+                let _ = fs::rename(path, &kept);
+                arrived = true;
+            }
+            let _ = fs::unlink(path);
+            false
+        });
+        arrived
     }
 
-    pub fn poll(&mut self) -> bool {
-        let Some((pid, path)) = self.download.take() else {
-            return false;
-        };
-        if process::try_waitpid(pid) == process::STILL_RUNNING {
-            self.download = Some((pid, path));
-            return false;
-        }
-        if self.load(&path) {
-            let icons = format!("{}/{ICONS}", crate::feed::store());
-            let _ = fs::unlink(&icons);
-            let _ = fs::rename(&path, &icons);
-            return true;
-        }
-        let _ = fs::unlink(&path);
-        false
+    /// The icon of a Debian package, unchanged.
+    fn debian(&self, package: &str) -> Option<Vec<u8>> {
+        self.archives
+            .iter()
+            .flatten()
+            .find_map(|archive| archive.index.get(package).and_then(|&i| archive.tar.extract(i)))
     }
 
     pub fn icon(&self, pkg: &crate::apkg::PackageInfo, size: u32) -> ui::ImageView {
         let icon = ui::ImageView::new(size, size);
         icon.set_scale_mode(ui::SCALE_FIT);
-        if let Some(app) = &pkg.android {
-            if app.source != libaxe::UPSTREAM {
-                if self.android.borrow_mut().show(&app.id, icon) { return icon; }
-            }
-            if let Some(glyph) = ui::Icon::system("brand-android", ui::IconType::Outline, 0xff34bd77, size) {
-                icon.set_pixels(&glyph.pixels, size, size);
-            }
-            return icon;
-        }
         if let Some(path) = &pkg.bundle {
             let file = format!("{path}/Icon.ico");
             let mut st = [0; 7];
@@ -123,51 +162,36 @@ impl Artwork {
                 }
             }
         }
+        if let Some(app) = &pkg.android {
+            if !self.originals.borrow_mut().show(&app.id, icon, size) {
+                placeholder(&icon, size);
+            }
+            return icon;
+        }
         if let Some(entry) = &pkg.linux {
-            let package = match entry.id.as_str() {
-                "libreoffice" => "libreoffice-writer",
-                id => id,
-            };
-            if let Some(data) = self
-                .index
-                .get(package)
-                .and_then(|&i| self.archive.as_ref()?.extract(i))
-            {
+            if self.originals.borrow().knows(&entry.id) {
+                if !self.originals.borrow_mut().show(&entry.id, icon, size) {
+                    placeholder(&icon, size);
+                }
+                return icon;
+            }
+            if let Some(data) = self.debian(&entry.id) {
                 icon.load_from_bytes(&data);
                 return icon;
             }
+            if self.archives.iter().any(Option::is_none) && !PLAIN.contains(&entry.id.as_str()) {
+                placeholder(&icon, size);
+                return icon;
+            }
         }
-        let own = match &pkg.linux {
-            None if pkg.name == "doom" => Some("/System/media/icons/apps/doom.ico"),
-            Some(entry) if entry.id == "claude-code" => Some("/System/media/icons/apps/claude-code.ico"),
-            _ => None,
-        };
-        if let Some(path) = own {
-            icon.load_ico(path, size);
+        if pkg.name == "doom" {
+            icon.load_ico("/System/media/icons/apps/doom.ico", size);
             if icon.image_size().0 > 0 {
                 return icon;
             }
         }
-        let (name, color) = match pkg.linux.as_ref().map(|e| e.id.as_str()) {
-            Some("code") => ("brand-vscode", 0xff21abff),
-            Some("blender") => ("brand-blender", 0xffff9623),
-            Some("google-chrome-stable") => ("brand-chrome", 0xff43acff),
-            Some("firefox-esr") => ("brand-firefox", 0xffff7139),
-            Some("minecraft-launcher") => ("brand-minecraft", 0xff70bc50),
-            Some("chatgpt") => ("brand-openai", ui::theme::colors().text),
-            Some("claude-desktop") => ("asterisk", 0xffd97953),
-            Some("gh") => ("brand-github", ui::theme::colors().text),
-            Some("nodejs") => ("brand-nodejs", 0xff7abc4d),
-            Some("cargo" | "rustc") => ("brand-rust", 0xffed8543),
-            Some("default-jre") => ("coffee", 0xffed7e51),
-            Some("geekbench") => ("gauge", 0xff6ba5ef),
-            Some("libreoffice") => ("file-text", 0xff4a93f8),
-            Some("vulkan-tools") => ("cube", 0xffe7554d),
-            _ => (
-                crate::ui::category_icon(&pkg.category),
-                crate::ui::category_color(&pkg.category),
-            ),
-        };
+        let name = crate::ui::category_icon(&pkg.category);
+        let color = crate::ui::category_color(&pkg.category);
         if let Some(glyph) = ui::Icon::system(name, ui::IconType::Outline, color, size) {
             icon.set_pixels(&glyph.pixels, size, size);
         }
@@ -198,6 +222,15 @@ impl Artwork {
             }
         }
         image(&rgba, w, h)
+    }
+}
+
+/// Stands in while an original is on its way or missing. It is plain on
+/// purpose: nobody should take it for the logo of the program.
+fn placeholder(icon: &ui::ImageView, size: u32) {
+    let color = ui::theme::colors().text_disabled;
+    if let Some(glyph) = ui::Icon::system("package", ui::IconType::Outline, color, size) {
+        icon.set_pixels(&glyph.pixels, size, size);
     }
 }
 

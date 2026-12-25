@@ -238,26 +238,55 @@ To refresh the index, download `Components-amd64.yml.gz` there and run the
 generator with PyYAML installed.
 
 ```sh
-python3 apps/store/generate_debian.py Components-amd64.yml.gz > apps/store/debian.tsv
+python3 apps/store/generate_debian.py Components-amd64.yml.gz apps/store/debian-icons.tsv > apps/store/debian.tsv
 ```
 
-The Store prefers each installed bundle's `Icon.ico`. The optional Bookworm
-icon archive supplies artwork for uninstalled Debian apps. Where it is
-unavailable, the Store uses system icons. To seed a release image for
-offline use, run one of these commands with the staged filesystem root
-before packaging the image.
+Some packages hold several programs. The list shows the title of the one that
+is named like the package, otherwise the first. `debian-icons.tsv` names the
+icon that belongs to it.
+
+### Icons
+
+The Store shows the original icon of a program and changes nothing about it.
+It takes the first of these that exists:
+
+1. `Icon.ico` of the installed application.
+2. For Android apps, the icon in the catalog of their source.
+3. The icon in [vendor-icons.tsv](../apps/store/vendor-icons.tsv). Each line
+   has an ID, the size, the SHA-256 and the address at the vendor.
+4. For Debian packages, the icon of Debian AppStream in 128 pixels, or in 64
+   where Debian has no larger one.
+
+Icons are loaded when they are needed and kept in the cache of the Store.
+A file with another size or SHA-256 is refused. No icon of a vendor is part of
+the repository or of the image. While an icon is on its way, or if there is
+none, a plain grey box stands in. Command line programs without an icon of
+their own show the symbol of their category.
+
+Every icon needs a SHA-256.
+Prefer an address that names a version or a commit, its picture never changes.
+If a vendor exchanges a picture at another address, computers that already have
+the listed one keep it, and others show the grey box. This finds such changes:
 
 ```sh
-python3 apps/store/stage_icons.py "$STAGED_ROOT" --archive icons-64x64.tar.gz
+python3 tests/compat/vendor_icons.py
+```
+
+Look at the new picture, then take it over with `--write`. Claude Code and Microsoft Teams (Web)
+are also listed in `libs/liblxecore/src/vendor_icon.rs`, because their
+packages have no icon. A test compares both places.
+
+To seed a release image with the Debian icons for offline use, run one of these
+commands with the staged filesystem root before packaging the image.
+
+```sh
+python3 apps/store/stage_icons.py "$STAGED_ROOT" --archives FOLDER
 python3 apps/store/stage_icons.py "$STAGED_ROOT"
 ```
 
-The second command fetches the archive from Debian. Without preloading,
-the Store requests the archive in the background on first use and caches it
-after verification. This requires no extra network step during OS boot or
-an ordinary build. When updating artwork, verify the upstream archive and
-update the SHA-256 in both `stage_icons.py` and `src/art.rs` along with the
-archive length in `src/art.rs`. The Blender feature uses the project's
+The first command takes `icons-64x64.tar.gz` and `icons-128x128.tar.gz` from a
+folder, the second one fetches them from Debian. When updating them, change size
+and SHA-256 in both `stage_icons.py` and `src/art.rs`. The Blender feature uses the project's
 [Cycles render](../assets/screenshots/anyos-blender-cycles.png).
 
 ## Checks

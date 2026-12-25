@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerate the offline desktop search index from Debian AppStream data."""
+"""Regenerate the offline desktop search index and the choice of icons from Debian
+AppStream data. A package can hold several programs. The one that is named like
+the package counts, otherwise the first."""
 import argparse
 import gzip
 from pathlib import Path
@@ -16,7 +18,7 @@ CATEGORIES = {
 }
 
 
-def generate(data):
+def generate(data, icons):
     entries = yaml.load_all(data, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     if next(entries).get("Origin") != "debian-bookworm-main":
         raise ValueError("Expected the Debian bookworm main archive")
@@ -29,14 +31,23 @@ def generate(data):
             raise ValueError(f"Unexpected package name {package!r}")
         category = next((v for k, v in CATEGORIES.items() if k in entry.get("Categories", [])), "utils")
         title = " ".join(str(entry.get("Name", {}).get("C", package)).split())
-        rows.setdefault(package, (title or package, category))
-    for package, (title, category) in sorted(rows.items()):
-        print(package, title, category, sep="\t")
+        stem = str(entry.get("ID", "")).removesuffix(".desktop").rsplit(".", 1)[-1]
+        named = package in (stem.lower(), title.lower().replace(" ", "-"))
+        cached = (entry.get("Icon") or {}).get("cached") or [{}]
+        rows.setdefault(package, []).append((not named, title or package, category, cached[0].get("name", "")))
+    with open(icons, "w", encoding="utf-8") as output:
+        for package, programs in sorted(rows.items()):
+            # The sort is stable, so the first program stays in front.
+            _, title, category, icon = min(programs, key=lambda program: program[0])
+            print(package, title, category, sep="\t")
+            if icon and len({program[3] for program in programs}) > 1:
+                output.write(f"{package}\t{icon}\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("components", type=Path)
+    parser.add_argument("icons", type=Path, help="Output: icon of each package with several programs")
     args = parser.parse_args()
     with gzip.open(args.components, "rt", encoding="utf-8") as data:
-        generate(data)
+        generate(data, args.icons)
