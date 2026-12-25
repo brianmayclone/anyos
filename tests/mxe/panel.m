@@ -47,7 +47,14 @@ int main(int argc, char **argv) { @autoreleasepool {
   CHECK(p._extensions.count == 0); p.allowedFileTypes = @[@"org.bittorrent.torrent", @"torrent", @"public.jpeg", @".x", @"public.unknown"]; CHECK([p._extensions isEqual:(@[@"torrent", @"jpg", @"jpeg", @"x"])]); p.allowedFileTypes = nil; CHECK(!p.allowedFileTypes && p._extensions.count == 0);
   NSSavePanel *s = NSSavePanel.savePanel; CHECK(s._wishes == 9 && ![s isKindOfClass:NSOpenPanel.class]); s.nameFieldStringValue = @"a"; s.requiredFileType = @"png"; CHECK([s._extensions isEqual:@[@"png"]] && [s.requiredFileType isEqual:@"png"] && [s.nameFieldStringValue isEqual:@"a"]); s.allowsOtherFileTypes = YES; CHECK(s._extensions.count == 0);
   // Nobody can answer without a desktop.
-  [NSApplication sharedApplication]; CHECK([s runModal] == NSModalResponseCancel && !s.visible && !s.URL); __block int answers = 0; [p beginWithCompletionHandler:^(NSModalResponse r) { answers += r == NSModalResponseCancel ? 1 : 100; }]; CHECK(p.visible && !answers); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]]; CHECK(answers == 1 && !p.visible);
+  [NSApplication sharedApplication];
+  // Qt asks every window while a dialog is open, and shows the dialog before it makes it modal.
+  @autoreleasepool {
+    NSWindow *main = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; NSPanel *ask = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 100, 50) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES], *more = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 50, 50) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+    main.releasedWhenClosed = ask.releasedWhenClosed = more.releasedWhenClosed = NO; CHECK(!main.worksWhenModal && !ask.worksWhenModal); ask.worksWhenModal = YES; CHECK(ask.worksWhenModal);
+    NSModalSession a = [NSApp beginModalSessionForWindow:ask]; CHECK(NSApp.modalWindow == ask); NSModalSession b = [NSApp beginModalSessionForWindow:more]; CHECK(NSApp.modalWindow == more); [NSApp endModalSession:b]; CHECK(NSApp.modalWindow == ask); [NSApp endModalSession:a]; CHECK(!NSApp.modalWindow);
+  }
+  CHECK([s runModal] == NSModalResponseCancel && !s.visible && !s.URL); __block int answers = 0; [p beginWithCompletionHandler:^(NSModalResponse r) { answers += r == NSModalResponseCancel ? 1 : 100; }]; CHECK(p.visible && !answers); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]]; CHECK(answers == 1 && !p.visible);
   // An event of another kind stays in the queue and must not hold up a question without waiting.
   [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:7 data1:0 data2:0] atStart:NO];
   CHECK(![NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:nil inMode:NSDefaultRunLoopMode dequeue:NO]); CHECK(![NSApp nextEventMatchingMask:NSEventMaskKeyDown untilDate:[NSDate dateWithTimeIntervalSinceNow:.1] inMode:NSDefaultRunLoopMode dequeue:YES]);
