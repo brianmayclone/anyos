@@ -95,8 +95,10 @@ static int image_at(U64 pc, Image *img) {
     U32 rva = read32(opt + 136), bytes = read32(opt + 140);
     if (!bytes)
         return 1;
-    if (!rva || (rva & 3) || bytes % sizeof(Function))
+    if (!rva || (rva & 3))
         return 0;
+    // Precompiled .NET images end the table with a lone sentinel value. Only
+    // complete entries count.
     img->functions = span(img, rva, bytes);
     img->count = bytes / sizeof(Function);
     return img->functions != NULL;
