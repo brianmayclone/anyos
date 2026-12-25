@@ -19,6 +19,17 @@ mod net {
             time::Duration,
         };
         static STREAM: Mutex<Option<TcpStream>> = Mutex::new(None);
+        /// What a busy server says before it answers.
+        static INTERIM: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+        fn interim(request: &[u8]) -> Vec<u8> {
+            let mut message = vec![0, 0, 0, 73];
+            message.extend_from_slice(&request[4..68]);
+            message[4 + 8..4 + 12].copy_from_slice(&0x103u32.to_le_bytes());
+            message[4 + 16..4 + 20].copy_from_slice(&3u32.to_le_bytes());
+            message[4 + 48..4 + 64].fill(0);
+            message.extend_from_slice(&[9, 0, 0, 0, 0, 0, 0, 0, 0]);
+            message
+        }
         pub fn connect(ip: super::types::Ipv4Addr, port: u16, _: u32) -> u32 {
             assert_eq!(ip.0, [127, 0, 0, 1]);
             assert_eq!(port, 445);
@@ -29,6 +40,13 @@ mod net {
         }
         pub fn recv(_: u32, b: &mut [u8], _: u32) -> u32 {
             let n = b.len().min(3);
+            let mut first = INTERIM.lock().unwrap();
+            if !first.is_empty() {
+                let n = n.min(first.len());
+                b[..n].copy_from_slice(&first[..n]);
+                first.drain(..n);
+                return n as u32;
+            }
             STREAM
                 .lock()
                 .unwrap()
@@ -38,6 +56,10 @@ mod net {
                 .unwrap() as u32
         }
         pub fn send(_: u32, b: &[u8], _: u32) -> u32 {
+            // Reading takes longer than everything else.
+            if b[4 + 12..4 + 14] == [8, 0] {
+                *INTERIM.lock().unwrap() = interim(b);
+            }
             STREAM
                 .lock()
                 .unwrap()

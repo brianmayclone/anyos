@@ -49,6 +49,9 @@ const SMB2_SET_INFO: u16 = 17;
 
 // SMB2 status codes
 const STATUS_SUCCESS: u32 = 0;
+/// The answer follows in a message of its own.
+const STATUS_PENDING: u32 = 0x0000_0103;
+const FLAG_ASYNC: u8 = 2;
 const STATUS_MORE_PROCESSING_REQUIRED: u32 = 0xC0000016;
 const STATUS_NO_MORE_FILES: u32 = 0x80000006;
 
@@ -405,6 +408,39 @@ impl SmbFs {
             return Err(FsError::IoError);
         }
 
+        // A server that needs longer first says that it works on the request.
+        for _ in 0..8 {
+            let response = self.receive()?;
+            if response[..4] != SMB2_MAGIC
+                || get_u16_le(&response[4..]) != 64
+                || response[12..14] != header[12..14]
+                || response[16] & 1 == 0
+                || response[24..32] != header[24..32]
+            {
+                return Err(FsError::IoError);
+            }
+            // That message carries no data and need not be signed.
+            if Self::is_interim(&response) {
+                continue;
+            }
+            if let Some(key) = self.key.as_ref() {
+                if !signing::verify(key, &response)
+                    || Self::response_session_id(&response) != self.session_id
+                {
+                    return Err(FsError::PermissionDenied);
+                }
+            }
+            return Ok(response);
+        }
+        Err(FsError::IoError)
+    }
+
+    fn is_interim(response: &[u8]) -> bool {
+        Self::response_status(response) == STATUS_PENDING && response[16] & FLAG_ASYNC != 0
+    }
+
+    /// Receive one message without its length in front.
+    fn receive(&mut self) -> Result<Vec<u8>, FsError> {
         // Receive response: first read 4-byte NetBIOS header
         let mut nb_hdr = [0u8; 4];
         let mut offset = 0;
@@ -437,22 +473,6 @@ impl SmbFs {
                 return Err(FsError::IoError);
             }
             received += n as usize;
-        }
-
-        if response[..4] != SMB2_MAGIC
-            || get_u16_le(&response[4..]) != 64
-            || response[12..14] != header[12..14]
-            || response[16] & 1 == 0
-            || response[24..32] != header[24..32]
-        {
-            return Err(FsError::IoError);
-        }
-        if let Some(key) = self.key.as_ref() {
-            if !signing::verify(key, &response)
-                || Self::response_session_id(&response) != self.session_id
-            {
-                return Err(FsError::PermissionDenied);
-            }
         }
         Ok(response)
     }
