@@ -1231,6 +1231,7 @@ fn resolve_pseudo_matches(
     let mut ps = default_style();
     ps.display = Display::Inline;
     inherit_unset(&mut ps, base, 0);
+    inherit_text_details(&mut ps, base);
     parts::set_defaults(part, &mut ps);
     // The pseudo-element inherits its originating element's computed custom
     // properties. Never let local overrides leak back to siblings or the host.

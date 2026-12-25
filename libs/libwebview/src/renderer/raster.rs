@@ -11,6 +11,7 @@ use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, P
 
 pub(super) mod border_image;
 pub(super) mod shadow;
+pub(super) mod text_shadow;
 mod turned;
 mod spans;
 
@@ -294,6 +295,75 @@ pub(super) fn blur_backdrop(
     }
 }
 
+/// Draw the text of a `DrawKind::Text` with its first line at `draw_y`.
+fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i32, draw_y: i32) {
+    let DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text } = kind else { return };
+    #[cfg(feature = "host")]
+    if std::env::var_os("SURF_DEBUG_PAINT_TEXT").is_some()
+        && draw_y >= -200
+        && draw_y < buf_h as i32
+        && !text.trim().is_empty()
+    {
+        eprintln!(
+            "[libwebview] paint text x={} y={} color=0x{:08x} font={} size={} text={:?}",
+            draw_x,
+            draw_y,
+            color,
+            font_id,
+            font_size,
+            text
+        );
+    }
+    let mut draw = |x: i32, text: &str| {
+        if crate::is_ahem_font_id(*font_id) {
+            draw_ahem_string_buf(
+                buf, stride, buf_h, x, draw_y, *color, *font_size, text,
+            );
+        } else if *scale_x_percent != 100 || synthesis.italic {
+            draw_scaled_text_buf(
+                buf,
+                stride,
+                buf_h,
+                x,
+                draw_y,
+                *color,
+                *font_id,
+                *font_size,
+                *scale_x_percent,
+                *synthesis,
+                text,
+            );
+        } else {
+            libfont_client::draw_string_buf(
+                buf, stride, buf_h, x, draw_y, *color, *font_id, *font_size, text,
+            );
+            if synthesis.bold {
+                for offset in 1..=synthetic_bold_passes(*font_size) {
+                    libfont_client::draw_string_buf(
+                        buf,
+                        stride,
+                        buf_h,
+                        x + offset,
+                        draw_y,
+                        *color,
+                        *font_id,
+                        *font_size,
+                        text,
+                    );
+                }
+            }
+        }
+    };
+    if *letter_spacing == 0 {
+        draw(draw_x, text);
+    } else {
+        for (at, c) in text.char_indices() {
+            let x = draw_x + super::DisplayList::run_prefix_width(kind, text, at);
+            draw(x, c.encode_utf8(&mut [0; 4]));
+        }
+    }
+}
+
 fn rasterize_draw_cmd_basic(
     images: &ImageCache,
     cmd: &DrawCmd,
@@ -351,81 +421,9 @@ fn rasterize_draw_cmd_basic(
                     fill_conic_gradient_buf(buf, stride, buf_h, area, clip, from, center, stops),
             }
         }
-        DrawKind::Text {
-            color,
-            font_id,
-            font_size,
-            scale_x_percent,
-            letter_spacing,
-            synthesis,
-            text,
-        } => {
-            #[cfg(feature = "host")]
-            if std::env::var_os("SURF_DEBUG_PAINT_TEXT").is_some()
-                && draw_y >= -200
-                && draw_y < buf_h as i32
-                && !text.trim().is_empty()
-            {
-                eprintln!(
-                    "[libwebview] paint text x={} y={} w={} h={} color=0x{:08x} font={} size={} text={:?}",
-                    draw_x,
-                    draw_y,
-                    cmd.src_w,
-                    cmd.src_h,
-                    color,
-                    font_id,
-                    font_size,
-                    text
-                );
-            }
-            let mut draw = |x: i32, text: &str| {
-                if crate::is_ahem_font_id(*font_id) {
-                    draw_ahem_string_buf(
-                        buf, stride, buf_h, x, draw_y, *color, *font_size, text,
-                    );
-                } else if *scale_x_percent != 100 || synthesis.italic {
-                    draw_scaled_text_buf(
-                        buf,
-                        stride,
-                        buf_h,
-                        x,
-                        draw_y,
-                        *color,
-                        *font_id,
-                        *font_size,
-                        *scale_x_percent,
-                        *synthesis,
-                        text,
-                    );
-                } else {
-                    libfont_client::draw_string_buf(
-                        buf, stride, buf_h, x, draw_y, *color, *font_id, *font_size, text,
-                    );
-                    if synthesis.bold {
-                        for offset in 1..=synthetic_bold_passes(*font_size) {
-                            libfont_client::draw_string_buf(
-                                buf,
-                                stride,
-                                buf_h,
-                                x + offset,
-                                draw_y,
-                                *color,
-                                *font_id,
-                                *font_size,
-                                text,
-                            );
-                        }
-                    }
-                }
-            };
-            if *letter_spacing == 0 {
-                draw(draw_x, text);
-            } else {
-                for (at, c) in text.char_indices() {
-                    let x = draw_x + super::DisplayList::run_prefix_width(&cmd.kind, text, at);
-                    draw(x, c.encode_utf8(&mut [0; 4]));
-                }
-            }
+        DrawKind::Text { .. } => paint_text(&cmd.kind, buf, stride, buf_h, draw_x, draw_y),
+        DrawKind::TextShadow(shadow) => {
+            text_shadow::paint(buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, shadow);
         }
         DrawKind::Layer(layer) => paint_layer(images, layer, cmd, buf, stride, buf_h, (draw_x, draw_y), clip),
         DrawKind::Image {

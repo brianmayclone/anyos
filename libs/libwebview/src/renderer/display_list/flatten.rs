@@ -824,6 +824,10 @@ impl DisplayList {
                 let scale_x_percent = crate::synthetic_font_width_scale_percent(bx.custom_font_id);
                 let font_size = bx.font_size.max(1) as u16;
                 let color = self.text_clip_color(bx).unwrap_or(bx.color);
+                // The background of the text would hide an earlier shadow.
+                if bx.bg_color != 0 && !bx.text_shadows.is_empty() {
+                    self.text_shadows(bx, abs_x, abs_y);
+                }
                 #[cfg(feature = "host")]
                 if std::env::var_os("SURF_DEBUG_FLATTEN_TEXT").is_some()
                     && !text.trim().is_empty()
@@ -834,25 +838,6 @@ impl DisplayList {
                     eprintln!(
                         "[libwebview] flatten text x={} y={} w={} h={} color=0x{:08x} text={:?}",
                         abs_x, abs_y, draw_w, draw_h, color, text
-                    );
-                }
-
-                // Text shadows (behind the text).
-                for ts in &bx.text_shadows {
-                    self.push(
-                        abs_x + ts.offset_x,
-                        abs_y + ts.offset_y,
-                        draw_w,
-                        draw_h,
-                        DrawKind::Text {
-                            color: ts.color,
-                            font_id,
-                            font_size,
-                            scale_x_percent,
-                            letter_spacing: bx.letter_spacing,
-                            synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
-                            text: text.clone(),
-                        },
                     );
                 }
 
@@ -1181,6 +1166,10 @@ impl DisplayList {
         // Children are shifted by -scroll_top/-scroll_left so content scrolls.
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
 
+        // Shadows lie behind all text of the line, not only behind their own.
+        for child in bx.children.iter().filter(|child| !child.text_shadows.is_empty() && child.bg_color == 0) {
+            self.text_shadows(child, cx + child.x, cy + child.y);
+        }
         for child in bx.children_in_order() {
             self.flatten(child, cx, cy);
         }

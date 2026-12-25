@@ -709,7 +709,8 @@ pub struct TextShadowVal {
     pub offset_x: i32,
     pub offset_y: i32,
     pub blur: i32,
-    pub color: u32,
+    /// `None` stands for the colour of the text.
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

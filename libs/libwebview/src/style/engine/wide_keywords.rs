@@ -38,12 +38,9 @@ fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&Co
         (_, Some(parent)) => {
             style.clone_from(initial);
             inherit_unset(style, parent, SET_TEXT_DECO);
-            style.text_indent = parent.text_indent;
-            style.text_indent_pct = parent.text_indent_pct;
-            style.tab_size = parent.tab_size;
+            inherit_text_details(style, parent);
             style.border_collapse = parent.border_collapse;
             (style.border_spacing_x, style.border_spacing_y) = (parent.border_spacing_x, parent.border_spacing_y);
-            style.text_shadows.clone_from(&parent.text_shadows);
         }
     }
     (style.font_size, style.writing_mode, style.direction) = (font_size, writing_mode, direction);

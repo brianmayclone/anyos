@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 
 use crate::dom::{Dom, NodeId, Tag};
 use crate::style::{BorderSide, TablePart, 
-    resolve_inset, resolve_margins, AlignContent, BoxSizing, ComputedStyle, Direction, Display,
-    FontStyleVal, FontWeight, ListStylePosition, OverflowVal, Position, PseudoStyles, TextDeco,
+    resolve_inset, resolve_margins, AlignContent, BoxSizing, ComputedStyle, Direction, Display, FlexDirection,
+    FontStyleVal, FontWeight, ListStylePosition, OverflowVal, Position, PseudoStyles, TextAlignVal, TextDeco,
     Visibility,
 };
 use crate::ImageCache;
@@ -1365,7 +1365,7 @@ pub(super) fn generated_outer_width(
                 super::measure_text(text, ps.font_size, font, ps.font_weight.is_bold(), italic).0
                     + super::letter_spacing_extent(ps.letter_spacing, text)
             };
-            text + edges
+            text + first_line_indent(ps, available_w) + edges
         }
     };
     if let Some(max) = ps.mixed.max_width_calc.map(calc).or_else(|| ps.max_width.map(limit)) {
@@ -1373,6 +1373,52 @@ pub(super) fn generated_outer_width(
     }
     let min = ps.mixed.min_width_calc.map(calc).unwrap_or_else(|| limit(ps.min_width));
     if min > 0 { width.max(outer(min)) } else { width }
+}
+
+fn first_line_indent(ps: &ComputedStyle, available_w: i32) -> i32 {
+    ps.text_indent.saturating_add(percent_of(available_w.max(0), ps.text_indent_pct))
+}
+
+/// Put the text of a generated box where the alignment says. Needed again
+/// whenever the box gets another size.
+pub(super) fn place_generated_text(bx: &mut LayoutBox, ps: &ComputedStyle) {
+    use crate::style::{AlignItems, JustifyContent};
+    let (left, right) = (bx.border_left_width + bx.padding.left, bx.border_right_width + bx.padding.right);
+    let (top, bottom) = (bx.border_top_width + bx.padding.top, bx.border_bottom_width + bx.padding.bottom);
+    let content = (bx.width - left - right, bx.height - top - bottom);
+    let [text] = &mut bx.children[..] else { return };
+    if text.text.is_none() {
+        return;
+    }
+    let align = |place: AlignItems| match place {
+        AlignItems::Center => 1,
+        AlignItems::FlexEnd => 2,
+        _ => 0,
+    };
+    let justify = match ps.justify_content {
+        JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 1,
+        JustifyContent::FlexEnd => 2,
+        _ => 0,
+    };
+    // An anonymous item holds the text of a flex or grid container.
+    let (across, down) = match ps.display {
+        Display::Flex | Display::InlineFlex if matches!(ps.flex_direction, FlexDirection::Row | FlexDirection::RowReverse) =>
+            (justify, align(ps.align_items)),
+        Display::Flex | Display::InlineFlex => (align(ps.align_items), justify),
+        Display::Grid | Display::InlineGrid => (justify.max(align(ps.justify_items)), align(ps.align_items)),
+        _ => (0, 0),
+    };
+    let across = if across > 0 { across } else {
+        match ps.text_align {
+            TextAlignVal::Center => 1,
+            TextAlignVal::Right => 2,
+            _ => 0,
+        }
+    };
+    let indent = first_line_indent(ps, content.0);
+    text.x = left + indent + (content.0 - indent - text.width).max(0) * across / 2;
+    let line = ps.line_height;
+    text.y = top + (content.1 - line).max(0) * down / 2 + (line - text.height).div_euclid(2);
 }
 
 /// A generated box that takes part in the layout of its container as an item
@@ -1393,6 +1439,7 @@ pub(super) fn build_generated_item(
         });
     if let Some(height) = outer_height {
         bx.height = height;
+        place_generated_text(&mut bx, ps);
     }
     let (top, right, bottom, left) = resolve_margins(ps, available_w);
     bx.margin = super::edges_from(top, right, bottom, left);
@@ -1564,7 +1611,9 @@ fn build_generated_box(
             tb.bg_color = 0;
             tb.visibility_hidden = pb.visibility_hidden;
             tb.set_text_line(ps.text_line());
-            tb.x = pb.padding.left + pb.border_left_width;
+            tb.text_shadows.clone_from(&ps.text_shadows);
+            let indent = first_line_indent(ps, available_w);
+            tb.x = pb.padding.left + pb.border_left_width + indent;
             tb.y = pb.padding.top + pb.border_top_width;
             // Estimate text width/height
             let (tw, th) = super::measure_text(content_text, fs, tb.custom_font_id, bold, italic);
@@ -1585,9 +1634,10 @@ fn build_generated_box(
             // The space above and below the font may be negative.
             tb.y += (ps.line_height - th).div_euclid(2);
             if is_positioned_pseudo(ps) && ps.width.is_none() && ps.width_pct.is_none() {
-                pb.width = tb.width + pad_h;
+                pb.width = tb.width + indent + pad_h;
             }
             pb.children.push(tb);
+            place_generated_text(&mut pb, ps);
         }
 
         // Skip completely empty boxes with no visual properties

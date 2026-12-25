@@ -396,14 +396,11 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_TEXT_WRAP_STYLE == 0 {
                 style.balances_lines = parent.balances_lines;
             }
-            style.text_indent = parent.text_indent;
-            style.text_indent_pct = parent.text_indent_pct;
-            style.tab_size = parent.tab_size;
+            inherit_text_details(&mut style, parent);
             if dom.tag(id) != Some(Tag::Table) {
                 style.border_collapse = parent.border_collapse;
                 (style.border_spacing_x, style.border_spacing_y) = (parent.border_spacing_x, parent.border_spacing_y);
             }
-            style.text_shadows.clone_from(&parent.text_shadows);
         }
 
         // Bullets of nested lists change with their depth.

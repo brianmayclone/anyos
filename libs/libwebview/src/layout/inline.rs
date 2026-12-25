@@ -136,6 +136,7 @@ fn push_generated_fragment(
     text.bg_color = ps.background_color;
     text.visibility_hidden = ps.visibility != Visibility::Visible;
     text.set_text_line(ps.text_line());
+    text.text_shadows.clone_from(&ps.text_shadows);
     text.letter_spacing = ps.letter_spacing;
     text.height = height;
     text.baseline_shift = inline_shift(ps, Some(ps));
@@ -1580,6 +1581,7 @@ fn collect_inline_fragments(
                 .max(0);
             for frag in &mut out[start_idx..] {
                 frag.layout_box.text_node = Some(node_id);
+                frag.layout_box.text_shadows.clone_from(&style.text_shadows);
                 frag.layout_box.pointer_events_none = style.visibility != Visibility::Visible
                     || matches!(style.pointer_events, crate::style::PointerEventsVal::None);
                 if let Some(text) = frag.layout_box.text.as_deref().filter(|_| style.letter_spacing != 0) {

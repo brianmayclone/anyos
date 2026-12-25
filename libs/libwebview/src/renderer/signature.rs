@@ -75,6 +75,10 @@ impl Signature {
         if let Some(rotation) = rotation {
             self.debug(rotation);
         }
+        self.kind(images, kind);
+    }
+
+    fn kind(&mut self, images: &ImageCache, kind: &DrawKind) {
         match kind {
             DrawKind::Rect { color } => self.ints(&[1, *color as i32]),
             DrawKind::RoundedRect { color, radii: [a, b, c, d] } => self.ints(&[2, *color as i32, *a, *b, *c, *d]),
@@ -116,6 +120,10 @@ impl Signature {
                 self.word(13);
                 self.debug(frame);
                 self.mask_image(images, &frame.image.source);
+            }
+            DrawKind::TextShadow(shadow) => {
+                self.ints(&[14, shadow.color as i32, shadow.blur, shadow.margin]);
+                self.kind(images, &shadow.text);
             }
             DrawKind::Shadow(shadow) => {
                 self.word(12);

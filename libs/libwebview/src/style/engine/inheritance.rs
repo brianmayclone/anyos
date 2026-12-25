@@ -119,6 +119,13 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     }
 }
 
+fn inherit_text_details(child: &mut ComputedStyle, parent: &ComputedStyle) {
+    child.text_indent = parent.text_indent;
+    child.text_indent_pct = parent.text_indent_pct;
+    child.tab_size = parent.tab_size;
+    child.text_shadows.clone_from(&parent.text_shadows);
+}
+
 fn inherit_unset_in_dom_order(
     dom: &Dom,
     slots: &crate::layout::flat::Slots,

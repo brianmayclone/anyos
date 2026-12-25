@@ -98,7 +98,7 @@ fn parse_text_shadows(s: &str, parent_fs: i32, root_fs: i32) -> Vec<TextShadowVa
             continue;
         }
         let mut lengths: Vec<i32> = Vec::new();
-        let mut color: u32 = 0xFF000000;
+        let mut color = None;
         let mut unresolved_var = false;
         let tokens = tokenize_respecting_parens(layer);
         for tok in &tokens {
@@ -106,9 +106,9 @@ fn parse_text_shadows(s: &str, parent_fs: i32, root_fs: i32) -> Vec<TextShadowVa
             if lower.contains("var(") {
                 unresolved_var = true;
             } else if let Some(c) = crate::css::try_parse_color_pub(tok) {
-                color = c;
+                color = Some(c);
             } else if let Some(c) = crate::css::named_color_pub(&lower) {
-                color = c;
+                color = Some(c);
             } else if let Some(dim) = crate::css::try_parse_dimension_pub(tok) {
                 if let Some(px) = resolve_length(&dim, parent_fs, root_fs) {
                     lengths.push(px);

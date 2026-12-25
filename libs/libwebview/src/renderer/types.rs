@@ -153,6 +153,7 @@ pub(super) enum DrawKind {
     /// Fill a rounded rectangle with corner radii.
     RoundedRect { color: u32, radii: [i32; 4] }, // [tl, tr, br, bl]
     Shadow(alloc::boxed::Box<super::raster::shadow::Shadow>),
+    TextShadow(alloc::boxed::Box<super::raster::text_shadow::TextShadow>),
     /// Stroke a rounded rectangle border.
     RoundedBorder {
         color: u32,

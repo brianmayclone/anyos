@@ -37,6 +37,8 @@ mod breaks;
 mod children;
 pub(crate) mod letter;
 pub(crate) mod markers;
+#[cfg(test)]
+mod generated_tests;
 mod columns;
 mod controls;
 pub mod rare;
@@ -2097,6 +2099,9 @@ fn resolve_absolute_alignment_rec(
                         }
                     }
                     child.height = height;
+                    if child.node_id.is_none() {
+                        block::place_generated_text(child, style);
+                    }
                     child.margin.top = mt;
                     child.margin.bottom = mb;
 
