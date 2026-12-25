@@ -77,6 +77,12 @@ impl Device {
             queue: VecDeque::new(),
         }
     }
+    /// The firmware uses the keyboard in its boot protocol. Programs that it
+    /// starts may read the PS/2 keyboard directly, so that one stays in use
+    /// until a driver takes over.
+    pub fn in_use(&self) -> bool {
+        self.configured && self.protocol == 1
+    }
     fn enqueue(&mut self, data: [u8; 8]) {
         if self.queue.len() >= 64 {
             self.queue.pop_front();

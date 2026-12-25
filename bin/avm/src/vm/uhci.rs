@@ -119,7 +119,7 @@ impl Controller {
         }
     }
     fn online(&self, index: usize) -> bool {
-        self.cmd & 1 != 0 && self.port[index] & 0x1204 == 4 && self.devices[index].configured
+        self.cmd & 1 != 0 && self.port[index] & 0x1204 == 4 && self.devices[index].in_use()
     }
     pub fn key(&mut self, code: u8) -> bool {
         let active = self.online(0);
@@ -445,6 +445,22 @@ mod tests {
         u.io(0, 2, Some(2));
         assert!(!u.mouse(0));
         assert!(!u.key(0x0f));
+    }
+
+    #[test]
+    fn firmware_leaves_the_keys_to_the_ps2_keyboard() {
+        let mut u = Controller::default();
+        u.io(0, 2, Some(1));
+        u.port[0] = 5;
+        let mut request = |b: [u8; 8]| {
+            u.devices[0].transact(0x2d, 0, &mut b.to_vec()).unwrap();
+            u.devices[0].transact(0x69, 0, &mut []).unwrap();
+            u.key(0x1e)
+        };
+        assert!(request([0, 9, 1, 0, 0, 0, 0, 0]));
+        // The firmware selects the boot protocol, a driver the full one.
+        assert!(!request([0x21, 11, 0, 0, 0, 0, 0, 0]));
+        assert!(request([0x21, 11, 1, 0, 0, 0, 0, 0]));
     }
 
     #[test]

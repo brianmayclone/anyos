@@ -175,7 +175,7 @@ def keyboard_and_pointer(guest, click):
     shown(guest, "space", 7)
     click(*TEXT)
     guest.screenshot("text")
-    click(*TEXT)
+    click(926, 80)  # The button that returns to the picture
     click(*KEYS)
     time.sleep(.5)
     guest.screenshot("keyboard")
@@ -213,7 +213,7 @@ def exercise(guest, click, args):
     click(*EDIT)
     time.sleep(.5)
     guest.screenshot("settings")
-    click(802, 494)
+    click(889, 494)  # New…
     time.sleep(.5)
     guest.screenshot("new-disk")
     click(*PRIMARY)

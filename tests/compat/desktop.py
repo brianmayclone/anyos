@@ -28,7 +28,8 @@ def desktop(args, *, extra_devices=(), reboot=False, memory_mib=2048, vga="std",
         cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", str(memory_mib),
                "-display", "none", "-vga", vga, "-no-reboot", "-nic", "user,model=virtio-net-pci" if network else "none",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-               "-drive", f"if=none,id=os,format=raw,snapshot={'on' if snapshot else 'off'},file={args.image}",
+               "-drive", f"if=none,id=os,format={'qcow2' if str(args.image).endswith('.qcow2') else 'raw'},"
+                         f"snapshot={'on' if snapshot else 'off'},file={args.image}",
                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0",
                "-qmp", f"unix:{work}/qmp,server=on,wait=off",
                "-serial", f"file:{log}", "-monitor", f"unix:{monitor},server=on,wait=off"]

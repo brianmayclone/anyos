@@ -183,7 +183,11 @@ fn disk_text(path: &str) -> String {
         .map_or(file_name(path), file_name)
         .trim_end_matches(".avm");
     match crate::io::disk_size(path) {
-        Some((capacity, used)) if used < 1 << 20 => {
+        // A plain image does not tell what is in it.
+        Some((capacity, used)) if used >= capacity => {
+            format!("{}  ·  {}", name, size_text(capacity))
+        }
+        Some((capacity, used)) if used <= 512 => {
             format!("{}  ·  {}  ·  {}", name, size_text(capacity), t("Empty"))
         }
         Some((capacity, used)) => format!(
