@@ -22,6 +22,7 @@ pub enum BuiltinId {
     Mouse,
     Bluetooth,
     Network,
+    Certificates,
     Update,
 }
 

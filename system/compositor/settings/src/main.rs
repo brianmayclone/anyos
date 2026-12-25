@@ -24,6 +24,7 @@ mod page_general;
 mod page_keyboard;
 mod page_mouse;
 mod page_bluetooth;
+mod page_certificates;
 mod page_network;
 mod page_power;
 mod page_profile;
@@ -117,6 +118,7 @@ fn main() {
         "--rdp" => BuiltinId::Rdp,
         "--bluetooth" => BuiltinId::Bluetooth,
         "--network" => BuiltinId::Network,
+        "--certificates" => BuiltinId::Certificates,
         _ => BuiltinId::Dashboard,
     };
     let initial = pages.iter().position(|page| page.id == start_page).unwrap_or(0);
@@ -419,7 +421,7 @@ fn switch_page(idx: usize) {
     if s.pages[old_idx].panel_id != 0 {
         let old_panel = ui::Control::from_id(s.pages[old_idx].panel_id);
         // Re-read hardware, network and usage data on each visit.
-        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Bluetooth | BuiltinId::Network | BuiltinId::Sound | BuiltinId::Rdp) {
+        if matches!(s.pages[old_idx].id, BuiltinId::Dashboard | BuiltinId::Devices | BuiltinId::Bluetooth | BuiltinId::Network | BuiltinId::Sound | BuiltinId::Rdp | BuiltinId::Certificates) {
             old_panel.remove();
             s.pages[old_idx].panel_id = 0;
         } else {
@@ -458,6 +460,7 @@ fn build_page(idx: usize) {
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Bluetooth => page_bluetooth::build(scroll, &mut s.bluetooth_watch),
         BuiltinId::Network => page_network::build(scroll),
+        BuiltinId::Certificates => page_certificates::build(scroll),
         BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
     };

@@ -26,6 +26,7 @@ pub fn builtin_pages() -> Vec<PageEntry> {
         (Devices, "Devices", "devices", "Hardware", "drivers hardware usb pci graphics treiber geräte"),
         (Bluetooth, "Bluetooth", "bluetooth", "Hardware", "bluetooth pairing headset headphones kopplung koppeln maus tastatur kopfhörer"),
         (Network, "Network", "world", "Hardware", "internet ethernet ip dhcp dns netzwerk"),
+        (Certificates, "Certificates", "shield-lock", "Hardware", "tls ssl https trust exception zertifikat vertrauen ausnahme server sicherheit"),
         (Sound, "Sound", "volume", "Hardware", "audio volume speaker lautstärke ton"),
         (Mouse, "Mouse", "mouse", "Hardware", "pointer speed cursor scroll maus zeiger"),
         (Keyboard, "Keyboard Shortcuts", "keyboard", "Hardware", "hotkey shortcut tastatur kürzel"),

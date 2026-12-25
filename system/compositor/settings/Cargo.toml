@@ -11,6 +11,7 @@ libanyui_client = { path = "../../../libs/libanyui_client" }
 libimage_client = { path = "../../../libs/libimage_client" }
 libconf_schema = { path = "../../../libs/libconf_schema" }
 libkeyring = { path = "../../../libs/libkeyring" }
+libtls = { path = "../../../libs/libtls" }
 libdisplay_client = { path = "../../../libs/libdisplay_client" }
 
 [profile.dev]
