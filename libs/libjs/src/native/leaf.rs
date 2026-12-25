@@ -87,7 +87,7 @@ pub(super) fn is_leaf(chunk: &Chunk) -> bool {
         InitLocal(slot) | StoreLocal(slot) | ResetLocal(slot) | LoadUpdateLocal { slot, .. } => own(slot),
         Jump(offset) | JumpIfTrue(offset) | JumpIfFalse(offset) | JumpIfNullish(offset) => offset >= 0,
         SetPropNamed(_) | SetProp | StoreUpvalue(_) => ends(pc + 1),
-        CloneLocal(_) | ForInNext | IterNext | TryCatch(..) | TryEnd => false,
+        Closure(_) | LoadSelf | CloneLocal(_) | ForInNext | IterNext | TryCatch(..) | TryEnd => false,
         _ => true,
     })
 }

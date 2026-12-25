@@ -723,6 +723,18 @@ unsafe extern "sysv64" fn new_object(context: *mut Context, out: *mut JsValue) {
     out.write(Vm::plain_object((*context).protos.object, &mut *(*context).realm));
 }
 
+/// Only for code with a frame of its own.
+unsafe extern "sysv64" fn new_closure(context: *mut Context, out: *mut JsValue, index: usize) {
+    let vm = &mut *(*context).vm;
+    let frame = vm.frames.len() - 1;
+    out.write(vm.new_closure(frame, index as u16));
+}
+
+/// The running function, for code with a frame of its own.
+unsafe extern "sysv64" fn own_function(context: *mut Context, out: *mut JsValue) {
+    out.write((*(*context).vm).frames.last().unwrap().self_ref.clone());
+}
+
 /// Push the next key of a `for`-`in` loop and whether there was one.
 unsafe extern "sysv64" fn next_key(end: *mut JsValue) {
     let key = crate::vm::fast::next_key(&*end.sub(1));

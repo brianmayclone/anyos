@@ -146,6 +146,12 @@ pub(super) fn is_supported(chunk: &Chunk, op: Op) -> bool {
         CloneLocal(slot) | ResetLocal(slot) => return local(slot),
         StoreUpvalue(slot) => return writable(&chunk.upvalue_mutable, slot),
         LoadGlobal(name) | GetPropNamed(name) => return text(name).is_some(),
+        // The variables it shares already have a place of their own.
+        Closure(index) => {
+            return matches!(chunk.constants.get(index as usize), Some(Constant::Function(function))
+                if function.upvalues.iter().all(|shared| !shared.is_local
+                    || chunk.captured_locals.get(shared.index as usize) == Some(&true)))
+        }
         NewLiteral(names) => return matches!(chunk.constants.get(names as usize), Some(Constant::Names(_))),
         SetPropNamed(name) => {
             return text(name).is_some_and(|name| name.as_bytes().first() != Some(&b'#') && name.as_str() != "__proto__")
@@ -159,7 +165,7 @@ pub(super) fn is_supported(chunk: &Chunk, op: Op) -> bool {
             | Neg | BitAnd | BitOr | BitXor | BitNot | Shl | Shr | UShr | Eq | Ne | StrictEq | StrictNe | Lt
             | Le | Gt | Ge | Not | Jump(_) | JumpIfTrue(_) | JumpIfFalse(_) | JumpIfNullish(_) | GetProp
             | SetProp | LoadThis | Nop | Void | Typeof | NewObject | NewArray(_) | Pos | ForInNext
-            | IterNext | InstanceOf | RequireObjectCoercible | TryCatch(..) | TryEnd
+            | IterNext | InstanceOf | LoadSelf | RequireObjectCoercible | TryCatch(..) | TryEnd
             | Update { .. }
     )
 }
@@ -1834,6 +1840,23 @@ impl Compiler<'_> {
                 self.asm.mov(RDI, RBX);
                 self.asm.mov(RSI, R12);
                 self.asm.call(new_object as *const () as usize);
+                self.push_memory();
+                Flow::Next(1)
+            }
+            Op::Closure(index) => {
+                self.spill();
+                self.asm.mov(RDI, RBX);
+                self.asm.mov(RSI, R12);
+                self.asm.imm(RDX, index as u64);
+                self.asm.call(new_closure as *const () as usize);
+                self.push_memory();
+                Flow::Next(1)
+            }
+            Op::LoadSelf => {
+                self.spill();
+                self.asm.mov(RDI, RBX);
+                self.asm.mov(RSI, R12);
+                self.asm.call(own_function as *const () as usize);
                 self.push_memory();
                 Flow::Next(1)
             }
