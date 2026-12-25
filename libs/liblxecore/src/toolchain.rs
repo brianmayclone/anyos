@@ -4,6 +4,9 @@
 //! the ignored test below with the downloaded files.
 use alloc::{format, string::String};
 
+/// Below the folder of a toolchain while it builds something.
+pub(crate) const WORK: &str = "work";
+
 /// Records which version is complete.
 pub(crate) const STAMP: &str = "lxe-toolchain";
 
@@ -25,7 +28,24 @@ pub(crate) struct Toolchain {
     /// Programs in "bin" that are only links in the archive: their name and
     /// the script for the interpreter, below the folder. No link is unpacked.
     pub scripts: &'static [(&'static str, &'static str)],
+    /// Files of the archive that nobody needs.
+    skips: fn(&str) -> bool,
+    /// Programs of which there are only sources. The toolchain builds them.
+    pub builds: &'static [Build],
 }
+
+/// A program in Go. The toolchain compares the sources with the public list
+/// of checksums before it builds them.
+pub(crate) struct Build {
+    /// With its version.
+    pub package: &'static str,
+    /// Bytes of the program, about.
+    pub installed: u64,
+    /// Bytes that the sources and what is built from them take meanwhile.
+    pub room: u64,
+}
+
+const NOTHING: fn(&str) -> bool = |_| false;
 
 pub(crate) const RUST: Toolchain = Toolchain {
     name: "rust",
@@ -37,6 +57,8 @@ pub(crate) const RUST: Toolchain = Toolchain {
     programs: &["bin/rustc", "bin/cargo", "bin/rust-analyzer", "bin/rustfmt", "bin/cargo-clippy"],
     only: &[],
     scripts: &[],
+    skips: NOTHING,
+    builds: &[],
 };
 
 /// Runs the extensions of anyOS Studio and projects in JavaScript. The one of
@@ -57,6 +79,8 @@ pub(crate) const NODE: Toolchain = Toolchain {
     programs: &["bin/node", "lib/node_modules/npm/bin/npm-cli.js"],
     only: &["bin/node", "LICENSE", "lib/node_modules/npm/"],
     scripts: &[("npm", "lib/node_modules/npm/bin/npm-cli.js"), ("npx", "lib/node_modules/npm/bin/npx-cli.js")],
+    skips: NOTHING,
+    builds: &[],
 };
 
 /// Shows which lines of Rust programs their tests reach. The programs load the
@@ -80,6 +104,8 @@ pub(crate) const COVERAGE: Toolchain = Toolchain {
         "llvm-tools-preview/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-profdata",
     ],
     scripts: &[],
+    skips: NOTHING,
+    builds: &[],
 };
 
 /// Builds, runs and debugs C# programs. The .NET SDK and the language server are
@@ -124,6 +150,8 @@ pub(crate) const DOTNET: Toolchain = Toolchain {
     programs: &["dotnet", "roslyn/Microsoft.CodeAnalysis.LanguageServer.dll", "debugger/netcoredbg"],
     only: &[],
     scripts: &[],
+    skips: NOTHING,
+    builds: &[],
 };
 
 /// Code assistance for websites: TypeScript as one program, which reads
@@ -207,9 +235,38 @@ pub(crate) const WEB: Toolchain = Toolchain {
     ],
     only: &[],
     scripts: &[],
+    skips: NOTHING,
+    builds: &[],
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB];
+/// The one of Debian is years old. The debugger is GDB, for which Go brings a
+/// script along. The code assistance has the same BSD license as Go.
+pub(crate) const GO: Toolchain = Toolchain {
+    name: "go",
+    title: "Go",
+    version: "1.27.5-0.25.0",
+    folder: "/opt/go",
+    source: "https://go.dev/dl",
+    archives: &[Archive {
+        name: "go1.27.5.linux-amd64",
+        size: 70771336,
+        checksum: "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+        installed: 190489067,
+        packing: Packing::Gzip,
+        place: Some(("go/", "")),
+        ..USUAL
+    }],
+    programs: &["bin/go", "bin/gofmt", "bin/gopls"],
+    only: &[],
+    scripts: &[],
+    // More than half of the files are tests of Go itself.
+    skips: |rel| {
+        ["test/", "api/"].iter().any(|folder| rel.starts_with(folder)) || rel.contains("/testdata/") || rel.ends_with("_test.go")
+    },
+    builds: &[Build { package: "golang.org/x/tools/gopls@v0.25.0", installed: 32141472, room: 640 << 20 }],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -332,8 +389,22 @@ impl Toolchain {
         self.archives.iter().map(|a| a.size as u64).sum()
     }
 
-    pub fn installed_size(&self) -> u64 {
+    pub fn unpacked_size(&self) -> u64 {
         self.archives.iter().map(|a| a.installed).sum()
+    }
+
+    pub fn installed_size(&self) -> u64 {
+        self.unpacked_size() + self.builds.iter().map(|b| b.installed).sum::<u64>()
+    }
+
+    /// Program and arguments that build one of `builds` for the toolchain in
+    /// `folder`. All that is only needed meanwhile goes to `WORK`.
+    pub fn build_command(&self, folder: &str, build: &Build) -> String {
+        format!(
+            "GOENV=off GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN={folder}/bin GOPATH={folder}/{WORK} GOCACHE={folder}/{WORK}/c \
+             {folder}/bin/go install -modcacherw -trimpath -ldflags=-s {}",
+            build.package
+        )
     }
 
     /// "<archive>/<component>/lib/x" becomes "lib/x", or "<archive>/bin/x"
@@ -379,7 +450,11 @@ impl Archive {
         };
         match name.strip_prefix(from) {
             Some("") => Some(None),
-            Some(rest) => Some(Some(format!("{to}{}", safe(rest)?))),
+            Some(rest) => {
+                let rel = safe(rest)?;
+                // The slash tells a folder.
+                Some((!(toolchain.skips)(rest)).then(|| format!("{to}{rel}")))
+            }
             None => safe(name).map(|_| None),
         }
     }
@@ -415,6 +490,20 @@ mod tests {
         assert_eq!(target(l10n, "package/dist/main.js"), Some(Some("node_modules/@vscode/l10n/dist/main.js".into())));
         assert_eq!(target(l10n, "package/../../x"), None);
         assert_eq!(WEB.url(l10n), "https://registry.npmjs.org/@vscode/l10n/-/l10n-0.0.18.tgz");
+    }
+
+    #[test]
+    fn go_comes_without_its_tests() {
+        let target = |name| GO.archives[0].target(&GO, name);
+        assert_eq!(target("go/bin/go"), Some(Some("bin/go".into())));
+        assert_eq!(target("go/src/testing/testing.go"), Some(Some("src/testing/testing.go".into())));
+        for skipped in ["go/", "go/test/a.go", "go/test/", "go/src/fmt/fmt_test.go", "go/src/go/parser/testdata/x.go"] {
+            assert_eq!(target(skipped), Some(None), "{skipped}");
+        }
+        assert_eq!(target("go/../bin/go"), None);
+        assert_eq!(GO.url(&GO.archives[0]), "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz");
+        // The kernel takes 256 bytes of arguments.
+        assert!(GO.build_command("/opt/go.new", &GO.builds[0]).len() < 252);
     }
 
     #[test]
@@ -473,6 +562,8 @@ mod tests {
             assert_eq!(size, archive.installed, "{}", archive.name);
             assert!(visit(toolchain, archive, half, |_, file, input| input.skip(file.size)).is_none());
         }
+        // What is built later cannot be there.
+        programs.retain(|p| !toolchain.builds.iter().any(|b| b.package.contains(p.trim_start_matches("bin/"))));
         assert!(programs.is_empty(), "{programs:?}");
     }
 }

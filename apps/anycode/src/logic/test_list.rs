@@ -32,6 +32,13 @@ pub enum Kind {
     CTest,
     /// The program that tests a driver, in a virtual machine.
     Driver,
+    /// A package of a Go module.
+    Go {
+        /// How others import it.
+        package: String,
+        /// Below the root of the module.
+        folder: String,
+    },
     /// The number of a test controller of an extension.
     Extension(u32),
 }
@@ -78,7 +85,7 @@ impl Case {
         self.path.join("::")
     }
 
-    fn result(&mut self, state: State) {
+    pub fn result(&mut self, state: State) {
         self.state = state;
         self.message.clear();
         self.failed_at = None;
@@ -604,6 +611,8 @@ pub struct Follower {
     pub programs: Vec<String>,
     /// Tests that ended.
     pub results: usize,
+    /// Go runs the tests.
+    pub go: Option<super::go_tests::Follower>,
 }
 
 impl Follower {
@@ -628,6 +637,10 @@ impl Follower {
     }
 
     fn take(&mut self, tests: &mut Tests, line: &str) {
+        if let Some(go) = &mut self.go {
+            self.results += go.line(tests, line);
+            return;
+        }
         if !self.cargo(tests, line) && !self.ctest(tests, line) && !self.driver(tests, line) {
             if let Some(case) = self.telling.and_then(|at| tests.case_mut(at)) {
                 // The place is shown on its own.
@@ -834,7 +847,7 @@ impl Follower {
 }
 
 /// "0.25" in thousandths.
-fn millis(seconds: &str) -> Option<u32> {
+pub fn millis(seconds: &str) -> Option<u32> {
     let (whole, part) = seconds.split_once('.')?;
     let part = format!("{:0<3}", part.get(..part.len().min(3))?);
     whole.parse::<u32>().ok()?.checked_mul(1000)?.checked_add(part.parse().ok()?)

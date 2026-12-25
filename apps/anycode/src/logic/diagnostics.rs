@@ -118,6 +118,8 @@ impl DiagnosticSet {
                 d.file_path = full;
             }
         }
+        // Only now a problem is recognised that a language server named, too.
+        self.deduplicate();
     }
 
     /// Cargo's closing line says nothing new next to the errors themselves.
@@ -201,7 +203,7 @@ impl DiagnosticSet {
                 self.diagnostics.push(diag);
                 pending_rust = None;
                 pending_python = None;
-            } else if let Some(diag) = try_parse_msbuild(trimmed) {
+            } else if let Some(diag) = try_parse_msbuild(trimmed).or_else(|| try_parse_go(trimmed)) {
                 self.diagnostics.push(diag);
                 pending_rust = None;
                 pending_python = None;
@@ -414,6 +416,32 @@ fn try_parse_rust(line: &str) -> Option<Diagnostic> {
     })
 }
 
+/// "./main.go:12:5: undefined: x". Messages of tests and programs have no
+/// column.
+fn try_parse_go(line: &str) -> Option<Diagnostic> {
+    let line = line.strip_prefix("vet: ").unwrap_or(line);
+    let end = line.find(".go:")? + 3;
+    let mut parts = line[end + 1..].splitn(3, ':');
+    let (number, column) = (parse_u32(parts.next()?)?, parse_u32(parts.next()?)?);
+    let message = parts.next()?.trim();
+    let file = &line[..end];
+    if message.is_empty() || file.contains([' ', '"', '(']) {
+        return None;
+    }
+    let severity = if message.starts_with("other declaration of") { Severity::Info } else { Severity::Error };
+    Some(Diagnostic {
+        severity,
+        file_path: String::from(file.strip_prefix("./").unwrap_or(file)),
+        line: number,
+        column,
+        end_line: number,
+        end_column: column,
+        message: String::from(message),
+        code: None,
+        source: String::from("go"),
+    })
+}
+
 // ════════════════════════════════════════════════════════════════
 //  Parser: GCC / cc output
 // ════════════════════════════════════════════════════════════════
@@ -622,6 +650,29 @@ pub fn try_parse_location(line: &str, diagnostics: &mut Vec<Diagnostic>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_relative_path_names_the_same_problem() {
+        let mut set = DiagnosticSet::new();
+        set.parse_output("./main.go:11:6: undefined: fmt.Spr\n");
+        let mut known = set.diagnostics[0].clone();
+        known.file_path = String::from("/p/main.go");
+        known.source = String::from("gopls");
+        known.code = Some(String::from("UndeclaredImportedName"));
+        set.diagnostics.insert(0, known);
+        set.resolve_paths("/p", |path| path == "/p/main.go");
+        assert_eq!(set.diagnostics.len(), 1);
+        assert_eq!(set.diagnostics[0].source, "gopls");
+    }
+
+    #[test]
+    fn reads_go() {
+        let d = try_parse_go("./calc/a.go:12:5: undefined: x").unwrap();
+        assert_eq!((d.file_path.as_str(), d.line, d.column, d.message.as_str()), ("calc/a.go", 12, 5, "undefined: x"));
+        assert_eq!(try_parse_go("vet: ./a.go:3:1: expected 'package'").unwrap().file_path, "a.go");
+        assert!(try_parse_go("a_test.go:9: got 4").is_none());
+        assert!(try_parse_go("2026/12/25 main.go:9:1: x").is_none());
+    }
 
     #[test]
     fn warnings_of_a_toolkit_are_no_python_errors() {

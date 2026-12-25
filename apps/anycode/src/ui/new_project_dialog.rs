@@ -206,6 +206,8 @@ fn start(kind: Kind, name: String, location: String) -> bool {
         Kind::Rust => commands::create_program_project_named(Language::Rust, name, location),
         Kind::CSharp => commands::create_dotnet_project_named(name, location),
         Kind::Python => commands::create_python_project_named(PythonKind::Program, name, location),
+        Kind::Go => commands::create_go_project_named(false, name, location),
+        Kind::GoWeb => commands::create_go_project_named(true, name, location),
         Kind::PythonWeb => commands::create_python_project_named(PythonKind::Web, name, location),
         Kind::PythonTools => commands::create_python_project_named(PythonKind::Tools, name, location),
         Kind::PythonDatabase => commands::create_python_project_named(PythonKind::Database, name, location),

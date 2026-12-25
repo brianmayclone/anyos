@@ -2836,5 +2836,14 @@
   "Changes to a database are saved at once": "Änderige a Datebanke wärde sofort gspicheret",
   "There is nothing to save here": "Da git's nüt z spichere",
   "Open until COMMIT or ROLLBACK": "Offe bis COMMIT oder ROLLBACK",
-  "Waiting for the internet connection": "Warte uf d Internetverbindig"
+  "Waiting for the internet connection": "Warte uf d Internetverbindig",
+  "Go Program": "Go-Programm",
+  "Go Web Service": "Go-Webdienscht",
+  "Start with a small Go program and a test for it.": "Fang mit eme chliine Go-Programm und eme Tescht defür aa.",
+  "Start with a small website in Go and a test for it.": "Fang mit ere chliine Website in Go und eme Tescht defür aa.",
+  "Go is missing. Choose Build > Install Tools.": "Go fählt. Baue > Werkzüüg installiere wähle.",
+  "Building the code assistance. This takes a few minutes.": "D Code-Unterstützig wird baut. Das duuret es paar Minute.",
+  "The program panicked": "S'Programm isch mit eme Fähler abbroche",
+  "Update Modules": "Modul aktualisiere",
+  "Compiler, debugger and code assistance": "Compiler, Debugger und Code-Unterstützig"
 }

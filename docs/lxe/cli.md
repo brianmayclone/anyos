@@ -30,7 +30,7 @@ lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe apt remove <package> [package...]
-lxe toolchain <plan|install> <rust|node|coverage|dotnet|web>
+lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go>
 ```
 
 ## Remove packages
@@ -84,6 +84,13 @@ with `LD_LIBRARY_PATH=/opt/rust/lib`.
 also reads JavaScript, and the libraries of Visual Studio Code for HTML and
 CSS. They come from the npm registry with pinned versions and hashes. Their
 licences are Apache 2.0 and MIT.
+
+`lxe toolchain install go` installs in `/opt/go` the official Go without its
+own tests, and builds the language server gopls from its sources. Go compares
+these with the public list of checksums at sum.golang.org. The build takes a
+few minutes. Both have the same BSD licence. Add `/opt/go/bin` to `PATH` to use
+`go` in a shell. LXE has no `ptrace`, so the debugger Delve cannot work. Use
+`dbgserver` with GDB, for which Go brings the script `runtime-gdb.py` along.
 
 ## Inspect a local Snap
 

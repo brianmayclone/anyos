@@ -200,6 +200,8 @@ pub fn ready() -> bool {
             workloads::RUST_TOOLS
         } else if debugger::runs_node(project) {
             workloads::NODE_TOOLS
+        } else if project.project_type == super::project::ProjectType::Go {
+            workloads::GO
         } else {
             workloads::C_TOOLS
         });

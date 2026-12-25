@@ -52,7 +52,7 @@ fn check_delimiters(file_path: &str, text: &str, language: LanguageId) -> Vec<Di
     if matches!(language, LanguageId::Html | LanguageId::Markdown) {
         return diagnostics;
     }
-    let script = matches!(language, LanguageId::JavaScript | LanguageId::TypeScript);
+    let script = matches!(language, LanguageId::JavaScript | LanguageId::TypeScript | LanguageId::Go);
     let mut stack: Vec<(u8, u32, u32)> = Vec::new();
     let mut line = 1u32;
     let mut col = 1u32;
@@ -253,6 +253,7 @@ fn supports_c_comments(language: LanguageId) -> bool {
         LanguageId::Rust
             | LanguageId::C
             | LanguageId::Cpp
+            | LanguageId::Go
             | LanguageId::JavaScript
             | LanguageId::TypeScript
             | LanguageId::Css

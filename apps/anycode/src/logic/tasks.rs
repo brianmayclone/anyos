@@ -217,7 +217,7 @@ impl TaskManager {
             ProjectType::CMake => self.detect_cmake_tasks(project, config),
             ProjectType::Make => self.detect_make_tasks(project, config),
             ProjectType::NodeJS => self.detect_nodejs_tasks(project, config),
-            ProjectType::Python => {}
+            ProjectType::Python | ProjectType::Go => {}
             ProjectType::Generic => self.detect_generic_tasks(project, config),
         }
 

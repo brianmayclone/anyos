@@ -84,6 +84,25 @@ impl Coverage {
     }
 }
 
+impl Coverage {
+    /// The profile of `go test`: "package/file.go:3.20,5.2 1 4", from line 3 to
+    /// 5. Blocks can meet in a line, which then counts as reached.
+    pub fn read_go(&mut self, text: &str, file: &dyn Fn(&str) -> Option<String>) {
+        for line in text.lines() {
+            let Some((name, rest)) = line.rsplit_once(':') else { continue };
+            let mut words = rest.split(' ');
+            let Some((from, to)) = words.next().and_then(|place| place.split_once(',')) else { continue };
+            let number = |place: &str| place.split('.').next()?.parse::<u32>().ok();
+            let (Some(from), Some(to)) = (number(from), number(to)) else { continue };
+            let Some(count) = words.nth(1).and_then(|n| n.parse().ok()) else { continue };
+            // Nobody writes longer blocks. A damaged file must not take forever.
+            if let Some(name) = file(name).filter(|_| to.saturating_sub(from) < 10_000) {
+                (from..=to).for_each(|line| self.add(&name, line, count));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +115,15 @@ mod tests {
         assert_eq!(c.files.len(), 1);
         assert_eq!(c.files["src/lib.rs"], Lines::from([(1, 2), (3, 1), (4, 0)]));
         assert_eq!((c.share(), c.share().percent()), (Share { reached: 2, all: 3 }, 66));
+    }
+
+    #[test]
+    fn reads_the_profile_of_go() {
+        let mut c = Coverage::default();
+        let text = "mode: set\nshop/calc/a.go:3.24,4.12 1 1\nshop/calc/a.go:4.12,6.3 1 0\nshop/calc/a.go:7.2,7.10 1 1\nother/x.go:1.1,2.2 1 1\n";
+        c.read_go(text, &|f| f.strip_prefix("shop/").map(Into::into));
+        assert_eq!(c.files.len(), 1);
+        assert_eq!(c.files["calc/a.go"], Lines::from([(3, 1), (4, 1), (5, 0), (6, 0), (7, 1)]));
     }
 
     #[test]

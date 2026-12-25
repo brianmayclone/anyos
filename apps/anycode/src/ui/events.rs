@@ -635,6 +635,7 @@ pub fn wire_run_panel() {
             s.run_panel.update(&s.task_mgr);
             // The list was filled again, with the same rows.
             s.run_panel.tree.set_selected(e.index);
+            commands::refresh_run_config_selector();
         }
     });
     app().run_panel.tree.on_enter(|_| run_chosen_task());
@@ -642,8 +643,13 @@ pub fn wire_run_panel() {
 }
 
 fn run_chosen_task() {
-    let panel = &app().run_panel;
-    if let Some(index) = panel.task_index_for_node(panel.tree.selected()) {
+    let s = app();
+    let Some(index) = s.run_panel.task_index_for_node(s.run_panel.tree.selected()) else { return };
+    if s.task_mgr.tasks.get(index).is_some_and(|task| task.category == tasks::TaskCategory::Run) {
+        // The same as the button, with a build before it.
+        s.task_mgr.selected_run_task = index;
+        commands::run_project();
+    } else {
         commands::execute_task(index);
     }
 }

@@ -52,7 +52,7 @@ pub fn supports(project: &Project) -> bool {
         && workspace::relative(&project.root, workspace::LINUX).is_some()
         && matches!(
             project.project_type,
-            ProjectType::Cargo | ProjectType::CMake | ProjectType::Make | ProjectType::Generic
+            ProjectType::Cargo | ProjectType::CMake | ProjectType::Make | ProjectType::Go | ProjectType::Generic
         )
 }
 
@@ -120,6 +120,9 @@ pub fn programs(project: &Project) -> Vec<String> {
     }
     if runs_python(project) {
         return super::python::programs(root);
+    }
+    if project.project_type == ProjectType::Go {
+        return super::go::programs_of(root).into_iter().filter(|program| is_program(program)).collect();
     }
     if project.kernel {
         let program = kernel_project::program(root, project.active_configuration == BuildConfiguration::Release);
@@ -313,6 +316,9 @@ impl Debugger {
             Target::Launch { stop_at_main: true, .. } | Target::Native { stop_at_main: true, .. } | Target::Kernel { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
             Target::Attach { .. } => gdb = gdb.attached(),
             _ => {}
+        }
+        if crate::app().current_project.as_ref().is_some_and(|p| p.project_type == ProjectType::Go) {
+            gdb.go_program();
         }
         let attached = matches!(target, Target::Attach { .. });
         let printers = format!("{RUST}/lib/rustlib/etc");

@@ -97,6 +97,25 @@ fn visit_package(
     Some(())
 }
 
+/// The path in records like "14 path=a/b.c\n". None if they change anything
+/// else that matters here.
+fn path_of(mut records: &[u8]) -> Option<Option<String>> {
+    let mut path = None;
+    while !records.is_empty() {
+        let digits = records.iter().position(|&b| b == b' ').filter(|n| (1..=5).contains(n))?;
+        let length: usize = core::str::from_utf8(&records[..digits]).ok()?.parse().ok()?;
+        let record = records.get(digits + 1..length)?.strip_suffix(b"\n")?;
+        let split = record.iter().position(|&b| b == b'=')?;
+        match &record[..split] {
+            b"path" => path = Some(String::from_utf8(record[split + 1..].to_vec()).ok()?),
+            b"size" | b"linkpath" => return None,
+            _ => {}
+        }
+        records = &records[length..];
+    }
+    Some(path)
+}
+
 fn visit_tar(
     toolchain: &Toolchain,
     archive: &Archive,
@@ -130,6 +149,12 @@ fn visit_tar(
                 }
                 long_name = Some(String::from_utf8(name).ok()?);
             }
+            // More about the next file.
+            b'x' if long_name.is_none() && (1..=65536).contains(&size) => {
+                let mut records = alloc::vec![0; size];
+                input.read_exact(&mut records)?;
+                long_name = path_of(&records)?;
+            }
             b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
                 let name = long_name.take().unwrap_or(file.name);
                 let item = Item { folder: file.typeflag == b'5', size: file.size, mode: file.mode };
@@ -147,5 +172,20 @@ fn visit_tar(
             _ => return None,
         }
         input.read_exact(&mut header[..(512 - size % 512) % 512])?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_in_records() {
+        assert_eq!(path_of("13 path=a/\u{de}\n".as_bytes()), Some(Some("a/\u{de}".into())));
+        assert_eq!(path_of(b"11 mtime=1\n12 path=a/b\n"), Some(Some("a/b".into())));
+        assert_eq!(path_of(b"11 mtime=1\n"), Some(None));
+        for bad in [&b"9 size=1\n"[..], b"99 path=a\n", b"3 path=a\n", b"path=a\n", b"0 path=a\n", b"10 path=ab"] {
+            assert_eq!(path_of(bad), None, "{bad:?}");
+        }
     }
 }

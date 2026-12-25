@@ -17,6 +17,7 @@ pub enum ProjectType {
     Make,       // Makefile-based project
     Python,     // Python project (setup.py, pyproject.toml, requirements.txt)
     NodeJS,     // Node.js project (package.json)
+    Go,         // Go module (go.mod)
     Generic,    // Unknown / single-file project
 }
 
@@ -24,6 +25,7 @@ impl ProjectType {
     /// Human-readable name for status bar display.
     pub fn display_name(&self) -> &'static str {
         match self {
+            Self::Go => "Go",
             Self::Cargo => "Cargo (Rust)",
             Self::RustFolder => "Rust Folder",
             Self::CMake => "CMake",
@@ -37,6 +39,7 @@ impl ProjectType {
     /// Short icon-style label.
     pub fn label(&self) -> &'static str {
         match self {
+            Self::Go => "Go",
             Self::Cargo => "Rust",
             Self::RustFolder => "Rust",
             Self::CMake => "C/C++",
@@ -335,6 +338,7 @@ impl Project {
             ProjectType::CMake => self.scan_cmake(),
             ProjectType::NodeJS => self.scan_nodejs(),
             ProjectType::Python => self.scan_python(),
+            ProjectType::Go => self.scan_go(),
             ProjectType::Generic => {}
         }
     }
@@ -766,6 +770,13 @@ impl Project {
 
     // ── Python scanning ────────────────────────────────────────
 
+    fn scan_go(&mut self) {
+        let text = anyos_std::fs::read_to_string(&path::join(&self.root, super::go::MANIFEST));
+        if let Some(name) = text.ok().as_deref().and_then(super::go::module) {
+            self.name = String::from(super::go::program_name(name));
+        }
+    }
+
     fn scan_python(&mut self) {
         // Try pyproject.toml first
         let pyproject = format!("{}/pyproject.toml", self.root);
@@ -817,6 +828,8 @@ pub fn detect_project_type(root: &str) -> ProjectType {
     // Priority order: Cargo > CMake > Make > Python > Node > Generic
     if path::exists(&format!("{}/Cargo.toml", root)) {
         ProjectType::Cargo
+    } else if path::exists(&path::join(root, super::go::MANIFEST)) {
+        ProjectType::Go
     } else if has_nested_cargo_project(root, 3) {
         ProjectType::RustFolder
     } else if path::exists(&format!("{}/CMakeLists.txt", root)) {
@@ -909,6 +922,7 @@ fn classify(root: &str, entry: &str) -> (ProjectType, Option<super::workspace::D
         Some("Cargo.toml") => ProjectType::Cargo,
         Some("CMakeLists.txt") => ProjectType::CMake,
         Some("package.json") => ProjectType::NodeJS,
+        Some(super::go::MANIFEST) => ProjectType::Go,
         Some(n) if super::workspace::dotnet(n) => {
             let names = dotnet_candidates(root);
             let targets = super::workspace::DotnetTargets::from_files(names, selected);
@@ -987,6 +1001,7 @@ fn dotnet_in(root: &str) -> Option<String> {
 fn has_project_marker(root: &str) -> bool {
     path::exists(&format!("{}/Cargo.toml", root))
         || path::exists(&format!("{}/CMakeLists.txt", root))
+        || path::exists(&format!("{}/go.mod", root))
         || path::exists(&format!("{}/Makefile", root))
         || path::exists(&format!("{}/makefile", root))
         || path::exists(&format!("{}/GNUmakefile", root))

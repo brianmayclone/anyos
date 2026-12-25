@@ -8,7 +8,7 @@ use crate::{
         ensure_dir_recursive, file_size, linux_path_in_rootfs, path_exists_no_follow,
         path_is_symlink, write_bytes_atomic,
     },
-    toolchain::{Archive, Toolchain, ALL, STAMP},
+    toolchain::{Archive, Toolchain, ALL, STAMP, WORK},
     toolchain_archive,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -20,7 +20,7 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet | web>";
+const USAGE: &str = "expected <plan | install> <rust | node | coverage | dotnet | web | go>";
 const FULL: &str = "Not enough disk space";
 /// Files also take room for the rest of their last cluster.
 const SPARE: u64 = 200 * 1024 * 1024;
@@ -92,7 +92,8 @@ fn install(config: &mut LxeConfig, toolchain: &Toolchain, folder: &str, verbose:
     }
     ensure_dir_recursive(parent);
     let largest = toolchain.archives.iter().map(|a| a.size as u64).max().unwrap_or(0);
-    let needed = toolchain.installed_size() + largest + SPARE;
+    let room: u64 = toolchain.builds.iter().map(|b| b.room).sum();
+    let needed = toolchain.installed_size() + largest.max(room) + SPARE;
     if fs::statfs(parent).is_some_and(|disk| disk.free_bytes < needed) {
         return Err(FULL);
     }
@@ -140,7 +141,8 @@ fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> 
         package::report_progress("fetch", done as usize, total as usize);
     }
     progress.finish();
-    let total = toolchain.installed_size();
+    // Building takes at least as long as unpacking.
+    let total = toolchain.unpacked_size() * (1 + toolchain.builds.len() as u64);
     let mut done = 0;
     package::report_progress("unpack", 0, total as usize);
     for (archive, path) in toolchain.archives.iter().zip(staged) {
@@ -164,10 +166,29 @@ fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> 
         }
         let _ = fs::chmod(&path, crate::posix::encode(0o755, false));
     }
+    build(config, toolchain, new)?;
     if !write_bytes_atomic(&format!("{new}/{STAMP}"), toolchain.version.as_bytes()) || !complete(toolchain, new) {
         return Err("the toolchain is incomplete");
     }
     package::report_progress("finish", 0, 0);
+    Ok(())
+}
+
+/// Builds the programs that only come as sources.
+fn build(config: &LxeConfig, toolchain: &Toolchain, new: &str) -> Result<()> {
+    let env = linux_path_in_rootfs(&config.rootfs, "/usr/bin/env");
+    for (done, build) in toolchain.builds.iter().enumerate() {
+        package::report_progress("build", done, toolchain.builds.len());
+        println!("Building {} ...", build.package);
+        let arguments = toolchain.build_command(&format!("{}.new", toolchain.folder), build);
+        if super::run_linux_process(config, "lxe toolchain", &env, &arguments) != Some(0) {
+            return Err("could not build a program of the toolchain");
+        }
+    }
+    let work = format!("{new}/{WORK}");
+    if path_exists_no_follow(&work) && !remove_tree(&work) {
+        return Err("could not remove what the build left");
+    }
     Ok(())
 }
 

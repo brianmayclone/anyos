@@ -160,8 +160,8 @@ impl TestingPanel {
         let head = strip(ui::DOCK_TOP, 32);
         detail.add(&head);
         let source = tool(&head, "file-arrow-right", tc.text_secondary, t("Go to source"));
-        let debug_one = tool(&head, "bug", tc.warning, t("Debug this test"));
-        let run_one = tool(&head, "player-play", tc.success, t("Run this test"));
+        let debug_one = tool(&head, "bug", tc.text_secondary, t("Debug this test"));
+        let run_one = tool(&head, "player-play", tc.text_secondary, t("Run this test"));
         let name = ui::Label::new(t("No test selected"));
         name.set_dock(ui::DOCK_FILL);
         name.set_margin(12, 8, 4, 0);
@@ -440,8 +440,8 @@ impl TestingPanel {
                 }
                 let parent = above.last().map_or(root, |a| a.1);
                 let node = self.add(Some(parent), name, Row::Test((g, *c)));
-                // A test of an extension can hold others.
-                if matches!(group.kind, Kind::Extension(_)) {
+                // These tests can hold others.
+                if matches!(group.kind, Kind::Extension(_) | Kind::Go { .. }) {
                     above.push((name.clone(), node));
                 }
             }
@@ -538,6 +538,8 @@ impl TestingPanel {
         self.result.set_mark(if case.is_some_and(|c| c.state == State::Failed) { ui::Mark::Error } else { ui::Mark::None });
         if self.said != message {
             self.message.set_text(&message);
+            // The reason comes first.
+            self.message.set_cursor(0);
             self.message.set_visible(!message.is_empty());
             self.said = message;
         }

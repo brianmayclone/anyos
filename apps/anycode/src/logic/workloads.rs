@@ -198,6 +198,14 @@ pub const ALL: &[Workload] = &[
         packages: &[("python3", super::python::SYSTEM), ("sqlite3", "/usr/bin/sqlite3")],
         toolchains: &[],
     },
+    Workload {
+        title: "Go",
+        detail: "Compiler, debugger and code assistance",
+        icon: "brand-golang",
+        // Modules come over secure connections.
+        packages: &[("gdb", "/usr/bin/gdb"), ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt")],
+        toolchains: &["go"],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -207,7 +215,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
@@ -239,6 +247,8 @@ pub const DATA: usize = 11;
 pub const LEARNING: usize = 12;
 /// Index of the tools for databases.
 pub const DATABASE: usize = 13;
+/// Index of the tools for Go programs.
+pub const GO: usize = 14;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -250,6 +260,7 @@ fn toolchain(name: &str) -> bool {
         "coverage" => ["llvm-cov", "llvm-profdata"].iter().all(|tool| present(&format!("{COVERAGE_TOOLS}/bin/{tool}"))),
         "dotnet" => super::dotnet::installed(),
         "web" => super::language_server::web(),
+        "go" => super::go::installed(),
         // Extensions, the debugger and projects share it.
         _ => super::subsystem::node(),
     }
@@ -355,6 +366,8 @@ pub enum Step {
     Prepare,
     Download,
     Install,
+    /// The archive holds only sources of a part.
+    Build,
 }
 
 /// "LXE-PROGRESS <phase> <done> <total>"
@@ -371,6 +384,8 @@ pub fn progress(line: &str) -> Option<(Step, u32)> {
         "resolve" => Some((Step::Prepare, 0)),
         "fetch" => Some((Step::Download, share(0, 50))),
         "unpack" => Some((Step::Install, share(50, 48))),
+        // The program is there, its sources are built for some minutes.
+        "build" => Some((Step::Build, 75)),
         "finish" => Some((Step::Install, 98)),
         _ => None,
     }
@@ -438,6 +453,7 @@ mod tests {
         assert_eq!(ALL[WINDOWS].title, "Desktop Programs");
         assert_eq!(ALL[PYTHON].title, "Python");
         assert_eq!(ALL[DATA].title, "Data Analysis");
+        assert_eq!(ALL[GO].title, "Go");
         assert_eq!(ALL[LEARNING].title, "Machine Learning");
     }
 

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, intellisense, kernel_project, program_project, python, window_project, windows_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, go, intellisense, kernel_project, program_project, python, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search, web_project,
     storyboard, subsystem, symbols, tasks,
 };
@@ -234,6 +234,19 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
             PythonKind::Database => first_build(&[super::workloads::PYTHON, super::workloads::DATABASE]),
             _ => first_build(&[super::workloads::PYTHON]),
         }
+    }
+    true
+}
+
+/// A Go program or web service for the Linux environment.
+pub fn create_go_project_named(web: bool, project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    let (files, folders): (_, &[&str]) = if web { (go::web_files(name), &["pages"]) } else { (go::program_files(name), &[]) };
+    if !new_linux_project(name, root) || !write_project(root, folders, &files) {
+        return false;
+    }
+    if open_new_project(root, "main.go") {
+        first_build(&[super::workloads::GO]);
     }
     true
 }
@@ -784,6 +797,11 @@ pub fn run() {
     if let Some(view) = notebook_view::active() {
         return view.run_all();
     }
+    run_project();
+}
+
+/// Builds if that is needed and runs the chosen program.
+pub fn run_project() {
     let s = app();
     if s.current_project.is_none() {
         s.status
@@ -794,7 +812,7 @@ pub fn run() {
     if offer_missing_tools() {
         return;
     }
-    if packages_first(run) {
+    if packages_first(run_project) {
         return;
     }
     if try_tools() {
@@ -807,8 +825,8 @@ pub fn run() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        let cmake = s.current_project.as_ref().is_some_and(|p| p.project_type == project::ProjectType::CMake);
-        if let Some(build) = build.filter(|_| cmake || matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL | subsystem::RUN_KERNEL_PARALLEL)) {
+        let compiled = s.current_project.as_ref().is_some_and(|p| matches!(p.project_type, project::ProjectType::CMake | project::ProjectType::Go));
+        if let Some(build) = build.filter(|_| compiled || matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL | subsystem::RUN_KERNEL_PARALLEL)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
             return;
@@ -3521,6 +3539,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     if s.file_mgr.count() == 0 {
         s.welcome.show();
     }
+    super::testing::changed();
 }
 
 pub fn restore_session() {

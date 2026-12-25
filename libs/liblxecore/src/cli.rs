@@ -221,7 +221,7 @@ fn usage() {
     println!("  lxe snap ls <file.snap> [directory]  (list without following links)");
     println!("  lxe [--verbose] apt install <package> [package...]");
     println!("  lxe apt plan <package> [package...]");
-    println!("  lxe toolchain <plan | install> <rust | node | coverage | dotnet | web>");
+    println!("  lxe toolchain <plan | install> <rust | node | coverage | dotnet | web | go>");
     println!("  lxe [--verbose] ldconfig    (regenerate /etc/ld.so.cache)");
 }
 

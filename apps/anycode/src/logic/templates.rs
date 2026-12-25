@@ -23,6 +23,8 @@ pub enum Kind {
     PythonData,
     PythonLearning,
     PythonDatabase,
+    Go,
+    GoWeb,
 }
 
 pub struct Template {
@@ -73,6 +75,7 @@ pub const GROUPS: &[Group] = &[
             template(Kind::Rust, "settings", "Rust Program", PROGRAM, "MyProgram", Some(workloads::RUST_TOOLS)),
             template(Kind::CSharp, "hash", "C# Program", "Start with a small C# program for the Linux environment.", "MyProgram", Some(workloads::DOTNET)),
             template(Kind::Python, "braces", "Python Program", "Start with a small Python program and a test for it.", "MyProgram", Some(workloads::PYTHON)),
+            template(Kind::Go, "brand-golang", "Go Program", "Start with a small Go program and a test for it.", "MyProgram", Some(workloads::GO)),
         ],
     },
     Group {
@@ -90,6 +93,7 @@ pub const GROUPS: &[Group] = &[
             template(Kind::Website, "world", "Website", "Start with a page, a style sheet and a script. It opens in the browser.", "MySite", None),
             template(Kind::NodeWeb, "hexagon", "Node.js Web Service", "Start with a small website, its server in JavaScript and a test for it.", "MyService", Some(workloads::NODE_TOOLS)),
             template(Kind::PythonWeb, "braces", "Python Web Service", "Start with a small website in Python and a test for it.", "MyService", Some(workloads::PYTHON)),
+            template(Kind::GoWeb, "brand-golang", "Go Web Service", "Start with a small website in Go and a test for it.", "MyService", Some(workloads::GO)),
             template(Kind::PythonTools, "sparkles", "MCP Server", "Offer your own functions to AI assistants as tools.", "MyTools", Some(workloads::PYTHON)),
         ],
     },

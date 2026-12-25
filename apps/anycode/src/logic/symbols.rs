@@ -86,11 +86,36 @@ pub fn extract_symbols(content: &str, language: LanguageId) -> Vec<Symbol> {
         LanguageId::Rust => extract_rust_symbols(content),
         LanguageId::C | LanguageId::Cpp => extract_c_symbols(content),
         LanguageId::Python => extract_python_symbols(content),
+        LanguageId::Go => extract_go_symbols(content),
         LanguageId::JavaScript | LanguageId::TypeScript => extract_js_symbols(content),
         LanguageId::Shell => extract_shell_symbols(content),
         LanguageId::Makefile => extract_makefile_symbols(content),
         _ => Vec::new(),
     }
+}
+
+/// Go has all of them at the start of a line.
+fn extract_go_symbols(content: &str) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    for (line, text) in content.split('\n').enumerate() {
+        let (rest, kind) = if let Some(rest) = text.strip_prefix("func ") {
+            (rest, SymbolKind::Function)
+        } else if let Some(rest) = text.strip_prefix("type ") {
+            (rest, SymbolKind::Struct)
+        } else {
+            continue;
+        };
+        // "func (s *Store) Add(" belongs to Store.
+        let owner = rest.strip_prefix('(').and_then(|r| r.split_once(')'));
+        let parent = owner.and_then(|(o, _)| o.rsplit(' ').next()).map(|o| String::from(o.trim_start_matches('*')));
+        let name = owner.map_or(rest, |o| o.1).trim_start();
+        let name: String = name.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if !name.is_empty() {
+            let detail = String::from(text.trim_end().trim_end_matches('{').trim_end());
+            symbols.push(Symbol { name, kind, line: line as u32, parent, detail });
+        }
+    }
+    symbols
 }
 
 // ── Rust symbol extraction ─────────────────────────────────────

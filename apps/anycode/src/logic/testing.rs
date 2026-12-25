@@ -12,7 +12,7 @@ use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
 use super::tasks::{Task, TaskCategory};
 use super::test_list::{self, Case, Follower, Group, Kind, Package, Place, State, Tests};
-use super::{assist, commands, debugger, debugging, driver_project, extensions, subsystem, workloads, workspace};
+use super::{assist, commands, debugger, debugging, driver_project, extensions, go_tests, subsystem, workloads, workspace};
 use crate::app;
 use crate::ui::workloads_dialog;
 use crate::util::path;
@@ -101,6 +101,10 @@ fn cmake(project: &Project) -> bool {
     project.project_type == ProjectType::CMake && subsystem::managed(project)
 }
 
+fn go(project: &Project) -> bool {
+    project.project_type == ProjectType::Go && subsystem::managed(project)
+}
+
 /// A driver with a program that tests it.
 fn driver(project: &Project) -> bool {
     project.driver_program && driver_project::can_test()
@@ -109,7 +113,7 @@ fn driver(project: &Project) -> bool {
 /// Whether lines can be counted while the tests run.
 pub fn can_cover() -> bool {
     let s = app();
-    s.testing.covers || s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p))
+    s.testing.covers || s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || go(p))
 }
 
 /// Looks through the sources again if somebody sees the result.
@@ -128,7 +132,7 @@ pub fn look_again() {
 
 pub fn saved(file: &str) {
     // The host sees by itself when a file with tests of Node.js was saved.
-    if matches!(path::extension(file), Some("rs" | "toml" | "txt" | "cmake" | "c")) {
+    if matches!(path::extension(file), Some("rs" | "go" | "toml" | "txt" | "cmake" | "c")) {
         changed();
     }
 }
@@ -169,6 +173,10 @@ pub fn look() {
     if cmake(project) {
         groups.extend(ctest(project));
     }
+    if go(project) {
+        groups = go_tests::find(&project.root, &super::go::packages_of(&project.root), &read);
+        go_tests::keep_parts(&s.testing.tests, &mut groups);
+    }
     s.testing.tests.replace(|k| !matches!(k, Kind::Extension(_)), groups);
     extensions::send(vec![("anycode/testLook", lsp::object(&[]))]);
     show();
@@ -197,7 +205,7 @@ fn ctest(project: &Project) -> Option<Group> {
 /// Whether the tests of this project are ours to run.
 pub fn possible() -> bool {
     let s = app();
-    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || driver(p))
+    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || driver(p) || go(p))
         || s.testing.tests.groups.iter().any(|g| matches!(g.kind, Kind::Extension(_)))
 }
 
@@ -249,6 +257,9 @@ pub fn run(chosen: Vec<Place>, how: How) {
         let workspace = if project.workspace_members.is_empty() { "" } else { " --workspace" };
         cargo_steps(project, vec![format!("test --no-fail-fast{workspace}")], how, &mut steps);
     }
+    if everything && go(project) && how != How::Debug {
+        go_steps(project, &[String::from("./...")], how, &mut steps);
+    }
     if cmake(project) && (everything && chosen.is_empty()) {
         // There is no list before the first build.
         ctest_steps(project, Vec::new(), how, &mut steps);
@@ -272,6 +283,23 @@ pub fn run(chosen: Vec<Place>, how: How) {
                 steps.extend(subsystem::linux_task(project, TaskCategory::Build, "cargo", &build).map(Step::Prepare));
                 steps.push(Step::Debug((g, cases[0])));
             }
+            Kind::Go { folder, .. } if how == How::Debug => {
+                let place = go_tests::place(folder);
+                let build = subsystem::linux_task(project, TaskCategory::Build, subsystem::GO_TOOL, &format!("test {place}"));
+                if let Some(mut build) = build {
+                    build.display_label = format!("LXE · go test -c {place}");
+                    steps.push(Step::Prepare(build));
+                    steps.push(Step::Debug((g, cases[0])));
+                }
+            }
+            Kind::Go { folder, .. } if !everything => {
+                let place = go_tests::place(folder);
+                let chosen = go_tests::pattern(group, &cases).map(|p| format!("-run {p} {place}"));
+                // A very long choice runs the whole package.
+                let options: Vec<String> = chosen.into_iter().chain([place]).collect();
+                go_steps(project, &options, how, &mut steps);
+            }
+            Kind::Go { .. } => {}
             Kind::Cargo { .. } if !everything => cargo_steps(project, test_list::cargo_arguments(group, &cases), how, &mut steps),
             Kind::Cargo { .. } => {}
             Kind::CTest | Kind::Driver if how == How::Debug => {
@@ -293,6 +321,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
     }
 
     s.testing.follower = Follower::default();
+    s.testing.follower.go = go(project).then(Default::default);
     s.testing.steps = steps;
     s.testing.started = true;
     let tests = &s.testing.tests;
@@ -349,6 +378,26 @@ fn cargo_steps(project: &Project, options: Vec<String>, how: How, steps: &mut Ve
     }
     let task = options.iter().find_map(|o| subsystem::linux_task(project, TaskCategory::Test, "cargo", o));
     steps.extend(task.map(Step::Follow));
+}
+
+/// Tests of Go with the first of these choices that is short enough.
+fn go_steps(project: &Project, options: &[String], how: How, steps: &mut Vec<Step>) {
+    // Go would repeat old results otherwise.
+    let mut start = String::from("test -v -count=1");
+    if how == How::Coverage {
+        let folder = path::join(&project.root, super::go::PROGRAMS);
+        if !path::exists(&folder) {
+            fs::mkdir(&folder);
+        }
+        start.push_str(&format!(" -coverprofile={}", super::go::PROFILE));
+    }
+    let task = options.iter().find_map(|o| subsystem::linux_task(project, TaskCategory::Test, "go", &format!("{start} {o}")));
+    let Some(task) = task else { return };
+    steps.push(Step::Follow(task));
+    if how == How::Coverage {
+        // The next package writes to the same file.
+        steps.push(Step::Read(Kind::Go { package: String::new(), folder: String::new() }));
+    }
 }
 
 fn build_steps(steps: &mut Vec<Step>) {
@@ -572,6 +621,10 @@ fn debug(at: Place) {
             let program = if program.starts_with('/') { native(program) } else { path::join(&project.root, program) };
             (program, format!("{ignored}--exact {} --nocapture --test-threads=1", case.name()), folder)
         }
+        Kind::Go { folder, .. } => {
+            let choice = go_tests::pattern(group, &[at.1]).unwrap_or_default();
+            (path::join(&project.root, super::go::DEBUG_TEST), format!("-test.v -test.run={choice}"), path::join(&project.root, folder))
+        }
         Kind::Driver => {
             let module = driver_project::module(&project.root, project.driver.as_deref().unwrap_or_default());
             let name = case.name();
@@ -611,6 +664,12 @@ fn read_report(kind: &Kind) {
     if *kind == Kind::CTest {
         let text = read(&format!("{root}/{CMAKE_FOLDER}/report.txt")).unwrap_or_default();
         coverage.read_gcov(&text, &|f| if f.starts_with('/') { None } else { own(f) });
+    } else if matches!(kind, Kind::Go { .. }) {
+        let module = read(&path::join(&root, super::go::MANIFEST)).unwrap_or_default();
+        let inside = super::go::module(&module).map(|m| format!("{m}/")).unwrap_or_default();
+        let file = path::join(&root, super::go::PROFILE);
+        coverage.read_go(&read(&file).unwrap_or_default(), &|f| own(f.strip_prefix(&inside)?));
+        fs::unlink(&file);
     } else {
         let inside = workspace::relative(&root, workspace::LINUX).map(|r| format!("{r}/")).unwrap_or_default();
         let text = read(&format!("{root}/{CARGO_FOLDER}/report.txt")).unwrap_or_default();

@@ -2840,5 +2840,14 @@
   "Changes to a database are saved at once": "Le modifiche a un database vengono salvate subito",
   "There is nothing to save here": "Qui non c'è nulla da salvare",
   "Open until COMMIT or ROLLBACK": "Aperta fino a COMMIT o ROLLBACK",
-  "Waiting for the internet connection": "In attesa della connessione a Internet"
+  "Waiting for the internet connection": "In attesa della connessione a Internet",
+  "Go Program": "Programma Go",
+  "Go Web Service": "Servizio web Go",
+  "Start with a small Go program and a test for it.": "Inizia con un piccolo programma Go e un test.",
+  "Start with a small website in Go and a test for it.": "Inizia con un piccolo sito web in Go e un test.",
+  "Go is missing. Choose Build > Install Tools.": "Manca Go. Scegli Compila > Installa strumenti.",
+  "Building the code assistance. This takes a few minutes.": "Compilazione dell'assistenza al codice. Richiede alcuni minuti.",
+  "The program panicked": "Il programma si è interrotto per un errore",
+  "Update Modules": "Aggiorna moduli",
+  "Compiler, debugger and code assistance": "Compilatore, debugger e assistenza al codice"
 }

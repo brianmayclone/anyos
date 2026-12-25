@@ -116,7 +116,7 @@ impl DotnetTargets {
 pub fn manifest(name: &str) -> bool {
     matches!(
         name,
-        "Cargo.toml" | "CMakeLists.txt" | "Makefile" | "GNUmakefile" | "makefile" | "package.json"
+        "Cargo.toml" | "CMakeLists.txt" | "Makefile" | "GNUmakefile" | "makefile" | "package.json" | "go.mod"
     ) || dotnet(name)
 }
 
@@ -133,6 +133,8 @@ pub fn select_entry<'a>(
     for name in [
         "Cargo.toml",
         "CMakeLists.txt",
+        // Its makefile only calls Go.
+        "go.mod",
         "Makefile",
         "makefile",
         "GNUmakefile",
@@ -175,6 +177,14 @@ pub fn node_command(root: &str, args: &str) -> Option<String> {
     let dir = relative(root, LINUX).filter(|dir| !dir.contains(' '))?;
     limited(format!(
         "run --user /usr/bin/env -C {dir} PATH=/opt/node/bin:/usr/bin:/bin node {args}"
+    ))
+}
+
+/// `command` with Go in reach. It must not load another version of itself.
+pub fn go_command(root: &str, command: &str) -> Option<String> {
+    let dir = relative(root, LINUX).filter(|dir| !dir.contains(' '))?;
+    limited(format!(
+        "run --user /usr/bin/env -C {dir} PATH=/opt/go/bin:/usr/bin:/bin GOTOOLCHAIN=local {command}"
     ))
 }
 

@@ -86,10 +86,12 @@ fn fill(list: &ui::ScrollView) {
         ("npm", "npm"),
         (".NET", "dotnet"),
         ("Python", "python3"),
+        ("Go", "go"),
     ] {
         let available = match binary {
             "rustc" | "cargo" => subsystem::rust(),
             "dotnet" => crate::logic::dotnet::installed(),
+            "go" => crate::logic::go::installed(),
             "node" | "npm" => subsystem::node(),
             _ => subsystem::linux(binary),
         };

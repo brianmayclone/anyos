@@ -9,6 +9,7 @@ pub enum LanguageId {
     C,
     Cpp,
     CSharp,
+    Go,
     Python,
     JavaScript,
     TypeScript,
@@ -36,6 +37,7 @@ impl LanguageId {
             Self::C => "C",
             Self::Cpp => "C++",
             Self::CSharp => "C#",
+            Self::Go => "Go",
             Self::Python => "Python",
             Self::JavaScript => "JavaScript",
             Self::TypeScript => "TypeScript",
@@ -62,6 +64,7 @@ impl LanguageId {
             Self::Rust => 0xFFDEA584,          // Rust orange
             Self::C | Self::Cpp => 0xFF569CD6, // Blue
             Self::CSharp => 0xFFBE96F7,        // Violet
+            Self::Go => 0xFF56B6C2,            // Cyan
             Self::Python => 0xFF4EC9B0,        // Teal
             Self::JavaScript => 0xFFDCDCAA,    // Yellow
             Self::TypeScript => 0xFF569CD6,    // Blue
@@ -82,7 +85,7 @@ impl LanguageId {
     /// Whether this language supports comment toggling (line comment prefix).
     pub fn line_comment(&self) -> Option<&'static str> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript => Some("//"),
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript => Some("//"),
             Self::Python | Self::Shell => Some("#"),
             Self::Makefile => Some("#"),
             Self::Toml | Self::Yaml | Self::Ini => Some("#"),
@@ -96,7 +99,7 @@ impl LanguageId {
     /// Block comment delimiters.
     pub fn block_comment(&self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css | Self::Sql => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript | Self::Css | Self::Sql => {
                 Some(("/*", "*/"))
             }
             Self::Html | Self::Xml => Some(("<!--", "-->")),
@@ -108,7 +111,7 @@ impl LanguageId {
     /// Auto-close bracket pairs for this language.
     pub fn bracket_pairs(&self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript | Self::Css => {
                 &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")]
             }
             Self::Python => &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")],
@@ -600,6 +603,23 @@ static LANG_YAML: LanguageInfo = LanguageInfo {
     syntax_file: None,
 };
 
+static LANG_GO: LanguageInfo = LanguageInfo {
+    id: LanguageId::Go,
+    extensions: &["go"],
+    filenames: &["go.mod"],
+    keywords: &[
+        "break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range", "return", "select", "struct", "switch", "type", "var", "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "append", "cap", "clear", "close", "complex", "copy", "delete", "false", "imag", "iota", "len", "make", "max", "min", "new", "nil", "panic", "print", "println", "real", "recover", "true",
+    ],
+    snippets: &[
+        ("func", "func ${1:name}(${2}) {\n\t${0}\n}"),
+        ("iferr", "if err != nil {\n\treturn ${0:err}\n}"),
+        ("for", "for ${1:_}, ${2:value} := range ${3:values} {\n\t${0}\n}"),
+        ("struct", "type ${1:Name} struct {\n\t${0}\n}"),
+        ("test", "func Test${1:Name}(t *testing.T) {\n\t${0}\n}"),
+    ],
+    syntax_file: Some("go.syn"),
+};
+
 static LANG_SQL: LanguageInfo = LanguageInfo {
     id: LanguageId::Sql,
     extensions: &["sql"],
@@ -781,6 +801,7 @@ static ALL_LANGUAGES: &[&LanguageInfo] = &[
     &LANG_TOML,
     &LANG_YAML,
     &LANG_SQL,
+    &LANG_GO,
     &LANG_XML,
     &LANG_HTML,
     &LANG_CSS,

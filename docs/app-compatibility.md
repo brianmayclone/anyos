@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**471 app and platform combinations** · 207 Linux · 38 Windows · 215 Android · 11 macOS
+**473 app and platform combinations** · 209 Linux · 38 Windows · 215 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -213,6 +213,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Geekbench 7](lxe/cli.md#geekbench-7) | Linux · LXE | ? | ✓ | CPU workloads ran. GPU availability depends on the driver. Online scores require uploading system details. |
 | [Git Graph 1.30.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened its page with the history of a project in anyOS Studio. |
 | [GitHub CLI](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Opened local help. Authenticated operations remain untested. |
+| [Go 1.27.5](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built and ran programs and a web service from anyOS Studio, with tests, coverage and debugging through GDB. It loaded a module from the internet. |
+| [gopls 0.25.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built from source in anyOS. Suggestions, mistakes and formatting for Go in anyOS Studio. |
 | [Hex Editor 1.12.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened, changed and saved a binary file in anyOS Studio. Undo works. |
 | [IntelliJ IDEA 2026.3.2](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive in about 15 seconds up to the license agreement. The open-source build reached the same page. No project was opened. |
 | [IPython 8.5.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran the cells of notebooks in anyOS Studio, with questions, stop and suggestions. |

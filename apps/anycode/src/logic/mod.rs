@@ -25,6 +25,8 @@ pub mod diagnostic_pipeline;
 pub mod diagnostics;
 pub mod file_manager;
 pub mod git;
+pub mod go;
+pub mod go_tests;
 pub mod gtk;
 pub mod ide_model;
 pub mod installer;

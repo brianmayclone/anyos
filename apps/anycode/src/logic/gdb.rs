@@ -218,6 +218,9 @@ pub enum Outcome {
     Failed(String),
 }
 
+const GO_PANIC: &str = "runtime.fatalpanic";
+const GO_FATAL: &str = "runtime.fatalthrow";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub level: u32,
@@ -245,6 +248,7 @@ impl Frame {
         matches!(parts.next(), Some("core" | "std" | "alloc" | "abort" | "raise" | "panic" | "rust_panic"))
             || parts.any(|p| matches!(p, "panicking" | "rust_begin_unwind"))
             || name.starts_with("__")
+            || name.starts_with("runtime.")
     }
 }
 
@@ -381,6 +385,8 @@ pub struct Gdb {
     stop_at_main: bool,
     /// The first function, with options for its breakpoint.
     entry: &'static str,
+    /// Functions that end the program after a failure.
+    ends: &'static [&'static str],
     /// Symbols of a kernel, which the machine provides before it waits.
     kernel: Option<String>,
     socket: String,
@@ -478,6 +484,7 @@ impl Gdb {
             attached: false,
             stop_at_main: false,
             entry: "main",
+            ends: &[],
             kernel: None,
             socket: String::from(socket),
             symbols: false,
@@ -496,6 +503,9 @@ impl Gdb {
         ] {
             gdb.send(Ask::Ignore, &format!("-gdb-set {option}"));
         }
+        // Programs in Go name the script there that shows their values.
+        let trusted = quote(&format!("add-auto-load-safe-path {}", super::go::PRINTERS));
+        gdb.send(Ask::Ignore, &format!("-interpreter-exec console {trusted}"));
         gdb.send(Ask::Ignore, "-enable-pretty-printing");
         gdb
     }
@@ -520,6 +530,13 @@ impl Gdb {
              gdb.pretty_printers.append(lambda v: gdb_lookup.printer(v) if v.type.tag else None)"
         );
         self.send(Ask::Ignore, &format!("-interpreter-exec console {}", quote(&script)));
+    }
+
+    /// Go ends a program by itself when nothing handles a panic. It has to stop
+    /// before that.
+    pub fn go_program(&mut self) {
+        self.entry = "main.main";
+        self.ends = &[GO_PANIC, GO_FATAL];
     }
 
     fn send(&mut self, ask: Ask, command: &str) {
@@ -547,6 +564,9 @@ impl Gdb {
         if self.stop_at_main {
             let command = format!("-break-insert -t {}", self.entry);
             self.send(Ask::Ignore, &command);
+        }
+        for function in self.ends {
+            self.send(Ask::Ignore, &format!("-break-insert {function}"));
         }
         let command = format!("-target-select remote {}", self.socket);
         self.send(Ask::Connect, &command);
@@ -898,7 +918,9 @@ impl Gdb {
                     // Inner variables hide outer ones of the same name.
                     let name = variable.string("name");
                     // The compiler makes these for a loop over a range.
-                    let made = ["__for_range", "__for_begin", "__for_end"].contains(&name.as_str());
+                    let made = ["__for_range", "__for_begin", "__for_end"].contains(&name.as_str())
+                        // Results without a name in Go.
+                        || name.starts_with('~');
                     if !made && !names.contains(&name) {
                         names.push(name);
                     }
@@ -1060,7 +1082,12 @@ impl Gdb {
         self.thread = answer.number("thread-id").max(1);
         self.frame = 0;
         self.frames = answer.get("frame").map(|f| self.read_frame(f)).into_iter().collect();
+        let function = self.frames.first().map_or("", |f| f.function.as_str());
+        let fatal = self.ends.contains(&function);
+        let panicked = function == GO_PANIC;
+        self.aborted |= fatal;
         let text = match reason {
+            "breakpoint-hit" if fatal => String::from(if panicked { "The program panicked" } else { "The program aborted" }),
             "breakpoint-hit" if unknown => String::from("The condition cannot be checked here"),
             "breakpoint-hit" => String::from("Breakpoint"),
             "end-stepping-range" | "location-reached" => String::from("Step"),
@@ -1331,7 +1358,7 @@ mod tests {
     #[test]
     fn frames_that_handle_a_failure() {
         let handles = |function: &str| Frame { function: function.into(), ..Default::default() }.handles_failure();
-        for name in ["panic::panic", "core::panicking::panic_fmt", "std::panicking::begin_panic_handler::{closure#0}", "abort", "__pthread_kill_implementation", "core::option::unwrap_failed"] {
+        for name in ["panic::panic", "core::panicking::panic_fmt", "std::panicking::begin_panic_handler::{closure#0}", "abort", "__pthread_kill_implementation", "core::option::unwrap_failed", "runtime.gopanic"] {
             assert!(handles(name), "{name}");
         }
         for name in ["main", "drivers::usb::uhci::init_controller", "tasks::panic", "<Store as core::ops::Drop>::drop", ""] {

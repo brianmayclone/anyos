@@ -8,6 +8,7 @@ fn syntax_filename_for_extension(ext: &str) -> Option<&'static str> {
         "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => Some("c.syn"),
         "cs" | "csx" => Some("csharp.syn"),
         "rs" => Some("rust.syn"),
+        "go" => Some("go.syn"),
         "json" | "jsonc" => Some("json.syn"),
         "py" | "pyw" | "pyi" => Some("python.syn"),
         "sh" | "bash" | "zsh" => Some("sh.syn"),
@@ -36,6 +37,9 @@ pub fn syntax_for_filename(syntax_dir: &str, filename: &str) -> Option<String> {
     }
     if filename == "Cargo.toml" || filename == "Cargo.lock" {
         return Some(format!("{}/toml.syn", syntax_dir));
+    }
+    if filename == "go.mod" {
+        return Some(format!("{}/go.syn", syntax_dir));
     }
     if filename == "CMakeLists.txt" {
         return Some(format!("{}/makefile.syn", syntax_dir));
@@ -71,6 +75,7 @@ pub fn language_for_filename(filename: &str) -> &'static str {
         "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => "C++",
         "cs" | "csx" => "C#",
         "rs" => "Rust",
+        "go" => "Go",
         "json" | "jsonc" => "JSON",
         "py" | "pyw" | "pyi" => "Python",
         "sh" | "bash" | "zsh" => "Shell",

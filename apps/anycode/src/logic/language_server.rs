@@ -4,7 +4,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::json::Value;
 
 use super::lsp::{self, Client, Event};
-use super::{dotnet, language, language::LanguageId, linux_tool::LinuxTool, workspace};
+use super::{dotnet, go, language, language::LanguageId, linux_tool::LinuxTool, workspace};
 use crate::util::path;
 
 /// Where anyOS Studio puts the official Rust toolchain inside LXE.
@@ -21,6 +21,7 @@ pub enum Kind {
     RustAnalyzer,
     Python,
     CSharp,
+    Go,
     /// JavaScript, too.
     TypeScript,
     /// HTML and CSS.
@@ -36,6 +37,7 @@ impl Kind {
             LanguageId::Rust => Some(Self::RustAnalyzer),
             LanguageId::Python => Some(Self::Python),
             LanguageId::CSharp => Some(Self::CSharp),
+            LanguageId::Go => Some(Self::Go),
             LanguageId::JavaScript | LanguageId::TypeScript => Some(Self::TypeScript),
             LanguageId::Html | LanguageId::Css => Some(Self::Pages),
             _ => None,
@@ -48,6 +50,7 @@ impl Kind {
             Self::RustAnalyzer => "rust-analyzer",
             Self::Python => "pylsp",
             Self::CSharp => "C#",
+            Self::Go => "gopls",
             Self::TypeScript => "TypeScript",
             Self::Pages => "HTML and CSS",
             Self::Extensions => "Extensions",
@@ -74,6 +77,7 @@ impl Kind {
                 }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
             Self::CSharp => [dotnet::HOST, dotnet::SERVER, dotnet::ICU].into_iter().all(exists).then(|| dotnet::server(allowed)),
+            Self::Go => go::installed().then(|| go::server(allowed)),
             // Without npm in reach it cannot load packages by itself.
             Self::TypeScript => exists(&format!("{WEB}/typescript/lib/tsc"))
                 .then(|| format!("PATH={WEB} {WEB}/typescript/lib/tsc --lsp --stdio")),
@@ -106,6 +110,8 @@ fn language_id(file: &str) -> &'static str {
         LanguageId::Rust => "rust",
         LanguageId::Python => "python",
         LanguageId::CSharp => "csharp",
+        LanguageId::Go if ending == "mod" => "go.mod",
+        LanguageId::Go => "go",
         LanguageId::JavaScript if ending == "jsx" => "javascriptreact",
         LanguageId::JavaScript => "javascript",
         LanguageId::TypeScript if ending == "tsx" => "typescriptreact",
@@ -187,6 +193,9 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     }
     if kind == Kind::RustAnalyzer {
         return rust_options(root, allowed);
+    }
+    if kind == Kind::Go {
+        return lsp::object(&[("telemetryPrompt", Value::Bool(false))]);
     }
     if kind == Kind::TypeScript {
         return lsp::object(&[("disableAutomaticTypeAcquisition", Value::Bool(true))]);
@@ -410,7 +419,7 @@ impl Servers {
             host.client.tell("anycode/trusted", lsp::object(&[]));
             host.flush();
         }
-        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp | Kind::Python));
+        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp | Kind::Python | Kind::Go));
         if let Some(i) = running {
             self.running.remove(i).close();
         }

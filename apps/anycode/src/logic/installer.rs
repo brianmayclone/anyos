@@ -67,14 +67,15 @@ pub fn state() -> (Step, u32) {
     let step = match STEP.load(Ordering::Acquire) {
         0 => Step::Prepare,
         1 => Step::Download,
-        _ => Step::Install,
+        2 => Step::Install,
+        _ => Step::Build,
     };
     (step, PERCENT.load(Ordering::Acquire))
 }
 
 /// Unpacking must finish, or packages would be left in pieces.
 pub fn can_cancel() -> bool {
-    busy() && state().0 != Step::Install
+    busy() && !matches!(state().0, Step::Install | Step::Build)
 }
 
 pub fn cancel() {

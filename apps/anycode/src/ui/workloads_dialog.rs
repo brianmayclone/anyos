@@ -195,6 +195,11 @@ fn unfold(index: usize, alone: bool) {
     }
 }
 
+/// "Go" as a word means something else in other languages.
+fn title_of(workload: &workloads::Workload) -> &'static str {
+    if workload.title == "Go" { workload.title } else { t(workload.title) }
+}
+
 /// One workload in its group.
 fn row(group: &ui::Expander, index: usize, y: i32) -> Row {
     let tc = ui::theme::colors();
@@ -202,14 +207,14 @@ fn row(group: &ui::Expander, index: usize, y: i32) -> Row {
     let check = ui::Checkbox::new("");
     check.set_position(6, y + 11);
     check.set_size(24, 24);
-    check.set_tooltip(t(workload.title));
+    check.set_tooltip(title_of(workload));
     group.add(&check);
     if let Some(icon) = ui::Icon::system(workload.icon, ui::IconType::Outline, tc.accent, 26) {
         let image = icon.into_image_view(26, 26);
         image.set_position(42, y + 10);
         group.add(&image);
     }
-    let title = ui::Label::new(t(workload.title));
+    let title = ui::Label::new(title_of(workload));
     title.set_position(84, y + 3);
     title.set_size(300, 20);
     title.set_font_size(15);
@@ -330,6 +335,7 @@ fn show_progress() {
         Step::Prepare => t("Preparing..."),
         Step::Download => t("Downloading..."),
         Step::Install => t("Installing..."),
+        Step::Build => t("Building the code assistance. This takes a few minutes."),
     };
     crate::app().status.set_analysis_status(&format!("{text} {percent} %"));
     if let Some(d) = &state().dialog {

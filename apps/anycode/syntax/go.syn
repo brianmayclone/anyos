@@ -1,0 +1,15 @@
+keywords=break,case,chan,const,continue,default,defer,else,fallthrough,for,func,go,goto,if,import,interface,map,package,range,return,select,struct,switch,type,var,module,require,replace,exclude,retract,toolchain
+types=any,bool,byte,comparable,complex64,complex128,error,float32,float64,int,int8,int16,int32,int64,rune,string,uint,uint8,uint16,uint32,uint64,uintptr
+builtins=append,cap,clear,close,complex,copy,delete,false,imag,iota,len,make,max,min,new,nil,panic,print,println,real,recover,true
+line_comment=//
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="`
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

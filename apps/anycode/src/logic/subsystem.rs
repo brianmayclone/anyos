@@ -5,7 +5,7 @@ use super::{
     driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
-    python,
+    go, python,
     tasks::{Task, TaskCategory},
     workloads::{self, ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
@@ -327,6 +327,29 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             return None;
         }
         ProjectType::Python => Some("Python is missing. Choose Build > Install Tools."),
+        ProjectType::Go if go::installed() => {
+            let programs = go::programs_of(root);
+            if programs.is_empty() {
+                // A library.
+                add(Build, "Build", "go", "build ./...");
+            } else if let Some(mut build) = task(Build, "Build", GO_TOOL, if release { "release" } else { "debug" }) {
+                build.display_label = format!("LXE · go build -o {}/ ./...", go::PROGRAMS);
+                tasks.push(build);
+            }
+            for program in programs.iter().filter(|p| !p.contains(' ')).take(MAX_PROGRAMS) {
+                let name = path::basename(program);
+                let mut run = task(Run, name, "env", &format!("./{}/{name}", go::PROGRAMS));
+                if let Some(run) = &mut run {
+                    run.program = Some(program.clone());
+                }
+                tasks.extend(run);
+            }
+            for (category, label, arguments) in [(Build, "Update Modules", "mod tidy"), (Test, "Test", "test ./..."), (Check, "Check", "vet ./...")] {
+                tasks.extend(task(category, label, "go", arguments));
+            }
+            None
+        }
+        ProjectType::Go => Some("Go is missing. Choose Build > Install Tools."),
         _ => {
             for (file_name, compiler) in [("main.cpp", "g++"), ("main.c", "gcc")] {
                 if file(&path::join(root, file_name)) && linux(compiler) {
@@ -424,10 +447,17 @@ fn built_programs(
     }
 }
 
+/// Our script for commands of Go that need options with spaces.
+pub const GO_TOOL: &str = "go-tool.sh";
+
 fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &str, arguments: &str) -> Option<Task> {
     // Scripts find the same Cargo.
     let command = if program == "node" {
         super::workspace::node_command(root, arguments)
+    } else if program == "go" {
+        super::workspace::go_command(root, &format!("go {arguments}"))
+    } else if program == GO_TOOL {
+        super::extensions::script(GO_TOOL).and_then(|script| super::workspace::go_command(root, &format!("sh {script} {arguments}")))
     } else if matches!(program, "cargo" | "sh") && own_rust() {
         rust_command(root, RUST, &format!("{program} {arguments}"))
     } else {
@@ -469,6 +499,7 @@ pub fn workload_for(project: &Project) -> Option<usize> {
         ProjectType::NodeJS if project.node_app.is_some() => return None,
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::Python => workloads::PYTHON,
+        ProjectType::Go => workloads::GO,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,
         _ => return None,

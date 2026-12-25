@@ -518,8 +518,11 @@ impl Profile {
     }
 }
 
-/// The end of a long Rust or C++ name, without types in angle brackets.
+/// The end of a long Rust, C++ or Go name, without types in angle brackets.
 pub fn short_name(name: &str) -> String {
+    // Go puts the path of the package in front.
+    let package = name.split(['(', '<', ':']).next().and_then(|n| n.rfind('/')).filter(|_| !name.contains("operator/"));
+    let name = package.map_or(name, |at| &name[at + 1..]);
     let mut text = String::new();
     // <Type as Trait>::function belongs to the type.
     let (kind, rest) = match name.strip_prefix('<').and_then(|n| Some(n.split_at(closing(n)?))) {
@@ -532,7 +535,8 @@ pub fn short_name(name: &str) -> String {
             match c {
                 '<' => depth += 1,
                 '>' if last != '-' => depth -= 1,
-                '(' if depth == 0 && !out.is_empty() && !out.ends_with(':') => break,
+                // Go writes package.(*Type).Method.
+                '(' if depth == 0 && !out.is_empty() && !out.ends_with([':', '.']) => break,
                 _ if depth == 0 => out.push(c),
                 _ => {}
             }
@@ -930,6 +934,10 @@ pub mod tests {
             ("std::vector<int, std::allocator<int> >::push_back(int&&)", "vector::push_back"),
             ("<fn(u8) -> u8 as app::Call>::go", "fn::go"),
             ("(anonymous namespace)::work(int)", "(anonymous namespace)::work"),
+            ("testing.(*T).Run", "testing.(*T).Run"),
+            ("example.com/tools/text.TestWords", "text.TestWords"),
+            ("net/http.(*conn).serve", "http.(*conn).serve"),
+            ("operator/(A, B)", "operator/"),
         ];
         for (long, short) in names {
             assert_eq!(short_name(long), short);
