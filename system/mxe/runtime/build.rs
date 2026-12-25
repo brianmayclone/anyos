@@ -26,6 +26,16 @@ fn main() {
         println!("cargo:rerun-if-changed={}/liba64.a", folder.to_string_lossy());
     }
 
+    // The folder with libmetal.a, Metal on Vulkan. It needs the Vulkan driver in libmesa.a and stands before it.
+    println!("cargo:rustc-check-cfg=cfg(mxe_metal)");
+    println!("cargo:rerun-if-env-changed=MXE_METAL");
+    if let Some(folder) = env::var_os("MXE_METAL").filter(|f| !f.is_empty()) {
+        println!("cargo:rustc-cfg=mxe_metal");
+        println!("cargo:rustc-link-search=native={}", folder.to_string_lossy());
+        println!("cargo:rustc-link-lib=static=metal");
+        println!("cargo:rerun-if-changed={}/libmetal.a", folder.to_string_lossy());
+    }
+
     // The folder with libmesa.a, OpenGL on the processor.
     println!("cargo:rustc-check-cfg=cfg(mxe_gl)");
     println!("cargo:rerun-if-env-changed=MXE_MESA");

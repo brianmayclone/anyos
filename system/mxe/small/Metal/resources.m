@@ -1,0 +1,52 @@
+// Memory, textures and compiled functions.
+#import "mtl.h"
+
+@implementation MXEMetalObject
+- (id)initWith:(uint64_t)h device:(id)d { if (!h) { [self release]; return nil; } if ((self = [super init])) { handle = h; _device = [d retain]; } return self; }
+- (void)dealloc { if (handle) CALL(FREE, handle, 0, 0, 0); [_device release]; [_label release]; [super dealloc]; } - (id)device { return _device; }
+@end
+@implementation MXEBuffer
+- (void)dealloc { if (_done) { _done(_theirs, _length); [_done release]; } [super dealloc]; } - (void *)contents { return _bytes; } - (NSUInteger)length { return _length; } - (uint64_t)gpuAddress { return _address; } - (NSUInteger)allocatedSize { return _length; } - (void)didModifyRange:(NSRange)r { }
+- (NSUInteger)resourceOptions { return _options; } - (NSUInteger)storageMode { return _options >> 4 & 15; } - (NSUInteger)cpuCacheMode { return _options & 15; } - (NSUInteger)hazardTrackingMode { return _options >> 8 & 3; } - (NSUInteger)setPurgeableState:(NSUInteger)s { return 2; } - (void)addDebugMarker:(NSString *)m range:(NSRange)r { } - (void)removeAllDebugMarkers { } - (id)heap { return nil; } - (NSUInteger)heapOffset { return 0; } - (void)makeAliasable { } - (BOOL)isAliasable { return NO; }
+- (id)newTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r { NSLog(@"MXE: a texture inside of a buffer is not available yet"); return nil; }
+@end
+@implementation MXETexture
+- (void)dealloc { [_parent release]; [_buffer release]; [super dealloc]; }
+- (NSUInteger)textureType { return made.type; } - (NSUInteger)pixelFormat { return made.format; } - (NSUInteger)width { return made.width; } - (NSUInteger)height { return made.height; } - (NSUInteger)depth { return made.depth; } - (NSUInteger)mipmapLevelCount { return made.mipmaps; } - (NSUInteger)sampleCount { return made.samples; } - (NSUInteger)arrayLength { return made.layers; } - (NSUInteger)usage { return made.usage; }
+- (id)parentTexture { return _parent; } - (id)rootResource { return _parent ? [(id)_parent rootResource] : self; } - (NSUInteger)parentRelativeLevel { return _level; } - (NSUInteger)parentRelativeSlice { return _slice; } - (id)buffer { return _buffer; } - (NSUInteger)bufferOffset { return 0; } - (NSUInteger)bufferBytesPerRow { return 0; } - (void *)iosurface { return NULL; } - (NSUInteger)iosurfacePlane { return 0; } - (BOOL)isFramebufferOnly { return NO; } - (BOOL)isShareable { return NO; } - (BOOL)allowGPUOptimizedContents { return YES; } - (MTLTextureSwizzleChannels)swizzle { return *(MTLTextureSwizzleChannels *)made.swizzle; }
+- (NSUInteger)resourceOptions { return _options; } - (NSUInteger)storageMode { return _options >> 4 & 15; } - (NSUInteger)cpuCacheMode { return _options & 15; } - (NSUInteger)hazardTrackingMode { return _options >> 8 & 3; } - (NSUInteger)setPurgeableState:(NSUInteger)s { return 2; } - (id)heap { return nil; } - (NSUInteger)heapOffset { return 0; } - (void)makeAliasable { } - (BOOL)isAliasable { return NO; } - (NSUInteger)allocatedSize { return (NSUInteger)made.width * made.height * made.depth * made.layers * 4; }
+static BOOL move(MXETexture *t, BOOL in, void *p, NSUInteger row, NSUInteger image, MTLRegion r, NSUInteger level, NSUInteger slice) {
+  MXEMetalRegion m = {(uint32_t)r.origin.x, (uint32_t)r.origin.y, (uint32_t)r.origin.z, (uint32_t)r.size.width, (uint32_t)r.size.height, (uint32_t)r.size.depth, (uint32_t)level, (uint32_t)slice, p, row, image}; if (t->made.type <= 1) m.row = 0; return in ? CALL(COPY_IN, t->handle, &m, 0, 0) != 0 : CALL(COPY_OUT, t->handle, &m, 0, 0) != 0;
+}
+- (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s withBytes:(const void *)p bytesPerRow:(NSUInteger)w bytesPerImage:(NSUInteger)i { if (!move(self, YES, (void *)p, w, i, r, l, s)) NSLog(@"MXE: a texture did not take its pixels"); } - (void)replaceRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)w { [self replaceRegion:r mipmapLevel:l slice:0 withBytes:p bytesPerRow:w bytesPerImage:0]; }
+- (void)getBytes:(void *)p bytesPerRow:(NSUInteger)w bytesPerImage:(NSUInteger)i fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l slice:(NSUInteger)s { if (!move(self, NO, p, w, i, r, l, s)) NSLog(@"MXE: a texture did not hand out its pixels"); } - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)w fromRegion:(MTLRegion)r mipmapLevel:(NSUInteger)l { [self getBytes:p bytesPerRow:w bytesPerImage:0 fromRegion:r mipmapLevel:l slice:0]; }
+- (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s swizzle:(MTLTextureSwizzleChannels)w {
+  BOOL cube = t == 5 || t == 6; MXEMetalTexture m = made; m.type = (uint32_t)t; m.format = (uint32_t)f; m.first_mipmap = (uint32_t)l.location; m.mipmaps = (uint32_t)l.length; m.first_layer = (uint32_t)s.location; m.layers = (uint32_t)(cube ? s.length / 6 : s.length); memcpy(m.swizzle, &w, 4); MXETexture *v = [[MXETexture alloc] initWith:CALL(VIEW, handle, &m, 0, 0) device:_device]; if (!v) return nil;
+  v->made = m; v->made.first_mipmap = v->made.first_layer = 0; v->made.width = MAX(1u, made.width >> l.location); v->made.height = MAX(1u, made.height >> l.location); v->_parent = [self retain]; v->_level = l.location; v->_slice = s.location; v->_options = _options; return v; }
+- (id)newTextureViewWithPixelFormat:(NSUInteger)f textureType:(NSUInteger)t levels:(NSRange)l slices:(NSRange)s { return [self newTextureViewWithPixelFormat:f textureType:t levels:l slices:s swizzle:*(MTLTextureSwizzleChannels *)made.swizzle]; } - (id)newTextureViewWithPixelFormat:(NSUInteger)f { return [self newTextureViewWithPixelFormat:f textureType:made.type levels:NSMakeRange(0, made.mipmaps) slices:NSMakeRange(0, made.layers * (made.type == 5 || made.type == 6 ? 6 : 1))]; }
+@end
+
+@implementation MXEFunction
+- (void)dealloc { [_code release]; [_name release]; [super dealloc]; } - (NSString *)name { return _name; } - (NSUInteger)functionType { return _type; } - (NSUInteger)options { return 0; } - (NSDictionary *)functionConstantsDictionary { return @{}; } - (NSArray *)vertexAttributes { return nil; } - (NSArray *)stageInputAttributes { return nil; } - (NSUInteger)patchType { return 0; } - (NSInteger)patchControlPointCount { return -1; }
+@end
+// A .metallib: a head with the places of a list of functions and of their code.
+static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, (size_t)n); return v; }
+@implementation MXELibrary
+- (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e {
+  if (!(self = [super init])) return nil; _device = [v retain]; _functions = [NSMutableDictionary new]; const uint8_t *b = [d bytes]; uint64_t size = [d length], list = 0, code = 0, bytes = 0; BOOL good = size >= 88 && !memcmp(b, "MTLB", 4);
+  if (good) { list = number(b + 24, 8); code = number(b + 72, 8); bytes = number(b + 80, 8); good = list <= size - 4 && code <= size && bytes <= size - code; } uint64_t n = good ? number(b + list, 4) : 0, p = list + 4;
+  for (uint64_t i = 0; good && i < n; i++) {
+    if (p > size - 4) { good = NO; break; } uint64_t end = p + number(b + p, 4), q = p + 4; if (end > size || end <= q) { good = NO; break; } NSString *name = nil; uint64_t type = 0, length = 0, at = 0;
+    while (q + 6 <= end && memcmp(b + q, "ENDT", 4)) { uint64_t l = number(b + q + 4, 2); const uint8_t *k = b + q, *x = b + q + 6; if (q + 6 + l > end) break; if (!memcmp(k, "NAME", 4) && l) name = [[[NSString alloc] initWithBytes:x length:strnlen((const char *)x, l) encoding:NSUTF8StringEncoding] autorelease]; else if (!memcmp(k, "TYPE", 4) && l) type = x[0]; else if (!memcmp(k, "MDSZ", 4) && l >= 8) length = number(x, 8); else if (!memcmp(k, "OFFT", 4) && l >= 24) at = number(x + 16, 8); q += 6 + l; }
+    p = end; if (!name || at > bytes || length > bytes - at) { good = NO; break; } MXEFunction *f = [MXEFunction new]; f->_device = [v retain]; f->_name = [name copy]; f->_type = type + 1; f->_code = [[NSData alloc] initWithBytes:b + code + at length:length]; [_functions setObject:f forKey:name]; [f release];
+  }
+  if (!good) { if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 1, @"This is not a library of Metal functions."); [self release]; return nil; } return self;
+}
+- (void)dealloc { [_functions release]; [super dealloc]; } - (NSArray *)functionNames { return [_functions allKeys]; } - (NSUInteger)type { return 0; } - (NSString *)installName { return nil; }
+- (id)newFunctionWithName:(NSString *)n { return n ? [[_functions objectForKey:n] retain] : nil; } - (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e { id f = [self newFunctionWithName:n]; if (!f && e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 5, [NSString stringWithFormat:@"There is no function %@.", n]); return f; }
+@end
+@implementation MXEPipelineState
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; } - (NSUInteger)threadExecutionWidth { return 32; } - (NSUInteger)staticThreadgroupMemoryLength { return 0; } - (BOOL)supportIndirectCommandBuffers { return NO; } - (NSUInteger)maxTotalThreadsPerThreadgroupForTile { return 0; } - (BOOL)threadgroupSizeMatchesTileSize { return NO; } - (NSUInteger)imageblockSampleLength { return 0; }
+@end
+@implementation MXEDepthState
+@end

@@ -111,3 +111,20 @@ pub unsafe extern "C" fn many(name: *const c_char, values: *const [u64; 16]) -> 
     let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = *values;
     std::mem::transmute::<usize, Many>(function)(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p)
 }
+
+/// Everything that Metal.framework asks for, see system/mxe/metal/metal.h. Zero without a graphics library.
+pub unsafe extern "C" fn metal(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 {
+    #[cfg(mxe_metal)]
+    {
+        extern "C" {
+            fn mxe_metal(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
+        }
+        mesa::name_functions();
+        mxe_metal(call, a, b, c, d, e)
+    }
+    #[cfg(not(mxe_metal))]
+    {
+        let _ = (call, a, b, c, d, e);
+        0
+    }
+}
