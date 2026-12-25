@@ -38,6 +38,8 @@ mod threads;
 mod unload32;
 #[cfg(target_arch = "x86_64")]
 mod remote;
+#[cfg(target_arch = "x86_64")]
+mod debugger;
 mod priority;
 #[cfg(target_arch = "x86_64")]
 mod power;
@@ -429,6 +431,7 @@ pub fn cleanup_process(pd: u64) {
         services::cleanup(pd);
         console::cleanup(pd);
         crate::task::jobs::cleanup(pd);
+        debugger::process_ended(pd);
         handles::record_times(pd);
     }
     // Dropping the last section reference can close a VFS descriptor.
@@ -1040,6 +1043,17 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
                     crate::drivers::serial::write_bytes(&bytes[..bytes.len() - 1]);
                 }
             }
+            #[cfg(target_arch = "x86_64")]
+            if a1 != 0 && debugger::active() {
+                let units = if nr == 0x02b3 {
+                    read_user_utf16_z(a1, MAX_WXE_STRING).map(|text| text.encode_utf16().count())
+                } else {
+                    files::terminated(a1, MAX_WXE_STRING, false).map(|text| text.len() - 1)
+                };
+                if let Some(units) = units {
+                    debugger::output(a1, units, nr == 0x02b3);
+                }
+            }
             return 0;
         }
         0x02d9 if a1 == 0 => return crt::environment_block(a2, a3),
@@ -1184,6 +1198,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         threads::SUSPEND => return threads::suspend(a1, a2, a3),
         #[cfg(target_arch = "x86_64")]
         remote::MEMORY => return remote::memory(a1, a2 as u32, a3),
+        #[cfg(target_arch = "x86_64")]
+        debugger::SERVICE => return debugger::service(a1, a2, a3, a4),
         restrict::RESTRICT => return restrict::dispatch(a1 as u32, a2, a3),
         #[cfg(target_arch = "x86_64")]
         faults::SERVICE => return faults::service(a1, a2, regs.rsp),
@@ -2226,6 +2242,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
                 name: dll.clone(),
             });
         }
+        #[cfg(target_arch = "x86_64")]
+        debugger::library_loaded(base);
         pending.pop();
         if pending.is_empty() || entry != 0 {
             if !write_user_u64(callback, entry) {
@@ -3496,14 +3514,17 @@ pub(crate) fn register_leaf_module(module: WxeProcessModuleInit) -> Option<()> {
     {
         return None;
     }
+    let base = module.base;
     process.modules.push(WxeProcessModule {
         explicit_refs: 0,
         pinned: true,
         path: module.name,
         size: module.size,
-        base: module.base,
+        base,
         name,
     });
+    drop(processes);
+    debugger::library_loaded(base);
     Some(())
 }
 

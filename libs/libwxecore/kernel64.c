@@ -25,16 +25,6 @@ EXPORT uintptr_t CreateFileMappingFromApp(uintptr_t file, const void *security, 
     return CreateFileMappingW(file, security, protection, (u32)(size >> 32), (u32)size, name);
 }
 
-// WXE has no debugger interface.
-EXPORT int IsDebuggerPresent(void) { return 0; }
-EXPORT int CheckRemoteDebuggerPresent(uintptr_t process, int *present) {
-    if (!process || !present) {
-        SetLastError(87);
-        return 0;
-    }
-    *present = 0;
-    return 1;
-}
 EXPORT void DebugBreak(void) { __asm__ volatile("int3"); }
 // x86 keeps instruction fetches coherent with stores.
 EXPORT int FlushInstructionCache(uintptr_t process, const void *base, uintptr_t size) {

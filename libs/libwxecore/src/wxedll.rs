@@ -561,6 +561,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:process:query" => priv_syscall_stub(0x02dd),
         "win32:thread:suspend" => priv_syscall_stub(0x0318),
         "win32:process:memory" => priv_syscall_stub(0x031c),
+        "win32:process:debug" => priv_syscall_stub(0x0325),
         "win32:process:priority" => priv_syscall_stub(0x031f),
         "win32:process:restrict" => priv_syscall_stub(0x031d),
         "win32:thread:stack-guard" => priv_syscall_stub(0x0319),

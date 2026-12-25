@@ -20,6 +20,9 @@ DISPATCH_IMPORT u32 __stdcall GetCurrentProcessId(void);
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 #ifndef _M_IX86
 #include "loader_lock.h"
+#ifdef _WIN64
+#include "debugging64.h"
+#endif
 #endif
 DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
 DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
@@ -478,6 +481,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 #ifdef _WIN64
     const u32 suspended = 4;
     allowed |= 0x80000 | suspended; // EXTENDED_STARTUPINFO_PRESENT
+    // DEBUG_ONLY_THIS_PROCESS. Children of a debugged process are not followed.
+    if (flags & 2) allowed |= 3;
     if (flags & 0x80000) {
         if (startup->size != sizeof(Startup) + sizeof(void *)) {
             SetLastError(87);
@@ -641,7 +646,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         mode |= 32;
 #ifdef _WIN64
     uintptr_t job = attributes ? attributes->job : 0;
-    int prepare = job || (attributes && attributes->childless);
+    int prepare = job || (attributes && attributes->childless) || (flags & 2);
     if ((flags & 4) || prepare) mode |= 128;
     if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
@@ -675,7 +680,8 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #ifdef _WIN64
     // The process joins its job before it runs.
     if (!known || (job && !AssignProcessToJobObject(job, handle)) ||
-        (attributes && attributes->childless && !WxeRestrict(6, handle, 0x200))) {
+        (attributes && attributes->childless && !WxeRestrict(6, handle, 0x200)) ||
+        ((flags & 2) && !wxe_debug_child(handle))) {
         u32 error = GetLastError();
         WxeTerminateChild(tid, error);
         dispatch_close(thread);

@@ -98,6 +98,33 @@ fn page_access(pd: PhysAddr, address: u64, data: &mut [u8], write: bool) -> Resu
     }
 }
 
+/// Read memory of another process into the kernel.
+pub(super) fn fetch(pd: u64, address: u64, out: &mut [u8]) -> Result<(), u32> {
+    let mut at = address;
+    let mut rest = out;
+    while !rest.is_empty() {
+        let n = rest.len().min((PAGE_SIZE - at % PAGE_SIZE) as usize);
+        let (part, after) = rest.split_at_mut(n);
+        page_access(PhysAddr::new(pd), at, part, false)?;
+        at += n as u64;
+        rest = after;
+    }
+    Ok(())
+}
+
+/// Write to memory of another process.
+pub(super) fn store(pd: u64, address: u64, data: &[u8]) -> Result<(), u32> {
+    let mut at = address;
+    let mut rest = data;
+    while !rest.is_empty() {
+        let n = rest.len().min((PAGE_SIZE - at % PAGE_SIZE) as usize);
+        page_access(PhysAddr::new(pd), at, &mut rest[..n].to_vec(), true)?;
+        at += n as u64;
+        rest = &rest[n..];
+    }
+    Ok(())
+}
+
 /// The number of bytes goes to `count`, also if only a part was there.
 fn copy(pd: u64, address: u64, buffer: u64, bytes: u64, count: u64, write: bool) -> Result<u64, u32> {
     if address.checked_add(bytes).is_none_or(|end| end > USER_END) {

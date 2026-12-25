@@ -934,6 +934,17 @@ static void make_record(Record *record, Context *ctx, int kind) {
 
 IMPORT U32 WxeStackGuard(U32 op, U64 value);
 
+#include "win32/debugging64.h"
+// A debugger sees a processor breakpoint with the address behind it, handlers
+// see the address of the instruction. Returns 1 if the program goes on.
+static int ask_debugger(const Pointers *info, int breakpoint, int first_chance) {
+    if (!wxe_debugged()) return 0;
+    if (breakpoint) ++info->context->rip;
+    int done = wxe_debug_exception(info->record, info->context, first_chance);
+    if (breakpoint && !done) --info->context->rip;
+    return done;
+}
+
 enum { ENTRY_FRAME = 1264 + 16 }; // locals, flags and return address
 
 // kind: 0 RaiseException, 1 C++ throw, 2 RtlRaiseException, 3 a processor
@@ -965,6 +976,8 @@ static void dispatch_exception(Context *ctx, int kind, Record *prepared) {
         make_record(record, ctx, kind);
     }
     Pointers info = {record, ctx};
+    int breakpoint = kind == 3 && record->code == 0x80000003u;
+    if (ask_debugger(&info, breakpoint, 1)) return;
     U32 status = record->code, flags = record->flags;
     ThreadState *thread = thread_state();
     Record *old = thread->record;
@@ -986,6 +999,7 @@ static void dispatch_exception(Context *ctx, int kind, Record *prepared) {
     if (collision) resume = 2;
     if (!resume)
         resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage, kind == 3);
+    if (!resume && ask_debugger(&info, breakpoint, 0)) resume = 2;
     if (!resume) {
         int verdict = UnhandledExceptionFilter(&info);
         resume = verdict == -1;

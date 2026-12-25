@@ -95,6 +95,11 @@ impl Workers {
         self.running.iter().map(|worker| worker.tid)
     }
 
+    /// Id and TEB of every thread but the first
+    pub(super) fn threads(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+        self.running.iter().map(|worker| (worker.tid, worker.storage.start))
+    }
+
     pub(super) fn count(&self) -> u32 {
         1 + self.running.len() as u32 // Include the initial thread.
     }
@@ -482,6 +487,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         };
         process.workers.running.push(worker);
     }
+    super::debugger::thread_started(tid, start, regs.r8);
     scheduler::publish_worker(tid);
     Some(handle)
 }
@@ -491,8 +497,9 @@ fn fail(code: u32, result: u64) -> u64 {
     result
 }
 
-// Scope opens to the calling process. Workers are pinned independently of
-// the original CreateThread handle, including during normal termination.
+// Workers are pinned independently of the original CreateThread handle,
+// including during normal termination. Threads of other processes follow the
+// rules for opening their process.
 pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
     let native = scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
     if inherit && !native {
@@ -514,11 +521,36 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
             p.workers.running.iter().find(|worker| worker.tid == tid).cloned()
         })
     };
-    if tid == 0 || (worker.is_none() && tid != scheduler::process_leader_tid()) {
+    if tid == 0 {
         return fail(87, 0);
     }
+    let worker = if worker.is_some() || tid == scheduler::process_leader_tid() {
+        worker
+    } else {
+        match foreign(tid) {
+            Ok(worker) if native => worker,
+            Ok(_) => return fail(87, 0),
+            Err(code) => return fail(code, 0),
+        }
+    };
     let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, native.then_some(inherit));
     if handle == 0 { fail(8, 0) } else { handle }
+}
+
+/// The record of a thread of another process, None for its first thread.
+fn foreign(tid: u32) -> Result<Option<Arc<Worker>>, u32> {
+    let (pid, worker) = {
+        let processes = WXE_PROCESSES.lock();
+        processes.iter().find_map(|p| {
+            let (pid, _) = p.identity?;
+            if pid == tid {
+                return Some((pid, None));
+            }
+            let worker = p.workers.running.iter().find(|worker| worker.tid == tid)?;
+            Some((pid, Some(worker.clone())))
+        }).ok_or(87u32)?
+    };
+    handles::may_open(pid).map(|_| worker)
 }
 
 fn resolve(handle: u64, required: u32) -> Result<(u32, Option<Arc<Worker>>), u32> {
@@ -563,7 +595,11 @@ pub(super) const SUSPEND: u32 = 0x0318;
 /// Previous suspend count, or -1 for a thread that has ended.
 fn count(tid: u32, on: bool) -> u64 {
     match scheduler::frost::suspend(scheduler::frost::Scope::Thread(tid), on) {
-        Some(previous) => u64::from(previous),
+        // What a debugger's stop adds is not part of the count.
+        Some(previous) => {
+            let held = scheduler::thread_page_directory(tid).map_or(0, |pd| super::debugger::holds(pd.as_u64()));
+            u64::from(previous.saturating_sub(held))
+        }
         None if on => fail(156, u32::MAX as u64), // ERROR_SIGNAL_REFUSED
         None => 0,
     }
@@ -591,6 +627,23 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     let new = set.then(|| unsafe { (bytes.as_ptr() as *const Regs).read_unaligned() });
     let parts = bytes[CONTEXT_REGS];
     let with_fpu = bytes[CONTEXT_REGS + 4] != 0;
+    // A thread that reports an exception stands at the exception.
+    if let Some(new) = &new {
+        let state: &[u8; 512] = bytes[CONTEXT_REGS + 8..].try_into().unwrap();
+        let state = with_fpu.then_some(state);
+        if let Some(done) = super::debugger::set_registers(tid, new, parts & 1 != 0, parts & 2 != 0, state) {
+            return if done { 1 } else { fail(998, 0) };
+        }
+    } else {
+        let state: &mut [u8; 512] = (&mut bytes[CONTEXT_REGS + 8..]).try_into().unwrap();
+        if let Some(regs) = super::debugger::registers(tid, state) {
+            let Some(regs) = regs else { return fail(998, 0) };
+            // SAFETY: Regs consists of integers only and the buffer has room for it.
+            unsafe { (bytes.as_mut_ptr() as *mut Regs).write_unaligned(regs) };
+            bytes[CONTEXT_REGS] = 0;
+            return if helpers::copy_to_user_bytes(buffer, &bytes, CONTEXT_BYTES) { 1 } else { fail(998, 0) };
+        }
+    }
     // SuspendThread does not wait. A thread inside a call that does not
     // block may need a moment until it stands still.
     let start = crate::arch::hal::timer_current_ticks();
@@ -740,6 +793,7 @@ pub(super) fn finish(status: u32) {
         return;
     };
     let tid = scheduler::current_tid();
+    super::debugger::thread_ends(status);
     let Some(loader) = loader(pd) else { return };
     let _guard = loader.lock();
     let worker = {

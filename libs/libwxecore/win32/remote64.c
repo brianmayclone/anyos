@@ -123,6 +123,21 @@ enum {
 };
 #define EXCEPTION_REPORTING 0x80000000u
 
+// The first thread of a child by a handle of the kernel.
+DISPATCH_IMPORT uintptr_t OpenThread(u32, int, u32);
+u32 __stdcall GetThreadId(uintptr_t);
+static int transfer_context(uintptr_t thread, u32 op, KernelContext *k) {
+    if (!is_child(thread)) return !!WxeSuspend(thread, op, k);
+    u32 id = GetThreadId(thread);
+    uintptr_t made = id ? OpenThread(0x18, 0, id) : 0; // THREAD_GET_CONTEXT | THREAD_SET_CONTEXT
+    if (!made) return 0;
+    int done = !!WxeSuspend(made, op, k);
+    u32 error = done ? 0 : GetLastError();
+    dispatch_close(made);
+    if (error) SetLastError(error);
+    return done;
+}
+
 EXPORT int GetThreadContext(uintptr_t thread, ThreadContext *out) {
     if (!out || !(out->flags & AMD64)) {
         SetLastError(out ? 87 : 998);
@@ -130,11 +145,7 @@ EXPORT int GetThreadContext(uintptr_t thread, ThreadContext *out) {
     }
     u32 flags = out->flags;
     KernelContext k = {.fpu = !!(flags & FLOATING)};
-    if (is_child(thread)) {
-        SetLastError(50);
-        return 0;
-    }
-    if (!WxeSuspend(thread, READ_CONTEXT, &k)) return 0;
+    if (!transfer_context(thread, READ_CONTEXT, &k)) return 0;
     if (flags & CONTROL) {
         out->rip = k.rip, out->rsp = k.rsp, out->eflags = (u32)k.rflags;
         out->cs = 0x33, out->ss = 0x2b;
@@ -163,7 +174,7 @@ EXPORT int SetThreadContext(uintptr_t thread, const ThreadContext *in) {
         return 0;
     }
     // Hardware breakpoints of a program are not available.
-    if (is_child(thread) || (in->flags & DEBUGGING && in->debug[5] & 0xff)) {
+    if ((in->flags & DEBUGGING && in->debug[5] & 0xff)) {
         SetLastError(50);
         return 0;
     }
@@ -179,7 +190,7 @@ EXPORT int SetThreadContext(uintptr_t thread, const ThreadContext *in) {
         __builtin_memcpy(k.fx, in->fx, sizeof k.fx);
         __builtin_memcpy(k.fx + 24, &in->mxcsr, 4);
     }
-    return !!WxeSuspend(thread, WRITE_CONTEXT, &k);
+    return transfer_context(thread, WRITE_CONTEXT, &k);
 }
 static u32 context_status(int ok) {
     if (ok) return 0;

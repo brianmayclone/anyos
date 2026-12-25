@@ -419,6 +419,13 @@ pub(super) fn is_current_process(handle: u64) -> bool {
         if access & 1 != 0 && current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&me, &status)))
 }
 
+/// Exit status of a process, if it has announced one.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn exit_code_of(status: &Life) -> Option<u32> {
+    let state = status.load(Ordering::Acquire);
+    (state & EXIT_KNOWN != 0).then_some(state as u32)
+}
+
 /// End the process behind a handle with PROCESS_TERMINATE. Returns an NTSTATUS.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn terminate_process(handle: u64, code: u32) -> u32 {
@@ -486,22 +493,20 @@ fn process_access(request: u32) -> Option<u32> {
     Some(if request & QUERY != 0 { request | LIMITED_QUERY } else { request })
 }
 
-pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
-    if pid == 0 {
-        return fail(87);
-    }
-    let Some(caller) = current_process_pd() else { return fail(6) };
+/// The process with this id, if the caller may open it.
+pub(super) fn may_open(pid: u32) -> Result<Arc<Life>, u32> {
+    let caller = current_process_pd().ok_or(6u32)?;
     // Whoever controls a process has its rights. From a sandbox only those
     // with the same limits or tighter ones can be opened.
     let limits = crate::task::scheduler::current_thread_credentials().2;
     if !limits.is_none() && !crate::task::scheduler::thread_limits(pid)
         .is_some_and(|target| limits.with(target.process) == target.process) {
-        return fail(5);
+        return Err(5);
     }
     let target = {
         let table = WXE_PROCESSES.lock();
         let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
-            return fail(6);
+            return Err(6);
         };
         // Like the default security of a Windows process: its own user and
         // the administrator may open it.
@@ -516,10 +521,20 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
             (*id == pid).then(|| (uid == 0 || owner == u32::from(uid)).then(|| status.clone()))
         }))
     };
-    let status = match target {
-        None => return fail(87), // no such process
-        Some(None) => return fail(5),
-        Some(Some(status)) => status,
+    match target {
+        None => Err(87), // no such process
+        Some(None) => Err(5),
+        Some(Some(status)) => Ok(status),
+    }
+}
+
+pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
+    if pid == 0 {
+        return fail(87);
+    }
+    let status = match may_open(pid) {
+        Ok(status) => status,
+        Err(code) => return fail(code),
     };
     if inherit && base() == BASE32 {
         return fail(50);
