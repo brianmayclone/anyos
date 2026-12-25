@@ -1,5 +1,6 @@
 #include "air.h"
 #include "control.h"
+#include "intrinsics.h"
 #include "spirv.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/Bitcode/BitcodeReader.h"
@@ -479,6 +480,12 @@ private:
       case Intrinsic::umin: return same(i, math(38, type(t), {a(0), a(1)})); case Intrinsic::smin: return same(i, math(39, type(t), {a(0), a(1)})); case Intrinsic::umax: return same(i, math(41, type(t), {a(0), a(1)})); case Intrinsic::smax: return same(i, math(42, type(t), {a(0), a(1)}));
       case Intrinsic::abs: return same(i, math(5, type(t), {a(0)})); case Intrinsic::ctpop: return set(i, sv::BitCount, {a(0)}); case Intrinsic::bitreverse: return set(i, sv::BitReverse, {a(0)});
       case Intrinsic::fabs: return same(i, math(4, type(t), {a(0)})); case Intrinsic::minnum: return same(i, math(79, type(t), {a(0), a(1)})); case Intrinsic::maxnum: return same(i, math(80, type(t), {a(0), a(1)}));
+      default: break;
+      }
+      switch (x->getIntrinsicID()) {
+#define GLSL(name, n) case Intrinsic::name: { Words w; for (Value *v : i.args()) w.push_back(id(v)); return same(i, math(n, type(t), w)); }
+      GLSL(minimum, 79) GLSL(maximum, 80) GLSL(floor, 8) GLSL(ceil, 9) GLSL(trunc, 3) GLSL(rint, 2) GLSL(nearbyint, 2) GLSL(roundeven, 2) GLSL(round, 1) GLSL(sqrt, 31) GLSL(sin, 13) GLSL(cos, 14) GLSL(pow, 26) GLSL(exp, 27) GLSL(log, 28) GLSL(exp2, 29) GLSL(log2, 30) GLSL(fma, 50) GLSL(fmuladd, 50)
+#undef GLSL
       default: fail("the function " + name); return;
       }
     }
@@ -614,7 +621,7 @@ extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char 
   static bool ready = [] { PassRegistry &r = *PassRegistry::getPassRegistry(); initializeCore(r); initializeAnalysis(r); initializeTransformUtils(r); initializeScalarOpts(r); return true; }(); (void)ready;
   {
     legacy::PassManager passes; passes.add(createAlwaysInlinerLegacyPass()); passes.add(createSROAPass()); passes.add(createEarlyCSEPass()); passes.add(createDeadCodeEliminationPass()); passes.add(createLowerSwitchPass()); passes.run(m);
-    split_long_vectors(*f);
+    write_out(*f); split_long_vectors(*f);
   }
   // One place to return from. What can never be reached returns as well.
   SmallVector<UnreachableInst *, 4> nowhere; for (BasicBlock &b : *f) if (auto *u = dyn_cast<UnreachableInst>(b.getTerminator())) nowhere.push_back(u);

@@ -132,6 +132,51 @@ static void groups(id<Metal> d, id<Metal> queue) {
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; uint32_t more = 1000; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setBytes:&more length:4 atIndex:1]; [x setThreadgroupMemoryLength:32 atIndex:0]; [x setThreadgroupMemoryLength:32 atIndex:1]; [x dispatchThreadgroups:(Extent){2, 1, 1} threadsPerThreadgroup:(Extent){8, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const uint32_t *n = [out contents]; check(n[0] == 1077 && n[7] == 1000 && n[8] == 1165, "buffers and memory of the group with the same numbers");
 }
+// The compiler shortens these with functions of its own, which have to be written out again.
+static NSString *const shorts = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Out { float sign; uint words[11]; short small; ushort few; uint wide; };
+kernel void shorten(device const float2 *f [[buffer(0)]], device const uint2 *n [[buffer(1)]], device Out *out [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+  float a = f[i].x; uint x = n[i].x, y = n[i].y; device Out &o = out[i]; o.sign = as_type<int>(a) < 0 ? -1.5f : 1.5f;
+  o.words[0] = clz(x); o.words[1] = ctz(x); o.words[2] = popcount(x); o.words[3] = reverse_bits(x); o.words[4] = rotate(x, y); o.words[5] = x + y < x ? 0xffffffffu : x + y; o.words[6] = x > y ? x - y : 0;
+  o.words[7] = uint(int(x) < int(y) ? -1 : int(x) > int(y)); o.words[8] = (x << 24) | ((x << 8) & 0xff0000) | ((x >> 8) & 0xff00) | (x >> 24); o.words[9] = isinf(f[i].y) || isnan(f[i].y); uint p = x * y; o.words[10] = x && p / x != y;
+  o.small = short(max(min(int(short(x)) + int(short(y)), 32767), -32768)); o.few = ushort(popcount(ushort(x)) * 256 + clz(ushort(x))); o.wide = uint(popcount(ulong(x) << 20 | y));
+}
+)";
+static void shortened(id<Metal> d, id<Metal> queue) {
+  typedef struct { float sign; uint32_t words[11]; int16_t small; uint16_t few; uint32_t wide; } Out;
+  float f[][2] = {{-0.f, INFINITY}, {3, NAN}, {-7, 1}, {0, -INFINITY}, {1, 0}}; uint32_t n[][2] = {{0, 5}, {0x80000001u, 0x80000001u}, {0x12345678, 31}, {0xffffffff, 1}, {0x7fff, 0x7fff}};
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBytes:f length:sizeof f atIndex:0]; [x setBytes:n length:sizeof n atIndex:1]; [x setBuffer:out offset:0 atIndex:2]; [x dispatchThreadgroups:(Extent){5, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const Out *o = [out contents]; for (int i = 0; i < 5; i++) {
+    uint32_t a = n[i][0], b = n[i][1], turned = 0; for (int j = 0; j < 32; j++) turned |= (a >> j & 1) << (31 - j); int16_t half = (int16_t)a; int sum = half + (int16_t)b; uint16_t low = (uint16_t)a;
+    uint32_t want[] = {a ? __builtin_clz(a) : 32, a ? __builtin_ctz(a) : 32, __builtin_popcount(a), turned, b % 32 ? a << b % 32 | a >> (32 - b % 32) : a, a + b < a ? ~0u : a + b, a > b ? a - b : 0, (uint32_t)((int32_t)a < (int32_t)b ? -1 : (int32_t)a > (int32_t)b), __builtin_bswap32(a), isinf(f[i][1]) || isnan(f[i][1]), (uint64_t)a * b >> 32 != 0};
+    bool right = o[i].sign == (signbit(f[i][0]) ? -1.5f : 1.5f) && o[i].small == (sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum) && o[i].few == __builtin_popcount(low) * 256 + (low ? __builtin_clz(low) - 16 : 16) && o[i].wide == __builtin_popcountll((uint64_t)a << 20 | b);
+    for (int j = 0; j < 11; j++) if (o[i].words[j] != want[j]) { right = false; printf("row %d, word %d: %x, not %x\n", i, j, o[i].words[j], want[j]); }
+    if (!right) printf("row %d: %g %d %d %d\n", i, o[i].sign, o[i].small, o[i].few, o[i].wide); check(right, "numbers of the shortened kernel");
+  }
+}
+// Smaller functions of Metal, each with the answer it must give.
+static NSString *const smalls = @R"(
+#include <metal_stdlib>
+using namespace metal;
+#define IS(x) { if (!(x)) wrong[n / 32] |= 1u << n % 32; n++; }
+kernel void small(device uint *wrong [[buffer(0)]], constant int &one [[buffer(1)]]) {
+  uint n = 0; const float f = one; const int i = one; const uint u = uint(i);
+  IS(clz(uchar(u)) == 7) IS(ctz(uchar(u * 8)) == 3) IS(ctz(ushort(u - 1)) == 16) IS(clz(short(-i)) == 0) IS(clz(ulong(u)) == 63) IS(ctz(ulong(u) << 40) == 40) IS(all(clz(uint2(u, 0)) == uint2(31, 32)))
+  IS(addsat(uchar(u * 200), uchar(100)) == 255) IS(subsat(u, 2u) == 0) IS(addsat(int(2147483647), i) == 2147483647) IS(subsat(short(-32768), short(i)) == -32768) IS(hadd(uchar(u * 255), uchar(254)) == 254) IS(rhadd(uchar(u * 255), uchar(254)) == 255) IS(madhi(u * 0x80000000u, 4u, 5u) == 7)
+  IS(fmax3(f, 2.f, 3.f) == 3) IS(fmin3(f, 2.f, 3.f) == 1) IS(fmedian3(f, 5.f, 3.f) == 3) IS(isunordered(f, NAN)) IS(isordered(f, 2.f)) IS(signbit(-f) && !signbit(f)) IS(signbit(as_type<float>(u * 0x80000000u))) IS(isnormal(f) && !isnormal(f * 0)) IS(ilogb(f * 9) == 3) IS(ilogb(half(f * .25f)) == -2) IS(divide(f, 4.f) == .25f)
+  IS(copysign(f, -2.f) == -1) IS(copysign(half(f), half(-2)) == -1) IS(pack_float_to_unorm565(float3(f, 0, 1)) == 0xf81f) IS(unpack_unorm565_to_float(ushort(0x7e0 * u)).y == 1) IS(pack_float_to_unorm10a2(float4(f, 0, 0, 1)) == 0xc00003ffu) IS(unpack_unorm10a2_to_float(0xc00003ffu * u).w == 1)
+  IS(pack_float_to_srgb_unorm4x8(float4(f * .5f, 0, 1, 1)) == 0xffff00bcu) IS(fabs(unpack_unorm4x8_srgb_to_float(0xbcu * u).x - .5f) < .003f) IS(reverse_bits(u) == 0x80000000u) IS(popcount(uchar(u * 255)) == 8)
+  wrong[2] = n;
+}
+)";
+static void little(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:smalls options:nil error:&e] newFunctionWithName:@"small"] error:&e], out = [d newBufferWithLength:16 options:0]; check(k != nil, "small functions"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; int one = 1; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setBytes:&one length:4 atIndex:1]; [x dispatchThreadgroups:(Extent){1, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const uint32_t *w = [out contents]; if (w[0] || w[1]) printf("small functions with wrong answers: %x %x\n", w[0], w[1]); check(!w[0] && !w[1] && w[2] == 35, "answers of small functions");
+}
 // The pixels of a group: every thread writes one and reads that of its neighbour.
 static NSString *const blocks = @R"(
 #include <metal_stdlib>
@@ -259,7 +304,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
