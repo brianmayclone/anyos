@@ -147,7 +147,7 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
                 )
             }
         }
-        block::SNOW => shade([225, 238, 249], blotch / 3 + grain / 4),
+        block::SNOW => shade([205, 217, 230], blotch / 3 + grain / 4),
         block::CLAY => shade([179, 132, 117], grain / 3 + noise(x / 8, y / 2) / 2),
         FLAME => shade([255, 228, 107], grain / 2),
         block::TORCH => match y {

@@ -79,6 +79,10 @@ pub fn material(id: u8) -> &'static Material {
 }
 
 pub const SNOWY: &[Layer] = SNOW.touch;
+/// Boards that give way, one wheel over an edge, and getting under way.
+pub const CREAK: &[Layer] = &[t(Triangle, 128.0, 176.0, 0.34, 0.16).swell(0.12).trembling(31.0, 0.16), t(Triangle, 262.0, 214.0, 0.2, 0.07).after(0.1).swell(0.06).trembling(43.0, 0.2)];
+pub const JOLT: &[Layer] = &[t(Triangle, 120.0, 72.0, 0.08, 0.5), n(200.0, 1300.0, 0.05, 0.7)];
+pub const CAST_OFF: &[Layer] = &[t(Triangle, 170.0, 110.0, 0.12, 0.6), n(250.0, 1500.0, 0.05, 0.9), t(Triangle, 230.0, 160.0, 0.09, 0.4).after(0.13)];
 pub const CLICK: &[Layer] = &[n(1200.0, 6000.0, 0.02, 0.5), t(Sine, 520.0, 380.0, 0.05, 0.25)];
 pub const SWITCH: &[Layer] = &[n(1500.0, 7000.0, 0.02, 1.3), t(Triangle, 340.0, 240.0, 0.05, 0.5), n(1500.0, 6000.0, 0.015, 0.8).after(0.05)];
 pub const PICK_UP: &[Layer] = &[t(Sine, 420.0, 880.0, 0.09, 0.28)];
@@ -145,4 +149,7 @@ pub const RAIN: (usize, Ambience) = (0, Ambience { band: (700.0, 7500.0), waves:
 pub const WIND: (usize, Ambience) = (1, Ambience { band: (90.0, 520.0), waves: (0.09, 0.75) });
 pub const WATER: (usize, Ambience) = (2, Ambience { band: (240.0, 1500.0), waves: (0.31, 0.6) });
 pub const DEEP: (usize, Ambience) = (3, Ambience { band: (35.0, 150.0), waves: (0.06, 0.6) });
+/// Water along the hull, and wheels on the ground.
+pub const HULL: (usize, Ambience) = (5, Ambience { band: (300.0, 2600.0), waves: (0.7, 0.45) });
+pub const ROLL: (usize, Ambience) = (6, Ambience { band: (55.0, 420.0), waves: (2.3, 0.35) });
 pub const FIRE: (usize, Ambience) = (4, Ambience { band: (140.0, 900.0), waves: (1.7, 0.5) });

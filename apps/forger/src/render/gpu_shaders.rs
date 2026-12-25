@@ -151,7 +151,7 @@ void main() {
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
     float snow = open * level * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
-    albedo = mix(albedo * (1.0 - 0.38 * wet), vec3(0.60, 0.64, 0.71), snow);
+    albedo = mix(albedo * (1.0 - 0.38 * wet), vec3(0.49, 0.53, 0.60), snow);
     bumped = normalize(mix(bumped, n, snow * 0.8));
 
     float facing = dot(n, uSunDir);
@@ -318,7 +318,7 @@ void main() {
     vec3 d = min(texture2D(uScene, vUv + vec2(1.0, 1.0) * uTexel).rgb, 12.0);
     vec3 color = (a + b + c + d) * 0.25;
     float light = max(color.r, max(color.g, color.b));
-    gl_FragColor = vec4(color * max(light - 0.95, 0.0) / max(light, 0.001), 1.0);
+    gl_FragColor = vec4(color * max(light - 1.70, 0.0) / max(light, 0.001), 1.0);
 }
 ";
 
@@ -514,7 +514,7 @@ varying float vSteps;
     vec4 tone = vTint.w > 0.25 ? uFoliage : uMeadow;
     albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb, green * tone.a);
     float snow = clamp(n.y * 4.0 - 2.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0);
-    albedo = mix(albedo * (1.0 - 0.38 * uGround.y), vec3(0.60, 0.64, 0.71), snow);
+    albedo = mix(albedo * (1.0 - 0.38 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
 
     // The land is made of steps. Close by single ones show their side and
     // top, further away the two run together in the share one sees of them.
@@ -581,7 +581,7 @@ varying vec3 vStuff;
     albedo = vStuff.x > 1.5 ? (vStuff.x > 2.5 ? vec3(0.06, 0.18, 0.05) : vec3(0.15, 0.08, 0.035)) : albedo;
     albedo = albedo * (0.6 + 0.35 * vStuff.z + 0.6 * fine) * (0.55 + 0.6 * vStuff.y);
     float snow = clamp(n.y * 3.0 - 1.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - fine) * 4.0, 0.0, 1.0);
-    albedo = mix(albedo * (1.0 - 0.3 * uGround.y), vec3(0.60, 0.64, 0.71), snow);
+    albedo = mix(albedo * (1.0 - 0.3 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
     float through = 0.12 * max(dot(ray, uSunDir), 0.0);
     vec3 light = mix(uBounce, uSkyLight, n.y * 0.5 + 0.5) + uSunLight * (max(dot(n, uSunDir), 0.0) + through);
     vec3 color = albedo * light;

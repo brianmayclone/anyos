@@ -232,7 +232,7 @@ fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
             let (wave, _) = sin_cos((v * 7.0 + noise(u, v, 3, 3, 284) * 0.5) * 6.283_185);
             let grain = noise(u, v, 110, 110, 285) * 0.6 + noise(u, v, 60, 60, 286) * 0.4;
             let dark = smooth(0.75, 0.95, noise(u, v, 100, 100, 287));
-            (tint([203.0, 174.0, 122.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.2 + grain * 0.45)
+            (tint([188.0, 153.0, 98.0], broad * 14.0 + wave * 4.0 + grain * 11.0 - dark * 26.0), broad * 2.0 + wave * 1.2 + grain * 0.45)
         }
         block::GRAVEL => gravel(u, v),
         block::BEDROCK => {
@@ -247,7 +247,7 @@ fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
         block::SNOW => {
             let soft = cloud(u, v, 3, 3, 320);
             let spark = smooth(0.8, 0.97, noise(u, v, 100, 100, 324));
-            (tint([205.0, 214.0, 226.0], soft * 12.0 + spark * 10.0), soft * 4.0 + spark)
+            (tint([186.0, 196.0, 210.0], soft * 12.0 + spark * 10.0), soft * 4.0 + spark)
         }
         block::CLAY => {
             let soft = cloud(u, v, 3, 9, 340);

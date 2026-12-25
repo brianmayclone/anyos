@@ -39,6 +39,8 @@ pub struct Sound {
     owned: u32,
     /// Steps and time since the last hit of the creatures nearby.
     known: Vec<(u32, i32, f32)>,
+    /// Crafts in earshot.
+    crafts: Vec<Heard>,
     look_around: u32,
     water: f32,
     fire: f32,
@@ -47,6 +49,20 @@ pub struct Sound {
     then: u32,
     playing: bool,
 }
+
+/// What the ears remember of a craft.
+#[derive(Clone, Copy)]
+struct Heard {
+    id: u32,
+    at: V3,
+    speed: f32,
+    /// Way since the last jolt or creak.
+    way: f32,
+    floats: bool,
+}
+
+/// How far crafts are heard.
+const EARSHOT: f32 = 40.0;
 
 impl Sound {
     pub fn new() -> Self {
@@ -69,6 +85,7 @@ impl Sound {
             thunder: None,
             owned: 0,
             known: Vec::new(),
+            crafts: Vec::new(),
             look_around: now,
             water: 0.0,
             fire: 0.0,
@@ -139,6 +156,9 @@ pub fn tick(s: &mut GameState) {
             listen(a, s, now, dt);
         } else {
             a.playing = false;
+            for (slot, noise) in [sounds::HULL, sounds::ROLL] {
+                a.mixer.ambience(slot, noise, 0.0, 0.0);
+            }
             s.sim.bodies.heard.clear();
             surroundings(a, s, 0.5);
         }
@@ -161,6 +181,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         (a.last, a.owned, a.fell) = (foot, owned, 0.0);
         a.swims = at_block(s, [x, y + 0.3, z]) == block::WATER;
         a.known.clear();
+        a.crafts.clear();
         a.look_around = now;
         s.sim.bodies.heard.clear();
     }
@@ -168,6 +189,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
     if !still {
         walk(a, s, foot, dt);
         creatures(a, s, dt);
+        crafts(a, s, begins, dt);
         dig(a, s, dt);
         for (id, pos, amount) in core::mem::take(&mut s.sim.bodies.heard) {
             a.at(sounds::material(id).smash, pos, (amount as f32 / 14.0).clamp(0.35, 1.0), 9.0);
@@ -179,6 +201,11 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
             a.near(sounds::PICK_UP, 0.6);
         }
         sky(a, s, now, dt);
+    }
+    if still {
+        for (slot, noise) in [sounds::HULL, sounds::ROLL] {
+            a.mixer.ambience(slot, noise, 0.0, 0.0);
+        }
     }
     (a.struck, a.owned, a.last) = (s.struck, owned, foot);
     if now.wrapping_sub(a.look_around) < 1 << 31 {
@@ -196,12 +223,17 @@ fn at_block(s: &GameState, p: V3) -> u8 {
 fn walk(a: &mut Sound, s: &GameState, foot: V3, dt: f32) {
     let moved = sub(foot, a.last);
     let swims = at_block(s, add(foot, [0.0, 0.3, 0.0])) == block::WATER;
-    if swims && !a.swims {
+    if swims && !a.swims && s.player.seat.is_none() {
         a.near(sounds::SPLASH, (0.35 - a.fell * 0.08).clamp(0.3, 1.0));
     }
     a.swims = swims;
     let grounded = libphysics_client::is_on_ground(s.player.body_id);
     let level = length([moved[0], 0.0, moved[2]]);
+    if s.player.seat.is_some() {
+        // Sits on a craft, which makes its own noise.
+        (a.walked, a.fell, a.swims) = (0.0, 0.0, false);
+        return;
+    }
     if swims {
         a.walked += level;
         if a.walked > PACE * 1.4 {
@@ -269,6 +301,57 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
             a.at(voice, c.pos, 0.7, 8.0);
         }
     }
+}
+
+/// Rafts and carts. Their speed shows in the way they made since the last
+/// picture, so guests hear the same as the host.
+fn crafts(a: &mut Sound, s: &GameState, begins: bool, dt: f32) {
+    let before = core::mem::take(&mut a.crafts);
+    let (mut hull, mut roll) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32));
+    for body in s.sim.bodies.bodies.iter().filter(|b| b.tips.is_none()) {
+        let at = add(body.pivot, body.moved);
+        let way = sub(at, a.pos);
+        let far = length(way);
+        if far > EARSHOT || !body.parts.iter().any(|(_, id)| *id == block::HELM) {
+            continue;
+        }
+        let old = before.iter().find(|h| h.id == body.id);
+        let mut h = old.copied().unwrap_or(Heard { id: body.id, at, speed: 0.0, way: 0.0, floats: false });
+        let gone = length(sub(at, h.at));
+        if old.is_none() && !begins {
+            a.at(sounds::CAST_OFF, at, 0.8, 7.0);
+        }
+        if dt > 0.0 && gone < 4.0 {
+            // Places of a guest arrive in steps.
+            h.speed += (gone / dt - h.speed) * (dt * 5.0).min(1.0);
+            h.way += gone;
+        }
+        h.at = at;
+        h.floats = body.parts.iter().any(|(c, _)| at_block(s, body.place(*c)) == block::WATER);
+        let near = 1.0 / (1.0 + (far / 7.0) * (far / 7.0));
+        let side = dot(way, a.right) / far.max(1.0);
+        let loudness = (h.speed / 6.0).min(1.0) * near;
+        let louder = if h.floats { &mut hull } else { &mut roll };
+        if loudness > louder.0 {
+            *louder = (loudness, side);
+        }
+        if h.way > if h.floats { 5.5 } else { 2.6 } {
+            h.way = a.random.unit();
+            let (sound, volume) = if h.floats { (sounds::CREAK, 0.7) } else { (sounds::JOLT, 0.45) };
+            a.at(sound, at, volume, 7.0);
+        }
+        a.crafts.push(h);
+    }
+    // One that was here a moment ago stands still as blocks again.
+    for h in before.iter().filter(|_| !begins) {
+        if length(sub(h.at, a.pos)) < EARSHOT * 0.5 && !a.crafts.iter().any(|now| now.id == h.id) {
+            a.at(sounds::CAST_OFF, h.at, 0.6, 7.0);
+        }
+    }
+    let (slot, noise) = sounds::HULL;
+    a.mixer.ambience(slot, noise, hull.0 * 0.5, hull.1 * 0.7);
+    let (slot, noise) = sounds::ROLL;
+    a.mixer.ambience(slot, noise, roll.0 * 0.9, roll.1 * 0.7);
 }
 
 /// Blows on the block being mined.
