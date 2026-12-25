@@ -924,6 +924,7 @@ fn main() {
         }
     });
     app().win.on_resize(|_| app().render());
+    app().win.on_theme_changed(|_| app().render());
     app().win.on_close_request(|_| {
         if app().install.is_some() {
             anyui::MessageBox::show(
