@@ -875,6 +875,7 @@ impl<'a> LayerSampler<'a> {
                 sampler.art = ((w - fit_w) / 2, (h - fit_h) / 2, fit_w, fit_h);
             }
         }
+        sampler.entry = entry.map(|entry| entry.drawn_at(sampler.art.2, sampler.art.3));
         sampler
     }
 
@@ -1643,6 +1644,7 @@ pub(super) fn blit_fitted_image(
     radii: [i32; 4],
     image: &super::ImageEntry,
 ) {
+    let image = image.drawn_at(dw, dh);
     let (src, src_w, src_h) = (&image.pixels, image.width, image.height);
     if dw <= 0 || dh <= 0 || src.is_empty() || src_w == 0 || src_h == 0 || buf.is_null() {
         return;

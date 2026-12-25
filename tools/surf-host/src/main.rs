@@ -4624,6 +4624,7 @@ struct ImageLoadResult {
     node_id: usize,
     priority_y: i32,
     ratio_only: bool,
+    drawing: Option<libwebview::Drawing>,
 }
 
 impl ImageLoadResult {
@@ -4634,6 +4635,7 @@ impl ImageLoadResult {
         } else {
             view.add_image(&self.src_attr, pixels, self.width, self.height);
         }
+        view.set_drawing(&self.src_attr, self.drawing.clone());
     }
 }
 
@@ -4793,6 +4795,7 @@ fn start_image_loading(
                         node_id,
                         priority_y,
                         ratio_only,
+                        drawing: is_svg(&img_data).then(|| libwebview::Drawing::new(&img_data, svg_renderer(image_backend))).flatten(),
                     }).is_err() {
                         break;
                     }
@@ -5519,6 +5522,13 @@ fn decode_svg(data: &[u8], image_backend: ImageBackend) -> Option<(Vec<u32>, u32
     decode_svg_at_size(data, image_backend, None)
 }
 
+fn svg_renderer(image_backend: ImageBackend) -> libwebview::SvgRenderer {
+    match image_backend {
+        ImageBackend::Host => |data, w, h| Some(decode_svg_at_size(data, ImageBackend::Host, Some((w, h)))?.0),
+        ImageBackend::Anyos => |data, w, h| Some(decode_svg_at_size(data, ImageBackend::Anyos, Some((w, h)))?.0),
+    }
+}
+
 /// resvg does not derive a missing size from the other one.
 fn complete_svg_size(data: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(data).ok()?;
@@ -5581,6 +5591,7 @@ fn decode_svg_at_size(
         .pixels()
         .iter()
         .map(|p| {
+            let p = p.demultiply();
             ((p.alpha() as u32) << 24)
                 | ((p.red() as u32) << 16)
                 | ((p.green() as u32) << 8)

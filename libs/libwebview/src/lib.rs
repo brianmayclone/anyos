@@ -112,7 +112,7 @@ pub(crate) fn prefers_dark_color_scheme() -> bool {
 }
 
 pub use layout::{FormFieldKind, LayoutBox};
-pub use renderer::{FormControl, HitKind, ImageCache, ImageEntry};
+pub use renderer::{Drawing, FormControl, HitKind, ImageCache, ImageEntry, SvgRenderer};
 #[cfg(target_os = "none")]
 pub use renderer::prepare_gpu_paint;
 use style::{Display, FloatVal, Position, TextAlignVal};
@@ -1362,6 +1362,17 @@ impl WebView {
         let Some(mut entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else { return false };
         entry.ratio_only = true;
         self.store_decoded_image(src, entry)
+    }
+
+    /// Lets a decoded vector picture be drawn sharply in every size.
+    pub fn set_drawing(&mut self, src: &str, drawing: Option<Drawing>) {
+        if let Some(drawing) = drawing {
+            self.images.set_drawing(src, drawing);
+        }
+    }
+
+    pub fn drawing(&self, src: &str) -> Option<Drawing> {
+        self.images.drawing(src)
     }
 
     pub fn is_ratio_only(&self, src: &str) -> bool {

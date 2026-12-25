@@ -19,6 +19,7 @@ use crate::style::{
 
 mod cache;
 mod display_list;
+mod drawing;
 mod forms;
 #[cfg(target_os = "none")]
 mod gpu;
@@ -29,6 +30,7 @@ pub(crate) mod raster_utils;
 mod signature;
 mod tile;
 mod types;
+pub use drawing::{Drawing, SvgRenderer};
 
 pub use cache::{
     ImageCache, ImageEntry, PROGRESSIVE_BAND_VIEWPORTS_AFTER, PROGRESSIVE_BAND_VIEWPORTS_BEFORE,

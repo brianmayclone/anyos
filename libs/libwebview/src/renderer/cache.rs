@@ -79,6 +79,9 @@ pub struct ImageEntry {
     pub(super) revision: u64,
     pub(super) opaque: bool,
     pub(super) scaled_rows: RefCell<Option<ScaledRows>>,
+    /// Set for vector pictures that can be drawn in other sizes.
+    pub(super) drawing: Option<super::Drawing>,
+    pub(super) sizes: super::drawing::Sizes,
     /// LRU generation (higher = more recently used).
     generation: Cell<u64>,
 }
@@ -93,7 +96,7 @@ impl ImageEntry {
         }
         let revision = Self::next_revision();
         let opaque = pixels[..expected].iter().all(|p| p >> 24 == 255);
-        Some(Self { src, pixels, width, height, ratio_only: false, revision, opaque, scaled_rows: RefCell::new(None), generation: Cell::new(0) })
+        Some(Self { src, pixels, width, height, ratio_only: false, revision, opaque, scaled_rows: RefCell::new(None), drawing: None, sizes: Default::default(), generation: Cell::new(0) })
     }
 
     fn next_revision() -> u64 {
@@ -159,6 +162,8 @@ impl ImageCache {
             revision: ImageEntry::next_revision(),
             opaque: false,
             scaled_rows: RefCell::new(None),
+            drawing: None,
+            sizes: Default::default(),
             generation: Cell::new(0),
         }));
         cache
@@ -270,6 +275,17 @@ impl ImageCache {
         }
     }
 
+    /// Give a vector picture its document.
+    pub(crate) fn set_drawing(&mut self, src: &str, drawing: super::Drawing) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.src == src) {
+            entry.drawing = Some(drawing);
+        }
+    }
+
+    pub(crate) fn drawing(&self, src: &str) -> Option<super::Drawing> {
+        self.peek(src)?.drawing.clone()
+    }
+
     /// Drop an obsolete synthetic image when a DOM subtree is replaced.
     pub(crate) fn remove(&mut self, src: &str) {
         if let Some(index) = self.entries.iter().position(|e| e.src == src) {
@@ -294,6 +310,7 @@ impl ImageCache {
             }
             self.total_bytes -= entry.byte_size();
             entry.scaled_rows.get_mut().take();
+            entry.sizes = Default::default();
             entry.pixels = Vec::new();
         }
         before - self.total_bytes
@@ -320,6 +337,7 @@ impl ImageCache {
             self.total_bytes -= entry.byte_size();
             // clear() would retain the entire allocation for an empty image.
             entry.scaled_rows.get_mut().take();
+            entry.sizes = Default::default();
             entry.pixels = Vec::new();
         }
     }

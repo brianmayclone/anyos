@@ -100,6 +100,8 @@ fn materialize_decoded_image_alias(
     } else {
         tab.webview.add_image_and_get_layout_effect(src, pixels, width, height)
     };
+    let drawing = tab.webview.drawing(&source_src);
+    tab.webview.set_drawing(src, drawing);
     Some(needs_layout)
 }
 
@@ -2118,6 +2120,7 @@ pub(crate) fn decode_svg_no_relayout(data: &[u8], src: &str, tab_idx: usize) {
             } else {
                 tab.webview.add_image(src, pixels, w, h);
             }
+            tab.webview.set_drawing(src, libwebview::Drawing::new(&data, render_svg));
         }
     }
 }
@@ -2139,67 +2142,36 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
     });
     let (rw, rh) = cap_svg_raster_size(rw, rh);
 
-    let Some(pixel_count) = (rw as usize).checked_mul(rh as usize) else {
-        crate::surf_log!(
-            "[surf] svg pixel-count overflow: src={} {}x{} tab={}",
-            src,
-            rw,
-            rh,
-            tab_idx
-        );
-        return None;
-    };
-    let background = parse_svg_root_background(data).unwrap_or(0x00000000);
-    let supersample = svg_supersample_factor(rw, rh);
-    let (ok, pixels) = if supersample > 1 {
-        let hi_w = rw.saturating_mul(supersample);
-        let hi_h = rh.saturating_mul(supersample);
-        let Some(hi_count) = (hi_w as usize).checked_mul(hi_h as usize) else {
-            crate::surf_log!(
-                "[surf] svg supersample overflow: src={} {}x{} factor={} tab={}",
-                src,
-                rw,
-                rh,
-                supersample,
-                tab_idx
-            );
-            return None;
-        };
-        let mut hi_pixels = vec![0u32; hi_count];
-        let ok = libsvg_client::render_to_size(data, &mut hi_pixels, hi_w, hi_h, background);
-        let mut lo_pixels = vec![0u32; pixel_count];
-        if ok {
-            let scaled = libimage_client::scale_image(
-                &hi_pixels,
-                hi_w,
-                hi_h,
-                &mut lo_pixels,
-                rw,
-                rh,
-                libimage_client::MODE_SCALE,
-            );
-            (scaled, lo_pixels)
-        } else {
-            (false, lo_pixels)
-        }
-    } else {
-        let mut pixels = vec![0u32; pixel_count];
-        let ok = libsvg_client::render_to_size(data, &mut pixels, rw, rh, background);
-        (ok, pixels)
-    };
+    let pixels = render_svg(data, rw, rh);
     crate::surf_log!(
-        "[surf] svg decode: src={} bytes={} {}x{} aa={} intrinsic={} probed={} ok={} tab={}",
+        "[surf] svg decode: src={} bytes={} {}x{} intrinsic={} probed={} ok={} tab={}",
         src,
         data.len(),
         rw,
         rh,
-        supersample,
         intrinsic.is_some(),
         probed.is_some(),
-        ok,
+        pixels.is_some(),
         tab_idx
     );
-    ok.then_some((pixels, rw, rh))
+    Some((pixels?, rw, rh))
+}
+
+/// Draw an SVG document into this many pixels.
+fn render_svg(data: &[u8], rw: u32, rh: u32) -> Option<Vec<u32>> {
+    let pixel_count = (rw as usize).checked_mul(rh as usize)?;
+    let background = parse_svg_root_background(data).unwrap_or(0x00000000);
+    let supersample = svg_supersample_factor(rw, rh);
+    let mut pixels = vec![0u32; pixel_count];
+    if supersample <= 1 {
+        return libsvg_client::render_to_size(data, &mut pixels, rw, rh, background).then_some(pixels);
+    }
+    let hi_w = rw.saturating_mul(supersample);
+    let hi_h = rh.saturating_mul(supersample);
+    let mut hi_pixels = vec![0u32; (hi_w as usize).checked_mul(hi_h as usize)?];
+    let ok = libsvg_client::render_to_size(data, &mut hi_pixels, hi_w, hi_h, background)
+        && libimage_client::scale_image(&hi_pixels, hi_w, hi_h, &mut pixels, rw, rh, libimage_client::MODE_SCALE);
+    ok.then_some(pixels)
 }
 
 fn svg_supersample_factor(w: u32, h: u32) -> u32 {
@@ -2307,6 +2279,8 @@ pub(crate) struct DecodedRasterImage {
     pub suspicious_black_ppm: Option<u32>,
     /// The size is a choice of the decoder, only the ratio counts.
     pub ratio_only: bool,
+    /// The document of a vector picture.
+    pub drawing: Option<libwebview::Drawing>,
 }
 
 const MAX_DECODE_DIM: u32 = 2048;
@@ -2410,6 +2384,7 @@ pub(crate) fn decode_raster_to_image(
         format: info.format,
         suspicious_black_ppm,
         ratio_only: false,
+        drawing: None,
     })
 }
 
@@ -2432,38 +2407,7 @@ pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()>
     });
     let (rw, rh) = cap_svg_raster_size(rw, rh);
 
-    let pixel_count = (rw as usize).checked_mul(rh as usize).ok_or(())?;
-    let background = parse_svg_root_background(data).unwrap_or(0x00000000);
-    let supersample = svg_supersample_factor(rw, rh);
-    let (ok, pixels) = if supersample > 1 {
-        let hi_w = rw.saturating_mul(supersample);
-        let hi_h = rh.saturating_mul(supersample);
-        let hi_count = (hi_w as usize).checked_mul(hi_h as usize).ok_or(())?;
-        let mut hi_pixels = vec![0u32; hi_count];
-        let ok = libsvg_client::render_to_size(data, &mut hi_pixels, hi_w, hi_h, background);
-        let mut lo_pixels = vec![0u32; pixel_count];
-        if ok {
-            let scaled = libimage_client::scale_image(
-                &hi_pixels,
-                hi_w,
-                hi_h,
-                &mut lo_pixels,
-                rw,
-                rh,
-                libimage_client::MODE_SCALE,
-            );
-            (scaled, lo_pixels)
-        } else {
-            (false, lo_pixels)
-        }
-    } else {
-        let mut pixels = vec![0u32; pixel_count];
-        let ok = libsvg_client::render_to_size(data, &mut pixels, rw, rh, background);
-        (ok, pixels)
-    };
-    if !ok {
-        return Err(());
-    }
+    let pixels = render_svg(data, rw, rh).ok_or(())?;
     let suspicious_black_ppm = decoded_image_looks_suspiciously_black(&pixels);
     Ok(DecodedRasterImage {
         pixels,
@@ -2472,5 +2416,6 @@ pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()>
         format: libimage_client::FMT_UNKNOWN,
         suspicious_black_ppm,
         ratio_only,
+        drawing: libwebview::Drawing::new(data, render_svg),
     })
 }

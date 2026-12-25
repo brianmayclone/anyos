@@ -27,6 +27,7 @@ pub(crate) struct DecodedRaster {
     pub format: u32,
     pub suspicious_black_ppm: Option<u32>,
     pub ratio_only: bool,
+    pub drawing: Option<libwebview::Drawing>,
 }
 
 macro_rules! surf_net_log {
@@ -1358,6 +1359,7 @@ fn decode_image_in_worker(
             format: image.format,
             suspicious_black_ppm: image.suspicious_black_ppm,
             ratio_only: image.ratio_only,
+            drawing: image.drawing,
         }),
         Err(_) => None,
     }

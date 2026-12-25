@@ -3094,6 +3094,7 @@ fn handle_image_done(
             } else {
                 webview.add_image_and_get_layout_effect(&image_src, pixels_for_src, width, height)
             };
+            webview.set_drawing(&image_src, decoded_raster.drawing.clone());
             st.tabs[tab_index].webview.image_finished(&image_src);
         }
         if alias_count > 0 {
