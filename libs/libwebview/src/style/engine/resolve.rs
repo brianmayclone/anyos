@@ -1084,7 +1084,7 @@ fn apply_author_rules(
     let lines = phases & LINES != 0 || inline.iter().any(in_lines);
     let mut environment = custom_property_environment(dom, node.parent, ancestors_cp);
     if let Some(container) = active_containers.last() {
-        environment = mix(mix(environment as u64, container.inline_size as u64), container.block_size as u64) as usize;
+        environment = mix(mix(mix(1, environment as u64), container.inline_size as u64), container.block_size as u64) as usize;
     }
     let mut key = 0;
     if let Some((known, styles)) = &shared {

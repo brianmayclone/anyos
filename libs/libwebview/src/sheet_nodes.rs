@@ -60,7 +60,8 @@ impl SheetNodes {
             self.texts.remove(&id);
             return false;
         }
-        let print = children.iter().fold(marks[id], |print, &child| mix(print, marks[child]));
+        // Mixed from the start: two neighbouring numbers alone cancel out.
+        let print = children.iter().fold(mix(1, marks[id]), |print, &child| mix(print, marks[child]));
         self.texts.insert(id, print) == Some(print)
     }
 
@@ -115,6 +116,25 @@ mod tests {
     fn element(tag: Tag, attr: Option<&str>) -> NodeType {
         let attrs = attr.map(|name| Attr { name: name.into(), value: "open".into() });
         NodeType::Element { tag, attrs: attrs.into_iter().collect() }
+    }
+
+    #[test]
+    fn a_new_text_is_noticed_whatever_the_marks_are() {
+        for (old, new) in (0..64u64).flat_map(|old| (0..64u64).map(move |new| (old, new))) {
+            if old == new {
+                continue;
+            }
+            let (mut dom, mut known) = (Dom::new(), SheetNodes::default());
+            let style = dom.add_node(element(Tag::Style, None), None);
+            let text = dom.add_node(NodeType::Text("a{}".into()), Some(style));
+            dom.nodes.set_mark(style, old);
+            dom.nodes.set_mark(text, old + 1);
+            assert!(!known.keeps_text(&dom, style, true));
+            assert!(known.keeps_text(&dom, style, true));
+            dom.nodes.set_mark(style, new);
+            dom.nodes.set_mark(text, new + 1);
+            assert!(!known.keeps_text(&dom, style, true), "{old} {new}");
+        }
     }
 
     #[test]
