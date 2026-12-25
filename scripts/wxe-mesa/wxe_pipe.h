@@ -71,6 +71,9 @@ static int xfer(bool sending, void *buf, int size)
 }
 static int virgl_block_write(int fd, void *buf, int size) { return xfer(true, buf, size); }
 
+void wxe_output_wait(void);
+void wxe_output_start(void (*show)(void *), void *frame);
+
 // Presentation reads its pixels on a second thread while the renderer
 // already sends the next frame. At most one frame is under way. Replies
 // arrive in request order, so every other reader waits for that frame.

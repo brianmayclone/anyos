@@ -160,20 +160,32 @@ subset. The tables below describe the intended extended API.
 
 ## Win64 OpenGL and WGL
 
-An application can load its own Win64 OpenGL provider. GDI forwards pixel
-format selection and buffer swaps to the loaded `opengl32.dll`. The WXE
-window host presents the resulting DIB surface on a successful swap.
-WXE does not install a provider or search the working directory on behalf
-of GDI.
+The image contains an OpenGL library for 64-bit programs: Mesa 25.0.7 under
+the MIT license, built from source by
+[stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). It draws on the
+graphics card through VirGL, or on the processor (`softpipe`, slow) when the
+guest has none. `/System/share/wxe` holds `opengl32.dll` and
+`wxe_gallium_wgl.dll`. `C:\Windows\System32` has links to them that every start
+of a program checks. A library in the folder of a program comes first, and a
+file that someone else put into `System32` stays.
+
+The first build of the image needs the x86-64 packages listed for
+[Direct3D 11](directx.md). The result is kept in `~/.cache/anyos/wxe-opengl`.
+Without the tools CMake prints a warning and leaves the library out, as
+`-DANYOS_WXE_OPENGL=OFF` does. 32-bit programs have no OpenGL library yet.
+
+GDI forwards pixel format selection and buffer swaps to the loaded
+`opengl32.dll`. The WXE window host presents the resulting DIB surface on a
+successful swap.
 
 ### Native VirGL
 
-Build the optional [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
+To work on the library itself, build the [Mesa WGL provider](../../scripts/wxe-mesa/build.sh) on
 a Linux host with Meson, Ninja, MinGW-w64 x86-64 POSIX GCC and G++, Python
 Mako, Bison, Flex, m4, curl, tar, xz and patch. The script downloads the
 pinned Mesa 25.0.7 source archive, verifies its SHA-256 digest and builds
 the two DLLs in a private directory. Use a new directory when changing the
-patch. No third-party binaries are part of the system image.
+patch.
 
 ```sh
 bash scripts/wxe-mesa/build.sh build/wxe-mesa
@@ -293,7 +305,8 @@ Run it in the guest with `wxe run /path/to/wgl.exe`. The probe clears a
 window to blue and verifies both GL readback and the displayed GDI pixel.
 It also checks decorated creation, resizing, screen coordinates and the
 transition between an overlapped window and a monitor-sized popup.
-Success returns 0.
+Success returns 0. Without a graphics card the variant with OpenGL 4.3 exits
+with 34, since the software renderer ends at 3.3.
 
 The Windows release of 0 A.D. 0.28.0 ran in desktop fullscreen on a
 1600×1200 display. Use the complete installed game and substitute its

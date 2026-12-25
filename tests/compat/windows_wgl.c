@@ -23,11 +23,15 @@ API int GetWindowLongW(H, int);
 API int GetSystemMetrics(int);
 API int ClientToScreen(H, int *);
 API int ScreenToClient(H, int *);
-API int GetMessageW(void *, H, U, U);
 API H GetDC(H);
 API int ReleaseDC(H, H);
 
+API void Sleep(U);
+API int PeekMessageW(void *, H, U, U, U);
+API H DispatchMessageW(const void *);
+static volatile U last_size; // of the latest WM_SIZE
 static H __stdcall proc(H hwnd, U message, H w, H l) {
+    if (message == 5) last_size = (U)l;
     return message == 0x81 ? 1 : DefWindowProcW(hwnd, message, w, l);
 }
 API H LoadLibraryA(const char *);
@@ -39,7 +43,6 @@ API int SetPixelFormat(H, int, const void *);
 API int GetPixelFormat(H);
 API int SwapBuffers(H);
 API U GetPixel(H, int, int);
-API void Sleep(U);
 API void OutputDebugStringA(const char *);
 int _fltused;
 
@@ -54,11 +57,11 @@ static void check_size(H h, int *frame, int width, int height) {
     if (!ClientToScreen(h, p) || p[0] != 56 - frame[0] || p[1] != 69 - frame[1] ||
         !ScreenToClient(h, p) || p[0] != 6 || p[1] != 9)
         ExitProcess(17);
+    const U size = (U)width | (U)height << 16;
     H msg[8];
-    do {
-        if (GetMessageW(msg, h, 0, 0) <= 0) ExitProcess(18);
-    } while ((U)msg[1] != 5); // WM_SIZE
-    if ((U)msg[3] != ((U)width | (U)height << 16)) ExitProcess(19);
+    for (int i = 0; i < 200 && last_size != size; ++i, Sleep(10))
+        while (PeekMessageW(msg, 0, 0, 0, 1)) DispatchMessageW(msg);
+    if (last_size != size) ExitProcess(19);
 }
 
 #ifdef TEST_CORE43

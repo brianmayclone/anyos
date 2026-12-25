@@ -1,4 +1,4 @@
-//! Direct3D providers (scripts/wxe-mesa) on drive C. They are optional: a
+//! Direct3D and OpenGL providers (scripts/wxe-mesa) on drive C. They are optional: a
 //! program must start without them, and WXE then draws with its own code.
 //!
 //! Drive C holds links to the files of the system, not copies. A provider is
@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 2] = [
+const PROVIDERS: [Provider; 3] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -25,6 +25,16 @@ const PROVIDERS: [Provider; 2] = [
         files: &[
             ("/System/share/wxe/d3d11.dll", "Windows/System32/wxe-d3d11.dll"),
             ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
+        ],
+    },
+    // Programs import OpenGL themselves, so it has its usual name. A library in
+    // the folder of a program comes first.
+    Provider {
+        name: "OpenGL",
+        id: "/System/share/wxe/opengl.id",
+        files: &[
+            ("/System/share/wxe/opengl32.dll", "Windows/System32/opengl32.dll"),
+            ("/System/share/wxe/wxe_gallium_wgl.dll", "Windows/System32/wxe_gallium_wgl.dll"),
         ],
     },
 ];
@@ -45,6 +55,11 @@ impl Provider {
     fn install(&self, config: &WxeConfig) -> Result<(), String> {
         let guest = |file: &str| join(&config.drive_c, file);
         let missing = self.files.iter().find(|(from, _)| !path_exists(from));
+        let ours = |from: &str, to: &str| to.contains("/wxe-") || leads_to(to, from);
+        // Someone's own library has the same name. Leave it alone.
+        if self.files.iter().map(|(from, to)| (from, guest(to))).any(|(from, to)| occupied(&to) && !ours(from, &to)) {
+            return Ok(());
+        }
         let remove = || {
             for (_, to) in self.files {
                 let to = guest(to);

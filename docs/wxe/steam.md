@@ -49,9 +49,9 @@ Unsupported or unavailable revocation data must fail verification.
 ## Sign-in window
 
 On 25 December 2026 the 64-bit client 1797911173 showed its complete sign-in
-window without a graphics card. Its pages run in a sandbox. The test disk had
-the OpenGL library of `scripts/wxe-mesa/build.sh` in `System32`, since
-`steamwebhelper.exe` does not start without `opengl32.dll`.
+window without a graphics card. Its pages run in a sandbox. `steamwebhelper.exe`
+does not start without `opengl32.dll`, which is part of the image as described
+in [OpenGL](ui.md#win64-opengl-and-wgl).
 
 When the window is missing, look at the logs in `Program Files/Steam/logs`:
 
