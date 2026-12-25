@@ -2,8 +2,8 @@
  *
  * The graphics service of anyOS, see docs/graphics-api.md. It keeps workers
  * ready. A worker runs the Vulkan driver of the card, or the one for the
- * processor, for one instance of one program and ends with it. The kernel
- * brings the jobs. Commands come through memory that is shared with the
+ * processor, for one instance of one program. The kernel brings the jobs and
+ * ends the worker with the instance. Commands come through memory that is shared with the
  * program, virglrenderer's Venus part reads them there and calls the driver.
  *
  * Contents of that memory come from programs and are not trusted. Venus checks
@@ -43,7 +43,7 @@
 enum { VENUS = 4 }; /* the number of this command format in virtio */
 enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, JOIN = 3, CAPS_BYTES = 256 };
 enum { SPARE = 2, NOBODY = 65534, JOB_SECONDS = 10 };
-enum { OPEN = 1, CLOSE = 2, MEMORY = 3, CONTROL = 4 };
+enum { OPEN = 1, MEMORY = 3, CONTROL = 4 };
 struct job {
    uint32_t id, op, instance, resource;
    uint64_t bytes, memory;
@@ -75,9 +75,6 @@ static bool work(struct job *job, int *fd)
    switch (job->op) {
    case OPEN:
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
-   case CLOSE:
-      /* Ends threads that hang in a shader, too, and returns all memory. */
-      _exit(0);
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
    case MEMORY: {

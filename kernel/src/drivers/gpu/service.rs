@@ -2,7 +2,8 @@
 //!
 //! A system process, the graphics service, keeps workers ready. Each worker is
 //! a process that runs the card's Vulkan driver, or the one for the processor,
-//! for one instance of one program and ends with it. Programs hand in jobs here
+//! for one instance of one program. The kernel ends it with that instance,
+//! without asking, so nothing a program does there outlasts it. Programs hand in jobs here
 //! and wait. The worker collects them, does the work and answers, for memory
 //! with a descriptor whose pages the program then sees as well. Commands
 //! themselves never pass through: program and worker exchange them in that
@@ -38,7 +39,6 @@ const PATIENCE_MS: u32 = 5000;
 #[repr(u32)]
 pub enum Op {
     Open = 1,
-    Close = 2,
     /// `bytes` of memory, for the Vulkan object `memory` or, if zero, for commands.
     Memory = 3,
     Control = 4,
@@ -90,6 +90,8 @@ struct Client {
 }
 struct Worker {
     owner: u64,
+    /// Its first thread.
+    tid: u32,
     /// Zero until it takes the first job of an instance, then fixed.
     instance: u32,
     /// The thread that waits for a job.
@@ -136,6 +138,13 @@ impl Service {
     fn works(&self, instance: u32) -> bool {
         self.workers.iter().any(|w| w.instance == instance)
     }
+    /// From now on the worker of this instance gets and answers nothing. The
+    /// caller ends the process returned once it has let go of the lock.
+    fn dismiss(&mut self, instance: u32) -> Option<u32> {
+        self.queue.retain(|j| j.instance != instance);
+        let i = self.workers.iter().position(|w| w.instance == instance)?;
+        Some(self.workers.swap_remove(i).tid)
+    }
     fn client(&mut self, owner: u64) -> Option<&mut Client> {
         self.clients.iter_mut().find(|c| c.owner == owner)
     }
@@ -146,6 +155,12 @@ impl Service {
 fn wake(threads: impl IntoIterator<Item = u32>) {
     for tid in threads {
         scheduler::wake_thread(tid);
+    }
+}
+
+fn end(workers: impl IntoIterator<Item = u32>) {
+    for tid in workers {
+        scheduler::kill_linux_process(tid);
     }
 }
 
@@ -221,7 +236,7 @@ pub fn open() -> Option<u32> {
 /// Needs no answer.
 pub fn close(instance: u32) -> bool {
     let Some(owner) = space() else { return false };
-    let idle = {
+    let worker = {
         let mut guard = SERVICE.lock();
         let Some(service) = guard.as_mut().filter(|s| s.clients.iter().any(|c| c.owner == owner)) else { return false };
         if !service.owns(owner, instance) {
@@ -230,9 +245,9 @@ pub fn close(instance: u32) -> bool {
         if let Some(client) = service.client(owner) {
             client.instances.retain(|&i| i != instance);
         }
-        service.works(instance).then(|| service.add(job(Op::Close, instance))).flatten()
+        service.dismiss(instance)
     };
-    wake(idle);
+    end(worker);
     true
 }
 
@@ -299,7 +314,7 @@ pub fn join() -> bool {
     if spare >= SPARE || service.workers.len() >= CLIENTS * INSTANCES || service.workers.iter().any(|w| w.owner == owner) {
         return false;
     }
-    service.workers.push(Worker { owner, instance: 0, idle: None });
+    service.workers.push(Worker { owner, tid: scheduler::current_tid(), instance: 0, idle: None });
     drop(guard);
     super::register_3d_owner(owner);
     true
@@ -362,8 +377,8 @@ pub(super) fn release(owner: u64) {
         drop(guard);
         crate::serial_println!("[WARN] Graphics service: ended, Vulkan is unavailable");
         if let Some(service) = ended {
-            let idle = service.workers.iter().filter_map(|w| w.idle);
-            wake(service.waiting.iter().map(|w| w.tid).chain(idle));
+            wake(service.waiting.iter().map(|w| w.tid));
+            end(service.workers.iter().map(|w| w.tid));
         }
         return;
     }
@@ -384,12 +399,8 @@ pub(super) fn release(owner: u64) {
         return;
     }
     let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { return };
-    let mut idle = Vec::new();
-    for instance in service.clients.swap_remove(i).instances {
-        if service.works(instance) {
-            idle.extend(service.add(job(Op::Close, instance)));
-        }
-    }
+    let instances = service.clients.swap_remove(i).instances;
+    let workers: Vec<u32> = instances.iter().filter_map(|&i| service.dismiss(i)).collect();
     drop(guard);
-    wake(idle);
+    end(workers);
 }

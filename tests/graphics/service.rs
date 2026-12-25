@@ -51,6 +51,10 @@ mod task {
         pub fn current_thread_page_directory() -> Option<Pd> { Some(Pd(crate::SPACE.get())) }
         pub fn current_tid() -> u32 { crate::SPACE.get() as u32 }
         pub fn wake_thread(_: u32) {}
+        pub fn kill_linux_process(tid: u32) -> bool {
+            crate::KILLED.lock().unwrap().push(tid);
+            true
+        }
         pub fn user_retirement_requested() -> bool { false }
         pub fn prepare_to_block_until(_: u32) {}
         pub fn arm_signal_sleep(_: Option<u32>) -> bool { false }
@@ -59,6 +63,8 @@ mod task {
 }
 
 const BOSS: u64 = 1;
+/// Processes that the broker has ended, in this order.
+static KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 /// Run `f` as the process `space`. It ends afterwards, like a program does.
 fn process<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> thread::JoinHandle<T> {
@@ -78,6 +84,7 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = TURN.lock().unwrap_or_else(|e| e.into_inner());
     service::release(BOSS);
+    KILLED.lock().unwrap().clear();
     assert!(as_process(BOSS, || service::register([7; 256])));
     guard
 }
@@ -96,11 +103,7 @@ fn worker(space: u64) -> (thread::JoinHandle<()>, mpsc::Receiver<(u32, u32)>) {
             let _ = tell.send((op(&job), instance(&job)));
             let memory = (op(&job) == Op::Memory as u32).then_some(Memory::Device(drivers::module::device::Held));
             service::answer(id(&job), true, memory);
-            if op(&job) == Op::Close as u32 {
-                break;
-            }
         }
-        service::release(space);
     });
     (thread, seen)
 }
@@ -122,13 +125,17 @@ fn every_program_has_a_worker_of_its_own() {
     assert!(as_process(101, || service::memory(a, 4096, 0)).is_none());
     assert!(!as_process(101, || service::close(a)));
     assert!(as_process(100, || service::close(a)));
+    assert_eq!(KILLED.lock().unwrap().len(), 1);
     service::release(101); // ends without closing
+    let mut killed = KILLED.lock().unwrap().clone();
+    killed.sort();
+    assert_eq!(killed, [10, 11], "each worker ends with its program");
     one.join().unwrap();
     two.join().unwrap();
     let mut seen = [seen_one, seen_two].map(|s| s.iter().collect::<Vec<_>>());
     seen.sort_by_key(|s| s[0].1);
     for (jobs, own) in seen.iter().zip([a, b]) {
-        assert_eq!(jobs.len(), 52);
+        assert_eq!(jobs.len(), 51);
         assert!(jobs.iter().all(|&(_, instance)| instance == own));
     }
 }
@@ -146,9 +153,17 @@ fn nobody_else_can_answer() {
     }
     assert!(as_process(10, || service::answer(id(&job), true, None)));
     assert!(!as_process(10, || service::answer(id(&job), true, None)), "only once");
-    assert!(opened.join().unwrap().is_some());
+    let instance = opened.join().unwrap().unwrap();
+
+    // Once the program has closed, a worker that goes on gets nothing any more.
+    let waits = process(100, move || service::control(instance, &[190]));
+    let job = as_process(10, service::next).unwrap();
+    assert!(as_process(100, || service::close(instance)));
+    assert_eq!(*KILLED.lock().unwrap(), [10]);
+    assert!(!as_process(10, || service::answer(id(&job), true, None)));
+    assert!(as_process(10, service::next).is_none() && !as_process(10, service::is_worker));
+    assert!(!waits.join().unwrap());
     service::release(10);
-    service::release(11);
     service::release(100);
 }
 
@@ -202,4 +217,5 @@ fn limits_and_a_lost_service() {
     assert!(waits.join().unwrap().is_none());
     assert!(service::caps().is_none());
     assert!(!as_process(11, service::is_worker));
+    assert_eq!(*KILLED.lock().unwrap(), [10, 11, 12, 13]);
 }

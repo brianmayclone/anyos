@@ -50,7 +50,7 @@ programs do not notice a difference between a VM and a real card.
 A driver is large and compiles shaders that come from programs, so it may have
 errors that a program can use. The service therefore does not run the driver
 itself. It keeps two workers ready. A worker is a Linux process that serves one
-instance of one program and ends with it.
+instance of one program.
 
 * The [kernel](../kernel/src/drivers/gpu/service.rs) gives a worker only the
   jobs of its instance and accepts answers from nobody else.
@@ -58,11 +58,16 @@ instance of one program and ends with it.
   every system call that opens files, reaches the network or starts processes.
   It tries four of them and refuses to work if one succeeds.
 * It keeps its memory, its threads and the descriptors that are open already.
+* When the program closes Vulkan or ends, the kernel ends the worker. It does
+  not ask, so an endless shader or a taken over worker cannot stay behind, and
+  all its memory returns.
 * If a worker crashes or hangs, only its program loses the graphics. After ten
   seconds in one job a worker is ended.
 
-Only a system process may be the service or bring in workers. What is still
-missing: a limit for the memory and processor time of a worker. A driver for a
+Only a system process may be the service or bring in workers. A worker may use
+as much memory and processor time as its program could use itself. anyOS has no
+such limit for programs, and one only for workers would not protect anything. A
+driver for a
 real card also needs calls to that card, which the list does not allow yet.
 
 ## Kernel calls
