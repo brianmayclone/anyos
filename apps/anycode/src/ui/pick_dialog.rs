@@ -7,6 +7,9 @@ use ui::Widget;
 
 const WIDTH: u32 = 520;
 const HEIGHT: u32 = 420;
+const ROW: u32 = 28;
+/// So few rows are seen at a glance and need no search.
+const FEW: usize = 6;
 
 pub struct Row {
     pub label: String,
@@ -25,7 +28,9 @@ struct State {
 /// `done` is called once, with None when nothing was chosen.
 pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<usize>>) + 'static) {
     let tc = ui::theme::colors();
-    let win = ui::Window::new(title, -1, -1, WIDTH, HEIGHT);
+    let few = rows.len() <= FEW;
+    let (width, height, top) = if few { (380, rows.len() as u32 * ROW + 90, 14) } else { (WIDTH, HEIGHT, 62) };
+    let win = ui::Window::new(title, -1, -1, width, height);
     win.set_modal(&crate::app().main_window());
     let id = win.id();
     let content = ui::View::new();
@@ -35,28 +40,29 @@ pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<us
 
     let field = ui::SearchField::new();
     field.set_position(20, 18);
-    field.set_size(WIDTH - 40, 32);
+    field.set_size(width - 40, 32);
+    field.set_visible(!few);
     field.set_placeholder(t("Search..."));
     content.add(&field);
-    let list = ui::TreeView::new(WIDTH - 40, HEIGHT - 134);
-    list.set_position(20, 62);
+    let list = ui::TreeView::new(width - 40, height - 72 - top as u32);
+    list.set_position(20, top);
     list.set_indent_width(0);
-    list.set_row_height(28);
+    list.set_row_height(ROW);
     content.add(&list);
     let button = |text: &str, x, color| {
         let button = ui::Button::new(text);
-        button.set_position(x, HEIGHT as i32 - 52);
+        button.set_position(x, height as i32 - 52);
         button.set_size(98, 32);
         button.set_color(color);
         content.add(&button);
         button
     };
-    let cancel = button(t("Cancel"), WIDTH as i32 - 20 - 98 - 10 - 98, tc.control_bg);
-    let ok = button(t(if many { "OK" } else { "Choose" }), WIDTH as i32 - 20 - 98, tc.accent);
+    let cancel = button(t("Cancel"), width as i32 - 20 - 98 - 10 - 98, tc.control_bg);
+    let ok = button(t(if many { "OK" } else { "Choose" }), width as i32 - 20 - 98, tc.accent);
 
     let state = Rc::new(RefCell::new(State { rows, shown: Vec::new(), many, answered: false }));
     let tree = list.id();
-    fill(&state, tree, "");
+    fill(&state, tree, "", width - 90);
 
     let done = Rc::new(done);
     let finish = {
@@ -91,7 +97,7 @@ pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<us
     field.on_text_changed(move |e| {
         let mut buf = [0u8; 256];
         let n = ui::Control::from_id(e.id).get_text(&mut buf) as usize;
-        fill(&filter, tree, core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or(""));
+        fill(&filter, tree, core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or(""), width - 90);
     });
     let accept = {
         let finish = finish.clone();
@@ -119,12 +125,24 @@ pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<us
     let run = refuse.clone();
     cancel.on_click(move |_| run());
     win.on_close(move |_| finish(false));
+    let rows_shown = state.clone();
     win.on_key_down(move |e| {
         if e.keycode == ui::KEY_ESCAPE {
             refuse();
         }
+        // The keys go to the search, the arrows to the list.
+        let list = ui::TreeView::from_id(tree);
+        if matches!(e.keycode, ui::KEY_UP | ui::KEY_DOWN) && !list.has_focus() {
+            let last = rows_shown.borrow().shown.len().saturating_sub(1) as u32;
+            let at = list.selected();
+            list.set_selected(if e.keycode == ui::KEY_DOWN { at.saturating_add(1).min(last) } else { at.saturating_sub(1).min(last) });
+        }
     });
-    field.focus();
+    if few {
+        list.focus();
+    } else {
+        field.focus();
+    }
 }
 
 fn mark(tree: &ui::TreeView, node: u32, picked: bool) {
@@ -135,7 +153,7 @@ fn mark(tree: &ui::TreeView, node: u32, picked: bool) {
     }
 }
 
-fn fill(state: &RefCell<State>, tree: u32, words: &str) {
+fn fill(state: &RefCell<State>, tree: u32, words: &str, width: u32) {
     let mut s = state.borrow_mut();
     let tree = ui::TreeView::from_id(tree);
     let words = words.trim().to_lowercase();
@@ -152,7 +170,7 @@ fn fill(state: &RefCell<State>, tree: u32, words: &str) {
             true => row.label.clone(),
             false => format!("{}   {}", row.label, row.detail),
         };
-        let node = tree.add_root(&super::notice::fitted(&text, WIDTH - 90, 13));
+        let node = tree.add_root(&super::notice::fitted(&text, width, 13));
         if s.many {
             mark(&tree, node, row.picked);
         }

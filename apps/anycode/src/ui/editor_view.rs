@@ -101,6 +101,7 @@ pub struct EditorView {
     pub find_bar: ui::FindBar,
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
+    line_history: ui::Label,
     design: ui::PlainButton,
     back: ui::PlainButton,
     forward: ui::PlainButton,
@@ -141,6 +142,16 @@ impl EditorView {
         design.set_visible(false);
         design.on_click(|_| crate::logic::commands::design_current_file());
         breadcrumb_bar.add(&design);
+
+        let line_history = ui::Label::new("");
+        line_history.set_dock(ui::DOCK_RIGHT);
+        line_history.set_margin(8, 7, 12, 7);
+        line_history.set_font_size(12);
+        line_history.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        line_history.set_text_color(tc.text_secondary);
+        line_history.set_visible(false);
+        line_history.on_click(|_| crate::logic::line_history::open_commit());
+        breadcrumb_bar.add(&line_history);
 
         // Back stands left of Forward, as in the Finder.
         let way = |icon, tooltip: &str, margin, back| {
@@ -212,6 +223,7 @@ impl EditorView {
             find_bar,
             breadcrumb_bar,
             breadcrumb_label,
+            line_history,
             design,
             back,
             forward,
@@ -422,6 +434,24 @@ impl EditorView {
     pub fn set_ways(&self, back: bool, forward: bool) {
         self.back.set_enabled(back);
         self.forward.set_enabled(forward);
+    }
+
+    /// Says who changed the line, with more in the tooltip. In a narrow editor
+    /// the path is more important.
+    pub fn show_line_history(&self, texts: Option<(&str, &str)>, new: bool) {
+        let width = self.panel.get_size().0;
+        let texts = texts.filter(|_| width >= 520);
+        self.line_history.set_visible(texts.is_some());
+        if let Some((text, tooltip)) = texts {
+            let most = (width / 2).min(560).min(ui::measure_text(text, 0, 12).0 + 6);
+            if self.line_history.get_size().0 != most {
+                self.line_history.set_size(most, 15);
+            }
+            if new {
+                self.line_history.set_text(text);
+                self.line_history.set_tooltip(tooltip);
+            }
+        }
     }
 
     /// Makes this the editor beside. The ways back and forward are those of

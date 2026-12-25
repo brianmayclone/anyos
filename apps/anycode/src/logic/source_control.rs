@@ -226,10 +226,131 @@ pub fn not_switched(output: &str) {
     s.output.clear();
     s.output.show_output();
     if output.contains("would be overwritten") {
-        s.output.append_line(t("These changes would be lost on the other branch. Commit or discard them first."));
+        s.output.append_line(t("These changes would be lost on the other branch. Commit them or set them aside first."));
     }
     s.output.append(&git::readable(output));
     s.output.append_line(t("Git could not do this."));
+}
+
+// ── The last commit, and changes for later ─────────────────────
+
+/// What is needed less often.
+pub fn more() {
+    if !git::handles_files(&app().git_state.root) {
+        return app().status.set_analysis_status(t("Open a project with a repository in the Linux environment"));
+    }
+    let actions: [(&str, fn()); 3] =
+        [("Change Last Commit...", ask_last_commit), ("Set Changes Aside", set_aside), ("Bring Changes Back...", ask_aside)];
+    let rows = actions.iter().map(|a| Row { label: t(a.0).into(), detail: String::new(), picked: false }).collect();
+    crate::ui::pick_dialog::show(t("Git"), rows, false, move |chosen| {
+        if let Some(action) = chosen.and_then(|c| actions.get(*c.first()?)) {
+            (action.1)();
+        }
+    });
+}
+
+pub fn ask_last_commit() {
+    crate::when_git_is_free(|| {
+        // Nothing for a commit that another repository has as well.
+        if !crate::run_git(GitOp::LastCommit, "log -1 --format=%B HEAD --not --remotes") {
+            failed();
+        }
+    });
+}
+
+/// Git has named the message of the last commit.
+pub fn change_commit(output: &str, bad: bool) {
+    let say = |text| app().status.set_analysis_status(text);
+    if bad {
+        return say(t("There is no commit yet"));
+    }
+    let message = output.trim();
+    if message.is_empty() {
+        return say(t("The last commit is already published"));
+    }
+    let (first, rest) = message.split_once('\n').unwrap_or((message, ""));
+    let rest = String::from(rest);
+    let text = crate::ui::input_dialog::Text {
+        title: t("Change Last Commit"),
+        label: t("Message. Staged changes are added to the commit."),
+        value: first,
+        accept: t("Change"),
+    };
+    crate::ui::input_dialog::show(text, move |typed| {
+        if typed.trim().is_empty() {
+            return app().status.set_analysis_status(t("Describe the change first"));
+        }
+        app().git_argument = format!("{}\n{rest}", typed.trim());
+        crate::when_git_is_free(amend);
+    });
+}
+
+pub fn amend() {
+    let s = app();
+    let process = GitProcess::amend(&s.config.git_path, &s.git_state.root, &s.git_argument);
+    if !crate::start_git(GitOp::Amend, process) {
+        failed();
+    }
+}
+
+/// Puts all changes away. The files are as in the last commit then.
+pub fn set_aside() {
+    if commands::save_project_files() {
+        crate::when_git_is_free(set_aside_now);
+    }
+}
+
+pub fn set_aside_now() {
+    if !crate::run_git(GitOp::SetAside, "stash push --include-untracked") {
+        failed();
+    }
+}
+
+pub fn was_set_aside(output: &str) {
+    app().status.set_analysis_status(if output.contains("No local changes") {
+        t("There are no changes to set aside")
+    } else {
+        t("Set aside")
+    });
+}
+
+pub fn ask_aside() {
+    crate::when_git_is_free(|| {
+        if !crate::run_git(GitOp::Aside, "stash list --format=%gd%x09%ct%x09%gs") {
+            failed();
+        }
+    });
+}
+
+/// Git has listed what was set aside.
+pub fn choose_aside(output: &str, bad: bool) {
+    if bad {
+        return failed();
+    }
+    let list = super::blame::set_aside(output);
+    if list.is_empty() {
+        return app().status.set_analysis_status(t("No changes were set aside"));
+    }
+    let rows = list
+        .iter()
+        .map(|(_, label, seconds)| {
+            let time = anyos_std::timezone::local(*seconds);
+            Row { label: label.clone(), detail: anyos_std::i18n::date_time(&time), picked: false }
+        })
+        .collect();
+    crate::ui::pick_dialog::show(t("Bring Changes Back"), rows, false, move |chosen| {
+        let Some((id, ..)) = chosen.and_then(|c| list.get(*c.first()?)) else { return };
+        if !commands::save_project_files() {
+            return;
+        }
+        app().git_argument = format!("stash pop {id}");
+        crate::when_git_is_free(|| {
+            let command = core::mem::take(&mut app().git_argument);
+            if !crate::run_git(GitOp::BringBack, &command) {
+                failed();
+            }
+        });
+    });
 }
 
 // ── Files changed by others ────────────────────────────────────

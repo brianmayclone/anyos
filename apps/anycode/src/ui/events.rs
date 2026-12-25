@@ -917,6 +917,7 @@ pub fn wire_git_panel() {
     });
     panel.btn_refresh.on_click(|_| crate::when_git_is_free(crate::trigger_git_refresh));
     panel.btn_branch.on_click(|_| source_control::branches());
+    panel.btn_more.on_click(|_| source_control::more());
     panel.btn_compare.on_click(|_| source_control::compare());
     panel.btn_stage.on_click(|_| source_control::stage());
     panel.btn_discard.on_click(|_| source_control::discard());
@@ -975,7 +976,12 @@ fn exchange(op: git::GitOp, command: &str) {
 /// Git needs a name for a commit, also for that of a merge. It is asked for
 /// once, then the command runs again.
 pub fn ask_for_author(op: git::GitOp) {
-    let again: fn() = if op == git::GitOp::Pull { pull } else { commit };
+    let again: fn() = match op {
+        git::GitOp::Pull => pull,
+        git::GitOp::Amend => crate::logic::source_control::amend,
+        git::GitOp::SetAside => crate::logic::source_control::set_aside_now,
+        _ => commit,
+    };
     let s = app();
     let (name, email) = (s.config.git_name.clone(), s.config.git_email.clone());
     if !name.is_empty() && !email.is_empty() && git::set_author(&s.git_state.root, &name, &email) {
@@ -1300,6 +1306,10 @@ fn execute_palette_command(cmd_id: u32) {
         248 => commands::add_carets(CaretCommand::Below),
         249 => commands::add_carets(CaretCommand::Next),
         250 => commands::add_carets(CaretCommand::All),
+        251 => crate::logic::line_history::open_commit(),
+        252 => crate::logic::source_control::ask_last_commit(),
+        253 => crate::logic::source_control::set_aside(),
+        254 => crate::logic::source_control::ask_aside(),
         241 => commands::edit_lines(LineCommand::Comment),
         242 => commands::edit_lines(LineCommand::Up),
         243 => commands::edit_lines(LineCommand::Down),
@@ -1390,6 +1400,7 @@ pub fn wire_timers() {
             let (row, col) = side_editor::active_text().map_or((0, 0), |e| e.cursor());
             s.status.set_cursor(row, col);
             commands::note_place();
+            crate::logic::line_history::follow();
         }
     });
 

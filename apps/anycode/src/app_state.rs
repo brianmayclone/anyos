@@ -79,6 +79,9 @@ pub struct AppState {
     pub git_pulled: bool,
     /// The command that leads to the branch the user has chosen.
     pub git_switch: anyos_std::String,
+    /// What the next Git command is about.
+    pub git_argument: anyos_std::String,
+    pub line_history: crate::logic::line_history::Known,
     pub git_comparison: Option<crate::logic::source_control::Comparison>,
     /// The view shown beside the editor.
     pub sidebar_view: u32,

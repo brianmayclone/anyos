@@ -87,6 +87,18 @@ pub enum GitOp {
     Branches,
     /// Goes to another branch.
     Switch,
+    /// Who changed which line of a file.
+    Blame,
+    /// One commit with its changes.
+    Show,
+    /// The message of the last commit, to change it.
+    LastCommit,
+    Amend,
+    /// Puts all changes away for later.
+    SetAside,
+    /// Lists what was set aside.
+    Aside,
+    BringBack,
 }
 
 /// A running git command with pipe output capture.
@@ -191,6 +203,16 @@ impl GitProcess {
             return Self::run(git_path, root, &format!("commit -q -F {FILE}"));
         }
         Self::run(git_path, root, &format!("commit -m \"{}\"", message.replace('"', "'")))
+    }
+
+    /// Adds what is staged to the last commit and gives it this message.
+    pub fn amend(git_path: &str, root: &str, message: &str) -> Option<Self> {
+        const FILE: &str = ".git/ANYCODE_MESSAGE";
+        if !handles_files(root) {
+            return None;
+        }
+        anyos_std::fs::write_bytes(&path::join(root, FILE), message.as_bytes()).ok()?;
+        Self::run(git_path, root, &format!("commit -q --amend -F {FILE}"))
     }
 
     /// Spawn a git command with stdout piped.

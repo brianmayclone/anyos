@@ -30,6 +30,7 @@ pub struct GitPanel {
     pub btn_pull: ui::PlainButton,
     pub btn_refresh: ui::PlainButton,
     pub btn_branch: ui::PlainButton,
+    pub btn_more: ui::PlainButton,
     pub tree: ui::TreeView,
     pub timeline_tree: ui::TreeView,
     /// The files of the tree, None for other rows.
@@ -60,7 +61,8 @@ impl GitPanel {
         let btn_push = icon_button("arrow-bar-to-up", tc.text, t("Push"));
         let btn_pull = icon_button("arrow-bar-to-down", tc.text, t("Pull"));
         let btn_branch = icon_button("git-branch", tc.text, t("Switch or Create Branch..."));
-        for button in [&btn_refresh, &btn_push, &btn_pull, &btn_branch] {
+        let btn_more = icon_button("dots", tc.text, t("More"));
+        for button in [&btn_more, &btn_refresh, &btn_push, &btn_pull, &btn_branch] {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_margin(0, 3, 4, 3);
             repo_bar.add(button);
@@ -193,6 +195,7 @@ impl GitPanel {
             btn_pull,
             btn_refresh,
             btn_branch,
+            btn_more,
             tree,
             timeline_tree,
             rows: Vec::new(),

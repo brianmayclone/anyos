@@ -310,6 +310,8 @@ fn build_and_run(
             git_wanted: None,
             git_pulled: false,
             git_switch: String::new(),
+            git_argument: String::new(),
+            line_history: Default::default(),
             git_comparison: None,
             sidebar_view: 0,
             editor_view,
@@ -839,7 +841,11 @@ fn finish_git(code: u32, output: String) {
         }
         git::GitOp::Status => {
             s.git_state.error = if failed { String::from(output.trim()) } else { String::new() };
-            s.git_state.changed_files = if failed { Vec::new() } else { git::parse_status(&output) };
+            let files = if failed { Vec::new() } else { git::parse_status(&output) };
+            if files != s.git_state.changed_files {
+                s.git_state.changed_files = files;
+                logic::line_history::forget();
+            }
             s.activity_bar.set_git_change_count(s.git_state.changed_files.len());
             logic::source_control::reload_changed_files();
             logic::source_control::show_conflicts();
@@ -853,16 +859,24 @@ fn finish_git(code: u32, output: String) {
         git::GitOp::Timeline => {
             // There is no history before the first commit.
             if !failed {
-                s.git_state.timeline = git::parse_timeline(&output);
+                let timeline = git::parse_timeline(&output);
+                if timeline != s.git_state.timeline {
+                    s.git_state.timeline = timeline;
+                    logic::line_history::forget();
+                }
             }
             s.git_panel.update(&s.git_state);
         }
         git::GitOp::Contents => {}
         git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
-        git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch => {
+        git::GitOp::Blame => logic::line_history::arrived(&output, failed),
+        git::GitOp::Show => logic::line_history::commit_arrived(&output, failed),
+        git::GitOp::LastCommit => logic::source_control::change_commit(&output, failed),
+        git::GitOp::Aside => logic::source_control::choose_aside(&output, failed),
+        git::GitOp::Amend | git::GitOp::SetAside | git::GitOp::BringBack | git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch => {
             if failed && git::author_missing(&output) {
                 ui::events::ask_for_author(op);
-            } else if op == git::GitOp::Pull && failed && output.contains("CONFLICT") {
+            } else if matches!(op, git::GitOp::Pull | git::GitOp::BringBack) && failed && output.contains("CONFLICT") {
                 s.git_pulled = true;
                 s.status.set_analysis_status(anyos_std::i18n::t("Some files have conflicts to solve"));
             } else if op == git::GitOp::Switch && failed {
@@ -875,6 +889,9 @@ fn finish_git(code: u32, output: String) {
             if !failed {
                 // What was said about an earlier attempt no longer holds.
                 s.status.set_analysis_status("");
+            }
+            if op == git::GitOp::SetAside && !failed {
+                logic::source_control::was_set_aside(&output);
             }
             if op == git::GitOp::Commit && !failed {
                 s.git_panel.commit_field.set_text("");

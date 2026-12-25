@@ -61,6 +61,7 @@ pub mod program_project;
 pub mod window_editor;
 pub mod window_project;
 pub mod windows_project;
+pub mod blame;
 pub mod branches;
 pub mod places;
 pub mod project;
@@ -81,6 +82,7 @@ mod text_pattern;
 #[allow(dead_code)]
 pub mod text_find;
 pub mod solution;
+pub mod line_history;
 pub mod side_editor;
 pub mod source_control;
 pub mod storyboard;
