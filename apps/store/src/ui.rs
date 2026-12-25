@@ -348,6 +348,10 @@ fn summary(pkg: &apkg::PackageInfo) -> &str {
     if !description.is_empty() && !description.starts_with("Debian · ") {
         return description.split_once(". ").map_or(description, |(first, _)| first);
     }
+    category_name(pkg)
+}
+
+fn category_name(pkg: &apkg::PackageInfo) -> &'static str {
     t(match pkg.category.as_str() {
         "games" | "game" => "Games",
         "web" | "net" | "network" => "Internet",
@@ -651,7 +655,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     } else if let Some(app) = &pkg.linux {
         app.id.clone()
     } else {
-        format!("{}  ·  {}", pkg.version, pkg.category)
+        format!("{}  ·  {}", pkg.version, category_name(pkg))
     };
     view.add(&text(&fit(&metadata, inner, 12), x, 185, inner, 12, tc.text_secondary, false));
     let line = |s: &str, y: i32, sz: u32, color: u32| {

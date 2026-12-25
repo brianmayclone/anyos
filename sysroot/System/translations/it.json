@@ -2686,5 +2686,8 @@
   "Trust \u201c{}\u201d?": "Autorizzare “{}”?",
   "The authority is no longer trusted.": "L’autorità non è più attendibile.",
   "Web and Services": "Web e servizi",
-  "Choose a template from this group.": "Scegli un modello da questo gruppo."
+  "Choose a template from this group.": "Scegli un modello da questo gruppo.",
+  "CPU core": "core CPU",
+  "CPU cores": "core CPU",
+  "Glassy": "Effetto vetro"
 }

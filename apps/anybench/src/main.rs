@@ -800,7 +800,7 @@ fn build_ui() {
         "{}  |  {} {} {}",
         i18n::t("Comprehensive System Benchmark"),
         num_cpus,
-        i18n::t("CPU Core(s)"),
+        i18n::t(if num_cpus == 1 { "CPU core" } else { "CPU cores" }),
         i18n::t("detected")
     ));
     lbl_subtitle.set_position(0, 60);
