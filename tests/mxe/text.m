@@ -81,4 +81,21 @@ static void damaged(void) {
   CTFontRef f = font(@"Inter", 12); NSURL *url = OWN(CTFontCopyAttribute(f, kCTFontURLAttribute)); NSData *good = [NSData dataWithContentsOfURL:url]; const uint8_t *g = good.bytes; NSMutableArray *places = [NSMutableArray array]; for (int i = 0, n = g[4] << 8 | g[5]; i < n; i++) { const uint8_t *r = g + 12 + 16 * i; if (!memcmp(r, "GSUB", 4) || !memcmp(r, "GPOS", 4) || !memcmp(r, "GDEF", 4)) [places addObject:@[@((uint32_t)r[8] << 24 | r[9] << 16 | r[10] << 8 | r[11]), @((uint32_t)r[12] << 24 | r[13] << 16 | r[14] << 8 | r[15])]]; }
   uint32_t seed = 7; int drawn = 0; for (int round = 0; round < 40; round++) @autoreleasepool { NSMutableData *bad = [good mutableCopy]; uint8_t *b = bad.mutableBytes; for (NSArray *p in places) for (int k = 0; k < 60; k++) { seed = seed * 1103515245 + 12345; uint32_t size = [p[1] unsignedIntValue], at = (seed >> 8) % (k < 30 ? MIN(size, 3000) : size); b[[p[0] unsignedIntValue] + at] = (uint8_t)(seed >> 24); } NSArray *d = OWN(CTFontManagerCreateFontDescriptorsFromData((__bridge CFDataRef)bad)); if (!d.count) continue; CTFontRef x = CTFontCreateWithFontDescriptor((__bridge CTFontDescriptorRef)d[0], 12, NULL); CTLineRef l = line(@"Damaged fonts -> 1/2 AVATAR q\u0301 (fi) 12:30 <= x", x, nil); drawn += l && CTLineGetGlyphCount(l) > 0; if (l) CFRelease(l); if (x) CFRelease(x); } CHECK(drawn > 0);
 }
-int main(int argc, char **argv) { @autoreleasepool { fonts(); lines(); paragraphs(); drawing(argc > 1 ? argv[1] : NULL); damaged(); } printf("text: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// Families of macOS that programs look for in the list and by their name alone.
+static void families(void) {
+  NSArray *listed = OWN(CTFontManagerCopyAvailableFontFamilyNames());
+  for (NSString *n in @[@"Menlo", @"Monaco", @"Courier New", @"Helvetica", @"Times New Roman"]) {
+    BOOL mono = [@[@"Menlo", @"Monaco", @"Courier New"] containsObject:n];
+    CHECK([listed containsObject:n]);
+    CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)@{N(kCTFontFamilyNameAttribute): n});
+    NSArray *faces = OWN(CTFontDescriptorCreateMatchingFontDescriptors(d, NULL));
+    CHECK(faces.count >= (mono ? 1 : 3));
+    BOOL bold = NO, fixed = YES;
+    for (id x in faces) {
+      uint32_t t = [((NSDictionary *)OWN(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)x, kCTFontTraitsAttribute)))[N(kCTFontSymbolicTrait)] unsignedIntValue];
+      bold |= (t & kCTFontTraitBold) != 0; fixed &= (t & kCTFontTraitMonoSpace) != 0;
+    }
+    CHECK(fixed == mono); CHECK(mono || bold); CFRelease(d);
+  }
+}
+int main(int argc, char **argv) { @autoreleasepool { fonts(); families(); lines(); paragraphs(); drawing(argc > 1 ? argv[1] : NULL); damaged(); } printf("text: %d checks, %d failures\n", checks, failures); return failures != 0; }

@@ -140,8 +140,11 @@ CFDictionaryRef CTFontDescriptorCopyAttributes(CTFontDescriptorRef d) { return (
 CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef d, CFStringRef n) { if (!d || !n) return NULL; id v = [D(d)->_attributes objectForKey:(id)n]; if (!v) { Want w; MXEFace *f = resolve(D(d)->_attributes, D(d)->_face, &w); if (f) v = face_attribute(f, (id)n, w.weight, w.italic); } return (CFTypeRef)[v retain]; }
 CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef d, CFStringRef n, CFStringRef *l) { if (l) *l = CFSTR("en"); if (l) CFRetain(*l); return CTFontDescriptorCopyAttribute(d, n); }
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef d, CFSetRef must) {
-  NSDictionary *a = D(d)->_attributes; NSMutableArray *out = [NSMutableArray array]; for (MXEFace *f in all()) {
-    BOOL ok = YES; for (NSString *k in a) { id v = [a objectForKey:k], has = face_attribute(f, k, f->weight, f->italic); if ([k isEqual:K(kCTFontTraitsAttribute)]) { uint32_t want = [[v objectForKey:K(kCTFontSymbolicTrait)] unsignedIntValue]; ok = (symbolic(f, f->weight, f->italic) & want) == want; NSNumber *g = [v objectForKey:K(kCTFontWeightTrait)]; if (g && weight_number([g doubleValue]) != f->weight / 100 * 100) ok = NO; } else if ([k isEqual:K(kCTFontCharacterSetAttribute)]) ok = CFCharacterSetIsSupersetOfSet(characters(f), (CFCharacterSetRef)v); else if ([k isEqual:K(kCTFontLanguagesAttribute)]) ok = [[NSSet setWithArray:v] isSubsetOfSet:[NSSet setWithArray:has]]; else if (has && [has isKindOfClass:[NSString class]]) ok = [has caseInsensitiveCompare:v] == NSOrderedSame; else if (has) ok = [has isEqual:v]; if (!ok) break; }
+  NSDictionary *a = D(d)->_attributes; NSMutableArray *out = [NSMutableArray array];
+  // All faces of the stand-in, or a bold Helvetica would be a thickened regular one.
+  NSString *family = [a objectForKey:K(kCTFontFamilyNameAttribute)], *real = nil; if (family) { NSString *q = plain(family); BOOL there = NO; for (MXEFace *f in all()) there |= [plain(f->family) isEqual:q]; if (!there && (real = stand_in(q))) { MXEFace *f = closest(real, (Want){400}); real = f ? f->family : nil; } }
+  for (MXEFace *f in all()) {
+    BOOL ok = YES; for (NSString *k in a) { id v = [a objectForKey:k], has = face_attribute(f, k, f->weight, f->italic); if (real && [k isEqual:K(kCTFontFamilyNameAttribute)]) v = real; if ([k isEqual:K(kCTFontTraitsAttribute)]) { uint32_t want = [[v objectForKey:K(kCTFontSymbolicTrait)] unsignedIntValue]; ok = (symbolic(f, f->weight, f->italic) & want) == want; NSNumber *g = [v objectForKey:K(kCTFontWeightTrait)]; if (g && weight_number([g doubleValue]) != f->weight / 100 * 100) ok = NO; } else if ([k isEqual:K(kCTFontCharacterSetAttribute)]) ok = CFCharacterSetIsSupersetOfSet(characters(f), (CFCharacterSetRef)v); else if ([k isEqual:K(kCTFontLanguagesAttribute)]) ok = [[NSSet setWithArray:v] isSubsetOfSet:[NSSet setWithArray:has]]; else if (has && [has isKindOfClass:[NSString class]]) ok = [has caseInsensitiveCompare:v] == NSOrderedSame; else if (has) ok = [has isEqual:v]; if (!ok) break; }
     if (ok) [out addObject:matched(f, a)];
   }
   if (![out count]) { Want w; MXEFace *f = [a objectForKey:K(kCTFontNameAttribute)] || [a objectForKey:K(kCTFontFamilyNameAttribute)] ? resolve(a, D(d)->_face, &w) : nil; if (f && ![(id)must count]) [out addObject:matched(f, a)]; } return [out count] ? (CFArrayRef)[out retain] : NULL;
@@ -256,6 +259,7 @@ void CTFontDrawGlyphs(CTFontRef cf, const CGGlyph *g, const CGPoint *at, size_t 
 static NSString *const expected[] = {@"Apple Color Emoji", @"Arial", @"Courier", @"Courier New", @"Helvetica", @"Helvetica Neue", @"Menlo", @"Monaco", @"Times", @"Times New Roman"};
 static NSArray *stand_ins(void) {
   NSMutableArray *a = [NSMutableArray array]; NSArray *faces = all(); for (size_t i = 0; i < sizeof expected / sizeof *expected; i++) { NSString *q = plain(expected[i]), *real = stand_in(q); BOOL there = NO; for (MXEFace *f in faces) there |= [plain(f->family) isEqual:q]; if (there) continue;
+    MXEFace *one = real ? closest(real, (Want){400}) : nil; if (!one) continue; real = one->family;
     for (MXEFace *f in faces) if ([f->family isEqual:real]) [a addObject:descriptor([NSDictionary dictionaryWithObjectsAndKeys:f->name, K(kCTFontNameAttribute), expected[i], K(kCTFontFamilyNameAttribute), nil], f)]; }
   return a;
 }
