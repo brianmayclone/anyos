@@ -97,10 +97,24 @@ impl Chunk {
     }
 
     /// Remember the ground before anybody changes it.
-    fn survey(&mut self) {
+    pub fn survey(&mut self) {
         for i in 0..256 {
-            self.natural[i] = crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
+            self.natural[i] = if self.natural[i] == BUILT { 0 } else { self.surface(i) };
         }
+    }
+
+    /// Walls of stone are no hills: whatever rose since the last survey was
+    /// built, also for the surveys to come.
+    pub fn keep_walls(&mut self) {
+        for i in 0..256 {
+            if self.surface(i) > self.natural[i] {
+                self.natural[i] = BUILT;
+            }
+        }
+    }
+
+    fn surface(&self, i: usize) -> u8 {
+        crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))))
     }
 
     pub fn get(&self, x: usize, y: usize, z: usize) -> u8 {
@@ -114,6 +128,9 @@ impl Chunk {
         }
     }
 }
+
+/// Mark of a column with a building, higher than any land.
+const BUILT: u8 = 255;
 
 pub struct World {
     pub chunks: BTreeMap<(i32, i32), Chunk>,

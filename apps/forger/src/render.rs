@@ -65,6 +65,8 @@ mod fall;
 mod far;
 #[path = "render/phases.rs"]
 mod phases;
+#[path = "render/shade.rs"]
+mod shade;
 #[path = "render/shaders.rs"]
 mod shaders;
 #[path = "render/gpu_shaders.rs"]
@@ -206,7 +208,7 @@ pub struct Renderer {
     pub target_fog_distance: f32,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
-    shadow_cache: Option<(u32, [f32; 3], f32, Mat4)>,
+    shade: shade::Shade,
 }
 
 struct SunState {
@@ -626,7 +628,7 @@ impl Renderer {
             target_fog_distance: 32.0,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
-            shadow_cache: None,
+            shade: shade::Shade::default(),
             movers: Default::default(),
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
         }
@@ -647,12 +649,12 @@ impl Renderer {
         }
         self.chunk_vbos.clear();
         self.surface.chunks.clear();
-        self.shadow_cache = None;
+        self.shade.forget();
         self.surface.origin = None;
     }
 
     pub fn remove_chunk(&mut self, cx: i32, cz: i32) {
-        self.shadow_cache = None;
+        self.shade.changed(cx, cz);
         if self.surface.chunks.remove(&(cx, cz)).is_some() {
             self.surface.invalidate_chunk(cx, cz);
         }
@@ -669,7 +671,7 @@ impl Renderer {
         }
         let key = (cx, cz);
         self.lamps.changed(cx, cz);
-        self.shadow_cache = None;
+        self.shade.changed(cx, cz);
         if self.surface.chunks.get(&key) != mesh.surface.as_ref() {
             self.surface.invalidate_chunk(cx, cz);
             if let Some(tile) = mesh.surface {
@@ -756,43 +758,31 @@ impl Renderer {
         let shadow_light_y = shadow_target[1] + sun.dir[1] * shadow_distance;
         let shadow_light_z = shadow_target[2] + sun.dir[2] * shadow_distance;
 
-        // The directional map is in world coordinates. Turning the camera
-        // cannot change it. Reuse its original matrix and refresh after edits,
-        // significant movement or 100 ms of solar motion (0.06 degrees).
-        if !shadows_enabled || sun.elevation <= 0.02 {
-            self.shadow_cache = None;
-        } else if !self.shadow_cache.is_some_and(|(stamp, target, radius, _)| {
-            now.wrapping_sub(stamp) < shadow_age
-                && (radius - shadow_radius).abs() <= 1.0
-                && (0..3).all(|i| (shadow_target[i] - target[i]).abs() <= 1.0)
-                && gl::shadow_available()
-        }) {
-            self.shadow_cache = None;
-            if gl::shadow_pass_begin(
-                shadow_light_x,
-                shadow_light_y,
-                shadow_light_z,
-                shadow_target[0],
-                shadow_target[1],
-                shadow_target[2],
-                shadow_radius,
-            ) {
+        if !shadows_enabled || sun.elevation <= 0.02 || !gl::shadow_available() {
+            self.shade.forget();
+        }
+        if shadows_enabled && sun.elevation > 0.02 && !self.shade.fits(now, shadow_target, shadow_radius, shadow_age, self.for_driver) {
+            self.shade.forget();
+            let [x, y, z] = shadow_target;
+            let begin = anyos_std::sys::uptime_ms();
+            if gl::shadow_pass_begin(shadow_light_x, shadow_light_y, shadow_light_z, x, y, z, shadow_radius) {
                 let ptr = gl::shadow_get_light_mvp();
-                if !ptr.is_null() {
-                    let light_mvp = unsafe { *(ptr as *const Mat4) };
-                    self.render_shadow_chunks(&light_mvp);
-                    self.shadow_cache = Some((now, shadow_target, shadow_radius, light_mvp));
+                let light_mvp = if ptr.is_null() { None } else { Some(unsafe { *(ptr as *const Mat4) }) };
+                if let Some(light_mvp) = &light_mvp {
+                    self.render_shadow_chunks(light_mvp);
                 }
                 gl::shadow_pass_end();
-                if !gl::shadow_available() {
-                    self.shadow_cache = None;
+                if let Some(light_mvp) = light_mvp.filter(|_| gl::shadow_available()) {
+                    if !self.for_driver {
+                        gl::flush();
+                    }
+                    let cost = anyos_std::sys::uptime_ms().wrapping_sub(begin);
+                    self.shade.drew(now, cost, shadow_target, shadow_radius, light_mvp);
                 }
             }
         }
-        let shadows_ready = self.shadow_cache.is_some();
-        let light_mvp = self
-            .shadow_cache
-            .map_or_else(mat4_identity, |(_, _, _, matrix)| matrix);
+        let shadows_ready = self.shade.matrix().is_some();
+        let light_mvp = self.shade.matrix().unwrap_or_else(mat4_identity);
 
         self.phases.mark(1);
         // -- Depth clear + direct sky fill --

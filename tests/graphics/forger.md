@@ -380,8 +380,10 @@ built columns keep their edges, feet go up and down a slope but not through a
 wall, and animals stand on it. In anyOS over VirGL (800x600, a busy computer)
 the tour of the open world ran at 34 to 62 frames a second. Walking, digging
 and placing blocks on a slope by keyboard and mouse were checked there too.
-Without a 3D card (400x300) the same tour ran at 17 to 41 frames, below the
-goal of 30 at two of five places. A world with 2925 changed
+Without a 3D card (400x300) the same tour ran at 37 to 50 frames after
+`render/shade.rs` began to limit how often the processor draws the shadows
+(before, one drawing took up to 150 ms while land was loading). The burning hut
+ran at 37 to 57, a lake that fills the picture at 25 to 28, below the goal of 30. A world with 2925 changed
 blocks was the same after saving and loading. The first click only takes the mouse, so a
 test by hand starts with `click`; `hold MS` keeps the button down to dig.
 

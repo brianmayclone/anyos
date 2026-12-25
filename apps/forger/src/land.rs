@@ -220,7 +220,9 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
     }
     plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
+        chunk.survey();
         places::build(seed, site, x0, z0, chunk);
+        chunk.keep_walls();
     }
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
 }

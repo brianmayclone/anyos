@@ -140,3 +140,20 @@ fn animals_stand_on_the_slope() {
     let on = life.creatures.iter().filter(|c| c.farm.kept).filter(|c| relief::depth(&w, c.pos).is_none_or(|deep| deep.abs() < 0.35)).count();
     assert!(on * 10 >= put * 9, "{on} of {put}");
 }
+
+#[test]
+fn a_tower_of_stone_is_no_hill() {
+    let mut w = World::with_land(42, 2);
+    let (x0, z0) = w.start;
+    let site = (0..400)
+        .filter_map(|i| w.site(x0 + (i % 20 - 10) * 96, z0 + (i / 20 - 10) * 96))
+        .find(|s| s.kind == land::Kind::Tower)
+        .expect("a tower");
+    let [x, h, z] = site.pos;
+    w.ensure_chunks_around(x, z, 2);
+    for (dx, dz) in (-4..=4).flat_map(|a| (-4..=4).map(move |b| (a, b))) {
+        assert!(w.natural(x + dx, z + dz) <= h, "at {dx},{dz}: {}", w.natural(x + dx, z + dz));
+    }
+    // The meadow around it is still land.
+    assert!((-14..=14).any(|d| w.natural(x + d, z + 12) > 0));
+}
