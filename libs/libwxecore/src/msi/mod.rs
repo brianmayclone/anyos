@@ -25,6 +25,7 @@ mod shortcut;
 mod signature;
 mod tables;
 mod type_libraries;
+pub(crate) mod versioning;
 pub mod stream;
 pub use sequence::Preview;
 
@@ -154,6 +155,8 @@ pub struct Package<T = Vec<u8>> {
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
+    /// How the files compare with ones that are already there.
+    versions: Vec<(String, versioning::Rule)>,
     /// Shortcuts and their icons, written by the installer itself.
     pub generated: Vec<(String, Vec<u8>)>,
 }
@@ -552,8 +555,8 @@ fn string_bytes(text: &str) -> Vec<u8> {
 const REG_KEY: usize = 4;
 const SHARED_DLL: usize = 8;
 const TRANSITIVE: usize = 64;
-/// An existing key file is kept. The transaction never replaces a file that
-/// belongs to somebody else, whether or not this is set.
+/// An existing key file is kept. The transaction replaces only older versions
+/// of a file, see versioning.rs, so this makes no difference for others.
 const NEVER_OVERWRITE: usize = 128;
 const WIN64: usize = 256;
 /// Registry reflection, components of superseded patches and components shared
@@ -1142,6 +1145,7 @@ fn plan_with<T: Content>(
     let mut seen = alloc::collections::BTreeSet::new();
     let mut files: Vec<(String, T)> = Vec::new();
     let mut versions = Vec::new();
+    let mut versioned = Vec::new();
     for r in 0..rows {
         let sequence = sequences[r];
         if sequence == 0 || sequence > media.last()?.last || !seen.insert(sequence) {
@@ -1208,6 +1212,7 @@ fn plan_with<T: Content>(
                 }
             }
             versions.push(text(table, 10 * rows + 2 * r)?);
+            versioned.push((id, path.clone(), text(table, 10 * rows + 2 * r)?));
             files.push((path, bytes));
         }
     }
@@ -1377,6 +1382,7 @@ fn plan_with<T: Content>(
         directory,
         folders,
         files,
+        versions: versioning::rules(&versioned),
         generated,
     })
 }

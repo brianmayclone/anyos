@@ -195,6 +195,111 @@ fn removal_takes_changed_files_and_brings_them_back() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A library without code whose version resource says `version`.
+fn versioned_image(version: [u16; 4], text: &[u8]) -> Vec<u8> {
+    let mut image = vec![0u8; 0x400];
+    let mut put = |at: usize, bytes: &[u8]| image[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, b"MZ");
+    put(0x3c, &0x40u32.to_le_bytes());
+    put(0x40, b"PE\0\0");
+    put(0x46, &1u16.to_le_bytes()); // sections
+    put(0x54, &0xe0u16.to_le_bytes()); // size of the optional header
+    put(0x58, &0x10bu16.to_le_bytes());
+    put(0x58 + 96 + 16, &0x1000u32.to_le_bytes()); // resource directory
+    let section = 0x58 + 0xe0;
+    for (at, value) in [(12, 0x1000u32), (16, 0x200), (20, 0x200)] {
+        put(section + at, &value.to_le_bytes());
+    }
+    // Type, name and language, then the data entry and the version itself.
+    for (at, id, next) in [(0u32, 16u32, 0x8000_0018u32), (0x18, 1, 0x8000_0030), (0x30, 0x409, 0x48)] {
+        let at = 0x200 + at as usize;
+        put(at + 14, &1u16.to_le_bytes());
+        put(at + 16, &id.to_le_bytes());
+        put(at + 20, &next.to_le_bytes());
+    }
+    put(0x248, &0x1060u32.to_le_bytes());
+    let fixed = 0x260 + 40;
+    put(fixed, &0xfeef_04bdu32.to_le_bytes());
+    for (at, part) in [(10, 0), (8, 1), (14, 2), (12, 3)] {
+        put(fixed + at, &version[part].to_le_bytes());
+    }
+    image.extend_from_slice(text);
+    image
+}
+
+#[test]
+fn versions_decide_about_files_of_others() {
+    use msi::transaction::{apply_versions, Input, Mode, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-versions-{}", std::process::id()));
+    for folder in ["Windows/Temp", "Windows/System32", "Program Files (x86)"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let dir = root.to_str().unwrap();
+    let system = |name: &str| root.join("Windows/System32").join(name);
+    let names = ["older.dll", "newer.dll", "equal.dll", "plain.dll", "older.txt", "fresh.dll"];
+    let old = |name: &str| match name {
+        "older.dll" => versioned_image([1, 9, 0, 0], b"found"),
+        "newer.dll" => versioned_image([2, 0, 0, 1], b"found"),
+        "equal.dll" => versioned_image([2, 0, 0, 0], b"found"),
+        _ => b"found".to_vec(),
+    };
+    for name in &names[..5] {
+        std::fs::write(system(name), old(name)).unwrap();
+    }
+    let version = msi::versioning::Rule::Version([2, 0, 0, 0]);
+    let install = |cache: &str, publish: bool, mode| {
+        let mut files: Vec<_> = names
+            .iter()
+            .map(|n| (format!("Windows/System32/{n}"), versioned_image([2, 0, 0, 0], b"package")))
+            .collect();
+        files.push((format!("{cache}/.wxe-msi"), b"receipt".to_vec()));
+        let inputs: Vec<_> = files.iter().map(|(n, d)| (n, Input::Memory(d))).collect();
+        let versions: Vec<_> = files[..6]
+            .iter()
+            .map(|(n, _)| {
+                let follows = n.ends_with(".txt");
+                let parent = "Windows/System32/older.dll".into();
+                (n.clone(), if follows { msi::versioning::Rule::Follows(parent) } else { version.clone() })
+            })
+            .collect();
+        apply_versions(dir, Some(cache), &inputs, &[], &versions, mode, |_| true, || publish)
+    };
+    let ours = versioned_image([2, 0, 0, 0], b"package");
+    let state = |changed: bool| {
+        for name in &names[..5] {
+            let replaced = changed && matches!(*name, "older.dll" | "plain.dll" | "older.txt");
+            let expected = if replaced { ours.clone() } else { old(name) };
+            assert_eq!(std::fs::read(system(name)).unwrap(), expected, "{name}");
+        }
+    };
+    let (first, second) = ("Program Files (x86)/MSI-one", "Program Files (x86)/MSI-two");
+    // A failure brings the replaced files back.
+    assert!(install(first, false, Mode::Install).is_err());
+    state(false);
+    assert!(!system("fresh.dll").exists() && !root.join(first).exists());
+    install(first, true, Mode::Install).unwrap();
+    state(true);
+    install(first, true, Mode::Verify).unwrap();
+    // Another product with the same files. Its file is found by the second.
+    install(second, true, Mode::Install).unwrap();
+    install(first, true, Mode::Remove).unwrap();
+    state(true);
+    assert_eq!(std::fs::read(system("fresh.dll")).unwrap(), ours);
+    install(second, true, Mode::Verify).unwrap();
+    install(second, true, Mode::Remove).unwrap();
+    state(true);
+    assert!(!root.join(first).exists() && !root.join(second).exists());
+    // Two different files without versions are still refused.
+    let name = "Windows/System32/plain.dll".to_string();
+    let inputs = [(&name, Input::Memory(b"other"))];
+    std::fs::write(system("plain.dll"), b"found").unwrap();
+    let refused = apply_versions(dir, Some(first), &inputs, &[], &[], Mode::Install, |_| true, || true);
+    assert_eq!(refused, Err(CHANGED));
+    assert_eq!(std::fs::read(system("plain.dll")).unwrap(), b"found");
+    assert_eq!(std::fs::read_dir(root.join("Windows/Temp")).unwrap().count(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn cancel_and_restore() {
     let folder = std::env::temp_dir().join(format!("msi-rollback-{}", std::process::id()));

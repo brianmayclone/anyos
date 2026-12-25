@@ -3,6 +3,8 @@
 use alloc::{format, vec, vec::Vec};
 use anyos_std::fs;
 
+use super::versioning::{self, Present};
+
 pub(crate) const ROLLBACK: &str =
     "WXE could not fully roll back the file changes. Inspect the application folder.";
 pub(crate) const IO: &str =
@@ -269,7 +271,21 @@ pub(crate) fn apply_inputs(
     progress: impl FnMut(usize) -> bool,
     publish: impl FnOnce() -> bool,
 ) -> Result<(), &'static str> {
-    apply_inputs_phased(dir, cache, files, explicit, mode, progress, publish_only(publish))
+    apply_versions(dir, cache, files, explicit, &[], mode, progress, publish)
+}
+
+/// Like apply_inputs, for files that may already be there in another version.
+pub(crate) fn apply_versions(
+    dir: &str,
+    cache: Option<&str>,
+    files: &[(&alloc::string::String, Input<'_>)],
+    explicit: &[alloc::string::String],
+    versions: &[(alloc::string::String, versioning::Rule)],
+    mode: Mode,
+    progress: impl FnMut(usize) -> bool,
+    publish: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    apply_inputs_phased(dir, cache, files, explicit, versions, mode, progress, publish_only(publish))
 }
 
 /// How a file of the product is found when it is removed.
@@ -294,6 +310,7 @@ pub(super) fn apply_inputs_phased(
     cache: Option<&str>,
     files: &[(&alloc::string::String, Input<'_>)],
     explicit: &[alloc::string::String],
+    versions: &[(alloc::string::String, versioning::Rule)],
     mode: Mode,
     mut progress: impl FnMut(usize) -> bool,
     mut hook: impl FnMut(Phase) -> bool,
@@ -306,13 +323,14 @@ pub(super) fn apply_inputs_phased(
         .map(|c| format!("{c}/{RECEIPT}"))
         .unwrap_or_else(|| RECEIPT.into());
     let owner_name = cache.map(|c| format!("{c}/wxe-ownership.bin"));
+    let shared_name = cache.map(|c| format!("{c}/{}", versioning::SHARED));
     let mut folders = BTreeMap::new();
     let mut entries: BTreeMap<_, (alloc::string::String, bool)> = BTreeMap::new();
     folders.insert(alloc::string::String::from(dir), 0usize);
     for (name, directory) in files
         .iter()
         .map(|(name, _)| (*name, false))
-        .chain(owner_name.iter().map(|name| (name, false)))
+        .chain(owner_name.iter().chain(&shared_name).map(|name| (name, false)))
         .chain(explicit.iter().map(|name| (name, true)))
     {
         if dir.len() + 1 + name.len() > 255 {
@@ -346,6 +364,9 @@ pub(super) fn apply_inputs_phased(
     let mut files = files.to_vec();
     let mut images = BTreeMap::new();
     let mut defaults = BTreeMap::new();
+    // Files that another program brought, by their number in `files`.
+    let mut present: Vec<Option<Present>> = vec![None; files.len()];
+    let mut shared_text = Vec::new();
     if let (Some(cache), Some(owner)) = (cache, owner_name.as_ref()) {
         let private = format!("{dir}/{cache}");
         if !folders.contains_key(&private) || check(dir, 1).is_none() {
@@ -376,11 +397,21 @@ pub(super) fn apply_inputs_phased(
             }
             ownership = saved;
         }
+        // What a product found at its installation stays when it is removed.
+        // The same goes for files that other products found.
+        if existing {
+            let shared = versioning::shared(dir).ok_or(CHANGED)?;
+            for (index, (name, _)) in files.iter().enumerate() {
+                if shared.contains(&name.to_ascii_lowercase()) {
+                    present[index] = Some(Present::Keep);
+                }
+            }
+        }
         // A file that takes the place of a generated DLL is handled in memory,
         // so that both directions can be undone.
-        for &(name, data) in &files {
+        for (index, &(name, data)) in files.iter().enumerate() {
             let Input::External { id, files: store, .. } = data else { continue };
-            if !crate::rootfs::generated_runtime(name) {
+            if present[index].is_some() || !crate::rootfs::generated_runtime(name) {
                 continue;
             }
             let bytes = if existing {
@@ -399,14 +430,51 @@ pub(super) fn apply_inputs_phased(
                 *data = Input::Memory(bytes);
             }
         }
-        for &(name, data) in &files {
+        for (index, &(name, data)) in files.iter().enumerate() {
             let Input::Memory(data) = data else { continue };
+            if present[index].is_some() {
+                continue;
+            }
             if let Some(default) = crate::rootfs::redistributable_fallback(name, data) {
                 defaults.insert(name.as_str(), default);
             }
         }
+        if let Some(shared) = &shared_name {
+            let record = format!("{dir}/{shared}");
+            if existing {
+                if fs::lstat(&record, &mut [0; 7]) == 0 {
+                    shared_text = read(&record, 4 * 1024 * 1024).ok_or(CHANGED)?;
+                }
+            } else {
+                for (index, &(name, data)) in files.iter().enumerate() {
+                    let path = format!("{dir}/{name}");
+                    let own = name.strip_prefix(cache).is_some_and(|n| n.starts_with('/'));
+                    if own || fs::lstat(&path, &mut [0; 7]) != 0 {
+                        continue;
+                    }
+                    if let Some(builtin) = defaults.get(name.as_str()) {
+                        if Input::Memory(builtin).matches(&path) {
+                            continue;
+                        }
+                    }
+                    // The digest of an unused payload is recorded as well.
+                    if let Input::External { id, files: store, .. } = data {
+                        store.load(id).ok_or(IO)?;
+                    }
+                    let found = versioning::decide(dir, name, versions, |path| data.matches(path));
+                    present[index] = Some(found.ok_or(CHANGED)?);
+                    defaults.remove(name.as_str());
+                    shared_text.extend_from_slice(name.as_bytes());
+                    shared_text.push(b'\n');
+                }
+            }
+        }
         files.push((owner, Input::Memory(&ownership)));
+        if let Some(shared) = shared_name.as_ref().filter(|_| !shared_text.is_empty()) {
+            files.push((shared, Input::Memory(&shared_text)));
+        }
     }
+    present.resize(files.len(), None);
     let mut found = vec![Found::Unchanged; files.len()];
     if existing {
         for (path, count) in &folders {
@@ -418,7 +486,7 @@ pub(super) fn apply_inputs_phased(
         }
         for (index, &(name, data)) in files.iter().enumerate() {
             let path = format!("{dir}/{name}");
-            if data.matches(&path) {
+            if present[index].is_some() || data.matches(&path) {
                 continue;
             }
             // The installer's own records and the files that replaced one of
@@ -436,7 +504,10 @@ pub(super) fn apply_inputs_phased(
             };
         }
     } else if cache.is_some() {
-        for &(name, _) in &files {
+        for (index, &(name, _)) in files.iter().enumerate() {
+            if present[index].is_some() {
+                continue;
+            }
             let path = format!("{dir}/{name}");
             if let Some(builtin) = defaults.get(name.as_str()) {
                 if read(&path, builtin.len()).as_deref() != Some(builtin.as_slice()) {
@@ -455,7 +526,8 @@ pub(super) fn apply_inputs_phased(
     let remove = matches!(mode, Mode::Remove);
     let mut done = 0;
     let aside = |index: usize, data: Input| data.external() || found[index] == Found::Changed;
-    let trash = if remove && files.iter().enumerate().any(|(index, (_, data))| aside(index, *data)) {
+    let replaces = present.contains(&Some(Present::Replace));
+    let trash = if replaces || remove && files.iter().enumerate().any(|(index, (_, data))| aside(index, *data)) {
         Some(super::scratch::Trash::new(dir).ok_or(IO)?)
     } else {
         None
@@ -487,7 +559,18 @@ pub(super) fn apply_inputs_phased(
                 return Err(CANCEL);
             }
             let path = format!("{dir}/{name}");
-            if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), data) {
+            if present[done] == Some(Present::Keep) {
+                // Stays as it is, in both directions.
+            } else if present[done] == Some(Present::Replace) {
+                let trash = trash.as_ref().ok_or(IO)?;
+                if !trash.take(done, &path) {
+                    return Err(IO);
+                }
+                if let Err(error) = data.create(&path) {
+                    // Not part of the completed files yet.
+                    return Err(if trash.restore(done, &path) { error } else { ROLLBACK });
+                }
+            } else if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), data) {
                 if remove {
                     replace(&path, data, builtin)?;
                 } else {
@@ -532,7 +615,11 @@ pub(super) fn apply_inputs_phased(
     for (index, (name, data)) in files[..done].iter().enumerate().rev() {
         let path = format!("{dir}/{name}");
         restored &=
-            if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), *data) {
+            if present[index] == Some(Present::Keep) {
+                true
+            } else if present[index] == Some(Present::Replace) {
+                fs::unlink(&path) == 0 && trash.as_ref().is_some_and(|trash| trash.restore(index, &path))
+            } else if let (Some(builtin), Input::Memory(data)) = (defaults.get(name.as_str()), *data) {
                 if remove {
                     replace(&path, builtin, data).is_ok()
                 } else {

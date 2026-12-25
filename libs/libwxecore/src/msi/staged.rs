@@ -177,6 +177,7 @@ pub(crate) fn apply_phased<T: Source>(
         cache,
         &files,
         &package.folders,
+        &package.versions,
         mode,
         |_| true,
         hook,
@@ -216,6 +217,7 @@ mod tests {
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],
+            versions: vec![],
             generated: vec![],
         };
         let run = |mode, hook: &mut dyn FnMut(Phase) -> bool| {
