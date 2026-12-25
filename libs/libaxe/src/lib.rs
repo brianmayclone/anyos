@@ -4,7 +4,7 @@ extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 mod manifest;
 mod source;
-pub use source::{source, Source, SOURCES, UPSTREAM};
+pub use source::{shared_icon, source, Source, SOURCES, UPSTREAM};
 pub use manifest::{package as manifest_package, parse as manifest_info, ManifestInfo};
 const LIMIT: usize = 32 * 1024 * 1024;
 const MANIFEST_LIMIT: usize = 1024 * 1024;

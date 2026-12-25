@@ -50,3 +50,11 @@ pub const UPSTREAM: &str = "upstream";
 pub fn source(key: &str) -> Option<&'static Source> {
     SOURCES.iter().find(|s| s.key == key)
 }
+
+/// Icons that a source takes from the package itself share one folder:
+/// `/icons/<id>.<version code>.png`.
+pub fn shared_icon(path: &str, id: &str) -> bool {
+    path.strip_prefix("/icons/")
+        .and_then(|name| name.strip_prefix(id)?.strip_prefix('.')?.strip_suffix(".png"))
+        .is_some_and(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()))
+}

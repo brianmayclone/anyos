@@ -202,9 +202,9 @@ fn icon_row(id: &str, icon: &Value, source: &Source) -> Option<String> {
     let path = icon["name"].as_str()?;
     let hash = icon["sha256"].as_str()?;
     let size = icon["size"].as_u64()?;
-    if !path.starts_with(&format!("/{id}/"))
+    if !(path.starts_with(&format!("/{id}/")) || libaxe::shared_icon(path, id))
         || path.len() > 480
-        || !path.ends_with(".png")
+        || ![".png", ".jpg", ".jpeg"].iter().any(|end| path.ends_with(end))
         || !is_hash(hash)
         || !(1..=1024 * 1024).contains(&size)
         || path[1..].split('/').any(|part| {
@@ -218,6 +218,13 @@ fn icon_row(id: &str, icon: &Value, source: &Source) -> Option<String> {
         return None;
     }
     Some(format!("{id}\t{path}\t{hash}\t{size}\t{}\n", source.key))
+}
+/// English first. Some apps list their icon for another language only. The
+/// order is fixed, so the icon stays the same from one catalog to the next.
+fn icon_of(id: &str, icons: &Value, source: &Source) -> Option<String> {
+    let mut languages: Vec<&str> = icons.as_object()?.iter().map(|(language, _)| language.as_ref()).collect();
+    languages.sort_unstable_by_key(|language| (*language != "en-US", *language != "en", *language));
+    languages.iter().find_map(|language| icon_row(id, &icons[*language], source))
 }
 fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
     let meta = &doc["metadata"];
@@ -262,7 +269,7 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
             summary: clean(summary, 180),
             version: clean(m["versionName"].as_str()?, 32),
             code: number,
-            icon: icon_row(id, &meta["icon"]["en-US"], source),
+            icon: icon_of(id, &meta["icon"], source),
             digest: digest.into(),
             signer: preferred.into(),
             path: path.into(),

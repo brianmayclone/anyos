@@ -131,14 +131,14 @@ pub fn icon(line: &str) -> Option<(&str, Icon)> {
     let mut parts = path.strip_prefix('/')?.split('/');
     if fields.next().is_some()
         || !valid_id(id)
-        || parts.next()? != id
+        || (parts.next()? != id && !libaxe::shared_icon(path, id))
         || !parts.all(|s| {
             !matches!(s, "" | "." | "..")
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_.=".contains(&b))
         })
         || path.len() > 154
-        || !path.ends_with(".png")
+        || ![".png", ".jpg", ".jpeg"].iter().any(|end| path.ends_with(end))
         || digest.len() != 64
         || !digest.bytes().all(|b| b.is_ascii_hexdigit())
         || !(1..=1048576).contains(&size)
@@ -163,10 +163,17 @@ fn artwork_stays_in_package_directory() {
         "a".repeat(64)
     );
     assert!(icon(&row).is_some());
+    assert!(icon(&row.replace(".png", ".jpg")).is_some());
+    assert!(icon(&row.replace(".png", ".svg")).is_none());
     for bad in ["..", "x -o", "x?y", "%2e%2e", ""] {
         assert!(icon(&row.replace("en-US", bad)).is_none());
     }
     assert!(icon(&row.replace("/org.app", "/org.other")).is_none());
+    let shared = |name: &str| row.replace("/org.app/en-US/icon_x=.png", name);
+    assert!(icon(&shared("/icons/org.app.169.png")).is_some());
+    for bad in ["/icons/org.other.169.png", "/icons/org.app..png", "/icons/org.app.1/2.png", "/icons/org.app.x.png"] {
+        assert!(icon(&shared(bad)).is_none());
+    }
     assert!(icon(&row.replace("120", "9999999")).is_none());
 }
 
