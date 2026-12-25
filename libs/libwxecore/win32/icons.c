@@ -2,6 +2,7 @@
 // USER32 application icons. Resource directories are packed little-endian,
 // including DWORDs at odd multiples of two. Decode in the PE process.
 #include "resource.h"
+#include "icon_bits.h"
 #ifndef _M_IX86
 typedef uint8_t u8;
 int wxe_png(const u8 *, u32, u32, u32 *, u32 *, u32 **);
@@ -649,6 +650,14 @@ invalid:
 }
 static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap, u32 bits_offset) {
     return decode_pixels(p, n, w, h, sw, sh, bitmap, bits_offset, NULL);
+}
+
+uintptr_t wxe_icon_from_bits(const uint8_t *bits, u32 size, u32 width, u32 height, u32 w, u32 h,
+                             int cursor, u32 x, u32 y) {
+    Icon *i = decode(bits, size, w, h, width, height, 0, 0);
+    if (!i) return 0;
+    if (cursor) i->cursor_shape = w | h << 8 | (x * w / width) << 16 | (y * h / height) << 24;
+    return publish(i, 0);
 }
 
 #include "stock_icons.h"
