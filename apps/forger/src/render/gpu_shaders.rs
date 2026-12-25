@@ -648,6 +648,63 @@ void main() {
 "
 );
 
+/// Mix the picture with the ones before, each taken a part of a point aside.
+/// What was hidden or moves on its own is cut to the colours around it.
+pub const FS_GATHER: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uBefore;
+uniform sampler2D uDepth;
+uniform vec2 uTexel;
+uniform vec4 uLens;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec3 uWay;
+uniform vec3 uOldRight;
+uniform vec3 uOldUp;
+uniform vec3 uOldForward;
+uniform float uFresh;
+void main() {
+    vec2 dx = vec2(uTexel.x, 0.0);
+    vec2 dy = vec2(0.0, uTexel.y);
+    vec4 middle = texture2D(uScene, vUv);
+    vec4 a = texture2D(uScene, vUv - dx);
+    vec4 b = texture2D(uScene, vUv + dx);
+    vec4 c = texture2D(uScene, vUv - dy);
+    vec4 d = texture2D(uScene, vUv + dy);
+    vec4 low = min(middle, min(min(a, b), min(c, d)));
+    vec4 high = max(middle, max(max(a, b), max(c, d)));
+    // Edges move with what is in front.
+    float raw = min(texture2D(uDepth, vUv).r, min(texture2D(uDepth, vUv - dx - dy).r, texture2D(uDepth, vUv + dx + dy).r));
+    raw = min(raw, min(texture2D(uDepth, vUv + dx - dy).r, texture2D(uDepth, vUv - dx + dy).r));
+    float z = uLens.z / (uLens.w - raw);
+    vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
+    float deep = max(dot(place, uOldForward), 0.01);
+    vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
+    vec4 old = clamp(texture2D(uBefore, was), low, high);
+    vec2 rim = abs(was - 0.5);
+    float part = max(rim.x, rim.y) > 0.5 ? 1.0 : 0.1;
+    gl_FragColor = mix(old, middle, max(part, uFresh));
+}
+";
+
+/// The finished picture, sharpened as much as mixing has softened it.
+pub const FS_SHARP: &str = "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform vec2 uTexel;
+uniform float uSharp;
+void main() {
+    vec3 middle = texture2D(uScene, vUv).rgb;
+    vec3 a = texture2D(uScene, vUv - vec2(uTexel.x, 0.0)).rgb;
+    vec3 b = texture2D(uScene, vUv + vec2(uTexel.x, 0.0)).rgb;
+    vec3 c = texture2D(uScene, vUv - vec2(0.0, uTexel.y)).rgb;
+    vec3 d = texture2D(uScene, vUv + vec2(0.0, uTexel.y)).rgb;
+    vec3 color = middle + (middle - (a + b + c + d) * 0.25) * uSharp;
+    color = clamp(color, min(middle, min(min(a, b), min(c, d))), max(middle, max(max(a, b), max(c, d))));
+    gl_FragColor = vec4(color, 1.0);
+}
+";
+
 /// Smooth jagged edges along their direction. Alpha carries the brightness.
 pub const FS_SMOOTH: &str = "varying vec2 vUv;
 uniform sampler2D uScene;

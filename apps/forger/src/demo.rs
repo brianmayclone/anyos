@@ -28,6 +28,8 @@ pub mod crypt;
 pub mod portraits;
 #[path = "demo/sandbox.rs"]
 pub mod sandbox;
+#[path = "demo/cave.rs"]
+pub mod cave;
 #[path = "demo/chapel.rs"]
 pub mod chapel;
 #[path = "demo/chemistry.rs"]

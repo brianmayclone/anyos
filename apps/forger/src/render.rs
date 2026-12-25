@@ -140,6 +140,7 @@ struct ChunkBuffer {
 pub struct Renderer {
     raytrace_enabled: bool,
     traced: traced::Traced,
+    pub smoothing: crate::settings::Smoothing,
     /// Present while a graphics card draws the high quality picture.
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
@@ -455,6 +456,11 @@ impl Renderer {
         self.raytrace_enabled
     }
 
+    /// Whether there is a pass that smooths edges.
+    pub fn smooths(&self) -> bool {
+        self.post.is_some()
+    }
+
     /// Whether this card can follow rays of light.
     pub fn rays_available(&self) -> bool {
         self.traced.ready && traced::available()
@@ -606,6 +612,7 @@ impl Renderer {
         Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
+            smoothing: crate::settings::Smoothing::Fast,
             reader: rich.then_some(reader),
             post,
             for_driver,
@@ -854,6 +861,7 @@ impl Renderer {
         // -- Depth clear + direct sky fill --
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
+            post.smoothing = self.smoothing;
             post.begin(width, height);
         }
         gl::clear(gl::GL_DEPTH_BUFFER_BIT);
@@ -937,7 +945,10 @@ impl Renderer {
         gl::use_program(self.block_program);
 
         // Build view-projection matrix for block pass
-        let proj = perspective(70.0, aspect, post::NEAR, post::FAR);
+        let mut proj = perspective(70.0, aspect, post::NEAR, post::FAR);
+        if let Some(post) = &self.post {
+            [proj[8], proj[9]] = post.aside(width, height);
+        }
         let view = look_matrix(cam_x, cam_y, cam_z, self.yaw, self.pitch);
         let mvp = mat4_mul(&proj, &view);
 
@@ -1182,6 +1193,7 @@ impl Renderer {
             let mist = air::mist(day_progress, &self.weather);
             let (dir, _, light) = rich.unwrap_or(([0.0, 1.0, 0.0], [0.0; 2], [[0.0; 3]; 5]));
             let haze = post::Haze {
+                place: eye,
                 eye: air::near_origin(eye),
                 dir,
                 color: light[3].map(|c| c * 0.95 + 0.004),
@@ -1336,6 +1348,7 @@ impl Renderer {
         self.shadow_softness_scale = old.shadow_softness_scale;
         self.set_reflections(old.raytrace_enabled);
         self.set_rays(old.traced.on);
+        self.smoothing = old.smoothing;
         self.phases.on = old.phases.on;
     }
 

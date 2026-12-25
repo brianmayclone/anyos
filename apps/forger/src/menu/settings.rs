@@ -1,0 +1,81 @@
+//! The settings in two parts, the picture and the game.
+
+use anyos_std::i18n::t;
+
+use super::view::{View, ROW};
+use super::{page, Action, Menu};
+use crate::settings::{DayLength, Smoothing};
+use crate::state::{AppMode, GameState};
+
+/// Rows of the larger part, so the page keeps its size.
+const ROWS: i32 = 7;
+const TABS: i32 = 46;
+
+pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
+    let (x, top, w, foot) = page(v, t("Settings"), 74 + TABS + ROWS * ROW + 70);
+    for (part, name) in ["Picture", "Game"].into_iter().enumerate() {
+        if v.button(x + part as i32 * (w / 2 + 4), top, w / 2 - 4, t(name), m.part == part as u8) {
+            m.part = part as u8;
+        }
+    }
+    let mut y = top + TABS;
+    let mut next = || {
+        y += ROW;
+        y - ROW
+    };
+    let mut c = s.settings.clone();
+    let mut changed = false;
+    let mut out = None;
+    if m.part == 0 {
+        let mut quality = c.graphics_quality_index();
+        if v.choice(x, next(), w, t("Graphics quality"), t("Fast|Normal|High"), &mut quality) {
+            c.set_graphics_quality_from_index(quality);
+            changed = true;
+        }
+        changed |= v.switch(x, next(), w, t("Shadows"), &mut c.shadows_enabled);
+        let mut shadow = c.shadow_quality_index();
+        if v.choice(x, next(), w, t("Shadow quality"), t("Soft|Normal|Sharp"), &mut shadow) {
+            c.set_shadow_quality_from_index(shadow);
+            changed = true;
+        }
+        changed |= v.switch(x, next(), w, t("Water reflections"), &mut c.reflections);
+        // Only the picture of a graphics card has edges to smooth.
+        if s.renderer.smooths() {
+            let mut smoothing = c.smoothing as u32;
+            if v.choice(x, next(), w, t("Antialiasing"), t("Off|Fast|Smooth"), &mut smoothing) {
+                c.smoothing = Smoothing::ALL[smoothing as usize % 3];
+                changed = true;
+            }
+        }
+        if s.renderer.rays_available() {
+            changed |= v.switch(x, next(), w, t("Ray tracing"), &mut c.rays);
+        }
+        changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
+    } else {
+        let mut day = c.day_length as u32;
+        if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {
+            c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
+            changed = true;
+        }
+        changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
+        changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
+        changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
+        changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
+        if s.in_world && !s.vitals.survival {
+            let mut on = s.player.is_flying();
+            if v.switch(x, next(), w, t("Fly"), &mut on) {
+                out = Some(Action::Fly(on));
+            }
+        }
+    }
+    if changed {
+        out = Some(Action::Settings(c));
+    }
+    if v.button(x + 132, foot, 180, t("Keys and mouse"), false) {
+        out = Some(Action::Go(AppMode::Keys));
+    }
+    if v.button(x, foot, 120, t("Back"), false) {
+        out = Some(Action::Back);
+    }
+    out
+}

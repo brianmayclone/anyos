@@ -93,6 +93,20 @@ fn samplers_follow_linked_uniform_slots_independently_of_names() {
 
 #[path = "../../apps/forger/src/render/gpu_shaders.rs"]
 mod rich;
+#[path = "../../apps/forger/src/render/traced_shader.rs"]
+mod traced;
+
+/// Without a match `shader` gives nothing and the game has no traced light.
+#[test]
+fn every_change_for_traced_light_fits_the_shader_of_the_land() {
+    let [_, layered] = rich::layered();
+    for land in [rich::FS_TERRAIN, &layered] {
+        let text = traced::shader(land).expect("a line of the shader has changed");
+        for name in ["uTracing.z", "uTraced,", "uTracedLamps,"] {
+            assert!(text.contains(name) && !land.contains(name), "{name}");
+        }
+    }
+}
 
 /// TGSI has these operations for one number only, GLSL for vectors too.
 #[test]
@@ -151,6 +165,8 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("beams", rich::VS_SCREEN, rich::FS_BEAMS),
         ("picture", rich::VS_SCREEN, rich::FS_PICTURE),
         ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
+        ("gather", rich::VS_SCREEN, rich::FS_GATHER),
+        ("sharp", rich::VS_SCREEN, rich::FS_SHARP),
         ("shore", rich::VS_SHORE, rich::FS_SHORE),
         ("far", rich::VS_FAR, rich::FS_FAR),
         ("grove", rich::VS_GROVE, rich::FS_GROVE),

@@ -16,6 +16,21 @@ pub enum ShadowQuality {
     Crisp,
 }
 
+/// How edges get smooth.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Smoothing {
+    Off,
+    /// Along the edges of the finished picture.
+    Fast,
+    /// From several pictures in a row.
+    Pictures,
+}
+
+impl Smoothing {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Fast, Self::Pictures];
+    const KEYS: [&'static str; 3] = ["off", "fast", "pictures"];
+}
+
 #[derive(Clone)]
 pub struct GameSettings {
     pub graphics_quality: GraphicsQuality,
@@ -24,6 +39,7 @@ pub struct GameSettings {
     pub reflections: bool,
     /// Light that follows rays, where the card can.
     pub rays: bool,
+    pub smoothing: Smoothing,
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
@@ -54,6 +70,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/shadow_quality", "balanced"),
     default_string("config/reflections", "auto"),
     default_bool("config/rays", false),
+    default_string("config/smoothing", "fast"),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
@@ -100,6 +117,7 @@ impl GameSettings {
                 _ => ShadowQuality::Balanced,
             },
             reflections: choice("config/reflections"),
+            smoothing: Smoothing::KEYS.iter().position(|k| *k == text("config/smoothing").as_str()).map_or(Smoothing::Fast, |i| Smoothing::ALL[i]),
             rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,
@@ -131,6 +149,9 @@ impl GameSettings {
         }
         if self.reflections != old.reflections {
             let _ = schema().write_string("config/reflections", switch(self.reflections));
+        }
+        if self.smoothing != old.smoothing {
+            let _ = schema().write_string("config/smoothing", Smoothing::KEYS[self.smoothing as usize]);
         }
         if self.rays != old.rays {
             let _ = schema().write_bool("config/rays", self.rays);

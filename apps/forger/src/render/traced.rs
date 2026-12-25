@@ -5,7 +5,6 @@
 //! So far only the versions for other systems can do it. What is here for
 //! anyOS says that it cannot, another way may take that place later.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
@@ -61,40 +60,15 @@ mod card {
 
 pub use card::available;
 
+#[path = "traced_shader.rs"]
+mod changes;
+pub use changes::shader;
+
 /// In the dark the picture gets that much brighter.
 const WIDEST: f32 = 3.2;
 
 /// Units of the two textures, beyond those of the land.
 const UNITS: [u32; 2] = [8, 9];
-
-/// What changes in the shader of the land, each exactly once.
-const CHANGES: [(&str, &str); 4] = [
-    ("uniform vec3 uFloodFrom;\n", "uniform vec3 uFloodFrom;\nuniform sampler2D uTraced;\nuniform sampler2D uTracedLamps;\nuniform vec3 uTracing;\n"),
-    (
-        "    vec3 beam;\n    float far;\n    float warm = 0.0;\n",
-        "    vec4 traced = texture2D(uTraced, gl_FragCoord.xy * uTracing.xy);
-    float reach = texture2D(uTracedLamps, gl_FragCoord.xy * uTracing.xy).r;
-    lit = mix(lit, traced.a, uTracing.z);
-    vec3 beam;\n    float far;\n    float warm = 0.0;\n",
-    ),
-    ("    vec3 spot = vWorld + n * 0.5;\n", "    float free = warm * reach;\n    vec3 spot = vWorld + n * 0.5;\n"),
-    (
-        "    vec3 light = sky + sun * lit",
-        "    warm = mix(warm, free, uTracing.z);
-    // The bumps of the surface still turn towards the sky or away from it.
-    vec3 bent = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) / max(mix(uBounce, uSkyLight, n.y * 0.5 + 0.5), vec3(0.001));
-    sky = mix(sky, traced.rgb * bent + sky * 0.08, uTracing.z);
-    vec3 light = sky + sun * lit",
-    ),
-];
-
-/// The shader of the land with traced light, `None` if it has changed so
-/// that this does not fit any more.
-pub fn shader(land: &str) -> Option<String> {
-    CHANGES.iter().try_fold(String::from(land), |text, (from, to)| {
-        (text.matches(from).count() == 1).then(|| text.replace(from, to))
-    })
-}
 
 /// Mean colour of each tile of the painted table.
 fn means(pixels: &[u8]) -> Vec<[u8; 4]> {
@@ -193,20 +167,15 @@ impl Traced {
         let (view, bright) = (view?, found?.1);
         let grey = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
         let outside = grey(view.sky) + grey(view.sunlight) * 0.15;
+        // Flames beside the player.
+        let flames: f32 = view.lamps.iter().map(|l| {
+            let way = [0, 1, 2].map(|k| l[k] - view.eye[k]);
+            l[3] * 0.8 / (0.6 + (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]) * 0.32)
+        }).sum();
+        let bright = bright + flames;
         let goal = gl::sqrt(outside * 0.75 / bright.max(0.001)).clamp(1.0, WIDEST);
         let eyes = self.eyes.get() + (goal - self.eyes.get()) * 0.04;
         self.eyes.set(eyes);
         Some(eyes)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::gpu_shaders;
-
-    #[test]
-    fn every_change_fits() {
-        assert!(super::shader(gpu_shaders::FS_TERRAIN).is_some());
-        assert!(super::shader(&gpu_shaders::layered()[1]).is_some());
     }
 }

@@ -3,6 +3,8 @@
 
 use super::gpu_shaders::*;
 use super::{compile_program, SunState};
+use crate::settings::Smoothing;
+use core::cell::Cell;
 use libgl_client as gl;
 
 /// Distances of the projection, shared with the passes that read depth.
@@ -106,10 +108,12 @@ struct Targets {
     /// Two of a quarter and two of a sixteenth of the size, for blurring.
     bloom: [Target; 4],
     picture: Target,
+    /// The mixed picture and the one before it, with smoothing by pictures.
+    mixed: Option<[Target; 2]>,
 }
 
 impl Targets {
-    fn new(w: u32, h: u32) -> Self {
+    fn new(w: u32, h: u32, mixes: bool) -> Self {
         let part = |n: u32, hdr| Target::new((w / n).max(1), (h / n).max(1), hdr, false);
         Self {
             scene: Target::new(w, h, true, true),
@@ -119,12 +123,13 @@ impl Targets {
             air: part(2, true),
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
             picture: part(1, false),
+            mixed: mixes.then(|| [part(1, true), part(1, true)]),
         }
     }
 
-    fn all(&self) -> [&Target; 10] {
+    fn all(&self) -> impl Iterator<Item = &Target> {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.picture]
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.picture].into_iter().chain(self.mixed.iter().flatten())
     }
 }
 
@@ -137,11 +142,18 @@ pub struct Post {
     beams: Pass,
     picture: Pass,
     smooth: Pass,
+    gather: Pass,
+    sharp: Pass,
     copy: Pass,
+    pub smoothing: Smoothing,
+    /// Number of the picture, and where the last one was taken from.
+    number: u32,
+    last: Cell<Option<([f32; 3], Lens)>>,
     targets: Option<Targets>,
 }
 
 /// The camera as the passes need it.
+#[derive(Clone, Copy)]
 pub struct Lens {
     pub tan: f32,
     pub aspect: f32,
@@ -152,6 +164,8 @@ pub struct Lens {
 
 /// What is in the air of this picture.
 pub struct Haze {
+    /// Where the camera is.
+    pub place: [f32; 3],
     pub eye: [f32; 3],
     /// Towards the sun or the moon.
     pub dir: [f32; 3],
@@ -194,10 +208,15 @@ impl Post {
             beams: Pass::new(FS_BEAMS),
             picture: Pass::new(FS_PICTURE),
             smooth: Pass::new(FS_SMOOTH),
+            gather: Pass::new(FS_GATHER),
+            sharp: Pass::new(FS_SHARP),
+            smoothing: Smoothing::Fast,
+            number: 0,
+            last: Cell::new(None),
             copy: Pass::new(FS_COPY),
             targets: None,
         };
-        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.picture, &post.smooth, &post.copy]
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.picture, &post.smooth, &post.gather, &post.sharp, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program));
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
@@ -206,16 +225,37 @@ impl Post {
 
     /// Draw the scene into the texture from now on.
     pub fn begin(&mut self, width: u32, height: u32) {
-        let fits = self.targets.as_ref().is_some_and(|t| (t.scene.width, t.scene.height) == (width, height));
+        let mixes = self.smoothing == Smoothing::Pictures;
+        self.number = self.number.wrapping_add(1);
+        let fits = self.targets.as_ref().is_some_and(|t| (t.scene.width, t.scene.height, t.mixed.is_some()) == (width, height, mixes));
         if !fits {
             if let Some(old) = self.targets.take() {
-                old.all().iter().for_each(|t| t.release());
+                old.all().for_each(Target::release);
             }
-            self.targets = Some(Targets::new(width, height));
+            self.targets = Some(Targets::new(width, height, mixes));
+            self.last.set(None);
         }
         let scene = &self.targets.as_ref().unwrap().scene;
         gl::bind_framebuffer(gl::GL_FRAMEBUFFER, scene.framebuffer);
         gl::viewport(0, 0, width as i32, height as i32);
+    }
+
+    /// How far aside this picture is taken, for the projection. Halton's
+    /// numbers fill a point evenly.
+    pub fn aside(&self, width: u32, height: u32) -> [f32; 2] {
+        if self.smoothing != Smoothing::Pictures {
+            return [0.0; 2];
+        }
+        let halton = |base: u32| {
+            let (mut n, mut part, mut sum) = (self.number % 16 + 1, 1.0, 0.0);
+            while n > 0 {
+                part /= base as f32;
+                sum += part * (n % base) as f32;
+                n /= base;
+            }
+            sum - 0.5
+        };
+        [halton(2) * 2.0 / width as f32, halton(3) * 2.0 / height as f32]
     }
 
     /// Copy what is drawn so far and go on with the scene.
@@ -310,6 +350,32 @@ impl Post {
             gl::uniform1f(p.at("uExposure"), (1.7 - 0.95 * sun.brightness) * traced.map_or(1.0, |t| t.1));
         });
         let window = Target { width: t.scene.width, height: t.scene.height, ..Target::default() };
-        self.smooth.draw(&window, &[("uScene", t.picture.color)], |p| texel(p, &t.picture));
+        if let Some(mixed) = &t.mixed {
+            let turn = (self.number & 1) as usize;
+            let (now, before) = (&mixed[turn], &mixed[1 - turn]);
+            let old = self.last.replace(Some((haze.place, *lens)));
+            self.gather.draw(now, &[("uScene", t.picture.color), ("uBefore", before.color), ("uDepth", t.scene.depth)], |p| {
+                let (place, was) = old.unwrap_or((haze.place, *lens));
+                let k = 1.0 / (FAR - NEAR);
+                texel(p, &t.picture);
+                gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
+                let way = [0, 1, 2].map(|i| haze.place[i] - place[i]);
+                for (name, v) in [("uRight", lens.right), ("uUp", lens.up), ("uForward", lens.forward), ("uWay", way), ("uOldRight", was.right), ("uOldUp", was.up), ("uOldForward", was.forward)] {
+                    gl::uniform3f(p.at(name), v[0], v[1], v[2]);
+                }
+                gl::uniform1f(p.at("uFresh"), if old.is_some() { 0.0 } else { 1.0 });
+            });
+            self.sharp.draw(&window, &[("uScene", now.color)], |p| {
+                texel(p, now);
+                gl::uniform1f(p.at("uSharp"), 0.25);
+            });
+        } else if self.smoothing == Smoothing::Off {
+            self.sharp.draw(&window, &[("uScene", t.picture.color)], |p| {
+                texel(p, &t.picture);
+                gl::uniform1f(p.at("uSharp"), 0.0);
+            });
+        } else {
+            self.smooth.draw(&window, &[("uScene", t.picture.color)], |p| texel(p, &t.picture));
+        }
     }
 }

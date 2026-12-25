@@ -340,6 +340,10 @@ fn main() {
             s.settings.shadows_enabled = true;
             // --rays: with traced light, if the card can.
             s.settings.rays |= opts.split_whitespace().any(|arg| arg == "--rays");
+            // --taa: edges from several pictures.
+            if opts.split_whitespace().any(|arg| arg == "--taa") {
+                s.settings.smoothing = settings::Smoothing::Pictures;
+            }
             // --lessons: with the introduction, as at the very first time.
             let first = opts.split_whitespace().any(|arg| arg == "--lessons");
             s.lessons = lessons::Lessons::new(if first { 0 } else { lessons::ALL });
@@ -405,6 +409,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--chapel") {
                 s.demo = Some(demo::chapel::chapel(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--cave") {
+                s.demo = Some(demo::cave::cave(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--casting") {
                 s.demo = Some(demo::casting::casting(s));

@@ -15,6 +15,8 @@ use crate::state::{AppMode, GameState};
 
 #[path = "menu/keys.rs"]
 mod keys;
+#[path = "menu/settings.rs"]
+mod settings;
 #[path = "menu/view.rs"]
 mod view;
 use view::{Input, View, ROW};
@@ -41,6 +43,8 @@ pub struct Menu {
     status: String,
     logo: Vec<u32>,
     own_address: String,
+    /// The part of the settings in view: the picture or the game.
+    part: u8,
     /// Where the page with the keys was opened.
     keys_from: Option<AppMode>,
 }
@@ -138,7 +142,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
         AppMode::Paused => pause_page(m, &mut v, s),
         AppMode::WorldSelect => worlds(m, &mut v, s),
         AppMode::Together => together(m, &mut v, s),
-        AppMode::Settings => settings(&mut v, s),
+        AppMode::Settings => settings::draw(m, &mut v, s),
         AppMode::Keys => keys::draw(&mut v),
         AppMode::InGame => None,
     };
@@ -325,54 +329,6 @@ fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
         }
     }
     bar(v, x + w - 4, y, at, room, found.len());
-    if v.button(x, foot, 120, t("Back"), false) {
-        out = Some(Action::Back);
-    }
-    out
-}
-
-fn settings(v: &mut View, s: &GameState) -> Option<Action> {
-    let fly = s.in_world && !s.vitals.survival;
-    let rows = 10 + fly as i32;
-    let (x, mut y, w, foot) = page(v, t("Settings"), 74 + rows * ROW + 70);
-    let mut c = s.settings.clone();
-    let mut changed = false;
-    let mut next = || {
-        y += ROW;
-        y - ROW
-    };
-    let mut quality = c.graphics_quality_index();
-    if v.choice(x, next(), w, t("Graphics quality"), t("Fast|Normal|High"), &mut quality) {
-        c.set_graphics_quality_from_index(quality);
-        changed = true;
-    }
-    changed |= v.switch(x, next(), w, t("Shadows"), &mut c.shadows_enabled);
-    let mut shadow = c.shadow_quality_index();
-    if v.choice(x, next(), w, t("Shadow quality"), t("Soft|Normal|Sharp"), &mut shadow) {
-        c.set_shadow_quality_from_index(shadow);
-        changed = true;
-    }
-    changed |= v.switch(x, next(), w, t("Water reflections"), &mut c.reflections);
-    let mut day = c.day_length as u32;
-    if v.choice(x, next(), w, t("Day length"), t("Short|Normal|Long"), &mut day) {
-        c.day_length = [DayLength::Short, DayLength::Normal, DayLength::Long][day as usize % 3];
-        changed = true;
-    }
-    changed |= v.switch(x, next(), w, t("Weather and seasons"), &mut c.weather);
-    changed |= v.switch(x, next(), w, t("Show tasks"), &mut c.tasks);
-    changed |= v.slider(x, next(), w, t("Volume"), &mut c.volume);
-    changed |= v.slider(x, next(), w, t("Mouse speed"), &mut c.mouse_speed);
-    changed |= v.switch(x, next(), w, t("Show frame rate"), &mut c.show_fps);
-    let mut out = changed.then(|| Action::Settings(c));
-    if fly {
-        let mut on = s.player.is_flying();
-        if v.switch(x, next(), w, t("Fly"), &mut on) {
-            out = Some(Action::Fly(on));
-        }
-    }
-    if v.button(x + 132, foot, 180, t("Keys and mouse"), false) {
-        out = Some(Action::Go(AppMode::Keys));
-    }
     if v.button(x, foot, 120, t("Back"), false) {
         out = Some(Action::Back);
     }
