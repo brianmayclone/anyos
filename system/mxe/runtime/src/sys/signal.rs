@@ -107,7 +107,7 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
                 FAULT.set(Some(Fault { signal, code: (*info).si_code, address: (*info).si_addr() as usize, write }));
             } else {
                 // Within the host. The registers of the program are not known here.
-                fault(linux, info);
+                fault(linux, info, context);
             }
         } else {
             WAITING.with(|w| w.fetch_or(1 << signal, Relaxed));
@@ -204,6 +204,8 @@ unsafe fn end_by(linux: c_int) {
 /// Ends the process like a fault that nobody takes care of.
 pub unsafe fn end_by_fault(f: Fault) -> ! {
     let linux = to_linux(f.signal).unwrap_or(libc::SIGABRT);
+    eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", f.address);
+    crate::arm64::report();
     end_by(linux);
     let mut only = std::mem::zeroed();
     libc::sigemptyset(&mut only);
@@ -366,14 +368,13 @@ unsafe extern "C" fn look(signal: c_int, info: *mut libc::siginfo_t) {
         }
     }
     if crate::arm64::waits_outside() {
-        eprintln!("mxe: thread {own} of process {}", libc::getpid());
         crate::arm64::report();
     } else if crate::arm64::active() && crate::arm64::interrupt() {
         WAITING.with(|w| w.fetch_or(1, Relaxed));
     }
 }
 
-/// With MXE_DEBUG, a program that has no handler of its own tells where it failed.
+/// A program that has no handler of its own tells where it failed.
 pub fn report_faults() {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
@@ -382,13 +383,29 @@ pub fn report_faults() {
         for signal in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE] {
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
+    }
+}
+/// With MXE_DEBUG, SIGPWR asks a thread what it is doing.
+pub fn answer_looks() {
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = look as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
         libc::sigaction(libc::SIGPWR, &action, std::ptr::null_mut());
     }
 }
-unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t) {
-    eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", (*info).si_addr() as usize);
+unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
+    let registers = &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
+    let mut ip = registers[libc::REG_RIP as usize] as u64;
+    let address = (*info).si_addr() as usize;
+    if (*info).si_code > 0 && crate::arm64::fault(&mut ip) {
+        // Translated code stops with its registers, and arm64.rs reports them.
+        let write = registers[libc::REG_ERR as usize] & 2 != 0;
+        registers[libc::REG_RIP as usize] = ip as i64;
+        FAULT.set(Some(Fault { signal: number(linux), code: (*info).si_code, address, write }));
+        return;
+    }
+    eprintln!("mxe: the program was stopped by signal {linux} at address {address:#x} in {}", crate::arm64::place(ip as usize));
     crate::arm64::report();
     // The instruction runs again and ends the process.
     libc::signal(linux, libc::SIG_DFL);

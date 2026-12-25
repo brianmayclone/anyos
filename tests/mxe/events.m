@@ -24,8 +24,16 @@ static void errors(void) {
     [p presentError:e modalForWindow:nil delegate:j didPresentSelector:@selector(presented:context:) contextInfo:&number]; CHECK(j->seen == 8 && j->told == 5);
     NSApp.delegate = nil;
 }
+// GTK programs run their own loop within applicationDidFinishLaunching: and only
+// take clicks once the program is active.
+@interface Looper : NSObject <NSApplicationDelegate> { @public BOOL before, within; int told; } @end
+@implementation Looper
+- (void)applicationDidFinishLaunching:(NSNotification *)n { before = NSApp.isActive; [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]; within = NSApp.isActive; }
+- (void)applicationDidBecomeActive:(NSNotification *)n { told++; }
+@end
+static void launch(void) { Looper *l = [Looper new]; NSApp.delegate = l; [NSApp finishLaunching]; CHECK(!l->before && l->within && l->told == 1 && NSApp.isActive); NSApp.delegate = nil; }
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; errors();
+    [NSApplication sharedApplication]; errors(); launch();
     NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagShift timestamp:12.5 windowNumber:0 context:nil characters:@"\u00c4" charactersIgnoringModifiers:@"\u00c4" isARepeat:YES keyCode:39];
     CGEventRef c = e.CGEvent; UniChar text[4]; unsigned long n = 0; CGEventKeyboardGetUnicodeString(c, 4, &n, text);
     CHECK(CFGetTypeID(c) == CGEventGetTypeID() && CGEventGetType(c) == kCGEventKeyDown && CGEventGetFlags(c) == kCGEventFlagMaskShift && CGEventGetTimestamp(c) == 12500000000);

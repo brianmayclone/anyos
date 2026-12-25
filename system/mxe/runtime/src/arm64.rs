@@ -510,12 +510,7 @@ unsafe fn run(t: &Thread, function: u64) {
                 }
             }
             _ if fault.is_some_and(|f| faults::raise(t, f) || faults::start_handler(t, f)) => {}
-            FAULT => {
-                if crate::debug() {
-                    report();
-                }
-                crate::sys::signal::end_by_fault(fault.unwrap())
-            }
+            FAULT => crate::sys::signal::end_by_fault(fault.unwrap()),
             _ => {
                 let what = if why == BREAKPOINT { "stopped itself" } else { "contains an instruction that MXE does not know" };
                 eprintln!("mxe: this program {what} ({:08x} at {})", (pc as *const u32).read_unaligned(), place(pc as usize));
@@ -828,7 +823,7 @@ pub fn registers() -> [u64; 33] {
     std::array::from_fn(|n| unsafe { t.x(n) })
 }
 
-fn place(address: usize) -> String {
+pub fn place(address: usize) -> String {
     match crate::dyld::describe(address) {
         Some(text) => text,
         None => format!("{address:#x}"),
@@ -851,21 +846,24 @@ pub fn calls(most: usize) -> Vec<usize> {
     all
 }
 fn show_calls() {
-    for back in calls(24) {
-        eprintln!("mxe:   called from {}", place(back));
-    }
+    eprint!("{}", list_calls());
 }
-/// For a fault: where the program was, as far as that is known.
+fn list_calls() -> String {
+    calls(80).into_iter().map(|back| format!("mxe:   called from {}\n", place(back))).collect()
+}
+/// For a fault: where the program was, as far as that is known. In one piece, as
+/// several threads may report at once.
 pub fn report() {
     let t = CURRENT.get();
-    if !t.is_null() {
-        unsafe {
-            eprintln!("mxe: the program was near {}", place((*t).x(PC) as usize));
-            for from in (0..31).step_by(8) {
-                let list: Vec<String> = (from..(from + 8).min(31)).map(|n| format!("x{n}={:x}", (*t).x(n))).collect();
-                eprintln!("mxe:   {}", list.join(" "));
-            }
-            show_calls();
+    if t.is_null() {
+        return;
+    }
+    unsafe {
+        let mut text = format!("mxe: thread {} of process {} was near {}\n", libc::gettid(), libc::getpid(), place((*t).x(PC) as usize));
+        for from in (0..31).step_by(8) {
+            let list: Vec<String> = (from..(from + 8).min(31)).map(|n| format!("x{n}={:x}", (*t).x(n))).collect();
+            text += &format!("mxe:   {}\n", list.join(" "));
         }
+        eprint!("{text}{}", list_calls());
     }
 }

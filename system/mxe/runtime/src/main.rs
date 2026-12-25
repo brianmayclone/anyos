@@ -47,8 +47,9 @@ unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
 
 unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
+    sys::signal::report_faults();
     if DEBUG.load(Relaxed) {
-        sys::signal::report_faults();
+        sys::signal::answer_looks();
     }
     profile::start();
     let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();

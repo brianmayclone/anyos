@@ -106,15 +106,20 @@ void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {
 - (NSMenu *)mainMenu { return _menu; } - (void)setMainMenu:(NSMenu *)m { [m retain]; [_menu release]; _menu = m; menu_changed(); }
 #define KEPT(get, set, field) - (NSMenu *)get { return field; } - (void)set:(NSMenu *)m { [m retain]; [field release]; field = m; }
 KEPT(windowsMenu, setWindowsMenu, _windowsMenu) KEPT(servicesMenu, setServicesMenu, _services) KEPT(helpMenu, setHelpMenu, _help) KEPT(dockMenu, setDockMenu, _dock)
+// The first menu of the bar is the one of the program anyway.
+- (void)setAppleMenu:(NSMenu *)m { }
 - (NSWindow *)keyWindow { for (NSWindow *w in open_windows()) if ([w isKeyWindow]) return w; return nil; } - (NSWindow *)mainWindow { NSWindow *w = [self keyWindow]; return [w isMainWindow] ? w : nil; } - (NSWindow *)modalWindow { return _modal; }
 - (NSArray *)windows { return [NSArray arrayWithArray:open_windows()]; } - (NSArray *)orderedWindows { NSMutableArray *a = [NSMutableArray array]; for (NSWindow *w in open_windows()) if ([w isVisible]) [a addObject:w]; return a; } - (NSWindow *)windowWithWindowNumber:(NSInteger)n { for (NSWindow *w in open_windows()) if ([w windowNumber] == n) return w; return nil; }
 - (BOOL)isRunning { return _running; } - (BOOL)_isRunningModal { return _modal != nil; } - (BOOL)_isRunningAppModal { return _modal != nil; } - (BOOL)isActive { return _active; } - (NSEvent *)currentEvent { return _current; } - (BOOL)isHidden { return NO; } - (void)updateWindows { }
 - (void)hide:(id)s { } - (void)unhide:(id)s { } - (void)activateIgnoringOtherApps:(BOOL)y { } - (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)p { _policy = p; return YES; } - (NSApplicationActivationPolicy)activationPolicy { return _policy; }
+- (void)_activate { if (_active) return; _active = YES; [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self]; }
 - (void)finishLaunching {
-  if (_ready) return; _ready = YES; NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; [c postNotificationName:NSApplicationWillFinishLaunchingNotification object:self]; NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
+  if (_ready) return; _ready = YES; NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; [c postNotificationName:NSApplicationWillFinishLaunchingNotification object:self];
+  later(^{ [self _activate]; }); // some programs run their own loop within the calls below
+  NSMutableArray *files = [NSMutableArray array]; NSArray *a = [[NSProcessInfo processInfo] arguments]; for (NSUInteger i = 1; i < [a count]; i++) if ([[a objectAtIndex:i] hasPrefix:@"/"]) [files addObject:[a objectAtIndex:i]];
   if ([files count]) { if ([_delegate respondsToSelector:@selector(application:openFiles:)]) [_delegate application:self openFiles:files]; else if ([_delegate respondsToSelector:@selector(application:openFile:)]) for (NSString *f in files) [_delegate application:self openFile:f]; }
   else if (![_delegate respondsToSelector:@selector(applicationShouldOpenUntitledFile:)] || [_delegate applicationShouldOpenUntitledFile:self]) { if ([_delegate respondsToSelector:@selector(applicationOpenUntitledFile:)]) [_delegate applicationOpenUntitledFile:self]; }
-  [c postNotificationName:NSApplicationDidFinishLaunchingNotification object:self]; _active = YES; [c postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
+  [c postNotificationName:NSApplicationDidFinishLaunchingNotification object:self]; [self _activate];
 }
 // `stop:` ends the innermost loop: that of a modal window, or this one. A modal
 // session alone is no loop.

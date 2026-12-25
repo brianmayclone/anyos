@@ -33,7 +33,7 @@ Boolean AudioObjectHasProperty(UInt32 o, const Address *a) { UInt8 b[256]; if (!
 OSStatus AudioObjectIsPropertySettable(UInt32 o, const Address *a, Boolean *y) { if (!AudioObjectHasProperty(o, a)) return UNKNOWN; if (y) *y = (o == DEVICE || o == MICROPHONE) && (a->selector == 'fsiz' || a->selector == 'nsrt'); return 0; }
 OSStatus AudioObjectGetPropertyDataSize(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size) { UInt8 b[256]; if (!a || !size) return -50; int n = value(o, a, q >= 8 ? k : NULL, b, false); if (FAILED(n)) return n; *size = (UInt32)n; return 0; }
 OSStatus AudioObjectGetPropertyData(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size, void *out) {
-  _Alignas(8) UInt8 b[256]; if (!a || !size || !out) return -50; const void *key = q >= 8 ? k : NULL; int n = value(o, a, key, b, false); if (FAILED(n)) return n; bool list = a->selector == 'name' || a->selector == 'makr' || a->selector == 'chnm'; if (*size < (UInt32)n && !list) return SIZE;
+  _Alignas(8) UInt8 b[256]; if (!a || !size || (!out && *size)) return -50; const void *key = q >= 8 ? k : NULL; int n = value(o, a, key, b, false); if (FAILED(n)) return n; bool list = a->selector == 'name' || a->selector == 'makr' || a->selector == 'chnm'; if (*size < (UInt32)n && !list) return SIZE;
   n = value(o, a, key, b, true); if (FAILED(n)) return n; UInt32 m = *size < (UInt32)n ? *size : (UInt32)n; memcpy(out, b, m); if (list && m) ((char *)out)[m - 1] = 0; *size = m; return 0;
 }
 static void changed(UInt32 o, UInt32 selector) {
