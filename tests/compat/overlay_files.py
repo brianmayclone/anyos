@@ -105,9 +105,16 @@ class Partition:
         return len(buf)
 
     def commit(self, overlay):
+        """Write the changed pages. One qemu-io takes many pieces: each of them flushes
+        the disk when it ends, which takes long on a busy computer."""
         pages = sorted(self.pages)
-        with tempfile.TemporaryDirectory() as work:
-            i = 0
+        with tempfile.TemporaryDirectory(dir=Path(overlay).parent) as work:
+            commands, size, i = [], 0, 0
+
+            def write():
+                if commands:
+                    subprocess.run(["qemu-io", "-t", "unsafe", "-f", "qcow2", *commands, overlay], cwd=work, check=True)
+
             while i < len(pages):
                 start = pages[i] * 4096
                 end = start + 4096
@@ -115,9 +122,14 @@ class Partition:
                 while i < len(pages) and pages[i] * 4096 == end and end - start < 8 << 20:
                     end += 4096
                     i += 1
-                (Path(work) / "chunk").write_bytes(self.data[start:end])
-                cmd = f"write -q -s chunk {start} {end - start}"
-                subprocess.run(["qemu-io", "-f", "qcow2", "-c", cmd, overlay], cwd=work, check=True)
+                name = f"chunk{len(commands) // 2}"
+                (Path(work) / name).write_bytes(self.data[start:end])
+                commands += ["-c", f"write -q -s {name} {start} {end - start}"]
+                size += end - start
+                if len(commands) == 1000 or size >= 128 << 20:
+                    write()
+                    commands, size = [], 0
+            write()
 
 
 def _align(folder, name):
