@@ -92,6 +92,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 |--------|--------|-------------|
 | **crashdialog** | `/System/crashdialog` | Crash report dialog (spawned when an app crashes) |
 | **permdialog** | `/System/permdialog` | Permission dialog (spawned when an app needs elevated capabilities) |
+| **certdialog** | `/System/certdialog` | Asks whether a server may be trusted whose certificate was refused. Opened by `libtls::ask`; the decision is stored in the keyring of the user and listed under Settings → Certificates |
 
 **Manually started** — not auto-started at boot:
 

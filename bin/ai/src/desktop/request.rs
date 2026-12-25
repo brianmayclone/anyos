@@ -62,7 +62,7 @@ pub(super) fn eligible(record: &[u8], uid: u16) -> bool {
     };
     let name = name.rsplit('/').next().unwrap_or("");
     !name.is_empty()
-        && !["login", "permdialog", "lockscreen"]
+        && !["login", "permdialog", "certdialog", "lockscreen"]
             .iter()
             .any(|blocked| name.trim_end_matches(".app").eq_ignore_ascii_case(blocked))
 }

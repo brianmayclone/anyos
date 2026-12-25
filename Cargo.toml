@@ -37,6 +37,7 @@ members = [
   "system/compositor/login",
   "system/compositor/netmon",
   "system/compositor/permdialog",
+  "system/compositor/certdialog",
   "system/compositor/settings",
   "system/compositor/wifimon",
   "system/utilities/amiconsole",

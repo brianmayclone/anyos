@@ -370,6 +370,10 @@
   "controls/insecure": [
     "sysroot/System/media/icons/controls/insecure.png"
   ],
+  "system/certificate": [
+    "system/compositor/certdialog/Icon.ico",
+    "sysroot/System/media/icons/system/certificate.ico"
+  ],
   "system/warning": [
     "sysroot/System/media/icons/system/warning.ico"
   ],

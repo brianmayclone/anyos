@@ -1416,6 +1416,7 @@ capabilities=filesystem,dll # Comma-separated capability list
 | **netmon** | Network monitoring |
 | **notifyd** | Notification daemon (iOS-style banners, top-right, always-on-top) |
 | **permdialog** | Permission dialog daemon |
+| **certdialog** | Question whether to trust a server certificate |
 | **sessionhost** | Session host (user session lifecycle management) |
 | **settings** | System settings GUI |
 | **shell** | Command-line shell (job control, pipes, redirects, variables, here-docs) |

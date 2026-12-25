@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+</defs>
+<g transform="translate(-1.500 -2) scale(0.920)">
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<path d="M23.500 29v-5.500a8.500 8.500 0 0 1 17 0V29" fill="none" stroke="#ffffff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.7"/><rect x="16.5" y="27.5" width="31" height="22" rx="6" fill="#ffffff"/><circle cx="32" cy="38.5" r="3.8" fill="#1866de"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
+</g>
+<g transform="translate(34 34) scale(0.45)">
+<path d="M26 8.500q6-9.500 12 0l22 38.500q5 10-6 10.500H10Q-1 57 4 47z" fill="#ffffff" stroke="#ffffff" stroke-width="9" stroke-linejoin="round"/>
+<path d="M26 8.500q6-9.500 12 0l22 38.500q5 10-6 10.500H10Q-1 57 4 47z" fill="#ffb52e"/><path d="M32 23v14" fill="none" stroke="#4a3006" stroke-width="6.2" stroke-linecap="round"/><circle cx="32" cy="47" r="3.9" fill="#4a3006"/>
+</g>
+</svg>
