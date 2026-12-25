@@ -66,6 +66,32 @@ kernel void chosen(device uint *out [[buffer(0)]], constant uint *extra [[buffer
 }
 )";
 static int bad, all; static void check(bool y, const char *what) { all++; if (!y) { bad++; printf("FAIL %s\n", what); } }
+// What programs for films use: numbers of 16 bits, numbers taken apart, the names of simd.h, sums of all threads.
+static NSString *const films = @R"(
+#include <metal_stdlib>
+#include <simd/simd.h>
+using namespace metal;
+union Both { uint bits; float real; };
+struct Place { vector_float2 at; vector_float4 all; };
+struct Rows { float a, b, c, d; };
+static void grow(device atomic_uint *sum, float by) { Both was, now; was.bits = atomic_load_explicit(sum, memory_order_relaxed); do { now.real = was.real + by; } while (!atomic_compare_exchange_weak_explicit(sum, &was.bits, now.bits, memory_order_relaxed, memory_order_relaxed)); }
+kernel void media(device float *out [[buffer(0)]], constant Rows &m [[buffer(1)]], constant vector_float2 *p [[buffer(2)]], device atomic_uint *sum [[buffer(3)]], uint i [[thread_position_in_grid]]) {
+  grow(sum, 0.5f); threadgroup_barrier(mem_flags::mem_device); if (i) return;
+  float4 x = float4(m.a, m.b, m.c, m.d); half4 h = (half4)x; half2 g = (half2)x.xy; int4 n = (int4)(x * 2); out[0] = h.x + g.y; out[1] = n.w;
+  bfloat b = (bfloat)m.d; thread bfloat *q = (thread bfloat *)&x; out[2] = b; out[3] = q[3];
+  int e0, e1, e2; float4 f = float4(frexp(x.x, e0), frexp(-x.z, e1), frexp(0.0f, e2), 0); out[4] = f.x; out[5] = e0; out[6] = f.y; out[7] = e1; out[8] = e2; out[9] = ldexp(f.y, e1 + 1); int3 e3; out[10] = ldexp(frexp(x.xyz * 0x1p-120f, e3), e3 + 120).y;
+  float4 k = select(select(0.0f, 1.0f - (x / 8.0f), (x < 4.0f) && (x > 1.0f)), 1.0f, x <= 1.0f); out[11] = k.x; out[12] = k.y; out[13] = k.w;
+  float4x4 t = float4x4({m.a, m.b, m.c, m.d}, {m.b, 0, 0, 1}, {0, m.c, 1, 0}, {0, 0, 0, m.d}); out[14] = (t * vector_float4(1, 1, 1, 1)).x; out[15] = t[2][1]; Place l; l.at = p[1]; out[16] = l.at.y;
+}
+)";
+static void media(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:films options:nil error:&e]; check(l != nil, "text for films"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> k = [d newComputePipelineStateWithFunction:[l newFunctionWithName:@"media"] error:&e], c, x; check(k != nil, "kernel for films"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  float rows[] = {1, 2, 3, 6}, places[] = {7, 8, 9, 10}; id<Metal> b[] = {[d newBufferWithLength:256 options:0], [d newBufferWithBytes:rows length:16 options:0], [d newBufferWithBytes:places length:16 options:0], [d newBufferWithLength:4 options:0]};
+  c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; for (int i = 0; i < 4; i++) [x setBuffer:b[i] offset:0 atIndex:i]; [x dispatchThreadgroups:(Extent){64, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const float *f = [b[0] contents], want[] = {3, 12, 6, 2, .5, 1, -.75, 2, 0, -6, 2, 1, .75, 0, 3, 3, 10}; for (int i = 0; i < 17; i++) { if (f[i] != want[i]) printf("value %d: %g, not %g\n", i, f[i], want[i]); check(f[i] == want[i], "value for films"); }
+  check(*(float *)[b[3] contents] == 32, "sum of all threads");
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); check([d supportsFamily:1001], "family"); NSError *e = nil;
@@ -122,6 +148,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
+    media(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

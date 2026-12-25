@@ -5,6 +5,7 @@
 #include "llvm/Bitcode/BitcodeReader.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/GetElementPtrTypeIterator.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/LLVMContext.h"
@@ -14,10 +15,14 @@
 #include "llvm/InitializePasses.h"
 #include "llvm/Pass.h"
 #include "llvm/PassRegistry.h"
+#include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Transforms/IPO.h"
 #include "llvm/Transforms/IPO/AlwaysInliner.h"
 #include "llvm/Transforms/Scalar.h"
+#include "llvm/Transforms/Scalar/DCE.h"
+#include "llvm/Transforms/Scalar/InstSimplifyPass.h"
+#include "llvm/Transforms/Scalar/Scalarizer.h"
 #include "llvm/Transforms/Utils.h"
 #include "llvm/Transforms/Utils/UnifyFunctionExitNodes.h"
 #include <optional>
@@ -406,7 +411,10 @@ private:
     case Instruction::FPToUI: case Instruction::FPToSI:
       if (logic) return set(i, sv::FUnordNotEqual, {a(0), constant(Constant::getNullValue(from))});  // No conversion goes to a truth value.
       return set(i, i.getOpcode() == Instruction::FPToUI ? sv::ConvertFToU : sv::ConvertFToS, {a(0)});
-    case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return; if (type(t) != type(from)) { fail("a pointer that may lead to different kinds of memory"); return; } return same(i, a(0));
+    case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return;
+      // Atomic functions look for the address before the cast.
+      if (all_of(i.users(), [](const User *u) { auto *c = dyn_cast<CallInst>(u); return c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air.atomic."); })) return;
+      if (type(t) != type(from)) { fail("a pointer that may lead to different kinds of memory"); return; } return same(i, a(0));
     case Instruction::PtrToInt: if (samplers.count(i.getOperand(0)->stripPointerCasts())) return; [[fallthrough]];
     case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
     case Instruction::BitCast: if (type(t) == type(from)) return same(i, a(0)); if (from->isIntOrIntVectorTy(1) || logic) { fail("bits of truth values"); return; } return set(i, sv::Bitcast, {a(0)});
@@ -501,11 +509,12 @@ private:
   void atomic(CallInst &i, ArrayRef<StringRef> parts) {
     // air.atomic.global.add.u.i32(address, value, order, scope, volatile)
     if (parts.size() < 5) { fail("an atomic function"); return; } StringRef what = parts[3]; bool sign = parts[4] == "s"; Value *p = i.getArgOperand(0)->stripPointerCasts(); unsigned space = p->getType()->getPointerAddressSpace(); auto a = [&](unsigned n) { return id(i.getArgOperand(n)); };
-    Type *t = what == "store" ? i.getArgOperand(1)->getType() : i.getType(); if (!t->isIntegerTy(32) && what != "load" && what != "store" && what != "xchg") { fail("the function " + i.getCalledFunction()->getName()); return; }
+    Type *t = what == "store" ? i.getArgOperand(1)->getType() : i.getType(); if (!t->isIntegerTy(32) && what != "load" && what != "store" && what != "xchg" && what != "cmpxchg") { fail("the function " + i.getCalledFunction()->getName()); return; }
     Id at = space == Group ? word(Group, id(p)) : s.value(sv::ConvertUToPtr, pointer(sv::Address, u32), {id(p)}), scope = number(space == Group ? 2 : 1), order = number(0);
     auto raw = [&](Id v) { return type(t) == u32 ? v : s.value(sv::Bitcast, u32, {v}); }; auto back = [&](Id v) { return type(t) == u32 ? v : s.value(sv::Bitcast, type(t), {v}); };
     if (what == "load") return same(i, back(s.value(sv::AtomicLoad, u32, {at, scope, order}))); if (what == "store") { s.stmt(sv::AtomicStore, {at, scope, order, raw(a(1))}); return; }
     if (what == "xchg") return same(i, back(s.value(sv::AtomicExchange, u32, {at, scope, order, raw(a(1))})));
+    if (what == "cmpxchg") { if (i.getArgOperand(1)->getType()->isPointerTy()) { fail("the function " + i.getCalledFunction()->getName()); return; } return same(i, back(s.value(sv::AtomicCompareExchange, u32, {at, scope, order, order, raw(a(2)), raw(a(1))}))); }
     sv::Op op = what == "add" ? sv::AtomicIAdd : what == "sub" ? sv::AtomicISub : what == "min" ? sign ? sv::AtomicSMin : sv::AtomicUMin : what == "max" ? sign ? sv::AtomicSMax : sv::AtomicUMax : what == "and" ? sv::AtomicAnd : what == "or" ? sv::AtomicOr : what == "xor" ? sv::AtomicXor : sv::Op(0);
     if (!op) { fail("the function " + i.getCalledFunction()->getName()); return; } return same(i, s.value(op, u32, {at, scope, order, a(1)}));
   }
@@ -553,6 +562,16 @@ private:
 char *copy(const std::string &t) { return strdup(t.c_str()); }
 }  // namespace
 
+/// Vulkan has vectors of up to four parts. Longer ones come from values that are read in smaller pieces.
+static void split_long_vectors(llvm::Function &f) {
+  auto wide = [](const Type *t) { auto *v = dyn_cast<FixedVectorType>(t); return v && v->getNumElements() > 4; };
+  bool any = false; for (Instruction &i : instructions(f)) any |= wide(i.getType()) || any_of(i.operands(), [&](const Use &u) { return wide(u->getType()); });
+  if (!any) return;
+  FunctionAnalysisManager fam; PassBuilder().registerFunctionAnalyses(fam);
+  ScalarizerPassOptions o; o.ScalarizeVariableInsertExtract = true; o.ScalarizeLoadStore = true;
+  FunctionPassManager p; p.addPass(ScalarizerPass(o)); p.addPass(InstSimplifyPass()); p.addPass(DCEPass()); p.run(f, fam);
+}
+
 extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out) {
   memset(out, 0, sizeof *out); LLVMContext context; context.setDiagnosticHandlerCallBack([](const DiagnosticInfo *, void *) {});
   auto read = parseBitcodeFile(MemoryBufferRef(StringRef(static_cast<const char *>(bitcode), bytes), "function"), context);
@@ -567,6 +586,7 @@ extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char 
   static bool ready = [] { PassRegistry &r = *PassRegistry::getPassRegistry(); initializeCore(r); initializeAnalysis(r); initializeTransformUtils(r); initializeScalarOpts(r); return true; }(); (void)ready;
   {
     legacy::PassManager passes; passes.add(createAlwaysInlinerLegacyPass()); passes.add(createSROAPass()); passes.add(createEarlyCSEPass()); passes.add(createDeadCodeEliminationPass()); passes.add(createLowerSwitchPass()); passes.run(m);
+    split_long_vectors(*f);
   }
   // One place to return from. What can never be reached returns as well.
   SmallVector<UnreachableInst *, 4> nowhere; for (BasicBlock &b : *f) if (auto *u = dyn_cast<UnreachableInst>(b.getTerminator())) nowhere.push_back(u);

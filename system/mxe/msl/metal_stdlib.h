@@ -163,22 +163,51 @@ _REAL(_MAD, )
 #define _ANY(n) bool any(bool##n) _AIR("air.any.v" #n "i1"); bool all(bool##n) _AIR("air.all.v" #n "i1");
 _ANY(2) _ANY(3) _ANY(4) _IN bool any(bool b) { return b; } _IN bool all(bool b) { return b; }
 template <class T> _IN T select(T a, T b, _truth<T> c) { return c ? b : a; } template <class T> _IN enable_if_t<(_parts<T>::count > 1), T> select(T a, T b, bool c) { return c ? b : a; }
+// One of the values may be a number for all parts.
+template <class T, class = enable_if_t<(_parts<T>::count > 1)>> _IN T select(make_scalar_t<T> a, T b, _truth<T> c) { return c ? b : T(a); } template <class T, class = enable_if_t<(_parts<T>::count > 1)>> _IN T select(T a, make_scalar_t<T> b, _truth<T> c) { return c ? T(b) : a; }
+template <class T, class = enable_if_t<(_parts<T>::count > 1)>> _IN T select(make_scalar_t<T> a, T b, bool c) { return c ? b : T(a); } template <class T, class = enable_if_t<(_parts<T>::count > 1)>> _IN T select(T a, make_scalar_t<T> b, bool c) { return c ? T(b) : a; }
+// Numbers taken apart into 0.5 <= |m| < 1 and a power of two, and put together again.
+_IN float _power(int n) { return as_type<float>((n + 127) << 23); }
+_IN float ldexp(float x, int n) { n = clamp(n, -378, 381); int a = n / 3, b = (n - a) / 2; return x * _power(a) * _power(b) * _power(n - a - b); }
+_IN float frexp(float x, int &n) {
+  int bits = as_type<int>(x), small = (bits & 0x7f800000) == 0 ? 25 : 0; if (small) bits = as_type<int>(x * 0x1p25f);
+  if (x == 0 || (bits & 0x7f800000) == 0x7f800000 || (bits & 0x7f800000) == 0) { n = 0; return x; }
+  n = ((bits >> 23) & 255) - 126 - small; return as_type<float>((bits & ~0x7f800000) | 0x3f000000);
+}
+_IN half ldexp(half x, int n) { return half(ldexp(float(x), n)); } _IN half frexp(half x, int &n) { return half(frexp(float(x), n)); }
+template <class T> _IN enable_if_t<(_parts<T>::count > 1), T> ldexp(T x, _like<T, int> n) { for (int i = 0; i < _parts<T>::count; i++) x[i] = ldexp(x[i], n[i]); return x; }
+template <class T> _IN enable_if_t<(_parts<T>::count > 1), T> frexp(T x, _like<T, int> &n) { for (int i = 0; i < _parts<T>::count; i++) { int e; x[i] = frexp(x[i], e); n[i] = e; } return x; }
 #define _GEOMETRY(t, e, s) e dot(t, t) _AIR("air.fast_dot." #s); _IN e length_squared(t a) { return dot(a, a); } _IN e length(t a) { return sqrt(dot(a, a)); } _IN e distance(t a, t b) { return length(a - b); } _IN e distance_squared(t a, t b) { return dot(a - b, a - b); } _IN t normalize(t a) { return a * rsqrt(dot(a, a)); } \
   _IN t faceforward(t n, t i, t r) { return dot(r, i) < 0 ? n : -n; } _IN t reflect(t i, t n) { return i - e(2) * dot(n, i) * n; } _IN t refract(t i, t n, e q) { e d = dot(n, i), k = e(1) - q * q * (e(1) - d * d); return k < 0 ? t(0) : q * i - (q * d + sqrt(k)) * n; }
 _GEOMETRY(float2, float, v2f32) _GEOMETRY(float3, float, v3f32) _GEOMETRY(float4, float, v4f32) _GEOMETRY(half2, half, v2f16) _GEOMETRY(half3, half, v3f16) _GEOMETRY(half4, half, v4f16)
 _IN float length(float a) { return fabs(a); } _IN float distance(float a, float b) { return fabs(a - b); } _IN float3 cross(float3 a, float3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; } _IN half3 cross(half3 a, half3 b) { return a.yzx * b.zxy - a.zxy * b.yzx; }
 #define _SAME(n) using metal::n;
-namespace fast { _SAME(acos) _SAME(asin) _SAME(atan) _SAME(atan2) _SAME(ceil) _SAME(clamp) _SAME(cos) _SAME(cosh) _SAME(distance) _SAME(dot) _SAME(exp) _SAME(exp2) _SAME(exp10) _SAME(fabs) _SAME(abs) _SAME(floor) _SAME(fmax) _SAME(fmin) _SAME(fmod) _SAME(fract) _SAME(length) _SAME(log) _SAME(log2) _SAME(log10) _SAME(max) _SAME(min) _SAME(mix) _SAME(normalize) _SAME(pow) _SAME(powr) _SAME(rint) _SAME(round) _SAME(rsqrt) _SAME(saturate) _SAME(sign) _SAME(sin) _SAME(sincos) _SAME(sinh) _SAME(smoothstep) _SAME(sqrt) _SAME(step) _SAME(tan) _SAME(tanh) _SAME(trunc) }
+namespace fast { _SAME(acos) _SAME(asin) _SAME(atan) _SAME(atan2) _SAME(ceil) _SAME(clamp) _SAME(cos) _SAME(cosh) _SAME(distance) _SAME(dot) _SAME(exp) _SAME(exp2) _SAME(exp10) _SAME(fabs) _SAME(abs) _SAME(floor) _SAME(fmax) _SAME(fmin) _SAME(fmod) _SAME(fract) _SAME(frexp) _SAME(ldexp) _SAME(length) _SAME(log) _SAME(log2) _SAME(log10) _SAME(max) _SAME(min) _SAME(mix) _SAME(normalize) _SAME(pow) _SAME(powr) _SAME(rint) _SAME(round) _SAME(rsqrt) _SAME(saturate) _SAME(sign) _SAME(sin) _SAME(sincos) _SAME(sinh) _SAME(smoothstep) _SAME(sqrt) _SAME(step) _SAME(tan) _SAME(tanh) _SAME(trunc) }
 namespace precise { using namespace fast; }
 #undef _SAME
 
+// ---- the upper half of a float, to store numbers of a wide range in 16 bits
+struct bfloat {
+  ushort _bits; bfloat() = default;
+  _IN bfloat(float f) { uint b = as_type<uint>(f); _bits = f == f ? ushort((b + 0x7fff + ((b >> 16) & 1)) >> 16) : ushort(b >> 16 | 0x40); }
+  _IN operator float() const { return as_type<float>(uint(_bits) << 16); }
+};
+template <int N> struct _bfloats {
+  bfloat _v[N == 3 ? 4 : N]; _bfloats() = default;
+  _IN _bfloats(vec<float, N> f) { for (int i = 0; i < N; i++) _v[i] = bfloat(f[i]); } _IN operator vec<float, N>() const { vec<float, N> f; for (int i = 0; i < N; i++) f[i] = _v[i]; return f; }
+  _IN bfloat &operator[](int i) { return _v[i]; } _IN bfloat operator[](int i) const { return _v[i]; }
+};
+typedef _bfloats<2> bfloat2; typedef _bfloats<3> bfloat3; typedef _bfloats<4> bfloat4;
+
 // ---- matrices, by columns
+template <class T, int R> struct _column { vec<T, R> v; template <class A, class B, class... M> _IN _column(A a, B b, M... m) : v(vec<T, R>(a, b, m...)) {} };  // {1, 0, 0, 0}
 template <class T, int C, int R> struct matrix {
   typedef vec<T, R> V; V columns[C]; matrix() = default;
   _IN void _fill(int) {} template <class A, class... M> _IN void _fill(int i, A a, M... m) { columns[i / R][i % R] = T(a); _fill(i + 1, m...); }
   _IN explicit matrix(T s) { for (int c = 0; c < C; c++) for (int r = 0; r < R; r++) columns[c][r] = c == r ? s : T(0); }
   template <class... A> _IN enable_if_t<sizeof...(A) + 2 == C && C != 2, void> _set(V a, V b, A... m) { V all[] = {a, b, m...}; for (int i = 0; i < C; i++) columns[i] = all[i]; }
   _IN matrix(V a, V b) { static_assert(C == 2, "two columns"); columns[0] = a; columns[1] = b; } _IN matrix(V a, V b, V c) { static_assert(C == 3, "three columns"); columns[0] = a; columns[1] = b; columns[2] = c; } _IN matrix(V a, V b, V c, V d) { static_assert(C == 4, "four columns"); columns[0] = a; columns[1] = b; columns[2] = c; columns[3] = d; }
+  typedef _column<T, R> L; _IN matrix(L a, L b) { columns[0] = a.v; columns[1] = b.v; } _IN matrix(L a, L b, L c) { columns[0] = a.v; columns[1] = b.v; columns[2] = c.v; } _IN matrix(L a, L b, L c, L d) { columns[0] = a.v; columns[1] = b.v; columns[2] = c.v; columns[3] = d.v; }
   template <class A, class... M, class = enable_if_t<sizeof...(M) + 1 == C * R && is_arithmetic<A>::value>> _IN matrix(A a, M... m) { _fill(0, a, m...); }
   template <class U> _IN explicit matrix(const matrix<U, C, R> &m) { for (int i = 0; i < C; i++) columns[i] = V(m.columns[i]); }
   _IN V &operator[](int i) { return columns[i]; } _IN const V &operator[](int i) const { return columns[i]; }
@@ -210,6 +239,10 @@ void discard_fragment() _DO("air.discard_fragment");
 template <class T> struct atomic { T _s; }; typedef atomic<int> atomic_int; typedef atomic<uint> atomic_uint; typedef atomic<bool> atomic_bool; typedef atomic<float> atomic_float;
 #define _ATOMIC(t, s, b) t _load(const volatile t *, int, int, bool) _DO("air.atomic.global.load." #b); void _store(volatile t *, t, int, int, bool) _DO("air.atomic.global.store." #b); t _xchg(volatile t *, t, int, int, bool) _DO("air.atomic.global.xchg." #b);
 _ATOMIC(int, s, i32) _ATOMIC(uint, u, i32) _ATOMIC(float, f, f32)
+// The value before comes back. Changed only if it was the expected one.
+#define _COMPARE(t, b) t _swap(volatile t *, t, t, int, int, int, bool) _DO("air.atomic.global.cmpxchg.weak." #b);
+_COMPARE(int, i32) _COMPARE(uint, i32) _COMPARE(float, f32)
+template <class T> _IN bool atomic_compare_exchange_weak_explicit(volatile atomic<T> *p, T *expected, T v, memory_order, memory_order) { T was = _swap(&p->_s, *expected, v, 0, 0, 2, true); bool same = as_type<uint>(was) == as_type<uint>(*expected); *expected = was; return same; }
 #define _CHANGE(n, t, s) t _##n(volatile t *, t, int, int, bool) _DO("air.atomic.global." #n "." #s ".i32"); _IN t atomic_fetch_##n##_explicit(volatile atomic<t> *p, t v, memory_order) { return _##n(&p->_s, v, 0, 2, true); }
 #define _CHANGES(n) _CHANGE(n, int, s) _CHANGE(n, uint, u)
 _CHANGES(add) _CHANGES(sub) _CHANGES(min) _CHANGES(max) _CHANGES(and) _CHANGES(or) _CHANGES(xor)
@@ -281,4 +314,13 @@ template <class T> _IN bool is_null_texture(T t) { return _none(t._t); }
 }  // namespace metal
 using metal::as_type;
 namespace simd = metal;
+// The names of simd/simd.h, which programs share with their other sources.
+#define _NAMED(t) typedef t##2 vector_##t##2, simd_##t##2; typedef t##3 vector_##t##3, simd_##t##3; typedef t##4 vector_##t##4, simd_##t##4;
+_NAMED(float) _NAMED(half) _NAMED(int) _NAMED(uint) _NAMED(short) _NAMED(ushort) _NAMED(char) _NAMED(uchar)
+#define _MATRIX(n) typedef metal::float##n matrix_float##n, simd_float##n; typedef metal::half##n matrix_half##n, simd_half##n;
+_MATRIX(2x2) _MATRIX(2x3) _MATRIX(2x4) _MATRIX(3x2) _MATRIX(3x3) _MATRIX(3x4) _MATRIX(4x2) _MATRIX(4x3) _MATRIX(4x4)
+#undef _NAMED
+#undef _MATRIX
+#define simd_make_float2 float2
+#define simd_make_float3 float3
 #define simd_make_float4 float4

@@ -106,6 +106,31 @@
      // Parse attribute arguments
      if (Tok.is(tok::l_paren))
        AttrParsed = ParseCXX11AttributeArgs(AttrName, AttrLoc, Attrs, EndLoc,
+--- a/lib/Sema/SemaCast.cpp
++++ b/lib/Sema/SemaCast.cpp
+@@ -2766,6 +2766,22 @@
+       return;
+   }
+ 
++  // Metal: a vector is converted part by part, whatever the sizes are.
++  if (const auto *To = DestType->getAs<VectorType>();
++      To && Self.getLangOpts().Metal) {
++    QualType Given = SrcExpr.get()->getType();
++    const auto *From = Given->getAs<VectorType>();
++    if (From && From->getNumElements() == To->getNumElements() &&
++        !Self.Context.hasSameUnqualifiedType(DestType, Given)) {
++      Kind = CK_NoOp;
++      SrcExpr = Self.ConvertVectorExpr(
++          SrcExpr.get(),
++          Self.Context.getTrivialTypeSourceInfo(DestType.getUnqualifiedType(), OpRange.getBegin()),
++          OpRange.getBegin(), OpRange.getEnd());
++      return;
++    }
++  }
++
+   // AltiVec vector initialization with a single literal.
+   if (const VectorType *vecTy = DestType->getAs<VectorType>()) {
+     if (Self.CheckAltivecInitFromScalar(OpRange, DestType,
 --- a/lib/Sema/SemaDecl.cpp
 +++ b/lib/Sema/SemaDecl.cpp
 @@ -3939,6 +3939,9 @@
