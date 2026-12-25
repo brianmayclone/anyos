@@ -941,9 +941,18 @@ fn foam_follows_high_water_onto_the_land() {
     // On level ground it lies where the water gets thin, on a slope where the
     // slope comes out of it.
     for rise in [0.1, 0.2, 0.5, 0.9] {
-        assert!(shore(rise, [1.0, 0.0]).abs() < 0.001, "old line at {rise}");
+        assert!(shore(rise, [1.0, 0.0]) <= 0.0, "old line at {rise}");
+        // River and land agree where they meet.
+        for bank in [0.0, 0.3, 1.0] {
+            let (river, land) = (shore(rise, [1.0 + bank, 0.0]), shore(rise, [-1.0 - bank, 0.0]));
+            assert!((river - land).abs() < 1.5, "{rise} {bank}: {river} {land}");
+        }
         assert!((shore(rise, [-1.0, 1.0 - 0.05 / rise]) - 1.0).abs() < 0.01, "level ground at {rise}");
         assert!((shore(rise, [-1.0 - (rise * 0.7 - 0.05), 0.3]) - 1.0).abs() < 0.01, "slope at {rise}");
     }
-    assert!(shore(0.5, [-1.0, 0.2]) < 0.0, "open water");
+    assert!(shore(0.5, [-1.0, 0.2]) == 0.0 && shore(0.5, [0.0, 0.0]) == 0.0, "open water");
+    // Just risen water is not foam as a whole, only its edge.
+    for rise in [0.08, 0.1, 0.15, 0.2] {
+        assert!(shore(rise, [-1.0, 0.0]) < 0.35, "all white at {rise}: {}", shore(rise, [-1.0, 0.0]));
+    }
 }

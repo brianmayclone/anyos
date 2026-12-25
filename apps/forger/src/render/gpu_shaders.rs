@@ -849,13 +849,16 @@ void main() {
     vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - clamp(aTexCoord.y, 0.0, 1.0)), aPosition.z);
     gl_Position = uMVP * vec4(place, 1.0);
     vWorld = place;
-    // High water takes the foam along to where it meets the ground, see
-    // mesh::flood. Its corners have -1 less the height of the ground there.
+    // High water takes the foam along to where it meets the ground. Corners
+    // with land beside them know its height above the usual level: 1 and more
+    // on the river, -1 and less on the land, see mesh::flood. 0 is open water.
     float over = clamp((uRise - 0.05) * 20.0, 0.0, 1.0);
-    float land = clamp(-aTexCoord.x, 0.0, 1.0);
-    float ground = floor(aPosition.y + 0.5) + max(-aTexCoord.x - 1.0, 0.0);
-    float line = 1.0 - (place.y - ground) * 5.0;
-    vShore = mix(max(aTexCoord.x, 0.0) * (1.0 - over), line * over, land) + aLight * 0.0;
+    float ground = floor(aPosition.y + 0.5) + abs(aTexCoord.x) - 1.0;
+    // Only the last bit is foam, however thin the water still is. Otherwise
+    // whole blocks would be white while it begins to rise.
+    float line = 1.0 - (place.y - ground) * clamp(1.4 / max(uRise, 0.05), 5.0, 28.0);
+    // Not below 0: foam has to thin out across a block, not end at its edge.
+    vShore = mix(clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over) + aLight * 0.0;
 }
 ";
 
