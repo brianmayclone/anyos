@@ -306,7 +306,8 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Generators, power lines, cables, switches, lamps and gates
 - Railway lines between far villages with stations, tunnels and viaducts; a train
   waits at the first one, the fourth stop is some twenty minutes away
-- Steam engines, carriages and goods wagons on rails, rafts and carts
+- Steam engines, carriages and goods wagons on rails, rafts, carts and ships
+  with sails that pull with a turning wind
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk
   and eggs. A fed male and female have young, which the mother carries for a while;
   coats are handed down from both parents. Wild animals pair in spring.

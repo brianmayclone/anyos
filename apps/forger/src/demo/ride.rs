@@ -12,6 +12,8 @@ pub struct Cruise {
     right: (u32, u32),
     left: (u32, u32),
     end: u32,
+    /// Look at the craft from outside in the end.
+    show: bool,
 }
 
 fn look_at(s: &mut GameState, at: V3) {
@@ -48,6 +50,13 @@ impl Demo {
         p.left = (cruise.left.0..=cruise.left.1).contains(&second);
         if second == cruise.end + 2 && p.seat.is_some() {
             p.jump = true;
+        }
+        if cruise.show && second == cruise.end + 5 && !p.flying {
+            // From the side and a little above, where the helm now is.
+            let [x, y, z] = [p.position().0, p.position().1, p.position().2];
+            p.flying = true;
+            p.move_to(x + 9.0, y + 5.0, z + 8.0);
+            look_at(s, [x, y + 3.0, z - 1.0]);
         }
     }
 
@@ -109,14 +118,18 @@ pub fn cart(s: &mut GameState) -> Demo {
     put(0, 3, 1, HELM);
     s.player.move_to(x0 as f32 + 0.5, y as f32 + 3.0, z0 as f32 + 2.8);
     (s.player.yaw, s.player.pitch) = (0.0, 0.7);
-    Demo::of(Scene::Craft(Cruise { helm: [x0, y + 3, z0 + 1], right: (10, 10), left: (12, 12), end: 15 }))
+    Demo::of(Scene::Craft(Cruise { helm: [x0, y + 3, z0 + 1], right: (10, 10), left: (12, 12), end: 15, show: false }))
 }
 
 /// The raft with a mast, cloth across the course and more along the keel.
 pub fn ship(s: &mut GameState) -> Demo {
     use crate::block::*;
-    let demo = raft(s);
-    let Scene::Craft(Cruise { helm: [x, y, z], .. }) = demo.scene else { return demo };
+    let mut demo = raft(s);
+    let Scene::Craft(cruise) = &mut demo.scene else { return demo };
+    (cruise.show, cruise.end, cruise.right, cruise.left) = (true, 12, (6, 6), (9, 9));
+    let [x, y, z] = cruise.helm;
+    // Up into the cloth.
+    s.player.pitch = -0.4;
     let cloth = |direction| set_cell(Set { item: SAIL, direction, second: false, open: false });
     let mut set = |i: i32, up: i32, j: i32, id| s.sim.world.set_block(x + i, y + up, z + j, id);
     // The bow, and a lower deck on both sides.
@@ -162,5 +175,5 @@ pub fn raft(s: &mut GameState) -> Demo {
     }
     s.player.move_to(x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.9);
     (s.player.yaw, s.player.pitch) = (0.0, 0.22);
-    Demo::of(Scene::Craft(Cruise { helm: [x, y + 1, z - 1], right: (9, 11), left: (14, 15), end: 24 }))
+    Demo::of(Scene::Craft(Cruise { helm: [x, y + 1, z - 1], right: (9, 11), left: (14, 15), end: 24, show: false }))
 }

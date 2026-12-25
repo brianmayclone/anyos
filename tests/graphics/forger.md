@@ -265,7 +265,9 @@ ones. `--showcase --land=3 --seed=42 --crypt --reload-at=46` shows a tower, its
 chamber, the chest and the map (`[forger/reload] charts same=true`).
 
 `--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
-sails it in bends for twenty seconds and gets off. `forger_craft` covers rafts
+sails it in bends for twenty seconds and gets off. `--ship` does the same with
+a mast and nine sails along the keel behind a sheet across the course: the cloth
+of one sheet bellies out as one, to lee, and the ship leans. `forger_craft` covers rafts
 and carts: floating, steering, climbing a block, mooring and what is refused.
 `forger_net` lets two guests ride together.
 
