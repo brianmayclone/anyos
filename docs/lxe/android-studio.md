@@ -135,8 +135,15 @@ software graphics and without a window. `sys.boot_completed` was 1 after
 and the app ran and showed its text. With two processors the emulated
 device is slow on a busy host, and Android can report that an app does not
 respond. One start had a pause of 29 seconds without timer interrupts;
-its cause is not known yet. Starting the app with **Run** in Studio and
-the window of the emulator still need a test.
+its cause is not known yet.
+
+**Run** in Studio started the emulator, installed the app in 13 seconds and
+showed the device in the **Running Devices** panel, about five minutes after
+the click with the first start of the device included. Android reported at
+that time that its launcher does not respond. This run had 16 GiB of memory.
+With 10 GiB the same step failed with "The emulator process has terminated":
+Studio, Gradle and Kotlin had left 63 MiB, and the memory of the device,
+3 GiB, is reserved at once.
 See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
