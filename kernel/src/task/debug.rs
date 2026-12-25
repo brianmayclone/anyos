@@ -843,6 +843,25 @@ pub(super) fn edit(regs: &mut Regs, new: &Regs) -> bool {
     true
 }
 
+/// Registers of a 64-bit thread that has not run yet. With `new` its entry
+/// point and stack change. The general registers always start as zero, so
+/// other values are refused.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn unstarted(tid: u32, new: Option<(&Regs, bool, bool)>) -> Option<Regs> {
+    let (rip, rsp) = super::loader::pending_start(tid, None)?;
+    let start = Regs { rip, rsp, rflags: 0x202, cs: 0x2b, ss: 0x23, ..Regs::default() };
+    let Some((new, control, general)) = new else { return Some(start) };
+    let mut regs = start;
+    if control && !edit(&mut regs, &Regs { rip: new.rip, rsp: new.rsp, ..start }) {
+        return None;
+    }
+    let zeros = Regs { rip: 0, rsp: 0, rflags: 0, cs: 0, ss: 0, fs_base: 0, gs_base: 0, ..*new };
+    if general && zeros != Regs::default() {
+        return None;
+    }
+    super::loader::pending_start(tid, Some((regs.rip, regs.rsp))).map(|_| regs)
+}
+
 pub fn fpu(tid: u32) -> Option<[u8; 512]> {
     session(tid, |_| ())?;
     let mut state = [0; 512];

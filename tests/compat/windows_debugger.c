@@ -101,7 +101,7 @@ static int launch(void) {
             CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
             CHECK(8, e.u.CreateThread.hThread && e.u.CreateThread.lpThreadLocalBase);
             CHECK(9, e.u.CreateThread.lpStartAddress == worker);
-            printf("DBG new thread context %d\n", GetThreadContext(e.u.CreateThread.hThread, &c));
+            CHECK(35, GetThreadContext(e.u.CreateThread.hThread, &c) && c.Rip && c.Rsp);
             worker_id = e.dwThreadId, ++threads;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
             CHECK(10, e.dwThreadId == worker_id && e.u.ExitThread.dwExitCode == 42);

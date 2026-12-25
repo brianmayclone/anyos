@@ -1521,6 +1521,17 @@ pub(crate) fn discard_pending_thread(tid: u32) {
     }
 }
 
+/// Entry point and stack of a thread that has not run yet. `new` replaces them.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn pending_start(tid: u32, new: Option<(u64, u64)>) -> Option<(u64, u64)> {
+    let mut slots = PENDING_PROGRAMS.lock();
+    let slot = slots.iter_mut().find(|s| s.used && s.tid == tid)?;
+    if let Some((entry, stack)) = new {
+        (slot.entry, slot.user_stack) = (entry, stack);
+    }
+    Some((slot.entry, slot.user_stack))
+}
+
 /// Trampoline for intra-process threads created via SYS_THREAD_CREATE.
 /// Identical to `user_thread_trampoline` — looks up the pending slot and jumps to user mode.
 pub extern "C" fn thread_create_trampoline() {

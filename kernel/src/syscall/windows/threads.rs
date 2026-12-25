@@ -648,7 +648,11 @@ fn context(handle: u64, set: bool, buffer: u64) -> u64 {
     // block may need a moment until it stands still.
     let start = crate::arch::hal::timer_current_ticks();
     let (regs, call) = loop {
-        match scheduler::halted_registers(tid, new.as_ref().map(|new| (new, parts & 1 != 0, parts & 2 != 0))) {
+        let change = new.as_ref().map(|new| (new, parts & 1 != 0, parts & 2 != 0));
+        if let Some(regs) = crate::task::debug::unstarted(tid, change) {
+            break (regs, false);
+        }
+        match scheduler::halted_registers(tid, change) {
             Halt::At(regs, call) => break (regs, call),
             Halt::Moving if crate::arch::hal::timer_current_ticks().wrapping_sub(start) < 2000 => {
                 scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
