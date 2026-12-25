@@ -869,12 +869,18 @@ fn sys_munmap_impl(addr: u64, size: u64, high: bool) -> u64 {
     }
 
     #[cfg(target_arch = "x86_64")]
-    let _areas = crate::task::scheduler::current_thread_page_directory()
-        .map(|pd| crate::memory::vma::devices::detach(pd, addr, addr + aligned_size));
+    if pd.is_some_and(|pd| !crate::memory::vma::begin_unmap(pd, addr, addr + aligned_size)) {
+        return u64::MAX;
+    }
+    #[cfg(target_arch = "x86_64")]
+    let _areas = pd.map(|pd| crate::memory::vma::devices::detach(pd, addr, addr + aligned_size));
     release_process_pages(addr, addr + aligned_size);
 
     // Update VMA bookkeeping so the freed virtual addresses can be reused.
-    if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
+    if let Some(pd) = pd {
+        #[cfg(target_arch = "x86_64")]
+        crate::memory::vma::finish_unmap(pd, addr, addr + aligned_size);
+        #[cfg(not(target_arch = "x86_64"))]
         crate::memory::vma::free_region64(pd, addr, aligned_size);
     }
 

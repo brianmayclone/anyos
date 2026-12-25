@@ -168,6 +168,10 @@ struct ProcessVmas {
     pd: PhysAddr,
     /// All mmap regions, sorted by start address.
     vmas: Ranges,
+    /// Ranges whose pages are being removed. They still occupy their
+    /// addresses, but no fault may add a page to them.
+    #[cfg(target_arch = "x86_64")]
+    leaving: Vec<(u64, u64)>,
     reservations: Vec<reservation::Region>,
     usage: reservation::Usage,
     maps: linux_maps::Maps,
@@ -256,6 +260,8 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
     reg.push(ProcessVmas {
         pd,
         vmas: Ranges::default(),
+        #[cfg(target_arch = "x86_64")]
+        leaving: Vec::new(),
         reservations: Vec::new(),
         usage: reservation::Usage::default(),
         maps: linux_maps::Maps::default(),
@@ -381,6 +387,32 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     Some(addr)
 }
 
+#[cfg(target_arch = "x86_64")]
+impl ProcessVmas {
+    fn is_leaving(&self, start: u64, end: u64) -> bool {
+        self.leaving.iter().any(|&(lo, hi)| lo < end && start < hi)
+    }
+}
+
+/// Close a range for faults before its pages are removed. Otherwise a sibling
+/// thread could add a page behind the removal, and that page would outlive the
+/// mapping. `finish_unmap` gives the addresses back. False without memory.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn begin_unmap(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return true };
+    if proc.leaving.try_reserve(1).is_err() {
+        return false;
+    }
+    proc.leaving.push((start, end));
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn finish_unmap(pd: PhysAddr, start: u64, end: u64) {
+    free_range(pd, start, end - start, true);
+}
+
 /// Remove a VMA allocation, supporting partial unmaps (trim / hole-punch).
 ///
 /// The physical page unmap + free is done by the caller (`sys_munmap`); this
@@ -391,6 +423,10 @@ pub fn free_region(pd: PhysAddr, addr: u32, size: u32) {
 
 /// Remove a VMA allocation in either mmap region.
 pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
+    free_range(pd, addr, size, false);
+}
+
+fn free_range(pd: PhysAddr, addr: u64, size: u64, _leaving: bool) {
     if size == 0 {
         return;
     }
@@ -408,6 +444,13 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     let Some(free_end) = addr.checked_add(size) else {
         return;
     };
+    #[cfg(target_arch = "x86_64")]
+    if _leaving {
+        // Another thread may be removing the same range. It keeps its entry.
+        if let Some(i) = proc.leaving.iter().position(|&range| range == (addr, free_end)) {
+            proc.leaving.swap_remove(i);
+        }
+    }
     proc.reservations.retain(|r| {
         if r.end <= addr || r.base >= free_end {
             return true;
@@ -456,6 +499,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         pd: dst_pd,
         low: reg.iter().find(|p| p.pd == src_pd).map_or((MMAP_BASE, MMAP_LIMIT), |p| p.low),
         vmas: cloned_vmas,
+        #[cfg(target_arch = "x86_64")]
+        leaving: Vec::new(),
         usage: reg.iter().find(|p| p.pd == src_pd)
             .map(|p| p.usage.fork()).unwrap_or_default(),
         reservations: reg.iter().find(|p| p.pd == src_pd)
@@ -514,6 +559,14 @@ pub(crate) fn with_space<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> Option<R> {
 pub(super) fn with_swap<R>(pd: PhysAddr, f: impl FnOnce(&mut SwapMap) -> R) -> Option<R> {
     let mut reg = VMA_REGISTRY.lock();
     Some(f(&mut reg.iter_mut().find(|p| p.pd == pd)?.swap))
+}
+
+/// The same to bring a page back, unless its range is being removed.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn with_live_swap<R>(pd: PhysAddr, page: u64, f: impl FnOnce(&mut SwapMap) -> R) -> Option<R> {
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    (!proc.is_leaving(page, page + 1)).then(|| f(&mut proc.swap))
 }
 
 /// Read the current mmap_hint for a process (used by fork snapshot).
@@ -597,6 +650,9 @@ fn live_mmap<T>(
     f: impl FnOnce(Option<u8>, Option<PhysAddr>) -> Option<T>,
 ) -> Option<T> {
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    if proc.is_leaving(addr, addr + 1) {
+        return None;
+    }
     let index = proc.reservations.partition_point(|r| r.end <= addr);
     if let Some(r) = proc.reservations.get(index) {
         if r.base <= addr {
@@ -626,6 +682,7 @@ pub(super) fn with_block<T>(pd: PhysAddr, base: u64, f: impl FnOnce(u8) -> Optio
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     if !proc.vmas.next(base).is_some_and(|(lo, hi)| lo <= base && end <= hi)
+        || proc.is_leaving(base, end)
         || proc.lazy.overlaps(base, end)
         || devices::overlaps(&proc.devices, base, end)
         || proc.swap.holds(base, end)

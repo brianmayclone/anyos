@@ -319,7 +319,7 @@ pub fn restore(pd: PhysAddr, addr: u64) -> Option<bool> {
     });
     let va = VirtAddr::new(addr);
     let installed = loaded
-        && vma::with_swap(pd, |m| {
+        && vma::with_live_swap(pd, addr, |m| {
             if !m.pages.get(&addr).is_some_and(|v| Arc::ptr_eq(v, &image)) || vm::is_page_mapped(va)
             {
                 return false;

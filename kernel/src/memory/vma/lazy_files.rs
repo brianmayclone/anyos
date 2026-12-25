@@ -81,7 +81,7 @@ pub(in crate::memory) fn with_page<T>(
 ) -> Option<T> {
     let reg = VMA_REGISTRY.lock();
     let proc = reg.iter().find(|p| p.pd == pd)?;
-    let mapping = proc.lazy.find(addr)?;
+    let mapping = proc.lazy.find(addr).filter(|_| !proc.is_leaving(addr, addr + 1))?;
     if !Arc::ptr_eq(&mapping.file, file) || mapping.offset + (addr - mapping.start) != offset
         || access(proc, mapping, addr) != prot
     {
