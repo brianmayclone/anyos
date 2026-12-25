@@ -1,0 +1,205 @@
+//! The kernel's broker between programs and the workers of the graphics
+//! service, with threads as processes: who gets which job, who may answer, and
+//! what happens when a worker or the service is lost.
+//! rustc --edition 2021 --test tests/graphics/service.rs -o /tmp/service-test
+extern crate alloc;
+use std::{cell::Cell, sync::mpsc, thread, time::Duration};
+
+#[path = "../../kernel/src/drivers/gpu/service.rs"]
+mod service;
+use service::{Memory, Op, MARK};
+
+/// The real one lives in drivers/gpu/mod.rs, the parent of the broker.
+fn register_3d_owner(_: u64) {}
+#[macro_export]
+macro_rules! serial_println { ($($t:tt)*) => {} }
+
+thread_local! {
+    static SPACE: Cell<u64> = const { Cell::new(0) };
+}
+mod arch {
+    pub mod hal {
+        /// Fifty times as fast as in anyOS, so that waiting ends soon.
+        pub fn timer_frequency_hz() -> u64 { 1000 }
+        pub fn timer_current_ticks() -> u32 {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            (START.get_or_init(std::time::Instant::now).elapsed().as_micros() / 20) as u32
+        }
+    }
+}
+mod drivers {
+    pub mod module { pub mod device { pub struct Held; } }
+}
+mod fs {
+    pub mod vfs { pub mod shm { pub struct Anonymous; } }
+}
+mod sync {
+    pub mod spinlock {
+        pub struct Spinlock<T>(std::sync::Mutex<T>);
+        impl<T> Spinlock<T> {
+            pub const fn new(value: T) -> Self { Self(std::sync::Mutex::new(value)) }
+            pub fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+                self.0.lock().unwrap_or_else(|e| e.into_inner())
+            }
+        }
+    }
+}
+mod task {
+    pub mod scheduler {
+        pub struct Pd(u64);
+        impl Pd { pub fn as_u64(&self) -> u64 { self.0 } }
+        pub fn current_thread_page_directory() -> Option<Pd> { Some(Pd(crate::SPACE.get())) }
+        pub fn current_tid() -> u32 { crate::SPACE.get() as u32 }
+        pub fn wake_thread(_: u32) {}
+        pub fn user_retirement_requested() -> bool { false }
+        pub fn prepare_to_block_until(_: u32) {}
+        pub fn arm_signal_sleep(_: Option<u32>) -> bool { false }
+        pub fn schedule() { std::thread::sleep(std::time::Duration::from_micros(200)); }
+    }
+}
+
+const BOSS: u64 = 1;
+
+/// Run `f` as the process `space`. It ends afterwards, like a program does.
+fn process<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> thread::JoinHandle<T> {
+    thread::spawn(move || {
+        SPACE.set(space);
+        f()
+    })
+}
+fn as_process<T>(space: u64, f: impl FnOnce() -> T) -> T {
+    let before = SPACE.replace(space);
+    let result = f();
+    SPACE.set(before);
+    result
+}
+/// The tests share one broker, so they take turns, each with a new service.
+fn turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    service::release(BOSS);
+    assert!(as_process(BOSS, || service::register([7; 256])));
+    guard
+}
+fn id(job: &service::Job) -> u32 { word(job, 0) }
+fn op(job: &service::Job) -> u32 { word(job, 1) }
+fn instance(job: &service::Job) -> u32 { word(job, 2) }
+fn word(job: &service::Job, at: usize) -> u32 {
+    u32::from_ne_bytes(job.bytes()[at * 4..][..4].try_into().unwrap())
+}
+/// A worker that says yes to everything and reports the jobs it has seen.
+fn worker(space: u64) -> (thread::JoinHandle<()>, mpsc::Receiver<(u32, u32)>) {
+    let (tell, seen) = mpsc::channel();
+    assert!(as_process(space, service::join));
+    let thread = process(space, move || {
+        while let Some(job) = service::next() {
+            let _ = tell.send((op(&job), instance(&job)));
+            let memory = (op(&job) == Op::Memory as u32).then_some(Memory::Device(drivers::module::device::Held));
+            service::answer(id(&job), true, memory);
+            if op(&job) == Op::Close as u32 {
+                break;
+            }
+        }
+        service::release(space);
+    });
+    (thread, seen)
+}
+
+#[test]
+fn every_program_has_a_worker_of_its_own() {
+    let _turn = turn();
+    let (one, seen_one) = worker(10);
+    let (two, seen_two) = worker(11);
+    let a = as_process(100, service::open).unwrap();
+    let b = as_process(101, service::open).unwrap();
+    assert!(a & MARK != 0 && a != b);
+    for _ in 0..50 {
+        assert!(as_process(100, || service::control(a, &[190])));
+        assert!(as_process(101, || service::memory(b, 4096, 0)).is_some());
+    }
+    // Another program's instance is out of reach.
+    assert!(!as_process(101, || service::control(a, &[190])));
+    assert!(as_process(101, || service::memory(a, 4096, 0)).is_none());
+    assert!(!as_process(101, || service::close(a)));
+    assert!(as_process(100, || service::close(a)));
+    service::release(101); // ends without closing
+    one.join().unwrap();
+    two.join().unwrap();
+    let mut seen = [seen_one, seen_two].map(|s| s.iter().collect::<Vec<_>>());
+    seen.sort_by_key(|s| s[0].1);
+    for (jobs, own) in seen.iter().zip([a, b]) {
+        assert_eq!(jobs.len(), 52);
+        assert!(jobs.iter().all(|&(_, instance)| instance == own));
+    }
+}
+
+#[test]
+fn nobody_else_can_answer() {
+    let _turn = turn();
+    assert!(as_process(10, service::join) && as_process(11, service::join));
+    let opened = process(100, service::open);
+    let job = as_process(10, service::next).unwrap();
+    // A spare worker, a program and the service itself all fail.
+    for other in [11, 100, BOSS, 55] {
+        assert!(!as_process(other, || service::answer(id(&job), true, None)));
+        assert_eq!(as_process(other, service::is_worker), other == 11);
+    }
+    assert!(as_process(10, || service::answer(id(&job), true, None)));
+    assert!(!as_process(10, || service::answer(id(&job), true, None)), "only once");
+    assert!(opened.join().unwrap().is_some());
+    service::release(10);
+    service::release(11);
+    service::release(100);
+}
+
+#[test]
+fn a_lost_worker_only_hits_its_program() {
+    let _turn = turn();
+    assert!(as_process(10, service::join));
+    let opened = process(100, service::open);
+    let job = as_process(10, service::next).unwrap();
+    assert!(as_process(10, || service::answer(id(&job), true, None)));
+    let a = opened.join().unwrap().unwrap();
+    let (other, _seen) = worker(11);
+    let b = as_process(101, service::open).unwrap();
+
+    let waits = process(100, move || service::control(a, &[190]));
+    let job = as_process(10, service::next).unwrap();
+    assert_eq!(op(&job), Op::Control as u32);
+    let since = std::time::Instant::now();
+    service::release(10);
+    assert!(!waits.join().unwrap());
+    assert!(since.elapsed() < Duration::from_millis(90), "told at once, not after the timeout");
+    assert!(!as_process(100, || service::control(a, &[190])));
+    assert!(as_process(101, || service::control(b, &[190])));
+
+    // The next worker does not inherit the instance, but takes a new one.
+    let (next, seen) = worker(12);
+    let c = as_process(100, service::open).unwrap();
+    assert_eq!(seen.recv().unwrap(), (Op::Open as u32, c));
+    service::release(100);
+    service::release(101);
+    next.join().unwrap();
+    other.join().unwrap();
+}
+
+#[test]
+fn limits_and_a_lost_service() {
+    let _turn = turn();
+    // Nobody takes the job: the program gets an answer after its patience.
+    assert!(as_process(100, service::open).is_none());
+    assert!(!as_process(BOSS, service::join), "the service does not work itself");
+    for space in 10..14 {
+        assert!(as_process(space, service::join));
+    }
+    assert!(!as_process(10, service::join), "once");
+    assert!(!as_process(14, service::join), "enough spare ones");
+    assert!(!as_process(200, || service::register([0; 256])), "one service");
+    // The late job is gone, so this worker waits until the service ends.
+    let waits = process(10, service::next);
+    thread::sleep(Duration::from_millis(5));
+    service::release(BOSS);
+    assert!(waits.join().unwrap().is_none());
+    assert!(service::caps().is_none());
+    assert!(!as_process(11, service::is_worker));
+}

@@ -1,7 +1,8 @@
 //! The way in for the graphics service, see drivers/gpu/service.rs. It is a
 //! Linux program, because the open Vulkan drivers are written for Linux, and
 //! uses syscall(0x41595653, a, b, c, op, 0, 0). Only a system process may be
-//! the service: it sees the graphics memory of every program.
+//! the service or join as a worker. A worker then gives up its rights. What
+//! it still may do here depends on the instance that the kernel gave it.
 use super::*;
 use crate::{
     drivers::gpu::service::{self, Memory, CAPS_BYTES, JOB_BYTES},
@@ -16,13 +17,18 @@ const REGISTER: u64 = 0;
 const NEXT: u64 = 1;
 /// a: job, b: success, c: descriptor of the memory or -1
 const ANSWER: u64 = 2;
+/// Become a worker of the registered service.
+const JOIN: u64 = 3;
 
 pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
-    if scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64
-        || scheduler::current_thread_capabilities() & CAP_SYSTEM == 0
-        || current_linux_id(true) != 0
-        || scheduler::current_linux_identity().sealed()
-    {
+    let system = scheduler::current_thread_capabilities() & CAP_SYSTEM != 0
+        && current_linux_id(true) == 0
+        && !scheduler::current_linux_identity().sealed();
+    let allowed = match op {
+        REGISTER | JOIN => system,
+        _ => service::is_worker(),
+    };
+    if scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64 || !allowed {
         return linux_err(EPERM);
     }
     if [d, e] != [0; 2] {
@@ -35,6 +41,7 @@ pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
             caps.copy_from_slice(&data);
             if service::register(caps) { 0 } else { linux_err(EBUSY) }
         }
+        (JOIN, 0) if [a, c] == [0; 2] => if service::join() { 0 } else { linux_err(EBUSY) },
         (NEXT, n) if n == JOB_BYTES as u64 && c == 0 => {
             if !helpers::is_user_range_writable(a, n) {
                 return linux_err(EFAULT);

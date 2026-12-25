@@ -42,12 +42,28 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
 | NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
 
-The graphics service is one ordinary Linux process of the system. The kernel
-[hands it the jobs](../kernel/src/drivers/gpu/service.rs) of all programs and
-shows its memory to them. Only a system process may take this place, because it
-sees the graphics memory of every program. It uses the same command format as the host renderer, so programs do
-not notice a difference between a VM and a real card. If it crashes, programs
-get `VK_ERROR_DEVICE_LOST` and the desktop goes on.
+The graphics service uses the same command format as the host renderer, so
+programs do not notice a difference between a VM and a real card.
+
+### One locked-in worker per program
+
+A driver is large and compiles shaders that come from programs, so it may have
+errors that a program can use. The service therefore does not run the driver
+itself. It keeps two workers ready. A worker is a Linux process that serves one
+instance of one program and ends with it.
+
+* The [kernel](../kernel/src/drivers/gpu/service.rs) gives a worker only the
+  jobs of its instance and accepts answers from nobody else.
+* Before its first job, a worker loads the driver and then gives up root and
+  every system call that opens files, reaches the network or starts processes.
+  It tries four of them and refuses to work if one succeeds.
+* It keeps its memory, its threads and the descriptors that are open already.
+* If a worker crashes or hangs, only its program loses the graphics. After ten
+  seconds in one job a worker is ended.
+
+Only a system process may be the service or bring in workers. What is still
+missing: a limit for the memory and processor time of a worker. A driver for a
+real card also needs calls to that card, which the list does not allow yet.
 
 ## Kernel calls
 
@@ -99,10 +115,13 @@ Both are requirements, not extras.
 
 ```sh
 rustc --edition 2021 --test tests/graphics/lxe_venus.rs -o /tmp/lxe-venus && /tmp/lxe-venus
+rustc --edition 2021 --test tests/graphics/service.rs -o /tmp/service-test && /tmp/service-test
 ```
 
-This runs the kernel's real entry code against a recording renderer. It covers
-allowed calls, rejected arguments, foreign personalities and missing rights.
+The first runs the kernel's real entry code against a recording renderer. It
+covers allowed calls, rejected arguments, foreign personalities and missing
+rights. The second runs the real code between programs and workers: who gets
+which job, who may answer, and what a lost worker or service means.
 
 ```sh
 tests/graphics/vulkan_probe/build.sh build/vulkan-probe
@@ -117,13 +136,13 @@ compute shader and draws a triangle, and checks every number and every pixel.
 1000 rounds passed on 2026-12-25. It says nothing about real cards.
 
 The same program without a virtual card, computed by the graphics service in
-the guest, needs a Linux root directory with the service, Mesa's lavapipe, the
-Vulkan loader and their libraries. `drivers/gpu/service/build.sh` builds the
+the guest, needs a Linux root directory with the service, Mesa's lavapipe and
+their libraries. The service gets the drivers to try as arguments. `drivers/gpu/service/build.sh` builds the
 service. Then:
 
 ```sh
 python3 tests/drivers/module_boot.py --no-module --root DIR --memory 4096 \
-    --run '& VK_DRIVER_FILES=/lvp.json /bin/graphics_service' \
+    --run '& /bin/graphics_service /lib/x86_64-linux-gnu/libvulkan_lvp.so' \
     --run '/bin/vulkan_probe 200' --log guest.log
 ```
 
@@ -141,6 +160,15 @@ both sides polled and a short pause takes at least 1 ms in anyOS. Now both look
 for 50 us and then sleep, and the other side [wakes](../scripts/lxe-mesa/wake.patch)
 them through the shared page. The driver itself waits for fences.
 
-If the service ends, programs notice it after about a second, and new ones work
-as soon as it runs again. Without it they find no device. Known gap: a running
-program is ended instead of getting `VK_ERROR_DEVICE_LOST`.
+These numbers are from the version with one process for all programs. One worker
+per program was compared with it in alternating boots on a computer with five
+times that load, six runs of 300 rounds each: 1.92 ms before and 1.79 ms after
+per round, 0.64 and 0.71 ms for empty work, which is within the scatter. The
+driver inside the program took 0.13 ms for empty work then. So on an overloaded
+computer the way to another process costs much more than on a quiet one.
+
+Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
+program noticed it after about a second, the others finished correctly, and a
+new program worked. Without the service, programs find no device. Known gap: a
+program that loses its worker is ended instead of getting
+`VK_ERROR_DEVICE_LOST`.

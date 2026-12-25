@@ -1,13 +1,18 @@
 //! Vulkan for cards without a renderer outside of anyOS, see docs/graphics-api.md.
 //!
-//! One system process, the graphics service, runs the card's Vulkan driver or
-//! the one for the processor. Programs hand in jobs here and wait. The service
-//! collects them, does the work and answers, for memory with a descriptor whose
-//! pages the program then sees as well. Commands themselves never pass through:
-//! program and service exchange them in that memory.
+//! A system process, the graphics service, keeps workers ready. Each worker is
+//! a process that runs the card's Vulkan driver, or the one for the processor,
+//! for one instance of one program and ends with it. Programs hand in jobs here
+//! and wait. The worker collects them, does the work and answers, for memory
+//! with a descriptor whose pages the program then sees as well. Commands
+//! themselves never pass through: program and worker exchange them in that
+//! memory.
 //!
-//! The service may stop at any time. Jobs then fail, and memory that programs
-//! have mapped stays valid, because the mappings hold it.
+//! A worker only gets jobs of its own instance, and nobody else can answer
+//! them. So a program that takes over its worker reaches no other program.
+//!
+//! Worker and service may stop at any time. Jobs then fail, and memory that
+//! programs have mapped stays valid, because the mappings hold it.
 use crate::{
     arch::hal,
     drivers::module::device::Held,
@@ -23,6 +28,8 @@ pub const CAPS_BYTES: usize = 256;
 const INSTANCES: usize = 4;
 const RESOURCES: usize = 256;
 const CLIENTS: usize = 64;
+/// Workers without an instance.
+const SPARE: usize = 4;
 /// How long a program waits for one answer.
 const PATIENCE_MS: u32 = 5000;
 
@@ -73,6 +80,7 @@ struct Answer {
 struct Waiting {
     id: u32,
     tid: u32,
+    instance: u32,
     answer: Option<Answer>,
 }
 struct Client {
@@ -80,12 +88,19 @@ struct Client {
     instances: Vec<u32>,
     resources: usize,
 }
+struct Worker {
+    owner: u64,
+    /// Zero until it takes the first job of an instance, then fixed.
+    instance: u32,
+    /// The thread that waits for a job.
+    idle: Option<u32>,
+}
 struct Service {
     owner: u64,
     caps: [u8; CAPS_BYTES],
     queue: VecDeque<Job>,
     waiting: Vec<Waiting>,
-    idle: Vec<u32>,
+    workers: Vec<Worker>,
     clients: Vec<Client>,
 }
 
@@ -100,9 +115,26 @@ fn space() -> Option<u64> {
 }
 
 impl Service {
-    fn add(&mut self, job: Job) -> Vec<u32> {
+    /// Returns the thread to wake.
+    fn add(&mut self, job: Job) -> Option<u32> {
         self.queue.push_back(job);
-        core::mem::take(&mut self.idle)
+        let instance = if job.op == Op::Open { 0 } else { job.instance };
+        self.workers.iter_mut().filter(|w| w.instance == instance).find_map(|w| w.idle.take())
+    }
+    /// The next job for this worker.
+    fn take(&mut self, owner: u64) -> Option<Job> {
+        let worker = self.workers.iter_mut().find(|w| w.owner == owner)?;
+        let wanted = |j: &Job| match worker.instance {
+            0 => j.op == Op::Open,
+            instance => j.instance == instance,
+        };
+        let job = self.queue.remove(self.queue.iter().position(wanted)?)?;
+        worker.instance = job.instance;
+        Some(job)
+    }
+    /// Whether an instance has its worker. It lasts as long as the instance.
+    fn works(&self, instance: u32) -> bool {
+        self.workers.iter().any(|w| w.instance == instance)
     }
     fn client(&mut self, owner: u64) -> Option<&mut Client> {
         self.clients.iter_mut().find(|c| c.owner == owner)
@@ -111,7 +143,7 @@ impl Service {
         self.client(owner).is_some_and(|c| c.instances.contains(&instance))
     }
 }
-fn wake(threads: Vec<u32>) {
+fn wake(threads: impl IntoIterator<Item = u32>) {
     for tid in threads {
         scheduler::wake_thread(tid);
     }
@@ -129,7 +161,10 @@ fn ask(job: Job) -> Option<Answer> {
     let idle = {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut()?;
-        service.waiting.push(Waiting { id: job.id, tid, answer: None });
+        if job.op != Op::Open && !service.works(job.instance) {
+            return None;
+        }
+        service.waiting.push(Waiting { id: job.id, tid, instance: job.instance, answer: None });
         service.add(job)
     };
     wake(idle);
@@ -195,7 +230,7 @@ pub fn close(instance: u32) -> bool {
         if let Some(client) = service.client(owner) {
             client.instances.retain(|&i| i != instance);
         }
-        service.add(job(Op::Close, instance))
+        service.works(instance).then(|| service.add(job(Op::Close, instance))).flatten()
     };
     wake(idle);
     true
@@ -247,7 +282,7 @@ pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
             return false;
         }
         *guard = Some(Service {
-            owner, caps, queue: VecDeque::new(), waiting: Vec::new(), idle: Vec::new(), clients: Vec::new(),
+            owner, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
         });
     }
     super::register_3d_owner(owner);
@@ -255,23 +290,45 @@ pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
     true
 }
 
-/// The next job, or none if a signal needs handling.
+/// The calling process is one more worker from now on.
+pub fn join() -> bool {
+    let Some(owner) = space() else { return false };
+    let mut guard = SERVICE.lock();
+    let Some(service) = guard.as_mut().filter(|s| s.owner != owner) else { return false };
+    let spare = service.workers.iter().filter(|w| w.instance == 0).count();
+    if spare >= SPARE || service.workers.len() >= CLIENTS * INSTANCES || service.workers.iter().any(|w| w.owner == owner) {
+        return false;
+    }
+    service.workers.push(Worker { owner, instance: 0, idle: None });
+    drop(guard);
+    super::register_3d_owner(owner);
+    true
+}
+
+pub fn is_worker() -> bool {
+    let Some(owner) = space() else { return false };
+    SERVICE.lock().as_ref().is_some_and(|s| s.workers.iter().any(|w| w.owner == owner))
+}
+
+/// The next job for this worker, or none if a signal needs handling or the
+/// service has ended.
 pub fn next() -> Option<Job> {
     let owner = space()?;
     let tid = scheduler::current_tid();
     loop {
         {
             let mut guard = SERVICE.lock();
-            let service = guard.as_mut().filter(|s| s.owner == owner)?;
-            service.idle.retain(|&t| t != tid);
-            if let Some(job) = service.queue.pop_front() {
+            let service = guard.as_mut()?;
+            if let Some(job) = service.take(owner) {
                 return Some(job);
             }
+            let worker = service.workers.iter_mut().find(|w| w.owner == owner)?;
             let end = hal::timer_current_ticks().wrapping_add(10 * hal::timer_frequency_hz() as u32);
             if scheduler::arm_signal_sleep(Some(end)) {
+                worker.idle = None;
                 return None;
             }
-            service.idle.push(tid);
+            worker.idle = Some(tid);
         }
         scheduler::schedule();
         scheduler::arm_signal_sleep(None);
@@ -285,8 +342,10 @@ pub fn answer(id: u32, ok: bool, memory: Option<Memory>) -> bool {
     let mut answer = Some(Answer { ok, memory });
     let tid = {
         let mut guard = SERVICE.lock();
-        let Some(service) = guard.as_mut().filter(|s| s.owner == owner) else { return false };
-        service.waiting.iter_mut().find(|w| w.id == id && w.answer.is_none()).map(|w| {
+        let Some(service) = guard.as_mut() else { return false };
+        let Some(worker) = service.workers.iter().find(|w| w.owner == owner) else { return false };
+        let instance = worker.instance;
+        service.waiting.iter_mut().find(|w| w.id == id && w.instance == instance && w.answer.is_none()).map(|w| {
             w.answer = answer.take();
             w.tid
         })
@@ -302,16 +361,34 @@ pub(super) fn release(owner: u64) {
         let ended = guard.take();
         drop(guard);
         crate::serial_println!("[WARN] Graphics service: ended, Vulkan is unavailable");
-        if let Some(mut service) = ended {
-            wake(service.waiting.iter().map(|w| w.tid).collect());
-            service.waiting.clear();
+        if let Some(service) = ended {
+            let idle = service.workers.iter().filter_map(|w| w.idle);
+            wake(service.waiting.iter().map(|w| w.tid).chain(idle));
         }
+        return;
+    }
+    if let Some(i) = service.workers.iter().position(|w| w.owner == owner) {
+        let instance = service.workers.swap_remove(i).instance;
+        service.queue.retain(|j| instance == 0 || j.instance != instance);
+        // Whoever waits for this worker finds out that nobody will answer.
+        let mut tids = Vec::new();
+        service.waiting.retain(|w| {
+            let lost = instance != 0 && w.instance == instance && w.answer.is_none();
+            if lost {
+                tids.push(w.tid);
+            }
+            !lost
+        });
+        drop(guard);
+        wake(tids);
         return;
     }
     let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { return };
     let mut idle = Vec::new();
     for instance in service.clients.swap_remove(i).instances {
-        idle.append(&mut service.add(job(Op::Close, instance)));
+        if service.works(instance) {
+            idle.extend(service.add(job(Op::Close, instance)));
+        }
     }
     drop(guard);
     wake(idle);

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Build the graphics service: build.sh DIR, the result is DIR/graphics_service.
 # Needs meson, ninja and the development files of libdrm, epoxy and Vulkan.
-# It is a Linux program and loads the Vulkan loader, which finds the drivers.
+# It is a Linux program. Its arguments are the driver libraries to try.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(realpath -m "${1:-build/graphics-service}")

@@ -1,18 +1,39 @@
 /* SPDX-License-Identifier: MIT
  *
- * The graphics service of anyOS, see docs/graphics-api.md. It runs the Vulkan
- * driver of the card, or the one for the processor, for all programs. The
- * kernel brings the jobs. Commands come through memory that is shared with the
+ * The graphics service of anyOS, see docs/graphics-api.md. It keeps workers
+ * ready. A worker runs the Vulkan driver of the card, or the one for the
+ * processor, for one instance of one program and ends with it. The kernel
+ * brings the jobs. Commands come through memory that is shared with the
  * program, virglrenderer's Venus part reads them there and calls the driver.
  *
- * Contents of that memory come from programs and are not trusted. Checking
- * them is up to Venus, and to the driver for shaders. */
+ * Contents of that memory come from programs and are not trusted. Venus checks
+ * the commands, but drivers are large and compile the shaders of programs. So
+ * a worker counts as lost from its first job on: before that it gives up its
+ * rights and all system calls that reach files, the network or processes. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <poll.h>
+#include <sched.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#include <vulkan/vulkan.h>
 
 #include "virglrenderer.h"
 #include "venus_hw.h"
@@ -20,7 +41,8 @@
 
 /* The same as in kernel/src/drivers/gpu/service.rs */
 enum { VENUS = 4 }; /* the number of this command format in virtio */
-enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, CAPS_BYTES = 256 };
+enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, JOIN = 3, CAPS_BYTES = 256 };
+enum { SPARE = 2, NOBODY = 65534, JOB_SECONDS = 10 };
 enum { OPEN = 1, CLOSE = 2, MEMORY = 3, CONTROL = 4 };
 struct job {
    uint32_t id, op, instance, resource;
@@ -54,8 +76,8 @@ static bool work(struct job *job, int *fd)
    case OPEN:
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
    case CLOSE:
-      vkr_renderer_destroy_context(job->instance);
-      return true;
+      /* Ends threads that hang in a shader, too, and returns all memory. */
+      _exit(0);
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
    case MEMORY: {
@@ -69,16 +91,169 @@ static bool work(struct job *job, int *fd)
    return false;
 }
 
-int main(void)
+/* dlsym hands out functions as data pointers. */
+#pragma GCC diagnostic ignored "-Wpedantic"
+
+/* The driver itself, without the Vulkan loader, which would look for files
+ * whenever a program opens Vulkan. */
+static PFN_vkGetInstanceProcAddr driver;
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
+{
+   return driver(instance, name);
+}
+
+/* Opens the driver and a device of it, so that it has read all its files. */
+static bool load(const char *path)
+{
+   void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+   if (!library) {
+      fprintf(stderr, "graphics service: %s\n", dlerror());
+      return false;
+   }
+   VkResult (*agree)(uint32_t *) = (void *)dlsym(library, "vk_icdNegotiateLoaderICDInterfaceVersion");
+   driver = (void *)dlsym(library, "vk_icdGetInstanceProcAddr");
+   uint32_t version = 5, count = 1;
+   if (!driver || (agree && agree(&version)))
+      return false;
+   PFN_vkCreateInstance create = (PFN_vkCreateInstance)driver(NULL, "vkCreateInstance");
+   const VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1 };
+   const VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
+   VkInstance instance;
+   VkPhysicalDevice device;
+   if (!create || create(&info, NULL, &instance))
+      return false;
+   PFN_vkEnumeratePhysicalDevices list = (PFN_vkEnumeratePhysicalDevices)driver(instance, "vkEnumeratePhysicalDevices");
+   VkResult result = list(instance, &count, &device);
+   return (result == VK_SUCCESS || result == VK_INCOMPLETE) && count == 1;
+}
+
+#define ANSWER_WITH(what) BPF_STMT(BPF_RET | BPF_K, what)
+#define DENY (SECCOMP_RET_ERRNO | EPERM)
+#define FIELD(name) BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, name))
+#define ALLOW(call) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, 0, 1), ANSWER_WITH(SECCOMP_RET_ALLOW)
+
+static bool seal(void)
+{
+   static struct sock_filter rules[] = {
+      FIELD(arch),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+      ANSWER_WITH(SECCOMP_RET_KILL_PROCESS),
+      FIELD(nr),
+      ALLOW(DOOR),
+      ALLOW(SYS_futex), ALLOW(SYS_sched_yield), ALLOW(SYS_clock_gettime),
+      ALLOW(SYS_clock_nanosleep), ALLOW(SYS_nanosleep), ALLOW(SYS_alarm),
+      /* Memory. Drivers write machine code, so it may become executable. */
+      ALLOW(SYS_mmap), ALLOW(SYS_munmap), ALLOW(SYS_mprotect), ALLOW(SYS_mremap),
+      ALLOW(SYS_madvise), ALLOW(SYS_brk), ALLOW(SYS_memfd_create), ALLOW(SYS_ftruncate),
+      /* Descriptors that are open already */
+      ALLOW(SYS_read), ALLOW(SYS_write), ALLOW(SYS_close), ALLOW(SYS_fstat),
+      ALLOW(SYS_lseek), ALLOW(SYS_fcntl), ALLOW(SYS_eventfd2), ALLOW(SYS_poll),
+      /* Its own threads and signals */
+      ALLOW(SYS_rt_sigaction), ALLOW(SYS_rt_sigprocmask), ALLOW(SYS_rt_sigreturn),
+      ALLOW(SYS_sigaltstack), ALLOW(SYS_set_robust_list), ALLOW(SYS_rseq),
+      ALLOW(SYS_gettid), ALLOW(SYS_getpid), ALLOW(SYS_sched_getaffinity),
+      ALLOW(SYS_getrandom), ALLOW(SYS_exit), ALLOW(SYS_exit_group),
+      /* The C library then uses clone, whose flags can be checked. */
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1),
+      ANSWER_WITH(SECCOMP_RET_ERRNO | ENOSYS),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone, 0, 3),
+      FIELD(args[0]),
+      BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_THREAD, 0, 1),
+      ANSWER_WITH(SECCOMP_RET_ALLOW),
+      ANSWER_WITH(DENY),
+   };
+   const struct sock_fprog program = { sizeof rules / sizeof *rules, rules };
+
+   if (setgroups(0, NULL) || setresgid(NOBODY, NOBODY, NOBODY) || setresuid(NOBODY, NOBODY, NOBODY) ||
+       prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) || prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) ||
+       prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program, 0, 0))
+      return false;
+   /* Better no graphics than an open worker. */
+   return open("/", O_RDONLY | O_CLOEXEC) < 0 && socket(AF_UNIX, SOCK_STREAM, 0) < 0 && fork() < 0 &&
+          setresuid(0, 0, 0) < 0;
+}
+
+/* Serves one instance of a program. `taken` tells the service about it. */
+static int worker(const char *path, int taken)
 {
    static const struct vkr_renderer_callbacks callbacks = { message, retired };
-   union {
-      struct virgl_renderer_capset_venus venus;
-      uint32_t words[CAPS_BYTES / 4];
-   } caps = { 0 };
+   if (door(NULL, 0, 0, JOIN)) {
+      perror("graphics service: no worker");
+      return 1;
+   }
+   prctl(PR_SET_NAME, "vulkan-spare", 0, 0, 0);
+   if (!load(path) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks))
+      return 1;
+   if (!seal()) {
+      fprintf(stderr, "graphics service: cannot lock a worker in\n");
+      return 1;
+   }
+   for (struct job job;;) {
+      if (door(&job, sizeof job, 0, NEXT)) {
+         if (errno == EINTR)
+            continue;
+         return 1;
+      }
+      if (job.op == OPEN) {
+         const pid_t me = getpid();
+         if (write(taken, &me, sizeof me) != sizeof me)
+            return 1;
+         close(taken);
+      }
+      /* A driver that hangs must not keep the worker for ever. */
+      alarm(JOB_SECONDS);
+      int fd = -1;
+      bool good = work(&job, &fd);
+      alarm(0);
+      /* Nobody waits any more after a timeout. That is no error. */
+      syscall(DOOR, (long)job.id, (long)good, (long)fd, (long)ANSWER, 0L, 0L);
+      if (fd >= 0)
+         close(fd);
+   }
+}
+
+union caps {
+   struct virgl_renderer_capset_venus venus;
+   uint32_t words[CAPS_BYTES / 4];
+};
+
+/* Asks the driver in a process of its own, so that the service stays small. */
+static bool ask(const char *path, union caps *caps)
+{
+   int ends[2];
+   if (pipe2(ends, O_CLOEXEC))
+      return false;
+   const pid_t child = fork();
+   if (child == 0) {
+      const bool good = load(path) && vkr_get_capset(caps, 0) && write(ends[1], caps, sizeof *caps) == sizeof *caps;
+      _exit(!good);
+   }
+   close(ends[1]);
+   const bool good = child > 0 && read(ends[0], caps, sizeof *caps) == sizeof *caps;
+   close(ends[0]);
+   if (child > 0)
+      waitpid(child, NULL, 0);
+   return good;
+}
+
+static void ended(int signal)
+{
+   (void)signal; /* only interrupts the read below */
+}
+
+/* graphics_service DRIVER...: uses the first driver that has a device. */
+int main(int count, char **drivers)
+{
+   union caps caps = { 0 };
+   const char *path = NULL;
 
    signal(SIGPIPE, SIG_IGN);
-   if (!vkr_get_capset(&caps, 0) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks)) {
+   setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
+   for (int i = 1; i < count && !path; i++)
+      if (ask(drivers[i], &caps))
+         path = drivers[i];
+   if (!path) {
       fprintf(stderr, "graphics service: no Vulkan driver\n");
       return 1;
    }
@@ -89,18 +264,36 @@ int main(void)
       perror("graphics service: not accepted by the kernel");
       return 1;
    }
-   for (struct job job;;) {
-      if (door(&job, sizeof job, 0, NEXT)) {
-         if (errno == EINTR)
+
+   int taken[2];
+   if (pipe2(taken, O_CLOEXEC))
+      return 1;
+   sigaction(SIGCHLD, &(struct sigaction){ .sa_handler = ended }, NULL);
+   pid_t spare[SPARE] = { 0 }, pid;
+   for (;;) {
+      for (int i = 0; i < SPARE; i++) {
+         if (spare[i])
             continue;
-         perror("graphics service");
-         return 1;
+         pid = fork();
+         if (pid == 0) {
+            signal(SIGCHLD, SIG_DFL);
+            close(taken[0]);
+            _exit(worker(path, taken[1]));
+         }
+         spare[i] = pid > 0 ? pid : 0;
       }
-      int fd = -1;
-      bool good = work(&job, &fd);
-      /* Nobody waits after closing, or any more. That is no error. */
-      syscall(DOOR, (long)job.id, (long)good, (long)fd, (long)ANSWER, 0L, 0L);
-      if (fd >= 0)
-         close(fd);
+      bool failed = false;
+      /* Wakes at the latest after a second, in case a signal came too early. */
+      struct pollfd wait = { taken[0], POLLIN, 0 };
+      if (poll(&wait, 1, 1000) == 1 && read(taken[0], &pid, sizeof pid) == sizeof pid)
+         for (int i = 0; i < SPARE; i++)
+            if (spare[i] == pid)
+               spare[i] = 0;
+      while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
+         for (int i = 0; i < SPARE; i++)
+            if (spare[i] == pid)
+               spare[i] = 0, failed = true;
+      if (failed)
+         sleep(1); /* a worker that cannot start must not keep the processor busy */
    }
 }
