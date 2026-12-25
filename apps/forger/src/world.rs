@@ -237,9 +237,14 @@ impl World {
         fallback.unwrap_or((0.5, 80.0, 0.5))
     }
 
+    /// Whether the land at a place is loaded.
+    pub fn known(&self, x: i32, z: i32) -> bool {
+        self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
+    }
+
     pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_Y as i32).contains(&y)
-            && self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
+            && self.known(x, z)
             && matches!(self.get_block(x, y, z), block::AIR | block::WATER)
     }
 

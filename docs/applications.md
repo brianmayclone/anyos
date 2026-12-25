@@ -339,7 +339,8 @@ An endless land with villages, weather and seasons, drawn through libgl
 
 Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock
 shows where it is too steep for soil or snow, and people, animals and falling
-blocks rest on the slope. What somebody digs or builds keeps the edges of
+blocks rest on the slope. Loose stones roll down a hill until it gets level or
+something stops them, sand and gravel stay where they fall. What somebody digs or builds keeps the edges of
 blocks. The heights come from `apps/forger/src/relief.rs` alone, which the
 picture, the feet and the physics all ask.
 

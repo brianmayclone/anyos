@@ -72,6 +72,14 @@ impl<'a> Plants<'a> {
                     return None;
                 }
             }
+            block::CACTUS => {
+                if let Some((base, tall)) = super::cactus::column(world, super::cactus::top(world, [x, y, z])) {
+                    if face == 0 && y + 1 == base + tall {
+                        super::cactus::cactus(&mut self.trees, world, [x, base, z], tall);
+                    }
+                    return None;
+                }
+            }
             block::GRASS if face == 0 && world.get_block(x, y + 1, z) == block::AIR => {
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {
@@ -235,10 +243,14 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         limb(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide);
         return;
     };
-    // Close the ground previously hidden by the square log.
+    floor(out, [x, base, z], ground);
+}
+
+/// Close the ground that the square block of a stem had hidden.
+pub(super) fn floor(out: &mut Vec<f32>, [x, y, z]: [i32; 3], ground: u8) {
     let (u0, v0, u1, v1) = textures::block_uv(ground);
     for (a, b) in [(0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)] {
-        let p = [(x + a) as f32, base as f32, (z + b) as f32];
+        let p = [(x + a) as f32, y as f32, (z + b) as f32];
         let uv = (if a == 0 { u0 } else { u1 }, if b == 0 { v0 } else { v1 });
         push_vertex(out, p, uv, 0.86, [0.0, 1.0, 0.0], 0.0);
     }

@@ -17,6 +17,8 @@ const LOOSE: usize = 320;
 /// Layers that break when a large body lands. The rest falls on.
 const CRUSHED: i32 = 3;
 const CHIPS: usize = 600;
+/// How deep things press into grown ground before it holds them.
+const SINK: f32 = 0.3;
 const ITEMS: usize = 256;
 /// Seconds until a thing nobody picks up is gone.
 const ITEM_LIFE: f32 = 300.0;
@@ -408,9 +410,47 @@ impl Cube {
         let r = self.half * 0.94;
         let low = cell(sub(pos, [r; 3]));
         let high = cell(add(pos, [r; 3]));
+        // Grown ground does not catch the edges, the middle rests on it.
+        let skin = |x, y, z| match relief::Slope::of(world, x, z) {
+            Some(s) => y <= s.cell && y as f32 >= s.lowest() - 2.0,
+            None => y as f32 + 1.0 < pos[1] - r + SINK && relief::Column::of(world, x, z).cell() == Some(y),
+        };
         (low[1]..=high[1]).any(|y| {
-            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z)))
-        }) || relief::depth(world, sub(pos, [0.0, r, 0.0])).is_some_and(|deep| deep > 0.0)
+            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z) && !skin(x, y, z)))
+        }) || relief::depth(world, sub(pos, [0.0, r, 0.0])).is_some_and(|deep| deep > SINK)
+    }
+
+    /// Rest and roll on grown ground. Returns the speed towards it if the cube
+    /// is on it.
+    fn roll(&mut self, world: &World, dt: f32) -> Option<f32> {
+        let foot = sub(self.pos, [0.0, self.half * 0.94, 0.0]);
+        let [x, y, z] = cell(foot);
+        let (deep, n) = match relief::depth(world, foot) {
+            Some(deep) => (deep, relief::normal(world, foot[0], foot[2])?),
+            None if relief::Column::of(world, x, z).cell() == Some(y) => (y as f32 + 1.0 - foot[1], [0.0, 1.0, 0.0]),
+            None => return None,
+        };
+        let towards = -dot(self.vel, n);
+        // Only just above the ground it still follows it down.
+        if !(-0.06..=SINK * 1.5).contains(&deep) || towards < -0.5 {
+            return None;
+        }
+        self.pos[1] += deep;
+        let bounce = if towards < 1.5 { 1.0 } else { 1.28 };
+        self.vel = add(self.vel, scale(n, towards * bounce));
+        // Loose earth grips the ground, a stone rolls once it is steep enough.
+        // Once it moves, it takes a while to stop on a level place.
+        let (grip, brake) = if structure::granular(self.id) || self.kind == Kind::Item { (0.62, 0.4) } else { (0.27, 0.14) };
+        let rolls = sqrt(n[0] * n[0] + n[2] * n[2]) > grip * n[1];
+        // What gravity adds along the ground in a step. Turning takes up a
+        // third of it, a grip all of it and speed besides.
+        let pull = scale([n[0] * n[1], n[1] * n[1] - 1.0, n[2] * n[1]], GRAVITY * dt);
+        self.vel = sub(self.vel, scale(pull, if rolls { 0.33 } else { 1.0 }));
+        if !rolls {
+            let speed = length(self.vel);
+            self.vel = scale(self.vel, 1.0 - (GRAVITY * brake * dt / speed.max(0.001)).min(1.0));
+        }
+        Some(towards)
     }
 
     /// Move on by a step. Returns the speed of a hit.
@@ -425,6 +465,7 @@ impl Cube {
             self.vel[1] += GRAVITY * dt * if floats { 1.25 } else { 0.7 };
             self.vel = scale(self.vel, 1.0 - 2.5 * dt);
         }
+        let before = self.pos;
         let stuck = self.touches(world, self.pos);
         let mut hit = 0.0f32;
         let mut grounded = false;
@@ -432,7 +473,10 @@ impl Cube {
             let mut next = self.pos;
             next[axis] += self.vel[axis] * dt;
             // Pushed out of a block that came to lie here.
-            if stuck || !self.touches(world, next) {
+            // Blocks stay where there is land to come to rest on.
+            let [x, _, z] = cell(next);
+            let lost = self.kind == Kind::Loose && !world.known(x, z);
+            if !lost && (stuck || !self.touches(world, next)) {
                 self.pos = next;
                 continue;
             }
@@ -444,18 +488,26 @@ impl Cube {
         if stuck {
             self.vel[1] = 4.0;
         }
+        let land = if self.kind == Kind::Chip { None } else { self.roll(world, dt) };
+        let on_land = land.is_some();
+        if let Some(towards) = land {
+            hit = hit.max(towards);
+            grounded = true;
+        }
         if grounded {
-            let rub = 1.0 - 5.0 * dt;
+            let rub = 1.0 - if on_land { 0.7 } else { 5.0 } * dt;
             self.vel[0] *= rub;
             self.vel[2] *= rub;
             // Roll with the ground instead of sliding over it.
             let r = 1.0 / self.half.max(0.1);
             self.spin = [self.vel[2] * r, self.spin[1] * rub, -self.vel[0] * r];
-            if self.kind == Kind::Loose {
+            if self.kind == Kind::Loose && !on_land {
                 self.balance(world, dt);
             }
         }
-        let slow = dot(self.vel, self.vel) < 0.3;
+        // Also at a trunk that it leans against.
+        let way = sub(self.pos, before);
+        let slow = dot(self.vel, self.vel) < 0.3 || dot(way, way) < 0.02 * dt * dt;
         self.resting = if (grounded || wet) && slow { self.resting + dt } else { 0.0 };
         self.turn.spin(scale(self.spin, dt));
         hit

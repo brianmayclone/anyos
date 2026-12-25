@@ -13,6 +13,8 @@ mod devices;
 pub use devices::{beam, rope};
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
+#[path = "mesh/cactus.rs"]
+mod cactus;
 #[path = "mesh/ground.rs"]
 mod ground;
 #[path = "mesh/vegetation.rs"]

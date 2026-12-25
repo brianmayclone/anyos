@@ -186,6 +186,13 @@ pub fn depth(world: &World, p: V3) -> Option<f32> {
     (deep < 1.0 || y > slope.cell || world.is_solid(x, y, z)).then_some(deep)
 }
 
+/// Which way sloping ground looks at a place.
+pub fn normal(world: &World, x: f32, z: f32) -> Option<V3> {
+    let [cx, _, cz] = cell([x, 0.0, z]);
+    let [a, b, c, d] = Slope::of(world, cx, cz)?.corners;
+    Some(normalize([(a + c - b - d) * 0.5, 1.0, (a + b - c - d) * 0.5]))
+}
+
 /// Feet go from one place to another.
 pub fn tread(world: &World, from: V3, to: V3) -> Tread {
     let Some(up) = depth(world, to) else { return Tread::Free };

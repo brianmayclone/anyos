@@ -202,7 +202,59 @@ fn a_huge_ruin_stays_within_the_time_of_a_frame() {
         b.step(&mut w, &mut Flow::default(), DT);
         worst = worst.max(t.elapsed());
     }
-    println!("longest step {worst:?}");
+    println!("longest step {worst:?}, {} loose", b.cubes.iter().filter(|c| c.kind == Kind::Loose).count());
     assert!(b.bodies.is_empty());
     assert_eq!(count(&w, block::STONE), 3584);
+}
+
+/// Open land with hills, and a place on a slope of at least that grade.
+fn hill(grade: std::ops::Range<f32>) -> (World, [f32; 3]) {
+    let mut w = World::with_land(42, 2);
+    let (x0, z0) = w.start;
+    w.ensure_chunks_around(x0, z0, 5);
+    let level = |x: f32, z: f32| relief::normal(&w, x, z).map(|n| (n[0] * n[0] + n[2] * n[2]).sqrt() / n[1]);
+    let at = (0..80 * 80)
+        .map(|i| [(x0 + i % 80 - 40) as f32 + 0.5, 0.0, (z0 + i / 80 - 40) as f32 + 0.5])
+        .find(|p| {
+            let n = relief::normal(&w, p[0], p[2]).unwrap_or([0.0, 1.0, 0.0]);
+            let wide = (n[0] * n[0] + n[2] * n[2]).sqrt().max(0.01);
+            // Six steps down the hill without a tree.
+            (0..=6).all(|i| {
+                let q = [p[0] + n[0] / wide * i as f32, p[2] + n[2] / wide * i as f32];
+                let open = |d: f32, e: f32| matches!(relief::Column::of(&w, (q[0] + d).floor() as i32, (q[1] + e).floor() as i32), relief::Column::Open(_));
+                level(q[0], q[1]).is_some_and(|g| grade.contains(&g)) && open(0.5, 0.5) && open(-0.5, 0.5) && open(0.5, -0.5) && open(-0.5, -0.5)
+            })
+        })
+        .expect("such a slope");
+    let y = relief::height(&w, at[0], at[2]).unwrap();
+    (w, [at[0], y + 0.6, at[2]])
+}
+
+/// Let one block go there. How far and how deep it came, and how fast it was.
+fn let_go(id: u8, grade: std::ops::Range<f32>) -> (f32, f32, f32) {
+    let (mut w, top) = hill(grade);
+    let mut b = Bodies::new(5);
+    b.throw(id, top, [0.0; 3]);
+    let mut fastest = 0.0f32;
+    for _ in 0..60 * 25 {
+        b.step(&mut w, &mut Flow::default(), DT);
+        for c in b.cubes.iter().filter(|c| c.kind == Kind::Loose) {
+            assert!(relief::depth(&w, c.pos).is_none_or(|deep| deep < 0.1), "below the ground at {:?}", c.pos);
+            fastest = fastest.max(math::length([c.vel[0], 0.0, c.vel[2]]));
+        }
+    }
+    assert!(b.cubes.iter().all(|c| c.kind != Kind::Loose), "everything comes to rest");
+    let (x, y, z) = *w.modifications.iter().find(|(_, &other)| other == id).unwrap().0;
+    (math::length([x as f32 + 0.5 - top[0], 0.0, z as f32 + 0.5 - top[2]]), top[1] - y as f32, fastest)
+}
+
+#[test]
+fn a_stone_rolls_down_a_hill_and_sand_does_not() {
+    let stone = let_go(block::STONE, 0.3..0.62);
+    let steep = let_go(block::STONE, 0.8..3.0);
+    let sand = let_go(block::SAND, 0.3..0.62);
+    println!("far, down, fastest: stone {stone:?}, steep {steep:?}, sand {sand:?}");
+    assert!(stone.0 > 3.0 && stone.1 > 1.0);
+    assert!(steep.1 > stone.1);
+    assert!(sand.0 < 1.5);
 }

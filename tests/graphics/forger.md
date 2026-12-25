@@ -384,3 +384,7 @@ Without a 3D card (400x300) the same tour ran at 17 to 41 frames, below the
 goal of 30 at two of five places. A world with 2925 changed
 blocks was the same after saving and loading. The first click only takes the mouse, so a
 test by hand starts with `click`; `hold MS` keeps the button down to dig.
+
+`forger_physics` lets blocks go on open hillsides: a stone came 9 blocks far
+on a gentle hill and 12 on a steep one, up to 9 blocks a second fast, and sand
+stayed where it fell. `forger_visuals` checks the round cactus and its arms.

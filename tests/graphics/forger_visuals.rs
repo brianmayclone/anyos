@@ -526,3 +526,30 @@ fn large_tiles_go_on_in_their_border_and_have_true_slopes() {
     }
     assert!(count > 50);
 }
+
+#[test]
+fn a_free_cactus_grows_round_and_a_walled_one_stays_a_block() {
+    let mesh = |wall: bool| {
+        let mut scene = world::World::new(0);
+        let mut chunk = world::Chunk::new();
+        chunk.set(8, 3, 8, block::SAND);
+        (4..8).for_each(|y| chunk.set(8, y, 8, block::CACTUS));
+        if wall {
+            chunk.set(9, 6, 8, block::BRICK);
+        }
+        scene.chunks.insert((0, 0), chunk);
+        mesh::build_chunk_mesh(&scene, 0, 0)
+    };
+    let free = mesh(false);
+    assert!((1000..6000).contains(&free.solid_vertex_count), "{}", free.solid_vertex_count);
+    let mut widest = 0.0f32;
+    for v in free.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] > 4.01) {
+        assert!(v.iter().all(|f| f.is_finite()));
+        let far = ((v[0] - 8.5).powi(2) + (v[2] - 8.5).powi(2)).sqrt();
+        widest = widest.max(far);
+        assert!(v[1] < 8.3 && far < 1.0, "{v:?}");
+        assert!((v[6].powi(2) + v[7].powi(2) + v[8].powi(2) - 1.0).abs() < 0.01);
+    }
+    assert!(widest > 0.6, "it has arms: {widest}");
+    assert!(mesh(true).solid_vertex_count < 200);
+}
