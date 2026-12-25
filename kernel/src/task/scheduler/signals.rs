@@ -1,6 +1,6 @@
 //! Signal helpers, parent/child TID management, thread existence checks.
 
-use super::{get_cpu_id, schedule, SCHEDULER};
+use super::{get_cpu_id, schedule, Scheduler, SCHEDULER};
 use crate::ipc::signal::{signal_bit, SignalInfo, SI_TIMER};
 use crate::task::thread::{Thread, ThreadState, WorkerStart};
 use alloc::vec::Vec;
@@ -772,9 +772,25 @@ pub fn set_thread_parent_tid(tid: u32, parent: u32) {
 }
 
 /// Nobody asks for the exit status of this helper, see `Thread::unwatched_helper`.
+/// It serves the whole process, so it outlives the thread that started it.
 pub fn mark_unwatched_helper(tid: u32) {
-    if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|sched| sched.thread_by_tid_mut(tid)) {
-        thread.unwatched_helper = true;
+    if let Some(sched) = SCHEDULER.lock().as_mut() {
+        sched.adopt_helper(tid);
+    }
+}
+
+impl Scheduler {
+    pub(super) fn adopt_helper(&mut self, tid: u32) {
+        let Some(helper) = self.find_idx(tid) else { return };
+        self.threads[helper].unwatched_helper = true;
+        let starter = self.find_idx(self.threads[helper].parent_tid).map(|i| &self.threads[i]);
+        let Some(pd) = starter.filter(|t| t.pd_shared).and_then(|t| t.page_directory) else { return };
+        let leader = self.threads.iter().find(|t| {
+            t.page_directory == Some(pd) && !t.pd_shared && t.state != ThreadState::Terminated
+        });
+        if let Some(leader) = leader.map(|t| t.tid) {
+            self.threads[helper].parent_tid = leader;
+        }
     }
 }
 

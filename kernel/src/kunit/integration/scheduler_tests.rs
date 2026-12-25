@@ -192,6 +192,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_reaper_frees_unwatched_helper,
         },
         TestCase {
+            name: "helper_outlives_worker",
+            run: |ctx| ctx.expect_true(scheduler::kunit_helper_outlives_worker(), "a helper belongs to the process"),
+        },
+        TestCase {
             name: "reaper_ignores_ended_waiter",
             run: test_reaper_ignores_ended_waiter,
         },

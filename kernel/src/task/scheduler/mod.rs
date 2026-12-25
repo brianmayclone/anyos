@@ -2596,6 +2596,42 @@ pub fn kunit_reaper_frees_unwatched_helper() -> bool {
         && sched.find_idx(children[1]).is_none()
 }
 
+/// A helper started by a worker thread ends with the process, not the thread.
+#[cfg(feature = "kunit")]
+pub fn kunit_helper_outlives_worker() -> bool {
+    let mut sched = Scheduler::new();
+    let mut leader = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let mut worker = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let mut helper = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let pd = crate::memory::address::PhysAddr::new(0x12_3000);
+    leader.page_directory = Some(pd);
+    worker.page_directory = Some(pd);
+    worker.pd_shared = true;
+    helper.page_directory = Some(crate::memory::address::PhysAddr::new(0x45_6000));
+    helper.parent_tid = worker.tid;
+    let (leader_tid, worker_tid, helper_tid) = (leader.tid, worker.tid, helper.tid);
+    for thread in [leader, worker, helper] {
+        sched.threads.push(thread);
+    }
+    sched.adopt_helper(helper_tid);
+    let alive = |s: &Scheduler| {
+        s.find_idx(helper_tid).is_some_and(|i| s.threads[i].state != ThreadState::Terminated)
+    };
+    let (Some(leader), Some(worker)) = (sched.find_idx(leader_tid), sched.find_idx(worker_tid)) else {
+        return false;
+    };
+    sched.terminate_children(worker, 1);
+    let survives = alive(&sched);
+    sched.terminate_children(leader, 2);
+    let ends = !alive(&sched);
+    // The page directories are made up; nothing may free them.
+    for thread in sched.threads.iter_mut() {
+        thread.page_directory = None;
+        thread.retiring_pd = None;
+    }
+    survives && ends
+}
+
 /// The status of a program stays for a living waiter only.
 #[cfg(feature = "kunit")]
 pub fn kunit_reaper_ignores_ended_waiter() -> bool {
