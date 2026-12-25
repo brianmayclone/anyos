@@ -152,6 +152,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "windows_worker_publication",
             run: scheduler::scheduling_tests::windows_worker_publication,
         },
+        TestCase {
+            name: "windows_numbers",
+            run: crate::task::thread::windows_numbers,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "windows_times_reused_pd",

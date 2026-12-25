@@ -92,6 +92,32 @@ impl Drop for PageAlignedStack {
 
 static NEXT_TID: AtomicU32 = AtomicU32::new(1);
 
+/// The number of a process or thread of Windows, a multiple of four. Programs
+/// keep flags in the two low bits, such as the locks of Microsoft Office. With
+/// other numbers two threads look like the same owner.
+fn next_windows_tid(next: &AtomicU32) -> u32 {
+    loop {
+        let first = next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            Some((n.wrapping_add(3) & !3).wrapping_add(1))
+        });
+        let tid = first.unwrap_or_else(|n| n).wrapping_add(3) & !3;
+        if tid != 0 {
+            return tid;
+        }
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn windows_numbers(ctx: &mut crate::kunit::TestContext) {
+    let next = AtomicU32::new(5);
+    let mut tids = [0; 3];
+    tids.fill_with(|| next_windows_tid(&next));
+    ctx.expect_true(tids == [8, 12, 16], "every thread of Windows has its own multiple of four");
+    ctx.expect_true(next.load(Ordering::Relaxed) == 17, "other threads take the numbers after it");
+    next.store(u32::MAX - 1, Ordering::Relaxed);
+    ctx.expect_true(next_windows_tid(&next) == 4, "0 stays reserved when the numbers start again");
+}
+
 // ArchMode enum removed: all user threads run in 64-bit native long mode
 // (CS=0x2B) since 32-bit user space was dropped. The previous Native64 /
 // Compat32 distinction is no longer meaningful.
@@ -473,6 +499,11 @@ impl Thread {
     #[inline]
     pub(crate) fn retirement_requested(&self) -> bool {
         self.linux_retire_requested || self.windows_exit_requested.is_some()
+    }
+
+    /// Before the scheduler knows the thread.
+    pub(super) fn number_for_windows(&mut self) {
+        self.tid = next_windows_tid(&NEXT_TID);
     }
 
     /// Create a new kernel thread that will begin executing at `entry`.

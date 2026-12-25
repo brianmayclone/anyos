@@ -70,10 +70,15 @@ fn spawn_kernel(
 /// Spawn a kernel thread in Blocked state (not added to any ready queue).
 /// The thread will NOT run until [`wake_thread`] is called.
 pub fn spawn_blocked(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
-    spawn_blocked_inner(entry, priority, name, WorkerStart::Normal)
+    spawn_blocked_inner(entry, priority, name, WorkerStart::Normal, false)
 }
 
-fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: WorkerStart) -> u32 {
+/// The same for the first thread of a Windows program.
+pub(crate) fn spawn_blocked_windows(entry: extern "C" fn(), priority: u8, name: &str) -> u32 {
+    spawn_blocked_inner(entry, priority, name, WorkerStart::Normal, true)
+}
+
+fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: WorkerStart, windows: bool) -> u32 {
     let priority = clamp_priority(priority, name);
     let tid = {
         // Allocate the Thread object BEFORE acquiring SCHEDULER — same
@@ -83,6 +88,9 @@ fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: 
             Some(thread) => thread,
             None => return 0,
         };
+        if windows {
+            thread.number_for_windows();
+        }
         crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SPAWN_BLOCKED);
         let mut sched = SCHEDULER.lock();
         let sched = match sched.as_mut() {
@@ -320,6 +328,7 @@ pub(crate) fn prepare_thread_in_current_process(
         effective_pri,
         name,
         if suspended { WorkerStart::PreparingSuspended } else { WorkerStart::Preparing },
+        share_files, // only for Windows
     );
     if tid == 0 {
         return 0;

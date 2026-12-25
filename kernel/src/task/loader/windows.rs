@@ -290,7 +290,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         }
     };
 
-    let tid = crate::task::scheduler::spawn_blocked(
+    let tid = crate::task::scheduler::spawn_blocked_windows(
         user_thread_trampoline,
         crate::syscall::windows::NORMAL_PRIORITY.saturating_add_signed(boost),
         name,
