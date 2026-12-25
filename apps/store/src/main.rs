@@ -241,6 +241,19 @@ impl AppState {
         self.render();
     }
 
+    /// The app whose page is open.
+    fn shown(&self) -> Option<PackageKey> {
+        self.detail.map(|index| self.packages[index].key())
+    }
+
+    /// Open the page of an app again after the lists were read anew.
+    fn show(&mut self, key: Option<PackageKey>) {
+        if let Some(key) = key {
+            self.detail = self.packages.iter().position(|pkg| pkg.key() == key);
+            self.render();
+        }
+    }
+
     fn results(&self) -> Vec<usize> {
         if self.discover() {
             let rows: Vec<usize> = PICKS
@@ -659,7 +672,7 @@ fn poll() {
         for ring in state.rings.get_mut().drain(..) {
             ring.set_visible(false);
         }
-        let detail = state.detail.map(|index| state.packages[index].key());
+        let detail = state.shown();
         state.progress.set_visible(false);
         let mut result = lxe::finish();
         if let Some(PackageKey::Android(id)) = &active {
@@ -703,15 +716,15 @@ fn poll() {
             anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
         }
         state.reload();
-        if let Some(key) = detail {
-            state.detail = state.packages.iter().position(|pkg| pkg.key() == key);
-            state.render();
-        }
+        state.show(detail);
         return;
     }
     state.artwork.originals.get_mut().poll();
-    // Never change a selected package while the user is confirming it.
-    if state.detail.is_some() {
+    // Never change a selected package while the user is confirming it. An
+    // Android app has nothing to confirm yet while its catalog is updated.
+    let waiting = state.catalog_job.is_some()
+        && state.detail.is_some_and(|index| state.packages[index].android.is_some());
+    if state.detail.is_some() && !waiting {
         return;
     }
     let mut reload = false;
@@ -745,7 +758,9 @@ fn poll() {
     });
     let redraw = state.artwork.poll();
     if reload {
+        let detail = state.shown();
         state.reload();
+        state.show(detail);
     } else if redraw {
         state.render();
     }
