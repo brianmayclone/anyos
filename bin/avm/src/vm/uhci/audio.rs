@@ -2,6 +2,10 @@
 //! S16_LE samples per channel, already in the native anyOS mixer format.
 use alloc::{vec, vec::Vec};
 const PACKET: usize = 48 * 4;
+/// Sound kept ahead of the sound card, in packets of 1 ms, and the time over
+/// which its lowest level is watched before the pace changes by one packet.
+const AHEAD: core::ops::RangeInclusive<u32> = 40..=80;
+const WATCH: u32 = 100;
 const CONFIG: &[u8] = &[
     9, 2, 110, 0, 2, 1, 0, 0x80, 50,
     // AudioControl: input terminal 1 -> master mute/volume 3 -> speaker 2.
@@ -38,6 +42,9 @@ pub(super) struct Speaker {
     pcm: Vec<u8>,
     playing: bool,
     idle: u32,
+    watched: u32,
+    asked: u32,
+    lowest: u32,
 }
 impl Speaker {
     fn setup(&mut self, b: &[u8]) -> Option<()> {
@@ -158,6 +165,18 @@ impl Speaker {
             _ => Err(true),
         }
     }
+    /// Whether the guest is in the middle of playing something.
+    pub fn streams(&self) -> bool {
+        self.active && self.playing && self.idle < 12
+    }
+    #[cfg(test)]
+    pub fn play_for_test(&mut self) {
+        (self.configured, self.active, self.playing) = (true, true, true);
+    }
+    #[cfg(test)]
+    pub fn frames_for_test(&self) -> usize {
+        self.pcm.len() / PACKET
+    }
     pub fn flush(&mut self, elapsed: u32, write: impl FnOnce(&[u8]) -> usize) {
         // Prime the mixer before starting a new stream. The vCPU may be
         // descheduled between USB frames. Drain short effects on idle or
@@ -200,6 +219,29 @@ impl Speaker {
             self.playing = !drain;
         }
     }
+
+    /// The clock of the guest and the one of the sound card never run at
+    /// exactly the same speed. Returns 1 to let the guest send one packet
+    /// early, -1 for one late, so that the card neither runs dry nor lags.
+    pub fn pace(&mut self, now: u32, pending: impl FnOnce() -> u32) -> i32 {
+        if !self.playing || self.idle >= 12 {
+            self.watched = now;
+            self.lowest = u32::MAX;
+            return 0;
+        }
+        // The mixer moves on every 5 ms, asking more often tells nothing new.
+        if now.wrapping_sub(self.asked) >= 10 {
+            self.asked = now;
+            self.lowest = self.lowest.min(pending().saturating_add(self.pcm.len() as u32 / 4));
+        }
+        if now.wrapping_sub(self.watched) < WATCH || self.lowest == u32::MAX {
+            return 0;
+        }
+        let ahead = self.lowest / 48;
+        self.watched = now;
+        self.lowest = u32::MAX;
+        i32::from(ahead < *AHEAD.start()) - i32::from(ahead > *AHEAD.end())
+    }
 }
 #[cfg(test)]
 #[path = "../../../../../drivers/usb/audio/format.rs"]
@@ -238,6 +280,25 @@ mod tests {
         other.flush(1, |buf| { assert_eq!(buf, frame.repeat(3)); buf.len() });
         set(&mut dev, 1, &mut [0]);
         assert!(!dev.mute && dev.pcm.is_empty());
+    }
+
+    #[test]
+    fn the_pace_follows_the_sound_card() {
+        let mut dev = Speaker { playing: true, ..Speaker::default() };
+        let run = |dev: &mut Speaker, from: u32, level: u32| {
+            (dev.watched, dev.lowest) = (from, u32::MAX);
+            (from..from + 10 * WATCH).map(|now| dev.pace(now, || level * 48)).sum::<i32>()
+        };
+        assert!((9..=10).contains(&run(&mut dev, 1000, 10)));
+        assert_eq!(run(&mut dev, 2000, 60), 0);
+        assert!((-10..=-9).contains(&run(&mut dev, 3000, 150)));
+        dev.playing = false;
+        assert_eq!(run(&mut dev, 4000, 0), 0);
+        // The clock may wrap around.
+        dev.playing = true;
+        dev.watched = u32::MAX - 10;
+        dev.lowest = 0;
+        assert_eq!(dev.pace(WATCH, || 0), 1);
     }
 
     #[test]

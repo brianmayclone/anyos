@@ -5,6 +5,11 @@ mod gamepad;
 mod hid;
 mod rndis;
 use hid::Device;
+/// Frames (1 ms each) handled in one pass, and how many may wait for later ones.
+const PASS: u32 = 8;
+const BACKLOG: u32 = 250;
+/// How long the frames wait for a guest that has no sound ready yet.
+const PATIENCE: u32 = 40;
 const ACTIVE: u32 = 1 << 23;
 const IOC: u32 = 1 << 24;
 const SPD: u32 = 1 << 29;
@@ -259,6 +264,10 @@ impl Controller {
     }
     pub fn tick(&mut self, now: u32, ram: &mut [u8]) {
         let elapsed = now.wrapping_sub(self.last);
+        // The pace of the speaker may have put the next frame a little later.
+        if (-16..0).contains(&(elapsed as i32)) {
+            return;
+        }
         self.last = now;
         #[cfg(not(target_os = "linux"))]
         if self.pad.as_mut().is_some_and(|p| !p.poll(now)) {
@@ -267,10 +276,19 @@ impl Controller {
         if self.cmd & 1 == 0 {
             return;
         }
-        // Bound each pass but retain a short backlog. Otherwise a 10 ms
-        // host scheduling delay permanently loses 2 ms of audio timing.
-        self.last = now.wrapping_sub(elapsed.saturating_sub(8).min(24));
-        for _ in 0..elapsed.min(8) {
+        // Bound each pass and make up for the rest in the next ones, so the
+        // guest can queue new frames in between. Time dropped here is missing
+        // in every sound the guest plays: the mixer slowly runs dry.
+        let mut left = elapsed.min(PASS + BACKLOG);
+        let mut done = 0;
+        while left > 0 && done < PASS {
+            // A guest queues only some 20 ms of sound. Frames that run ahead of
+            // it stay empty, and their sound is lost.
+            if left <= PATIENCE && self.awaits_sound(ram) {
+                break;
+            }
+            left -= 1;
+            done += 1;
             if self.schedule(ram).is_none() {
                 self.status |= 8;
                 self.cmd &= !1;
@@ -278,12 +296,29 @@ impl Controller {
             }
             self.frame = (self.frame + 1) & 2047;
         }
+        self.last = now.wrapping_sub(left);
         #[cfg(not(target_os = "linux"))]
         if elapsed != 0 && self.audio {
-            self.speaker.flush(elapsed.min(8), |bytes| {
+            self.speaker.flush(done, |bytes| {
                 anyos_std::audio::audio_write(bytes) as usize
             });
+            let step = self.speaker.pace(now, || {
+                anyos_std::audio::audio_pending_frames()
+            });
+            self.last = self.last.wrapping_sub(step as u32);
         }
+    }
+    /// Whether the guest is playing but has nothing in the frame that is next.
+    /// Sound sits at the very start of a frame, ahead of all queues.
+    fn awaits_sound(&self, ram: &[u8]) -> bool {
+        if !self.audio || !self.speaker.streams() {
+            return false;
+        }
+        let Some(first) = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023)) else {
+            return false;
+        };
+        first & 3 != 0
+            || read(ram, (first & !15) as usize + 4).is_some_and(|flags| flags & ACTIVE == 0)
     }
     fn schedule(&mut self, ram: &mut [u8]) -> Option<()> {
         let mut link = read(ram, self.base as usize + 4 * usize::from(self.frame & 1023))?;
@@ -408,6 +443,68 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_late_pass_is_made_up_for() {
+        let mut u = Controller::default();
+        let mut ram = vec![0u8; 8192];
+        for n in 0..1024 {
+            ram[4096 + n * 4] = 1;
+        }
+        u.io(8, 4, Some(4096));
+        u.io(8, 2, Some(4096));
+        u.io(0, 2, Some(1));
+        u.tick(100, &mut ram);
+        let start = u.frame;
+        for _ in 0..20 {
+            u.tick(200, &mut ram);
+        }
+        assert!(u.frame.wrapping_sub(start) & 2047 >= 92);
+        // A frame that was put off is not taken for a long pause.
+        let start = u.frame;
+        u.last = 201;
+        u.tick(200, &mut ram);
+        u.tick(201, &mut ram);
+        assert_eq!(u.frame, start);
+        // A long pause is bounded.
+        let start = u.frame;
+        for _ in 0..200 {
+            u.tick(60_000, &mut ram);
+        }
+        assert_eq!(u32::from(u.frame.wrapping_sub(start) & 2047), PASS + BACKLOG);
+    }
+    #[test]
+    fn frames_wait_for_the_sound_of_the_guest() {
+        let mut u = Controller { audio: true, peripheral: true, ..Controller::default() };
+        let mut ram = vec![0u8; 16384];
+        for n in 0..1024 {
+            write(&mut ram, 4096 + n * 4, 1).unwrap();
+        }
+        u.port[1] = 4;
+        u.speaker.play_for_test();
+        // Five packets are ready in the frames 0 to 4.
+        for n in 0..5usize {
+            let td = 8192 + n * 16;
+            write(&mut ram, 4096 + n * 4, td as u32).unwrap();
+            write(&mut ram, td, 1).unwrap();
+            write(&mut ram, td + 4, ACTIVE | 1 << 25).unwrap();
+            write(&mut ram, td + 8, 191 << 21 | 1 << 15 | 0xe1).unwrap();
+            write(&mut ram, td + 12, 12288).unwrap();
+        }
+        u.io(8, 4, Some(4096));
+        u.io(0, 2, Some(1));
+        u.tick(30, &mut ram);
+        assert_eq!(u.frame, 5);
+        // The next packet arrives late and is played all the same.
+        write(&mut ram, 8192 + 4, ACTIVE | 1 << 25).unwrap();
+        write(&mut ram, 4096 + 5 * 4, 8192).unwrap();
+        u.tick(31, &mut ram);
+        assert_eq!((u.frame, u.speaker.frames_for_test()), (6, 6));
+        // The guest gave up: the bus moves on in the end.
+        for now in 32..200 {
+            u.tick(now, &mut ram);
+        }
+        assert!(u.frame > 100);
+    }
     #[test]
     fn ps2_fallback_then_usb_deferred_address_and_ordered_input() {
         let mut u = Controller::default();
