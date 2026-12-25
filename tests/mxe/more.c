@@ -107,6 +107,37 @@ static void others(void) {
   int st = -1; pid_t c = fork(); if (!c) { execl("/bin/sh", "sh", "-c", "exit $1", "x", "7", (char *)NULL); _exit(1); } waitpid(c, &st, 0); CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 7);
 }
 
+// AES: the examples of NIST SP 800-38A, then what programs do with buffers.
+extern int CCCrypt(uint32_t, uint32_t, uint32_t, const void *, size_t, const void *, const void *, size_t, void *, size_t, size_t *);
+extern int CCCryptorCreateWithMode(uint32_t, uint32_t, uint32_t, uint32_t, const void *, const void *, size_t, const void *, size_t, int, uint32_t, void **);
+extern int CCCryptorCreate(uint32_t, uint32_t, uint32_t, const void *, size_t, const void *, void **), CCCryptorUpdate(void *, const void *, size_t, void *, size_t, size_t *), CCCryptorFinal(void *, void *, size_t, size_t *), CCCryptorRelease(void *);
+static void ciphers(void) {
+  const uint8_t key[] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
+  const uint8_t text[] = {0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a};
+  static const char *want[] = {"", "\x3a\xd7\x7b\xb4\x0d\x7a\x36\x60\xa8\x9e\xca\xf3\x24\x66\xef\x97", "\x76\x49\xab\xac\x81\x19\xb2\x46\xce\xe9\x8e\x9b\x12\xe9\x19\x7d",
+                               "\x3b\x3f\xd9\x2e\xb7\x2d\xad\x20\x33\x34\x49\xf8\xe8\x3c\xfb\x4a", "\x87\x4d\x61\x91\xb6\x20\xe3\x26\x1b\xef\x68\x64\x99\x0d\xb6\xce"};
+  uint8_t iv[16], out[64], back[64]; void *c; size_t n = 0, m = 0;
+  for (uint32_t mode = 1; mode <= 4; mode++) {
+    for (int i = 0; i < 16; i++) iv[i] = (uint8_t)(mode == 4 ? 0xf0 + i : i);
+    CHECK(!CCCryptorCreateWithMode(0, mode, 0, 0, iv, key, 16, NULL, 0, 0, 0, &c) && !CCCryptorUpdate(c, text, 16, out, 16, &n) && n == 16 && !memcmp(out, want[mode], 16)); CCCryptorRelease(c);
+    CHECK(!CCCryptorCreateWithMode(1, mode, 0, 0, iv, key, 16, NULL, 0, 0, 0, &c) && !CCCryptorUpdate(c, out, 7, back, 64, &n) && !CCCryptorUpdate(c, out + 7, 9, back + n, 64 - n, &m) && n + m == 16 && !memcmp(back, text, 16)); CCCryptorRelease(c);
+  }
+  // Every length, one buffer for both, and in uneven pieces.
+  static uint8_t plain[5000], whole[5016], same[5016]; for (int i = 0; i < 5000; i++) plain[i] = (uint8_t)(i * 7 + (i >> 8));
+  int bad = 0;
+  for (size_t len = 0; len <= 5000; len += len < 40 ? 1 : 991) {
+    size_t full = 0, got = 0; bad += CCCrypt(0, 0, 1, key, 16, iv, plain, len, whole, sizeof whole, &full) != 0 || full != (len / 16 + 1) * 16;
+    memcpy(same, plain, len); bad += CCCrypt(0, 0, 1, key, 16, iv, same, len, same, sizeof same, &got) != 0 || got != full || memcmp(same, whole, full);
+    bad += CCCryptorCreate(1, 0, 1, key, 16, iv, &c) != 0; size_t in = 0, to = 0;
+    for (size_t step = 1; in < full; step = step * 3 + 1) { size_t part = step < full - in ? step : full - in; bad += CCCryptorUpdate(c, same + in, part, same + to, sizeof same - to, &got) != 0; in += part; to += got; }
+    bad += CCCryptorFinal(c, same + to, sizeof same - to, &got) != 0 || to + got != len || memcmp(same, plain, len); CCCryptorRelease(c);
+  }
+  CHECK(!bad);
+  CHECK(CCCrypt(0, 0, 1, key, 16, iv, plain, 16, out, 16, &n) == -4301 && n == 32); CHECK(CCCrypt(0, 0, 0, key, 16, iv, plain, 15, out, 64, &n) == -4303);
+  CHECK(CCCrypt(0, 0, 0, key, 15, iv, plain, 16, out, 64, &n) == -4300); CHECK(CCCrypt(0, 1, 0, key, 8, iv, plain, 16, out, 64, &n) == -4305); // no DES
+  CHECK(!CCCrypt(0, 0, 0, key, 16, iv, plain, 16, out, 64, &n) && CCCrypt(1, 0, 1, key, 16, iv, out, 16, back, 64, &n) == -4304); // no padding in it
+}
+
 typedef struct { unsigned interface; const struct sockaddr *from; socklen_t from_size; const struct sockaddr *to; socklen_t to_size; } Ends;
 extern int host_get_clock_service(unsigned, int, unsigned *), clock_get_time(unsigned, unsigned *), host_info(unsigned, int, int *, unsigned *), task_for_pid(unsigned, int, unsigned *), getitimer(int, struct itimerval *), connectx(int, const Ends *, unsigned, unsigned, const struct iovec *, unsigned, size_t *, unsigned *);
 extern FILE *fmemopen(void *, size_t, const char *);
@@ -163,7 +194,7 @@ static void expressions(void) {
 }
 
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); machine(); java(); files(); expressions();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

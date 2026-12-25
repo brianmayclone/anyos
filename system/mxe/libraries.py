@@ -290,6 +290,10 @@ class Builder:
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
         more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
+        bear = party / "bearssl"
+        more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
+        more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
+                             "codec/dec32le", "codec/enc32le")], ["-I", bear / "inc", "-I", bear / "src", "-fvisibility=hidden", *self.system])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
                                 + [o for parts in single.values() for o in parts] + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
