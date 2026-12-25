@@ -223,6 +223,9 @@ if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ]; then
         case "$CONFIGURED" in *"will not contain the $part"*) MISSING_PARTS="$MISSING_PARTS, $part" ;; esac
     done
     case "$CONFIGURED" in *"MXE: no macOS runtime"*|*"MXE: no libraries"*) MISSING_PARTS="$MISSING_PARTS, macOS runtime" ;; esac
+    case "$CONFIGURED" in *"Linux programs will not use the graphics service"*)
+        MISSING_PARTS="$MISSING_PARTS, graphics service for Linux programs" ;;
+    esac
     MISSING_PARTS="${MISSING_PARTS#, }"
 fi
 if [ -n "$MISSING_PARTS" ] && [ "$ALLOW_MISSING" -eq 0 ]; then
