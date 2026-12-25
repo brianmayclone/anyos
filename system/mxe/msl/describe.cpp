@@ -87,7 +87,7 @@ bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error
     else if (t->isPointerType() || t->isReferenceType()) { a.form = Form::Buffer; a.place = given >= 0 ? given : next(buffers); a.writes = !to.isConstQualified(); }
     else if (w.what == "stage_in") { a.form = Form::Pieces; if (!pieces(c, to, 0, a.pieces, error)) return false; }
     else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + e.name + " comes from"; return false; } a.form = Form::Value; }
-    else { error = "the argument " + w.name + " of " + e.name + " has a type that MXE cannot provide yet"; return false; }
+    else { error = "the argument " + w.name + " of " + e.name + " has the type " + a.type + (w.what.empty() ? "" : " [[" + w.what + "]]") + " that MXE cannot provide yet"; return false; }
     if (a.form != Form::Pieces) a.pieces = {w}; if (a.place > 127) { error = "the argument " + w.name + " has a place that does not exist"; return false; }
     e.parameters.push_back(std::move(a));
   }

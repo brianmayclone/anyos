@@ -10,6 +10,7 @@ static const char **listed(NSDictionary *d) { const char **all = calloc([d count
 static NSMutableDictionary *compiled(NSString *s, id o, NSDictionary *values, id device, NSDictionary **constants, NSError **e) {
   const char **macros = listed([o preprocessorMacros]), **given = listed(values); MXESource in = {[s UTF8String], macros, (uint32_t)[o languageVersion], o && ![o fastMathEnabled], given}; MXECompiled out = {0}; if (in.text) CALL(COMPILE, &in, &out, 0, 0); free(macros); free(given);
   if (!out.code) { NSString *why = out.messages ? @(out.messages) : @"The Metal functions cannot be compiled."; CALL(COMPILED_FREE, &out, 0, 0, 0); NSLog(@"MXE: Metal functions: %@", why); if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 3, why); return nil; }
+  if (out.messages) NSLog(@"MXE: Metal functions: %s", out.messages);
   NSData *code = [NSData dataWithBytes:out.code length:out.bytes]; NSMutableDictionary *functions = [NSMutableDictionary dictionary], *found = [NSMutableDictionary dictionary]; NSArray *lines = [@(out.functions ? out.functions : "") componentsSeparatedByString:@"\n"]; CALL(COMPILED_FREE, &out, 0, 0, 0);
   for (NSString *l in lines) if ([l hasPrefix:@"constant "]) { id c = MXEFunctionConstant([l substringFromIndex:9]); if (c) [found setObject:c forKey:[c name]]; }
   for (NSString *l in lines) {

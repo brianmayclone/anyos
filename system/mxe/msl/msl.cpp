@@ -32,7 +32,7 @@ struct Reader : ASTConsumer {
       if (auto *n = dyn_cast<NamespaceDecl>(d)) { if (n->getName() != "metal") walk(c, n); continue; } if (auto *l = dyn_cast<LinkageSpecDecl>(d)) { walk(c, l); continue; }
       if (auto *v = dyn_cast<VarDecl>(d)) { msl::Piece p; if (msl::constant(c, *v, p)) out.constants += "constant " + p.words[0] + " " + p.type + " " + p.name + "\n"; continue; }
       auto *f = dyn_cast<FunctionDecl>(d); if (!f || !f->isThisDeclarationADefinition()) continue; Seen s; std::string why;
-      if (!msl::describe(c, *f, s.entry, why)) { if (!why.empty()) error += "error: " + why + "\n"; continue; }
+      if (!msl::describe(c, *f, s.entry, why)) { if (!why.empty()) error += "warning: left out: " + why + "\n"; continue; }
       std::vector<std::string> types; std::string result; msl::spelled(c, *f, types, result); s.text = msl::inner(s.entry, types, result); out.functions.push_back(std::move(s));
     }
   }
@@ -81,13 +81,14 @@ char *copy(const std::string &t) { return t.empty() ? nullptr : strdup(t.c_str()
 }  // namespace
 
 extern "C" void mxe_msl_compile(const MXESource *s, MXECompiled *out) {
-  static std::mutex one; std::lock_guard<std::mutex> hold(one); memset(out, 0, sizeof *out); Program seen; std::string messages, functions, text = valued(s->text, *s) + "\n";
-  Look look(seen, messages); if (!run(look, text, *s, messages) || !messages.empty()) { out->messages = copy(messages.empty() ? "error: the program was not understood" : messages); return; }
+  static std::mutex one; std::lock_guard<std::mutex> hold(one); memset(out, 0, sizeof *out); Program seen; std::string messages, left, functions, text = valued(s->text, *s) + "\n";
+  // A function that needs something unknown is left out, the others can be used.
+  Look look(seen, left); if (!run(look, text, *s, messages) || (seen.functions.empty() && !left.empty())) { messages = left + messages; out->messages = copy(messages.empty() ? "error: the program was not understood" : messages); return; }
   for (const Seen &x : seen.functions) { text += x.text; functions += x.entry.stage + " " + x.entry.name + "\n"; }
   llvm::LLVMContext context; EmitLLVMOnlyAction make(&context); if (!run(make, text, *s, messages)) { out->messages = copy(messages); return; }
   std::unique_ptr<llvm::Module> m = make.takeModule(); if (!m) { out->messages = copy("error: the compiler made nothing"); return; }
   for (const Seen &x : seen.functions) if (std::string why; !msl::wrap(*m, x.entry, why)) { out->messages = copy("error: " + why); return; }
   msl::place(*m); llvm::SmallVector<char, 0> code; llvm::raw_svector_ostream stream(code); llvm::WriteBitcodeToFile(*m, stream);
-  out->bytes = code.size(); out->code = malloc(code.size()); memcpy(out->code, code.data(), code.size()); out->functions = copy(functions + seen.constants); out->messages = copy(messages);
+  out->bytes = code.size(); out->code = malloc(code.size()); memcpy(out->code, code.data(), code.size()); out->functions = copy(functions + seen.constants); out->messages = copy(left + messages);
 }
 extern "C" void mxe_msl_free(MXECompiled *l) { free(l->code); free(l->functions); free(l->messages); memset(l, 0, sizeof *l); }
