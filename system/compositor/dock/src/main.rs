@@ -745,6 +745,16 @@ fn main() {
     // Window list reconciliation: safety net for missed events
     anyui::on_window_list(reconcile_window_list);
 
+    let language = anyos_std::i18n::Changes::subscribe();
+    anyui::set_timer(400, move || {
+        if language.apply() {
+            let a = app();
+            launcher::language_changed(a);
+            a.needs_redraw = true;
+            ensure_fast_timer();
+        }
+    });
+
     // Start with idle timer — switches to fast (16ms) when animations/drag are active
     app().timer_id = anyui::set_timer(TIMER_IDLE_MS, || {
         tick();

@@ -68,6 +68,56 @@ pub fn init() {
     }
 }
 
+/// Named channel that tells resident programs about another language.
+const CHANGE_CHANNEL: &str = "language";
+
+/// The user chose another language. Only the desktop calls this.
+pub fn announce(lang: &str) {
+    let mut code = [0u8; 4];
+    let n = lang.len().min(4);
+    code[..n].copy_from_slice(&lang.as_bytes()[..n]);
+    let channel = crate::ipc::evt_chan_create(CHANGE_CHANNEL);
+    crate::ipc::evt_chan_emit(channel, &[1, u32::from_le_bytes(code), 0, 0, 0]);
+}
+
+/// For programs that run as long as the desktop, such as the Dock. All other
+/// programs use the new language from their next start on.
+pub struct Changes {
+    channel: u32,
+    subscriber: u32,
+}
+
+impl Changes {
+    pub fn subscribe() -> Self {
+        let channel = crate::ipc::evt_chan_create(CHANGE_CHANNEL);
+        Changes { channel, subscriber: crate::ipc::evt_chan_subscribe(channel, 0) }
+    }
+
+    /// Load the new texts. True if texts on the screen need an update.
+    pub fn apply(&self) -> bool {
+        let mut event = [0u32; 5];
+        let mut code = None;
+        while crate::ipc::evt_chan_poll(self.channel, self.subscriber, &mut event) {
+            code = Some(event[1].to_le_bytes());
+        }
+        let Some(code) = code else { return false };
+        let end = code.iter().position(|&b| b == 0).unwrap_or(code.len());
+        // The code becomes part of a file name.
+        let Some(new) = core::str::from_utf8(&code[..end])
+            .ok()
+            .filter(|new| !new.is_empty() && new.bytes().all(|b| b.is_ascii_lowercase()))
+        else {
+            return false;
+        };
+        if new == lang() {
+            return false;
+        }
+        env::set("LANG", new);
+        init();
+        true
+    }
+}
+
 /// Translate a string. Returns the translated text if available, otherwise
 /// returns the original English key unchanged.
 ///

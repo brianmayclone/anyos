@@ -193,8 +193,9 @@ fn main() {
 
     let mut popup: Option<Popup> = None;
     let mut theme = anyos_std::ui::window::get_theme();
-
+    let language = anyos_std::i18n::Changes::subscribe();
     loop {
+        language.apply();
         while let Some(event) = client.poll_event() {
             match event.event_type {
                 EVT_STATUS_ICON_CLICK if event.arg1 == power::ICON => {

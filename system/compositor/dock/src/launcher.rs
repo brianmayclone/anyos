@@ -101,7 +101,7 @@ impl Catalog {
     }
 
     fn replace(&mut self, found: Vec<Program>) -> bool {
-        if found.len() == self.apps.len() && found.iter().zip(&self.apps).all(|(f, a)| f.path == a.path) {
+        if found.len() == self.apps.len() && found.iter().zip(&self.apps).all(|(f, a)| f.path == a.path && f.names == a.names) {
             return false;
         }
         let mut old = core::mem::take(&mut self.apps);
@@ -111,12 +111,14 @@ impl Catalog {
                 Some(section) => section.1.push(i),
                 None => self.sections.push((p.folder, alloc::vec![i])),
             }
-            self.apps.push(match old.iter().position(|a| a.path == p.path) {
-                Some(i) => old.swap_remove(i),
-                None => App {
-                    label: crate::caption::lines(&p.title, |line| width(line) <= CELL.0 - 6),
-                    path: p.path, names: p.names, keywords: p.keywords, icon: None, settled: false,
-                },
+            let (icon, settled) = old.iter().position(|a| a.path == p.path)
+                .map_or((None, false), |i| {
+                    let known = old.swap_remove(i);
+                    (known.icon, known.settled)
+                });
+            self.apps.push(App {
+                label: crate::caption::lines(&p.title, |line| width(line) <= CELL.0 - 6),
+                path: p.path, names: p.names, keywords: p.keywords, icon, settled,
             });
         }
         self.sections[1..].sort_by(|a, b| t(&a.0).cmp(t(&b.0)));
@@ -314,6 +316,14 @@ pub fn dock_edge() -> Edge {
         POS_BOTTOM => Edge::Bottom,
         POS_LEFT => Edge::Left,
         _ => Edge::Right,
+    }
+}
+
+/// The programs have other names now, so they also have another order.
+pub fn language_changed(a: &mut DockApp) {
+    dismiss(a);
+    if a.catalog.scale != 0 {
+        a.catalog.refresh();
     }
 }
 

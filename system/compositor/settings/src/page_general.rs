@@ -375,6 +375,10 @@ fn build_language_card(panel: &ui::View) {
             }
             // Set environment variable for current session
             env::set("LANG", code);
+            // A zone that was only guessed from the language must not move the clock.
+            if timezone::chosen().is_none() {
+                timezone::set_system(&timezone::system_line());
+            }
             // The login window and new users start with this language.
             let _ = anyos_std::fs::write_bytes("/System/settings/language.conf", code.as_bytes());
             // Immediately refresh the Settings app UI with the new language

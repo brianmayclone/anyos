@@ -313,7 +313,9 @@ fn main() {
     client.set_icon(ICON, &panel::icon(&model));
     let mut popup: Option<Popup> = None;
     let mut last_update = 0;
+    let language = anyos_std::i18n::Changes::subscribe();
     loop {
+        language.apply();
         let mut dirty = false;
         while let Some(event) = client.poll_event() {
             if event.event_type == EVT_STATUS_ICON_CLICK && event.arg1 == ICON {

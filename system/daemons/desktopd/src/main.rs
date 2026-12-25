@@ -385,6 +385,14 @@ fn desktop() -> &'static mut Desktop {
     unsafe { DESKTOP.as_mut().unwrap() }
 }
 
+const DESKTOP_MENU: &str = "New Folder|Open in Finder|Arrange Icons";
+const ITEM_MENU: &str = "Open|Copy Path";
+const VOLUME_MENU: &str = "Open|Copy Path|Eject";
+
+fn menu_items(items: &str) -> String {
+    i18n::t_items(items)
+}
+
 fn main() {
     if !ui::init() {
         return;
@@ -429,12 +437,7 @@ fn main() {
         });
     });
     window.on_drop(|_| desktop().receive());
-    let menu = ui::ContextMenu::new(&format!(
-        "{}|{}|{}",
-        t("New Folder"),
-        t("Open in Finder"),
-        t("Arrange Icons")
-    ));
+    let menu = ui::ContextMenu::new(&menu_items(DESKTOP_MENU));
     window.add(&menu);
     window.set_context_menu(&menu);
     menu.on_item_click(|e| {
@@ -454,14 +457,14 @@ fn main() {
             _ => {}
         }
     });
-    let actions = format!("{}|{}", t("Open"), t("Copy Path"));
-    let item_menu = ui::ContextMenu::new(&actions);
-    let volume_menu = ui::ContextMenu::new(&format!("{}|{}", actions, t("Eject")));
+    let item_menu = ui::ContextMenu::new(&menu_items(ITEM_MENU));
+    let volume_menu = ui::ContextMenu::new(&menu_items(VOLUME_MENU));
     for menu in [&item_menu, &volume_menu] {
         window.add(menu);
         menu.on_item_click(|e| desktop().action(e.index));
     }
     let subscription = ipc::evt_sys_subscribe(0);
+    let language = i18n::Changes::subscribe();
     unsafe {
         DESKTOP = Some(Desktop {
             window,
@@ -491,6 +494,13 @@ fn main() {
             wait = 60;
         }
         desktop().poll();
+        if language.apply() {
+            let desktop = desktop();
+            menu.set_text(&menu_items(DESKTOP_MENU));
+            desktop.item_menu.set_text(&menu_items(ITEM_MENU));
+            desktop.volume_menu.set_text(&menu_items(VOLUME_MENU));
+            desktop.refresh(true);
+        }
         ticks += 1;
         if (volumes::mounts_changed(subscription) || ticks >= 6) && !ui::drag_is_active() {
             ticks = 0;

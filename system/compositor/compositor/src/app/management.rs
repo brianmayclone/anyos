@@ -728,6 +728,7 @@ pub(super) fn apply_language(lang: Option<&str>) {
         unsafe { desktop_ref() }.reload_menu_texts();
     }
     release_lock();
+    anyos_std::i18n::announce(lang);
 }
 
 /// Written by `read_session`, taken by the loop after that thread has ended

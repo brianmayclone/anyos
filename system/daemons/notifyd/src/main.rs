@@ -293,7 +293,9 @@ fn main() {
     let mut revision = None;
     let interval = anyos_std::sys::tick_hz().max(1);
     let started = anyos_std::sys::uptime();
+    let language = anyos_std::i18n::Changes::subscribe();
     loop {
+        language.apply();
         let now = anyos_std::sys::uptime();
         if last_scan.map_or(true, |last| now.wrapping_sub(last) >= interval) {
             last_scan = Some(now);

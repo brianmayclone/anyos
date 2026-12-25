@@ -233,7 +233,9 @@ fn main() {
     let mut light = false;
     let mut ticks = 0;
     let mut prompt_time = 0;
+    let language = anyos_std::i18n::Changes::subscribe();
     loop {
+        language.apply();
         if ticks == 0 {
             let next = Levels::read();
             let theme = anyos_std::ui::window::get_theme() != 0;

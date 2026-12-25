@@ -341,7 +341,9 @@ fn main() {
     let mut last = sys::uptime_ms();
     let mut old_icon = None;
     menu.wifi.scan(last);
+    let language = anyos_std::i18n::Changes::subscribe();
     loop {
+        language.apply();
         let now = sys::uptime_ms();
         let mut dirty = false;
         let mut close = false;
