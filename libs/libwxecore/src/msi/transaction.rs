@@ -272,9 +272,19 @@ pub(crate) fn apply_inputs(
     apply_inputs_phased(dir, cache, files, explicit, mode, progress, publish_only(publish))
 }
 
-fn discard(trash: Option<&super::scratch::Trash>, data: Input, index: usize, path: &str) -> bool {
+/// How a file of the product is found when it is removed.
+#[derive(Clone, Copy, PartialEq)]
+enum Found {
+    Unchanged,
+    /// Written to since, by a custom action or the user. It goes as well,
+    /// but only the file itself can bring its contents back.
+    Changed,
+    Missing,
+}
+
+fn discard(trash: Option<&super::scratch::Trash>, aside: bool, index: usize, path: &str) -> bool {
     match trash {
-        Some(trash) if data.external() => trash.take(index, path),
+        Some(trash) if aside => trash.take(index, path),
         _ => fs::unlink(path) == 0,
     }
 }
@@ -397,6 +407,7 @@ pub(super) fn apply_inputs_phased(
         }
         files.push((owner, Input::Memory(&ownership)));
     }
+    let mut found = vec![Found::Unchanged; files.len()];
     if existing {
         for (path, count) in &folders {
             if check(path, 1).is_none()
@@ -405,10 +416,24 @@ pub(super) fn apply_inputs_phased(
                 return Err(CHANGED);
             }
         }
-        for &(name, data) in &files {
-            if !data.matches(&format!("{dir}/{name}")) {
+        for (index, &(name, data)) in files.iter().enumerate() {
+            let path = format!("{dir}/{name}");
+            if data.matches(&path) {
+                continue;
+            }
+            // The installer's own records and the files that replaced one of
+            // the system have to be as they were.
+            let own = cache.map_or(true, |c| name.strip_prefix(c).is_some_and(|n| n.starts_with('/')));
+            if own || !matches!(mode, Mode::Remove) || defaults.contains_key(name.as_str()) {
                 return Err(CHANGED);
             }
+            found[index] = if check(&path, 0).is_some() {
+                Found::Changed
+            } else if fs::lstat(&path, &mut [0; 7]) != 0 {
+                Found::Missing
+            } else {
+                return Err(CHANGED);
+            };
         }
     } else if cache.is_some() {
         for &(name, _) in &files {
@@ -429,7 +454,8 @@ pub(super) fn apply_inputs_phased(
     }
     let remove = matches!(mode, Mode::Remove);
     let mut done = 0;
-    let trash = if remove && files.iter().any(|(_, data)| data.external()) {
+    let aside = |index: usize, data: Input| data.external() || found[index] == Found::Changed;
+    let trash = if remove && files.iter().enumerate().any(|(index, (_, data))| aside(index, *data)) {
         Some(super::scratch::Trash::new(dir).ok_or(IO)?)
     } else {
         None
@@ -468,7 +494,7 @@ pub(super) fn apply_inputs_phased(
                     replace(&path, builtin, data)?;
                 }
             } else if remove {
-                if !discard(trash.as_ref(), data, done, &path) {
+                if found[done] != Found::Missing && !discard(trash.as_ref(), aside(done, data), done, &path) {
                     return Err(IO);
                 }
             } else {
@@ -514,7 +540,8 @@ pub(super) fn apply_inputs_phased(
                 }
             } else if remove {
                 match &trash {
-                    Some(trash) if data.external() => trash.restore(index, &path),
+                    _ if found[index] == Found::Missing => true,
+                    Some(trash) if aside(index, *data) => trash.restore(index, &path),
                     _ => data.create(&path).is_ok(),
                 }
             } else {

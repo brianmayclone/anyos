@@ -332,6 +332,11 @@ A Visual C++ redistributable can replace the generated x64
 WXE fallback. Removal and rollback restore the generated image.
 A modified DLL fails verification before removal.
 
+Removal also deletes files of the product that were changed after their
+installation, for example an XML file written by a custom action. Missing
+files are skipped. If the removal fails, the changed files come back with
+their changes. The installer's own records must still be intact.
+
 The original `vc_redist.x64.exe` 14.42 runs in WXE with
 `/install /quiet /norestart`. It installs both of its packages into
 System32, reports success, repeats without changes and removes everything

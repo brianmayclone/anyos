@@ -161,6 +161,41 @@ fn runtime_replacement_verification_rollback_and_uninstall() {
 }
 
 #[test]
+fn removal_takes_changed_files_and_brings_them_back() {
+    use msi::transaction::{transaction_at, verify_at, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-changed-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Windows/Temp")).unwrap();
+    let dir = root.to_str().unwrap();
+    let files = vec![
+        ("App/settings.xml".into(), b"new".to_vec()),
+        ("App/gone.txt".into(), b"text".to_vec()),
+        ("App/same.txt".into(), b"same".to_vec()),
+        ("MSI-cache/.wxe-msi".into(), b"receipt".to_vec()),
+    ];
+    let run = |remove, publish| {
+        transaction_at(dir, Some("MSI-cache"), &files, &[], remove, |_| true, || publish)
+    };
+    run(false, true).unwrap();
+    let settings = root.join("App/settings.xml");
+    std::fs::write(&settings, b"written by an action").unwrap();
+    std::fs::remove_file(root.join("App/gone.txt")).unwrap();
+    assert_eq!(verify_at(dir, Some("MSI-cache"), &files, &[]), Err(CHANGED));
+    assert!(run(true, false).is_err());
+    assert_eq!(std::fs::read(&settings).unwrap(), b"written by an action");
+    assert_eq!(std::fs::read(root.join("App/same.txt")).unwrap(), b"same");
+    assert!(!root.join("App/gone.txt").exists());
+    // The installer's own record is no such file.
+    let record = root.join("MSI-cache/.wxe-msi");
+    std::fs::write(&record, b"other").unwrap();
+    assert_eq!(run(true, true), Err(CHANGED));
+    std::fs::write(&record, b"receipt").unwrap();
+    run(true, true).unwrap();
+    assert!(!root.join("App").exists() && !root.join("MSI-cache").exists());
+    assert_eq!(std::fs::read_dir(root.join("Windows/Temp")).unwrap().count(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn cancel_and_restore() {
     let folder = std::env::temp_dir().join(format!("msi-rollback-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();
