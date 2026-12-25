@@ -197,36 +197,36 @@ impl Artwork {
         }
         let name = crate::ui::category_icon(&pkg.category);
         let color = crate::ui::category_color(&pkg.category);
-        if let Some(glyph) = ui::Icon::system(name, ui::IconType::Outline, color, size) {
-            icon.set_pixels(&glyph.pixels, size, size);
-        }
+        icon.set_system_icon(name, ui::IconType::Outline, color, size);
         icon
     }
 
     pub fn banner(&self, w: u32, h: u32, blender: bool) -> ui::ImageView {
+        let size = (w, h);
+        let (w, h, r) = (pixels(w), pixels(h), pixels(16));
         let mut rgba = Vec::with_capacity((w * h) as usize);
         for y in 0..h {
             for x in 0..w {
                 let base = if blender {
                     let shadow = 0xff121b40;
                     let image_w = w.max(4 * h / 3);
-                    let u = x.saturating_sub(w / 4) * 800 / image_w;
-                    let v = (y * 800 / image_w + 300).saturating_sub(h * 400 / image_w);
-                    let image = self
-                        .cover
-                        .get((v * 800 + u) as usize)
-                        .copied()
-                        .unwrap_or(0xff486ede);
+                    // In 1/256 of a pixel of the cover.
+                    let place = |n: u32| (n as u64 * 800 * 256 / image_w as u64) as u32;
+                    let u = place(x.saturating_sub(w / 4));
+                    let v = (place(y) + 300 * 256).saturating_sub(place(h) / 2);
+                    let at = |u: u32, v: u32| self.cover.get((v * 800 + u.min(799)) as usize).copied().unwrap_or(0xff486ede);
+                    let row = |v: u32| blend(at(u >> 8, v), at((u >> 8) + 1, v), u & 255);
+                    let image = blend(row(v >> 8), row((v >> 8) + 1), v & 255);
                     blend(shadow, image, (x * 600 / w).saturating_sub(125).min(255))
                 } else {
                     let top = blend(0xff10204a, 0xff125284, x * 255 / w);
                     let bottom = blend(0xff241c4c, 0xff07273a, x * 255 / w);
                     blend(top, bottom, y * 255 / h)
                 };
-                rgba.push(round(base, x, y, w, h, 16));
+                rgba.push(round(base, x, y, w, h, r));
             }
         }
-        image(&rgba, w, h)
+        drawn(&rgba, w, h, size)
     }
 }
 
@@ -234,13 +234,21 @@ impl Artwork {
 /// purpose: nobody should take it for the logo of the program.
 fn placeholder(icon: &ui::ImageView, size: u32) {
     let color = ui::theme::colors().text_disabled;
-    if let Some(glyph) = ui::Icon::system("package", ui::IconType::Outline, color, size) {
-        icon.set_pixels(&glyph.pixels, size, size);
-    }
+    icon.set_system_icon("package", ui::IconType::Outline, color, size);
 }
 
 pub fn image(rgba: &[u32], w: u32, h: u32) -> ui::ImageView {
-    let image = ui::ImageView::new(w, h);
+    drawn(rgba, w, h, (w, h))
+}
+
+/// Pixels of the screen, for shapes that are drawn here.
+pub fn pixels(n: u32) -> u32 {
+    ui::dpi::scale_size(n, ui::theme::get_scale_factor()).max(1)
+}
+
+/// A picture of `w` x `h` pixels that takes the room of `size`.
+fn drawn(rgba: &[u32], w: u32, h: u32, size: (u32, u32)) -> ui::ImageView {
+    let image = ui::ImageView::new(size.0, size.1);
     image.set_pixels(rgba, w, h);
     image.set_scale_mode(ui::SCALE_STRETCH);
     image
@@ -263,8 +271,8 @@ fn round(color: u32, x: u32, y: u32, w: u32, h: u32, r: u32) -> u32 {
 }
 
 pub fn rounded(w: u32, h: u32, r: u32, color: u32) -> ui::ImageView {
-    let pixels = (0..w * h)
-        .map(|i| round(color, i % w, i / w, w, h, r))
-        .collect::<Vec<_>>();
-    image(&pixels, w, h)
+    let size = (w, h);
+    let (w, h, r) = (pixels(w), pixels(h), pixels(r));
+    let shape: Vec<u32> = (0..w * h).map(|i| round(color, i % w, i / w, w, h, r)).collect();
+    drawn(&shape, w, h, size)
 }

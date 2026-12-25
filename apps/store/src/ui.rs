@@ -118,9 +118,7 @@ fn text(s: &str, x: i32, y: i32, w: u32, size: u32, color: u32, bold: bool) -> u
 
 fn glyph(name: &str, size: u32, color: u32) -> ui::ImageView {
     let iv = ui::ImageView::new(size, size);
-    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, size) {
-        iv.set_pixels(&icon.pixels, size, size);
-    }
+    iv.set_system_icon(name, ui::IconType::Outline, color, size);
     iv
 }
 
@@ -200,20 +198,21 @@ impl Sidebar {
         let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(32, 38);
         self.scroll.set_position(0, LIST_TOP);
         self.scroll.set_size(SIDE, h - LIST_TOP as u32 - 48);
-        self.list.set_size(SIDE - 6, (stride * NAV.len() as i32 + 40) as u32);
+        // Next to it is room for the scroll bar.
+        self.list.set_size(SIDE - 12, (stride * NAV.len() as i32 + 40) as u32);
         self.header.set_position(22, 13 + stride * (crate::UPDATES as i32 + 1));
         for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
             let y = 6 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
-            bg.set_position(10, y);
+            bg.set_position(8, y);
             bg.set_visible(i == tab);
-            icon.set_position(20, y + 6);
+            icon.set_position(20, y + 5);
             label.set_position(46, y + 6);
             hit.set_position(10, y);
             label.set_text_color(if i == tab { link() } else { tc.text });
             label.set_font(u32::from(i == tab));
         }
         self.refresh.set_position(46, h as i32 - 39);
-        self.refresh_icon.set_position(22, h as i32 - 36);
+        self.refresh_icon.set_position(22, h as i32 - 38);
     }
 }
 
@@ -293,13 +292,13 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     view.add(&text(
         t(subtitle),
         x + inset,
-        y + 88,
+        y + if h < 180 { 82 } else { 88 },
         w - 24,
         14,
         0xfff4efff,
         false,
     ));
-    let size = if blender { 44 } else { (w / 3).clamp(70, 122) };
+    let size = if blender { 44 } else { (if w < 320 { w / 4 } else { w / 3 }).clamp(70, 122) };
     let icon = state.artwork.icon(pkg, size);
     if blender {
         icon.set_position(x + w as i32 - 58, y + 14);
@@ -313,7 +312,7 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
     pill(
         view,
         x + inset,
-        y + h as i32 - 48,
+        y + h as i32 - if h < 180 { 42 } else { 48 },
         98,
         t(if pkg.present && pkg.bundle.is_some() {
             "Open"
