@@ -123,6 +123,9 @@ VkResult vn_renderer_create_virtgpu(struct vn_instance *i, const VkAllocationCal
     r->info.vk_mesa_venus_protocol_spec_version = data[3];
     memcpy(r->info.vk_extension_mask, data + 5, 128);
     r->info.max_timeline_count = 64;
+#ifdef VN_RENDERER_WAKES
+    r->info.wakes = data[40] == 1;
+#endif
     r->ops.destroy = lxe_destroy;
     r->ops.submit = lxe_submit;
     r->bo_ops.create_from_device_memory = lxe_bo_create;

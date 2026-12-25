@@ -238,6 +238,15 @@ int main(int argc, char **argv) {
       }
   }
   printf("PROBE %d rounds, %.3f ms each\n", rounds, busy / rounds);
+
+  /* Empty work shows what the way to the driver and back costs. */
+  double from = now();
+  for (int i = 0; i < 2000; i++) {
+    DO(vkQueueSubmit(queue, 0, 0, done));
+    DO(vkWaitForFences(device, 1, &done, 1, 5000000000ull));
+    DO(vkResetFences(device, 1, &done));
+  }
+  printf("PROBE empty work and back %.1f us\n", (now() - from) / 2);
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);

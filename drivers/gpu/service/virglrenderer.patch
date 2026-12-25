@@ -168,3 +168,174 @@ index b0b6691..9696250 100644
  
     bool KHR_external_fence_fd;
     bool KHR_external_semaphore_fd;
+diff --git a/src/venus/vkr_ring.c b/src/venus/vkr_ring.c
+index c4944e6..b12738c 100644
+--- a/src/venus/vkr_ring.c
++++ b/src/venus/vkr_ring.c
+@@ -5,6 +5,11 @@
+ 
+ #include "vkr_ring.h"
+ 
++#include <limits.h>
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
+ #include <stdio.h>
+ #include <sys/resource.h>
+ #include <time.h>
+@@ -57,6 +62,31 @@ vkr_ring_init_control(struct vkr_ring *ring, const struct vkr_ring_layout *layou
+    return true;
+ }
+ 
++/* anyOS: program and renderer wake each other through the shared page. Next to
++ * the head, the program leaves the seqno it sleeps for. Both sides look once
++ * more after announcing that they sleep, so no wakeup is lost.
++ */
++#define VKR_RING_SPIN_NS 50000
++
++static void
++vkr_ring_futex(const volatile void *word, int op, uint32_t value, long ms)
++{
++   const struct timespec ts = { .tv_sec = ms / 1000, .tv_nsec = ms % 1000 * 1000000 };
++   syscall(SYS_futex, word, op, value, op == FUTEX_WAIT ? &ts : NULL, NULL, 0);
++}
++
++static void
++vkr_ring_wake_program(struct vkr_ring *ring, uint32_t head)
++{
++   volatile atomic_uint *wanted = (volatile atomic_uint *)ring->control.head + 1;
++   atomic_thread_fence(memory_order_seq_cst);
++   const uint32_t seqno = atomic_load_explicit(wanted, memory_order_relaxed);
++   if (seqno && (int32_t)(head - seqno) >= 0) {
++      atomic_store_explicit(wanted, 0, memory_order_seq_cst);
++      vkr_ring_futex(ring->control.head, FUTEX_WAKE, INT_MAX, 0);
++   }
++}
++
+ static void
+ vkr_ring_store_head(struct vkr_ring *ring, uint32_t ring_head)
+ {
+@@ -137,7 +167,7 @@ vkr_ring_create(const struct vkr_ring_layout *layout,
+ 
+    vkr_ring_init_dispatch(ring, ctx);
+ 
+-   ring->idle_timeout = idle_timeout;
++   ring->idle_timeout = MIN2(idle_timeout, VKR_RING_SPIN_NS);
+ 
+    if (mtx_init(&ring->mutex, mtx_plain) != thrd_success)
+       goto err_mtx_init;
+@@ -183,28 +213,6 @@ vkr_ring_now(void)
+    return ns_per_sec * now.tv_sec + now.tv_nsec;
+ }
+ 
+-static void
+-vkr_ring_relax(uint32_t *iter)
+-{
+-   /* TODO do better */
+-   const uint32_t busy_wait_order = 4;
+-   const uint32_t base_sleep_us = 10;
+-
+-   (*iter)++;
+-   if (*iter < (1u << busy_wait_order)) {
+-      thrd_yield();
+-      return;
+-   }
+-
+-   const uint32_t shift = util_last_bit(*iter) - busy_wait_order - 1;
+-   const uint32_t us = base_sleep_us << shift;
+-   const struct timespec ts = {
+-      .tv_sec = us / 1000000,
+-      .tv_nsec = (us % 1000000) * 1000,
+-   };
+-   clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
+-}
+-
+ static bool
+ vkr_ring_submit_cmd(struct vkr_ring *ring,
+                     const uint8_t *buffer,
+@@ -231,6 +239,7 @@ vkr_ring_submit_cmd(struct vkr_ring *ring,
+       /* update the ring head intra-cs to optimize ring space */
+       const uint32_t cur_ring_head = ring_head + (dec->cur - buffer);
+       vkr_ring_store_head(ring, cur_ring_head);
++      vkr_ring_wake_program(ring, cur_ring_head);
+       vkr_context_on_ring_seqno_update(ring->dispatch.data, ring->id, cur_ring_head);
+    }
+ 
+@@ -273,11 +282,10 @@ vkr_ring_thread(void *arg)
+       if (wait) {
+          TRACE_SCOPE("ring idle");
+ 
+-         mtx_lock(&ring->mutex);
++         /* The tail wakes this thread, or the timeout if a program does not. */
+          if (ring->started && !ring->pending_notify)
+-            cnd_wait(&ring->cond, &ring->mutex);
++            vkr_ring_futex(ring->control.tail, FUTEX_WAIT, ring->buffer.cur, 1000);
+          vkr_ring_unset_status_bits(ring, VK_RING_STATUS_IDLE_BIT_MESA);
+-         mtx_unlock(&ring->mutex);
+ 
+          if (!ring->started)
+             break;
+@@ -322,15 +330,21 @@ vkr_ring_thread(void *arg)
+             }
+          }
+ 
+-         vkr_ring_relax(&relax_iter);
++         /* Nobody sleeps before the idle timeout, which is short. */
++         if (++relax_iter % 64)
++            __builtin_ia32_pause();
++         else
++            thrd_yield();
+       }
+    }
+ 
+    if (ret < 0) {
+       vkr_ring_set_status_bits(ring, VK_RING_STATUS_FATAL_BIT_MESA);
+       vkr_context_on_ring_fatal(ctx);
++      vkr_ring_futex(ring->control.head, FUTEX_WAKE, INT_MAX, 0);
+    }
+ 
++   atomic_store(&ring->ended, true);
+    return ret;
+ }
+ 
+@@ -341,6 +355,7 @@ vkr_ring_start(struct vkr_ring *ring)
+ 
+    assert(!ring->started);
+    ring->started = true;
++   atomic_store(&ring->ended, false);
+    ret = thrd_create(&ring->thread, vkr_ring_thread, ring);
+    if (ret != thrd_success)
+       ring->started = false;
+@@ -359,6 +374,11 @@ vkr_ring_stop(struct vkr_ring *ring)
+    cnd_signal(&ring->cond);
+    mtx_unlock(&ring->mutex);
+ 
++   /* It may just be about to sleep. */
++   while (!atomic_load(&ring->ended)) {
++      vkr_ring_futex(ring->control.tail, FUTEX_WAKE, INT_MAX, 0);
++      thrd_yield();
++   }
+    thrd_join(ring->thread, NULL);
+ 
+    return true;
+@@ -371,6 +391,7 @@ vkr_ring_notify(struct vkr_ring *ring)
+    ring->pending_notify = true;
+    cnd_signal(&ring->cond);
+    mtx_unlock(&ring->mutex);
++   vkr_ring_futex(ring->control.tail, FUTEX_WAKE, INT_MAX, 0);
+ 
+    {
+       TRACE_SCOPE("ring notify done");
+diff --git a/src/venus/vkr_ring.h b/src/venus/vkr_ring.h
+index cd70c14..1478a0d 100644
+--- a/src/venus/vkr_ring.h
++++ b/src/venus/vkr_ring.h
+@@ -99,6 +99,7 @@ struct vkr_ring {
+    bool prio_valid;
+    int prio;
+    atomic_bool started;
++   atomic_bool ended;
+    atomic_bool pending_notify;
+    atomic_bool monitor;
+    uint64_t virtqueue_seqno;

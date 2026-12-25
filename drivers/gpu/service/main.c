@@ -74,7 +74,7 @@ int main(void)
    static const struct vkr_renderer_callbacks callbacks = { message, retired };
    union {
       struct virgl_renderer_capset_venus venus;
-      unsigned char bytes[CAPS_BYTES];
+      uint32_t words[CAPS_BYTES / 4];
    } caps = { 0 };
 
    signal(SIGPIPE, SIG_IGN);
@@ -82,6 +82,9 @@ int main(void)
       fprintf(stderr, "graphics service: no Vulkan driver\n");
       return 1;
    }
+   /* After the standard ones: rings wake whoever sleeps, see the patch. */
+   _Static_assert(sizeof caps.venus == 160, "words[40] is free");
+   caps.words[40] = 1;
    if (door(&caps, sizeof caps, 0, REGISTER)) {
       perror("graphics service: not accepted by the kernel");
       return 1;

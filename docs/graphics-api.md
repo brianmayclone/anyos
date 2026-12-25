@@ -82,7 +82,7 @@ Both are requirements, not extras.
 * Every step is measured with the same program and the same driver, once with
   and once without the interface. A step that slows programs down is not done.
 * Without a usable card the processor computes, behind the same calls. If a
-  card fails, programs see a lost device. When they open it again, they get
+  card fails, programs are to see a lost device. When they open it again, they get
   the processor.
 
 ## Rules for changes
@@ -127,7 +127,20 @@ python3 tests/drivers/module_boot.py --no-module --root DIR --memory 4096 \
     --run '/bin/vulkan_probe 200' --log guest.log
 ```
 
-First measurement, 200 rounds, 2026-12-25: 0.41 ms per round with the driver
-inside the program, 1.0 to 1.3 ms through the service. The difference is time
-spent asleep: both sides poll with short pauses, and a pause in anyOS takes at
-least 1 ms. Next step: they wake each other instead.
+Measured on 2026-12-25 in one VM on a busy computer, four alternating runs of
+500 rounds, median, the driver computes on the processor in both cases:
+
+| | Driver inside the program | Through the service |
+| --- | --- | --- |
+| Compute and draw, per round | 0.76 ms | 0.61 ms |
+| Empty work and back | 52 us | 55 us |
+
+Single runs differ by a factor of two, so this shows that the interface costs
+little, not that it is faster. The first version took 1.0 to 1.3 ms, because
+both sides polled and a short pause takes at least 1 ms in anyOS. Now both look
+for 50 us and then sleep, and the other side [wakes](../scripts/lxe-mesa/wake.patch)
+them through the shared page. The driver itself waits for fences.
+
+If the service ends, programs notice it after about a second, and new ones work
+as soon as it runs again. Without it they find no device. Known gap: a running
+program is ended instead of getting `VK_ERROR_DEVICE_LOST`.

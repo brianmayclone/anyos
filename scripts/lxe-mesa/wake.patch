@@ -1,0 +1,183 @@
+diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
+--- a/src/virtio/vulkan/vn_queue.c
++++ b/src/virtio/vulkan/vn_queue.c
+@@ -1706,6 +1706,33 @@
+    return result;
+ }
+ 
++/* anyOS: let the driver wait instead of asking it again and again. The wait
++ * runs on the ring of this thread, after everything sent so far. It is cut
++ * into slices, so that a program that ends never blocks the renderer for long.
++ */
++#define VN_WAIT_SLICE_NS (50ull * 1000 * 1000)
++
++static struct vn_ring *
++vn_wait_ring(struct vn_device *dev)
++{
++   if (!dev->renderer->info.wakes)
++      return NULL;
++   struct vn_ring *ring = vn_tls_get_ring(dev->instance);
++   if (!ring || ring == dev->primary_ring)
++      return NULL;
++   vn_ring_wait_all(dev->primary_ring);
++   return ring;
++}
++
++static uint64_t
++vn_wait_slice(int64_t abs_timeout)
++{
++   if (abs_timeout == OS_TIMEOUT_INFINITE)
++      return VN_WAIT_SLICE_NS;
++   const int64_t left = abs_timeout - os_time_get_nano();
++   return left <= 0 ? 0 : MIN2((uint64_t)left, VN_WAIT_SLICE_NS);
++}
++
+ VkResult
+ vn_WaitForFences(VkDevice device,
+                  uint32_t fenceCount,
+@@ -1718,6 +1745,18 @@
+ 
+    const int64_t abs_timeout = os_time_get_absolute_timeout(timeout);
+    VkResult result = VK_NOT_READY;
++   struct vn_ring *wait_ring = vn_wait_ring(dev);
++   for (uint32_t i = 0; wait_ring && i < fenceCount; i++) {
++      if (vn_fence_from_handle(pFences[i])->payload->type != VN_SYNC_TYPE_DEVICE_ONLY)
++         wait_ring = NULL;
++   }
++   while (wait_ring) {
++      const uint64_t slice = vn_wait_slice(abs_timeout);
++      result = vn_call_vkWaitForFences(wait_ring, device, fenceCount, pFences,
++                                       waitAll, slice);
++      if (result != VK_TIMEOUT || slice < VN_WAIT_SLICE_NS)
++         return vn_result(dev->instance, result);
++   }
+    if (fenceCount > 1 && waitAll) {
+       STACK_ARRAY(VkFence, fences, fenceCount);
+       typed_memcpy(fences, pFences, fenceCount);
+@@ -2230,6 +2269,13 @@
+ 
+    const int64_t abs_timeout = os_time_get_absolute_timeout(timeout);
+    VkResult result = VK_NOT_READY;
++   struct vn_ring *wait_ring = vn_wait_ring(dev);
++   while (wait_ring) {
++      const uint64_t slice = vn_wait_slice(abs_timeout);
++      result = vn_call_vkWaitSemaphores(wait_ring, device, pWaitInfo, slice);
++      if (result != VK_TIMEOUT || slice < VN_WAIT_SLICE_NS)
++         return vn_result(dev->instance, result);
++   }
+    if (pWaitInfo->semaphoreCount > 1 &&
+        !(pWaitInfo->flags & VK_SEMAPHORE_WAIT_ANY_BIT)) {
+       uint32_t semaphore_count = pWaitInfo->semaphoreCount;
+diff -ruN a/src/virtio/vulkan/vn_renderer.h b/src/virtio/vulkan/vn_renderer.h
+--- a/src/virtio/vulkan/vn_renderer.h
++++ b/src/virtio/vulkan/vn_renderer.h
+@@ -40,7 +40,11 @@
+    uint32_t sync_id;
+ };
+ 
++/* anyOS: the renderer wakes sleeping programs through the ring's page. */
++#define VN_RENDERER_WAKES
++
+ struct vn_renderer_info {
++   bool wakes;
+    struct {
+       VkPhysicalDeviceDrmPropertiesEXT props;
+    } drm;
+diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -5,6 +5,11 @@
+ 
+ #include "vn_ring.h"
+ 
++#include <linux/futex.h>
++#include <sys/syscall.h>
++#include <time.h>
++#include <unistd.h>
++
+ 
+ #include "venus-protocol/vn_protocol_driver_transport.h"
+ 
+@@ -83,6 +88,28 @@
+    } indirect;
+ };
+ 
++/* anyOS: see vkr_ring_wake_program in the graphics service. The word after the
++ * head holds the seqno that somebody sleeps for, the earliest one of several.
++ */
++#define VN_RING_SPIN_NS 50000
++
++static void
++vn_ring_futex(const volatile void *word, int op, uint32_t value, long ms)
++{
++   const struct timespec ts = { .tv_nsec = ms * 1000000 };
++   syscall(SYS_futex, word, op, value, op == FUTEX_WAIT ? &ts : NULL, NULL, 0);
++}
++
++static bool
++vn_ring_notify(struct vn_ring *ring)
++{
++   uint32_t data[8];
++   struct vn_cs_encoder enc = VN_CS_ENCODER_INITIALIZER_LOCAL(data, sizeof(data));
++   vn_encode_vkNotifyRingMESA(&enc, 0, ring->id, 0, 0);
++   return vn_renderer_submit_simple(ring->instance->renderer, data,
++                                    vn_cs_encoder_get_len(&enc)) == VK_SUCCESS;
++}
++
+ static uint32_t
+ vn_ring_load_head(const struct vn_ring *ring)
+ {
+@@ -179,6 +206,39 @@
+    const enum vn_relax_reason reason = ring == ring->instance->ring.ring
+                                           ? VN_RELAX_REASON_RING_SEQNO
+                                           : VN_RELAX_REASON_TLS_RING_SEQNO;
++   if (ring->instance->renderer->info.wakes) {
++      volatile atomic_uint *wanted =
++         (volatile atomic_uint *)ring->shared.head + 1;
++      const uint32_t mine = seqno ? seqno : 1;
++      const int64_t spin_until = os_time_get_nano() + VN_RING_SPIN_NS;
++      while (true) {
++         for (unsigned i = 0; i < 64; i++) {
++            if (vn_ring_get_seqno_status(ring, seqno))
++               return;
++            __builtin_ia32_pause();
++         }
++         if (os_time_get_nano() < spin_until)
++            continue;
++         if (vn_ring_load_status(ring) & VK_RING_STATUS_FATAL_BIT_MESA) {
++            vn_log(NULL, "vn_ring wait abort on fatal");
++            abort();
++         }
++         uint32_t other = atomic_load(wanted);
++         while ((!other || (int32_t)(mine - other) < 0) &&
++                !atomic_compare_exchange_weak(wanted, &other, mine))
++            ;
++         atomic_thread_fence(memory_order_seq_cst);
++         const uint32_t head = vn_ring_load_head(ring);
++         if (!vn_ring_ge_seqno(ring, head, seqno))
++            vn_ring_futex(ring->shared.head, FUTEX_WAIT, head, 100);
++         /* Rare. Asking the renderer finds out whether it still exists. */
++         if (os_time_get_nano() > spin_until + 1000 * 1000 * 1000 &&
++             !vn_ring_notify(ring)) {
++            vn_log(NULL, "the graphics service has ended");
++            abort();
++         }
++      }
++   }
+    struct vn_relax_state relax_state = vn_relax_init(ring->instance, reason);
+    do {
+       if (vn_ring_get_seqno_status(ring, seqno)) {
+@@ -452,7 +512,12 @@
+     * preemption can outlast that deadline within a single guest tick.
+     * Do not suppress a wakeup when the host already reports idle.
+     */
+-   return status & VK_RING_STATUS_IDLE_BIT_MESA;
++   if (!(status & VK_RING_STATUS_IDLE_BIT_MESA))
++      return false;
++   if (!ring->instance->renderer->info.wakes)
++      return true;
++   vn_ring_futex(ring->shared.tail, FUTEX_WAKE, 1, 0);
++   return false;
+ }
+ 
+ static const struct vn_cs_encoder *
