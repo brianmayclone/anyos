@@ -8,7 +8,7 @@ pub(crate) mod confined;
 pub(crate) mod enter;
 mod protected;
 pub(crate) mod foreign;
-pub(crate) use protected::system_image;
+pub(crate) use protected::{shared_library, system_image};
 mod esp;
 mod fat_drive;
 mod extent;

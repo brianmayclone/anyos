@@ -17,6 +17,7 @@ use crate::memory::physical;
 use crate::memory::user_vmap::{DLIB_REGION_END, DLIB_REGION_START};
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -60,6 +61,8 @@ static DLL_TEMP_COPY_DST_LOCK: Spinlock<()> = Spinlock::new(());
 pub struct LoadedDll {
     /// Short filename (null-terminated) extracted from the load path.
     pub name: [u8; 32],
+    /// Where it comes from. Two files with the same name are two libraries.
+    path: String,
     /// Virtual address where this DLIB is mapped in every user process.
     pub base_vaddr: u64,
     /// Shared read-only physical frames (.rodata + .text), mapped into every process.
@@ -76,6 +79,12 @@ pub struct LoadedDll {
 }
 
 static LOADED_DLLS: Spinlock<Vec<LoadedDll>> = Spinlock::new(Vec::new());
+
+impl LoadedDll {
+    fn is(&self, path: &str) -> bool {
+        self.path.eq_ignore_ascii_case(path)
+    }
+}
 
 /// Check if this CPU holds the LOADED_DLLS lock.
 pub fn is_dll_locked_by_cpu(cpu: u32) -> bool {
@@ -850,6 +859,7 @@ fn load_elf64_so(data: &[u8], path: &str) -> Option<u64> {
         let mut dlls = LOADED_DLLS.lock();
         dlls.push(LoadedDll {
             name: name_buf,
+            path: String::from(path),
             base_vaddr: actual_base,
             ro_pages,
             data_template_pages,
@@ -938,6 +948,7 @@ pub fn load_dll(path: &str, expected_base: u64) -> Result<u32, &'static str> {
     let mut dlls = LOADED_DLLS.lock();
     dlls.push(LoadedDll {
         name: name_buf,
+        path: String::from(path),
         base_vaddr,
         ro_pages,
         data_template_pages,
@@ -1119,7 +1130,13 @@ pub fn load_dll_dynamic(path: &str) -> Option<u64> {
         return None;
     }
 
-    // Check if already loaded (by filename)
+    // A library gets the same place in every process.
+    if !crate::fs::vfs::shared_library(path) {
+        crate::serial_println!("  dload: '{}' is not a library of the system", path);
+        return None;
+    }
+
+    // Check if already loaded
     if let Some(base) = get_dll_base(path) {
         return ensure_dll_mapped_current(path).or(Some(base));
     }
@@ -1208,6 +1225,7 @@ fn load_dlib_v3_dynamic(data: &[u8], path: &str) -> Option<u64> {
     let mut dlls = LOADED_DLLS.lock();
     dlls.push(LoadedDll {
         name: name_buf,
+        path: String::from(path),
         base_vaddr: base,
         ro_pages,
         data_template_pages,
@@ -1242,19 +1260,9 @@ pub fn list() -> alloc::string::String {
     out
 }
 
-/// Get the base address of a loaded DLIB by path name.
+/// Get the base address of a loaded DLIB by its path.
 pub fn get_dll_base(path: &str) -> Option<u64> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let dlls = LOADED_DLLS.lock();
-    for dll in dlls.iter() {
-        let dll_name_len = dll.name.iter().position(|&b| b == 0).unwrap_or(32);
-        if let Ok(dll_name) = core::str::from_utf8(&dll.name[..dll_name_len]) {
-            if dll_name == name {
-                return Some(dll.base_vaddr);
-            }
-        }
-    }
-    None
+    LOADED_DLLS.lock().iter().find(|dll| dll.is(path)).map(|dll| dll.base_vaddr)
 }
 
 /// Ensure an already-loaded DLL is mapped into the current process.
@@ -1272,13 +1280,7 @@ pub fn ensure_dll_mapped_current(path: &str) -> Option<u64> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let plan = {
         let dlls = LOADED_DLLS.lock();
-        let dll = dlls.iter().find(|dll| {
-            let dll_name_len = dll.name.iter().position(|&b| b == 0).unwrap_or(32);
-            match core::str::from_utf8(&dll.name[..dll_name_len]) {
-                Ok(dll_name) => dll_name == name,
-                Err(_) => false,
-            }
-        })?;
+        let dll = dlls.iter().find(|dll| dll.is(path))?;
 
         MapPlan {
             base_vaddr: dll.base_vaddr,
@@ -1347,12 +1349,21 @@ pub fn ui_scale_percent() -> u32 {
     UI_SCALE_PERCENT.load(Ordering::Acquire)
 }
 
+/// The settings in the header of uisys: theme, font smoothing, scale, insets
+/// and glass. Everything else in the shared pages is code and constants.
+pub(crate) fn is_setting(dll_base: u64, offset: u64) -> bool {
+    dll_base == 0x0400_0000 && matches!(offset, 0x0C | 0x10 | 0x14 | 0x18 | 0x1C)
+}
+
 /// Write a u32 value to a shared DLIB page at the specified offset.
 /// Used by SYS_SET_DLL_U32 to allow processes (e.g., compositor) to write
 /// to shared read-only DLIB pages (e.g., theme field in uisys exports).
 ///
 /// Returns true on success, false if dll_base/offset is invalid.
 pub fn set_dll_u32(dll_base: u64, offset: u64, value: u32) -> bool {
+    if !is_setting(dll_base, offset) {
+        return false;
+    }
     let dlls = LOADED_DLLS.lock();
     for dll in dlls.iter() {
         if dll.base_vaddr == dll_base {

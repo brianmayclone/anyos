@@ -46,6 +46,12 @@ pub(crate) fn system_image(path: &str) -> u32 {
     }
 }
 
+/// Whether every process may run the code of this library. Only administrators
+/// change such files.
+pub(crate) fn shared_library(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(SYSTEM_PARENT)
+}
+
 pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));

@@ -506,8 +506,8 @@ preferences. The desktop agent retains ownership of the encrypted records.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 80 | `dll_load` | path_ptr, path_len | base_vaddr or 0 | Load/map DLL into current process, returns base address |
-| 190 | `set_dll_u32` | dll_base_lo, offset, value | 0 or error | Write u32 to shared DLL page (used for theme switching) |
+| 80 | `dll_load` | path_ptr, path_len | base_vaddr or 0 | Load/map DLL into current process, returns base address. A library has one place for all processes, so only files that administrators can change are accepted, such as those in `/Libraries` |
+| 190 | `set_dll_u32` | dll_base_lo, offset, value | 0 or error | Change one of the display settings in the header of `uisys.dlib` (theme, font smoothing, scale, insets, glass) |
 
 ## Compositor-Privileged
 

@@ -910,10 +910,12 @@ Raw PCM data passed to `audio_write()` must be:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dll_load` | `fn dll_load(path: &str) -> u32` | Load DLL by path. Returns base virtual address or 0. |
-| `set_dll_u32` | `fn set_dll_u32(dll_base: u64, offset: u32, value: u32) -> u32` | Write a u32 into DLL data section. |
+| `dll_load` | `fn dll_load(path: &str) -> u32` | Load a DLL of the system by its full path. Returns base virtual address or 0. |
+| `set_dll_u32` | `fn set_dll_u32(dll_base: u64, offset: u32, value: u32) -> u32` | Change a display setting that all programs read. Other places are refused. |
 
 DLLs are loaded at fixed virtual addresses (starting at `0x04000000`). See the dedicated DLL API docs for each library.
+
+A DLL has the same address in every process, so all users share its code. Only files in system folders such as `/Libraries` are accepted, because only administrators can change them. An app or a project of anyOS Studio cannot load an anyOS library from its own folder. Link such code into the program, or let an administrator install the library in `/Libraries`.
 
 ---
 

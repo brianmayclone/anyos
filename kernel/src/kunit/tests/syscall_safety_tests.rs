@@ -20,6 +20,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_debugger_registers,
         },
         TestCase {
+            name: "only_system_libraries_are_shared",
+            run: test_shared_libraries,
+        },
+        TestCase {
             name: "debugger_loses_released_memory",
             run: test_debugger_space,
         },
@@ -325,4 +329,27 @@ fn test_debugger_registers(ctx: &mut TestContext) {
     ctx.expect_true(regs == before, "a refused change leaves everything alone");
     let mut compat = Regs { cs: 0x1b, ..start };
     ctx.expect_true(!kunit_edit(&mut compat, &Regs { rip: 1 << 32, ..start }), "32-bit programs stay below 4 GiB");
+}
+
+/// Shared libraries run in every process, also in those of other users.
+fn test_shared_libraries(ctx: &mut TestContext) {
+    use crate::fs::vfs::shared_library;
+    use crate::task::dll;
+    for path in ["/Libraries/libfont.so", "/libraries/Codecs/ffmpeg.so", "/System/Drivers/gpu/a.drv"] {
+        ctx.expect_true(shared_library(path), "a library of the system");
+    }
+    for path in [
+        "/Users/a/libfont.so", "/tmp/libfont.so", "/Users/Shared/libfont.so", "/Libraries/../tmp/libfont.so",
+        "/System/shared/libfont.so", "/System/Drivers/dev/a.drv", "/mnt/usb/Libraries/libfont.so",
+    ] {
+        ctx.expect_true(!shared_library(path), "a file of a user");
+        ctx.expect_true(dll::load_dll_dynamic(path).is_none(), "a file of a user is not loaded");
+    }
+    for offset in [0x0C, 0x10, 0x14, 0x18, 0x1C] {
+        ctx.expect_true(dll::is_setting(0x0400_0000, offset), "a display setting");
+    }
+    for (base, offset) in [(0x0400_0000, 0), (0x0400_0000, 0x0E), (0x0400_0000, 0x20), (0x0400_0000, 0x1000), (0x0410_0000, 0x0C)] {
+        ctx.expect_true(!dll::is_setting(base, offset), "code or constants");
+        ctx.expect_true(!dll::set_dll_u32(base, offset, 0), "code stays as it is");
+    }
 }

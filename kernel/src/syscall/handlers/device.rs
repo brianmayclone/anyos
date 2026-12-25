@@ -259,7 +259,7 @@ pub fn sys_dll_load(path_ptr: u64, _path_len: u32) -> u32 {
     if path_ptr == 0 {
         return 0;
     }
-    let path = unsafe { read_user_str(path_ptr) };
+    let path = &crate::fs::vfs::path::normalize_path(unsafe { read_user_str(path_ptr) })[..];
     // Try existing loaded DLLs first
     if let Some(base) = crate::task::dll::get_dll_base(path) {
         let mapped = crate::task::dll::ensure_dll_mapped_current(path).unwrap_or(base);
