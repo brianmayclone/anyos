@@ -2893,6 +2893,24 @@ impl Vm {
                 }
 
                 // ── Objects and Properties ──
+                Op::SetSuperProp => {
+                    let value = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let key = self.stack.pop().unwrap_or(JsValue::Undefined).to_js_string();
+                    let base = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let this = self.frame_this(frame_idx);
+                    let stored = self.set_for_receiver(&base, &key, &value, &this);
+                    let error = self.pending_exception.take().or_else(|| self.last_exception.take()).or_else(|| {
+                        (stored == Some(false) && self.frames[frame_idx].chunk.strict)
+                            .then(|| self.make_type_error(&alloc::format!("Cannot assign to read only property '{key}'")))
+                    });
+                    self.stack.push(value);
+                    if let Some(error) = error {
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
+                        }
+                    }
+                }
+
                 Op::GetProp | Op::GetSuperProp => {
                     let key = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
@@ -5104,8 +5122,33 @@ impl Vm {
         if !matches!(target, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
             return Some(false);
         }
+        if Self::refuses_own_value(&target, key) {
+            return Some(false);
+        }
         target.set_property(String::from(key), value.clone());
         Some(true)
+    }
+
+    /// Whether the object itself, without its prototypes, can not take a
+    /// value under this name.
+    fn refuses_own_value(target: &JsValue, key: &str) -> bool {
+        let refuses = |properties: &crate::table::Table<Property>, exists: bool| match properties.get(key) {
+            Some(own) => own.is_accessor() || !own.writable,
+            None => !exists && properties.has(&crate::table::NON_EXTENSIBLE),
+        };
+        match target {
+            JsValue::Object(object) => refuses(&object.borrow().properties, false),
+            JsValue::Array(array) => {
+                let array = array.borrow();
+                let exists = key == "length" || try_parse_index(key).is_some_and(|index| array.has(index));
+                refuses(&array.properties, exists)
+            }
+            JsValue::Function(function) => {
+                let own = &function.borrow().own_props;
+                !own.contains_key(key) && matches!(own.get("__non_extensible__"), Some(JsValue::Bool(true)))
+            }
+            _ => true,
+        }
     }
 
     /// The Proxy that takes over a lookup of `key` in the prototype chain,

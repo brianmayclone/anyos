@@ -403,6 +403,8 @@ pub struct ObjProp {
     pub value: Expr,
     pub kind: PropKind,
     pub shorthand: bool,
+    /// A method whose code says `super`.
+    pub uses_super: bool,
 }
 
 /// Property key.

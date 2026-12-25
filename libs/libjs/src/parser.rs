@@ -27,6 +27,8 @@ pub struct Parser {
     depth: usize,
     /// Whether `super` is currently syntactically valid.
     allow_super: usize,
+    /// The code of the innermost method said `super`.
+    saw_super: bool,
     within: Within,
     /// Address of the module being parsed, for `import.meta` and `import()`.
     module_url: Option<String>,
@@ -164,6 +166,7 @@ impl Parser {
             no_in: None,
             depth: 0,
             allow_super: 0,
+            saw_super: false,
             within: Within::default(),
             module_url: None,
             exports: Vec::new(),
@@ -1698,6 +1701,7 @@ impl Parser {
 
     fn parse_class_body(&mut self) -> Vec<ClassMember> {
         self.expect(&TokenKind::LBrace);
+        let outer_super = self.saw_super;
         self.allow_super += 1;
         let mut members = Vec::new();
         while !matches!(self.peek(), TokenKind::RBrace | TokenKind::Eof) {
@@ -1886,6 +1890,7 @@ impl Parser {
         }
         self.expect(&TokenKind::RBrace);
         self.allow_super = self.allow_super.saturating_sub(1);
+        self.saw_super = outer_super;
         members
     }
 
@@ -2849,6 +2854,7 @@ impl Parser {
                     );
                     Expr::Undefined
                 } else {
+                    self.saw_super = true;
                     self.refer("super");
                     Expr::Ident(String::from("super"))
                 }
@@ -2926,6 +2932,7 @@ impl Parser {
                     value: expr,
                     kind: PropKind::Init,
                     shorthand: false,
+                    uses_super: false,
                 });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -2948,11 +2955,13 @@ impl Parser {
                 let mut start = self.function_start(first, true, is_generator);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
+                let outer_super = core::mem::take(&mut self.saw_super);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
                 self.expect(&TokenKind::RBrace);
                 let source = self.function_source(start, None, &params, &body, false);
                 self.allow_super = self.allow_super.saturating_sub(1);
+                let uses_super = core::mem::replace(&mut self.saw_super, outer_super);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2965,6 +2974,7 @@ impl Parser {
                     },
                     kind: PropKind::Method,
                     shorthand: false,
+                    uses_super,
                 });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -2979,11 +2989,13 @@ impl Parser {
                 let mut start = self.function_start(first, false, true);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
+                let outer_super = core::mem::take(&mut self.saw_super);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
                 self.expect(&TokenKind::RBrace);
                 let source = self.function_source(start, None, &params, &body, false);
                 self.allow_super = self.allow_super.saturating_sub(1);
+                let uses_super = core::mem::replace(&mut self.saw_super, outer_super);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2996,6 +3008,7 @@ impl Parser {
                     },
                     kind: PropKind::Method,
                     shorthand: false,
+                    uses_super,
                 });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -3018,11 +3031,13 @@ impl Parser {
                 let mut start = self.function_start(first, false, false);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
+                let outer_super = core::mem::take(&mut self.saw_super);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
                 self.expect(&TokenKind::RBrace);
                 let source = self.function_source(start, None, &params, &body, false);
                 self.allow_super = self.allow_super.saturating_sub(1);
+                let uses_super = core::mem::replace(&mut self.saw_super, outer_super);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -3035,6 +3050,7 @@ impl Parser {
                     },
                     kind: accessor_kind,
                     shorthand: false,
+                    uses_super,
                 });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -3068,6 +3084,7 @@ impl Parser {
                         value,
                         kind: PropKind::Init,
                         shorthand: true,
+                    uses_super: false,
                     });
                     self.eat(&TokenKind::Comma);
                     continue;
@@ -3079,11 +3096,13 @@ impl Parser {
                 let mut start = self.function_start(first, false, false);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
+                let outer_super = core::mem::take(&mut self.saw_super);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
                 self.expect(&TokenKind::RBrace);
                 let source = self.function_source(start, None, &params, &body, false);
                 self.allow_super = self.allow_super.saturating_sub(1);
+                let uses_super = core::mem::replace(&mut self.saw_super, outer_super);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -3096,6 +3115,7 @@ impl Parser {
                     },
                     kind: PropKind::Method,
                     shorthand: false,
+                    uses_super,
                 });
                 if !self.eat(&TokenKind::Comma) {
                     break;
@@ -3110,6 +3130,7 @@ impl Parser {
                 value,
                 kind: PropKind::Init,
                 shorthand: false,
+                    uses_super: false,
             });
             if !self.eat(&TokenKind::Comma) {
                 break;

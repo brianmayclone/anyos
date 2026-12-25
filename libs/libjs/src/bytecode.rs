@@ -175,6 +175,9 @@ pub enum Op {
     /// Lookup on the superclass, passing the current frame's this to accessors.
     /// Stack: [..., base, key] → [..., value]
     GetSuperProp,
+    /// Store through the superclass, for the current frame's this.
+    /// Stack: [..., base, key, value] → [..., value]
+    SetSuperProp,
     /// Set property: stack = [..., object, key, value] → [..., value]
     SetProp,
     /// Get property by name (constant pool index): stack = [..., object] → [..., value]
@@ -546,11 +549,22 @@ pub struct Chunk {
     pub(crate) native: crate::native::Slot,
 }
 
+/// Where `super.name` begins to search.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SuperBase {
+    /// The prototype of the parent class.
+    Instance,
+    /// The parent class itself.
+    Static,
+    /// The prototype of the object whose literal holds the method.
+    Literal,
+}
+
 /// A function that is compiled when it is first called.
 pub(crate) struct Pending {
     pub named_expr: bool,
     pub is_strict: bool,
-    pub static_super: bool,
+    pub super_base: SuperBase,
     pub compiled: core::cell::OnceCell<Rc<Chunk>>,
 }
 

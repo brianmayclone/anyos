@@ -201,7 +201,7 @@ impl Chunk {
             pending: self.pending.as_ref().map(|pending| Rc::new(Pending {
                 named_expr: pending.named_expr,
                 is_strict: pending.is_strict,
-                static_super: pending.static_super,
+                super_base: pending.super_base,
                 compiled: Default::default(),
             })),
             #[cfg(target_arch = "x86_64")]

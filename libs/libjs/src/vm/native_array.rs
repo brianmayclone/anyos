@@ -412,6 +412,11 @@ fn generic_splice(vm: &mut Vm, args: &[JsValue]) -> Option<JsValue> {
     if vm.pending_exception.is_some() {
         return None;
     }
+    if len - count + args.len().saturating_sub(2) > MAX_LENGTH {
+        let error = vm.make_type_error("The list would become too long");
+        vm.throw_native(error);
+        return None;
+    }
     let removed = array_species_create(vm, &this, count)?;
     for index in 0..count {
         if let Some(value) = present_element(vm, &this, start + index) {
@@ -426,9 +431,8 @@ fn generic_splice(vm: &mut Vm, args: &[JsValue]) -> Option<JsValue> {
     let added = args.get(2..).unwrap_or(&[]);
     let new_len = len - count + added.len();
     if added.len() != count {
-        let moved = start + count..len;
-        let order: Vec<usize> = if added.len() < count { moved.collect() } else { moved.rev().collect() };
-        for from in order {
+        for step in 0..len - start - count {
+            let from = if added.len() < count { start + count + step } else { len - 1 - step };
             let to = alloc::format!("{}", from - count + added.len());
             let done = match present_element(vm, &this, from) {
                 Some(value) => vm.set_property_or_throw(&this, &to, value),
@@ -448,7 +452,36 @@ fn generic_splice(vm: &mut Vm, args: &[JsValue]) -> Option<JsValue> {
     (write_from(vm, &this, start, added) && set_array_like_length_or_throw(vm, &this, new_len)).then_some(removed)
 }
 
-/// `reverse` and `sort` of a receiver that is not an array itself.
+/// `reverse` of a receiver that is not an array itself.
+fn generic_reverse(vm: &mut Vm) -> Option<JsValue> {
+    let this = coerce_array_like_this(vm)?;
+    let len = array_like_length(vm, &this)?;
+    for low in 0..len / 2 {
+        let high = len - 1 - low;
+        let first = present_element(vm, &this, low);
+        if vm.pending_exception.is_some() {
+            return None;
+        }
+        let last = present_element(vm, &this, high);
+        if vm.pending_exception.is_some() {
+            return None;
+        }
+        let none = first.is_none() && last.is_none();
+        for (index, value) in [(low, last), (high, first)] {
+            let index = alloc::format!("{index}");
+            let done = none || match value {
+                Some(value) => vm.set_property_or_throw(&this, &index, value),
+                None => vm.delete_property_or_throw(&this, &index),
+            };
+            if !done {
+                return None;
+            }
+        }
+    }
+    Some(this)
+}
+
+/// `sort` of a receiver that is not an array itself.
 fn generic_reorder(vm: &mut Vm, reorder: impl FnOnce(&mut Vm, &mut Vec<JsValue>)) -> Option<JsValue> {
     let this = coerce_array_like_this(vm)?;
     let len = array_like_length(vm, &this)?;
@@ -681,8 +714,13 @@ pub fn array_reverse(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         arr.borrow_mut().reverse();
         JsValue::Array(arr)
     } else {
-        generic_reorder(vm, |_, values| values.reverse()).unwrap_or(JsValue::Undefined)
+        generic_reverse(vm).unwrap_or(JsValue::Undefined)
     }
+}
+
+/// The order without a comparing function. `undefined` comes last.
+fn sort_by_text(values: &mut [JsValue]) {
+    values.sort_by_cached_key(|value| (value.is_undefined(), value.to_js_string()));
 }
 
 pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -691,8 +729,6 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
     let comparefn = args.first().cloned();
     if let Some(arr) = this_array(vm) {
-        // Extract set elements as (index, value), sort values, re-assign to
-        // the same index positions (preserving sparseness structure).
         let mut values: Vec<JsValue> = {
             let a = arr.borrow();
             a.elements.values().cloned().collect()
@@ -704,40 +740,35 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 sort_values_with_compare(vm, &mut values, &cmp);
             }
         } else {
-            values.sort_by(|a, b| {
-                let sa = a.to_js_string();
-                let sb = b.to_js_string();
-                sa.cmp(&sb)
-            });
+            sort_by_text(&mut values);
         }
 
-        // Put sorted values back into the original index positions.
-        {
-            let mut a = arr.borrow_mut();
-            let keys: Vec<usize> = a.elements.keys().cloned().collect();
-            a.elements.clear();
-            for (i, k) in keys.into_iter().enumerate() {
-                if i < values.len() {
-                    a.elements.insert(k, values[i].clone());
-                }
-            }
+        // Holes gather behind the values.
+        let mut array = arr.borrow_mut();
+        array.elements.clear();
+        for (index, value) in values.into_iter().enumerate() {
+            array.elements.insert(index, value);
         }
+        drop(array);
         JsValue::Array(arr)
     } else {
         generic_reorder(vm, |vm, values| match &comparefn {
             Some(compare) if !compare.is_undefined() => sort_values_with_compare(vm, values, compare),
-            _ => values.sort_by_cached_key(JsValue::to_js_string),
+            _ => sort_by_text(values),
         }).unwrap_or(JsValue::Undefined)
     }
 }
 
 pub(super) fn sort_values_with_compare(vm: &mut Vm, values: &mut Vec<JsValue>, cmp: &JsValue) {
+    // `undefined` comes last, without asking the function.
+    let all = values.len();
+    values.retain(|value| !value.is_undefined());
     let len = values.len();
-    if len < 2 {
-        return;
+    if len > 1 {
+        let mut scratch = values.clone();
+        merge_sort_values(vm, values, &mut scratch, 0, len, cmp);
     }
-    let mut scratch = values.clone();
-    merge_sort_values(vm, values, &mut scratch, 0, len, cmp);
+    values.resize(all, JsValue::Undefined);
 }
 
 fn merge_sort_values(
@@ -1261,15 +1292,26 @@ fn is_ordinary_array_ctor(vm: &Vm, ctor: &JsValue) -> bool {
         if ctor.borrow().prototype.as_ref().is_some_and(|proto| Rc::ptr_eq(proto, &vm.array_proto)))
 }
 
+/// The greatest length of any list, and of an array.
+const MAX_LENGTH: usize = (1 << 53) - 1;
+const MAX_ARRAY_LENGTH: usize = u32::MAX as usize;
+
+fn plain_result(vm: &mut Vm, length: usize) -> Option<JsValue> {
+    if length > MAX_ARRAY_LENGTH {
+        let error = vm.make_range_error("Invalid array length");
+        vm.throw_native(error);
+        return None;
+    }
+    Some(JsValue::Array(Rc::new(RefCell::new(JsArray { length, ..JsArray::new() }))))
+}
+
 pub(super) fn array_species_create(vm: &mut Vm, original: &JsValue, length: usize) -> Option<JsValue> {
     if matches!(original, JsValue::Array(array) if super::dense::usual_species(vm, &array.borrow())) {
         return Some(JsValue::Array(Rc::new(RefCell::new(JsArray { length, ..JsArray::new() }))));
     }
     let is_array = is_array_value(vm, original)?;
     if !is_array {
-        let mut arr = JsArray::new();
-        arr.length = length;
-        return Some(JsValue::Array(Rc::new(RefCell::new(arr))));
+        return plain_result(vm, length);
     }
 
     let ctor = vm.get_property_invoking_getter(original, "constructor");
@@ -1305,9 +1347,7 @@ pub(super) fn array_species_create(vm: &mut Vm, original: &JsValue, length: usiz
             Some(JsValue::Array(Rc::new(RefCell::new(JsArray { length, ..JsArray::new() }))))
         }
         JsValue::Undefined | JsValue::Null => {
-            let mut arr = JsArray::new();
-            arr.length = length;
-            Some(JsValue::Array(Rc::new(RefCell::new(arr))))
+            plain_result(vm, length)
         }
         _ => {
             let Some(result) =

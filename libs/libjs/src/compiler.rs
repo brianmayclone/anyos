@@ -4,6 +4,7 @@ mod chain;
 #[cfg(all(test, feature = "host"))]
 mod lazy_tests;
 mod literals;
+mod supers;
 pub(crate) mod modules;
 
 use alloc::collections::BTreeMap;
@@ -16,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ast::*;
-use crate::bytecode::{AsyncStep, Chunk, Constant, Op, Pending, UpvalueRef};
+use crate::bytecode::{AsyncStep, Chunk, Constant, Op, Pending, SuperBase, UpvalueRef};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::table::Table;
@@ -294,7 +295,7 @@ pub struct Compiler {
     /// Nesting depth of `with` statements (>0 means we're inside a `with` block).
     with_depth: u32,
     /// Lexical home for super property reads, inherited by arrow functions.
-    static_super: bool,
+    super_base: SuperBase,
     /// Source of the function or class compiled next.
     pending_source: SourceText,
     /// Names used so far. All functions share one copy of each.
@@ -322,7 +323,7 @@ impl Compiler {
             top_level_bindings_global: true,
             binding_is_global: false,
             with_depth: 0,
-            static_super: false,
+            super_base: SuperBase::Instance,
             pending_source: SourceText::default(),
             names: Table::new(),
             outer: None,
@@ -2942,7 +2943,7 @@ impl Compiler {
         for name in source.outline().iter().flat_map(|outline| &outline.free) {
             self.resolve_upvalue_in_scope(current, name);
             if name == "super" {
-                self.resolve_upvalue_in_scope(current, "$$super$$");
+                self.capture_super(current);
             }
         }
         let upvalues = self.scopes.pop().unwrap().upvalues;
@@ -2950,7 +2951,7 @@ impl Compiler {
         chunk.pending = Some(Rc::new(Pending {
             named_expr,
             is_strict: self.is_strict,
-            static_super: self.static_super,
+            super_base: self.super_base,
             compiled: Default::default(),
         }));
         let ci = self.add_const(Constant::Function(Rc::new(chunk)));
@@ -2962,7 +2963,7 @@ impl Compiler {
         let (params, body) = crate::parser::Parser::function(&chunk.source);
         let mut compiler = Compiler::new();
         compiler.is_strict = pending.is_strict;
-        compiler.static_super = pending.static_super;
+        compiler.super_base = pending.super_base;
         compiler.scopes.push(Scope::new());
         compiler.outer = Some((0..chunk.upvalues.len()).map(|at| UpvalueDesc {
             name: chunk.upvalue_names[at].clone(),
@@ -3429,6 +3430,9 @@ impl Compiler {
             self.emit(Op::Pop); // → []
             Some(slot)
         } else {
+            if class_source.text().map_or(true, |text| text.contains("super")) {
+                class_bindings.push(self.emit_no_parent());
+            }
             None
         };
 
@@ -3450,7 +3454,7 @@ impl Compiler {
             }
         }
 
-        let enclosing_static = core::mem::replace(&mut self.static_super, false);
+        let enclosing_static = core::mem::replace(&mut self.super_base, SuperBase::Instance);
         // Step 2: Collect instance properties (public + private fields).
         // These need to be initialized in the constructor on `this`, NOT on prototype.
         let mut instance_inits: Vec<Stmt> = Vec::new();
@@ -3550,7 +3554,7 @@ impl Compiler {
             if matches!(member.kind, ClassMemberKind::Constructor { .. }) {
                 continue;
             }
-            self.static_super = member.is_static;
+            self.super_base = if member.is_static { SuperBase::Static } else { SuperBase::Instance };
             self.pending_source = member.source.clone();
             // Static blocks have independent variable scopes and execute
             // with the constructor as their receiver.
@@ -3776,15 +3780,7 @@ impl Compiler {
             self.emit(Op::CloneLocal(slot));
             self.end_scope();
         }
-        self.static_super = enclosing_static;
-    }
-
-    fn emit_super_base(&mut self) {
-        self.emit_load_name("$$super$$");
-        if !self.static_super {
-            let prototype = self.add_const(Constant::String(String::from("prototype").into()));
-            self.emit(Op::GetPropNamed(prototype));
-        }
+        self.super_base = enclosing_static;
     }
 
     /// Check if an expression is a direct super() call.
@@ -3986,8 +3982,12 @@ impl Compiler {
                 }
             }
             Expr::Object(props) => {
-                let done = self.compile_plain_properties(props);
+                let home = props.iter().any(|prop| prop.uses_super).then(|| self.begin_home());
+                let done = if home.is_some() { 0 } else { self.compile_plain_properties(props) };
                 for prop in &props[done..] {
+                    if let Some(home) = &home {
+                        self.enter_property(home, prop.uses_super);
+                    }
                     // Spread property: { ...source }
                     if let PropKey::Ident(k) = &prop.key {
                         if k == "..." {
@@ -4096,6 +4096,9 @@ impl Compiler {
                             self.emit(Op::Pop);
                         }
                     }
+                }
+                if let Some(home) = home {
+                    self.end_home(home);
                 }
             }
             Expr::Member {
@@ -4626,6 +4629,9 @@ impl Compiler {
     }
 
     fn compile_assignment(&mut self, op: &AssignOp, left: &Expr, right: &Expr) {
+        if self.compile_super_assignment(op, left, right) {
+            return;
+        }
         match left {
             Expr::Index { object, index } if *op == AssignOp::Define => {
                 self.compile_expr(object);
@@ -4889,6 +4895,18 @@ impl Compiler {
     /// Compile an assignment target (for destructuring assignment).
     /// The value to assign is on top of the stack. This method pops it and stores it.
     fn compile_assign_target(&mut self, target: &Expr) {
+        if matches!(target, Expr::Member { object, .. } | Expr::Index { object, .. }
+            if matches!(object.as_ref(), Expr::Ident(name) if name == "super"))
+        {
+            let slot = self.scope_mut().add_local(String::from("__assign_tmp__"));
+            self.emit(Op::StoreLocal(slot));
+            self.emit(Op::Pop);
+            self.emit_super_reference(target);
+            self.emit(Op::LoadLocal(slot));
+            self.emit(Op::SetSuperProp);
+            self.emit(Op::Pop);
+            return;
+        }
         match target {
             Expr::Ident(name) => {
                 self.emit_store_name(name);
@@ -5062,6 +5080,9 @@ impl Compiler {
     }
 
     fn compile_update(&mut self, op: &UpdateOp, argument: &Expr, prefix: bool) {
+        if self.compile_super_update(op, argument, prefix) {
+            return;
+        }
         // Evaluate each reference and read its value exactly once. Preserve
         // the converted old value below the reference for postfix updates.
         let (store, reference_size) = match argument {
