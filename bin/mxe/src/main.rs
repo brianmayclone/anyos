@@ -67,12 +67,14 @@ fn environment() -> Vec<String> {
         "SHELL=/bin/sh".into(),
         "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into(),
         "TMPDIR=/tmp/".into(),
-        // Without OpenGL and Metal, Qt has to draw with the processor.
-        "QT_QUICK_BACKEND=software".into(),
         format!("LANG={}.UTF-8", locale(anyos_std::i18n::lang())),
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
-    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_ROOT", "NO_COLOR"] {
+    if variable("MXE_METAL").is_none() {
+        // Without Metal, Qt has to draw with the processor.
+        list.push("QT_QUICK_BACKEND=software".into());
+    }
+    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_METAL", "MXE_ROOT", "NO_COLOR"] {
         if let Some(value) = variable(name) {
             list.push(format!("{}={}", name, value));
         }
