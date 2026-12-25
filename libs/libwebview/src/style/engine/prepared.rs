@@ -1296,7 +1296,9 @@ fn apply_decl_with_vars(
         return;
     }
     if let (Property::Content, CssValue::Keyword(raw)) = (&decl.property, &decl.value) {
-        (style.generated.content, style.generated.content_url) = parse_generated_content(raw, Some((dom, node_id)));
+        let (text, url) = parse_generated_content(raw, Some((dom, node_id)));
+        style.generated.content = text;
+        style.generated.content_url = crate::style::rare::content_image(url);
         return;
     }
     *set_flags |= decl_set_flag(&decl.property);

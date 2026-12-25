@@ -1644,7 +1644,7 @@ pub fn apply_declaration(
                 let (text, url) = parse_content_value(kw.as_str());
                 set_rare!(style, generated, content, text);
                 set_rare!(style, generated, content_template, Option::None);
-                set_rare!(style, generated, content_url, url);
+                set_rare!(style, generated, content_url, crate::style::rare::content_image(url));
             }
         }
         Property::ObjectFit => {

@@ -573,15 +573,28 @@ pub fn is_ahem_font_id(font_id: u32) -> bool {
     if font_id == SYNTHETIC_AHEM_FONT_ID {
         return true;
     }
-    if font_id == 0 {
+    // Asked for every measured word.
+    if font_id == 0 || !AHEM_LOADED.load(core::sync::atomic::Ordering::Relaxed) {
         return false;
     }
     WEB_FONT_MAP.with_borrow(|fonts| {
         let Some(map) = fonts else { return false };
-        map.page.iter().chain(map.system.iter()).any(|(family, _, _, id)| {
-            *id == font_id && family.trim_matches('\'').trim_matches('"') == "ahem"
-        })
+        map.page.iter().chain(map.system.iter()).any(|(family, _, _, id)| *id == font_id && is_ahem(family))
     })
+}
+
+/// Whether any page brought the test font Ahem so far.
+static AHEM_LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+fn is_ahem(family: &str) -> bool {
+    family.trim_matches('\'').trim_matches('"') == "ahem"
+}
+
+fn activate_fonts(fonts: ActiveFonts) {
+    if fonts.page.iter().chain(fonts.system.iter()).any(|font| is_ahem(&font.0)) {
+        AHEM_LOADED.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+    WEB_FONT_MAP.replace(Some(fonts));
 }
 
 pub fn is_synthetic_condensed_font_id(font_id: u32) -> bool {
@@ -1706,8 +1719,14 @@ impl WebView {
         nodes: &'a [style::ComputedStyle],
         styles: &'a style::PseudoStyles,
     ) -> impl Iterator<Item = (usize, &'a str)> {
-        styles.before.iter().enumerate()
-            .chain(styles.after.iter().enumerate())
+        // Hardly any page has one, and there are as many styles as nodes.
+        let (nodes, before, after) = if style::rare::content_images_in_use() {
+            (nodes, &styles.before[..], &styles.after[..])
+        } else {
+            Default::default()
+        };
+        before.iter().enumerate()
+            .chain(after.iter().enumerate())
             .filter_map(|(id, style)| Some((id, style.as_ref()?.generated.content_url.as_deref()?)))
             .chain(nodes.iter().enumerate().filter_map(|(id, style)| Some((id, style.generated.content_url.as_deref()?))))
     }
@@ -6313,10 +6332,10 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
-        WEB_FONT_MAP.replace(Some(ActiveFonts {
+        activate_fonts(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
-        }));
+        });
         if !self.resolved_style_cache_matches_dom(d) {
             self.do_layout_and_render(d, incremental_mutations);
             return;
@@ -6884,10 +6903,10 @@ impl WebView {
         had_existing_layout: bool,
         dom_only_first_render: bool,
     ) -> bool {
-        WEB_FONT_MAP.replace(Some(ActiveFonts {
+        activate_fonts(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
-        }));
+        });
         debug_surf!(
             "[webview] do_layout_and_render: {} DOM nodes",
             d.nodes.len()

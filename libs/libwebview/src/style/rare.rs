@@ -299,3 +299,18 @@ mod tests {
         assert!(size <= 700, "{size}");
     }
 }
+
+/// Whether any `content` so far was an image.
+static CONTENT_IMAGES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn content_images_in_use() -> bool {
+    CONTENT_IMAGES.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Every image for `content_url` passes through here.
+pub(crate) fn content_image(url: Option<alloc::string::String>) -> Option<alloc::string::String> {
+    if url.is_some() {
+        CONTENT_IMAGES.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+    url
+}

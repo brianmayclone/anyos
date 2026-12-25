@@ -102,6 +102,8 @@ pub struct LayoutBox {
     pub children: Children,
     /// Text content for text runs.
     pub text: Option<String>,
+    /// The text of a text run starts with a space.
+    pub spaced: bool,
     pub font_size: FontSize,
     pub bold: bool,
     pub italic: bool,
@@ -499,6 +501,7 @@ impl LayoutBox {
             border_width: 0,
             children: Children::default(),
             text: None,
+            spaced: false,
             font_size: FontSize::MEDIUM,
             bold: false,
             italic: false,
@@ -595,6 +598,7 @@ impl LayoutBox {
         color: u32,
     ) -> Self {
         let mut b = LayoutBox::new(None, BoxType::Inline);
+        b.spaced = text.starts_with([' ', '\t', '\n']);
         b.text = Some(text);
         b.font_size = font_size;
         b.bold = bold;

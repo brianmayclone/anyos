@@ -1987,9 +1987,12 @@ impl Geometry {
             let replaced = matches!(b.box_type, crate::layout::BoxType::Inline | crate::layout::BoxType::InlineBlock);
             if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
                 let text = b.text.as_deref().filter(|_| b.text_node.is_some()).unwrap_or("");
+                // The text itself lies elsewhere in memory.
+                #[cfg(test)]
+                assert_eq!(b.spaced && b.text_node.is_some(), text.starts_with([' ', '\t', '\n']), "{text:?}");
                 inline.push(Fragment {
                     id, rect: [x, y, b.width.max(0), b.height.max(0)], fixed,
-                    len: text.len() as u32, spaced: text.starts_with([' ', '\t', '\n']),
+                    len: text.len() as u32, spaced: b.spaced && b.text_node.is_some(),
                     font: b.custom_font_id, size: b.font_size, bold: b.bold, italic: b.italic,
                 });
             }
