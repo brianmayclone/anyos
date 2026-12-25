@@ -61,7 +61,8 @@ impl BusMaster {
     fn ranges(&self, ram: &[u8], mut remaining: usize) -> Option<Vec<Range<usize>>> {
         let table = self.table as usize;
         let mut result = Vec::new();
-        // Neither the table nor a single data region may straddle 64 KiB.
+        // The table may not straddle 64 KiB. Data regions should not either,
+        // but UEFI firmware describes large reads that way.
         for i in 0..((65536 - (table & 65535)) / 8) {
             let at = table + 8 * i;
             let desc = ram.get(at..at + 8)?;
@@ -69,7 +70,6 @@ impl BusMaster {
             let count = u16::from_le_bytes([desc[4], desc[5]]) as usize;
             let count = if count == 0 { 65536 } else { count };
             if (addr | count) & 1 != 0
-                || (addr & 65535) + count > 65536
                 || addr.checked_add(count)? > ram.len()
             {
                 return None;
@@ -316,11 +316,27 @@ mod tests {
     }
 
     #[test]
+    fn a_region_may_cross_a_64_kib_boundary() {
+        let disk: Vec<u8> = (0..131072).map(|n| (n / 512) as u8).collect();
+        let mut d = IdeController::with_memory_disk(disk.clone());
+        let mut ram = vec![0; 262144];
+        bm(&mut d, 4, 0x400);
+        desc(&mut ram, 0x400, 0x11000, 0, false);
+        desc(&mut ram, 0x408, 0x21000, 0, true);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xc8);
+        bm(&mut d, 0, 9);
+        d.run_dma(&mut ram);
+        assert_eq!(d.bm[0].status, INTERRUPT);
+        assert!(ram[0x11000..0x31000] == disk[..]);
+        assert!(ram[0x31000..].iter().all(|n| *n == 0));
+    }
+
+    #[test]
     fn invalid_prd_fails_before_first_sector_and_srst_cancels() {
         let mut ram = vec![255; 131072];
         for (addr, count, last) in [
             (0x20000, 512, true),
-            (0xfffe, 512, true),
+            (0x1fffe, 512, true),
             (1, 512, true),
             (0, 510, true),
             (0, 512, false),

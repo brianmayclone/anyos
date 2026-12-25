@@ -1,0 +1,13 @@
+--- a/MdeModulePkg/Bus/Ata/AtaAtapiPassThru/IdeMode.c
++++ b/MdeModulePkg/Bus/Ata/AtaAtapiPassThru/IdeMode.c
+@@ -1579,10 +1579,6 @@
+     DeviceControl  = IdeReadPortB (PciIo, IdeRegisters->AltOrDev);
+     DeviceControl |= ATA_CTLREG_IEN_L;
+     IdeWritePortB (PciIo, IdeRegisters->AltOrDev, DeviceControl);
+-    //
+-    // Stall for 10 milliseconds.
+-    //
+-    MicroSecondDelay (10000);
+   }
+ 
+ Exit:
