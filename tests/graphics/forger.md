@@ -444,3 +444,6 @@ hurt; the choice of tactics follows what works and changes when that changes.
 builds it once more. `[forger/apprentice]` prints its order, load and practice.
 With `--reload-at=45` the world is saved and loaded, `learnt same=true` means
 that nothing was forgotten.
+
+`--showcase --portraits` holds the helper and a night walker in front of the
+player, from three sides, carrying, walking and standing.

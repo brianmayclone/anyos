@@ -20,6 +20,8 @@ pub mod rolling;
 pub mod casting;
 #[path = "demo/apprentice.rs"]
 pub mod apprentice;
+#[path = "demo/portraits.rs"]
+pub mod portraits;
 #[path = "demo/sandbox.rs"]
 pub mod sandbox;
 #[path = "demo/chapel.rs"]
@@ -78,6 +80,7 @@ enum Scene {
     Sandbox,
     /// A helper watches and builds the same.
     Apprentice([i32; 3]),
+    Portraits([i32; 3]),
     /// Nothing happens here.
     Look,
     /// Top of the slope and the way down.
@@ -307,6 +310,7 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
+            Scene::Portraits(at) => return portraits::act(s, at, now.wrapping_sub(self.begin)),
             Scene::Apprentice(at) if second != self.stage => {
                 self.stage = second;
                 return apprentice::act(s, at, second);

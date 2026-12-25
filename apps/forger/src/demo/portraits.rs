@@ -1,0 +1,38 @@
+//! The helper and a night walker close up: from the front, from the side,
+//! at work and walking.
+
+use super::{Demo, Scene};
+use crate::block::*;
+use crate::life::Species;
+use crate::net::server::HOST;
+use crate::state::GameState;
+
+pub fn portraits(s: &mut GameState) -> Demo {
+    let demo = super::apprentice::apprentice(s);
+    let Scene::Apprentice([x, y, z]) = demo.scene else { return demo };
+    let id = s.sim.life.add(Species::Husk, [x as f32 + 1.9, y as f32, z as f32 + 3.2]).id;
+    s.sim.life.creatures.retain(|c| c.id == id || c.species == Species::Helper);
+    s.player.pitch = 0.16;
+    Demo::of(Scene::Portraits([x, y, z]))
+}
+
+/// Holds both where they are and moves only their legs.
+pub fn act(s: &mut GameState, [x, y, z]: [i32; 3], now: u32) {
+    let part = now / 3000 % 4;
+    for c in &mut s.sim.life.creatures {
+        let side = match c.species {
+            Species::Helper if c.master == HOST => -0.75,
+            Species::Husk => 0.95,
+            _ => continue,
+        };
+        c.pos = [x as f32 + 0.5 + side, y as f32, z as f32 + 4.0];
+        c.vel = [0.0; 3];
+        c.health = c.species.health();
+        c.hurt = 9.0;
+        c.mind.age = 0.0;
+        c.ahead = [[0.0, 0.0, 1.0], [0.7, 0.0, 0.7], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]][part as usize];
+        c.load = (part == 1 && c.species == Species::Helper).then_some((BRICK, 4));
+        // The first one stands.
+        c.stride = if part == 0 { 0.0 } else { now as f32 * 0.0022 };
+    }
+}

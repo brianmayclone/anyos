@@ -1,4 +1,4 @@
-//! Creatures and players, built from boxes with moving limbs.
+//! Players and people of the villages, and who is drawn by which module.
 
 use super::flesh::Stand;
 use super::movers::Movers;
@@ -6,7 +6,7 @@ use crate::block;
 use crate::life::{Creature, Species};
 use crate::math::*;
 use crate::session::Shown;
-use crate::textures::{DARK, FLAME, FUR, GLOW, HAIR, HUSK, METAL, RED, SHIRT, SKIN, STRAW, TROUSERS, WOOL};
+use crate::textures::{DARK, FUR, HAIR, SHIRT, SKIN, STRAW, TROUSERS, WOOL};
 
 /// What somebody does with arms and legs.
 #[derive(Clone, Copy)]
@@ -27,90 +27,18 @@ pub fn mouth(pos: V3, ahead: V3) -> V3 {
     add(pos, add([0.0, 1.25 + 0.55 * c + 0.05, 0.0], scale(ahead, 0.55 * s + 0.2)))
 }
 
-/// A box of a figure. It hangs from `at` when it swings, else it is centred.
-pub(super) struct Part {
-    pub at: V3,
-    pub half: V3,
-    pub id: u8,
-    /// Swing with the walk, in radians, or the nod of a head.
-    pub swing: f32,
-    pub hangs: bool,
-}
-
-pub(super) const fn fixed(at: V3, half: V3, id: u8) -> Part {
-    Part { at, half, id, swing: 0.0, hangs: false }
-}
-
-pub(super) const fn limb(at: V3, half: V3, id: u8, swing: f32) -> Part {
-    Part { at, half, id, swing, hangs: true }
-}
-
-/// Leaned around the axis from left to right, on top of a direction.
-fn lean(base: &Turn, angle: f32) -> Turn {
-    let (s, c) = sin_cos(angle);
-    Turn([base.0[0], base.apply([0.0, c, s]), base.apply([0.0, -s, c])])
-}
-
 impl Movers {
-    pub(super) fn figure(&mut self, pos: V3, ahead: V3, parts: &[Part], hurt: bool, grown: f32) {
-        let base = Turn::facing(ahead);
-        for p in parts {
-            let turn = lean(&base, p.swing);
-            let half = scale(p.half, grown);
-            let joint = add(pos, base.apply(scale(p.at, grown)));
-            let middle = if p.hangs { add(joint, turn.apply([0.0, -half[1], 0.0])) } else { joint };
-            let id = if hurt { RED } else { p.id };
-            // Small boxes show a part of the tile, so the grain keeps its size.
-            let size = (p.half[0].max(p.half[1]).max(p.half[2]) * 2.0).clamp(0.2, 1.0);
-            self.cuboid(middle, &turn, half, id, size, 0x3F);
-        }
-    }
-
     pub fn creature(&mut self, c: &Creature, now: u32) {
         if c.is_animal() {
             return self.beast(c, now);
         }
-        let hurt = c.hurt < 0.25;
-        let step = sin_cos(c.stride * 4.2).0;
-        let (a, b) = (step * 0.6, -step * 0.6);
         match c.species {
-            Species::Husk => {
-                // Arms reach forward.
-                self.figure(c.pos, c.ahead, &[
-                    fixed([0.0, 1.12, 0.0], [0.27, 0.36, 0.16], HUSK),
-                    fixed([0.0, 1.15, -0.165], [0.05, 0.16, 0.012], FLAME),
-                    fixed([0.0, 1.68, 0.0], [0.21, 0.2, 0.2], DARK),
-                    fixed([-0.09, 1.72, -0.205], [0.045, 0.025, 0.012], FLAME),
-                    fixed([0.09, 1.72, -0.205], [0.045, 0.025, 0.012], FLAME),
-                    limb([-0.36, 1.45, 0.0], [0.09, 0.34, 0.09], HUSK, 1.25 + a * 0.3),
-                    limb([0.36, 1.45, 0.0], [0.09, 0.34, 0.09], HUSK, 1.25 + b * 0.3),
-                    limb([-0.14, 0.76, 0.0], [0.11, 0.38, 0.11], HUSK, a),
-                    limb([0.14, 0.76, 0.0], [0.11, 0.38, 0.11], HUSK, b),
-                ], hurt, 1.0);
-            }
+            Species::Husk => self.husk(c, now),
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), hurt, Pose::Walks);
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), c.hurt < 0.25, Pose::Walks);
             }
-            _ => {
-                self.figure(c.pos, c.ahead, &[
-                    fixed([0.0, 0.8, 0.0], [0.24, 0.28, 0.17], block::WOOD_PLANKS),
-                    fixed([0.0, 0.82, -0.175], [0.09, 0.09, 0.012], GLOW),
-                    fixed([0.0, 1.28, 0.0], [0.22, 0.17, 0.19], METAL),
-                    fixed([-0.09, 1.3, -0.195], [0.045, 0.045, 0.012], GLOW),
-                    fixed([0.09, 1.3, -0.195], [0.045, 0.045, 0.012], GLOW),
-                    fixed([0.0, 1.52, 0.0], [0.02, 0.08, 0.02], DARK),
-                    fixed([0.0, 1.62, 0.0], [0.045, 0.045, 0.045], FLAME),
-                    limb([-0.31, 1.05, 0.0], [0.065, 0.25, 0.07], METAL, b),
-                    limb([0.31, 1.05, 0.0], [0.065, 0.25, 0.07], METAL, a),
-                    limb([-0.12, 0.52, 0.0], [0.08, 0.26, 0.09], DARK, a),
-                    limb([0.12, 0.52, 0.0], [0.08, 0.26, 0.09], DARK, b),
-                ], hurt, 1.0);
-                if let Some((id, _)) = c.load {
-                    let back = Turn::facing(c.ahead).apply([0.0, 0.85, 0.32]);
-                    self.cuboid(add(c.pos, back), &Turn::facing(c.ahead), [0.15; 3], id, 1.0, 0x3F);
-                }
-            }
+            _ => self.helper(c, now),
         }
     }
 
