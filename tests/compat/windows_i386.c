@@ -418,6 +418,7 @@ API u32 BeginPaint(u32, u32 *);
 API int EndPaint(u32, const u32 *);
 API int BringWindowToTop(u32);
 API int SetForegroundWindow(u32);
+API int ShowWindow(u32, int);
 API int GetPhysicallyInstalledSystemMemory(uint64_t *);
 API int ReleaseDC(u32, u32);
 API int GetDeviceCaps(u32, int);
@@ -852,6 +853,18 @@ static int paint_client(u32 h) {
     GdiplusShutdown(token);
     return 1;
 }
+/* A dialog is hidden until WM_INITDIALOG ends, and hidden windows are not painted.
+ * The window host asks for a paint of its own soon after a window is shown. Take
+ * that first, so that paint_test can count. */
+static int show_now(u32 h) {
+    u32 msg[7];
+    if (ShowWindow(h, 5)) return 0;
+    for (int i = 0; i < 30; ++i) {
+        Sleep(10);
+        PeekMessageW(msg, h, 15, 15, 1);
+    }
+    return InvalidateRect(h, 0, 0);
+}
 static int paint_test(u32 h) {
     int empty[4] = {5, 6, 5, 8}, area[4] = {1, 2, 5, 6};
     u32 msg[7];
@@ -921,7 +934,7 @@ static int __stdcall on_dialog(u32 h, u32 msg, u32 wp, u32 lp) {
                 !allow(GetCurrentProcessId()) || !check || !BringWindowToTop(h) || !BringWindowToTop(label) ||
                 BringWindowToTop(0xdeadbeef) || GetLastError() != 1400 ||
                 !SetForegroundWindow(h) || SetForegroundWindow(label) || GetLastError() != 1400 ||
-                !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
+                !show_now(h) || !paint_test(h) || GetWindowLongW(h, 4) != (u32)on_dialog ||
                 SetWindowLongA(h, 8, 567) || GetWindowLongW(h, 8) != 567 || GetWindowLongA(h, -21) ||
                 GetDlgCtrlID(label) != 10 || GetWindowLongW(label, -12) != 10 || GetWindowLongA(label, -8) != h ||
                 (GetWindowLongW(check, -16) & 0x58000000) != 0x50000000 ||
