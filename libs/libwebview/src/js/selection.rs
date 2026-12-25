@@ -1,8 +1,11 @@
 //! Document selection and its single active DOM range. Boundaries in text
 //! nodes use UTF-16 offsets, as do String.prototype.charCodeAt and text editors.
-use super::{element, make_array};
+use super::element;
 use alloc::{string::String, vec::Vec};
 use libjs::{vm::native_fn, JsValue, Vm};
+
+mod ranges;
+pub(super) use ranges::lines;
 
 fn offset(v: Option<&JsValue>) -> usize {
     v.map_or(0, |v| v.to_number() as usize)
@@ -68,47 +71,6 @@ fn selected_text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::String(String::new().into())
 }
 
-fn range_rect(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let (a, x, b, y) = endpoints(&vm.current_this);
-    let text = text_content(vm, &a);
-    let parent = if text.is_some() {
-        vm.get_property_invoking_getter(&a, "parentElement")
-    } else {
-        a.clone()
-    };
-    let get = parent.get_property("getBoundingClientRect");
-    let rect = if get.is_function() {
-        vm.call_value(&get, &[], parent.clone())
-    } else {
-        let r = JsValue::new_object();
-        for key in [
-            "top", "left", "bottom", "right", "x", "y", "height", "width",
-        ] {
-            r.set_property(key.into(), JsValue::Number(0.));
-        }
-        r
-    };
-    if let Some(text) = text.filter(|_| a.strict_eq(&b)) {
-        let prefix = |n| String::from_utf16_lossy(&text.encode_utf16().take(n).collect::<Vec<_>>());
-        let (before, _) = element::measure_element_text(&parent, &prefix(x));
-        let (through, height) = element::measure_element_text(&parent, &prefix(y));
-        let left = rect.get_property("left").to_number() + before;
-        let width = (through - before).max(0.);
-        let top = rect.get_property("top").to_number();
-        for (key, n) in [
-            ("left", left),
-            ("x", left),
-            ("width", width),
-            ("right", left + width),
-            ("height", height),
-            ("bottom", top + height),
-        ] {
-            rect.set_property(key.into(), JsValue::Number(n));
-        }
-    }
-    rect
-}
-
 pub(super) fn create_range(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let r = JsValue::new_object();
     let ctor = vm.get_global("Range");
@@ -123,64 +85,11 @@ pub(super) fn create_range(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 /// The characters between the boundaries (DOM §5.5, stringification).
 fn range_text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let (start, from, end, to) = endpoints(&vm.current_this);
     let mut out = String::new();
-    // Walk the tree below the nearest ancestor that holds both boundaries.
-    let mut ancestors = alloc::vec![end.clone()];
-    while let Some(node) = ancestors.last().cloned() {
-        let parent = element::live_parent(vm, &node);
-        if !parent.is_object() || ancestors.len() > 4096 {
-            break;
-        }
-        ancestors.push(parent);
-    }
-    let mut root = start.clone();
-    while !ancestors.iter().any(|node| node.strict_eq(&root)) {
-        root = element::live_parent(vm, &root);
-        if !root.is_object() {
-            return JsValue::String(out.into());
-        }
-    }
-    let mut active = false;
-    let mut stack: Vec<(JsValue, Vec<JsValue>, usize)> = Vec::new();
-    let mut next = Some(root);
-    loop {
-        if let Some(node) = next.take() {
-            if let Some(text) = text_content(vm, &node) {
-                let first = node.strict_eq(&start);
-                let last = node.strict_eq(&end);
-                active |= first;
-                if active && node.get_property("nodeType").to_number() == 3. {
-                    let units: Vec<u16> = text.encode_utf16().collect();
-                    let hi = if last { to.min(units.len()) } else { units.len() };
-                    let lo = if first { from.min(hi) } else { 0 };
-                    out.push_str(&String::from_utf16_lossy(&units[lo..hi]));
-                }
-                if last {
-                    break;
-                }
-            } else {
-                element::ensure_children(vm, &node);
-                let children = match node.get_property("childNodes") {
-                    JsValue::Array(list) => list.borrow().values_vec(),
-                    _ => Vec::new(),
-                };
-                stack.push((node, children, 0));
-            }
-        }
-        let Some((node, children, index)) = stack.last_mut() else { break };
-        active |= node.strict_eq(&start) && *index == from;
-        if node.strict_eq(&end) && *index == to {
-            break;
-        }
-        match children.get(*index).cloned() {
-            Some(child) => {
-                *index += 1;
-                next = Some(child);
-            }
-            None => {
-                stack.pop();
-            }
+    for part in ranges::parts(vm) {
+        if let ranges::Part::Text(node, lo, hi) = part {
+            let units: Vec<u16> = text_content(vm, &node).unwrap_or_default().encode_utf16().skip(lo).take(hi - lo).collect();
+            out.push_str(&String::from_utf16_lossy(&units));
         }
     }
     JsValue::String(out.into())
@@ -282,18 +191,11 @@ pub(super) fn range_constructor(vm: &Vm) -> JsValue {
     r.set_property("toString".into(), native_fn("toString", range_text));
     r.set_property(
         "getBoundingClientRect".into(),
-        native_fn("getBoundingClientRect", range_rect),
+        native_fn("getBoundingClientRect", ranges::bounding_rect),
     );
     r.set_property(
         "getClientRects".into(),
-        native_fn("getClientRects", |vm, args| {
-            let rect = range_rect(vm, args);
-            if rect.get_property("height").to_number() > 0. {
-                make_array(alloc::vec![rect])
-            } else {
-                make_array(Vec::new())
-            }
-        }),
+        native_fn("getClientRects", ranges::client_rects),
     );
     ctor
 }

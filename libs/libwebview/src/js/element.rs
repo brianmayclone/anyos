@@ -4287,7 +4287,6 @@ pub(super) fn install_node_defaults(obj: &mut JsObject) {
 }
 
 fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let rect = JsValue::new_object();
     let id = this_node_id(vm);
     let (top, left, width, height) = if let Some([x, y, w, h]) = committed_rect(vm, id) {
         // Client coordinates start at the visible part of the page.
@@ -4318,6 +4317,11 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     } else {
         (0.0, 0.0, 0.0, 0.0)
     };
+    rect_object([left, top, width, height])
+}
+
+pub(super) fn rect_object([left, top, width, height]: [f64; 4]) -> JsValue {
+    let rect = JsValue::new_object();
     rect.set_property(String::from("top"), JsValue::Number(top));
     rect.set_property(String::from("left"), JsValue::Number(left));
     rect.set_property(String::from("bottom"), JsValue::Number(top + height));
@@ -4331,6 +4335,10 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn el_get_client_rects(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let rect = el_get_bounding_rect(vm,args);
+    let id = this_node_id(vm);
+    if let Some(lines) = super::selection::lines(vm, id) {
+        return make_array(lines.into_iter().map(rect_object).collect());
+    }
     if rect.get_property("height").to_number() > 0. || rect.get_property("width").to_number() > 0. {
         make_array(alloc::vec![rect])
     } else {

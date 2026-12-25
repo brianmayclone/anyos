@@ -1931,6 +1931,30 @@ pub(super) struct Geometry {
     grid_tracks: BTreeMap<usize, Arc<[Vec<i32>; 2]>>,
     /// How far the contents of the document reach, right and down.
     extent: [i32; 2],
+    /// Lines of texts and other boxes in lines, by node.
+    fragments: Vec<Fragment>,
+}
+
+/// A piece of a node in one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Fragment {
+    id: usize,
+    rect: [i32; 4],
+    fixed: bool,
+    /// Bytes of the text, 0 for other boxes.
+    len: u32,
+    /// The text starts with a space.
+    spaced: bool,
+    font: u32,
+    size: i32,
+    bold: bool,
+    italic: bool,
+}
+
+impl Fragment {
+    fn width_of(&self, text: &str) -> i32 {
+        crate::layout::measure_text(text, self.size, self.font, self.bold, self.italic).0
+    }
 }
 
 impl core::ops::Deref for Geometry {
@@ -1940,14 +1964,19 @@ impl core::ops::Deref for Geometry {
 
 impl Geometry {
     fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], viewport: (i32, i32)) {
-        type Fragments = Vec<(usize, [i32; 4], bool)>;
+        type Fragments = Vec<Fragment>;
         fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry, inline: &mut Fragments) -> (i32, i32) {
             let fixed = fixed || b.is_fixed;
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
             let replaced = matches!(b.box_type, crate::layout::BoxType::Inline | crate::layout::BoxType::InlineBlock);
             if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
-                inline.push((id, [x, y, b.width.max(0), b.height.max(0)], fixed));
+                let text = b.text.as_deref().filter(|_| b.text_node.is_some()).unwrap_or("");
+                inline.push(Fragment {
+                    id, rect: [x, y, b.width.max(0), b.height.max(0)], fixed,
+                    len: text.len() as u32, spaced: text.starts_with([' ', '\t', '\n']),
+                    font: b.custom_font_id, size: b.font_size, bold: b.bold, italic: b.italic,
+                });
             }
             let first = b.node_id
                 .filter(|&id| id < out.rects.len() && out.rects[id].is_none() && !b.effects.is_backdrop);
@@ -1995,7 +2024,8 @@ impl Geometry {
         self.scroll_sizes.clear();
         self.grid_tracks.clear();
         self.fixed.resize(node_count, false);
-        let mut inline = Vec::new();
+        let mut inline = core::mem::take(&mut self.fragments);
+        inline.clear();
         let before = core::mem::replace(&mut self.used, alloc::vec![false; node_count]);
         let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);
         for id in (0..before.len().min(node_count)).filter(|&id| before[id] && !self.used[id]) {
@@ -2004,6 +2034,8 @@ impl Geometry {
             }
         }
         self.join_fragments(dom, &inline);
+        inline.sort_by_key(|fragment| fragment.id);
+        self.fragments = inline;
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
         // The layout starts from the body. The root element contains it.
         if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {
@@ -2074,9 +2106,16 @@ impl Geometry {
 
     /// An inline element has no box of its own. It covers what its text and
     /// its inline descendants cover (CSSOM View, 6: getBoundingClientRect).
-    fn join_fragments(&mut self, dom: &Dom, fragments: &[(usize, [i32; 4], bool)]) {
+    /// The pieces of a node in the order of its text.
+    pub(super) fn fragments(&self, id: usize) -> &[Fragment] {
+        let start = self.fragments.partition_point(|fragment| fragment.id < id);
+        let count = self.fragments[start..].iter().take_while(|fragment| fragment.id == id).count();
+        &self.fragments[start..start + count]
+    }
+
+    fn join_fragments(&mut self, dom: &Dom, fragments: &[Fragment]) {
         let mut joined = alloc::collections::BTreeSet::new();
-        for &(id, [x, y, w, h], fixed) in fragments {
+        for &Fragment { id, rect: [x, y, w, h], fixed, .. } in fragments {
             let mut parent = dom.nodes.get(id).and_then(|node| node.parent);
             while let Some(id) = parent.filter(|&id| id < self.rects.len()) {
                 parent = dom.nodes[id].parent;
