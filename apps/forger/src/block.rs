@@ -366,7 +366,7 @@ pub fn rail(id: u8) -> Option<u8> {
 
 pub fn rail_cell(shape: u8) -> u8 {
     let shape = shape % RAIL_SHAPES;
-    if shape < FIRST_RAILS { RAILS + shape } else { RAMPS + shape - FIRST_RAILS }
+    if shape < FIRST_RAILS { RAILS + shape } else { RAMPS + (shape - FIRST_RAILS) }
 }
 
 pub fn is_vehicle(id: u8) -> bool {

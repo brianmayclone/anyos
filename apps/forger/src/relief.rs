@@ -1,6 +1,6 @@
 //! The shape of the ground. Grown land has slopes instead of steps: where
 //! four columns meet, their heights run together. Whatever people dug or
-//! built keeps its edges. Picture, players and animals share these heights.
+//! built keeps its edges, only sand and gravel lie in soft heaps. Picture, players and animals share these heights.
 
 use crate::block;
 use crate::math::*;
@@ -9,6 +9,11 @@ use crate::world::World;
 /// What feet climb in one step, and how steep ground may be to walk up.
 const STEP: f32 = 0.62;
 const STEEP: f32 = 1.75;
+
+/// What makes soft heaps wherever it comes to lie.
+pub fn pours(id: u8) -> bool {
+    matches!(id, block::SAND | block::GRAVEL)
+}
 
 /// Ground that rounds off in wind and rain.
 fn grown(id: u8) -> bool {
@@ -32,7 +37,9 @@ pub enum Column {
     Cut,
     /// Open ground, and its highest cell.
     Open(i32),
-    /// The same under water.
+    /// A heap of sand, open above.
+    Heap(i32),
+    /// Open ground under water.
     Wet(i32),
     /// Something stands on it, so it stays level.
     Held(i32),
@@ -47,6 +54,7 @@ impl Column {
             return Self::Cut;
         }
         match world.get_block(x, y + 1, z) {
+            block::AIR if world.is_poured(x, z) => Self::Heap(y),
             block::AIR => Self::Open(y),
             block::WATER => Self::Wet(y),
             block::WOOD_LOG => Self::Rooted(y),
@@ -59,7 +67,7 @@ impl Column {
     pub fn cell(self) -> Option<i32> {
         match self {
             Self::Cut => None,
-            Self::Open(y) | Self::Wet(y) | Self::Held(y) | Self::Rooted(y) => Some(y),
+            Self::Open(y) | Self::Heap(y) | Self::Wet(y) | Self::Held(y) | Self::Rooted(y) => Some(y),
         }
     }
 }
@@ -100,8 +108,9 @@ pub struct Slope {
 
 impl Slope {
     /// `None` for ground that is an ordinary block.
-    pub fn new(cell: i32, corners: [Option<f32>; 4]) -> Option<Self> {
+    pub fn new(cell: i32, corners: [Option<Corner>; 4]) -> Option<Self> {
         let own = cell as f32 + 1.0;
+        let corners = corners.map(|c| c.filter(|c| c.low <= cell).map(|c| c.height));
         corners.iter().any(|c| c.is_some_and(|h| (h - own).abs() > 0.001)).then(|| Self { cell, corners: corners.map(|c| c.unwrap_or(own)), shared: corners.map(|c| c.is_some()) })
     }
 
@@ -139,12 +148,61 @@ impl Slope {
     }
 }
 
+/// Where the heights of four columns run together.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Corner {
+    pub height: f32,
+    /// Columns that end below this cell have no part in it: a heap may lie on
+    /// a bridge high above the land.
+    pub low: i32,
+}
+
+/// Lets a heap run out into what lies around it. A floor counts for the height
+/// of the corner, but the heap never sinks below it. `None` at walls and where
+/// it goes down steeply.
+fn spread(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
+    let foot = columns.iter().filter_map(|c| if let Column::Heap(y) = c { Some(*y) } else { None }).min()?;
+    let (mut floor, mut low, mut sum) = (i32::MIN, foot, 0);
+    let mut held = None;
+    for (i, c) in columns.iter().enumerate() {
+        let (x, z) = (x - 1 + i as i32 % 2, z - 1 + i as i32 / 2);
+        let own = match c.cell().filter(|&y| y >= foot - 2) {
+            Some(y) => {
+                low = low.min(y);
+                if let Column::Held(y) = c {
+                    if held.is_some_and(|other| other != *y) {
+                        return None;
+                    }
+                    held = Some(*y);
+                }
+                y
+            }
+            None => {
+                let y = (foot - 1..=foot).rev().find(|&y| world.is_solid(x, y, z))?;
+                if world.is_solid(x, y + 1, z) {
+                    return None;
+                }
+                floor = floor.max(y);
+                y
+            }
+        };
+        sum += own;
+    }
+    let height = held.map_or(sum as f32 * 0.25, |y| y as f32);
+    (height >= floor as f32).then_some(Corner { height: height + 1.0, low })
+}
+
 /// The corner at the low end of cell `x`, `z`, between the four columns there.
-pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
+pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
+    let wet = columns.iter().any(|c| matches!(c, Column::Wet(_)));
+    if !wet && columns.iter().any(|c| matches!(c, Column::Heap(_))) {
+        return spread(world, columns, [x, z]);
+    }
     corner(columns, || {
         let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;
         level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2)
     })
+    .map(|height| Corner { height, low: i32::MIN })
 }
 
 /// Height of sloping ground at a place, `None` where blocks are blocks.

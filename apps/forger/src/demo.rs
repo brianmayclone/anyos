@@ -18,6 +18,10 @@ pub mod diving;
 pub mod rolling;
 #[path = "demo/casting.rs"]
 pub mod casting;
+#[path = "demo/sandbox.rs"]
+pub mod sandbox;
+#[path = "demo/chapel.rs"]
+pub mod chapel;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
 #[path = "demo/hunt.rs"]
@@ -69,6 +73,9 @@ enum Scene {
     /// Work at a laboratory.
     Chemist,
     Mason,
+    Sandbox,
+    /// Nothing happens here.
+    Look,
     /// Top of the slope and the way down.
     Rocks([i32; 3], [i32; 2]),
 }
@@ -292,7 +299,11 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
-            Scene::Rocks(..) => return,
+            Scene::Sandbox if second != self.stage => {
+                self.stage = second;
+                return sandbox::act(s, second);
+            }
+            Scene::Rocks(..) | Scene::Look | Scene::Sandbox => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

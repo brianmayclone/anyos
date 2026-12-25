@@ -87,6 +87,46 @@ fn what_somebody_digs_or_builds_has_edges() {
 }
 
 #[test]
+fn poured_sand_lies_in_a_soft_heap_on_any_floor() {
+    let mut w = wild();
+    let (x, z) = w.start;
+    for (i, k) in (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))) {
+        (150..160).for_each(|y| w.set_block(x + i, y, z + k, if y == 150 { block::BRICK } else { block::AIR }));
+    }
+    let volume = |w: &World| -> f32 {
+        let own = |x, z| Slope::of(w, x, z).map_or(0.0, |s| s.corners.iter().sum::<f32>() * 0.25 - 151.0);
+        (-6..=6).flat_map(|i| (-6..=6).map(move |k| (i, k))).map(|(i, k)| own(x + i, z + k)).sum()
+    };
+    // A single load is a low mound with a small edge, not a cube.
+    w.set_block(x, 151, z, block::SAND);
+    let mound = Slope::of(&w, x, z).unwrap();
+    assert_eq!((mound.cell, mound.corners), (151, [151.25; 4]));
+    assert!(!relief::blocks(&w, x, 151, z) && relief::blocks(&w, x, 150, z) && Slope::of(&w, x + 1, z).is_none());
+    for (i, k) in (-2..=2i32).flat_map(|i| (-2..=2i32).map(move |k| (i, k))) {
+        (0..3 - i.abs().max(k.abs())).for_each(|h| w.set_block(x + i, 151 + h, z + k, block::GRAVEL));
+    }
+    let top = Slope::of(&w, x, z).unwrap();
+    assert_eq!((top.cell, top.shared), (153, [true; 4]));
+    // 35 blocks, less what the foot would spread beyond the last column.
+    assert!((24.0..36.0).contains(&volume(&w)), "{}", volume(&w));
+    // Neighbours meet, the foot ends at the floor.
+    for i in -2..2 {
+        let (a, b) = (Slope::of(&w, x + i, z).unwrap(), Slope::of(&w, x + i + 1, z).unwrap());
+        assert_eq!((a.corners[1], a.corners[3]), (b.corners[0], b.corners[2]));
+    }
+    // At a wall it keeps its height.
+    (151..156).for_each(|y| w.set_block(x + 3, y, z, block::BRICK));
+    assert!(!Slope::of(&w, x + 2, z).is_some_and(|s| s.shared[1] || s.shared[3]));
+    // The same after loading, and nothing is left once it is carried away.
+    let before = w.natural(x, z);
+    w.chunks.clear();
+    w.ensure_chunks_around(x, z, 5);
+    assert_eq!((w.natural(x, z), w.is_poured(x, z)), (before, true));
+    (151..154).for_each(|y| w.set_block(x, y, z, block::AIR));
+    assert!(!w.is_poured(x, z));
+}
+
+#[test]
 fn feet_go_up_and_down_but_not_through() {
     let w = wild();
     let (mut walked, mut walls) = (0, 0);

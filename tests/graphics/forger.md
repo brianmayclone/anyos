@@ -366,6 +366,11 @@ is hard, `--rolling` lets stones loose above a steep slope. Both were watched in
 anyOS over VirGL, the concrete scene also without a 3D card. Mixing and pouring by
 hand and guests in a shared game are not checked yet.
 
+`forger_physics` pours heaps of sand and gravel and opens a bin, `forger_relief`
+checks their shape on land, floors and bridges. `--sandbox` shows both, `--chapel
+--hour=8:20` a hall with the morning sun behind coloured windows. Coloured light
+needs a graphics card.
+
 The texture atlas has 16 by 8 places, the fine one for graphics cards 16 by 5.
 
 ## Start

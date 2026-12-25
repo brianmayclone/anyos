@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use super::flow::Flow;
 use super::structure::Group;
+use super::heap::{self, Heaps};
 use super::{structure, Cell};
 use crate::relief;
 use crate::block;
@@ -16,6 +17,8 @@ const GRAVITY: f32 = 24.0;
 const LOOSE: usize = 320;
 /// Layers that break when a large body lands. The rest falls on.
 const CRUSHED: i32 = 3;
+/// Speed at which a grain leaves the edge of a heap.
+const SLIP: f32 = 1.8;
 const CHIPS: usize = 600;
 /// How deep things press into grown ground before it holds them.
 const SINK: f32 = 0.3;
@@ -47,6 +50,8 @@ pub struct Cube {
     pub half: f32,
     pub age: f32,
     resting: f32,
+    /// How often it slipped off an edge.
+    slips: u8,
 }
 
 /// Blocks that still hold together while they fall.
@@ -83,12 +88,13 @@ pub struct Bodies {
     pub bursts: Vec<(u8, V3, usize)>,
     /// The same for the ears of the player.
     pub heard: Vec<(u8, V3, usize)>,
+    heaps: Heaps,
     next: u32,
 }
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), heaps: Heaps::default(), next: 1 }
     }
 
     /// A number for a new body.
@@ -104,7 +110,7 @@ impl Bodies {
     fn cube(&mut self, kind: Kind, id: u8, pos: V3, vel: V3, half: f32) {
         let spin = self.random.vector(if kind == Kind::Loose { 4.0 } else { 7.0 });
         self.next += 1;
-        self.cubes.push(Cube { key: self.next, kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0 });
+        self.cubes.push(Cube { key: self.next, kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0, slips: 0 });
     }
 
     /// Hurl a loose block away.
@@ -160,6 +166,7 @@ impl Bodies {
     /// Check what the empty or new cells in `starts` leave without hold, take
     /// it out of the world and let it fall. Trees fall towards `away`.
     pub fn collapse(&mut self, world: &mut World, flow: &mut Flow, starts: &[Cell], away: V3) {
+        starts.iter().for_each(|&c| self.heaps.stir(c));
         for parts in structure::falling(world, starts) {
             for &([x, y, z], _) in &parts {
                 world.set_block(x, y, z, block::AIR);
@@ -208,6 +215,7 @@ impl Bodies {
     }
 
     pub fn step(&mut self, world: &mut World, flow: &mut Flow, dt: f32) {
+        self.crumble(world, flow);
         let mut i = 0;
         while i < self.bodies.len() {
             if self.bodies[i].craft.is_none() && self.bodies[i].fall(world, dt) {
@@ -225,11 +233,14 @@ impl Bodies {
                 self.impacts.push(Impact { pos: cube.pos, speed: hit, id: cube.id });
                 self.chips(cube.id, cube.pos, 3, 2.0);
             }
+            // Sand that came to rest on the edge of a heap slips on.
+            let slips = cube.kind == Kind::Loose && cube.resting > 0.08 && cube.slip(world);
             let over = match cube.kind {
                 Kind::Chip => cube.age > 0.9 + (cube.half * 9.0),
                 Kind::Item => cube.age > ITEM_LIFE || cube.pos[1] < -8.0,
+                Kind::Loose if slips => false,
                 Kind::Loose if cube.resting > 0.25 || cube.age > 20.0 => {
-                    settle(world, flow, cell(cube.pos), cube.id, true);
+                    self.rest(world, flow, cell(cube.pos), cube.id, true);
                     true
                 }
                 Kind::Loose => cube.pos[1] < -8.0,
@@ -239,6 +250,28 @@ impl Bodies {
                 self.cubes.swap_remove(i);
             } else {
                 i += 1;
+            }
+        }
+    }
+
+    /// Grains on the steep sides of heaps let go.
+    fn crumble(&mut self, world: &mut World, flow: &mut Flow) {
+        let room = LOOSE.saturating_sub(self.count(Kind::Loose));
+        for (c, id, side) in self.heaps.slipping(world, room) {
+            world.set_block(c[0], c[1], c[2], block::AIR);
+            flow.wake(c);
+            self.heaps.stir(c);
+            let aside = side.map(|v| v as f32);
+            self.cube(Kind::Loose, id, super::centre(c), add(scale(aside, SLIP), [0.0, 1.2, 0.0]), 0.48);
+            self.chips(id, add(super::centre(c), scale(aside, 0.5)), 2, 1.0);
+        }
+    }
+
+    /// A block becomes part of the world again.
+    fn rest(&mut self, world: &mut World, flow: &mut Flow, at: Cell, id: u8, slide: bool) {
+        if let Some(place) = settle(world, flow, at, id, slide) {
+            if heap::slides(id) {
+                self.heaps.stir(place);
             }
         }
     }
@@ -270,7 +303,7 @@ impl Bodies {
             } else if block::is_slim(id) {
                 self.drop_item(id, pos);
             } else if whole {
-                settle(world, flow, cell(pos), id, !whole);
+                self.rest(world, flow, cell(pos), id, false);
             } else if block::is_glass(id) {
                 self.chips(id, pos, 6, 4.0);
             } else if heavy > 0 {
@@ -282,7 +315,7 @@ impl Bodies {
                     self.chips(id, pos, 3, 3.0);
                 }
             } else {
-                settle(world, flow, cell(pos), id, !whole);
+                self.rest(world, flow, cell(pos), id, !whole);
             }
         }
     }
@@ -371,8 +404,14 @@ fn solid(world: &World, p: V3) -> bool {
 }
 
 /// Put a block back into the world, on top of what is there.
-fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, slide: bool) {
-    let mut y = y.max(1);
+/// The first free cell from here up, as far as that makes sense.
+fn raised(world: &World, [x, y, z]: Cell) -> i32 {
+    (y..y + 12).find(|&y| world.can_place(x, y, z)).unwrap_or(y)
+}
+
+fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, slide: bool) -> Option<Cell> {
+    // On soft ground the middle of a block is still within the cell below it.
+    let mut y = raised(world, [x, y.max(1), z]);
     // Down, and over the edge of a heap that is steeper than a stair.
     for turn in 0..64 {
         if y > 1 && world.can_place(x, y - 1, z) {
@@ -382,27 +421,24 @@ fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, s
         if !slide {
             break;
         }
-        let lower = (0..4).map(|i| super::SIDES[2 + (i + turn) % 4]).find(|side| {
-            let (x, z) = (x + side[0], z + side[2]);
-            (0..3).all(|down| world.can_place(x, y - down, z))
-        });
-        let Some(side) = lower else { break };
+        let Some(side) = heap::way(world, [x, y, z], id, turn) else { break };
         (x, z) = (x + side[0], z + side[2]);
     }
     for y in y..y + 12 {
         if world.can_place(x, y, z) || block::is_slim(world.get_block(x, y, z)) {
             world.set_block(x, y, z, id);
             flow.wake([x, y + 1, z]);
-            return;
+            return Some([x, y, z]);
         }
     }
+    None
 }
 
 impl Cube {
     /// One that only follows what a server tells.
     pub fn shown(key: u32, kind: Kind, id: u8, pos: V3) -> Self {
         let half = if kind == Kind::Item { 0.14 } else { 0.48 };
-        Self { key, kind, id, pos, vel: [0.0; 3], turn: Turn::NONE, spin: [0.0; 3], half, age: 1.0, resting: 0.0 }
+        Self { key, kind, id, pos, vel: [0.0; 3], turn: Turn::NONE, spin: [0.0; 3], half, age: 1.0, resting: 0.0, slips: 0 }
     }
 
     fn touches(&self, world: &World, pos: V3) -> bool {
@@ -440,7 +476,7 @@ impl Cube {
         self.vel = add(self.vel, scale(n, towards * bounce));
         // Loose earth grips the ground, a stone rolls once it is steep enough.
         // Once it moves, it takes a while to stop on a level place.
-        let (grip, brake) = if structure::granular(self.id) || self.kind == Kind::Item { (0.62, 0.4) } else { (0.27, 0.14) };
+        let (grip, brake) = if structure::granular(self.id) || self.kind == Kind::Item { (0.62, 0.8) } else { (0.27, 0.14) };
         let rolls = sqrt(n[0] * n[0] + n[2] * n[2]) > grip * n[1];
         // What gravity adds along the ground in a step. Turning takes up a
         // third of it, a grip all of it and speed besides.
@@ -451,6 +487,20 @@ impl Cube {
             self.vel = scale(self.vel, 1.0 - (GRAVITY * brake * dt / speed.max(0.001)).min(1.0));
         }
         Some(towards)
+    }
+
+    /// Off the edge of a heap that is too steep here.
+    fn slip(&mut self, world: &World) -> bool {
+        if !heap::slides(self.id) || self.slips >= 3 {
+            return false;
+        }
+        let [x, y, z] = cell(self.pos);
+        let from = [x, raised(world, [x, y, z]), z];
+        let Some(side) = heap::way(world, from, self.id, self.key as usize) else { return false };
+        self.vel = [side[0] as f32 * SLIP, 1.6, side[2] as f32 * SLIP];
+        self.resting = 0.0;
+        self.slips += 1;
+        true
     }
 
     /// Move on by a step. Returns the speed of a hit.

@@ -2,7 +2,7 @@
 
 use super::{block, push_vertex, textures, MaskCell, Vec, World, FACE_DIRS, FACE_LIGHT, FACE_NORMALS};
 use crate::math::normalize;
-use crate::relief::{meet, Column, Slope};
+use crate::relief::{meet, Column, Corner, Slope};
 
 /// Tells the shader to lay the tile over the land, not over the face. The
 /// number of the tile next to it and its share follow in steps of `TILE`, all
@@ -21,7 +21,7 @@ pub(super) struct Ground {
     from: [i32; 2],
     columns: Vec<Column>,
     /// Points between the columns, 17 in a row.
-    corners: Vec<(Option<f32>, [f32; 3])>,
+    corners: Vec<(Option<Corner>, [f32; 3])>,
     /// Slopes, and level columns where one material runs into another.
     slopes: Vec<Option<Slope>>,
     /// Tiles of the columns from above, zero if somebody changed them.
@@ -45,7 +45,8 @@ impl Ground {
                 let (x, z) = (i % 17, i / 17);
                 let four = [0, 1, WIDE, WIDE + 1].map(|k| columns[z * WIDE + x + k]);
                 let height = meet(world, four, [from[0] + x as i32, from[1] + z as i32]);
-                let normal = match (height, four.map(|c| c.cell().unwrap_or(0) as f32)) {
+                // A floor below a heap counts as far down as the heap touches it.
+                let normal = match (height, four.map(|c| c.cell().unwrap_or(0).max(height.map_or(0, |h: Corner| h.low.max(0) - 1)) as f32)) {
                     (Some(_), [a, b, c, d]) => normalize([(a + c - b - d) * 0.5, 1.0, (a + b - c - d) * 0.5]),
                     _ => [0.0, 1.0, 0.0],
                 };
@@ -63,7 +64,7 @@ impl Ground {
                 let (x, z) = (i % 16, i / 16);
                 let own = columns[(z + 1) * WIDE + x + 1].cell()?;
                 let ends = [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0);
-                let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some()) };
+                let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.low <= own)) };
                 Slope::new(own, ends).or_else(|| beside(&tiles, x, z).map(|_| level()))
             })
             .collect();
@@ -158,7 +159,9 @@ impl Ground {
         if cave && y as f32 + 1.0 <= slope.corners[left].min(slope.corners[right]) {
             return false;
         }
-        if !cave && slope.shared[left] && slope.shared[right] {
+        // Beside a floor the foot of a heap has a low edge.
+        let floor = self.columns[beside].cell().is_none_or(|other| other < y - 2);
+        if !cave && !floor && slope.shared[left] && slope.shared[right] {
             return true;
         }
         let (low, light) = (y as f32, FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 });

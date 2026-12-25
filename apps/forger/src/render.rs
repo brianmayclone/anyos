@@ -70,6 +70,8 @@ mod phases;
 mod shade;
 #[path = "render/shaders.rs"]
 mod shaders;
+#[path = "render/tint.rs"]
+mod tint;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
 #[path = "render/smoke.rs"]
@@ -170,6 +172,7 @@ pub struct Renderer {
     pub u_block_sun_dir: i32,
     pub u_light_mvp: i32,
     pub u_shadow_map: i32,
+    u_tint: i32,
     pub u_shadow_texel_size: i32,
     pub u_shadow_strength: i32,
     pub a_position: i32,
@@ -212,6 +215,8 @@ pub struct Renderer {
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
     shade: shade::Shade,
+    /// Colours that glass gives the sunlight.
+    tint: Option<tint::Tint>,
 }
 
 struct SunState {
@@ -510,6 +515,8 @@ impl Renderer {
         let u_block_sun_dir = gl::get_uniform_location(block_program, "uSunDir");
         let u_light_mvp = gl::get_uniform_location(block_program, "uLightMVP");
         let u_shadow_map = gl::get_uniform_location(block_program, "uShadowMap");
+        let u_tint = gl::get_uniform_location(block_program, "uTint");
+        let tint = if post.is_some() { tint::Tint::new() } else { None };
         let u_shadow_texel_size = gl::get_uniform_location(block_program, "uShadowTexelSize");
         let u_shadow_strength = gl::get_uniform_location(block_program, "uShadowStrength");
 
@@ -584,6 +591,7 @@ impl Renderer {
             u_block_sun_dir,
             u_light_mvp,
             u_shadow_map,
+            u_tint,
             u_shadow_texel_size,
             u_shadow_strength,
             a_position,
@@ -622,6 +630,7 @@ impl Renderer {
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
             shade: shade::Shade::default(),
+            tint,
             movers: Default::default(),
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
         }
@@ -772,6 +781,14 @@ impl Renderer {
                     }
                     let cost = anyos_std::sys::uptime_ms().wrapping_sub(begin);
                     self.shade.drew(now, cost, shadow_target, shadow_radius, light_mvp);
+                    if let Some(tint) = &mut self.tint {
+                        let panes: alloc::vec::Vec<_> = self.chunk_vbos.values()
+                            .map(|chunk| (chunk.vbo, chunk.ranges.draw(&light_mvp, Kind::Glass, false)))
+                            .filter(|(_, (_, count))| *count > 0)
+                            .map(|(vbo, (first, count))| (vbo, first as usize, count as usize))
+                            .collect();
+                        tint.draw(&light_mvp, &panes, (FLOATS_PER_VERTEX * 4) as i32);
+                    }
                 }
             }
         }
@@ -973,6 +990,12 @@ impl Renderer {
             },
         );
         gl::uniform1i(self.u_shadow_map, gl::shadow_get_unit() as i32);
+        if self.tint.is_some() {
+            let tint = self.tint.as_ref().filter(|_| shadows_ready).and_then(tint::Tint::texture);
+            gl::active_texture(gl::GL_TEXTURE0 + tint::UNIT);
+            gl::bind_texture(gl::GL_TEXTURE_2D, tint.unwrap_or(self.white));
+            gl::uniform1i(self.u_tint, tint::UNIT as i32);
+        }
         gl::active_texture(gl::GL_TEXTURE0);
 
         let stride = (FLOATS_PER_VERTEX * 4) as i32;

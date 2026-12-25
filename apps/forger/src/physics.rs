@@ -11,6 +11,8 @@ pub mod cave;
 pub mod craft;
 #[path = "physics/flow.rs"]
 pub mod flow;
+#[path = "physics/heap.rs"]
+pub mod heap;
 #[path = "physics/rail.rs"]
 pub mod rail;
 #[path = "physics/train.rs"]

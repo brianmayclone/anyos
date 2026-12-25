@@ -92,6 +92,7 @@ uniform sampler2D uTexture;
 uniform sampler2D uNormalMap;
 uniform sampler2D uVariation;
 uniform sampler2D uShadowMap;
+uniform sampler2D uTint;
 uniform vec2 uShadowTexelSize;
 uniform float uShadowStrength;
 uniform vec3 uEye;
@@ -187,6 +188,7 @@ void main() {
     // Leaves and grass let light through from behind.
     float through = max(vSurface.y, 0.0) * (0.22 + 0.4 * max(-facing, 0.0));
     float lit = 1.0;
+    vec3 sun = uSunLight;
     if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
         vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
         float depth = vShadow.z - uShadowTexelSize.x * 1.1 / max(abs(facing), 0.24);
@@ -202,7 +204,10 @@ void main() {
     shadow_tap!("-0.32", "1.10"), shadow_tap!("-1.12", "0.42"),
     shadow_tap!("-0.98", "-0.86"), shadow_tap!("-0.14", "-1.42"),
     shadow_tap!("1.02", "-1.08"), shadow_tap!("1.52", "0.30"),
-    "        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
+    "        // Coloured glass between here and the sun.
+        vec4 pane = texture2D(uTint, vShadow.xy + tap * uShadowTexelSize * 0.5);
+        sun *= vShadow.z > pane.a + 0.0015 ? pane.rgb : vec3(1.0);
+        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
         lit = mix(lit, 1.0, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
     }
     vec3 beam;
@@ -218,12 +223,12 @@ void main() {
     vec3 halfway = normalize(uSunDir - ray);
     float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (1.0 + wet * 3.0);
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
-    vec3 light = sky + uSunLight * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
+    vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
     // A wet floor mirrors a little of the sky.
     float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + uSunLight * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
+    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
 
     // Polished things have a negative value here: lacquer up to a half, then
     // bare metal. They mirror sky, horizon and ground.
@@ -250,6 +255,30 @@ void main() {
 }
 "
 );
+
+/// Coloured glass as the sun sees it, for the light behind it.
+pub const VS_TINT: &str = "attribute vec3 aPosition;
+attribute vec3 aNormal;
+uniform mat4 uLightMVP;
+uniform vec3 uShift;
+varying vec4 vPane;
+void main() {
+    vec4 place = uLightMVP * vec4(aPosition, 1.0);
+    vPane = vec4(aNormal, place.z * 0.5 + 0.5);
+    gl_Position = place + vec4(uShift, 0.0);
+}
+";
+
+/// The kind of glass is the length of the normal, as in the glass pass.
+/// Clear glass leaves the light as it is.
+pub const FS_TINT: &str = "varying vec4 vPane;
+void main() {
+    float kind = length(vPane.xyz);
+    vec3 dye = mix(vec3(0.92, 0.045, 0.04), vec3(0.06, 0.52, 0.11), clamp((kind - 2.4) * 5.0, 0.0, 1.0));
+    dye = mix(dye, vec3(0.98, 0.40, 0.035), clamp((kind - 3.4) * 5.0, 0.0, 1.0));
+    gl_FragColor = vec4(mix(vec3(1.0), dye, clamp((kind - 1.4) * 5.0, 0.0, 1.0)), vPane.w);
+}
+";
 
 /// Turn the last line of the sky and water shaders into linear light.
 pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";

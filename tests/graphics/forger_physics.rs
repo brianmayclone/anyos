@@ -141,6 +141,56 @@ fn a_felled_tree_tips_over_and_leaves_wood() {
     assert!(got > 0);
 }
 
+/// Nowhere it is steeper than a block per block, and nothing hangs.
+fn heap_is_flat(w: &World, id: u8) {
+    for (&(x, y, z), _) in w.modifications.iter().filter(|(_, &other)| other == id) {
+        assert!(w.get_block(x, y - 1, z) != block::AIR, "hangs at {x} {y} {z}");
+        if w.get_block(x, y + 1, z) == block::AIR {
+            assert!(physics::heap::way(w, [x, y, z], id, 0).is_none(), "too steep at {x} {y} {z}");
+        }
+    }
+}
+
+#[test]
+fn sand_makes_a_heap_and_flows_when_its_wall_goes() {
+    for id in [block::SAND, block::GRAVEL] {
+        let mut w = land();
+        table(&mut w);
+        let mut b = Bodies::new(3);
+        for i in 0..40 {
+            let y = (151..170).find(|&y| w.get_block(0, y, 0) == block::AIR).unwrap() + 3;
+            w.set_block(0, y, 0, id);
+            b.collapse(&mut w, &mut Flow::default(), &[[0, y, 0]], [1.0, 0.0, 0.0]);
+            run(&mut w, &mut b, if i == 39 { 12.0 } else { 1.0 });
+        }
+        assert!(b.cubes.iter().all(|c| c.kind != Kind::Loose));
+        assert_eq!(count(&w, id), 40);
+        heap_is_flat(&w, id);
+        let high = w.modifications.iter().filter(|(_, &other)| other == id).map(|(c, _)| c.1).max().unwrap() - 150;
+        assert!((3..=5).contains(&high), "{high} high");
+    }
+    // A bin of stone holds it, until a side is taken away.
+    let mut w = land();
+    table(&mut w);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for y in 151..=154 {
+            w.set_block(x, y, z, if (x, z) == (0, 0) { block::SAND } else { block::STONE });
+        }
+    }
+    let mut b = Bodies::new(3);
+    b.collapse(&mut w, &mut Flow::default(), &[[0, 154, 0]], [1.0, 0.0, 0.0]);
+    run(&mut w, &mut b, 2.0);
+    assert_eq!(w.get_block(0, 154, 0), block::SAND);
+    for y in 151..=154 {
+        w.set_block(1, y, 0, block::AIR);
+        b.collapse(&mut w, &mut Flow::default(), &[[1, y, 0]], [1.0, 0.0, 0.0]);
+    }
+    run(&mut w, &mut b, 12.0);
+    assert_eq!(w.get_block(0, 154, 0), block::AIR);
+    assert_eq!(count(&w, block::SAND), 4);
+    heap_is_flat(&w, block::SAND);
+}
+
 #[test]
 fn sand_pours_and_the_ground_stays() {
     let mut w = land();
@@ -151,9 +201,9 @@ fn sand_pours_and_the_ground_stays() {
     let mut b = Bodies::new(1);
     w.set_block(3, 152, 3, block::AIR);
     b.collapse(&mut w, &mut Flow::default(), &[[3, 152, 3]], [1.0, 0.0, 0.0]);
-    run(&mut w, &mut b, 3.0);
-    assert_eq!((151..=157).map(|y| w.get_block(3, y, 3)).collect::<Vec<_>>(),
-        [block::STONE, block::SAND, block::SAND, block::SAND, block::SAND, block::AIR, block::AIR]);
+    run(&mut w, &mut b, 12.0);
+    assert_eq!(count(&w, block::SAND), 4, "no grain is lost");
+    heap_is_flat(&w, block::SAND);
     // Digging into a hillside of the world never brings it down.
     let ground = world::terrain_height(5, 5, w.seed);
     w.set_block(5, ground - 3, 5, block::AIR);

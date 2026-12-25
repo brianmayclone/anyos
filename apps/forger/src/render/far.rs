@@ -222,7 +222,10 @@ fn tile(map: &Map, world: &World, x0: i32, z0: i32) -> Vec<f32> {
 /// Villages, towers and temples whose middle is on the tile.
 fn buildings(map: &Map, x0: i32, z0: i32, out: &mut Vec<f32>) {
     let mut seen: Vec<[i32; 3]> = Vec::new();
-    let mut shapes = map.railways(x0, z0, TILE);
+    // How much smaller than the real one a thing is drawn. Where both are to
+    // be seen, the blocks cover it.
+    const INSET: [f32; 2] = [0.45, 0.6];
+    let mut shapes: Vec<_> = map.railways(x0, z0, TILE).into_iter().map(|s| (s, false)).collect();
     for (x, z) in [(0, 0), (TILE - 1, 0), (0, TILE - 1), (TILE - 1, TILE - 1)] {
         let Some(site) = map.near(x0 + x, z0 + z) else { continue };
         let [x, _, z] = site.pos;
@@ -230,10 +233,10 @@ fn buildings(map: &Map, x0: i32, z0: i32, out: &mut Vec<f32>) {
             continue;
         }
         seen.push(site.pos);
-        shapes.extend(land::shapes(&site));
+        shapes.extend(land::shapes(&site).into_iter().map(|s| (s, true)));
     }
     {
-        for shape in shapes {
+        for (shape, house) in shapes {
             let tint = match shape.stuff {
                 block::WOOD_PLANKS => [0.40, 0.25, 0.09],
                 block::BRICK => [0.33, 0.09, 0.05],
@@ -245,7 +248,9 @@ fn buildings(map: &Map, x0: i32, z0: i32, out: &mut Vec<f32>) {
             let corner = |k: usize, up: usize| {
                 let half = [shape.below, shape.above][up];
                 let (sx, sz) = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)][k % 4];
-                [shape.middle[0] + sx * half[0], shape.height[up], shape.middle[1] + sz * half[1]]
+                let less = |v: f32| if house { (v - INSET[0]).max(v * 0.5) } else { v };
+                let lower = if house && up == 1 { INSET[1] } else { 0.0 };
+                [shape.middle[0] + sx * less(half[0]), shape.height[up] - lower, shape.middle[1] + sz * less(half[1])]
             };
             let mut face = |four: [[f32; 3]; 4]| {
                 let n = normalize(cross(sub(four[2], four[0]), sub(four[1], four[3])));

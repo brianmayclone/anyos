@@ -84,6 +84,8 @@ pub struct Chunk {
     pub max_y: usize,
     /// Highest cell of grown ground per column, as the land was made.
     natural: [u8; 256],
+    /// Highest cell of sand that somebody or gravity moved, zero for none.
+    poured: [u8; 256],
 }
 
 impl Chunk {
@@ -93,6 +95,7 @@ impl Chunk {
             dirty: true,
             max_y: 0,
             natural: [0; 256],
+            poured: [0; 256],
         }
     }
 
@@ -111,6 +114,19 @@ impl Chunk {
                 self.natural[i] = BUILT;
             }
         }
+    }
+
+    /// Look for loose sand on top of a column that has changed.
+    fn heap(&mut self, x: usize, z: usize) {
+        let i = z * 16 + x;
+        let natural = self.natural[i] as usize;
+        let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
+        let lowest = if intact { natural + 1 } else { 1 };
+        let open = |id| matches!(id, block::AIR | block::WATER) || block::is_slim(id);
+        self.poured[i] = (lowest..=self.max_y.min(CHUNK_Y - 2))
+            .rev()
+            .find(|&y| crate::relief::pours(self.get(x, y, z)) && open(self.get(x, y + 1, z)))
+            .map_or(0, |y| y as u8);
     }
 
     fn surface(&self, i: usize) -> u8 {
@@ -207,10 +223,16 @@ impl World {
         }
     }
 
-    /// Highest cell of grown ground in a column, as the land was made. Zero
-    /// below buildings and outside of the chunks.
+    /// Highest cell of soft ground in a column: a heap of sand, or the ground as
+    /// the land was made. Zero below buildings and outside of the chunks.
     pub fn natural(&self, x: i32, z: i32) -> i32 {
-        self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| c.natural[local_coord(z) * 16 + local_coord(x)] as i32)
+        let i = local_coord(z) * 16 + local_coord(x);
+        self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| if c.poured[i] > 0 { c.poured[i] } else { c.natural[i] } as i32)
+    }
+
+    /// Whether the top of a column is a heap of sand or the like.
+    pub fn is_poured(&self, x: i32, z: i32) -> bool {
+        self.chunks.get(&(chunk_coord(x), chunk_coord(z))).is_some_and(|c| c.poured[local_coord(z) * 16 + local_coord(x)] > 0)
     }
 
     /// Highest cell of a column that is not empty, zero outside the chunks.
@@ -296,6 +318,7 @@ impl World {
         let cz = chunk_coord(z);
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
             chunk.set(local_coord(x), y as usize, local_coord(z), id);
+            chunk.heap(local_coord(x), local_coord(z));
             chunk.dirty = true;
         }
         self.modifications.insert((x, y, z), id);
@@ -610,6 +633,7 @@ impl World {
             let x1 = x0 + 15;
             let z1 = z0 + 15;
             let region = (x0, 0, i32::MIN)..=(x1, CHUNK_Y as i32, i32::MAX);
+            let mut touched = [false; 256];
             for (&(mx, my, mz), &block_id) in self.modifications.range(region) {
                 if mz < z0 || mz > z1 {
                     continue;
@@ -618,7 +642,9 @@ impl World {
                     continue;
                 }
                 chunk.set(local_coord(mx), my as usize, local_coord(mz), block_id);
+                touched[local_coord(mz) * 16 + local_coord(mx)] = true;
             }
+            (0..256).filter(|&i| touched[i]).for_each(|i| chunk.heap(i % 16, i / 16));
         }
     }
 

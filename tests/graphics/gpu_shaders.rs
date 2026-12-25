@@ -134,6 +134,7 @@ fn rich_programs_translate_and_fit_one_submission() {
     assert!(water.contains(rich::WATER_LINEAR) && plain.contains(rich::WATER_LINEAR));
     for (name, vs, fs) in [
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
+        ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),
         ("reflection", forger::VS_WATER, &water),
         ("water", forger::VS_WATER, &plain),

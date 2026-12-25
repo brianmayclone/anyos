@@ -44,16 +44,16 @@ impl Pass {
 }
 
 #[derive(Default)]
-struct Target {
-    framebuffer: u32,
-    color: u32,
+pub struct Target {
+    pub framebuffer: u32,
+    pub color: u32,
     depth: u32,
     width: u32,
     height: u32,
 }
 
 impl Target {
-    fn new(width: u32, height: u32, hdr: bool, with_depth: bool) -> Self {
+    pub fn new(width: u32, height: u32, hdr: bool, with_depth: bool) -> Self {
         let mut ids = [0; 2];
         gl::gen_textures(if with_depth { 2 } else { 1 }, &mut ids);
         let mut framebuffer = [0];
@@ -83,12 +83,12 @@ impl Target {
         Self { framebuffer: framebuffer[0], color: ids[0], depth: ids[1], width, height }
     }
 
-    fn complete(&self) -> bool {
+    pub fn complete(&self) -> bool {
         gl::bind_framebuffer(gl::GL_FRAMEBUFFER, self.framebuffer);
         gl::check_framebuffer_status(gl::GL_FRAMEBUFFER) == gl::GL_FRAMEBUFFER_COMPLETE
     }
 
-    fn release(&self) {
+    pub fn release(&self) {
         gl::delete_framebuffers(1, &[self.framebuffer]);
         gl::delete_textures(&[self.color, self.depth][..if self.depth != 0 { 2 } else { 1 }]);
     }
