@@ -6228,6 +6228,17 @@ impl WebView {
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
     ) {
+        self.lay_out_with_cached_styles(d, incremental_mutations);
+        if self.containers_differ(0) {
+            self.do_layout_and_render(d, None);
+        }
+    }
+
+    fn lay_out_with_cached_styles(
+        &mut self,
+        d: &dom::Dom,
+        incremental_mutations: Option<&[js::DomMutation]>,
+    ) {
         WEB_FONT_MAP.replace(Some(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
@@ -6707,6 +6718,27 @@ impl WebView {
         self.layout_document(d, incremental_mutations, true);
     }
 
+    fn layout_document(
+        &mut self,
+        d: &dom::Dom,
+        incremental_mutations: Option<&[js::DomMutation]>,
+        paint: bool,
+    ) {
+        let shown = self.layout_root.is_some();
+        let dom_only_first_render = self.dom_only_initial_render_pending
+            && self.layout_root.is_none()
+            && self.total_height_val == 0;
+        // Rules can depend on sizes that only the layout tells. Each round
+        // can change the sizes of containers inside others.
+        let mut mutations = incremental_mutations;
+        for round in 0..4 {
+            if self.layout_round(d, mutations, paint, round, shown, dom_only_first_render) {
+                break;
+            }
+            mutations = None;
+        }
+    }
+
     /// Width of a page scrollbar where this view has any.
     fn gutter(&self) -> i32 {
         if (!self.headless || self.scroll_gutter) && self.viewport_height > 4 { scroll_metrics::BAR_EXTENT as i32 } else { 0 }
@@ -6759,12 +6791,22 @@ impl WebView {
         root
     }
 
-    fn layout_document(
+    /// Whether the styles of this layout went by wrong sizes of containers.
+    fn containers_differ(&mut self, round: u32) -> bool {
+        let Some(root) = &self.layout_root else { return false };
+        self.style_reuse.measure_containers(root) && round < 3
+    }
+
+    /// Returns false if the styles have to be computed again.
+    fn layout_round(
         &mut self,
         d: &dom::Dom,
         incremental_mutations: Option<&[js::DomMutation]>,
         paint: bool,
-    ) {
+        round: u32,
+        had_existing_layout: bool,
+        dom_only_first_render: bool,
+    ) -> bool {
         WEB_FONT_MAP.replace(Some(ActiveFonts {
             page: self.web_fonts.clone(),
             system: self.system_fonts.clone(),
@@ -6773,15 +6815,11 @@ impl WebView {
             "[webview] do_layout_and_render: {} DOM nodes",
             d.nodes.len()
         );
-        let dom_only_first_render = self.dom_only_initial_render_pending
-            && self.layout_root.is_none()
-            && self.total_height_val == 0;
         // Re-layouts of an already-shown document (progressive budget
         // upgrades, JS mutations, animations) must render around the user's
         // current scroll position. Rendering at 0 left the visible region
         // without any tiles — the whole viewport flashed white until the
         // scroll path slowly re-rasterized it.
-        let had_existing_layout = self.layout_root.is_some();
         self.ensure_initial_progressive_budget(d);
 
         // ── Stylesheet pipeline — parse once, reuse on every relayout ────────────
@@ -6889,8 +6927,10 @@ impl WebView {
         // Register new @keyframe animations for nodes that request them.
         self.js_runtime.start_animations(d, &styles);
 
-        // Detect CSS property changes and start transitions.
+        // Detect CSS property changes and start transitions. Later rounds only
+        // correct what was never seen.
         match self.style_reuse.last_pass() {
+            _ if round > 0 => {}
             (_, Some(replaced)) if style_budget.is_none() => {
                 shown.start_transitions(&mut self.js_runtime, d, Some(replaced), &styles, &styles)
             }
@@ -6935,7 +6975,7 @@ impl WebView {
                             "[webview] incremental relayout reused subtree {}",
                             target_node
                         );
-                        return;
+                        return !self.containers_differ(round);
                     }
                 } else if self.apply_incremental_relayout_plan(d, &styles, &pseudo_styles, &plan) {
                     debug_surf!(
@@ -6944,7 +6984,7 @@ impl WebView {
                         plan.target_nodes.len(),
                         plan.rebuild_parent_children
                     );
-                    return;
+                    return !self.containers_differ(round);
                 }
             }
         }
@@ -6977,6 +7017,9 @@ impl WebView {
             d, &styles, &mut pseudo_styles, layout_budget, style_budget,
         );
         self.layout_reuse = pseudo_styles.reuse.take();
+        if style_budget.is_none() && self.style_reuse.measure_containers(&root) && round < 3 {
+            return false;
+        }
         // Apply JS scroll offsets (element.scrollTop/scrollLeft) to layout boxes.
         if !self.scroll_offsets.is_empty() {
             Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, &mut root);
@@ -7023,7 +7066,7 @@ impl WebView {
             let basis = js::StyleBasis::new(&self.style_reuse, style_budget.is_none(), self.altered_nodes());
             self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
-            return;
+            return true;
         }
 
         // Soft-clear: reset hit regions and mark form controls for GC.
@@ -7115,6 +7158,7 @@ impl WebView {
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
         self.publish_fonts();
+        true
     }
 
     /// The address the page's import map gives a module specifier.

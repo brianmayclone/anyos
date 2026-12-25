@@ -24,6 +24,18 @@ pub(crate) struct FontBasis {
     pub(crate) zero: i32,
 }
 
+thread_slot!(static CONTAINER: (i32, i32));
+
+/// The size of the container around the element being styled, for `cqw` and
+/// the like. Without a width there is none.
+pub(super) fn set_container(size: (i32, i32)) {
+    CONTAINER.replace(Some(size));
+}
+
+pub(crate) fn container() -> Option<(i32, i32)> {
+    CONTAINER.with_borrow(|size| size.filter(|size| *size != (0, 0)))
+}
+
 thread_slot!(static FONT: FontBasis);
 
 pub(super) fn set_font_basis(basis: FontBasis) {

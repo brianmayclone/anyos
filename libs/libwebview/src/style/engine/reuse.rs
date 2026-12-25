@@ -36,6 +36,7 @@ pub struct StyleReuse {
     inline_definitions: bool,
     pseudo: Option<PseudoStyles>,
     root_font: FontSize,
+    containers: Containers,
     /// The width of 100vw.
     unit_width: i32,
     /// Which fonts the line heights come from.
@@ -799,7 +800,7 @@ pub fn resolve_styles_reusing(
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     let result = resolve_styles_prepared_impl(
         dom, prepared, viewport_width, viewport_height, inline_style_cache,
-        None, selector_state, None, Some(reuse),
+        None, selector_state, None, Some(reuse), &BTreeMap::new(),
     );
     reuse.prepared = Some(alloc::sync::Arc::clone(prepared));
     reuse.pass += 1;
@@ -807,7 +808,7 @@ pub fn resolve_styles_reusing(
     if cfg!(test) || std::env::var_os("LIBWEBVIEW_VERIFY_STYLES").is_some() {
         let full = resolve_styles_prepared_impl(
             dom, prepared, viewport_width, viewport_height, inline_style_cache,
-            None, selector_state, None, None,
+            None, selector_state, None, None, &reuse.containers.measured,
         );
         let wrong: Vec<usize> = (0..result.0.len())
             .filter(|&id| {

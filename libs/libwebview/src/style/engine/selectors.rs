@@ -1002,15 +1002,6 @@ fn has_class(class_str: &str, needle: &str) -> bool {
     false
 }
 
-#[derive(Clone)]
-struct ActiveContainer {
-    /// In the tree. All that follows deeper is inside.
-    depth: u32,
-    names: Vec<String>,
-    inline_size: i32,
-    block_size: i32,
-}
-
 fn is_ancestor_or_self(dom: &Dom, ancestor: NodeId, node_id: NodeId) -> bool {
     let mut cur = Some(node_id);
     while let Some(id) = cur {
@@ -1020,65 +1011,6 @@ fn is_ancestor_or_self(dom: &Dom, ancestor: NodeId, node_id: NodeId) -> bool {
         cur = dom.nodes.get(id).and_then(|n| n.parent);
     }
     false
-}
-
-fn estimated_content_inline_size(style: &ComputedStyle, available_inline_size: i32) -> i32 {
-    let border_pad = style.padding_left
-        + style.padding_right
-        + style.border_left.width
-        + style.border_right.width;
-    let margin = style.margin_left.max(0) + style.margin_right.max(0);
-    let base = if let Some(width) = style.width {
-        width
-    } else if let Some(pct) = style.width_pct {
-        crate::css::deferred::percent_of(available_inline_size.max(0), pct)
-    } else if let Some((px, pct)) = style.mixed.width_calc {
-        px / 100 + crate::css::deferred::percent_of(available_inline_size.max(0), pct)
-    } else {
-        (available_inline_size - margin).max(0)
-    };
-    if style.box_sizing == BoxSizing::BorderBox {
-        (base - border_pad).max(0)
-    } else {
-        base.max(0)
-    }
-}
-
-fn estimated_content_block_size(style: &ComputedStyle, available_block_size: i32) -> i32 {
-    let border_pad = style.padding_top
-        + style.padding_bottom
-        + style.border_top.width
-        + style.border_bottom.width;
-    let base = if let Some(height) = style.height {
-        height
-    } else if let Some(pct) = style.height_pct {
-        crate::css::deferred::percent_of(available_block_size.max(0), pct)
-    } else if let Some((px, pct)) = style.mixed.height_calc {
-        px / 100 + crate::css::deferred::percent_of(available_block_size.max(0), pct)
-    } else {
-        available_block_size.max(0)
-    };
-    if style.box_sizing == BoxSizing::BorderBox {
-        (base - border_pad).max(0)
-    } else {
-        base.max(0)
-    }
-}
-
-fn container_query_matches(query: &ContainerQuery, containers: &[ActiveContainer]) -> bool {
-    let container = containers.iter().rev().find(|container| {
-        if let Some(ref wanted_name) = query.name {
-            container
-                .names
-                .iter()
-                .any(|name| eq_ignore_ascii_case(name, wanted_name))
-        } else {
-            true
-        }
-    });
-    container.is_some_and(|container| {
-        query.condition.evaluate(container.inline_size as f32, container.block_size as f32) == Some(true)
-    }) && query.outer.as_ref().is_none_or(|outer| container_query_matches(outer, containers))
 }
 
 // ---------------------------------------------------------------------------

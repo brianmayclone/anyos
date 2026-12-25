@@ -262,6 +262,8 @@ impl MathParser<'_> {
                 self.relative = true;
                 let basis = self.basis.unwrap_or(MathBasis { viewport: (0, 0), font_size: FontSize::MEDIUM, root_font_size: FontSize::MEDIUM });
                 let (width, height) = (basis.viewport.0 as f64 / 100.0, basis.viewport.1 as f64 / 100.0);
+                let around = crate::style::container().unwrap_or(basis.viewport);
+                let around = (around.0 as f64 / 100.0, around.1 as f64 / 100.0);
                 match unit {
                     "em" => basis.font_size.in_pixels(),
                     "rem" => basis.root_font_size.in_pixels(),
@@ -277,10 +279,14 @@ impl MathParser<'_> {
                         let (height, size) = if unit == "lh" { (font.line, basis.font_size) } else { (font.root_line, basis.root_font_size) };
                         if height > 0 { height as f64 } else { size.in_pixels() * 1.2 }
                     }
-                    "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" | "cqw" | "cqi" => width,
-                    "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" | "cqh" | "cqb" => height,
-                    "vmin" | "svmin" | "lvmin" | "dvmin" | "cqmin" => width.min(height),
-                    "vmax" | "svmax" | "lvmax" | "dvmax" | "cqmax" => width.max(height),
+                    "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" => width,
+                    "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" => height,
+                    "cqw" | "cqi" => around.0,
+                    "cqh" | "cqb" => around.1,
+                    "cqmin" => around.0.min(around.1),
+                    "cqmax" => around.0.max(around.1),
+                    "vmin" | "svmin" | "lvmin" | "dvmin" => width.min(height),
+                    "vmax" | "svmax" | "lvmax" | "dvmax" => width.max(height),
                     _ => return None,
                 }
             }

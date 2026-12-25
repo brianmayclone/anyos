@@ -60,6 +60,7 @@ include!("engine/prepared.rs");
 include!("engine/selectors.rs");
 include!("engine/resolve.rs");
 include!("engine/reuse.rs");
+include!("engine/containers.rs");
 include!("engine/inheritance.rs");
 include!("engine/wide_keywords.rs");
 include!("engine/declarations.rs");

@@ -34,6 +34,16 @@ pub fn evaluate_media_query(query: &MediaQuery, viewport_width: i32, viewport_he
 }
 
 impl MediaExpr {
+    /// Whether the answer needs more than the width.
+    pub(crate) fn asks_height(&self) -> bool {
+        match self {
+            Self::Not(inner) => inner.asks_height(),
+            Self::All(list) | Self::Any(list) => list.iter().any(Self::asks_height),
+            Self::Size(feature, ..) => !matches!(feature, MediaSize::Width),
+            _ => false,
+        }
+    }
+
     /// None stands for a condition this engine does not know. It stays
     /// unknown when negated and never makes a query match.
     pub(crate) fn evaluate(&self, width: f32, height: f32) -> Option<bool> {

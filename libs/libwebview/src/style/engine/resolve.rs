@@ -56,6 +56,7 @@ pub fn resolve_styles_prepared_with_state(
         selector_state,
         None,
         None,
+        &BTreeMap::new(),
     )
 }
 
@@ -97,6 +98,7 @@ pub fn resolve_styles_prepared_budgeted_with_state(
         selector_state,
         None,
         None,
+        &BTreeMap::new(),
     )
 }
 
@@ -123,6 +125,7 @@ pub(crate) fn resolve_measurement_styles(
         &SelectorState::default(),
         Some(scopes),
         Some(reuse),
+        &BTreeMap::new(),
     )
 }
 
@@ -136,6 +139,8 @@ fn resolve_styles_prepared_impl(
     selector_state: &SelectorState,
     scopes: Option<Vec<RuleScope>>,
     mut reuse: Option<&mut StyleReuse>,
+    // Sizes of containers for a pass without `reuse`.
+    container_sizes: &BTreeMap<NodeId, (i32, i32)>,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     set_viewport_size(viewport_width, viewport_height);
 
@@ -230,6 +235,11 @@ fn resolve_styles_prepared_impl(
     // pages (~54 MiB for chip.de's 6228 nodes).
     custom_props.resize(resolved_count, Variables::default());
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
+    let mut containers = reuse.as_mut().map(|old| core::mem::take(&mut old.containers))
+        .unwrap_or_else(|| Containers { measured: container_sizes.clone(), ..Containers::default() });
+    containers.used.clear();
+    let stale = core::mem::take(&mut containers.stale);
+    let mut around = (0, 0);
     // A pass without `reuse` serves as the reference for the others.
     let mut shared = reuse.is_some().then(SharedRules::default);
     let mut variable_sets = VariableSets::new();
@@ -271,6 +281,7 @@ fn resolve_styles_prepared_impl(
         let parent = slots.style_parent(dom, id).filter(|&parent| parent < resolved_count);
         if let (Some(plan), Some(old)) = (plan.as_mut(), reuse.as_ref()) {
             plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
+                || stale.contains(&id)
                 // Every rem length refers to the root element.
                 || Some(id) != root && root_font_size != old.root_font
                 || below_root && unit_width != old.unit_width;
@@ -283,9 +294,13 @@ fn resolve_styles_prepared_impl(
                     root_font_size = styles[id].font_size;
                     super::lengths::set_font_basis(super::lengths::FontBasis { root_line: styles[id].line_height, ..Default::default() });
                 }
-                push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height);
+                push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
                 continue;
             }
+        }
+        let size = active_containers.last().map_or((0, 0), |container| (container.inline_size, container.block_size));
+        if core::mem::replace(&mut around, size) != size {
+            super::lengths::set_container(size);
         }
         let twin = match (twins.as_mut(), plan.as_ref(), parent) {
             (Some(twins), Some(plan), Some(parent)) =>
@@ -297,7 +312,13 @@ fn resolve_styles_prepared_impl(
             let variables = custom_props[twin].clone();
             let old_cp = core::mem::replace(&mut custom_props[id], variables);
             uses[id] = uses[twin];
-            push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
+            push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height, id, &mut containers);
+            if containers.used.get(&id) != containers.used.get(&twin) {
+                // What is inside may look different.
+                if let Some(twins) = twins.as_mut() {
+                    twins.stands_for[id] = id;
+                }
+            }
             if let Some(plan) = plan.as_mut() {
                 plan.settle(id, known, &style, &styles, set_flags == set_flags_by_node[id], || {
                     prepared.changed_variables(&old_cp, &custom_props[id])
@@ -674,7 +695,7 @@ fn resolve_styles_prepared_impl(
             root_font_size = style.font_size;
             super::lengths::set_font_basis(super::lengths::FontBasis { root_line: style.line_height, ..Default::default() });
         }
-        push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
+        push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height, id, &mut containers);
         if let Some(plan) = plan.as_mut() {
             plan.settle(id, known, &style, &styles, set_flags == set_flags_by_node[id], || {
                 prepared.changed_variables(&old_cp, &custom_props[id])
@@ -687,6 +708,7 @@ fn resolve_styles_prepared_impl(
         }
     }
 
+    super::lengths::set_container((0, 0));
     if budgeted {
         let mut hidden = default_style();
         hidden.display = Display::None;
@@ -715,12 +737,17 @@ fn resolve_styles_prepared_impl(
     let mut part_matches: Vec<RuleMatch> = Vec::new();
     let mut part_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
+    around = (0, 0);
     for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
             if depths[id] > container.depth {
                 break;
             }
             pseudo_active_containers.pop();
+        }
+        let size = pseudo_active_containers.last().map_or((0, 0), |container| (container.inline_size, container.block_size));
+        if core::mem::replace(&mut around, size) != size {
+            super::lengths::set_container(size);
         }
         let node = &dom.nodes[id];
         // A first letter inherits from the innermost element around it.
@@ -757,7 +784,7 @@ fn resolve_styles_prepared_impl(
         }
         let Some(pseudo_index) = pseudo_index else { break };
         if !letter_changed && plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
-            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
+            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
             continue;
         }
         // The style of a first letter also depends on what is in the element.
@@ -775,7 +802,7 @@ fn resolve_styles_prepared_impl(
                     pseudo.hidden.insert((id, after), style);
                 }
             }
-            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
+            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
             continue;
         }
         selector_context.candidates(dom, id, pseudo_index, &rule_scopes, true, &mut candidates);
@@ -889,9 +916,10 @@ fn resolve_styles_prepared_impl(
                 }
             }
         }
-        push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
+        push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
     }
 
+    super::lengths::set_container((0, 0));
     crate::layout::letter::find_all(dom, &styles, &mut pseudo);
 
     if let (Some(plan), Some(old)) = (plan, reuse) {
@@ -914,6 +942,7 @@ fn resolve_styles_prepared_impl(
         old.inline_definitions = inline_definitions;
         old.pseudo = Some(pseudo.clone());
         old.root_font = root_font_size;
+        old.containers = containers;
         old.unit_width = unit_width;
     }
     (styles, pseudo)
@@ -949,26 +978,6 @@ fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> (V
         }
     }
     (order, depths)
-}
-
-fn push_container(
-    active: &mut Vec<ActiveContainer>,
-    depth: u32,
-    style: &ComputedStyle,
-    viewport_width: i32,
-    viewport_height: i32,
-) {
-    if matches!(style.container_type, ContainerTypeVal::InlineSize | ContainerTypeVal::Size) {
-        let (inline, block) = active
-            .last()
-            .map_or((viewport_width, viewport_height), |outer| (outer.inline_size, outer.block_size));
-        active.push(ActiveContainer {
-            depth,
-            names: style.container_names.clone(),
-            inline_size: estimated_content_inline_size(style, inline),
-            block_size: estimated_content_block_size(style, block),
-        });
-    }
 }
 
 fn apply_author_rules(
@@ -1054,7 +1063,10 @@ fn apply_author_rules(
         shared = None;
     }
     let lines = phases & LINES != 0 || inline.iter().any(in_lines);
-    let environment = custom_property_environment(dom, node.parent, ancestors_cp);
+    let mut environment = custom_property_environment(dom, node.parent, ancestors_cp);
+    if let Some(container) = active_containers.last() {
+        environment = mix(mix(environment as u64, container.inline_size as u64), container.block_size as u64) as usize;
+    }
     let mut key = 0;
     if let Some((known, styles)) = &shared {
         key = matches.iter().fold(environment as u64, |hash, &(rank, rule)| {
