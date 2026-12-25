@@ -5442,6 +5442,12 @@ impl Vm {
         if is_symbol_value(source) {
             return;
         }
+        if let JsValue::Object(from) = source {
+            if !Rc::ptr_eq(from, target) && from.borrow().is_record() {
+                target.borrow_mut().copy_record(&from.borrow(), excluded);
+                return;
+            }
+        }
         // A proxy is asked about one key at a time.
         let proxy = native_proxy::is_proxy(source);
         let keys = if proxy {
@@ -5466,7 +5472,7 @@ impl Vm {
             if self.pending_exception.is_some() {
                 return;
             }
-            target.borrow_mut().set(key.into(), value);
+            target.borrow_mut().set_key(key, value);
         }
     }
 

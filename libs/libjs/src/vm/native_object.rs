@@ -617,6 +617,25 @@ pub fn object_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 
+/// Copy the properties of a record as long as that runs no code. Tells how
+/// many are done, or None if it was all of them.
+fn assign_record(target: &Rc<RefCell<JsObject>>, source: &Rc<RefCell<JsObject>>) -> Option<usize> {
+    if Rc::ptr_eq(target, source) {
+        return Some(0);
+    }
+    let source = source.borrow();
+    if !source.is_record() {
+        return Some(0);
+    }
+    let own = source.properties.iter().filter(|(_, property)| property.enumerable);
+    for (done, (key, property)) in own.enumerate() {
+        if !super::fusion::store_computed(target, key, &mut property.value.clone()) {
+            return Some(done);
+        }
+    }
+    None
+}
+
 pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     if target.is_nullish() {
@@ -624,7 +643,12 @@ pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for source in args.iter().skip(1) {
-        for key in enumerable_own(vm, source, true) {
+        let first = match (&target, source) {
+            (JsValue::Object(target), JsValue::Object(source)) => assign_record(target, source),
+            _ => Some(0),
+        };
+        let Some(first) = first else { continue };
+        for key in enumerable_own(vm, source, true).into_iter().skip(first) {
             let mut value = vm.get_property_invoking_getter(source, &key);
             if let (JsValue::Object(object), None) = (&target, &vm.pending_exception) {
                 if super::fusion::store_computed(object, &key, &mut value) {

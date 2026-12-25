@@ -1037,9 +1037,56 @@ impl JsObject {
         true
     }
 
+    /// Whether the properties already lie in the order in which they are
+    /// listed, under names without a meaning of their own.
+    fn lists_as_stored(&self) -> bool {
+        let mut last = 0;
+        self.view.is_none() && self.properties.iter().all(|(key, property)| {
+            let ordinary = match *key.as_bytes() {
+                [b'0'..=b'9' | b'+' | 0, ..] | [b'_', b'_', ..] => false,
+                _ => true,
+            };
+            ordinary && property.order >= core::mem::replace(&mut last, property.order.saturating_add(1))
+        })
+    }
+
+    /// Whether listing and reading the properties only finds plain data and
+    /// runs no code.
+    pub(crate) fn is_record(&self) -> bool {
+        self.internal_tag.is_none() && self.primitive_value.is_none() && self.set_hook.is_none()
+            && self.lists_as_stored() && self.properties.iter().all(|(_, property)| !property.is_accessor())
+    }
+
+    /// Take over the enumerable properties of a record, except some.
+    pub(crate) fn copy_record(&mut self, source: &JsObject, excluded: &[JsStr]) {
+        if self.properties.is_empty() {
+            self.properties.expect(source.properties.len());
+        }
+        for (key, property) in source.properties.iter() {
+            if !property.enumerable || excluded.contains(key) {
+                continue;
+            }
+            match self.properties.get_key_mut(key) {
+                Some(old) => *old = Property { order: old.order, ..Property::data(property.value.clone()) },
+                None => self.add_key(key.clone(), property.value.clone()),
+            }
+        }
+    }
+
     /// ECMAScript OrdinaryOwnPropertyKeys enumerates integer indices in
     /// numeric order before the remaining strings in creation order.
     fn ordered_keys(&self, enumerable: bool, symbols: bool) -> Vec<JsStr> {
+        if self.properties.is_empty() && self.view.is_none() {
+            return Vec::new();
+        }
+        if self.lists_as_stored() {
+            if symbols {
+                return Vec::new();
+            }
+            let mut keys = Vec::with_capacity(self.properties.len());
+            keys.extend(self.properties.iter().filter(|(_, p)| !enumerable || p.enumerable).map(|(key, _)| key.clone()));
+            return keys;
+        }
         let mut keys: Vec<_> = self.properties.iter()
             .filter(|(k, p)| (!enumerable || p.enumerable) && k.starts_with("__symbol_") == symbols)
             .map(|(key, property)| {
