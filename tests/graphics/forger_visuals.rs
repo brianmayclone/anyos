@@ -793,3 +793,13 @@ fn a_sail_of_many_cells_is_one_sheet() {
     let deepest = depth.values().fold(0.0f32, |a, v| a.max(v.abs()));
     assert!((0.5..1.2).contains(&deepest), "{deepest}");
 }
+
+#[test]
+fn colours_that_change_against_each_other_keep_their_hue() {
+    // Red falls as much as green rises.
+    let block: [[u8; 4]; 16] = std::array::from_fn(|i| [200 - i as u8 * 6, 60 + i as u8 * 6, 90, 255]);
+    let read = read_bc7(&textures::blocks::bc7(&block));
+    for (a, b) in block.iter().zip(&read) {
+        assert!((0..4).all(|k| (a[k] as i32 - b[k]).abs() <= 6), "{a:?} {b:?}");
+    }
+}

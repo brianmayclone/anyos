@@ -63,7 +63,9 @@ pub fn bc7(points: &[[u8; 4]; 16]) -> [u8; BYTES] {
     let mean: Point = core::array::from_fn(|k| cloud.iter().map(|p| p[k]).sum::<f32>() / 16.0);
     let away = cloud.map(|p| core::array::from_fn::<f32, 4, _>(|k| p[k] - mean[k]));
     // The direction in which the colours differ most.
-    let mut axis: Point = [1.0, 1.0, 1.0, 0.1];
+    // Begins with the most unusual one: a fixed start may stand at a right
+    // angle to all of them, for example between red and green.
+    let mut axis: Point = away.iter().copied().max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b))).unwrap_or([1.0; 4]);
     for _ in 0..6 {
         let mut next = [0.0; 4];
         for a in &away {
