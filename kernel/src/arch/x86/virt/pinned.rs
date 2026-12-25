@@ -16,9 +16,9 @@ pub(super) struct Region {
     end: u64,
     /// Address of the memory in the program that runs the machine
     user: u64,
-    /// Zero for a page that the guest has not used yet
     /// Writes of the guest end at the program otherwise
     writable: bool,
+    /// Zero for a page that the guest has not used yet
     frames: Vec<u64>,
 }
 
