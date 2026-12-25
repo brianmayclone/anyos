@@ -21,6 +21,7 @@ mod atoms;
 mod codepage;
 mod console;
 mod trace;
+mod stalls;
 mod crt;
 mod files;
 mod event;
@@ -512,6 +513,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let a2 = regs.rdx;
     let a3 = regs.r8;
     let a4 = regs.r9;
+
+    if let Some(pd) = current_process_pd() {
+        stalls::enter(pd, nr, a1, a2);
+    }
 
     // Keep the pre-crash sequence visible without serializing every tick
     // of an idle GUI thread on the serial port. A zero-timeout handle

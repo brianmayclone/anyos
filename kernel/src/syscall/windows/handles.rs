@@ -293,6 +293,26 @@ pub(super) fn lookup(handle: u64) -> Option<Object> {
     with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))
 }
 
+/// Kind and state of an object of the current process, for diagnostics.
+pub(super) fn describe(handle: u64) -> String {
+    let Some(object) = lookup(handle) else { return String::from("no object") };
+    match &object {
+        Object::Thread { tid, .. } => alloc::format!("thread T{}", tid),
+        Object::Process { pid, .. } => alloc::format!("process {}", pid),
+        Object::Mutex { state, .. } => {
+            alloc::format!("mutex of T{}", state.load(Ordering::Acquire) >> 32)
+        }
+        Object::Semaphore { count, max, .. } => {
+            alloc::format!("semaphore {} of {}", count.load(Ordering::Acquire), max)
+        }
+        Object::Event { signal, .. } => {
+            String::from(if signal.lock().is_signaled() { "event, set" } else { "event, not set" })
+        }
+        Object::Pipe(_) => String::from("pipe"),
+        _ => String::from("other object"),
+    }
+}
+
 pub(super) fn close(handle: u64) -> bool {
     let tag = base();
     with_handles(|h| h.slots.get_mut(slot_index(tag, handle)?)?.take()).is_some()

@@ -95,6 +95,13 @@ fn desktop<R>(pd: u64, f: impl FnOnce(&mut Desktop) -> R) -> Option<R> {
     Some(f(&mut table.iter_mut().find(|p| p.pd == pd)?.ui))
 }
 
+/// Threads that own a live top-level window of the process.
+pub(super) fn window_threads(pd: u64) -> Vec<u32> {
+    desktop(pd, |d| d.windows.iter()
+        .filter(|w| w.host != 0 && !w.close_sent && w.quit.is_none())
+        .map(|w| w.owner).collect()).unwrap_or_default()
+}
+
 // Track input and foreground delegation within one user's WXE processes.
 // The compositor still owns activation. A grant never authorizes a caller
 // to address another process's window or map its surface.
