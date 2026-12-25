@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <vector>
@@ -18,6 +19,7 @@
 namespace axe {
 namespace {
 std::vector<Queue *> orphans;  // To be destroyed without the mutex.
+std::condition_variable received;
 }
 
 // BLASTBufferQueue: the consumer end of a window surface.
@@ -28,6 +30,7 @@ struct Queue {
   Layer *layer = nullptr;
   int width = 0, height = 0;
   bool fit, closed = false;
+  bool busy = false;  // available() uses the reader.
   int64_t frames = 0;
   std::function<void()> wake;
   AHardwareBuffer *converted[2] = {};
@@ -120,8 +123,7 @@ void show(Queue *q, Item item, const AHardwareBuffer_Desc &from) {
   invalidate();
 }
 thread_local Queue *receiving;
-void available(void *context, AImageReader *reader) {
-  auto *q = (Queue *)context;
+void receive(Queue *q, AImageReader *reader) {
   AImage *image = nullptr;
   receiving = q;
   media_status_t status = AImageReader_acquireLatestImage(reader, &image);
@@ -142,6 +144,20 @@ void available(void *context, AImageReader *reader) {
     }
   }
   if (old) AImage_delete(old);
+}
+void available(void *context, AImageReader *reader) {
+  auto *q = (Queue *)context;
+  // The reader holds its lock while it closes and waits for this thread. From
+  // then on nothing here may ask for that lock.
+  {
+    std::lock_guard<std::mutex> g(mutex);
+    if (q->closed) return;
+    q->busy = true;
+  }
+  receive(q, reader);
+  std::lock_guard<std::mutex> g(mutex);
+  q->busy = false;
+  received.notify_all();
 }
 jlong q_create(JNIEnv *, jclass, jstring, jboolean fit) { auto *q = new Queue; q->fit = fit; return (jlong)q; }
 void q_update(JNIEnv *, jclass, jlong p, jlong layer, jlong w, jlong h, jint) {
@@ -176,8 +192,9 @@ void q_destroy(JNIEnv *, jclass, jlong p) {
   auto *q = (Queue *)p;
   AImage *old;
   {
-    std::lock_guard<std::mutex> g(mutex);
+    std::unique_lock<std::mutex> g(mutex);
     q->closed = true;
+    received.wait(g, [q] { return !q->busy; });
     old = q->current;
     q->current = nullptr;
     release(q->layer);
