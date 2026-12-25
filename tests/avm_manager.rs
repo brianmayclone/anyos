@@ -20,6 +20,7 @@ fn from_iso() -> Machine {
         cpus: 2,
         iso_first: true,
         uefi: false,
+        secure: false,
         ..Machine::new()
     }
 }
@@ -94,6 +95,7 @@ fn installer() -> Machine {
         medium: "/Volumes/disk1/Installer.iso".into(),
         iso_first: true,
         uefi: false,
+        secure: false,
         disk: "/Lab/System.avm/Disk.avmdisk".into(),
         disk2: "/Lab/Data.img".into(),
         ram: 2048,
@@ -119,6 +121,10 @@ fn uefi_is_saved_and_keeps_its_settings_beside_the_disk() {
         assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm]));
     }
     assert!(!installer().boot_config().unwrap().contains("uefi"));
+    let vm = Machine { secure: true, ..vm };
+    assert!(vm.boot_config().unwrap().contains("\nsecure=yes\ntpm=/v.1/Win.avm/Disk.tpm\n"));
+    assert_eq!(decode(&encode(&[vm.clone()])).unwrap(), [vm]);
+    assert!(Machine { secure: true, ..installer() }.validate().is_err());
     assert!(Machine { uefi: true, ..direct() }.validate().is_err());
 }
 
@@ -212,6 +218,7 @@ fn installer_ejection_persists_a_disk_only_cold_boot() {
                     medium: String::new(),
                     iso_first: false,
                     uefi: false,
+                    secure: false,
                     ..original
                 }
             );
@@ -293,6 +300,7 @@ fn invalid_options_never_launch() {
     assert!(Machine {
         iso_first: true,
         uefi: false,
+        secure: false,
         ..direct()
     }
     .boot_config()

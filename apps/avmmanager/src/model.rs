@@ -66,6 +66,8 @@ pub struct Machine {
     /// Starts with UEFI instead of a BIOS. An installed system needs what it was
     /// installed with.
     pub uefi: bool,
+    /// With UEFI: only signed systems start, and there is a security chip.
+    pub secure: bool,
 }
 
 impl Machine {
@@ -97,13 +99,18 @@ impl Machine {
             cpus: 1,
             iso_first: false,
             uefi: false,
+            secure: false,
         }
     }
 
     /// The file for the settings of the UEFI firmware lies next to the disk.
     fn uefi_file(&self) -> String {
+        self.beside("nvram")
+    }
+
+    fn beside(&self, kind: &str) -> String {
         let end = self.disk.rfind('.').unwrap_or(self.disk.len());
-        format!("{}.nvram", &self.disk[..end])
+        format!("{}.{}", &self.disk[..end], kind)
     }
 
     pub fn paths(&self) -> [&str; 5] {
@@ -142,6 +149,9 @@ impl Machine {
         }
         if self.uefi && (self.source == Source::Kernel || self.disk.is_empty()) {
             return Err("UEFI needs a disk.");
+        }
+        if self.secure && !self.uefi {
+            return Err("Secure Boot needs UEFI.");
         }
         if self.source == Source::Kernel && self.ram > crate::systems::DIRECT_MIB {
             return Err("A kernel without installation can use at most 3 GB.");
@@ -247,6 +257,9 @@ impl Machine {
             if self.uefi {
                 let _ = writeln!(out, "uefi={}", self.uefi_file());
             }
+            if self.secure {
+                let _ = writeln!(out, "secure=yes\ntpm={}", self.beside("tpm"));
+            }
             if crate::systems::by_id(&self.system).family.local_clock() {
                 out.push_str("clock=local\n");
             }
@@ -287,7 +300,7 @@ pub fn encode(vms: &[Machine]) -> String {
             }
         }
         if vm.uefi {
-            s.push_str(":u");
+            s.push_str(if vm.secure { ":p" } else { ":u" });
         }
         if !vm.system.is_empty() {
             let _ = write!(s, ":s{}", vm.system);
@@ -323,14 +336,16 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             Some((rest, system)) => (rest, String::from(system)),
             None => (line, String::new()),
         };
-        let (line, uefi) = match line.strip_suffix(":u") {
-            Some(rest) => (rest, true),
-            None => (line, false),
+        let (line, uefi, secure) = match (line.strip_suffix(":u"), line.strip_suffix(":p")) {
+            (Some(rest), _) => (rest, true, false),
+            (_, Some(rest)) => (rest, true, true),
+            _ => (line, false, false),
         };
         let mut f = line.split(':');
         let vm = Machine {
             system,
             uefi,
+            secure,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

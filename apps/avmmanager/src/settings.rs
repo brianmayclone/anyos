@@ -17,6 +17,7 @@ pub struct Settings {
     medium_caption: ui::Label,
     order: (ui::View, ui::Toggle),
     uefi: (ui::View, ui::Toggle, ui::Label),
+    secure: (ui::View, ui::Toggle),
     network: (ui::Label, ui::Card),
     nics: [ui::DropDown; 2],
     kernel: (ui::Label, ui::Card),
@@ -104,8 +105,10 @@ impl Settings {
             (row, toggle)
         };
         let order = switch(t("Start from the installation medium"), false);
-        let (row, toggle) = switch(t("Start with UEFI"), true);
-        let note = form::note(&body, t("Choose UEFI before the installation. An installed system does not start after a change."));
+        let (row, toggle) = switch(t("Start with UEFI"), false);
+        toggle.on_checked_changed(|_| app().settings.show_buttons());
+        let secure = switch(t("Secure Boot and security chip (TPM 2.0)"), true);
+        let note = form::note(&body, t("Windows 11 needs both. Choose them before the installation, an installed system does not start after a change."));
         let uefi = (row, toggle, note);
 
         let network = form::section(&body, t("Network"));
@@ -146,6 +149,7 @@ impl Settings {
             medium_caption,
             order,
             uefi,
+            secure,
             network,
             nics,
             kernel,
@@ -169,6 +173,11 @@ impl Settings {
         if !attached {
             self.order.1.set_state(0);
         }
+        let uefi = self.uefi.1.get_state() != 0;
+        self.secure.1.set_enabled(uefi);
+        if !uefi {
+            self.secure.1.set_state(0);
+        }
     }
 
     fn fill(&mut self, vm: &Machine, computer: u32) {
@@ -188,6 +197,8 @@ impl Settings {
         self.uefi.0.set_visible(!direct);
         self.uefi.2.set_visible(!direct);
         self.uefi.1.set_state(vm.uefi as u32);
+        self.secure.0.set_visible(!direct);
+        self.secure.1.set_state(vm.secure as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -217,6 +228,7 @@ impl Settings {
             cpus: self.cpus.get(),
             iso_first: old.source != Source::Kernel && self.order.1.get_state() != 0,
             uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
+            secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
         }
     }
 }
