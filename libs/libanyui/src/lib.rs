@@ -4228,7 +4228,9 @@ pub(crate) fn center_on_owner(owner_win_id: ControlId, dlg_w: u32, dlg_h: u32) -
         );
         dialogs::layout::position(dialogs::work_area(), center, (dlg_w, dlg_h))
     } else {
-        (-1, -1) // fallback: auto-placement
+        let area = dialogs::work_area();
+        let center = ((area.0 + area.2 / 2) as i32, (area.1 + area.3 / 2) as i32);
+        dialogs::layout::position(area, center, (dlg_w, dlg_h))
     }
 }
 
@@ -4246,11 +4248,9 @@ pub extern "C" fn anyui_message_box(
     btn_text_len: u32,
 ) {
     let st = state();
-    if st.windows.is_empty() {
-        return;
-    }
-
-    let owner_win_id = *st.windows.last().unwrap();
+    // A program may report an error before its first window. The message then
+    // stands alone in the middle of the screen.
+    let owner_win_id = st.windows.last().copied().unwrap_or(0);
     let previous_focus = st.focused;
 
     let text_slice = if !text.is_null() && text_len > 0 {

@@ -1491,6 +1491,9 @@ The modal message dialog wraps UTF-8 text, preserves explicit newlines
 and scrolls long messages. Its primary button starts focused. Enter,
 Space, Escape or closing the window dismisses the dialog.
 
+A program may show a message before its first window. The message then stands
+alone in the middle of the screen.
+
 The WXE host uses these file pickers too. Its Win32 message boxes keep
 the requested button order, accent the default action and scroll long
 messages above the action row. Escape only closes a box when the requested
