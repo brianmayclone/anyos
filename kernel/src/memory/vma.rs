@@ -425,9 +425,15 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     }
 }
 
+/// Memory of this program that its children do not get.
+pub(crate) fn parent_only(pd: PhysAddr) -> Vec<(u64, u64)> {
+    VMA_REGISTRY.lock().iter().find(|p| p.pd == pd).map(|p| p.maps.parent_only()).unwrap_or_default()
+}
+
 /// Deep-copy all VMAs from `src_pd` to `dst_pd` (fork).
 ///
-/// The child inherits the same VMA layout and `mmap_hint` as the parent.
+/// The child inherits the same VMA layout and `mmap_hint` as the parent,
+/// except for memory that the program keeps from its children.
 pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
     let mut reg = VMA_REGISTRY.lock();
     // Find source and clone its data.
@@ -466,7 +472,12 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
             .map(|p| p.swap.for_child())
             .unwrap_or_default(),
     };
+    let absent = child.maps.parent_only();
     reg.push(child);
+    drop(reg);
+    for (start, end) in absent {
+        free_region64(dst_pd, start, end - start);
+    }
 }
 
 /// Remove the entire VMA table for a terminated process.

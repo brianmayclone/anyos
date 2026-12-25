@@ -27,6 +27,11 @@ gets its own page tables. The kernel preserves read-only text permissions
 and shares the contents of writable private pages using copy-on-write.
 When only one reference remains, a write can reuse the existing frame.
 
+`madvise(MADV_DONTFORK)` keeps private memory from the child, whose addresses
+are free there. `MADV_DOFORK` ends that. Emulators use it for the memory of
+their guest: pages registered with KVM cannot be shared, so without it each
+fork copies all of them.
+
 `MAP_SHARED` anonymous pages are allocated when mapped, including pages
 that no process has touched yet. A fork keeps the same backing pages in the
 parent and child. Shared file mappings also inherit the write-back path

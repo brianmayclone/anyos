@@ -1403,6 +1403,8 @@ pub(crate) fn sys_fork_scoped(
 
     // Clone VMA table from parent to child process.
     crate::memory::vma::clone_for_fork(snap.pd, child_pd);
+    let absent: u64 = crate::memory::vma::parent_only(snap.pd).iter()
+        .map(|&(start, end)| virtual_mem::current_resident_pages(start, end)).sum();
     drop(gate);
 
     // 3. Build child name: "parent_name(fork)"
@@ -1501,7 +1503,7 @@ pub(crate) fn sys_fork_scoped(
     // FPU state, mmap_next, user_pages
     scheduler::set_thread_fpu_state(child_tid, &snap.fpu_data);
     scheduler::set_thread_mmap_next(child_tid, snap.mmap_next);
-    scheduler::set_thread_user_pages(child_tid, snap.user_pages);
+    scheduler::set_thread_user_pages(child_tid, snap.user_pages.saturating_sub(absent as u32));
 
     // Transfer the already-pinned snapshot to the blocked child.
     snap.files.install(child_tid);

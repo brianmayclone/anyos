@@ -287,7 +287,8 @@ Some syscalls are safe as temporary stubs when glibc only probes them or when
 the program tolerates a no-op:
 
 - `rseq`: return `ENOSYS`.
-- `madvise`: return success for currently ignored hints.
+- `madvise`: return success for hints without an effect of their own, such as
+  `MADV_WILLNEED`.
 - selected `prctl` options: minimal support or `EINVAL`.
 - `set_robust_list`: success for single-thread startup paths.
 

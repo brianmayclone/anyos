@@ -2859,7 +2859,13 @@ fn fork_page_table(
     base: u64,
     cow_enabled: bool,
     shm: &mut crate::ipc::shared_memory::ForkMappings,
+    absent: &[(u64, u64)],
 ) -> Option<u64> {
+    let first = absent.partition_point(|&(_, end)| end <= base);
+    let absent = &absent[first..];
+    if absent.first().is_some_and(|&(start, end)| start <= base && base + (1 << 21) <= end) {
+        return Some(base + (1 << 21));
+    }
     let mut parent = physmap::phys_to_virt(parent_pd)?.cast::<u64>();
     let mut child = physmap::phys_to_virt(child_pd)?.cast::<u64>();
     for shift in [39, 30, 21] {
@@ -2904,6 +2910,10 @@ fn fork_page_table(
         }
         let phys = pte & ADDR_MASK;
         if pte & PTE_PRIVATE_DEVICE != 0 {
+            continue;
+        }
+        let page = base + (index * FRAME_SIZE) as u64;
+        if absent.iter().take_while(|a| a.0 <= page).any(|a| page < a.1) {
             continue;
         }
         let child_pte = if pte & PTE_BORROWED != 0 {
@@ -2965,6 +2975,7 @@ fn clone_user_page_directory_inner(
     };
 
     let unannounced = forking::attach(parent_pd, child_pd);
+    let absent = super::vma::parent_only(parent_pd);
 
     // Native processes share the first 64 MiB with the kernel. Linux ET_EXEC
     // may use these same addresses for normal, private text and data.
@@ -2973,7 +2984,7 @@ fn clone_user_page_directory_inner(
     while base < end {
         let saved = lock_page_table_mutation();
         let next = fork_page_table(
-            parent_pd, child_pd, base, cow_enabled, &mut shm,
+            parent_pd, child_pd, base, cow_enabled, &mut shm, &absent,
         );
         unlock_page_table_mutation(saved);
         let Some(next) = next else { break };

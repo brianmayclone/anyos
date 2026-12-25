@@ -2,6 +2,10 @@ use super::*;
 
 #[cfg(target_arch = "x86_64")]
 mod private_file;
+#[cfg(target_arch = "x86_64")]
+mod advice;
+#[cfg(target_arch = "x86_64")]
+pub(super) use advice::linux_madvise_fork;
 
 // File mappings already stream sequentially. Go above the small-read
 // readahead threshold to avoid speculative reads of the following window.

@@ -665,6 +665,8 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
             Err(_) => linux_err(EINVAL),
         },
+        #[cfg(target_arch = "x86_64")]
+        LINUX_SYS_MADVISE if matches!(a3, 10 | 11) => linux_madvise_fork(a1, a2, a3 == 10),
         LINUX_SYS_MADVISE => 0,
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
         LINUX_SYS_PAUSE => itimer::pause(),

@@ -83,7 +83,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_write_apart", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
-                "linux_table_registers", "linux_fork_storm"):
+                "linux_table_registers", "linux_fork_storm", "linux_dontfork"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", "-pthread", HERE / "linux_sysv.c",
@@ -789,6 +789,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 guest.passes(b"linux_chown: PASS", "lxe run /opt/linux_chown", "only root gives files away")
                 guest.passes(b"linux_fork_storm: PASS", "lxe run /opt/linux_fork_storm",
                              "programs that start and end in quick succession")
+                guest.passes(b"linux_dontfork: PASS", "lxe run /opt/linux_dontfork",
+                             "memory that a program keeps from its children")
                 guest.passes(b"linux_fork_threads: PASS", "lxe run /opt/linux_fork_threads 4",
                              "memory of a program with threads that forks")
                 guest.passes(b"linux_fork_order: PASS", "lxe run /opt/linux_fork_order 4",
