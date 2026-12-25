@@ -3050,15 +3050,18 @@ pub(super) fn layout_children_ex_with_budget(
                     }
                 }
             }
-            can_collapse_top &= line_boxes.is_empty();
+            let blank = line_boxes.iter().all(inline::is_blank_line) && placed_floats.is_empty();
+            can_collapse_top &= line_boxes.is_empty() || blank;
             if parent.children.is_empty() {
                 parent.children = line_boxes.into();
             } else {
                 parent.children.extend(line_boxes);
             }
             parent.children.extend(placed_floats);
-            prev_margin_bottom = 0;
-            prev_negative = 0;
+            if !blank {
+                prev_margin_bottom = 0;
+                prev_negative = 0;
+            }
             if layout_budget_bottom
                 .map(|budget_bottom| abs_y + cursor_y >= budget_bottom)
                 .unwrap_or(false)

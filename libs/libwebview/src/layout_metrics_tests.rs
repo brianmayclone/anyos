@@ -3631,3 +3631,17 @@ fn generated_pictures_floats_and_indents_count_in_a_shrunken_box() {
     // A float stands beside the text and adds no line.
     assert_eq!(rect(&view, "e").3, 20);
 }
+
+#[test]
+fn empty_inline_elements_have_a_place_and_no_line() {
+    let mut view = WebView::new_headless(600, 300);
+    view.set_html_no_js(
+        "<style>body{margin:0;font:16px/20px Ahem}p{margin:10px 0}</style>
+        <p>xx<b id=a><i id=b></i></b></p><p id=c></p><div><span id=d></span></div><p id=e>xx<span></span></p>",
+    );
+    let (x, text) = (rect(&view, "a").0, rect(&view, "e"));
+    assert!(x > 0);
+    assert_eq!((rect(&view, "a").2, rect(&view, "b").0), (0, x));
+    // Margins meet across the box without a line.
+    assert_eq!((rect(&view, "d").1, rect(&view, "d").3, text.1, text.3), (40, 0, 40, 20));
+}

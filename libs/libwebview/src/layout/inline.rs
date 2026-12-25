@@ -180,6 +180,14 @@ fn push_generated_fragment(
     });
 }
 
+/// A line that only holds empty elements is no line (CSS 2, 9.4.2).
+pub(super) fn is_blank_line(line: &LayoutBox) -> bool {
+    line.height == 0 && matches!(line.box_type, BoxType::LineBox) && line.children.iter().all(|piece| {
+        piece.width == 0 && piece.children.is_empty()
+            && (is_edge(piece) || piece.inline_role == super::InlineRole::Anchor && piece.height == 0)
+    })
+}
+
 /// The margin, border and padding at an end of an inline element. Spaces
 /// collapse across them (CSS Text 3, section 4.1.1).
 fn is_edge(piece: &LayoutBox) -> bool {
@@ -238,6 +246,8 @@ struct InlineBox {
     /// Range of fragments, including the edges at both ends.
     start: usize,
     end: usize,
+    /// Nothing in it takes room. Scripts still ask where it is.
+    empty: bool,
 }
 
 struct TextMeasureCache {
@@ -1219,14 +1229,17 @@ fn anchor_positioned(
             && child.node_id.is_some() && range.contains(index);
         let holds = positioned && lines.iter().zip(origins)
             .any(|(line, origin)| line.children.iter().zip(origin).any(|(child, index)| held(child, index)));
-        if !holds && !has_positioned_pseudo(pseudo, inline_box.node_id) && !has_decoration(pseudo, inline_box.node_id) {
+        if !holds && !inline_box.empty && !has_positioned_pseudo(pseudo, inline_box.node_id) && !has_decoration(pseudo, inline_box.node_id) {
             continue;
         }
         let mut anchor: Option<(usize, LayoutBox)> = None;
         // Distance of each line from the first one of the element.
         let mut down = 0;
         for index in 0..lines.len().min(origins.len()) {
-            if let Some((part, _, _)) = inline_part(&lines[index], &origins[index], inline_box, style) {
+            if let Some((mut part, _, _)) = inline_part(&lines[index], &origins[index], inline_box, style) {
+                if inline_box.empty && lines[index].height == 0 {
+                    (part.y, part.height) = (0, 0);
+                }
                 match &mut anchor {
                     None => {
                         let mut bx = LayoutBox::new(Some(inline_box.node_id), BoxType::Inline);
@@ -1976,9 +1989,10 @@ fn collect_inline_fragments(
             let own_box = (has_inline_box(style) || style.position != Position::Static
                 || has_positioned_pseudo(pseudo, node_id) || has_decoration(pseudo, node_id)).then(|| text_measure_cache.boxes.len());
             edge(ml, true, out, text_measure_cache);
+            let (at, begin) = (text_measure_cache.boxes.len(), out.len());
             if own_box.is_some() {
                 let start = out.len();
-                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start });
+                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start, empty: false });
             }
             edge(style.border_left.width.max(0) + pl, true, out, text_measure_cache);
 
@@ -2097,6 +2111,17 @@ fn collect_inline_fragments(
                     });
                 }
                 text_measure_cache.boxes[index].end = out.len();
+            } else if out[begin..].iter().all(|piece| piece.width == 0 && is_edge(&piece.layout_box)) {
+                if out.len() == begin {
+                    out.push(InlineFragment {
+                        width: 0,
+                        height: 0,
+                        drift: 0,
+                        layout_box: LayoutBox::new(None, BoxType::Inline),
+                        breaks_after: false,
+                    });
+                }
+                text_measure_cache.boxes.insert(at, InlineBox { node_id, start: begin, end: out.len(), empty: true });
             }
             edge(mr, false, out, text_measure_cache);
 
