@@ -5339,6 +5339,7 @@ user32.dll!RegisterWindowMessageA=forward:wxegdi.dll!RegisterWindowMessageA
 user32.dll!AddClipboardFormatListener=wxe-ui:clipboard:listen
 user32.dll!RemoveClipboardFormatListener=wxe-ui:clipboard:unlisten
 user32.dll!WxeClipboardSequenceNumber=wxe-ui:clipboard:sequence
+user32.dll!WxeClipboardText=wxe-ui:clipboard:text
 user32.dll!GetClipboardSequenceNumber=forward:wxegdi.dll!GetClipboardSequenceNumber
 user32.dll!IsClipboardFormatAvailable=forward:wxegdi.dll!IsClipboardFormatAvailable
 kernel32.dll!AppPolicyGetProcessTerminationMethod=forward:wxegdi.dll!AppPolicyGetProcessTerminationMethod

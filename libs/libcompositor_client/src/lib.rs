@@ -504,6 +504,19 @@ impl TrayClient {
         self.sub_id
     }
 
+    /// Text of the clipboard. Returns the bytes written to `buf`.
+    pub fn clipboard_text(&self, buf: &mut [u8]) -> usize {
+        let mut format = 0;
+        let n = (raw::exports().get_clipboard)(
+            self.channel_id, self.sub_id, buf.as_mut_ptr(), buf.len() as u32, &mut format);
+        if format == 0 { (n as usize).min(buf.len()) } else { 0 }
+    }
+
+    /// Replace the clipboard with this text, up to 64 KiB.
+    pub fn set_clipboard_text(&self, text: &[u8]) {
+        (raw::exports().set_clipboard)(self.channel_id, text.as_ptr(), text.len() as u32, 0);
+    }
+
     /// Register or update a square ARGB tray icon with 16 to 64 pixels per
     /// side. 48 keep it sharp at every display scale.
     pub fn set_icon(&self, icon_id: u32, pixels: &[u32]) {

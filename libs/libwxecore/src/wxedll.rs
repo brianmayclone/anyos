@@ -640,6 +640,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:class:unregister-w" => raw_syscall_stub(libwxeui::UNREGISTER_W),
         "wxe-ui:clipboard:listen" => raw_syscall_stub(libwxeui::CLIPBOARD_LISTEN),
         "wxe-ui:clipboard:unlisten" => raw_syscall_stub(libwxeui::CLIPBOARD_UNLISTEN),
+        "wxe-ui:clipboard:text" => raw_syscall_stub(libwxeui::CLIPBOARD_TEXT),
         "wxe-ui:clipboard:sequence" => raw_syscall_stub(libwxeui::CLIPBOARD_SEQUENCE),
         "wxe-ui:clipboard:register-w" => raw_syscall_stub(libwxeui::REGISTER_CLIPBOARD_FORMAT_W),
         "wxe-ui:clipboard:name-w" => raw_syscall_stub(libwxeui::CLIPBOARD_FORMAT_NAME_W),

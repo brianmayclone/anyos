@@ -6,6 +6,7 @@
 mod draw_text;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod clipboard;
 mod combo;
 mod controls;
 mod keys;
@@ -32,6 +33,9 @@ fn main() {
     }
     if let Some(colors) = raw.strip_prefix("colors ") {
         return palette::run(colors);
+    }
+    if let Some(transfer) = raw.strip_prefix("clipboard ") {
+        return clipboard::run(transfer);
     }
     if let Some(tray) = raw.strip_prefix("tray ") {
         return tray::run(tray);

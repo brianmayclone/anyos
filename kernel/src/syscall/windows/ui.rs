@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod clipboard;
 mod combo;
 mod desktop_window;
 mod draw_text;
@@ -2538,6 +2539,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         });
+    }
+    if nr == CLIPBOARD_TEXT {
+        return clipboard::dispatch(regs);
     }
     if nr == DEVICE_CHANGE {
         // Use the same bounded USB registry as NETLINK_KOBJECT_UEVENT.

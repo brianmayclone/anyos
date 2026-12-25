@@ -146,7 +146,7 @@ int WIN(LockWindowUpdate, 4) LockWindowUpdate(uintptr_t h) {
 // ---- Clipboard
 u32 WIN(EnumClipboardFormats, 4) EnumClipboardFormats(u32 previous) {
     u32 result = 0;
-    clipboard_refresh(0);
+    if (!previous) clipboard_fetch();
     enter();
     int open = clipboard_thread == me(), found = !previous;
     for (unsigned i = 0; open && i < CLIP_FORMATS; ++i) {
@@ -160,7 +160,7 @@ u32 WIN(EnumClipboardFormats, 4) EnumClipboardFormats(u32 previous) {
 }
 int WIN(CountClipboardFormats, 0) CountClipboardFormats(void) {
     int n = 0;
-    clipboard_refresh(0);
+    clipboard_fetch();
     enter();
     for (unsigned i = 0; i < CLIP_FORMATS; ++i) n += clipboard_formats[i].data != NULL;
     leave();

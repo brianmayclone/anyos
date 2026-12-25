@@ -155,13 +155,16 @@ pub const LAYER_PIXELS: u32 = 0x018a;
 /// The style (low half) and extended style of a top-level window changed.
 /// Computes the frame again and keeps the outer bounds.
 pub const WINDOW_STYLE: u32 = 0x018b;
-pub const LAST_SERVICE: u32 = WINDOW_STYLE;
+/// Text of the anyOS clipboard: direction, UTF-16 buffer and its units.
+pub const CLIPBOARD_TEXT: u32 = 0x018c;
+pub const LAST_SERVICE: u32 = CLIPBOARD_TEXT;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;
 pub const SPRITE_LIMIT: usize = 256;
 pub const TRAY_PACKET_BYTES: usize = 1960;
 pub const TRAY_RELEASE_WINDOW: u32 = 6;
+pub mod clipboard;
 pub mod display;
 pub mod virgl;
 pub const WM_CHAR: u32 = 0x102;

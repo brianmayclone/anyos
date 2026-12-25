@@ -856,7 +856,10 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
 - [Registered window messages #65](https://github.com/brianmayclone/anyos/issues/65)
   and clipboard format names are scoped by anyOS UID until reboot.
   The catalog stores up to 512 names per user and 4096 overall. Each name
-  is limited to 255 UTF-16 units. Clipboard data transfer remains separate.
+  is limited to 255 UTF-16 units.
+- The clipboard shares text with anyOS and between Windows programs, up to
+  64 KiB: `CF_TEXT`, `CF_OEMTEXT` and `CF_UNICODETEXT` are converted into each
+  other. Pictures and other formats stay inside their process.
 - The Win64 profile answers `IsWow64Process` for the current process
   pseudo-handle. `GetVersionExW` and the read-only HKLM CurrentVersion
   major, minor and build values use `RtlGetVersion`.

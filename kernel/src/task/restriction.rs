@@ -103,10 +103,12 @@ impl Restriction {
 }
 
 /// What a job takes from its processes. The lower byte has the values of
-/// JOB_OBJECT_UILIMIT. Clipboard, display mode, system parameters, desktops
-/// and the end of the session need no check: a Windows program cannot change
-/// them for others anyway.
+/// JOB_OBJECT_UILIMIT. Display mode, system parameters, desktops and the end
+/// of the session need no check: a Windows program cannot change them for
+/// others anyway.
 pub const JOB_HANDLES: u32 = 1;
+pub const JOB_READ_CLIPBOARD: u32 = 2;
+pub const JOB_WRITE_CLIPBOARD: u32 = 4;
 pub const JOB_GLOBAL_ATOMS: u32 = 0x20;
 /// PROCESS_CREATION_CHILD_PROCESS_RESTRICTED: the process itself starts no
 /// other. Kept with the job limits, though it needs no job.

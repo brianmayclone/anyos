@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: MIT
-// The compositor publishes a sequence counter, not data. Advertise only
-// HGLOBAL formats supplied within this process. A change outside WXE
-// invalidates them once the reading thread closes the clipboard.
+// HGLOBAL formats stay within this process, text is shared with anyOS.
+// A change outside of the process, visible in the sequence counter of the
+// compositor, replaces them once the reading thread closes the clipboard.
 #ifdef _M_IX86
 static u32 WxeClipboardSequenceNumber(void) { return wxe_call(0x174, 0, 0, 0, 0); }
 void *__stdcall GlobalFree(void *);
 size_t __stdcall GlobalSize(void *);
-#define binding(h) find_window(h)
+int __stdcall IsWindow(u32);
 #else
 DISPATCH_IMPORT u32 WxeClipboardSequenceNumber(void);
 void *GlobalFree(void *);
 size_t GlobalSize(void *);
+int IsWindow(uintptr_t);
 #endif
+#include "clipboard_text.h"
 static u32 clipboard_thread, clipboard_native, clipboard_changes;
+// Text of anyOS that nobody asked for yet, and own text to hand over.
+static int clipboard_unread, clipboard_unsent;
 static uintptr_t clipboard_window, clipboard_owner;
 enum { CLIP_FORMATS = 32 };
-typedef struct { u32 format; void *data; } ClipboardEntry;
+typedef struct { u32 format; void *data; int converted; } ClipboardEntry;
 static ClipboardEntry clipboard_formats[CLIP_FORMATS];
 
 static int clipboard_refresh(int empty) {
@@ -36,6 +40,8 @@ static int clipboard_refresh(int empty) {
     }
     clipboard_owner = empty ? clipboard_window : 0;
     clipboard_native = native;
+    clipboard_unread = !empty && native;
+    clipboard_unsent = 0;
     if (empty) ++clipboard_changes;
     leave();
     for (unsigned i = 0; i < CLIP_FORMATS; ++i)
@@ -63,17 +69,83 @@ uintptr_t WIN(GetClipboardOwner, 0) GetClipboardOwner(void) {
     return h;
 }
 
-static uintptr_t clipboard_read(u32 format, int probe) {
+// Keeps an entry unless the clipboard changed meanwhile. Takes the data.
+static void clipboard_keep(u32 format, void *data, u32 native, u32 changes, int converted) {
+    ClipboardEntry *slot = NULL;
+    if (!data) return;
+    enter();
+    int current = native == clipboard_native && changes == clipboard_changes;
+    for (unsigned i = 0; current && i < CLIP_FORMATS; ++i) {
+        ClipboardEntry *e = &clipboard_formats[i];
+        if (e->data && e->format == format) current = 0;
+        else if (!slot && !e->data) slot = e;
+    }
+    if (current && slot) {
+        *slot = (ClipboardEntry){format, data, converted};
+        data = NULL;
+    }
+    if (current && !converted) clipboard_unread = 0;
+    leave();
+    if (data) GlobalFree(data);
+}
+
+// Fetches the text of anyOS when somebody asks for it.
+static void clipboard_fetch(void) {
     clipboard_refresh(0);
     enter();
-    if (!probe && clipboard_thread != me()) {
-        leave();
-        return fail(1418);
+    u32 native = clipboard_native, changes = clipboard_changes;
+    int unread = clipboard_unread;
+    leave();
+    if (!unread) return;
+    void *text = desktop_text();
+    if (text) {
+        clipboard_keep(CF_UNICODE, text, native, changes, 0);
+        return;
     }
+    enter();
+    if (native == clipboard_native) clipboard_unread = 0;
+    leave();
+}
+
+// Windows offers a text in all three formats.
+static void clipboard_convert(u32 format) {
+    static const u32 order[] = {CF_UNICODE, CF_ANSI, CF_OEM};
+    void *source = NULL;
+    u32 from = 0;
+    enter();
+    u32 native = clipboard_native, changes = clipboard_changes;
+    for (unsigned k = 0; k < 3 && !source; ++k)
+        for (unsigned i = 0; i < CLIP_FORMATS; ++i) {
+            const ClipboardEntry *e = &clipboard_formats[i];
+            if (!e->data || e->format != order[k]) continue;
+            source = e->data;
+            from = e->format;
+        }
+    leave();
+    if (!source || from == format) return;
+    if (from != CF_UNICODE && format != CF_UNICODE) {
+        clipboard_convert(CF_UNICODE);
+        clipboard_convert(format);
+        return;
+    }
+    clipboard_keep(format, convert_text(source, from, format), native, changes, 1);
+}
+
+static uintptr_t clipboard_read(u32 format, int probe) {
+    clipboard_fetch();
+    enter();
+    int open = clipboard_thread == me();
+    leave();
+    if (!probe && !open) return fail(1418);
+    // Only the thread that has the clipboard open can rely on its data.
+    if (open && text_format(format)) clipboard_convert(format);
     uintptr_t result = 0;
-    for (unsigned i = 0; i < CLIP_FORMATS; ++i)
-        if (clipboard_formats[i].format == format)
-            result = (uintptr_t)clipboard_formats[i].data;
+    enter();
+    for (unsigned i = 0; i < CLIP_FORMATS; ++i) {
+        const ClipboardEntry *e = &clipboard_formats[i];
+        if (e->data && (e->format == format || (probe && text_format(format) && text_format(e->format))))
+            result = (uintptr_t)e->data;
+    }
     leave();
     return result;
 }
@@ -112,6 +184,15 @@ uintptr_t WIN(SetClipboardData, 8) SetClipboardData(u32 format, void *data) {
         leave();
         return fail(1418);
     }
+    // New text makes the copies in the other formats obsolete.
+    void *stale[3];
+    unsigned stales = 0;
+    for (unsigned i = 0; text_format(format) && i < CLIP_FORMATS; ++i) {
+        ClipboardEntry *e = &clipboard_formats[i];
+        if (!e->data || !e->converted || e->data == data || stales == 3) continue;
+        stale[stales++] = e->data;
+        *e = (ClipboardEntry){0};
+    }
     ClipboardEntry *slot = NULL;
     for (unsigned i = 0; i < CLIP_FORMATS; ++i) {
         ClipboardEntry *e = &clipboard_formats[i];
@@ -126,9 +207,11 @@ uintptr_t WIN(SetClipboardData, 8) SetClipboardData(u32 format, void *data) {
         return fail(8);
     }
     void *old = slot->data;
-    *slot = (ClipboardEntry){format, data};
+    *slot = (ClipboardEntry){format, data, 0};
     ++clipboard_changes;
+    if (text_format(format)) clipboard_unsent = 1;
     leave();
+    while (stales) GlobalFree(stale[--stales]);
     if (old && old != data) GlobalFree(old);
     return (uintptr_t)data;
 }
@@ -144,8 +227,9 @@ int WIN(OpenClipboard, 4) OpenClipboard(uintptr_t h) {
     if (!ensure_queue()) return 0;
     clipboard_refresh(0);
     u32 tid = me(), error = 0;
+    int known = !h || IsWindow(h); // includes windows of system classes
     enter();
-    if (h && !binding(h)) error = 1400;
+    if (!known) error = 1400;
     else if (clipboard_thread && (clipboard_thread != tid || clipboard_window != h))
         error = 5;
     else {
@@ -156,8 +240,32 @@ int WIN(OpenClipboard, 4) OpenClipboard(uintptr_t h) {
     return error ? fail(error) : 1;
 }
 
+// Own text becomes the text of anyOS. The clipboard is still open, so that
+// nobody else of this process changes it meanwhile.
+static void clipboard_publish(void) {
+    enter();
+    int unsent = clipboard_unsent && clipboard_thread == me();
+    if (unsent) clipboard_unsent = 0;
+    leave();
+    if (!unsent) return;
+    clipboard_convert(CF_UNICODE);
+    void *text = NULL;
+    enter();
+    for (unsigned i = 0; i < CLIP_FORMATS; ++i)
+        if (clipboard_formats[i].data && clipboard_formats[i].format == CF_UNICODE) text = clipboard_formats[i].data;
+    leave();
+    u32 sequence = text ? publish_text(text) : 0;
+    if (!sequence) return;
+    enter();
+    // The program sees one number from its last change on.
+    clipboard_changes -= sequence - clipboard_native;
+    clipboard_native = sequence;
+    leave();
+}
+
 int WIN(CloseClipboard, 0) CloseClipboard(void) {
     u32 tid = me();
+    clipboard_publish();
     enter();
     int opened = clipboard_thread == tid;
     if (opened) {
@@ -167,6 +275,3 @@ int WIN(CloseClipboard, 0) CloseClipboard(void) {
     leave();
     return opened ? 1 : fail(1418);
 }
-#ifdef _M_IX86
-#undef binding
-#endif
