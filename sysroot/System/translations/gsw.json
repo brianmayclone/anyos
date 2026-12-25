@@ -2680,5 +2680,7 @@
   "{} to {}": "{} bis {}",
   "The certificate of this server was revoked. There is no exception for this.": "S Zertifikat vo dem Server isch gsperrt worde. Defür gits kei Usnahm.",
   "Trust \u201c{}\u201d?": "„{}“ vertroue?",
-  "The authority is no longer trusted.": "De Zertifizierigsstell wird nüme vertrouet."
+  "The authority is no longer trusted.": "De Zertifizierigsstell wird nüme vertrouet.",
+  "Web and Services": "Web und Dienscht",
+  "Choose a template from this group.": "Wähl e Vorlag us dere Gruppe."
 }

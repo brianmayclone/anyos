@@ -28,6 +28,7 @@ pub mod git;
 pub mod gtk;
 pub mod ide_model;
 pub mod installer;
+pub mod templates;
 pub mod intellisense;
 pub mod language;
 pub mod extensions;

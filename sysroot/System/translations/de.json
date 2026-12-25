@@ -6725,5 +6725,7 @@
   "{} to {}": "{} bis {}",
   "The certificate of this server was revoked. There is no exception for this.": "Das Zertifikat dieses Servers wurde gesperrt. Dafür gibt es keine Ausnahme.",
   "Trust \u201c{}\u201d?": "„{}“ vertrauen?",
-  "The authority is no longer trusted.": "Der Zertifizierungsstelle wird nicht mehr vertraut."
+  "The authority is no longer trusted.": "Der Zertifizierungsstelle wird nicht mehr vertraut.",
+  "Web and Services": "Web und Dienste",
+  "Choose a template from this group.": "Wähle eine Vorlage aus dieser Gruppe."
 }

@@ -2684,5 +2684,7 @@
   "{} to {}": "Dal {} al {}",
   "The certificate of this server was revoked. There is no exception for this.": "Il certificato di questo server è stato revocato. Non sono possibili eccezioni.",
   "Trust \u201c{}\u201d?": "Autorizzare “{}”?",
-  "The authority is no longer trusted.": "L’autorità non è più attendibile."
+  "The authority is no longer trusted.": "L’autorità non è più attendibile.",
+  "Web and Services": "Web e servizi",
+  "Choose a template from this group.": "Scegli un modello da questo gruppo."
 }
