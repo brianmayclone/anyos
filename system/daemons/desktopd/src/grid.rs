@@ -2,7 +2,7 @@
 //! usable desktop. Keep the saved slot when a smaller display forces reflow.
 use alloc::{string::String, vec::Vec};
 pub const WIDTH: u32 = 108;
-pub const HEIGHT: u32 = 94;
+pub const HEIGHT: u32 = 102;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Slot(u32, u32);
@@ -144,7 +144,7 @@ mod tests {
     }
     #[test]
     fn collisions_and_overflow_never_overlap() {
-        let grid = Grid::new((0, 24, 140, 220));
+        let grid = Grid::new((0, 24, 140, 240));
         let state = Positions::load("invalid\n0,0,2f\n0,0,2f646f63\n");
         assert_eq!(
             grid.arrange(&["/", "/doc", "/other"], &state),
