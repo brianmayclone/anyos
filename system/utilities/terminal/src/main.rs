@@ -2385,6 +2385,24 @@ struct BackgroundJob {
     output: Option<FileOutput>,
 }
 
+impl BackgroundJob {
+    /// The program has ended: save the rest of its output, close its pipes.
+    fn finish(&mut self, status: u32) {
+        self.finished = true;
+        self.exit_code = status;
+        if let Some(mut output) = self.output.take() {
+            output.save(true);
+        }
+        for pipe in [self.pipe_id, self.stdin_pipe].into_iter().chain(self.extra_pipes.drain(..)) {
+            if pipe != 0 {
+                ipc::pipe_close(pipe);
+            }
+        }
+        self.pipe_id = 0;
+        self.stdin_pipe = 0;
+    }
+}
+
 // ─── Shell ──────────────────────────────────────────────────────────────────
 
 struct Shell {
@@ -2586,6 +2604,11 @@ impl Shell {
         let mut parts = line.splitn(2, ' ');
         let cmd = parts.next().unwrap_or("");
         let raw_args = parts.next().unwrap_or("");
+        // Commands of the shell itself end at once, also with "&" behind them.
+        let raw_args = match raw_args.strip_suffix('&') {
+            Some(rest) if !rest.ends_with('\\') => rest.trim_end(),
+            _ => raw_args,
+        };
 
         // POSIX-style expansions: tilde (~) and glob (*, ?, [...])
         let tokens = expand_args(raw_args, &self.cwd);
@@ -2843,9 +2866,22 @@ impl Shell {
                 }
 
                 if background {
-                    // Background: spawn without pipe or waiting
+                    // Only output for a file needs pipes, `poll_session` empties them.
+                    let (mut pipe_id, mut stdin_pipe, mut output) = (0, 0, None);
                     let tid = if path.starts_with("/Applications/") {
                         process::launch_app(&path, full_args)
+                    } else if redirect.is_some() {
+                        pipe_id = anyos_std::shell::create_job_pipe();
+                        stdin_pipe = anyos_std::shell::create_job_pipe();
+                        let (tid, file) = anyos_std::shell::spawn_job(
+                            &path, full_args, pipe_id, stdin_pipe, false, redirect.take(),
+                        );
+                        output = file;
+                        if tid == u32::MAX {
+                            ipc::pipe_close(pipe_id);
+                            ipc::pipe_close(stdin_pipe);
+                        }
+                        tid
                     } else {
                         process::spawn(&path, full_args)
                     };
@@ -2864,10 +2900,10 @@ impl Shell {
                             finished: false,
                             exit_code: 0,
                             stopped: false,
-                            pipe_id: 0,
-                            stdin_pipe: 0,
+                            pipe_id,
+                            stdin_pipe,
                             extra_pipes: Vec::new(),
-                            output: None,
+                            output,
                         });
                         buf.current_fg = COLOR_DIM;
                         let msg = format!("[{}] {}\n", job_id, tid);
@@ -2936,11 +2972,7 @@ impl Shell {
             if !job.finished {
                 let status = process::try_waitpid(job.tid);
                 if status != process::STILL_RUNNING {
-                    job.finished = true;
-                    job.exit_code = status;
-                    if let Some(mut output) = job.output.take() {
-                        output.save(true);
-                    }
+                    job.finish(status);
                     buf.current_fg = COLOR_DIM;
                     let done_str = if status == 0 { "Done" } else { "Exit" };
                     let msg = format!("[{}]  {}  {}\n", job.job_id, done_str, job.command);
@@ -3170,24 +3202,7 @@ impl Shell {
                 if status == process::STOPPED {
                     job.stopped = true;
                 } else if status != process::STILL_RUNNING {
-                    job.finished = true;
-                    job.exit_code = status;
-                    if let Some(mut output) = job.output.take() {
-                        output.save(true);
-                    }
-                    // Close pipes for finished jobs
-                    if job.pipe_id != 0 {
-                        ipc::pipe_close(job.pipe_id);
-                        job.pipe_id = 0;
-                    }
-                    if job.stdin_pipe != 0 {
-                        ipc::pipe_close(job.stdin_pipe);
-                        job.stdin_pipe = 0;
-                    }
-                    for &p in &job.extra_pipes {
-                        ipc::pipe_close(p);
-                    }
-                    job.extra_pipes.clear();
+                    job.finish(status);
                 }
             }
         }
