@@ -503,3 +503,16 @@ fn classes_decide_themselves_what_their_instances_are() {
     assert_eq!(engine.console_output().join("|"), "true false false true|true,false,true,true,false,true,false\
 |Right-hand side of instanceof is not callable|getter|method");
 }
+
+#[test]
+fn the_bytes_of_a_buffer_can_move_to_another() {
+    let mut engine = JsEngine::new();
+    engine.eval(r#"
+        const old = new Uint8Array([1, 2, 3, 4]).buffer, kept = old.detached;
+        const next = old.transfer(6);
+        console.log(kept, old.detached, old.byteLength, new Uint8Array(old).length, next.byteLength, new Uint8Array(next).join());
+        console.log(next.transferToFixedLength(2).byteLength, next.resizable, Object.keys(ArrayBuffer.prototype).length);
+        try { old.transfer(); } catch (error) { console.log(error.name); }
+    "#);
+    assert_eq!(engine.console_output().join("|"), "false true 0 0 6 1,2,3,4,0,0|2 false 0|TypeError");
+}

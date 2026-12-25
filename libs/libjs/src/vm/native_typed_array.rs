@@ -1257,9 +1257,59 @@ pub fn install_arraybuffer(vm: &mut Vm) {
         proto.prototype = Some(vm.object_proto.clone());
         proto.set_hidden("constructor".into(), ctor.clone());
         proto.set_hidden("slice".into(), super::native_fn_with_length("slice", arraybuffer_slice, 2));
+        proto.set_hidden("transfer".into(), super::native_fn_with_length("transfer", arraybuffer_transfer, 0));
+        proto.set_hidden("transferToFixedLength".into(), super::native_fn_with_length("transferToFixedLength", arraybuffer_transfer, 0));
+        for (name, get) in [("detached", detached as fn(&mut Vm, &[JsValue]) -> JsValue), ("resizable", |_, _| JsValue::Bool(false))] {
+            let mut property = crate::value::Property::accessor(Some(super::native_fn(name, get)), None);
+            property.enumerable = false;
+            proto.properties.insert(name.into(), property);
+        }
+        proto.invalidate_shape();
         proto.set_hidden(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String("ArrayBuffer".into()));
     }
     vm.set_global("ArrayBuffer", ctor);
+}
+
+// ── ArrayBuffer.prototype.transfer ──
+
+/// Marks buffers whose bytes moved on.
+const DETACHED: &str = "\0detached";
+
+fn detached(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    JsValue::Bool(vm.current_this.get_property(DETACHED).to_boolean())
+}
+
+/// The bytes go to a new buffer, which may be longer or shorter, and the old
+/// one is empty. Its views keep the old bytes: a view relies on its range.
+fn arraybuffer_transfer(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(args) = &super::native_string::numbers(vm, args, &[0]) else { return JsValue::Undefined };
+    let this = vm.current_this.clone();
+    let Some(source) = get_buffer(&this).filter(|_| !this.get_property(DETACHED).to_boolean()) else {
+        vm.throw_native(vm.make_type_error("ArrayBuffer.prototype.transfer requires an attached ArrayBuffer"));
+        return JsValue::Undefined;
+    };
+    let len = args.first().filter(|v| !v.is_undefined()).map_or(source.borrow().len() as f64, |v| to_integer_or_zero(v.to_number()));
+    if len < 0.0 || len > 9007199254740991.0 {
+        return invalid_view(vm);
+    }
+    let len = len as usize;
+    let made = create_arraybuffer(vm, 0);
+    let Some(target) = get_buffer(&made) else { return made };
+    let mut bytes = Vec::new();
+    if bytes.try_reserve_exact(len).is_err() {
+        return invalid_view(vm);
+    }
+    let kept = source.borrow().len().min(len);
+    bytes.extend_from_slice(&source.borrow()[..kept]);
+    bytes.resize(len, 0);
+    *target.borrow_mut() = bytes;
+    made.set_hidden_property("byteLength".into(), JsValue::Number(len as f64));
+    if let JsValue::Object(old) = &this {
+        old.borrow_mut().buffer_data = Some(Rc::new(RefCell::new(Vec::new())));
+    }
+    this.set_hidden_property("byteLength".into(), JsValue::Number(0.0));
+    this.set_hidden_property(DETACHED.into(), JsValue::Bool(true));
+    made
 }
 
 // ── ArrayBuffer.prototype.slice ──
