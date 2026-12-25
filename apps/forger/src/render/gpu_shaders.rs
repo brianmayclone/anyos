@@ -147,8 +147,8 @@ void main() {
             // tear the rim into hard crumbs on steep slopes.
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
-            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09 + vWorld.y * 0.05)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 0.31 + vWorld.y * 0.17)).r - 0.43) * 0.25;
-            float bent = edge;
+            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1;
+            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09 + vWorld.y * 0.05)).r - 0.43) * 1.1 + bent * 0.22;
             edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
             vec2 next = vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625));
