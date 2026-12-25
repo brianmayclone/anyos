@@ -83,9 +83,18 @@ static void damaged(void) {
 }
 // Families of macOS that programs look for in the list and by their name alone.
 static void families(void) {
+  // What comes after a font, for programs that choose by themselves: the emoji last.
+  for (NSString *n in @[@"Helvetica", @"Menlo"]) {
+    CTFontRef f = CTFontCreateWithName((__bridge CFStringRef)n, 12, NULL);
+    NSArray *next = OWN(CTFontCopyDefaultCascadeListForLanguages(f, NULL)); CFRelease(f);
+    NSMutableArray *names = [NSMutableArray array];
+    for (id d in next) [names addObject:OWN(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)d, kCTFontFamilyNameAttribute))];
+    NSUInteger at = [names indexOfObject:@"Noto Color Emoji"];
+    CHECK(names.count && (at == NSNotFound || at == names.count - 1) && ([n isEqual:@"Menlo"] || ![names containsObject:@"Inter"] || [names[0] isEqual:@"Inter"]));
+  }
   NSArray *listed = OWN(CTFontManagerCopyAvailableFontFamilyNames());
-  for (NSString *n in @[@"Menlo", @"Monaco", @"Courier New", @"Helvetica", @"Times New Roman"]) {
-    BOOL mono = [@[@"Menlo", @"Monaco", @"Courier New"] containsObject:n];
+  for (NSString *n in @[@"Menlo", @"Monaco", @"Courier New", @"American Typewriter", @"Helvetica", @"Times New Roman"]) {
+    BOOL mono = [@[@"Menlo", @"Monaco", @"Courier New", @"American Typewriter"] containsObject:n];
     CHECK([listed containsObject:n]);
     CTFontDescriptorRef d = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)@{N(kCTFontFamilyNameAttribute): n});
     NSArray *faces = OWN(CTFontDescriptorCreateMatchingFontDescriptors(d, NULL));

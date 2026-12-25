@@ -74,7 +74,7 @@ static MXEFace *closest(NSString *family, Want w) {
 // Programs ask for fonts that come with macOS. The fonts of anyOS that serve
 // the same purpose stand in for them.
 static NSString *stand_in(NSString *p) {
-  static const char *mono[] = {"menlo", "monaco", "courier", "sfmono", "sfnsmono", "andalemono", "ptmono", "consolas", "applesystemuifontmonospaced"}, *sans[] = {"applesystemuifont", "sfns", "sfpro", "sfcompact", "sanfrancisco", "systemfont", "helvetica", "lucidagrande", "arial", "verdana", "tahoma", "geneva", "trebuchet", "avenir", "futura", "gillsans", "optima", "times", "georgia", "palatino"};
+  static const char *mono[] = {"americantypewriter", "menlo", "monaco", "courier", "sfmono", "sfnsmono", "andalemono", "ptmono", "consolas", "applesystemuifontmonospaced"}, *sans[] = {"applesystemuifont", "sfns", "sfpro", "sfcompact", "sanfrancisco", "systemfont", "helvetica", "lucidagrande", "arial", "verdana", "tahoma", "geneva", "trebuchet", "avenir", "futura", "gillsans", "optima", "times", "georgia", "palatino"};
   for (size_t i = 0; i < sizeof mono / sizeof *mono; i++) if ([p hasPrefix:[NSString stringWithUTF8String:mono[i]]]) return @"JetBrains Mono"; for (size_t i = 0; i < sizeof sans / sizeof *sans; i++) if ([p hasPrefix:[NSString stringWithUTF8String:sans[i]]]) return @"Inter"; return [p isEqual:@"applecoloremoji"] ? @"Noto Color Emoji" : nil;
 }
 static MXEFace *by_name(NSString *n, Want *w) {
@@ -237,7 +237,22 @@ CFArrayRef CTFontCopyFeatures(CTFontRef f) { return NULL; }
 CFArrayRef CTFontCopyFeatureSettings(CTFontRef f) { return f ? (CFArrayRef)[F(f)->_settings copy] : NULL; }
 CFArrayRef CTFontCopyAvailableTables(CTFontRef f, CTFontTableOptions o) { return f ? CGFontCopyTableTags(F(f)->_face->font) : NULL; }
 CFDataRef CTFontCopyTable(CTFontRef f, CTFontTableTag t, CTFontTableOptions o) { return f ? CGFontCopyTableForTag(F(f)->_face->font, t) : NULL; }
-CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef f, CFArrayRef languages) { if (!f) return NULL; NSMutableArray *a = [[NSMutableArray alloc] init]; NSMutableSet *seen = [NSMutableSet setWithObject:F(f)->_face->family]; for (MXEFace *x in all()) { if ([seen containsObject:x->family]) continue; [seen addObject:x->family]; MXEFace *g = closest(x->family, (Want){F(f)->_weight, F(f)->_italic}); [a addObject:matched(g ? g : x, nil)]; } return (CFArrayRef)a; }
+// The font of the system first, then those of the same kind, colour last: that of the emoji has digits too, but
+// they are empty, and programs take the first font that has a character.
+CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef f, CFArrayRef languages) {
+  if (!f) return NULL;
+  NSMutableArray *a = [[NSMutableArray alloc] init];
+  NSMutableSet *seen = [NSMutableSet setWithObject:F(f)->_face->family];
+  BOOL mono = F(f)->_face->mono;
+  for (int turn = 0; turn < 4; turn++) for (MXEFace *x in all()) {
+    int kind = x->color ? 3 : !x->mono != !mono ? 2 : ![x->family hasPrefix:mono ? @"JetBrains Mono" : @"Inter"];
+    if (kind != turn || [seen containsObject:x->family]) continue;
+    [seen addObject:x->family];
+    MXEFace *g = closest(x->family, (Want){F(f)->_weight, F(f)->_italic});
+    [a addObject:matched(g ? g : x, nil)];
+  }
+  return (CFArrayRef)a;
+}
 bool CTFontGetGlyphsForCharacters(CTFontRef f, const UniChar *c, CGGlyph *g, CFIndex n) { bool every = f != NULL; for (CFIndex i = 0; i < n; i++) { uint32_t v = c[i]; bool pair = v >= 0xD800 && v < 0xDC00 && i + 1 < n && c[i + 1] >= 0xDC00 && c[i + 1] < 0xE000; if (pair) v = 0x10000 + ((v - 0xD800) << 10) + (c[i + 1] - 0xDC00u); g[i] = f ? _MXEFontGlyph(F(f)->_face->font, v) : 0; if (!g[i]) every = false; if (pair) g[++i] = 0; } return every; }
 CFIndex CTFontGetGlyphCount(CTFontRef f) { return f ? (CFIndex)CGFontGetNumberOfGlyphs(F(f)->_face->font) : 0; }
 unsigned CTFontGetUnitsPerEm(CTFontRef f) { return f ? (unsigned)CGFontGetUnitsPerEm(F(f)->_face->font) : 0; }
@@ -256,7 +271,7 @@ void CTFontDrawGlyphs(CTFontRef cf, const CGGlyph *g, const CGPoint *at, size_t 
 
 // ---- All fonts, and fonts of the program
 // Toolkits look for these families in the list and give up without them. Each has the faces of its stand-in.
-static NSString *const expected[] = {@"Apple Color Emoji", @"Arial", @"Courier", @"Courier New", @"Helvetica", @"Helvetica Neue", @"Menlo", @"Monaco", @"Times", @"Times New Roman"};
+static NSString *const expected[] = {@"American Typewriter", @"Apple Color Emoji", @"Arial", @"Courier", @"Courier New", @"Helvetica", @"Helvetica Neue", @"Menlo", @"Monaco", @"Times", @"Times New Roman"};
 static NSArray *stand_ins(void) {
   NSMutableArray *a = [NSMutableArray array]; NSArray *faces = all(); for (size_t i = 0; i < sizeof expected / sizeof *expected; i++) { NSString *q = plain(expected[i]), *real = stand_in(q); BOOL there = NO; for (MXEFace *f in faces) there |= [plain(f->family) isEqual:q]; if (there) continue;
     MXEFace *one = real ? closest(real, (Want){400}) : nil; if (!one) continue; real = one->family;
