@@ -81,9 +81,12 @@ pub const SWITCH_ON: u8 = 65;
 pub const SWITCH_LIVE: u8 = 66;
 pub const LAMP_ON: u8 = 67;
 pub const CHARGE_LIT: u8 = 68;
-/// Rails lie in ten shapes, see `physics::rail`.
+/// Rails lie in many shapes, see `physics::rail`. The first ten, then the
+/// pieces of long ramps.
 const RAILS: u8 = 72;
-pub const RAIL_SHAPES: u8 = 10;
+const FIRST_RAILS: u8 = 10;
+const RAMPS: u8 = 216;
+pub const RAIL_SHAPES: u8 = FIRST_RAILS + 32;
 /// Gates of pastures: direction and whether they are open.
 const PADDOCKS: u8 = 96;
 const PADDOCKS_END: u8 = PADDOCKS + 8;
@@ -225,13 +228,25 @@ pub fn turned(id: u8, quarters: u8) -> u8 {
     gate(id).map_or(id, |(kind, direction, on)| gate_cell(kind, direction + quarters, on))
 }
 
+/// The first piece of the long ramps: four directions of eight pieces, each
+/// an eighth higher than the one before.
+pub const RAMP: u8 = 10;
+pub const PIECES: u8 = 8;
+
+/// The piece of a ramp that goes up to side `to`.
+pub fn rail_ramp(to: usize, piece: u8) -> u8 {
+    RAMP + to as u8 * PIECES + piece
+}
+
 /// Shape of the rail in a cell.
 pub fn rail(id: u8) -> Option<u8> {
-    id.checked_sub(RAILS).filter(|n| *n < RAIL_SHAPES)
+    let first = id.checked_sub(RAILS).filter(|n| *n < FIRST_RAILS);
+    first.or_else(|| id.checked_sub(RAMPS).filter(|n| *n < 32).map(|n| n + FIRST_RAILS))
 }
 
 pub fn rail_cell(shape: u8) -> u8 {
-    RAILS + shape % RAIL_SHAPES
+    let shape = shape % RAIL_SHAPES;
+    if shape < FIRST_RAILS { RAILS + shape } else { RAMPS + shape - FIRST_RAILS }
 }
 
 pub fn is_vehicle(id: u8) -> bool {

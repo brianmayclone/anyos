@@ -332,6 +332,20 @@ fn main() {
                 s.backpack = true;
                 s.crafting = opts.split_whitespace().any(|arg| arg == "--crafting");
             }
+            if opts.split_whitespace().any(|arg| arg == "--fresh") {
+                // As a new player finds a world made on the start page.
+                if let Some(world) = save::create_world("Fresh", number("--seed=").unwrap_or(164), true) {
+                    menu::open_world(s, &world.id);
+                    let trains = &s.sim.rails.trains;
+                    anyos_std::println!("forger: new world, land {}, {} trains with {} cars", s.sim.world.land, trains.len(), trains.iter().map(|t| t.cars.len()).sum::<usize>());
+                }
+            }
+            if opts.split_whitespace().any(|arg| arg == "--line") {
+                s.demo = Some(demo::line::line(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--journey") {
+                s.demo = Some(demo::line::journey(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--train") {
                 s.demo = Some(demo::rails::train(s));
             }

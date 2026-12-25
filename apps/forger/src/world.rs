@@ -108,6 +108,8 @@ pub struct World {
     pub seed: u32,
     /// How its land is made, see `land`.
     pub land: u8,
+    /// Its railways.
+    pub lines: land::Lines,
     /// Players begin near this place.
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
@@ -135,9 +137,11 @@ impl World {
     }
 
     pub fn with_land(seed: u32, land: u8) -> Self {
+        let lines = land::Lines::new(land::Origin { seed, land });
         World {
             land,
-            start: if land == 0 { (0, 0) } else { land::start(seed) },
+            start: if land == 0 { (0, 0) } else { land::start(&lines) },
+            lines,
             chunks: BTreeMap::new(),
             seed,
             resident: alloc::vec::Vec::new(),
@@ -344,18 +348,23 @@ impl World {
 
     /// Highest block of the ground as it was made.
     pub fn height(&self, x: i32, z: i32) -> i32 {
-        if self.land == 0 { terrain_height(x, z, self.seed) } else { land::height(self.seed, x, z) }
+        if self.land == 0 { terrain_height(x, z, self.seed) } else { self.lines.height(x, z) }
     }
 
     /// The village around a place, if there is one in its part of the map.
     pub fn village(&self, x: i32, z: i32) -> Option<land::Site> {
-        if self.land == 0 { None } else { land::near(self.seed, x, z).filter(|s| s.kind == land::Kind::Village) }
+        if self.land == 0 { None } else { self.site(x, z).filter(|s| s.kind == land::Kind::Village) }
+    }
+
+    /// Whatever people built in this part of the map.
+    pub fn site(&self, x: i32, z: i32) -> Option<land::Site> {
+        if self.land == 0 { None } else { land::near(self.lines.of, x, z) }
     }
 
     /// A chunk of the new land as nobody has touched it.
     pub fn untouched(&self, cx: i32, cz: i32) -> Chunk {
         let mut chunk = Chunk::new();
-        land::fill(self.seed, cx, cz, &mut chunk);
+        land::fill(&self.lines, cx, cz, &mut chunk);
         chunk
     }
 
@@ -365,7 +374,7 @@ impl World {
         }
         let mut chunk = Chunk::new();
         if self.land > 0 {
-            land::fill(self.seed, cx, cz, &mut chunk);
+            land::fill(&self.lines, cx, cz, &mut chunk);
             self.chunks.insert((cx, cz), chunk);
             self.resident.clear();
             self.dirty_borders(cx, cz);

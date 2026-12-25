@@ -110,17 +110,20 @@ fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
         let (high, low) = (first, last);
         beam(out, low, high, 0.42, SLEEPER, GRAVEL);
         let right = scale(at(0.5).1, 0.42);
-        let foot = [high[0], low[1], high[2]];
+        let floor = cell[1] as f32;
+        let (foot, toe) = ([high[0], floor, high[2]], [low[0], floor, low[2]]);
         let (u0, v0, u1, v1) = textures::block_uv(GRAVEL);
-        for (k, order) in [(1.0, [0, 1, 2]), (-1.0, [1, 0, 2])] {
+        for k in [1.0, -1.0] {
             let side = scale(right, k);
-            let p = [add(low, side), add(foot, side), add(high, side)];
-            let uv = [(-u0, v1), (-u1, v1), (-u1, v0)];
-            for i in if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), side) > 0.0 { [0, 1, 2] } else { order.map(|i| if k > 0.0 { [1, 0, 2][i] } else { i }) } {
+            let p = [add(toe, side), add(foot, side), add(high, side), add(low, side)];
+            let up = |p: V3| v1 + (v0 - v1) * (p[1] - floor);
+            let uv = [(-u0, v1), (-u1, v1), (-u1, up(high)), (-u0, up(low))];
+            let out_of = dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), side) > 0.0;
+            for i in if out_of { [0, 1, 2, 0, 2, 3] } else { [1, 0, 2, 2, 0, 3] } {
                 push_vertex(out, p[i], uv[i], 0.95, normalize(side), 0.0);
             }
         }
-        let back = normalize(sub(foot, [low[0], foot[1], low[2]]));
+        let back = normalize(sub(foot, toe));
         let p = [sub(foot, right), add(foot, right), add(high, right), sub(high, right)];
         let p = if dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), back) > 0.0 { p } else { [p[1], p[0], p[3], p[2]] };
         let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];

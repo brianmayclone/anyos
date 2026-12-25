@@ -304,6 +304,8 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Buildings, trees and roofs of mines fall when nothing holds them
 - Houses with doors, beds, tables, chairs and shelves, ladders, pickaxe
 - Generators, power lines, cables, switches, lamps and gates
+- Railway lines between far villages with stations, tunnels and viaducts; a train
+  waits at the first one, the fourth stop is some twenty minutes away
 - Steam engines, carriages and goods wagons on rails, rafts and carts
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk,
   eggs and young

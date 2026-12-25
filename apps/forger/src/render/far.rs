@@ -62,7 +62,7 @@ impl Far {
             grove: super::compile_program(VS_GROVE, FS_GROVE),
             tiles: BTreeMap::new(),
             trees: BTreeMap::new(),
-            map: Map::new(0),
+            map: Map::new(0.into()),
             of: (0, 0),
         }
     }
@@ -79,7 +79,7 @@ impl Far {
         }
         if self.of != (world.seed, world.land) {
             self.of = (world.seed, world.land);
-            self.map = Map::new(world.seed);
+            self.map = Map::new(world.lines.of);
             forget(&mut self.tiles, |_| false);
             forget(&mut self.trees, |_| false);
         }
@@ -219,6 +219,7 @@ fn tile(map: &Map, world: &World, x0: i32, z0: i32) -> Vec<f32> {
 /// Villages, towers and temples whose middle is on the tile.
 fn buildings(map: &Map, x0: i32, z0: i32, out: &mut Vec<f32>) {
     let mut seen: Vec<[i32; 3]> = Vec::new();
+    let mut shapes = map.railways(x0, z0, TILE);
     for (x, z) in [(0, 0), (TILE - 1, 0), (0, TILE - 1), (TILE - 1, TILE - 1)] {
         let Some(site) = map.near(x0 + x, z0 + z) else { continue };
         let [x, _, z] = site.pos;
@@ -226,7 +227,10 @@ fn buildings(map: &Map, x0: i32, z0: i32, out: &mut Vec<f32>) {
             continue;
         }
         seen.push(site.pos);
-        for shape in land::shapes(&site) {
+        shapes.extend(land::shapes(&site));
+    }
+    {
+        for shape in shapes {
             let tint = match shape.stuff {
                 block::WOOD_PLANKS => [0.40, 0.25, 0.09],
                 block::BRICK => [0.33, 0.09, 0.05],

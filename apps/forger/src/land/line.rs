@@ -1,0 +1,515 @@
+//! Railway lines between villages far apart. A line runs from west to east
+//! through its band of the map, with a stop every three kilometres. It keeps
+//! gentle slopes: through cuttings and tunnels, over banks and viaducts.
+
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use super::places::{Kind, Shape, Site, INSIDE, SQUARE};
+use super::{dice, mix, wild, Column, Origin, Region};
+use crate::block;
+use crate::world::{Chunk, SEA_LEVEL};
+
+/// The first way of making land that has lines.
+pub const SINCE: u8 = 2;
+/// Squares between two stops, and between two lines.
+const GAP: i32 = 16;
+const BAND: i32 = 32;
+/// Stops lie at most this many squares beside the middle of the band.
+const ASIDE: i32 = 2;
+/// Blocks from stop to stop, without the way to the side.
+pub const HOP: i32 = GAP * SQUARE;
+/// The rails pass a village this far south of its well.
+pub const PASS: i32 = 30;
+/// Half the length of a platform.
+const PLATFORM: i32 = 16;
+/// Columns beside the rails that are shaped for them.
+const REACH: i32 = 13;
+/// Blocks along the line for one up.
+const GRADE: f32 = 11.0;
+/// Ground this far above the rails is dug through, and this far below is
+/// bridged.
+const DEEP: i32 = 8;
+const HIGH: i32 = 7;
+/// Blocks from pillar to pillar.
+const SPAN: i32 = 12;
+const SAMPLE: i32 = 4;
+
+/// Where a line passes. Most have a village.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop {
+    pub pos: [i32; 3],
+    pub village: Option<Site>,
+}
+
+pub fn stop(o: Origin, band: i32, k: i32) -> Stop {
+    let x = k * HOP + SQUARE / 2;
+    let room = (SQUARE - 2 * INSIDE) as u32;
+    let n = dice(o.seed, k, band, 30);
+    let mut best: Option<(i32, [i32; 3], u32)> = None;
+    for i in 0..20 {
+        let n = mix(n.wrapping_add(i * 6151));
+        let row = band * BAND + i as i32 % (2 * ASIDE + 1) - ASIDE;
+        let z = row * SQUARE + INSIDE + (n % room) as i32;
+        let c = wild(o.seed, x, z);
+        let around = [(20, 0), (-20, 0), (0, 20), (0, -20), (28, 28), (-28, 28), (28, -28), (-28, -28)].map(|(dx, dz)| wild(o.seed, x + dx, z + dz).height);
+        let rough = around.iter().map(|h| (h - c.height).abs()).max().unwrap_or(0);
+        let wet = around.iter().chain([&c.height]).any(|h| *h <= SEA_LEVEL + 2);
+        let harsh = matches!(c.region, Region::Desert | Region::Mountains) || c.height > 100;
+        let bad = rough + (wet as i32) * 100 + (harsh as i32) * 50;
+        if best.is_none_or(|b| bad < b.0) {
+            best = Some((bad, [x, c.height.clamp(SEA_LEVEL + 3, 110), z], mix(n)));
+        }
+        if bad <= 5 {
+            break;
+        }
+    }
+    let (bad, pos, seed) = best.unwrap_or((999, [x, 80, band * BAND * SQUARE + 96], 0));
+    // The first stops always have one, some of the others are lonely.
+    let lonely = k.abs() > 1 && dice(o.seed, k, band, 31) % 100 < 22;
+    let village = (bad <= 11 && !lonely).then_some(Site { kind: Kind::Village, pos, seed, station: true });
+    Stop { pos, village }
+}
+
+/// The band whose line may reach a row of squares.
+fn band(rz: i32) -> Option<i32> {
+    let b = (rz + BAND / 2).div_euclid(BAND);
+    ((rz - b * BAND).abs() <= ASIDE + 1).then_some(b)
+}
+
+/// What a line makes of a square: `None` if it does not come here, else
+/// the village at its stop, if there is one.
+pub(super) fn site(o: Origin, rx: i32, rz: i32) -> Option<Option<Site>> {
+    let b = band(rz).filter(|_| o.land >= SINCE)?;
+    let k = rx.div_euclid(GAP);
+    let row = |k| stop(o, b, k).pos[2].div_euclid(SQUARE);
+    let from = stop(o, b, k);
+    let here = from.pos[2].div_euclid(SQUARE);
+    let step = rx - k * GAP;
+    if step == 0 && here == rz {
+        return Some(from.village);
+    }
+    let half = GAP / 2;
+    let crossed = match step {
+        _ if step < half => here == rz,
+        _ if step > half => row(k + 1) == rz,
+        _ => (here.min(row(k + 1))..=here.max(row(k + 1))).contains(&rz),
+    };
+    crossed.then_some(None)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    Ground,
+    Tunnel,
+    Bridge,
+}
+
+/// The line from one stop to the next: east, to the side in the middle,
+/// and east again.
+pub struct Leg {
+    from: [i32; 2],
+    /// Way to the side, south is positive.
+    aside: i32,
+    /// Highest block below the rails for every step, and what is there.
+    beds: Vec<(i16, Way)>,
+    /// Stops at both ends have a platform.
+    halts: [bool; 2],
+}
+
+const TURN: i32 = HOP / 2;
+
+impl Leg {
+    fn new(o: Origin, band: i32, k: i32) -> Self {
+        let (a, b) = (stop(o, band, k), stop(o, band, k + 1));
+        let mut leg = Leg {
+            from: [a.pos[0], a.pos[2] + PASS],
+            aside: b.pos[2] - a.pos[2],
+            beds: Vec::new(),
+            halts: [a.village.is_some(), b.village.is_some()],
+        };
+        let long = leg.long();
+        let ground: Vec<f32> = (0..=long / SAMPLE + 1)
+            .map(|i| {
+                let [x, z] = leg.column(i * SAMPLE);
+                wild(o.seed, x, z).height as f32
+            })
+            .collect();
+        // The lowest slope limited line above the ground and the highest
+        // below it. Their middle cuts hills and fills hollows.
+        let step = SAMPLE as f32 / GRADE;
+        let limit = |sign: f32, ground: &[f32]| {
+            let mut v: Vec<f32> = ground.iter().map(|g| g * sign).collect();
+            for i in 1..v.len() {
+                v[i] = v[i].max(v[i - 1] - step);
+            }
+            for i in (1..v.len()).rev() {
+                v[i - 1] = v[i - 1].max(v[i] - step);
+            }
+            v
+        };
+        // Humps and hollows of one hill count as little as in the middle.
+        let ground_of = |i: usize, r: usize| {
+            let near = &ground[i.saturating_sub(r)..(i + r + 1).min(ground.len())];
+            near.iter().sum::<f32>() / near.len() as f32
+        };
+        let calm: Vec<f32> = (0..ground.len()).map(|i| ground_of(i, 5)).collect();
+        let (above, below) = (limit(1.0, &calm), limit(-1.0, &calm));
+        let blend = |v: &dyn Fn(usize) -> f32, s: i32| {
+            let (i, t) = ((s / SAMPLE) as usize, (s % SAMPLE) as f32 / SAMPLE as f32);
+            v(i) * (1.0 - t) + v(i + 1) * t
+        };
+        let cone = |s: i32| ((s - PLATFORM - 8).max(0)) as f32 / GRADE;
+        let (ya, yb) = (a.pos[1] as f32, b.pos[1] as f32);
+        let mut y = a.pos[1];
+        // Steps since the last one, and whether that went up.
+        let (mut since, mut rose) = (99, false);
+        for s in 0..long {
+            let want = blend(&|i| above[i] * 0.34 - below[i] * 0.66, s).max(SEA_LEVEL as f32 + 4.0);
+            let want = want.clamp(ya - cone(s), ya + cone(s));
+            let want = want.clamp(yb - cone(long - s), yb + cone(long - s));
+            since += 1;
+            let corner = [TURN, TURN + leg.aside.abs()].iter().any(|c| (s - c).abs() < 13);
+            // Long level parts, exact only before the platforms.
+            let play = if s.min(long - s) < 90 { 0.8 } else { 1.9 };
+            let up = want > y as f32;
+            // The ramps of two steps do not overlap.
+            let free = since >= if up == rose { 9 } else { 18 };
+            if free && !corner && (want - y as f32).abs() > play {
+                y += if up { 1 } else { -1 };
+                (since, rose) = (0, up);
+            }
+            let g = (blend(&|i| ground[i], s) + 0.5) as i32;
+            let way = if s.min(long - s) <= PLATFORM + 4 {
+                // Stops need firm ground beside the rails.
+                Way::Ground
+            } else if g - y >= DEEP {
+                Way::Tunnel
+            } else if y - g >= HIGH || g < SEA_LEVEL {
+                Way::Bridge
+            } else {
+                Way::Ground
+            };
+            leg.beds.push((y as i16, way));
+        }
+        leg.tidy();
+        leg
+    }
+
+    /// Short tunnels become cuttings.
+    fn tidy(&mut self) {
+        let mut begin = 0;
+        while begin < self.beds.len() {
+            let way = self.beds[begin].1;
+            let run = self.beds[begin..].iter().take_while(|b| b.1 == way).count();
+            if way == Way::Tunnel && run < 7 {
+                self.beds[begin..begin + run].iter_mut().for_each(|b| b.1 = Way::Ground);
+            }
+            begin += run;
+        }
+    }
+
+    /// Blocks on the ground, in tunnels and on bridges.
+    pub fn ways(&self) -> [usize; 3] {
+        [Way::Ground, Way::Tunnel, Way::Bridge].map(|w| self.beds.iter().filter(|b| b.1 == w).count())
+    }
+
+    pub fn long(&self) -> i32 {
+        HOP + self.aside.abs()
+    }
+
+    /// The column after so many steps.
+    pub fn column(&self, s: i32) -> [i32; 2] {
+        let [x, z] = self.from;
+        let side = (s - TURN).clamp(0, self.aside.abs());
+        [x + s - side, z + side * self.aside.signum()]
+    }
+
+    /// The nearest step of the line and how far it is, north is negative.
+    fn nearest(&self, x: i32, z: i32) -> Option<(i32, i32)> {
+        let (dx, dz) = (x - self.from[0], z - self.from[1]);
+        if !(0..HOP).contains(&dx) {
+            return None;
+        }
+        let far = self.aside.abs();
+        let along = (dz * self.aside.signum()).clamp(0, far);
+        let first = (dx.min(TURN), dx.max(TURN) - TURN, dz);
+        let last = (TURN + far + (dx - TURN).max(0), (TURN - dx).max(0), dz - self.aside);
+        let side = (TURN + along, 0, dx - TURN);
+        let size = |c: &(i32, i32, i32)| c.1.max(c.2.abs());
+        let over = dz - along * self.aside.signum();
+        let side = (side.0, over.abs(), side.2);
+        let best = [first, last, side].into_iter().min_by_key(size)?;
+        let d = size(&best);
+        (d <= REACH).then_some((best.0, if best.2 < 0 { -d } else { d }))
+    }
+
+    /// Direction from a step to the next one: north, east, south, west.
+    fn ahead(&self, s: i32) -> usize {
+        if (TURN..TURN + self.aside.abs()).contains(&s) { if self.aside < 0 { 0 } else { 2 } } else { 1 }
+    }
+
+    /// The rail of a step, with the numbers of `physics::rail`.
+    fn shape(&self, s: i32) -> u8 {
+        let y = |s: i32| self.beds[s.clamp(0, self.long() - 1) as usize].0;
+        let (to, from) = (self.ahead(s), (self.ahead((s - 1).max(0)) + 2) % 4);
+        if (to + 2) % 4 != from {
+            return 2 + if (from + 1) % 4 == to { from } else { to } as u8;
+        }
+        // Eight pieces of a ramp lead up to every step.
+        let step = |by: i32| (0..8).find(|n| y(s + by * (n + 1)) != y(s)).filter(|n| y(s + by * (n + 1)) > y(s));
+        match (step(1), step(-1)) {
+            (Some(n), _) => block::rail_ramp(to, 7 - n as u8),
+            (_, Some(n)) => block::rail_ramp(from, 7 - n as u8),
+            _ => to as u8 % 2,
+        }
+    }
+}
+
+/// The line near a column.
+#[derive(Clone, Copy)]
+pub struct Bed {
+    /// Steps along the line and blocks beside it.
+    s: i32,
+    beside: i32,
+    /// Highest block below the rails.
+    y: i32,
+    way: Way,
+}
+
+impl Bed {
+    /// Cut into the ground or fill it up.
+    pub(super) fn shape(&self, c: &mut Column) {
+        let far = self.beside.abs();
+        if far <= 6 {
+            c.trees = 0.0;
+        }
+        let slope = (far - 3).max(0);
+        match self.way {
+            Way::Ground => c.height = c.height.clamp(self.y - slope, self.y + slope),
+            Way::Bridge => c.height = c.height.min(self.y - 2 + slope),
+            Way::Tunnel => {}
+        }
+        if self.way == Way::Ground && far <= 3 {
+            c.rock = c.rock.min(0.3);
+        }
+    }
+
+    /// No caves below the rails.
+    pub(super) fn firm(&self) -> Option<i32> {
+        (self.beside.abs() <= 4).then_some(self.y - 6)
+    }
+}
+
+/// All lines of a world. Remembers the legs that were needed.
+pub struct Lines {
+    pub of: Origin,
+    legs: RefCell<BTreeMap<(i32, i32), Arc<Leg>>>,
+}
+
+impl Lines {
+    pub fn new(of: Origin) -> Self {
+        Self { of, legs: Default::default() }
+    }
+
+    /// The leg whose columns these could be.
+    pub fn leg(&self, x: i32, z: i32) -> Option<Arc<Leg>> {
+        let b = band(z.div_euclid(SQUARE)).filter(|_| self.of.land >= SINCE)?;
+        let k = (x - SQUARE / 2).div_euclid(HOP);
+        let mut legs = self.legs.borrow_mut();
+        if legs.len() > 24 && !legs.contains_key(&(b, k)) {
+            legs.clear();
+        }
+        Some(legs.entry((b, k)).or_insert_with(|| Arc::new(Leg::new(self.of, b, k))).clone())
+    }
+
+    pub fn bed(&self, x: i32, z: i32) -> Option<Bed> {
+        let leg = self.leg(x, z)?;
+        let (s, beside) = leg.nearest(x, z)?;
+        let (y, way) = *leg.beds.get(s as usize)?;
+        Some(Bed { s, beside, y: y as i32, way })
+    }
+
+    /// The rail that was laid in a cell when the land was made.
+    pub fn rail(&self, [x, y, z]: [i32; 3]) -> Option<u8> {
+        let bed = self.bed(x, z).filter(|b| b.beside == 0 && b.y + 1 == y)?;
+        Some(self.leg(x, z)?.shape(bed.s))
+    }
+
+    /// 0 on the ground, 1 in a tunnel and 2 on a bridge.
+    pub fn way(&self, [x, _, z]: [i32; 3]) -> u8 {
+        self.bed(x, z).map_or(0, |b| b.way as u8)
+    }
+
+    /// The rail at the platform where new players begin.
+    pub fn home(&self) -> Option<[i32; 3]> {
+        let [x, y, z] = first(self.of).filter(|_| self.of.land >= SINCE)?.pos;
+        Some([x, y + 1, z + PASS])
+    }
+
+    /// Name of the next stop for somebody who goes along the rails here, and
+    /// how many blocks of rails are left.
+    pub fn next(&self, [x, _, z]: [i32; 3], look: [f32; 3]) -> Option<(alloc::string::String, i32)> {
+        let leg = self.leg(x, z)?;
+        let (s, _) = leg.nearest(x, z).filter(|n| n.1.abs() <= 1)?;
+        let on = match leg.ahead(s) {
+            0 => -look[2],
+            1 => look[0],
+            _ => look[2],
+        };
+        let k = (x - SQUARE / 2).div_euclid(HOP);
+        let b = band(z.div_euclid(SQUARE))?;
+        let (k, left) = if on > 0.0 { (k + 1, leg.long() - s) } else { (k, s) };
+        Some((name(dice(self.of.seed, k, b, 33)), left))
+    }
+
+    /// Everything of a line in a chunk.
+    pub(super) fn build(&self, x0: i32, z0: i32, ground: &dyn Fn(i32, i32) -> i32, chunk: &mut Chunk) {
+        for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+            let (x, z) = (x0 + lx, z0 + lz);
+            let Some(bed) = self.bed(x, z) else { continue };
+            let Some(leg) = self.leg(x, z) else { continue };
+            let mut put = |y: i32, id: u8| {
+                if (1..250).contains(&y) {
+                    chunk.set(lx as usize, y as usize, lz as usize, id);
+                }
+            };
+            let (y, far, s) = (bed.y, bed.beside.abs(), bed.s);
+            match bed.way {
+                Way::Tunnel if far <= 1 => (1..=4).for_each(|i| put(y + i, block::AIR)),
+                Way::Tunnel if far == 2 => {
+                    let frame = if s % 6 == 0 { block::COBBLESTONE } else { block::STONE };
+                    (0..=4).for_each(|i| put(y + i, frame));
+                    if s % 12 == 3 {
+                        put(y + 2, block::TORCH);
+                        put(y + 3, block::AIR);
+                    }
+                }
+                Way::Bridge if far <= 2 => {
+                    // Arches between pillars that reach into the ground.
+                    let t = (s % SPAN - 1).rem_euclid(SPAN);
+                    let t = t.min(SPAN - t);
+                    let foot = ground(x, z) + 1;
+                    let down = match t {
+                        0 | 1 if far <= 1 => foot,
+                        0..=2 => y - 5,
+                        3 => y - 3,
+                        4 => y - 2,
+                        _ => y - 1,
+                    };
+                    (down.max(foot)..=y).for_each(|i| put(i, block::COBBLESTONE));
+                    if far == 2 {
+                        put(y + 1, block::FENCE);
+                    }
+                }
+                _ => {}
+            }
+            if bed.way == Way::Tunnel && far <= 2 {
+                put(y + 5, if s % 6 == 0 { block::COBBLESTONE } else { block::STONE });
+            }
+            if far <= 1 {
+                put(y - 1, if bed.way == Way::Bridge { block::COBBLESTONE } else { block::STONE });
+                put(y, block::GRAVEL);
+            }
+            if far == 0 {
+                put(y + 1, block::rail_cell(leg.shape(s)));
+            }
+            let along = if s < HOP / 2 { s } else { s - leg.long() };
+            if leg.halts[(along < 0) as usize] {
+                platform(along, bed.beside, y, &mut put);
+            }
+            stores(along, bed.beside, y, bed.way, &mut put);
+        }
+    }
+
+    /// Viaducts and stations as they are seen from afar.
+    pub fn shapes(&self, x0: i32, z0: i32, side: i32) -> Vec<Shape> {
+        let mut out = Vec::new();
+        let Some(leg) = self.leg(x0 + side / 2, z0 + side / 2) else { return out };
+        for s in (0..leg.long()).step_by(4) {
+            let [x, z] = leg.column(s);
+            let (y, way) = leg.beds[s as usize];
+            if way != Way::Bridge || !(x0..x0 + side).contains(&x) || !(z0..z0 + side).contains(&z) {
+                continue;
+            }
+            let half = if leg.ahead(s) == 1 { [2.0, 2.5] } else { [2.5, 2.0] };
+            let y = y as f32;
+            let pillar = s % SPAN == 0;
+            let low = if pillar { y - 40.0 } else { y - 2.0 };
+            out.push(Shape { stuff: block::COBBLESTONE, middle: [x as f32 + 0.5, z as f32 + 0.5], below: half, above: half, height: [low, y + 1.0] });
+        }
+        out
+    }
+}
+
+/// A platform with a shelter on the side of the village.
+fn platform(along: i32, beside: i32, y: i32, put: &mut dyn FnMut(i32, u8)) {
+    let inside = along.abs() <= PLATFORM;
+    if inside && (-4..=-2).contains(&beside) {
+        put(y, block::COBBLESTONE);
+        put(y + 1, if beside == -2 { block::COBBLESTONE } else { block::WOOD_PLANKS });
+        (2..=6).for_each(|i| put(y + i, block::AIR));
+        if along.abs() <= 7 {
+            put(y + 6, block::WOOD_PLANKS);
+            if beside == -4 && along.abs() % 7 == 0 {
+                (2..=5).for_each(|i| put(y + i, block::WOOD_LOG));
+            }
+            if beside == -4 && along.abs() == 3 {
+                put(y + 2, block::WOOD_LOG);
+                put(y + 3, block::TORCH);
+            }
+        }
+        if beside == -4 && along.abs() == 13 {
+            put(y + 2, block::FENCE);
+            put(y + 3, block::FENCE);
+            put(y + 4, block::TORCH);
+        }
+    }
+}
+
+/// Water and coal for the engines, at the lonely stops as well.
+fn stores(along: i32, beside: i32, y: i32, way: Way, put: &mut dyn FnMut(i32, u8)) {
+    if !(8..=15).contains(&along) || !(2..=4).contains(&beside) || way != Way::Ground {
+        return;
+    }
+    // The tank stands on four legs.
+    let (a, b) = (along - 9, beside - 3);
+    if a.abs() <= 1 && b.abs() <= 1 {
+        if a != 0 && b != 0 {
+            (1..=2).for_each(|i| put(y + i, block::WOOD_LOG));
+        }
+        put(y + 3, block::WOOD_PLANKS);
+        put(y + 4, if a == 0 && b == 0 { block::WATER } else { block::WOOD_PLANKS });
+    }
+    if (13..=15).contains(&along) && (3..=4).contains(&beside) {
+        put(y + 1, block::COAL_ORE);
+        if along == 14 {
+            put(y + 2, block::COAL_ORE);
+        }
+    }
+}
+
+pub(super) fn quiet(o: Origin, rx: i32, rz: i32, kind: Kind) -> bool {
+    // With lines the other places are further apart.
+    let n = dice(o.seed, rx, rz, 32) % 12;
+    o.land >= SINCE
+        && match kind {
+            Kind::Village => n >= 2,
+            Kind::Tower => n >= 5,
+            Kind::Temple => n >= 8,
+        }
+}
+
+/// A name for a stop, put together from two parts.
+fn name(n: u32) -> alloc::string::String {
+    const FIRST: [&str; 16] = ["Eik", "Mor", "Hal", "Birk", "Sten", "Fal", "Lun", "Tor", "Wel", "Asch", "Kol", "Ros", "Grun", "Har", "Lind", "Ott"];
+    const LAST: [&str; 12] = ["dal", "wick", "feld", "holm", "brook", "mark", "stead", "by", "au", "ford", "moor", "berg"];
+    alloc::format!("{}{}", FIRST[n as usize % 16], LAST[(n >> 8) as usize % 12])
+}
+
+/// Where a new player begins: at the first stop with a village.
+pub(super) fn first(o: Origin) -> Option<Site> {
+    (0..40).find_map(|i: i32| stop(o, 0, if i % 2 == 0 { i / 2 } else { -(i / 2) - 1 }).village)
+}

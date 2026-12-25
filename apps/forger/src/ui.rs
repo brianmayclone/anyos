@@ -417,7 +417,16 @@ fn draw_engine(s: &crate::state::GameState, e: &crate::physics::train::Seen) {
     let c = &s.canvas;
     let (x, y) = (14, 40);
     let p = Painter::new(c);
-    p.panel(x, y, BAR_W + 28, 132, 10, 0xB8242B32, 0xC4171C21);
+    let (sin, cos) = crate::math::sin_cos(e.yaw());
+    let sign = if e.speed < -0.05 { -1.0 } else { 1.0 };
+    let next = s.sim.world.lines.next(e.pos.map(crate::math::floor), [sin * sign, 0.0, -cos * sign]);
+    p.panel(x, y, BAR_W + 28, if next.is_some() { 164 } else { 132 }, 10, 0xB8242B32, 0xC4171C21);
+    if let Some((name, left)) = next {
+        c.draw_text(x + 14, y + 139, 0xFFFFFFFF, 1, 13, &name);
+        let left = if left < 1000 { format!("{} m", left / 10 * 10) } else { format!("{}.{} km", left / 1000, left / 100 % 10) };
+        let wide = libanyui_client::measure_text(&left, 1, 13).0 as i32;
+        c.draw_text(x + 14 + BAR_W - wide, y + 139, 0xFFD8DEE2, 1, 13, &left);
+    }
     c.draw_text(x + 14, y + 10, 0xFFFFFFFF, 1, 14, t("Steam engine"));
     let speed = format!("{} km/h", (e.speed.abs() * 3.6 + 0.5) as i32);
     let wide = libanyui_client::measure_text(&speed, 1, 14).0 as i32;

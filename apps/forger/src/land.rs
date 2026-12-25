@@ -2,6 +2,8 @@
 //! stone, rivers that cut through them, and places people built long ago.
 //! Everything follows from the seed, so chunks can be made in any order.
 
+#[path = "land/line.rs"]
+mod line;
 #[path = "land/places.rs"]
 mod places;
 
@@ -9,11 +11,27 @@ use crate::block;
 use crate::math::sin_cos;
 use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
+use line::Bed;
+pub use line::{Lines, HOP};
 pub use places::{houses, near, shapes, Kind, Shape, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.
-pub const NEWEST: u8 = 1;
+/// 2 has railways, and villages far apart.
+pub const NEWEST: u8 = 2;
+
+/// What a land is made from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Origin {
+    pub seed: u32,
+    pub land: u8,
+}
+
+impl From<u32> for Origin {
+    fn from(seed: u32) -> Self {
+        Self { seed, land: NEWEST }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Region {
@@ -118,8 +136,9 @@ fn wild(seed: u32, wx: i32, wz: i32) -> Column {
     Column { height: (height + 0.5).clamp(36.0, 168.0) as i32, region, trees, rock }
 }
 
-/// The ground of a column. `site` is the one of `near` for this place.
-pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>) -> Column {
+/// The ground of a column. `site` is the one of `near` for this place, and
+/// `bed` the railway beside it.
+pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>, bed: Option<Bed>) -> Column {
     let mut c = wild(seed, x, z);
     if let Some(site) = site {
         let k = site.reach(x, z);
@@ -129,27 +148,42 @@ pub fn column(seed: u32, x: i32, z: i32, site: Option<&Site>) -> Column {
             c.trees *= (1.0 - k * 1.5).max(0.0);
         }
     }
+    if let Some(bed) = bed {
+        bed.shape(&mut c);
+    }
     c
 }
 
-pub fn height(seed: u32, x: i32, z: i32) -> i32 {
-    column(seed, x, z, near(seed, x, z).as_ref()).height
+impl Lines {
+    pub fn height(&self, x: i32, z: i32) -> i32 {
+        column(self.of.seed, x, z, near(self.of, x, z).as_ref(), self.bed(x, z)).height
+    }
 }
 
 /// A good place to begin: dry and not far from a village.
-pub fn start(seed: u32) -> (i32, i32) {
+pub fn start(lines: &Lines) -> (i32, i32) {
+    let Some(site) = line::first(lines.of).filter(|_| lines.of.land >= line::SINCE) else { return beside_a_village(lines.of) };
+    // On the side of the station, with the train in view.
+    let spots = [(21, 21), (-21, 21), (24, 12), (-24, 12), (12, 24), (0, 26)];
+    let dry = |(dx, dz): &(i32, i32)| lines.height(site.pos[0] + dx, site.pos[2] + dz) == site.pos[1];
+    let (dx, dz) = spots.into_iter().find(dry).unwrap_or((0, 26));
+    (site.pos[0] + dx, site.pos[2] + dz)
+}
+
+fn beside_a_village(o: Origin) -> (i32, i32) {
+    let seed = o.seed;
     for ring in 0i32..8 {
         for rz in -ring..=ring {
             for rx in -ring..=ring {
                 if rx.abs().max(rz.abs()) != ring {
                     continue;
                 }
-                let Some(site) = places::site(seed, rx, rz).filter(|s| s.kind == Kind::Village) else { continue };
+                let Some(site) = places::site(o, rx, rz).filter(|s| s.kind == Kind::Village) else { continue };
                 // Around the village, where nothing hides it.
                 for turn in 0..12 {
                     let (s, c) = sin_cos(turn as f32 * 0.5236);
                     let (x, z) = (site.pos[0] + (s * 36.0) as i32, site.pos[2] + (c * 36.0) as i32);
-                    let ground = column(seed, x, z, Some(&site));
+                    let ground = column(seed, x, z, Some(&site), None);
                     if ground.height > SEA_LEVEL + 1 && (ground.height - site.pos[1]).abs() < 5 && ground.trees < 45.0 {
                         return (x, z);
                     }
@@ -164,29 +198,34 @@ pub fn start(seed: u32) -> (i32, i32) {
 const MARGIN: i32 = 3;
 const WIDE: i32 = 16 + 2 * MARGIN;
 
-pub fn fill(seed: u32, cx: i32, cz: i32, chunk: &mut Chunk) {
+pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
+    let seed = lines.of.seed;
     let (x0, z0) = (cx * 16, cz * 16);
     // Sites keep away from the borders of their regions, which are borders
     // of chunks too.
-    let site = near(seed, x0, z0);
+    let site = near(lines.of, x0, z0);
     let columns: alloc::vec::Vec<Column> = (0..WIDE * WIDE)
-        .map(|i| column(seed, x0 - MARGIN + i % WIDE, z0 - MARGIN + i / WIDE, site.as_ref()))
+        .map(|i| {
+            let (x, z) = (x0 - MARGIN + i % WIDE, z0 - MARGIN + i / WIDE);
+            column(seed, x, z, site.as_ref(), lines.bed(x, z))
+        })
         .collect();
     let at = |lx: i32, lz: i32| &columns[((lz + MARGIN) * WIDE + lx + MARGIN) as usize];
     for lz in 0..16 {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
             let steep = around.iter().map(|c| (c.height - at(lx, lz).height).abs()).max().unwrap_or(0);
-            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), chunk, (lx as usize, lz as usize));
+            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), chunk, (lx as usize, lz as usize));
         }
     }
     plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         places::build(seed, site, x0, z0, chunk);
     }
+    lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
 }
 
-fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
+fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
     let h = c.height;
     let speck = unit(dice(seed, x, z, 1)) * 5.0;
     let patch = noise2d(x as f32 * 0.06, z as f32 * 0.06);
@@ -216,6 +255,7 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
         _ if dry => h,
         _ => h - 6,
     };
+    let roof = bed.and_then(|b| b.firm()).map_or(roof, |y| roof.min(y));
     for y in 1..=h {
         if y > 5 && y <= roof && hollow(seed, x, y, z) {
             continue;
@@ -336,34 +376,39 @@ fn plant(seed: u32, x0: i32, z0: i32, at: &dyn Fn(i32, i32) -> Column, site: Opt
 /// The land seen from afar. Remembers the places people built, which are
 /// the slowest to find.
 pub struct Map {
-    seed: u32,
+    lines: Lines,
     sites: core::cell::RefCell<alloc::collections::BTreeMap<(i32, i32), Option<Site>>>,
 }
 
 impl Map {
-    pub fn new(seed: u32) -> Self {
-        Self { seed, sites: Default::default() }
+    pub fn new(o: Origin) -> Self {
+        Self { lines: Lines::new(o), sites: Default::default() }
     }
 
     pub fn near(&self, x: i32, z: i32) -> Option<Site> {
-        *self.sites.borrow_mut().entry(places::square(x, z)).or_insert_with(|| near(self.seed, x, z))
+        *self.sites.borrow_mut().entry(places::square(x, z)).or_insert_with(|| near(self.lines.of, x, z))
+    }
+
+    /// What is built along the railways in a square.
+    pub fn railways(&self, x0: i32, z0: i32, side: i32) -> alloc::vec::Vec<Shape> {
+        self.lines.shapes(x0, z0, side)
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
-        column(self.seed, x, z, self.near(x, z).as_ref())
+        column(self.lines.of.seed, x, z, self.near(x, z).as_ref(), self.lines.bed(x, z))
     }
 
     /// All trees of a square of the land.
     pub fn trees(&self, x0: i32, z0: i32, side: i32) -> impl Iterator<Item = Tree> + '_ {
         let n = side / PLOT;
         (0..n * n).filter_map(move |i| {
-            let spot = spot(self.seed, x0 / PLOT + i % n, z0 / PLOT + i / n);
-            tree(self.seed, spot, &|x, z| self.column(x, z), self.near(spot.0, spot.1).as_ref())
+            let spot = spot(self.lines.of.seed, x0 / PLOT + i % n, z0 / PLOT + i / n);
+            tree(self.lines.of.seed, spot, &|x, z| self.column(x, z), self.near(spot.0, spot.1).as_ref())
         })
     }
 
     pub fn outlook(&self, x: i32, z: i32) -> Outlook {
-        outlook(self.seed, x, z, &|x, z| self.column(x, z))
+        outlook(self.lines.of.seed, x, z, &|x, z| self.column(x, z))
     }
 }
 

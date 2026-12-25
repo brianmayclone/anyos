@@ -292,6 +292,34 @@ impl Rails {
         Ok(())
     }
 
+    /// The train that waits at the first station of a new world.
+    pub fn at_the_station(world: &World) -> Vec<Train> {
+        let mut all = Self::default();
+        let Some([x, y, z]) = world.lines.home() else { return all.trains };
+        let east = [1.0, 0.0, 0.0];
+        let mut back = 0;
+        for (id, kind) in [(1, LOCO), (2, HOPPER), (3, COACH), (4, COACH)] {
+            // The first place where it is coupled to the others.
+            for _ in 0..5 {
+                let before = all.trains.clone();
+                let there = all.place(world, id, kind, [x + 8 - back, y, z], east);
+                if there.is_ok() && all.trains.len() == 1 {
+                    break;
+                }
+                all.trains = before;
+                back += 1;
+            }
+        }
+        for car in all.trains.iter_mut().flat_map(|t| &mut t.cars) {
+            match car.kind {
+                LOCO => (car.coal, car.water) = (BUNKER, 1.0),
+                HOPPER => car.load = (block::COAL_ORE, 96),
+                _ => {}
+            }
+        }
+        all.trains
+    }
+
     fn car(&mut self, id: u32) -> Option<&mut Car> {
         self.trains.iter_mut().flat_map(|t| &mut t.cars).find(|c| c.id == id)
     }
@@ -695,7 +723,7 @@ fn stoke(t: &mut Train, world: &World, look: bool, dt: f32) {
         }
         let work = car.wish[0].abs() * 0.045 + if car.whistle > 0.0 { 0.03 } else { 0.0 };
         car.steam = (car.steam + (gain - work) * dt).clamp(0.0, 1.0);
-        car.water = (car.water - (0.0004 + car.wish[0].abs() * 0.0016) * dt).max(0.0);
+        car.water = (car.water - (0.0002 + car.wish[0].abs() * 0.0008) * dt).max(0.0);
         if look && car.water < 0.98 && water_near(world, car.stands().0) {
             car.water = (car.water + 0.09).min(1.0);
         }

@@ -3,7 +3,7 @@
 //! sent to guests like any other change.
 
 use super::{step, Cell};
-use crate::block;
+use crate::block::{self, PIECES, RAMP};
 use crate::math::*;
 use crate::world::World;
 
@@ -16,13 +16,29 @@ const HALF: f32 = 0.5;
 /// One end of a rail: its side, and whether it lies a block higher.
 pub type End = (usize, bool);
 
+/// How high both ends lie in their cell.
+fn heights(shape: u8) -> [f32; 2] {
+    match shape {
+        0..=5 => [0.0; 2],
+        6..=9 => [1.0, 0.0],
+        _ => {
+            let low = ((shape - RAMP) % PIECES) as f32 / PIECES as f32;
+            [low + 1.0 / PIECES as f32, low]
+        }
+    }
+}
+
 /// Straight on, curves to the next side, slopes up to one side.
 pub fn ends(shape: u8) -> [End; 2] {
     let s = shape as usize;
     match s {
         0 | 1 => [(s, false), (s + 2, false)],
         2..=5 => [(s - 2, false), ((s - 1) % 4, false)],
-        _ => [((s - 6) % 4, true), ((s - 4) % 4, false)],
+        6..=9 => [(s - 6, true), ((s - 4) % 4, false)],
+        _ => {
+            let (to, piece) = ((s - RAMP as usize) / 8 % 4, (s - RAMP as usize) % 8);
+            [(to, piece == 7), ((to + 2) % 4, false)]
+        }
     }
 }
 
@@ -39,10 +55,13 @@ fn shape_of(a: End, b: End) -> Option<u8> {
     }
 }
 
-/// Rails are always changes of the world, so they are known beyond the
-/// loaded land.
+/// Rails are changes of the world or part of a line, so they are known
+/// beyond the loaded land.
 pub fn shape(world: &World, c: Cell) -> Option<u8> {
-    block::rail(*world.modifications.get(&(c[0], c[1], c[2]))?)
+    match world.modifications.get(&(c[0], c[1], c[2])) {
+        Some(id) => block::rail(*id),
+        None => world.lines.rail(c),
+    }
 }
 
 fn lay(world: &mut World, [x, y, z]: Cell, shape: u8) {
@@ -92,6 +111,10 @@ pub fn put(world: &mut World, c: Cell, look: V3, busy: &dyn Fn(Cell) -> bool) {
             (Some(new) == shape(world, next) || !busy(next)).then_some((d, up, next, new))
         });
         near.extend(found);
+    }
+    if let Some(old) = world.lines.rail(c) {
+        // A gap in one of the old lines closes as it was.
+        return lay(world, c, old);
     }
     let along = if look[0].abs() > look[2].abs() { 1 } else { 0 };
     let up = |d: usize| near.iter().any(|n| n.0 == d && n.1 > 0);
@@ -175,7 +198,10 @@ fn long(shape: u8) -> f32 {
     match shape {
         0 | 1 => 1.0,
         2..=5 => core::f32::consts::FRAC_PI_4,
-        _ => core::f32::consts::SQRT_2,
+        _ => {
+            let [a, b] = heights(shape);
+            sqrt(1.0 + (a - b) * (a - b))
+        }
     }
 }
 
@@ -216,7 +242,7 @@ impl Spot {
     pub fn point(&self) -> V3 {
         let [x, y, z] = self.cell.map(|v| v as f32);
         let middle = [x + HALF, y + TOP, z + HALF];
-        let [(a, high), (b, _)] = ends(self.shape);
+        let [(a, _), (b, _)] = ends(self.shape);
         let way = self.measure();
         if (2..6).contains(&self.shape) {
             let (s, c) = sin_cos(way / HALF);
@@ -225,16 +251,18 @@ impl Spot {
         }
         let part = way / long(self.shape);
         let p = add(middle, scale(side(a), HALF - part));
-        if high { add(p, [0.0, 1.0 - part, 0.0]) } else { p }
+        let [ha, hb] = heights(self.shape);
+        add(p, [0.0, ha + (hb - ha) * part, 0.0])
     }
 
     pub fn ahead(&self) -> V3 {
-        let [(a, high), (b, _)] = ends(self.shape);
+        let [(a, _), (b, _)] = ends(self.shape);
+        let [ha, hb] = heights(self.shape);
         let way = if (2..6).contains(&self.shape) {
             let (s, c) = sin_cos(self.measure() / HALF);
             sub(scale(side(b), s), scale(side(a), c))
         } else {
-            normalize(sub([0.0, -(high as i32 as f32), 0.0], side(a)))
+            normalize(sub([0.0, hb - ha, 0.0], side(a)))
         };
         if self.from == 0 { way } else { scale(way, -1.0) }
     }

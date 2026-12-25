@@ -1,13 +1,13 @@
 //! Villages, towers and temples, one at most in every square of the map.
 
-use super::{dice, mix, noise2d, wild, Region};
+use super::{dice, line, mix, noise2d, wild, Origin, Region};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
 /// Side of a square with one place at most.
-const SQUARE: i32 = 192;
+pub(super) const SQUARE: i32 = 192;
 /// A place and the ground levelled around it stay this far inside.
-const INSIDE: i32 = 48;
+pub(super) const INSIDE: i32 = 48;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -21,13 +21,16 @@ pub enum Kind {
 pub struct Site {
     pub kind: Kind,
     pub pos: [i32; 3],
-    seed: u32,
+    pub(super) seed: u32,
+    /// Trains stop here.
+    pub station: bool,
 }
 
 impl Site {
     /// The level part and how far the slope around it goes.
     fn size(&self) -> (f32, f32) {
         match self.kind {
+            Kind::Village if self.station => (37.0, 10.0),
             Kind::Village => (26.0, 18.0),
             Kind::Tower => (6.0, 7.0),
             Kind::Temple => (12.0, 9.0),
@@ -53,12 +56,19 @@ pub fn square(x: i32, z: i32) -> (i32, i32) {
 }
 
 /// The place whose ground reaches this column.
-pub fn near(seed: u32, x: i32, z: i32) -> Option<Site> {
+pub fn near(o: impl Into<Origin>, x: i32, z: i32) -> Option<Site> {
     let (rx, rz) = square(x, z);
-    site(seed, rx, rz)
+    site(o.into(), rx, rz)
 }
 
-pub fn site(seed: u32, rx: i32, rz: i32) -> Option<Site> {
+pub fn site(o: Origin, rx: i32, rz: i32) -> Option<Site> {
+    if let Some(stop) = line::site(o, rx, rz) {
+        return stop;
+    }
+    found(o, rx, rz).filter(|s| !line::quiet(o, rx, rz, s.kind))
+}
+
+fn found(Origin { seed, .. }: Origin, rx: i32, rz: i32) -> Option<Site> {
     let n = dice(seed, rx, rz, 10);
     let room = (SQUARE - 2 * INSIDE) as u32;
     // Look at a few spots for a level one.
@@ -83,7 +93,7 @@ pub fn site(seed: u32, rx: i32, rz: i32) -> Option<Site> {
             _ if i == 3 && spread(6).all(|d| d.abs() < 5) => Kind::Tower,
             _ => continue,
         };
-        return Some(Site { kind, pos: [x, middle.height, z], seed: mix(n) });
+        return Some(Site { kind, pos: [x, middle.height, z], seed: mix(n), station: false });
     }
     None
 }

@@ -730,7 +730,7 @@ pub fn look_at_goals(s: &mut GameState) {
     let pos = place(s);
     let [x, y, z] = cell(pos);
     let world = &s.sim.world;
-    let site = (world.land > 0).then(|| crate::land::near(world.seed, x, z)).flatten().filter(|p| p.reach(x, z) > 0.9);
+    let site = world.site(x, z).filter(|p| p.reach(x, z) > 0.9);
     let lamp = (-5..=5).any(|dx| (-5..=5).any(|dz| (-3..=4).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::LAMP_ON)));
     let inventory = &s.inventory;
     let facts = crate::goals::Facts {

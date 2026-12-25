@@ -78,7 +78,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     s.renderer.smoke.clear();
     // Around the village next to where players begin.
     let world = &s.sim.world;
-    let village = (world.land > 0).then(|| crate::land::near(world.seed, world.start.0, world.start.1)).flatten();
+    let village = world.site(world.start.0, world.start.1);
     let (x0, z0) = village.map_or(world.start, |v| (v.pos[0], v.pos[2]));
     s.sim.world.stream_around(&[(x0, z0, 4)], 1, |x, z| s.renderer.remove_chunk(x, z));
     mesh_dirty(s, (x0 >> 4, z0 >> 4), 3);

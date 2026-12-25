@@ -277,3 +277,17 @@ them out, a rope pulls and holds over an edge, hungry animals walk to a bale and
 eat a quarter of it, only who eats gives wool, milk and eggs, two that were fed
 get young, and a farm waits while nobody is near. `forger_net` lets a guest
 feed, lead and shear.
+
+## Railway lines
+
+`--showcase --land=2 --seed=42 --line` shows the first station, a viaduct and a
+tunnel. `--journey` gets on the train that waits there and drives east; the log
+tells position, speed, steam and whether the land ahead is loaded.
+
+`--fresh` makes a world like the start page does and opens it.
+
+`forger_line` follows the rails of twelve worlds over four stops without a gap
+or a step, compares them with the land as made, and lets the waiting train drive
+to the fourth stop, with a rest at every water tank: about 22 minutes.
+`forger_land` keeps sums of the two older ways of making land, they must never
+change.

@@ -175,6 +175,11 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     begin(s, snapshot.player.vitals, [x, y, z]);
     s.player.yaw = snapshot.player.yaw;
     s.player.pitch = snapshot.player.pitch;
+    if let Some([sx, _, sz]) = s.sim.world.lines.home().filter(|_| snapshot.player.new_spawn) {
+        // The train is the first thing a new player sees.
+        s.player.yaw = crate::math::atan2(sx as f32 - x, z - sz as f32);
+        s.player.pitch = 0.0;
+    }
     s.player
         .set_flying(snapshot.player.flying && !s.vitals.survival);
     s.current_world_id = snapshot.summary.id;

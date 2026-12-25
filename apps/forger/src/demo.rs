@@ -6,6 +6,8 @@ use crate::state::GameState;
 pub mod home;
 #[path = "demo/farm.rs"]
 pub mod farm;
+#[path = "demo/line.rs"]
+pub mod line;
 pub mod rails;
 pub mod ride;
 
@@ -27,6 +29,8 @@ pub struct Demo {
 
 #[derive(PartialEq)]
 enum Scene {
+    /// With the train along a line.
+    Journey,
     Collapse,
     /// The weather of a year.
     Year,
@@ -80,7 +84,7 @@ impl Demo {
         let mut stops = alloc::vec::Vec::new();
         for kind in [Kind::Village, Kind::Temple, Kind::Tower] {
             let near = (0..13 * 13).map(|i| (i % 13 - 6, i / 13 - 6));
-            let site = near.filter_map(|(x, z)| land::near(seed, x0 + x * 192, z0 + z * 192)).filter(|p| p.kind == kind);
+            let site = near.filter_map(|(x, z)| s.sim.world.site(x0 + x * 192, z0 + z * 192)).filter(|p| p.kind == kind);
             if let Some(p) = site.min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs()) {
                 let [x, y, z] = p.pos.map(|v| v as f32);
                 let far = if kind == Kind::Village { 30.0 } else { 19.0 };
@@ -95,11 +99,11 @@ impl Demo {
                 let (sin, cos) = crate::math::sin_cos(i as f32 * 0.37 % 6.283);
                 let (x, z) = (x0 + (sin * i as f32 * 0.25) as i32, z0 + (cos * i as f32 * 0.25) as i32);
                 let all = [(0, 0), (30, 0), (-30, 0), (0, -30), (0, -60)];
-                let same = all.iter().all(|&(dx, dz)| land::column(seed, x + dx, z + dz, None).region == region);
-                (same && land::height(seed, x, z) > 67).then_some((x, z))
+                let same = all.iter().all(|&(dx, dz)| land::column(seed, x + dx, z + dz, None, None).region == region);
+                (same && s.sim.world.height(x, z) > 67).then_some((x, z))
             });
             if let Some((x, z)) = spot {
-                let highest = (0..24).map(|i| land::height(seed, x, z - i)).max().unwrap_or(80);
+                let highest = (0..24).map(|i| s.sim.world.height(x, z - i)).max().unwrap_or(80);
                 let y = highest as f32 + 8.0;
                 stops.push(Stop { from: [x as f32 + 0.5, y, z as f32 + 0.5], to: [x as f32 + 6.0, y - 8.0, z as f32 - 32.0] });
             }
@@ -250,6 +254,7 @@ impl Demo {
             Scene::Talk => return self.converse(s, second),
             Scene::Craft(cruise) => return self.cruise(s, now, cruise),
             Scene::Train(trip) => return self.travel_by_train(s, now, trip),
+            Scene::Journey => return self.go_far(s, second),
             Scene::Passenger => return self.go_aboard(s, second),
             Scene::Collapse => {}
         }

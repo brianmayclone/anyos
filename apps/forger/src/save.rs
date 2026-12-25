@@ -280,6 +280,7 @@ pub fn create_world(name: &str, seed: u32, survival: bool) -> Option<WorldSummar
 
     let mut snapshot = fresh_world(seed, crate::land::NEWEST, survival);
     snapshot.summary = summary.clone();
+    snapshot.trains = crate::physics::train::Rails::at_the_station(&crate::world::World::with_land(seed, summary.land));
 
     if !save_world_snapshot(&snapshot) {
         return None;
