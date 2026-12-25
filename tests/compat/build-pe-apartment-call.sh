@@ -7,7 +7,8 @@ trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4 Sleep:4 GetCurrentThreadId:0 CreateThread:24 WaitForSingleObject:8 GetExitCodeThread:8)
 user32=(PeekMessageW:20)
 ole32=(CoInitializeEx:8 CoUninitialize:0 CoGetObjectContext:8 CoGetMarshalSizeMax:24 CoMarshalInterThreadInterfaceInStream:12
-    CoGetInterfaceAndReleaseStream:12 CoReleaseMarshalData:4)
+    CoGetInterfaceAndReleaseStream:12 CoReleaseMarshalData:4
+    CoRegisterClassObject:20 CoRevokeClassObject:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32 user32 ole32; do

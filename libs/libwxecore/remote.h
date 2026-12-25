@@ -8,6 +8,7 @@
 void *wxe_rpc_alloc(uint32_t);
 void wxe_rpc_free(void *);
 int API GetExitCodeProcess(uintptr_t, u32 *);
+#include "win32/system_proxy.h"
 int wxe_pump_activation(void);
 int API CreateProcessW(const uint16_t *, uint16_t *, void *, void *, int, u32, void *, const uint16_t *, void *, void *);
 #ifdef _M_IX86
@@ -44,7 +45,7 @@ typedef struct { u32 object, status; } CallHeader; // before the NDR data; in a 
 // receiver claims the reference for itself. The token of a table stays and
 // serves any number of receivers until somebody releases it.
 typedef struct { Guid iid, token; u32 magic, object, identity; uint16_t server[REMOTE_NAME]; } Packed;
-enum { PACKED = 0x46455257, PACKED_TABLE = 0x54455257, WXE_COM_REFERENCE = 140 };
+enum { PACKED = 0x46455257, PACKED_TABLE = 0x54455257 };
 _Static_assert(sizeof(Packed) == WXE_COM_REFERENCE, "size of a packed reference, also in rpc.h");
 
 static const Guid remote_unknown = {{[8] = 0xc0, [15] = 0x46}};
@@ -89,8 +90,6 @@ uint32_t WIN(CoRegisterPSClsid, 8) CoRegisterPSClsid(const Guid *iid, const Guid
     leave();
     return 0;
 }
-#include "win32/dispatch_rpc.h"
-static const Guid dispatch_proxy = {WXE_DISPATCH_PROXY};
 uint32_t WIN(CoGetPSClsid, 8) CoGetPSClsid(const Guid *iid, Guid *class) {
     if (!iid || !class) return INVALID_ARG;
     enter();
@@ -99,11 +98,7 @@ uint32_t WIN(CoGetPSClsid, 8) CoGetPSClsid(const Guid *iid, Guid *class) {
     if (p) *class = p->class;
     leave();
     if (p || wxe_manifest_proxy(iid, class)) return 0;
-    static const Guid dispatch = {{0, 4, 2, [8] = 0xc0, [15] = 0x46}};
-    if (equal_id(iid, &dispatch)) {
-        *class = dispatch_proxy;
-        return 0;
-    }
+    if (wxe_system_proxy_class(iid, class)) return 0;
     uint16_t key[80] = L"Interface\\", text[39];
     if (StringFromGUID2(iid->bytes, key + 10, 39) != 39) return INVALID_ARG;
     __builtin_memcpy(key + 48, L"\\ProxyStubClsid32", sizeof L"\\ProxyStubClsid32");
@@ -118,10 +113,11 @@ static u32 proxy_factory(const Guid *iid, Object **out) {
     Guid class;
     void *found = NULL;
     u32 hr = CoGetPSClsid(iid, &class);
-    if (!hr && equal_id(&class, &dispatch_proxy)) found = wxe_dispatch_factory();
-    else if (!hr) hr = CoGetClassObject(&class, INPROC_SERVER, NULL, &proxy_factory_id, &found);
+    if (!hr) found = wxe_system_proxy_factory(&class);
+    if (!hr && !found) hr = CoGetClassObject(&class, INPROC_SERVER, NULL, &proxy_factory_id, &found);
     *out = found;
-    return hr ? hr : found ? 0 : NO_PROXY;
+    if (!hr && !found) hr = NO_PROXY;
+    return hr;
 }
 
 // ---- Server: exported interfaces
@@ -129,6 +125,7 @@ typedef struct Holder { struct Holder *next; u32 refs, locks, since; uint16_t cl
 typedef struct Export {
     struct Export *next;
     u32 id, identity, apartment, busy, dead;
+    u32 agile, refused; // any thread may call it; why no other process can
     u32 unlock; // LockServer calls that ended clients never took back
     Object *unknown, *iface, *stub, *external;
     Guid iid;
@@ -188,7 +185,7 @@ static int export_collect(u32 apartment) {
     for (;;) {
         enter();
         Export **at = &exports;
-        while (*at && ((*at)->apartment != apartment || (*at)->busy || (*at)->unlock || ((*at)->holders && !(*at)->dead))) at = &(*at)->next;
+        while (*at && (((*at)->apartment != apartment && !(*at)->agile) || (*at)->busy || (*at)->unlock || ((*at)->holders && !(*at)->dead))) at = &(*at)->next;
         Export *e = *at;
         if (e) *at = e->next;
         leave();
@@ -218,7 +215,10 @@ static int export_hold(Export *e, const uint16_t *client) {
     e->holders = h;
     return 1;
 }
-static u32 export_object(Object *object, const Guid *iid, const uint16_t *client, u32 apartment, Reference *out) {
+// An agile object needs no stub, as long as it stays in this process, nor does
+// one with a marshaler of its own.
+static u32 export_object(Object *object, const Guid *iid, const uint16_t *client, u32 apartment, int agile, int custom, Reference *out) {
+    u32 refused = 0;
     void *unknown = NULL, *iface = NULL, *stub = NULL;
     u32 hr = object->vt->query(object, iid, &iface);
     if (hr >> 31 || !iface) return hr >> 31 ? hr : NO_IID;
@@ -230,6 +230,8 @@ static u32 export_object(Object *object, const Guid *iid, const uint16_t *client
             hr = ((const ProxyFactoryMethods *)factory->vt)->stub(factory, iid, iface, &stub);
             factory->vt->release(factory);
         }
+        if (hr >> 31 && (agile || custom)) refused = hr, hr = 0;
+        if (hr) com_log("interface", iid, "cannot leave its apartment:", hr);
     }
     Export *e = hr >> 31 ? NULL : malloc(sizeof *e);
     if (!e) {
@@ -238,7 +240,8 @@ static u32 export_object(Object *object, const Guid *iid, const uint16_t *client
         if (unknown) ((Object *)unknown)->vt->release(unknown);
         return hr >> 31 ? hr : NO_MEMORY;
     }
-    *e = (Export){.apartment = apartment, .unknown = unknown, .iface = iface, .stub = stub, .iid = *iid};
+    *e = (Export){.apartment = apartment, .unknown = unknown, .iface = iface, .stub = stub, .iid = *iid,
+                  .agile = (u32)agile, .refused = refused};
     if (unknown) connection_open(e);
     enter();
     Export *same = NULL;
@@ -303,7 +306,9 @@ static void export_sweep(void) {
         if (name[4] == 't') continue; // the token of a table
         const int transit = name[4] == 'r'; // not "wxe-com:"
         if (transit ? GetTickCount() - since > TRANSIT_TIME : bus(BUS_PROBE, name, NULL, NULL) == BUS_UNAVAILABLE) {
+            Guid token;
             export_drop(id, name, UINT32_MAX);
+            if (transit && !parse_class(name + 8, &token)) custom_drop(&token);
             --skip;
         }
     }
@@ -391,7 +396,7 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
         } else r = NULL;
         leave();
         if (!r) return CLASS_NOT_REG;
-        hr = export_object(r->object, &c->iid, c->client, apartment, out);
+        hr = export_object(r->object, &c->iid, c->client, apartment, 0, 0, out);
         enter();
         --r->readers;
         Object *drop = detach(r);
@@ -414,13 +419,20 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
             Holder *h = e->holders;
             while (h && !same_name(h->client, token)) h = h->next;
             if (op == OP_CLAIM && !h) break;
+            if (e->refused) {
+                hr = e->refused;
+                break;
+            }
             out->object = e->id;
             out->identity = e->identity;
             hr = export_hold(e, op == OP_CLAIM ? c->client : token) ? 0 : NO_MEMORY;
             break;
         }
         leave();
-        if (!hr && op == OP_CLAIM && !c->count) export_drop(c->object, token, 1);
+        if (!hr && op == OP_CLAIM && !c->count) {
+            export_drop(c->object, token, 1);
+            custom_drop(&c->class);
+        }
         __builtin_memcpy(out->server, own_name, sizeof own_name);
         return hr;
     }
@@ -429,7 +441,7 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
     leave();
     if (!e) return GONE;
     if (op == OP_QUERY) {
-        hr = export_object(e->unknown, &c->iid, c->client, apartment, out);
+        hr = export_object(e->unknown, &c->iid, c->client, apartment, 0, 0, out);
     } else if (!equal_id(&e->iid, &remote_factory)) {
         hr = NO_IID;
     } else if (op == OP_CREATE) {
@@ -437,7 +449,7 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
         hr = e->iface->vt->create(e->iface, NULL, &c->iid, &made);
         if (!(hr >> 31) && !made) hr = NO_IID;
         if (!(hr >> 31)) {
-            u32 passed = export_object(made, &c->iid, c->client, apartment, out);
+            u32 passed = export_object(made, &c->iid, c->client, apartment, 0, 0, out);
             if (passed) hr = passed;
         }
         if (made) ((Object *)made)->vt->release(made);
@@ -845,6 +857,7 @@ static u32 remote_attach(Remote *r, const Reference *ref, const Guid *iid) {
     } else {
         Object *factory;
         hr = proxy_factory(iid, &factory);
+        if (hr) com_log("interface", iid, "has no proxy:", hr);
         void *buffer = NULL, *iface = NULL;
         if (!hr) {
             typedef u32 (API *Create)(Object *, void *, const Guid *, void **, void **);
@@ -994,7 +1007,9 @@ static u32 pack(Object *object, const Guid *iid, int table, uint8_t *data) {
         if (face) ((Object *)face)->vt->release(face);
     } else {
         token_of(&p.token, table, token);
-        hr = export_object(object, iid, token, remote_apartment(), &ref);
+        const int agile = is_agile(object), custom = !agile && !table && custom_put(object, iid, &p.token);
+        hr = export_object(object, iid, token, remote_apartment(), agile, custom, &ref);
+        if (hr && custom) custom_drop(&p.token);
     }
     ((Object *)unknown)->vt->release(unknown);
     if (hr) return hr;
@@ -1018,6 +1033,7 @@ u32 wxe_com_forget(const uint8_t *data) {
     Packed p;
     u32 hr = packed_read(data, &p);
     if (hr) return hr;
+    custom_drop(&p.token);
     // OP_RELEASE names its client. The token is one.
     Control c = {.object = p.object, .count = 1};
     token_of(&p.token, p.magic == PACKED_TABLE, c.client);
@@ -1041,7 +1057,14 @@ u32 wxe_com_unpack(const uint8_t *data, void **out) {
         Export *e = export_pin(p.object);
         leave();
         if (!e) return GONE;
-        const int here = e->apartment == apartment && equal_id(&e->iid, &p.iid);
+        CustomTransfer *custom = e->apartment == apartment ? NULL : custom_take(&p.token);
+        hr = custom ? custom_finish(custom, &p.iid, out) : 1;
+        if (!hr || (custom && e->refused)) {
+            export_unpin(e);
+            export_drop(p.object, token, 1);
+            return hr;
+        }
+        const int here = (e->apartment == apartment || e->agile) && equal_id(&e->iid, &p.iid);
         if (here) {
             e->iface->vt->add_ref(e->iface);
             *out = e->iface;
@@ -1049,6 +1072,7 @@ u32 wxe_com_unpack(const uint8_t *data, void **out) {
         export_unpin(e);
         if (here) {
             if (!table) export_drop(p.object, token, 1);
+            custom_drop(&p.token);
             export_collect(apartment);
             return 0;
         }

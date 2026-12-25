@@ -58,7 +58,9 @@ static uint32_t sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
     MarshalExport e = {.key = key, .iid = iid};
     // An apartment that ends revokes its entries and refuses the call.
     uint32_t hr = context_run(apartment, NULL, marshal_export, &e);
-    return hr ? hr : wxe_com_unpack(e.packed, out);
+    if (!hr) hr = wxe_com_unpack(e.packed, out);
+    if (hr) com_log("interface", iid, "did not reach another apartment:", hr);
+    return hr;
 }
 static void sta_disconnect(unsigned apartment) { (void)apartment; }
 #endif
@@ -211,10 +213,7 @@ static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
     hr = obj->vt->query(obj, iid, &value);
     if (hr || !value)
         return hr ? hr : 0x80004002u;
-    static const Guid agile_iid = {{0x94, 0x2b, 0xea, 0x94, 0xcc, 0xe9, 0xe0, 0x49, 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
-    void *marker = NULL;
-    int agile = !obj->vt->query(obj, &agile_iid, &marker) && marker;
-    if (agile) ((Object *)marker)->vt->release(marker);
+    const int agile = is_agile(obj);
     // QueryInterface can re-enter COM and tear down the calling apartment.
     unsigned current, principal_id;
     hr = caller(&current, &principal_id);

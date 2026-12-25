@@ -5,7 +5,6 @@
 #include <stdint.h>
 // The class of the proxies for IDispatch and for dispinterfaces.
 #define WXE_DISPATCH_PROXY {0x20, 4, 2, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}
-void *wxe_dispatch_factory(void); // an IPSFactoryBuffer that needs no release
 // The four methods over an IRpcChannelBuffer, and their other side. `call`
 // takes the arguments of the method behind its this pointer.
 uint32_t wxe_dispatch_count(void *channel, const void *iid, uint32_t *n);

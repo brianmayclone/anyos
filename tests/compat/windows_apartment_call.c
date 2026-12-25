@@ -22,7 +22,9 @@ API(int) GetExitCodeThread(uintptr_t, U *);
 API(void) ExitProcess(unsigned);
 #define CHECK(x) if (!(x)) ExitProcess(__LINE__)
 static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}}, callback = {{0xda, 1, [8] = 0xc0, [15] = 0x46}},
-                  dispatch = {{0, 4, 2, [8] = 0xc0, [15] = 0x46}};
+                  dispatch = {{0, 4, 2, [8] = 0xc0, [15] = 0x46}},
+                  provider = {{0xc1, 0x40, 0x51, 0x6d, 0x36, 0x74, 0xce, 0x11, 0x80, 0x34, 0, 0xaa, 0, 0x60, 9, 0xfa}},
+                  strange = {{1, 2, 3, 4, 5, 6, 7, 8, 9}};
 #define VT(o) (*(void ***)(o))
 #define QUERY(o, iid, out) ((U(__stdcall *)(void *, const Guid *, void **))VT(o)[0])(o, iid, out)
 #define RELEASE(o) ((U(__stdcall *)(void *))VT(o)[2])(o)
@@ -47,9 +49,89 @@ static U __stdcall count(Object *o, U *n) { (void)o; called = GetCurrentThreadId
 static U __stdcall nothing(void) { return 0x80004001; }
 static const void *const methods[] = {query, add, release, count, nothing, nothing, nothing};
 __attribute__((unused)) static Object object = {methods};
+// An object that any thread may call, as those of the .NET runtime: it needs
+// no proxy inside the process, not even for an interface without one.
+static const Guid agile_id = {{0x94, 0x2b, 0xea, 0x94, 0xcc, 0xe9, 0xe0, 0x49, 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
+static U __stdcall free_query(Object *o, const Guid *iid, void **out) {
+    *out = 0;
+    if (!same(iid, &unknown) && !same(iid, &agile_id) && !same(iid, &strange)) return 0x80004002;
+    add(o);
+    *out = o;
+    return 0;
+}
+static const void *const free_methods[] = {free_query, add, release};
+__attribute__((unused)) static Object free_object = {free_methods};
+// An object with a marshaler of its own, whose data only its own class reads.
+// It answers for that class as well.
+API(U) CoRegisterClassObject(const Guid *, void *, U, U, U *);
+API(U) CoRevokeClassObject(U);
+static const Guid marshal_id = {{3, [8] = 0xc0, [15] = 0x46}}, factory_id = {{1, [8] = 0xc0, [15] = 0x46}},
+                  reader = {{9, 8, 7, 6, 5, 4, 3, 2, 1}};
+typedef U(__stdcall *Transfer)(void *, void *, U, U *);
+static U written, taken;
+static Object own_object, own_marshal, own_factory;
+static U __stdcall own_query(Object *o, const Guid *iid, void **out) {
+    *out = same(iid, &marshal_id) ? &own_marshal : same(iid, &factory_id) ? &own_factory
+         : same(iid, &unknown) || same(iid, &strange) ? &own_object : 0;
+    if (*out) add(o);
+    return *out ? 0 : 0x80004002;
+}
+static U __stdcall own_class(Object *o, const Guid *iid, void *p, U context, void *r, U flags, Guid *out) {
+    (void)o, (void)iid, (void)p, (void)r;
+    *out = reader;
+    return context == 3 && !flags ? 0 : 0x80004001;
+}
+static U __stdcall own_write(Object *o, void *data, const Guid *iid, void *p, U context, void *r, U flags) {
+    (void)o, (void)iid, (void)r;
+    if (context != 3 || flags) return 0x80004001;
+    add(p);
+    written = GetCurrentThreadId();
+    return ((Transfer)VT(data)[4])(data, &p, sizeof p, 0);
+}
+static U __stdcall own_read(Object *o, void *data, const Guid *iid, void **out) {
+    void *p = 0;
+    U n = 0;
+    (void)o, (void)iid;
+    *out = 0;
+    if (((Transfer)VT(data)[3])(data, &p, sizeof p, &n) || n != sizeof p) return 0x8003001e;
+    taken = GetCurrentThreadId();
+    *out = p;
+    return 0;
+}
+static U __stdcall own_create(Object *o, void *outer, const Guid *iid, void **out) { (void)outer; return own_query(o, iid, out); }
+static const void *const own_methods[] = {own_query, add, release},
+                  *const own_marshals[] = {own_query, add, release, own_class, nothing, own_write, own_read, nothing, nothing},
+                  *const own_factories[] = {own_query, add, release, own_create, nothing};
+static Object own_object = {own_methods}, own_marshal = {own_marshals}, own_factory = {own_factories};
+// A service provider in the same apartment. It knows one service, and hands
+// it out under an interface that nobody can marshal as well.
+static U __stdcall provider_query(Object *o, const Guid *iid, void **out) {
+    *out = 0;
+    if (!same(iid, &unknown) && !same(iid, &provider)) return 0x80004002;
+    add(o);
+    *out = o;
+    return 0;
+}
+static U __stdcall service(Object *o, const Guid *id, const Guid *iid, void **out) {
+    (void)o;
+    called = GetCurrentThreadId();
+    *out = 0;
+    if (same(id, &agile_id)) return free_query(&free_object, iid, out);
+    if (same(id, &marshal_id)) return own_query(&own_object, iid, out);
+    if (!same(id, &callback)) return 0x80040111;
+    if (same(iid, &strange)) {
+        add(&object);
+        *out = &object;
+        return 0;
+    }
+    return query(&object, iid, out);
+}
+static const void *const provider_methods[] = {provider_query, add, release, service};
+__attribute__((unused)) static Object services = {provider_methods};
+#define SERVICE(o, id, iid, out) ((U(__stdcall *)(void *, const Guid *, const Guid *, void **))VT(o)[3])(o, id, iid, out)
 
 static void *home_context, *shared_context;
-__attribute__((unused)) static void *stream, *stream2, *stream3;
+__attribute__((unused)) static void *stream, *stream2, *stream3, *stream4;
 static U ran;
 static U __stdcall note(void *data) { *(U *)data = GetCurrentThreadId(); return 0x8000000b; }
 static U __stdcall nested(void *data) { // from the STA into the MTA while that one waits
@@ -74,6 +156,26 @@ static U __stdcall worker(void *unused) {
     if (QUERY(proxy, &callback, &shared_context) != 0x80004002) return __LINE__;
     RELEASE(face);
     RELEASE(proxy);
+    called = 0;
+    if (CoGetInterfaceAndReleaseStream(stream4, &provider, &proxy) || proxy == &services) return __LINE__;
+    if (SERVICE(proxy, &callback, &dispatch, &face) || !face || face == &object || called != home) return __LINE__;
+    n = 9;
+    if (((U(__stdcall *)(void *, U *))VT(face)[3])(face, &n) || n) return __LINE__;
+    RELEASE(face);
+    if (SERVICE(proxy, &unknown, &dispatch, &face) != 0x80040111 || face) return __LINE__; // the server's answer
+    if (!(SERVICE(proxy, &callback, &strange, &face) >> 31) || face) return __LINE__;
+    if (SERVICE(proxy, &agile_id, &strange, &face) || face != &free_object) return __LINE__;
+    RELEASE(face);
+    U cookie = 0;
+    if (!(SERVICE(proxy, &marshal_id, &strange, &face) >> 31) || face) return __LINE__; // nobody reads it yet
+    RELEASE(&own_object);                                                              // of the lost data
+    if (CoRegisterClassObject(&reader, &own_factory, 1, 1, &cookie)) return __LINE__;
+    if (SERVICE(proxy, &marshal_id, &strange, &face) || face != &own_object) return __LINE__;
+    if (written != home || taken != GetCurrentThreadId() || CoRevokeClassObject(cookie)) return __LINE__;
+    RELEASE(face);
+    if (SERVICE(proxy, &callback, &unknown, &face) || !face) return __LINE__;
+    RELEASE(face);
+    RELEASE(proxy);
     if (CoReleaseMarshalData(stream2)) return __LINE__;
     if (!CoReleaseMarshalData(stream3)) return __LINE__; // the stream is at its end
 #endif
@@ -93,6 +195,7 @@ void mainCRTStartup(void) {
     CHECK(!CoMarshalInterThreadInterfaceInStream(&dispatch, &object, &stream2) && refs == 3);
     CHECK(!CoMarshalInterThreadInterfaceInStream(&unknown, &object, &stream3));
     CHECK(!CoReleaseMarshalData(stream3) && refs == 3);
+    CHECK(!CoMarshalInterThreadInterfaceInStream(&provider, &services, &stream4) && refs == 4);
 #endif
     (void)size;
     uintptr_t thread = CreateThread(0, 0, worker, 0, 0, 0);

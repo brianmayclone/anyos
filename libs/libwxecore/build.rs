@@ -145,6 +145,12 @@ fn main() {
     println!("cargo:rerun-if-changed=known_folder_com.h");
     println!("cargo:rerun-if-changed=free_marshaler.h");
     println!("cargo:rerun-if-changed=global_table.h");
+    println!("cargo:rerun-if-changed=agile.h");
+    println!("cargo:rerun-if-changed=win32/gdiplus_types.h");
+    println!("cargo:rerun-if-changed=win32/gdiplus_font.h");
+    println!("cargo:rerun-if-changed=win32/gdiplus_text.h");
+    println!("cargo:rerun-if-changed=custom_marshal.h");
+    println!("cargo:rerun-if-changed=com_log.h");
     println!("cargo:rerun-if-changed=moniker.h");
     println!("cargo:rerun-if-changed=textmetrics.h");
     println!("cargo:rerun-if-changed=shell_items.h");
@@ -199,6 +205,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/ndr_com.h");
     println!("cargo:rerun-if-changed=win32/user_marshal.h");
     println!("cargo:rerun-if-changed=win32/dispatch_rpc.h");
+    println!("cargo:rerun-if-changed=win32/system_proxy.h");
     println!("cargo:rerun-if-changed=win32/proxy32.asm");
     println!("cargo:rerun-if-changed=proxy64.asm");
     println!("cargo:rerun-if-changed=win32/registry_api.h");
@@ -597,6 +604,8 @@ fn build_graphics() {
         "xml_edit",
         "processor64",
         "console64",
+        "system_proxy",
+        "service_provider_rpc",
         "directory64",
         "nls_search64",
         "async64",

@@ -10,24 +10,7 @@ static u32 global_sequence;
 static const Guid gt_class = {{0x23, 3, [8] = 0xc0, [15] = 0x46}};
 static const Guid gt_iid = {{0x46, 1, [8] = 0xc0, [15] = 0x46}};
 static const Guid gt_factory_iid = {{1, [8] = 0xc0, [15] = 0x46}};
-static const Guid gt_agile_iid = {{0x94, 0x2b, 0xea, 0x94, 0xcc, 0xe9, 0xe0, 0x49, 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
 static uint32_t caller(uint32_t *, uint32_t *);
-
-// IAgileObject, or an IMarshal that hands out the object within the process
-static int gt_agile(Object *object) {
-    void *view = NULL;
-    if (!object->vt->query(object, &gt_agile_iid, &view) && view) {
-        ((Object *)view)->vt->release(view);
-        return 1;
-    }
-    view = NULL;
-    if (object->vt->query(object, &fm_marshal, &view) || !view) return 0;
-    typedef u32 (*ClassOf)(void *, const Guid *, void *, u32, void *, u32, Guid *);
-    Guid id = {{0}};
-    u32 hr = (*(const ClassOf *const *)view)[3](view, &fm_unknown, object, 3, NULL, 0, &id);
-    ((Object *)view)->vt->release(view);
-    return !hr && equal_id(&id, &fm_class);
-}
 
 static u32 gt_register(void *self, Object *object, const Guid *iid, u32 *cookie) {
     (void)self;
@@ -43,7 +26,7 @@ static u32 gt_register(void *self, Object *object, const Guid *iid, u32 *cookie)
         ((Object *)value)->vt->release(value);
         return 0x8007000eu;
     }
-    *entry = (GlobalEntry){NULL, value, 0, apartment, !apartment || gt_agile(value)};
+    *entry = (GlobalEntry){NULL, value, 0, apartment, !apartment || is_agile(value)};
     enter();
     do {
         entry->cookie = ++global_sequence;

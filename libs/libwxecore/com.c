@@ -220,8 +220,14 @@ static int equal_id(const Guid *a, const Guid *b) {
 #include "taskbar_com.h"
 #include "win32/shell_link.h"
 #ifdef _WIN64
-#include "free_marshaler.h"
 __declspec(dllimport) void OutputDebugStringA(const char *);
+#else
+void API OutputDebugStringA(const char *);
+#endif
+#include "com_log.h"
+#include "agile.h"
+#ifdef _WIN64
+#include "free_marshaler.h"
 #include "global_table.h"
 #endif
 
@@ -715,21 +721,6 @@ uint32_t wxe_mlang_factory(const void *iid, void **out);
 int wxe_browser_class(const void *id);
 uint32_t wxe_browser_factory(const void *iid, void **out);
 #endif
-#ifndef _M_IX86
-// The debugger output names the class, like the loader names missing DLLs.
-static void missing_class(const Guid *id) {
-    static const char digits[] = "0123456789abcdef";
-    static const uint8_t order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
-    char line[] = "wxe com: class {00000000-0000-0000-0000-000000000000} is not registered\n";
-    char *at = line + 16;
-    for (unsigned i = 0; i < 16; ++i) {
-        if (i == 4 || i == 6 || i == 8 || i == 10) ++at;
-        *at++ = digits[id->bytes[order[i]] >> 4];
-        *at++ = digits[id->bytes[order[i]] & 15];
-    }
-    OutputDebugStringA(line);
-}
-#endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -792,7 +783,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
 #ifndef _M_IX86
     if (!match && !(context & INPROC_SERVER)) {
         if (hr == (uint32_t)CLASS_NOT_REG) hr = remote_class(id, iid, out);
-        if (hr == (uint32_t)CLASS_NOT_REG) missing_class(id);
+        if (hr == (uint32_t)CLASS_NOT_REG) com_log("class", id, "is not registered", 0);
         return hr;
     }
 #endif
@@ -869,7 +860,7 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         if (!hr) return 0;
     }
     if (!match && hr == (uint32_t)CLASS_NOT_REG)
-        missing_class(id);
+        com_log("class", id, "is not registered", 0);
 #endif
     if (!match)
         return hr;
@@ -1147,6 +1138,7 @@ static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     *out = result;
     return 0;
 }
+#include "custom_marshal.h"
 #include "remote.h"
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
