@@ -112,8 +112,10 @@ impl<'a> RenderCtx<'a> {
 
     /// Scanline-fill the given polylines.
     fn fill_polys(&mut self, polys: &[Vec<(f32, f32)>], fill_rule: FillRule, shade: &Shade, alpha: f32) {
-        const SAMPLES: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
-        const WEIGHT: f32 = 1.0 / SAMPLES.len() as f32;
+        // Lines looked at within each row. Small icons need more of them, and
+        // have few rows.
+        let samples = match self.width.max(self.height) { 0..=64 => 16, 65..=256 => 8, _ => 4 };
+        let weight = 1.0 / samples as f32;
 
         let mut sides: Vec<Side> = Vec::new();
         for poly in polys.iter().filter(|poly| poly.len() >= 3) {
@@ -136,8 +138,8 @@ impl<'a> RenderCtx<'a> {
         for y in (types::libm_floor(first.top) as i32).max(0)..self.height as i32 {
             if active.is_empty() && waiting.peek().is_none() { break; }
             let (mut left, mut right) = (f32::MAX, f32::MIN);
-            for sample in SAMPLES {
-                let at = y as f32 + sample;
+            for sample in 0..samples {
+                let at = y as f32 + (sample as f32 + 0.5) * weight;
                 while let Some(side) = waiting.next_if(|side| side.top <= at) { active.push(side); }
                 active.retain(|side| side.bottom > at);
                 crossings.clear();
@@ -155,7 +157,7 @@ impl<'a> RenderCtx<'a> {
                     if before == 0 {
                         start = x;
                     } else if winding == 0 {
-                        add_span_coverage(&mut coverage, start, x, WEIGHT);
+                        add_span_coverage(&mut coverage, start, x, weight);
                     }
                 }
             }

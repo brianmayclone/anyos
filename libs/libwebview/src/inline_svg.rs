@@ -128,6 +128,24 @@ pub fn inner_markup(dom: &crate::dom::Dom, id: usize) -> Option<String> {
     (!out.trim().is_empty()).then_some(out)
 }
 
+/// An SVG element of a page as a document of its own. All attributes count:
+/// icons set the width and the ends of their lines on the outermost element.
+pub fn document<'a>(attrs: impl Iterator<Item = (&'a str, &'a str)>, inner: &str) -> String {
+    let mut svg = String::from("<svg");
+    for (name, value) in attrs.filter(|(name, _)| *name != "xmlns") {
+        svg.push(' ');
+        svg.push_str(attribute_name(name));
+        svg.push_str("=\"");
+        escape_xml(value, &mut svg);
+        svg.push('"');
+    }
+    // Whatever the page wrote there, an element of the document has its namespace.
+    svg.push_str(" xmlns=\"http://www.w3.org/2000/svg\">");
+    svg.push_str(inner);
+    svg.push_str("</svg>");
+    svg
+}
+
 fn holds_text(dom: &crate::dom::Dom, id: usize, depth: usize) -> bool {
     depth < 128 && dom.nodes.get(id).is_some_and(|node| {
         dom.raw_tag_name(id).is_some_and(|name| name.eq_ignore_ascii_case("text"))
@@ -822,6 +840,15 @@ fn substitute_css_vars(svg: String, replacement: &str) -> String {
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
+    #[test]
+    fn a_drawing_keeps_all_attributes_of_its_outermost_element() {
+        let attrs = [("viewbox", "0 0 24 24"), ("stroke-width", "2"), ("stroke-linecap", "round"), ("xmlns", "wrong"), ("fill-rule", "evenodd"),
+            ("aria-label", "a \"b\" & c"), ("opacity", ".5")];
+        assert_eq!(super::document(attrs.into_iter(), "<path/>"),
+            "<svg viewBox=\"0 0 24 24\" stroke-width=\"2\" stroke-linecap=\"round\" fill-rule=\"evenodd\" \
+             aria-label=\"a &quot;b&quot; &amp; c\" opacity=\".5\" xmlns=\"http://www.w3.org/2000/svg\"><path/></svg>");
+    }
+
     #[test]
     fn raster_batch_reuses_exact_icons_only() {
         let mut batch = RasterBatch::default();

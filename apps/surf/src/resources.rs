@@ -1766,36 +1766,7 @@ fn frame_svg_markup(dom: &libwebview::dom::Dom, id: usize, color: Option<u32>) -
 }
 
 fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> String {
-    let mut svg = String::from("<svg");
-    for attr in attrs {
-        let n = attr.name.as_str();
-        if matches!(
-            n,
-            "width"
-                | "height"
-                | "viewBox"
-                | "viewbox"
-                | "version"
-                | "fill"
-                | "stroke"
-                | "class"
-                | "id"
-                | "style"
-                | "preserveAspectRatio"
-        ) {
-            svg.push(' ');
-            svg.push_str(libwebview::inline_svg::attribute_name(n));
-            svg.push_str("=\"");
-            svg.push_str(&escape_xml_attr(&attr.value));
-            svg.push('"');
-        }
-    }
-    // Whatever the page wrote there, an element of the document has its namespace.
-    svg.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-    svg.push('>');
-    svg.push_str(inner);
-    svg.push_str("</svg>");
-    svg
+    libwebview::inline_svg::document(attrs.iter().map(|attr| (attr.name.as_str(), attr.value.as_str())), inner)
 }
 
 fn collect_external_svg_use_urls(svg: &str, base_url: &crate::http::Url, out: &mut Vec<String>) {
@@ -2178,28 +2149,8 @@ fn decode_svg_at_size(data: &[u8], src: &str, tab_idx: usize, target: Option<(u3
 fn render_svg(data: &[u8], rw: u32, rh: u32) -> Option<Vec<u32>> {
     let pixel_count = (rw as usize).checked_mul(rh as usize)?;
     let background = parse_svg_root_background(data).unwrap_or(0x00000000);
-    let supersample = svg_supersample_factor(rw, rh);
     let mut pixels = vec![0u32; pixel_count];
-    if supersample <= 1 {
-        return libsvg_client::render_to_size(data, &mut pixels, rw, rh, background).then_some(pixels);
-    }
-    let hi_w = rw.saturating_mul(supersample);
-    let hi_h = rh.saturating_mul(supersample);
-    let mut hi_pixels = vec![0u32; (hi_w as usize).checked_mul(hi_h as usize)?];
-    let ok = libsvg_client::render_to_size(data, &mut hi_pixels, hi_w, hi_h, background)
-        && libimage_client::scale_image(&hi_pixels, hi_w, hi_h, &mut pixels, rw, rh, libimage_client::MODE_SCALE);
-    ok.then_some(pixels)
-}
-
-fn svg_supersample_factor(w: u32, h: u32) -> u32 {
-    let max_dim = w.max(h);
-    if max_dim <= 256 {
-        3
-    } else if max_dim <= 768 {
-        2
-    } else {
-        1
-    }
+    libsvg_client::render_to_size(data, &mut pixels, rw, rh, background).then_some(pixels)
 }
 
 fn parse_svg_root_background(data: &[u8]) -> Option<u32> {
