@@ -661,7 +661,7 @@ impl TabState {
             history: Vec::new(),
             history_pos: 0,
             pending_traversal: None,
-            status_text: String::from("Ready"),
+            status_text: status("Ready"),
             is_loading: false,
             script_navigation: None,
             net_selection: None,
@@ -745,6 +745,11 @@ impl TabState {
 // Navigation
 // ═══════════════════════════════════════════════════════════
 
+/// A text for the status line in the language of the user.
+pub(crate) fn status(text: &str) -> String {
+    String::from(anyos_std::i18n::t(text))
+}
+
 /// Navigate the active tab to `url_str` using a GET request.
 ///
 /// For `file://` URLs the file is read from the local filesystem and
@@ -769,7 +774,7 @@ pub(crate) fn open_typed(text: &str) {
         (Entry::Address { url, guessed }, search) => (url, search.filter(|_| guessed)),
         (Entry::Words, Some(url)) => (url, None),
         (Entry::Words, None) => {
-            st.tabs[st.active_tab].status_text = String::from(anyos_std::i18n::t("This is not a valid address."));
+            st.tabs[st.active_tab].status_text = status("This is not a valid address.");
             crate::ui::update_status();
             return;
         }
@@ -785,7 +790,7 @@ pub(crate) fn stay(index: usize) {
     let tab = &mut st.tabs[index];
     tab.is_loading = false;
     tab.js_console_logged_len = tab.webview.js_console().len();
-    tab.status_text = String::from(anyos_std::i18n::t("Done"));
+    tab.status_text = status("Done");
     if let Some(url) = tab.current_url.clone() {
         tab.load_state.mark_interactive();
         let generation = tab.load_state.generation;
@@ -850,7 +855,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
         Err(_) => {
-            st.tabs[st.active_tab].status_text = String::from("Invalid URL");
+            st.tabs[st.active_tab].status_text = status("This is not a valid address.");
             crate::ui::update_status();
             return;
         }
@@ -876,7 +881,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
 
     // Update UI to show loading state.
     st.tabs[st.active_tab].is_loading = true;
-    let mut loading_msg = String::from("Loading: ");
+    let mut loading_msg = status("Loading: ");
     loading_msg.push_str(url_str);
     st.tabs[st.active_tab].status_text = loading_msg;
     crate::ui::update_status();
@@ -910,7 +915,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     let url = match crate::http::parse_url(url_str) {
         Ok(u) => u,
         Err(_) => {
-            st.tabs[st.active_tab].status_text = String::from("Invalid URL");
+            st.tabs[st.active_tab].status_text = status("This is not a valid address.");
             crate::ui::update_status();
             return;
         }
@@ -934,7 +939,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     crate::devtools::reset_for_navigation();
 
     st.tabs[st.active_tab].is_loading = true;
-    st.tabs[st.active_tab].status_text = String::from("Submitting...");
+    st.tabs[st.active_tab].status_text = status("Submitting...");
     crate::ui::update_status();
     crate::ui::update_tab_labels();
 
@@ -973,7 +978,7 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].timer_clock.reset();
     st.tabs[tab_idx].is_loading = true;
 
-    st.tabs[tab_idx].status_text = String::from("Loading file...");
+    st.tabs[tab_idx].status_text = status("Loading file...");
     crate::ui::update_status();
     crate::ui::update_tab_labels();
 
@@ -987,7 +992,7 @@ fn navigate_file(path: &str, replace: bool) {
     let body = match anyos_std::fs::read_to_vec(path) {
         Ok(data) => data,
         Err(_) => {
-            let mut msg = String::from("File not found: ");
+            let mut msg = status("File not found: ");
             msg.push_str(path);
             st.tabs[tab_idx].load_state.mark_failed();
             st.tabs[tab_idx].is_loading = false;
@@ -1069,7 +1074,7 @@ fn navigate_file(path: &str, replace: bool) {
 
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = url_str;
-    st.tabs[tab_idx].status_text = String::from("Done");
+    st.tabs[tab_idx].status_text = status("Done");
     st.tabs[tab_idx].is_loading = false;
 
     let generation = st.tabs[tab_idx].load_state.generation;

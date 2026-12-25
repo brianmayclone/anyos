@@ -595,7 +595,7 @@ fn tick() {
             p.seeking = false;
             p.paused = true;
             p.visible(true);
-            st.tabs[i].status_text = String::from("Video decoding failed");
+            st.tabs[i].status_text = crate::tab::status("Video decoding failed");
             ui::update_status();
         }
         crate::schedule_js_runtime_timer();
@@ -680,10 +680,10 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
         player.visible(index == st.active_tab);
         tab.media = Some(player);
         tab.load_state.mark_interactive();
-        tab.status_text = String::from("Video · Click to pause or resume");
+        tab.status_text = crate::tab::status("Video · Click to pause or resume");
     } else {
         tab.load_state.mark_failed();
-        tab.status_text = String::from("Unsupported video");
+        tab.status_text = crate::tab::status("Unsupported video");
     }
     if index == st.active_tab {
         let text = tab.url_text.clone();
@@ -910,7 +910,7 @@ fn start(index: usize, node_id: usize, src: String, toggle: bool) {
         generation: tab.load_state.generation,
     });
     crate::ensure_net_poll_timer();
-    tab.status_text = String::from("Loading video…");
+    tab.status_text = crate::tab::status("Loading video…");
     ui::update_status();
 }
 
@@ -985,14 +985,14 @@ fn mount(index: usize, node_id: usize, src: &str, source: Option<Source<'_>>, au
         player.mse_sizes = sizes;
         player.visible(index == st.active_tab);
         st.tabs[index].media = Some(player);
-        st.tabs[index].status_text = String::from(if controls {
+        st.tabs[index].status_text = crate::tab::status(if controls {
             "Video · Click to pause or resume"
         } else {
             "Playing video"
         });
     } else {
         signal(&mut tab.webview, node_id, VideoEvent::Failed);
-        st.tabs[index].status_text = String::from("Could not play video");
+        st.tabs[index].status_text = crate::tab::status("Could not play video");
     }
     if index == st.active_tab {
         ui::update_status();

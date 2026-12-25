@@ -2523,9 +2523,9 @@ fn handle_nav_done(
 
     // A server error page is a document at the response URL. Dropping
     // it leaves the previous page visible with the wrong address.
-    let mut status_text = String::from("Done");
+    let mut status_text = tab::status("Done");
     if response.status < 200 || response.status >= 400 {
-        status_text = String::from("HTTP error ");
+        status_text = tab::status("HTTP error ");
         ui::push_u32(&mut status_text, response.status as u32);
         let html_error = (400..600).contains(&response.status)
             && !response.body.is_empty()
@@ -2541,7 +2541,7 @@ fn handle_nav_done(
         }
     }
 
-    st.tabs[tab_idx].status_text = String::from("Rendering...");
+    st.tabs[tab_idx].status_text = tab::status("Rendering...");
     if st.active_tab == tab_idx {
         ui::update_status();
     }
