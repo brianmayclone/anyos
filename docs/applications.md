@@ -291,19 +291,25 @@ Previews installed system fonts:
 ---
 
 ### Forger
-**3D voxel game**
+**Open world to build, mine and travel in**
 
 | | |
 |---|---|
 | ID | `com.anyos.forger` |
 | Category | Games |
-| Capabilities | dll, event |
+| Capabilities | all |
 
-Explore a 3D voxel world.
-- Block placement and removal
-- 3D rendering via libgl (OpenGL ES 2.0)
-- Physics engine integration (libphysics)
-- First-person camera controls
+An endless land with villages, weather and seasons, drawn through libgl
+(OpenGL ES 2.0) on a graphics card or on the processor.
+- Buildings, trees and roofs of mines fall when nothing holds them
+- Houses with doors, beds, tables, chairs and shelves, ladders, pickaxe
+- Generators, power lines, cables, switches, lamps and gates
+- Steam engines, carriages and goods wagons on rails, rafts and carts
+- Villagers with favours to do, helpers, animals and night walkers
+- Games over the network: one hosts, others join
+- Worlds are saved with everything that stands and moves in them
+
+The checks and their results are in `tests/graphics/forger.md`.
 
 ---
 
