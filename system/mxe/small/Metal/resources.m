@@ -46,7 +46,9 @@ static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, 
   if (!good) { if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 1, @"This is not a library of Metal functions."); [self release]; return nil; } return self;
 }
 - (void)dealloc { [_functions release]; [_constants release]; [_source release]; [_options release]; [super dealloc]; } - (NSArray *)functionNames { return [_functions allKeys]; } - (NSUInteger)type { return 0; } - (NSString *)installName { return nil; }
-- (id)newFunctionWithName:(NSString *)n { return n ? [[_functions objectForKey:n] retain] : nil; } 
+- (id)newFunctionWithName:(NSString *)n {
+  id f = n ? [_functions objectForKey:n] : nil; if (!f) { NSArray *all = [[_functions allKeys] sortedArrayUsingSelector:@selector(compare:)]; NSLog(@"MXE: no Metal function %@ in a library of %lu: %@", n, (unsigned long)[all count], [[all subarrayWithRange:NSMakeRange(0, MIN([all count], 12u))] componentsJoinedByString:@" "]); } return [f retain];
+}
 - (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e {
   if (e) *e = nil; if (!n || ![_functions objectForKey:n]) { if (e) *e = MXEMetalError(@"MTLLibraryErrorDomain", 5, [NSString stringWithFormat:@"There is no function %@.", n]); return nil; }
   if (_source && c) return [self _function:n values:c error:e]; return [self newFunctionWithName:n];

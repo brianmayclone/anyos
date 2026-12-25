@@ -1,4 +1,5 @@
 // Reads the declaration of an entry function: which of its values come from where.
+#include <algorithm>
 #include "shell.h"
 #include "llvm/ADT/StringExtras.h"
 #include "clang/AST/ASTContext.h"
@@ -112,7 +113,7 @@ void spelled(ASTContext &c, const FunctionDecl &f, std::vector<std::string> &typ
 }
 
 bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error) {
-  e.name = f.getNameAsString(); e.inner = "mxe_inner_" + e.name; e.call = "::" + f.getQualifiedNameAsString(); bool head = false;
+  e.name = f.getQualifiedNameAsString(); e.inner = "mxe_inner_" + e.name; std::replace(e.inner.begin(), e.inner.end(), ':', '_'); e.call = "::" + e.name; bool head = false;
   for (const Note &n : notes(c, f)) { if (n.name == "vertex" || n.name == "fragment" || n.name == "kernel") { e.stage = n.name; head = true; } if (n.name == "early_fragment_tests") e.early = true; if (n.name == "host_name" && !n.words.empty()) e.name = n.words[0]; }
   if (!head) return false;
   Places places; for (const ParmVarDecl *p : f.parameters()) places.known(c, *p, p->getType());

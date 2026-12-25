@@ -86,7 +86,7 @@ kernel void media(device float *out [[buffer(0)]], constant Rows &m [[buffer(1)]
 namespace parts { struct Given { float x; }; kernel void inside(device float *o [[buffer(0)]], constant Given &g [[buffer(1)]]) { o[0] = g.x; } }
 )";
 static void media(id<Metal> d, id<Metal> queue) {
-  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:films options:nil error:&e]; check(l != nil, "text for films"); check([l newFunctionWithName:@"inside"] != nil, "function in a namespace"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:films options:nil error:&e]; check(l != nil, "text for films"); check([l newFunctionWithName:@"parts::inside"] != nil, "function in a namespace"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   id<Metal> k = [d newComputePipelineStateWithFunction:[l newFunctionWithName:@"media"] error:&e], c, x; check(k != nil, "kernel for films"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   float rows[] = {1, 2, 3, 6}, places[] = {7, 8, 9, 10}; id<Metal> b[] = {[d newBufferWithLength:256 options:0], [d newBufferWithBytes:rows length:16 options:0], [d newBufferWithBytes:places length:16 options:0], [d newBufferWithLength:4 options:0]};
   c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; for (int i = 0; i < 4; i++) [x setBuffer:b[i] offset:0 atIndex:i]; [x dispatchThreadgroups:(Extent){64, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
