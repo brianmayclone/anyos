@@ -301,7 +301,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [c:geo 2026.08.05](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Started and showed the first page of its setup. It needs a geocaching account. |
 | [WeatherNaut 2.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | Loaded and showed weather for its preset place. Searching for a place was not tried. |
 | [Disc Tracker 0.28.1](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Added a disc, which then showed in the collection. |
-| [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK. |
+| [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK, also through the graphics interface of anyOS with a virtual card. |
 | [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
 | [Keycard Pal 1.19.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Finished the welcome screen and opened the main menu. The app needs a hardware wallet for its purpose. |
 | [Kid3 3.10.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Qt. Opened the tag editor. No file was edited. |
@@ -310,7 +310,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [PixEz 0.9.115](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Flutter. Went through the first setup pages. No sign-in. |
 | [Retro Drawing 0.0.4](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. libGDX. Drew on the canvas. |
 | [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
-| [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
+| [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. Moving also works through the graphics interface of anyOS with a virtual card. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 | [Binary Eye 1.77.1](axe/apps.md) | Android · AXE | ? | ✓ | Read a QR code from the camera after anyOS had asked, and showed its text. |
 | [Camera (Fossify) 1.5.0](axe/apps.md) | Android · AXE | ? | ✓ | Took a photo and recorded a video after anyOS had asked. The sound of the video was not checked. |

@@ -66,6 +66,12 @@ static int inside(pid_t app, void *secret) {
   check("no other descriptors", fcntl(9, F_GETFD) < 0 && fcntl(201, F_GETFD) < 0);
   check("no unmounting", umount2("/proc", MNT_DETACH) && umount2("/data", MNT_DETACH));
   check("no new namespace", unshare(CLONE_NEWUSER) != 0);
+  // The calls of anyOS for the graphics card and its service. Linux knows neither.
+  for (const long number : {0x4159564eL, 0x41595653L}) {
+    snprintf(path, sizeof path, "no graphics call %lx", number);
+    errno = 0;
+    check(path, syscall(number, 0L, 0L, 0L, 0L, 7L, 0L) == -1 && errno == ENOSYS);
+  }
   // The app listens on the first one.
   for (const char *address : {"127.0.0.1", "192.0.2.1"}) {
     snprintf(path, sizeof path, "no connection to %s", address);

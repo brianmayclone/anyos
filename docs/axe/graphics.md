@@ -1,9 +1,43 @@
 # Graphics of Android apps
 
 Apps draw with Vulkan or OpenGL ES. OpenGL ES goes through ANGLE to Vulkan.
-The Vulkan driver is Lavapipe from Mesa 25.0.7 with LLVM 19.1.7. It computes
-every picture on the processor and turns shaders into x86-64 code. It replaced
-SwiftShader. `scripts/build_axe_lavapipe.py` builds it from pinned sources,
+There are two Vulkan drivers, and every app takes one when it starts
+(`ro.hardware.vulkan` in `runtime/native/properties.cpp`):
+
+- **Venus**, when the kernel offers a graphics card. It hands the work to the shared
+  [graphics interface](../graphics-api.md) of anyOS and knows no card itself.
+- **Lavapipe** otherwise. It computes every picture on the processor. The graphics service of
+  anyOS would do the same with more work, so apps do not start it.
+
+Both come from Mesa 25.0.7, `scripts/build_axe_lavapipe.py` builds them.
+
+## Venus: the graphics card
+
+The transport is the one of Linux programs in `scripts/lxe-mesa`. `runtime/venus` adds what
+Android needs:
+
+- `vn_android_axe.c` and `window.patch`: an app draws into an image on the card. When it shows
+  the picture, the card copies it into memory that the window can read. There is no way
+  without this copy yet.
+- `vn_unpack.c`, `unpack_etc2.comp` and `unpack.patch`: Android games bring their textures as
+  ETC2, EAC or ASTC. Most graphics cards of PCs do not know these formats. So the card unpacks
+  them with a compute shader when an app uploads them. Such textures take four to eight
+  times as much memory for ETC2 and 4 to 36 times for ASTC. Reading them back in packed form
+  is not possible, and copies between packed and ordinary images are left out with a note in
+  the log. Queues that can only copy are not offered; whether that costs speed must be
+  measured on a real card.
+  `tests/axe/unpack_textures.sh` compares every texel with Mesa's own decoders.
+
+Isolated processes get no graphics card, their filter refuses the calls.
+
+Tested in anyOS only with a virtual card that the processor of the host computes, so there are
+no useful speeds yet. No real card has been tried. Flicky Bee (Vulkan) and Shattered Pixel
+Dungeon (OpenGL ES) were played. Unciv, Feudal Tactics, RetroArch, Aegis, 2FAS and OsmAnd
+show their first pages.
+
+## Lavapipe: the processor
+
+It turns shaders into x86-64 code with LLVM 19.1.7 and replaced SwiftShader.
 `bin/axe/runtime/lavapipe.patch` holds the changes below. `lavapipe-raster.patch` holds
 two later changes of Mesa: lines that come close to the camera no longer fill whole
 tiles of the picture. `lavapipe-micromap.patch` adds an extension that Mesa lacks for this

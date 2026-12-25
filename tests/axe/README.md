@@ -518,11 +518,17 @@ measures both directions of a call.
 `posix_spawn` and `posix_spawnp`. Then it forks 400 times while three threads create
 and run new code at places in memory that change hands. It ends with `all ok`.
 
+## Textures of phones
+
+`unpack_textures.sh MESA GENERATED` lets the shaders of `runtime/venus` unpack random blocks
+of ETC2, EAC and ASTC and compares every texel with Mesa's own decoders. It needs the patched
+source of Mesa and its build folder, runs on the processor and ends with `PASS`.
+
 ## Isolated processes
 
 `isolate.cpp` builds the view of an app, starts an isolated process in it and tries to
-get out: files, other processes, signals, memory, descriptors, mounts and network. Build it
-with `g++ -std=c++20 -O2 -static tests/axe/isolate.cpp` and start it as a normal user, in
+get out: files, other processes, signals, memory, descriptors, mounts, network and the
+graphics card. Build it with `g++ -std=c++20 -O2 -static tests/axe/isolate.cpp` and start it as a normal user, in
 anyOS with `lxe run`. It ends with `all ok`. Systems that forbid user namespaces, such as
 Ubuntu by default, cannot run it.
 
