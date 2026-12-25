@@ -174,6 +174,7 @@ extern "C" {
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_weight(font_id: u32, weight: u32) -> u32;
+    fn font_measure_fine(font_id: u32, size: u16, text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32);
     fn font_set_subpixel(enabled: u32);
     fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;
 }
@@ -309,4 +310,32 @@ pub fn weight(font_id: u32, weight: u32) -> Option<u32> {
     #[cfg(feature = "host")]
     let id = unsafe { font_weight(font_id, weight) };
     (id != u32::MAX).then_some(id)
+}
+
+/// Width in 1/256 of a pixel and height in pixels. Older system libraries give
+/// whole pixels.
+pub fn measure_fine(font_id: u32, size: u16, text: &str) -> (i32, u32) {
+    let (mut w, mut h) = (0i32, 0u32);
+    #[cfg(not(feature = "host"))]
+    {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        // 0: not looked up yet, 1: missing.
+        static EXPORT: AtomicUsize = AtomicUsize::new(0);
+        let mut found = EXPORT.load(Ordering::Relaxed);
+        if found == 0 {
+            found = dynlink::dl_sym(&lib()._handle, "font_measure_fine").map_or(1, |raw| raw as usize);
+            EXPORT.store(found, Ordering::Relaxed);
+        }
+        if found == 1 {
+            let (w, h) = measure(font_id, size, text);
+            return (w as i32 * 256, h);
+        }
+        let measure: extern "C" fn(u32, u16, *const u8, u32, *mut i32, *mut u32) = unsafe { core::mem::transmute(found) };
+        measure(font_id, size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
+    }
+    #[cfg(feature = "host")]
+    unsafe {
+        font_measure_fine(font_id, size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
+    }
+    (w, h)
 }

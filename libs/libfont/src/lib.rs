@@ -158,6 +158,18 @@ pub extern "C" fn font_line_height(font_id: u32, size: u16) -> u32 {
     font_manager::line_height(font_id as u16, size)
 }
 
+/// Like `font_measure_string`, with the width in 1/256 of a pixel. Words that
+/// follow each other must not be rounded one by one.
+#[no_mangle]
+pub extern "C" fn font_measure_fine(font_id: u32, size: u16, text_ptr: *const u8, text_len: u32, out_w: *mut i32, out_h: *mut u32) {
+    let text = unsafe { core::str::from_utf8_unchecked(core::slice::from_raw_parts(text_ptr, text_len as usize)) };
+    let (w, h) = font_manager::measure_pen(text, font_id as u16, size);
+    unsafe {
+        *out_w = w;
+        *out_h = h;
+    }
+}
+
 /// Distance from the draw origin to the baseline.
 #[no_mangle]
 pub extern "C" fn font_ascent(font_id: u32, size: u16) -> u32 {

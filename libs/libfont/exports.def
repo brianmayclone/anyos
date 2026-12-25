@@ -14,3 +14,4 @@ EXPORTS
     font_ascent
     font_glyph_outline
     font_weight
+    font_measure_fine

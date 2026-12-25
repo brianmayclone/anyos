@@ -733,17 +733,35 @@ pub(super) fn measure_text(
     bold: bool,
     italic: bool,
 ) -> (i32, i32) {
+    let (width, height) = measure_text_fine(text, font_size, custom_font_id, bold, italic);
+    (whole_pixels(width), height)
+}
+
+/// Widths of text add up in 1/256 of a pixel and are rounded once.
+pub(super) const FINE: i32 = 256;
+
+pub(super) fn whole_pixels(fine: i32) -> i32 {
+    (fine + FINE / 2).div_euclid(FINE)
+}
+
+/// Like `measure_text`, with the width in 1/256 of a pixel.
+pub(super) fn measure_text_fine(
+    text: &str,
+    font_size: i32,
+    custom_font_id: u32,
+    bold: bool,
+    italic: bool,
+) -> (i32, i32) {
     let font_id = resolve_font_id(custom_font_id, bold, italic);
     if crate::is_ahem_font_id(font_id) {
         let glyph_count = text.chars().count() as i32;
         let size = font_size.max(0);
-        return (glyph_count * size, size);
+        return (glyph_count * size * FINE, size);
     }
     if font_size <= 0 {
         return (0, 0);
     }
-    let (w, h) = libfont_client::measure(font_id, font_size as u16, text);
-    let mut w = w as i32;
+    let (mut w, h) = libfont_client::measure_fine(font_id, font_size as u16, text);
     let scale = crate::synthetic_font_width_scale_percent(custom_font_id);
     if scale != 100 {
         // Fallback for CSS families such as "Arial Narrow",
@@ -1109,6 +1127,14 @@ pub(crate) fn letter_spacing_extent(spacing: i32, text: &str) -> i32 {
     (spacing * text.chars().count() as i32 + 50).div_euclid(100)
 }
 
+/// Like `letter_spacing_extent`, in 1/256 of a pixel.
+pub(super) fn letter_spacing_fine(spacing: i32, text: &str) -> i32 {
+    if spacing == 0 {
+        return 0;
+    }
+    (spacing as i64 * text.chars().count() as i64 * FINE as i64 / 100) as i32
+}
+
 /// Height and distance from the top to the baseline of a text run.
 pub(crate) fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
     let font_id = resolve_font_id(custom_font_id, bold, italic);
@@ -1125,6 +1151,18 @@ pub(crate) fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, ital
 }
 
 pub(super) fn measure_collapsed_text_width(
+    text: &str,
+    font_size: i32,
+    custom_font_id: u32,
+    bold: bool,
+    italic: bool,
+    letter_spacing: i32,
+    word_spacing: i32,
+) -> i32 {
+    whole_pixels(collapsed_text_width_fine(text, font_size, custom_font_id, bold, italic, letter_spacing, word_spacing))
+}
+
+pub(super) fn collapsed_text_width_fine(
     text: &str,
     font_size: i32,
     custom_font_id: u32,
@@ -1157,11 +1195,11 @@ pub(super) fn measure_collapsed_text_width(
         }
 
         if let Ok(word) = core::str::from_utf8(&bytes[start..i]) {
-            let (ww, _) = measure_text(word, font_size, custom_font_id, bold, italic);
-            let letter_extra = letter_spacing_extent(letter_spacing, word);
+            let (ww, _) = measure_text_fine(word, font_size, custom_font_id, bold, italic);
+            let letter_extra = letter_spacing_fine(letter_spacing, word);
             if words > 0 {
-                let (sw, _) = measure_text(" ", font_size, custom_font_id, bold, italic);
-                width += sw + word_spacing + letter_spacing_extent(letter_spacing, " ");
+                let (sw, _) = measure_text_fine(" ", font_size, custom_font_id, bold, italic);
+                width += sw + word_spacing * FINE + letter_spacing_fine(letter_spacing, " ");
             }
             width += ww + letter_extra;
             words += 1;
@@ -3755,8 +3793,8 @@ fn min_content_width(
                 .max().unwrap_or(0);
         }
         for word in shown_text(text, st).split_ascii_whitespace().flat_map(breaks::parts) {
-            let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
-            let w = w + st.letter_spacing * word.chars().count() as i32 / 100;
+            let (w, _) = measure_text_fine(word, fs, custom_font_id, bold, italic);
+            let w = whole_pixels(w + letter_spacing_fine(st.letter_spacing, word));
             if w > max_w {
                 max_w = w;
             }

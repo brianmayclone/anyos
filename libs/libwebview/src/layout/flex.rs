@@ -482,9 +482,40 @@ pub(super) fn measure_max_content(
     if matches!(styles[node_id].position, Position::Absolute | Position::Fixed) {
         return 0;
     }
+    if is_part_of_line(dom, styles, pseudo, node_id) {
+        let width = super::whole_pixels(line_part_width(dom, styles, pseudo, node_id, images, viewport_w));
+        // An inline element is a box when it is the item of a container.
+        return limit_content_width(&styles[node_id], width, super::inline_edges(&styles[node_id]));
+    }
     pseudo.reuse.width(node_id, false, viewport_w, || {
         max_content_width(dom, styles, pseudo, node_id, images, viewport_w)
     })
+}
+
+/// Texts and the inline elements around them. Their widths add up exactly.
+fn is_part_of_line(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    matches!(dom.nodes[node_id].node_type, NodeType::Text(_))
+        || styles[node_id].display == Display::Inline
+            && has_inline_run(dom, styles, pseudo.children(dom, node_id), false)
+}
+
+/// Width of such a part in 1/256 of a pixel, which is also what is kept.
+fn line_part_width(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
+    pseudo.reuse.width(node_id, false, viewport_w, || {
+        content_width_fine(dom, styles, pseudo, node_id, images, viewport_w)
+    })
+}
+
+/// Whole pixels in the unit of widths that add up.
+fn fine(pixels: i32) -> i32 {
+    pixels.saturating_mul(super::FINE)
 }
 
 /// The width the box itself would like, also for a positioned box that adds
@@ -511,10 +542,22 @@ fn unlimited_content_width(
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
+    super::whole_pixels(content_width_fine(dom, styles, pseudo, node_id, images, viewport_w))
+}
+
+/// In 1/256 of a pixel.
+fn content_width_fine(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
     let st = &styles[node_id];
 
     match super::table::part(st) {
-        TablePart::Table => return super::table::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false),
+        TablePart::Table => return fine(super::table::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false)),
         TablePart::Column | TablePart::ColumnGroup => return 0,
         _ => {}
     }
@@ -528,7 +571,7 @@ fn unlimited_content_width(
             } else {
                 w + pad_border
             };
-            return outer_w;
+            return fine(outer_w);
         }
     }
 
@@ -541,20 +584,20 @@ fn unlimited_content_width(
     if st.aspect_ratio > 0 {
         if let Some(h) = st.height {
             let pad_border = super::inline_edges(st);
-            return super::replaced::ratio_width(st, h) + pad_border;
+            return fine(super::replaced::ratio_width(st, h) + pad_border);
         }
     }
 
     if let Some(w) = super::intrinsic_form_control_width(dom, styles, node_id, false) {
         let pad_border = st.padding_left + st.padding_right
             + st.border_left.width + st.border_right.width;
-        return w;
+        return fine(w);
     }
 
     let pad_border = super::inline_edges(st);
 
     if super::contains_inline_size(st) {
-        return pad_border;
+        return fine(pad_border);
     }
 
     // Text node → measure text width.
@@ -568,7 +611,7 @@ fn unlimited_content_width(
             return 0;
         }
         if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine) {
-            return text_max_content(dom, styles, pseudo, &[node_id], images, viewport_w);
+            return fine(text_max_content(dom, styles, pseudo, &[node_id], images, viewport_w));
         }
         let fs = st.font_size;
         let bold = st.font_weight.is_bold();
@@ -578,7 +621,7 @@ fn unlimited_content_width(
             .as_ref()
             .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
             .unwrap_or(0);
-        let tw = super::measure_collapsed_text_width(
+        let tw = super::collapsed_text_width_fine(
             measured,
             fs,
             custom_font_id,
@@ -587,17 +630,17 @@ fn unlimited_content_width(
             st.letter_spacing,
             st.word_spacing,
         );
-        return tw + pseudo.letters.extra_width(node_id, st, images, viewport_w);
+        return tw + fine(pseudo.letters.extra_width(node_id, st, images, viewport_w));
     }
 
     if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {
-        return super::replaced_max_content(dom, node_id, st, images);
+        return fine(super::replaced_max_content(dom, node_id, st, images));
     }
 
     let children = pseudo.children(dom, node_id);
     if matches!(st.display, Display::Grid | Display::InlineGrid) {
         let width = super::grid::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false);
-        return width.saturating_add(pad_border);
+        return fine(width.saturating_add(pad_border));
     }
 
     let is_flex = matches!(st.display, Display::Flex | Display::InlineFlex);
@@ -612,9 +655,9 @@ fn unlimited_content_width(
     let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot | Display::TableCell);
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
-        let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w, images, viewport_w);
+        let generated = |ps: &ComputedStyle| fine(super::inline::generated_text_width(ps, viewport_w, images, viewport_w));
         let mut total = pseudo.before.get(node_id).and_then(|p| p.as_deref())
-            .map_or(0, generated) + super::markers::inside_width(dom, pseudo, node_id, st);
+            .map_or(0, generated) + fine(super::markers::inside_width(dom, pseudo, node_id, st));
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
         // Hold it until the next in-flow contribution is known.
@@ -639,9 +682,12 @@ fn unlimited_content_width(
                 continue;
             }
             let trailing = edge_space(dom, styles, pseudo, cid, true) == Some(true);
-            let contribution = measure_max_content(dom, styles, pseudo, cid, images, viewport_w)
-                + cst.margin_left
-                + cst.margin_right;
+            let own = if is_part_of_line(dom, styles, pseudo, cid) {
+                line_part_width(dom, styles, pseudo, cid, images, viewport_w)
+            } else {
+                fine(measure_max_content(dom, styles, pseudo, cid, images, viewport_w))
+            };
+            let contribution = own.saturating_add(fine(cst.margin_left + cst.margin_right));
             if cst.float != crate::style::FloatVal::None {
                 if cst.clear != crate::style::ClearVal::None {
                     widest = widest.max(floats);
@@ -680,7 +726,7 @@ fn unlimited_content_width(
             }
             total += width;
         }
-        return widest.max(total.saturating_add(floats)) + pad_border;
+        return widest.max(total.saturating_add(floats)).saturating_add(fine(pad_border));
     }
 
     // Boxes of generated content that stand beside or above the children.
@@ -720,7 +766,7 @@ fn unlimited_content_width(
             count += 1;
         }
         let above = legend.map_or(0, |id| measure_max_content(dom, styles, pseudo, id, images, viewport_w));
-        return total.max(above) + pad_border;
+        return fine(total.max(above) + pad_border);
     }
 
     // Float rows inside shrink-to-fit containers (classic nav bars, clearfix
@@ -760,15 +806,17 @@ fn unlimited_content_width(
     if floated_row_w > max_w {
         max_w = floated_row_w;
     }
-    max_w + pad_border
+    fine(max_w + pad_border)
 }
 
+/// In 1/256 of a pixel.
 fn space_width(style: &ComputedStyle) -> i32 {
     let italic = super::is_italic(style);
     let font = style.font_family.as_ref()
         .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
         .unwrap_or(0);
-    super::measure_text(" ", style.font_size, font, super::is_bold(style), italic).0 + style.word_spacing
+    super::measure_text_fine(" ", style.font_size, font, super::is_bold(style), italic).0
+        + super::letter_spacing_fine(style.letter_spacing, " ") + fine(style.word_spacing)
 }
 
 pub(super) fn inline_fragment(display: Display) -> bool {

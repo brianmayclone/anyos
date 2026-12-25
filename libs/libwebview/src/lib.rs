@@ -160,6 +160,15 @@ pub extern "C" fn font_measure_string(
 
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
+pub extern "C" fn font_measure_fine(_font_id: u32, size: u16, _text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32) {
+    unsafe {
+        *out_w = (len.saturating_mul(size as u32) as i32).saturating_mul(128);
+        *out_h = size as u32;
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
 pub extern "C" fn font_draw_string_buf(
     _buf: *mut u32,
     _buf_w: u32,

@@ -14,7 +14,7 @@ use crate::ImageCache;
 use super::rare::set_rare;
 use super::{
     apply_text_transform, ascii_lower_str, font_size_px, inherited_link,
-    is_ascii_ws, is_bold, is_italic, measure_text, BoxType, FormFieldKind, LayoutBox,
+    is_ascii_ws, is_bold, is_italic, measure_text_fine, whole_pixels, BoxType, FINE, FormFieldKind, LayoutBox,
 };
 
 /// Keep the inline advance and the intrinsic contribution of generated
@@ -61,7 +61,7 @@ fn forced_break(style: &ComputedStyle) -> InlineFragment {
     let mut layout_box = LayoutBox::new(None, BoxType::Inline);
     layout_box.font_size = font_size_px(style);
     layout_box.text = Some(String::new());
-    InlineFragment { width: 0, height: style.line_height.max(0), layout_box, breaks_after: true }
+    InlineFragment { width: 0, height: style.line_height.max(0), drift: 0, layout_box, breaks_after: true }
 }
 
 fn push_generated_fragment(
@@ -93,7 +93,7 @@ fn push_generated_fragment(
         let width = icon.width + icon.margin.left + icon.margin.right;
         icon.x += icon.margin.left;
         icon.y += icon.margin.top;
-        out.push(InlineFragment { width, height, layout_box: icon, breaks_after: false });
+        out.push(InlineFragment { width, height, drift: 0, layout_box: icon, breaks_after: false });
         return;
     }
     let breaks = !matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap);
@@ -143,6 +143,7 @@ fn push_generated_fragment(
     out.push(InlineFragment {
         width: width + left + right,
         height: ps.line_height.max(0),
+        drift: 0,
         layout_box: text,
         breaks_after: false,
     });
@@ -157,6 +158,8 @@ fn is_edge(piece: &LayoutBox) -> bool {
 /// Represents a single inline fragment before line-breaking.
 struct InlineFragment {
     width: i32,
+    /// What the exact width has more than `width`, in 1/256 of a pixel.
+    drift: i32,
     height: i32,
     layout_box: LayoutBox,
     breaks_after: bool,
@@ -172,6 +175,9 @@ const TEXT_MEASURE_CACHE_BUCKETS: usize = 8192;
 // box are both rounded to whole pixels, by up to half a pixel each. Anything
 // beyond that is drawn past the edge of the box.
 const INLINE_WRAP_EPSILON_PX: i32 = 1;
+/// Boxes have whole pixels, so up to half a pixel may be missing from the space
+/// for a line. In 1/256 of a pixel.
+const WRAP_TOLERANCE: i32 = FINE / 2;
 
 struct TextMeasureCacheEntry {
     text: String,
@@ -180,7 +186,8 @@ struct TextMeasureCacheEntry {
     custom_font_id: u32,
     bold: bool,
     italic: bool,
-    size: (i32, i32),
+    /// Width and height, and what rounding took from the width.
+    size: (i32, i32, i32),
 }
 
 /// The outermost formatting context owns the full measurement cache.
@@ -246,6 +253,18 @@ impl TextMeasureCache {
         bold: bool,
         italic: bool,
     ) -> (i32, i32) {
+        let (width, height, _) = self.measure_fine(text, font_size, custom_font_id, bold, italic);
+        (width, height)
+    }
+
+    fn measure_fine(
+        &mut self,
+        text: &str,
+        font_size: i32,
+        custom_font_id: u32,
+        bold: bool,
+        italic: bool,
+    ) -> (i32, i32, i32) {
         let text_hash = hash_text_measure_key(text);
         if self.buckets.is_empty() {
             // A recursive context only lives for one embedded run. Avoid
@@ -270,7 +289,9 @@ impl TextMeasureCache {
             }
         }
 
-        let size = measure_text(text, font_size, custom_font_id, bold, italic);
+        let (fine, height) = measure_text_fine(text, font_size, custom_font_id, bold, italic);
+        let width = whole_pixels(fine);
+        let size = (width, height, fine - width * FINE);
         self.buckets[idx] = Some(TextMeasureCacheEntry {
             text: String::from(text),
             text_hash,
@@ -640,7 +661,7 @@ pub fn layout_inline_content_with_pseudo(
     let mut fragments = core::mem::take(&mut text_measure_cache.scratch);
 
     if let Some(marker) = marker {
-        fragments.push(InlineFragment { width: marker.width, height: marker.height, layout_box: marker, breaks_after: false });
+        fragments.push(InlineFragment { width: marker.width, height: marker.height, drift: 0, layout_box: marker, breaks_after: false });
     }
     if let Some(ps) = before_ps {
         push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
@@ -704,6 +725,8 @@ pub fn layout_inline_content_with_pseudo(
     let mut advances: Vec<i32> = Vec::new();
     // Apply text-indent to the first line
     let mut line_x = text_indent;
+    // The same place in 1/256 of a pixel. Boxes stand on whole pixels.
+    let mut line_fine = text_indent * FINE;
     let mut line_h: i32 = 0;
     let first_line_width = line.width - line_x;
 
@@ -767,7 +790,7 @@ pub fn layout_inline_content_with_pseudo(
             lines.push(line);
             place_waiting(&mut waiting, &lines, &mut beside);
             line = new_line(&lines, &beside);
-            line_x = 0;
+            (line_x, line_fine) = (0, 0);
             line_h = 0;
         }
 
@@ -783,7 +806,7 @@ pub fn layout_inline_content_with_pseudo(
             origins.push(Vec::new());
             place_waiting(&mut waiting, &lines, &mut beside);
             line = new_line(&lines, &beside);
-            line_x = 0;
+            (line_x, line_fine) = (0, 0);
             continue;
         }
 
@@ -800,7 +823,7 @@ pub fn layout_inline_content_with_pseudo(
         // Check if we need to wrap. The line ends at the last opportunity
         // before the overflow; without one it stays as long as it is.
         if line_x > 0
-            && line_x + fw > balanced.unwrap_or(line.width) + INLINE_WRAP_EPSILON_PX
+            && line_fine + fw * FINE + frag.drift > balanced.unwrap_or(line.width) * FINE + WRAP_TOLERANCE
             && !line.children.is_empty()
             // A forced break ends the line it stands on, however long.
             && !(frag.breaks_after && fw == 0)
@@ -830,10 +853,12 @@ pub fn layout_inline_content_with_pseudo(
                 line = new_line(&lines, &beside);
                 line_h = height(&moved, &moved_advances);
                 // No text-indent on subsequent lines
-                let shift = moved_starts.first().copied().unwrap_or(line_x);
-                line_x -= shift;
+                let first = moved_starts.first().copied().unwrap_or(line_fine);
+                let shift = whole_pixels(first);
+                line_fine -= first;
+                line_x = whole_pixels(line_fine);
                 starts.clear();
-                starts.extend(moved_starts.iter().map(|x| x - shift));
+                starts.extend(moved_starts.iter().map(|x| x - first));
                 advances.append(&mut moved_advances);
                 for mut child in moved {
                     child.x -= shift;
@@ -879,8 +904,14 @@ pub fn layout_inline_content_with_pseudo(
             child.static_position_y = Some(child.y);
         }
 
-        starts.push(line_x);
-        line_x += fw;
+        starts.push(line_fine);
+        line_fine += fw * FINE + frag.drift;
+        let end = whole_pixels(line_fine);
+        // Runs of text touch each other wherever rounding puts them.
+        if frag.drift != 0 && child.text.is_some() && child.width == fw {
+            child.width = end - line_x;
+        }
+        line_x = end;
         // Trailing collapsed whitespace must not raise the line height.
         // Track the CSS advance here while the fragment still carries it.
         if !is_collapsible_space && !child.is_out_of_flow {
@@ -902,7 +933,7 @@ pub fn layout_inline_content_with_pseudo(
             starts.clear();
             place_waiting(&mut waiting, &lines, &mut beside);
             line = new_line(&lines, &beside);
-            line_x = 0;
+            (line_x, line_fine) = (0, 0);
             line_h = 0;
         }
     }
@@ -1252,20 +1283,22 @@ fn balanced_width(fragments: &[InlineFragment], can_break: &[bool], indent: i32,
     }
     // Number of lines, None if something sticks out.
     let count = |width: i32| {
-        let (mut lines, mut x, mut since) = (1usize, indent, None);
+        let limit = width * FINE + WRAP_TOLERANCE;
+        let (mut lines, mut x, mut since) = (1usize, indent * FINE, None);
         for (fragment, &can_break) in fragments.iter().zip(can_break) {
             let space = fragment.layout_box.text.as_deref() == Some(" ");
+            let advance = fragment.width * FINE + fragment.drift;
             if can_break {
                 since = Some(x);
             }
-            if x > 0 && x + fragment.width > width + INLINE_WRAP_EPSILON_PX {
+            if x > 0 && x + advance > limit {
                 x -= since.take()?;
                 lines += 1;
             }
             if !(space && x == 0) {
-                x += fragment.width;
+                x += advance;
             }
-            if !space && x > width + INLINE_WRAP_EPSILON_PX {
+            if !space && x > limit {
                 return None;
             }
         }
@@ -1471,6 +1504,7 @@ fn collect_inline_fragments(
         out.push(InlineFragment {
             width: 0,
             height: 0,
+            drift: 0,
             layout_box: oof_box,
             breaks_after: false,
         });
@@ -1483,7 +1517,7 @@ fn collect_inline_fragments(
         );
         // Takes no part in the line, see `floating`.
         float.is_out_of_flow = true;
-        out.push(InlineFragment { width: 0, height: 0, layout_box: float, breaks_after: false });
+        out.push(InlineFragment { width: 0, height: 0, drift: 0, layout_box: float, breaks_after: false });
         return;
     }
 
@@ -1510,7 +1544,7 @@ fn collect_inline_fragments(
                     // See `floating`.
                     float.is_out_of_flow = true;
                     float.text_node = Some(node_id);
-                    out.push(InlineFragment { width: 0, height: 0, layout_box: float, breaks_after: false });
+                    out.push(InlineFragment { width: 0, height: 0, drift: 0, layout_box: float, breaks_after: false });
                 }
             }
 
@@ -1601,8 +1635,10 @@ fn collect_inline_fragments(
                 frag.layout_box.pointer_events_none = style.visibility != Visibility::Visible
                     || matches!(style.pointer_events, crate::style::PointerEventsVal::None);
                 if let Some(text) = frag.layout_box.text.as_deref().filter(|_| style.letter_spacing != 0) {
-                    let extent = super::letter_spacing_extent(style.letter_spacing, text);
+                    let exact = frag.drift + super::letter_spacing_fine(style.letter_spacing, text);
+                    let extent = whole_pixels(exact);
                     frag.layout_box.letter_spacing = style.letter_spacing;
+                    frag.drift = exact - extent * FINE;
                     frag.width += extent;
                     if frag.layout_box.width > 0 {
                         frag.layout_box.width += extent;
@@ -1667,6 +1703,7 @@ fn collect_inline_fragments(
                     // A forced break generates a line even without text.
                     // Use the CSS advance so line-height:0 stays collapsed.
                     height: style.line_height.max(0),
+                    drift: 0,
                     layout_box: brk,
                     breaks_after: true,
                 });
@@ -1712,6 +1749,7 @@ fn collect_inline_fragments(
                 out.push(InlineFragment {
                     width: frame.width + frame.margin.left + frame.margin.right,
                     height: frame.height + frame.margin.top + frame.margin.bottom,
+                    drift: 0,
                     layout_box: frame,
                     breaks_after: false,
                 });
@@ -1774,6 +1812,7 @@ fn collect_inline_fragments(
                 out.push(InlineFragment {
                     width: frag_w,
                     height: frag_h,
+                    drift: 0,
                     layout_box: img,
                     breaks_after: block,
                 });
@@ -1812,6 +1851,7 @@ fn collect_inline_fragments(
                 out.push(InlineFragment {
                     width: w,
                     height: h,
+                    drift: 0,
                     layout_box: block_box,
                     breaks_after: true,
                 });
@@ -1845,6 +1885,7 @@ fn collect_inline_fragments(
                 out.push(InlineFragment {
                     width: w,
                     height: h,
+                    drift: 0,
                     layout_box: block_box,
                     breaks_after: false,
                 });
@@ -1864,6 +1905,7 @@ fn collect_inline_fragments(
                     out.push(InlineFragment {
                         width,
                         height: 0,
+                        drift: 0,
                         layout_box: LayoutBox::new(None, BoxType::Inline),
                         breaks_after: false,
                     });
@@ -1968,6 +2010,7 @@ fn collect_inline_fragments(
                 out.push(InlineFragment {
                     width: continuation.width,
                     height: continuation.height,
+                    drift: 0,
                     layout_box: continuation,
                     breaks_after: false,
                 });
@@ -1986,6 +2029,7 @@ fn collect_inline_fragments(
                     out.push(InlineFragment {
                         width: 0,
                         height: 0,
+                        drift: 0,
                         layout_box: LayoutBox::new(None, BoxType::Inline),
                         breaks_after: false,
                     });
@@ -2063,7 +2107,7 @@ fn emit_nowrap_fragments(
         if part.is_empty() {
             continue;
         }
-        let (w, h) = text_measure_cache.measure(part, font_size, custom_font_id, bold, italic);
+        let (w, h, drift) = text_measure_cache.measure_fine(part, font_size, custom_font_id, bold, italic);
         let mut wbox = LayoutBox::new_text(String::from(part), font_size, bold, italic, color);
         wbox.custom_font_id = custom_font_id;
         wbox.link_url = link.clone();
@@ -2071,6 +2115,7 @@ fn emit_nowrap_fragments(
         out.push(InlineFragment {
             width: w,
             height: h,
+            drift,
             layout_box: wbox,
             breaks_after: false,
         });
@@ -2195,7 +2240,7 @@ fn emit_word_fragments(
                 italic,
                 text_measure_cache,
             );
-            let (sw, _sh) = text_measure_cache.measure(" ", font_size, font_id, bold, italic);
+            let (sw, _sh, drift) = text_measure_cache.measure_fine(" ", font_size, font_id, bold, italic);
             let mut space_box =
                 LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
             space_box.custom_font_id = font_id;
@@ -2204,6 +2249,7 @@ fn emit_word_fragments(
             out.push(InlineFragment {
                 width: sw + word_spacing,
                 height: 0, // No height: whitespace-only nodes must not set line height
+                drift,
                 layout_box: space_box,
                 breaks_after: false,
             });
@@ -2220,7 +2266,7 @@ fn emit_word_fragments(
             italic,
             text_measure_cache,
         );
-        let (sw, sh) = text_measure_cache.measure(" ", font_size, font_id, bold, italic);
+        let (sw, sh, drift) = text_measure_cache.measure_fine(" ", font_size, font_id, bold, italic);
         let mut space_box = LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
         space_box.custom_font_id = font_id;
         space_box.link_url = link.clone();
@@ -2228,6 +2274,7 @@ fn emit_word_fragments(
         out.push(InlineFragment {
             width: sw + word_spacing,
             height: sh,
+            drift,
             layout_box: space_box,
             breaks_after: false,
         });
@@ -2243,7 +2290,7 @@ fn emit_word_fragments(
                 italic,
                 text_measure_cache,
             );
-            let (ww, wh) = text_measure_cache.measure(word, font_size, font_id, bold, italic);
+            let (ww, wh, drift) = text_measure_cache.measure_fine(word, font_size, font_id, bold, italic);
             let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
             wbox.custom_font_id = font_id;
             wbox.link_url = link.clone();
@@ -2251,6 +2298,7 @@ fn emit_word_fragments(
             out.push(InlineFragment {
                 width: ww,
                 height: wh,
+                drift,
                 layout_box: wbox,
                 breaks_after: false,
             });
@@ -2271,7 +2319,7 @@ fn emit_word_fragments(
                 italic,
                 text_measure_cache,
             );
-            let (sw, sh) = text_measure_cache.measure(" ", font_size, space_font_id, bold, italic);
+            let (sw, sh, drift) = text_measure_cache.measure_fine(" ", font_size, space_font_id, bold, italic);
             // Apply word-spacing: add extra pixels to space between words.
             let mut sbox = LayoutBox::new_text(String::from(" "), font_size, bold, italic, color);
             sbox.custom_font_id = space_font_id;
@@ -2280,6 +2328,7 @@ fn emit_word_fragments(
             out.push(InlineFragment {
                 width: sw + word_spacing,
                 height: sh,
+                drift,
                 layout_box: sbox,
                 breaks_after: false,
             });
@@ -2328,8 +2377,8 @@ fn emit_preformatted_fragments(
 
         if start < i {
             if let Ok(seg) = core::str::from_utf8(&bytes[start..i]) {
-                let (sw, sh) =
-                    text_measure_cache.measure(seg, font_size, custom_font_id, bold, italic);
+                let (sw, sh, drift) =
+                    text_measure_cache.measure_fine(seg, font_size, custom_font_id, bold, italic);
                 let mut sbox =
                     LayoutBox::new_text(String::from(seg), font_size, bold, italic, color);
                 sbox.custom_font_id = custom_font_id;
@@ -2338,6 +2387,7 @@ fn emit_preformatted_fragments(
                 out.push(InlineFragment {
                     width: sw,
                     height: sh,
+                    drift,
                     layout_box: sbox,
                     breaks_after: false,
                 });
@@ -2349,6 +2399,7 @@ fn emit_preformatted_fragments(
             out.push(InlineFragment {
                 width: 0,
                 height: font_size,
+                drift: 0,
                 layout_box: brk,
                 breaks_after: true,
             });

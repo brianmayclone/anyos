@@ -945,6 +945,12 @@ fn drawable_chars(text: &str) -> impl Iterator<Item = (char, bool)> + '_ {
 
 /// Measure the pixel dimensions of a text string.
 pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
+    let (pen, height) = measure_pen(text, font_id, size);
+    (round_pen(pen).max(0) as u32, height)
+}
+
+/// Width in 1/256 of a pixel and height in pixels.
+pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
     let mut guard = ManagerLock::acquire();
     let mgr = guard.manager();
 
@@ -953,7 +959,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
     let Some(scale) = mgr.get_font_mut(actual_font_id).map(|f| f.pen_scale(size)) else {
         let char_w = (size as u32 * 6) / 10;
         let w = drawable_chars(text).filter(|c| c.0 != '\n').count() as u32 * char_w;
-        return (w, size as u32);
+        return (w as i32 * PEN_ONE, size as u32);
     };
 
     let mut pen = 0i32;
@@ -990,13 +996,11 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
         pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
         last = Some((ch, gid, face));
     }
-    let max_width = round_pen(max_pen.max(pen)).max(0) as u32;
-
     let lh = match mgr.get_font(actual_font_id) {
         Some(ttf) => line_height_internal(ttf, size),
         None => size as u32,
     };
-    (max_width, lines * lh)
+    (max_pen.max(pen), lines * lh)
 }
 
 /// Draw a string into an ARGB pixel buffer.

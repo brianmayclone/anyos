@@ -11,9 +11,10 @@ fn eval(html: &str, script: &str) -> String {
 
 #[test]
 fn a_line_exceeds_its_box_by_rounding_only() {
+    // The words have whole widths here.
     let script = "(() => { const s = document.querySelector('span'), p = document.querySelector('p'), w = s.offsetWidth;
         return [0, 1, 2, 5].map(less => { p.style.width = w - less + 'px'; return p.offsetHeight / 20 }).join() })()";
-    assert_eq!(eval("<span>aaaa bbbb cccc</span><p style='margin:0'>aaaa bbbb cccc</p>", script), "1,1,2,2");
+    assert_eq!(eval("<span>aaaa bbbb cccc</span><p style='margin:0'>aaaa bbbb cccc</p>", script), "1,2,2,2");
 }
 
 #[test]
@@ -36,4 +37,18 @@ fn a_flex_container_in_a_line_stands_on_its_first_item() {
     // The item ends 10 px above the container, so the container hangs lower.
     assert_eq!(eval("<style>i{height:40px;padding:0 0 10px}b{width:10px;height:30px;flex:none}</style>
         <p style='margin:0'><u style='display:inline-block;width:5px;height:60px'></u><i style='display:inline-flex'><b></b></i><i style='display:inline-block'></i></p>", script), "30,10");
+}
+
+#[test]
+fn spaced_letters_between_elements_fit_the_box_that_shrinks_to_them() {
+    let script = "[...document.querySelectorAll('section div')].map(d => d.offsetHeight / 20).join()";
+    assert_eq!(eval("<style>section{display:flex;letter-spacing:1.5px}</style>
+        <section><div>a <b>b</b> <i>c</i> d</div><div>aa bb</div></section>", script), "1,1");
+}
+
+#[test]
+fn many_short_texts_do_not_lose_the_fractions_of_their_widths() {
+    // Each letter is 7.5 px wide here.
+    let script = "[...document.querySelectorAll('div')].map(d => d.offsetWidth + 'x' + d.offsetHeight / 20).join()";
+    assert_eq!(eval("<style>div{float:left;font-size:15px}</style><div>a<b>b</b><i>c</i><u>d</u></div><div>a <b>b</b> <i>c</i></div>", script), "30x1,38x1");
 }
