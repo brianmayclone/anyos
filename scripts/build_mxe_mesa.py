@@ -40,6 +40,19 @@ def stay_apart(path):
     path.write_text(head + "static_library(" + "\n".join(kept) + "\n)\n" + tail)
 
 
+def tells_missing_code(path):
+    """Mesa leaves a value out if it has no code for an operation and crashes later. This way a message says what is missing."""
+    end = "   default:\n      assert(0);\n      break;\n   }\n   return result;\n}\n"
+    says = ('   default:\n      fprintf(stderr, "llvmpipe has no code for ");\n      nir_print_instr(&instr->instr, stderr);\n'
+            '      fprintf(stderr, "\\n");\n      return LLVMGetUndef(get_int_bld(bld_base, true, instr->def.bit_size)->vec_type);\n'
+            "   }\n   return result;\n}\n")
+    text = path.read_text()
+    start = text.index("\ndo_alu_action(")
+    if end not in text[start:]:
+        raise RuntimeError("Mesa ends do_alu_action in another way")
+    path.write_text(text[:start] + text[start:].replace(end, says, 1))
+
+
 def whole(out, work):
     """Vulkan's functions find each other by weak names, which do not pull anything out of an archive. So these parts become one."""
     ours, folder = re.compile(r"^(meson-generated_\.\._)?(lvp_|vk_|wsi_)"), work / "vulkan"
@@ -128,6 +141,7 @@ def library(cache, jobs, work, out):
     unpack(acquire(cache, DRM), work / "drm")
     for name in ("osmesa", "lavapipe"):
         stay_apart(work / f"mesa/src/gallium/targets/{name}/meson.build")
+    tells_missing_code(work / "mesa/src/gallium/auxiliary/gallivm/lp_bld_nir.c")
     c, extra, sources = musl_flags(cache, work)
     quoted = lambda values: "[" + ", ".join(f"'{v}'" for v in values) + "]"
     finder = work / "pkg-config"
