@@ -655,6 +655,7 @@ pub(in crate::js) fn populate_shadow_prototype(proto: &JsValue) {
         let own = |name: &str, native| (String::from(name), libjs::value::Property::accessor(Some(native_fn(name, native)), None));
         let mut proto = proto.borrow_mut();
         proto.properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());
+        proto.properties.insert("styleSheets".into(), document::stylesheets::shadow_sheets_property());
         // Every tree carries its own host and mode.
         for (name, property) in [own("host", |_, _| JsValue::Null), own("mode", |_, _| JsValue::Undefined),
             own("activeElement", shadow_active_element)] {
@@ -754,6 +755,7 @@ fn wrap_shadow(vm: &mut Vm, host: &JsValue, id: i64, mode: &str) -> JsValue {
     shadow.set_property("nodeType".into(), JsValue::Number(11.0));
     if let JsValue::Object(root) = &shadow {
         root.borrow_mut().properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());
+        root.borrow_mut().properties.insert("styleSheets".into(), document::stylesheets::shadow_sheets_property());
     }
     host.set_hidden_property("__hasShadow".into(), JsValue::Bool(true));
     host.set_hidden_property(super::slots::ROOT.into(), shadow.clone());

@@ -103,10 +103,44 @@ fn index_sheet(vm: &mut Vm, index: usize) -> Option<JsValue> {
 pub(in crate::js) fn element_sheet(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let owner = vm.current_this.clone();
     let id = element::extract_node_id_pub(&owner);
-    if !owners(vm).contains(&id) {
+    if !owners(vm).contains(&id) && !styles_a_shadow_tree(vm, &owner, id) {
         return JsValue::Null;
     }
     associated_sheet(vm, &owner, id)
+}
+
+/// Style elements of shadow trees have a sheet too, but the document does not
+/// list them.
+fn styles_a_shadow_tree(vm: &mut Vm, owner: &JsValue, id: i64) -> bool {
+    if !super::super::read_tag_name(vm, id).eq_ignore_ascii_case("style") {
+        return false;
+    }
+    if let JsValue::String(kind) = super::super::live_attribute(vm, id, "type") {
+        if !kind.is_empty() && !kind.eq_ignore_ascii_case("text/css") {
+            return false;
+        }
+    }
+    vm.get_property_invoking_getter(owner, "isConnected").to_boolean()
+}
+
+/// `styleSheets` of a shadow root.
+pub(in crate::js) fn shadow_sheets_property() -> Property {
+    Property::accessor(Some(native_fn("get styleSheets", |vm, _| {
+        let root = vm.current_this.clone();
+        let find = vm.get_property_invoking_getter(&root, "querySelectorAll");
+        let found = vm.call_value(&find, &[JsValue::String("style,link".into())], root);
+        let mut sheets = Vec::new();
+        if let JsValue::Array(found) = found {
+            let found = found.borrow().values_vec();
+            for owner in found {
+                let sheet = vm.get_property_invoking_getter(&owner, "sheet");
+                if sheet.is_object() {
+                    sheets.push(sheet);
+                }
+            }
+        }
+        JsValue::new_array(sheets)
+    })), None)
 }
 
 fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {

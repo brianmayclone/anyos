@@ -555,3 +555,22 @@ fn layouts_for_scripts_know_adopted_and_edited_sheets() {
     let out = page.js_console().join(" ");
     assert!(out.contains("none|100px 100px 100px|123|77|100px 100px|77"), "{out}");
 }
+
+#[test]
+fn style_elements_of_shadow_trees_have_sheets() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_no_js("<body><div id=h></div></body>");
+    page.execute_js(&[String::from(r##"
+        const root = document.getElementById('h').attachShadow({ mode: 'open' });
+        const make = (parent, text) => { const s = document.createElement('style'); if (text) s.textContent = text; parent.append(s); return s; };
+        const empty = make(root), full = make(root, 'b{} i{}'), loose = document.createElement('style');
+        empty.sheet.insertRule('p { width: 42px }', 0);
+        const p = document.createElement('p'); root.append(p);
+        const below = document.createElement('div'); root.append(below);
+        console.log(empty.sheet.cssRules.length, full.sheet.cssRules.length, loose.sheet, make(below).sheet !== null,
+            p.offsetWidth, getComputedStyle(p).width, root.styleSheets.length, document.styleSheets.length);
+        const host = document.createElement('div'), late = make(host.attachShadow({ mode: 'closed' }));
+        const before = late.sheet; document.body.append(host); console.log(before, late.sheet !== null);
+    "##)]);
+    assert_eq!(page.js_console().join("|"), "1 2 null true 42 42px 3 0|null true");
+}
