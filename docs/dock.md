@@ -11,6 +11,9 @@ The first icon opens the launcher, a panel with the programs from
 `/Applications`. The Windows key opens and closes it too. The icon always stays
 in front of the pinned programs and cannot be dragged.
 
+Programs that are installed or removed while the panel is open appear or disappear
+within a few seconds.
+
 Start typing to search. The search covers the translated name, the original name
 and the keywords of a program. Programs in a subfolder of `/Applications` form a
 section of their own below the others.

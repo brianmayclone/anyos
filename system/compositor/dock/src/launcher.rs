@@ -38,6 +38,8 @@ const NOTCH: i32 = 78;
 const SCROLL_MS: u32 = 140;
 /// Leave the start of the desktop to other programs.
 const PREPARE_AFTER_MS: u32 = 1000;
+/// Programs can be installed or removed while the panel is open.
+const LOOK_AGAIN_MS: u32 = 2000;
 /// Before the list is known, the panel takes the space it may have.
 const UNKNOWN: i32 = 1 << 20;
 
@@ -60,6 +62,8 @@ pub struct Catalog {
     sections: Vec<(String, Vec<usize>)>,
     scale: u32,
     started: u32,
+    /// The last look at the disk.
+    looked: u32,
 }
 
 impl Catalog {
@@ -67,6 +71,7 @@ impl Catalog {
 
     /// Look at the disk again. Known icons stay.
     fn refresh(&mut self) {
+        self.looked = anyos_std::sys::uptime();
         let scale = anyui::theme::get_scale_factor();
         if scale != self.scale {
             for app in &mut self.apps { (app.icon, app.settled) = (None, false); }
@@ -451,6 +456,8 @@ pub fn tick(now: u32, hz: u32) {
         open(a);
         return;
     }
+    let selected = a.launcher.as_ref().and_then(|l| l.shown.get(l.selected?))
+        .and_then(|i| a.catalog.apps.get(*i)).map(|app| app.path.clone());
     let changed = a.catalog.receive();
     let Some(l) = &mut a.launcher else {
         // Get ready before the first opening.
@@ -462,10 +469,16 @@ pub fn tick(now: u32, hz: u32) {
         }
         return;
     };
+    if l.target != 0 && a.catalog.complete() && ms(a.catalog.looked) >= LOOK_AGAIN_MS {
+        a.catalog.refresh();
+    }
     if changed {
-        let before = l.shown.len();
+        let before = core::mem::take(&mut l.shown).len();
         l.fill(&a.catalog);
-        if l.shown.len() != before { l.selected = None; }
+        if l.shown.len() != before { l.pressed = None; }
+        // The same program stays selected at its new place.
+        l.selected = selected.and_then(|path| l.shown.iter().position(|i| a.catalog.apps[*i].path == path))
+            .or((!l.query.trim().is_empty() && !l.shown.is_empty()).then_some(0));
         l.dirty = true;
     }
     if let Some((_, front)) = l.front.as_ref().and_then(Request::poll) {
