@@ -1037,7 +1037,7 @@ impl Renderer {
             ground: [self.weather.snow, self.weather.wet],
             lamps: self.lamps.near(),
         });
-        let traced = self.traced.light(self.block_program, view.as_ref(), width, height);
+        let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,

@@ -117,7 +117,10 @@ impl GameSettings {
                 _ => ShadowQuality::Balanced,
             },
             reflections: choice("config/reflections"),
-            smoothing: Smoothing::KEYS.iter().position(|k| *k == text("config/smoothing").as_str()).map_or(Smoothing::Fast, |i| Smoothing::ALL[i]),
+            smoothing: {
+                let key = text("config/smoothing");
+                Smoothing::KEYS.iter().position(|k| *k == key.as_str()).map_or(Smoothing::Fast, |i| Smoothing::ALL[i])
+            },
             rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,

@@ -106,6 +106,8 @@ pub struct Traced {
     colours: bool,
     /// How wide the eyes are open, 1 out in the open.
     eyes: Cell<f32>,
+    /// Time of the last picture.
+    then: Cell<u32>,
 }
 
 impl Traced {
@@ -150,7 +152,7 @@ impl Traced {
     /// Follow the rays and give what they brought to the shader in use.
     /// If the picture has traced light, the answer is how wide the eyes are
     /// open: they get used to dark rooms, but not to the night outside.
-    pub fn light(&self, program: u32, view: Option<&View>, width: u32, height: u32) -> Option<f32> {
+    pub fn light(&self, program: u32, view: Option<&View>, width: u32, height: u32, now: u32) -> Option<f32> {
         if !self.ready {
             return None;
         }
@@ -174,7 +176,8 @@ impl Traced {
         }).sum();
         let bright = bright + flames;
         let goal = gl::sqrt(outside * 0.75 / bright.max(0.001)).clamp(1.0, WIDEST);
-        let eyes = self.eyes.get() + (goal - self.eyes.get()) * 0.04;
+        let passed = now.wrapping_sub(self.then.replace(now)) as f32 * 0.001;
+        let eyes = self.eyes.get() + (goal - self.eyes.get()) * (passed * 2.4).min(1.0);
         self.eyes.set(eyes);
         Some(eyes)
     }
