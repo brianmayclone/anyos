@@ -2290,6 +2290,8 @@ fn emit_word_fragments(
     }
 
     while let Some(whole) = words.next() {
+        // The last letter of the part before, with its font.
+        let mut before: Option<(char, u32)> = None;
         let mut emit = |word: &str| {
             let font_id = usable_text_font_id(
                 word,
@@ -2300,6 +2302,22 @@ fn emit_word_fragments(
                 text_measure_cache,
             );
             let (ww, wh, drift) = text_measure_cache.measure_fine(word, font_size, font_id, bold, italic);
+            // The parts of a word are as far apart as its letters. Otherwise
+            // they are wider together than the word was measured.
+            let mut letters = word.chars();
+            let first = letters.next();
+            if let (Some((last, _)), Some(first), Some(part)) =
+                (before.filter(|&(_, font)| font == font_id), first, out.last_mut())
+            {
+                let mut pair = String::from(last);
+                pair.push(first);
+                let mut fine = |text: &str| {
+                    let (width, _, drift) = text_measure_cache.measure_fine(text, font_size, font_id, bold, italic);
+                    width * FINE + drift
+                };
+                part.drift += fine(&pair) - fine(&pair[..last.len_utf8()]) - fine(&pair[last.len_utf8()..]);
+            }
+            before = letters.next_back().or(first).map(|last| (last, font_id));
             let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
             wbox.custom_font_id = font_id;
             wbox.link_url = link.clone();
