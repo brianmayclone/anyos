@@ -1,0 +1,15 @@
+[package]
+name = "libsearch"
+version = "0.1.0"
+edition = "2021"
+description = "Index of the files of one user, by name and by content"
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

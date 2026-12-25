@@ -1,189 +1,75 @@
-//! searchd — Search Daemon for anyOS.
+//! searchd — keeps the index for the search for files.
 //!
-//! Periodically indexes files in standard directories and provides a
-//! search API via named pipe IPC. Uses libdb for persistent storage.
-//!
-//! Configuration: `/System/etc/searchd.conf`
-//! Database: `/System/sysdb/search.db`
-//! IPC pipe: `"searchd"`
-//!
-//! Search API commands (via pipe):
-//!   SEARCH {query}    — Freetext search across filenames and content
-//!   FIND {filename}   — Search by filename (substring match)
-//!   KIND {kind}       — List files of a specific kind
-//!   RECENT {count}    — Most recently indexed files
-//!   STATS             — Index statistics
-//!   REINDEX           — Trigger a full re-index
+//! It starts with the desktop, runs as the user who signed in and ends with
+//! the session. The index is a private file of that user, and whoever
+//! searches reads it with their own rights: there is no service to ask.
+//! See `docs/searchd-api.md`.
 
 #![no_std]
 #![no_main]
 
-mod config;
-mod indexer;
-mod ipc;
-mod schema;
+mod pace;
+mod read;
+mod store;
+mod walk;
+
+use anyos_std::{process, println, sys, String};
 
 anyos_std::entry!(main);
 
-// ── Configuration ────────────────────────────────────────────────────────────
+/// The desktop comes first after signing in.
+const FIRST_WAIT_MS: u32 = 45_000;
+/// Between two looks at all files
+const LOOK_AGAIN_MS: u32 = 5 * 60_000;
+/// A look takes at most this part of the time.
+const SHARE: u32 = 20;
+/// While files wait to be read
+const NEXT_PART_MS: u32 = 3_000;
 
-const DB_PATH: &str = "/System/sysdb/search.db";
-const DB_DIR: &str = "/System/sysdb";
-const PIPE_NAME: &str = "searchd";
-
-/// Incremental re-index interval (5 minutes).
-const REINDEX_INTERVAL_MS: u32 = 300_000;
-
-// ── Main ─────────────────────────────────────────────────────────────────────
+/// An index of all users that older versions kept
+const OLD_INDEX: &str = "/System/sysdb/search.db";
 
 fn main() {
-    anyos_std::println!("searchd: starting Search Daemon");
-
-    config::register_manifest();
-
-    // Load configuration
-    let cfg = config::Config::load();
-
-    // Initialize libdb
-    if !libdb_client::init() {
-        anyos_std::println!("searchd: *** FATAL: failed to load libdb.so ***");
-        anyos_std::println!("searchd: *** SEARCH DAEMON IS SHUTTING DOWN ***");
+    if process::getuid() == 0 {
+        anyos_std::fs::unlink(OLD_INDEX);
+    }
+    // Root passes every check of the rights of a file. This program must
+    // not: it would read the files of all users.
+    if !process::give_up_administrator() {
+        println!("searchd: cannot give up the rights of an administrator, no index");
         return;
     }
-
-    // Ensure database directory exists
-    anyos_std::fs::mkdir(DB_DIR);
-
-    // Pre-create database file if it doesn't exist
-    {
-        let probe = anyos_std::fs::open(DB_PATH, 0);
-        if probe == u32::MAX {
-            let fd = anyos_std::fs::open(
-                DB_PATH,
-                anyos_std::fs::O_WRITE | anyos_std::fs::O_CREATE | anyos_std::fs::O_TRUNC,
-            );
-            if fd == u32::MAX {
-                anyos_std::println!(
-                    "searchd: *** FATAL: failed to create database at {} ***",
-                    DB_PATH
-                );
-                anyos_std::println!("searchd: *** SEARCH DAEMON IS SHUTTING DOWN ***");
-                return;
-            }
-            anyos_std::fs::close(fd);
-            anyos_std::println!("searchd: created database {}", DB_PATH);
-        } else {
-            anyos_std::fs::close(probe);
-        }
-    }
-
-    // Open database
-    let db = match libdb_client::Database::open(DB_PATH) {
-        Some(db) => db,
-        None => {
-            anyos_std::println!(
-                "searchd: *** FATAL: failed to open database at {} ***",
-                DB_PATH
-            );
-            anyos_std::println!("searchd: *** SEARCH DAEMON IS SHUTTING DOWN ***");
-            return;
-        }
+    process::set_priority(0, 1);
+    let Some(home) = home() else { return };
+    let Some(store) = store::Store::open(&home) else {
+        println!("searchd: no private folder for the index, or another session keeps it");
+        return;
     };
-
-    // Initialize schema
-    schema::init_tables(&db);
-
-    // Create IPC pipe
-    let pipe_id = anyos_std::ipc::pipe_create(PIPE_NAME);
-    if pipe_id == 0 {
-        anyos_std::println!(
-            "searchd: *** FATAL: failed to create '{}' pipe ***",
-            PIPE_NAME
-        );
-        anyos_std::println!("searchd: *** SEARCH DAEMON IS SHUTTING DOWN ***");
-        return;
-    }
-
-    anyos_std::println!("searchd: ready (pipe='{}', db='{}')", PIPE_NAME, DB_PATH);
-
-    // Check if we already have an index from a previous run
-    let has_index = indexer::has_existing_index(&db);
-    if has_index {
-        anyos_std::println!("searchd: existing index found, skipping initial full index");
-    } else {
-        anyos_std::println!(
-            "searchd: no existing index, waiting {}ms before initial index",
-            cfg.idle_timeout_ms
-        );
-    }
-
-    let boot_time = anyos_std::sys::uptime_ms();
-    let mut initial_index_done = has_index;
-    let mut last_reindex = if has_index { boot_time } else { 0u32 };
-    let mut reindex_flag = false;
-    let mut last_status_print = boot_time;
-
-    let mut pipe_buf = [0u8; 4096];
-
-    // ── Main loop ────────────────────────────────────────────────────────
+    process::sleep(FIRST_WAIT_MS);
+    store.check();
     loop {
-        let mut active = false;
-
-        // Handle search requests
-        if ipc::handle_requests(&db, pipe_id, &mut pipe_buf, &mut reindex_flag) {
-            active = true;
+        while saving_power() {
+            process::sleep(LOOK_AGAIN_MS);
         }
-
-        let now = anyos_std::sys::uptime_ms();
-
-        // Periodic status output (every 30 seconds)
-        if now.wrapping_sub(last_status_print) >= 30_000 {
-            if !initial_index_done {
-                let elapsed = now.wrapping_sub(boot_time);
-                if elapsed < cfg.idle_timeout_ms {
-                    let remaining = (cfg.idle_timeout_ms - elapsed) / 1000;
-                    anyos_std::println!("searchd: initial index in {}s", remaining);
-                }
-            } else {
-                let elapsed = now.wrapping_sub(last_reindex);
-                if elapsed < REINDEX_INTERVAL_MS {
-                    let remaining = (REINDEX_INTERVAL_MS - elapsed) / 1000;
-                    anyos_std::println!("searchd: next re-index in {}s", remaining);
-                }
-            }
-            last_status_print = now;
-        }
-
-        // Initial index after idle timeout
-        if !initial_index_done && now.wrapping_sub(boot_time) >= cfg.idle_timeout_ms {
-            anyos_std::println!("searchd: starting initial index");
-            indexer::index_all(&db, &cfg);
-            let _ = db.flush();
-            initial_index_done = true;
-            last_reindex = now;
-            anyos_std::println!("searchd: initial index complete (flushed to disk)");
-        }
-
-        // Manual reindex request
-        if reindex_flag {
-            anyos_std::println!("searchd: reindex requested");
-            indexer::index_all(&db, &cfg);
-            let _ = db.flush();
-            last_reindex = now;
-            reindex_flag = false;
-            anyos_std::println!("searchd: reindex complete (flushed to disk)");
-        }
-
-        // Periodic incremental re-index
-        if initial_index_done && now.wrapping_sub(last_reindex) >= REINDEX_INTERVAL_MS {
-            anyos_std::println!("searchd: incremental re-index starting");
-            indexer::index_incremental(&db, REINDEX_INTERVAL_MS, &cfg);
-            let _ = db.flush();
-            last_reindex = now;
-            anyos_std::println!("searchd: incremental re-index complete (flushed to disk)");
-        }
-
-        // Somebody waits for the answer while typing.
-        anyos_std::process::sleep(if active { 20 } else { 80 });
+        let start = sys::uptime_ms();
+        let done = walk::round(&home, &store);
+        let took = sys::uptime_ms().wrapping_sub(start);
+        process::sleep(match done {
+            walk::Done::MoreToRead => NEXT_PART_MS,
+            walk::Done::Complete => LOOK_AGAIN_MS.max(took.saturating_mul(SHARE)),
+        });
     }
+}
+
+fn home() -> Option<String> {
+    let mut buf = [0u8; 256];
+    let n = process::gethomedir(process::getuid(), &mut buf) as usize;
+    core::str::from_utf8(buf.get(..n)?).ok().filter(|h| h.starts_with('/')).map(String::from)
+}
+
+/// A battery that runs low is for the user.
+fn saving_power() -> bool {
+    sys::power_sources().is_some_and(|p| {
+        p.present.is_some_and(|n| n > 0) && p.plugged_in == Some(false) && p.percent.is_none_or(|n| n < 40)
+    })
 }

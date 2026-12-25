@@ -187,7 +187,6 @@ The following components already use the embedded registration path:
 - `svc`
 - `dnsd`
 - `networkd`
-- `searchd`
 
 Each of them:
 

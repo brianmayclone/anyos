@@ -3,7 +3,7 @@
 //! Runner draws a single translucent surface above the live compositor blur.
 use crate::apps::{AppEntry, ICON_SIZE};
 use crate::search::SearchResult;
-use crate::searchd;
+use crate::files;
 use libanyui_client as ui;
 
 pub const SEARCH_HEIGHT: u32 = 64;
@@ -164,7 +164,7 @@ pub fn draw(
                 label(canvas, y as i32 + 6, fg, 1, 15, name, budget);
                 let mut detail = anyos_std::String::from(path.as_str());
                 detail.push_str("   ·   ");
-                detail.push_str(&searchd::fmt_size(*size));
+                detail.push_str(&files::fmt_size(*size));
                 label(
                     canvas,
                     y as i32 + 28,

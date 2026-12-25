@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libsearch = { path = "../../../libs/libsearch" }
 libmcp = { path = "../../../libs/libmcp" }
 anyos_std = { path = "../../../libs/stdlib" }
 dynlink = { path = "../../../libs/dynlink" }

@@ -3,7 +3,7 @@
 //! UI construction and event handling — Spotlight-style launcher.
 
 use crate::search::SearchResult;
-use crate::{apps, render, search, searchd, state};
+use crate::{apps, files, render, search, state};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -103,33 +103,21 @@ fn on_query_changed() {
     let query = read_query(s.field_id);
 
     s.submit_after_scan = false;
-    // Files found before stay if they still fit, so the list does not jump.
-    s.files.retain(|file| search::contains_ci(file.name.as_bytes(), query.trim().as_bytes()));
     show_results(&query);
     s.selected = 0;
     s.first = 0;
     redraw();
-    ask_for_files(&query);
 }
 
 fn show_results(query: &str) {
     let s = state::get();
     s.results = if query.trim().is_empty() {
-        s.files.clear();
         Default::default()
     } else {
-        search::filter_all(&s.apps, &s.files, query)
+        search::filter_all(&s.apps, s.files.as_ref(), query)
     };
     if s.selected >= s.results.len() {
         s.selected = 0;
-    }
-}
-
-/// One question at a time. The next one follows with the text of then.
-fn ask_for_files(query: &str) {
-    let s = state::get();
-    if s.asked.is_none() && search::wants_files(query) {
-        s.asked = searchd::Query::send(query);
     }
 }
 
@@ -138,28 +126,13 @@ fn on_tick() {
     if let Some(apps) = s.scan.as_mut().and_then(|scan| scan.step()) {
         s.scan = None;
         s.apps = apps;
+        s.files = Some(files::Files::open());
         show_results(&read_query(s.field_id));
         redraw();
         if s.submit_after_scan {
             on_submit();
             return;
         }
-    }
-    let Some(asked) = &mut s.asked else { return };
-    let answer = asked.poll();
-    if matches!(answer, searchd::Answer::Waiting) {
-        return;
-    }
-    let query = read_query(s.field_id);
-    let current = asked.text == query;
-    s.asked = None;
-    match answer {
-        searchd::Answer::Files(files) if current => {
-            s.files = files;
-            show_results(&query);
-            redraw();
-        }
-        _ => ask_for_files(&query),
     }
 }
 

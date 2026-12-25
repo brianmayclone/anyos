@@ -31,9 +31,8 @@ pub struct RunnerState {
     pub scan: Option<crate::apps::Scan>,
     /// Enter was pressed before all programs were known.
     pub submit_after_scan: bool,
-    /// Files for the text, and the question that is still open.
-    pub files: Vec<crate::searchd::FileResult>,
-    pub asked: Option<crate::searchd::Query>,
+    /// Read after the window is open, together with the programs.
+    pub files: Option<crate::files::Files>,
 }
 
 static mut STATE: Option<RunnerState> = None;
@@ -63,8 +62,7 @@ pub fn init(
             current_height: crate::render::SEARCH_HEIGHT,
             scan: Some(crate::apps::Scan::new()),
             submit_after_scan: false,
-            files: Vec::new(),
-            asked: None,
+            files: None,
         });
     }
 }

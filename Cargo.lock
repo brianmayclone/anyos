@@ -2156,6 +2156,10 @@ name = "librender_client"
 version = "0.1.0"
 
 [[package]]
+name = "libsearch"
+version = "0.1.0"
+
+[[package]]
 name = "libshellcommon"
 version = "0.1.0"
 dependencies = [
@@ -3034,6 +3038,7 @@ dependencies = [
  "libanyui_client",
  "libimage_client",
  "libmcp",
+ "libsearch",
 ]
 
 [[package]]
@@ -3107,11 +3112,11 @@ dependencies = [
 
 [[package]]
 name = "searchd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyos_std",
- "libconf_schema",
- "libdb_client",
+ "libsearch",
+ "libzip",
 ]
 
 [[package]]

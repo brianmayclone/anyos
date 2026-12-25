@@ -1,9 +1,10 @@
 // Copyright (c) 2024-2026 Mike Strathmann
 // SPDX-License-Identifier: MIT
-//! Search and category grouping — combines app list with searchd results.
+//! Search and category grouping — programs together with files.
 
 use crate::apps::AppEntry;
-use crate::searchd;
+use crate::files::Files;
+use libsearch::kind::Kind;
 use anyos_std::{String, Vec};
 
 pub enum SearchResult {
@@ -14,8 +15,8 @@ pub enum SearchResult {
     File {
         name: String,
         path: String,
-        kind: String,
-        size: u32,
+        kind: Kind,
+        size: u64,
     },
 }
 
@@ -32,7 +33,7 @@ impl SearchResult {
         match self {
             SearchResult::App { .. } => Category::Apps,
             SearchResult::Task => Category::Task,
-            SearchResult::File { kind, .. } => Category::from_kind(kind),
+            SearchResult::File { kind, .. } => Category::from_kind(*kind),
         }
     }
 }
@@ -59,11 +60,11 @@ impl Category {
         }
     }
 
-    fn from_kind(kind: &str) -> Category {
+    fn from_kind(kind: Kind) -> Category {
         match kind {
-            "document" | "text" | "script" | "config" => Category::Documents,
-            "image" => Category::Images,
-            "directory" => Category::Folders,
+            Kind::Document => Category::Documents,
+            Kind::Image => Category::Images,
+            Kind::Folder => Category::Folders,
             _ => Category::Other,
         }
     }
@@ -122,17 +123,17 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     results
 }
 
-/// Programs and the files that searchd has found so far.
-pub fn filter_all(apps: &[AppEntry], files: &[searchd::FileResult], query: &str) -> Vec<SearchResult> {
+/// Programs and files.
+pub fn filter_all(apps: &[AppEntry], files: Option<&Files>, query: &str) -> Vec<SearchResult> {
     let mut results = filter_apps(apps, query);
-    if wants_files(query) {
+    if let Some(files) = files.filter(|_| wants_files(query)) {
         let mut doc_count = 0usize;
         let mut img_count = 0usize;
         let mut dir_count = 0usize;
         let mut other_count = 0usize;
 
-        for fr in files.iter().cloned() {
-            let cat = Category::from_kind(&fr.kind);
+        for hit in files.search(query) {
+            let cat = Category::from_kind(hit.kind);
             let count = match cat {
                 Category::Documents => &mut doc_count,
                 Category::Images => &mut img_count,
@@ -144,10 +145,10 @@ pub fn filter_all(apps: &[AppEntry], files: &[searchd::FileResult], query: &str)
             }
             *count += 1;
             results.push(SearchResult::File {
-                name: fr.name,
-                path: fr.path,
-                kind: fr.kind,
-                size: fr.size,
+                name: String::from(hit.path.rsplit('/').next().unwrap_or("")),
+                path: hit.path,
+                kind: hit.kind,
+                size: hit.size,
             });
         }
     }
@@ -157,7 +158,7 @@ pub fn filter_all(apps: &[AppEntry], files: &[searchd::FileResult], query: &str)
 }
 
 /// Tasks and mail addresses name no files.
-pub fn wants_files(query: &str) -> bool {
+fn wants_files(query: &str) -> bool {
     query.len() >= 2 && !crate::intent::candidate(query) && !query.contains('@')
 }
 

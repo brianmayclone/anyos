@@ -1,12 +1,12 @@
 [package]
 name = "searchd"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [dependencies]
 anyos_std = { path = "../../../libs/stdlib" }
-libdb_client = { path = "../../../libs/libdb_client" }
-libconf_schema = { path = "../../../libs/libconf_schema" }
+libsearch = { path = "../../../libs/libsearch" }
+libzip = { path = "../../../libs/libzip", features = ["embedded"] }
 
 [profile.dev]
 panic = "abort"

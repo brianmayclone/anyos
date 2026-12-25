@@ -64,6 +64,7 @@ Affected files:
 - `libs/libm/` / `libs/libm_client/` -- Hardware-accelerated math (SSE2 + x87 FPU)
 - `libs/libgl/` / `libs/libgl_client/` -- OpenGL ES 2.0 3D engine
 - `libs/libcorevm/` / `libs/libcorevm_client/` -- CoreVM x86 virtual machine engine
+- `libs/libsearch/` -- Index for the search for files (format, words, queries)
 - `libs/anyrc/` -- Rust compiler library (lexer, parser, HIR, MIR, codegen, linker)
 - `libs/libheap/` -- Heap allocator
 - `libs/libsyscall/` -- Low-level syscall interface

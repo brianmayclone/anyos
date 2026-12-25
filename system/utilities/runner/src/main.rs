@@ -10,11 +10,11 @@
 #![no_main]
 
 mod apps;
+mod files;
 mod intent;
 mod task;
 mod render;
 mod search;
-mod searchd;
 mod state;
 mod ui;
 
