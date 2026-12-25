@@ -26,6 +26,10 @@ def main():
     files = [(args.binary.resolve(strict=True), "/System/bin/vfsstress")] if args.binary else []
     overlay(base, disk, files)
     with boot(args, disk, fresh=True, online=False) as guest:
+        out = guest.command("vfsstress --thread-files 500", timeout=120)
+        print(out.decode(errors="replace").strip()[-200:], flush=True)
+        if b"thread-files PASS" not in out:
+            raise RuntimeError("files of ended threads stay open")
         for flags, workers, size in [
             ("--profile quick --total-kb 8192 --workers 4", 4, 8192),
             ("--workers 4 --total-kb 8192 -p quick", 4, 8192),

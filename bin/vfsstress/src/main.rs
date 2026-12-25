@@ -5,6 +5,8 @@ use alloc::format;
 use anyos_std::{env, fs, println, process, sys, vec, String, Vec};
 use core::cell::UnsafeCell;
 
+mod threads;
+
 anyos_std::entry!(main);
 
 const VERSION: &str = "0.1";
@@ -313,6 +315,9 @@ fn main() {
     }
     if let Some(rounds) = arg_value(raw, "--kill-writers").and_then(|n| n.parse().ok()) {
         process::exit(!kill_writers(rounds) as u32);
+    }
+    if let Some(rounds) = arg_value(raw, "--thread-files").and_then(|n| n.parse().ok()) {
+        process::exit(!threads::run(rounds) as u32);
     }
     if let Some(path) = arg_value(raw, "--kill-readers") {
         process::exit(!kill_readers(path) as u32);

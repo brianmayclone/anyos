@@ -1290,6 +1290,10 @@ pub(crate) fn stop_user_threads() -> usize {
 /// hold a file system lock or have stopped the other processors.
 pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
     if tid == super::accessors::pinned_current_tid() {
+        // While it still runs: closing a file may wait for a lock, and an
+        // ended thread that waits never continues. Whoever waits for this
+        // thread may also rely on its files being closed.
+        cleanup_thread_resources(tid);
         return end_thread(tid, None, || lock_without_abrupt_children(tid));
     }
     end_thread(tid, crate::fs::vfs::calm(), || SCHEDULER.lock())
@@ -1337,6 +1341,11 @@ fn end_thread(
             || (sched.threads[target_idx].state == ThreadState::Terminated
                 && sched.per_cpu[cpu_id].current_tid != Some(tid))
         {
+            return 0;
+        }
+        // It is ending by itself and closes its files right now. Stopping it
+        // there would leave the rest of them open for ever.
+        if calm.is_some() && sched.threads[target_idx].fd_table_released {
             return 0;
         }
         abi_tag = sched.threads[target_idx].abi.event_tag();
