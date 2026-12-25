@@ -9,6 +9,7 @@
 //! do floating point values, so one conversion fits nearly every function.
 //! `special` lists the others.
 mod faults;
+pub mod tags;
 
 use crate::symbols;
 use std::cell::Cell;
@@ -148,6 +149,19 @@ fn is_host(address: usize) -> bool {
     (low..high).contains(&address) || (ARENA.load(Relaxed)..ARENA.load(Relaxed) + ARENA_SIZE).contains(&address)
 }
 
+/// Tells where the host was, for a fault within it: what looks like a return
+/// address on its stack, as distances for addr2line.
+pub unsafe fn report_host(signal: c_int, address: usize, ip: usize, sp: usize) {
+    if !is_host(ip) {
+        return;
+    }
+    let start = &raw const __executable_start as usize;
+    let words = std::slice::from_raw_parts(sp as *const usize, 1024);
+    let places = std::iter::once(&ip).chain(words).filter(|w| (start..&raw const etext as usize).contains(*w));
+    let places: String = places.take(90).map(|w| format!(" {:#x}", w - start)).collect();
+    eprintln!("mxe: signal {signal} at {address:#x} within MXE:{places}");
+}
+
 extern "C" fn fetch(_: *mut c_void, address: u64, word: *mut u32) -> c_int {
     if address < 4096 || is_host(address as usize) {
         return 0;
@@ -169,7 +183,7 @@ fn cache() -> *mut c_void {
 }
 
 /// The largest file of translated code. Beyond that it starts anew.
-const MOST: u64 = 512 << 20;
+const MOST: u64 = 2 << 30;
 /// Process and file, if this process may add to the file.
 static KEEPER: OnceLock<(u32, std::fs::File)> = OnceLock::new();
 
@@ -658,6 +672,8 @@ enum Special {
     List { function: usize, at: usize, unnamed: bool, scan: bool },
     /// Two floats, which x86-64 returns in one register.
     Floats,
+    /// These arguments are addresses whose upper byte ARM64 ignores.
+    Addresses(&'static [usize]),
 }
 
 /// `va_list` of x86-64 without any registers left. The memory of an ARM64
@@ -676,6 +692,14 @@ impl Special {
             Special::Functions(arguments) => {
                 for &n in arguments {
                     t.set(n, callable(t.x(n) as usize) as u64);
+                }
+                call_native(t, function)
+            }
+            Special::Addresses(arguments) => {
+                for &n in arguments {
+                    if let Some(plain) = tags::without(t.x(n)) {
+                        t.set(n, plain);
+                    }
                 }
                 call_native(t, function)
             }
@@ -730,9 +754,15 @@ unsafe fn plain_format(format: *const c_char, scan: bool) -> Option<Vec<u8>> {
 const FUNCTIONS: &[(&str, &[usize])] = &[
     ("qsort", &[3]), ("qsort_r", &[4]), ("bsearch", &[4]), ("lfind", &[4]), ("lsearch", &[4]),
     ("tsearch", &[2]), ("tfind", &[2]), ("tdelete", &[2]), ("twalk", &[1]), ("nftw", &[1]),
-    ("atexit", &[0]), ("__cxa_atexit", &[0]), ("_tlv_atexit", &[0]), ("pthread_create", &[2]),
+    ("atexit", &[0]), ("__cxa_atexit", &[0]), ("_tlv_atexit", &[0]), ("pthread_create", &[2]), ("pthread_create_suspended_np", &[2]),
     ("pthread_once", &[1]), ("pthread_key_create", &[1]), ("pthread_atfork", &[0, 1, 2]), ("dispatch_once_f", &[2]),
     ("_dyld_register_func_for_add_image", &[0]), ("_mxe_register_func_for_start_image", &[0]),
+];
+/// C++ marks the names of some types in the upper byte, and programs use them as text.
+const ADDRESSES: &[(&str, &[usize])] = &[
+    ("strlen", &[0]), ("strcmp", &[0, 1]), ("strncmp", &[0, 1]), ("strcasecmp", &[0, 1]), ("strncasecmp", &[0, 1]), ("strnlen", &[0]),
+    ("strcpy", &[0, 1]), ("strncpy", &[0, 1]), ("strcat", &[0, 1]), ("strdup", &[0]), ("strndup", &[0]), ("strstr", &[0, 1]), ("strchr", &[0]), ("strrchr", &[0]),
+    ("strlcpy", &[0, 1]), ("strlcat", &[0, 1]), ("memcpy", &[0, 1]), ("memmove", &[0, 1]), ("memcmp", &[0, 1]), ("memchr", &[0]),
 ];
 const INTEGERS: &[(&str, usize)] = &[
     ("open", 2), ("openat", 3), ("fcntl", 2), ("ioctl", 2), ("semctl", 3), ("shm_open", 2), ("sem_open", 2),
@@ -756,6 +786,9 @@ fn specials() -> &'static HashMap<usize, Special> {
         let mut table = HashMap::new();
         for &(name, arguments) in FUNCTIONS {
             table.extend(find(name).map(|f| (f, Special::Functions(arguments))));
+        }
+        for &(name, arguments) in ADDRESSES {
+            table.extend(find(name).map(|f| (f, Special::Addresses(arguments))));
         }
         for &(name, from) in INTEGERS {
             table.extend(find(name).map(|f| (f, Special::Integers(from))));

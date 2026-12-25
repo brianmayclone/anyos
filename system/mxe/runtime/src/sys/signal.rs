@@ -87,6 +87,9 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     let action = &ACTIONS[signal as usize & 31];
     let handler = action.handler.load(Acquire);
     let own_fault = FAULTS.contains(&linux) && (*info).si_code > 0;
+    if own_fault && crate::arm64::active() && crate::arm64::tags::handled(linux, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs) {
+        return;
+    }
     if handler <= 1 && !(own_fault && exception::wanted(signal)) {
         if handler == 0 && FAULTS.contains(&linux) {
             // Only caught for the ports of another thread.
@@ -96,6 +99,10 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
             }
         }
         return;
+    }
+    if own_fault && crate::arm64::active() && crate::debug() {
+        let registers = (*(context as *mut libc::ucontext_t)).uc_mcontext.gregs;
+        crate::arm64::report_host(linux, (*info).si_addr() as usize, registers[libc::REG_RIP as usize] as usize, registers[libc::REG_RSP as usize] as usize);
     }
     if crate::arm64::active() && crate::arm64::interrupt() {
         if own_fault {

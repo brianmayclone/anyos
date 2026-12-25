@@ -130,6 +130,33 @@ static void *all(void *unused) {
     return unused;
 }
 
+/* ARM64 ignores the upper byte of an address, and C++ marks names there. */
+static void marks(void) {
+#if defined(__aarch64__)
+    uint64_t words[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint64_t *volatile p = (uint64_t *)((uintptr_t)words | (uintptr_t)0x80 << 56);
+    uint64_t sum = 0;
+    for (volatile int i = 0; i < 8; i++) sum += p[i];
+    CHECK(sum == 36);
+    p[2] = 30;
+    __atomic_fetch_add(&p[3], 5, __ATOMIC_SEQ_CST);
+    CHECK(words[2] == 30 && words[3] == 9 && (uintptr_t)p >> 56 == 0x80);
+    p[4] = (uintptr_t)p;
+    uint64_t *volatile next = *(uint64_t *volatile *)&p[4];
+    CHECK(next == p && *next == 1);
+    char name[32], *volatile text = (char *)((uintptr_t)name | (uintptr_t)0x80 << 56);
+    memcpy(text, "a name of a type", 17);
+    CHECK(strlen(text) == 16 && !strcmp(text, name) && text[0] == 'a');
+    __uint128_t both = 0;
+    __asm__ volatile("ldr %q0, [%1]" : "=w"(both) : "r"(p) : "memory");
+    CHECK((uint64_t)both == 1 && (uint64_t)(both >> 64) == 2);
+    /* Bad also without its mark. */
+    uint64_t r = 0;
+    READ((void *)((uintptr_t)0x80 << 56 | 16), r, 1);
+    CHECK(r == 4711);
+#endif
+}
+
 int main(void) {
     struct sigaction action = {0};
     action.sa_sigaction = handler;
@@ -140,6 +167,7 @@ int main(void) {
     pthread_t thread;
     pthread_create(&thread, NULL, all, NULL);
     pthread_join(thread, NULL);
+    marks();
 
     /* Code that the program writes and replaces. */
     uint32_t *made = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
