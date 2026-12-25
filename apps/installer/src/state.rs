@@ -116,6 +116,7 @@ pub struct InstallerApp {
     pub pw_field1: ui::TextField,
     pub pw_field2: ui::TextField,
     pub pw_error_label: ui::Label,
+    pub destination_title: ui::Label,
     pub review_title: ui::Label,
     pub review_drive: ui::ImageView,
     pub review_name: ui::Label,

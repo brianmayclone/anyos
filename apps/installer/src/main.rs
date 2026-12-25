@@ -367,7 +367,12 @@ impl InstallerApp {
                 self.disks = if self.upgrade_mode { helpers::detect_upgrades() } else { helpers::detect_disks() };
                 self.selected_disk = old
                     .and_then(|d| self.disks.iter().position(|v| *v == d))
-                    .or_else(|| target::default_target(&self.disks));
+                    .or_else(|| target::default_target(&self.disks, self.upgrade_mode));
+                self.destination_title.set_text(t(if self.upgrade_mode {
+                    "Which anyOS should be upgraded?"
+                } else {
+                    "Where should anyOS go?"
+                }));
                 self.page_offset = self.selected_disk.unwrap_or(0) / ROWS * ROWS;
                 self.show(Page::Destination);
             }

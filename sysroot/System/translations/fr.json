@@ -2553,7 +2553,6 @@
   "The program is running. Close it and try again.": "Le programme est en cours d’exécution. Ferme-le et réessaie.",
   "This package is made for another type of processor.": "Ce paquet est destiné à un autre type de processeur.",
   "There is not enough free space.": "L’espace libre est insuffisant.",
-  "The installation could not be started.": "L’installation n’a pas pu démarrer.",
   "The package could not be read.": "Le paquet n’a pas pu être lu.",
   "The package is damaged or of an unknown kind.": "Le paquet est endommagé ou d’un type inconnu.",
   "C# and .NET": "C# et .NET",
@@ -2673,7 +2672,7 @@
   "Trusted servers": "Serveurs approuvés",
   "Trusted until {}": "Approuvé jusqu’au {}",
   "Valid": "Valable",
-  "{} to {}": "{} au {}",
+  "{} to {}": "Du {} au {}",
   "Your decision could not be saved. The server stays blocked.": "Votre décision n’a pas pu être enregistrée. Le serveur reste bloqué.",
   "anyOS checks the identity of every server. Here you see your exceptions.": "anyOS vérifie l’identité de chaque serveur. Voici vos exceptions.",
   "anyOS cannot verify that this is really \u201c{}\u201d.": "L’identité de « {} » n’est pas confirmée.",
@@ -2693,7 +2692,6 @@
   "This file does not contain the certificate of an authority.": "Ce fichier ne contient pas le certificat d’une autorité.",
   "The authority is trusted now.": "L’autorité est maintenant approuvée.",
   "You have not added any.": "Vous n’en avez ajouté aucune.",
-  "{} to {}": "Du {} au {}",
   "The certificate of this server was revoked. There is no exception for this.": "Le certificat de ce serveur a été révoqué. Aucune exception n’est possible.",
   "Trust \u201c{}\u201d?": "Approuver « {} » ?",
   "The authority is no longer trusted.": "L’autorité n’est plus approuvée.",
@@ -2796,5 +2794,6 @@
   "No compatible USB gamepad": "Aucune manette USB compatible",
   "Preparing DVD": "Préparation du DVD",
   "Starting\u2026": "Démarrage…",
-  "USB gamepad": "Manette USB"
+  "USB gamepad": "Manette USB",
+  "Which anyOS should be upgraded?": "Quel anyOS faut-il mettre à jour ?"
 }

@@ -570,7 +570,7 @@ pub fn build() -> InstallerApp {
     );
 
     let destination = &pages[Page::Destination as usize];
-    heading(
+    let destination_title = heading(
         &mut captions,
         destination,
         "Where should anyOS go?",
@@ -701,6 +701,7 @@ pub fn build() -> InstallerApp {
         pw_field1,
         pw_field2,
         pw_error_label,
+        destination_title,
         review_title,
         review_drive,
         review_name,

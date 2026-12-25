@@ -6634,7 +6634,6 @@
   "The program is running. Close it and try again.": "Das Programm läuft gerade. Schließe es und versuche es erneut.",
   "This package is made for another type of processor.": "Dieses Paket ist für einen anderen Prozessortyp bestimmt.",
   "There is not enough free space.": "Es ist nicht genug Speicherplatz frei.",
-  "The installation could not be started.": "Die Installation konnte nicht gestartet werden.",
   "The package could not be read.": "Das Paket konnte nicht gelesen werden.",
   "The package is damaged or of an unknown kind.": "Das Paket ist beschädigt oder von unbekannter Art.",
   "C# and .NET": "C# und .NET",
@@ -6768,7 +6767,6 @@
   "This file does not contain the certificate of an authority.": "Diese Datei enthält kein Zertifikat einer Zertifizierungsstelle.",
   "The authority is trusted now.": "Der Zertifizierungsstelle wird jetzt vertraut.",
   "You have not added any.": "Du hast noch keine hinzugefügt.",
-  "{} to {}": "{} bis {}",
   "The certificate of this server was revoked. There is no exception for this.": "Das Zertifikat dieses Servers wurde gesperrt. Dafür gibt es keine Ausnahme.",
   "Trust \u201c{}\u201d?": "„{}“ vertrauen?",
   "The authority is no longer trusted.": "Der Zertifizierungsstelle wird nicht mehr vertraut.",
@@ -6861,5 +6859,6 @@
   "Unsaved work in the machine is lost.": "Nicht gespeicherte Arbeit in der Maschine geht verloren.",
   "Use Linux or Windows next to your anyOS programs.": "Nutze Linux oder Windows neben deinen anyOS-Programmen.",
   "Which system do you want to use in it?": "Welches System möchtest du darin verwenden?",
-  "You have reached the limit of 32 machines.": "Mehr als 32 Maschinen sind nicht möglich."
+  "You have reached the limit of 32 machines.": "Mehr als 32 Maschinen sind nicht möglich.",
+  "Which anyOS should be upgraded?": "Welches anyOS soll aktualisiert werden?"
 }

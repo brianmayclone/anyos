@@ -2553,7 +2553,6 @@
   "The program is running. Close it and try again.": "Il programma è in esecuzione. Chiudilo e riprova.",
   "This package is made for another type of processor.": "Questo pacchetto è destinato a un altro tipo di processore.",
   "There is not enough free space.": "Lo spazio libero non è sufficiente.",
-  "The installation could not be started.": "Impossibile avviare l’installazione.",
   "The package could not be read.": "Impossibile leggere il pacchetto.",
   "The package is damaged or of an unknown kind.": "Il pacchetto è danneggiato o di tipo sconosciuto.",
   "C# and .NET": "C# e .NET",
@@ -2692,7 +2691,6 @@
   "This file does not contain the certificate of an authority.": "Questo file non contiene il certificato di un’autorità.",
   "The authority is trusted now.": "L’autorità è ora attendibile.",
   "You have not added any.": "Non ne hai aggiunta nessuna.",
-  "{} to {}": "Dal {} al {}",
   "The certificate of this server was revoked. There is no exception for this.": "Il certificato di questo server è stato revocato. Non sono possibili eccezioni.",
   "Trust \u201c{}\u201d?": "Autorizzare “{}”?",
   "The authority is no longer trusted.": "L’autorità non è più attendibile.",
@@ -2795,5 +2793,6 @@
   "No compatible USB gamepad": "Nessun gamepad USB compatibile",
   "Preparing DVD": "Preparazione del DVD",
   "Starting\u2026": "Avvio…",
-  "USB gamepad": "Gamepad USB"
+  "USB gamepad": "Gamepad USB",
+  "Which anyOS should be upgraded?": "Quale anyOS vuoi aggiornare?"
 }

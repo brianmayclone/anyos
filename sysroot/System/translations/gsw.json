@@ -1671,7 +1671,7 @@
   "The installation was not approved.": "D’Installation isch nöd freiggä worde.",
   "There is not enough space on the disk.": "Uf de Feschtplatte isch nöd gnueg Platz.",
   "These tools need a system disk that distinguishes upper and lower case.": "Die Werkzüüg bruuched e Systemplatte, wo Gross- und Chliischrybig underscheidet.",
-  "The installation could not be started.": "D’Installation hät nöd chöne gstartet wärde.",
+  "The installation could not be started.": "D Installation het nöd chöne gstartet werde.",
   "Please close other Linux programs to continue.": "Bitte anderi Linux-Programm schlüsse, dass es wiitergaht.",
   "Other Linux programs are still running. Please close them and try again.": "Es laufed no anderi Linux-Programm. Bitte schlüsse und nomal probiere.",
   "The download failed. Please check the network connection.": "De Download isch fählgschlage. Bitte d’Netzwärkverbindig prüefe.",
@@ -2548,7 +2548,6 @@
   "The program is running. Close it and try again.": "S Programm lauft grad. Schliess es und versuech’s nomal.",
   "This package is made for another type of processor.": "Das Paket isch für en andere Prozessortyp gmacht.",
   "There is not enough free space.": "Es het nöd gnueg freie Speicherplatz.",
-  "The installation could not be started.": "D Installation het nöd chöne gstartet werde.",
   "The package could not be read.": "S Paket het nöd chöne gläse werde.",
   "The package is damaged or of an unknown kind.": "S Paket isch beschädigt oder vo unbekannter Art.",
   "C# and .NET": "C# und .NET",
@@ -2688,7 +2687,6 @@
   "This file does not contain the certificate of an authority.": "Die Datei enthaltet keis Zertifikat vonere Zertifizierigsstell.",
   "The authority is trusted now.": "De Zertifizierigsstell wird jetzt vertrouet.",
   "You have not added any.": "Du hesch no kei hinzuegfüegt.",
-  "{} to {}": "{} bis {}",
   "The certificate of this server was revoked. There is no exception for this.": "S Zertifikat vo dem Server isch gsperrt worde. Defür gits kei Usnahm.",
   "Trust \u201c{}\u201d?": "„{}“ vertroue?",
   "The authority is no longer trusted.": "De Zertifizierigsstell wird nüme vertrouet.",
@@ -2791,5 +2789,6 @@
   "No compatible USB gamepad": "Kes passends USB-Gamepad",
   "Preparing DVD": "DVD wird vorbereitet",
   "Starting\u2026": "Startet…",
-  "USB gamepad": "USB-Gamepad"
+  "USB gamepad": "USB-Gamepad",
+  "Which anyOS should be upgraded?": "Welles anyOS söll aktualisiert werde?"
 }

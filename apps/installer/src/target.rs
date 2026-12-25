@@ -171,8 +171,11 @@ pub fn fills_drive(partition: u64, drive: u64) -> bool {
     partition <= drive && drive - partition < SMALL_REST
 }
 
-pub fn default_target(devices: &[DiskEntry]) -> Option<usize> {
+/// Only a choice that loses nothing is made in advance: the one installation to
+/// upgrade, or the one empty drive.
+pub fn default_target(devices: &[DiskEntry], upgrade: bool) -> Option<usize> {
     match devices {
+        [_] if upgrade => Some(0),
         [one] if one.partition_index.is_none() && one.blank_header && one.existing.is_none() => {
             Some(0)
         }
@@ -226,12 +229,14 @@ mod tests {
     #[test]
     fn default_requires_one_blank_disk() {
         let mut d = disk();
-        assert_eq!(default_target(&[d.clone()]), None);
+        assert_eq!(default_target(&[d.clone()], false), None);
         d.blank_header = true;
-        assert_eq!(default_target(&[d.clone()]), Some(0));
-        assert_eq!(default_target(&[d.clone(), d.clone()]), None);
+        assert_eq!(default_target(&[d.clone()], false), Some(0));
+        assert_eq!(default_target(&[d.clone(), d.clone()], false), None);
+        assert_eq!(default_target(&[d.clone(), d.clone()], true), None);
+        assert_eq!(default_target(&[d.clone()], true), Some(0));
         d.partition_index = Some(0);
-        assert_eq!(default_target(&[d.clone()]), None);
+        assert_eq!(default_target(&[d.clone()], false), None);
         assert!(!disk().eligible(&[d.clone()]));
         assert!(d.eligible(&[disk()]));
     }
