@@ -90,6 +90,24 @@ static void rest(void) {
 @end
 
 // Programs with toolkits of their own ask Carbon which character a key has.
+// Writes down what the keys mean.
+@interface Listener : NSView { @public NSMutableString *heard; } @end
+@implementation Listener
+- (void)doCommandBySelector:(SEL)s { [heard appendFormat:@"%@ ", NSStringFromSelector(s)]; }
+- (void)insertText:(id)t { [heard appendFormat:@"'%@' ", t]; }
+@end
+static BOOL means(unichar c, NSEventModifierFlags f, NSString *what) {
+  Listener *l = [Listener new]; l->heard = [NSMutableString string]; [l interpretKeyEvents:@[key([NSString stringWithCharacters:&c length:1], f)]];
+  BOOL same = [l->heard isEqual:what.length ? [what stringByAppendingString:@" "] : what]; if (!same) printf("key %x with %lx: %s\n", c, (unsigned long)f, l->heard.UTF8String); return same;
+}
+static void commands(void) {
+  NSControl *c = [NSTextField textFieldWithString:@""]; BOOL first = c.acceptsFirstResponder; c.refusesFirstResponder = YES; CHECK(first && !c.acceptsFirstResponder && c.refusesFirstResponder);
+  enum { S = NSEventModifierFlagShift, C = NSEventModifierFlagControl, O = NSEventModifierFlagOption, M = NSEventModifierFlagCommand };
+  CHECK(means(NSUpArrowFunctionKey, 0, @"moveUp:") && means(NSUpArrowFunctionKey, S, @"moveUpAndModifySelection:") && means(NSUpArrowFunctionKey, M, @"moveToBeginningOfDocument:") && means(NSDownArrowFunctionKey, M | S, @"moveToEndOfDocumentAndModifySelection:"));
+  CHECK(means(NSLeftArrowFunctionKey, O, @"moveWordLeft:") && means(NSRightArrowFunctionKey, M, @"moveToRightEndOfLine:") && means(NSUpArrowFunctionKey, O | S, @"moveBackwardAndModifySelection: moveToBeginningOfParagraphAndModifySelection:"));
+  CHECK(means(0x7f, 0, @"deleteBackward:") && means(0x7f, S, @"deleteBackward:") && means(0x7f, O, @"deleteWordBackward:") && means(0x7f, M, @"deleteToBeginningOfLine:") && means('\t', S, @"insertBacktab:") && means('\r', 0, @"insertNewline:"));
+  CHECK(means('a', C, @"moveToBeginningOfParagraph:") && means('k', C, @"deleteToEndOfParagraph:") && means('q', C, @"noop:") && means('A', S, @"'A'") && means('a', 0, @"'a'") && means('a', M, @""));
+}
 static void keyboard(void) {
   void *c = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_NOW); CHECK(c != NULL); if (!c) return;
   CFTypeRef (*current)(void) = dlsym(c, "TISCopyCurrentKeyboardLayoutInputSource"); void *(*get)(CFTypeRef, CFStringRef) = dlsym(c, "TISGetInputSourceProperty"); CFStringRef *data = dlsym(c, "kTISPropertyUnicodeKeyLayoutData"), *name = dlsym(c, "kTISPropertyLocalizedName");
@@ -104,5 +122,5 @@ static void keyboard(void) {
 
 int main(int argc, const char **argv) { @autoreleasepool {
   if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
-  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); commands(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

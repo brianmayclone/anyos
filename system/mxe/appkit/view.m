@@ -1,5 +1,6 @@
 // Views. A view is a control of libanyui in the window of the desktop. What a
 // program draws by itself goes to a canvas behind the subviews.
+#import "keybindings.h"
 #import "view.h"
 
 NAMED(NSViewFrameDidChangeNotification, "NSViewFrameDidChangeNotification") NAMED(NSViewBoundsDidChangeNotification, "NSViewBoundsDidChangeNotification")
@@ -24,9 +25,12 @@ void control_text(NSView *v, int what, NSString *t) { if (what == TEXT_ITEMS || 
 - (void)insertText:(id)s { } - (void)noop:(id)s { }
 - (void)doCommandBySelector:(SEL)s { if (![self tryToPerform:s with:nil]) NSBeep(); }
 - (void)interpretKeyEvents:(NSArray *)events {
-  static const struct { unichar c; const char *plain, *shift; } keys[] = {{'\r', "insertNewline:", 0}, {'\t', "insertTab:", "insertBacktab:"}, {25, "insertBacktab:", 0}, {0x7f, "deleteBackward:", 0}, {27, "cancelOperation:", 0}, {NSDeleteFunctionKey, "deleteForward:", 0}, {NSUpArrowFunctionKey, "moveUp:", "moveUpAndModifySelection:"}, {NSDownArrowFunctionKey, "moveDown:", "moveDownAndModifySelection:"}, {NSLeftArrowFunctionKey, "moveLeft:", "moveLeftAndModifySelection:"}, {NSRightArrowFunctionKey, "moveRight:", "moveRightAndModifySelection:"}, {NSHomeFunctionKey, "scrollToBeginningOfDocument:", 0}, {NSEndFunctionKey, "scrollToEndOfDocument:", 0}, {NSPageUpFunctionKey, "scrollPageUp:", 0}, {NSPageDownFunctionKey, "scrollPageDown:", 0}};
-  for (NSEvent *e in events) { NSString *t = [e characters]; if (![t length]) continue; unichar c = [t characterAtIndex:0]; const char *s = NULL; for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) if (keys[i].c == c) s = [e modifierFlags] & NSEventModifierFlagShift && keys[i].shift ? keys[i].shift : keys[i].plain; if (s) [self doCommandBySelector:sel_registerName(s)]; else if (c < 32 || [e modifierFlags] & NSEventModifierFlagControl || (c >= 0xF700 && c < 0xF900)) [self doCommandBySelector:@selector(noop:)];
-    else if ([e modifierFlags] & NSEventModifierFlagCommand) continue; else if ([self respondsToSelector:@selector(insertText:replacementRange:)]) [(id)self insertText:t replacementRange:NSMakeRange(NSNotFound, 0)]; else [self insertText:t]; }
+  for (NSEvent *e in events) {
+    NSString *t = [e characters]; if (![t length]) continue; unichar c = [t characterAtIndex:0]; const char *s = key_commands(e);
+    if (s) for (NSString *name in [[NSString stringWithUTF8String:s] componentsSeparatedByString:@" "]) [self doCommandBySelector:NSSelectorFromString(name)];
+    else if (c < 32 || [e modifierFlags] & NSEventModifierFlagControl || (c >= 0xF700 && c < 0xF900)) [self doCommandBySelector:@selector(noop:)];
+    else if ([e modifierFlags] & NSEventModifierFlagCommand) continue; else if ([self respondsToSelector:@selector(insertText:replacementRange:)]) [(id)self insertText:t replacementRange:NSMakeRange(NSNotFound, 0)]; else [self insertText:t];
+  }
 }
 #define PASS(name) - (void)name:(NSEvent *)e { if (_next) [_next name:e]; else [self noResponderFor:_cmd]; }
 PASS(mouseDown) PASS(mouseUp) PASS(mouseDragged) PASS(mouseMoved) PASS(mouseEntered) PASS(mouseExited) PASS(scrollWheel) PASS(rightMouseDown) PASS(rightMouseUp) PASS(rightMouseDragged) PASS(otherMouseDown) PASS(otherMouseUp) PASS(otherMouseDragged) PASS(keyDown) PASS(keyUp) PASS(flagsChanged)
@@ -57,6 +61,8 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (NSWindow *)window { return _window; } - (NSView *)superview { return _superview; } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
 - (NSView *)opaqueAncestor { return self; }
 - (BOOL)isFlipped { return NO; } - (BOOL)isOpaque { return NO; }
+// No view fills the screen without its window.
+- (BOOL)isInFullScreenMode { return NO; } - (BOOL)enterFullScreenMode:(NSScreen *)s withOptions:(NSDictionary *)o { return NO; } - (void)exitFullScreenModeWithOptions:(NSDictionary *)o { }
 - (BOOL)isHidden { return _hidden; } - (BOOL)isHiddenOrHasHiddenAncestor { return _hidden || [_superview isHiddenOrHasHiddenAncestor]; }
 - (void)setHidden:(BOOL)h { if (_hidden == h) return; _hidden = h; control_set(self, SET_VISIBLE, !h && !_empty); if ([_superview isKindOfClass:[NSStackView class]]) [self _changed]; h ? [self viewDidHide] : [self viewDidUnhide]; }
 - (BOOL)autoresizesSubviews { return _autoresizes; } - (void)setAutoresizesSubviews:(BOOL)y { _autoresizes = y; }

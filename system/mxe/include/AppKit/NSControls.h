@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property NSInteger tag;
 @property (getter=isEnabled) BOOL enabled;
 @property (getter=isContinuous) BOOL continuous;
+@property BOOL refusesFirstResponder;
 @property (copy, nullable) NSString *stringValue;
 @property (copy, nullable) NSAttributedString *attributedStringValue;
 @property (strong, nullable) id objectValue;

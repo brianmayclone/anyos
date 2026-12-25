@@ -14,6 +14,7 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) { NSViewNotSizable, NS
 @property (readonly, getter=isOpaque) BOOL opaque;
 @property (getter=isHidden) BOOL hidden;
 @property (readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
+@property (readonly, getter=isInFullScreenMode) BOOL inFullScreenMode; - (BOOL)enterFullScreenMode:(NSScreen *)s withOptions:(nullable NSDictionary *)o; - (void)exitFullScreenModeWithOptions:(nullable NSDictionary *)o;
 @property BOOL autoresizesSubviews, needsDisplay, needsLayout, wantsLayer, translatesAutoresizingMaskIntoConstraints, postsFrameChangedNotifications;
 @property NSAutoresizingMaskOptions autoresizingMask;
 @property (copy, nullable) NSString *toolTip, *identifier;

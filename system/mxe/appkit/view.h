@@ -98,7 +98,7 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 @interface NSMenu (Nib)
 - (BOOL)_isMain;
 @end
-@interface NSControl () { @public id _target, _value; SEL _action; BOOL _disabled, _continuous; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
+@interface NSControl () { @public id _target, _value; SEL _action; BOOL _disabled, _continuous, _refuses; NSFont *_font; NSTextAlignment _alignment; NSUInteger _size; }
 - (CGFloat)_tall; // the height for the size of the control
 - (int)_part; // the control, unless the subclass draws by itself
 - (void)_type;
