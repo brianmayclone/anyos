@@ -69,6 +69,10 @@ LLVM and runs both programs from the guest terminal.
   `WM_WINDOWPOSCHANGING` and `WM_WINDOWPOSCHANGED` before it returns. The
   [probe for setup programs and games](../../tests/compat/windows_setup_game32.c)
   checks this.
+* Combo boxes keep up to 128 entries with their program data, sort them with
+  `CBS_SORT`, and find, select, delete and return them (`CB_SELECTSTRING`,
+  `CB_GETITEMDATA`, `CB_GETLBTEXT` and related messages) in both text widths.
+  An entry must not contain `|`.
 * Multiple class registrations, `WM_CREATE`, UTF-16 resource strings,
   keyboard translation and a subset of child control messages support
   the [external Win32 desktop tests](../../tests/compat/windows_apps.md).

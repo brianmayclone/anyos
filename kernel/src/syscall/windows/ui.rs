@@ -7,6 +7,7 @@ use core::sync::atomic::Ordering;
 use libwxeui::display::DisplayMetrics;
 use libwxeui::*;
 
+mod combo;
 mod desktop_window;
 mod draw_text;
 mod filename;
@@ -1224,19 +1225,11 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
                 }
                 _ => None,
             },
-            0x143 | 0x14a if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
-                let index = if a == 0x143 { u32::MAX } else { b as u32 };
-                send(COMBO_INSERT, &[index, 0, 0], &read_control_text(c, nr == SEND_W)?)
-                    .map(|v| v as i32 as i64 as u64)
+            msg @ (CB_ADDSTRING | CB_DELETESTRING | CB_GETCOUNT | CB_GETCURSEL | CB_GETLBTEXT
+            | CB_GETLBTEXTLEN | CB_INSERTSTRING | CB_RESETCONTENT | CB_FINDSTRING | CB_SELECTSTRING
+            | CB_SETCURSEL | CB_GETITEMDATA | CB_SETITEMDATA | CB_FINDSTRINGEXACT) => {
+                combo::message(surface, target, msg, b, c, nr == SEND_W)
             }
-            0x146 | 0x147 | 0x14e if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
-                send(SEND_W, &[a as u32, b as u32], "").map(|v| v as i32 as i64 as u64)
-            }
-            0x158 => send(
-                COMBO_FIND,
-                &[b as u32],
-                &read_control_text(c, nr == SEND_W)?,
-            ),
             0x40d if send(CONTROL_KIND, &[], "")? == COMBO as u64 => {
                 // CBEM_GETITEMW
                 if read_user_u32(c)? != 0x20 {
@@ -1268,7 +1261,7 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             // Only transfer integer parameters for the supported messages.
             0xf0 | 0xf1 | 0xf2 | 0xf3 | 0x401 | 0x402 | 0x403 | 0x409 |
-            0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0x14b | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc1
+            0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc1
             | 0xc9 => send(SEND_W, &[a as u32, b as u32, c as u32], ""),
             _ => None,
         },

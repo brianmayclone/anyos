@@ -565,7 +565,9 @@ int __stdcall wxe_control_w(u32 hwnd, u32 msg, u32 w, u32 l) {
 }
 int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
     if (msg == 0xd) return native_text_a(hwnd, PTR(l), (int)w);
-    if (msg == 0xc || msg == 0xe || msg == 0xc2)
+    // CB_ messages with a text: add, item text and its length, insert, find, select.
+    int combo = msg == 0x143 || (msg >= 0x148 && msg <= 0x14d && msg != 0x14b) || msg == 0x158;
+    if (msg == 0xc || msg == 0xe || msg == 0xc2 || combo)
         return wxe_call(0x12b, hwnd, msg, w, l);
     return wxe_control_w(hwnd, msg, w, l);
 }

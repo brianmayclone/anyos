@@ -6,6 +6,8 @@ use core::{cell::Cell, sync::atomic::Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
+use crate::combo::Combo;
+
 #[path = "sprites.rs"]
 mod sprites;
 
@@ -33,7 +35,7 @@ struct Child {
     kind: u32,
     parent: u32,
     bands: Vec<Band>,
-    combo: Option<ui::ComboBox>,
+    combo: Option<Combo>,
     links: Option<crate::syslink::Links>,
     items: Vec<(String, u32, u32)>,
     list_focus: Option<Rc<Cell<u32>>>,
@@ -782,8 +784,9 @@ impl Controls {
                     list.on_selection_changed(move |_| {
                         surface.push(WM_COMMAND, (1 << 16) | (b & 0xffff), hwnd); // CBN_SELCHANGE
                     });
-                    combo = Some(list);
-                    *list
+                    let ctrl = *list;
+                    combo = Some(Combo::new(list, (a >> 16) & 0x100 != 0));
+                    ctrl
                 }
                 EDIT | RICHEDIT => {
                     let area = ui::TextArea::new();
@@ -1430,60 +1433,16 @@ impl Controls {
             }
             REBAR_CONFIG if child.kind == REBAR => self.layout_bands(idx, surface),
             COMBO_INSERT => {
-                let combo = child.combo?;
-                let text = cmd.read_text(&mut self.buf)?;
-                let idx = if a == u32::MAX {
-                    child.items.len()
-                } else {
-                    a as usize
+                let combo = child.combo.as_mut()?;
+                return Some(combo.insert(a, cmd.read_text(&mut self.buf)?, [b, c]));
+            }
+            COMBO_PARAM => cmd.set_args(&child.combo.as_ref()?.data(a)?),
+            SEND_W if child.combo.is_some() => {
+                return match a {
+                    0x406 | 0x407 => Some(child.hwnd),
+                    _ => child.combo.as_mut()?.message(cmd, &mut self.buf),
                 };
-                if idx > child.items.len()
-                    || child.items.len() >= 128
-                    || text.len() > 256
-                    || text.contains('|')
-                {
-                    return Some(u32::MAX);
-                }
-                child.items.insert(idx, (String::from(text), b, c));
-                let items = child
-                    .items
-                    .iter()
-                    .map(|(s, ..)| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join("|");
-                combo.set_items(&items);
-                return Some(idx as u32);
             }
-            COMBO_FIND => {
-                let text = cmd.read_text(&mut self.buf)?;
-                let len = child.items.len();
-                return Some(
-                    (0..len)
-                        .map(|i| (a.wrapping_add(1) as usize + i) % len)
-                        .find(|i| child.items[*i].0.eq_ignore_ascii_case(text))
-                        .map_or(u32::MAX, |i| i as u32),
-                );
-            }
-            COMBO_PARAM => {
-                let (_, lo, hi) = child.items.get(a as usize)?;
-                cmd.set_args(&[*lo, *hi]);
-            }
-            SEND_W if child.combo.is_some() => match a {
-                0x406 | 0x407 => return Some(child.hwnd),
-                0x146 => return Some(child.items.len() as u32),
-                0x147 => return Some(child.combo?.selected_index().unwrap_or(u32::MAX)),
-                0x14e => {
-                    let selection = ((b as usize) < child.items.len()).then_some(b);
-                    child.combo?.set_selected_index(selection);
-                    return Some(selection.unwrap_or(u32::MAX));
-                }
-                0x14b => {
-                    child.items.clear();
-                    child.combo?.set_items("");
-                    return Some(0);
-                }
-                _ => return None,
-            },
             GET_RECT | GET_WINDOW_RECT => {
                 let (x, y) = if op == GET_RECT {
                     (0, 0)

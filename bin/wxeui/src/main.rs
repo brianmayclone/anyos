@@ -6,6 +6,7 @@
 mod draw_text;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod combo;
 mod controls;
 mod keys;
 mod palette;
