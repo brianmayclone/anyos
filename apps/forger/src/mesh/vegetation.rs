@@ -2,7 +2,7 @@
 //! drives mining, collision, saves and the coarser reflected silhouettes.
 use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
 
-const RING: [[f32; 2]; 8] = [
+pub(super) const RING: [[f32; 2]; 8] = [
     [1.0, 0.0],
     [0.707, 0.707],
     [0.0, 1.0],
@@ -13,7 +13,7 @@ const RING: [[f32; 2]; 8] = [
     [0.707, -0.707],
 ];
 
-fn hash(x: i32, y: i32, z: i32) -> u32 {
+pub(super) fn hash(x: i32, y: i32, z: i32) -> u32 {
     let a = (x as u32).wrapping_mul(0x9e3779b9)
         ^ (z as u32).wrapping_mul(0x21f0aaad)
         ^ (y as u32).wrapping_mul(0x735a2d97);
@@ -21,7 +21,7 @@ fn hash(x: i32, y: i32, z: i32) -> u32 {
     b ^ (b >> 16)
 }
 
-fn unit(seed: u32, shift: u32) -> f32 {
+pub(super) fn unit(seed: u32, shift: u32) -> f32 {
     ((seed >> shift) & 255) as f32 / 255.0
 }
 
@@ -168,13 +168,13 @@ fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
         }
         top += 1;
     }
-    if top - base < 3 || world.get_block(x, top, z) == block::AIR || !block::is_leaves(world.get_block(x, top, z)) {
+    if top == base || world.get_block(x, top, z) == block::AIR || !block::is_leaves(world.get_block(x, top, z)) {
         return None;
     }
     Some((base, top))
 }
 
-fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
+pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
     let (u0, v0, u1, v1) = textures::block_uv(block::WOOD_LOG);
     let wraps = if r0 > 0.28 { 4 } else { 8 };
     for i in 0..8 {
@@ -211,7 +211,9 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
             y as f32,
             cz + (unit(seed, 8) - 0.5) * 0.33 * scale,
         ];
-        let radius = if y == base { 0.49 } else { 0.39 - 0.18 * scale };
+        // A young tree is slim.
+        let age = (0.3 + 0.14 * height).min(1.0);
+        let radius = age * if y == base { 0.49 } else { 0.39 - 0.18 * scale };
         (center, radius)
     };
     for y in base..top {
@@ -219,7 +221,7 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
         let (b, r1) = stem(y + 1);
         limb(out, a, b, r0, r1);
     }
-    for i in 0..3 {
+    for i in 0..if height < 4.0 { 0 } else { 3 } {
         let [dx, dz] = RING[((seed as usize & 7) + i * 3) % 8];
         let (a, _) = stem(top - 3);
         let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];

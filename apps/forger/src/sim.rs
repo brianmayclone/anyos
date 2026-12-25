@@ -12,6 +12,7 @@ use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
 use crate::hearth::{self, Hearths};
+use crate::plants::{self, Climate, Plants};
 use crate::lab::{self, uses::{self, Uses}, Labs};
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
@@ -35,6 +36,7 @@ pub struct Sim {
     pub archery: Archery,
     pub labs: Labs,
     pub uses: Uses,
+    pub plants: Plants,
     /// Seconds until heat hurts again.
     scorch: f32,
 }
@@ -97,6 +99,9 @@ pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>
         }
         block::LADDER => one = wall(world, at, block::set(one)?.direction)?,
         _ => {}
+    }
+    if block::is_sapling(id) && !plants::holds(id, world.get_block(at[0], at[1] - 1, at[2])) {
+        return None;
     }
     // Small parts lie on the ground, furniture stands on it.
     if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE | block::CAMPFIRE)) && !floor(at) {
@@ -161,7 +166,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), uses: Uses::default(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), uses: Uses::default(), plants: Plants::new(seed), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -273,10 +278,30 @@ impl Sim {
             return;
         }
         let cells = whole(&self.world, at);
+        // What grows on it comes along.
+        if block::is_plant(self.world.get_block(x, y + 1, z)) {
+            self.dig([x, y + 1, z], by);
+        }
         self.take_down(at);
+        self.harvest(at, id);
         self.bodies.chips(block::item(id), middle(at), 14, 2.4);
         for cell in cells {
             self.changed(cell, by);
+        }
+    }
+
+    /// Seeds and ears besides what a block is made of.
+    fn harvest(&mut self, at: Cell, id: u8) {
+        let luck = self.life.random.unit();
+        let more: &[(u8, u16)] = match id {
+            block::LEAVES if luck < 0.14 => &[(block::SAPLING, 1)],
+            block::NEEDLES if luck < 0.14 => &[(block::PINE_SAPLING, 1)],
+            block::GRASS if luck < 0.2 => &[(block::WHEAT, 1)],
+            id if block::wheat(id) == Some(block::RIPE) => if luck < 0.5 { &[(block::WHEAT, 2), (block::HAY, 1)] } else { &[(block::WHEAT, 2)] },
+            _ => &[],
+        };
+        for &(id, n) in more {
+            (0..n).for_each(|_| self.bodies.drop_item(id, middle(at)));
         }
     }
 
@@ -380,8 +405,13 @@ impl Sim {
                 out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from }));
             }
         }
+        let climate = Climate { season: self.weather.season, cold: self.weather.cold(), rain: self.weather.fall };
+        let places: Vec<V3> = people.iter().map(|p| p.pos).collect();
         let stands = |[x, y, z]: Cell| people.iter().any(|p| crate::survival::overlaps_player((p.pos[0], p.pos[1], p.pos[2]), 0.6, 1.8, (x, y, z)));
-        for uses::Sign::Eaten(at, left) in self.uses.step(&mut self.world, stands, dt) {
+        for plants::Sign::Withers(at) in self.plants.step(&mut self.world, climate, &places, stands, dt) {
+            self.take_down(at);
+        }
+        for uses::Sign::Eaten(at, left) in self.uses.step(&self.world, dt) {
             let [x, y, z] = at;
             let id = self.world.get_block(x, y, z);
             self.world.set_block(x, y, z, block::AIR);
@@ -430,7 +460,8 @@ impl Sim {
         }
         match hand {
             block::ACID => return self.uses.acid(&self.world, at).then_some(true),
-            block::FERTILIZER => return self.uses.fertilize(&self.world, at).then_some(true),
+            block::FERTILIZER => return self.plants.fertilize(&mut self.world, at).then_some(true),
+            block::PICKAXE | block::WHEAT => return self.plants.work(&mut self.world, at, hand),
             _ => {}
         }
         if hand != block::LIGHTER {

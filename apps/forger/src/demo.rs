@@ -10,6 +10,8 @@ pub mod farm;
 pub mod blaze;
 #[path = "demo/fishing.rs"]
 pub mod fishing;
+#[path = "demo/garden.rs"]
+pub mod garden;
 #[path = "demo/diving.rs"]
 pub mod diving;
 #[path = "demo/chemistry.rs"]
@@ -35,6 +37,8 @@ pub struct Demo {
     /// Corner of the furnished house, where things happen at the stops.
     home: Option<[i32; 3]>,
     pasture: Option<[i32; 3]>,
+    /// Plants grow faster than they should.
+    grows: bool,
 }
 
 #[derive(PartialEq)]
@@ -77,13 +81,13 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None, grows: false };
         demo.raise(s);
         demo
     }
 
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None, grows: false }
     }
 
     /// Begin at a later stop of a tour.
@@ -264,6 +268,9 @@ impl Demo {
 
     pub fn play(&mut self, s: &mut GameState, now: u32) {
         let second = now.wrapping_sub(self.begin) / 1000;
+        if self.grows && second > 12 {
+            garden::hurry(s, 1.0 / 50.0);
+        }
         if self.reload_at.is_some_and(|at| second >= at) {
             self.reload_at = None;
             return Self::check_reload(s);

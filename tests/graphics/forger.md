@@ -284,6 +284,13 @@ feed, lead and shear.
 calls a player makes: throw, wait for the bite, strike, reel in and let go in
 time. `--by-hand` leaves the rod to the mouse.
 
+## Plants
+
+`--showcase --land=2 --seed=42 --garden` shows wheat in all its stages, small
+trees and bare earth, and lets everything grow fourteen times as fast. The rules
+are in `forger_plants.rs`. Checked in anyOS over VirGL: 43 to 57 frames a second
+at 800x600. Not checked: sowing with the mouse, and a field seen by a guest.
+
 ## Diving
 
 `--showcase --land=2 --seed=42 --dive` goes below with gear, looks at the diver

@@ -733,6 +733,9 @@ pub fn shown(id: u8) -> Vec<f32> {
         }
         FISH | GRILLED => fish(&mut out, id),
         GEAR => diving_gear(&mut out),
+        WHEAT => super::crops::sheaf(&mut out),
+        SAPLING | PINE_SAPLING => super::crops::plant(&mut out, [0, 0, 0], id),
+        BREAD => super::crops::loaf(&mut out),
         ASH..=SOAP => ware(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };

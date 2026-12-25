@@ -25,6 +25,8 @@ mod life;
 mod math;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/plants.rs"]
+mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
 #[path = "../../apps/forger/src/sim.rs"]
@@ -197,11 +199,11 @@ fn a_thick_wall_shields_what_is_behind_it() {
 fn every_state_belongs_to_a_material() {
     for id in 0..=255u8 {
         if known(id) {
-            assert!((item(id) as usize) < BLOCK_COUNT);
+            assert!(!name(item(id)).is_empty());
             assert_eq!(is_slim(id), is_slim(item(id)));
         }
     }
-    assert!(!known(BLOCK_COUNT as u8) && !known(69) && !known(199) && !known(PICKAXE) && known(159));
+    assert!(!known(71) && !known(90) && !known(199) && !known(PICKAXE) && known(159));
 }
 
 #[test]

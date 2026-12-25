@@ -163,6 +163,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.sim.life.village.done = snapshot.favours;
     s.sim.labs.vessels = snapshot.labs;
+    s.sim.plants.trees.shoots = snapshot.shoots;
     s.goals = snapshot.goals;
     show_land(s);
 
@@ -272,6 +273,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
         labs: s.sim.labs.vessels.clone(),
+        shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })

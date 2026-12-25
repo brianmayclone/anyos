@@ -6,6 +6,8 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/crops.rs"]
+mod crops;
 #[path = "mesh/devices.rs"]
 mod devices;
 pub use devices::{beam, rope};
@@ -434,6 +436,10 @@ fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
     let mut land = [false; 9];
     for (i, land) in land.iter_mut().enumerate() {
         *land = block::is_solid(world.get_block(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1));
+    }
+    // Waves need room, a ditch lies still.
+    if land[3] && land[5] || land[1] && land[7] {
+        return 0;
     }
     (0..4).fold(0, |bits, corner| {
         let first = corner % 2 + corner / 2 * 3;

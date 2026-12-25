@@ -1,5 +1,5 @@
 //! The laboratory: what reacts with what, how hot it gets, and what acid
-//! and fertilizer do outside.
+//! does outside.
 #![allow(dead_code)]
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
@@ -123,7 +123,7 @@ fn a_bench_that_breaks_loses_its_flask() {
 }
 
 #[test]
-fn acid_eats_stone_and_a_tree_shoots_up() {
+fn acid_eats_stone() {
     let mut w = field();
     let mut u = Uses::default();
     for (x, id) in [(0, block::STONE), (1, block::GLASS), (2, block::GOLD_ORE), (3, block::WOOD_PLANKS)] {
@@ -133,15 +133,7 @@ fn acid_eats_stone_and_a_tree_shoots_up() {
     assert!(!u.acid(&w, [0, 151, 0]), "twice");
     let mut signs = Vec::new();
     for _ in 0..(uses::EATS * 1.1 / DT) as usize {
-        signs.extend(u.step(&mut w, |_| false, DT));
+        signs.extend(u.step(&w, DT));
     }
     assert_eq!(signs, vec![uses::Sign::Eaten([0, 151, 0], None), uses::Sign::Eaten([2, 151, 0], Some(block::GOLD))]);
-    assert!(!u.fertilize(&w, [0, 150, 0]) && u.fertilize(&w, [8, 150, 8]));
-    for _ in 0..(8.0 / DT) as usize {
-        u.step(&mut w, |_| false, DT);
-    }
-    let count = |id| (3..=13).flat_map(|x| (3..=13).flat_map(move |z| (151..=160).map(move |y| (x, y, z)))).filter(|&(x, y, z)| w.get_block(x, y, z) == id).count();
-    println!("{} logs, {} leaves", count(block::WOOD_LOG), count(block::LEAVES));
-    assert!(count(block::WOOD_LOG) == 5 && count(block::LEAVES) > 40);
-    assert_eq!(w.get_block(9, 152, 8), block::AIR, "the trunk is bare");
 }

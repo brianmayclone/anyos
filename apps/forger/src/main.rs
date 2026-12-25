@@ -35,6 +35,7 @@ mod math;
 mod mesh;
 mod noise;
 mod physics;
+mod plants;
 mod paint;
 mod player;
 mod render;
@@ -344,6 +345,9 @@ fn main() {
             }
             if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--hunt" | "--tracks")) {
                 s.demo = Some(demo::hunt::hunt(s, arg == "--tracks"));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--garden") {
+                s.demo = Some(demo::garden::garden(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));

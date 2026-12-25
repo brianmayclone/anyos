@@ -130,6 +130,8 @@ pub struct World {
     /// Campfires in flames.
     pub hearths: alloc::collections::BTreeSet<[i32; 3]>,
     pub engines: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Fields, wheat and saplings.
+    pub plants: alloc::collections::BTreeSet<[i32; 3]>,
 }
 
 impl World {
@@ -157,6 +159,7 @@ impl World {
             poles: Default::default(),
             engines: Default::default(),
             hearths: Default::default(),
+            plants: Default::default(),
         }
     }
 
@@ -305,6 +308,7 @@ impl World {
             if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
+        if block::is_plant(id) || block::is_field(id) { self.plants.insert(cell) } else { self.plants.remove(&cell) };
         if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
     }
 

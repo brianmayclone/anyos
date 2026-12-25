@@ -18,6 +18,8 @@ mod life;
 mod math;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/plants.rs"]
+mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
 #[path = "../../apps/forger/src/world.rs"]

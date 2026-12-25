@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 76] = [
+pub const MATERIALS: [u8; 80] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -78,6 +78,10 @@ pub const MATERIALS: [u8; 76] = [
     block::FERTILIZER,
     block::SOAP,
     block::GEAR,
+    block::SAPLING,
+    block::PINE_SAPLING,
+    block::WHEAT,
+    block::BREAD,
 ];
 
 pub struct Recipe {

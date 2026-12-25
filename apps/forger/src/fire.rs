@@ -31,6 +31,8 @@ pub fn fuel(id: u8) -> Option<Fuel> {
         // Resin.
         NEEDLES => of(0.70, 5.0, AIR),
         HAY => of(0.80, 12.0, AIR),
+        WHEAT => of(0.75, 4.0, AIR),
+        SAPLING | PINE_SAPLING => of(0.40, 5.0, AIR),
         WOOL => of(0.45, 9.0, AIR),
         // Only the blades burn, the earth stays.
         GRASS => of(0.45, 6.0, DIRT),

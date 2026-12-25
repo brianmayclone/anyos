@@ -77,8 +77,43 @@ pub const CAMPFIRE: u8 = 59;
 /// A table with a flask over a burner.
 pub const LAB: u8 = 60;
 
+/// Small trees to plant, see `plants.rs`.
+pub const SAPLING: u8 = 61;
+pub const PINE_SAPLING: u8 = 62;
+/// Soil turned over to sow in, dry and wet. In a bag it is earth.
+pub const FIELD: u8 = 63;
+pub const WET_FIELD: u8 = 82;
+/// The same small trees after some time.
+pub const YOUNG_OAK: u8 = 69;
+pub const YOUNG_PINE: u8 = 70;
+/// Wheat on a field, from the first blades to ripe ears.
+const WHEATS: u8 = 83;
+pub const RIPE: u8 = 6;
+
+/// How far wheat has grown, 0 to `RIPE`.
+pub fn wheat(id: u8) -> Option<u8> {
+    id.checked_sub(WHEATS).filter(|n| *n <= RIPE)
+}
+
+pub fn wheat_cell(stage: u8) -> u8 {
+    WHEATS + stage.min(RIPE)
+}
+
+pub fn is_field(id: u8) -> bool {
+    matches!(id, FIELD | WET_FIELD)
+}
+
+pub fn is_sapling(id: u8) -> bool {
+    matches!(id, SAPLING | PINE_SAPLING | YOUNG_OAK | YOUNG_PINE)
+}
+
+/// Something that grows on the ground and that nobody bumps into.
+pub fn is_plant(id: u8) -> bool {
+    is_sapling(id) || wheat(id).is_some()
+}
+
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 61;
+pub const BLOCK_COUNT: usize = 63;
 /// More things that are only carried. They have numbers beyond the states.
 const GOODS: u8 = 107;
 /// Steel and flint.
@@ -101,7 +136,10 @@ pub const FERTILIZER: u8 = GOODS + 15;
 pub const SOAP: u8 = GOODS + 16;
 /// Worn on the back, with a bottle of air. See `diving.rs`.
 pub const GEAR: u8 = GOODS + 17;
-const GOODS_END: u8 = GEAR + 1;
+/// A handful of ears: to sow, or to bake.
+pub const WHEAT: u8 = GOODS + 18;
+pub const BREAD: u8 = GOODS + 19;
+const GOODS_END: u8 = BREAD + 1;
 /// Length of a list with a place for every material.
 pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
@@ -170,7 +208,7 @@ pub fn burning(logs: u8) -> u8 {
 
 /// The name of a material.
 pub fn name(id: u8) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear"];
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
 }
@@ -270,7 +308,7 @@ pub fn is_furniture(id: u8) -> bool {
 
 /// Not a full cube.
 pub fn is_shaped(id: u8) -> bool {
-    is_slim(id) || is_furniture(id)
+    is_slim(id) || is_furniture(id) || is_field(id)
 }
 
 /// A gate in the world: which one, where it looks and whether it is on.
@@ -324,6 +362,10 @@ pub fn item(id: u8) -> u8 {
         LAMP_ON => LAMP,
         CHARGE_LIT => CHARGE,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
+        FIELD | WET_FIELD => DIRT,
+        YOUNG_OAK => SAPLING,
+        YOUNG_PINE => PINE_SAPLING,
+        id if wheat(id).is_some() => WHEAT,
         id if set(id).is_some() => set(id).map_or(id, |s| s.item),
         id if fuel(id).is_some() => GENERATOR,
         BALES..BALES_END => HAY,
@@ -338,12 +380,14 @@ pub fn known(id: u8) -> bool {
     (id as usize) < BLOCK_COUNT && !is_carried(id)
         || rail(id).is_some()
         || fuel(id).is_some()
+        || is_field(id)
+        || is_plant(id)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES)
 }
 
 /// Small things on the ground that nobody bumps into.
 pub fn is_slim(id: u8) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT)
 }
 
 pub fn is_leaves(id: u8) -> bool {
@@ -436,6 +480,8 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Grilled fish",
     "Campfire",
     "Laboratory",
+    "Oak sapling",
+    "Pine sapling",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -479,7 +525,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
-        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
@@ -549,6 +595,10 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         ROD => (0.62, 0.44, 0.26),
         FISH => (0.55, 0.62, 0.66),
         GRILLED => (0.50, 0.32, 0.18),
+        SAPLING => (0.24, 0.56, 0.16),
+        PINE_SAPLING => (0.14, 0.34, 0.26),
+        WHEAT => (0.84, 0.68, 0.30),
+        BREAD => (0.62, 0.40, 0.20),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

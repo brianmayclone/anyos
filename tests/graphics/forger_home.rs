@@ -29,6 +29,8 @@ mod land;
 mod math;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/plants.rs"]
+mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
 #[path = "../../apps/forger/src/sim.rs"]
@@ -84,7 +86,7 @@ fn lying(s: &Sim, id: u8) -> usize {
 #[test]
 fn states_belong_to_things_and_turn_around() {
     for id in 0..=255u8 {
-        assert!(!known(id) || (item(id) as usize) < BLOCK_COUNT);
+        assert!(!known(id) || !name(item(id)).is_empty());
         if let Some(s) = set(id) {
             assert_eq!(set_cell(s), id);
             assert_eq!((0..4).fold(id, |id, _| turned(id, 1)), id);

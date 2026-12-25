@@ -18,6 +18,7 @@ pub fn roasted(id: u8) -> Option<u8> {
     match id {
         FISH => Some(GRILLED),
         MEAT => Some(ROAST),
+        WHEAT => Some(BREAD),
         _ => None,
     }
 }

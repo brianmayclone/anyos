@@ -150,6 +150,9 @@ fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
 }
 
 pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: u8) {
+    if block::is_plant(id) || block::is_field(id) {
+        return super::crops::plant(out, cell, id);
+    }
     match item(id) {
         LADDER..=HAY | CAMPFIRE | LAB => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),

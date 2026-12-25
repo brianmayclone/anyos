@@ -405,7 +405,8 @@ fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
     let camp = block::logs(id).is_some();
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
-    let sense = special || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
+    let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
+    let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
     }
@@ -422,7 +423,7 @@ fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
         }
     }
     if let Some(sound) = &mut s.sound {
-        sound.near(if hand == block::ACID { crate::audio::sounds::FIZZ } else if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
+        sound.near(if farms { crate::audio::sounds::material(if hand == block::PICKAXE { block::DIRT } else { block::LEAVES }).touch } else if hand == block::ACID { crate::audio::sounds::FIZZ } else if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
     }
     true
 }

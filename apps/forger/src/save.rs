@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use anyos_std::env;
 use anyos_std::json::Value;
 
+use crate::plants::trees::Shoot;
 use crate::block;
 use crate::lab::{Stuff, Vessel};
 use crate::weather::Kind;
@@ -59,6 +60,8 @@ pub struct WorldSnapshot {
     pub favours: BTreeMap<Address, u16>,
     /// Flasks and what is in them.
     pub labs: BTreeMap<[i32; 3], Vessel>,
+    /// Trees on their way up.
+    pub shoots: Vec<Shoot>,
     pub goals: crate::goals::Goals,
     pub weather: Option<WeatherSnapshot>,
 }
@@ -107,6 +110,22 @@ fn animal(v: &Value) -> Option<Animal> {
     let led = v["led"].as_bool().unwrap_or(false).then_some(Tie::Hand(crate::net::server::HOST));
     let farm = Farm { kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
     Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, species.health()), farm })
+}
+
+fn shoot(v: &Value) -> Option<Shoot> {
+    let n = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+    let goal = n("goal").clamp(1, 12);
+    Some(Shoot { at: [n("x"), n("y"), n("z")], height: n("height").clamp(0, goal), goal, pine: v["pine"].as_bool()?, fast: false, wait: v["wait"].as_f64().unwrap_or(1.0).clamp(0.0, 60.0) as f32 })
+}
+
+fn set_shoot(s: &Shoot) -> Value {
+    let mut item = Value::new_object();
+    for (k, n) in ["x", "y", "z"].into_iter().zip(s.at).chain([("height", s.height), ("goal", s.goal)]) {
+        item.set(k, (n as i64).into());
+    }
+    item.set("pine", s.pine.into());
+    item.set("wait", (s.wait as f64).into());
+    item
 }
 
 fn flask(v: &Value) -> Option<([i32; 3], Vessel)> {
@@ -290,6 +309,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         helper: None,
         animals: Vec::new(),
         labs: BTreeMap::new(),
+        shoots: Vec::new(),
     }
 }
 
@@ -428,6 +448,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         guests,
         helper,
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
+        shoots: root["shoots"].as_array().into_iter().flatten().filter_map(shoot).take(256).collect(),
         animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
         goals: crate::goals::Goals {
             done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
@@ -546,6 +567,9 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     let mut labs = Value::new_array();
     snapshot.labs.iter().for_each(|(at, v)| labs.push(set_flask(*at, v)));
     root.set("labs", labs);
+    let mut shoots = Value::new_array();
+    snapshot.shoots.iter().for_each(|s| shoots.push(set_shoot(s)));
+    root.set("shoots", shoots);
 
     let mut favours = Value::new_array();
     for (&([x, y, z], house), &count) in &snapshot.favours {
