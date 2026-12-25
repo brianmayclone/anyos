@@ -316,6 +316,14 @@ pub fn deliver_linux_invalid_opcode(frame: &mut crate::arch::x86::idt::Interrupt
     deliver_linux_fault(frame, crate::ipc::signal::SIGILL, fault)
 }
 
+/// An address that is not canonical, or an instruction only for the kernel.
+/// The processor does not tell the address.
+#[cfg(target_arch = "x86_64")]
+pub fn deliver_linux_protection(frame: &mut crate::arch::x86::idt::InterruptFrame) -> bool {
+    let fault = LinuxFault { addr: 0, code: 0x80, trap: 13, error: frame.err_code }; // SI_KERNEL
+    deliver_linux_fault(frame, crate::ipc::signal::SIGSEGV, fault)
+}
+
 /// INT3. RIP is behind the instruction, where the handler returns to.
 #[cfg(target_arch = "x86_64")]
 pub fn deliver_linux_breakpoint(frame: &mut crate::arch::x86::idt::InterruptFrame) -> bool {
@@ -357,6 +365,11 @@ fn deliver_linux_fault(
     let mut regs = regs_of(frame);
     install_linux_signal(&mut regs, frame.rax, sig, action, blocked, blocked, Some(fault))
         && enter_handler(frame, &regs)
+}
+
+/// Translated programs run single steps as signals, too many for the log.
+fn mac_program() -> bool {
+    crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64
 }
 
 fn regs_of(frame: &crate::arch::x86::idt::InterruptFrame) -> super::super::SyscallRegs {
@@ -619,20 +632,22 @@ fn install_linux_signal(
     }
     crate::task::scheduler::current_signal_set_blocked(new_blocked);
 
-    crate::serial_verbose_println!(
-        "lxe linux signal: deliver abi=v4 tid={} sig={} handler={:#x} restorer={:#x} frame={:#x} result={:#x} saved_rip={:#x} saved_rsp={:#x} saved_rbp={:#x} si_pid={} si_status={}",
-        crate::task::scheduler::current_tid(),
-        sig,
-        handler,
-        restorer,
-        frame_base,
-        result,
-        regs.rip,
-        regs.rsp,
-        regs.rbp,
-        siginfo.pid,
-        siginfo.status
-    );
+    if !mac_program() {
+        crate::serial_verbose_println!(
+            "lxe linux signal: deliver abi=v4 tid={} sig={} handler={:#x} restorer={:#x} frame={:#x} result={:#x} saved_rip={:#x} saved_rsp={:#x} saved_rbp={:#x} si_pid={} si_status={}",
+            crate::task::scheduler::current_tid(),
+            sig,
+            handler,
+            restorer,
+            frame_base,
+            result,
+            regs.rip,
+            regs.rsp,
+            regs.rbp,
+            siginfo.pid,
+            siginfo.status
+        );
+    }
     if matches!(sig, 4 | 7 | 8 | 11) {
         if let Some((file, offset)) = crate::memory::vma::fault_location(regs.rip, &mut [0; 96]) {
             crate::serial_verbose_println!("lxe linux signal: at {} (file offset {:#x})", file, offset);
@@ -708,15 +723,17 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
     #[cfg(target_arch = "x86_64")]
     transfer_fpstate(frame_base + LINUX_FPSTATE_OFFSET, true, None);
 
-    crate::serial_verbose_println!(
-        "lxe linux rt_sigreturn: ok tid={} restore rax={:#x} rip={:#x} rsp={:#x} rbp={:#x} blocked={:#x}",
-        crate::task::scheduler::current_tid(),
-        regs.rax,
-        regs.rip,
-        regs.rsp,
-        regs.rbp,
-        old_blocked
-    );
+    if !mac_program() {
+        crate::serial_verbose_println!(
+            "lxe linux rt_sigreturn: ok tid={} restore rax={:#x} rip={:#x} rsp={:#x} rbp={:#x} blocked={:#x}",
+            crate::task::scheduler::current_tid(),
+            regs.rax,
+            regs.rip,
+            regs.rsp,
+            regs.rbp,
+            old_blocked
+        );
+    }
 
     regs.rax
 }

@@ -1752,6 +1752,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 if crate::syscall::windows::faults::deliver(frame, 13, 0) {
                     return;
                 }
+                if crate::syscall::handlers::deliver_linux_protection(frame) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: General Protection Fault err={:#x} RIP={:#018x} CS={:#x}",
                     frame.err_code,
