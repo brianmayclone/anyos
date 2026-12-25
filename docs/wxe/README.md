@@ -103,6 +103,11 @@ to the MSI, up to 16 MiB for the database itself. Files are written straight to
 their place and checked against a list of SHA-256 values on removal. An error
 restores the previous state.
 
+A file can already be there from another program. As on Windows, a newer
+version replaces an older one, and an equal or newer version stays. Such a
+file also stays when the package is removed. Two different files without a
+version stop the installation, because anyOS cannot tell which one is right.
+
 A 32-bit program that starts something from `System32` gets the file from
 `SysWOW64` when it exists there, as on Windows. That matters here because
 32-bit actions need the 32-bit `msiexec.exe`.
