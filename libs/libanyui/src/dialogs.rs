@@ -5,6 +5,9 @@
 
 mod browser;
 mod panel;
+#[path = "../../../system/compositor/finder/src/volumes.rs"]
+#[allow(dead_code)]
+mod volumes;
 pub(crate) mod layout;
 
 use crate::control::{ControlId, ControlKind, DockStyle};
@@ -94,7 +97,9 @@ static mut DIALOG_RECENT_PLACE_COUNT: usize = 0;
 const PLACE_CURRENT: usize = 0;
 const STATIC_PLACE_COUNT: usize = 7;
 const RECENT_PLACE_COUNT: usize = 4;
-const PLACE_COUNT: usize = STATIC_PLACE_COUNT + RECENT_PLACE_COUNT;
+const DRIVE_COUNT: usize = 8;
+const FIRST_DRIVE: usize = STATIC_PLACE_COUNT + RECENT_PLACE_COUNT;
+const PLACE_COUNT: usize = FIRST_DRIVE + DRIVE_COUNT;
 
 const PLACE_LABELS: [&str; STATIC_PLACE_COUNT] = [
     "Working folder",
@@ -388,8 +393,24 @@ fn push_current_dir_recent() {
     push_recent_place(path);
 }
 
+/// Drives, discs and network folders, as they were when the dialog opened.
+fn drives() -> &'static mut Vec<volumes::Volume> {
+    static mut DRIVES: Vec<volumes::Volume> = Vec::new();
+    unsafe { &mut *core::ptr::addr_of_mut!(DRIVES) }
+}
+
+fn load_drives() {
+    let mut list = volumes::discover_volumes();
+    // A longer path does not fit into the dialog.
+    list.retain(|drive| drive.mount_path.len() <= 256);
+    list.truncate(DRIVE_COUNT);
+    *drives() = list;
+}
+
 fn place_path(index: usize) -> &'static [u8] {
-    if index < STATIC_PLACE_COUNT {
+    if index >= FIRST_DRIVE {
+        drives().get(index - FIRST_DRIVE).map_or(&[], |drive| drive.mount_path.as_bytes())
+    } else if index < STATIC_PLACE_COUNT {
         if index == PLACE_CURRENT {
             unsafe { &DIALOG_INITIAL_DIR[..DIALOG_INITIAL_DIR_LEN] }
         } else {
@@ -1058,12 +1079,15 @@ fn build_places(window: ControlId, width: u32) {
     ];
     let mut ids = [0; PLACE_COUNT];
     let mut recent_heading = false;
-    for (index, id) in ids.iter_mut().enumerate() {
+    let order = (0..STATIC_PLACE_COUNT).chain(FIRST_DRIVE..PLACE_COUNT).chain(STATIC_PLACE_COUNT..FIRST_DRIVE);
+    for index in order {
         let path = place_path(index);
-        let recent = index >= STATIC_PLACE_COUNT;
-        if path.is_empty() || (0..index).any(|i| place_path(i) == path) {
+        let drive = index.checked_sub(FIRST_DRIVE).and_then(|i| drives().get(i));
+        let recent = index >= STATIC_PLACE_COUNT && drive.is_none();
+        if path.is_empty() || (0..PLACE_COUNT).any(|i| ids[i] != 0 && place_path(i) == path) {
             continue;
         }
+        let id = &mut ids[index];
         if index == 0 || (recent && !recent_heading) {
             let title: &[u8] = if recent { tr("Recent") } else { tr("Locations") };
             let heading = child(list, ControlKind::Label, DockStyle::Top, 24, title);
@@ -1073,7 +1097,9 @@ fn build_places(window: ControlId, width: u32) {
             crate::anyui_set_font_size(heading, 12);
             recent_heading = recent;
         }
-        let label = if recent {
+        let label = if let Some(drive) = drive {
+            drive.name.as_bytes()
+        } else if recent {
             path.rsplit(|&c| c == b'/')
                 .find(|s| !s.is_empty())
                 .unwrap_or(path)
@@ -1097,7 +1123,15 @@ fn build_places(window: ControlId, width: u32) {
                 ControlKind::LinkLabel,
             ) {
                 link.icon = symbol(
-                    icons.get(index).copied().unwrap_or("history"),
+                    match drive {
+                        // The same symbols as in the sidebar of Finder.
+                        Some(drive) if drive.network => "network",
+                        Some(drive) if drive.transport == 4 => "device-sd-card",
+                        Some(drive) if drive.transport == 3 => "device-usb",
+                        Some(drive) if drive.fs_type.eq_ignore_ascii_case("iso9660") => "disc",
+                        Some(_) => "server",
+                        None => icons.get(index).copied().unwrap_or("history"),
+                    },
                     tc.accent,
                     18,
                 );
@@ -1192,6 +1226,7 @@ fn run_file_dialog(
     init_dialog_dir();
     let default_name = begin_in_folder(default_name);
     load_recent_places();
+    load_drives();
     unsafe {
         DIALOG_RESULT_LEN = 0;
         DIALOG_DISMISSED = false;

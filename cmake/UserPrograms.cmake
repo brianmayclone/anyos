@@ -864,6 +864,7 @@ add_gpu_driver(virgl ${CMAKE_SOURCE_DIR}/drivers/gpu/virgl)
 # Its search uses the regular expressions of libjs
 file(GLOB_RECURSE _REGEX_RS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp/*.rs")
 add_shared_lib(libanyui ${CMAKE_SOURCE_DIR}/libs/libanyui ${_TITLE_ACTIONS} ${_REGEX_RS}
+  ${CMAKE_SOURCE_DIR}/system/compositor/finder/src/volumes.rs
   ${CMAKE_SOURCE_DIR}/libs/libregex/src/lib.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/regexp.rs
   ${CMAKE_SOURCE_DIR}/libs/libjs/src/text.rs ${CMAKE_SOURCE_DIR}/libs/libjs/src/units.rs)
 add_shared_lib(libfont ${CMAKE_SOURCE_DIR}/libs/libfont)
