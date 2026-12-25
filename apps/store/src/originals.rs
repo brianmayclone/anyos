@@ -227,4 +227,9 @@ fn vendor_icons_are_complete() {
         assert!(url.bytes().all(|b| b.is_ascii_graphic()), "{id}");
     }
     assert!(ids.len() >= 20);
+    // Every macOS program on offer has one.
+    let offers = include_str!("../../../libs/libmxecore/catalog.tsv");
+    for id in offers.lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split('\t').next()) {
+        assert!(vendor(&format!("mac/{id}")).is_some(), "{id}");
+    }
 }

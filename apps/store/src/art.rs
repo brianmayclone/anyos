@@ -169,11 +169,11 @@ impl Artwork {
             return icon;
         }
         let known = match (&pkg.linux, &pkg.mac) {
-            (Some(entry), _) => Some(entry.id.as_str()),
-            (_, Some(mac)) => Some(crate::mac::picture(mac)),
+            (Some(entry), _) => Some(entry.id.clone()),
+            (_, Some(mac)) => crate::mac::icon(mac),
             _ => None,
         };
-        if let Some(id) = known {
+        if let Some(id) = known.as_deref() {
             if self.originals.borrow().knows(id) {
                 if !self.originals.borrow_mut().show(id, icon, size) {
                     placeholder(&icon, size);

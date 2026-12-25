@@ -90,15 +90,8 @@ pub fn command(package: &PackageInfo, remove: bool) -> Option<String> {
     Some(format!("mxe get --progress {}", mac.offered?))
 }
 
-/// Debian has pictures of many of these programs too. They stand in until the
-/// program is installed and brings its own.
-pub fn picture(mac: &Mac) -> &'static str {
-    match mac.offered.unwrap_or("") {
-        "firefox" => "firefox-esr",
-        "libreoffice" => "libreoffice-writer",
-        "macvim" => "vim-gtk3",
-        "musescore" => "musescore3",
-        "transmission" => "transmission-gtk",
-        other => other,
-    }
+/// ID of the icon in `vendor-icons.tsv`, for the time before the program is
+/// installed and brings its own.
+pub fn icon(mac: &Mac) -> Option<String> {
+    Some(format!("mac/{}", mac.offered?))
 }

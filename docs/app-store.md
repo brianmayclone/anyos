@@ -288,6 +288,7 @@ It takes the first of these that exists:
 2. For Android apps, the icon in the catalog of their source.
 3. The icon in [vendor-icons.tsv](../apps/store/vendor-icons.tsv). Each line
    has an ID, the size, the SHA-256 and the address at the vendor.
+   The IDs of macOS programs begin with `mac/`.
 4. For Debian packages, the icon of Debian AppStream in 128 pixels, or in 64
    where Debian has no larger one.
 
