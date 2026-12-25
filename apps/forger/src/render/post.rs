@@ -2,7 +2,7 @@
 //! Only used on graphics cards, see `gpu_shaders.rs`.
 
 use super::gpu_shaders::*;
-use super::{compile_program, SunState};
+use super::{compile_program, focus::Ramp, SunState};
 use crate::settings::Smoothing;
 use core::cell::Cell;
 use libgl_client as gl;
@@ -107,6 +107,8 @@ struct Targets {
     air: Target,
     /// Two of a quarter and two of a sixteenth of the size, for blurring.
     bloom: [Target; 4],
+    /// The scene out of focus.
+    soft: Target,
     picture: Target,
     /// The mixed picture and the one before it, with smoothing by pictures.
     mixed: Option<[Target; 2]>,
@@ -122,6 +124,7 @@ impl Targets {
             rays: part(4, false),
             air: part(2, true),
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
+            soft: part(2, true),
             picture: part(1, false),
             mixed: mixes.then(|| [part(1, true), part(1, true)]),
         }
@@ -129,7 +132,7 @@ impl Targets {
 
     fn all(&self) -> impl Iterator<Item = &Target> {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.picture].into_iter().chain(self.mixed.iter().flatten())
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.soft, &self.picture].into_iter().chain(self.mixed.iter().flatten())
     }
 }
 
@@ -140,6 +143,7 @@ pub struct Post {
     rays: Pass,
     mist: Pass,
     beams: Pass,
+    focus: Pass,
     picture: Pass,
     smooth: Pass,
     gather: Pass,
@@ -160,6 +164,12 @@ pub struct Lens {
     pub right: [f32; 3],
     pub up: [f32; 3],
     pub forward: [f32; 3],
+}
+
+/// What is out of focus, `blur` in parts of the height of the picture.
+pub struct Depths {
+    pub ramps: [Ramp; 2],
+    pub blur: f32,
 }
 
 /// What is in the air of this picture.
@@ -206,6 +216,7 @@ impl Post {
             rays: Pass::new(FS_RAYS),
             mist: Pass::new(FS_MIST),
             beams: Pass::new(FS_BEAMS),
+            focus: Pass::new(FS_FOCUS),
             picture: Pass::new(FS_PICTURE),
             smooth: Pass::new(FS_SMOOTH),
             gather: Pass::new(FS_GATHER),
@@ -216,7 +227,7 @@ impl Post {
             copy: Pass::new(FS_COPY),
             targets: None,
         };
-        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.picture, &post.smooth, &post.gather, &post.sharp, &post.copy]
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.focus, &post.picture, &post.smooth, &post.gather, &post.sharp, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program));
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
@@ -273,7 +284,7 @@ impl Post {
 
     /// Finish the picture and leave it in the window. `traced` has what
     /// takes the place of the dark corners, and how wide the eyes are open.
-    pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, traced: Option<(u32, f32)>, quad: u32) {
+    pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, depths: &Depths, traced: Option<(u32, f32)>, quad: u32) {
         let Some(t) = &self.targets else { return };
         gl::disable(gl::GL_DEPTH_TEST);
         gl::disable(gl::GL_BLEND);
@@ -325,7 +336,22 @@ impl Post {
                 gl::uniform1f(p.at("uTime"), (haze.now % 262_144) as f32 / 262_144.0 * if haze.under { 2.0 } else { 4.0 });
             });
         }
+        let k = 1.0 / (FAR - NEAR);
+        let focus = |p: &Pass| {
+            for (name, r) in ["uFar", "uClose"].into_iter().zip(depths.ramps) {
+                gl::uniform3f(p.at(name), r.start, r.rate, r.most);
+            }
+        };
+        let blurs = depths.blur > 0.0;
+        if blurs {
+            self.focus.draw(&t.soft, &[("uScene", t.scene.color), ("uDepth", t.scene.depth)], |p| {
+                gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
+                gl::uniform2f(p.at("uReach"), depths.blur / lens.aspect, depths.blur);
+                focus(p);
+            });
+        }
         let inputs = [
+            ("uSoft", if blurs { t.soft.color } else { t.scene.color }),
             // Never read what nothing has been drawn into.
             ("uAir", if hazy { t.air.color } else { t.rays.color }),
             ("uDepth", t.scene.depth),
@@ -346,6 +372,10 @@ impl Post {
             gl::uniform1f(p.at("uSway"), if haze.under { 0.0025 } else { 0.0 });
             gl::uniform2f(p.at("uSenses"), if haze.mask { 1.0 } else { 0.0 }, haze.faint);
             gl::uniform1f(p.at("uHazy"), if hazy { 1.0 } else { 0.0 });
+            gl::uniform2f(p.at("uLens"), FAR * NEAR * k, FAR * k);
+            // From one point on only the soft picture counts.
+            gl::uniform1f(p.at("uBlur"), depths.blur * t.scene.height as f32 * 0.8);
+            focus(p);
             // Eyes adapt to the night, though not completely.
             gl::uniform1f(p.at("uExposure"), (1.7 - 0.95 * sun.brightness) * traced.map_or(1.0, |t| t.1));
         });

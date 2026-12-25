@@ -31,6 +31,24 @@ impl Smoothing {
     const KEYS: [&'static str; 3] = ["off", "fast", "pictures"];
 }
 
+/// How soft things look that are out of focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DepthBlur {
+    Off,
+    Light,
+    Strong,
+}
+
+impl DepthBlur {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Strong];
+    const KEYS: [&'static str; 3] = ["off", "light", "strong"];
+
+    /// In parts of the height of the picture.
+    pub fn blur(self) -> f32 {
+        [0.0, 0.0045, 0.0085][self as usize]
+    }
+}
+
 #[derive(Clone)]
 pub struct GameSettings {
     pub graphics_quality: GraphicsQuality,
@@ -40,6 +58,7 @@ pub struct GameSettings {
     /// Light that follows rays, where the card can.
     pub rays: bool,
     pub smoothing: Smoothing,
+    pub depth: DepthBlur,
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
@@ -71,6 +90,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/reflections", "auto"),
     default_bool("config/rays", false),
     default_string("config/smoothing", "fast"),
+    default_string("config/depth_blur", "light"),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
@@ -84,7 +104,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    7,
+    8,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -121,6 +141,10 @@ impl GameSettings {
                 let key = text("config/smoothing");
                 Smoothing::KEYS.iter().position(|k| *k == key.as_str()).map_or(Smoothing::Fast, |i| Smoothing::ALL[i])
             },
+            depth: {
+                let key = text("config/depth_blur");
+                DepthBlur::KEYS.iter().position(|k| *k == key.as_str()).map_or(DepthBlur::Light, |i| DepthBlur::ALL[i])
+            },
             rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,
@@ -155,6 +179,9 @@ impl GameSettings {
         }
         if self.smoothing != old.smoothing {
             let _ = schema().write_string("config/smoothing", Smoothing::KEYS[self.smoothing as usize]);
+        }
+        if self.depth != old.depth {
+            let _ = schema().write_string("config/depth_blur", DepthBlur::KEYS[self.depth as usize]);
         }
         if self.rays != old.rays {
             let _ = schema().write_bool("config/rays", self.rays);

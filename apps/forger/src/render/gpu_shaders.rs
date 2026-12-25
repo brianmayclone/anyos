@@ -147,7 +147,7 @@ void main() {
             // tear the rim into hard crumbs on steep slopes.
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
-            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1;
+            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
             float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09 + vWorld.y * 0.05)).r - 0.43) * 1.1 + bent * 0.22;
             edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
@@ -607,6 +607,61 @@ macro_rules! heat {
     };
 }
 
+/// How blurred something in the distance $z is, see focus.rs.
+macro_rules! blurred {
+    ($z:literal) => {
+        concat!("max(clamp((", $z, " - uFar.x) * uFar.y, 0.0, 1.0) * uFar.z, clamp((", $z, " - uClose.x) * uClose.y, 0.0, 1.0) * uClose.z)")
+    };
+}
+
+macro_rules! focus_tap {
+    ($x:literal, $y:literal) => {
+        concat!(
+            "    tap = vUv + vec2(", $x, ", ", $y, ") * reach;
+    z = uLens.z / (uLens.w - texture2D(uDepth, tap).r);
+    weight = ", blurred!("z"), ";
+    sum += vec4(min(texture2D(uScene, tap).rgb, vec3(12.0)), 1.0) * weight;
+"
+        )
+    };
+}
+
+/// The scene as an eye sees it that looks at something else. Only what is
+/// blurred itself spreads, so nothing close gets a glow around it.
+pub const FS_FOCUS: &str = concat!(
+    "varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uDepth;
+uniform vec4 uLens;
+uniform vec3 uFar;
+uniform vec3 uClose;
+uniform vec2 uReach;
+void main() {
+    float z = uLens.z / (uLens.w - texture2D(uDepth, vUv).r);
+    float weight = ", blurred!("z"), ";
+    // Something sharp gives its place to what is around it, the picture takes
+    // the sharp one there.
+    vec2 reach = uReach * (weight > 0.02 ? weight : 0.6);
+    vec4 sum = vec4(texture2D(uScene, vUv).rgb, 1.0) * (weight + 0.0001);
+    vec2 tap;
+",
+    focus_tap!("0.0", "0.35"),
+    focus_tap!("-0.45", "-0.05"),
+    focus_tap!("0.38", "-0.38"),
+    focus_tap!("0.1", "0.7"),
+    focus_tap!("-0.6", "0.45"),
+    focus_tap!("-0.45", "-0.6"),
+    focus_tap!("0.3", "-0.8"),
+    focus_tap!("0.85", "-0.15"),
+    focus_tap!("0.72", "0.6"),
+    focus_tap!("-0.25", "0.96"),
+    focus_tap!("-0.97", "0.1"),
+    focus_tap!("-0.05", "-0.62"),
+    "    gl_FragColor = vec4(sum.rgb / sum.a, 1.0);
+}
+"
+);
+
 /// Bring everything together and fit it into the range of the screen.
 pub const FS_PICTURE: &str = concat!(
     "varying vec2 vUv;
@@ -628,6 +683,11 @@ uniform float uClock;
 uniform float uSway;
 uniform float uHazy;
 uniform vec2 uSenses;
+uniform sampler2D uSoft;
+uniform vec2 uLens;
+uniform vec3 uFar;
+uniform vec3 uClose;
+uniform float uBlur;
 void main() {
     float behind = texture2D(uDepth, vUv).r;
     float bend = 0.0;
@@ -642,7 +702,9 @@ void main() {
     open += texture2D(uOcclusion, vUv + vec2(0.5, -1.5) * uTexel).r;
     open += texture2D(uOcclusion, vUv + vec2(1.5, 0.5) * uTexel).r;
     open += texture2D(uOcclusion, vUv + vec2(-0.5, 1.5) * uTexel).r;
-    vec3 color = texture2D(uScene, look).rgb * open * 0.25;
+    float distance = uLens.x / (uLens.y - behind);
+    float soft = clamp(", blurred!("distance"), " * uBlur, 0.0, 1.0);
+    vec3 color = mix(texture2D(uScene, look).rgb, texture2D(uSoft, look).rgb, soft) * open * 0.25;
     // Sixteen neighbours hide the pattern of the samples.
     vec4 air = texture2D(uAir, look + vec2(-1.0, -1.0) * uTexel) + texture2D(uAir, look + vec2(1.0, -1.0) * uTexel);
     air += texture2D(uAir, look + vec2(-1.0, 1.0) * uTexel) + texture2D(uAir, look + vec2(1.0, 1.0) * uTexel);

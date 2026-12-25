@@ -115,6 +115,8 @@ mod lamps;
 mod air;
 #[path = "render/traced.rs"]
 mod traced;
+#[path = "render/focus.rs"]
+pub mod focus;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;
@@ -141,6 +143,9 @@ pub struct Renderer {
     raytrace_enabled: bool,
     traced: traced::Traced,
     pub smoothing: crate::settings::Smoothing,
+    pub focus: focus::Focus,
+    /// How blurred things out of focus are, in parts of the height.
+    pub blur: f32,
     /// Present while a graphics card draws the high quality picture.
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
@@ -613,6 +618,8 @@ impl Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
             smoothing: crate::settings::Smoothing::Fast,
+            focus: Default::default(),
+            blur: 0.0,
             reader: rich.then_some(reader),
             post,
             for_driver,
@@ -1208,7 +1215,8 @@ impl Renderer {
                 now,
             };
             // Traced light knows its corners, and how dark it is.
-            post.end(&lens, &sun, &haze, traced.map(|eyes| (self.white, eyes)), self.sky_vbo);
+            let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
+            post.end(&lens, &sun, &haze, &depths, traced.map(|eyes| (self.white, eyes)), self.sky_vbo);
         }
     }
 
@@ -1350,6 +1358,7 @@ impl Renderer {
         self.set_reflections(old.raytrace_enabled);
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
+        self.blur = old.blur;
         self.phases.on = old.phases.on;
     }
 

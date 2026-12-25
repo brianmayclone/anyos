@@ -342,6 +342,12 @@ fn main() {
             s.settings.shadows_enabled = true;
             // --rays: with traced light, if the card can.
             s.settings.rays |= opts.split_whitespace().any(|arg| arg == "--rays");
+            // --depth=off, light or strong: what is out of focus.
+            for (name, depth) in ["off", "light", "strong"].into_iter().zip(settings::DepthBlur::ALL) {
+                if opts.split_whitespace().any(|arg| arg.strip_prefix("--depth=") == Some(name)) {
+                    s.settings.depth = depth;
+                }
+            }
             // --taa: edges from several pictures.
             if opts.split_whitespace().any(|arg| arg == "--taa") {
                 s.settings.smoothing = settings::Smoothing::Pictures;

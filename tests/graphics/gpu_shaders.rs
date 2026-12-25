@@ -183,6 +183,7 @@ fn rich_programs_translate_and_fit_one_submission() {
         ("mist", rich::VS_SCREEN, rich::FS_MIST),
         ("beams", rich::VS_SCREEN, rich::FS_BEAMS),
         ("picture", rich::VS_SCREEN, rich::FS_PICTURE),
+        ("focus", rich::VS_SCREEN, rich::FS_FOCUS),
         ("smooth", rich::VS_SCREEN, rich::FS_SMOOTH),
         ("gather", rich::VS_SCREEN, rich::FS_GATHER),
         ("sharp", rich::VS_SCREEN, rich::FS_SHARP),

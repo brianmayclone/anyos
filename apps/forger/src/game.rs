@@ -442,6 +442,9 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.movers.eye = [ex, ey, ez];
     show_movers(s, now);
     show_weather(s, [ex, ey, ez], now);
+    // From outside the own vehicle is what one looks at, not a wall ahead.
+    let seen = ray_hit.as_ref().filter(|_| !s.outside).map(|hit| crate::math::length(crate::math::sub([hit.x, hit.y, hit.z].map(|v| v as f32 + 0.5), [ex, ey, ez])));
+    s.renderer.focus.look(seen, now);
     let tremble = s.shake * s.shake * 0.035;
     s.renderer.yaw = s.player.yaw + tremble * gl::sin(now as f32 * 0.071 % 6.283);
     s.renderer.pitch = s.player.pitch + tremble * gl::sin(now as f32 * 0.093 % 6.283);
