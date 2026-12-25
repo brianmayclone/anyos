@@ -110,6 +110,10 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_mesh.h");
     println!("cargo:rerun-if-changed=d2d_brush.h");
     println!("cargo:rerun-if-changed=d2d_path.h");
+    println!("cargo:rerun-if-changed=d2d_blend.h");
+    println!("cargo:rerun-if-changed=d2d_stroke.h");
+    println!("cargo:rerun-if-changed=d2d_blur.h");
+    println!("cargo:rerun-if-changed=d2d_layer.h");
     println!("cargo:rerun-if-changed=d2d_geometry.h");
     println!("cargo:rerun-if-changed=wic_stream.h");
     println!("cargo:rerun-if-changed=d2d_state.h");

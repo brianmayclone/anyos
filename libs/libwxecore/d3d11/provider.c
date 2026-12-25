@@ -31,12 +31,11 @@ CreateDevice *real_provider(void) {
     else __atomic_store_n(&missing, 1, __ATOMIC_RELAXED);
     return found;
 }
-// Programs that are content with level 9_1 keep the small built-in device. It
-// starts at once and needs neither shaders nor a second copy of each frame.
+// The list is in order of preference, and a device has the first level that is
+// supported. Only a program that asks for 9_1 before all others gets the small
+// built-in device, which needs neither shaders nor a second copy of each frame.
 int real_wanted(const unsigned *levels, unsigned count) {
-    for (unsigned i = 0; levels && i < count; ++i)
-        if (levels[i] == 0x9100) return 0;
-    return 1;
+    return !levels || !count || levels[0] != 0x9100;
 }
 // The ID3D11Device behind an interface of a device of another library.
 Object *real_device(void *object) {

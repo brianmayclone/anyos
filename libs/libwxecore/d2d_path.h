@@ -5,7 +5,8 @@
 typedef struct { Point a, b; unsigned short fill, stroke; unsigned mark; } PathEdge;
 // First edge of a figure, and the final edge back to its start: either part of
 // the outline (CLOSED) or present only to fill an open figure (IMPLIED).
-enum { EDGE_FIRST = 1, EDGE_CLOSED = 2, EDGE_IMPLIED = 4 };
+// ROUND asks for a round join at the start of the edge.
+enum { EDGE_FIRST = 1, EDGE_CLOSED = 2, EDGE_IMPLIED = 4, EDGE_ROUND = 8 };
 enum { SHAPE_PATH, SHAPE_BOX, SHAPE_ROUND, SHAPE_ELLIPSE, SHAPE_GROUP, SHAPE_TRANSFORMED, SHAPES };
 typedef struct {
     Object base;
@@ -114,7 +115,7 @@ static void path_edge(Path *p, Point end, unsigned stroke) {
         p->capacity = cap;
         p->edges = next;
     }
-    p->edges[p->count++] = (PathEdge){p->current,end,!p->hollow,stroke && !(p->flags & 1),p->first ? EDGE_FIRST : 0};
+    p->edges[p->count++] = (PathEdge){p->current,end,!p->hollow,stroke && !(p->flags & 1),(p->first ? EDGE_FIRST : 0) | (p->flags & 2 ? EDGE_ROUND : 0)};
     p->first = 0;
     p->current = end;
 }
@@ -264,19 +265,6 @@ static Hr path_bounds(Path *p, const Matrix *matrix, Box *out) {
     return 0;
 }
 static Matrix path_matrix(const Matrix *m) { return m ? *m : identity; }
-// A round pen reaches half its width in every direction before the transform.
-static Hr path_widened_bounds(Path *p, float width, void *style, const Matrix *matrix, float tolerance, Box *out) {
-    (void)tolerance;
-    if (style) return UNSUPPORTED;
-    if (!(width >= 0) || !__builtin_isfinite(width)) return BAD_ARG;
-    Hr hr = path_bounds(p,matrix,out);
-    if (hr) return hr;
-    Matrix m = path_matrix(matrix);
-    float x = width*.5f*(float)sqrt((double)m.a*m.a+(double)m.c*m.c);
-    float y = width*.5f*(float)sqrt((double)m.b*m.b+(double)m.d*m.d);
-    *out = (Box){out->l-x,out->t-y,out->r+x,out->b+y};
-    return 0;
-}
 static Hr path_hit(Path *p, Point *at, const Matrix *matrix, int *out) {
     if (!out) return POINTER;
     *out = 0;
@@ -300,19 +288,6 @@ static Hr path_fill_contains(Path *p, Point at, const Matrix *matrix, float tole
             winding += e.a.y < e.b.y ? 1 : -1;
     }
     *out = p->winding ? winding != 0 : winding & 1;
-    return 0;
-}
-static Hr path_stroke_contains(Path *p, Point at, float width, void *style, const Matrix *matrix,
-                               float tolerance, int *out) {
-    (void)tolerance;
-    if (style) return UNSUPPORTED;
-    if (!(width >= 0) || !__builtin_isfinite(width)) return BAD_ARG;
-    Hr hr = path_hit(p,&at,matrix,out);
-    if (hr) return hr;
-    for (unsigned i = 0; i < p->count && !*out; ++i) {
-        PathEdge e = p->edges[i];
-        *out = e.stroke && on_line((Box){e.a.x,e.a.y,e.b.x,e.b.y},at,width*.5f);
-    }
     return 0;
 }
 static double path_edge_length(PathEdge e, Matrix m, Point *a, Point *b) {
@@ -380,6 +355,7 @@ static Hr path_simplify(Path *p, unsigned option, const Matrix *matrix, float to
 }
 #undef SIMPLE
 static Hr path_stream(Path *p, Object *sink) { return path_simplify(p,0,NULL,0,sink); }
+#include "d2d_stroke.h"
 #include "d2d_geometry.h"
 static const void *const path_sink_methods[] = {
     path_query, retain, path_release, path_mode, path_flags, path_begin, path_lines,
@@ -392,54 +368,54 @@ static int path_valid(Target *t, Path *p, Brush *b) {
     if (path_status(p)) { fail(t,path_status(p)); return 0; }
     return 1;
 }
-static void draw_geometry(Target *t, Path *p, Brush *b, float width, void *style) {
-    LOCK(t->base.owner);
-    if (!path_valid(t,p,b)) return;
-    for (unsigned i = 0; i < p->count && !t->error; ++i) {
-        PathEdge edge = p->edges[i];
-        if (edge.stroke) line(t,edge.a,edge.b,b,width,style);
-    }
+// Target pixels of path coordinates.
+static Matrix device_matrix(Target *t) {
+    Matrix m = t->matrix;
+    Point dpi = drawing_dpi(t);
+    float x = dpi.x/96, y = dpi.y/96;
+    return (Matrix){m.a*x,m.b*y,m.c*x,m.d*y,m.x*x,m.y*y};
 }
 // Each edge contributes a signed crossing at its first covered sample on
 // the scanline. A prefix sum resolves both winding and even-odd fill rules.
-static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
-    LOCK(t->base.owner);
-    if (!path_valid(t,p,brush)) return;
-    // Direct2D takes an opacity brush only together with a bitmap brush.
-    if (opacity && (!valid_brush(t,opacity) || !bitmap_brush(brush))) {
-        fail(t,valid_brush(t,opacity) ? 0x88990023 : WRONG_DOMAIN); // D2DERR_INCOMPATIBLE_BRUSH_TYPES
-        return;
+static void fill_edges(Target *t, const Path *p, Matrix m, Brush *brush, Brush *opacity) {
+    typedef struct { Point a, b; } Edge;
+    if (!p->count) return;
+    Edge *edges = HeapAlloc(GetProcessHeap(),0,p->count*sizeof *edges);
+    if (!edges) { fail(t,NO_MEMORY); return; }
+    unsigned n = 0;
+    Box box = {0};
+    float finite = 0;
+    for (unsigned i = 0; i < p->count; ++i) {
+        PathEdge e = p->edges[i];
+        Edge q = {transform(m,e.a.x,e.a.y),transform(m,e.b.x,e.b.y)};
+        finite += (q.a.x+q.a.y+q.b.x+q.b.y)*0;
+        if (!i) box = (Box){q.a.x,q.a.y,q.a.x,q.a.y};
+        box = (Box){lower(box.l,lower(q.a.x,q.b.x)),lower(box.t,lower(q.a.y,q.b.y)),
+                    upper(box.r,upper(q.a.x,q.b.x)),upper(box.b,upper(q.a.y,q.b.y))};
+        if (e.fill && q.a.y != q.b.y) edges[n++] = q;
     }
-    Box box;
-    Hr hr = path_bounds(p,NULL,&box);
-    if (hr) { fail(t,hr); return; }
-    Rect r = bounds(t,box);
-    if (r.r <= r.l || r.b <= r.t) return;
-    unsigned width = r.r - r.l, steps = t->aa ? 1 : 2;
+    Rect clip = t->clip[t->depth];
+    box = (Box){upper(box.l,clip.l),upper(box.t,clip.t),lower(box.r,clip.r),lower(box.b,clip.b)};
+    if (finite != 0) fail(t,BAD_NUMBER);
+    if (finite != 0 || !(box.r > box.l && box.b > box.t)) { HeapFree(GetProcessHeap(),0,edges); return; }
+    Rect r = {(int)box.l,(int)box.t,(int)box.r + (box.r > (int)box.r),(int)box.b + (box.b > (int)box.b)};
+    unsigned width = r.r - r.l, steps = t->aa ? 1 : 2, all = steps*steps;
     unsigned span = width * steps;
     int *cross = HeapAlloc(GetProcessHeap(),0,(span+width)*sizeof(int));
-    if (!cross) { fail(t,NO_MEMORY); return; }
-    Paint paint, veil = {0};
-    if (!paint_begin(t,brush,&paint)) { HeapFree(GetProcessHeap(),0,cross); return; }
-    if (opacity && !paint_begin(t,opacity,&veil)) {
-        paint_end(t,&paint);
-        HeapFree(GetProcessHeap(),0,cross);
-        return;
-    }
+    Paint paint = {0}, veil = {0};
+    if (!cross) fail(t,NO_MEMORY);
+    if (!cross || !paint_begin(t,brush,&paint) || (opacity && !paint_begin(t,opacity,&veil))) goto done;
     int *coverage = cross + span;
-    Point dpi = drawing_dpi(t);
     Pixel colors[5];
-    for (unsigned i = 1; i <= steps*steps && !paint.image; ++i)
-        colors[i] = pack(brush->color,brush->props.opacity*i/(steps*steps),0);
+    for (unsigned i = 1; i <= all && !paint.image; ++i)
+        colors[i] = pack(brush->color,brush->props.opacity*i/all,0);
     for (int y = r.t; y < r.b; ++y) {
         for (unsigned x = 0; x < width; ++x) coverage[x] = 0;
         for (unsigned j = 0; j < steps; ++j) {
             for (unsigned x = 0; x < span; ++x) cross[x] = 0;
             float sample = y + (j+.5f)/steps;
-            for (unsigned i = 0; i < p->count; ++i) {
-                PathEdge e = p->edges[i];
-                if (!e.fill) continue;
-                Point a = mesh_point(t->matrix,dpi,e.a), b = mesh_point(t->matrix,dpi,e.b);
+            for (unsigned i = 0; i < n; ++i) {
+                Point a = edges[i].a, b = edges[i].b;
                 if ((a.y > sample) == (b.y > sample)) continue;
                 double x = a.x + ((double)sample-a.y)*((double)b.x-a.x)/((double)b.y-a.y);
                 double first = (x-r.l)*steps-.5;
@@ -457,15 +433,67 @@ static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
         Pixel *row = t->pixels + y*t->pitch + r.l;
         for (unsigned x = 0; x < width; ++x)
             if (coverage[x]) {
-                float px = r.l + x + .5f, py = y + .5f, part = (float)coverage[x]/(steps*steps);
+                float px = r.l + x + .5f, py = y + .5f, part = (float)coverage[x]/all;
                 if (opacity) part *= (paint_at(&veil,px,py,1) >> 24) / 255.f;
-                row[x] = over(paint.image ? paint_at(&paint,px,py,part) : colors[coverage[x]],
-                              row[x],t->format.alpha == IGNORE_ALPHA);
+                row[x] = mix(t,paint.image || opacity ? paint_at(&paint,px,py,part) : colors[coverage[x]],
+                             row[x],(unsigned)(part*255+.5f));
             }
     }
+done:
     paint_end(t,&veil);
     paint_end(t,&paint);
-    HeapFree(GetProcessHeap(),0,cross);
+    if (cross) HeapFree(GetProcessHeap(),0,cross);
+    HeapFree(GetProcessHeap(),0,edges);
+}
+static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
+    LOCK(t->base.owner);
+    if (!path_valid(t,p,brush)) return;
+    // Direct2D takes an opacity brush only together with a bitmap brush.
+    if (opacity && (!valid_brush(t,opacity) || !bitmap_brush(brush))) {
+        fail(t,valid_brush(t,opacity) ? 0x88990023 : WRONG_DOMAIN); // D2DERR_INCOMPATIBLE_BRUSH_TYPES
+        return;
+    }
+    fill_edges(t,p,device_matrix(t),brush,opacity);
+}
+static void draw_geometry(Target *t, Path *p, Brush *b, float width, StrokeStyle *style) {
+    LOCK(t->base.owner);
+    if (!path_valid(t,p,b)) return;
+    Hr hr = stroke_check(t->base.owner,style);
+    if (hr) { fail(t,hr); return; }
+    // A fixed pen ignores the world transform, a hairline also the DPI.
+    unsigned kind = style ? style->desc.transform : STROKE_NORMAL;
+    Matrix device = device_matrix(t);
+    if (kind == STROKE_FIXED) width *= drawing_dpi(t).x/96;
+    if (kind == STROKE_HAIRLINE) width = 1;
+    Path wide;
+    hr = stroke_outline(p,width,style,kind ? &device : &identity,kind ? 1 : matrix_scale(device),&wide);
+    if (hr) fail(t,hr);
+    else fill_edges(t,&wide,kind ? identity : device,b,NULL);
+    stroke_free(&wide);
+}
+// The simple pixel tests of raster() cover solid pens with plain corners.
+static int stroke_plain(const StrokeStyle *s, enum Shape kind) {
+    const StrokeDesc *d = &s->desc.base;
+    if (d->dash || s->desc.transform) return 0;
+    if (kind == LINE) return d->start == CAP_FLAT && d->end == CAP_FLAT;
+    return kind != RECTANGLE || ((d->join == JOIN_MITER || d->join == JOIN_MITER_OR_BEVEL) && d->miter > 1.4143f);
+}
+static void draw_styled(Target *t, Rounded shape, Brush *b, float width, StrokeStyle *style, enum Shape kind) {
+    Path *p = NULL;
+    Hr hr;
+    if (kind == LINE) {
+        hr = path_create(t->base.owner,&p);
+        if (!hr) {
+            PathSink sink = {.path = p};
+            path_begin(&sink,(Point){shape.box.l,shape.box.t},1);
+            path_line(&sink,(Point){shape.box.r,shape.box.b});
+            path_end(&sink,0);
+            path_close(&sink);
+        }
+    } else hr = shape_rounded(t->base.owner,&shape,(void **)&p);
+    if (hr) { fail(t,hr); return; }
+    draw_geometry(t,p,b,width,style);
+    path_release(&p->base);
 }
 
 // A closed WXE path already holds immutable flattened edges. Reuse those
@@ -474,6 +502,7 @@ typedef struct {
     Object base;
     Device *device;
     Path *path;
+    StrokeStyle *style;
     float width;
     int stroke;
 } Realization;
@@ -492,6 +521,7 @@ static unsigned realization_release(Realization *r) {
     if (!refs) {
         release(&r->device->base);
         path_release(&r->path->base);
+        if (r->style) release(&r->style->base);
         release(&r->base.owner->base);
         HeapFree(GetProcessHeap(),0,r);
     }
@@ -501,12 +531,12 @@ static const void *const realization_methods[] = {
     realization_query, retain, realization_release, get_factory
 };
 static Hr realize_path(Target *t, Path *path, float tolerance, int stroke,
-                       float width, void *style, Realization **out) {
+                       float width, StrokeStyle *style, Realization **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!path_is(path) || !__builtin_isfinite(tolerance) ||
         tolerance <= 0 || !__builtin_isfinite(width) || width < 0) return BAD_ARG;
-    if (style) return UNSUPPORTED;
+    if (stroke_check(t->base.owner,style)) return stroke_check(t->base.owner,style);
     if (path->base.owner != t->base.owner) return WRONG_DOMAIN;
     LOCK(t->base.owner);
     if (path_status(path)) return path_status(path);
@@ -515,6 +545,8 @@ static Hr realize_path(Target *t, Path *path, float tolerance, int stroke,
     r->path = path;
     r->device = t->device;
     r->stroke = stroke;
+    r->style = style;
+    if (style) retain(&style->base);
     r->width = width;
     retain(&path->base);
     retain(&r->device->base);
@@ -525,13 +557,13 @@ static Hr realize_fill(Target *t, Path *path, float tolerance, Realization **out
     return realize_path(t,path,tolerance,0,0,NULL,out);
 }
 static Hr realize_stroke(Target *t, Path *path, float tolerance, float width,
-                         void *style, Realization **out) {
+                         StrokeStyle *style, Realization **out) {
     return realize_path(t,path,tolerance,1,width,style,out);
 }
 static void draw_realization(Target *t, Realization *r, Brush *brush) {
     LOCK(t->base.owner);
     if (!r || r->base.methods != realization_methods) { fail(t,BAD_ARG); return; }
     if (!shared_device(t->device,r->device)) { fail(t,WRONG_DOMAIN); return; }
-    if (r->stroke) draw_geometry(t,r->path,brush,r->width,NULL);
+    if (r->stroke) draw_geometry(t,r->path,brush,r->width,r->style);
     else fill_geometry(t,r->path,brush,NULL);
 }

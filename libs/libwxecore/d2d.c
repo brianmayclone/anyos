@@ -123,6 +123,7 @@ typedef struct {
     uint8_t xml[];
 } SvgDocument;
 typedef struct { Table methods; } WicObject;
+typedef struct Layer Layer;
 typedef struct Target {
     Object base;
     WicObject *wic, *wic_lock;
@@ -140,7 +141,8 @@ typedef struct Target {
     Format format;
     Point dpi;
     Matrix matrix;
-    unsigned depth, aa, text_aa, units;
+    unsigned depth, aa, text_aa, units, blend;
+    Layer *layers; // pushed and not yet popped, innermost first
     int drawing;
     Hr error;
     uint64_t tags[2], error_tags[2];
@@ -226,6 +228,7 @@ static Hr begin_wic(Target *t) {
 
 static void release_registry(Factory *);
 static void dw_cleanup(Object *o);
+static void layers_drop(Target *);
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
@@ -233,6 +236,7 @@ static unsigned release(Object *o) {
     Factory *f = o->owner;
     if (o->methods == window_methods || o->methods == dc_methods || o->methods == wic_methods ||
         o->methods == surface_methods || o->methods == compatible_methods || o->methods == context_methods) {
+        layers_drop((Target *)o);
         Object *params = ((Target *)o)->text_params;
         if (params) ((unsigned (*)(Object *))params->methods[2])(params);
     }
@@ -624,7 +628,8 @@ static void begin(Target *t) {
 static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
     LOCK(t->base.owner);
     if (!t->drawing) fail(t, WRONG_STATE);
-    if (end && t->depth) fail(t, UNBALANCED);
+    if ((end && t->depth) || t->layers) fail(t, UNBALANCED);
+    layers_drop(t);
     if (t->wic) {
         if (end) finish_wic(t);
     } else if (t->surface) {
@@ -790,20 +795,19 @@ static Rect bounds(Target *t, Box box) {
     if (r <= l || bottom <= top) return (Rect){0};
     return (Rect){(int)l, (int)top, (int)r + (r > (int)r), (int)bottom + (bottom > (int)bottom)};
 }
+// Applications pass the largest float for a clip without limits.
+static Rect clip_bounds(Target *t, Box b) {
+    const float far = 1e15f;
+    return bounds(t, (Box){lower(upper(b.l,-far),far), lower(upper(b.t,-far),far),
+                           lower(upper(b.r,-far),far), lower(upper(b.b,-far),far)});
+}
 static void push_clip(Target *t, const Box *rect, unsigned mode) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
     if (!rect || mode > 1 || t->depth == MAX_CLIPS) { fail(t, BAD_ARG); return; }
-    Rect r = bounds(t, *rect);
+    Rect r = clip_bounds(t, *rect);
     t->clip[++t->depth] = r;
 }
-static void pop_clip(Target *t) {
-    LOCK(t->base.owner);
-    if (!ready(t)) return;
-    if (!t->depth) fail(t, UNBALANCED);
-    else --t->depth;
-}
-
 static Pixel pack(Color c, float opacity, int ignore_alpha) {
     float a = ignore_alpha ? 255.f : 255.f * unit(c.a) * opacity;
     return ((unsigned)(a + .5f) << 24) | ((unsigned)(unit(c.r) * a + .5f) << 16) |
@@ -818,13 +822,14 @@ static Pixel over(Pixel src, Pixel dst, int ignore_alpha) {
         p |= (((dst >> shift & 255)*inv + 127)/255 + (src >> shift & 255)) << shift;
     return p;
 }
+#include "d2d_blend.h"
 // Hardware-only surfaces submit even small clears and report failure
 // through EndDraw. Default targets can fall back to a complete CPU fill.
 static void solid_fill(Target *t, Rect r, Pixel p) {
     if (r.l >= r.r || r.t >= r.b) return;
-    int eligible = (!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 &&
+    int eligible = !t->layers && (!t->wic || t->pitch == (int)t->size.w) && t->d3d_backend != 1 &&
                    (r.r - r.l) * (r.b - r.t) >= 16384;
-    if (t->require_gpu || eligible) {
+    if ((t->require_gpu && !t->layers) || eligible) {
         // Validate and transfer only the touched rows. Preserve the actual
         // surface stride, including padding. Split tall targets at the grid
         // byte limit and repaint the entire rectangle on software fallback.
@@ -881,7 +886,11 @@ static int on_line(Box line, Point p, float half) {
     float cross = (p.x-line.l)*y - (p.y-line.t)*x;
     return cross*cross <= half*half*length;
 }
-static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, void *style,
+typedef struct StrokeStyle StrokeStyle;
+static Hr stroke_check(const Factory *, const StrokeStyle *);
+static int stroke_plain(const StrokeStyle *, enum Shape);
+static void draw_styled(Target *, Rounded, Brush *, float, StrokeStyle *, enum Shape);
+static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, StrokeStyle *style,
                    enum Shape kind) {
     LOCK(t->base.owner);
     if (!ready(t)) return;
@@ -890,7 +899,11 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
         fail(t, WRONG_DOMAIN);
         return;
     }
-    if (style) { fail(t, UNSUPPORTED); return; }
+    if (style) {
+        Hr hr = stroke_check(t->base.owner, style);
+        if (hr) { fail(t, hr); return; }
+        if (!stroke_plain(style, kind)) { draw_styled(t, shape, b, width, style, kind); return; }
+    }
     if (width < 0 || !__builtin_isfinite(width)) { fail(t, BAD_ARG); return; }
     float half = stroke ? width*.5f : 0;
     Box box = shape.box;
@@ -902,11 +915,12 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     Point dpi = drawing_dpi(t);
     // A fully covered, opaque rectangle needs no sampling or blending.
     // Avoid changing edge coverage for scaled or fractional geometry.
-    if (!stroke && kind == RECTANGLE && !bitmap_brush(b) && unit(b->color.a) == 1 && b->props.opacity == 1 &&
+    if (!stroke && kind == RECTANGLE && !bitmap_brush(b) &&
+        (t->blend == BLEND_COPY || (!t->blend && unit(b->color.a) == 1 && b->props.opacity == 1)) &&
         dpi.x == 96 && dpi.y == 96 &&
         m.a == 1 && !m.b && !m.c && m.d == 1 && !m.x && !m.y &&
         box.l <= r.l && box.t <= r.t && box.r >= r.r && box.b >= r.b) {
-        solid_fill(t, r, pack(b->color, 1, 0));
+        solid_fill(t, r, pack(b->color, b->props.opacity, t->format.alpha == IGNORE_ALPHA));
         return;
     }
     // Convert physical sample positions to DIPs and then invert the full
@@ -931,22 +945,22 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
                 }
             }
             if (samples)
-                row[x] = over(paint.image ? paint_at(&paint, x + .5f, y + .5f, (float)samples/(steps*steps))
-                                          : source[samples], row[x], t->format.alpha == IGNORE_ALPHA);
+                row[x] = mix(t, paint.image ? paint_at(&paint, x + .5f, y + .5f, (float)samples/(steps*steps))
+                                            : source[samples], row[x], samples*255/(steps*steps));
         }
     }
     paint_end(t, &paint);
 }
-static void line(Target *t, Point a, Point b, Brush *p, float width, void *style) {
+static void line(Target *t, Point a, Point b, Brush *p, float width, StrokeStyle *style) {
     raster(t, (Rounded){{a.x,a.y,b.x,b.y},0,0}, p, 1, width, style, LINE);
 }
-static void rectangle(Target *t, const Box *r, Brush *p, float width, void *style) {
+static void rectangle(Target *t, const Box *r, Brush *p, float width, StrokeStyle *style) {
     if (r) raster(t, (Rounded){*r,0,0}, p, 1, width, style, RECTANGLE);
 }
 static void fill_rect(Target *t, const Box *r, Brush *p) {
     if (r) raster(t, (Rounded){*r,0,0}, p, 0, 0, NULL, RECTANGLE);
 }
-static void rounded(Target *t, const Rounded *r, Brush *p, float width, void *style) {
+static void rounded(Target *t, const Rounded *r, Brush *p, float width, StrokeStyle *style) {
     if (r) raster(t, *r, p, 1, width, style, ROUNDED);
 }
 static void fill_round(Target *t, const Rounded *r, Brush *p) {
@@ -956,7 +970,7 @@ static Rounded ellipse_rect(const Ellipse *e) {
     float x = e->center.x, y = e->center.y;
     return (Rounded){{x-e->x,y-e->y,x+e->x,y+e->y},e->x,e->y};
 }
-static void ellipse(Target *t, const Ellipse *e, Brush *p, float width, void *style) {
+static void ellipse(Target *t, const Ellipse *e, Brush *p, float width, StrokeStyle *style) {
     if (e) raster(t, ellipse_rect(e), p, 1, width, style, ELLIPSE);
 }
 static void fill_ellipse(Target *t, const Ellipse *e, Brush *p) {
@@ -995,11 +1009,9 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, void **out), s, a, b, c, out)
 #define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
-THREE(no_stroke, GS_STROKE)
 THREE(no_image_brush, GS_BRUSH_IMAGE)
 THREE(no_gradient, GS_GRADIENT)
 FOUR(no_stops, GS_GRADIENT)
-ONE(no_layer, GS_LAYER)
 COUNT_MISSING(no_command_list, GS_COMMAND_LIST, absent, (void *s, void **out), s, out)
 ONE(no_color_source, GS_COLOR_CONTEXT)
 THREE(no_color_space, GS_COLOR_CONTEXT)
@@ -1027,6 +1039,13 @@ static void unsupported_draw(Target *t) {
 #include "d2d_bitmap.h"
 #include "d2d_mesh.h"
 #include "d2d_path.h"
+#include "d2d_layer.h"
+static void pop_clip(Target *t) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (t->depth <= (t->layers ? t->layers->depth + 1 : 0)) fail(t, UNBALANCED);
+    else --t->depth;
+}
 #undef WIC_CALL
 static void text_params(Target *t, Object *p) {
     LOCK(t->base.owner);
@@ -1102,10 +1121,10 @@ static const void *const device_methods[] = {
 static const void *const factory_methods[] = {
     query, retain, release, reload, desktop_dpi,
     /* Geometry, strokes, state, WIC, HWND, DXGI, DC (5..16). */
-    shape_box, shape_rounded, shape_ellipse, shape_group, shape_transformed, path_create, MISSING(no_stroke, absent3), create_state,
+    shape_box, shape_rounded, shape_ellipse, shape_group, shape_transformed, path_create, stroke_create, create_state,
     create_wic, create_hwnd, create_surface, create_dc,
     /* ID2D1Factory1 (17..26). */
-    create_device, MISSING(no_stroke, absent3), path_create, create_state1, MISSING(no_gdi_metafile, absent1),
+    create_device, stroke_create1, path_create, create_state1, MISSING(no_gdi_metafile, absent1),
     register_stream, register_string, unregister_effect, effects, effect_properties,
     create_device // ID2D1Factory2::CreateDevice
 };
@@ -1177,14 +1196,14 @@ static Hr compatible(Target *t, const Point *logical, const Size *pixels,
     /* Resource creation (4..14). */ \
     bitmap_from_memory, bitmap_from_wic, shared_bitmap, create_bitmap_brush, create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
-    compatible, MISSING(no_layer, absent1), mesh_create, \
+    compatible, layer_create, mesh_create, \
     /* Drawing (15..29). */ \
     line, rectangle, fill_rect, rounded, fill_round, ellipse, fill_ellipse, \
     draw_geometry, fill_geometry, fill_mesh, unsupported_draw, \
     draw_bitmap, dw_draw_text, dw_draw_layout, dw_draw_run, \
     /* Drawing state (30..46). */ \
     set_matrix, get_matrix, set_aa, get_aa, set_text_aa, get_text_aa, text_params, get_text_params, \
-    set_tags, get_tags, unsupported_draw, unsupported_draw, flush, save_state, restore_state, \
+    set_tags, get_tags, layer_push, layer_pop, flush, save_state, restore_state, \
     push_clip, pop_clip, \
     /* Clear, BeginDraw, EndDraw, device metrics (47..56). */ \
     clear, begin, end_draw, get_format, set_dpi, get_dpi, get_size, get_pixels, maximum, supported
@@ -1319,6 +1338,7 @@ static void set_target(Target *t, Target *image) {
         return;
     }
     if (image == t->bound) return;
+    if (t->layers) { fail(t, UNBALANCED); layers_drop(t); }
     if (t->drawing) GFX_COUNT(GS_REBIND);
     if (t->drawing) { fail(t, WRONG_STATE); return; }
     if (image) retain(&image->base);
@@ -1353,11 +1373,6 @@ static void get_render_controls(Target *t, unsigned *out) {
     LOCK(t->base.owner);
     if (out) __builtin_memcpy(out, t->controls, sizeof t->controls);
 }
-static void set_primitive(Target *t, unsigned blend) {
-    LOCK(t->base.owner);
-    if (blend) { GFX_COUNT(GS_PRIMITIVE); fail(t, UNSUPPORTED); }
-}
-static unsigned get_default(Target *t) { (void)t; return 0; }
 static void set_units(Target *t, unsigned units) {
     LOCK(t->base.owner);
     if (units > 1) { fail(t, BAD_ARG); return; }
@@ -1384,9 +1399,9 @@ static const void *const context_methods[] = {
     local_image_bounds, world_image_bounds, no_effect,
     // Device, target and rendering state (73..81).
     context_device, set_target, get_target, set_render_controls, get_render_controls,
-    set_primitive, get_default, set_units, get_units,
+    set_primitive, get_primitive, set_units, get_units,
     // Draw and invalidation (82..91).
-    dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, unsupported_draw,
+    dw_context_run, context_draw_image, unsupported_draw, context_draw_bitmap, layer_push1,
     no_effect, no_effect, no_effect, no_effect, unsupported_draw,
     realize_fill, realize_stroke, draw_realization,
     // Context2: ink, gradient mesh and image sources (95..105).

@@ -394,6 +394,8 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     unsigned natural;
     Hr hr = dw_measure_layout(l, &metrics, &natural);
     if (hr) { fail(t, hr); return; }
+    // Subpixel coverage has no meaning for the other blend modes.
+    if (t->blend && t->text_aa == 1) { fail(t, WRONG_STATE); return; }
     Matrix m = t->matrix;
     float det = m.a*m.d - m.b*m.c;
     if (!det || !__builtin_isfinite(det)) return;
@@ -452,7 +454,7 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
                     if (alpha <= 1) continue;
                     if (aliased) alpha = alpha >= 128 ? 255 : 0;
                     Pixel src = paint_at(&paint, x + .5f, y + .5f, alpha/255.f);
-                    row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
+                    row[x] = mix(t, src, row[x], alpha);
                 }
             }
         }

@@ -162,7 +162,7 @@ static void shape_get_source(Shape *s, Path **out) { shape_get_sources(s, out, 1
 #define GEOMETRY_METHODS \
     path_query, retain, path_release, get_factory, path_bounds, path_widened_bounds, \
     path_stroke_contains, path_fill_contains, no_effect, path_simplify, no_effect, no_effect, \
-    no_effect, no_effect, path_length, path_point_at, no_effect
+    no_effect, no_effect, path_length, path_point_at, path_widen
 static const void *const path_methods[] = {
     GEOMETRY_METHODS, path_open, path_stream, path_segments, path_figures, no_effect
 };

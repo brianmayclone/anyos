@@ -138,8 +138,7 @@ static void fill_mesh(Target *t, Mesh *mesh, Brush *brush) {
             for (int x = r.l; x < r.r; ++x) {
                 Point q = {x + .5f,y + .5f};
                 if (mesh_inside(a,b,q) && mesh_inside(b,c,q) && mesh_inside(c,a,q))
-                    row[x] = over(paint.image ? paint_at(&paint,q.x,q.y,1) : color,row[x],
-                                  t->format.alpha == IGNORE_ALPHA);
+                    row[x] = mix(t,paint.image ? paint_at(&paint,q.x,q.y,1) : color,row[x],255);
             }
         }
     }

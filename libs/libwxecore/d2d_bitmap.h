@@ -192,8 +192,7 @@ static Pixel bitmap_composite(Pixel src, Pixel dst, unsigned mode, int opaque) {
 // Project the z=0 image plane through a row-vector 4x4 transform. Keep the
 // inverse homography so the sampled point is perspective-correct per pixel.
 typedef struct { float m[9]; } ImagePlane;
-static int project_plane(const float *m, float width, float height, Box *bounds,
-                         ImagePlane *inverse) {
+static int project_plane(const float *m, Box box, Box *bounds, ImagePlane *inverse) {
     float a=m[0], b=m[4], c=m[12], d=m[1], e=m[5], f=m[13];
     float g=m[3], h=m[7], i=m[15];
     float det = a*(e*i-f*h) - b*(d*i-f*g) + c*(d*h-e*g);
@@ -202,7 +201,7 @@ static int project_plane(const float *m, float width, float height, Box *bounds,
                              f*g-d*i, a*i-c*g, c*d-a*f,
                              d*h-e*g, b*g-a*h, a*e-b*d}};
     for (unsigned k = 0; k < 4; ++k) {
-        float x = k & 1 ? width : 0, y = k & 2 ? height : 0;
+        float x = k & 1 ? box.r : box.l, y = k & 2 ? box.b : box.t;
         float w = x*g + y*h + i;
         if (!(w > 0)) return 0;
         float u = (x*a + y*b + c) / w, v = (x*d + y*e + f) / w;
@@ -219,62 +218,175 @@ static int project_plane(const float *m, float width, float height, Box *bounds,
 }
 
 typedef struct {
-    Target *bitmap;
+    Target *bitmap;     // the source, unless it is flooded or in memory
+    Pixel *memory;      // pixels of an effect, owned
+    MappedRect map;     // valid between image_map and image_unmap
     Effect *matrix;
-    int flood, hard_border;
+    int flood, hard_border, projected, sliced, opaque;
     Pixel solid;
-    const float *atlas, *plane;
     unsigned linear;
-    Point crop;
+    Size size;
+    Point dpi, crop;    // the crop is the origin of the atlas rectangle
     float width, height;
-    Box output;
+    Box base, output;   // extent of the source, and after the projection
     ImagePlane inverse;
 } ResolvedImage;
 
+static Hr image_map(ResolvedImage *r) {
+    if (r->flood) return 0;
+    if (r->memory) {
+        r->map = (MappedRect){.pitch = (int)r->size.w * 4, .bits = (void *)r->memory};
+        return 0;
+    }
+    Target *image = r->bitmap;
+    if (!image) return UNBOUND;
+    Hr hr = image->d3d_backend ? wxe_d3d_read(image->surface, &r->map) :
+        SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &r->map, MAP_READ);
+    if (hr) return hr;
+    if (!r->map.bits || ((uintptr_t)r->map.bits & 3) || r->map.pitch < (int)image->size.w * 4 ||
+        (r->map.pitch & 3) || (uint64_t)r->map.pitch * image->size.h > INT32_MAX) {
+        end_mapping(image);
+        return BAD_FORMAT;
+    }
+    GFX_COUNT(GS_D2D_MAPPED);
+    return 0;
+}
+static Hr image_unmap(ResolvedImage *r) {
+    return r->flood || r->memory ? 0 : end_mapping(r->bitmap);
+}
+static void image_free(ResolvedImage *r) {
+    if (r->memory) HeapFree(GetProcessHeap(), 0, r->memory);
+    r->memory = NULL;
+}
+// The premultiplied color at a position in output coordinates of a mapped
+// image. Returns 0 outside of the image.
+static int image_at(const ResolvedImage *r, float u, float v, Pixel *out) {
+    if (r->projected) {
+        const float *p = r->inverse.m;
+        float w = p[6]*u + p[7]*v + p[8];
+        if (!__builtin_isfinite(w) || w == 0) return 0;
+        float x = (p[0]*u + p[1]*v + p[2]) / w;
+        v = (p[3]*u + p[4]*v + p[5]) / w;
+        u = x;
+    }
+    if (r->sliced && (u < 0 || v < 0 || u >= r->width || v >= r->height)) return 0;
+    Pixel p = r->solid;
+    if (!r->flood) {
+        Size size = r->size;
+        float sx = r->dpi.x / 96, sy = r->dpi.y / 96;
+        float x = (r->crop.x + u - r->base.l) * sx, y = (r->crop.y + v - r->base.t) * sy;
+        if (!(x >= 0 && x < size.w && y >= 0 && y < size.h)) return 0;
+        unsigned coverage = 256;
+        if (r->projected && r->linear) {
+            // Keep the interpolation footprint inside the selected atlas tile.
+            Box tile = {0, 0, (float)size.w, (float)size.h};
+            if (r->sliced) {
+                tile.l = upper(0, (r->crop.x - r->base.l) * sx);
+                tile.t = upper(0, (r->crop.y - r->base.t) * sy);
+                tile.r = lower(size.w, (r->crop.x - r->base.l + r->width) * sx);
+                tile.b = lower(size.h, (r->crop.y - r->base.t + r->height) * sy);
+            }
+            if (tile.r - tile.l >= 1 && tile.b - tile.t >= 1) {
+                if (!r->hard_border) {
+                    // The missing neighbor in a soft border is transparent black.
+                    float cx = unit(.5f + lower(x - tile.l, tile.r - x));
+                    float cy = unit(.5f + lower(y - tile.t, tile.b - y));
+                    coverage = (unsigned)(cx * cy * 256 + .5f);
+                }
+                x = lower(upper(x, tile.l + .5f), tile.r - .5f);
+                y = lower(upper(y, tile.t + .5f), tile.b - .5f);
+            }
+        }
+        p = bitmap_sample(&r->map, size, x, y, r->linear);
+        if (r->opaque) p |= 0xff000000;
+        if (coverage != 256) p = bitmap_lerp(0, p, coverage);
+    }
+    *out = r->matrix ? bitmap_color_matrix(p, r->matrix) : p;
+    return 1;
+}
+
+// Row vectors: the effect closer to the source acts first.
+static void plane_multiply(float *out, const float *a, const float *b) {
+    float m[16];
+    for (unsigned i = 0; i < 4; ++i)
+        for (unsigned j = 0; j < 4; ++j)
+            m[4*i + j] = a[4*i]*b[j] + a[4*i+1]*b[4+j] + a[4*i+2]*b[8+j] + a[4*i+3]*b[12+j];
+    __builtin_memcpy(out, m, sizeof m);
+}
+// Every geometric effect is a 4x4 transform with its own sampling options.
+static int effect_plane(const Effect *fx, float *m, unsigned *linear, int *hard) {
+    static const float unit_plane[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    const FxValue *v = fx->values;
+    if (!fx->type) return 0;
+    __builtin_memcpy(m, unit_plane, sizeof unit_plane);
+    if (fx->type == &builtin[FX_TRANSFORM]) __builtin_memcpy(m, v[2].v, sizeof unit_plane);
+    else if (fx->type == &builtin[FX_AFFINE]) {
+        const float *a = v[2].v;
+        m[0] = a[0]; m[1] = a[1]; m[4] = a[2]; m[5] = a[3]; m[12] = a[4]; m[13] = a[5];
+    } else if (fx->type == &builtin[FX_SCALE]) {
+        m[0] = v[0].v[0]; m[5] = v[0].v[1];
+        m[12] = v[1].v[0] * (1 - m[0]); m[13] = v[1].v[1] * (1 - m[5]);
+        ++v;
+    } else return 0;
+    *linear = v[fx->type == &builtin[FX_SCALE] ? 1 : 0].integer;
+    *hard = v[fx->type == &builtin[FX_SCALE] ? 2 : 1].integer == 1;
+    return 1;
+}
+enum { MAX_EFFECT_DEPTH = 8 }; // of blurs inside blurs, also in a cyclic graph
+static Hr resolve_blur(Target *, Effect *, int, unsigned, ResolvedImage *);
+
 // Bounds queries share the drawing path's effect coordinates. They may also
 // inspect a bitmap that is bound as a target, without entering BeginDraw.
+// A result for drawing must be released with image_free.
 static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned linear,
-                        int draw, ResolvedImage *result) {
+                        int draw, unsigned depth, ResolvedImage *result) {
     Effect *matrix = NULL;
-    int flood = 0, hard_border = 0;
-    Pixel solid = 0;
-    const float *atlas = NULL, *plane = NULL;
-    // Resolve only supported single-input stages under the factory lock.
-    // Visiting each stage once bounds traversal even for a cyclic graph.
+    const float *atlas = NULL;
+    float plane[16], next[16];
+    int projected = 0, hard_border = 0, found = 0, hard;
+    unsigned mode, stages = 0;
+    *result = (ResolvedImage){0};
+    // Resolve the supported single-input stages under the factory lock.
     while (image && image->base.methods == output_methods) {
         Effect *fx = image_effect((Surface *)image);
         if (!shared_device(fx->device, t->device)) { return WRONG_DOMAIN; }
+        if (++stages > 64) return UNSUPPORTED;
         if (!matrix && fx->type == &builtin[FX_MATRIX] && fx->values[1].integer == PREMULTIPLIED) {
             matrix = fx;
-        } else if (!plane && !atlas && fx->type == &builtin[FX_TRANSFORM]) {
-            plane = fx->values[2].v;
-            hard_border = fx->values[1].integer == 1;
-            linear = fx->values[0].integer;
+        } else if (!atlas && effect_plane(fx, next, &mode, &hard)) {
+            if (projected) plane_multiply(plane, next, plane);
+            else __builtin_memcpy(plane, next, sizeof plane);
+            projected = 1;
+            hard_border = hard;
+            linear = mode;
             GFX_COUNT(GS_EFFECT_TRANSFORM);
         } else if (!atlas && fx->type == &builtin[FX_ATLAS]) {
             atlas = fx->values[0].v;
             GFX_COUNT(GS_ATLAS_INPUT);
-        } else if (fx->type == &builtin[FX_FLOOD] && (atlas || (source && !plane))) {
+        } else if (depth < MAX_EFFECT_DEPTH && (fx->type == &builtin[FX_SHADOW] || fx->type == &builtin[FX_BLUR])) {
+            Hr hr = resolve_blur(t, fx, draw, depth, result);
+            if (hr) return hr;
+            found = 1;
+            break;
+        } else if (fx->type == &builtin[FX_FLOOD] && (atlas || (source && !projected))) {
             // A Flood has no input surface. Its infinite output is limited
             // by the atlas extent or an explicit source rectangle.
             const float *c = fx->values[0].v;
-            solid = pack((Color){c[0], c[1], c[2], c[3]}, 1, 0);
-            flood = 1;
+            result->solid = pack((Color){c[0], c[1], c[2], c[3]}, 1, 0);
+            result->flood = found = 1;
             GFX_COUNT(GS_EFFECT_FLOOD);
             break;
         } else {
             if (fx->type == &builtin[FX_FLOOD]) GFX_COUNT(GS_EFFECT_FLOOD);
             if (fx->type == &builtin[FX_TILE]) GFX_COUNT(GS_EFFECT_TILE);
-            if (fx->type == &builtin[FX_TRANSFORM]) GFX_COUNT(GS_EFFECT_TRANSFORM);
             if (!fx->type) GFX_COUNT(GS_EFFECT_CUSTOM);
-            GFX_COUNT(fx->type == &builtin[FX_MATRIX] ? GS_OTHER_MATRIX :
-                      fx->type == &builtin[FX_SCALE] ? GS_OTHER_SCALE : GS_OTHER_EFFECT);
+            GFX_COUNT(fx->type == &builtin[FX_MATRIX] ? GS_OTHER_MATRIX : GS_OTHER_EFFECT);
             GFX_COUNT(GS_D2D_UNSUPPORTED_DRAW);
             return UNSUPPORTED;
         }
         image = (Target *)fx->inputs[0];
     }
-    if (!flood) {
+    if (!found) {
         if (!image || image->base.methods != bitmap_methods || !shared_device(image->device, t->device)) {
             GFX_COUNT(image ? GS_BAD_BITMAP : GS_MISSING_BITMAP);
             if (image && image->base.methods == bitmap_methods) {
@@ -285,35 +397,41 @@ static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned li
         }
         if (draw && (image->options & 2)) { return 0x88990021; } // D2DERR_BITMAP_CANNOT_DRAW
         if (draw && image->surface == t->surface) { return 0x88990025; } // D2DERR_BITMAP_BOUND_AS_TARGET
+        result->bitmap = image;
+        result->size = image->size;
+        result->dpi = image->dpi;
+        result->opaque = image->format.alpha == IGNORE_ALPHA;
+        result->base = (Box){0, 0, image->size.w * 96.f / image->dpi.x, image->size.h * 96.f / image->dpi.y};
     }
-    if (draw && linear > 1) { GFX_COUNT(GS_FILTER); return UNSUPPORTED; }
-    float width = flood ? 0 : image->size.w * 96.f / image->dpi.x;
-    float height = flood ? 0 : image->size.h * 96.f / image->dpi.y;
-    Point crop = {0, 0};
+    result->matrix = matrix;
+    result->linear = linear;
+    result->hard_border = hard_border;
+    result->projected = projected;
+    result->sliced = atlas != NULL;
+    result->output = result->base;
+    Hr hr = 0;
+    if (draw && linear > 1) { GFX_COUNT(GS_FILTER); hr = UNSUPPORTED; }
     if (atlas) {
         // InputRect stores origin and extent, not the opposite corner.
-        crop = (Point){atlas[0], atlas[1]};
-        width = flood ? atlas[2] : lower(width - crop.x, atlas[2]);
-        height = flood ? atlas[3] : lower(height - crop.y, atlas[3]);
-        if (!__builtin_isfinite(crop.x + crop.y + width + height)) {
-            return BAD_NUMBER;
-        }
+        Box b = result->base;
+        result->crop = (Point){atlas[0], atlas[1]};
+        result->width = result->flood ? atlas[2] : lower(b.r - atlas[0], atlas[2]);
+        result->height = result->flood ? atlas[3] : lower(b.b - atlas[1], atlas[3]);
+        if (!__builtin_isfinite(atlas[0] + atlas[1] + result->width + result->height)) hr = BAD_NUMBER;
+        result->output = (Box){0, 0, result->width, result->height};
     }
-    Box output = {0, 0, width, height};
-    ImagePlane inverse = {0};
-    if (plane && !project_plane(plane, width, height, &output, &inverse)) {
-        return UNSUPPORTED;
-    }
-    *result = (ResolvedImage){image, matrix, flood, hard_border, solid, atlas, plane,
-                              linear, crop, width, height, output, inverse};
-    return 0;
+    if (!hr && projected && !project_plane(plane, result->output, &result->output, &result->inverse)) hr = UNSUPPORTED;
+    if (hr) image_free(result);
+    return hr;
 }
+
+#include "d2d_blur.h"
 
 static Hr local_image_bounds(Target *t, Target *image, Box *box) {
     if (!box || !image) return BAD_ARG;
     LOCK(t->base.owner);
     ResolvedImage info;
-    Hr hr = resolve_image(t, image, NULL, 0, 0, &info);
+    Hr hr = resolve_image(t, image, NULL, 0, 0, 0, &info);
     if (!hr) *box = info.output;
     return hr;
 }
@@ -322,7 +440,7 @@ static Hr world_image_bounds(Target *t, Target *image, Box *box) {
     if (!box || !image) return BAD_ARG;
     LOCK(t->base.owner);
     ResolvedImage info;
-    Hr hr = resolve_image(t, image, NULL, 0, 0, &info);
+    Hr hr = resolve_image(t, image, NULL, 0, 0, 0, &info);
     if (hr) return hr;
     Box src = info.output;
     for (unsigned i = 0; i < 4; ++i) {
@@ -339,36 +457,8 @@ static Hr world_image_bounds(Target *t, Target *image, Box *box) {
     return 0;
 }
 
-static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
-                          unsigned linear, const Box *source, const Point *offset, unsigned composite) {
-    LOCK(t->base.owner);
-    if (!ready(t)) return;
-    if (composite > 12) {
-        GFX_COUNT(GS_COMPOSITE_REJECT);
-        fail(t, UNSUPPORTED);
-        return;
-    }
-    ResolvedImage info;
-    Hr hr = resolve_image(t, image, source, linear, 1, &info);
-    if (hr) { fail(t, hr); return; }
-    image = info.bitmap;
-    linear = info.linear;
-    Effect *matrix = info.matrix;
-    int flood = info.flood, hard_border = info.hard_border;
-    Pixel solid = info.solid;
-    const float *atlas = info.atlas, *plane = info.plane;
-    Point crop = info.crop;
-    float width = info.width, height = info.height;
-    Box output = info.output;
-    ImagePlane inverse = info.inverse;
-    Box src = source ? *source : output;
-    Box dst = dest ? *dest : (Box){0, 0, src.r - src.l, src.b - src.t};
-    if (offset) {
-        dst.l += offset->x;
-        dst.r += offset->x;
-        dst.t += offset->y;
-        dst.b += offset->y;
-    }
+// Draw the source rectangle of a resolved image into the destination.
+static void draw_resolved(Target *t, ResolvedImage *info, Box src, Box dst, float opacity, unsigned composite) {
     if (!__builtin_isfinite(src.l + src.t + src.r + src.b + opacity) ||
         !__builtin_isfinite(dst.l + dst.t + dst.r + dst.b)) {
         fail(t, BAD_NUMBER);
@@ -388,79 +478,54 @@ static void render_bitmap(Target *t, Target *image, const Box *dest, float opaci
                     composite == 7 || composite == 10;
     if (unbounded) r = t->clip[t->depth];
     if (r.l >= r.r || r.t >= r.b) { GFX_COUNT(GS_CLIPPED_IMAGE); return; }
-    MappedRect map;
-    if (!flood) {
-        Hr result = image->d3d_backend ? wxe_d3d_read(image->surface, &map) :
-            SURFACE_FN(image->surface, 9, MappedRect *, unsigned)(image->surface, &map, MAP_READ);
-        if (result) { fail(t, result); return; }
-        if (!map.bits || ((uintptr_t)map.bits & 3) || map.pitch < (int)image->size.w * 4 ||
-            (map.pitch & 3) || (uint64_t)map.pitch * image->size.h > INT32_MAX) {
-            end_mapping(image);
-            fail(t, BAD_FORMAT);
-            return;
-        }
-        GFX_COUNT(GS_D2D_MAPPED);
-    }
-    if (matrix) GFX_COUNT(GS_MATRIX_DRAWN);
+    Hr hr = image_map(info);
+    if (hr) { fail(t, hr); return; }
+    if (info->matrix) GFX_COUNT(GS_MATRIX_DRAWN);
     int opaque = t->format.alpha == IGNORE_ALPHA;
     float sx = (src.r - src.l) / (dst.r - dst.l), sy = (src.b - src.t) / (dst.b - dst.t);
     unsigned weight = (unsigned)(unit(opacity) * 256 + .5f);
-    // Keep the interpolation footprint inside the selected atlas tile.
-    Box tile = {0};
-    if (plane && linear && !flood) {
-        tile.l = upper(0, crop.x * image->dpi.x / 96);
-        tile.t = upper(0, crop.y * image->dpi.y / 96);
-        tile.r = lower(image->size.w, (crop.x + width) * image->dpi.x / 96);
-        tile.b = lower(image->size.h, (crop.y + height) * image->dpi.y / 96);
-    }
+    Point dpi = drawing_dpi(t);
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y * t->pitch;
-        float v = (y + .5f) * 96 / drawing_dpi(t).y - m.y;
+        float v = (y + .5f) * 96 / dpi.y - m.y;
         for (int x = r.l; x < r.r; ++x) {
-            float u = (x + .5f) * 96 / drawing_dpi(t).x - m.x;
+            float u = (x + .5f) * 96 / dpi.x - m.x;
             float a = (m.d*u - m.c*v) / det, b = (m.a*v - m.b*u) / det;
-            float u_src = src.l + (a - dst.l) * sx;
-            float v_src = src.t + (b - dst.t) * sy;
-            if (plane) {
-                const float *p = inverse.m;
-                float w = p[6]*u_src + p[7]*v_src + p[8];
-                if (!__builtin_isfinite(w) || w == 0) {
-                    if (unbounded) row[x] = opaque ? 0xff000000 : 0;
-                    continue;
-                }
-                float u = (p[0]*u_src + p[1]*v_src + p[2]) / w;
-                v_src = (p[3]*u_src + p[4]*v_src + p[5]) / w;
-                u_src = u;
-            }
-            float ix = flood ? 0 : (crop.x + u_src) * image->dpi.x / 96;
-            float iy = flood ? 0 : (crop.y + v_src) * image->dpi.y / 96;
+            Pixel p;
             if (a < dst.l || a >= dst.r || b < dst.t || b >= dst.b ||
-                (atlas && (u_src < 0 || v_src < 0 || u_src >= width || v_src >= height)) ||
-                (!flood && !(ix >= 0 && ix < image->size.w && iy >= 0 && iy < image->size.h))) {
+                !image_at(info, src.l + (a - dst.l) * sx, src.t + (b - dst.t) * sy, &p)) {
                 if (unbounded) row[x] = opaque ? 0xff000000 : 0;
                 continue;
             }
-            unsigned coverage = 256;
-            if (plane && linear && !flood && tile.r - tile.l >= 1 && tile.b - tile.t >= 1) {
-                if (!hard_border) {
-                    // The missing neighbor in a soft border is transparent black.
-                    float cx = unit(.5f + lower(ix - tile.l, tile.r - ix));
-                    float cy = unit(.5f + lower(iy - tile.t, tile.b - iy));
-                    coverage = (unsigned)(cx * cy * 256 + .5f);
-                }
-                ix = lower(upper(ix, tile.l + .5f), tile.r - .5f);
-                iy = lower(upper(iy, tile.t + .5f), tile.b - .5f);
-            }
-            Pixel p = flood ? solid : bitmap_sample(&map, image->size, ix, iy, linear);
-            if (!flood && image->format.alpha == IGNORE_ALPHA) p |= 0xff000000;
-            if (coverage != 256) p = bitmap_lerp(0, p, coverage);
-            if (matrix) p = bitmap_color_matrix(p, matrix);
             if (weight != 256) p = bitmap_lerp(0, p, weight);
-            row[x] = bitmap_composite(p, row[x], composite, opaque);
+            // An explicit composite mode replaces the primitive blend.
+            row[x] = composite ? bitmap_composite(p, row[x], composite, opaque) : mix(t, p, row[x], 255);
         }
     }
-    Hr result = flood ? 0 : end_mapping(image);
-    if (result) fail(t, result);
+    hr = image_unmap(info);
+    if (hr) fail(t, hr);
+}
+
+static void render_bitmap(Target *t, Target *image, const Box *dest, float opacity,
+                          unsigned linear, const Box *source, const Point *offset, unsigned composite) {
+    LOCK(t->base.owner);
+    if (!ready(t)) return;
+    if (composite > 12) {
+        GFX_COUNT(GS_COMPOSITE_REJECT);
+        fail(t, UNSUPPORTED);
+        return;
+    }
+    ResolvedImage info;
+    Hr hr = resolve_image(t, image, source, linear, 1, 0, &info);
+    if (hr) { fail(t, hr); return; }
+    Box src = source ? *source : info.output;
+    // An offset moves the origin of the image, which is not its upper-left
+    // corner when a blur extends it. A selected part starts at the origin.
+    Point at = offset ? *offset : (Point){0, 0};
+    if (!source) at = (Point){at.x + src.l, at.y + src.t};
+    Box dst = dest ? *dest : (Box){at.x, at.y, at.x + src.r - src.l, at.y + src.b - src.t};
+    draw_resolved(t, &info, src, dst, opacity, composite);
+    image_free(&info);
 }
 
 static void draw_bitmap(Target *t, Target *image, const Box *dest, float opacity,

@@ -241,7 +241,8 @@ static int test_d2d_hardware(D2Object *device, D2Object *context, int gpu) {
 }
 
 static int test_d3d_format(D3Create create, unsigned driver, unsigned format) {
-    static const unsigned levels[] = {0xb000, 0xa000, 0x9100};
+    // The first level that exists decides. This one selects the built-in device.
+    static const unsigned levels[] = {0x9100, 0xa000, 0xb000};
     static const unsigned device_id[] = {0xdb6f6ddb,0x4e88ac77,0x9d815382,0x40f1bbf9};
     struct Mapped { void *data; unsigned pitch, depth; } view;
     unsigned desc[11];

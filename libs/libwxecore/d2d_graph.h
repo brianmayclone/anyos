@@ -5,7 +5,7 @@
 
 static const Guid properties_id = {0x483473d7,0xcd46,0x4f9d,{0x9d,0x3a,0x31,0x12,0xaa,0x80,0x15,0x9d}};
 static const Guid effect_id = {0x28211a43,0x7d89,0x476f,{0x81,0x81,0x2d,0x61,0x59,0xb2,0x20,0xad}};
-enum { FX_TRANSFORM, FX_ATLAS, FX_MATRIX, FX_FLOOD, FX_SCALE, FX_TILE, FX_BUILTINS };
+enum { FX_TRANSFORM, FX_ATLAS, FX_MATRIX, FX_FLOOD, FX_SCALE, FX_TILE, FX_AFFINE, FX_BLUR, FX_SHADOW, FX_BUILTINS };
 typedef union { unsigned integer; float v[20]; uint8_t bytes[80]; } FxValue;
 typedef struct { XmlSlice name; unsigned type; FxValue value; } FxDefault;
 typedef struct {
@@ -53,6 +53,27 @@ static const FxClass builtin[FX_BUILTINS] = {
     [FX_TILE] = {
         {0xb0784138,0x3b76,0x4bc5,{0xb1,0x3b,15,0xa2,0xad,2,0x65,0x9f}},
         FX_STR("Tile"), 1, 1, {{FX_STR("Rect"),8,FX_INFINITE}}
+    },
+    [FX_AFFINE] = {
+        {0x6aa97485,0x6354,0x4cfc,{0x90,0x8c,0xe4,0xa7,0x4f,0x62,0xc9,0x6c}},
+        FX_STR("2D Affine Transform"), 1, 4, {
+            {FX_STR("InterpolationMode"),11,{1}}, {FX_STR("BorderMode"),11,{0}},
+            {FX_STR("TransformMatrix"),14,{.v={1,0,0,1}}}, {FX_STR("Sharpness"),5,{0}}
+        }
+    },
+    [FX_BLUR] = {
+        {0x1feb6d69,0x2fe6,0x4ac9,{0x8c,0x58,0x1d,0x7f,0x93,0xe7,0xa6,0xa5}},
+        FX_STR("Gaussian Blur"), 1, 3, {
+            {FX_STR("StandardDeviation"),5,{.v={3}}}, {FX_STR("Optimization"),11,{1}},
+            {FX_STR("BorderMode"),11,{0}}
+        }
+    },
+    [FX_SHADOW] = {
+        {0xc67ea361,0x1863,0x4e69,{0x89,0xdb,0x69,0x5d,0x3e,0x9a,0x5b,0x6b}},
+        FX_STR("Shadow"), 1, 3, {
+            {FX_STR("BlurStandardDeviation"),5,{.v={3}}}, {FX_STR("Color"),8,{.v={0,0,0,1}}},
+            {FX_STR("Optimization"),11,{1}}
+        }
     }
 };
 #undef FX_INFINITE
