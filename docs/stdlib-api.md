@@ -1543,6 +1543,7 @@ Simple translation system based on JSON files stored in `/System/translations/{l
 | `date` | `fn date(time: &timezone::DateTime) -> String` | The day of a local time for people to read, "2026-12-24" or "24.12.2026". |
 | `date_time` | `fn date_time(time: &timezone::DateTime) -> String` | The day and the time of day, "24.12.2026 08:15". |
 | `lang` | `fn lang() -> &'static str` | Returns current language code (e.g. "en", "de"). Returns "en" if `init()` not called. |
+| `Changes::subscribe` | `fn subscribe() -> Changes` | For programs that run as long as the desktop, such as the Dock. `apply()` loads the texts after the user chose another language and returns true if texts on the screen need an update. Other programs use the new language from their next start on. |
 
 ### Example
 
