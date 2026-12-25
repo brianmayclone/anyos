@@ -1,6 +1,6 @@
 //! Cooperative x86 vCPU scheduler. Each CPU gets a hardware control block;
 //! only the selected CPU can modify the shared device model and RAM.
-use super::{apic::LocalApicState, msr::MsrState, VmError, VmInstance};
+use super::{apic::{LocalApicState, LOGICAL_DESTINATION}, msr::MsrState, VmError, VmInstance};
 use alloc::vec::Vec;
 use libavm::{AvmVcpu, AvmVm};
 
@@ -37,12 +37,12 @@ pub(super) fn create(vm: AvmVm, bsp: AvmVcpu, count: u32) -> Result<Vec<Processo
     Ok(processors)
 }
 
-fn destination(icr: u32, high: u32, from: u32, to: u32) -> bool {
+fn destination(icr: u32, high: u32, from: u32, to: &LocalApicState) -> bool {
     match (icr >> 18) & 3 {
-        1 => to == from,
+        1 => to.id == from,
         2 => true,
-        3 => to != from,
-        _ => (high >> 24) == to || (high >> 24) == 255,
+        3 => to.id != from,
+        _ => to.addressed((high >> 24) as u8, icr & LOGICAL_DESTINATION != 0),
     }
 }
 
@@ -93,19 +93,23 @@ pub(super) fn route_device(
 /// An interrupt message that a device wrote to `address`.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn message(vm: &mut VmInstance, address: u32, data: u32) {
-    let (target, vector) = ((address >> 12) & 255, data as u8);
+    let (target, logical, vector) = ((address >> 12) as u8, address & 4 != 0, data as u8);
     if address >> 20 != 0xfee || vector < 16 {
         return;
     }
     for (id, cpu) in vm.processors.iter_mut().enumerate() {
-        let id = id as u32;
-        if cpu.waiting_for_sipi || (target != id && target != 255) {
+        let lapic = if id as u32 == vm.vcpu_id {
+            &mut vm.apic.lapic
+        } else {
+            &mut cpu.lapic
+        };
+        if cpu.waiting_for_sipi || !lapic.addressed(target, logical) {
             continue;
         }
-        if id == vm.vcpu_id {
-            vm.apic.lapic.raise(vector);
-        } else {
-            cpu.lapic.raise(vector);
+        lapic.raise(vector);
+        // Lowest priority: exactly one of the processors gets it.
+        if (data >> 8) & 7 == 1 {
+            break;
         }
     }
 }
@@ -114,19 +118,24 @@ pub(super) fn message(vm: &mut VmInstance, address: u32, data: u32) {
 pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
     let mode = (icr >> 8) & 7;
     let vector = (icr & 255) as u8;
+    let high = vm.apic.lapic.icr_high;
     for (id, cpu) in vm.processors.iter_mut().enumerate() {
         let id = id as u32;
-        if !destination(icr, vm.apic.lapic.icr_high, vm.vcpu_id, id) {
+        let lapic = if id == vm.vcpu_id {
+            &mut vm.apic.lapic
+        } else {
+            &mut cpu.lapic
+        };
+        if !destination(icr, high, vm.vcpu_id, lapic) {
             continue;
         }
         match mode {
-            0 | 1 if vector >= 16 => {
-                let lapic = if id == vm.vcpu_id {
-                    &mut vm.apic.lapic
-                } else {
-                    &mut cpu.lapic
-                };
+            0 | 1 if vector >= 16 && !cpu.waiting_for_sipi => {
                 lapic.raise(vector);
+                // Lowest priority: exactly one of the processors gets it.
+                if mode == 1 {
+                    break;
+                }
             }
             5 if id != 0 && id != vm.vcpu_id && (icr & 0xc000) != 0x8000 => {
                 cpu.waiting_for_sipi = true;
@@ -243,10 +252,19 @@ fn ioapic_edges_follow_parked_and_active_cpus() {
 
 #[test]
 fn ipi_destinations() {
-    assert!(destination(0x0000_0600, 0x01000000, 0, 1));
-    assert!(!destination(0x0000_0600, 0x01000000, 0, 2));
-    assert!(destination(0x000c_0600, 0, 0, 1));
-    assert!(!destination(0x000c_0600, 0, 0, 0));
+    let cpu = |id, logical| LocalApicState::with_ids(id, logical);
+    assert!(destination(0x0000_0600, 0x01000000, 0, &cpu(1, 2)));
+    assert!(!destination(0x0000_0600, 0x01000000, 0, &cpu(2, 4)));
+    assert!(destination(0x000c_0600, 0, 0, &cpu(1, 2)));
+    assert!(!destination(0x000c_0600, 0, 0, &cpu(0, 1)));
+    // Windows names processors by a mask: 2 is the second one, not the third.
+    assert!(destination(0x0000_0830, 0x02000000, 0, &cpu(1, 2)));
+    assert!(!destination(0x0000_0830, 0x02000000, 0, &cpu(2, 4)));
+    assert!(!destination(0x0000_0830, 0x01000000, 0, &cpu(1, 2)));
+    for id in 0..3 {
+        assert_eq!(destination(0x0000_0830, 0x05000000, 1, &cpu(id, 1 << id)), id != 1);
+        assert!(destination(0x0000_0830, 0xff000000, 1, &cpu(id, 1 << id)));
+    }
 }
 
 /// Linux direct boot bypasses the firmware, so describe the virtual

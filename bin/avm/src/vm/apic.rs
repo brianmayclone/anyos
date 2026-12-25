@@ -27,6 +27,8 @@ const LAPIC_LVT_ERROR: u32 = 0x370;
 const LAPIC_TIMER_INITIAL_COUNT: u32 = 0x380;
 const LAPIC_TIMER_CURRENT_COUNT: u32 = 0x390;
 const LAPIC_TIMER_DIVIDE_CONFIG: u32 = 0x3e0;
+/// In the command register and in the entries of the I/O APIC.
+pub(super) const LOGICAL_DESTINATION: u32 = 1 << 11;
 const LAPIC_LVT_MASKED: u32 = 1 << 16;
 const LAPIC_LVT_TIMER_PERIODIC: u32 = 1 << 17;
 const LAPIC_TIMER_HZ: u64 = 100_000_000;
@@ -144,18 +146,7 @@ impl IoApicRedirectionEntry {
     }
 
     pub(super) fn targets(self, cpu: &LocalApicState) -> bool {
-        let dest = (self.high >> 24) as u8;
-        if dest == 0xff {
-            return true;
-        }
-        if self.low & (1 << 11) == 0 {
-            return cpu.id == dest as u32;
-        }
-        if cpu.flat_destinations {
-            cpu.logical_id & dest != 0
-        } else {
-            cpu.logical_id >> 4 == dest >> 4 && cpu.logical_id & dest & 0x0f != 0
-        }
+        cpu.addressed((self.high >> 24) as u8, self.low & LOGICAL_DESTINATION != 0)
     }
 
     // Level-triggered lines may remain asserted until the guest driver
@@ -299,6 +290,25 @@ fn lapic_write(state: &mut LocalApicState, reg: u32, value: u32) {
 }
 
 impl LocalApicState {
+    #[cfg(test)]
+    pub(super) fn with_ids(id: u32, logical_id: u8) -> Self {
+        Self { id, logical_id, ..Self::default() }
+    }
+
+    /// Whether a message to `dest` means this processor. Logical destinations
+    /// are bit masks, which systems prefer while there are few processors.
+    pub(super) fn addressed(&self, dest: u8, logical: bool) -> bool {
+        if dest == 0xff {
+            true
+        } else if !logical {
+            self.id == dest as u32
+        } else if self.flat_destinations {
+            self.logical_id & dest != 0
+        } else {
+            self.logical_id >> 4 == dest >> 4 && self.logical_id & dest & 0x0f != 0
+        }
+    }
+
     pub(super) fn raise(&mut self, vector: u8) {
         self.irr[(vector / 32) as usize] |= 1u32 << (vector % 32);
     }
