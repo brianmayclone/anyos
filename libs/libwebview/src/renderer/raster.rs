@@ -11,6 +11,7 @@ use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, P
 
 pub(super) mod border_image;
 pub(super) mod shadow;
+mod turned;
 mod spans;
 
 fn draw_ahem_string_buf(
@@ -554,6 +555,8 @@ pub(super) fn rasterize_draw_cmd(
 
     // One inverse map per sample, regardless of transform depth.
     let inverse = rotation.inverse();
+    // Quarter turns keep every pixel as it is. All others need smooth edges.
+    let slanted = rotation.cos.abs() > 0.0005 && rotation.sin.abs() > 0.0005;
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
         for row in 0..(y1-y0) {
             for col in 0..(x1-x0) {
@@ -561,12 +564,21 @@ pub(super) fn rasterize_draw_cmd(
                     (tile_x_start + x0 + col) as f32 + 0.5,
                     (tile_y_start + y0 + row) as f32 + 0.5,
                 );
+                let pixel = dest.wrapping_add(row as usize * pitch as usize + col as usize);
+                if slanted {
+                    let src = turned::sample(sx - cmd.src_x as f32, sy - cmd.src_y as f32, sw, sh, |x, y| {
+                        solid.unwrap_or_else(|| scratch[y as usize * sw as usize + x as usize])
+                    });
+                    if src >> 24 != 0 {
+                        *pixel = src_over(src, *pixel);
+                    }
+                    continue;
+                }
                 let src_x = floor_f32(sx).saturating_sub(cmd.src_x);
                 let src_y = floor_f32(sy).saturating_sub(cmd.src_y);
                 if src_x < 0 || src_y < 0 || src_x >= sw || src_y >= sh { continue; }
                 let src = solid.unwrap_or_else(|| scratch[src_y as usize * sw as usize + src_x as usize]);
                 if src >> 24 != 0 {
-                    let pixel = dest.add(row as usize * pitch as usize + col as usize);
                     *pixel = src_over(src, *pixel);
                 }
             }

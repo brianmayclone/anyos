@@ -193,12 +193,15 @@ fn narrow_window_clips_an_oblique_indicator_with_an_external_pivot() {
         let dy = y - 315.0;
         let u = cos * dx + sin * dy;
         let v = cos * dy - sin * dx;
-        let inside = (8.0..60.0).contains(&x)
-            && (260.0..282.0).contains(&y)
-            && (-2.0..2.0).contains(&u)
-            && (-192.0..0.0).contains(&v);
-        visible += usize::from(inside);
-        assert_eq!(color, if inside { 0x80733810 } else { 0 }, "pixel {x},{y}");
+        let window = (8.0..60.0).contains(&x) && (260.0..282.0).contains(&y);
+        // The edge is smooth across one pixel.
+        let depth = (2.0 - u.abs()).min(-v).min(v + 192.0);
+        visible += usize::from(window && depth > 0.0);
+        if !window || depth < -0.75 {
+            assert_eq!(color, 0, "pixel {x},{y}");
+        } else if depth > 0.75 {
+            assert_eq!(color, 0x80733810, "pixel {x},{y}");
+        }
     }
     assert!(visible > 100);
 }
