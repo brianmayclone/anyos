@@ -162,10 +162,10 @@ struct InlineFragment {
 // while the font registry is unchanged.  Sized for a whole document rather than
 // a single paragraph.  Must stay a power of two (used as a mask).
 const TEXT_MEASURE_CACHE_BUCKETS: usize = 8192;
-// Tolerance for greedy line breaking. Must stay small: every pixel of
-// allowed overflow is drawn past the line box (there is no later
-// reconciliation), so large values visibly overhang the container edge.
-const INLINE_WRAP_EPSILON_PX: i32 = 2;
+// Tolerance for greedy line breaking. The width of the text and that of the
+// box are both rounded to whole pixels, by up to half a pixel each. Anything
+// beyond that is drawn past the edge of the box.
+const INLINE_WRAP_EPSILON_PX: i32 = 1;
 
 struct TextMeasureCacheEntry {
     text: String,

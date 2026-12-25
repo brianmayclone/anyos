@@ -39,6 +39,8 @@ pub(crate) mod letter;
 pub(crate) mod markers;
 #[cfg(test)]
 mod generated_tests;
+#[cfg(test)]
+mod line_width_tests;
 mod columns;
 mod controls;
 pub mod rare;
@@ -3729,7 +3731,8 @@ fn min_content_width(
             return 0;
         }
         let extra = pseudo.letters.extra_width(node_id, st, images, viewport_w);
-        if st.white_space == crate::style::WhiteSpace::Nowrap {
+        // Preformatted lines end only at line feeds.
+        if matches!(st.white_space, crate::style::WhiteSpace::Nowrap | crate::style::WhiteSpace::Pre) {
             return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
         }
         // Find the longest word (non-breaking run).
@@ -3782,7 +3785,7 @@ fn min_content_width(
     let mut width = 0i32;
     let mut first = true;
     // Without line breaks, neighbours on a line count together.
-    let unbroken = st.white_space == crate::style::WhiteSpace::Nowrap
+    let unbroken = matches!(st.white_space, crate::style::WhiteSpace::Nowrap | crate::style::WhiteSpace::Pre)
         && !matches!(st.display, Display::Flex | Display::InlineFlex);
     let mut line = 0i32;
     width = width.max(markers::inside_width(dom, pseudo, node_id, st));
@@ -3914,8 +3917,14 @@ fn measure_abs_auto_width(
     // margins. Include them here so a shrink-to-fit group does not lose
     // that space a second time before its children are laid out.
     let (_, right, _, left) = resolve_margins(style, max_width);
-    content.max(pad_border).saturating_add(left).saturating_add(right)
-        .min(max_width).max(1)
+    let margins = left.saturating_add(right);
+    let wanted = content.max(pad_border).saturating_add(margins);
+    if wanted <= max_width {
+        return wanted.max(1);
+    }
+    // Never narrower than the longest word (CSS 2, section 10.3.7).
+    let least = measure_min_content(dom, styles, pseudo, node_id, images, viewport_w).saturating_add(margins);
+    max_width.max(least).min(wanted).max(1)
 }
 
 #[cfg(all(test, feature = "host"))]
