@@ -67,3 +67,25 @@ fn proxy_reads() {
     check("var v = Proxy.revocable({ a: 1 }, {}); String(v.proxy.a)", "1");
     check("var s = 0, p = new Proxy({ a: 2 }, { get(t, k) { return t[k] } }); for (var i = 0; i < 2000; i++) s += p.a; s", "4000");
 }
+
+#[test]
+fn proxies_of_functions_are_functions() {
+    let mut engine = libjs::JsEngine::new();
+    engine.eval(r#"
+        const plain = new Proxy(function (a, b) { return 'fn' + a + b + this; }, {});
+        const trap = new Proxy(() => 1, { apply(target, self, list) { return 'trap ' + self + list; } });
+        const failing = new Proxy(() => 'reached', { apply() { throw new RangeError('trap'); } });
+        class Base {} const Wrapped = new Proxy(Base, {});
+        const caught = run => { try { return run(); } catch (error) { return error.name; } };
+        console.log(typeof plain, typeof trap, typeof new Proxy({}, {}), typeof new Proxy(plain, {}));
+        console.log(plain.call('T', 1, 2), trap.apply('T', [3]), Function.prototype.call.call(trap, 'T', 3));
+        console.log(trap.bind('T', 3)(4), plain.bind('T', 1)(2), [1, 2].map(new Proxy(x => x * 2, {})).join());
+        console.log(Reflect.apply(function () { return arguments.length; }, null, { length: 2, 0: 1 }), caught(() => Reflect.apply(plain, null)));
+        console.log(caught(() => failing()), new Base() instanceof Wrapped, new Wrapped() instanceof Base);
+        console.log([3, 1, 2].sort(new Proxy((a, b) => a - b, {})).join(), 'ab'.replace('b', new Proxy(m => m + m, {})));
+        const { proxy, revoke } = Proxy.revocable(() => 1, {}); proxy(); revoke(); console.log(caught(() => proxy()));
+        let depth = 0; const down = new Proxy(n => n ? down.call(null, n - 1) + 1 : 0, {}); console.log(down(300));
+    "#);
+    assert_eq!(engine.console_output().join("|"), "function function object function|fn12T trap T3 trap T3|trap T3,4 fn12T 2,4\
+|2 TypeError|RangeError true true|1,2,3 abb|TypeError|300");
+}

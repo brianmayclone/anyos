@@ -195,3 +195,20 @@ fn caught_native_setters_preserve_the_exception_in_dot_and_index_assignments() {
     "#);
     assert_eq!(result.to_js_string(), "TypeError/13/TypeError/27");
 }
+
+#[test]
+fn function_methods_refuse_receivers_that_are_no_functions() {
+    let mut engine = JsEngine::new();
+    engine.eval(r#"
+        const call = Function.prototype.call, bound = call.bind(call), nothing = undefined;
+        const kinds = [
+            () => bound(nothing, 1), () => call.call({}, 1), () => Function.prototype.apply.call(null, 1, []),
+            () => Function.prototype.bind.call('text'), () => Function.prototype.toString.call(nothing),
+            () => Reflect.apply(nothing, null, []),
+        ].map(run => { try { return run(); } catch (error) { return error instanceof TypeError; } });
+        console.log(kinds.join(), bound(Array.prototype.slice, [1, 2, 3], 1).join(),
+            Function.prototype.toString.call(new Proxy(function () {}, {})).includes('function'),
+            call.call(new Proxy(() => 'proxy', {}), null));
+    "#);
+    assert_eq!(engine.console_output().join(" "), "true,true,true,true,true,true 2,3 true proxy");
+}

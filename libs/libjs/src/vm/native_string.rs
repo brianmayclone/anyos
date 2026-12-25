@@ -51,7 +51,7 @@ pub(crate) fn dispatch_string_well_known(
     if vm.pending_exception.is_some() {
         return Some(JsValue::Undefined);
     }
-    if !matches!(method, JsValue::Function(_)) {
+    if !method.is_function() {
         return None;
     }
     let this_str = match this_string_checked(vm) {
@@ -849,7 +849,7 @@ pub fn string_replace_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     // §22.1.3.18 step 5: functionalReplace = IsCallable(replaceValue).
     let replace_arg = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let functional = matches!(replace_arg, JsValue::Function(_));
+    let functional = replace_arg.is_function();
     let static_replacement = if functional {
         String::new()
     } else {

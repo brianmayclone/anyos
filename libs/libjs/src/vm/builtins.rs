@@ -510,6 +510,10 @@ impl Vm {
                 String::from("toString"),
                 native_fn_with_length("toString", native_function::function_to_string, 0),
             );
+            let mut has_instance =
+                Property::readonly(native_fn_with_length("[Symbol.hasInstance]", native_function::has_instance, 1));
+            (has_instance.enumerable, has_instance.configurable) = (false, false);
+            p.properties.insert(native_symbol::WELL_KNOWN_HAS_INSTANCE.into(), has_instance);
             // ES2023 §10.2.4: "caller" and "arguments" are poison-pill accessor
             // properties on %Function.prototype% that throw TypeError.
             let thrower = native_fn("ThrowTypeError", |vm: &mut Vm, _args: &[JsValue]| {

@@ -101,18 +101,16 @@ pub fn ctor_proxy(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn proxy_revocable(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let proxy = ctor_proxy(vm, args);
     let result = JsValue::new_object();
-    result.set_property(String::from("proxy"), proxy);
-    result.set_property(String::from("revoke"), native_fn("revoke", proxy_revoke));
+    result.set_property(String::from("proxy"), proxy.clone());
+    result.set_property(String::from("revoke"), Vm::make_bound_native_callback("", proxy_revoke, alloc::vec![proxy]));
     result
 }
 
-fn proxy_revoke(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let JsValue::Object(obj) = &vm.current_this {
-        if let JsValue::Object(proxy_obj) = obj.borrow().get("proxy") {
-            let mut p = proxy_obj.borrow_mut();
-            p.set(String::from("__target"), JsValue::Null);
-            p.set(String::from("__handler"), JsValue::Null);
-        }
+fn proxy_revoke(_: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(JsValue::Object(proxy)) = args.first() {
+        let mut proxy = proxy.borrow_mut();
+        proxy.set_hidden(String::from("__target"), JsValue::Null);
+        proxy.set_hidden(String::from("__handler"), JsValue::Null);
     }
     JsValue::Undefined
 }
@@ -306,28 +304,24 @@ pub fn proxy_own_keys(vm: &mut Vm, proxy: &JsValue) -> Option<Vec<JsStr>> {
     }
 }
 
+/// What calling a proxy comes to.
+pub(super) enum Applied {
+    Result(JsValue),
+    /// Without a trap the target is called directly.
+    Target(JsValue),
+    /// The error is pending.
+    Threw,
+    Revoked,
+}
+
 /// `handler.apply(target, thisArg, argumentsList)` trap (for function proxies).
-pub fn proxy_apply(
-    vm: &mut Vm,
-    proxy: &JsValue,
-    this_arg: &JsValue,
-    args: &[JsValue],
-) -> Option<JsValue> {
-    let (target, handler) = get_target_handler(proxy)?;
-    let args_array = JsValue::new_array(args.to_vec());
-    match invoke_trap(
-        vm,
-        &handler,
-        "apply",
-        &[target.clone(), this_arg.clone(), args_array],
-    ) {
-        Ok(Some(val)) => Some(val),
-        Ok(None) => {
-            // No trap — call target directly
-            vm.invoke_function(&target, args, this_arg.clone());
-            Some(vm.stack.pop().unwrap_or(JsValue::Undefined))
-        }
-        Err(()) => None,
+pub(super) fn proxy_apply(vm: &mut Vm, proxy: &JsValue, this_arg: &JsValue, args: &[JsValue]) -> Applied {
+    let Some((target, handler)) = get_target_handler(proxy) else { return Applied::Revoked };
+    let list = JsValue::new_array(args.to_vec());
+    match invoke_trap(vm, &handler, "apply", &[target.clone(), this_arg.clone(), list]) {
+        Ok(Some(result)) => Applied::Result(result),
+        Ok(None) => Applied::Target(target),
+        Err(()) => Applied::Threw,
     }
 }
 
@@ -532,15 +526,18 @@ pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn reflect_apply(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let this_arg = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    let args_list = args.get(2).cloned().unwrap_or(JsValue::Undefined);
-
-    let call_args: Vec<JsValue> = if let JsValue::Array(arr) = &args_list {
-        arr.borrow().to_dense_vec()
-    } else {
-        Vec::new()
+    let list = args.get(2).cloned().unwrap_or(JsValue::Undefined);
+    let Some(call_args) = super::native_function::array_like_to_vec(vm, &list) else {
+        return JsValue::Undefined;
     };
-    vm.invoke_function(&target, &call_args, this_arg);
-    vm.stack.pop().unwrap_or(JsValue::Undefined)
+    forward(vm, &target, this_arg, &call_args)
+}
+
+/// Let the calling native function end with the call of `target`. Script
+/// functions leave a new frame, whose result takes the place of this one.
+pub(super) fn forward(vm: &mut Vm, target: &JsValue, this_arg: JsValue, args: &[JsValue]) -> JsValue {
+    vm.invoke_function(target, args, this_arg);
+    vm.stack.pop().unwrap_or(JsValue::Empty)
 }
 
 // Reflect.construct receives array-like objects, including the `arguments` object

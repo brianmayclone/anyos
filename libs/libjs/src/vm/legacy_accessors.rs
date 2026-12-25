@@ -23,7 +23,7 @@ fn define(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     let function = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let problem = if target.is_nullish() {
         "Cannot convert undefined or null to object"
-    } else if !matches!(function, JsValue::Function(_)) {
+    } else if !function.is_function() {
         "The accessor is not a function"
     } else {
         ""

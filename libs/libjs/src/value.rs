@@ -1056,7 +1056,10 @@ impl JsObject {
     }
 
     pub fn own_property_names(&self) -> Vec<JsStr> {
-        self.ordered_keys(false, false)
+        let mut names = self.ordered_keys(false, false);
+        // The slots of the host, see `set_hidden_property`.
+        names.retain(|name| !name.starts_with('\0') || self.properties.get(name.as_str()).is_some_and(|slot| slot.enumerable));
+        names
     }
 
     pub fn own_symbol_keys(&self) -> Vec<JsStr> {
@@ -1476,8 +1479,13 @@ impl JsValue {
         matches!(self, JsValue::Array(_))
     }
 
+    /// Something that can be called, also a proxy of a function.
     pub fn is_function(&self) -> bool {
-        matches!(self, JsValue::Function(_))
+        match self {
+            JsValue::Function(_) => true,
+            JsValue::Object(object) => proxies_function(&object.borrow()),
+            _ => false,
+        }
     }
 
     // ── Type conversions (ECMAScript abstract operations) ──
@@ -1586,6 +1594,7 @@ impl JsValue {
                 match o.internal_tag.as_deref() {
                     Some("__symbol__") => "symbol",
                     Some(HTML_DDA_TAG) => "undefined",
+                    Some(crate::vm::native_proxy::PROXY_TAG) if proxies_function(&o) => "function",
                     _ => "object",
                 }
             }
@@ -2078,4 +2087,10 @@ mod big_int_tests {
             assert!(quotient.mul(&b).add(&remainder).cmp_val(&a).is_eq());
         }
     }
+}
+
+/// A proxy keeps being callable when it is revoked, but then has no target.
+fn proxies_function(object: &JsObject) -> bool {
+    object.internal_tag.as_deref() == Some(crate::vm::native_proxy::PROXY_TAG)
+        && object.properties.get("__target").is_some_and(|target| target.value.is_function())
 }

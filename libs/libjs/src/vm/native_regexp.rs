@@ -474,7 +474,7 @@ fn dispatch_well_known(vm: &mut Vm, args: &[JsValue], sym_key: &str) -> Option<J
     if vm.pending_exception.is_some() {
         return Some(JsValue::Undefined);
     }
-    if !matches!(method, JsValue::Function(_)) {
+    if !method.is_function() {
         return None;
     }
     // ToString(this) — propagate exceptions from the receiver coercion.

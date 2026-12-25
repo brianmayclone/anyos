@@ -3723,8 +3723,22 @@ impl Vm {
                 Op::InstanceOf => {
                     let right = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let left = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let decider = self.instance_decider(&right);
+                    if decider.is_some() || self.pending_exception.is_some() {
+                        let result = decider.map_or(JsValue::Undefined, |method| {
+                            self.call_value(&method, core::slice::from_ref(&left), right.clone())
+                        });
+                        if let Some(error) = self.last_exception.take().or_else(|| self.pending_exception.take()) {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        }
+                        JsValue::Bool(result.to_boolean()).push_to(&mut self.stack);
+                        continue;
+                    }
                     // ES2023 §13.10.2: TypeError if right side is not callable.
-                    if !matches!(right, JsValue::Function(_)) {
+                    if !right.is_function() {
                         let exc =
                             self.make_type_error("Right-hand side of instanceof is not callable");
                         if !self.handle_exception(exc) {
@@ -4016,7 +4030,7 @@ impl Vm {
                                     continue;
                                 }
                                 let mut spread_exc_handled = false;
-                                if matches!(iter_fn, JsValue::Function(_)) {
+                                if iter_fn.is_function() {
                                     let iterator = self.call_value(&iter_fn, &[], src.clone());
                                     if self.frames.len() < depth_before {
                                         tgt.push_to(&mut self.stack);
@@ -4047,7 +4061,7 @@ impl Vm {
                                     loop {
                                         let next_fn =
                                             self.get_property_with_proto(&iterator, "next");
-                                        if !matches!(next_fn, JsValue::Function(_)) {
+                                        if !next_fn.is_function() {
                                             break;
                                         }
                                         let next_result =
@@ -5786,7 +5800,7 @@ impl Vm {
         // so we need to check if the property is an accessor and invoke the getter.
         let sym_to_prim_key = native_symbol::WELL_KNOWN_TO_PRIMITIVE;
         let raw_prop = self.get_property_with_proto(&val, sym_to_prim_key);
-        let to_prim_fn = if matches!(raw_prop, JsValue::Function(_)) {
+        let to_prim_fn = if raw_prop.is_function() {
             // Could be a getter or the actual toPrimitive function.
             // Check if the property is defined as an accessor on the object.
             let is_getter = if let JsValue::Object(obj) = &val {
@@ -5815,7 +5829,7 @@ impl Vm {
         } else {
             raw_prop
         };
-        if matches!(to_prim_fn, JsValue::Function(_)) {
+        if to_prim_fn.is_function() {
             let hint_val = JsValue::String(alloc::string::String::from(effective_hint).into());
             let result = self.call_value(&to_prim_fn, &[hint_val], val.clone());
             if self.pending_exception.is_some() {
@@ -5855,7 +5869,7 @@ impl Vm {
             if self.pending_exception.is_some() {
                 return JsValue::Undefined;
             }
-            if matches!(method, JsValue::Function(_)) {
+            if method.is_function() {
                 let result = self.call_value(&method, &[], val.clone());
                 if self.pending_exception.is_some() {
                     return JsValue::Undefined;

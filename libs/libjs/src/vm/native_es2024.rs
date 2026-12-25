@@ -175,7 +175,7 @@ pub fn array_to_sorted(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let compare_fn = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if !matches!(compare_fn, JsValue::Undefined | JsValue::Function(_)) {
+    if !compare_fn.is_undefined() && !compare_fn.is_function() {
         let err = vm.make_type_error("toSorted: compareFn must be a function or undefined");
         vm.throw_native(err);
         return JsValue::Undefined;

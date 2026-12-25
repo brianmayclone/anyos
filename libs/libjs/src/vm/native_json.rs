@@ -26,7 +26,7 @@ pub fn json_stringify(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         replacer,
         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)
     ) {
-        if matches!(replacer, JsValue::Function(_)) {
+        if replacer.is_function() {
             replacer_fn = Some(replacer.clone());
         } else {
             // Treat as an array-like list of property keys.
@@ -221,7 +221,7 @@ fn serialize_json_property(
         if vm.pending_exception.is_some() {
             return None;
         }
-        if matches!(to_json, JsValue::Function(_)) {
+        if to_json.is_function() {
             let result = vm.call_value(
                 &to_json,
                 &[JsValue::String(key.text())],
@@ -470,7 +470,7 @@ pub fn json_parse(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // §25.5.1.1 step 7: if reviver is callable, wrap the result in a holder
     // object and walk it via InternalizeJSONProperty.
     let reviver = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-    if matches!(reviver, JsValue::Function(_)) {
+    if reviver.is_function() {
         let root = JsValue::new_object();
         root.set_property(String::new(), val);
         return internalize_json_property(vm, &root, "", &reviver).unwrap_or(JsValue::Undefined);

@@ -504,7 +504,7 @@ pub fn object_to_locale_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let to_string = vm.get_property_with_proto(&vm.current_this.clone(), "toString");
-    if !matches!(to_string, JsValue::Function(_)) {
+    if !to_string.is_function() {
         let err = vm.make_type_error("toString is not callable");
         vm.throw_native(err);
         return JsValue::Undefined;
@@ -1319,7 +1319,7 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             if let Some(prop) = o.properties.get(&key) {
-                prop_to_descriptor(prop)
+                prop_to_descriptor(announced(&o, &key).as_ref().filter(|_| !prop.is_accessor()).unwrap_or(prop))
             } else if let Some(value) = super::try_parse_index(&key)
                 .and_then(|index| super::native_typed_array::typed_array_get_index(&o, index))
             {
@@ -1368,6 +1368,16 @@ pub fn object_get_own_property_descriptor(vm: &mut Vm, args: &[JsValue]) -> JsVa
             .unwrap_or(JsValue::Undefined),
         _ => JsValue::Undefined,
     }
+}
+
+/// Hidden slot of a host object: its data properties that scripts must see as
+/// accessors, by name. Reading them stays as fast as reading data.
+pub const ANNOUNCED: &str = "\0announced";
+
+fn announced(object: &JsObject, key: &str) -> Option<Property> {
+    let JsValue::Object(told) = &object.properties.get(ANNOUNCED)?.value else { return None };
+    let told = told.borrow();
+    told.properties.get(key).cloned()
 }
 
 /// Get own property descriptor for Function objects.

@@ -480,3 +480,26 @@ fn a_class_in_a_block_of_a_script_belongs_to_the_block() {
         check(code, expected);
     }
 }
+
+#[test]
+fn classes_decide_themselves_what_their_instances_are() {
+    let mut engine = JsEngine::new();
+    engine.eval(r#"
+        const test = Symbol[Symbol.hasInstance], call = Function.prototype.call.bind(Function.prototype.call);
+        console.log(call(test, Array, []), call(test, Array, {}), call(test, 5, []), test === Function.prototype[Symbol.hasInstance]);
+        class Even { static [Symbol.hasInstance](n) { return n % 2 === 0 ? 'yes' : ''; } }
+        class Four extends Even {}
+        class Plain {} class Below extends Plain {}
+        const either = { [Symbol.hasInstance]: value => value === 1 };
+        const check = () => [2 instanceof Even, 3 instanceof Even, 4 instanceof Four, new Below() instanceof Plain,
+            new Plain() instanceof Below, 1 instanceof either, 2 instanceof either].join();
+        let last; for (let i = 0; i < 400; i++) last = check();
+        console.log(last);
+        const caught = run => { try { return run(); } catch (error) { return error.message; } };
+        console.log(caught(() => 1 instanceof {}));
+        console.log(caught(() => 1 instanceof { get [Symbol.hasInstance]() { throw new Error('getter'); } }));
+        console.log(caught(() => 1 instanceof { [Symbol.hasInstance]() { throw new Error('method'); } }));
+    "#);
+    assert_eq!(engine.console_output().join("|"), "true false false true|true,false,true,true,false,true,false\
+|Right-hand side of instanceof is not callable|getter|method");
+}

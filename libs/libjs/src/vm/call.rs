@@ -945,15 +945,18 @@ impl Vm {
                 if obj_rc.borrow().internal_tag.as_deref()
                     == Some(super::native_proxy::PROXY_TAG) =>
             {
-                if let Some(result) =
-                    super::native_proxy::proxy_apply(self, callee, &this_val, args)
-                {
-                    self.stack.push(result);
-                } else if let Some(target) = super::native_proxy::proxy_target(callee) {
-                    self.invoke_function(&target, args, this_val);
-                } else {
-                    let exc = self.make_type_error("is not a function");
-                    self.throw_from_call(exc);
+                use super::native_proxy::{proxy_apply, Applied};
+                match proxy_apply(self, callee, &this_val, args) {
+                    Applied::Result(result) => self.stack.push(result),
+                    Applied::Target(target) => self.invoke_function(&target, args, this_val),
+                    Applied::Threw => {
+                        let error = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                        self.throw_from_call(error);
+                    }
+                    Applied::Revoked => {
+                        let error = self.make_type_error("Cannot perform 'apply' on a proxy that has been revoked");
+                        self.throw_from_call(error);
+                    }
                 }
             }
             // %Function.prototype% accepts anything and returns undefined.
@@ -1524,6 +1527,9 @@ impl Vm {
             if let Some(target) = bound.borrow().bound_target.clone() {
                 return self.instance_of(left, &JsValue::Function(target));
             }
+        }
+        if let Some(target) = super::native_proxy::proxy_target(right) {
+            return self.instance_of(left, &target);
         }
         let target_proto = match right {
             JsValue::Function(func) => {

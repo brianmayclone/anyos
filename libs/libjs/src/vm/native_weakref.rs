@@ -223,7 +223,7 @@ pub fn weakref_deref(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 /// ES2023 §26.2.1.1: throws TypeError if `callback` is not callable.
 pub fn ctor_finalization_registry(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if !matches!(callback, JsValue::Function(_)) {
+    if !callback.is_function() {
         let err = vm.make_type_error("FinalizationRegistry callback must be callable");
         vm.throw_native(err);
         return JsValue::Undefined;

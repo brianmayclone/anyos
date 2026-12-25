@@ -45,6 +45,27 @@ pub(crate) fn plain_number(value: &JsValue) -> Option<f64> {
 impl Vm {
     /// `left instanceof right`, unless that runs script or fails.
     pub(crate) fn plain_instance_of(&mut self, left: &JsValue, right: &JsValue) -> Option<bool> {
-        (matches!(right, JsValue::Function(_)) && !native_proxy::is_proxy(left)).then(|| self.instance_of(left, right))
+        let plain = matches!(right, JsValue::Function(_)) && !native_proxy::is_proxy(left) && !self.may_decide_instances(right);
+        plain.then(|| self.instance_of(left, right))
+    }
+
+    /// Whether `right` or a class above it could have its own
+    /// `Symbol.hasInstance`. Nearly always one missed lookup.
+    fn may_decide_instances(&self, right: &JsValue) -> bool {
+        let JsValue::Function(function) = right else { return right.is_object() };
+        let function = function.borrow();
+        function.object_proto.is_some() || function.own_props.get(super::native_symbol::WELL_KNOWN_HAS_INSTANCE).is_some()
+    }
+
+    /// The method that answers `instanceof` for `right` (ES2023, 13.10.2),
+    /// unless it is the one of all functions.
+    pub(crate) fn instance_decider(&mut self, right: &JsValue) -> Option<JsValue> {
+        if !self.may_decide_instances(right) {
+            return None;
+        }
+        let method = self.get_property_invoking_getter(right, super::native_symbol::WELL_KNOWN_HAS_INSTANCE);
+        let standard = matches!(&method, JsValue::Function(method)
+            if matches!(method.borrow().kind, crate::value::FnKind::Native(native) if native as usize == super::native_function::has_instance as usize));
+        (method.is_function() && !standard).then_some(method)
     }
 }

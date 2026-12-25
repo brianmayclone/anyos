@@ -16,6 +16,9 @@ use crate::value::*;
 /// Function.prototype.call(thisArg, ...args)
 pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
+    if !func.is_function() {
+        return refuse(vm, "call", &func);
+    }
     let this_arg = args.first().cloned().unwrap_or(JsValue::Undefined);
     let call_args: Vec<JsValue> = if args.len() > 1 {
         args[1..].to_vec()
@@ -29,6 +32,9 @@ pub fn function_call(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Function.prototype.apply(thisArg, argsArray)
 pub fn function_apply(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let func = vm.current_this.clone();
+    if !func.is_function() {
+        return refuse(vm, "apply", &func);
+    }
     let this_arg = args.first().cloned().unwrap_or(JsValue::Undefined);
     let call_args = match args.get(1) {
         None | Some(JsValue::Null | JsValue::Undefined) => Vec::new(),
@@ -116,10 +122,14 @@ pub fn function_bind(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             drop(original);
             JsValue::Function(Rc::new(RefCell::new(bound)))
         }
-        _ => {
-            vm.log_engine("[libjs] WARN: bind called on non-function");
-            JsValue::Undefined
+        proxy if proxy.is_function() => {
+            let mut bound_args = alloc::vec![func.clone(), bound_this];
+            bound_args.extend_from_slice(extra);
+            Vm::make_bound_native_callback("bound ", |vm, args| {
+                super::native_proxy::forward(vm, &args[0], args[1].clone(), &args[2..])
+            }, bound_args)
         }
+        _ => refuse(vm, "bind", &func),
     }
 }
 
@@ -136,13 +146,32 @@ pub fn function_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             let name = func.name.as_deref().map_or("", |name| name.as_str());
             JsValue::String(format!("function {}() {{ [native code] }}", name).into())
         }
-        _ => JsValue::String(String::from("function() { [native code] }").into()),
+        proxy if proxy.is_function() => JsValue::String(String::from("function () { [native code] }").into()),
+        other => {
+            let other = other.clone();
+            refuse(vm, "toString", &other)
+        }
     }
 }
 
 // ═══════════════════════════════════════════════════════════
 // Helper
 // ═══════════════════════════════════════════════════════════
+
+/// Function.prototype[Symbol.hasInstance](value)
+pub fn has_instance(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let class = vm.current_this.clone();
+    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    JsValue::Bool(class.is_function() && vm.instance_of(&value, &class))
+}
+
+/// These methods work on nothing but functions (ES2023, 20.2.3).
+fn refuse(vm: &mut Vm, method: &str, receiver: &JsValue) -> JsValue {
+    let kind = if receiver.is_null() { "null" } else { receiver.type_of() };
+    let error = vm.make_type_error(&format!("Function.prototype.{method} was called on {kind}, which is not a function"));
+    vm.throw_native(error);
+    JsValue::Undefined
+}
 
 fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsValue]) -> JsValue {
     match func {
@@ -238,9 +267,6 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                 }
             }
         }
-        _ => {
-            vm.log_engine("[libjs] WARN: call/apply on non-function");
-            JsValue::Undefined
-        }
+        _ => super::native_proxy::forward(vm, func, this_val.clone(), args),
     }
 }

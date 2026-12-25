@@ -217,7 +217,7 @@ fn this_array_like_entries(vm: &mut Vm) -> Option<(JsValue, usize, Vec<(usize, J
 
 /// Validate that a callback is callable. Returns false and throws TypeError if not.
 fn require_callable(vm: &mut Vm, callback: &JsValue) -> bool {
-    if matches!(callback, JsValue::Function(_)) {
+    if callback.is_function() {
         true
     } else {
         let msg = alloc::format!("{} is not a function", callback.to_js_string());
@@ -696,7 +696,7 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         };
 
         if let Some(cmp) = &comparefn {
-            if matches!(cmp, JsValue::Function(_)) {
+            if cmp.is_function() {
                 let cmp = cmp.clone();
                 sort_values_with_compare(vm, &mut values, &cmp);
             }
@@ -1861,35 +1861,19 @@ pub fn call_callback_pub(vm: &mut Vm, callback: &JsValue, args: &[JsValue]) -> J
 /// Helper: call a callback function with given args.
 /// Propagates exceptions from last_exception to pending_exception.
 fn call_callback(vm: &mut Vm, callback: &JsValue, args: &[JsValue]) -> JsValue {
-    match callback {
-        JsValue::Function(_) => {
-            let result = vm.call_value(callback, args, JsValue::Undefined);
-            if let Some(exc) = vm.last_exception.take() {
-                vm.pending_exception = Some(exc);
-            }
-            result
-        }
-        _ => JsValue::Undefined,
-    }
+    call_callback_with_this(vm, callback, &JsValue::Undefined, args)
 }
 
 /// Helper: call a callback function with an explicit `this` binding.
-fn call_callback_with_this(
-    vm: &mut Vm,
-    callback: &JsValue,
-    this_arg: &JsValue,
-    args: &[JsValue],
-) -> JsValue {
-    match callback {
-        JsValue::Function(_) => {
-            let result = vm.call_value(callback, args, this_arg.clone());
-            if let Some(exc) = vm.last_exception.take() {
-                vm.pending_exception = Some(exc);
-            }
-            result
-        }
-        _ => JsValue::Undefined,
+fn call_callback_with_this(vm: &mut Vm, callback: &JsValue, this_arg: &JsValue, args: &[JsValue]) -> JsValue {
+    if !callback.is_function() {
+        return JsValue::Undefined;
     }
+    let result = vm.call_value(callback, args, this_arg.clone());
+    if let Some(exc) = vm.last_exception.take() {
+        vm.pending_exception = Some(exc);
+    }
+    result
 }
 
 pub fn array_map(vm: &mut Vm, args: &[JsValue]) -> JsValue {
