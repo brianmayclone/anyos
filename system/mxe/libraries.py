@@ -457,6 +457,8 @@ class Builder:
         film = [video, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreMedia", "VideoToolbox"))]
         parts = self.objects("test", [source / "film.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "film")
+        parts = self.objects("test", [source / "encode.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
+        run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "encode")
         for name in ("network", "remote", "service", "undo", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)

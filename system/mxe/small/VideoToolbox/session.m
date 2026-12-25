@@ -14,10 +14,10 @@ OSStatus VTSessionSetProperty(CFTypeRef of, CFStringRef k, CFTypeRef v) {
 OSStatus VTSessionSetProperties(CFTypeRef of, CFDictionaryRef all) { for (id k in (NSDictionary *)all) { OSStatus e = VTSessionSetProperty(of, (CFStringRef)k, (CFTypeRef)[(NSDictionary *)all objectForKey:k]); if (e) return e; } return session(of) ? 0 : NO_SESSION; }
 OSStatus VTSessionCopyProperty(CFTypeRef of, CFStringRef k, CFAllocatorRef a, CFTypeRef *out) {
   if (out) *out = NULL; MXEVideoSession *s = session(of); if (!s) return NO_SESSION; if (!k || !out) return BAD_ARGUMENT; @synchronized (s) { *out = (CFTypeRef)[[s->settings objectForKey:(id)k] retain]; }
-  if (!*out && CFEqual(k, kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder)) *out = CFRetain(kCFBooleanFalse); return *out ? 0 : NOT_SUPPORTED;
+  if (!*out && ([(id)k hasPrefix:@"UsingHardwareAccelerated"])) *out = CFRetain(kCFBooleanFalse); return *out ? 0 : NOT_SUPPORTED;
 }
 OSStatus VTSessionCopySerializableProperties(CFTypeRef of, CFAllocatorRef a, CFDictionaryRef *out) { if (out) *out = NULL; MXEVideoSession *s = session(of); if (!s) return NO_SESSION; if (!out) return BAD_ARGUMENT; @synchronized (s) { *out = (CFDictionaryRef)[s->settings copy]; } return 0; }
-OSStatus VTSessionCopySupportedPropertyDictionary(CFTypeRef of, CFDictionaryRef *out) { if (out) *out = NULL; if (!session(of)) return NO_SESSION; if (out) *out = (CFDictionaryRef)[[NSDictionary alloc] init]; return 0; }
+OSStatus VTSessionCopySupportedPropertyDictionary(CFTypeRef of, CFDictionaryRef *out) { if (out) *out = NULL; if (!session(of)) return NO_SESSION; if (out) *out = (CFDictionaryRef)[MXEVideoSettings(of) copy]; return 0; }
 
 MXEVideoTarget MXEVideoPlaces(CFTypeRef p) {
   MXEVideoTarget t = {CVPixelBufferGetPixelFormatType(p), (int32_t)CVPixelBufferGetWidth(p), (int32_t)CVPixelBufferGetHeight(p), {0}, {0}}; size_t n = CVPixelBufferGetPlaneCount(p);

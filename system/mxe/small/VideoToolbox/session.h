@@ -13,3 +13,5 @@ extern uint64_t _mxe_video(uint64_t call, uint64_t a, uint64_t b, uint64_t c, ui
 MXEVideoTarget MXEVideoPlaces(CFTypeRef picture);
 /// The matrix of ITU-T H.273 that the notes on a picture name, 2 if there is none.
 int MXEVideoMatrix(CFTypeRef picture);
+/// The settings that an encoder knows, empty for other sessions.
+NSDictionary *MXEVideoSettings(CFTypeRef session);

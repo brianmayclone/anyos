@@ -22,5 +22,4 @@ NAME(kVTVideoEncoderList_EncoderName, "EncoderName") NAME(kVTVideoEncoderList_Is
 NAME(kVTVideoEncoderList_SupportedSelectionProperties, "SupportedSelectionProperties")
 NAME(kVTAlphaChannelMode_PremultipliedAlpha, "PremultipliedAlpha")
 // No coder of the system can be chosen from.
-OSStatus VTCopyVideoEncoderList(CFDictionaryRef o, CFArrayRef *out) { if (out) *out = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks); return 0; }
 Boolean VTIsStereoMVHEVCDecodeSupported(void) { return false; } Boolean VTIsStereoMVHEVCEncodeSupported(void) { return false; }

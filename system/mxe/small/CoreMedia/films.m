@@ -12,6 +12,7 @@ NAMED(kCMFormatDescriptionYCbCrMatrix_ITU_R_2020, "ITU_R_2020")
 NAMED(kCMSampleAttachmentKey_DisplayImmediately, "DisplayImmediately")
 NAMED(kCMSampleAttachmentKey_IsDependedOnByOthers, "IsDependedOnByOthers")
 NAMED(kCMSampleAttachmentKey_NotSync, "NotSync")
+NAMED(kCMSampleAttachmentKey_DependsOnOthers, "DependsOnOthers")
 NAMED(kCMSampleAttachmentKey_PartialSync, "PartialSync")
 
 typedef struct { int64_t value; int32_t scale; uint32_t flags; int64_t epoch; } Time;
