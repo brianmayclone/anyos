@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**490 app and platform combinations** · 213 Linux · 38 Windows · 215 Android · 24 macOS
+**491 app and platform combinations** · 214 Linux · 38 Windows · 215 Android · 24 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -197,6 +197,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 |---|---|:---:|:---:|---|
 | [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). Intel processors are untested. |
 | [Android Studio Rabbit 3 2026.2.3 Patch 1](lxe/android-studio.md) | Linux · LXE | ? | ✓ | Set up the SDK, created a project, built an APK and ran the app on a virtual device. **Run** needs 16 GiB of memory. With 10 GiB Android starts, but installing the app fails. |
+| [Android SDK Platform 34 and Build Tools 36.0.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built a small Android app in Java from anyOS Studio with Android Gradle Plugin 9.5.3 and ran its unit test. The app was not started. |
 | [Apache Maven 3.9.16](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built Java projects and ran their tests from anyOS Studio. It loaded its parts from the internet. |
 | [Cargo](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Built and ran a Rust project offline. |
 | [clangd 14.0.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions, definitions and mistakes for C and C++ in anyOS Studio. |
