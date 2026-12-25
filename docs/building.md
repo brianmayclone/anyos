@@ -65,6 +65,16 @@ needed.
 | `scripts/build.sh --all` | UEFI and BIOS images and installer |
 | `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base |
 
+## Clean up and test
+
+| Command | Result |
+| --- | --- |
+| `bash scripts/clean.sh` | Removes what the build made, including `anyos-uefi.img` with everything saved in it. Your own disks in `build` stay. |
+| `bash scripts/clean.sh --all` | Deletes the whole `build` folder. Asks first. |
+| `bash scripts/test.sh --kunit` | Tests of the kernel in QEMU |
+| `bash scripts/test.sh --js` | Tests of the JavaScript engine |
+| `bash scripts/test.sh --tc39` | Tests of the JavaScript standard, downloaded once. Not all of them pass yet. |
+
 ## What was tested
 
 Ubuntu 26.04 and 24.04 build the complete system. The steps for an existing

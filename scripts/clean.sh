@@ -6,68 +6,55 @@
 #
 # SPDX-License-Identifier: MIT
 
-# Clean anyOS build artifacts
-# Usage: ./clean.sh [--all]
+# Clean anyOS build results
+# Usage: scripts/clean.sh [--all [--yes]]
 #
-#   (no args)  Remove all build artifacts (kernel, stdlib, DLLs, shared libs,
-#              user/system programs, libc, TCC, buildsystem tools, sysroot, image).
-#              Preserves CMake cache — just run: ninja -C build
-#   --all      Remove entire build directory (requires re-running CMake + ninja)
+#   (no args)  Remove what the build made: programs, system folder and the
+#              images anyos-uefi.img and anyos.iso, with everything saved in
+#              them. Keeps the configuration and all other files in build/.
+#   --all      Delete the whole build folder, including virtual disks and your
+#              own files in it. Asks first; --yes answers for scripts.
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_DIR="${SCRIPT_DIR}/.."
-BUILD_DIR="${PROJECT_DIR}/build"
+set -euo pipefail
+
+BUILD_DIR="$(cd "$(dirname "$0")/.." && pwd)/build"
+
+usage() { sed -n '/^# Usage/,/^$/s/^# \{0,1\}//p' "$0"; }
+
+ALL=0; YES=0
+for arg in "$@"; do
+    case "$arg" in
+        --all) ALL=1 ;;
+        --yes) YES=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+done
+if [ "$YES" -eq 1 ] && [ "$ALL" -eq 0 ]; then usage >&2; exit 2; fi
 
 if [ ! -d "$BUILD_DIR" ]; then
     echo "Nothing to clean (no build directory)"
     exit 0
 fi
 
-if [ "$1" = "--all" ]; then
-    echo "Removing entire build directory..."
+if [ "$ALL" -eq 1 ]; then
+    if [ "$YES" -eq 0 ]; then
+        echo "This deletes $BUILD_DIR ($(du -sh "$BUILD_DIR" 2>/dev/null | cut -f1)) with all virtual disks in it."
+        read -r -p "Delete it? [y/N] " answer || answer=""
+        case "$answer" in y|Y|yes) ;; *) echo "Nothing deleted."; exit 1 ;; esac
+    fi
     rm -rf "$BUILD_DIR"
-    echo "Done. Run: cmake -B build -G Ninja && ninja -C build"
+    echo "Done. Run: bash scripts/build.sh"
     exit 0
 fi
 
-echo "Cleaning build artifacts..."
-
-# Kernel
-echo "  Kernel..."
-rm -rf "${BUILD_DIR}/kernel" 2>/dev/null
-
-# Stdlib (Cargo build artifacts are inside program dirs, but also shared via target)
-echo "  Stdlib..."
-# Stdlib is built as part of each program's Cargo build, no separate dir
-
-# DLLs (uisys, libcompositor, libimage, librender)
-echo "  DLLs..."
-rm -rf "${BUILD_DIR}/dll" 2>/dev/null
-
-# Shared libraries (.so — libanyui, libfont, libdb)
-echo "  Shared libraries..."
-rm -rf "${BUILD_DIR}/shlib" 2>/dev/null
-
-# User programs (in build/programs/<name>/)
-echo "  User programs..."
-rm -rf "${BUILD_DIR}/programs" 2>/dev/null
-
-# Buildsystem tools (anyelf, anyld, mkimage, mkappbundle)
-echo "  Buildsystem tools..."
-rm -rf "${BUILD_DIR}/buildsystem" 2>/dev/null
-
-# Sysroot (regenerated from build outputs)
-echo "  Sysroot..."
-rm -rf "${BUILD_DIR}/sysroot" 2>/dev/null
-
-# Disk images
-echo "  Disk images..."
-rm -f "${BUILD_DIR}/anyos.img" 2>/dev/null
-rm -f "${BUILD_DIR}/anyos-uefi.img" 2>/dev/null
-rm -f "${BUILD_DIR}/anyos.iso" 2>/dev/null
-
-# Flat binaries
-echo "  Flat binaries..."
-rm -f "${BUILD_DIR}/anyos_kernel.bin" 2>/dev/null
-
-echo "Done. Run: ninja -C build"
+# Only names that the build itself creates (CMakeLists.txt, cmake/).
+cd "$BUILD_DIR"
+rm -rf kernel user-target dll-target shlib-target shlib drv-target drivers \
+    buildsystem cxx_programs uefi-boot sysroot media video driver-test \
+    amdgpu gpu-init graphics-service axe-runtime iso-accounts wxe-nine32 wxe-d3d11 \
+    mxe-host mxe-mesa mxe-a64 mxe-libraries mxe-libraries-arm64 mxe-libraries-x86_64
+rm -f ./*.stamp ./*.o stage1.bin stage2.bin ap_trampoline.bin boot_font.bin \
+    bootx64.efi iso-lxe.tar system-manifest.json mcp-bundles.tsv \
+    anyos.img anyos-uefi.img anyos-kunit.img anyos-arm64.img anyos.iso
+echo "Done. Run: bash scripts/build.sh"

@@ -32,6 +32,10 @@ Usage:
 Builds the x86_64 anyOS workspace with ccargo/anyrc, then creates the normal
 bootable BIOS image. QEMU is only started when --boot is passed.
 
+Experimental, for work on the compiler itself: anyrc does not understand all
+of today's source code yet and stops at the kernel. For a working system use
+scripts/build.sh.
+
 Options:
   --kernel-only          Build only the kernel target, skip programs/image.
   --no-boot              Build image and skip QEMU (default).
