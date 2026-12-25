@@ -222,6 +222,10 @@ static int impersonate(const Token *token, u32 level) {
     *thread_level() = level | token->session << SESSION_SHIFT;
     return 1;
 }
+int wxe_impersonate_caller(u32 principal, uint64_t limits, u32 level) {
+    const Token token = {.principal = principal, .limits = limits, .session = own_session()};
+    return impersonate(&token, level);
+}
 int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {
     Token token;
     if (!lookup(handle, &token))

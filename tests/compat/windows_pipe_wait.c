@@ -185,7 +185,7 @@ void entry(void) {
     server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, 0, 1, 4096, 4096, 0, 0);
     client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
     CHECK(63, server != NONE && client != NONE);
-    Overlapped first = {0}, second = {0};
+    Overlapped first = {0}, second = {0}, mine = {0};
     first.event = CreateEventW(0, 1, 0, 0);
     second.event = CreateEventW(0, 1, 0, 0);
     CHECK(64, !WriteFile(server, sent, LONG - 5, 0, &first) && GetLastError() == 997);
@@ -213,13 +213,34 @@ void entry(void) {
     CloseHandle(client);
     CloseHandle(server);
 
+    // What one write brought is there in one piece, though it is more than the
+    // buffer, and also behind data that still waits.
+    server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, 0, 1, 4096, 4096, 0, 0);
+    client = CreateFileW(PIPE, GENERIC, 0, 0, 3, OVERLAPPED_FLAG, 0);
+    CHECK(76, server != NONE && client != NONE);
+    for (U i = 0; i < 5; i++) {
+        enum { PART = 200000, WHOLE = 1048576 };
+        for (U k = 0; k < LONG; k++) got[k] = 0;
+        CHECK(77, WriteFile(server, sent, PART, 0, &first) || GetLastError() == 997);
+        CHECK(78, WriteFile(server, sent + PART, WHOLE, 0, &second) || GetLastError() == 997);
+        CHECK(79, ReadFile(client, got, PART, 0, &mine) || GetLastError() == 997);
+        CHECK(100, GetOverlappedResult(client, &mine, &n, 1) && n == PART);
+        CHECK(101, ReadFile(client, got + PART, WHOLE, 0, &mine) || GetLastError() == 997);
+        CHECK(102, GetOverlappedResult(client, &mine, &n, 1) && n == WHOLE);
+        CHECK(103, GetOverlappedResult(server, &first, &n, 1) && n == PART);
+        CHECK(104, GetOverlappedResult(server, &second, &n, 1) && n == WHOLE);
+        for (U k = 0; k < PART + WHOLE; k++) CHECK(105, got[k] == sent[k]);
+    }
+    CloseHandle(client);
+    CloseHandle(server);
+
     // Completion routines: a started transfer succeeds and keeps the last
     // error, its routine runs once the thread waits for one. The event member
     // is the application's own.
     server = CreateNamedPipeW(PIPE, DUPLEX | OVERLAPPED_FLAG, MESSAGES, 1, 4096, 4096, 0, 0);
     client = CreateFileW(PIPE, GENERIC, 0, 0, 3, 0, 0);
     CHECK(80, server != NONE && client != NONE);
-    Overlapped mine = {.event = 0x1234};
+    mine.event = 0x1234;
     char part[8] = {0};
     SetLastError(77);
     CHECK(81, ReadFileEx(server, part, 4, &mine, note) && GetLastError() == 77 && !ran);

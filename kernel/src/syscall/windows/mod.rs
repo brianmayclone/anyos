@@ -275,9 +275,9 @@ struct WxeProcessState {
     /// `RULE_` bits, see `restrict`
     rules: u32,
     console_modes: [u32; 2],
-    created_filetime: u64,
     /// Descriptors opened as CONIN$, see crt::open_console.
     console_inputs: Vec<u32>,
+    created_filetime: u64,
     pd: u64,
     peb_base: u64,
     teb_base: u64,
@@ -369,8 +369,8 @@ pub fn register_process(init: WxeProcessInit) {
         session: init.session,
         rules: 0,
         console_modes: [0x1f7, 3],
-        created_filetime,
         console_inputs: Vec::new(),
+        created_filetime,
         pd: init.pd,
         peb_base: init.peb_base,
         teb_base: init.teb_base,
@@ -2047,14 +2047,6 @@ fn package_or_local(pd: u64, app: &str, name: &str) -> String {
     path
 }
 
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
-    matches!(name, "d3d11.dll" | "dxgi.dll") &&
-        WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.local_d3d11)
-}
-
-#[cfg(target_arch = "x86_64")]
-fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool, default: u64,
 /// The program's own copy of a library that some setup also put into System32.
 /// The libraries of WXE itself are always the ones to use.
 #[cfg(target_arch = "x86_64")]
@@ -2064,6 +2056,14 @@ fn beside_program(app: &str, name: &str, system: &str) -> Option<String> {
         .then_some(local)
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
+    matches!(name, "d3d11.dll" | "dxgi.dll") &&
+        WXE_PROCESSES.lock().iter().any(|p| p.pd == pd && p.local_d3d11)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool, default: u64,
     error: &mut u32) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
@@ -2333,7 +2333,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
     let desired_access = if temporary { desired_access | DELETE_ACCESS } else { desired_access };
     if named_pipe::local(&name) {
         let opened = pipe_files::open(&name, creation).unwrap_or_else(|| {
-            named_pipe::client(&name, desired_access as u32, creation, overlapped)
+            named_pipe::client(&name, desired_access as u32, creation, stack_arg(regs, 6).unwrap_or(0) as u32)
         });
         return opened.unwrap_or_else(|error| {
             named_pipe::refused(&name, error);

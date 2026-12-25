@@ -80,6 +80,28 @@ static void mandatory_label(U level, int allow) {
     if (!CloseHandle(server)) ExitProcess(11);
 }
 
+// FILE_GENERIC_WRITE contains the bit that means "create an instance" for a
+// pipe. A client needs only the other rights, a second server needs this one.
+static void client_without_instances(int administrators) {
+    Attributes a = {sizeof(a), NULL, 0};
+    if (administrators) {
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAD:(A;;0x12019b;;;BA)", 1, &a.descriptor, NULL))
+            ExitProcess(50);
+    } else {
+        Entry entry;
+        U bytes = 0;
+        BuildExplicitAccessWithNameW(&entry, L"CURRENT_USER", 0x12019b, 1, 0);
+        if (BuildSecurityDescriptorW(NULL, NULL, 1, &entry, 0, NULL, NULL, &bytes, &a.descriptor)) ExitProcess(51);
+    }
+    H server = CreateNamedPipeW(name, 0xc0000003, 0, 2, 4096, 4096, 0, &a);
+    if (!server || server == UINTPTR_MAX) ExitProcess(52 + administrators);
+    H client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0x40000000, 0);
+    if (client == UINTPTR_MAX) ExitProcess(54 + administrators);
+    if (CreateNamedPipeW(name, 0xc0000003, 0, 2, 4096, 4096, 0, &a) != UINTPTR_MAX || GetLastError() != 5)
+        ExitProcess(56 + administrators);
+    if (!CloseHandle(client) || !CloseHandle(server) || LocalFree((H)a.descriptor)) ExitProcess(58);
+}
+
 static void byte_pipe(void) {
     Attributes attr = {sizeof(attr), NULL, 0};
     H server = CreateNamedPipeW(name, 0x40080003, 8, 1, 4096, 4096, 5000, &attr);
@@ -206,5 +228,7 @@ void mainCRTStartup(void) {
         !ReadFile(server, &received, 4, &n, NULL) || n != 4 || received != in) ExitProcess(6);
     if (!CloseHandle(client) || !CloseHandle(server)) ExitProcess(7);
     byte_pipe();
+    client_without_instances(0);
+    client_without_instances(1);
     ExitProcess(0);
 }
