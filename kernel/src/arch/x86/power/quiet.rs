@@ -5,7 +5,7 @@
 //!
 //! The first CPU keeps its timer. It wakes sleeping threads on time, and it
 //! calls a resting CPU when work waits behind a busy one.
-use crate::arch::x86::{apic, cpuid, pit, smp};
+use crate::arch::x86::{cpuid, local_timer, pit, smp};
 use crate::task::scheduler;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
@@ -68,7 +68,7 @@ fn set_timer(cpu: usize, rest: bool, quiet: bool) {
         COUNTED[cpu].store(crate::arch::hal::timer_current_ticks(), Ordering::Relaxed);
         // 20 per second. A wakeup that finds the scheduler busy relies on
         // the next interrupt, so no CPU goes without.
-        apic::set_timer(if quiet { 50 } else { 1 });
+        local_timer::start(if quiet { 50 } else { 1 });
     }
 }
 

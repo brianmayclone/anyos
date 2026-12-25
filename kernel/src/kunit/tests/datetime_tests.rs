@@ -37,6 +37,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "stated_time_stamp_rate",
             run: crate::arch::x86::pit::test_stated_rate,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "ticks_and_short_waits",
+            run: crate::arch::x86::local_timer::test_plan,
+        },
         TestCase {
             name: "keyboard_number_pad",
             run: crate::drivers::input::keyboard::test_keypad,

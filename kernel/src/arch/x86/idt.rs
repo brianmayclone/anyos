@@ -2320,6 +2320,19 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
 pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
     let irq = (frame.int_no - 32) as u8;
 
+    // Between two ticks the timer only ends short waits.
+    let irq = if irq == 16 {
+        use crate::arch::x86::local_timer::{interrupt, Due};
+        match interrupt() {
+            Due::Tick => irq,
+            // Go on like the call to run the scheduler.
+            Due::Thread => crate::arch::x86::apic::VECTOR_IPI_RESCHED - 32,
+            Due::Nothing => return crate::arch::x86::apic::eoi(),
+        }
+    } else {
+        irq
+    };
+
     // Retain the interrupted privilege level through legacy IRQ dispatch,
     // where the timer handler only receives the IRQ number.
     if irq == 16 || (irq == 0 && !crate::arch::x86::apic::is_initialized()) {

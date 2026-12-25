@@ -624,6 +624,7 @@ fn periodic_maintenance_due(next_tick: &AtomicU32, now: u32, interval_ticks: u32
 pub(super) fn arm_sleeper(thread: &mut Thread, wake_at: u32) {
     thread.short_timeout = run_queue::short_timeout(crate::arch::hal::timer_current_ticks(), wake_at);
     thread.wake_at_tick = Some(wake_at);
+    thread.short_wait = 0;
     note_sleeper_deadline(wake_at);
 }
 

@@ -27,6 +27,7 @@ const SVR_ENABLE: u32 = 1 << 8;
 
 // Timer modes
 const TIMER_PERIODIC: u32 = 1 << 17;
+const TIMER_DEADLINE: u32 = 2 << 17;
 const TIMER_MASKED: u32 = 1 << 16;
 
 // ICR delivery modes
@@ -177,7 +178,7 @@ pub fn init_ap() {
         // Start LAPIC timer using calibrated count from BSP
         let count = timer_initial_count();
         if count > 0 {
-            start_timer_with_count(count);
+            super::local_timer::start(1);
             crate::serial_verbose_println!(
                 "  LAPIC: AP id={} timer started (count={})",
                 lapic_id(),
@@ -244,8 +245,8 @@ pub fn calibrate_timer(target_hz: u32) {
         // Store calibrated value for APs
         TIMER_INITIAL_COUNT.store(initial_count, Ordering::SeqCst);
 
-        // Start periodic timer
-        start_timer_with_count(initial_count);
+        super::local_timer::choose();
+        super::local_timer::start(1);
     }
 }
 
@@ -264,8 +265,27 @@ unsafe fn start_timer_with_count(initial_count: u32) {
     write(LAPIC_TIMER_INIT, initial_count);
 }
 
+/// The timer runs out once and is set again for every interrupt.
+pub(super) fn single_timer(deadline: bool) {
+    unsafe {
+        write(LAPIC_TIMER_DIV, 0x03);
+        write(LAPIC_TIMER, if deadline { TIMER_DEADLINE } else { 0 } | VECTOR_TIMER as u32);
+        // The mode must have arrived before the deadline is written.
+        core::arch::asm!("mfence", options(nostack, preserves_flags));
+    }
+}
+
+/// Interrupt after `left` of the time stamp counts that make up `tick`.
+pub(super) fn count_down(left: u64, tick: u64) {
+    let per_tick = u64::from(timer_initial_count());
+    let count = (left as u128 * per_tick as u128).div_ceil(tick.max(1) as u128) as u64;
+    // At least about 2 us, so that an early end does not repeat without pause.
+    let count = count.clamp((per_tick / 500).max(1), u64::from(u32::MAX));
+    unsafe { write(LAPIC_TIMER_INIT, count as u32) };
+}
+
 /// Scheduling interrupts of this CPU: every n-th tick
-pub(crate) fn set_timer(every: u32) {
+pub(super) fn start_repeating(every: u32) {
     let count = timer_initial_count();
     if count == 0 {
         return;
@@ -381,6 +401,7 @@ pub(super) fn restore(saved: &Saved) {
         }
         write(LAPIC_TIMER_INIT, saved.count);
     }
+    super::local_timer::resume();
 }
 
 /// The logical destination cannot be set in x2APIC mode.

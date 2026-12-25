@@ -1760,8 +1760,9 @@ pub(super) fn linux_clock_nanosleep(
     };
 
     if duration_ns != 0 {
+        let exact = crate::arch::hal::timer_exact_end(duration_ns);
         let end = deadline_tick(duration_ns);
-        if crate::task::scheduler::sleep_until_signal(end as u32) {
+        if crate::task::scheduler::sleep_exactly_until_signal(end as u32, exact) {
             let left = end.saturating_sub(crate::arch::hal::timer_current_ticks64());
             if left == 0 {
                 return 0;

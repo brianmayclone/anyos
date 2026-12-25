@@ -225,6 +225,16 @@ pub fn timer_tick_after_ns(ns: u64) -> u64 {
         + (ns as u128 * timer_frequency_hz().max(1) as u128).div_ceil(1_000_000_000) as u64 + 1;
 }
 
+/// The exact end of a wait of `ns`, for a wait that is short enough and a
+/// timer that can end it between two ticks.
+#[inline]
+pub(crate) fn timer_exact_end(ns: u128) -> Option<u64> {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::local_timer::end_of(ns);
+    #[cfg(not(target_arch = "x86_64"))]
+    { let _ = ns; None }
+}
+
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn timer_current_ticks64() -> u64 {

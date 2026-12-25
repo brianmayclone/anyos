@@ -732,20 +732,62 @@ pub fn sleep_until(wake_at: u32) {
 /// Returns whether one does. The check and the block share one lock hold, so
 /// a signal cannot arrive unnoticed between them.
 pub(crate) fn sleep_until_signal(wake_at: u32) -> bool {
-    if arm_signal_sleep(Some(wake_at)) {
+    sleep_exactly_until_signal(wake_at, None)
+}
+
+/// Like [`sleep_until_signal`], but wake up at `exact` already, a value of
+/// `local_timer::end_of`. The tick after it stays as a safety net.
+pub(crate) fn sleep_exactly_until_signal(wake_at: u32, exact: Option<u64>) -> bool {
+    if arm_exact_sleep(wake_at, exact) {
         return true;
     }
     schedule();
     arm_signal_sleep(None)
 }
 
+/// The first half of [`sleep_exactly_until_signal`], like [`arm_signal_sleep`].
+pub(crate) fn arm_exact_sleep(wake_at: u32, exact: Option<u64>) -> bool {
+    arm_sleep(Some(wake_at), 0, exact)
+}
+
+/// The end of a short wait, called by the timer interrupt. None if the
+/// scheduler is busy, otherwise whether this CPU should choose a thread now.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn end_short_wait(tid: u32, exact: u64) -> Option<bool> {
+    let mut guard = SCHEDULER.try_lock()?;
+    let woken = guard.as_mut().and_then(|sched| {
+        let idx = sched.find_idx(tid)?;
+        let thread = &sched.threads[idx];
+        // It may wait for something else by now, or be frozen. Then the tick
+        // counts.
+        if thread.short_wait != exact || thread.wake_at_tick.is_none()
+            || (thread.is_user && super::frost::timers_wait())
+        {
+            return None;
+        }
+        let batch = thread.batch;
+        Some((sched.wake_thread_inner(tid), batch))
+    });
+    drop(guard);
+    let Some((kick, batch)) = woken else { return Some(false) };
+    let cpu = get_cpu_id();
+    match kick {
+        Some(other) if other != cpu => {
+            crate::arch::x86::smp::resched_cpu(other);
+            Some(false)
+        }
+        // Batch threads wait for the next tick of a busy CPU.
+        _ => Some(!batch || crate::task::scheduler::cpu_idle(cpu)),
+    }
+}
+
 /// Sleep like [`sleep_until_signal`], but also end for a signal of `set`, even
 /// if it is blocked. The caller finds out which one with
 /// `current_signalfd_dequeue`.
 pub(crate) fn sleep_until_signal_of(set: u64, wake_at: u32) {
-    if !arm_sleep(Some(wake_at), set) {
+    if !arm_sleep(Some(wake_at), set, None) {
         schedule();
-        arm_sleep(None, 0);
+        arm_sleep(None, 0, None);
     }
 }
 
@@ -753,10 +795,10 @@ pub(crate) fn sleep_until_signal_of(set: u64, wake_at: u32) {
 /// themselves as waiting under a lock. After `Some` returned false, call
 /// `schedule()` and then this function with `None`.
 pub(crate) fn arm_signal_sleep(until: Option<u32>) -> bool {
-    arm_sleep(until, 0)
+    arm_sleep(until, 0, None)
 }
 
-fn arm_sleep(until: Option<u32>, set: u64) -> bool {
+fn arm_sleep(until: Option<u32>, set: u64, exact: Option<u64>) -> bool {
     let mut guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return true };
@@ -771,6 +813,13 @@ fn arm_sleep(until: Option<u32>, set: u64) -> bool {
         thread.state.set(ThreadState::Blocked);
         thread.context.save_complete = 0;
         super::arm_sleeper(thread, wake_at);
+        #[cfg(target_arch = "x86_64")]
+        if let Some(exact) = exact {
+            thread.short_wait = exact;
+            crate::arch::x86::local_timer::wait(thread.tid, exact);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = exact;
     }
     interrupted
 }

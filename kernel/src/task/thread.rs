@@ -357,6 +357,8 @@ pub struct Thread {
     pub(crate) pending_fork: Option<crate::task::loader::ForkChildRegs>,
     /// PIT tick at which a sleeping thread should be woken (None = not sleeping).
     pub wake_at_tick: Option<u32>,
+    /// Exact end of a short wait, before that tick. 0: only the tick counts.
+    pub(crate) short_wait: u64,
     /// Remaining sleep ticks when stopped by SIGTSTP (restored on SIGCONT).
     pub sleep_remaining: u32,
     /// Sleeping in a Linux call that a signal ends early.
@@ -688,6 +690,7 @@ impl Thread {
             fpu_state: FxState::new_default(),
             pending_fork: None,
             wake_at_tick: None,
+            short_wait: 0,
             sleep_remaining: 0,
             signal_wake: false,
             signal_wait: 0,
