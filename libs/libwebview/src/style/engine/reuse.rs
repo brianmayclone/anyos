@@ -64,32 +64,42 @@ struct Fingerprint {
     forms: u64,
 }
 
-/// Classes, ID and attributes of a node, each with a hash of its value.
-type Tokens = Vec<(u64, u64)>;
+/// What selectors can name of a node.
+#[derive(Default)]
+struct Tokens {
+    /// Classes, ID and attributes, each with a hash of its value, in order.
+    names: Vec<(u64, u64)>,
+    /// For the selectors that look for a part of it.
+    class: Option<alloc::boxed::Box<str>>,
+}
 
 fn tokens(dom: &Dom, id: NodeId) -> Tokens {
-    let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { return Tokens::new() };
-    let mut found = Tokens::with_capacity(attrs.len() + 1);
+    let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { return Tokens::default() };
+    let mut found = Vec::with_capacity(attrs.len() * 2 + 1);
+    let mut class = None;
     found.push((mix(BY_TAG, *tag as u64), 0));
     for attr in attrs {
         if attr.name.eq_ignore_ascii_case("id") {
             found.push((mix_text(BY_ID, &attr.value), 0));
         } else if attr.name.eq_ignore_ascii_case("class") {
             found.extend(attr.value.split_ascii_whitespace().map(|class| (mix_text(BY_CLASS, class), 0)));
+            class = Some(attr.value.as_str().into());
         }
+        found.push((mix_folded(BY_PRESENCE, &attr.name), 0));
         found.push((mix_folded(BY_ATTRIBUTE, &attr.name), mix_text(0, &attr.value)));
     }
     found.sort_unstable();
     found.dedup();
-    found
+    Tokens { names: found, class }
 }
 
 /// Whether an attribute only acts through the selectors that name it. Others
 /// have a meaning of their own, for some of them in the whole subtree.
 fn acts_by_name(dom: &Dom, id: NodeId, name: &str) -> bool {
-    matches!(name, "class" | "id" | "role" | "title" | "tabindex" | "alt" | "src" | "srcset")
+    matches!(name, "class" | "id" | "role" | "title" | "tabindex" | "alt" | "src" | "srcset"
+        | "hidden" | "href" | "target" | "rel" | "\0defined")
         || name.starts_with("data-") || name.starts_with("aria-")
-        || !matches!(name, "dir" | "lang" | "hidden") && !name.starts_with('\0')
+        || !matches!(name, "dir" | "lang") && !name.starts_with('\0')
             && dom.raw_tag_name(id).is_some_and(|tag| tag.contains('-'))
 }
 
@@ -542,7 +552,7 @@ impl StyleReuse {
             }
         }
         let mut old_tokens = core::mem::take(&mut self.tokens);
-        old_tokens.resize_with(count, Tokens::new);
+        old_tokens.resize_with(count, Tokens::default);
         // Those of the last pass only differ where the node does.
         let mut new_tokens = BTreeMap::new();
         for id in 0..count {
@@ -559,7 +569,7 @@ impl StyleReuse {
             // The answer of a `:has()` only changes with an element that has
             // one of the names it asks for, or that had one before.
             let within = &prepared.invalidation.within;
-            let named = |tokens: &Tokens| tokens.iter().any(|token| within.binary_search(&token.0).is_ok());
+            let named = |tokens: &Tokens| tokens.names.iter().any(|token| within.binary_search(&token.0).is_ok());
             let concerns = |id: NodeId| {
                 named(&old_tokens[id]) || new_tokens.get(&id).is_some_and(named)
             };
@@ -641,53 +651,55 @@ impl StyleReuse {
         };
         plan.usable = true;
         let rules = &prepared.invalidation;
-        // What the change of a node means for those below and behind it.
-        let spread = |id: NodeId, set: &Concerned| -> Concerned {
+        // What the change of a node means for those at one place around it.
+        let spread = |id: NodeId, set: &Concerned, place: u8| -> Concerned {
             let new = plan.prints[id];
             let Some(old) = self.prints.get(id) else {
-                return also(set, rules.structure.iter().copied());
+                return also(set, rules.counting(place));
             };
             let mut set = set.clone();
             if old.wide != new.wide || old.place != new.place {
-                set = also(&set, rules.structure.iter().copied());
+                set = also(&set, rules.counting(place));
             }
             if let Some(now) = new_tokens.get(&id) {
-                let before = &old_tokens[id];
-                let gone = before.iter().filter(|token| now.binary_search(token).is_err());
-                let came = now.iter().filter(|token| before.binary_search(token).is_err());
-                set = also(&set, gone.chain(came).flat_map(|token| rules.concerned(token.0)));
+                set = also(&set, rules.renamed(&old_tokens[id], now, place).into_iter());
             }
             set
         };
         let nobody: Concerned = Some(Default::default());
-        let mut stack: Vec<(NodeId, Concerned)> = (0..count)
+        // Each node with those concerned in its subtree, itself included, and
+        // those concerned only among its siblings.
+        let mut stack: Vec<(NodeId, Concerned, Concerned)> = (0..count)
             .filter(|&id| dom.nodes[id].parent.is_none())
-            .map(|id| (id, nobody.clone()))
+            .map(|id| (id, nobody.clone(), nobody.clone()))
             .collect();
         let mut keys = Vec::new();
-        while let Some((id, concerned)) = stack.pop() {
+        while let Some((id, concerned, beside)) = stack.pop() {
             let old = self.prints.get(id).copied();
             let new = plan.prints[id];
             // A new or moved node has other ancestors, and so have all below.
             let anew = old.is_none_or(|old| old.wide != new.wide);
-            let named = match (&concerned, &dom.nodes[id].node_type) {
-                (None, _) => true,
-                (Some(set), NodeType::Element { tag, attrs }) if !set.is_empty() => {
+            let named = match (&concerned, &beside, &dom.nodes[id].node_type) {
+                (Some(set), Some(beside), NodeType::Element { tag, attrs }) if !set.is_empty() || !beside.is_empty() => {
                     element_keys(*tag, attrs, &mut keys);
-                    keys.iter().any(|key| set.binary_search(key).is_ok())
+                    keys.iter().any(|key| set.binary_search(key).is_ok() || beside.binary_search(key).is_ok())
                 }
-                _ => false,
+                (Some(_), Some(_), _) => false,
+                _ => true,
             };
             plan.restyle[id] = anew || named || old != Some(new)
                 || delta.affects(dom, id, context, &mut candidates);
-            let mut below = if anew { None } else { spread(id, &concerned) };
+            let (mut below, mut beside) = if anew { (None, None) } else {
+                (spread(id, &concerned, BELOW), spread(id, &nobody, CHILD))
+            };
             for &child in &dom.nodes[id].children {
                 if child >= count || dom.nodes[child].parent != Some(id) {
                     continue;
                 }
-                stack.push((child, below.clone()));
+                stack.push((child, below.clone(), beside.clone()));
                 if self.prints.get(child) != Some(&plan.prints[child]) {
-                    below = spread(child, &below);
+                    below = spread(child, &below, BELOW_BESIDE);
+                    beside = spread(child, &beside, BESIDE);
                 }
             }
         }
@@ -835,7 +847,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 14] = [
+    const SHEETS: [&str; 17] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -857,6 +869,12 @@ mod reuse_tests {
         ".a:has(:where(:checked, .b)) { width: 11px } :has(> :not(:disabled, .c)) { height: 12px }",
     "li:has(button:disabled) { width: 13px } ul:has(:required) .b { height: 14px } :has(:placeholder-shown) { width: 15px }",
     ".b:has(+ :where(:read-only)) { width: 16px } :has(option:checked) { height: 17px } .c:has(:not(:enabled)) { width: 18px }",
+    ".a > .b + li { width: 31px } .b + ul > .c { width: 32px } .a ~ ul > li .c { width: 33px } .c + .b ~ li ul > li { width: 34px } \
+     li:first-child > .a { width: 35px } ul:last-child > li + .c { width: 36px } .a > ul > .b { width: 37px } .c > * { left: 12px }",
+    ":not(.a > .b) > li { height: 31px } :is(.b + .c) > ul { height: 32px } :is(.a ~ .c .b) + li { height: 33px } \
+     li:nth-child(2) > .c ~ .a { height: 34px } ul:empty ~ ul > .b { height: 35px } #r + li > li { height: 36px } [data-on=y] > .b { height: 37px }",
+    "[class*=b] li { bottom: 21px } [class~=a] > li { bottom: 22px } [class$=c] + li { bottom: 23px } [class] ul { bottom: 24px } \
+     :link li { bottom: 25px } :link > .b { top: 26px } [hidden] .c { top: 27px } [hidden=x] ~ li { top: 28px } :not([class]) > li { top: 29px }",
     "ul:has(:invalid) { width: 19px } .a:valid { height: 20px } :indeterminate { width: 21px } input.b:invalid { width: 22px }",
 ];
 
@@ -889,7 +907,7 @@ mod reuse_tests {
             let element = dom.tag(id).is_some();
             let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
             let mut inline = Vec::new();
-            match random(11) {
+            match random(12) {
                 // The place of a removed node is used again.
                 8 if id > 3 && element && dom.nodes[id].children.is_empty() && random(4) == 0 => {
                     dom.nodes[id].node_type = NodeType::Text(String::from("t"));
@@ -905,11 +923,17 @@ mod reuse_tests {
                         dom.remove_attr(id, name);
                     }
                 }
+                11 if element => match random(4) {
+                    0 => dom.set_attr(id, "hidden", ["", "x"][random(2)]),
+                    1 => dom.set_attr(id, "href", "/"),
+                    2 => dom.remove_attr(id, "hidden"),
+                    _ => dom.remove_attr(id, "href"),
+                },
                 3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),
                 4 | 5 if element && dom.nodes.len() < 160 => {
                     let child = dom.nodes.len();
                     let tag = [Tag::Li, Tag::Ul, Tag::Li, Tag::Ul, Tag::Input, Tag::Fieldset, Tag::Button, Tag::Select,
-                        Tag::Option][random(9)];
+                        Tag::Option, Tag::A][random(10)];
                     let attrs = vec![crate::dom::Attr { name: "class".into(), value: class.into() }];
                     dom.nodes.push(crate::dom::DomNode {
                         node_type: NodeType::Element { tag, attrs },
@@ -949,6 +973,31 @@ mod reuse_tests {
                 &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
             );
             reuse.keep(&Arc::new(styles));
+        }
+    }
+
+    #[test]
+    fn a_host_concerns_the_top_of_its_tree() {
+        let mut dom = crate::html::parse("<body><div></div>");
+        let host = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(Tag::Div)).unwrap();
+        let shadow = crate::dom::Attr { name: "\0shadow".into(), value: "open".into() };
+        let mut add = |tag, attrs, parent| dom.add_node(NodeType::Element { tag, attrs }, Some(parent));
+        let root = add(Tag::Div, vec![shadow], host);
+        let style = add(Tag::Style, Vec::new(), root);
+        let text = add(Tag::P, Vec::new(), root);
+        for css in [":host(.on) > p { width: 77px }", ":host(.on) p { width: 77px }", ":host(:not(.on)) > style + p { width: 77px }"] {
+            let mut sheet = crate::css::parse_stylesheet(css);
+            sheet.source_order = vec![style, usize::MAX];
+            let prepared = Arc::new(PreparedStylesheets::prepare_with(&mut SheetCache::default(), &[&sheet], 800, 600));
+            let (mut inline, mut reuse) = (Vec::new(), StyleReuse::default());
+            let widths = ["", "on", ""].map(|class| {
+                dom.set_attr(host, "class", class);
+                let (styles, _) = resolve_styles_reusing(&dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse);
+                let width = styles[text].width;
+                reuse.keep(&Arc::new(styles));
+                width
+            });
+            assert!(widths[0] != widths[1] && widths[0] == widths[2], "{css}");
         }
     }
 

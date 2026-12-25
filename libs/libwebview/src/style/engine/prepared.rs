@@ -193,89 +193,6 @@ fn is_form_state(class: &PseudoClass) -> bool {
     matches!(class, PseudoClass::Valid | PseudoClass::Invalid | PseudoClass::Default | PseudoClass::Indeterminate)
 }
 
-/// Which elements a change elsewhere can concern, named by the key their
-/// selectors require. The key 0 stands for any element.
-#[derive(Clone, Default)]
-struct Invalidation {
-    /// Class, ID or attribute of an element with the key of another element
-    /// further down or behind it.
-    tokens: Vec<(u64, u64)>,
-    /// Elements whose selectors count or follow siblings.
-    structure: Vec<u64>,
-    /// What an element needs to take part in the answer of a `:has()`.
-    within: Vec<u64>,
-}
-
-impl Invalidation {
-    fn collect(&mut self, selector: &Selector) {
-        let slotted = |leaf: &&SimpleSelector| {
-            leaf.pseudo_classes.iter().any(describes_other)
-        };
-        let leaf = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key).unwrap_or(0);
-        self.walk(selector, true, leaf);
-    }
-
-    fn walk(&mut self, selector: &Selector, subject: bool, leaf: u64) {
-        match selector {
-            Selector::Universal => {}
-            Selector::Simple(part) => self.compound(part, subject, leaf),
-            Selector::Descendant(rest, part) | Selector::Child(rest, part) => {
-                self.walk(rest, false, leaf);
-                self.compound(part, subject, leaf);
-            }
-            Selector::AdjacentSibling(rest, part) | Selector::GeneralSibling(rest, part) => {
-                self.structure.push(leaf);
-                self.walk(rest, false, leaf);
-                self.compound(part, subject, leaf);
-            }
-        }
-    }
-
-    fn compound(&mut self, part: &SimpleSelector, subject: bool, leaf: u64) {
-        // What stands next to `::slotted()` describes the slot.
-        let slot = part.pseudo_classes.iter().any(describes_other);
-        if !subject || slot {
-            self.tokens.extend(part.id.iter().map(|id| (mix_text(BY_ID, id), leaf)));
-            self.tokens.extend(part.classes.iter().map(|class| (mix_text(BY_CLASS, class), leaf)));
-            self.tokens.extend(part.attrs.iter().map(|attr| (mix_folded(BY_ATTRIBUTE, &attr.name), leaf)));
-        }
-        for class in &part.pseudo_classes {
-            match class {
-                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) | PseudoClass::HostMatches(list) => {
-                    list.iter().for_each(|inner| self.walk(inner, subject && !slot, leaf));
-                }
-                PseudoClass::Slotted(list) => list.iter().for_each(|inner| self.walk(inner, subject, leaf)),
-                PseudoClass::Part(_) => self.tokens.push((mix_folded(BY_ATTRIBUTE, "exportparts"), leaf)),
-                PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Nth(_) | PseudoClass::OnlyChild
-                | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::Empty => {
-                    self.structure.push(leaf);
-                }
-                PseudoClass::Has(list) => {
-                    list.iter().flatten().for_each(|(_, step)| step_names(step, &mut self.within));
-                }
-                // Form states are looked up in every pass. All others follow
-                // from attributes that concern the whole subtree.
-                _ => {}
-            }
-        }
-    }
-
-    fn finish(&mut self) {
-        self.tokens.sort_unstable();
-        self.tokens.dedup();
-        self.structure.sort_unstable();
-        self.structure.dedup();
-        self.within.sort_unstable();
-        self.within.dedup();
-    }
-
-    /// The keys of the elements that a token of another one concerns.
-    fn concerned(&self, token: u64) -> impl Iterator<Item = u64> + '_ {
-        let first = self.tokens.partition_point(|entry| entry.0 < token);
-        self.tokens[first..].iter().take_while(move |entry| entry.0 == token).map(|entry| entry.1)
-    }
-}
-
 /// Stands for elements that are new or have another place among the others.
 const ANY_PLACE: u64 = 1;
 
@@ -400,6 +317,7 @@ const BY_ID: u64 = 2;
 const BY_CLASS: u64 = 3;
 const BY_ATTRIBUTE: u64 = 4;
 const BY_VALUE: u64 = 5;
+const BY_PRESENCE: u64 = 6;
 
 /// Attribute names, and the values compared here, ignore the case.
 fn mix_folded(mut hash: u64, text: &str) -> u64 {
@@ -871,6 +789,7 @@ impl PreparedStylesheets {
                 prepared.definitions.extend_from_slice(&parts.definitions);
                 prepared.attr_features.extend(&parts.attr_features);
                 prepared.invalidation.tokens.extend_from_slice(&parts.invalidation.tokens);
+                prepared.invalidation.class_tests.extend_from_slice(&parts.invalidation.class_tests);
                 prepared.invalidation.structure.extend_from_slice(&parts.invalidation.structure);
                 prepared.invalidation.within.extend_from_slice(&parts.invalidation.within);
                 cache.0.insert(key, parts);
