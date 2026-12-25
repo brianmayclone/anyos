@@ -174,9 +174,17 @@ fn supported() -> bool {
     }
 }
 
-/// Whether enough memory is free that a program may get more than it asked for.
+/// Whether a quarter of the memory is free.
 fn plenty() -> bool {
     physical::free_frame_count() > physical::total_frames() / 4
+}
+
+/// Whether a program may get 2 MiB for the one page that it touches. One with
+/// scattered accesses may never use the rest, and the pager cannot take memory
+/// from programs with several threads. So 1 GiB has to be free besides.
+fn plenty_unasked() -> bool {
+    const GIB: usize = (1 << 30) / FRAME_SIZE;
+    plenty() && (cfg!(feature = "kunit") || physical::free_frame_count() > GIB)
 }
 
 /// A block and its table, not mapped yet. Gives both back unless installed.
@@ -243,7 +251,7 @@ fn is_empty(virt: VirtAddr) -> bool {
 pub(super) fn fault(pd: PhysAddr, addr: u64) -> bool {
     let base = VirtAddr::new(addr & !(SIZE - 1));
     if !supported() || !crate::arch::hal::interrupts_enabled() || !is_empty(base)
-        || vma::with_block(pd, base.as_u64(), |_| Some(())).is_none() || !plenty()
+        || vma::with_block(pd, base.as_u64(), |_| Some(())).is_none() || !plenty_unasked()
     {
         return false;
     }

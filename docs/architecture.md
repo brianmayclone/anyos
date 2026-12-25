@@ -439,7 +439,7 @@ Longer ones use `rep movsb` on processors that announce fast byte strings
 
 Private anonymous memory is mapped with 2 MiB pages where a whole aligned
 block of it is writable. `mmap` does so at once, reserved memory at the first
-access to the block. This saves 511 page faults and most TLB misses. The code
+access to the block and only while more than 1 GiB is free. This saves 511 page faults and most TLB misses. The code
 is in `memory/virtual_mem/blocks.rs`.
 
 Everything else keeps working with 4 KiB entries. `read_pte` and its relatives

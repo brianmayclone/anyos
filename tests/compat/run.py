@@ -847,8 +847,10 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 guest.passes(b"linux_kill_fs: PASS", "lxe run /opt/linux_kill_fs",
                              "SIGKILL during file system calls")
                 # These crash children on purpose, so run them after the log check.
-                guest.passes(b"linux_exec_shared: PASS", "lxe run /opt/linux_exec_shared",
-                             "processes of one program share its file pages")
+                # Twelve copies of a program of 77 MiB start at once.
+                if not args.pressure:
+                    guest.passes(b"linux_exec_shared: PASS", "lxe run /opt/linux_exec_shared",
+                                 "processes of one program share its file pages")
                 guest.passes(b"linux_crash_wait: PASS", "lxe run /opt/linux_crash_wait",
                              "wait4, waitid and SIGCHLD for a crashed child")
                 guest.passes(b"linux_crash_writers: PASS", "lxe run /opt/linux_crash_writers",
