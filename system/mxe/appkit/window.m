@@ -69,12 +69,15 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
 - (BOOL)makeFirstResponder:(NSResponder *)r { if (!r) r = self; NSResponder *old = [self firstResponder]; if (r == old) return YES; if (![old resignFirstResponder]) return NO; if (r != self && (![r acceptsFirstResponder] || ![r becomeFirstResponder])) { _first = self; return NO; } _first = r; if ([r isKindOfClass:[NSView class]]) control_set((NSView *)r, SET_FOCUS, 1); return YES; }
 
 // ---- On the desktop
+// No window reaches above the menu bar. Its frame says where it really is.
+- (NSPoint)_below:(NSPoint)p { if (display.height > 0) p.y = fmin(p.y, display.height - display.y - _frame.size.height); return p; }
 - (void)_open {
   if (_exists) return;
   CGFloat room = display.h - BAR; // with the title above it
   if (WHOLE(_style) && _frame.size.height > room && room > 1) { _frame.origin.y += _frame.size.height - room; [self _size:NSMakeSize(_frame.size.width, room)]; }
   NSRect r = [NSWindow contentRectForFrameRect:_frame styleMask:_style]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0) | ([self isOpaque] ? 0 : PANE_CLEAR); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_parent) f |= PANE_NO_CLOSE | PANE_NO_MINIMIZE | PANE_NO_MAXIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
-  int x = -1, y = -1; if (_moved) { x = (int)fmax(0, _frame.origin.x); y = (int)fmax(display.y, display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; drag_window((uint32_t)_number); [self _limits]; [_content _moveTo:self]; [self _bars]; [_strip _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
+  int x = -1, y = -1; BOOL lower = NO; if (_moved) { const NSPoint p = [self _below:_frame.origin]; lower = p.y != _frame.origin.y; _frame.origin = p; x = (int)fmax(0, p.x); y = (int)(display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; drag_window((uint32_t)_number); [self _limits]; [_content _moveTo:self]; [self _bars]; [_strip _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
+  if (lower) [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self];
 }
 // Without a wish of the program, a window that gets the keyboard for the first time
 // gives it to its first view that takes keys. Of the controls only fields do.
@@ -100,7 +103,7 @@ static NSView *wanting_keys(NSView *v) {
 }
 - (void)performClose:(id)s { if ([_delegate respondsToSelector:@selector(windowShouldClose:)]) { if (![_delegate windowShouldClose:self]) return; } else if ([self respondsToSelector:@selector(windowShouldClose:)] && ![(id)self windowShouldClose:self]) return; [self close]; }
 - (void)center { NSRect v = [[NSScreen mainScreen] visibleFrame]; [self setFrameOrigin:NSMakePoint(round(NSMidX(v) - _frame.size.width / 2), round(v.origin.y + (v.size.height - _frame.size.height) * .6))]; }
-- (void)setFrameOrigin:(NSPoint)p { _moved = YES; if (NSEqualPoints(p, _frame.origin)) return; _frame.origin = p; if (_exists) display_words(MESSAGE_MOVE, (uint32_t)_number, 2, (int)p.x, (int)fmax(display.y, display.height - NSMaxY(_frame))); [self _save]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self]; }
+- (void)setFrameOrigin:(NSPoint)p { _moved = YES; if (_exists) p = [self _below:p]; if (NSEqualPoints(p, _frame.origin)) return; _frame.origin = p; if (_exists) display_words(MESSAGE_MOVE, (uint32_t)_number, 2, (int)p.x, (int)(display.height - NSMaxY(_frame))); [self _save]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self]; }
 - (void)setFrameTopLeftPoint:(NSPoint)p { [self setFrameOrigin:NSMakePoint(p.x, p.y - _frame.size.height)]; }
 - (NSPoint)cascadeTopLeftFromPoint:(NSPoint)p { if (p.x || p.y) [self setFrameTopLeftPoint:p]; return NSMakePoint(_frame.origin.x + 24, NSMaxY(_frame) - 24); }
 // The upper edge stays. The program hears of the size when the place is right as well.
