@@ -283,7 +283,14 @@ pub fn control(instance: u32, words: &[u32]) -> bool {
     }
     let mut job = Job { count: words.len() as u32, ..job(Op::Control, instance) };
     job.words[..words.len()].copy_from_slice(words);
-    ask(job).is_some_and(|a| a.ok)
+    if let Some(answer) = ask(job) {
+        return answer.ok;
+    }
+    // Control takes a worker no time. One that does not answer hangs, and the
+    // program should not wait for it again with each of its next calls.
+    let worker = SERVICE.lock().as_mut().and_then(|s| s.dismiss(instance));
+    end(worker);
+    false
 }
 
 // ── For the service ─────────────────────────────────────────────────────

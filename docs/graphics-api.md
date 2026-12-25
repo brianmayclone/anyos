@@ -62,7 +62,8 @@ instance of one program.
   not ask, so an endless shader or a taken over worker cannot stay behind, and
   all its memory returns.
 * If a worker crashes or hangs, only its program loses the graphics. After ten
-  seconds in one job a worker is ended.
+  seconds in one job a worker is ended. So is one that leaves a control
+  packet without an answer for five seconds.
 
 Only a system process may be the service or bring in workers. A worker may use
 as much memory and processor time as its program could use itself. anyOS has no
@@ -125,9 +126,13 @@ Both are requirements, not extras.
   to wake a renderer that sleeps.
 * Every step is measured with the same program and the same driver, once with
   and once without the interface. A step that slows programs down is not done.
-* Without a usable card the processor computes, behind the same calls. If a
-  card fails, programs are to see a lost device. When they open it again, they get
-  the processor.
+* Without a usable card the processor computes, behind the same calls.
+* A program whose renderer ends gets `VK_ERROR_DEVICE_LOST` from the next call
+  that can report errors, about a second later. Nothing waits after that. It may
+  destroy everything and open Vulkan again. This is
+  [a change to the Venus library](../scripts/lxe-mesa/lost.patch) for renderers that
+  wake programs, so for the graphics service. Calls without a result, such as
+  questions about memory, leave their output unset then.
 
 ## Rules for changes
 
@@ -202,6 +207,8 @@ bring their own driver for the processor uses the service by default.
 
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a
-new program worked. Without the service, programs find no device. Known gap: a
-program that loses its worker is ended instead of getting
-`VK_ERROR_DEVICE_LOST`.
+new program worked. Without the service, programs find no device.
+
+In another run the same day, a working program first lost its worker and then
+the whole service. It got `VK_ERROR_DEVICE_LOST` both times, opened Vulkan again
+and finished with correct results. Real applications were not tested.

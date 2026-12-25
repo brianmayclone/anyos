@@ -2,8 +2,10 @@
  *
  * Linked with one Vulkan driver instead of a loader, so the result says
  * something about that driver. "PROBE PASS" is the last line of a good run.
- * Usage: probe [rounds], each round computes and draws once more. */
+ * Usage: probe [rounds], each round computes and draws once more.
+ * A program that loses the device gives up everything and starts again. */
 #define VK_NO_PROTOTYPES
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +38,9 @@ static void fail(const char *what, int code) {
   printf("PROBE FAIL %s (%d)\n", what, code);
   exit(1);
 }
-#define DO(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) fail(#call, r_); } while (0)
+static jmp_buf again;
+#define DO(call) do { VkResult r_ = (call); if (r_ == VK_ERROR_DEVICE_LOST) longjmp(again, 1); \
+  if (r_ != VK_SUCCESS) fail(#call, r_); } while (0)
 
 static double now(void) {
   struct timespec t;
@@ -44,6 +48,7 @@ static double now(void) {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
+static VkInstance instance;
 static VkPhysicalDevice card;
 static VkDevice device;
 
@@ -113,8 +118,16 @@ static int close_to(uint32_t have, double want) { return abs((int)have - (int)(w
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
   int rounds = argc > 1 ? atoi(argv[1]) : 1;
+  static int losses;
+  if (setjmp(again)) {
+    printf("PROBE device lost, opening it again\n");
+    if (++losses > 5) fail("too many losses", losses);
+    if (device) vkDestroyDevice(device, 0);
+    if (instance) vkDestroyInstance(instance, 0);
+    device = 0;
+    instance = 0;
+  }
   double start = now();
-  VkInstance instance;
   PFN_vkCreateInstance create = (PFN_vkCreateInstance)vk_icdGetInstanceProcAddr(0, "vkCreateInstance");
   if (!create) fail("vkCreateInstance", 0);
   DO(create(&(VkInstanceCreateInfo){VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -250,5 +263,5 @@ int main(int argc, char **argv) {
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);
-  puts("PROBE PASS");
+  puts(losses ? "PROBE PASS after a loss" : "PROBE PASS");
 }

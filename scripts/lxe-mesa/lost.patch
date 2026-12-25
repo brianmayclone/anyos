@@ -1,0 +1,213 @@
+diff -ruN a/src/virtio/vulkan/vn_common.c b/src/virtio/vulkan/vn_common.c
+--- a/src/virtio/vulkan/vn_common.c
++++ b/src/virtio/vulkan/vn_common.c
+@@ -110,6 +110,13 @@
+ }
+ 
+ VkResult
++vn_lost_or(struct vn_instance *instance, VkResult error)
++{
++   return instance && atomic_load(&instance->lost) ? VK_ERROR_DEVICE_LOST
++                                                   : error;
++}
++
++VkResult
+ vn_log_result(struct vn_instance *instance,
+               VkResult result,
+               const char *where)
+@@ -267,6 +274,8 @@
+       thrd_yield();
+       return;
+    }
++   if (vn_instance_check(state->instance))
++      return;
+ 
+    if (unlikely(*iter % (1 << warn_order) == 0)) {
+       struct vn_instance *instance = state->instance;
+diff -ruN a/src/virtio/vulkan/vn_common.h b/src/virtio/vulkan/vn_common.h
+--- a/src/virtio/vulkan/vn_common.h
++++ b/src/virtio/vulkan/vn_common.h
+@@ -57,8 +57,11 @@
+ #define VN_DEBUG(category) (unlikely(vn_env.debug & VN_DEBUG_##category))
+ #define VN_PERF(category)  (unlikely(vn_env.perf & VN_PERF_##category))
+ 
++/* anyOS: every error of an instance without its renderer means the same. */
+ #define vn_error(instance, error)                                            \
+-   (VN_DEBUG(RESULT) ? vn_log_result((instance), (error), __func__) : (error))
++   (VN_DEBUG(RESULT)                                                         \
++       ? vn_log_result((instance), vn_lost_or((instance), (error)), __func__) \
++       : vn_lost_or((instance), (error)))
+ #define vn_result(instance, result)                                          \
+    ((result) >= VK_SUCCESS ? (result) : vn_error((instance), (result)))
+ 
+@@ -66,6 +69,8 @@
+ #define VN_TRACE_FUNC()      MESA_TRACE_SCOPE(__func__)
+ 
+ struct vn_instance;
++VkResult
++vn_lost_or(struct vn_instance *instance, VkResult error);
+ struct vn_physical_device;
+ struct vn_device;
+ struct vn_queue;
+diff -ruN a/src/virtio/vulkan/vn_instance.h b/src/virtio/vulkan/vn_instance.h
+--- a/src/virtio/vulkan/vn_instance.h
++++ b/src/virtio/vulkan/vn_instance.h
+@@ -50,6 +50,10 @@
+       struct vn_watchdog watchdog;
+    } ring;
+ 
++   /* anyOS: the renderer has ended, see vn_instance_check */
++   atomic_bool lost;
++   atomic_llong checked;
++
+    /* Between the driver and the app, VN_MAX_API_VERSION is what we advertise
+     * and base.base.app_info.api_version is what the app requests.
+     *
+diff -ruN a/src/virtio/vulkan/vn_query_pool.c b/src/virtio/vulkan/vn_query_pool.c
+--- a/src/virtio/vulkan/vn_query_pool.c
++++ b/src/virtio/vulkan/vn_query_pool.c
+@@ -259,7 +259,7 @@
+    struct vn_relax_state relax_state =
+       vn_relax_init(dev->instance, VN_RELAX_REASON_QUERY);
+    for (uint32_t i = 0, j = 0; i < query_count; i++, j += step) {
+-      while (!avail[j]) {
++      while (!avail[j] && !vn_instance_check(dev->instance)) {
+          vn_relax(&relax_state);
+       }
+    }
+@@ -296,6 +296,8 @@
+ 
+       result = vn_get_query_pool_feedback(pool, firstQuery, queryCount, pData,
+                                           stride, flags);
++      if (result == VK_NOT_READY && vn_instance_check(dev->instance))
++         result = VK_ERROR_DEVICE_LOST;
+       return vn_result(dev->instance, result);
+    }
+ 
+diff -ruN a/src/virtio/vulkan/vn_queue.c b/src/virtio/vulkan/vn_queue.c
+--- a/src/virtio/vulkan/vn_queue.c
++++ b/src/virtio/vulkan/vn_queue.c
+@@ -1635,6 +1635,8 @@
+              */
+             vn_async_vkWaitForFences(dev->primary_ring, device, 1, &_fence,
+                                      VK_TRUE, UINT64_MAX);
++         } else if (vn_instance_check(dev->instance)) {
++            result = VK_ERROR_DEVICE_LOST;
+          }
+       } else {
+          result = vn_call_vkGetFenceStatus(dev->primary_ring, device, _fence);
+@@ -2190,10 +2192,13 @@
+       simple_mtx_unlock(&sem->feedback.async_wait_mtx);
+ 
+       *pValue = counter;
++      if (vn_instance_check(dev->instance))
++         return VK_ERROR_DEVICE_LOST;
+       return VK_SUCCESS;
+    } else {
+-      return vn_call_vkGetSemaphoreCounterValue(dev->primary_ring, device,
+-                                                semaphore, pValue);
++      return vn_result(dev->instance,
++                       vn_call_vkGetSemaphoreCounterValue(
++                          dev->primary_ring, device, semaphore, pValue));
+    }
+ }
+ 
+diff -ruN a/src/virtio/vulkan/vn_ring.c b/src/virtio/vulkan/vn_ring.c
+--- a/src/virtio/vulkan/vn_ring.c
++++ b/src/virtio/vulkan/vn_ring.c
+@@ -110,9 +110,36 @@
+                                     vn_cs_encoder_get_len(&enc)) == VK_SUCCESS;
+ }
+ 
++/* Nothing waits any more from now on, and calls that need an answer fail. The
++ * program gets VK_ERROR_DEVICE_LOST and may open a new instance.
++ */
++static void
++vn_instance_lose(struct vn_instance *instance, const char *why)
++{
++   if (!atomic_exchange(&instance->lost, true))
++      vn_log(instance, "device lost: %s", why);
++}
++
++bool
++vn_instance_check(struct vn_instance *instance)
++{
++   if (!instance->renderer->info.wakes)
++      return false;
++   const long long now = os_time_get_nano();
++   long long last = atomic_load(&instance->checked);
++   if (now - last > 1000 * 1000 * 1000 &&
++       atomic_compare_exchange_strong(&instance->checked, &last, now) &&
++       last && !vn_ring_notify(instance->ring.ring))
++      vn_instance_lose(instance, "the graphics service has ended");
++   return atomic_load(&instance->lost);
++}
++
+ static uint32_t
+ vn_ring_load_head(const struct vn_ring *ring)
+ {
++   if (unlikely(atomic_load_explicit(&ring->instance->lost,
++                                     memory_order_relaxed)))
++      return ring->cur;
+    /* the renderer is expected to store the head with memory_order_release,
+     * forming a release-acquire ordering
+     */
+@@ -220,8 +247,8 @@
+          if (os_time_get_nano() < spin_until)
+             continue;
+          if (vn_ring_load_status(ring) & VK_RING_STATUS_FATAL_BIT_MESA) {
+-            vn_log(NULL, "vn_ring wait abort on fatal");
+-            abort();
++            vn_instance_lose(ring->instance, "a command was refused");
++            return;
+          }
+          uint32_t other = atomic_load(wanted);
+          while ((!other || (int32_t)(mine - other) < 0) &&
+@@ -234,8 +261,8 @@
+          /* Rare. Asking the renderer finds out whether it still exists. */
+          if (os_time_get_nano() > spin_until + 1000 * 1000 * 1000 &&
+              !vn_ring_notify(ring)) {
+-            vn_log(NULL, "the graphics service has ended");
+-            abort();
++            vn_instance_lose(ring->instance, "the graphics service has ended");
++            return;
+          }
+       }
+    }
+@@ -731,6 +758,11 @@
+ {
+    assert(!vn_cs_encoder_is_empty(&submit->command));
+ 
++   submit->ring_seqno_valid = false;
++   if (unlikely(atomic_load(&ring->instance->lost))) {
++      submit->reply_shmem = NULL;
++      return;
++   }
+    vn_cs_encoder_commit(&submit->command);
+ 
+    size_t reply_offset = 0;
+@@ -762,7 +794,9 @@
+          submit->reply =
+             VN_CS_DECODER_INITIALIZER(reply_ptr, submit->reply_size);
+          vn_ring_wait_seqno(ring, submit->ring_seqno);
+-      } else {
++      }
++      if (unlikely(!submit->ring_seqno_valid ||
++                   atomic_load(&ring->instance->lost))) {
+          vn_renderer_shmem_unref(ring->instance->renderer,
+                                  submit->reply_shmem);
+          submit->reply_shmem = NULL;
+diff -ruN a/src/virtio/vulkan/vn_ring.h b/src/virtio/vulkan/vn_ring.h
+--- a/src/virtio/vulkan/vn_ring.h
++++ b/src/virtio/vulkan/vn_ring.h
+@@ -62,6 +62,10 @@
+ void
+ vn_ring_unset_status_bits(struct vn_ring *ring, uint32_t mask);
+ 
++/* anyOS: whether the renderer is gone. Asks it at most once per second. */
++bool
++vn_instance_check(struct vn_instance *instance);
++
+ bool
+ vn_ring_get_seqno_status(struct vn_ring *ring, uint32_t seqno);
+ 

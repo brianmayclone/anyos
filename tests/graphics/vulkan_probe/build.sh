@@ -30,6 +30,7 @@ ninja -C host-build -j "${JOBS:-6}" install >>host.log
 
 patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/venus.patch"
 patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/wake.patch"
+patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/lost.patch"
 cp "$mesa_port/vn_renderer_lxe.c" mesa/src/virtio/vulkan/
 for shader in square.comp triangle.vert triangle.frag; do
     glslangValidator -V --target-env vulkan1.0 --vn "${shader/./_}" -o "shaders/$shader.h" "$here/$shader" >/dev/null

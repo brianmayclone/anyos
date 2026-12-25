@@ -168,6 +168,29 @@ fn nobody_else_can_answer() {
 }
 
 #[test]
+fn a_silent_worker_is_ended() {
+    let _turn = turn();
+    assert!(as_process(10, service::join));
+    let opened = process(100, service::open);
+    let job = as_process(10, service::next).unwrap();
+    assert!(as_process(10, || service::answer(id(&job), true, None)));
+    let instance = opened.join().unwrap().unwrap();
+    // A refusal is an answer.
+    let refused = process(100, move || service::control(instance, &[190]));
+    let job = as_process(10, service::next).unwrap();
+    assert!(as_process(10, || service::answer(id(&job), false, None)));
+    assert!(!refused.join().unwrap() && KILLED.lock().unwrap().is_empty());
+    assert!(!as_process(100, || service::control(instance, &[190])));
+    assert_eq!(*KILLED.lock().unwrap(), [10]);
+    // Nobody waits for it a second time.
+    let since = std::time::Instant::now();
+    assert!(!as_process(100, || service::control(instance, &[190])));
+    assert!(since.elapsed() < Duration::from_millis(50));
+    service::release(10);
+    service::release(100);
+}
+
+#[test]
 fn a_lost_worker_only_hits_its_program() {
     let _turn = turn();
     assert!(as_process(10, service::join));

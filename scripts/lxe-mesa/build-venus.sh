@@ -18,6 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 tar -xf "$archive" -C "$tmp"
 patch --fuzz=0 -p1 -d "$tmp/$source_dir" <"$here/venus.patch"
 patch --fuzz=0 -p1 -d "$tmp/$source_dir" <"$here/wake.patch"
+patch --fuzz=0 -p1 -d "$tmp/$source_dir" <"$here/lost.patch"
 cp "$here/vn_renderer_lxe.c" "$tmp/$source_dir/src/virtio/vulkan/"
 (
     cd "$tmp"
