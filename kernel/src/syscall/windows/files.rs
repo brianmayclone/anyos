@@ -684,6 +684,11 @@ fn search_entries(path: &str) -> Result<CrtSearch, u32> {
     if entries.len() > 65536 {
         return Err(8);
     }
+    // Programs skip the first two entries as "." and "..", and expect the
+    // other names in the order of an NTFS directory.
+    let dots = |name: &str| match name { "." => 0, ".." => 1, _ => 2 };
+    let upper = |name: &str| name.chars().flat_map(char::to_uppercase).collect::<String>();
+    entries.sort_by_cached_key(|entry| (dots(&entry.name), upper(&entry.name)));
     entries.shrink_to_fit();
     Ok(entries.into_iter())
 }
