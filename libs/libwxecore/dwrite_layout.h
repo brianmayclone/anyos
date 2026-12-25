@@ -512,6 +512,8 @@ unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
 typedef struct { unsigned width, height; int x, y; int16_t dx, dy; } GdiGlyphMetrics;
 _Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
 
+#include "gdi_large_text.h"
+
 // A glyph index can be valid even when it has no Unicode mapping. This
 // includes index zero, the installed font's .notdef glyph. Use the same
 // TrueType outlines and nonzero winding as DirectWrite for those indices.
@@ -519,37 +521,7 @@ static int glyph_outline_mask(unsigned id, unsigned size, unsigned side, Point o
     Path path = {0};
     PathSink sink = {.base.methods = path_sink_methods, .path = &path};
     dw_emit_glyph(&sink.base, id, size / 2048.f, origin);
-    int ok = !path_close(&sink);
-    // Eight samples per axis give the 64 gray levels required by GGO_GRAY8_BITMAP.
-    // The mask is at most 520 pixels across at the maximum supported font size.
-    int *cross = ok ? HeapAlloc(GetProcessHeap(), 0, side * 8 * sizeof(int)) : NULL;
-    ok = cross != NULL;
-    if (ok) {
-        for (unsigned y = 0; y < side; ++y) {
-            uint8_t *row = mask + y * side;
-            __builtin_memset(row, 0, side);
-            for (unsigned j = 0; j < 8; ++j) {
-                __builtin_memset(cross, 0, side * 8 * sizeof(int));
-                float scan = y + (j + .5f) / 8;
-                for (unsigned i = 0; i < path.count; ++i) {
-                    Point a = path.edges[i].a, b = path.edges[i].b;
-                    if ((a.y > scan) == (b.y > scan)) continue;
-                    float first = (a.x + (scan - a.y) * (b.x - a.x) / (b.y - a.y)) * 8 - .5f;
-                    if (first >= side * 8) continue;
-                    unsigned k = first > 0 ? (unsigned)first : 0;
-                    if (k < first) ++k;
-                    if (k < side * 8) cross[k] += a.y < b.y ? 1 : -1;
-                }
-                int winding = 0;
-                for (unsigned x = 0; x < side * 8; ++x) {
-                    winding += cross[x];
-                    if (winding) ++row[x / 8];
-                }
-            }
-            for (unsigned x = 0; x < side; ++x) row[x] = (row[x] * 255 + 32) / 64;
-        }
-        HeapFree(GetProcessHeap(), 0, cross);
-    }
+    int ok = !path_close(&sink) && path_coverage(&path, side, 0, side, side, mask, 0);
     if (path.edges) HeapFree(GetProcessHeap(), 0, path.edges);
     return ok;
 }
@@ -568,8 +540,16 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
     uint16_t text[2];
     unsigned n = wxe_glyph_text(id, text);
     unsigned size = wxe_font_height(font);
-    Handle surface = n ? WxeGetSurface(0) : 0;
-    if (!size || size > 256) return UINT32_MAX;
+    if (!size) return UINT32_MAX;
+    const DwGlyph *glyph = dw_glyphs + id;
+    if (size > LARGE_TEXT && !format) { // GGO_METRICS needs no picture
+        *metrics = (GdiGlyphMetrics){.width = glyph_pixels(glyph->xmax - glyph->xmin, size),
+            .height = glyph_pixels(glyph->ymax - glyph->ymin, size), .x = glyph_pixels(glyph->left, size),
+            .y = glyph_pixels(glyph->ymax, size), .dx = glyph_pixels(glyph->width, size)};
+        return 0;
+    }
+    if (size > LARGE_GLYPH) return UINT32_MAX;
+    Handle surface = n && size <= LARGE_TEXT ? WxeGetSurface(0) : 0;
     unsigned side = 2 * size + 8;
     uint8_t *mask = HeapAlloc(GetProcessHeap(), 0, side * side);
     if (!mask) return UINT32_MAX;
@@ -598,7 +578,7 @@ __declspec(dllexport) unsigned GetGlyphOutlineW(Handle dc, unsigned ch, unsigned
             if (x >= x1) x1 = x + 1;
             if (y >= y1) y1 = y + 1;
         }
-    *metrics = (GdiGlyphMetrics){.dx = glyph_pixels(dw_glyphs[id].width, size)};
+    *metrics = (GdiGlyphMetrics){.dx = glyph_pixels(glyph->width, size)};
     if (!x1) { result = 0; goto done; }
     metrics->width = x1 - x0;
     metrics->height = y1 - y0;

@@ -28,11 +28,11 @@ USP_EXPORT ScriptGetProperties(const UspProperties *const **out, int *count) {
 // One face, immutable metrics at each CreateFontW pixel size. Keep the
 // size in the opaque cache identity so placement can proceed after the
 // initial HDC has gone away. Never dereference a caller-provided handle.
-static Object usp_sizes[257];
+enum { USP_SIZES = 65536 };
+static uint8_t usp_sizes[USP_SIZES];
 static int usp_em(Object *token) {
     uintptr_t offset = (uintptr_t)token - (uintptr_t)usp_sizes;
-    return offset < sizeof usp_sizes && !(offset % sizeof(Object))
-        ? (int)(offset / sizeof(Object)) : 0;
+    return offset < USP_SIZES ? (int)offset : 0;
 }
 static Hr usp_cache(Handle dc, Object **cache) {
     if (!cache) return BAD_ARG;
@@ -40,8 +40,8 @@ static Hr usp_cache(Handle dc, Object **cache) {
     if (!dc) return USP_PENDING;
     Handle font = GetCurrentObject(dc, 6);
     int em = font ? wxe_font_height(font) : 0;
-    if (em < 1 || em > 256) return BAD_ARG;
-    *cache = &usp_sizes[em];
+    if (em < 1 || em >= USP_SIZES) return BAD_ARG;
+    *cache = (Object *)(usp_sizes + em);
     return 0;
 }
 USP_EXPORT ScriptFreeCache(Object **cache) {

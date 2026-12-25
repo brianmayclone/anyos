@@ -1817,7 +1817,8 @@ EXPORT Handle CreateFontW(int height, int width, int escapement, int orientation
                           unsigned output, unsigned clip, unsigned quality, unsigned pitch,
                           const uint16_t *face) {
 
-  if (height < -256 || height > 256 || width < 0 || width > 256 || escapement || orientation)
+  // Programs measure with fonts of 2048 and more units per em.
+  if (height < -65535 || height > 65535 || width < 0 || width > 65535 || escapement || orientation)
     return 0;
   Object *o = make(FONT);
   if (!o)
@@ -2670,10 +2671,12 @@ static struct {
   uint8_t bytes[TEXT_WAYS][2048];
 } mask_cache[MASK_SETS];
 
+int wxe_large_text(const u16 *, int, void *);
 int wxe_text_request(Handle surface, const u16 *s, int n, void *data) {
   GFX_COUNT(GS_GDI_MASK);
   unsigned args[6];
   __builtin_memcpy(args, data, sizeof args);
+  if (args[1] > 256) return wxe_large_text(s, n, data);
   if (n < 1 || n > 64 || args[4])
     return WxeDrawTextMask(surface, s, n, data);
   size_t bytes = (size_t)args[2] * args[5];
@@ -2734,7 +2737,13 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
   Handle surface = WxeGetSurface(0);
   Context *d = context(id);
   TextMetrics m;
-  if (surface && surface != UINT32_MAX && d && GetTextMetricsW(id, &m)) {
+  if (d && GetTextMetricsW(id, &m) && ((surface && surface != UINT32_MAX) || m.height > 256)) {
+    // Drawing happens in device pixels. Measured sizes stay logical.
+    int size = m.height;
+    if (!(flags & 0x400) &&
+        !map_length(&size, d->graphics == 2 ? d->world.yy : 1, d->window_ext.y, d->viewport_ext.y))
+      return 0;
+    size = max_i(1, size < 0 ? -size : size);
     int width = 0, height = 0, pitch = 0;
     Color *bits = (flags & 0x400) ? NULL : wxe_dc_pixels(id, &width, &height, &pitch);
     Rect mapped;
@@ -2744,7 +2753,7 @@ EXPORT int DrawTextW(Handle id, const uint16_t *s, int n, Rect *r,
         return 0;
       r = &mapped;
     }
-    int result = draw_wide(surface, s, n, r, flags, m.height, bits, width, height, pitch,
+    int result = draw_wide(surface, s, n, r, flags, size, bits, width, height, pitch,
                            d->text, d->background, d->bk_mode == 2,
                            dc_bounds(d, (Rect){0, 0, width, height}));
     if (bits && result)
