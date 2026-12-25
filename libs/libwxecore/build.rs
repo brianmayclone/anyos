@@ -171,6 +171,10 @@ fn main() {
     println!("cargo:rerun-if-changed=window_store.h");
     println!("cargo:rerun-if-changed=storage_probe.h");
     println!("cargo:rerun-if-changed=win32/storage/storage.h");
+    for header in ["shapes", "objects", "brush", "graphics", "image"] {
+        println!("cargo:rerun-if-changed=win32/gdiplus/{header}.h");
+    }
+    println!("cargo:rerun-if-changed=win32/gdiplus_types.h");
     println!("cargo:rerun-if-changed=win32/storage/storage_com.h");
     println!("cargo:rerun-if-changed=open_dialog.h");
     println!("cargo:rerun-if-changed=identity.h");
@@ -485,6 +489,24 @@ fn build_graphics() {
         "gdiplus_text",
         "gdiplus/codecs",
         "crypt_text",
+        "gdiplus/attributes",
+        "gdiplus/blend",
+        "gdiplus/brush",
+        "gdiplus/draw",
+        "gdiplus/gradient",
+        "gdiplus/image_draw",
+        "gdiplus/image_format",
+        "gdiplus/image_info",
+        "gdiplus/matrix",
+        "gdiplus/path",
+        "gdiplus/path_api",
+        "gdiplus/path_iterator",
+        "gdiplus/pen",
+        "gdiplus/raster",
+        "gdiplus/region",
+        "gdiplus/region_api",
+        "gdiplus/state",
+        "gdiplus/stroke",
         "window_class",
         "pipes",
         "children",

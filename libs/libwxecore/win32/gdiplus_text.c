@@ -4,7 +4,6 @@
 #include "gdiplus_font.h"
 #include "gdiplus_text.h"
 
-typedef struct { float x, y, width, height; } RectF;
 typedef struct { int left, top, right, bottom; } Rect;
 uintptr_t __stdcall CreateCompatibleDC(uintptr_t);
 int __stdcall DeleteDC(uintptr_t);
@@ -44,8 +43,8 @@ static void extent(uintptr_t dc, const u16 *text, int n, const Layout *l, int *w
 }
 static Layout arrange(uintptr_t dc, const u16 *text, int n, const Font *font, const RectF *area, const StringFormat *f) {
     Layout l = {.margin = f->tight ? 0 : gdip_round(gdip_font_pixels(font, 96) / 6)};
-    l.width = area->width > 0 && area->width < UNLIMITED ? gdip_round(area->width) - 2 * l.margin : UNLIMITED;
-    l.height = area->height > 0 && area->height < UNLIMITED ? gdip_round(area->height) : UNLIMITED;
+    l.width = area->w > 0 && area->w < UNLIMITED ? gdip_round(area->w) - 2 * l.margin : UNLIMITED;
+    l.height = area->h > 0 && area->h < UNLIMITED ? gdip_round(area->h) : UNLIMITED;
     if (l.width < 1) l.width = 1;
     l.flags = f->hotkey == HOTKEY_SHOW ? 0 : f->hotkey == HOTKEY_HIDE ? DT_HIDEPREFIX : DT_NOPREFIX;
     if (!(f->flags & NO_WRAP) && l.width != UNLIMITED) l.flags |= DT_WORDBREAK | DT_EDITCONTROL;
@@ -86,9 +85,9 @@ GdipMeasureString(Graphics *g, const u16 *text, int n, const Font *font, const R
             extent(dc, text, count = low, &l, &width, &height);
         }
         float wide = n ? (float)(width + 2 * l.margin) : 0;
-        if (area->width > 0 && wide > area->width) wide = area->width;
+        if (area->w > 0 && wide > area->w) wide = area->w;
         const int align = f->flags & RIGHT_TO_LEFT ? FAR - f->align : f->align;
-        *out = (RectF){place(area->x, area->width, wide, align), place(area->y, area->height, (float)height, f->line_align),
+        *out = (RectF){place(area->x, area->w, wide, align), place(area->y, area->h, (float)height, f->line_align),
                        wide, (float)height};
         if (fitted) *fitted = count;
         if (lines) *lines = line > 0 ? (height + line / 2) / line : 0;
@@ -122,7 +121,7 @@ GdipDrawString(Graphics *g, const u16 *text, int n, const Font *font, const Rect
         const u32 color = SetTextColor(dc, (argb & 0xff00) | (argb >> 16 & 0xff) | (argb & 0xff) << 16);
         Layout l = arrange(dc, text, n, font, area, f);
         int left = gdip_round(area->x) + l.margin, width = l.width, height = l.text_height;
-        const float tall = area->height > 0 ? area->height : 0;
+        const float tall = area->h > 0 ? area->h : 0;
         if (width == UNLIMITED) { // the point is the start, the middle or the end
             width = l.text_width;
             left -= l.flags & DT_CENTER ? width / 2 + l.margin : l.flags & DT_RIGHT ? width + 2 * l.margin : 0;

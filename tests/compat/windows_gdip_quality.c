@@ -27,6 +27,7 @@ API int GdipFillRectangleI(void *, void *, int, int, int, int);
 API int GdipSetCompositingQuality(void *, int);
 API int GdipGetCompositingQuality(void *, int *);
 API int GdipSetSmoothingMode(void *, int);
+API int GdipSetPixelOffsetMode(void *, int);
 API int GdipGetSmoothingMode(void *, int *);
 API int GdipSetCompositingMode(void *, int);
 API int GdipSetInterpolationMode(void *, int);
@@ -86,7 +87,8 @@ static void bitmap_region(void) {
         GdipSetCompositingMode(g,1) || GdipDrawImageI(g,src,0,0) || out[3] != 0xffabcdef ||
         GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,1,2,2,0,0,0) ||
         out[0] != 0xff224466 || out[2] != 0xffabcdef ||
-        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,2,2,2,0,0,0) != 2 ||
+        // Beyond the picture there is nothing to draw, which is no error.
+        GdipDrawImageRectRectI(g,src,0,0,2,2,1,0,2,2,2,0,0,0) || out[0] != 0xff224466 ||
         GdipDrawImageRect(g,src,0,0,2,2) || out[1] != 0xff224466) ExitProcess(33);
     // Exchange R/B, halve alpha, then override the default adjustment
     // with an inclusive bitmap color key.
@@ -219,8 +221,9 @@ void mainCRTStartup(void) {
     if (GdipSetCompositingMode(graphics, 1) ||
         GdipFillRectangleI(graphics, brush, 0, 0, 1, 1) || pixel != 0x80ffffff ||
         GdipSetSmoothingMode(graphics, 5) || GdipGetSmoothingMode(graphics, &quality) ||
-        quality != 5 || GdipFillEllipseI(graphics, brush, 0, 0, 1, 1) ||
-        (pixel >> 24) >= 128 || (pixel >> 24) < 90)
+        quality != 5 || GdipSetPixelOffsetMode(graphics, 4) || // whole numbers between pixels
+        GdipFillEllipseI(graphics, brush, 0, 0, 1, 1) ||
+        (pixel >> 24) >= 128 || (pixel >> 24) < 90 || GdipSetPixelOffsetMode(graphics, 0))
         ExitProcess(4);
     uint32_t samples[] = {0xff000000, 0xffffffff};
     void *source;

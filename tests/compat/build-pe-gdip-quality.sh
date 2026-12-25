@@ -9,7 +9,7 @@ printf '%s\n' 'LIBRARY ole32.dll' EXPORTS CreateStreamOnHGlobal >"$work/ole32.de
 printf '%s\n' 'LIBRARY gdiplus.dll' EXPORTS GdipSaveImageToFile GdipLoadImageFromFile GdipGetImageEncodersSize GdipGetImageEncoders GdipSaveImageToStream GdipLoadImageFromStream \
     GdipCreateBitmapFromHBITMAP GdipCreateHBITMAPFromBitmap GdipBitmapGetPixel GdiplusStartup GdiplusShutdown GdipCreateBitmapFromScan0 \
     GdipGetImageGraphicsContext GdipCreateFromHDC GdipGetDC GdipReleaseDC GdipCreateSolidFill GdipFillRectangleI GdipSetCompositingQuality \
-    GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
+    GdipSetPixelOffsetMode GdipSetSmoothingMode GdipGetSmoothingMode GdipSetCompositingMode GdipSetInterpolationMode \
     GdipBitmapLockBits GdipBitmapUnlockBits GdipBitmapSetPixel GdipGetImagePixelFormat GdipGetImageDimension \
     GdipCreateImageAttributes GdipDisposeImageAttributes GdipSetImageAttributesColorMatrix GdipSetImageAttributesColorKeys \
     GdipGetImageType GdipDrawImageI GdipDrawImageRectRectI GdipDrawImageRectRect GdipDrawImageRect \
