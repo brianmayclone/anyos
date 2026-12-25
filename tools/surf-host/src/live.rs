@@ -214,12 +214,13 @@ impl Sheets {
         Self { known, done, send }
     }
 
-    pub(crate) fn poll(&mut self, wv: &mut libwebview::WebView, base: &str) {
+    pub(crate) fn poll(&mut self, wv: &mut libwebview::WebView, page: &str) {
+        let mut base = None;
         for (link, href) in wv.dom().map(super::stylesheet_links).unwrap_or_default() {
             if !self.known.insert((link, href.clone())) {
                 continue;
             }
-            let (send, address) = (self.send.clone(), super::resolve_url(base, &href));
+            let (send, address) = (self.send.clone(), super::resolve_url(base.get_or_insert_with(|| super::document_base(wv, page)), &href));
             std::thread::spawn(move || {
                 let _ = send.send((link, href, load_sheet(&address, vec![link])));
             });
