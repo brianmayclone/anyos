@@ -785,6 +785,8 @@ pub struct WebView {
     /// Pending animation/transition overrides to apply during the next relayout.
     /// Each entry is (node_id, declarations_to_overlay).
     anim_overrides: Vec<(usize, Vec<css::Declaration>)>,
+    /// The same for a layout that is not part of an animation frame.
+    running_values: Vec<(usize, Vec<css::Declaration>)>,
     /// Per-node scroll offsets set via JS `element.scrollTop`/`scrollLeft`.
     /// Stored as (node_id, scroll_top, scroll_left).  Applied to LayoutBoxes
     /// after layout so overflow containers shift their children.
@@ -944,6 +946,7 @@ impl WebView {
             resolved_pseudo_styles: style::PseudoStyles::empty(0),
             resolved_selector_state: style::SelectorState::default(),
             anim_overrides: Vec::new(),
+            running_values: Vec::new(),
             scroll_offsets: Vec::new(),
             smooth_scrolls: Vec::new(),
             dom_only_initial_render_pending: false,
@@ -1936,7 +1939,11 @@ impl WebView {
             images,
             scroll_offsets: self.scroll_offsets.clone(),
             selector_state: self.selector_state,
-            anim_overrides: self.anim_overrides.clone(),
+            anim_overrides: if self.anim_overrides.is_empty() {
+                self.js_runtime.running_values(&self.keyframes)
+            } else {
+                self.anim_overrides.clone()
+            },
         }
     }
 
@@ -6195,7 +6202,7 @@ impl WebView {
     /// Nodes with values that `apply_animation_overrides_to_styles` sets.
     fn altered_nodes(&self) -> Vec<usize> {
         let completed = self.js_runtime.completed_animations.iter().map(|(node, _, _)| *node);
-        completed.chain(self.anim_overrides.iter().map(|(node, _)| *node)).collect()
+        completed.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(node, _)| *node)).collect()
     }
 
     fn apply_animation_overrides_to_styles(
@@ -6203,7 +6210,14 @@ impl WebView {
         d: &dom::Dom,
         styles: &mut Arc<Vec<style::ComputedStyle>>,
     ) {
-        if self.anim_overrides.is_empty() && self.js_runtime.completed_animations.is_empty() {
+        self.running_values = if self.anim_overrides.is_empty() {
+            self.js_runtime.running_values(&self.keyframes)
+        } else {
+            Vec::new()
+        };
+        if self.anim_overrides.is_empty() && self.running_values.is_empty()
+            && self.js_runtime.completed_animations.is_empty()
+        {
             self.animated_styles = Default::default();
             return;
         }
@@ -6226,7 +6240,7 @@ impl WebView {
         };
         let completed = self.js_runtime.completed_animations.iter()
             .map(|(node, _, declarations)| (node, declarations));
-        for (node_id, decls) in completed.chain(self.anim_overrides.iter().map(|(id, ds)| (id, ds))) {
+        for (node_id, decls) in completed.chain(self.anim_overrides.iter().chain(&self.running_values).map(|(id, ds)| (id, ds))) {
             if *node_id < styles.len() {
                 let parent_style = d
                     .nodes
@@ -6289,7 +6303,8 @@ impl WebView {
                 if let Some(plan) =
                     Self::build_incremental_relayout_plan(d, &self.resolved_styles_cache, mutations)
                 {
-                    let styles = self.resolved_styles_cache.clone();
+                    let mut styles = self.resolved_styles_cache.clone();
+                    self.apply_animation_overrides_to_styles(d, &mut styles);
                     let pseudo_styles = self.resolved_pseudo_styles.clone();
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
@@ -6325,11 +6340,13 @@ impl WebView {
                 let pseudo_styles = self.resolved_pseudo_styles.clone();
                 Self::apply_style_mutations_to_cached_styles(d, Arc::make_mut(&mut styles).as_mut_slice(), mutations);
                 if let Some(plan) = Self::build_incremental_relayout_plan(d, &styles, mutations) {
+                    let mut shown = styles.clone();
+                    self.apply_animation_overrides_to_styles(d, &mut shown);
                     if plan.target_nodes.len() == 1 {
                         let target_node = plan.target_nodes[0];
                         if self.apply_incremental_layout_for_node(
                             d,
-                            &styles,
+                            &shown,
                             &pseudo_styles,
                             target_node,
                         ) {
@@ -6342,7 +6359,7 @@ impl WebView {
                         }
                     } else if self.apply_incremental_relayout_plan(
                         d,
-                        &styles,
+                        &shown,
                         &pseudo_styles,
                         &plan,
                     ) {

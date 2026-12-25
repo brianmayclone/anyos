@@ -299,7 +299,8 @@ fn apply(
             if update.transform {
                 let Some(moved) = bx.retransform(style) else { return false };
                 changed |= moved;
-                bx.subtree_has_rotation |= bx.effects.transform_rotate != 0;
+                bx.subtree_has_rotation |= bx.effects.transform_rotate != 0
+                    || (bx.effects.transform_sx, bx.effects.transform_sy) != (1000, 1000);
                 bx.creates_stacking_context = true;
             }
             if changed {
@@ -401,7 +402,17 @@ mod tests {
         }
         // The end has to reach the page, wherever the element is.
         let mut view = page("<div style='height:3000px'></div><i style='animation:spin 100ms forwards'></i>");
-        assert_eq!(layouts(&mut view, 20), 1);
+        assert!(layouts(&mut view, 20) <= 1);
+        let turned = |bx: &LayoutBox| -> Vec<i32> {
+            let mut open = vec![bx];
+            let mut turns = Vec::new();
+            while let Some(bx) = open.pop() {
+                turns.extend(Some(bx.effects.transform_rotate).filter(|&turn| turn != 0));
+                open.extend(bx.children.iter());
+            }
+            turns
+        };
+        assert_eq!(turned(view.layout_root_ref().unwrap()), [36000]);
     }
 
     #[test]
@@ -504,6 +515,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_layout_between_two_frames_keeps_the_animated_values() {
+        let mut view = page("lights 1000ms linear infinite");
+        view.tick_visual_only(500);
+        let shown = opacity(&view);
+        assert!(shown > 0 && shown < 255, "{shown}");
+        view.relayout();
+        assert_eq!(opacity(&view), shown);
+        view.execute_js(&[String::from("document.getElementById('box').style.marginLeft = '3px'")]);
+        assert_eq!(opacity(&view), shown);
     }
 
     #[test]
