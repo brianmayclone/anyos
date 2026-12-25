@@ -84,9 +84,7 @@ fn glyph(name: &str, size: u32, color: u32) -> ui::ImageView {
         Some(name) => (name, ui::IconType::Filled),
         None => (name, ui::IconType::Outline),
     };
-    if let Some(icon) = ui::Icon::system(name, kind, color, size) {
-        iv.set_pixels(&icon.pixels, size, size);
-    }
+    iv.set_system_icon(name, kind, color, size);
     iv
 }
 
@@ -142,7 +140,7 @@ pub fn render(s: &mut AppState) {
         capture(ed);
     }
     let (w, h) = s.win.get_size();
-    let (w, h) = (w.max(760), h.max(500));
+    let (w, h) = (w.max(760), h.max(400));
     let inner = w - SIDE;
     s.bar.set_position(0, 0);
     s.bar.set_size(SIDE, h);
@@ -251,7 +249,7 @@ fn nav_item(s: &AppState, y: i32, icon: &str, tint: u32, label: &str, count: Opt
     let l = text(&fit(label, selected, 14, width), 46, y + 6, width + 2, 14, if selected { link() } else { tc.text }, selected);
     bar.add(&l);
     if let Some(n) = count {
-        let c = text(&format!("{}", n), SIDE as i32 - 44, y + 7, 28, 12, tc.text_secondary, false);
+        let c = text(&format!("{}", n), SIDE as i32 - 44, y + 6, 28, 13, tc.text_secondary, false);
         c.set_text_align(ui::TEXT_ALIGN_RIGHT);
         bar.add(&c);
     }
@@ -298,7 +296,7 @@ fn sidebar(s: &mut AppState, h: u32) {
     s.bar.add(&ag);
     s.bar.add(&add);
     // Bottom: accounts and tools.
-    let by = h as i32 - 112;
+    let by = h as i32 - if h < 500 { 76 } else { 112 };
     let sep = ui::Divider::new();
     sep.set_position(16, by - 8);
     sep.set_size(SIDE - 32, 1);

@@ -641,7 +641,7 @@ fn main() {
     anyos_std::i18n::init();
     let tc = anyui::theme::colors();
     let win = anyui::Window::new(t("Contacts"), -1, -1, 1000, 660);
-    win.set_min_size(760, 500);
+    win.set_min_size(760, 400);
     let bar = anyui::View::new();
     bar.set_color(tc.sidebar_bg);
     win.add(&bar);

@@ -12,9 +12,10 @@ use ui::Widget;
 anyos_std::entry!(main);
 
 const CLOCK_W: u32 = 300;
-const DIAL: u32 = 180;
+const DIAL: u32 = 160;
 const WORLD_W: u32 = 284;
-const COLUMN_H: u32 = 432;
+/// Fits on 1920 x 1080 at 200 % without scrolling.
+const COLUMN_H: u32 = 396;
 // anyUI's ScrollView reserves a ten-pixel track and two pixels on each side.
 const SCROLLBAR_W: u32 = 14;
 const MARGIN: i32 = 16;
@@ -455,27 +456,27 @@ fn main() {
     let dial = ui::Canvas::new(DIAL, DIAL);
     dial.set_position((CLOCK_W - DIAL) as i32 / 2, 8);
     left.add(&dial);
-    let time = label("", 0, 190, CLOCK_W, 34, 27);
+    let time = label("", 0, 170, CLOCK_W, 34, 27);
     time.set_text_align(ui::TEXT_ALIGN_CENTER);
     left.add(&time);
-    let date = label("", 0, 224, CLOCK_W, 19, 14);
+    let date = label("", 0, 204, CLOCK_W, 19, 14);
     date.set_text_align(ui::TEXT_ALIGN_CENTER);
     left.add(&date);
 
     let div = ui::Divider::new();
-    div.set_position(MARGIN, 255);
+    div.set_position(MARGIN, 233);
     div.set_size(CLOCK_W - 32, 1);
     left.add(&div);
-    let timer_header = label(t("Timer"), MARGIN, 267, 95, 20, 15);
+    let timer_header = label(t("Timer"), MARGIN, 243, 95, 20, 15);
     timer_header.set_font(1);
     left.add(&timer_header);
-    let timer_status = label("", 110, 269, 174, 18, 12);
+    let timer_status = label("", 110, 245, 174, 18, 12);
     timer_status.set_text_align(ui::TEXT_ALIGN_RIGHT);
     left.add(&timer_status);
-    let timer_display = label("00:00", MARGIN, 292, 121, 34, 26);
+    let timer_display = label("00:00", MARGIN, 266, 121, 34, 26);
     left.add(&timer_display);
     let timer_input = ui::TextField::new();
-    timer_input.set_position(138, 294);
+    timer_input.set_position(138, 268);
     timer_input.set_size(146, 29);
     timer_input.set_placeholder(t("mm:ss or minutes"));
     timer_input.on_submit(|_| submit_timer());
@@ -492,16 +493,16 @@ fn main() {
         btn
     });
     for (i, btn) in preset_btns.iter().enumerate() {
-        btn.set_position(MARGIN + i as i32 * 46, 337);
+        btn.set_position(MARGIN + i as i32 * 46, 309);
         left.add(btn);
     }
     let start_btn = ui::Button::new(t("Start"));
-    start_btn.set_position(MARGIN, 380);
+    start_btn.set_position(MARGIN, 348);
     start_btn.set_size(BUTTON_W, 34);
     start_btn.on_click(|_| submit_timer());
     left.add(&start_btn);
     let reset_btn = ui::Button::new(t("Reset"));
-    reset_btn.set_position(156, 380);
+    reset_btn.set_position(156, 348);
     reset_btn.set_size(BUTTON_W, 34);
     reset_btn.on_click(|_| {
         app().timer_input.set_text("");
@@ -514,12 +515,12 @@ fn main() {
     right.add(&heading);
     let card = ui::Card::new();
     card.set_position(6, 54);
-    card.set_size(WORLD_W - 22, 360);
+    card.set_size(WORLD_W - 22, 326);
     let zone_names = core::array::from_fn(|i| {
-        let y = 8 + i as i32 * 44;
+        let y = 6 + i as i32 * 40;
         if i > 0 {
             let divider = ui::Divider::new();
-            divider.set_position(14, y - 4);
+            divider.set_position(14, y - 3);
             divider.set_size(WORLD_W - 50, 1);
             card.add(&divider);
         }
@@ -530,7 +531,7 @@ fn main() {
         zone
     });
     let world_times = core::array::from_fn(|i| {
-        let time = label("", 150, 14 + i as i32 * 44, 98, 26, 20);
+        let time = label("", 150, 11 + i as i32 * 40, 98, 26, 20);
         time.set_text_align(ui::TEXT_ALIGN_RIGHT);
         card.add(&time);
         time

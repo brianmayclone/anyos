@@ -173,18 +173,14 @@ fn main() {
     let tool_buttons: [ui::IconButton; 8] = core::array::from_fn(|i| {
         let button = ui::IconButton::new("");
         button.set_flat_style(true);
-        button.set_position(12 + (i as i32 % 2) * 42, 12 + (i as i32 / 2) * 42);
-        button.set_size(38, 38);
         button.set_tooltip(tool_name(i));
         sidebar.add(&button);
         button
     });
 
-    let palette_y = 12 + 4 * 42 + 12;
-    for (i, &color) in PALETTE.iter().enumerate() {
+    let rims = PALETTE.map(|color| {
         // Without a rim, white is lost on a light and black on a dark sidebar.
         let rim = ui::View::new();
-        rim.set_position(13 + (i as i32 % 3) * 28, palette_y + (i as i32 / 3) * 28);
         rim.set_size(22, 22);
         rim.set_color(tc.input_border);
         rim.set_style(ui::STYLE_RADIUS, 11);
@@ -198,12 +194,12 @@ fn main() {
         for part in [&rim, &swatch] {
             part.on_click_raw(palette_click_handler, color as u64);
         }
-    }
+        rim
+    });
 
     // The background colour lies half below the drawing colour.
-    let current = |x: i32, y: i32, color: u32| {
+    let current = |color: u32| {
         let ring = ui::View::new();
-        ring.set_position(x, y);
         ring.set_size(36, 36);
         ring.set_color(tc.input_border);
         ring.set_style(ui::STYLE_RADIUS, 9);
@@ -214,11 +210,30 @@ fn main() {
         swatch.set_color(color);
         swatch.set_style(ui::STYLE_RADIUS, 7);
         ring.add(&swatch);
-        swatch
+        (ring, swatch)
     };
-    let current_y = palette_y + 6 * 28 + 12;
-    let bg_swatch = current(42, current_y + 18, 0xFFFFFFFF);
-    let fg_swatch = current(22, current_y, 0xFF000000);
+    let (bg_ring, bg_swatch) = current(0xFFFFFFFF);
+    let (fg_ring, fg_swatch) = current(0xFF000000);
+
+    // In a low window everything moves closer, so no colour is hidden.
+    let arrange = move |height: u32| {
+        let low = height < 12 + 4 * 42 + 12 + 6 * 28 + 12 + 54;
+        let (gap, tool, size, dot) = if low { (6, 33, 32, 23) } else { (12, 42, 38, 28) };
+        for (i, button) in tool_buttons.iter().enumerate() {
+            let i = i as i32;
+            button.set_position(12 + (38 - size) / 2 + (i % 2) * 42, gap + (i / 2) * tool);
+            button.set_size(size as u32, size as u32);
+        }
+        let palette_y = gap + 4 * tool + gap;
+        for (i, rim) in rims.iter().enumerate() {
+            let i = i as i32;
+            rim.set_position(13 + (i % 3) * 28, palette_y + (i / 3) * dot);
+        }
+        let current_y = palette_y + 6 * dot + gap;
+        bg_ring.set_position(42, current_y + if low { 14 } else { 18 });
+        fg_ring.set_position(22, current_y);
+    };
+    arrange(win.get_size().1.saturating_sub(42 + 28));
 
     // ── Sheet (centre) ───────────────────────────────────────────────
     let desk = ui::ScrollView::new();
@@ -236,6 +251,7 @@ fn main() {
     let win_id = win.id();
     win.on_resize(move |_| {
         let (w, h) = ui::Control::from_id(win_id).get_size();
+        arrange(h.saturating_sub(42 + 28));
         let middle = |room: u32, sheet: u32| (room.saturating_sub(sheet) / 2).max(20) as i32;
         app().canvas.set_position(
             middle(w.saturating_sub(SIDEBAR_W), CANVAS_W),
