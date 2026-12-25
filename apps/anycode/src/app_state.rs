@@ -24,6 +24,7 @@ pub struct AppState {
     pub diagnostics: diagnostics::DiagnosticSet,
     pub symbol_index: symbol_index::SymbolIndex,
     pub assist: crate::logic::assist::Assist,
+    pub places: crate::logic::places::Places,
     pub active_completions: alloc::vec::Vec<crate::logic::intellisense::CompletionItem>,
     pub active_completion_prefix: String,
     pub debug: debugging::Debugging,
@@ -76,6 +77,8 @@ pub struct AppState {
     pub git_wanted: Option<git::ChangedFile>,
     /// A pull left conflicts, show the first one.
     pub git_pulled: bool,
+    /// The command that leads to the branch the user has chosen.
+    pub git_switch: anyos_std::String,
     pub git_comparison: Option<crate::logic::source_control::Comparison>,
     /// The view shown beside the editor.
     pub sidebar_view: u32,

@@ -2951,5 +2951,19 @@
   "Android App": "App Android",
   "Start with an app in Java for Android devices and a test for it.": "Inizia con un'app in Java per dispositivi Android e un test.",
   "The Android tools are missing. Choose Build > Install Tools.": "Mancano gli strumenti Android. Scegli Compila > Installa strumenti.",
-  "Tests of Android apps can only be run so far, without debugger and coverage.": "I test delle app Android per ora si possono solo eseguire, senza debugger e copertura."
+  "Tests of Android apps can only be run so far, without debugger and coverage.": "I test delle app Android per ora si possono solo eseguire, senza debugger e copertura.",
+  "Go to Implementation": "Vai all'implementazione",
+  "Comment Lines In or Out": "Commenta o decommenta le righe",
+  "Duplicate Lines": "Duplica righe",
+  "Delete Lines": "Elimina righe",
+  "Move Lines Up": "Sposta righe in alto",
+  "Move Lines Down": "Sposta righe in basso",
+  "Switch or Create Branch...": "Cambia o crea ramo...",
+  "Branches": "Rami",
+  "New Branch...": "Nuovo ramo...",
+  "New Branch": "Nuovo ramo",
+  "Name. It starts from {}.": "Nome. Parte da {}.",
+  "Git does not take this name for a branch": "Git non accetta questo nome per un ramo",
+  "Open a project with a repository in the Linux environment": "Apri un progetto con un repository nell'ambiente Linux",
+  "These changes would be lost on the other branch. Commit or discard them first.": "Queste modifiche andrebbero perse sull'altro ramo. Esegui prima il commit o scartale."
 }

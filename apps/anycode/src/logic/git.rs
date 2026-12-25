@@ -83,6 +83,10 @@ pub enum GitOp {
     Contents,
     Push,
     Pull,
+    /// Lists the branches for a choice.
+    Branches,
+    /// Goes to another branch.
+    Switch,
 }
 
 /// A running git command with pipe output capture.
@@ -299,10 +303,11 @@ pub fn status_command(root: &str) -> &'static str {
 }
 
 /// The output as a terminal would show it: Git writes its progress over and
-/// over into the same line, only the last state counts.
+/// over into the same line, only the last state counts. The way Git was started
+/// is of no interest.
 pub fn readable(output: &str) -> String {
     let mut text = String::new();
-    for line in output.lines() {
+    for line in output.lines().filter(|l| !(l.starts_with("[ERROR]") && l.contains("lxe run:"))) {
         text.push_str(line.trim_end_matches('\r').rsplit('\r').next().unwrap_or(""));
         text.push('\n');
     }
@@ -435,6 +440,11 @@ pub fn parse_timeline(output: &str) -> Vec<GitTimelineEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_is_readable() {
+        assert_eq!(readable("a 1%\ra 2%\r\n[ERROR]    lxe run: 'x' exited\nerror: b\n"), "a 2%\nerror: b\n");
+    }
 
     #[test]
     fn files_with_contents() {

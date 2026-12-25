@@ -100,6 +100,8 @@ pub struct EditorView {
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
     design: ui::PlainButton,
+    back: ui::PlainButton,
+    forward: ui::PlainButton,
     editors: Vec<EditorTab>,
 }
 
@@ -138,9 +140,25 @@ impl EditorView {
         design.on_click(|_| crate::logic::commands::design_current_file());
         breadcrumb_bar.add(&design);
 
+        // Back stands left of Forward, as in the Finder.
+        let way = |icon, tooltip: &str, margin, back| {
+            let button = ui::PlainButton::new("");
+            button.set_dock(ui::DOCK_LEFT);
+            button.set_size(28, 26);
+            button.set_margin(margin, 2, 0, 2);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text, 18);
+            button.set_tooltip(&alloc::format!("{} ({})", tooltip, super::keys(if back { "Alt+Left" } else { "Alt+Right" })));
+            button.set_enabled(false);
+            button.on_click(move |_| crate::logic::commands::go_back(back));
+            breadcrumb_bar.add(&button);
+            button
+        };
+        let back = way("chevron-left", anyos_std::i18n::t("Back"), 8, true);
+        let forward = way("chevron-right", anyos_std::i18n::t("Forward"), 2, false);
+
         let breadcrumb_label = ui::Label::new(anyos_std::i18n::t("No file open"));
         breadcrumb_label.set_dock(ui::DOCK_FILL);
-        breadcrumb_label.set_margin(16, 7, 12, 7);
+        breadcrumb_label.set_margin(8, 7, 12, 7);
         breadcrumb_label.set_size(560, 15);
         breadcrumb_label.set_font_size(13);
         breadcrumb_label.set_text_color(tc.text_secondary);
@@ -192,6 +210,8 @@ impl EditorView {
             breadcrumb_bar,
             breadcrumb_label,
             design,
+            back,
+            forward,
             editors: Vec::new(),
         }
     }
@@ -396,6 +416,12 @@ impl EditorView {
                     .set_tab_icon(i as u32, &icon.pixels, icon.width, icon.height);
             }
         }
+    }
+
+    /// Whether there are places to go back and forward to.
+    pub fn set_ways(&self, back: bool, forward: bool) {
+        self.back.set_enabled(back);
+        self.forward.set_enabled(forward);
     }
 
     pub fn set_breadcrumb(&self, text: &str) {

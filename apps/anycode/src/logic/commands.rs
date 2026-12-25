@@ -584,7 +584,7 @@ pub fn save_all() {
 
 /// Tools read from disk. Files without a name yet are not part of the
 /// project. False when a change could not be written.
-fn save_project_files() -> bool {
+pub fn save_project_files() -> bool {
     let s = app();
     let mut saved = true;
     for index in 0..s.file_mgr.count() {
@@ -1360,6 +1360,48 @@ pub fn go_to_definition_at_cursor() {
     app().status.set_analysis_status(&anyos_std::i18n::tf("Definition: {} in {}", &[&target_name, &(path::basename(&target_path))]));
 }
 
+pub fn go_to_implementation() {
+    if !assist::request(lsp::Request::Implementation) {
+        assist::no_server();
+    }
+}
+
+/// Keeps the place of the caret for Back and Forward.
+pub fn note_place() {
+    let s = app();
+    let index = s.file_mgr.active;
+    if let Some(file) = s.file_mgr.active_file().filter(|f| !f.is_untitled && s.editor_view.is_text_editor(index)) {
+        let (line, column) = s.editor_view.get_cursor(index);
+        s.places.seen(&file.path, line, column);
+    }
+    s.editor_view.set_ways(s.places.can_go(true), s.places.can_go(false));
+}
+
+/// Goes to the place where the user was before, or on again.
+pub fn go_back(back: bool) {
+    note_place();
+    let s = app();
+    s.places.retain(|file| s.file_mgr.find_open(file).is_some() || path::exists(file));
+    if let Some(place) = s.places.go(back) {
+        // Opening the place must not count as a jump of its own.
+        let places = core::mem::take(&mut s.places);
+        assist::open_at(&place.path, lsp::Position { line: place.line, column: place.column });
+        app().places = places;
+        note_place();
+    }
+}
+
+/// Changes the lines at the caret, as the keys in the text do.
+pub fn edit_lines(command: libanyui_client::LineCommand) {
+    let s = app();
+    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+        if editor.edit_lines(command) {
+            crate::ui::events::text_edited(libanyui_client::Widget::id(editor));
+        }
+        editor.focus();
+    }
+}
+
 pub fn peek_symbol_at_cursor() {
     let s = app();
     let (file_path, text, row, col) = match active_editor_context() {
@@ -1459,6 +1501,7 @@ pub fn open_file(file_path: &str) {
         return;
     }
 
+    note_place();
     let s = app();
     // Hide welcome tab when opening a file
     s.welcome.hide();
@@ -2368,6 +2411,7 @@ pub fn path_renamed(old: &str, new: &str) {
             close_confirmed(index);
         }
     }
+    s.places.renamed(|path| moved_path(path, old, new));
     for b in &mut s.debug.breakpoints {
         if let Some(target) = moved_path(&b.file_path, old, new) {
             b.file_path = target;
@@ -3656,6 +3700,8 @@ fn reset_workspace_views() {
     crate::stop_live_check_timer();
 
     super::webviews::ended();
+    s.places = super::places::Places::new();
+    s.editor_view.set_ways(false, false);
     while s.file_mgr.count() > 0 {
         s.editor_view.remove_editor(s.file_mgr.count() - 1);
         s.file_mgr.remove(s.file_mgr.count() - 1);

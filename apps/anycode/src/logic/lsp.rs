@@ -155,6 +155,7 @@ pub enum Request {
     Completion,
     Hover,
     Definition,
+    Implementation,
     References,
     Rename,
     Signature,
@@ -497,6 +498,7 @@ impl Client {
             Request::Completion => "textDocument/completion",
             Request::Hover => "textDocument/hover",
             Request::Definition => "textDocument/definition",
+            Request::Implementation => "textDocument/implementation",
             Request::References => "textDocument/references",
             Request::Signature => "textDocument/signatureHelp",
             Request::Format => "textDocument/formatting",
@@ -797,7 +799,7 @@ impl Client {
                     .unwrap_or_default();
                 Event::Signature(context, text)
             }
-            Request::Definition | Request::References => {
+            Request::Definition | Request::Implementation | Request::References => {
                 let first = if result.is_array() { &result[0] } else { result };
                 if let Some(address) = first["uri"].as_str().filter(|a| request == Request::Definition && a.starts_with("jdt:")) {
                     let at = self.position("", &first["range"]["start"]);

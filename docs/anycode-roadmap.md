@@ -27,9 +27,16 @@ was not operated for this list.
 | Editing | Format document | works | tested with the Prettier extension |
 | Editing | Characters outside ASCII | works | umlauts typed in a guest. Wide characters count as one column |
 | Editing | Tabs, indenting selected lines, word moves, undo per word | works | files that indent with tabs keep them |
+| Editing | Move, copy, delete and comment out lines | works | Alt+Up, Alt+Down, Ctrl+D, Ctrl+Shift+L, Ctrl+/, for all selected lines, each undone in one step |
+| Editing | Marks every place of the name under the text cursor | works | by its spelling, not by its meaning |
+| Editing | Several text cursors, column selection | missing | |
+| Editing | The same file twice, side by side | partly | the second view cannot be edited |
 | Editing | Find and replace in the open file | works | upper and lower case, whole words, regular expressions with `$1` in the new text. A match stays within a line |
 | Editing | Find and replace in all files | works | in the background, with unsaved text. Leaves out files that tools have made. Regular expressions as in the open file. No undo for files that are not open |
 | Navigation | Go to definition, across files | works | |
+| Navigation | Go to implementation | works | Alt+F12. Tested with Java |
+| Navigation | Back and forward between places | works | Alt+Left, Alt+Right and two buttons above the text |
+| Navigation | Callers of a function, family of a class | missing | |
 | Navigation | Find all references | works | results use the search panel |
 | Navigation | Find a symbol in the project | works | Ctrl+T. Needs an open source file, whose language service knows the symbols |
 | Refactoring | Rename across files | works | open files stay undoable, others are written |
@@ -69,6 +76,7 @@ was not operated for this list.
 | Debugger | Registers, instructions, memory, GDB console | works | |
 | Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyOS Studio |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
+| Debugger | Breakpoints that count, write a message or watch a variable | missing | conditions work |
 | Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |
@@ -93,6 +101,8 @@ was not operated for this list.
 | Web | Web sites | works | template with a page, a style and a script. Run opens the page in Surf. Suggestions for elements, attributes, values and properties, and mistakes in styles, in HTML and CSS files |
 | Web | Services with Node.js | works | template with a server, a page and tests. anyOS Studio installs Node.js 24 with npm, asks before it installs packages, and opens the page of a running program in Surf. Suggestions and mistakes in JavaScript come from TypeScript 7; files in TypeScript use the same service, but are unchecked. Run, breakpoints, also while it runs, and tests were checked in a VM |
 | Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Single files can be compared, staged, unstaged and discarded. Pull and push work with a repository on the same disk; signing in to a server is unchecked. Open files that Git changes are loaded again unless they hold unsaved text |
+| Git | Branches | works | list, switch, create. The first push of a new branch creates it on the other side. Git refuses to switch when changes would be lost, and anyOS Studio says why. Only for projects in LXE |
+| Git | Who changed a line, changing the last commit, setting changes aside | missing | |
 | Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. No three-way view |
 
 ## Stages

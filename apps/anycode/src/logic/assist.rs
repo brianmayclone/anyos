@@ -322,7 +322,9 @@ fn handle(kind: Kind, event: Event) {
         }
         Event::Locations(request, _, list) => match (request, &list[..]) {
             (_, []) => s.status.set_analysis_status(t("Nothing found")),
-            (Request::Definition, [first, ..]) => open_at(&first.path, first.range.start),
+            (Request::Definition, [first, ..]) | (Request::Implementation, [first]) => {
+                open_at(&first.path, first.range.start)
+            }
             _ => show_references(&list),
         },
         Event::Edits(_, context, files) => {
@@ -772,6 +774,7 @@ pub fn apply(files: &[FileEdit]) -> bool {
 }
 
 pub fn open_at(file: &str, at: Position) {
+    commands::note_place();
     commands::open_file(file);
     let s = app();
     if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
@@ -780,6 +783,7 @@ pub fn open_at(file: &str, at: Position) {
         editor.set_cursor(at.line, at.column);
         editor.focus();
     }
+    commands::note_place();
     commands::update_status();
 }
 

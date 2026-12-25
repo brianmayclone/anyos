@@ -61,6 +61,8 @@ pub mod program_project;
 pub mod window_editor;
 pub mod window_project;
 pub mod windows_project;
+pub mod branches;
+pub mod places;
 pub mod project;
 pub mod markdown;
 pub mod mcp;

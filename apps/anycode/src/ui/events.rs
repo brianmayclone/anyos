@@ -1,6 +1,7 @@
 use alloc::format;
 use alloc::string::String;
 use libanyui_client as anyui;
+use libanyui_client::LineCommand;
 
 use crate::ui::file_actions;
 use crate::app;
@@ -129,6 +130,14 @@ pub fn wire_keyboard(win: &anyui::Window) {
                     commands::show_completion_list();
                     true
                 }
+                anyui::KEY_LEFT | anyui::KEY_RIGHT if e.alt() && !e.ctrl() && !e.shift() => {
+                    commands::go_back(e.keycode == anyui::KEY_LEFT);
+                    true
+                }
+                anyui::KEY_F12 if e.alt() => {
+                    commands::go_to_implementation();
+                    true
+                }
                 anyui::KEY_F12 if e.shift() => {
                     find_references();
                     true
@@ -162,9 +171,9 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
-        // Debug or go on: F5. Run without the debugger: Ctrl+F5
+        // Debug or go on: F5. Run without the debugger: Alt+F5
         if !e.shift() && e.keycode == anyui::KEY_F5 {
-            if e.ctrl() || !(debugging::possible() || s.debug.active()) {
+            if e.alt() || !(debugging::possible() || s.debug.active()) {
                 commands::run();
             } else {
                 debugging::start(debugging::Begin::Debug);
@@ -172,7 +181,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
         if e.keycode == anyui::KEY_F10 {
-            if e.ctrl() {
+            if e.shift() {
                 debugging::run_to_cursor();
             } else {
                 debugging::step_over();
@@ -375,6 +384,14 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         60 => commands::show_completion_list(),
         61 => assist::request_actions(),
         62 => commands::go_to_definition_at_cursor(),
+        87 => commands::go_to_implementation(),
+        88 => commands::go_back(true),
+        89 => commands::go_back(false),
+        44 => commands::edit_lines(LineCommand::Comment),
+        45 => commands::edit_lines(LineCommand::Up),
+        46 => commands::edit_lines(LineCommand::Down),
+        47 => commands::edit_lines(LineCommand::Duplicate),
+        48 => commands::edit_lines(LineCommand::Delete),
         63 => find_references(),
         64 => assist::request_rename(),
         65 => format_document(),
@@ -894,6 +911,7 @@ pub fn wire_git_panel() {
         source_control::open();
     });
     panel.btn_refresh.on_click(|_| crate::when_git_is_free(crate::trigger_git_refresh));
+    panel.btn_branch.on_click(|_| source_control::branches());
     panel.btn_compare.on_click(|_| source_control::compare());
     panel.btn_stage.on_click(|_| source_control::stage());
     panel.btn_discard.on_click(|_| source_control::discard());
@@ -927,7 +945,13 @@ fn init_repository() {
 }
 
 fn push() {
-    exchange(git::GitOp::Push, "push");
+    // A new branch gets one of the same name in the other repository.
+    let state = &app().git_state;
+    let config = anyos_std::fs::read_to_string(&path::join(&state.root, ".git/config")).unwrap_or_default();
+    match crate::logic::branches::unpublished(&config, &state.branch).filter(|_| git::handles_files(&state.root)) {
+        Some(remote) => exchange(git::GitOp::Push, &anyos_std::format!("push -u {remote} HEAD")),
+        None => exchange(git::GitOp::Push, "push"),
+    }
 }
 
 fn pull() {
@@ -1095,7 +1119,12 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             }
         });
         editor.on_text_changed(move |_| {
-            if let Some(index) = text_edited(editor_id) {
+            let Some(index) = text_edited(editor_id) else { return };
+            // Pasting, undoing or moving lines is no typing.
+            let key = anyui::get_key_info();
+            if key.ctrl() || key.alt() {
+                assist::hide_offer();
+            } else {
                 commands::maybe_show_auto_completion(index);
             }
         });
@@ -1103,7 +1132,7 @@ pub fn wire_editor_text_changed(editor_index: usize) {
 }
 
 /// Follows up on a change of the text. Returns the index of the tab.
-fn text_edited(editor_id: u32) -> Option<usize> {
+pub fn text_edited(editor_id: u32) -> Option<usize> {
     let s = app();
     let Some(editor_index) = s.editor_view.index_of(editor_id) else {
         return None;
@@ -1235,7 +1264,16 @@ fn execute_palette_command(cmd_id: u32) {
         115 => commands::stop(),
         150 => commands::manage_crates(),
         170 => assist::request_actions(),
+        246 => crate::logic::source_control::branches(),
         171 => commands::go_to_definition_at_cursor(),
+        238 => commands::go_to_implementation(),
+        239 => commands::go_back(true),
+        240 => commands::go_back(false),
+        241 => commands::edit_lines(LineCommand::Comment),
+        242 => commands::edit_lines(LineCommand::Up),
+        243 => commands::edit_lines(LineCommand::Down),
+        244 => commands::edit_lines(LineCommand::Duplicate),
+        245 => commands::edit_lines(LineCommand::Delete),
         172 => find_references(),
         173 => assist::request_rename(),
         174 => format_document(),
@@ -1320,6 +1358,7 @@ pub fn wire_timers() {
         if s.file_mgr.count() > 0 {
             let (row, col) = s.editor_view.get_cursor(s.file_mgr.active);
             s.status.set_cursor(row, col);
+            commands::note_place();
         }
     });
 

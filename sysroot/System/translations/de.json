@@ -7131,5 +7131,19 @@
   "Keys and mouse": "Tasten und Maus",
   "Show the introduction again": "Einführung noch einmal zeigen",
   "The introduction starts as soon as you play on.": "Die Einführung beginnt, sobald du weiterspielst.",
-  "Mouse wheel": "Mausrad"
+  "Mouse wheel": "Mausrad",
+  "Go to Implementation": "Zur Implementierung",
+  "Comment Lines In or Out": "Zeilen aus- oder einkommentieren",
+  "Duplicate Lines": "Zeilen verdoppeln",
+  "Delete Lines": "Zeilen löschen",
+  "Move Lines Up": "Zeilen nach oben",
+  "Move Lines Down": "Zeilen nach unten",
+  "Switch or Create Branch...": "Branch wechseln oder anlegen ...",
+  "Branches": "Branches",
+  "New Branch...": "Neuer Branch ...",
+  "New Branch": "Neuer Branch",
+  "Name. It starts from {}.": "Name. Er beginnt bei {}.",
+  "Git does not take this name for a branch": "Git nimmt diesen Namen für einen Branch nicht an",
+  "Open a project with a repository in the Linux environment": "Öffnen Sie ein Projekt mit Repository in der Linux-Umgebung",
+  "These changes would be lost on the other branch. Commit or discard them first.": "Diese Änderungen gingen auf dem anderen Branch verloren. Committen oder verwerfen Sie sie zuerst."
 }

@@ -273,6 +273,7 @@ fn build_and_run(
             diagnostics: diagnostics::DiagnosticSet::new(),
             symbol_index: symbol_index::SymbolIndex::new(),
             assist: logic::assist::Assist::new(),
+            places: logic::places::Places::new(),
             active_completions: alloc::vec::Vec::new(),
             active_completion_prefix: String::new(),
             debug: Default::default(),
@@ -307,6 +308,7 @@ fn build_and_run(
             git_next: None,
             git_wanted: None,
             git_pulled: false,
+            git_switch: String::new(),
             git_comparison: None,
             sidebar_view: 0,
             editor_view,
@@ -383,6 +385,12 @@ fn build_and_run(
         .separator()
         .item_with_keys(13, t("Select All"), &crate::ui::keys("Ctrl+A"), 0)
         .separator()
+        .item_with_keys(44, t("Comment Lines In or Out"), &crate::ui::keys("Ctrl+/"), 0)
+        .item_with_keys(47, t("Duplicate Lines"), &crate::ui::keys("Ctrl+D"), 0)
+        .item_with_keys(48, t("Delete Lines"), &crate::ui::keys("Ctrl+Shift+L"), 0)
+        .item_with_keys(45, t("Move Lines Up"), &crate::ui::keys("Alt+Up"), 0)
+        .item_with_keys(46, t("Move Lines Down"), &crate::ui::keys("Alt+Down"), 0)
+        .separator()
         .item_with_keys(16, t("Find..."), &crate::ui::keys("Ctrl+F"), 0)
         .item_with_keys(17, t("Replace..."), &crate::ui::keys("Ctrl+H"), 0)
         .item_with_keys(14, t("Find in Files..."), &crate::ui::keys("Ctrl+Shift+F"), 0)
@@ -391,7 +399,11 @@ fn build_and_run(
         .item_with_keys(60, t("Complete Word"), &crate::ui::keys("Ctrl+Space"), 0)
         .item_with_keys(61, t("Quick Actions..."), &crate::ui::keys("Ctrl+."), 0)
         .separator()
+        .item_with_keys(88, t("Back"), &crate::ui::keys("Alt+Left"), 0)
+        .item_with_keys(89, t("Forward"), &crate::ui::keys("Alt+Right"), 0)
+        .separator()
         .item_with_keys(62, t("Go to Definition"), &crate::ui::keys("F12"), 0)
+        .item_with_keys(87, t("Go to Implementation"), &crate::ui::keys("Alt+F12"), 0)
         .item_with_keys(83, t("Go to Symbol..."), &crate::ui::keys("Ctrl+T"), 0)
         .item_with_keys(81, t("Go to Line..."), &crate::ui::keys("Ctrl+G"), 0)
         .item_with_keys(63, t("Find All References"), &crate::ui::keys("Shift+F12"), 0)
@@ -418,7 +430,7 @@ fn build_and_run(
         .end_menu()
         .menu(t("Build"))
         .item_with_keys(30, t("Build"), &crate::ui::keys("F7"), 0)
-        .item_with_keys(31, t("Run"), &crate::ui::keys("Ctrl+F5"), 0)
+        .item_with_keys(31, t("Run"), &crate::ui::keys("Alt+F5"), 0)
         .item(32, t("Test"), 0)
         .item(33, t("Check"), 0)
         .separator()
@@ -443,7 +455,7 @@ fn build_and_run(
         .item_with_keys(73, t("Step Over"), "F10", 0)
         .item_with_keys(74, t("Step Into"), &crate::ui::keys("F11"), 0)
         .item_with_keys(75, t("Step Out"), &crate::ui::keys("Shift+F11"), 0)
-        .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Ctrl+F10"), 0)
+        .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Shift+F10"), 0)
         .separator()
         .item_with_keys(77, t("Toggle Breakpoint"), &crate::ui::keys("F9"), 0)
         .item(78, t("Remove All Breakpoints"), 0)
@@ -838,12 +850,15 @@ fn finish_git(code: u32, output: String) {
             s.git_panel.update(&s.git_state);
         }
         git::GitOp::Contents => {}
-        git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull => {
+        git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
+        git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch => {
             if failed && git::author_missing(&output) {
                 ui::events::ask_for_author(op);
             } else if op == git::GitOp::Pull && failed && output.contains("CONFLICT") {
                 s.git_pulled = true;
                 s.status.set_analysis_status(anyos_std::i18n::t("Some files have conflicts to solve"));
+            } else if op == git::GitOp::Switch && failed {
+                logic::source_control::not_switched(&output);
             } else if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull) {
                 s.output.show_output();
                 s.output.append(&git::readable(&output));

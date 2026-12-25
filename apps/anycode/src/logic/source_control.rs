@@ -6,11 +6,13 @@ use anyos_std::i18n::{t, tf};
 use libanyui_client::Widget;
 
 use super::assist;
+use super::branches;
 use super::commands;
 use super::conflicts::{self, Choice};
 use super::file_manager;
 use super::git::{self, ChangedFile, FileStatus, GitOp, GitProcess};
 use crate::app;
+use crate::ui::pick_dialog::Row;
 use crate::ui::{confirm_dialog, file_actions};
 use crate::util::path;
 
@@ -152,6 +154,81 @@ pub fn version_arrived(data: &[u8], good: bool) {
         return failed();
     }
     next_version();
+}
+
+// ── Branches ───────────────────────────────────────────────────
+
+/// Shows the branches to choose from.
+pub fn branches() {
+    if !git::handles_files(&app().git_state.root) {
+        return app().status.set_analysis_status(t("Open a project with a repository in the Linux environment"));
+    }
+    crate::when_git_is_free(|| {
+        if !crate::run_git(GitOp::Branches, branches::LIST) {
+            failed();
+        }
+    });
+}
+
+/// Git has listed the branches.
+pub fn choose_branch(output: &str, bad: bool) {
+    if bad {
+        return failed();
+    }
+    let list = branches::parse(output);
+    let new = Row { label: t("New Branch...").into(), detail: String::new(), picked: false };
+    let rows = list.iter().map(|b| Row { label: b.name.clone(), detail: b.date.clone(), picked: b.current });
+    let rows = core::iter::once(new).chain(rows).collect();
+    crate::ui::pick_dialog::show(t("Branches"), rows, false, move |chosen| {
+        match chosen.and_then(|c| c.first().copied()) {
+            Some(0) => new_branch(),
+            Some(row) => {
+                if let Some(branch) = list.get(row - 1).filter(|b| !b.current) {
+                    switch(branches::command(branch));
+                }
+            }
+            None => {}
+        }
+    });
+}
+
+fn new_branch() {
+    let text = crate::ui::input_dialog::Text {
+        title: t("New Branch"),
+        label: &tf("Name. It starts from {}.", &[&app().git_state.branch]),
+        value: "",
+        accept: t("Create"),
+    };
+    crate::ui::input_dialog::show(text, |typed| match branches::name(typed) {
+        Some(name) => switch(format!("switch -c {name}")),
+        None => app().status.set_analysis_status(t("Git does not take this name for a branch")),
+    });
+}
+
+fn switch(command: String) {
+    // Git compares the files on the disk with the other branch.
+    if !commands::save_project_files() {
+        return;
+    }
+    app().git_switch = command;
+    crate::when_git_is_free(|| {
+        let command = core::mem::take(&mut app().git_switch);
+        if !crate::run_git(GitOp::Switch, &command) {
+            failed();
+        }
+    });
+}
+
+/// Git stays on the branch, mostly because of changes that are not committed.
+pub fn not_switched(output: &str) {
+    let s = app();
+    s.output.clear();
+    s.output.show_output();
+    if output.contains("would be overwritten") {
+        s.output.append_line(t("These changes would be lost on the other branch. Commit or discard them first."));
+    }
+    s.output.append(&git::readable(output));
+    s.output.append_line(t("Git could not do this."));
 }
 
 // ── Files changed by others ────────────────────────────────────

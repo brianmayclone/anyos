@@ -2947,5 +2947,19 @@
   "Android App": "Android-App",
   "Start with an app in Java for Android devices and a test for it.": "Fang mit ere App in Java für Android-Grät und emne Test derfür aa.",
   "The Android tools are missing. Choose Build > Install Tools.": "D Android-Werkzüüg fähled. Baue > Werkzüüg installiere wähle.",
-  "Tests of Android apps can only be run so far, without debugger and coverage.": "Tests vo Android-Apps chönd bis jetzt nur usgfüehrt wärde, ohni Debugger und Testabdeckig."
+  "Tests of Android apps can only be run so far, without debugger and coverage.": "Tests vo Android-Apps chönd bis jetzt nur usgfüehrt wärde, ohni Debugger und Testabdeckig.",
+  "Go to Implementation": "Zur Implementierig",
+  "Comment Lines In or Out": "Zeile us- oder iikommentiere",
+  "Duplicate Lines": "Zeile verdopple",
+  "Delete Lines": "Zeile lösche",
+  "Move Lines Up": "Zeile ufe",
+  "Move Lines Down": "Zeile abe",
+  "Switch or Create Branch...": "Zwiig wächsle oder aalege ...",
+  "Branches": "Zwiig",
+  "New Branch...": "Neue Zwiig ...",
+  "New Branch": "Neue Zwiig",
+  "Name. It starts from {}.": "Name. Er faat bi {} aa.",
+  "Git does not take this name for a branch": "Git nimmt dä Name für en Zwiig nöd aa",
+  "Open a project with a repository in the Linux environment": "Öffne es Projekt mit Repository i de Linux-Umgäbig",
+  "These changes would be lost on the other branch. Commit or discard them first.": "Die Änderige giengted uf em andere Zwiig verlore. Commit oder verwirf si zerscht."
 }
