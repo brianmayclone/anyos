@@ -768,7 +768,11 @@ regular times in between. Test: `build-pe-app-hive.sh`.
 `DispCallFunc`, and register them with `RegisterTypeLib`. `IRecordInfo` describes records in
 a `VARIANT` or a `SAFEARRAY`. WXE writes its own `stdole2.tlb` from the public Automation
 definitions (`libs/libwxecore/stdole.rs`). 32-bit programs keep their own reader, see the
-[overview](README.md). Writing libraries (`CreateTypeLib2`) and SLTG libraries in 64-bit
+[overview](README.md). `LoadRegTypeLib` and
+`QueryPathOfRegTypeLib` take the highest minor version from the wanted one on. Registering a
+library that is already there writes nothing, so programs that do it at every start also work
+for accounts that may not change the machine. Interfaces that cannot be entered do not make it
+fail. `RegisterTypeLibForUser` writes below `HKCU\Software\Classes`. Writing libraries (`CreateTypeLib2`) and SLTG libraries in 64-bit
 programs are missing. Tests: `build-pe-typelib-walk.sh`, `build-pe-records.sh`.
 
 ## XML events (SAX)

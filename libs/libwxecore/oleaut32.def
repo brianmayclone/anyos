@@ -146,3 +146,5 @@ EXPORTS
     OaBuildVersion=wxegdi.OaBuildVersion @170
     VarI8FromStr=wxegdi.VarI8FromStr @339
     VarBstrFromI8=wxegdi.VarBstrFromI8 @368
+    RegisterTypeLibForUser=wxegdi.RegisterTypeLibForUser @442
+    UnRegisterTypeLibForUser=wxegdi.UnRegisterTypeLibForUser @443

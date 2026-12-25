@@ -6,7 +6,7 @@
 #include "program_manifest.h"
 #define OLE __declspec(dllexport)
 
-enum { READ = 0x80000000u, CLASSES = 0x80000000u, PATH_UNITS = 520, KEPT = 64, NO_REGISTRY = 0x8002801cu };
+enum { READ = 0x80000000u, CLASSES = 0x80000000u, CURRENT_USER = 0x80000001u, PATH_UNITS = 520, KEPT = 64, NO_REGISTRY = 0x8002801cu };
 uintptr_t LoadLibraryExW(const u16 *, uintptr_t, u32);
 int FreeLibrary(uintptr_t);
 uintptr_t GetModuleHandleW(const u16 *);
@@ -166,7 +166,9 @@ static int hex_part(const u16 *s, u32 *at, u32 *out) {
     }
     return *at > start;
 }
-static int registered_path(const TypeGuid *id, u16 major, u16 minor, u32 locale, int newest, u16 *path) {
+// The highest minor version from the wanted one on, as programs ask for 4.0
+// and mean the 4.2 that is there.
+static int registered_path(const TypeGuid *id, u16 major, u16 minor, u32 locale, u16 *path) {
     u16 key[PATH_UNITS] = L"TypeLib\\", name[64];
     uintptr_t h;
     if (StringFromGUID2(id, key + 8, 39) != 39 || RegOpenKeyExW(CLASSES, key, 0, 0x20019, &h)) return 0;
@@ -177,7 +179,7 @@ static int registered_path(const TypeGuid *id, u16 major, u16 minor, u32 locale,
         long error = RegEnumKeyExW(h, i, name, &n, NULL, NULL, NULL, NULL);
         if (error) break;
         if (!hex_part(name, &at, &a) || name[at++] != '.' || !hex_part(name, &at, &b) || name[at]) continue;
-        if (a != major || (newest ? b < minor : b != minor) || (found && b <= best)) continue;
+        if (a != major || b < minor || (found && b <= best)) continue;
         found = 1;
         best = b;
     }
@@ -198,13 +200,13 @@ static int registered_path(const TypeGuid *id, u16 major, u16 minor, u32 locale,
         }
     return 0;
 }
-static int find_path(const TypeGuid *id, u16 major, u16 minor, u32 locale, int newest, u16 *path) {
-    return declared_path(id, major, minor, path) || registered_path(id, major, minor, locale, newest, path);
+static int find_path(const TypeGuid *id, u16 major, u16 minor, u32 locale, u16 *path) {
+    return declared_path(id, major, minor, path) || registered_path(id, major, minor, locale, path);
 }
 u32 type_library_registered(const TypeGuid *id, u16 major, u16 minor, u32 locale, TypeLibrary **out) {
     u16 path[PATH_UNITS];
     *out = NULL;
-    if (!find_path(id, major, minor, locale, 1, path)) return TL_UNREGISTERED;
+    if (!find_path(id, major, minor, locale, path)) return TL_UNREGISTERED;
     u32 hr = type_library_open(path, out);
     if (hr) return hr;
     const uint8_t *own = tlb_guid(&(*out)->f, (*out)->f.guid);
@@ -223,35 +225,50 @@ OLE u32 QueryPathOfRegTypeLib(const TypeGuid *id, u16 major, u16 minor, u32 loca
     u16 text[PATH_UNITS];
     if (!id || !path) return TL_BAD_ARG;
     *path = NULL;
-    if (!find_path(id, major, minor, locale, 0, text)) return TL_UNREGISTERED;
+    if (!find_path(id, major, minor, locale, text)) return TL_UNREGISTERED;
     return (*path = SysAllocString(text)) ? 0 : TL_NO_MEMORY;
 }
-// Programs register the same library at every start. A registry that already
-// says so stays as it is.
-static int has_value(const u16 *key, const u16 *name, const u16 *text, u32 bytes) {
+// Programs register the same library at every start, also those of accounts
+// that may not write here. A registry that already says so stays as it is. Paths
+// may differ in case and in the backslash at the end of a folder.
+static int same_text(const u16 *a, const u16 *b, int path) {
+    for (; *a && *b; ++a, ++b)
+        if (*a != *b && !(path && wxe_uppercase(*a) == wxe_uppercase(*b))) return 0;
+    if (path && *a == '\\') ++a;
+    if (path && *b == '\\') ++b;
+    return !*a && !*b;
+}
+static int has_value(uintptr_t root, const u16 *key, const u16 *name, const u16 *text, int path) {
     uintptr_t h;
     u16 found[PATH_UNITS];
-    u32 got = sizeof found, type = 0;
-    if (bytes > sizeof found || RegOpenKeyExW(CLASSES, key, 0, 0x20019, &h)) return 0;
+    u32 got = sizeof found - sizeof *found, type = 0;
+    if (RegOpenKeyExW(root, key, 0, 0x20019, &h)) return 0;
     long error = RegQueryValueExW(h, name, NULL, &type, found, &got);
     RegCloseKey(h);
-    return !error && type == 1 && got == bytes && !__builtin_memcmp(found, text, bytes);
+    if (error || type != 1) return 0;
+    found[got / sizeof *found] = 0;
+    return same_text(found, text, path);
 }
-static int write_value(const u16 *key, const u16 *name, const u16 *text) {
+static int write_text(uintptr_t root, const u16 *key, const u16 *name, const u16 *text, int path) {
     uintptr_t h;
     if (!text) text = L"";
-    u32 bytes = (length(text) + 1) * sizeof *text;
-    if (has_value(key, name, text, bytes)) return 1;
-    if (RegCreateKeyExW(CLASSES, key, 0, NULL, 0, 0x20006, NULL, &h, NULL)) return 0;
-    long error = RegSetValueExW(h, name, 0, 1, text, bytes);
+    if (has_value(root, key, name, text, path)) return 1;
+    if (RegCreateKeyExW(root, key, 0, NULL, 0, 0x20006, NULL, &h, NULL)) return 0;
+    long error = RegSetValueExW(h, name, 0, 1, text, (length(text) + 1) * sizeof *text);
     RegCloseKey(h);
     return !error;
+}
+static int write_value(uintptr_t root, const u16 *key, const u16 *name, const u16 *text) {
+    return write_text(root, key, name, text, 0);
+}
+static int write_path(uintptr_t root, const u16 *key, const u16 *path) {
+    return write_text(root, key, NULL, path, 1);
 }
 // The interfaces that the marshaler of type libraries serves.
 static int marshaled(const TlbType *t) {
     return (t->kind == KIND_INTERFACE && t->flags & (FLAG_DUAL | 0x100)) || t->kind == KIND_DISPATCH;
 }
-OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
+static u32 register_library(uintptr_t root, void *library, const u16 *path, const u16 *help) {
     if (!library || !path) return TL_BAD_ARG;
     void *const *vt = *(void *const **)library;
     LibAttr *a;
@@ -266,13 +283,13 @@ OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
     append(key, L"\\");
     append(key, version);
     ((u32 (*)(void *, int, u16 **, u16 **, u32 *, u16 **))vt[9])(library, -1, &name, &text, NULL, NULL);
-    int ok = write_value(key, NULL, text && *text ? text : name);
+    int ok = write_value(root, key, NULL, text && *text ? text : name);
     SysFreeString(name);
     SysFreeString(text);
     u32 end = length(key);
     append(key, L"\\FLAGS");
     append_hex(value, a->flags);
-    ok = ok && write_value(key, NULL, value);
+    ok = ok && write_value(root, key, NULL, value);
     key[end] = 0;
     append(key, L"\\HELPDIR");
     value[0] = 0;
@@ -281,12 +298,14 @@ OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
     for (u32 i = 0; !help && value[i]; ++i)
         if (value[i] == '\\') cut = i;
     if (!help) value[cut] = 0;
-    ok = ok && write_value(key, NULL, value);
+    ok = ok && write_path(root, key, value);
     key[end] = 0;
     append(key, L"\\");
     append_hex(key, a->locale);
     append(key, L"\\win64");
-    ok = ok && write_value(key, NULL, path);
+    ok = ok && write_path(root, key, path);
+    // The library counts, its interfaces are entered as far as possible. Installers
+    // leave some out, and accounts that may not add them still use the library.
     u32 count = ((u32 (*)(void *))vt[3])(library);
     for (u32 i = 0; ok && i < count; ++i) {
         void *info;
@@ -302,15 +321,15 @@ OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
                 StringFromGUID2(&t->guid, key + 10, 39);
                 u32 stop = length(key);
                 ((u32 (*)(void *, int32_t, u16 **, u16 **, u32 *, u16 **))it[12])(info, -1, &label, NULL, NULL, NULL);
-                ok = write_value(key, NULL, label);
+                int entered = write_value(root, key, NULL, label);
                 SysFreeString(label);
                 append(key, L"\\ProxyStubClsid32");
-                ok = ok && write_value(key, NULL, t->kind == KIND_DISPATCH && !(t->flags & FLAG_DUAL)
+                entered = entered && write_value(root, key, NULL, t->kind == KIND_DISPATCH && !(t->flags & FLAG_DUAL)
                                                      ? L"{00020420-0000-0000-C000-000000000046}"
                                                      : L"{00020424-0000-0000-C000-000000000046}");
                 key[stop] = 0;
                 append(key, L"\\TypeLib");
-                ok = ok && write_value(key, NULL, id) && write_value(key, L"Version", version);
+                if (entered && write_value(root, key, NULL, id)) write_value(root, key, L"Version", version);
             }
             ((void (*)(void *, void *))it[19])(info, t);
         }
@@ -319,7 +338,7 @@ OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
     ((void (*)(void *, void *))vt[12])(library, a);
     return ok ? 0 : NO_REGISTRY;
 }
-OLE u32 UnRegisterTypeLib(const TypeGuid *id, u16 major, u16 minor, u32 locale, u32 system) {
+static u32 unregister_library(uintptr_t root, const TypeGuid *id, u16 major, u16 minor, u32 locale, u32 system) {
     u16 key[PATH_UNITS] = L"TypeLib\\";
     if (!id || (system != 1 && system != 3)) return TL_BAD_ARG;
     StringFromGUID2(id, key + 8, 39);
@@ -332,16 +351,42 @@ OLE u32 UnRegisterTypeLib(const TypeGuid *id, u16 major, u16 minor, u32 locale, 
     append_hex(key, locale);
     u32 language = length(key);
     append(key, system == 3 ? L"\\win64" : L"\\win32");
-    if (RegDeleteKeyW(CLASSES, key)) return TL_UNREGISTERED;
+    if (RegDeleteKeyW(root, key)) return TL_UNREGISTERED;
     key[language] = 0;
     // The rest goes with its last platform.
-    if (RegDeleteKeyW(CLASSES, key)) return 0;
+    if (RegDeleteKeyW(root, key)) return 0;
     key[version] = 0;
-    RegDeleteTreeW(CLASSES, key);
-    RegDeleteKeyW(CLASSES, key);
+    RegDeleteTreeW(root, key);
+    RegDeleteKeyW(root, key);
     key[46] = 0;
-    RegDeleteKeyW(CLASSES, key);
+    RegDeleteKeyW(root, key);
     return 0;
+}
+OLE u32 RegisterTypeLib(void *library, const u16 *path, const u16 *help) {
+    return register_library(CLASSES, library, path, help);
+}
+OLE u32 UnRegisterTypeLib(const TypeGuid *id, u16 major, u16 minor, u32 locale, u32 system) {
+    return unregister_library(CLASSES, id, major, minor, locale, system);
+}
+// For one account only. HKEY_CLASSES_ROOT shows these entries to it, too.
+// Programs turn to them when they may not write those of the machine.
+static int own_classes(uintptr_t *root) {
+    return !RegCreateKeyExW(CURRENT_USER, L"Software\\Classes", 0, NULL, 0, 0x2001f, NULL, root, NULL);
+}
+OLE u32 RegisterTypeLibForUser(void *library, const u16 *path, const u16 *help) {
+    uintptr_t root;
+    if (!library || !path) return TL_BAD_ARG;
+    if (!own_classes(&root)) return NO_REGISTRY;
+    u32 hr = register_library(root, library, path, help);
+    RegCloseKey(root);
+    return hr;
+}
+OLE u32 UnRegisterTypeLibForUser(const TypeGuid *id, u16 major, u16 minor, u32 locale, u32 system) {
+    uintptr_t root;
+    if (!own_classes(&root)) return NO_REGISTRY;
+    u32 hr = unregister_library(root, id, major, minor, locale, system);
+    RegCloseKey(root);
+    return hr;
 }
 OLE u32 LoadTypeLibEx(const u16 *path, u32 kind, void **out) {
     u16 full[PATH_UNITS];
