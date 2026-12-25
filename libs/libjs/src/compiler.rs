@@ -993,6 +993,21 @@ impl Compiler {
     /// Collect all `var`-declared names from a statement list (for hoisting).
     /// Recurses into blocks, if/else, for, while, switch, try/catch etc.
     /// Does NOT recurse into nested function bodies (they have their own scope).
+    /// Whether `let`, `const` or `class` directly in this body declares it.
+    fn declares_lexically(body: &[Stmt], wanted: &String) -> bool {
+        body.iter().any(|stmt| match stmt {
+            Stmt::VarDecl { kind, decls } if *kind != VarKind::Var => {
+                let mut names: Vec<String> = Vec::new();
+                for decl in decls {
+                    Self::collect_pattern_names(&decl.name, &mut names);
+                }
+                names.contains(wanted)
+            }
+            Stmt::ClassDecl { name, .. } => name == wanted,
+            _ => false,
+        })
+    }
+
     fn collect_var_names(stmts: &[Stmt], out: &mut impl NameSink, sloppy: bool, outer: bool) {
         for stmt in stmts {
             Self::collect_var_names_stmt(stmt, out, sloppy, outer);
@@ -3123,12 +3138,17 @@ impl Compiler {
         // functions see the one around them: no script can name their slot.
         let arguments_slot = func_scope.add_local(String::from(if is_arrow { "" } else { "arguments" }));
 
-        // Reserve a local for the function's own name (named function expressions).
-        let self_name_slot: Option<u16> = if named_expr {
-            name.map(|n| func_scope.add_local(n.clone()))
-        } else {
-            None
-        };
+        let mut hoisted: Table<()> = Table::new();
+        Self::collect_var_names(body, &mut hoisted, !fn_strict, true);
+
+        // Reserve a local for the function's own name (named function
+        // expressions). Everything declared inside goes before that name.
+        let own_name = name.filter(|own| {
+            named_expr && own.as_str() != "arguments" && !hoisted.contains_key(own.as_str())
+                && !params.iter().any(|param| Self::collect_param_names(&param.pattern).contains(own))
+                && !Self::declares_lexically(body, own)
+        });
+        let self_name_slot = own_name.map(|own| func_scope.add_local(own.clone()));
 
         self.scopes.push(func_scope);
 
@@ -3220,8 +3240,6 @@ impl Compiler {
         // reached) resolve them as upvalues instead of globals.
         // `let`/`const` are NOT hoisted this way (they use TDZ semantics).
         {
-            let mut hoisted: Table<()> = Table::new();
-            Self::collect_var_names(body, &mut hoisted, !self.is_strict, true);
             for name in hoisted.keys() {
                 // Only add if not already a local (e.g. param with the same name).
                 if self.scope().resolve_local(name).is_none() {
