@@ -56,6 +56,7 @@ pub(crate) mod registry;
 pub(crate) mod appv;
 mod resources;
 mod object_path;
+mod object_security;
 mod activation;
 mod rpc;
 mod named_pipe;
@@ -586,6 +587,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
         0x0320 => return net::open_page(a1),
+        object_security::SERVICE => return object_security::command(a1, a2, a3, a4).unwrap_or_else(|error| {
+            write_user_u32(last_error_address(), error);
+            0
+        }),
         #[cfg(target_arch = "x86_64")]
         power::SERVICE => return power::dispatch(a1, a2, a3).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);

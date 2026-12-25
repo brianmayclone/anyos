@@ -42,6 +42,11 @@ impl Kind {
         }
     }
 
+    /// Whether an object of this kind reports its access list.
+    fn described(self) -> bool {
+        matches!(self, Self::Pipe | Self::Section | Self::Event | Self::Mutex | Self::Semaphore)
+    }
+
     pub(super) fn access(self, requested: u32) -> Option<u32> {
         let mask = self.map(requested);
         (mask & !self.all() == 0).then_some(mask)
@@ -228,6 +233,7 @@ pub(super) struct Policy {
 // three "no ... up" bits therefore restrict the single PORT_CONNECT right.
 // Only a single effective mandatory label is supported. Never silently
 // discard audit ACEs or interpret their SIDs as integrity levels.
+#[derive(Clone, Copy)]
 pub(super) struct MandatoryLabel {
     level: u32,
     restricted: u32,
@@ -431,7 +437,7 @@ impl Policy {
                 admin_owner,
                 // A present null list grants everything, an absent one is
                 // the default list.
-                acl: (pipe && control & 4 != 0).then(Vec::new),
+                acl: (own && control & 4 != 0).then(Vec::new),
                 ..Self::standard(label)
             });
         }
@@ -442,9 +448,14 @@ impl Policy {
         Ok(Self { admin_owner, ..Self::capture_acl(acl, kind, label)? })
     }
 
-    /// A self-relative descriptor of a pipe with the requested parts: owner
+    /// This policy with the access list of another one.
+    pub(super) fn with_list(&self, other: Self) -> Self {
+        Self { label: self.label, admin_owner: self.admin_owner, ..other }
+    }
+
+    /// A self-relative descriptor of an object with the requested parts: owner
     /// (1), group (2) and discretionary list (4).
-    pub(super) fn describe(&self, uid: u16, gid: u16, info: u32) -> Vec<u8> {
+    pub(super) fn describe(&self, kind: Kind, uid: u16, gid: u16, info: u32) -> Vec<u8> {
         let sid = |authority: u8, rids: &[u32]| {
             let mut out = alloc::vec![1, rids.len() as u8, 0, 0, 0, 0, 0, authority];
             rids.iter().for_each(|r| out.extend_from_slice(&r.to_le_bytes()));
@@ -470,9 +481,9 @@ impl Policy {
                 Some(acl) if acl.is_empty() => {}
                 Some(acl) => put(&mut sd, 16, acl),
                 None => {
-                    // Without a list the pipe is open to its own user.
+                    // Without a list the object is open to its own user.
                     let mut acl = alloc::vec![2, 0, 32, 0, 1, 0, 0, 0, 0, 0, 24, 0];
-                    acl.extend_from_slice(&Kind::Pipe.all().to_le_bytes());
+                    acl.extend_from_slice(&kind.all().to_le_bytes());
                     acl.extend_from_slice(&user);
                     put(&mut sd, 16, &acl);
                 }
@@ -537,7 +548,7 @@ impl Policy {
             rules: Some(rules),
             owner_rights,
             label,
-            acl: (kind == Kind::Pipe).then(|| bytes.to_vec()),
+            acl: kind.described().then(|| bytes.to_vec()),
             admin_owner: false,
         })
     }

@@ -449,7 +449,7 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         // Descriptor: the parts asked for are in the upper half, the room in
         // the lower. Both ends show the one the server gave the pipe.
         let server = end.owner()?;
-        let sd = server.policy.describe(server.uid, server.gid, (attrs >> 32) as u32);
+        let sd = server.policy.describe(security::Kind::Pipe, server.uid, server.gid, (attrs >> 32) as u32);
         if sd.len() <= attrs as u32 as usize && !copy_to_user_bytes(arg, &sd, sd.len()) {
             return Err(998);
         }
@@ -569,6 +569,33 @@ impl End {
         self.waiting.fetch_sub(u32::from(!write), Ordering::AcqRel);
         result
     }
+
+    /// FlushFileBuffers: wait until the other end has read what was written.
+    pub(super) fn drain(self: &Arc<Self>) -> Result<(), u32> {
+        if self.direction & 2 == 0 {
+            return Err(5);
+        }
+        let side = usize::from(self.server.is_some());
+        loop {
+            let server = self.owner()?;
+            {
+                let ch = server.channel.lock();
+                self.validate(&ch)?;
+                if ch.queue[1 - side].is_empty() {
+                    return Ok(());
+                }
+                if ch.client.as_ref().is_none_or(|client| client.strong_count() == 0) {
+                    return Err(109);
+                }
+            }
+            drop(server);
+            if user_retirement_requested() {
+                return Err(995);
+            }
+            sys_sleep(1);
+        }
+    }
+
     /// The name below the pipe device, with its leading backslash.
     pub(super) fn title(&self) -> &str {
         &self.title

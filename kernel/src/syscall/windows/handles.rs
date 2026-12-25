@@ -1088,6 +1088,17 @@ impl WeakObject {
         }
     }
 
+    fn is(&self, object: &Object) -> bool {
+        match (self, object) {
+            #[cfg(target_arch = "x86_64")]
+            (Self::Section(a), Object::Section(b, _)) => a.as_ptr() == Arc::as_ptr(b),
+            (Self::Mutex(a), Object::Mutex { state, .. }) => a.as_ptr() == Arc::as_ptr(state),
+            (Self::Event(a), Object::Event { signal, .. }) => a.as_ptr() == Arc::as_ptr(signal),
+            (Self::Semaphore(_, a), Object::Semaphore { count, .. }) => a.as_ptr() == Arc::as_ptr(count),
+            _ => false,
+        }
+    }
+
     fn upgrade(&self, access: u32) -> Option<(Kind, Object)> {
         Some(match self {
             #[cfg(target_arch = "x86_64")]
@@ -1286,6 +1297,15 @@ pub(super) fn object_name(ptr: u64, wide: bool) -> Result<String, u32> {
         name.drain(..6);
     }
     Ok(name)
+}
+
+/// Runs `action` with the access policy and the owner of a named object. An
+/// object without a name has none, as nobody can open it.
+pub(super) fn with_policy<T>(object: &Object, action: impl FnOnce(&mut Policy, u16, u16) -> T) -> Option<T> {
+    let gid = crate::task::scheduler::current_thread_gid();
+    let mut names = NAMES.lock();
+    let entry = names.iter_mut().find(|entry| entry.state.is(object))?;
+    Some(action(&mut entry.policy, entry.uid, gid))
 }
 
 /// Does an object with a kernel handle have the name?

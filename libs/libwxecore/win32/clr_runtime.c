@@ -45,12 +45,6 @@ WIN(GetSidIdentifierAuthority, 4) u8 *GetSidIdentifierAuthority(u8 *sid) {
     SetLastError(IsValidSid(sid) ? 0 : 1337);
     return sid ? sid + 2 : 0;
 }
-// anyOS stores no access list with an object. The caller must not believe
-// that its rule is in force.
-int WIN(SetKernelObjectSecurity, 12) SetKernelObjectSecurity(uintptr_t object, u32 info, const void *descriptor) {
-    if (!object) return fail(6);
-    return fail(!info || !IsValidSecurityDescriptor(descriptor) ? 87 : 50);
-}
 
 // ---- Memory and heaps
 // VirtualAlloc refuses MEM_WRITE_WATCH, so no address belongs to such a region.

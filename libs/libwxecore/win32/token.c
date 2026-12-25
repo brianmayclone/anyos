@@ -5,6 +5,7 @@
 #include "dispatcher.h"
 #include "window_station.h"
 #include "file_rights.h"
+#include "object_list.h"
 #ifdef _M_IX86
 extern void *malloc(size_t);
 extern void free(void *);
@@ -1153,6 +1154,7 @@ u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 inf
         if (dacl && !IsValidAcl((WxeAcl *)dacl)) return 1336;
         return wxe_window_object_restrict(object, dacl, dacl ? ((const WxeAcl *)dacl)->bytes : 0);
     }
+    if (type == 6) return wxe_set_object_list(object, info, dacl); // SE_KERNEL_OBJECT
     // Services keep a list. The upper bits say whether it is protected from
     // inheritance, of which there is none.
     if (type != SE_SERVICE || (info & 0x0fffffffu) != 4) return 50;
@@ -1295,34 +1297,8 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
     return 0;
 }
 
-// Privileges have their documented values. Tokens hold ChangeNotify only, so
-// enabling another one succeeds with ERROR_NOT_ALL_ASSIGNED, as on Windows.
-int WIN(LookupPrivilegeValueW, 12) LookupPrivilegeValueW(const u16 *system, const u16 *name, u32 *luid) {
-    static const char names[] = "CreateToken\0AssignPrimaryToken\0LockMemory\0IncreaseQuota\0MachineAccount\0Tcb\0"
-        "Security\0TakeOwnership\0LoadDriver\0SystemProfile\0Systemtime\0ProfileSingleProcess\0"
-        "IncreaseBasePriority\0CreatePagefile\0CreatePermanent\0Backup\0Restore\0Shutdown\0Debug\0Audit\0"
-        "SystemEnvironment\0ChangeNotify\0RemoteShutdown\0Undock\0SyncAgent\0EnableDelegation\0ManageVolume\0"
-        "Impersonate\0CreateGlobal\0TrustedCredManAccess\0Relabel\0IncreaseWorkingSet\0TimeZone\0"
-        "CreateSymbolicLink\0DelegateSessionUserImpersonate\0";
-    if (!name || !luid) return error(87);
-    if (system && *system) return error(50);
-    u32 value = 2;
-    for (const char *p = names; *p; ++value) {
-        const u16 *s = name;
-        const char *parts[] = {"Se", p, "Privilege"};
-        int same = 1;
-        for (unsigned i = 0; i < 3; ++i)
-            for (const char *q = parts[i]; *q && same; ++q, ++s)
-                same = *s < 128 && (*s | 32) == (*q | 32);
-        if (same && !*s) {
-            luid[0] = value;
-            luid[1] = 0;
-            return 1;
-        }
-        while (*p++) {}
-    }
-    return error(1313); // ERROR_NO_SUCH_PRIVILEGE
-}
+// Tokens hold ChangeNotify only, so enabling another privilege succeeds with
+// ERROR_NOT_ALL_ASSIGNED, as on Windows.
 int WIN(AdjustTokenPrivileges, 24)
 AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 bytes, u32 *previous, u32 *needed) {
     Token token;
@@ -1355,15 +1331,6 @@ AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 by
     SetLastError(missing ? 1300 : 0); // ERROR_NOT_ALL_ASSIGNED
     return 1;
 }
-#ifdef _M_IX86
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
-int WIN(LookupPrivilegeValueA, 12) LookupPrivilegeValueA(const char *system, const char *name, u32 *luid) {
-    u16 wide[64], host[2] = {system && *system ? 'x' : 0};
-    if (!name) return error(87);
-    if (!MultiByteToWideChar(0, 0, name, -1, wide, 64)) return error(1313);
-    return LookupPrivilegeValueW(host, wide, luid);
-}
-#endif
 
 int WIN(GetAce, 12) GetAce(WxeAcl *acl, u32 index, void **out) {
     if (!out || !acl || index >= acl->count) return error(87);
@@ -1745,6 +1712,18 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
         return 0;
     }
 #endif
+    u32 *kept;
+    if (type == 6 && object != UINTPTR_MAX && !(info & ~7u)) {
+        u32 status = wxe_object_list(object, info, &kept);
+        if (!status) {
+            if (owner && kept[1]) *owner = (u8 *)kept + kept[1];
+            if (group && kept[2]) *group = (u8 *)kept + kept[2];
+            if (dacl && kept[4]) *dacl = (u8 *)kept + kept[4];
+            *descriptor = kept;
+            return 0;
+        }
+        if (status != 50 && status != 6) return status; // may be a process
+    }
     if (type == SE_WINDOW_OBJECT && info == LABEL_INFO) return window_label(object, sacl, descriptor);
     if ((type != 6 && type != SE_WINDOW_OBJECT) || (info & ~7u)) return 50;
     u32 identity[2], caller, own[256];

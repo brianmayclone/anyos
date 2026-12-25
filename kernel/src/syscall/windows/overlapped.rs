@@ -404,6 +404,9 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
 }
 
 pub(super) fn flush(handle: u64) -> u64 {
+    if let Some(end) = super::named_pipe::lookup(handle) {
+        return end.drain().map_or_else(fail, |()| 1);
+    }
     let Some(fd) = map_fd_handle(handle) else {
         return fail(6);
     };
