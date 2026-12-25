@@ -587,7 +587,7 @@ fn unlimited_content_width(
             st.letter_spacing,
             st.word_spacing,
         );
-        return tw;
+        return tw + pseudo.letters.extra_width(node_id, st, images, viewport_w);
     }
 
     if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {

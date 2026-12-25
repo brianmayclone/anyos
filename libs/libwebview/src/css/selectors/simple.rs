@@ -36,6 +36,7 @@ fn parse_simple_selector(p: &mut Parser) -> SimpleSelector {
             match lower.as_str() {
                 "before" => pseudo_element = Some(PseudoElement::Before),
                 "after" => pseudo_element = Some(PseudoElement::After),
+                "first-letter" => pseudo_element = Some(PseudoElement::FirstLetter),
                 _ => {
                     pseudo_element = Some(PseudoElement::Unknown);
                     if p.peek() == b'(' {
@@ -60,6 +61,7 @@ fn parse_simple_selector(p: &mut Parser) -> SimpleSelector {
             match lower.as_str() {
                 "before" => pseudo_element = Some(PseudoElement::Before),
                 "after" => pseudo_element = Some(PseudoElement::After),
+                "first-letter" => pseudo_element = Some(PseudoElement::FirstLetter),
                 _ => {
                     if let Some(pc) = parse_pseudo_class_from_name(&lower, p) {
                         pseudo_classes.push(pc);

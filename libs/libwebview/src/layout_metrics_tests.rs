@@ -592,12 +592,27 @@ fn fixed_and_absolute_sizes_are_clamped_before_centering() {
 }
 
 #[test]
+fn generated_text_stands_in_a_line_of_its_own_height() {
+    for (css, wanted) in [
+        ("line-height:50px", 50),
+        ("font-size:40px;line-height:44px", 44),
+        ("font-size:40px;line-height:0", 20),
+        ("display:block;font-size:10px", 40),
+        ("display:inline-block;font-size:30px;line-height:1", 30),
+    ] {
+        let mut view = WebView::new_headless(300, 200);
+        view.set_html_no_js(&alloc::format!("<!doctype html><style>div{{font:16px/20px sans-serif}}div::before{{content:'x';{css}}}</style><div id=a>t</div>"));
+        assert_eq!(rect(&view, "a").3, wanted, "{css}");
+    }
+}
+
+#[test]
 fn positioned_generated_content_paints_once_without_advancing_flow() {
     let mut view = WebView::new_headless(640, 480);
     view.set_html_no_js(
-        r#"<style>body{margin:0}body::after{content:"badge";position:absolute;left:4px;top:3px}
+        r#"<style>body{margin:0}body::after{content:"badge";position:absolute;left:4px;top:3px;line-height:30px}
         section{position:relative;margin-left:10px;height:40px}
-        section::before{content:"tag";position:absolute;right:5px;top:8px;width:50px}
+        section::before{content:"tag";position:absolute;right:5px;top:8px;width:50px;line-height:20px}
         section::after{content:"hidden";display:none}</style><body>
         <div></div>
         <section id="strip">label</section>
@@ -607,10 +622,11 @@ fn positioned_generated_content_paints_once_without_advancing_flow() {
     assert_eq!(rect(&view, "strip"), (10, 0, 630, 40));
     assert_eq!(rect(&view, "next").1, 40);
     let root = view.layout_root_ref().unwrap();
-    let (x, y, ..) = text_rect(root, "badge").unwrap();
-    assert_eq!((x, y), (4, 3));
-    let (x, y, ..) = text_rect(root, "tag").unwrap();
-    assert_eq!((x, y), (585, 8));
+    // The text stands in the middle of its line.
+    let (x, y, _, height) = text_rect(root, "badge").unwrap();
+    assert_eq!((x, y), (4, 3 + (30 - height) / 2));
+    let (x, y, _, height) = text_rect(root, "tag").unwrap();
+    assert_eq!((x, y), (585, 8 + (20 - height) / 2));
     assert!(text_rect(root, "hidden").is_none());
     assert_eq!(root.children.iter().filter(|b| b.is_out_of_flow).count(), 1);
 }

@@ -35,6 +35,7 @@ use crate::ImageCache;
 
 mod breaks;
 mod children;
+pub(crate) mod letter;
 mod columns;
 mod controls;
 pub mod rare;
@@ -3744,6 +3745,7 @@ fn min_content_width(
         if is_inside_svg(dom, node_id) {
             return 0;
         }
+        let extra = pseudo.letters.extra_width(node_id, st, images, viewport_w);
         if st.white_space == crate::style::WhiteSpace::Nowrap {
             return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
         }
@@ -3773,7 +3775,7 @@ fn min_content_width(
                 max_w = w;
             }
         }
-        return max_w;
+        return max_w + extra;
     }
 
     if replaced && !sized {
@@ -3912,7 +3914,8 @@ fn measure_abs_auto_width(
                 style.letter_spacing,
                 style.word_spacing,
             );
-            return (tw + pad_border).min(max_width).max(1);
+            let extra = pseudo.letters.extra_width(node_id, style, images, viewport_w);
+            return (tw + extra + pad_border).min(max_width).max(1);
         }
         crate::dom::NodeType::Element { .. } => {}
     }

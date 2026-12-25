@@ -1520,7 +1520,7 @@ fn build_generated_box(
         };
         pb.height = match ps.height {
             Some(h) => outer_height(h),
-            None if has_text => non_content + fs + 4,
+            None if has_text => non_content + ps.line_height.max(0),
             None => non_content,
         };
         // Apply min/max height
@@ -1573,12 +1573,9 @@ fn build_generated_box(
             } else {
                 tw.min(inner_for_text)
             };
-            tb.height = th.max(fs + 2);
-            if ps.height.is_none() {
-                pb.height = pb
-                    .height
-                    .max(tb.y + tb.height + pb.padding.bottom + pb.border_bottom_width);
-            }
+            tb.height = th;
+            // The space above and below the font may be negative.
+            tb.y += (ps.line_height - th).div_euclid(2);
             if is_positioned_pseudo(ps) && ps.width.is_none() && ps.width_pct.is_none() {
                 pb.width = tb.width + pad_h;
             }

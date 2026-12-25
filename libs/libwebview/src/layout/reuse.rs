@@ -86,6 +86,7 @@ pub(crate) struct LayoutReuse {
     altered: Vec<NodeId>,
     before: Vec<Option<Arc<ComputedStyle>>>,
     after: Vec<Option<Arc<ComputedStyle>>>,
+    letters: BTreeMap<NodeId, super::letter::Letter>,
     surroundings: u64,
     accepts: Vec<bool>,
     boxes: Vec<Vec<(Input, LayoutBox)>>,
@@ -151,6 +152,17 @@ fn frame(dom: &Dom, id: NodeId) -> Option<u64> {
 }
 
 impl LayoutReuse {
+    /// Drop the boxes of a node and of all around it.
+    fn forget(&mut self, flat: &super::flat::FlatTree, dom: &Dom, id: NodeId) {
+        let mut changed = Some(id);
+        while let Some(id) = changed.filter(|&id| id < dom.nodes.len()) {
+            self.boxes[id] = Vec::new();
+            self.placed.remove(&id);
+            self.widths[id] = [None; 2];
+            changed = flat.slots.parent(dom, id);
+        }
+    }
+
     /// Compare the page with the last pass and forget the boxes of every
     /// changed subtree. `restyled` lists the nodes with other styles than in
     /// `previous`, `altered` those with temporary values on top.
@@ -371,7 +383,17 @@ impl PseudoStyles {
     /// Generated content is resolved only now, so compare its final form.
     pub(super) fn check_generated_boxes(&mut self, dom: &Dom) {
         let Some(mut reuse) = self.reuse.take() else { return };
-        for (old, new) in [(&mut reuse.before, &self.before), (&mut reuse.after, &self.after)] {
+        if reuse.letters != self.letters.shown {
+            let old = core::mem::replace(&mut reuse.letters, self.letters.shown.clone());
+            for &id in old.keys().chain(self.letters.shown.keys()) {
+                if old.get(&id) != self.letters.shown.get(&id) {
+                    reuse.forget(&self.flat, dom, id);
+                }
+            }
+        }
+        for after in [false, true] {
+            let new = if after { &self.after } else { &self.before };
+            let mut old = core::mem::take(if after { &mut reuse.after } else { &mut reuse.before });
             for id in 0..new.len().max(old.len()) {
                 let (a, b) = (old.get(id).and_then(Option::as_ref), new.get(id).and_then(Option::as_ref));
                 let same = match (a, b) {
@@ -379,15 +401,12 @@ impl PseudoStyles {
                     (None, None) => true,
                     _ => false,
                 };
-                let mut changed = (!same).then_some(id);
-                while let Some(id) = changed.filter(|&id| id < dom.nodes.len()) {
-                    reuse.boxes[id] = Vec::new();
-                    reuse.placed.remove(&id);
-                    reuse.widths[id] = [None; 2];
-                    changed = self.flat.slots.parent(dom, id);
+                if !same {
+                    reuse.forget(&self.flat, dom, id);
                 }
             }
             old.clone_from(new);
+            *(if after { &mut reuse.after } else { &mut reuse.before }) = old;
         }
         self.reuse.put(reuse);
     }

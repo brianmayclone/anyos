@@ -276,6 +276,7 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                 pseudo_element = Some(match lower.as_str() {
                     "before" => CssPseudoElementAst::Before,
                     "after" => CssPseudoElementAst::After,
+                    "first-letter" => CssPseudoElementAst::FirstLetter,
                     _ => {
                         if i < bytes.len() && bytes[i] == b'(' {
                             skip_balanced_parens(input, &mut i);
@@ -292,6 +293,8 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                     pseudo_element = Some(CssPseudoElementAst::Before);
                 } else if lower == "after" {
                     pseudo_element = Some(CssPseudoElementAst::After);
+                } else if lower == "first-letter" {
+                    pseudo_element = Some(CssPseudoElementAst::FirstLetter);
                 } else if let Some(pseudo) = parse_pseudo_class_ast_from_name(&lower, input, &mut i)
                 {
                     pseudo_classes.push(pseudo);

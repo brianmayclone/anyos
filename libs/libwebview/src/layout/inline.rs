@@ -137,9 +137,11 @@ fn push_generated_fragment(
     text.visibility_hidden = ps.visibility != Visibility::Visible;
     text.set_text_line(ps.text_line());
     text.letter_spacing = ps.letter_spacing;
+    text.height = height;
+    text.baseline_shift = inline_shift(ps, Some(ps));
     out.push(InlineFragment {
         width: width + left + right,
-        height,
+        height: ps.line_height.max(0),
         layout_box: text,
         breaks_after: false,
     });
@@ -706,8 +708,11 @@ pub fn layout_inline_content_with_pseudo(
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let (mut fw, mut fh) = (frag.width, frag.height);
         let mut frag = frag;
-        if let Some(style) = floating(&frag.layout_box, styles) {
+        if let Some(style) = floating(&frag.layout_box, styles, pseudo) {
             let float = &mut frag.layout_box;
+            if float.node_id.is_none() {
+                float.text_node = None;
+            }
             float.is_out_of_flow = false;
             fw = float.width + float.margin.left + float.margin.right;
             fh = float.height + float.margin.top + float.margin.bottom;
@@ -1398,7 +1403,10 @@ fn annotate_text_clip_gradient_runs(lines: &mut [LayoutBox]) {
 
 /// Recursively collect inline fragments from a node and its inline children.
 /// The style of a float that waits for its place.
-fn floating<'a>(bx: &LayoutBox, styles: &'a [ComputedStyle]) -> Option<&'a ComputedStyle> {
+fn floating<'a>(bx: &LayoutBox, styles: &'a [ComputedStyle], pseudo: &'a PseudoStyles) -> Option<&'a ComputedStyle> {
+    if bx.is_out_of_flow && bx.node_id.is_none() {
+        return pseudo.letters.floating(bx.text_node?);
+    }
     let style = styles.get(bx.node_id.filter(|_| bx.is_out_of_flow)?)?;
     (style.float != FloatVal::None && !matches!(style.position, Position::Absolute | Position::Fixed)).then_some(style)
 }
@@ -1468,6 +1476,21 @@ fn collect_inline_fragments(
                 return;
             }
 
+            let mut text = text.as_str();
+            if let Some((letter, rest)) = pseudo.letters.split(node_id, text) {
+                text = rest;
+                if letter.float == FloatVal::None {
+                    push_generated_fragment(letter, available_width, images, viewport_w, text_measure_cache, out);
+                } else {
+                    let width = super::block::generated_outer_width(letter, available_width, images, viewport_w);
+                    let mut float = super::block::build_generated_item(letter, width, None, available_width, images, viewport_w);
+                    // See `floating`.
+                    float.is_out_of_flow = true;
+                    float.text_node = Some(node_id);
+                    out.push(InlineFragment { width: 0, height: 0, layout_box: float, breaks_after: false });
+                }
+            }
+
             let fs = font_size_px(style);
             let bold = is_bold(style);
             let italic = is_italic(style);
@@ -1479,7 +1502,7 @@ fn collect_inline_fragments(
             let transformed = if style.text_transform != TextTransform::None {
                 alloc::borrow::Cow::Owned(apply_text_transform(text, style.text_transform))
             } else {
-                alloc::borrow::Cow::Borrowed(text.as_str())
+                alloc::borrow::Cow::Borrowed(text)
             };
 
             let custom_font_id = style

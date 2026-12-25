@@ -79,6 +79,7 @@ struct CssAttrSelectorAst {
 enum CssPseudoElementAst {
     Before,
     After,
+    FirstLetter,
     Unknown,
 }
 

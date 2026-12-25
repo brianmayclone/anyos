@@ -769,6 +769,8 @@ fn resolve_styles_prepared_impl(
     }
     let mut after_matches: Vec<RuleMatch> = Vec::with_capacity(16);
     let mut after_slots = vec![usize::MAX; all_rules.len()];
+    let mut letter_matches: Vec<RuleMatch> = Vec::new();
+    let mut letter_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
@@ -778,8 +780,18 @@ fn resolve_styles_prepared_impl(
             pseudo_active_containers.pop();
         }
         let node = &dom.nodes[id];
+        // A first letter inherits from the innermost element around it.
+        let letter_changed = plan.as_ref().is_some_and(|plan| {
+            pseudo.letters.styles.get(&id).is_some_and(|&(known, _)| {
+                let parent = crate::layout::letter::parent_of(dom, &styles, &pseudo, id);
+                parent != known || plan.restyle[parent]
+            })
+        });
         // The place of a removed element may hold text now.
-        if pseudo_index.is_none() || plan.as_ref().is_none_or(|plan| plan.restyle[id]) {
+        if pseudo_index.is_none() || letter_changed || plan.as_ref().is_none_or(|plan| plan.restyle[id]) {
+            if !pseudo.letters.styles.is_empty() {
+                pseudo.letters.styles.remove(&id);
+            }
             pseudo.before[id] = None;
             pseudo.after[id] = None;
             if !pseudo.hidden.is_empty() {
@@ -798,11 +810,14 @@ fn resolve_styles_prepared_impl(
             continue;
         }
         let Some(pseudo_index) = pseudo_index else { break };
-        if plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
+        if !letter_changed && plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
             push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
             continue;
         }
-        if let Some(twin) = twins.as_ref().map(|twins| twins.stands_for[id]).filter(|&twin| twin != id) {
+        // The style of a first letter also depends on what is in the element.
+        let twin = twins.as_ref().map(|twins| twins.stands_for[id])
+            .filter(|twin| *twin != id && !pseudo.letters.styles.contains_key(twin));
+        if let Some(twin) = twin {
             uses[id] = uses[twin];
             pseudo.before[id] = pseudo.before[twin].clone();
             pseudo.after[id] = pseudo.after[twin].clone();
@@ -820,6 +835,7 @@ fn resolve_styles_prepared_impl(
         if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
             matches.clear();
             after_matches.clear();
+            letter_matches.clear();
             let (mut before_content, mut after_content) = (false, false);
             for &key in &candidates {
                 let item = pseudo_index.selectors[key];
@@ -843,6 +859,7 @@ fn resolve_styles_prepared_impl(
                         after_content |= item.sets_content;
                         record_match(&mut after_matches, &mut after_slots, item);
                     }
+                    Some(PseudoElement::FirstLetter) => record_match(&mut letter_matches, &mut letter_slots, item),
                     _ => {}
                 }
             }
@@ -857,7 +874,7 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                 );
-                pseudo.store(id, false, made);
+                pseudo.store(id, false, made.map(alloc::sync::Arc::new));
             }
             if after_content {
                 let made = resolve_pseudo_matches(
@@ -870,11 +887,29 @@ fn resolve_styles_prepared_impl(
                     &rule_scopes,
                     &selector_context,
                 );
-                pseudo.store(id, true, made);
+                pseudo.store(id, true, made.map(alloc::sync::Arc::new));
+            }
+            if !letter_matches.is_empty() {
+                let parent = crate::layout::letter::parent_of(dom, &styles, &pseudo, id);
+                let made = resolve_pseudo_matches(
+                    dom, id, &custom_props,
+                    &styles[parent],
+                    &mut letter_matches,
+                    &all_rules,
+                    prepared.layer_count,
+                    root_font_size,
+                    &rule_scopes,
+                    &selector_context,
+                );
+                if let Some(style) = made {
+                    pseudo.letters.styles.insert(id, (parent, alloc::sync::Arc::new(style)));
+                }
             }
         }
         push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
     }
+
+    crate::layout::letter::find_all(dom, &styles, &mut pseudo);
 
     if let (Some(plan), Some(old)) = (plan, reuse) {
         old.viewport = (viewport_width, viewport_height);

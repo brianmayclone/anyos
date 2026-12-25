@@ -214,6 +214,7 @@ fn lower_simple_selector_ast(ast: &CssSimpleSelectorAst) -> Option<SimpleSelecto
     let pseudo_element = ast.pseudo_element.map(|pseudo| match pseudo {
         CssPseudoElementAst::Before => PseudoElement::Before,
         CssPseudoElementAst::After => PseudoElement::After,
+        CssPseudoElementAst::FirstLetter => PseudoElement::FirstLetter,
         CssPseudoElementAst::Unknown => PseudoElement::Unknown,
     });
 

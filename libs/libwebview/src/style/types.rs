@@ -1095,6 +1095,8 @@ pub struct PseudoStyles {
     /// Those with content but without a box, for scripts. The flag tells
     /// `::after`.
     pub(crate) hidden: alloc::collections::BTreeMap<(usize, bool), alloc::sync::Arc<ComputedStyle>>,
+    /// Styles of first letters.
+    pub(crate) letters: crate::layout::letter::Letters,
     /// Layout consults this next to the styles. Empty outside of a pass.
     pub(crate) reuse: crate::layout::ReuseSlot,
     /// Floats on their way to the blocks beside them.
@@ -1125,6 +1127,7 @@ impl PseudoStyles {
             around: Default::default(),
             flat: Default::default(),
             hidden: Default::default(),
+            letters: Default::default(),
             before: alloc::vec![None; count],
             after: alloc::vec![None; count],
         }

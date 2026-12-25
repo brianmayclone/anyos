@@ -642,7 +642,7 @@ struct SheetParts {
     shows_attributes: bool,
     paint: RuleIndex,
     hide: RuleIndex,
-    /// Some rule generates content.
+    /// Some rule generates content or styles a first letter.
     generates: bool,
     has_svg_paint: bool,
     has_utility_css: bool,
@@ -703,6 +703,7 @@ impl SheetParts {
             parts.beyond.add(at, rule, asks_beyond);
             parts.generates |= !rule.selectors.iter().all(plain)
                 && rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
+            parts.generates |= rule.selectors.iter().any(|sel| sel.pseudo_element() == Some(PseudoElement::FirstLetter));
             // A page draws hundreds of icons, and few of its rules have
             // anything to do with them. The defaults of HTML do not concern SVG.
             let sets = |wanted: fn(&Property) -> bool| rule.declarations.iter().any(|d| wanted(&d.property));
@@ -1041,7 +1042,8 @@ impl RuleIndex {
                 rule: rule_idx,
                 branch,
                 specificity: selector.specificity(),
-                sets_content,
+                // A first letter needs no content of its own.
+                sets_content: sets_content || selector.pseudo_element() == Some(PseudoElement::FirstLetter),
                 phases,
                 needs: Needs::of(selector),
             });
@@ -1222,7 +1224,7 @@ fn resolve_pseudo_matches(
     root_fs: i32,
     rule_scopes: &[RuleScope],
     selector_context: &SelectorContext,
-) -> Option<alloc::sync::Arc<ComputedStyle>> {
+) -> Option<ComputedStyle> {
     // A pseudo-element is a child. Cloning the originating element also
     // copied its positioning, insets, transforms and percentage sizes.
     let mut ps = default_style();
@@ -1259,7 +1261,8 @@ fn resolve_pseudo_matches(
             );
         }
     }
-    if ps.generated.content.is_none() {
+    let letter = all_rules[matches.first()?.1].0.selectors.iter().any(|sel| sel.pseudo_element() == Some(PseudoElement::FirstLetter));
+    if ps.generated.content.is_none() && !letter {
         return None;
     }
     if ps.text_decoration == TextDeco::None {
@@ -1267,7 +1270,7 @@ fn resolve_pseudo_matches(
     }
     resolve_line_height(&mut ps);
     ps.settle();
-    Some(alloc::sync::Arc::new(ps))
+    Some(ps)
 }
 
 /// Replace each light-dark() by the colour for the scheme of the element,

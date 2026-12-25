@@ -159,6 +159,7 @@ pub enum AttrOp {
 pub enum PseudoElement {
     Before,
     After,
+    FirstLetter,
     Unknown,
 }
 
