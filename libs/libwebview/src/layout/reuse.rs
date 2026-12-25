@@ -89,6 +89,7 @@ pub(crate) struct LayoutReuse {
     before: Vec<Option<Arc<ComputedStyle>>>,
     after: Vec<Option<Arc<ComputedStyle>>>,
     letters: BTreeMap<NodeId, super::letter::Letter>,
+    parts: BTreeMap<NodeId, Arc<ComputedStyle>>,
     surroundings: u64,
     accepts: Vec<bool>,
     boxes: Vec<Vec<(Input, LayoutBox)>>,
@@ -392,6 +393,14 @@ impl PseudoStyles {
             let old = core::mem::replace(&mut reuse.letters, self.letters.shown.clone());
             for &id in old.keys().chain(self.letters.shown.keys()) {
                 if old.get(&id) != self.letters.shown.get(&id) {
+                    reuse.forget(&self.flat, dom, id);
+                }
+            }
+        }
+        if reuse.parts != self.parts {
+            let old = core::mem::replace(&mut reuse.parts, self.parts.clone());
+            for &id in old.keys().chain(self.parts.keys()) {
+                if old.get(&id) != self.parts.get(&id) {
                     reuse.forget(&self.flat, dom, id);
                 }
             }

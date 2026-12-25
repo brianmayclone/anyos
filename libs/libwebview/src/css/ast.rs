@@ -80,6 +80,9 @@ enum CssPseudoElementAst {
     Before,
     After,
     FirstLetter,
+    Backdrop,
+    Placeholder,
+    Marker,
     Unknown,
 }
 

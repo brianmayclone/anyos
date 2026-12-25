@@ -153,6 +153,22 @@ usual!(BackgroundParts {
     text_width: 0,
 });
 
+/// The text of a part next to that of its box.
+#[derive(Clone, Copy, PartialEq)]
+pub struct PartLook {
+    pub color: u32,
+    pub font_size: i32,
+    /// The marker is text of the page and ends where the item begins.
+    pub own_text: bool,
+}
+
+impl PartLook {
+    pub(crate) fn new(style: &crate::style::ComputedStyle) -> Self {
+        let alpha = (style.color >> 24) * style.opacity.clamp(0, 255) as u32 / 255;
+        Self { color: alpha << 24 | style.color & 0x00FF_FFFF, font_size: style.font_size, own_text: style.generated.content.is_some() }
+    }
+}
+
 /// Outline, transform, filters and clipping.
 #[derive(Clone, PartialEq)]
 pub struct EffectParts {
@@ -167,6 +183,8 @@ pub struct EffectParts {
     /// The layer between a modal dialog and the page, which belongs to the
     /// dialog for events but not for its size.
     pub is_backdrop: bool,
+    /// Look of the placeholder or list marker, if the page sets it.
+    pub part: Option<PartLook>,
     pub clip_path: ClipPathVal,
     /// CSS `clip: rect(top, right, bottom, left)` for absolute elements.
     /// Values are in px relative to the element's own top-left corner.
@@ -203,6 +221,7 @@ usual!(EffectParts {
     filter: FilterVal::none(),
     backdrop_filter_blur: 0,
     is_backdrop: false,
+    part: None,
     clip_path: ClipPathVal::None,
     clip_rect: None,
     legend: None,

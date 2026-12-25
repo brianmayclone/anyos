@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use crate::css::PseudoElement;
 use crate::dom::{Dom, NodeId, Tag};
 use crate::style::{ComputedStyle, Display, PseudoStyles};
 
@@ -47,15 +48,19 @@ pub(crate) fn resolve(dom: &Dom, styles: &[ComputedStyle], pseudo: &mut PseudoSt
             style.generated.content_template.is_some() || style.generated.content.as_deref().is_some_and(|text| text.contains('\x01'))
         })
     };
-    if !pseudo.before.iter().chain(&pseudo.after).any(shows) {
+    if !pseudo.before.iter().chain(&pseudo.after).any(shows) && !pseudo.parts.values().any(|style| shows(&Some(style.clone()))) {
         return;
     }
     let mut results = Vec::new();
     let mut state = Vec::new();
     walk(dom, styles, pseudo, 0, 0, &mut state, &mut results);
-    for (id, after, template, text) in results {
-        let slot = if after { &mut pseudo.after[id] } else { &mut pseudo.before[id] };
-        if let Some(style) = slot.as_mut().filter(|style| style.generated.content.as_ref() != Some(&text)) {
+    for (id, place, template, text) in results {
+        let slot = match place {
+            PseudoElement::After => pseudo.after[id].as_mut(),
+            PseudoElement::Marker => pseudo.parts.get_mut(&id),
+            _ => pseudo.before[id].as_mut(),
+        };
+        if let Some(style) = slot.filter(|style| style.generated.content.as_ref() != Some(&text)) {
             let style = Arc::make_mut(style);
             style.generated.content = Some(text);
             style.generated.content_template = Some(template);
@@ -63,7 +68,7 @@ pub(crate) fn resolve(dom: &Dom, styles: &[ComputedStyle], pseudo: &mut PseudoSt
     }
 }
 
-type Resolved = (NodeId, bool, String, String);
+type Resolved = (NodeId, PseudoElement, String, String);
 
 fn walk<'a>(
     dom: &Dom,
@@ -82,28 +87,31 @@ fn walk<'a>(
         }
         apply(style, depth, state);
     }
-    generated(dom, pseudo.before.get(id), (id, false), depth, state, results);
+    if let Some(marker) = pseudo.parts.get(&id).filter(|_| styles.get(id).is_some_and(|style| style.display == Display::ListItem)) {
+        generated(dom, Some(marker), (id, PseudoElement::Marker), depth, state, results);
+    }
+    generated(dom, pseudo.before.get(id).and_then(Option::as_ref), (id, PseudoElement::Before), depth, state, results);
     for &child in pseudo.children(dom, id) {
         walk(dom, styles, pseudo, child, depth + 1, state, results);
     }
-    generated(dom, pseudo.after.get(id), (id, true), depth, state, results);
+    generated(dom, pseudo.after.get(id).and_then(Option::as_ref), (id, PseudoElement::After), depth, state, results);
     // Counters of the children end with their parent.
     state.retain(|counter| counter.depth <= depth);
 }
 
 fn generated<'a>(
     dom: &Dom,
-    slot: Option<&'a Option<Arc<ComputedStyle>>>,
-    (id, after): (NodeId, bool),
+    style: Option<&'a Arc<ComputedStyle>>,
+    (id, place): (NodeId, PseudoElement),
     depth: usize,
     state: &mut Vec<Counter<'a>>,
     results: &mut Vec<Resolved>,
 ) {
-    let Some(style) = slot.and_then(|slot| slot.as_deref()) else { return };
+    let Some(style) = style else { return };
     apply(style, depth + 1, state);
     let template = style.generated.content_template.as_ref().or(style.generated.content.as_ref());
     if let Some(template) = template.filter(|text| text.contains('\x01')) {
-        results.push((id, after, template.clone(), fill(template, dom, id, state)));
+        results.push((id, place, template.clone(), fill(template, dom, id, state)));
     }
 }
 

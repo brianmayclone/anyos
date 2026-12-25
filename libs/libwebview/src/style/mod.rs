@@ -2,6 +2,7 @@ mod engine;
 mod gradient;
 mod initial;
 mod lengths;
+pub(crate) mod parts;
 pub mod rare;
 mod types;
 pub use engine::*;

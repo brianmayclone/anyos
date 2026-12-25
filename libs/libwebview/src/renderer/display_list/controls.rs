@@ -45,7 +45,8 @@ impl DisplayList {
             return;
         }
         let value = bx.form.value.as_deref().filter(|value| !value.is_empty());
-        let color = if value.is_some() { self.default_control_fg(bx) } else { 0xFF757575 };
+        let hint = bx.effects.part.map_or(crate::style::parts::PLACEHOLDER, |part| part.color);
+        let color = if value.is_some() { self.default_control_fg(bx) } else { hint };
         let Some(text) = value.or(bx.form.placeholder.as_deref()).filter(|text| !text.is_empty()) else { return };
         let password = bx.form_field == Some(FormFieldKind::Password) && value.is_some();
         let (line, _) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);

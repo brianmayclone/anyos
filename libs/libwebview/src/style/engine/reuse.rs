@@ -807,6 +807,7 @@ pub fn resolve_styles_reusing(
                 result.0[id] != full.0[id]
                     || result.1.before[id] != full.1.before[id]
                     || result.1.after[id] != full.1.after[id]
+                    || result.1.part(id) != full.1.part(id)
                     || result.1.letters.styles.get(&id) != full.1.letters.styles.get(&id)
             })
             .collect();

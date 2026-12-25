@@ -1511,7 +1511,7 @@ pub fn layout_with_budget(
     root.children.extend(beside);
 
     if !dom.modal_dialogs.is_empty() {
-        promote_dialogs(&mut root, dom, styles, viewport_width, viewport_height);
+        promote_dialogs(&mut root, dom, styles, pseudo, viewport_width, viewport_height);
     }
 
     // The document owns fixed layers outside any nested stacking context.
@@ -1599,7 +1599,7 @@ pub(crate) fn html_border_box(style: &ComputedStyle, viewport_width: i32) -> [i3
 
 /// Promote each visible modal and its own backdrop in opening order. Removing
 /// the box from its old parent also escapes ancestor clips and stacking contexts.
-fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], w: i32, h: i32) {
+fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, w: i32, h: i32) {
     fn take_box(parent: &mut LayoutBox, id: NodeId) -> Option<LayoutBox> {
         if let Some(i) = parent.children.iter().position(|b| b.node_id == Some(id)) {
             return Some(parent.children.remove(i));
@@ -1617,12 +1617,19 @@ fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], w:
             && style.mixed.top_calc.is_none() && style.mixed.bottom_calc.is_none() {
             dialog.y = ((h - dialog.height) / 2).max(0);
         }
-        let mut backdrop = LayoutBox::new(Some(id), BoxType::Block);
+        let mut backdrop = match pseudo.part(id) {
+            Some(style) => block::look(Some(id), style),
+            None => {
+                let mut plain = LayoutBox::new(Some(id), BoxType::Block);
+                plain.bg_color = crate::style::parts::BACKDROP;
+                plain
+            }
+        };
         backdrop.width = w;
         backdrop.height = h;
-        backdrop.bg_color = 0x1A000000;
         set_rare!(backdrop, effects, is_backdrop, true);
-        for mut layer in [backdrop, dialog] {
+        let hidden = pseudo.part(id).is_some_and(|style| style.display == Display::None);
+        for mut layer in (!hidden).then_some(backdrop).into_iter().chain([dialog]) {
             layer.is_positioned = true;
             layer.is_fixed = true;
             layer.is_out_of_flow = true;

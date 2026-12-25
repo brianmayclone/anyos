@@ -155,11 +155,17 @@ pub enum AttrOp {
     DashMatch,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PseudoElement {
     Before,
     After,
     FirstLetter,
+    /// Behind a modal dialog.
+    Backdrop,
+    /// The hint in an empty text field.
+    Placeholder,
+    /// The bullet or number of a list item.
+    Marker,
     Unknown,
 }
 

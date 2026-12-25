@@ -37,6 +37,9 @@ fn parse_simple_selector(p: &mut Parser) -> SimpleSelector {
                 "before" => pseudo_element = Some(PseudoElement::Before),
                 "after" => pseudo_element = Some(PseudoElement::After),
                 "first-letter" => pseudo_element = Some(PseudoElement::FirstLetter),
+                "backdrop" => pseudo_element = Some(PseudoElement::Backdrop),
+                "placeholder" | "-webkit-input-placeholder" => pseudo_element = Some(PseudoElement::Placeholder),
+                "marker" => pseudo_element = Some(PseudoElement::Marker),
                 _ => {
                     pseudo_element = Some(PseudoElement::Unknown);
                     if p.peek() == b'(' {

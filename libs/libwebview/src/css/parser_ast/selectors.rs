@@ -277,6 +277,9 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                     "before" => CssPseudoElementAst::Before,
                     "after" => CssPseudoElementAst::After,
                     "first-letter" => CssPseudoElementAst::FirstLetter,
+                    "backdrop" => CssPseudoElementAst::Backdrop,
+                    "placeholder" | "-webkit-input-placeholder" => CssPseudoElementAst::Placeholder,
+                    "marker" => CssPseudoElementAst::Marker,
                     _ => {
                         if i < bytes.len() && bytes[i] == b'(' {
                             skip_balanced_parens(input, &mut i);

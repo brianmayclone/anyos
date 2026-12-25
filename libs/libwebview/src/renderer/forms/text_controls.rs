@@ -30,7 +30,7 @@ impl Renderer {
             ctrl.set_color(bg);
             ctrl.set_text_color(fg);
             ctrl.set_font_size(font_size);
-            ctrl.set_textfield_placeholder(bx.form.placeholder.as_deref().unwrap_or(""));
+            ctrl.set_textfield_placeholder(shown_hint(bx).unwrap_or(""));
             if let Some(ref val) = bx.form.value {
                 let mut buf = [0u8; 8];
                 if ctrl.get_text(&mut buf) == 0 && !val.is_empty() {
@@ -55,7 +55,7 @@ impl Renderer {
             atf.set_font_size(font_size);
             atf.set_enabled(!bx.form.disabled);
             atf.set_suggestions(suggestions);
-            if let Some(ref ph) = bx.form.placeholder {
+            if let Some(ph) = shown_hint(bx) {
                 atf.set_placeholder(ph);
             }
             if let Some(ref val) = bx.form.value {
@@ -77,7 +77,7 @@ impl Renderer {
             tf.set_text_color(fg);
             tf.set_font_size(font_size);
             tf.set_enabled(!bx.form.disabled);
-            if let Some(ref ph) = bx.form.placeholder {
+            if let Some(ph) = shown_hint(bx) {
                 tf.set_placeholder(ph);
             }
             if let Some(ref val) = bx.form.value {
@@ -224,7 +224,7 @@ impl Renderer {
         tf.set_color(bg);
         tf.set_text_color(fg);
         tf.set_font_size(font_size);
-        if let Some(ref ph) = bx.form.placeholder {
+        if let Some(ph) = shown_hint(bx) {
             tf.set_placeholder(ph);
         }
         if let Some(ref val) = bx.form.value {
@@ -345,4 +345,11 @@ impl Renderer {
 
 fn form_control_font_size(bx: &LayoutBox) -> u32 {
     bx.font_size.clamp(10, 32) as u32
+}
+
+/// Pages hide the hint with a transparent color, usually below a label that
+/// takes its place.
+fn shown_hint(bx: &LayoutBox) -> Option<&str> {
+    let hidden = bx.effects.part.is_some_and(|part| part.color >> 24 == 0);
+    bx.form.placeholder.as_deref().filter(|_| !hidden)
 }

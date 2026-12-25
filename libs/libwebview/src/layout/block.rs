@@ -292,7 +292,7 @@ fn is_item(dom: &Dom, styles: &[ComputedStyle], node_id: NodeId) -> bool {
 }
 
 /// The part of `styled_box` that generated boxes share with elements.
-fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
+pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
     let mut bx = LayoutBox::new(node_id, BoxType::Block);
     bx.color = style.color;
     bx.background_color_specified = style.background_color_specified;
@@ -397,6 +397,16 @@ fn build_block_fresh(
     }
 
     let mut bx = styled_box(dom, node_id, style, ordinal);
+    if let Some(part) = pseudo.part(node_id) {
+        set_rare!(bx, effects, part, Some(super::rare::PartLook::new(part)));
+        if style.display == Display::ListItem {
+            match part.generated.content.as_deref() {
+                Some("") => bx.list_marker = None,
+                Some(text) => bx.list_marker = Some(String::from(text)),
+                None => {}
+            }
+        }
+    }
     if style.position == Position::Static && !style.z_index_auto && is_item(dom, styles, node_id) {
         (bx.z_index, bx.z_index_auto, bx.creates_stacking_context) = (style.z_index, false, true);
     }

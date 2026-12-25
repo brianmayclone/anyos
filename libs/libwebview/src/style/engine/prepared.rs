@@ -703,7 +703,7 @@ impl SheetParts {
             parts.beyond.add(at, rule, asks_beyond);
             parts.generates |= !rule.selectors.iter().all(plain)
                 && rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
-            parts.generates |= rule.selectors.iter().any(|sel| sel.pseudo_element() == Some(PseudoElement::FirstLetter));
+            parts.generates |= rule.selectors.iter().any(|sel| sel.pseudo_element().is_some_and(parts::needs_no_content));
             // A page draws hundreds of icons, and few of its rules have
             // anything to do with them. The defaults of HTML do not concern SVG.
             let sets = |wanted: fn(&Property) -> bool| rule.declarations.iter().any(|d| wanted(&d.property));
@@ -1042,8 +1042,7 @@ impl RuleIndex {
                 rule: rule_idx,
                 branch,
                 specificity: selector.specificity(),
-                // A first letter needs no content of its own.
-                sets_content: sets_content || selector.pseudo_element() == Some(PseudoElement::FirstLetter),
+                sets_content: sets_content || selector.pseudo_element().is_some_and(parts::needs_no_content),
                 phases,
                 needs: Needs::of(selector),
             });
@@ -1224,12 +1223,14 @@ fn resolve_pseudo_matches(
     root_fs: i32,
     rule_scopes: &[RuleScope],
     selector_context: &SelectorContext,
+    part: PseudoElement,
 ) -> Option<ComputedStyle> {
     // A pseudo-element is a child. Cloning the originating element also
     // copied its positioning, insets, transforms and percentage sizes.
     let mut ps = default_style();
     ps.display = Display::Inline;
     inherit_unset(&mut ps, base, 0);
+    parts::set_defaults(part, &mut ps);
     // The pseudo-element inherits its originating element's computed custom
     // properties. Never let local overrides leak back to siblings or the host.
     let mut local;
@@ -1261,8 +1262,7 @@ fn resolve_pseudo_matches(
             );
         }
     }
-    let letter = all_rules[matches.first()?.1].0.selectors.iter().any(|sel| sel.pseudo_element() == Some(PseudoElement::FirstLetter));
-    if ps.generated.content.is_none() && !letter {
+    if matches.is_empty() || ps.generated.content.is_none() && !parts::needs_no_content(part) {
         return None;
     }
     if ps.text_decoration == TextDeco::None {

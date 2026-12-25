@@ -215,6 +215,9 @@ fn lower_simple_selector_ast(ast: &CssSimpleSelectorAst) -> Option<SimpleSelecto
         CssPseudoElementAst::Before => PseudoElement::Before,
         CssPseudoElementAst::After => PseudoElement::After,
         CssPseudoElementAst::FirstLetter => PseudoElement::FirstLetter,
+        CssPseudoElementAst::Backdrop => PseudoElement::Backdrop,
+        CssPseudoElementAst::Placeholder => PseudoElement::Placeholder,
+        CssPseudoElementAst::Marker => PseudoElement::Marker,
         CssPseudoElementAst::Unknown => PseudoElement::Unknown,
     });
 

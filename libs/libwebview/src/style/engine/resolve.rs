@@ -771,6 +771,8 @@ fn resolve_styles_prepared_impl(
     let mut after_slots = vec![usize::MAX; all_rules.len()];
     let mut letter_matches: Vec<RuleMatch> = Vec::new();
     let mut letter_slots = vec![usize::MAX; all_rules.len()];
+    let mut part_matches: Vec<RuleMatch> = Vec::new();
+    let mut part_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
@@ -791,6 +793,9 @@ fn resolve_styles_prepared_impl(
         if pseudo_index.is_none() || letter_changed || plan.as_ref().is_none_or(|plan| plan.restyle[id]) {
             if !pseudo.letters.styles.is_empty() {
                 pseudo.letters.styles.remove(&id);
+            }
+            if !pseudo.parts.is_empty() {
+                pseudo.parts.remove(&id);
             }
             pseudo.before[id] = None;
             pseudo.after[id] = None;
@@ -821,6 +826,9 @@ fn resolve_styles_prepared_impl(
             uses[id] = uses[twin];
             pseudo.before[id] = pseudo.before[twin].clone();
             pseudo.after[id] = pseudo.after[twin].clone();
+            if let Some(style) = pseudo.parts.get(&twin).cloned() {
+                pseudo.parts.insert(id, style);
+            }
             for after in [false, true] {
                 if let Some(style) = pseudo.hidden.get(&(twin, after)).cloned() {
                     pseudo.hidden.insert((id, after), style);
@@ -830,12 +838,22 @@ fn resolve_styles_prepared_impl(
             continue;
         }
         selector_context.candidates(dom, id, pseudo_index, &rule_scopes, true, &mut candidates);
+        // Resets also write `::backdrop` and the like without an element.
+        let part = parts::of(tag, &styles[id]);
+        candidates.retain(|&key| {
+            let item = pseudo_index.selectors[key];
+            match all_rules[item.rule].0.selectors[item.branch].pseudo_element() {
+                Some(PseudoElement::Before | PseudoElement::After | PseudoElement::FirstLetter) => true,
+                other => other.is_some() && other == part,
+            }
+        });
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
         if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
             matches.clear();
             after_matches.clear();
             letter_matches.clear();
+            part_matches.clear();
             let (mut before_content, mut after_content) = (false, false);
             for &key in &candidates {
                 let item = pseudo_index.selectors[key];
@@ -860,7 +878,8 @@ fn resolve_styles_prepared_impl(
                         record_match(&mut after_matches, &mut after_slots, item);
                     }
                     Some(PseudoElement::FirstLetter) => record_match(&mut letter_matches, &mut letter_slots, item),
-                    _ => {}
+                    Some(_) => record_match(&mut part_matches, &mut part_slots, item),
+                    None => {}
                 }
             }
             if before_content {
@@ -873,6 +892,7 @@ fn resolve_styles_prepared_impl(
                     root_font_size,
                     &rule_scopes,
                     &selector_context,
+                    PseudoElement::Before,
                 );
                 pseudo.store(id, false, made.map(alloc::sync::Arc::new));
             }
@@ -886,8 +906,25 @@ fn resolve_styles_prepared_impl(
                     root_font_size,
                     &rule_scopes,
                     &selector_context,
+                    PseudoElement::After,
                 );
                 pseudo.store(id, true, made.map(alloc::sync::Arc::new));
+            }
+            if let Some(part) = part.filter(|_| !part_matches.is_empty()) {
+                let made = resolve_pseudo_matches(
+                    dom, id, &custom_props,
+                    &styles[id],
+                    &mut part_matches,
+                    &all_rules,
+                    prepared.layer_count,
+                    root_font_size,
+                    &rule_scopes,
+                    &selector_context,
+                    part,
+                );
+                if let Some(style) = made {
+                    pseudo.parts.insert(id, alloc::sync::Arc::new(style));
+                }
             }
             if !letter_matches.is_empty() {
                 let parent = crate::layout::letter::parent_of(dom, &styles, &pseudo, id);
@@ -900,6 +937,7 @@ fn resolve_styles_prepared_impl(
                     root_font_size,
                     &rule_scopes,
                     &selector_context,
+                    PseudoElement::FirstLetter,
                 );
                 if let Some(style) = made {
                     pseudo.letters.styles.insert(id, (parent, alloc::sync::Arc::new(style)));
