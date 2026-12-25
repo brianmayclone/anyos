@@ -6936,5 +6936,12 @@
   "Write and play sheet music. Online services are untested.": "Noten schreiben und abspielen. Online-Dienste sind nicht getestet.",
   "Text editor for programmers. Help and HTML output do not open.": "Texteditor für Programmierer. Hilfe und HTML-Ausgabe öffnen sich nicht.",
   "Load and share files with BitTorrent.": "Dateien mit BitTorrent laden und teilen.",
-  "Play videos and music. Full screen and streams are untested.": "Videos und Musik abspielen. Vollbild und Streams sind nicht getestet."
+  "Play videos and music. Full screen and streams are untested.": "Videos und Musik abspielen. Vollbild und Streams sind nicht getestet.",
+  "Previous picture": "Vorheriges Bild",
+  "Next picture": "Nächstes Bild",
+  "Rotate left": "Nach links drehen",
+  "Rotate right": "Nach rechts drehen",
+  "This file could not be read.": "Diese Datei konnte nicht gelesen werden.",
+  "This picture is damaged.": "Dieses Bild ist beschädigt.",
+  "This video could not be played.": "Dieses Video konnte nicht abgespielt werden."
 }

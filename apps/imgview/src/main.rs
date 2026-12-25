@@ -1,48 +1,53 @@
 // Copyright (c) 2024-2026 Christian Moeller
 // SPDX-License-Identifier: MIT
 
-//! Image Viewer — displays BMP, PNG, JPEG, and GIF images.
-//! A picture larger than the window is made to fit until the user asks for its
-//! actual size.
+//! Image Viewer — shows pictures one after the other.
+//!
+//! Layout: Toolbar (DOCK_TOP) | Canvas (DOCK_FILL) | StatusBar (DOCK_BOTTOM)
+//! A picture larger than the window is made to fit until the user zooms.
 
 #![no_std]
 #![no_main]
 
-use anyos_std::{vec, String, Vec};
-use anyui::Widget;
+mod picture;
+mod view;
+
+use anyos_std::i18n::t;
+use anyos_std::{format, String, Vec};
+use anyui::{IconType, Widget};
 use libanyui_client as anyui;
+use picture::Picture;
+use view::View;
 
 anyos_std::entry!(main);
 
-const BG: u32 = 0xFF1E1E1E;
-const CHECKER_A: u32 = 0xFF3C3C3C;
-const CHECKER_B: u32 = 0xFF2C2C2C;
-const CHECKER_SIZE: i32 = 8;
+const TOOLBAR_H: u32 = 46;
+const STATUS_H: u32 = 28;
+const MIN_W: u32 = 480;
+const MIN_H: u32 = 280;
+const CHECKER: usize = 8;
+const SCROLL: i32 = 48;
 
 struct AppState {
     win: anyui::Window,
-    name: String,
     canvas: anyui::Canvas,
-    /// The picture as decoded
-    original: Vec<u32>,
-    original_w: usize,
-    original_h: usize,
-    fit: bool,
-    /// Size of the canvas the picture was last prepared for
-    view: (u32, u32),
-    /// The smaller copy that is shown instead, empty if there is none
-    pixels: Vec<u32>,
-    img_w: usize,
-    img_h: usize,
-    scroll_x: i32,
-    scroll_y: i32,
-    dragging: bool,
-    drag_start_x: i32,
-    drag_start_y: i32,
-    drag_scroll_x: i32,
-    drag_scroll_y: i32,
-    render_buf: Vec<u32>,
-    needs_redraw: bool,
+    facts: anyui::Label,
+    percent: anyui::Label,
+    back: anyui::IconButton,
+    next: anyui::IconButton,
+    /// Need a picture.
+    tools: Vec<anyui::IconButton>,
+    folder: Vec<String>,
+    at: usize,
+    picture: Option<Picture>,
+    problem: &'static str,
+    view: View,
+    /// The smaller copy and its size, shown below 100 %.
+    small: (Vec<u32>, (usize, usize)),
+    /// Pointer and scroll position at the start of a drag.
+    drag: Option<((i32, i32), (i32, i32))>,
+    frame: Vec<u32>,
+    dirty: bool,
 }
 
 static mut APP: Option<AppState> = None;
@@ -53,469 +58,355 @@ fn app() -> &'static mut AppState {
 fn main() {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let path = anyos_std::process::args(&mut args_buf).trim();
-
     if !anyui::init() {
         return;
     }
     anyos_std::i18n::init();
     // Started without a picture, for example from Applications: ask for one.
-    let chosen;
     let path = if path.is_empty() {
         match anyui::FileDialog::open_file() {
-            Some(file) => {
-                chosen = file;
-                chosen.as_str()
-            }
+            Some(file) => file,
             None => return,
         }
     } else {
-        path
+        String::from(path)
     };
-
-    // Read image file
-    let data = match read_file(path) {
-        Some(d) => d,
-        None => {
-            anyos_std::println!("imgview: cannot open '{}'", path);
+    let picture = match picture::load(&path) {
+        Ok(picture) => picture,
+        Err(why) => {
+            anyui::MessageBox::show(anyui::MessageBoxType::Warning, t(why), None);
             return;
         }
     };
-
-    // Probe format
-    let info = match libimage_client::probe(&data) {
-        Some(i) => i,
-        None => {
-            anyos_std::println!("imgview: unsupported format");
-            anyui::MessageBox::show(
-                anyui::MessageBoxType::Warning,
-                anyos_std::i18n::t("This file is not a supported picture."),
-                None,
-            );
-            return;
-        }
-    };
-
-    let img_w = info.width as usize;
-    let img_h = info.height as usize;
-    let fmt_name = libimage_client::format_name(info.format);
-
-    // Decode
-    let mut pixels = vec![0u32; img_w * img_h];
-    let mut scratch = vec![0u8; info.scratch_needed as usize];
-
-    if let Err(e) = libimage_client::decode(&data, &mut pixels, &mut scratch) {
-        anyos_std::println!("imgview: decode error: {:?}", e);
-        return;
-    }
-    drop(scratch);
-    drop(data);
-
-    let filename = path.rsplit('/').next().unwrap_or(path);
 
     // As large as the picture. A larger one gets a window of its shape that
     // leaves the menu bar and the Dock free.
+    let scale = anyui::theme::get_scale_factor().max(100);
+    let logical = |n: usize| n * 100 / scale as usize;
     let (_, _, area_w, area_h) = anyui::work_area();
-    let (area_w, area_h) = (area_w.max(400) - 40, area_h.max(300) - 60);
-    let (w, h) = fitted(img_w, img_h, area_w as usize, area_h as usize);
-    let win_w = (w as u32).max(320);
-    let win_h = (h as u32).max(200);
+    let room = (area_w.max(MIN_W + 40) - 40, area_h.max(MIN_H + 60) - 60 - TOOLBAR_H - STATUS_H);
+    let (w, h) = view::fitted((logical(picture.w), logical(picture.h)), (room.0 as usize, room.1 as usize));
+    let (w, h) = ((w as u32).max(MIN_W), (h as u32 + TOOLBAR_H + STATUS_H).max(MIN_H));
+    let win = anyui::Window::new("", -1, -1, w, h);
+    win.set_min_size(MIN_W, MIN_H);
+    let tc = anyui::theme::colors();
 
-    let mut title_buf = [0u8; 128];
-    let title = format_title(&mut title_buf, filename, fmt_name, img_w, img_h);
+    // ── Toolbar, with the measures of the Finder ──
+    let toolbar = anyui::Toolbar::new();
+    toolbar.set_dock(anyui::DOCK_TOP);
+    toolbar.set_size(w, TOOLBAR_H);
+    toolbar.set_color(tc.toolbar_bg);
+    toolbar.set_padding(9, 8, 9, 8);
+    win.add(&toolbar);
+    let tool = |glyph: &str, tip: &str, action: fn()| {
+        let button = toolbar.add_icon_button("");
+        button.set_size(32, 30);
+        button.set_system_icon(glyph, IconType::Outline, tc.text, 19);
+        button.set_tooltip(t(tip));
+        button.on_click(move |_| action());
+        button
+    };
+    tool("folder-open", "Open (Ctrl+O)", open);
+    toolbar.add_separator();
+    let back = tool("chevron-left", "Previous picture", || turn_page(-1));
+    let next = tool("chevron-right", "Next picture", || turn_page(1));
+    toolbar.add_separator();
+    let mut tools = Vec::new();
+    tools.push(tool("zoom-out", "Zoom out", || step(false, None)));
+    tools.push(tool("zoom-in", "Zoom in", || step(true, None)));
+    tools.push(tool("arrows-maximize", "Fit to window", || zoom(None, None)));
+    tools.push(tool("relation-one-to-one", "Actual Size", || zoom(Some(100), None)));
+    toolbar.add_separator();
+    tools.push(tool("rotate", "Rotate left", || rotate(false)));
+    tools.push(tool("rotate-clockwise", "Rotate right", || rotate(true)));
+    toolbar.add_separator();
+    tools.push(tool("printer", "Print (Ctrl+P)", print));
 
-    let win = anyui::Window::new(title, -1, -1, win_w, win_h);
+    // ── Status bar ──
+    let status_bar = anyui::View::new();
+    status_bar.set_dock(anyui::DOCK_BOTTOM);
+    status_bar.set_size(w, STATUS_H);
+    status_bar.set_color(tc.card_bg);
+    win.add(&status_bar);
+    let status = |dock, width, align| {
+        let label = anyui::Label::new("");
+        label.set_dock(dock);
+        label.set_size(width, STATUS_H);
+        label.set_padding(0, 6, 0, 0);
+        label.set_margin(16, 0, 16, 0);
+        label.set_font_size(12);
+        label.set_text_color(tc.text_secondary);
+        label.set_text_align(align);
+        status_bar.add(&label);
+        label
+    };
+    let percent = status(anyui::DOCK_RIGHT, 60, anyui::TEXT_ALIGN_RIGHT);
+    let facts = status(anyui::DOCK_FILL, 300, anyui::TEXT_ALIGN_LEFT);
 
-    // Canvas for image display
-    let canvas = anyui::Canvas::new(win_w, win_h);
+    let canvas = anyui::Canvas::new(w, h - TOOLBAR_H - STATUS_H);
     canvas.set_dock(anyui::DOCK_FILL);
     canvas.set_interactive(true);
     win.add(&canvas);
 
     unsafe {
         APP = Some(AppState {
-            win,
-            name: String::from(filename),
-            canvas,
-            original: pixels,
-            original_w: img_w,
-            original_h: img_h,
-            fit: true,
-            view: (0, 0),
-            pixels: Vec::new(),
-            img_w,
-            img_h,
-            scroll_x: 0,
-            scroll_y: 0,
-            dragging: false,
-            drag_start_x: 0,
-            drag_start_y: 0,
-            drag_scroll_x: 0,
-            drag_scroll_y: 0,
-            render_buf: Vec::new(),
-            needs_redraw: true,
+            win, canvas, facts, percent, back, next, tools,
+            folder: Vec::new(),
+            at: 0,
+            picture: None,
+            problem: "",
+            view: View { picture: (1, 1), area: (0, 0), zoom: None, scroll: (0, 0) },
+            small: (Vec::new(), (0, 0)),
+            drag: None,
+            frame: Vec::new(),
+            dirty: true,
         });
     }
+    (app().folder, app().at) = picture::neighbours(&path);
+    show(Ok(picture));
 
     // ── Menu bar ──
-    let mut mb = anyui::MenuBarBuilder::new()
-        .menu(anyos_std::i18n::t("File"))
-        .item(2, anyos_std::i18n::t("Print…"), 0)
+    let mut menu = anyui::MenuBarBuilder::new()
+        .menu(t("File"))
+        .item(1, t("Open..."), 0)
+        .item(2, t("Print…"), 0)
         .separator()
-        .item(1, anyos_std::i18n::t("Quit"), 0)
+        .item(3, t("Quit"), 0)
         .end_menu()
-        .menu(anyos_std::i18n::t("View"))
-        .item(14, anyos_std::i18n::t("Fit to window"), 0)
-        .item(15, anyos_std::i18n::t("Actual Size"), 0)
+        .menu(t("View"))
+        .item(10, t("Previous picture"), 0)
+        .item(11, t("Next picture"), 0)
         .separator()
-        .item(10, anyos_std::i18n::t("Scroll Up"), 0)
-        .item(11, anyos_std::i18n::t("Scroll Down"), 0)
-        .item(12, anyos_std::i18n::t("Scroll Left"), 0)
-        .item(13, anyos_std::i18n::t("Scroll Right"), 0)
+        .item(12, t("Zoom in"), 0)
+        .item(13, t("Zoom out"), 0)
+        .item(14, t("Fit to window"), 0)
+        .item(15, t("Actual Size"), 0)
+        .separator()
+        .item(16, t("Rotate left"), 0)
+        .item(17, t("Rotate right"), 0)
         .end_menu();
-    let menu_data = mb.build();
-    let menu = anyui::MenuBar::set(app().win.id(), menu_data);
-    menu.on_item(|e| match e.item_id {
-        1 => anyui::quit(),
+    anyui::MenuBar::set(app().win.id(), menu.build()).on_item(|e| match e.item_id {
+        1 => open(),
         2 => print(),
-        14 | 15 => {
-            app().fit = e.item_id == 14;
-            prepare();
-        }
-        10 => {
-            app().scroll_y -= 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        11 => {
-            app().scroll_y += 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        12 => {
-            app().scroll_x -= 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        13 => {
-            app().scroll_x += 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
+        3 => anyui::quit(),
+        10 | 11 => turn_page(if e.item_id == 10 { -1 } else { 1 }),
+        12 | 13 => step(e.item_id == 12, None),
+        14 => zoom(None, None),
+        15 => zoom(Some(100), None),
+        16 | 17 => rotate(e.item_id == 17),
         _ => {}
     });
 
-    // Mouse events for panning
-    app().canvas.on_mouse_down(|x, y, _btn| {
+    // ── Pointer: drag to move, wheel to zoom ──
+    let canvas = &app().canvas;
+    canvas.on_mouse_down(|x, y, _| app().drag = Some(((x, y), app().view.scroll)));
+    canvas.on_mouse_up(|_, _, _| app().drag = None);
+    canvas.on_draw(|x, y, _| {
         let a = app();
-        a.dragging = true;
-        a.drag_start_x = x;
-        a.drag_start_y = y;
-        a.drag_scroll_x = a.scroll_x;
-        a.drag_scroll_y = a.scroll_y;
+        let Some((from, scroll)) = a.drag else { return };
+        let (dx, dy) = (to_display(x - from.0), to_display(y - from.1));
+        scroll_to((scroll.0 - dx, scroll.1 - dy));
     });
-
-    app().canvas.on_mouse_up(|_x, _y, _btn| {
-        app().dragging = false;
-    });
-
-    app().canvas.on_draw(|x, y, _btn| {
-        if app().dragging {
-            let a = app();
-            a.scroll_x = a.drag_scroll_x - (x - a.drag_start_x);
-            a.scroll_y = a.drag_scroll_y - (y - a.drag_start_y);
-            clamp_scroll();
-            a.needs_redraw = true;
+    canvas.on_wheel(|delta| {
+        let (x, y, _) = app().canvas.get_mouse();
+        if delta != 0 {
+            step(delta < 0, Some((to_display(x), to_display(y))));
         }
     });
 
-    // Keyboard events
-    app().win.on_key_down(|ke| match ke.keycode {
-        _ if ke.ctrl() && ke.char_code == 0x70 => print(), // Ctrl+P
-        anyui::KEY_ESCAPE => anyui::quit(),
-        anyui::KEY_UP => {
-            app().scroll_y -= 32;
-            clamp_scroll();
-            app().needs_redraw = true;
+    app().win.on_key_down(|key| {
+        let (x, y) = app().view.scroll;
+        match key.keycode {
+            _ if key.ctrl() && key.char_code == 0x70 => print(),
+            _ if key.ctrl() && key.char_code == 0x6f => open(),
+            anyui::KEY_ESCAPE => anyui::quit(),
+            anyui::KEY_UP => scroll_to((x, y - SCROLL)),
+            anyui::KEY_DOWN => scroll_to((x, y + SCROLL)),
+            anyui::KEY_LEFT if app().view.can_scroll() => scroll_to((x - SCROLL, y)),
+            anyui::KEY_RIGHT if app().view.can_scroll() => scroll_to((x + SCROLL, y)),
+            anyui::KEY_LEFT | anyui::KEY_PAGE_UP => turn_page(-1),
+            anyui::KEY_RIGHT | anyui::KEY_PAGE_DOWN => turn_page(1),
+            _ => match char::from_u32(key.char_code) {
+                Some('+') => step(true, None),
+                Some('-') => step(false, None),
+                Some('0') => zoom(None, None),
+                Some('1') => zoom(Some(100), None),
+                _ => {}
+            },
         }
-        anyui::KEY_DOWN => {
-            app().scroll_y += 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        anyui::KEY_LEFT => {
-            app().scroll_x -= 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        anyui::KEY_RIGHT => {
-            app().scroll_x += 32;
-            clamp_scroll();
-            app().needs_redraw = true;
-        }
-        _ => {}
     });
-
+    app().win.on_theme_changed(|_| app().dirty = true);
     app().win.on_close(|_| anyui::quit());
 
-    // Timer for rendering (handles initial layout + resize)
+    // Follows the size of the window and draws at most once per turn.
     anyui::set_timer(30, || {
         let a = app();
-        if a.view != (a.canvas.get_stride(), a.canvas.get_height()) {
-            prepare();
+        let area = (a.canvas.get_stride() as usize, a.canvas.get_height() as usize);
+        if a.view.area != area {
+            a.view.area = area;
+            changed();
         }
-        if app().needs_redraw {
-            app().needs_redraw = false;
-            redraw();
+        if core::mem::take(&mut a.dirty) {
+            draw();
         }
     });
-
     anyui::run();
+}
+
+/// From the coordinates of the pointer to pixels of the display.
+fn to_display(n: i32) -> i32 {
+    n * anyui::theme::get_scale_factor().max(100) as i32 / 100
+}
+
+fn open() {
+    if let Some(path) = anyui::FileDialog::open_file() {
+        (app().folder, app().at) = picture::neighbours(&path);
+        show(picture::load(&path));
+    }
+}
+
+fn turn_page(by: isize) {
+    let a = app();
+    let Some(at) = a.at.checked_add_signed(by).filter(|at| *at < a.folder.len()) else { return };
+    a.at = at;
+    show(picture::load(&a.folder[at]));
+}
+
+fn show(result: Result<Picture, &'static str>) {
+    let a = app();
+    (a.picture, a.problem) = match result {
+        Ok(picture) => (Some(picture), ""),
+        Err(why) => (None, why),
+    };
+    a.view.zoom = None;
+    let path = &a.folder[a.at];
+    a.win.set_title(path.rsplit('/').next().unwrap_or(path));
+    a.back.set_enabled(a.at > 0);
+    a.next.set_enabled(a.at + 1 < a.folder.len());
+    for tool in &a.tools {
+        tool.set_enabled(a.picture.is_some());
+    }
+    new_shape();
+}
+
+fn rotate(clockwise: bool) {
+    if let Some(picture) = &mut app().picture {
+        picture.turn(clockwise);
+        new_shape();
+    }
+}
+
+fn new_shape() {
+    let a = app();
+    a.view.picture = a.picture.as_ref().map_or((1, 1), |p| (p.w, p.h));
+    a.view.scroll = (0, 0);
+    a.small = (Vec::new(), (0, 0));
+    a.drag = None;
+    changed();
+}
+
+fn zoom(to: Option<u32>, at: Option<(i32, i32)>) {
+    let a = app();
+    let middle = (a.view.area.0 as i32 / 2, a.view.area.1 as i32 / 2);
+    a.view.zoom_at(to, at.unwrap_or(middle));
+    changed();
+}
+
+fn step(closer: bool, at: Option<(i32, i32)>) {
+    let to = app().view.step(closer);
+    zoom(Some(to), at);
+}
+
+fn scroll_to(place: (i32, i32)) {
+    let a = app();
+    a.view.scroll = place;
+    a.view.clamp();
+    a.dirty = true;
+}
+
+/// The size of the picture on the display may be another one now.
+fn changed() {
+    let a = app();
+    a.view.clamp();
+    a.dirty = true;
+    let mut facts = String::new();
+    if let Some(p) = &a.picture {
+        facts = format!("{} × {}  ·  {}", p.w, p.h, p.format);
+    } else {
+        facts.push_str(t(a.problem));
+    }
+    if a.folder.len() > 1 {
+        facts.push_str("  ·  ");
+        facts.push_str(&anyos_std::i18n::tf("{} of {}", &[&(a.at + 1), &a.folder.len()]));
+    }
+    a.facts.set_text(&facts);
+    a.percent.set_text(&if a.picture.is_some() { format!("{} %", a.view.percent()) } else { String::new() });
+
+    let Some(p) = &a.picture else { return };
+    let size = a.view.size();
+    if size.0 >= p.w || size.1 >= p.h {
+        a.small = (Vec::new(), (0, 0));
+    } else if a.small.1 != size && a.view.area.0 > 0 {
+        a.small.0.clear();
+        a.small.0.resize(size.0 * size.1, 0);
+        let done = libimage_client::scale_image(&p.pixels, p.w as u32, p.h as u32,
+            &mut a.small.0, size.0 as u32, size.1 as u32, libimage_client::MODE_SCALE);
+        a.small.1 = if done { size } else { (0, 0) };
+    }
+}
+
+fn draw() {
+    let a = app();
+    let (w, h) = a.view.area;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let tc = anyui::theme::colors();
+    a.frame.clear();
+    a.frame.resize(w * h, tc.window_bg | 0xff00_0000);
+    if let Some(p) = &a.picture {
+        let size = a.view.size();
+        let origin = a.view.origin();
+        // The smaller copy has the size of the display already.
+        let (pixels, pw, ph) = if a.small.1 == size { (&a.small.0, size.0, size.1) } else { (&p.pixels, p.w, p.h) };
+        let span = |origin: i32, size: usize, area: usize| {
+            origin.max(0) as usize..((origin + size as i32).max(0) as usize).min(area)
+        };
+        for y in span(origin.1, size.1, h) {
+            let sy = (y as i32 - origin.1) as usize * ph / size.1;
+            let source = &pixels[sy * pw..(sy + 1) * pw];
+            let row = &mut a.frame[y * w..(y + 1) * w];
+            for x in span(origin.0, size.0, w) {
+                let pixel = source[(x as i32 - origin.0) as usize * pw / size.0];
+                row[x] = if !p.clear || pixel >> 24 == 0xff {
+                    pixel | 0xff00_0000
+                } else {
+                    let field = if (x / CHECKER + y / CHECKER) % 2 == 0 { tc.card_bg } else { tc.control_bg };
+                    blend(pixel, field)
+                };
+            }
+        }
+    }
+    a.canvas.copy_pixels_from(&a.frame);
+}
+
+fn blend(src: u32, dst: u32) -> u32 {
+    let alpha = src >> 24;
+    let mix = |shift: u32| (((src >> shift & 0xff) * alpha + (dst >> shift & 0xff) * (255 - alpha)) / 255) << shift;
+    0xff00_0000 | mix(16) | mix(8) | mix(0)
 }
 
 fn print() {
     let a = app();
-    libprint::print(Some(&a.win), &a.name, |options| {
+    if a.picture.is_none() {
+        return;
+    }
+    let path = &a.folder[a.at];
+    libprint::print(Some(&a.win), path.rsplit('/').next().unwrap_or(path), |options| {
         let a = app();
-        libprint::picture(&a.name, &a.original, a.original_w, a.original_h, options)
+        let path = &a.folder[a.at];
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let p = a.picture.as_ref().unwrap();
+        libprint::picture(name, &p.pixels, p.w, p.h, options)
     });
-}
-
-/// The largest size with the shape of the picture inside `max_w` x `max_h`.
-/// Never larger than the picture itself.
-fn fitted(w: usize, h: usize, max_w: usize, max_h: usize) -> (usize, usize) {
-    if w <= max_w && h <= max_h {
-        (w, h)
-    } else if w * max_h > h * max_w {
-        (max_w, (h * max_w / w).max(1))
-    } else {
-        ((w * max_h / h).max(1), max_h)
-    }
-}
-
-/// Bring the picture to the size it is shown in.
-fn prepare() {
-    let a = app();
-    a.view = (a.canvas.get_stride(), a.canvas.get_height());
-    let (w, h) = (a.original_w, a.original_h);
-    let (vw, vh) = (a.view.0 as usize, a.view.1 as usize);
-    if vw == 0 || vh == 0 {
-        return;
-    }
-    let (fw, fh) = if a.fit { fitted(w, h, vw, vh) } else { (w, h) };
-    (a.img_w, a.img_h) = (fw, fh);
-    a.pixels.clear();
-    if (fw, fh) != (w, h) {
-        a.pixels.resize(fw * fh, 0);
-        if !libimage_client::scale_image(&a.original, w as u32, h as u32,
-            &mut a.pixels, fw as u32, fh as u32, libimage_client::MODE_SCALE) {
-            a.pixels.clear();
-            (a.img_w, a.img_h) = (w, h);
-        }
-    }
-    clamp_scroll();
-    a.needs_redraw = true;
-}
-
-fn clamp_scroll() {
-    let a = app();
-    let view_w = a.canvas.get_stride() as i32;
-    let view_h = a.canvas.get_height() as i32;
-    let max_x = (a.img_w as i32 - view_w).max(0);
-    let max_y = (a.img_h as i32 - view_h).max(0);
-    a.scroll_x = a.scroll_x.max(0).min(max_x);
-    a.scroll_y = a.scroll_y.max(0).min(max_y);
-}
-
-fn redraw() {
-    let a = app();
-    let w = a.canvas.get_stride() as usize;
-    let h = a.canvas.get_height() as usize;
-    if w == 0 || h == 0 {
-        return;
-    }
-
-    let pixels = if a.pixels.is_empty() { &a.original } else { &a.pixels };
-    let needed = w * h;
-    if a.render_buf.len() != needed {
-        a.render_buf.resize(needed, BG);
-    }
-
-    // Fill background
-    for p in a.render_buf.iter_mut() {
-        *p = BG;
-    }
-
-    // Calculate image position (centered if smaller than view)
-    let img_x = if (a.img_w as i32) < w as i32 {
-        (w as i32 - a.img_w as i32) / 2
-    } else {
-        -a.scroll_x
-    };
-    let img_y = if (a.img_h as i32) < h as i32 {
-        (h as i32 - a.img_h as i32) / 2
-    } else {
-        -a.scroll_y
-    };
-
-    let src_x = a.scroll_x.max(0) as usize;
-    let src_y = a.scroll_y.max(0) as usize;
-    let dst_x = img_x.max(0) as usize;
-    let dst_y = img_y.max(0) as usize;
-
-    let vis_w = (a.img_w as i32 - src_x as i32).min(w as i32).max(0) as usize;
-    let vis_h = (a.img_h as i32 - src_y as i32).min(h as i32).max(0) as usize;
-
-    if vis_w > 0 && vis_h > 0 {
-        // Draw checkerboard behind image (for transparency)
-        for cy in 0..vis_h {
-            for cx in 0..vis_w {
-                let px = dst_x + cx;
-                let py = dst_y + cy;
-                if px < w && py < h {
-                    let check = ((cx as i32 / CHECKER_SIZE) + (cy as i32 / CHECKER_SIZE)) % 2;
-                    a.render_buf[py * w + px] = if check == 0 { CHECKER_A } else { CHECKER_B };
-                }
-            }
-        }
-
-        // Blit image pixels with alpha blending
-        for row in 0..vis_h {
-            let sy = src_y + row;
-            if sy >= a.img_h {
-                break;
-            }
-            for col in 0..vis_w {
-                let sx = src_x + col;
-                if sx >= a.img_w {
-                    break;
-                }
-                let px = dst_x + col;
-                let py = dst_y + row;
-                if px < w && py < h {
-                    let src_pixel = pixels[sy * a.img_w + sx];
-                    let alpha = (src_pixel >> 24) & 0xFF;
-                    if alpha == 0xFF {
-                        a.render_buf[py * w + px] = src_pixel;
-                    } else if alpha > 0 {
-                        a.render_buf[py * w + px] = blend(src_pixel, a.render_buf[py * w + px]);
-                    }
-                }
-            }
-        }
-    }
-
-    a.canvas.copy_pixels_from(&a.render_buf);
-}
-
-fn blend(src: u32, dst: u32) -> u32 {
-    let sa = ((src >> 24) & 0xFF) as u32;
-    let sr = ((src >> 16) & 0xFF) as u32;
-    let sg = ((src >> 8) & 0xFF) as u32;
-    let sb = (src & 0xFF) as u32;
-    let da = 255 - sa;
-    let dr = ((dst >> 16) & 0xFF) as u32;
-    let dg = ((dst >> 8) & 0xFF) as u32;
-    let db = (dst & 0xFF) as u32;
-    let r = (sr * sa + dr * da) / 255;
-    let g = (sg * sa + dg * da) / 255;
-    let b = (sb * sa + db * da) / 255;
-    0xFF000000 | (r << 16) | (g << 8) | b
-}
-
-fn read_file(path: &str) -> Option<Vec<u8>> {
-    let fd = anyos_std::fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-    let mut content = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = anyos_std::fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        content.extend_from_slice(&buf[..n as usize]);
-    }
-    anyos_std::fs::close(fd);
-    Some(content)
-}
-
-fn format_title<'a>(
-    buf: &'a mut [u8; 128],
-    filename: &str,
-    fmt: &str,
-    w: usize,
-    h: usize,
-) -> &'a str {
-    let mut pos = 0;
-    for &b in filename.as_bytes() {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    for &b in b" (" {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    for &b in fmt.as_bytes() {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    if pos < 127 {
-        buf[pos] = b' ';
-        pos += 1;
-    }
-    pos = write_num(buf, pos, w);
-    if pos < 127 {
-        buf[pos] = b'x';
-        pos += 1;
-    }
-    pos = write_num(buf, pos, h);
-    for &b in b") - " {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    for &b in anyos_std::i18n::t("Image Viewer").as_bytes() {
-        if pos < 127 {
-            buf[pos] = b;
-            pos += 1;
-        }
-    }
-    unsafe { core::str::from_utf8_unchecked(&buf[..pos]) }
-}
-
-fn write_num(buf: &mut [u8; 128], pos: usize, n: usize) -> usize {
-    let mut tmp = [0u8; 10];
-    let len = fmt_usize(n, &mut tmp);
-    let mut p = pos;
-    for &b in &tmp[..len] {
-        if p < 127 {
-            buf[p] = b;
-            p += 1;
-        }
-    }
-    p
-}
-
-fn fmt_usize(mut n: usize, buf: &mut [u8; 10]) -> usize {
-    if n == 0 {
-        buf[0] = b'0';
-        return 1;
-    }
-    let mut pos = 10;
-    while n > 0 && pos > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (n % 10) as u8;
-        n /= 10;
-    }
-    let len = 10 - pos;
-    buf.copy_within(pos..10, 0);
-    len
 }

@@ -2850,5 +2850,21 @@
   "Building the code assistance. This takes a few minutes.": "Compilation de l'aide au code. Cela prend quelques minutes.",
   "The program panicked": "Le programme s'est arrêté sur une erreur",
   "Update Modules": "Mettre à jour les modules",
-  "Compiler, debugger and code assistance": "Compilateur, débogueur et aide au code"
+  "Compiler, debugger and code assistance": "Compilateur, débogueur et aide au code",
+  "Previous picture": "Image précédente",
+  "Next picture": "Image suivante",
+  "Zoom in": "Agrandir",
+  "Zoom out": "Réduire",
+  "Fit to window": "Ajuster à la fenêtre",
+  "Actual Size": "Taille réelle",
+  "Rotate left": "Pivoter à gauche",
+  "Rotate right": "Pivoter à droite",
+  "Open...": "Ouvrir…",
+  "This file could not be read.": "Ce fichier n’a pas pu être lu.",
+  "This picture is damaged.": "Cette image est endommagée.",
+  "This file is not a supported picture.": "Ce fichier n’est pas une image prise en charge.",
+  "This video could not be played.": "Cette vidéo n’a pas pu être lue.",
+  "Play/Pause": "Lecture/Pause",
+  "Loop": "Répéter",
+  "Playback": "Lecture"
 }

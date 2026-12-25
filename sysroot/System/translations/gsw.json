@@ -2845,5 +2845,21 @@
   "Building the code assistance. This takes a few minutes.": "D Code-Unterstützig wird baut. Das duuret es paar Minute.",
   "The program panicked": "S'Programm isch mit eme Fähler abbroche",
   "Update Modules": "Modul aktualisiere",
-  "Compiler, debugger and code assistance": "Compiler, Debugger und Code-Unterstützig"
+  "Compiler, debugger and code assistance": "Compiler, Debugger und Code-Unterstützig",
+  "Previous picture": "Vorherigs Bild",
+  "Next picture": "Nächschts Bild",
+  "Zoom in": "Vergrössere",
+  "Zoom out": "Verchlinere",
+  "Fit to window": "A Fänschter aapasse",
+  "Actual Size": "Originalgrössi",
+  "Rotate left": "Nach links dräie",
+  "Rotate right": "Nach rächts dräie",
+  "Open...": "Uuftue …",
+  "This file could not be read.": "Die Datei het nid chönne gläse wärde.",
+  "This picture is damaged.": "Das Bild isch beschädigt.",
+  "This file is not a supported picture.": "Die Datei isch keis unterstützts Bild.",
+  "This video could not be played.": "Das Video het nid chönne abgspilt wärde.",
+  "Play/Pause": "Abspile/Pause",
+  "Loop": "Widerhole",
+  "Playback": "Widergab"
 }
