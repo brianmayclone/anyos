@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <fts.h>
 #include <glob.h>
+#include <grp.h>
 #include <mach-o/arch.h>
 #include <net/if.h>
 #include <stdbool.h>
@@ -161,9 +162,10 @@ static void java(void) {
   int me = 0; CHECK(proc_listpids(1, 0, &me, 4) == 4 && me == getpid()); uint64_t use[12]; CHECK(proc_pidinfo(me, 4, 0, use, sizeof use) == 96 && use[1] > 4096 && use[0] >= use[1]);
   int open_now = proc_pidinfo(me, 1, 0, NULL, 0) / 8, two[2]; CHECK(open_now >= 3 && !pipe(two) && proc_pidinfo(me, 1, 0, NULL, 0) / 8 == open_now + 2); close(two[0]); close(two[1]);
   size_t page = (size_t)getpagesize(); char *room, in = 0; CHECK(!posix_memalign((void **)&room, page, page)); *room = 1; CHECK(!mincore(room, page, &in) && in & 1); free(room);
+  struct group *team = getgrgid(getgid()), copy, *same = NULL; char room2[200]; CHECK(team && *team->gr_name && !getgrgid_r(0, &copy, room2, sizeof room2, &same) && same == &copy && copy.gr_gid == 0 && getgrnam(copy.gr_name) && !getgrnam("nobody has this"));
   pthread_attr_t a; int how = 0; pthread_attr_init(&a); CHECK(!pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_JOINABLE && !pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED) && !pthread_attr_getdetachstate(&a, &how) && how == PTHREAD_CREATE_DETACHED);
   char path[80], names[64]; snprintf(path, sizeof path, "%s/java", folder); int fd = open(path, O_CREAT | O_RDWR, 0600); CHECK(fd >= 0 && clonefile(path, "x", 0) == -1 && errno == ENOTSUP);
-  if (!fsetxattr(fd, "mark", "1", 1, 0, 0)) { CHECK(flistxattr(fd, names, sizeof names, 0) == 5 && !strcmp(names, "mark")); CHECK(!fremovexattr(fd, "mark", 0) && !flistxattr(fd, names, sizeof names, 0)); }
+  if (!fsetxattr(fd, "mark", "1", 1, 0, 0)) { CHECK(flistxattr(fd, names, sizeof names, 0) == 5 && !strcmp(names, "mark")); CHECK(!fremovexattr(fd, "mark", 0) && !flistxattr(fd, names, sizeof names, 0)); } else CHECK(errno == ENOTSUP);
   struct { unsigned short count, none; unsigned common, rest[4]; } want = {5, 0, 0x400, {0}}; struct timespec when = {1000000000, 0}; struct stat s; CHECK(!setattrlist(path, &want, &when, sizeof when, 0) && !fstat(fd, &s) && s.st_mtime == 1000000000); want.common = 1; CHECK(setattrlist(path, &want, &when, sizeof when, 0) == -1 && errno == ENOTSUP); close(fd);
   int u = socket(AF_INET, SOCK_DGRAM, 0); struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, peer; socklen_t z = sizeof peer; CHECK(!connect(u, (void *)&to, sizeof to) && !getpeername(u, (void *)&peer, &z) && !disconnectx(u, 0, 0)); z = sizeof peer; CHECK(getpeername(u, (void *)&peer, &z) == -1); close(u);
   CHECK(!getutxent());

@@ -11,8 +11,8 @@ direct! {
     fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fork fprintf fputc fputs fputwc fputws
     fread freelocale frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
     ftok ftruncate ftrylockfile funlockfile fwide fwrite gcvt getc getc_unlocked getchar
-    getdtablesize getegid getentropy getenv geteuid getgid getgrent getgrgid getgrgid_r
-    getgrnam getgrnam_r getgrouplist getgroups gethostbyname gethostname getlogin getlogin_r getopt
+    getdtablesize getegid getentropy getenv geteuid getgid getgrent
+    getgrouplist getgroups gethostbyname gethostname getlogin getlogin_r getopt
     getopt_long getopt_long_only getpagesize getpgid getpgrp getpid getppid getpriority
     getprotobyname getpwent gets getservbyname getservbyport getsid getsubopt getuid getw getwc
     getwchar gmtime gmtime_r grantpt hcreate hdestroy herror hsearch hstrerror hypot hypotf hypotl

@@ -9,11 +9,18 @@ const OWNER: &[u8] = b"user.";
 unsafe fn owned(name: *const c_char) -> CString {
     CString::new([OWNER, CStr::from_ptr(name).to_bytes()].concat()).unwrap_or_default()
 }
+/// The number of macOS for a file system without attributes. The table of
+/// errors leaves it as it is.
+const NOT_SUPPORTED: c_int = 45;
 /// A missing attribute has a number of its own on macOS, which the table of
 /// errors keeps under ENOKEY.
 unsafe fn found<T: PartialEq + From<i8>>(r: T) -> T {
-    if r == T::from(-1) && *libc::__errno_location() == libc::ENODATA {
-        errno::fail(libc::ENOKEY);
+    if r == T::from(-1) {
+        match *libc::__errno_location() {
+            libc::ENODATA => _ = errno::fail(libc::ENOKEY),
+            libc::EOPNOTSUPP | libc::ENOSYS => _ = errno::fail(NOT_SUPPORTED),
+            _ => {}
+        }
     }
     r
 }
@@ -24,11 +31,11 @@ fn write_flags(options: c_int) -> c_int {
 pub unsafe extern "C" fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, _position: u32, options: c_int) -> c_int {
     let (name, f) = (owned(name), write_flags(options));
     place::with(path, |path| {
-        if options & NO_FOLLOW != 0 { libc::lsetxattr(path, name.as_ptr(), value, size, f) } else { libc::setxattr(path, name.as_ptr(), value, size, f) }
+        found(if options & NO_FOLLOW != 0 { libc::lsetxattr(path, name.as_ptr(), value, size, f) } else { libc::setxattr(path, name.as_ptr(), value, size, f) })
     })
 }
 pub unsafe extern "C" fn fsetxattr(fd: c_int, name: *const c_char, value: *const c_void, size: usize, _position: u32, options: c_int) -> c_int {
-    libc::fsetxattr(fd, owned(name).as_ptr(), value, size, write_flags(options))
+    found(libc::fsetxattr(fd, owned(name).as_ptr(), value, size, write_flags(options)))
 }
 pub unsafe extern "C" fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, _position: u32, options: c_int) -> isize {
     let name = owned(name);

@@ -11,6 +11,7 @@ pub mod extra;
 pub mod names;
 pub mod fs;
 pub mod given;
+pub mod group;
 pub mod image;
 pub mod kqueue;
 pub mod locale;

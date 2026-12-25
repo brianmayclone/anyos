@@ -269,6 +269,7 @@ fn own(t: &mut Table) {
         "posix_spawnattr_setflags" => proc::attr_setflags, "posix_spawnattr_setpgroup" => proc::attr_setpgroup,
         "posix_spawnattr_setsigdefault" => proc::attr_setsigdefault,
         "posix_spawnattr_setsigmask" => proc::attr_setsigmask,
+        "getgrgid" => group::getgrgid, "getgrnam" => group::getgrnam, "getgrgid_r" => group::getgrgid_r, "getgrnam_r" => group::getgrnam_r,
         "getpwnam" => proc::getpwnam, "getpwuid" => proc::getpwuid,
         "getpwnam_r" => proc::getpwnam_r, "getpwuid_r" => proc::getpwuid_r,
 
