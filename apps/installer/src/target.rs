@@ -4,6 +4,10 @@
 extern crate alloc;
 use alloc::{format, string::String};
 
+/// What may lie beside a partition that counts as the whole drive: start and
+/// recovery partitions, but no second system.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+const SMALL_REST: u64 = MIN_SECTORS;
 const MIN_SECTORS: u64 = 2 * 1024 * 1024 * 1024 / 512;
 pub const RECORD_SIZE: usize = 64;
 pub const MAX_DEVICES: usize = 256;
@@ -115,6 +119,12 @@ impl DiskEntry {
         }
     }
 
+    /// The partition this entry erases, if it does not take the whole drive.
+    #[cfg(target_os = "none")]
+    pub fn replaced_partition(&self) -> Option<u8> {
+        self.efi.and_then(|e| e.replace_partition).or(self.partition_index)
+    }
+
     #[cfg(target_os = "none")]
     pub fn replaces_gpt_partition(&self) -> bool {
         self.efi.is_some_and(|e| e.replace_partition.is_some())
@@ -132,14 +142,14 @@ impl DiskEntry {
         if size >= 2 * 1024 * 1024 {
             let tenths = size * 10 / (2 * 1024 * 1024);
             match tenths % 10 {
-                0 => format!("{} GiB", tenths / 10),
+                0 => format!("{} GB", tenths / 10),
                 #[cfg(target_os = "none")]
-                _ => format!("{} GiB", anyos_std::i18n::decimal(tenths)),
+                _ => format!("{} GB", anyos_std::i18n::decimal(tenths)),
                 #[cfg(not(target_os = "none"))]
-                rest => format!("{}.{} GiB", tenths / 10, rest),
+                rest => format!("{}.{} GB", tenths / 10, rest),
             }
         } else {
-            format!("{} MiB", size / 2048)
+            format!("{} MB", size / 2048)
         }
     }
 
@@ -162,6 +172,13 @@ impl DiskEntry {
                     .iter()
                     .any(|e| e.disk_id == self.disk_id && e.partition_index.is_some()))
     }
+}
+
+/// Whether a partition of this size is the drive as far as people care, so that
+/// offering both would only show the same place twice.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub fn fills_drive(partition: u64, drive: u64) -> bool {
+    partition <= drive && drive - partition < SMALL_REST
 }
 
 pub fn default_target(devices: &[DiskEntry]) -> Option<usize> {
@@ -187,9 +204,21 @@ mod tests {
     #[test]
     fn layout_matches_kernel() {
         let d = disk();
-        assert_eq!(d.size(), "4 GiB");
+        assert_eq!(d.size(), "4 GB");
         assert_eq!(d.label, "QEMU DISK");
         assert!(d.eligible(&[]));
+    }
+
+    #[test]
+    fn a_partition_beside_small_ones_is_the_whole_drive() {
+        const GB: u64 = 2 * 1024 * 1024;
+        // anyOS with its start partition, Windows with recovery partitions.
+        assert!(fills_drive(256 * GB - 40 * 2048, 256 * GB));
+        assert!(fills_drive(255 * GB, 256 * GB));
+        // A second system of 50 GB on a drive of 2 TB must stay visible.
+        assert!(!fills_drive(1998 * GB, 2048 * GB));
+        assert!(!fills_drive(2 * GB, 4 * GB));
+        assert!(!fills_drive(5 * GB, 4 * GB));
     }
 
     #[test]

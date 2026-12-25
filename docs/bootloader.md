@@ -291,15 +291,22 @@ Back up any files you need before editing a partition table. Check the
 drive model and size at **Destination**. The live installer protects its
 own disk and refuses changes to mounted targets.
 
-* **Erase disk · GPT** replaces the entire layout, including Windows,
+Each entry shows the model of the drive, its size and what is on it: an
+installed anyOS with its version, other data, or nothing. A partition that
+fills the drive apart from less than 2 GB is not listed separately, the entry
+for the entire disk covers it. It stays listed if the drive also has a start
+partition that is not from anyOS and another drive has partitions, because a
+system over there may start from it.
+
+* **Entire disk** replaces the entire layout, including Windows,
   recovery partitions and the old EFI partition. After confirmation,
   UEFI Setup creates a private EFI System Partition and an exFAT volume.
   The loader passes the EFI partition GUID to the kernel so it can locate
   the adjacent system volume even if drive order changes.
-* **Free space · GPT** uses the selected unallocated region. The starting
-  offset and capacity distinguish free regions on the same disk. Setup
+* **Free space** uses the selected unallocated region. The capacity
+  distinguishes free regions on the same disk. Setup
   creates its EFI and system partitions within that region.
-* **Erase partition · GPT** dedicates one ordinary data partition to anyOS.
+* **Partition** with its number dedicates one ordinary data partition to anyOS.
   Confirm the disk and partition number. Setup replaces that partition with
   its EFI and system partitions and preserves the other GPT entries.
 * **Advanced…** opens Disk Utility. Select a partition and use **More**
@@ -308,8 +315,8 @@ own disk and refuses changes to mounted targets.
   if you later cancel Setup. Close Disk Utility to refresh the destinations.
   On supported x86-64 media, select a clean offline NTFS data partition
   and choose **Shrink…** to free space while keeping its files. Enter the
-  final size in MiB. After applying, use the resulting **Free space · GPT**
-  destination or create a partition there and select **Erase partition · GPT**.
+  final size in MiB. After applying, use the resulting **Free space**
+  destination or create a partition there and select that **Partition**.
 * Legacy BIOS Setup installs to the first drive using MBR. Use UEFI for
   GPT installations. Current setup targets require 512-byte logical
   sectors and at most 4,294,967,295 sectors.
