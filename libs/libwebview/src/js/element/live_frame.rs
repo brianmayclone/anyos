@@ -155,6 +155,7 @@ impl LayoutProjection {
         };
         view.renderer.frame_canvas = page.renderer.frame_canvas;
         view.web_fonts = page.web_fonts.clone();
+        view.system_fonts = page.system_fonts.clone();
 
         let source = page.dom()?;
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);

@@ -75,6 +75,7 @@ mod nodes;
 mod sheet_nodes;
 pub mod dom;
 mod fonts;
+mod platform_fonts;
 mod late;
 mod hit_test;
 mod hover;
@@ -808,6 +809,7 @@ impl WebView {
     pub fn new_child_frame(w: u32, h: u32) -> Self {
         let mut frame = Self::new_headless(w, h);
         frame.renderer.frame_canvas = Some(0);
+        frame.system_fonts = platform_fonts::all();
         frame
     }
 
@@ -1031,6 +1033,7 @@ impl WebView {
     }
 
     pub fn register_system_font_with_style(&mut self, family: &str, weight: u32, italic: bool, font_id: u32) {
+        platform_fonts::remember(&family.to_ascii_lowercase(), weight, italic, font_id);
         let fonts = Arc::make_mut(&mut self.system_fonts);
         let known = fonts.iter_mut()
             .find(|f| f.0.eq_ignore_ascii_case(family) && f.1 == weight && f.2 == italic);
