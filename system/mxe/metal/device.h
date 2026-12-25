@@ -1,0 +1,73 @@
+// The Vulkan device behind Metal and the memory on it.
+#pragma once
+#include "metal.h"
+#include <vulkan/vulkan.h>
+#include <atomic>
+#include <map>
+#include <mutex>
+
+// The entry of the Vulkan library. Lavapipe today, Venus later. Nothing else here knows which one it is.
+extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *);
+
+namespace metal {
+#define MXE_VULKAN(F) \
+  F(CreateBuffer) F(DestroyBuffer) F(GetBufferMemoryRequirements) F(AllocateMemory) F(FreeMemory) F(BindBufferMemory) F(MapMemory) F(GetBufferDeviceAddress) \
+  F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(BindImageMemory) F(CreateImageView) F(DestroyImageView) F(CreateSampler) F(DestroySampler) \
+  F(CreateCommandPool) F(DestroyCommandPool) F(AllocateCommandBuffers) F(BeginCommandBuffer) F(EndCommandBuffer) F(QueueSubmit) F(CreateFence) F(DestroyFence) F(WaitForFences) \
+  F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyBuffer) F(CmdCopyImage) F(CmdFillBuffer) F(CmdBlitImage) \
+  F(CreateShaderModule) F(DestroyShaderModule) F(CreateDescriptorSetLayout) F(DestroyDescriptorSetLayout) F(CreatePipelineLayout) F(DestroyPipelineLayout) F(CreateComputePipelines) F(CreateGraphicsPipelines) F(DestroyPipeline) \
+  F(CreateDescriptorPool) F(DestroyDescriptorPool) F(AllocateDescriptorSets) F(UpdateDescriptorSets) F(CmdBindDescriptorSets) F(CmdPushConstants) F(CmdBindPipeline) \
+  F(CmdDispatch) F(CmdDispatchIndirect) F(CmdDraw) F(CmdDrawIndexed) F(CmdDrawIndirect) F(CmdDrawIndexedIndirect) F(CmdBindIndexBuffer) F(CmdBindVertexBuffers) F(CmdBeginRendering) F(CmdEndRendering) \
+  F(CmdSetViewport) F(CmdSetScissor) F(CmdSetDepthBias) F(CmdSetBlendConstants) F(CmdSetStencilCompareMask) F(CmdSetStencilWriteMask) F(CmdSetStencilReference) \
+  F(CmdSetCullMode) F(CmdSetFrontFace) F(CmdSetPrimitiveTopology) F(CmdSetDepthTestEnable) F(CmdSetDepthWriteEnable) F(CmdSetDepthCompareOp) F(CmdSetStencilTestEnable) F(CmdSetStencilOp) F(CmdSetDepthBiasEnable)
+
+struct Device {
+  VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
+  VkPhysicalDeviceMemoryProperties memory;
+  std::mutex submitting;          // a queue takes one caller at a time
+  std::atomic<bool> lost{false};  // after VK_ERROR_DEVICE_LOST nothing more is asked of it
+#define F(n) PFN_vk##n n;
+  MXE_VULKAN(F)
+#undef F
+  bool good(VkResult r) { if (r == VK_ERROR_DEVICE_LOST) lost = true; return r == VK_SUCCESS; }
+  /// The number of a kind of memory with these properties, or -1.
+  int kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const;
+};
+/// The one device of the process. NULL if there is none.
+Device *device();
+
+enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
+struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
+struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0; };
+/// How the pixels of a format lie in memory: compressed ones come in blocks.
+struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
+Format format(uint32_t metal);
+struct Texture : Object {
+  Texture() : Object(Kind::Texture) {}
+  VkImage image = 0; VkDeviceMemory memory = 0; Texture *parent = nullptr; Format format{}; MXEMetalTexture made{};
+  VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
+  std::map<uint64_t, VkImageView> targets; std::mutex lock;
+  std::atomic<uint32_t> uses{1};
+};
+struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler = 0; };
+
+Buffer *buffer(uint64_t bytes);
+void release(Buffer *b);
+void release(Texture *t);
+void release(Sampler *s);
+/// An object that a program handed in, or NULL if it is something else.
+template <class T> T *of(uint64_t v, Kind k) { auto *o = reinterpret_cast<Object *>(v); return o && o->kind == k ? static_cast<T *>(o) : nullptr; }
+/// One mipmap and layer of a texture to draw into. Lives as long as the texture.
+VkImageView target(Texture *t, uint32_t mipmap, uint32_t layer, uint32_t layers);
+/// 1 for formats of whole numbers, 2 if they have a sign, else 0.
+int whole_numbers(VkFormat f);
+/// A small empty texture for a place in a shader that the program left free. `shape` and `kind` as in the layout of MXEShader.
+Texture *nothing(const char *shape, char kind);
+Sampler *plain_sampler();
+Sampler *fixed_sampler(uint64_t state);  // written in the code of a shader
+/// Runs what `record` writes and waits for it.
+bool now(void (*record)(VkCommandBuffer, void *), void *with);
+template <class T> bool now(T record) { return now([](VkCommandBuffer c, void *p) { (*static_cast<T *>(p))(c); }, &record); }
+/// Everything before is finished and visible to everything after.
+void barrier(VkCommandBuffer c);
+}  // namespace metal

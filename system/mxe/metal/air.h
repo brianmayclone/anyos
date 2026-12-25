@@ -1,0 +1,39 @@
+// Translates compiled Metal functions (AIR, a form of LLVM bitcode) to SPIR-V.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/// The memory whose address each stage gets in its push constant: 8 bytes at 0
+/// for kernels and vertex functions, at 8 for fragment functions.
+struct MXEArguments {
+  uint64_t buffers[31];   ///< addresses of the buffers, for threadgroup memory its offset
+  uint64_t constants;     ///< address of the constants that `MXEShader` returns
+  uint64_t textures[2];   ///< a bit for each texture that is set
+  uint32_t grid[3];       ///< threads of a kernel in all directions
+  uint32_t spare;
+};
+
+/// Set 0 belongs to kernels and vertex functions, set 1 to fragment functions.
+/// The binding is the index in Metal plus one of these.
+enum { MXE_TEXTURES = 0, MXE_IMAGES = 128, MXE_SAMPLERS = 256, MXE_FIXED_SAMPLERS = 272 };
+
+typedef struct MXEShader {
+  uint32_t *words; size_t count;          ///< SPIR-V, entry point "main"
+  uint8_t *constants; size_t constant_bytes;
+  uint32_t group_memory;                  ///< bytes of threadgroup memory that the function itself declares
+  /// One line each: "buffer N", "group N", "texture N DIMENSION KIND sample|read|write", "sampler N",
+  /// "fixed N VALUE", "attribute N KIND WIDTH", "varying LOCATION NAME", "target N KIND"
+  char *layout;
+  char *error;                            ///< NULL if it worked
+} MXEShader;
+
+/// `varyings` is the layout of the vertex function, for a fragment function.
+/// Specialization constants of kernels: 0 to 2 the threads of a group, 3 the words of threadgroup memory.
+void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out);
+void mxe_air_free(MXEShader *shader);
+#ifdef __cplusplus
+}
+#endif

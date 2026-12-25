@@ -85,6 +85,33 @@ The translator, `libs/liba64`, is shared with AXE
   development computer under other load. Sound that came late: 19 parts before,
   3 after.
 
+## Metal
+
+In progress, no program can use it yet. The translator for compiled shaders
+([source](../../system/mxe/metal/air.cpp)) works on the development computer, the
+framework is missing. Metal is mapped to Vulkan, so the graphics driver of anyOS does the
+work. MXE never runs shaders as processor code by itself.
+
+MXE knows Vulkan only, no card and no maker. Which card does the work is decided
+by anyOS behind that interface.
+
+| Way | State |
+|---|---|
+| [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Planned for MXE. It serves virtual machines today, real cards are planned there. |
+| Lavapipe on the processor, if there is nothing else | [Used by AXE](../axe/graphics.md), first step in MXE |
+
+- Compiled shaders (`.metallib`) hold LLVM bitcode. The LLVM in `mxe-host` reads
+  it, and a translator of MXE writes SPIR-V for Vulkan.
+- Programs may also pass shaders as source text. This needs a compiler for the
+  Metal language and comes after the compiled ones.
+- Command buffers, textures, samplers and pipelines become the objects of Vulkan.
+- `MTLDevice` reports what the Vulkan driver can do, and the name of the real card.
+- What a program may use is asked through Vulkan when it starts, and Lavapipe always remains. A card that fails is reported to the
+  program as a removed device.
+- One function hands a finished picture to the compositor: picture, size, distance of
+  the lines, format, and when the buffer is free again. Today the processor copies each
+  picture once, since the compositor cannot show a buffer of the card yet.
+
 ## Alternatives and licences
 
 Licences as reported by the projects in December 2026.
