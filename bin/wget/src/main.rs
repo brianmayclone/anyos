@@ -590,6 +590,10 @@ impl Conn {
         let h = tls::connect(sock, host);
         if h < 0 {
             net::tcp_close(sock);
+            println!("wget: {}: {}", host, libtls::reason(h));
+            if libtls::may_be_trusted(h) {
+                println!("To trust it anyway, add the server under Settings > Certificates.");
+            }
             return None;
         }
         Some(Conn {

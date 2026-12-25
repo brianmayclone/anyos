@@ -24,7 +24,7 @@ const FINISHED: u8 = 20;
 const CERTIFICATE_STATUS: u8 = 22;
 
 /// Far above any real certificate chain.
-const MAX_MESSAGE: usize = 256 * 1024;
+pub(crate) const MAX_MESSAGE: usize = 256 * 1024;
 
 pub(crate) struct Tls12Handshake {
     pub peer_certificate: Vec<u8>,
@@ -87,12 +87,17 @@ pub(crate) fn continue_handshake(
     client_hello: &[u8],
     flight: Vec<u8>,
     suite: CipherSuite,
+    verify: bool,
 ) -> Result<Tls12Handshake, TlsError> {
     if !CipherSuite::TLS12_SUITES.contains(&suite) {
         return Err(TlsError::NoCipherSuite);
     }
     let mut messages = Messages { fd, pending: flight };
     let server_hello = messages.next()?;
+    // A server that knows TLS 1.3 marks its random if somebody forced it down.
+    if verify && random_of(&server_hello)?.ends_with(b"DOWNGRD\x01") {
+        return Err(TlsError::HandshakeFailed);
+    }
     let bound = extensions::server_binds_master_secret(&server_hello);
     let mut transcript = Vec::with_capacity(8192);
     transcript.extend_from_slice(client_hello);
@@ -109,6 +114,13 @@ pub(crate) fn continue_handshake(
             CERTIFICATE_STATUS => {}
             SERVER_KEY_EXCHANGE if !certificate.is_empty() && secret.is_none() => {
                 let (group, point) = server_share(&message)?;
+                if verify {
+                    let (params, rest) = message[4..].split_at(4 + point.len());
+                    let (scheme, signature) = signature(rest)?;
+                    let signed = [random_of(client_hello)?, random_of(&server_hello)?, params].concat();
+                    let chain = crate::peer_certificate::chain(&certificate, false);
+                    crate::trust::verify_handshake(&chain, scheme, &signed, signature, false)?;
+                }
                 secret = Some((group, shares.agree(group, point)?));
             }
             CERTIFICATE_REQUEST => wants_certificate = true,
@@ -332,6 +344,16 @@ fn server_share(message: &[u8]) -> Result<(u16, &[u8]), TlsError> {
     }
 }
 
+/// A signature with its scheme, as both versions of TLS send it.
+pub(crate) fn signature(data: &[u8]) -> Result<(u16, &[u8]), TlsError> {
+    match data {
+        [s0, s1, l0, l1, rest @ ..] if rest.len() == usize::from(u16::from_be_bytes([*l0, *l1])) => {
+            Ok((u16::from_be_bytes([*s0, *s1]), rest))
+        }
+        _ => Err(TlsError::UnexpectedMessage),
+    }
+}
+
 fn handshake_message(kind: u8, body: &[u8]) -> Vec<u8> {
     let length = (body.len() as u32).to_be_bytes();
     let mut message = Vec::with_capacity(4 + body.len());
@@ -349,7 +371,7 @@ fn plain_record(content_type: ContentType, body: &[u8]) -> Vec<u8> {
 }
 
 /// Comparison without an early exit.
-fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 

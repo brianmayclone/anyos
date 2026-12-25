@@ -25,7 +25,7 @@ pub fn inspect(ip:impl Into<core::net::IpAddr>,port:u16,host:&str)->(String,Stri
     if fd==u32::MAX {return (String::from("TLS metadata: connection failed"),String::new());}
     SOCKETS.lock().push((fd,util::now_ms().wrapping_add(5000)));
     libtls::set_transport(send,recv,util::sleep,anyos_std::sys::random);
-    let handle=libtls::connect(fd,host);
+    let handle=libtls::connect_to_inspect(fd,host);
     let result=if handle>0 {
         let cert=libtls::peer_certificate(handle as u32);
         libtls::close(handle as u32);
@@ -47,7 +47,7 @@ fn request_method(ip:impl Into<core::net::IpAddr>,port:u16,host:&str,path:&str,l
     if fd==u32::MAX {return (String::new(),Vec::new());}
     SOCKETS.lock().push((fd,util::now_ms().wrapping_add(3500)));
     libtls::set_transport(send,recv,util::sleep,anyos_std::sys::random);
-    let handle=libtls::connect(fd,host);
+    let handle=libtls::connect_to_inspect(fd,host);
     let mut cert=String::new();
     let mut data=Vec::new();
     if handle>0 {
@@ -85,7 +85,7 @@ pub fn inspect_verified_at(ip:core::net::IpAddr,port:u16,host:&str,roots:&[Vec<u
  let fd=util::connect_ip(ip,port,1200);if fd==u32::MAX{return String::from("TLS connection failed");}
  SOCKETS.lock().push((fd,util::now_ms().wrapping_add(5000)));
  libtls::set_transport(send,recv,util::sleep,anyos_std::sys::random);
- let handle=libtls::connect(fd,host);
+ let handle=libtls::connect_to_inspect(fd,host);
  let result=if handle>0 {let cert=libtls::peer_certificate(handle as u32);let negotiated=libtls::negotiated(handle as u32);let chain=libtls::peer_chain(handle as u32);libtls::close(handle as u32);
  let mut metadata=port_certificate::names(&cert).unwrap_or_default();
  if let Some((_,end))=port_certificate::validity(&cert){if let Some(last)=port_certificate::calendar_days(end[0],end[1],end[2]){metadata.push_str(&tr!(" · valid until {}-{}-{} · {} days",format_args!("{:04}", end[0]),format_args!("{:02}", end[1]),format_args!("{:02}", end[2]),last as i64-days as i64));}}

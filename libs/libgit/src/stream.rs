@@ -88,7 +88,7 @@ impl HttpStream {
             let handle = libtls::connect(sock, host);
             if handle < 0 {
                 anyos_std::net::tcp_close(sock);
-                return Err(format!("TLS handshake failed ({})", handle));
+                return Err(format!("{}: {}", host, libtls::reason(handle)));
             }
             let handle = handle as u32;
 

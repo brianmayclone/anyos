@@ -43,7 +43,8 @@ pub struct TlsConnection {
 
 impl TlsConnection {
     /// Perform a TLS handshake over the given TCP socket.
-    pub fn connect(fd: u32, host: &str) -> Result<Self, TlsError> {
+    /// `verify` is off only for tools that examine a server.
+    pub fn connect(fd: u32, host: &str, verify: bool) -> Result<Self, TlsError> {
         let shares = tls13::ClientShares::new(transport_random)?;
         let mut client_random = [0u8; 32];
         if transport_random(&mut client_random) != 32 {
@@ -82,7 +83,10 @@ impl TlsConnection {
         match version {
             NegotiatedVersion::Tls13 => {
                 // Continue TLS 1.3 handshake from the ServerHello we already received.
-                let hs = do_tls13_continuation(fd, &shares, &client_hello, &server_hello, host)?;
+                let hs = do_tls13_continuation(fd, &shares, &client_hello, &server_hello, verify)?;
+                if verify {
+                    crate::trust::verify(&hs.peer_chain, host)?;
+                }
 
                 Ok(Self {
                     fd,
@@ -106,7 +110,10 @@ impl TlsConnection {
                 // Parse cipher suite from ServerHello
                 let cipher_suite = parse_cipher_suite(&server_hello)?;
 
-                let hs = tls12::continue_handshake(fd, &shares, &client_hello, server_hello, cipher_suite)?;
+                let hs = tls12::continue_handshake(fd, &shares, &client_hello, server_hello, cipher_suite, verify)?;
+                if verify {
+                    crate::trust::verify(&hs.peer_chain, host)?;
+                }
 
                 Ok(Self {
                     fd,
@@ -455,13 +462,17 @@ fn recv_exact_raw(fd: u32, buf: &mut [u8]) -> Result<(), TlsError> {
     Ok(())
 }
 
+const CERTIFICATE: u8 = 11;
+const CERTIFICATE_VERIFY: u8 = 15;
+const FINISHED: u8 = 20;
+
 /// Continue TLS 1.3 handshake after we've already exchanged ClientHello/ServerHello.
 fn do_tls13_continuation(
     fd: u32,
     shares: &tls13::ClientShares,
     client_hello: &[u8],
     server_hello: &[u8],
-    _host: &str,
+    verify: bool,
 ) -> Result<tls13::Tls13Handshake, TlsError> {
     // Parse ServerHello for cipher suite and key share
     let (cipher_suite, (group, server_key_data)) = parse_server_hello_full(server_hello)?;
@@ -517,6 +528,8 @@ fn do_tls13_continuation(
     let mut server_finished_received = false;
     let mut peer_certificate = Vec::new();
     let mut peer_chain = Vec::new();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut proven = !verify;
 
     while !server_finished_received {
         let mut hdr = [0u8; RECORD_HEADER_SIZE];
@@ -546,28 +559,43 @@ fn do_tls13_continuation(
         let msg_data = &plaintext[..plaintext.len() - 1];
 
         if real_ct == ContentType::Handshake as u8 {
-            let mut pos = 0;
-            while pos < msg_data.len() {
-                if pos + 4 > msg_data.len() {
+            // A message may span records, and a record may carry several.
+            pending.extend_from_slice(msg_data);
+            while let Some(length) = tls12::message_length(&pending) {
+                if length > tls12::MAX_MESSAGE {
+                    return Err(TlsError::RecordOverflow);
+                }
+                if pending.len() < length {
                     break;
                 }
-                let msg_type = msg_data[pos];
-                let msg_len = ((msg_data[pos + 1] as usize) << 16)
-                    | ((msg_data[pos + 2] as usize) << 8)
-                    | (msg_data[pos + 3] as usize);
-                let msg_end = pos + 4 + msg_len;
-                if msg_end > msg_data.len() {
-                    break;
+                let rest = pending.split_off(length);
+                let message = core::mem::replace(&mut pending, rest);
+                match message[0] {
+                    CERTIFICATE if peer_chain.is_empty() => {
+                        peer_certificate = crate::peer_certificate::leaf(&message, true);
+                        peer_chain = crate::peer_certificate::chain(&message, true);
+                    }
+                    CERTIFICATE_VERIFY if verify && !peer_chain.is_empty() => {
+                        let signed = crate::trust::tls13_signed(&compute_hash(&transcript, cipher_suite));
+                        let (scheme, signature) = tls12::signature(&message[4..])?;
+                        crate::trust::verify_handshake(&peer_chain, scheme, &signed, signature, true)?;
+                        proven = true;
+                    }
+                    CERTIFICATE | CERTIFICATE_VERIFY if verify => return Err(TlsError::UnexpectedMessage),
+                    FINISHED => {
+                        if !proven || !pending.is_empty() {
+                            return Err(TlsError::UnexpectedMessage);
+                        }
+                        let key = hkdf_expand_label(cipher_suite, &s_hs_secret, b"finished", &[], hash_len);
+                        let hash = compute_hash(&transcript, cipher_suite);
+                        if !tls12::same_bytes(&message[4..], &compute_hmac(cipher_suite, &key, &hash)) {
+                            return Err(TlsError::HandshakeFailed);
+                        }
+                        server_finished_received = true;
+                    }
+                    _ => {}
                 }
-
-                transcript.extend_from_slice(&msg_data[pos..msg_end]);
-
-                if msg_type == 11 { peer_certificate = crate::peer_certificate::leaf(&msg_data[pos..msg_end], true); peer_chain=crate::peer_certificate::chain(&msg_data[pos..msg_end],true); }
-                if msg_type == 20 {
-                    // Finished
-                    server_finished_received = true;
-                }
-                pos = msg_end;
+                transcript.extend_from_slice(&message);
             }
         } else if real_ct == ContentType::Alert as u8 {
             return Err(TlsError::AlertReceived);

@@ -23,11 +23,15 @@ pub mod crypto;
 pub mod error;
 pub mod handshake;
 pub mod record;
+mod system;
+pub mod trust;
 pub mod x509;
 mod peer_certificate;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use connection::TlsConnection;
+pub use trust::{ask, may_be_trusted, reason};
 #[cfg(test)]
 use error::TlsError;
 
@@ -118,6 +122,8 @@ struct Table {
     entries: Vec<ConnEntry>,
     next: TlsHandle,
     transport: TransportCallbacks,
+    /// Refused certificates that the user has not been asked about.
+    questions: Vec<(String, String)>,
 }
 
 struct SharedTable(UnsafeCell<Table>);
@@ -135,7 +141,26 @@ static TABLE: SharedTable = SharedTable(UnsafeCell::new(Table {
         sleep: default_sleep,
         random: default_random,
     },
+    questions: Vec::new(),
 }));
+
+/// The latest refusal of each server, for a few servers.
+pub(crate) fn remember_question(host: &str, question: String) {
+    with_table(|table| {
+        table.questions.retain(|(of, _)| of != host);
+        if table.questions.len() >= 16 {
+            table.questions.remove(0);
+        }
+        table.questions.push((host.into(), question));
+    });
+}
+
+pub(crate) fn take_question(host: &str) -> Option<String> {
+    with_table(|table| {
+        let at = table.questions.iter().position(|(of, _)| of == host)?;
+        Some(table.questions.remove(at).1)
+    })
+}
 
 fn with_table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
     struct Guard;
@@ -206,13 +231,25 @@ fn remove_conn(handle: TlsHandle) -> Option<TlsConnection> {
 // ---------------------------------------------------------------------------
 
 /// Establish a TLS connection over an existing TCP socket.
-/// The socket must already be connected. `host` is used for SNI.
+/// The socket must already be connected. `host` is the name or address that
+/// the user asked for, and the certificate of the server has to match it.
 /// Returns a positive TLS handle on success, negative error code on failure.
+/// If `may_be_trusted` accepts that code, the user can decide with `ask`.
 ///
 /// Thread-safe: multiple threads can call connect() concurrently.
 /// Each connection gets its own handle and independent state.
 pub fn connect(fd: u32, host: &str) -> i32 {
-    match TlsConnection::connect(fd, host) {
+    open(fd, host, true)
+}
+
+/// Like `connect`, but with any certificate. Only for tools that examine a
+/// server and send it nothing private.
+pub fn connect_to_inspect(fd: u32, host: &str) -> i32 {
+    open(fd, host, false)
+}
+
+fn open(fd: u32, host: &str, verify: bool) -> i32 {
+    match TlsConnection::connect(fd, host, verify) {
         Ok(conn) => insert_conn(conn) as i32,
         Err(e) => -(e as i32),
     }
@@ -423,7 +460,7 @@ mod tests {
         tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
         let fd = register_stream(tcp);
 
-        let handle = connect(fd, "localhost");
+        let handle = connect_to_inspect(fd, "localhost");
         assert!(handle > 0, "connect failed with {}", handle);
 
         assert_eq!(send(handle as u32, b"ping!"), 5);
@@ -467,7 +504,7 @@ mod tests {
         tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
         let fd = register_stream(tcp);
 
-        let handle = connect(fd, "localhost");
+        let handle = connect_to_inspect(fd, "localhost");
         assert!(handle > 0, "connect failed with {}", handle);
         assert_eq!(send(handle as u32, b"more"), 4);
 
@@ -499,7 +536,7 @@ mod tests {
             conn.complete_io(&mut tcp).unwrap();
         });
         let fd = register_stream(TcpStream::connect(addr).unwrap());
-        let handle = connect(fd, "localhost");
+        let handle = connect_to_inspect(fd, "localhost");
         assert!(handle > 0);
         let handle = handle as u32;
         with_conn(handle, |conn| {
@@ -542,7 +579,7 @@ mod tests {
             tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             tcp.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
             let fd = register_stream(tcp);
-            let handle = connect(fd, host);
+            let handle = connect_to_inspect(fd, host);
             assert!(handle > 0, "{host}: connect failed with {handle}");
             let request = alloc::format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
             assert_eq!(send(handle as u32, request.as_bytes()), request.len() as i32);

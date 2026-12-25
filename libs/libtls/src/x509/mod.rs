@@ -1,8 +1,7 @@
 //! X.509 certificate parsing for TLS.
 //!
-//! Currently uses a trust-all model (same as the BearSSL wrapper it replaces).
-//! Extracts the server's public key from the certificate for signature
-//! verification during the TLS handshake.
+//! Extracts the public key of a certificate. Whether to trust it is decided in
+//! `crate::trust`.
 
 pub mod asn1;
 
@@ -40,7 +39,7 @@ pub struct Certificate {
 /// Parse an X.509 certificate from DER encoding.
 /// Extracts the public key and signature algorithm.
 ///
-/// Does NOT verify the certificate chain (trust-all model).
+/// Does not verify anything, see `crate::trust`.
 pub fn parse_certificate(der: &[u8]) -> Option<Certificate> {
     // Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }
     let cert_seq = parse_tlv(der)?;
@@ -139,7 +138,7 @@ fn parse_subject_public_key_info(data: &[u8]) -> Option<PublicKey> {
 }
 
 /// Parse RSA public key from DER (PKCS#1 RSAPublicKey).
-fn parse_rsa_public_key(data: &[u8]) -> Option<PublicKey> {
+pub(crate) fn parse_rsa_public_key(data: &[u8]) -> Option<PublicKey> {
     // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
     let seq = parse_tlv(data)?;
     if seq.tag != TAG_SEQUENCE {

@@ -49,7 +49,7 @@ fn connect(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let handle = libtls::connect(socket, &host);
     if handle < 0 {
         anyos_std::net::tcp_close(socket);
-        vm.pending_exception = Some(vm.make_type_error("TLS handshake failed"));
+        vm.pending_exception = Some(vm.make_type_error(libtls::reason(handle)));
         return JsValue::Undefined;
     }
     let out = make_tls_socket(handle as u32, socket, host);

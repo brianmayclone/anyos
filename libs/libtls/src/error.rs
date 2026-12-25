@@ -36,4 +36,15 @@ pub enum TlsError {
     UnsupportedVersion = 14,
     /// Key exchange failed.
     KeyExchangeFailed = 15,
+    /// The certificate is no longer valid.
+    CertificateExpired = 16,
+    /// The certificate is not valid yet, or the clock is wrong.
+    CertificateNotYetValid = 17,
+    /// The certificate belongs to another server.
+    WrongName = 18,
+    /// No known authority stands behind the certificate, or a part of the
+    /// chain is missing.
+    UnknownIssuer = 19,
+    /// The server issued the certificate itself.
+    SelfSigned = 20,
 }

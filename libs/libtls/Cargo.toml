@@ -8,8 +8,15 @@ default = []
 host = []
 
 [dependencies]
-p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh", "ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc"] }
+webpki-roots = { version = "1", default-features = false }
+pki-types = { package = "rustls-pki-types", version = "1.14", default-features = false, features = ["alloc"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["zeroize"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+libsyscall = { path = "../libsyscall" }
 
 [dev-dependencies]
 rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }

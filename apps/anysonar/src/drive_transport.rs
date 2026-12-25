@@ -15,7 +15,7 @@ impl Stream {
   self.alive()?;if self.tls.is_some(){return Err("TLS is already active".into());}
   self.poisoned=true;
   port_tls::track_transport(self.fd,15000u32.saturating_sub(util::now_ms().wrapping_sub(self.started)));
-  let handle=libtls::connect(self.fd,&self.host);if handle<=0{return Err("TLS handshake failed".into());}self.tls=Some(handle as u32);
+  let handle=libtls::connect(self.fd,&self.host);if handle<=0{return Err(libtls::reason(handle).into());}self.tls=Some(handle as u32);
   let roots=roots();let mut clock=[0u8;8];
   if anyos_std::sys::time(&mut clock)==u32::MAX{return Err("System time missing".into());}
   let days=port_certificate::calendar_days(u16::from_le_bytes([clock[0],clock[1]]) as u32,clock[2]as u32,clock[3]as u32).ok_or_else(||String::from("System time invalid"))?;
