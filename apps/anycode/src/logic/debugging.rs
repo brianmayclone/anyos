@@ -134,14 +134,22 @@ pub enum Begin {
     Debug,
     StopAtMain,
     Record,
+    /// The same with every request for memory, which is slower.
+    RecordMemory,
     /// Only run it, with the debugger of an extension.
     Plain,
+}
+
+impl Begin {
+    pub fn records(self) -> bool {
+        matches!(self, Begin::Record | Begin::RecordMemory)
+    }
 }
 
 pub fn start(begin: Begin) {
     let s = app();
     if s.debug.active() {
-        if begin != Begin::Record {
+        if !begin.records() {
             resume();
         }
         return;
@@ -154,7 +162,7 @@ pub fn start(begin: Begin) {
         return;
     };
     let known = debugger::supports(project) || debugger::hosted(project);
-    if !known && begin != Begin::Record && !s.extensions.debuggers.is_empty() {
+    if !known && !begin.records() && !s.extensions.debuggers.is_empty() {
         choose_profile(begin, false);
         return;
     }
@@ -165,7 +173,11 @@ pub fn start(begin: Begin) {
     if commands::offer_missing_tools() {
         return;
     }
-    if begin == Begin::Record && !super::profiling::supports(project) {
+    if begin == Begin::RecordMemory && !super::profiling::counts_memory(project) {
+        status(t("The use of memory can be recorded for Linux programs"));
+        return;
+    }
+    if begin.records() && !super::profiling::supports(project) {
         status(t("Performance can be recorded for Linux programs, anyOS apps, drivers and the kernel"));
         return;
     }
@@ -484,8 +496,8 @@ fn run(program: &str, begin: Begin) {
         return;
     }
     let Some(project) = s.current_project.as_ref() else { return };
-    if begin == Begin::Record {
-        return super::profiling::run(program, s.debug.arguments(program));
+    if begin.records() {
+        return super::profiling::run(program, s.debug.arguments(program), begin == Begin::RecordMemory);
     }
     if debugger::runs_dotnet(project) {
         return launch_dotnet(program, begin);

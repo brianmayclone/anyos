@@ -69,7 +69,7 @@ pub fn show(
     };
     let cancel = button(t("Cancel"), 206, 98, tc.control_bg);
     let text = match start {
-        Some(Begin::Record) => t("Record"),
+        Some(begin) if begin.records() => t("Record"),
         Some(_) => t("Debug"),
         None => t("Apply"),
     };

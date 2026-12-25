@@ -10,8 +10,10 @@ use libanyui_client as ui;
 use super::assist;
 use super::build::BuildProcess;
 use super::commands;
+use super::debugging::{self, Begin};
 use super::driver_project::{self, TESTER};
 use super::lsp::Position;
+use super::memory_tool;
 use super::names::{self, Finder, Search, FINDER};
 use super::profile::{self, Function, Place, Places, Profile};
 use super::project::Project;
@@ -27,6 +29,8 @@ const KIND: &str = "profile";
 
 pub struct Profiling {
     recording: String,
+    /// Counts the memory, and has its numbers next to it.
+    library: Option<String>,
     /// Its contents once it has ended.
     data: Vec<u8>,
     program: String,
@@ -55,12 +59,23 @@ pub fn supports(project: &Project) -> bool {
     }
 }
 
+/// Programs of anyOS itself, drivers and the kernel have their own memory.
+pub fn counts_memory(project: &Project) -> bool {
+    project.driver.is_none() && project.app.is_none() && !project.kernel
+}
+
+/// Records the same once more.
+pub fn again() {
+    let memory = app().profiling.as_ref().and_then(|p| p.profile.as_ref()).is_some_and(|p| p.uses.is_some());
+    debugging::start(if memory { Begin::RecordMemory } else { Begin::Record });
+}
+
 fn status(text: &str) {
     app().status.set_analysis_status(text);
 }
 
-/// The list of addresses, in the home folder that only this user may enter.
-pub fn run(program: &str, arguments: &str) {
+/// `memory` also counts who asks for how much.
+pub fn run(program: &str, arguments: &str, memory: bool) {
     let s = app();
     if s.build_process.is_some() || s.debug.active() {
         return;
@@ -69,6 +84,12 @@ pub fn run(program: &str, arguments: &str) {
     if !path::exists(&format!("{}{FINDER}", workspace::LINUX)) {
         return crate::ui::workloads_dialog::offer(super::workloads::C_TOOLS);
     }
+    let library = if memory {
+        let Some(library) = memory_tool::ready(program, arguments) else { return };
+        Some(library)
+    } else {
+        None
+    };
     let recording = format!("{}/anycode-{}.profile", s.config.temp_dir.trim_end_matches('/'), process::getpid());
     let kind = match (&project.driver, &project.app) {
         (Some(_), _) => Kind::Driver,
@@ -87,7 +108,8 @@ pub fn run(program: &str, arguments: &str) {
         let inside = |file: &str| workspace::relative(file, workspace::LINUX).map(String::from);
         inside(program).zip(inside(&project.root)).map(|(program, folder)| {
             let name = path::basename(&program);
-            format!("{recording} --linux {name} {} /usr/bin/env -C {folder} {program}", workspace::launcher(project.graphical))
+            let first = library.as_ref().map_or(String::new(), |l| format!("LD_PRELOAD={l} "));
+            format!("{recording} --linux {name} {} /usr/bin/env -C {folder} {first}{program}", workspace::launcher(project.graphical))
         })
     };
     let Some(mut command) = command.filter(|_| !program.contains(' ')) else {
@@ -111,6 +133,7 @@ pub fn run(program: &str, arguments: &str) {
     s.active_task_category = Some(TaskCategory::Run);
     s.profiling = Some(Profiling {
         recording,
+        library,
         data: Vec::new(),
         program: String::from(program),
         kind,
@@ -133,6 +156,11 @@ pub fn ended() -> bool {
     let Some(profiling) = s.profiling.as_mut().filter(|p| p.profile.is_none()) else { return false };
     profiling.data = super::file_manager::read_file(&profiling.recording).unwrap_or_default();
     fs::unlink(&profiling.recording);
+    let library = profiling.library.take();
+    let uses = library.as_ref().and_then(|l| memory_tool::result(l));
+    if let Some(uses) = &uses {
+        profiling.data = profile::with_uses(&profiling.data, uses);
+    }
     let profile = Profile::parse(&profiling.data).filter(has_something);
     s.output.show_performance();
     let Some(mut profile) = profile else {
@@ -141,6 +169,13 @@ pub fn ended() -> bool {
         status(t("Nothing was recorded"));
         return true;
     };
+    if library.is_some() && uses.is_none() {
+        // Such programs cannot be asked, Go makes them for example.
+        s.profiling = None;
+        s.performance_panel.wait(t("Nothing was counted. The program must use the memory functions of the C library."));
+        status(t("Nothing was recorded"));
+        return true;
+    }
     let searches = if profiling.kind == Kind::Driver {
         driver_searches(&mut profile, &profiling.program, &mut profiling.places)
     } else {
@@ -161,7 +196,7 @@ pub fn ended() -> bool {
 }
 
 fn has_something(profile: &Profile) -> bool {
-    !profile.samples.is_empty() || !profile.calls.is_empty() || !profile.events.is_empty()
+    !profile.samples.is_empty() || profile.uses.is_some() || !profile.calls.is_empty() || !profile.events.is_empty()
 }
 
 /// Keeps the recording with the names of its functions.
@@ -210,6 +245,7 @@ pub fn open_file(file: &str) -> bool {
     s.performance_panel.unmark();
     s.profiling = Some(Profiling {
         recording: String::new(),
+        library: None,
         data,
         program: saved.program,
         kind: if saved.machine { Kind::Driver } else { Kind::Linux },
@@ -236,6 +272,7 @@ fn folder() -> String {
 /// The project closes, or a new recording begins.
 pub fn forget() {
     let s = app();
+    memory_tool::cancel();
     if let Some(profiling) = s.profiling.take() {
         if profiling.timer != 0 {
             ui::kill_timer(profiling.timer);

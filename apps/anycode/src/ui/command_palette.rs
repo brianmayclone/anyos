@@ -201,6 +201,7 @@ impl CommandPalette {
             (187, "Attach to Running Program...", "Debug", ""),
             (219, "Examine Last Crash", "Debug", ""),
             (188, "Record Performance", "Debug", ""),
+            (237, "Record Memory", "Debug", ""),
             (218, "Open Recording...", "Debug", ""),
             (116, "Analyze Active File", "Analyze", ""),
             (117, "Restart Live Analysis", "Analyze", ""),

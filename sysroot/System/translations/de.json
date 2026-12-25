@@ -6956,5 +6956,18 @@
   "Java is missing. Choose Build > Install Tools.": "Java fehlt. Bauen > Werkzeuge installieren wählen.",
   "Compiler, Maven, debugger and code assistance": "Compiler, Maven, Debugger und Code-Unterstützung",
   "The debugger starts as soon as the project is loaded": "Der Debugger startet, sobald das Projekt geladen ist",
-  "Build the project for full code assistance": "Für die volle Codehilfe das Projekt bauen"
+  "Build the project for full code assistance": "Für die volle Codehilfe das Projekt bauen",
+  "Record Memory": "Speicher aufzeichnen",
+  "Memory Use": "Speicher",
+  "Not Freed": "Nicht freigegeben",
+  "Blocks": "Blöcke",
+  "Requested": "Angefordert",
+  "Called From": "Aufgerufen von",
+  "Places that ask for memory. Always for the whole recording.": "Stellen, die Speicher anfordern. Immer für die ganze Aufzeichnung.",
+  "See which functions of your program take the most time or memory.": "Sieh, welche Funktionen deines Programms am meisten Zeit oder Speicher brauchen.",
+  "Not freed {}  ·  Most at once {}  ·  Requested {}": "Nicht freigegeben {}  ·  Höchstens {}  ·  Angefordert {}",
+  "Preparing the recording": "Die Aufzeichnung wird vorbereitet",
+  "The memory cannot be recorded. The C compiler does not work.": "Der Speicher kann nicht aufgezeichnet werden. Der C-Compiler funktioniert nicht.",
+  "The use of memory can be recorded for Linux programs": "Der Speicherverbrauch kann bei Linux-Programmen aufgezeichnet werden",
+  "Nothing was counted. The program must use the memory functions of the C library.": "Nichts gezählt. Das Programm muss die Speicherfunktionen der C-Bibliothek nutzen."
 }

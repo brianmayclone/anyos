@@ -452,6 +452,7 @@ fn build_and_run(
         .item(85, t("Examine Last Crash"), 0)
         .separator()
         .item(82, t("Record Performance"), 0)
+        .item(86, t("Record Memory"), 0)
         .item(84, t("Open Recording..."), 0)
         .end_menu()
         .menu(t("AI"))

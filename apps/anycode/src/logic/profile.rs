@@ -4,8 +4,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::memory_use::MemoryUse;
+
 const HEAD: &[u8] = b"anyOSprofile 1\n\0";
 /// Block with the names, written by `to_save`.
+const USES: u32 = 12;
 const SAVED: u32 = 11;
 /// Used by the program itself, see `anyos_std::debug::IN_PROGRAM`.
 const IN_PROGRAM: u32 = u32::MAX;
@@ -153,6 +156,8 @@ pub struct Profile {
     pub modules: Vec<Module>,
     /// Milliseconds since the start and KiB.
     pub memory: Vec<(u32, u32)>,
+    /// Who has asked for memory, if that was recorded.
+    pub uses: Option<MemoryUse>,
     /// Milliseconds that could not be recorded.
     pub lost: u64,
     pub drivers: Vec<Driver>,
@@ -274,6 +279,7 @@ impl Profile {
                         }
                     }
                 }
+                USES => profile.uses = MemoryUse::parse(block.0),
                 SAVED => profile.saved = Some(saved(&String::from_utf8_lossy(block.0))),
                 _ => {}
             }
@@ -382,7 +388,8 @@ impl Profile {
 
     /// Every address that needs a name.
     pub fn addresses(&self) -> BTreeSet<u64> {
-        self.stacks.iter().chain(self.events.iter().map(|e| &e.stack)).flatten().copied().collect()
+        let times = self.stacks.iter().chain(self.events.iter().map(|e| &e.stack)).flatten().copied();
+        times.chain(self.uses.iter().flat_map(|u| u.addresses())).collect()
     }
 
     /// Microseconds from the first to the last known moment.
@@ -570,6 +577,15 @@ fn closing(text: &str) -> Option<usize> {
         last = c;
     }
     None
+}
+
+/// Adds what `memory_use::compact` gives. The end of a recording may be torn,
+/// so it comes first.
+pub fn with_uses(data: &[u8], uses: &[u8]) -> Vec<u8> {
+    let mut out = HEAD.to_vec();
+    put(&mut out, USES, uses);
+    out.extend_from_slice(data.strip_prefix(HEAD).unwrap_or(&[]));
+    out
 }
 
 fn put(out: &mut Vec<u8>, kind: u32, data: &[u8]) {

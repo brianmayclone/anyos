@@ -2879,5 +2879,18 @@
   "Warning": "Avviso",
   "Information": "Informazione",
   "Keyboard layout": "Layout della tastiera",
-  "Local model for System MCP": "Modello locale per System MCP"
+  "Local model for System MCP": "Modello locale per System MCP",
+  "Record Memory": "Registra memoria",
+  "Memory Use": "Memoria",
+  "Not Freed": "Non liberata",
+  "Blocks": "Blocchi",
+  "Requested": "Richiesta",
+  "Called From": "Chiamata da",
+  "Places that ask for memory. Always for the whole recording.": "Punti che richiedono memoria. Sempre per l’intera registrazione.",
+  "See which functions of your program take the most time or memory.": "Scopri quali funzioni del programma richiedono più tempo o memoria.",
+  "Not freed {}  ·  Most at once {}  ·  Requested {}": "Non liberata {}  ·  Massimo {}  ·  Richiesta {}",
+  "Preparing the recording": "Preparazione della registrazione",
+  "The memory cannot be recorded. The C compiler does not work.": "Impossibile registrare la memoria. Il compilatore C non funziona.",
+  "The use of memory can be recorded for Linux programs": "L’uso della memoria può essere registrato per i programmi Linux",
+  "Nothing was counted. The program must use the memory functions of the C library.": "Nessun dato. Il programma deve usare le funzioni di memoria della libreria C."
 }

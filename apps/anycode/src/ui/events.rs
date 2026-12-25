@@ -393,6 +393,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         79 => debugging::choose_target(None),
         80 => debugging::attach(),
         82 => debugging::start(debugging::Begin::Record),
+        86 => debugging::start(debugging::Begin::RecordMemory),
         84 => crate::logic::profiling::load(),
         85 => debugging::examine_last_crash(),
         81 => assist::go_to_line(),
@@ -1257,6 +1258,7 @@ fn execute_palette_command(cmd_id: u32) {
         185 => debugging::choose_target(None),
         187 => debugging::attach(),
         188 => debugging::start(debugging::Begin::Record),
+        237 => debugging::start(debugging::Begin::RecordMemory),
         218 => crate::logic::profiling::load(),
         219 => debugging::examine_last_crash(),
         207 => assist::go_to_line(),
@@ -1330,7 +1332,8 @@ fn wire_performance_panel() {
     use crate::logic::profiling;
     let panel = &app().performance_panel;
     panel.start.on_click(|_| debugging::start(debugging::Begin::Record));
-    panel.again.on_click(|_| debugging::start(debugging::Begin::Record));
+    panel.start_memory.on_click(|_| debugging::start(debugging::Begin::RecordMemory));
+    panel.again.on_click(|_| profiling::again());
     panel.open_other.on_click(|_| profiling::load());
     panel.load.on_click(|_| profiling::load());
     panel.save.on_click(|_| profiling::save());
@@ -1354,6 +1357,11 @@ fn wire_performance_panel() {
     });
     panel.events.on_submit(|e| {
         if let Some((file, line)) = app().performance_panel.event_place(e.index as usize) {
+            profiling::go_to(&file, line);
+        }
+    });
+    panel.sites.on_submit(|e| {
+        if let Some((file, line)) = app().performance_panel.site_place(e.index as usize) {
             profiling::go_to(&file, line);
         }
     });

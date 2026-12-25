@@ -52,6 +52,8 @@ pub mod crash_report;
 pub mod names;
 pub mod profile;
 pub mod profiling;
+pub mod memory_tool;
+pub mod memory_use;
 pub mod trace_rows;
 pub mod program_project;
 pub mod window_editor;

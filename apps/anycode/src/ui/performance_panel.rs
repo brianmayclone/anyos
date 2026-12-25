@@ -5,6 +5,7 @@ use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
 use ui::{ColumnDef, IconType, Widget};
 
+use crate::logic::memory_use::{narrow, MemoryUse, Site};
 use crate::logic::profile::{short_name, EventKind, Function, Node, Places, Profile};
 use crate::logic::trace_rows::{duration, Kind, Row, Rows};
 use crate::util::path;
@@ -21,6 +22,8 @@ const MOST_EVENTS: usize = 5000;
 enum Third {
     /// A kernel makes no system calls.
     None,
+    /// Who has asked for memory, if that was recorded.
+    Memory,
     Calls,
     /// What a driver did with the device.
     Events,
@@ -30,6 +33,7 @@ pub struct PerformancePanel {
     empty: ui::View,
     hint: ui::Label,
     pub start: ui::Button,
+    pub start_memory: ui::Button,
     pub open_other: ui::Button,
     result: ui::View,
     summary: ui::Label,
@@ -58,6 +62,8 @@ pub struct PerformancePanel {
     /// Time of all nodes, for the shares.
     whole: Cell<u64>,
     calls: ui::DataGrid,
+    pub sites: ui::DataGrid,
+    site_places: RefCell<Vec<(String, u32)>>,
     pub events: ui::DataGrid,
     /// Where the events of the rows happened.
     places: RefCell<Vec<(String, u32)>>,
@@ -97,8 +103,12 @@ impl PerformancePanel {
         start.set_size(190, 30);
         start.set_color(tc.accent);
         empty.add(&start);
+        let start_memory = ui::Button::new(t("Record Memory"));
+        start_memory.set_position(214, 44);
+        start_memory.set_size(190, 30);
+        empty.add(&start_memory);
         let open_other = ui::Button::new(t("Open Recording..."));
-        open_other.set_position(214, 44);
+        open_other.set_position(414, 44);
         open_other.set_size(190, 30);
         empty.add(&open_other);
 
@@ -213,10 +223,22 @@ impl PerformancePanel {
         ]);
         calls.set_visible(false);
         calls.set_tooltip(t("With the time spent waiting. Always for the whole recording."));
+        let sites = grid(&[
+            ColumnDef::new(t("Function")).width(126),
+            number(t("Not Freed"), 118),
+            number(t("Blocks"), 54),
+            number(t("Requested"), 88),
+            number(t("Count"), 54),
+            ColumnDef::new(t("Called From")).width(104),
+            ColumnDef::new(t("Place")).width(102),
+        ]);
+        sites.set_visible(false);
+        sites.set_tooltip(t("Places that ask for memory. Always for the whole recording."));
         let this = Self {
             empty,
             hint,
             start,
+            start_memory,
             open_other,
             result,
             summary,
@@ -240,6 +262,8 @@ impl PerformancePanel {
             open: RefCell::default(),
             whole: Cell::new(0),
             calls,
+            sites,
+            site_places: RefCell::default(),
             events,
             places: RefCell::default(),
             only,
@@ -256,9 +280,10 @@ impl PerformancePanel {
     /// Shows a text instead of a result. Without one, it offers a recording.
     pub fn wait(&self, text: &str) {
         self.start.set_visible(text.is_empty());
+        self.start_memory.set_visible(text.is_empty());
         self.open_other.set_visible(text.is_empty());
         self.hint.set_text(if text.is_empty() {
-            t("See which functions of your program take the most time.")
+            t("See which functions of your program take the most time or memory.")
         } else {
             text
         });
@@ -272,6 +297,7 @@ impl PerformancePanel {
         let trace = view == self.trace_view();
         self.calls.set_visible(view == 2 && self.third.get() == Third::Calls);
         self.events.set_visible(view == 2 && self.third.get() == Third::Events);
+        self.sites.set_visible(view == 2 && self.third.get() == Third::Memory);
         self.trace.set_visible(trace);
         // The time axis has its own names, and shows the load itself.
         self.chart.set_visible(!trace);
@@ -435,6 +461,7 @@ impl PerformancePanel {
         let length = part.1.min(profile.length()) - part.0;
         let ticks = profile.ticks(part);
         let third = match (profile.drivers.is_empty(), profile.calls.is_empty() && profile.system_ticks((0, u64::MAX)) == profile.ticks((0, u64::MAX))) {
+            _ if profile.uses.is_some() => Third::Memory,
             (false, _) => Third::Events,
             (_, true) => Third::None,
             _ => Third::Calls,
@@ -445,20 +472,27 @@ impl PerformancePanel {
             self.views.set_state(0);
         }
         if !self.drawn.replace(true) {
+            // A new recording begins with what was asked for.
+            if third == Third::Memory {
+                self.views.set_state(2);
+            }
             self.show_trace(profile, places, machine);
         }
         self.timeline.show(part.0, part.1.min(profile.length()));
         self.select(self.views.get_state());
         self.explain();
         let system = profile.system_ticks(part);
-        let mut summary = if third == Third::None {
+        let mut summary = if let Some(uses) = &profile.uses {
+            self.show_sites(uses, places);
+            tf("Not freed {}  ·  Most at once {}  ·  Requested {}", &[&size(uses.left), &size(uses.most), &size(uses.bytes())])
+        } else if third == Third::None {
             tf("Duration {}  ·  Processor {}", &[&time(length), &time(ticks * 1000)])
         } else if third == Third::Events {
             tf("Duration {}  ·  Processor {}  ·  Driver {}", &[&time(length), &time(ticks * 1000), &time(profile.driver_ticks(part) * 1000)])
         } else {
             tf("Duration {}  ·  Processor {}  ·  System {}", &[&time(length), &time(ticks * 1000), &time(system * 1000)])
         };
-        if let Some(most) = profile.memory.iter().map(|m| m.1).max() {
+        if let Some(most) = profile.memory.iter().map(|m| m.1).max().filter(|_| third != Third::Memory) {
             summary.push_str(&format!("  ·  {} MB", most.div_ceil(1024)));
         }
         if profile.lost > 0 {
@@ -494,6 +528,42 @@ impl PerformancePanel {
             [c.name.clone(), format!("{}", c.count), format!("{:.1} ms", c.time as f64 / 1000.0), us(average), us(c.longest as f64), format!("{} ms", c.ticks)]
         });
         fill(&self.calls, rows.collect());
+    }
+
+    fn show_sites(&self, uses: &MemoryUse, places: &Places) {
+        let tc = ui::theme::colors();
+        let mut sites = uses.sites(places);
+        sites.truncate(MOST);
+        // One unit in a column, so that sorting works. Nothing small looks like zero.
+        let kb = |bytes: u64| match bytes {
+            0 => String::from("0 KB"),
+            _ => format!("{:.1} KB", (bytes as f64 / 1024.0).max(0.1)),
+        };
+        let rows = sites.iter().map(|s| {
+            [
+                narrow(&short_name(&s.function)).into(),
+                kb(s.left_bytes),
+                format!("{}", s.left_blocks),
+                kb(s.bytes),
+                format!("{}", s.blocks),
+                narrow(&short_name(&s.caller)).into(),
+                if s.own { place(&s.file, s.line) } else { String::new() },
+            ]
+        });
+        fill(&self.sites, rows.collect());
+        // The libraries keep some memory on purpose.
+        let color = |own| if own { tc.text } else { tc.text_secondary };
+        let colors: Vec<u32> = sites.iter().flat_map(|s| [color(s.own); 5].into_iter().chain([tc.text_secondary; 2])).collect();
+        self.sites.set_cell_colors(&colors);
+        let mark = |s: &Site| if s.own { heavy(s.left_bytes, uses.left) } else { ui::Mark::None };
+        let marks: Vec<ui::Mark> = sites.iter().flat_map(|s| first(mark(s), 7)).collect();
+        self.sites.set_cell_marks(&marks);
+        *self.site_places.borrow_mut() = sites.into_iter().map(|s| (s.file, s.line)).collect();
+    }
+
+    /// File and line of a place that asks for memory.
+    pub fn site_place(&self, row: usize) -> Option<(String, u32)> {
+        self.site_places.borrow().get(row).cloned()
     }
 
     /// The rows of the call tree that are not hidden in a closed one.
@@ -630,6 +700,7 @@ fn labels(third: Third) -> String {
     let mut names = alloc::vec![t("Functions"), t("Call Tree")];
     match third {
         Third::None => {}
+        Third::Memory => names.push(t("Memory Use")),
         Third::Calls => names.push(t("System Calls")),
         Third::Events => names.push(t("Events")),
     }
@@ -670,6 +741,15 @@ fn hot(nodes: &[Node]) -> BTreeSet<usize> {
         at = nodes[i].children.first().copied().filter(|&c| nodes[c].function.total * 2 >= nodes[i].function.total);
     }
     out
+}
+
+/// Bytes in a unit that is easy to read.
+fn size(bytes: u64) -> String {
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1048575 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1048576.0),
+    }
 }
 
 /// Microseconds in a unit that is easy to read.

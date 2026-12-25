@@ -384,6 +384,7 @@ file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.js" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.py" "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.sh"
+  "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.c"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/build.rs"
   "${CMAKE_SOURCE_DIR}/libs/libwxecore/msvcrt.asm"

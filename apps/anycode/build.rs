@@ -5,7 +5,7 @@ fn extension_host(manifest_dir: &str) {
     let mut files: Vec<_> = std::fs::read_dir(&folder)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|file| file.extension().is_some_and(|e| e == "js" || e == "py" || e == "sh"))
+        .filter(|file| file.extension().is_some_and(|e| e == "js" || e == "py" || e == "sh" || e == "c"))
         .collect();
     files.sort();
     let list: String = files

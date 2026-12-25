@@ -2875,5 +2875,18 @@
   "Warning": "Warnig",
   "Information": "Information",
   "Keyboard layout": "Tastaturbelegig",
-  "Local model for System MCP": "Lokals Modäll für System-MCP"
+  "Local model for System MCP": "Lokals Modäll für System-MCP",
+  "Record Memory": "Spycher ufzeichne",
+  "Memory Use": "Spycher",
+  "Not Freed": "Nid freigäh",
+  "Blocks": "Blöck",
+  "Requested": "Aagforderet",
+  "Called From": "Ufgrüefe vo",
+  "Places that ask for memory. Always for the whole recording.": "Stelle, wo Spycher aafordere. Immer für die ganzi Ufzeichnig.",
+  "See which functions of your program take the most time or memory.": "Lueg, weli Funktione vo dym Programm am meischte Zyt oder Spycher bruuche.",
+  "Not freed {}  ·  Most at once {}  ·  Requested {}": "Nid freigäh {}  ·  Höchschtens {}  ·  Aagforderet {}",
+  "Preparing the recording": "D Ufzeichnig wird vorbereitet",
+  "The memory cannot be recorded. The C compiler does not work.": "Dr Spycher cha nid ufzeichnet wärde. Dr C-Compiler funktioniert nid.",
+  "The use of memory can be recorded for Linux programs": "Dr Spycherverbruuch cha bi Linux-Programm ufzeichnet wärde",
+  "Nothing was counted. The program must use the memory functions of the C library.": "Nüt zellt. Das Programm mues d Spycherfunktione vo dr C-Bibliothek bruuche."
 }
