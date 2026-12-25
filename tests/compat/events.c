@@ -30,10 +30,13 @@ static void on_child(int sig) { child_signal = sig; }
 // rustc's jobserver helper sleeps on an empty pipe. Its owner sends SIGUSR1
 // to cancel the read and then joins the thread during codegen shutdown.
 static int jobs[2];
+static volatile sig_atomic_t read_ended;
 static void *jobserver_read(void *arg) {
   char token;
   ssize_t n = read(jobs[0], &token, 1);
-  return (void *)(uintptr_t)(n < 0 && errno == EINTR);
+  int interrupted = n < 0 && errno == EINTR;
+  read_ended = 1;
+  return (void *)(uintptr_t)interrupted;
 }
 
 // The creator exits before the worker. A process-wide thread pool can
@@ -195,7 +198,8 @@ int main(void) {
   void *cancelled;
   child_signal = 0;
   CHECK(pthread_create(&helper, NULL, jobserver_read, NULL) == 0);
-  for (int i = 0; i < 20 && !child_signal; ++i) {
+  // A signal can come before the helper waits in read, so go on until then.
+  for (int i = 0; i < 20 && !read_ended; ++i) {
     usleep(10000);
     CHECK(pthread_kill(helper, SIGUSR1) == 0);
   }

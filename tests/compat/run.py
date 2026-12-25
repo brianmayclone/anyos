@@ -93,6 +93,9 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_record_lock32.c", "-o", opt / "linux_record_lock32"], check=True)
     if pressure:
+        # This guest has no network and so no Linux base with these folders.
+        for folder in ("tmp", "var/tmp"):
+            (opt.parent / folder).mkdir(parents=True, exist_ok=True)
         repo = HERE.parents[1]
         for name in ("swap", "shm", "serial", "event", "pipe"):
             subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
@@ -751,10 +754,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 guest.passes(b"linux_epoll_edge: PASS", "lxe run /opt/linux_epoll_edge",
                              "edge-triggered epoll after a drained buffer")
                 # An environment from before the service made the private folders.
-                with guest.step("private home folders"):
-                    guest.command("lxe run /bin/rm -rf /home/lxe-0")
-                    guest.command("lxe run /bin/chmod 755 /home")
-                    guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
+                if not args.pressure:
+                    with guest.step("private home folders"):
+                        guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                        guest.command("lxe run /bin/chmod 755 /home")
+                        guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                 guest.passes(b"linux_folder_rights: PASS", "lxe run --user /opt/linux_folder_rights /tmp",
                              "Linux programs changed a folder without permission")
                 guest.passes(b"linux_path_race: PASS", "lxe run /opt/linux_path_race /tmp/race",
@@ -777,8 +781,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 guest.passes(b"linux_job_control: PASS", "lxe run /opt/linux_job_control",
                              "stopping and continuing processes")
                 # The base has directories and headers that differ only in letter case.
-                guest.passes(b"linux_case_names.pl: PASS", "lxe run /usr/bin/perl /opt/linux_case_names.pl",
-                             "directories that differ in letter case")
+                if not args.pressure:
+                    guest.passes(b"linux_case_names.pl: PASS", "lxe run /usr/bin/perl /opt/linux_case_names.pl",
+                                 "directories that differ in letter case")
                 guest.passes(b"linux_exit_threads: PASS", "lxe run /opt/linux_exit_threads",
                              "wait after the end of a program with threads")
                 guest.passes(b"linux_chown: PASS", "lxe run /opt/linux_chown", "only root gives files away")
@@ -809,15 +814,17 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     guest.wait(guest.done, 30)
                     time.sleep(.65)
                 # A large IDE has hundreds of threads. Tools and services list all of them.
-                with guest.step("500 threads"):
-                    guest.enter("lxe run /opt/linux_many_threads 40 &")
-                    guest.wait(b"linux_many_threads: running")
-                    check(guest.command("ps vax").count(b"linux_many_threads") >= 500, "ps next to 500 threads")
-                    guest.passes(b"crontab: removed", "crontab -r", "settings next to 500 threads")
-                    guest.passes(b"No process found", "killall no_such_program", "killall next to 500 threads")
-                    guest.wait(b"linux_many_threads: PASS", 90)
-                    guest.wait(guest.done, 30)
-                    time.sleep(.65)
+                # Their kernel stacks take 256 MiB, too much for the small guest.
+                if not args.pressure:
+                    with guest.step("500 threads"):
+                        guest.enter("lxe run /opt/linux_many_threads 40 &")
+                        guest.wait(b"linux_many_threads: running")
+                        check(guest.command("ps vax").count(b"linux_many_threads") >= 500, "ps next to 500 threads")
+                        guest.passes(b"crontab: removed", "crontab -r", "settings next to 500 threads")
+                        guest.passes(b"No process found", "killall no_such_program", "killall next to 500 threads")
+                        guest.wait(b"linux_many_threads: PASS", 90)
+                        guest.wait(guest.done, 30)
+                        time.sleep(.65)
                 # The second boot also reads what the first one stored.
                 hard_links = ["check /var/tmp keep"] if reboot else ["run /var/tmp", "keep /var/tmp keep"]
                 for mode in hard_links:
