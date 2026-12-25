@@ -41,10 +41,13 @@ pub(super) fn mount(path: &str, device: BlockDevice) -> Result<(), FsError> {
     let disk = Disk { disk: device.disk_id, start: device.start_lba as u32 };
     let volume = Volume::open(disk, device.size_sectors)?;
     crate::serial_println!("vfs: {} has {:?}, read-only", path, volume.kind);
+    let root = root_blockdev_id().map(u32::from);
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     if state.mount_points.iter().any(|mp| {
-        mp.path == path || mp.device_id == device.id as u32 && matches!(mp.fs_type, FsType::Fat | FsType::ExFat | FsType::CoreFs)
+        // "/" is listed as device 0, which can also be a stick that was there at the start.
+        let id = if mp.path == "/" { root } else { Some(mp.device_id) };
+        mp.path == path || id == Some(device.id as u32) && matches!(mp.fs_type, FsType::Fat | FsType::ExFat | FsType::CoreFs)
     }) {
         return Err(FsError::AlreadyExists);
     }
