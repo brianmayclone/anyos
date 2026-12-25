@@ -209,6 +209,7 @@ pub const KEY_PAGE_DOWN: u32 = 0x124;
 // Keyboard modifier flags (bitmask in event[4])
 pub const MOD_SHIFT: u32 = 1;
 pub const MOD_CTRL: u32 = 2;
+pub const MOD_ALT: u32 = 4;
 
 // ── Layout types (Windows Forms-inspired) ────────────────────────────
 

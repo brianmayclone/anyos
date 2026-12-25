@@ -32,6 +32,17 @@ pub enum FindStep {
     Previous,
 }
 
+/// What `TextEditor::edit_lines` does with whole lines.
+#[derive(Clone, Copy, PartialEq)]
+pub enum LineCommand {
+    Up,
+    Down,
+    Duplicate,
+    Delete,
+    /// Comments the lines out, or in again if all of them are comments.
+    Comment,
+}
+
 impl TextEditor {
     /// Create a new empty TextEditor with the given display size.
     pub fn new(w: u32, h: u32) -> Self {
@@ -298,6 +309,12 @@ impl TextEditor {
     /// pattern, `$1` stands for its first group and `$&` for the match.
     pub fn replace_found(&self, text: &str, all: bool) -> u32 {
         lib().texteditor_replace_found.map_or(0, |f| f(self.ctrl.id, text.as_ptr(), text.len() as u32, all as u32))
+    }
+
+    /// Changes the selected lines or the one with the caret. Returns whether
+    /// the text is another one now. `on_text_changed` is not called.
+    pub fn edit_lines(&self, command: LineCommand) -> bool {
+        lib().texteditor_edit_lines.is_some_and(|f| f(self.ctrl.id, command as u32) != 0)
     }
 
     pub fn selected_text(&self) -> alloc::string::String {

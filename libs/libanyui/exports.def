@@ -211,6 +211,7 @@ anyui_marshal_set_text
     anyui_texteditor_set_find
     anyui_texteditor_find
     anyui_texteditor_replace_found
+    anyui_texteditor_edit_lines
     anyui_texteditor_get_selected_text
     anyui_texteditor_set_marks
     anyui_texteditor_take_clicked_mark

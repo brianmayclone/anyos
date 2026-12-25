@@ -50,6 +50,8 @@ mod text_pattern {
 }
 #[path = "../libs/libanyui/src/controls/text_find.rs"]
 mod text_find;
+#[path = "../libs/libanyui/src/controls/text_lines.rs"]
+mod text_lines;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]

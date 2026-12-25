@@ -3450,6 +3450,15 @@ pub extern "C" fn anyui_texteditor_replace_found(id: ControlId, data: *const u8,
     editor.map_or(0, |te| te.replace_found(text, all != 0) as u32)
 }
 
+/// Change the selected lines: 0 moves them up, 1 down, 2 copies, 3 deletes
+/// and 4 comments them out or in. Returns 1 if the text has changed.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_edit_lines(id: ControlId, command: u32) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    let command = controls::text_lines::LineCommand::from_number(command);
+    editor.zip(command).is_some_and(|(te, command)| te.edit_lines(command)) as u32
+}
+
 /// Copy the selected text into `buf`. Returns its whole length.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {

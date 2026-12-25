@@ -1022,6 +1022,7 @@ fn set_submits(&self, on: bool)          // The same for Shift+Enter, Ctrl+Enter
 fn caret_position(&self) -> (i32, i32)   // Lower left corner of the caret in the editor
 fn hovered(&self) -> Option<(u32, u32)>  // Row and column under the pointer
 fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) // One undo step
+fn edit_lines(&self, what: LineCommand)  // Up, Down, Duplicate, Delete, Comment: the selected lines, one undo step
 
 // Finding text. All matches are marked. FindBar offers this to the user
 fn set_find(&self, text: &str, flags: u32) -> bool // FIND_CASE, FIND_WORD, FIND_PATTERN. Empty text ends it, false: invalid pattern
@@ -1056,7 +1057,9 @@ fn on_text_changed(&self, f: impl FnMut(&TextChangedEvent) + 'static)
 fn on_key_down(&self, f: impl FnMut(&KeyEvent) + 'static)   // Key events on this editor
 ```
 
-**Keyboard:** Arrow keys, Home/End, Page Up/Down, Backspace, Delete, Tab (inserts spaces), Enter (auto-indent), Ctrl+C/X/V (copy/cut/paste), Ctrl+A (select all).
+**Keyboard:** Arrow keys, Home/End, Page Up/Down, Backspace, Delete, Tab (inserts spaces), Enter (auto-indent), Ctrl+C/X/V (copy/cut/paste), Ctrl+A (select all). Whole lines: Alt+Up/Down (move), Ctrl+D (duplicate), Ctrl+Shift+L (delete), Ctrl+/ (comment out and in, needs a syntax definition).
+
+With a syntax definition, every place of the name under the text cursor is marked while the editor has the focus. Alt+Left/Right are left to the program.
 
 ### FindBar
 

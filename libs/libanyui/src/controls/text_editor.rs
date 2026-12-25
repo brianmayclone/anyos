@@ -6,6 +6,7 @@ use super::text_columns::{
 };
 use super::chrome::Symbol;
 use super::text_find::{Place, Query, Search, Step};
+use super::text_lines::{self, LineCommand, Signs};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -1027,6 +1028,80 @@ impl TextEditor {
         }
     }
 
+    /// Changes the selected lines or the one with the caret as one undoable
+    /// step. Tells whether the text is another one now.
+    pub fn edit_lines(&mut self, command: LineCommand) -> bool {
+        if self.read_only {
+            return false;
+        }
+        self.clamp_cursor();
+        let (first, last) = match self.selection.as_ref().map(Selection::ordered) {
+            Some((first, _, last, end)) if last > first => (first, last - (end == 0) as usize),
+            _ => (self.cursor_row, self.cursor_row),
+        };
+        let last = last.min(self.lines.len() - 1);
+        let mut ends = [(self.cursor_row, self.cursor_col); 3];
+        if let Some(s) = &self.selection {
+            ends[1] = (s.start_row, s.start_col);
+            ends[2] = (s.end_row, s.end_col);
+        }
+        let mut new = self.lines.clone();
+        if command == LineCommand::Comment {
+            let signs = self.syntax.as_ref().map(|s| Signs {
+                line: &s.line_comment,
+                start: &s.block_comment_start,
+                end: &s.block_comment_end,
+            });
+            let changes = signs.map_or(Vec::new(), |signs| text_lines::toggle_comment(&mut new, first, last, signs));
+            if changes.is_empty() {
+                return false;
+            }
+            for (row, col) in &mut ends {
+                *col = changes.iter().fold(*col, |col, change| change.follow(*row, col));
+            }
+        } else {
+            let Some(rows) = text_lines::arrange(&mut new, first, last, command) else { return false };
+            for (row, _) in &mut ends {
+                *row = row.saturating_add_signed(rows);
+            }
+        }
+        self.push_undo();
+        let old = core::mem::replace(&mut self.lines, new);
+        self.move_folds_from(&old);
+        if command == LineCommand::Delete {
+            self.selection = None;
+            ends[0].0 = first;
+        }
+        for (row, col) in &mut ends {
+            if *row >= self.lines.len() {
+                (*row, *col) = (self.lines.len() - 1, usize::MAX);
+            }
+            *col = (*col).min(self.lines[*row].len());
+        }
+        (self.cursor_row, self.cursor_col) = ends[0];
+        if let Some(s) = &mut self.selection {
+            (s.start_row, s.start_col) = ends[1];
+            (s.end_row, s.end_col) = ends[2];
+        }
+        self.clamp_cursor();
+        self.update_gutter_width();
+        self.ensure_cursor_visible();
+        self.base.mark_dirty();
+        true
+    }
+
+    /// The name at the caret whose other places in the text are shown.
+    fn name_at_caret(&self) -> Option<&[u8]> {
+        let syntax = self.syntax.as_ref().filter(|_| self.focused)?;
+        let line = self.lines.get(self.cursor_row)?;
+        let (from, to) = match self.selection.as_ref().map(Selection::ordered) {
+            Some((first, from, last, to)) if first == last => (from, to),
+            Some(_) => return None,
+            None => (self.cursor_col, self.cursor_col),
+        };
+        text_lines::name_at(line, from, to).filter(|name| !syntax.keywords.iter().chain(&syntax.types).any(|k| k == name))
+    }
+
     fn is_line_hidden(&self, row: usize) -> bool {
         self.folded_ranges
             .iter()
@@ -1315,6 +1390,8 @@ impl Control for TextEditor {
         // Text moved sideways ends at the line numbers.
         let inside = clipped.with_clip(text_x_base, y + 1, w.saturating_sub(s_gutter_w + 2), h.saturating_sub(2));
 
+        let same_name = self.name_at_caret();
+
         // Track block comment state: pre-scan lines before visible_start
         let mut in_block_comment = false;
         if self.syntax.is_some() {
@@ -1355,6 +1432,16 @@ impl Control for TextEditor {
                     s_line_h,
                     tc.editor_line_hl,
                 );
+            }
+
+            if let Some(name) = same_name {
+                for (start, end) in text_lines::same_names(&self.lines[row], name) {
+                    let from = self.screen_column(row, start);
+                    let columns = self.screen_column(row, end) - from;
+                    let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
+                    let color = tc.text & 0xFF_FFFF | 0x2000_0000;
+                    crate::draw::fill_rect(&inside, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
+                }
             }
 
             if let Some(query) = &self.find {
@@ -1677,6 +1764,7 @@ impl Control for TextEditor {
         use crate::control::*;
         let has_ctrl = (modifiers & MOD_CTRL) != 0;
         let has_shift = (modifiers & MOD_SHIFT) != 0;
+        let has_alt = (modifiers & MOD_ALT) != 0;
 
         if self.suggesting
             && matches!(keycode, KEY_UP | KEY_DOWN | KEY_ENTER | KEY_TAB | KEY_ESCAPE)
@@ -1685,6 +1773,18 @@ impl Control for TextEditor {
         }
         if self.submits && ((has_shift || has_ctrl) && keycode == KEY_ENTER || keycode == KEY_ESCAPE) {
             return EventResponse::CONSUMED;
+        }
+
+        if has_alt && !has_ctrl {
+            match keycode {
+                KEY_UP | KEY_DOWN => {
+                    let command = if keycode == KEY_UP { LineCommand::Up } else { LineCommand::Down };
+                    return if self.edit_lines(command) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
+                }
+                // Back and forward belong to the application.
+                KEY_LEFT | KEY_RIGHT => return EventResponse::IGNORED,
+                _ => {}
+            }
         }
 
         // ── Ctrl shortcuts ──
@@ -1756,6 +1856,19 @@ impl Control for TextEditor {
                 self.cursor_col = last_col;
                 self.base.mark_dirty();
                 return EventResponse::CONSUMED;
+            }
+            // As Ctrl+Alt some layouts write signs.
+            if !has_alt {
+                let command = match (char_code as u8).to_ascii_lowercase() {
+                    _ if char_code > 127 => None,
+                    b'/' => Some(LineCommand::Comment),
+                    b'd' if !has_shift => Some(LineCommand::Duplicate),
+                    b'l' if has_shift => Some(LineCommand::Delete),
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    return if self.edit_lines(command) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
+                }
             }
             // Ctrl+key is a command of the application, not text.
             if !matches!(
