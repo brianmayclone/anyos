@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Process-local stream transfers. A stream contains an opaque key,
-// never a guest address. The table owns one reference until consumption or
+// Interface pointers in streams. For another apartment a stream contains an
+// opaque key, never a guest address. For another process it contains the header
+// of an OBJREF and the reference of remote.h. The table owns one reference until consumption or
 // explicit release. Do not call a COM method under the table lock.
 uint32_t API CoCreateGuid(void *);
 uint32_t API CreateStreamOnHGlobal(void *, int, ClassStream **);
@@ -17,11 +18,20 @@ static struct MarshalEntry marshal_entries[MARSHAL_ENTRIES];
 static unsigned marshal_stale; // released from another apartment
 
 static void marshal_drop(struct MarshalEntry *entry);
+uint32_t wxe_com_pack(Object *, const Guid *, uint8_t *);
+uint32_t wxe_com_pack_table(Object *, const Guid *, uint8_t *);
+uint32_t wxe_com_unpack(const uint8_t *, void **);
+uint32_t wxe_com_forget(const uint8_t *);
+typedef struct {
+    uint32_t signature, flags; // "MEOW", OBJREF_STANDARD
+    Guid iid;
+    uint8_t reference[140];
+} ObjectReference;
+_Static_assert(sizeof(ObjectReference) == 164, "see CoGetMarshalSizeMax");
+#define REFERENCE_SIGNATURE 0x574f454du
 #ifdef _M_IX86
 #include "sta_proxy.h"
 #else
-uint32_t wxe_com_pack(Object *, const Guid *, uint8_t *);
-uint32_t wxe_com_unpack(const uint8_t *, void **);
 // The object is exported in its own apartment. The caller gets a proxy.
 typedef struct { const Guid *key, *iid; uint32_t hr; uint8_t packed[140]; } MarshalExport;
 static Object *marshal_take(const Guid *key, int revoke, struct MarshalEntry **lease);
@@ -157,6 +167,33 @@ static uint32_t marshal_revoke(const Guid *key) {
     return 0;
 }
 
+// MSHCTX_LOCAL, _NOSHAREDMEM and _DIFFERENTMACHINE: the receiver can be another
+// process of this computer. MSHLFLAGS_TABLEWEAK is not supported.
+static uint32_t reference_write(ClassStream *stream, const Guid *iid, Object *obj, unsigned flags) {
+    if (flags > 1) return NOT_IMPL;
+    ObjectReference r = {REFERENCE_SIGNATURE, 1, *iid, {0}};
+    uint32_t written = 0;
+    uint32_t hr = flags ? wxe_com_pack_table(obj, iid, r.reference) : wxe_com_pack(obj, iid, r.reference);
+    if (hr) return hr;
+    hr = stream->vt->write(stream, &r, sizeof r, &written);
+    if (!hr && written != sizeof r) hr = 0x80030070u; // STG_E_MEDIUMFULL
+    if (hr >> 31) wxe_com_forget(r.reference);
+    return hr >> 31 ? hr : 0;
+}
+// The key of this process, or the rest of a reference that starts like one.
+static uint32_t reference_read(ClassStream *stream, Guid *key, ObjectReference *r, int *remote) {
+    *remote = 0;
+    uint32_t hr = ReadClassStm(stream, key), got = 0;
+    if (hr) return hr;
+    __builtin_memcpy(r, key, sizeof *key);
+    if (r->signature != REFERENCE_SIGNATURE || r->flags != 1) return 0;
+    const uint32_t rest = sizeof *r - sizeof *key;
+    hr = stream->vt->read(stream, (uint8_t *)r + sizeof *key, rest, &got);
+    if (hr >> 31) return hr;
+    *remote = 1;
+    return got == rest ? 0 : 0x8003001eu; // STG_E_READFAULT
+}
+
 static uint32_t marshal_write(ClassStream *stream, const Guid *iid, Object *obj,
                               unsigned context, void *reserved, unsigned flags, Guid *key) {
     if (!stream || !iid || !obj || reserved)
@@ -208,6 +245,10 @@ uint32_t WIN(CoMarshalInterface, 24)
 CoMarshalInterface(ClassStream *stream, const Guid *iid, Object *obj,
                    unsigned context, void *reserved, unsigned flags) {
     Guid key;
+    if (!stream || !iid || !obj || (reserved && context != 2)) return INVALID_ARG;
+    flags &= ~4u; // MSHLFLAGS_NOPING: a client's end is noticed without pings
+    if (context < 3) return reference_write(stream, iid, obj, flags);
+    if (context == 4) context = 3; // another context of this apartment
     return marshal_write(stream, iid, obj, context, reserved, flags, &key);
 }
 
@@ -219,9 +260,22 @@ CoUnmarshalInterface(ClassStream *stream, const Guid *iid, void **out) {
     if (!stream || !iid)
         return INVALID_ARG;
     Guid key;
-    uint32_t hr = ReadClassStm(stream, &key);
+    ObjectReference reference;
+    int remote;
+    uint32_t hr = reference_read(stream, &key, &reference, &remote);
     if (hr)
         return hr;
+    if (remote) {
+        Object *made;
+        hr = wxe_com_unpack(reference.reference, (void **)&made);
+        if (hr || equal_id(iid, &reference.iid)) {
+            *out = made;
+            return hr;
+        }
+        hr = made->vt->query(made, iid, out);
+        made->vt->release(made);
+        return hr;
+    }
     struct MarshalEntry *lease;
     Object *obj = marshal_take(&key, 0, &lease);
     if (!obj)
@@ -233,8 +287,12 @@ CoUnmarshalInterface(ClassStream *stream, const Guid *iid, void **out) {
 
 uint32_t WIN(CoReleaseMarshalData, 4) CoReleaseMarshalData(ClassStream *stream) {
     Guid key;
-    uint32_t hr = ReadClassStm(stream, &key);
-    return hr ? hr : marshal_revoke(&key);
+    ObjectReference reference;
+    int remote;
+    if (!stream) return INVALID_ARG;
+    uint32_t hr = reference_read(stream, &key, &reference, &remote);
+    if (hr) return hr;
+    return remote ? wxe_com_forget(reference.reference) : marshal_revoke(&key);
 }
 
 uint32_t WIN(CoMarshalInterThreadInterfaceInStream, 12)

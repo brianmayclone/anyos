@@ -336,8 +336,12 @@ u32 WIN(CoGetContextToken, 4) CoGetContextToken(uintptr_t *token) {
 // A stream holds the key of a table entry, see com_stream.h.
 u32 WIN(CoGetMarshalSizeMax, 24)
 CoGetMarshalSizeMax(u32 *bytes, const Guid *iid, void *object, u32 context, void *data, u32 flags) {
-    (void)context, (void)data, (void)flags;
+    (void)data, (void)flags;
     if (!bytes || !iid || !object) return 0x80070057;
+    if (context < 3) { // for another process
+        *bytes = 164;
+        return 0;
+    }
 #ifdef _M_IX86
     *bytes = 0; // PE32 has proxies for few interfaces only
     return 0x80004001;

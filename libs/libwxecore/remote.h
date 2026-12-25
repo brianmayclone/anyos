@@ -41,9 +41,10 @@ typedef struct { u32 object, count; Guid iid, class; uint16_t client[REMOTE_NAME
 typedef struct { u32 status, object, identity; uint16_t server[REMOTE_NAME]; } Reference;
 typedef struct { u32 object, status; } CallHeader; // before the NDR data; in a request, the RPC_C_IMP_LEVEL
 // An interface pointer in a message. Its token holds the object until the
-// receiver claims the reference for itself.
+// receiver claims the reference for itself. The token of a table stays and
+// serves any number of receivers until somebody releases it.
 typedef struct { Guid iid, token; u32 magic, object, identity; uint16_t server[REMOTE_NAME]; } Packed;
-enum { PACKED = 0x46455257, WXE_COM_REFERENCE = 140 };
+enum { PACKED = 0x46455257, PACKED_TABLE = 0x54455257, WXE_COM_REFERENCE = 140 };
 _Static_assert(sizeof(Packed) == WXE_COM_REFERENCE, "size of a packed reference, also in rpc.h");
 
 static const Guid remote_unknown = {{[8] = 0xc0, [15] = 0x46}};
@@ -58,9 +59,9 @@ static void endpoint_of(const Guid *id, uint16_t *out) {
     __builtin_memcpy(out, L"wxe-com:", 16);
     StringFromGUID2(id->bytes, out + 8, 39);
 }
-static void token_of(const Guid *id, uint16_t *out) {
+static void token_of(const Guid *id, int table, uint16_t *out) {
     endpoint_of(id, out);
-    __builtin_memcpy(out, L"wxe-ref:", 16);
+    __builtin_memcpy(out, table ? L"wxe-tab:" : L"wxe-ref:", 16);
 }
 static int same_name(const uint16_t *a, const uint16_t *b) {
     for (u32 i = 0; i < REMOTE_NAME; ++i) {
@@ -299,6 +300,7 @@ static void export_sweep(void) {
                 }
         leave();
         if (!id) break;
+        if (name[4] == 't') continue; // the token of a table
         const int transit = name[4] == 'r'; // not "wxe-com:"
         if (transit ? GetTickCount() - since > TRANSIT_TIME : bus(BUS_PROBE, name, NULL, NULL) == BUS_UNAVAILABLE) {
             export_drop(id, name, UINT32_MAX);
@@ -404,7 +406,7 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
     }
     if (op == OP_PASS || op == OP_CLAIM) { // the class field is the token
         uint16_t token[REMOTE_NAME] = {0};
-        token_of(&c->class, token);
+        token_of(&c->class, c->count != 0, token); // here the count says that it is a table's
         hr = GONE;
         enter();
         for (Export *e = exports; e; e = e->next) {
@@ -418,7 +420,7 @@ static u32 job_control(const Control *c, u32 op, u32 apartment, Reference *out) 
             break;
         }
         leave();
-        if (!hr && op == OP_CLAIM) export_drop(c->object, token, 1);
+        if (!hr && op == OP_CLAIM && !c->count) export_drop(c->object, token, 1);
         __builtin_memcpy(out->server, own_name, sizeof own_name);
         return hr;
     }
@@ -961,10 +963,10 @@ static u32 API factory_lock(RemoteFactory *f, int lock) {
 static const void *const factory_methods[] = {factory_query, factory_add, factory_release, factory_create, factory_lock};
 
 // ---- Interface pointers in messages
-u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) {
+static u32 pack(Object *object, const Guid *iid, int table, uint8_t *data) {
     void *unknown = NULL, *face = NULL;
     Reference ref = {0};
-    Packed p = {.iid = *iid, .magic = PACKED};
+    Packed p = {.iid = *iid, .magic = table ? PACKED_TABLE : PACKED};
     uint16_t token[REMOTE_NAME] = {0};
     u32 hr = remote_open();
     if (!hr) hr = CoCreateGuid(&p.token);
@@ -974,7 +976,7 @@ u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) {
         // A proxy: the receiver gets a reference to the object itself.
         Remote *r = unknown;
         hr = remote_query(&r->base, iid, &face);
-        Control c = {.class = p.token};
+        Control c = {.class = p.token, .count = (u32)table};
         enter();
         Facet *f = hr ? NULL : facet_find(r, iid);
         if (!f && !hr) f = r->facets; // IUnknown, through any interface
@@ -991,7 +993,7 @@ u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) {
         if (!hr) hr = remote_control(r->server, OP_PASS, &c, &ref);
         if (face) ((Object *)face)->vt->release(face);
     } else {
-        token_of(&p.token, token);
+        token_of(&p.token, table, token);
         hr = export_object(object, iid, token, remote_apartment(), &ref);
     }
     ((Object *)unknown)->vt->release(unknown);
@@ -1002,20 +1004,39 @@ u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) {
     __builtin_memcpy(data, &p, sizeof p);
     return 0;
 }
+u32 wxe_com_pack(Object *object, const Guid *iid, uint8_t *data) { return pack(object, iid, 0, data); }
+u32 wxe_com_pack_table(Object *object, const Guid *iid, uint8_t *data) { return pack(object, iid, 1, data); }
+static u32 packed_read(const uint8_t *data, Packed *p) {
+    __builtin_memcpy(p, data, sizeof *p);
+    p->server[REMOTE_NAME - 1] = 0;
+    for (u32 i = 0; i < 8; ++i)
+        if (p->server[i] != L"wxe-com:"[i]) return 0x800706f7u;
+    return p->magic == PACKED || p->magic == PACKED_TABLE ? remote_open() : 0x800706f7u;
+}
+// Gives up the reference of a message without taking the object.
+u32 wxe_com_forget(const uint8_t *data) {
+    Packed p;
+    u32 hr = packed_read(data, &p);
+    if (hr) return hr;
+    // OP_RELEASE names its client. The token is one.
+    Control c = {.object = p.object, .count = 1};
+    token_of(&p.token, p.magic == PACKED_TABLE, c.client);
+    uint8_t *reply;
+    u32 bytes;
+    hr = remote_call(p.server, &control_id, OP_RELEASE, &c, sizeof c, &reply, &bytes);
+    if (!hr) wxe_rpc_free(reply);
+    return hr;
+}
 u32 wxe_com_unpack(const uint8_t *data, void **out) {
     Packed p;
-    __builtin_memcpy(&p, data, sizeof p);
     *out = NULL;
-    p.server[REMOTE_NAME - 1] = 0;
-    for (u32 i = 0; i < 8; ++i)
-        if (p.server[i] != L"wxe-com:"[i]) return 0x800706f7u;
-    if (p.magic != PACKED) return 0x800706f7u;
-    u32 hr = remote_open();
+    u32 hr = packed_read(data, &p);
     if (hr) return hr;
+    const int table = p.magic == PACKED_TABLE;
     if (same_name(p.server, own_name)) { // an object of this process comes home
         const u32 apartment = remote_apartment();
         uint16_t token[REMOTE_NAME] = {0};
-        token_of(&p.token, token);
+        token_of(&p.token, table, token);
         enter();
         Export *e = export_pin(p.object);
         leave();
@@ -1027,12 +1048,12 @@ u32 wxe_com_unpack(const uint8_t *data, void **out) {
         }
         export_unpin(e);
         if (here) {
-            export_drop(p.object, token, 1);
+            if (!table) export_drop(p.object, token, 1);
             export_collect(apartment);
             return 0;
         }
     }
-    Control c = {.object = p.object, .class = p.token};
+    Control c = {.object = p.object, .class = p.token, .count = (u32)table};
     Reference ref;
     hr = remote_control(p.server, OP_CLAIM, &c, &ref);
     return hr ? hr : remote_import(&ref, &p.iid, out);
