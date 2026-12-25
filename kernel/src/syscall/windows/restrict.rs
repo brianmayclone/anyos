@@ -32,6 +32,9 @@ const ACTING_SHIFT: u32 = 20;
 /// 15 adds the `RULE_` bits to this process and returns all of its rules. They cannot be
 /// taken back.
 /// 16 decides whether processes that members of the job `handle` start stay outside.
+/// 18 runs this thread as the user and group `handle` with the limits `bits`. Only a
+/// process of the system account without limits can do this. 3 takes it back. 19 writes
+/// the user and group of the process to `handle`, whoever the thread runs as.
 /// 17 finds the job with the name at `bits`, or creates it if `handle` is not 0. Bit 32
 /// of the answer says that it was there.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
@@ -114,6 +117,14 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             Ok(1)
         }
         16 => if jobs::release_children(space()?, handle as u32, bits != 0) { Ok(1) } else { Err(6) },
+        18 => {
+            let who = u32::try_from(handle).map_err(|_| 87u32)?;
+            if scheduler::run_thread_as(who as u16, (who >> 16) as u16, more, acting) { Ok(1) } else { Err(1314) }
+        }
+        19 => {
+            let (uid, gid) = scheduler::current_process_identity();
+            if write_user_u32(handle, u32::from(uid) | u32::from(gid) << 16) { Ok(1) } else { Err(998) }
+        }
         17 => super::job_names::open(space()?, bits, handle != 0)
             .map(|(job, found)| u64::from(job) | u64::from(found) << 32 | VALID),
         14 => if jobs::close(space()?, handle as u32) { Ok(1) } else { Err(6) },
@@ -139,5 +150,5 @@ pub(super) fn spawn_forbidden() -> bool {
 pub(super) fn child_limits(bits: u64) -> Option<Limits> {
     let caller = scheduler::thread_limits(scheduler::current_tid())?;
     let process = caller.process.with(Restriction::from_bits(bits));
-    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member })
+    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member, home: None })
 }

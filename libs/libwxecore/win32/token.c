@@ -43,6 +43,14 @@ extern int wxe_process_owner(uintptr_t, u32 *);
 #ifndef _M_IX86
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 #endif
+// The user of this process, whoever this thread runs as.
+static int process_identity(u32 *out) {
+#ifdef _M_IX86
+    return wxe_call(0x31d, 19, (uintptr_t)out, 0, 0) == 1;
+#else
+    return WxeRestrict(19, (uintptr_t)out, 0) == 1;
+#endif
+}
 static int thread_identity(u32 *out, u32 *level, u32 *session) {
     if (wxe_rpc_thread_identity(out)) {
         *level = wxe_rpc_thread_level();
@@ -201,7 +209,7 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     *out = 0;
     u32 owner[2] = {0, own_session()}; // principal and session
     if (process == UINTPTR_MAX) {
-        if (!WxeCurrentPrincipal(owner))
+        if (!process_identity(owner))
             return error(5);
     } else if (!wxe_process_owner(process, owner)) {
         return 0;
@@ -246,7 +254,7 @@ int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_
     if ((level != 1 && level != 2) || (token.type == 2 && level > token.level))
         return error(1346);
     u32 current;
-    if (!WxeCurrentPrincipal(&current) || current != token.principal)
+    if (!WxeCurrentPrincipal(&current) || (current != token.principal && (current & 65535)))
         return error(5);
     return duplicate(&token, 8, 2, level, out);
 }
@@ -439,7 +447,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         return error(1008);
     } else if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
         // Process and effective-token pseudo-handles are query-only.
-        if (!WxeCurrentPrincipal(&token.principal))
+        if (!process_identity(&token.principal))
             return error(5);
 #ifndef _M_IX86
         token.limits = WxeRestrict(LIMITS_PROCESS, UINTPTR_MAX, 0) & ~VALID;
@@ -1750,7 +1758,7 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
     if (type != 6 || (info & ~7u)) return 50;
     u32 identity[2], caller;
     if (object == UINTPTR_MAX) {
-        if (!WxeCurrentPrincipal(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0])) return 5;
+        if (!process_identity(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0])) return 5;
     } else if (!wxe_process_owner(object, identity)) {
         return GetLastError() == 5 ? 5 : 50;
     }

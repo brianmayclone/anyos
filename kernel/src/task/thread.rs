@@ -488,6 +488,24 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    /// User and group for native checks and for all credentials of Linux.
+    pub(crate) fn set_identity(&mut self, uid: u16, gid: u16) {
+        (self.uid, self.gid) = (uid, gid);
+        (self.linux_real_uid, self.linux_saved_uid, self.linux_fs_uid) = (uid, uid, uid);
+        (self.linux_real_gid, self.linux_saved_gid, self.linux_fs_gid) = (gid, gid, gid);
+    }
+
+    /// User and group of the process, also while the thread runs as another user
+    pub(crate) fn home_identity(&self) -> (u16, u16) {
+        self.limits.home.unwrap_or((self.uid, self.gid))
+    }
+
+    pub(crate) fn go_home(&mut self) {
+        if let Some((uid, gid)) = self.limits.home.take() {
+            self.set_identity(uid, gid);
+        }
+    }
+
     /// CPU samples taken in user mode.
     pub(crate) fn user_ticks(&self) -> u64 {
         #[cfg(target_arch = "x86_64")]

@@ -1445,11 +1445,7 @@ fn load_and_run_with_args_abi_stdio(
     crate::task::scheduler::set_system_image(tid, image);
 
     // Inherit uid/gid from parent thread (processes start with same identity)
-    let (parent_uid, parent_gid) = {
-        let uid = crate::task::scheduler::current_thread_uid();
-        let gid = crate::task::scheduler::current_thread_gid();
-        (uid, gid)
-    };
+    let (parent_uid, parent_gid) = crate::task::scheduler::current_process_identity();
     crate::task::scheduler::set_thread_identity(tid, parent_uid, parent_gid);
 
     let fmt = if is_elf(&data) { "elf64" } else { "flat" };

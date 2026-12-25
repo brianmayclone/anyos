@@ -374,8 +374,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     crate::task::scheduler::set_thread_app_id(tid, name);
 
-    let uid = crate::task::scheduler::current_thread_uid();
-    let gid = crate::task::scheduler::current_thread_gid();
+    // As on Windows, a thread that runs as a caller starts programs of its
+    // own process.
+    let (uid, gid) = crate::task::scheduler::current_process_identity();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);

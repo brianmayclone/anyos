@@ -281,10 +281,38 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
     let Some(sched) = guard.as_mut() else { return false };
     let Some(caller) = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].limits.process) else { return false };
     let Some(i) = sched.find_idx(tid) else { return false };
+    if more.is_none() {
+        sched.threads[i].go_home();
+    }
     let limits = &mut sched.threads[i].limits;
     limits.current = more.map_or(limits.process, |more| caller.with(more));
     limits.acting = if more.is_some() { acting } else { 0 };
     true
+}
+
+/// Run the current thread as another user, with the limits of that user's
+/// program. This is for services of the system account that act for a caller.
+/// `set_thread_limits` with `None` ends it.
+pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(i) = sched.current_idx(get_cpu_id()) else { return false };
+    let thread = &mut sched.threads[i];
+    let home = thread.home_identity();
+    if home.0 != 0 || !thread.limits.process.is_none() {
+        return false;
+    }
+    thread.limits.home = Some(home);
+    thread.limits.current = limits;
+    thread.limits.acting = acting;
+    thread.set_identity(uid, gid);
+    true
+}
+
+/// User and group of the current process, whoever this thread runs as
+pub(crate) fn current_process_identity() -> (u16, u16) {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| s.threads[i].home_identity())).unwrap_or((0, 0))
 }
 
 /// For a new process that has not started yet
@@ -426,14 +454,7 @@ pub fn set_thread_identity(tid: u32, uid: u16, gid: u16) {
         None => return,
     };
     if let Some(thread) = sched.thread_by_tid_mut(tid) {
-        thread.uid = uid;
-        thread.gid = gid;
-        thread.linux_real_uid = uid;
-        thread.linux_saved_uid = uid;
-        thread.linux_fs_uid = uid;
-        thread.linux_real_gid = gid;
-        thread.linux_saved_gid = gid;
-        thread.linux_fs_gid = gid;
+        thread.set_identity(uid, gid);
     }
 }
 

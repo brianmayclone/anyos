@@ -304,9 +304,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         let Some(status) = result else {
             return Err(NOT_ACTIVE);
         };
-        if !scheduler::current_thread_is_root() {
-            return Err(DENIED);
-        }
+        // Every account may ask whether a service of the machine runs.
         return send_status(b, status, 9);
     }
     // Existing WXE machine-hive permissions are an upper bound, even for

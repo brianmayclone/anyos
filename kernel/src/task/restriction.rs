@@ -127,13 +127,15 @@ pub struct Limits {
     pub job: u32,
     /// Innermost job of its process, see `jobs`
     pub member: u32,
+    /// User and group of its process while it runs as another user
+    pub home: Option<(u16, u16)>,
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0 };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None };
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None }
     }
 }
 

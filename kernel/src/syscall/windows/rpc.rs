@@ -3,7 +3,7 @@
 use super::{current_process_pd, read_wxe_string, security, Spinlock};
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::restriction::Restriction;
-use crate::task::scheduler::{current_thread_credentials, current_thread_uid};
+use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, run_thread_as};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -18,6 +18,9 @@ const PORT_CONNECT: u32 = 1;
 /// Endpoints of the COM runtime. Programs cannot reserve names of this form,
 /// and their own listeners neither see nor stop the calls that arrive here.
 const COM_PREFIX: &str = "wxe-com:";
+const SYSTEM: u16 = 0;
+/// SecurityImpersonation
+const IMPERSONATION: u8 = 2;
 
 struct Endpoint {
     name: String,
@@ -68,6 +71,8 @@ struct Call {
     client: u64,
     server: u64,
     com: bool,
+    /// Limits of the calling thread
+    limits: Restriction,
     phase: Phase,
 }
 
@@ -141,8 +146,23 @@ fn endpoint_name(ptr: u64) -> Result<String, u32> {
     Ok(name)
 }
 
-fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
-    let name = endpoint_name(endpoint)?;
+/// The endpoint a caller means: one of its own account, or else one of a
+/// service of the machine that has an access list. COM classes stay apart.
+fn endpoint<'a>(all: &'a [Endpoint], name: &str, uid: u16) -> Result<&'a Endpoint, u32> {
+    let named = |e: &&Endpoint| e.name == name;
+    all.iter()
+        .filter(named)
+        .find(|e| e.uid == uid)
+        .or_else(|| {
+            all.iter()
+                .filter(named)
+                .find(|e| e.uid == SYSTEM && !e.com && e.policy.explicit())
+        })
+        .ok_or(UNAVAILABLE)
+}
+
+fn send(pd: u64, port: u64, header: u64, input: u64) -> Result<(), u32> {
+    let name = endpoint_name(port)?;
     let uid = current_thread_uid();
     let (_, gid, limits) = current_thread_credentials();
     let process = crate::task::scheduler::thread_limits(crate::task::scheduler::current_tid());
@@ -156,12 +176,8 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
     packet.set(28, 6); // RPC_C_AUTHN_LEVEL_PKT_PRIVACY
     let bytes = packet.payload(input)?;
     let mut bus = RPC.lock();
-    let ep = bus
-        .endpoints
-        .iter()
-        .find(|e| e.uid == uid && e.name == name)
-        .ok_or(UNAVAILABLE)?;
-    if !ep.policy.permits(uid, gid, limits, PORT_CONNECT) {
+    let ep = endpoint(&bus.endpoints, &name, uid)?;
+    if !ep.policy.admits(ep.uid, uid, gid, limits, PORT_CONNECT) {
         return Err(DENIED);
     }
     if !ep.listening {
@@ -189,6 +205,7 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
         client: pd,
         server,
         com,
+        limits,
         phase: Phase::Queued,
     });
     drop(bus);
@@ -317,12 +334,8 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             let uid = current_thread_uid();
             let (_, gid, limits) = current_thread_credentials();
             let bus = RPC.lock();
-            let ep = bus
-                .endpoints
-                .iter()
-                .find(|e| e.name == name && e.uid == uid)
-                .ok_or(UNAVAILABLE)?;
-            if !ep.policy.permits(uid, gid, limits, PORT_CONNECT) {
+            let ep = endpoint(&bus.endpoints, &name, uid)?;
+            if !ep.policy.admits(ep.uid, uid, gid, limits, PORT_CONNECT) {
                 return Err(DENIED);
             }
             if !ep.listening {
@@ -370,10 +383,29 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 .find(|i| i.server == pd && i.slot == a as u32)
                 .ok_or(DENIED)?;
             let principal = call.packet.word(44);
-            if !interface
-                .policy
-                .permits(principal as u16, (principal >> 16) as u16, Restriction::NONE, PORT_CONNECT)
+            let (uid, gid) = (principal as u16, (principal >> 16) as u16);
+            // Without a list of its own, an interface is open to everyone
+            // whom the endpoint let in.
+            let server = current_process_identity().0;
+            if (server == uid || interface.policy.explicit())
+                && !interface.policy.admits(server, uid, gid, call.limits, PORT_CONNECT)
             {
+                return Err(DENIED);
+            }
+        }
+        // Run this thread as the caller of a request in progress, with the
+        // rights that the calling thread had.
+        13 => {
+            let (principal, limits) = {
+                let bus = RPC.lock();
+                let call = bus
+                    .calls
+                    .iter()
+                    .find(|c| c.server == pd && c.phase == Phase::Running && u64::from(c.packet.word(40)) == a)
+                    .ok_or(FAILED)?;
+                (call.packet.word(44), call.limits)
+            };
+            if !run_thread_as(principal as u16, (principal >> 16) as u16, limits, IMPERSONATION) {
                 return Err(DENIED);
             }
         }

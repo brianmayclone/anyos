@@ -496,6 +496,28 @@ checks the caller identity recorded when the message was sent. The
 PE32 and PE32+ tests verify that a denied request never enters the
 callback. They also exercise slot reuse and default registration.
 
+#### Services and ordinary accounts
+
+Endpoints belong to the account that opened them. A program reaches those of its
+own account, and otherwise those of the system account whose access list grants
+it. An endpoint of the system without a list does not exist for others, a list
+that leaves the caller out answers with 5. COM endpoints always stay within an
+account.
+
+`RpcImpersonateClient` in such a service runs the thread with the user, group and
+limits of the caller until `RpcRevertToSelf`, and the kernel checks files, the
+registry and services accordingly. Only the system account can do that. The
+process, new threads, child processes and its COM classes keep their own account.
+`ImpersonateLoggedOnUser` and `SetThreadToken` work the same way. The token of a
+caller can be queried and used, but it does not start a program as that user.
+
+Click-to-Run depends on this: at the first start of an Office program by a new
+account it asks the service to publish the package for that account.
+
+To test, build `tests/compat/build-pe-rpc-account.sh acct64.exe`, start
+`wxe run acct64.exe serve &` as root, change to another account with `su` and run
+`wxe run acct64.exe`. Exit code 0 means that all checks passed.
+
 The [NDR32 interpreter](https://github.com/brianmayclone/anyos/issues/238)
 supports explicit primitive bindings and a subset of Oi2 procedure
 descriptors. The server uses its own compiled procedure and type tables.

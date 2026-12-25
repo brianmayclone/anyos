@@ -306,8 +306,9 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.capabilities,
             thread.app_id,
             thread.system_image,
-            thread.uid,
-            thread.gid,
+            // A thread that runs as a caller does not pass that on.
+            thread.home_identity().0,
+            thread.home_identity().1,
             thread.pcid,
             thread.mmap_next,
             fd_table,

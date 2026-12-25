@@ -201,15 +201,23 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
     return duplicate(&token, access, type, type == 2 ? level : 0, out);
 }
 
-// anyOS has no per-thread user. A thread can therefore only take the
-// identity its process already has. Another user fails instead of running
-// with the wrong rights, as Windows does without the impersonate privilege.
+// A thread takes the identity its process has. A service of the system
+// account can also act as another user, and the kernel then checks that
+// user's rights. Any other program fails, as on Windows without the
+// impersonate privilege.
 static int impersonate(const Token *token, u32 level) {
-    u32 current;
-    if (!WxeCurrentPrincipal(&current) || current != token->principal)
+    u32 own;
+    if (!process_identity(&own))
         return error(5);
-#ifndef _M_IX86
-    if (!WxeRestrict(RUN_THREAD, 0, token->limits)) return 0;
+#ifdef _M_IX86
+    if (own != token->principal) return error(5);
+#else
+    if (own != token->principal) {
+        if (!WxeRestrict(RUN_AS_USER, token->principal, token->limits | (uint64_t)level << ACTING_SHIFT))
+            return error(5);
+    } else if (!WxeRestrict(RUN_AS_PROCESS, 0, 0) || !WxeRestrict(RUN_THREAD, 0, token->limits)) {
+        return 0;
+    }
 #endif
     *thread_level() = level | token->session << SESSION_SHIFT;
     return 1;

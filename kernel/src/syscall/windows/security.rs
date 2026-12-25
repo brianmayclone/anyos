@@ -547,6 +547,22 @@ impl Policy {
         self.check(uid, gid, limits, true, false, remaining)
     }
 
+    /// Whether an endpoint of the account `server` is open to the caller. One
+    /// account does not see the endpoints of another. The exception are those
+    /// of the system account with an access list that grants it to the caller:
+    /// this is how a service of the machine serves its users.
+    pub(super) fn admits(&self, server: u16, uid: u16, gid: u16, limits: Restriction, right: u32) -> bool {
+        if server == uid {
+            return self.permits(uid, gid, limits, right);
+        }
+        server == 0 && self.explicit() && self.check(uid, gid, limits, false, false, right)
+    }
+
+    /// Whether there is an access list and not only the default.
+    pub(super) fn explicit(&self) -> bool {
+        self.rules.is_some()
+    }
+
     // A synchronized object uses the caller's own desktop token. RPC ports
     // and services have separate principals, never infer them from this token.
     pub(super) fn permits_sync(&self, uid: u16, gid: u16, limits: Restriction, logged_in: bool, remaining: u32) -> bool {

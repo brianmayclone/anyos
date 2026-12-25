@@ -12,6 +12,7 @@ DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, ch
                                                  const char *, int *);
 DISPATCH_IMPORT u32 __stdcall CoCreateGuid(void *);
 int __stdcall StringFromGUID2(const uint8_t *, u16 *, int);
+enum { RUN_AS_PROCESS = 3 }; // kernel/src/syscall/windows/restrict.rs
 #ifdef _M_IX86
 extern void *malloc(size_t);
 extern void free(void *);
@@ -20,6 +21,7 @@ void wxe_rpc_free(void *p) { free(p); }
 static u32 WxeLocalUserName(char *out, u32 cap) { return wxe_call(0x2ab, U(out), cap, 0, 0); }
 static u32 WxeCurrentPrincipal(u32 *out) { return wxe_call(0x2aa, U(out), 0, 0, 0); }
 static u32 WxeRpc(u32 op, Handle a, Handle b, Handle c) { return wxe_call(0x2c1, op, a, b, c); }
+static void run_as_process(void) { wxe_call(0x31d, RUN_AS_PROCESS, 0, 0, 0); }
 #else
 DISPATCH_IMPORT Handle GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(Handle, u32, size_t);
@@ -27,6 +29,8 @@ DISPATCH_IMPORT int HeapFree(Handle, u32, void *);
 DISPATCH_IMPORT u32 WxeCurrentPrincipal(u32 *);
 DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT u32 WxeRpc(u32, Handle, Handle, Handle);
+DISPATCH_IMPORT uint64_t WxeRestrict(u32, Handle, uint64_t);
+static void run_as_process(void) { WxeRestrict(RUN_AS_PROCESS, 0, 0); }
 void *wxe_rpc_alloc(u32 n) { return HeapAlloc(GetProcessHeap(), 0, n); }
 void wxe_rpc_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 #endif
@@ -38,7 +42,7 @@ enum {
     NO_INTERFACE = 1717, NO_ENDPOINT = 1719, BUSY = 1723, FAILED = 1726, BAD_SYNTAX = 1730,
     BAD_AUTH = 1747, UNSUPPORTED = 1764, BAD_STUB_DATA = 1783,
     RESERVE = 1, LISTEN = 2, PROBE = 3, SEND = 4, RECEIVE = 5, REPLY = 6, CANCEL = 7,
-    SET_INTERFACE = 8, CHECK_INTERFACE = 9,
+    SET_INTERFACE = 8, CHECK_INTERFACE = 9, IMPERSONATE = 13,
     NEGOTIATE = 9, WINNT = 10, GSS_KERBEROS = 16, PRIVACY = 6,
     MAX_NAME = 128, MAX_BINDINGS = 64, MAX_INTERFACES = 32, MAX_WORKERS = 4, CALL_TIMEOUT = 12
 };
@@ -339,12 +343,14 @@ static const u16 *skip(const u16 *text, const u16 *part) {
         ++text, ++part;
     return *part ? NULL : text;
 }
+// Whether `principal` names an account whose servers this caller can reach: its
+// own one, or the system account with the services of the machine.
 static int local_server(const u16 *principal) {
     u32 identity;
     if (!WxeCurrentPrincipal(&identity))
         return 0;
     const u32 ids[2][4] = {{0x201, 22u << 24, 1, identity & 65535}, {0x101, 5u << 24, 18, 0}};
-    for (unsigned i = 0; i < (identity & 65535 ? 1u : 2u); ++i) {
+    for (unsigned i = 0; i < 2; ++i) {
         u16 name[257], domain[257];
         u32 n = 257, m = 257, use;
         if (!LookupAccountSidW(NULL, ids[i], name, &n, domain, &m, &use))
@@ -446,9 +452,11 @@ typedef struct {
     RPC_MESSAGE *message;
     void *input, *result;
     u32 capacity, fault, thread, service, principal;
-    int impersonating;
+    u32 id;
+    int impersonating; // 1: it is our own user, FOREIGN: the kernel runs us as the caller
     u16 name[257];
 } Call;
+enum { FOREIGN = 2 };
 // A handler may synchronously enter a second local endpoint. Each worker
 // owns its reply and impersonation state for the lifetime of the dispatch.
 static Call workers[MAX_WORKERS];
@@ -575,11 +583,18 @@ u32 WIN(I_RpcFreeBuffer, 4) I_RpcFreeBuffer(RPC_MESSAGE *m) {
     return 0;
 }
 // ncalrpc supplies the effective uid and gid in the kernel-owned packet,
-// never in NDR data. WXE can expose only a matching local identity.
-// Different credentials would require a kernel-level identity change.
+// never in NDR data. A caller of another user reaches only the services of
+// the system. The kernel then runs this thread with the caller's rights.
 static int matching_principal(const Call *current) {
     u32 local;
     return current->service == WINNT && WxeCurrentPrincipal(&local) && local == current->principal;
+}
+static int become_caller(const Call *current) {
+    return current->service == WINNT && !WxeRpc(IMPERSONATE, current->id, 0, 0);
+}
+static void stop_impersonating(Call *current) {
+    if (current->impersonating == FOREIGN) run_as_process();
+    current->impersonating = 0;
 }
 int wxe_com_call_identity(u32 *out); // in remote.h, for calls of COM objects
 void wxe_com_call_revert(void);
@@ -593,12 +608,16 @@ int wxe_rpc_thread_identity(u32 *out) {
     return 1;
 }
 u32 wxe_com_call_level(void);
-// The level of the caller's token. Callers of plain RPC are only identified.
-u32 wxe_rpc_thread_level(void) { return active_binding(0) ? 1 : wxe_com_call_level(); }
+// The level of the caller's token. Callers of the own user are only identified.
+u32 wxe_rpc_thread_level(void) {
+    const Call *current = active_binding(0);
+    if (!current) return wxe_com_call_level();
+    return current->impersonating == FOREIGN ? 2 : 1;
+}
 void wxe_rpc_revert(void) {
     Call *current = active_binding(0);
     if (current)
-        current->impersonating = 0;
+        stop_impersonating(current);
     else
         wxe_com_call_revert();
 }
@@ -612,10 +631,13 @@ u32 WIN(RpcBindingInqAuthClientW, 24)
     if (!current->service)
         return 1746; // RPC_S_BINDING_HAS_NO_AUTH
     if (privs) {
-        if (!matching_principal(current))
+        // The kernel only tells the name of the user a thread runs as.
+        const int foreign = !matching_principal(current);
+        if (foreign && !become_caller(current))
             return DENIED;
         char local[257];
         u32 n = WxeLocalUserName(local, 256);
+        if (foreign) run_as_process();
         if (!n || n > 256)
             return 1332;
         local[n] = 0;
@@ -632,9 +654,14 @@ u32 WIN(RpcImpersonateClient, 4) RpcImpersonateClient(Handle id) {
     Call *current = active_binding(id);
     if (!current)
         return id ? BAD_HANDLE : 1725;
-    if (!matching_principal(current))
+    if (current->impersonating)
+        return 0;
+    if (matching_principal(current))
+        current->impersonating = 1;
+    else if (become_caller(current))
+        current->impersonating = FOREIGN;
+    else
         return DENIED;
-    current->impersonating = 1;
     return 0;
 }
 u32 WIN(RpcRevertToSelf, 0) RpcRevertToSelf(void) {
@@ -689,6 +716,7 @@ static u32 deliver(WxePacket *p, Call *current) {
     current->message = &m;
     current->service = p->service;
     current->principal = p->principal;
+    current->id = p->id;
     current->impersonating = 0;
     current->fault = current->capacity = 0;
     current->result = NULL;
@@ -713,7 +741,7 @@ static u32 deliver(WxePacket *p, Call *current) {
             (m.Buffer != current->result || m.BufferLength > current->capacity))
             error = BAD_STUB_DATA;
     }
-    current->impersonating = 0;
+    stop_impersonating(current);
     current->name[0] = 0;
     __atomic_store_n(&current->thread, 0, __ATOMIC_RELEASE);
     current->message = NULL;

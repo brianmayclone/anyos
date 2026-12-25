@@ -5,7 +5,7 @@
 DISPATCH_IMPORT uint64_t WxeRestrict(u32 op, uintptr_t handle, uint64_t bits);
 DISPATCH_IMPORT u32 GetLastError(void);
 enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD,
-       LIMITS_FIRST_THREAD = 8 };
+       LIMITS_FIRST_THREAD = 8, RUN_AS_USER = 18 };
 enum { ACTING_SHIFT = 20 }; // impersonation level
 enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32 };
 static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;

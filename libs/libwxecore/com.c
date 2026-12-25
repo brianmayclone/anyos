@@ -8,12 +8,15 @@
 #define API __stdcall
 uint32_t API GetCurrentThreadId(void);
 static int principal(uint32_t *value) { return wxe_call(0x2aa, U(value), 0, 0, 0) == 1; }
+static int process_owner(uint32_t *value) { return wxe_call(0x31d, 19, U(value), 0, 0) == 1; }
 #else
 #define API
 #define WIN(name, bytes) __declspec(dllexport)
 __declspec(dllimport) uint32_t GetCurrentThreadId(void);
 __declspec(dllimport) uint32_t WxeCurrentPrincipal(uint32_t *);
 static int principal(uint32_t *value) { return WxeCurrentPrincipal(value) == 1; }
+__declspec(dllimport) uint64_t WxeRestrict(uint32_t, uintptr_t, uint64_t);
+static int process_owner(uint32_t *value) { return WxeRestrict(19, (uintptr_t)value, 0) == 1; }
 #endif
 #ifdef _M_IX86
 uintptr_t API LoadLibraryW(const uint16_t *);
@@ -108,7 +111,7 @@ CoInitializeSecurity(void *descriptor, int32_t count, Service *services, void *r
         return NO_PACKAGES;
     }
     uint32_t owner, access = 0;
-    if (!principal(&owner))
+    if (!process_owner(&owner))
         return DENIED;
     if (descriptor) {
         access = wxe_com_access(descriptor, owner);
@@ -311,14 +314,16 @@ static const void *const options_methods[] = {
     options_query, options_add, options_release, options_set, options_get
 };
 
-// Each STA has a separate thread. All MTA threads share apartment zero.
+// Each STA has a separate thread. All MTA threads share apartment zero. They
+// and the classes belong to the process: a service uses COM while one of its
+// threads runs as a client.
 static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     int type, qualifier;
     uint32_t hr = CoGetApartmentType(&type, &qualifier);
     if (hr)
         return hr;
     *apt = type == 1 ? 0 : GetCurrentThreadId();
-    if ((type != 1 && !*apt) || !principal(owner))
+    if ((type != 1 && !*apt) || !process_owner(owner))
         return DENIED;
     enter();
     if (policy.authentication && policy.owner != *owner)
