@@ -11,15 +11,15 @@ import tempfile
 
 STEPS = r"""
 wait 28
-click 713 570
+click 713 594
 wait 1.2
-click 713 570
+click 713 594
 wait 1.2
-click 713 570
+click 713 594
 wait 1.2
-click 713 570
+click 713 594
 wait 1.2
-click 583 570
+click 583 594
 wait 3
 key ctrl-n
 wait 6
