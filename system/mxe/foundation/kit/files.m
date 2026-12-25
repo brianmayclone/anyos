@@ -50,7 +50,12 @@ NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory d, NSSearchPa
     {NSAllApplicationsDirectory, "Applications", "/Applications", "/System/Applications"}, {NSAllLibrariesDirectory, "Library", "/Library", "/System/Library"}, {NSTrashDirectory, ".Trash", NULL, NULL}};
   NSMutableArray *a = [NSMutableArray array];
   for (size_t i = 0; i < sizeof list / sizeof *list; i++) if (list[i].d == d) {
-    if (list[i].user && m & NSUserDomainMask) [a addObject:[expand ? NSHomeDirectory() : @"~" stringByAppendingPathComponent:[NSString stringWithUTF8String:list[i].user]]];
+    if (list[i].user && m & NSUserDomainMask) {
+      NSString *p = [expand ? NSHomeDirectory() : @"~" stringByAppendingPathComponent:[NSString stringWithUTF8String:list[i].user]];
+      // Every home of a Mac has these. Programs save there without looking.
+      if (expand && (d == NSDesktopDirectory || d == NSDocumentDirectory || d == NSDownloadsDirectory || d == NSMoviesDirectory || d == NSMusicDirectory || d == NSPicturesDirectory)) mkdir(PATH(p), 0700);
+      [a addObject:p];
+    }
     if (list[i].local && m & NSLocalDomainMask) [a addObject:[NSString stringWithUTF8String:list[i].local]];
     if (list[i].system && m & NSSystemDomainMask) [a addObject:[NSString stringWithUTF8String:list[i].system]];
   }

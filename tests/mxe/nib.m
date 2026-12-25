@@ -112,6 +112,7 @@ static int look(NSData *f) { @autoreleasepool {
   NSStepper *s = v[5]; CHECK(s.doubleValue == 4 && s.minValue == 1 && s.maxValue == 9 && s.increment == 2);
   NSSegmentedControl *g = v[6]; CHECK(g.segmentCount == 2 && g.selectedSegment == 1); CHECK([[g labelForSegment:0] isEqual:@"A"]);
   NSTabView *t = v[7]; CHECK(t.tabViewItems.count == 2); CHECK([t.selectedTabViewItem.label isEqual:@"Two"]); [t selectTabViewItemAtIndex:0]; CHECK([t.selectedTabViewItem.label isEqual:@"One"]); CHECK(t.tabViewItems[0].view.superview == t && !t.tabViewItems[1].view.superview);
+  NSView *was = t.tabViewItems[0].view, *late = [[NSView alloc] initWithFrame:NSZeroRect]; t.tabViewItems[0].view = late; CHECK(late.superview == t && !was.superview && late.frame.size.width == t.contentRect.size.width && t.tabViewItems[1].tabView == t);
   CHECK([v[8] isKindOfClass:[Panel class]] && v[8] == c.panel); CHECK(c.panel.autoresizingMask == (NSViewWidthSizable | NSViewHeightSizable)); CHECK([v[9] isKindOfClass:[NSView class]]);
 
   // A window controller loads its file when the window is needed.
