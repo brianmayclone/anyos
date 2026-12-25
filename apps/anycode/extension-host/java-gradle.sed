@@ -12,6 +12,9 @@ N
 d
 }
 /^BUILD FAILED/d
+# The SDK of Android tells how it was found.
+/^[^A-Za-z]*Loading local repository\.\.\./d
+/^Info: \(Parsing legacy package\|Exception while marshalling\|SDK Manager found\)/d
 /^[=-]\{20,\}$/d
 /^[0-9]*: Task failed with an exception\.$/d
 /^[0-9]* tests\{0,1\} completed, /d

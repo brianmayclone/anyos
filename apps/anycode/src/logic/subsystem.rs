@@ -351,7 +351,16 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         }
         ProjectType::Go => Some("Go is missing. Choose Build > Install Tools."),
         ProjectType::Java if java::builder_of(root) == &java::GRADLE && gradle::is_android(root) => {
-            Some("Projects for Android cannot be built here yet.")
+            if !ALL[workloads::ANDROID].installed() {
+                return Some("The Android tools are missing. Choose Build > Install Tools.");
+            }
+            for (category, label, name) in [(Build, "Build", "build"), (Test, "Test", "test"), (Build, "Package", "package"), (Build, "Clean", "clean")] {
+                if let Some(mut found) = task(category, label, java::TOOL, &format!("android {name}")) {
+                    found.display_label = format!("LXE · gradle {name}");
+                    tasks.push(found);
+                }
+            }
+            None
         }
         ProjectType::Java if java::installed() && java::builder_of(root) == &java::GRADLE && !gradle::installed() => {
             Some("Gradle is missing. Choose Build > Install Tools.")

@@ -220,6 +220,13 @@ pub const ALL: &[Workload] = &[
         packages: &[],
         toolchains: &["java", "gradle", "node"],
     },
+    Workload {
+        title: "Android Apps",
+        detail: "SDK of Google for Android devices, with its own license",
+        icon: "device-mobile",
+        packages: &[],
+        toolchains: &["java", "gradle", "node", super::android::TOOLCHAIN],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -232,6 +239,7 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, JAVA, JAVA_GRADLE, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
+    Scenario { title: "Mobile Devices", members: &[ANDROID] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -267,6 +275,8 @@ pub const GO: usize = 14;
 pub const JAVA: usize = 15;
 /// Index of the tools for Java projects that Gradle builds.
 pub const JAVA_GRADLE: usize = 16;
+/// Index of the tools for Android apps.
+pub const ANDROID: usize = 17;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -281,6 +291,7 @@ fn toolchain(name: &str) -> bool {
         "go" => super::go::installed(),
         "java" => super::java::installed(),
         "gradle" => super::gradle::installed(),
+        super::android::TOOLCHAIN => super::android::installed(),
         // Extensions, the debugger and projects share it.
         _ => super::subsystem::node(),
     }
@@ -299,6 +310,8 @@ pub struct Needs {
     pub setup: bool,
     pub packages: Vec<&'static str>,
     pub toolchains: Vec<&'static str>,
+    /// The user has accepted the license of the tools that have one.
+    pub agreed: bool,
 }
 
 pub fn needs(chosen: &[usize]) -> Needs {
@@ -329,6 +342,11 @@ impl Needs {
         self.packages.is_empty() && self.toolchains.is_empty()
     }
 
+    /// Whether something has a license that nobody has accepted yet.
+    pub fn asks_for_license(&self) -> bool {
+        !self.agreed && self.toolchains.contains(&super::android::TOOLCHAIN)
+    }
+
     pub fn commands(&self, verb: &str) -> Vec<String> {
         let mut out = Vec::new();
         if self.setup && verb == "install" {
@@ -347,7 +365,10 @@ impl Needs {
             }
             out.push(command);
         }
-        out.extend(self.toolchains.iter().map(|name| format!("lxe --progress toolchain {verb} {name}")));
+        out.extend(self.toolchains.iter().map(|name| {
+            let accepted = verb == "install" && self.agreed && *name == super::android::TOOLCHAIN;
+            format!("lxe --progress toolchain {verb} {name}{}", if accepted { " --accept-license" } else { "" })
+        }));
         debug_assert!(out.iter().all(|c| c.len() <= MAX_ARGS));
         out
     }
@@ -477,6 +498,19 @@ mod tests {
         assert_eq!(ALL[JAVA].title, "Java");
         assert_eq!(ALL[JAVA_GRADLE].title, "Java with Gradle");
         assert_eq!(ALL[LEARNING].title, "Machine Learning");
+        assert_eq!(ALL[ANDROID].title, "Android Apps");
+    }
+
+    #[test]
+    fn license_is_only_accepted_by_the_user() {
+        let mut needs = collect(&[ANDROID], |_| true, |name| name != "android");
+        assert!(needs.asks_for_license());
+        assert_eq!(needs.commands("install"), ["lxe --progress toolchain install android"]);
+        needs.agreed = true;
+        assert!(!needs.asks_for_license());
+        assert_eq!(needs.commands("install"), ["lxe --progress toolchain install android --accept-license"]);
+        assert_eq!(needs.commands("plan"), ["lxe --progress toolchain plan android"]);
+        assert!(!collect(&[JAVA_GRADLE], |_| true, |_| false).asks_for_license());
     }
 
     #[test]

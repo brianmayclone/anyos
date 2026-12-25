@@ -104,6 +104,15 @@ Public License. Set `JAVA_HOME=/opt/java/jdk` and add `/opt/java/jdk/bin` and
 with a pinned version and hash, under Apache 2.0. It needs the Java above and
 runs as `/opt/gradle/bin/gradle`.
 
+`lxe toolchain install android` installs in `/opt/android` two packages of
+Google's Android SDK: the platform for API level 34 and the build tools
+36.0.0. The SDK is not free software and not part of anyOS. The command only
+names its [license](https://developer.android.com/studio/terms) and stops. Read
+it, and if you agree, add `--accept-license`. The license allows the SDK for
+apps for compatible Android devices. Google publishes SHA-1 values; the pinned
+SHA-256 values were taken from files that matched them. Set
+`ANDROID_HOME=/opt/android` to use the SDK in a shell.
+
 ## Inspect a local Snap
 
 Run `lxe snap info /Users/Default/Downloads/example.snap` with an anyOS

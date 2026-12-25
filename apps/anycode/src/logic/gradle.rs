@@ -15,14 +15,20 @@ pub fn installed() -> bool {
 }
 
 /// What the language server is told about Gradle. It would load another one.
-pub fn options(allowed: bool) -> Value {
+pub fn options(allowed: bool, android: bool) -> Value {
+    // Its server would stay for hours.
+    let mut arguments = String::from("-Dorg.gradle.daemon.idletimeout=180000");
+    if android {
+        // The language server asks the plugin for Android in the old way, which
+        // version 9 only offers on request.
+        arguments.push_str(" -Pandroid.newDsl=false -Pandroid.builder.sdkDownload=false");
+    }
     lsp::object(&[
         ("enabled", Value::Bool(allowed)),
         ("wrapper", lsp::object(&[("enabled", Value::Bool(false))])),
         ("home", ROOT.into()),
         ("java", lsp::object(&[("home", format!("{}/jdk", super::java::ROOT).as_str().into())])),
-        // Its server would stay for hours.
-        ("arguments", "-Dorg.gradle.daemon.idletimeout=180000".into()),
+        ("arguments", arguments.as_str().into()),
     ])
 }
 

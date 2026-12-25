@@ -7066,5 +7066,16 @@
   "Night": "Nacht",
   "Twilight": "Dämmerung",
   "Village": "Dorf",
-  "Waves": "Wellen"
+  "Waves": "Wellen",
+  "License of the Android SDK": "Lizenz des Android-SDK",
+  "The Android SDK comes from Google and has its own license. Please read it.": "Das Android-SDK stammt von Google und hat eine eigene Lizenz. Bitte lies sie.",
+  "Loading the license...": "Lizenz wird geladen …",
+  "I have read the license and agree to it": "Ich habe die Lizenz gelesen und stimme ihr zu",
+  "The license could not be loaded, so nothing can be installed. Please check the network connection.": "Die Lizenz ließ sich nicht laden, daher wird nichts installiert. Bitte prüfe die Netzwerkverbindung.",
+  "Mobile Devices": "Mobilgeräte",
+  "Android Apps": "Android-Apps",
+  "SDK of Google for Android devices, with its own license": "SDK von Google für Android-Geräte, mit eigener Lizenz",
+  "Start with an app in Java for Android devices and a test for it.": "Beginne mit einer App in Java für Android-Geräte und einem Test dafür.",
+  "The Android tools are missing. Choose Build > Install Tools.": "Die Android-Werkzeuge fehlen. Bauen > Werkzeuge installieren wählen.",
+  "Tests of Android apps can only be run so far, without debugger and coverage.": "Tests von Android-Apps lassen sich bisher nur ausführen, ohne Debugger und Testabdeckung."
 }

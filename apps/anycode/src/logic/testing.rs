@@ -242,6 +242,10 @@ pub fn run(chosen: Vec<Place>, how: How) {
     if commands::offer_missing_tools() {
         return;
     }
+    let android = java(project) && super::gradle::is_android(&project.root);
+    if android && how != How::Run {
+        return status(t("Tests of Android apps can only be run so far, without debugger and coverage."));
+    }
     if how == How::Coverage && !can_cover() {
         return;
     }
@@ -436,7 +440,9 @@ fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bo
             arguments = format!("{task} {option}");
         }
     }
-    let Some(mut task) = subsystem::linux_task(project, TaskCategory::Test, super::java::TOOL, &arguments) else { return };
+    let start = if super::gradle::is_android(&project.root) { "android " } else { "" };
+    let command = format!("{start}{arguments}");
+    let Some(mut task) = subsystem::linux_task(project, TaskCategory::Test, super::java::TOOL, &command) else { return };
     task.display_label = format!("LXE · {} {}", super::java::builder_of(&project.root).command, arguments.replacen("cover", "test", 1));
     steps.push(Step::Follow(task));
     steps.push(Step::Results);

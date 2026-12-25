@@ -17,6 +17,15 @@ classpath=$output/anycode-classpath
 stamp=$output/anycode-built
 task=$1
 shift
+# Projects for Android have other names for the same steps.
+android=
+if [ "$task" = android ]; then
+    android=1
+    task=$1
+    shift
+fi
+# The language server looks for it, too.
+export ANDROID_HOME=/opt/android
 # Maven explains every mistake twice and adds advice about itself.
 quiet='/Failed to execute goal.*\(Compilation failure\|There are test failures\)/,$d
 /^\[ERROR\] *$/d
@@ -84,6 +93,36 @@ choices() {
     done
     IFS=$old
 }
+if [ -n "$android" ]; then
+    # The SDK is shared by all users, so Gradle cannot add to it.
+    options="$options -Pandroid.builder.sdkDownload=false"
+    # Tells where the app is.
+    apps() {
+        find . -path "*/build/outputs/apk/$1/*.apk" | sed 's/^\.\///'
+    }
+    case "$task" in
+    build)
+        gradle assembleDebug && apps debug
+        exit
+        ;;
+    package)
+        gradle assembleRelease && apps release
+        exit
+        ;;
+    clean)
+        gradle clean
+        exit
+        ;;
+    test)
+        choices "$1"
+        find . -path '*/build/anycode-tests/TEST-*.xml' -delete
+        gradle testDebugUnitTest --continue $chosen
+        exit
+        ;;
+    esac
+    echo "java-tool.sh: unknown task $task for Android" >&2
+    exit 2
+fi
 if [ $builder = gradle ]; then
     case "$task" in
     package)

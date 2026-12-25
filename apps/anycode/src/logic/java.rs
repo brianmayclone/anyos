@@ -79,7 +79,11 @@ pub fn title(root: &str) -> Option<String> {
 
 /// The group of tools that this project needs.
 pub fn tools(root: &str) -> usize {
-    if builder_of(root) == &GRADLE { super::workloads::JAVA_GRADLE } else { super::workloads::JAVA }
+    match builder_of(root) == &GRADLE {
+        true if gradle::is_android(root) => super::workloads::ANDROID,
+        true => super::workloads::JAVA_GRADLE,
+        false => super::workloads::JAVA,
+    }
 }
 
 pub fn installed() -> bool {
@@ -94,10 +98,11 @@ pub fn server(script: &str, allowed: bool) -> String {
 }
 
 /// What the language server is told at the start.
-pub fn options(allowed: bool) -> Value {
+pub fn options(allowed: bool, android: bool) -> Value {
     let enabled = |yes: bool| lsp::object(&[("enabled", Value::Bool(yes))]);
     let java = lsp::object(&[
-        ("import", lsp::object(&[("maven", enabled(allowed)), ("gradle", gradle::options(allowed))])),
+        ("import", lsp::object(&[("maven", enabled(allowed)), ("gradle", gradle::options(allowed, android))])),
+        ("jdt", lsp::object(&[("ls", lsp::object(&[("androidSupport", enabled(android))]))])),
         // The build writes the classes.
         ("autobuild", enabled(false)),
         ("configuration", lsp::object(&[("updateBuildConfiguration", "automatic".into())])),

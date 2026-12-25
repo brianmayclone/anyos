@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">@TITLE@</string>
+    <string name="hello">Hello</string>
+    <string name="tap">Tap</string>
+    <string name="count">Tapped: %1$d</string>
+</resources>

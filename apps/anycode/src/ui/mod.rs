@@ -16,6 +16,7 @@ pub mod extension_settings;
 pub mod extensions_panel;
 pub mod git_panel;
 pub mod inspector_panel;
+pub mod license_dialog;
 pub mod new_item_dialog;
 pub mod new_project_dialog;
 pub mod notice;

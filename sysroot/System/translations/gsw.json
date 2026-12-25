@@ -2932,5 +2932,18 @@
   "Night": "Nacht",
   "Twilight": "Dämmerig",
   "Village": "Dorf",
-  "Waves": "Wälle"
+  "Waves": "Wälle",
+  "License of the Android SDK": "Lizänz vom Android-SDK",
+  "The Android SDK comes from Google and has its own license. Please read it.": "S Android-SDK chunnt vo Google und het en eigeti Lizänz. Bitte lis si.",
+  "Loading the license...": "Lizänz wird glade …",
+  "I have read the license and agree to it": "Ich ha d Lizänz gläse und bi iverstande",
+  "Accept": "Zuestimme",
+  "The license could not be loaded, so nothing can be installed. Please check the network connection.": "D Lizänz het sich nid lade la, drum wird nüt installiert. Bitte prüef d Netzwärchverbindig.",
+  "Mobile Devices": "Mobilgrät",
+  "Android Apps": "Android-Apps",
+  "SDK of Google for Android devices, with its own license": "SDK vo Google für Android-Grät, mit eigeter Lizänz",
+  "Android App": "Android-App",
+  "Start with an app in Java for Android devices and a test for it.": "Fang mit ere App in Java für Android-Grät und emne Test derfür aa.",
+  "The Android tools are missing. Choose Build > Install Tools.": "D Android-Werkzüüg fähled. Baue > Werkzüüg installiere wähle.",
+  "Tests of Android apps can only be run so far, without debugger and coverage.": "Tests vo Android-Apps chönd bis jetzt nur usgfüehrt wärde, ohni Debugger und Testabdeckig."
 }

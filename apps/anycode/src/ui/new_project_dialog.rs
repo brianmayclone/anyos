@@ -217,6 +217,7 @@ fn start(kind: Kind, name: String, location: String) -> bool {
         Kind::Java => commands::create_java_project_named(false, &java::MAVEN, name, location),
         Kind::JavaGradle => commands::create_java_project_named(false, &java::GRADLE, name, location),
         Kind::JavaWeb => commands::create_java_project_named(true, &java::MAVEN, name, location),
+        Kind::Android => commands::create_android_project_named(name, location),
         Kind::PythonWeb => commands::create_python_project_named(PythonKind::Web, name, location),
         Kind::PythonTools => commands::create_python_project_named(PythonKind::Tools, name, location),
         Kind::PythonDatabase => commands::create_python_project_named(PythonKind::Database, name, location),

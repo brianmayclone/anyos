@@ -266,6 +266,18 @@ pub fn create_java_project_named(web: bool, builder: &java::Builder, project_nam
     true
 }
 
+/// An app for Android devices.
+pub fn create_android_project_named(project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    if !new_linux_project(name, root) || !write_project(root, super::android::FOLDERS, &super::android::files(name)) {
+        return false;
+    }
+    if open_new_project(root, super::android::MAIN) {
+        first_build(&[super::workloads::ANDROID]);
+    }
+    true
+}
+
 /// Pages for a browser, alone or with a server in Node.js.
 pub fn create_web_project_named(served: bool, project_name: String, project_root: String) -> bool {
     let (name, root) = (project_name.trim(), project_root.trim());

@@ -28,6 +28,7 @@ pub enum Kind {
     Java,
     JavaGradle,
     JavaWeb,
+    Android,
 }
 
 pub struct Template {
@@ -102,6 +103,17 @@ pub const GROUPS: &[Group] = &[
             template(Kind::JavaWeb, "coffee", "Java Web Service", "Start with a small website in Java and a test for it.", "MyService", Some(workloads::JAVA)),
             template(Kind::PythonTools, "sparkles", "MCP Server", "Offer your own functions to AI assistants as tools.", "MyTools", Some(workloads::PYTHON)),
         ],
+    },
+    Group {
+        title: "Mobile Devices",
+        members: &[template(
+            Kind::Android,
+            "device-mobile",
+            "Android App",
+            "Start with an app in Java for Android devices and a test for it.",
+            "MyApp",
+            Some(workloads::ANDROID),
+        )],
     },
     Group {
         title: "Data and Learning",

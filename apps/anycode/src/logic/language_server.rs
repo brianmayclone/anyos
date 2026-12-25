@@ -200,7 +200,7 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
         return rust_options(root, allowed);
     }
     if kind == Kind::Java {
-        return java::options(allowed);
+        return java::options(allowed, super::gradle::is_android(root));
     }
     if kind == Kind::Go {
         return lsp::object(&[("telemetryPrompt", Value::Bool(false))]);

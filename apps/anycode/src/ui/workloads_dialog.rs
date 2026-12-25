@@ -272,10 +272,20 @@ fn watch() {
 }
 
 fn begin() {
+    install(false);
+}
+
+/// Installs what is chosen. `agreed` tells that the user has just accepted the
+/// license of the tools that have one.
+fn install(agreed: bool) {
     let s = state();
-    let needs = workloads::needs(&s.chosen);
+    let mut needs = workloads::needs(&s.chosen);
+    needs.agreed = agreed;
     if s.phase != Phase::Choose || needs.is_empty() {
         return;
+    }
+    if needs.asks_for_license() {
+        return super::license_dialog::ask(|| install(true));
     }
     // Language servers are Linux programs and would block the installation.
     assist::stop();
