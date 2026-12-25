@@ -322,6 +322,7 @@ fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
             PseudoClass::ReadOnly | PseudoClass::ReadWrite => &["readonly", "disabled", "contenteditable", "type"],
             PseudoClass::PlaceholderShown => &["placeholder"],
             PseudoClass::Modal => &["open"],
+            PseudoClass::PopoverOpen => &[crate::dom::POPOVER],
             PseudoClass::Defined => &[crate::dom::DEFINED],
             // Selectors with these belong to the `forms_index`.
             other if is_form_state(other) => &[],

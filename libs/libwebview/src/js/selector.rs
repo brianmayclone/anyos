@@ -673,7 +673,8 @@ impl<'t> Tree<'t> {
                 }
                 false
             }
-            State::Modal => self.real(id).is_some_and(|real| self.dom.modal_dialogs.contains(&real)),
+            State::Modal => self.real(id).is_some_and(|real| self.dom.is_modal(real)),
+            State::PopoverOpen => self.has(id, crate::dom::POPOVER),
             State::Indeterminate => self.is_tag(id, "progress") && !self.has(id, "value")
                 || self.typed(id, &["checkbox"]) && self.has(id, "indeterminate"),
             State::Default => self.is_tag(id, "option") && self.has(id, "selected")
@@ -720,6 +721,7 @@ pub(crate) enum State {
     Focus,
     FocusWithin,
     Modal,
+    PopoverOpen,
     Indeterminate,
     Default,
     Valid,
@@ -753,6 +755,7 @@ fn state_named(name: &str) -> Option<State> {
         "focus" | "focus-visible" => State::Focus,
         "focus-within" => State::FocusWithin,
         "modal" => State::Modal,
+        "popover-open" => State::PopoverOpen,
         "indeterminate" => State::Indeterminate,
         "default" => State::Default,
         "valid" => State::Valid,

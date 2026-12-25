@@ -14,6 +14,7 @@ use libjs::vm::{accessor_fn, native_fn};
 use libjs::JsValue;
 use libjs::Vm;
 
+pub(super) mod popover;
 mod dialog;
 pub(super) use dialog::{cancel_dialog, finish_dialog_form};
 use super::classlist;
@@ -3302,6 +3303,9 @@ fn el_click(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     }
     target.set_hidden_property("__clickInProgress".into(), JsValue::Bool(true));
     let allowed = dispatch_synthetic_event(vm, super::event_listener_node_key(nid), "click", None);
+    if allowed && !super::live_attribute(vm, nid, "popovertarget").is_null() {
+        popover::input(vm, "click", &target);
+    }
     if allowed {
         // A link follows its address even outside the document.
         if read_tag_name(vm, nid).eq_ignore_ascii_case("a") {

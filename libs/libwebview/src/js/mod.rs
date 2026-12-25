@@ -4110,12 +4110,12 @@ impl JsRuntime {
             // The load of an element never visits the window.
             .filter(|listener| event_name != "load" || listener.node_id != usize::MAX)
             .collect();
-        let dismiss = if event_name == "keydown" && matches!(data, EventData::Keyboard { key_code: 27, .. }) {
-            dom.active_modal()
-        } else { None };
+        let escape = matches!(data, EventData::Keyboard { key_code: 27, .. });
+        let dismiss = if event_name == "keydown" && escape { dom.active_modal() } else { None };
+        let popovers = self.native_api_initialized && element::popover::concerned(dom, &path, event_name, escape);
         let html_click = dom.html_clicks && self.native_api_initialized && event_name == "click"
             && path.iter().any(|&id| click_attribute::source(dom, id).is_some());
-        if !html_click && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
+        if !html_click && !popovers && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
             return true;
         }
 
@@ -4179,7 +4179,10 @@ impl JsRuntime {
         // Build the event object with full W3C properties.
         let target_el = element::make_element(self.engine.vm(), node_id as i64);
         let entries = element::live_event_path(self.engine.vm(), &target_el, node_id, true);
-        let evt = build_event_object(self.engine.vm(), event_name, data, target_el, bubbles, cancelable);
+        if popovers && !escape {
+            element::popover::input(self.engine.vm(), "beside", &target_el);
+        }
+        let evt = build_event_object(self.engine.vm(), event_name, data, target_el.clone(), bubbles, cancelable);
         evt.set_property("composedPath".into(), native_fn("composedPath", element::composed_path));
         // Capture runs from the window down. The target receives both sets of
         // listeners. Each ancestor sees a view scoped to its shadow boundary.
@@ -4223,7 +4226,9 @@ impl JsRuntime {
                 element::finish_dialog_form(self.engine.vm(), node_id as i64, *submitter);
             }
         }
-        if let Some(id) = dismiss.filter(|_| allowed) {
+        let used = popovers && allowed
+            && element::popover::input(self.engine.vm(), if escape { "escape" } else { "click" }, &target_el);
+        if let Some(id) = dismiss.filter(|_| allowed && !used) {
             element::cancel_dialog(self.engine.vm(), id);
         }
 

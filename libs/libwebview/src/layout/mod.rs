@@ -1570,15 +1570,39 @@ pub(crate) fn html_border_box(style: &ComputedStyle, viewport_width: i32) -> [i3
 /// Promote each visible modal and its own backdrop in opening order. Removing
 /// the box from its old parent also escapes ancestor clips and stacking contexts.
 fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, w: i32, h: i32) {
-    fn take_box(parent: &mut LayoutBox, id: NodeId) -> Option<LayoutBox> {
+    /// The box, and where its parent lies.
+    fn take_box(parent: &mut LayoutBox, id: NodeId, at: (i32, i32)) -> Option<(LayoutBox, (i32, i32))> {
         if let Some(i) = parent.children.iter().position(|b| b.node_id == Some(id)) {
-            return Some(parent.children.remove(i));
+            return Some((parent.children.remove(i), at));
         }
-        parent.children.iter_mut().find_map(|child| take_box(child, id))
+        parent.children.iter_mut().find_map(|child| {
+            let at = (at.0 + child.x, at.1 + child.y);
+            take_box(child, id, at)
+        })
     }
     for &id in &dom.modal_dialogs {
-        let Some(mut dialog) = take_box(root, id) else { continue };
+        let Some((mut dialog, parent)) = take_box(root, id, (0, 0)) else { continue };
         let style = &styles[id];
+        if dom.attr(id, crate::dom::POPOVER).is_some() {
+            // Sheets of the browser place it like any other box.
+            if !matches!(style.position, Position::Fixed) {
+                // Its containing block is the initial one (CSS Positioned
+                // Layout 4, 3.2), whatever positioned boxes are around it.
+                dialog.x = match (style.left_offset, style.right_offset) {
+                    (Some(left), _) => left + style.margin_left - root.x,
+                    (None, Some(right)) => w - right - style.margin_right - dialog.width - root.x,
+                    _ => dialog.x + parent.0,
+                };
+                dialog.y = match (style.top, style.bottom_offset) {
+                    (Some(top), _) => top + style.margin_top - root.y,
+                    (None, Some(bottom)) => h - bottom - style.margin_bottom - dialog.height - root.y,
+                    _ => dialog.y + parent.1,
+                };
+            }
+            dialog.is_fixed = matches!(style.position, Position::Fixed);
+            root.children.push(on_top(dialog));
+            continue;
+        }
         if style.left_offset.is_none() && style.right_offset.is_none()
             && style.mixed.left_calc.is_none() && style.mixed.right_calc.is_none() {
             dialog.x = ((w - dialog.width) / 2).max(0);
@@ -1600,16 +1624,21 @@ fn promote_dialogs(root: &mut LayoutBox, dom: &Dom, styles: &[ComputedStyle], ps
         set_rare!(backdrop, effects, is_backdrop, true);
         let hidden = pseudo.part(id).is_some_and(|style| style.display == Display::None);
         for mut layer in (!hidden).then_some(backdrop).into_iter().chain([dialog]) {
-            layer.is_positioned = true;
             layer.is_fixed = true;
-            layer.is_out_of_flow = true;
-            layer.creates_stacking_context = true;
-            layer.z_index_auto = false;
-            layer.z_index = i32::MAX;
-            layer.sibling_order = u32::MAX;
-            root.children.push(layer);
+            root.children.push(on_top(layer));
         }
     }
+}
+
+/// Above everything else in the document.
+fn on_top(mut layer: LayoutBox) -> LayoutBox {
+    layer.is_positioned = true;
+    layer.is_out_of_flow = true;
+    layer.creates_stacking_context = true;
+    layer.z_index_auto = false;
+    layer.z_index = i32::MAX;
+    layer.sibling_order = u32::MAX;
+    layer
 }
 
 fn self_alignment_offset(align: AlignItems, available: i32, size: i32) -> i32 {

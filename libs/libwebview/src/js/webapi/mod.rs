@@ -151,6 +151,11 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
             crossOriginIsolated originAgentCluster Notification"),
         ("Document.prototype", "cloneNode"), ("Element.prototype", "setHTMLUnsafe"), ("ShadowRoot.prototype", "setHTMLUnsafe"),
     ]),
+    (include_str!("popover.js"), &[
+        ("", "__popoverInput"), ("HTMLElement.prototype", "popover showPopover hidePopover togglePopover"),
+        ("HTMLButtonElement.prototype", "popoverTargetElement popoverTargetAction"),
+        ("HTMLInputElement.prototype", "popoverTargetElement popoverTargetAction"),
+    ]),
     (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
@@ -180,7 +185,7 @@ enum Kind {
 
 /// Properties that do nothing but mirror a content attribute.
 const REFLECTED: &[(&str, Kind, &str)] = &[
-    ("HTMLElement", Kind::Text, "accessKey enterKeyHint inputMode nonce autocapitalize popover"),
+    ("HTMLElement", Kind::Text, "accessKey enterKeyHint inputMode nonce autocapitalize"),
     ("HTMLElement", Kind::Flag, "autofocus inert"),
     ("Element", Kind::Text, "slot"),
     ("Element", Kind::Optional, "ariaLabel ariaHidden ariaExpanded ariaChecked ariaSelected ariaDisabled ariaPressed \

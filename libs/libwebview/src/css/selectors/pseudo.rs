@@ -68,6 +68,7 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
         "focus-within" => Some(PseudoClass::FocusWithin),
         "placeholder-shown" => Some(PseudoClass::PlaceholderShown),
         "modal" => Some(PseudoClass::Modal),
+        "popover-open" => Some(PseudoClass::PopoverOpen),
         "defined" => Some(PseudoClass::Defined),
         "required" => Some(PseudoClass::Required),
         "optional" => Some(PseudoClass::Optional),

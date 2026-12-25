@@ -117,6 +117,7 @@ enum CssPseudoClassAst {
     FocusWithin,
     PlaceholderShown,
     Modal,
+    PopoverOpen,
     Defined,
     Required,
     Optional,

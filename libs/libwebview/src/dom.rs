@@ -24,8 +24,8 @@ pub struct Dom {
     pub has_doctype: bool,
     /// Host permission belongs to this document, never to the next navigation.
     pub(crate) html_clicks: bool,
-    /// Dialogs promoted by showModal(), in opening order. Plain [open]
-    /// dialogs remain part of the ordinary page.
+    /// Dialogs promoted by showModal() and open popovers, in opening order.
+    /// Plain [open] dialogs remain part of the ordinary page.
     pub(crate) modal_dialogs: Vec<NodeId>,
     // Keep an existing request alive after revocation, without allowing
     // other nodes to reuse its decoded pixels via the shared image cache.
@@ -59,6 +59,8 @@ impl Ids {
     }
 }
 
+/// Private mark of an open popover.
+pub(crate) const POPOVER: &str = "\0popover";
 /// Private mark of a custom element that has been upgraded.
 pub(crate) const DEFINED: &str = "\0defined";
 
@@ -988,6 +990,9 @@ impl Dom {
             if name.eq_ignore_ascii_case("id") || name.eq_ignore_ascii_case("name") {
                 self.ids.get_mut().insert(value, id);
             }
+            if name == POPOVER && !self.modal_dialogs.contains(&id) {
+                self.modal_dialogs.push(id);
+            }
             if let Some(attr) = attrs.iter_mut().find(|a| a.name == name) {
                 attr.value = String::from(value);
             } else {
@@ -1006,7 +1011,7 @@ impl Dom {
         }
         if let NodeType::Element { attrs, .. } = &mut self.nodes[id].node_type {
             attrs.retain(|a| a.name != name);
-            if name.eq_ignore_ascii_case("open") {
+            if name.eq_ignore_ascii_case("open") || name == POPOVER {
                 self.modal_dialogs.retain(|&node| node != id);
             }
         }
@@ -1073,7 +1078,15 @@ impl Dom {
     }
 
     pub(crate) fn active_modal(&self) -> Option<NodeId> {
-        self.modal_dialogs.iter().rev().copied().find(|&id| self.within(id, 0))
+        self.modal_dialogs.iter().rev().copied().find(|&id| self.is_modal(id) && self.within(id, 0))
+    }
+
+    pub(crate) fn is_modal(&self, id: NodeId) -> bool {
+        self.modal_dialogs.contains(&id) && self.attr(id, POPOVER).is_none()
+    }
+
+    pub(crate) fn has_popover(&self) -> bool {
+        self.modal_dialogs.iter().any(|&id| self.attr(id, POPOVER).is_some())
     }
 
     /// Remove a child from a parent.

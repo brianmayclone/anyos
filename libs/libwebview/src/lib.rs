@@ -3615,7 +3615,10 @@ impl WebView {
 
     fn mouse_target(&self, hit: Option<usize>) -> Option<usize> {
         let dom = self.dom_val.as_ref()?;
-        let mut id = hit?;
+        // Beside all boxes lies the root element (CSSOM View, 5).
+        let mut id = hit.or_else(|| {
+            (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(dom::Tag::Html) && dom.within(id, 0))
+        })?;
         while !matches!(dom.nodes.get(id)?.node_type, dom::NodeType::Element { .. }) {
             id = dom.nodes[id].parent?;
         }
@@ -4938,7 +4941,8 @@ impl WebView {
     fn attribute_change_requires_style_recalc(&self, name: &str) -> bool {
         let n = name.trim().to_ascii_lowercase();
         // The inline `style` attribute always rewrites computed style.
-        if n == "style" {
+        // Private marks stand for states that selectors ask for.
+        if n == "style" || n.starts_with('\0') {
             return true;
         }
         // Attributes consulted directly by style resolution — UA overrides
@@ -8995,7 +8999,7 @@ fn default_stylesheet() -> css::Stylesheet {
 /// Browser default CSS, following "Rendering" in the HTML standard (§15.3).
 const DEFAULT_CSS: &str = "
 head, script, style, link, meta, title, area, base, basefont, datalist, noembed, noframes, param, rp,
-audio:not([controls]), dialog:not([open]) { display: none; }
+audio:not([controls]), dialog:not([open], :popover-open), [popover]:not(:popover-open, dialog[open]) { display: none; }
 video { object-fit: contain; }
 html, body { display: block; }
 body { margin: 8px; }
@@ -9022,6 +9026,10 @@ legend { padding: 0 2px; }
 strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }
 dialog { left: 0; right: 0; width: fit-content; height: fit-content; margin: auto; border: 3px solid; padding: 1em; }
+[popover] {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0; width: fit-content; height: fit-content; margin: auto;
+  border: 3px solid; padding: 0.25em; overflow: auto; color: CanvasText; background-color: Canvas;
+}
 dialog:modal {
   position: fixed; overflow: auto; top: 0; bottom: 0;
   max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em);
