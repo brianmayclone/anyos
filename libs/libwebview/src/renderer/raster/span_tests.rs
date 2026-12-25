@@ -4,7 +4,7 @@ use crate::renderer::DisplayList;
 use core::hint::black_box;
 use std::time::Instant;
 
-fn command([x, y, w, h]: [i32; 4], kind: DrawKind, opacity: u8) -> DrawCmd {
+pub(super) fn command([x, y, w, h]: [i32; 4], kind: DrawKind, opacity: u8) -> DrawCmd {
     DrawCmd {
         x,
         y,

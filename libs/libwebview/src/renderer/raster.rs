@@ -9,6 +9,7 @@ use super::raster_utils::{
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
 use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, PlacedGradient, PlacedShape};
 
+pub(super) mod backdrop;
 pub(super) mod border_image;
 pub(super) mod shadow;
 pub(super) mod text_shadow;
@@ -214,84 +215,6 @@ fn synthetic_bold_passes(font_size: u16) -> i32 {
         0..=23 => 1,
         24..=55 => 2,
         _ => 3,
-    }
-}
-
-/// Separable box filter with a sliding window. Each output pixel costs
-/// constant work, including for large CSS radii. Read only the current tile.
-pub(super) fn blur_backdrop(
-    images: &ImageCache,
-    cmd: &DrawCmd,
-    buf: *mut u32,
-    stride: u32,
-    height: u32,
-    tile_y: i32,
-    clip: (i32, i32, i32, i32),
-    radius: i32,
-    radii: [i32; 4],
-) {
-    let (x, y, w, h) = clip;
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = x.saturating_add(w).min(stride as i32);
-    let y1 = y.saturating_add(h).min(height as i32);
-    if buf.is_null() || x1 <= x0 || y1 <= y0 || radius < 1 { return; }
-    let top = (y0 - radius).max(0);
-    let bottom = y1.saturating_add(radius).min(height as i32);
-    let width = (x1 - x0) as usize;
-    let mut tmp = vec![0u32; width * (bottom - top) as usize];
-    // Four 16-bit lanes hold sums of up to 129 samples without overflow.
-    let unpack = |p: u32| {
-        (p & 0x00ff00ff) as u64 | (((p >> 8) & 0x00ff00ff) as u64) << 32
-    };
-    let average = |s: u64, n: i32| {
-        let c = |shift: u32| (((s >> shift) as u32 & 65535) + n as u32 / 2) / n as u32;
-        c(0) | c(32) << 8 | c(16) << 16 | c(48) << 24
-    };
-    // The full horizontal pass completes before the output is modified.
-    let pixels = unsafe { core::slice::from_raw_parts_mut(buf, stride as usize * height as usize) };
-    for row in top..bottom {
-        let base = row as usize * stride as usize;
-        let src = |col: i32| unpack(pixels[base + col as usize]);
-        let mut lo = (x0 - radius).max(0);
-        let mut hi = lo;
-        let mut sum = 0u64;
-        for col in x0..x1 {
-            while hi <= col + radius && hi < stride as i32 {
-                sum += src(hi);
-                hi += 1;
-            }
-            if lo < col - radius {
-                sum -= src(lo);
-                lo += 1;
-            }
-            tmp[(row - top) as usize * width + (col - x0) as usize] = average(sum, hi - lo);
-        }
-    }
-    let masks: Vec<_> = cmd.masks.iter().map(|mask| LayerSampler::new(images, mask)).collect();
-    for col in x0..x1 {
-        let src = |row: i32| unpack(tmp[(row - top) as usize * width + (col - x0) as usize]);
-        let mut lo = top;
-        let mut hi = top;
-        let mut sum = 0u64;
-        for row in y0..y1 {
-            while hi <= row + radius && hi < bottom {
-                sum += src(hi);
-                hi += 1;
-            }
-            if lo < row - radius {
-                sum -= src(lo);
-                lo += 1;
-            }
-            let doc_y = row + tile_y;
-            if !rounded_clips_contain(col, doc_y, &cmd.rounded_clips) { continue; }
-            let coverage = rounded_rect_coverage(col, doc_y, cmd.x, cmd.y, cmd.w, cmd.h, radii);
-            let weight = combined_mask_alpha(col, doc_y, &masks)
-                * cmd.opacity as u32 * coverage / (255 * 4);
-            let pixel = &mut pixels[row as usize * stride as usize + col as usize];
-            let blurred = average(sum, hi - lo);
-            *pixel = if weight == 255 { blurred } else { lerp_argb_premul(*pixel, blurred, weight) };
-        }
     }
 }
 

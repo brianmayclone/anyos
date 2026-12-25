@@ -218,7 +218,7 @@ impl DisplayList {
 
             // Filtering a transparent scratch layer would lose the backdrop.
             if let DrawKind::BackdropBlur { radius, radii } = cmd.kind {
-                raster::blur_backdrop(
+                raster::backdrop::blur_backdrop(
                     images, cmd, buf, stride, buf_h, tile_y_start,
                     (cx, cy, cw, ch), radius, radii,
                 );
