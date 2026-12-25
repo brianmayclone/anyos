@@ -28,7 +28,6 @@ const PAD_Y: i32 = 8;
 const BG: u32 = 0xFF1E1E1E;
 const FG: u32 = 0xFFE8E8EA;
 const DIM: u32 = 0xFF9A9A9A;
-const ERROR: u32 = 0xFFFF6B6B;
 const CURSOR: u32 = 0xFFE8E8EA;
 const SCROLL_TRACK: u32 = 0x332A2D38;
 const SCROLL_THUMB: u32 = 0xAA8B8D98;
@@ -161,6 +160,11 @@ fn main() {
     anyui::run();
 }
 
+/// A sign marks the line. The text keeps the usual color.
+fn push_problem(text: &str) {
+    push_line(&format!("\u{26A0} {}", text), FG);
+}
+
 fn start_lxe_shell() {
     if let LxeShellAvailability::Ready { rootfs, bash } = shell_availability(&LxeConfig::load()) {
         push_line(&format!("LXE rootfs: {}", rootfs), DIM);
@@ -173,7 +177,7 @@ fn start_lxe_shell() {
     let stdout_pipe = ipc::pipe_create(&out_name);
     let stdin_pipe = ipc::pipe_create(&in_name);
     if stdout_pipe == 0 || stdin_pipe == 0 {
-        push_line(anyos_std::i18n::t("Failed to create LXE Shell pipes."), ERROR);
+        push_problem(anyos_std::i18n::t("Failed to create LXE Shell pipes."));
         return;
     }
 
@@ -186,7 +190,7 @@ fn start_lxe_shell() {
     if tid == u32::MAX {
         ipc::pipe_close(stdout_pipe);
         ipc::pipe_close(stdin_pipe);
-        push_line("Failed to start /System/bin/lxe shell --pty-bridge.", ERROR);
+        push_problem("Failed to start /System/bin/lxe shell --pty-bridge.");
         return;
     }
 
