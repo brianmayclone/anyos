@@ -341,6 +341,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   prices follow what is scarce, people tell what the next village needs, friends
   get better offers and broken houses are not forgotten at once
 - Wild animals and night walkers
+- Old towers with a chamber below them and temples, with chests that open once;
+  a drawn map (M) with the places friends and chests have told of
 - Helpers that learn: they watch a player build and build the same elsewhere
   with the player's material, bring what the player digs for, get faster by
   practice and avoid places that hurt them

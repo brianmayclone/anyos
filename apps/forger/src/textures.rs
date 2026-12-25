@@ -76,6 +76,7 @@ pub fn slot(id: u8) -> usize {
         return LATER_FROM + n;
     }
     match id {
+        block::CHEST.. => slot(block::WOOD_PLANKS),
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {

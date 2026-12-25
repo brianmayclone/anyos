@@ -37,6 +37,7 @@ pub enum News {
     Cannot(crate::physics::craft::Refusal),
     Angled(crate::angling::News),
     Word(crate::life::learn::Word),
+    Found(crate::land::hoard::Found),
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Supplies([u16; block::KINDS]),
@@ -264,6 +265,7 @@ impl Client {
                 sim.hearths.spits = spits.into_iter().map(|(c, id, done)| (c, (id, done as f32 / 255.0))).collect();
             }
             ToGuest::Angled(what) => news.push(News::Angled(what)),
+            ToGuest::Found(found) => news.push(News::Found(found)),
             ToGuest::Word(word) => news.push(News::Word(word)),
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),

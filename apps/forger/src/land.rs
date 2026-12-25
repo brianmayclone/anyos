@@ -4,6 +4,10 @@
 
 #[path = "land/line.rs"]
 mod line;
+#[path = "land/crypt.rs"]
+mod crypt;
+#[path = "land/hoard.rs"]
+pub mod hoard;
 #[path = "land/places.rs"]
 mod places;
 
@@ -18,7 +22,8 @@ pub use places::{houses, near, shapes, Kind, Shape, Site};
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.
 /// 2 has railways, and villages far apart.
-pub const NEWEST: u8 = 2;
+/// 3 has chambers below the old towers, and chests.
+pub const NEWEST: u8 = 3;
 
 /// What a land is made from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -221,7 +226,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
     plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
     if let Some(site) = &site {
         chunk.survey();
-        places::build(seed, site, x0, z0, chunk);
+        places::build(lines.of.land, site, x0, z0, chunk);
         chunk.keep_walls();
     }
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);

@@ -1,6 +1,6 @@
 //! Villages, towers and temples, one at most in every square of the map.
 
-use super::{dice, line, mix, noise2d, wild, Origin, Region};
+use super::{crypt, dice, line, mix, noise2d, wild, Origin, Region};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
 
@@ -99,14 +99,14 @@ fn found(Origin { seed, .. }: Origin, rx: i32, rz: i32) -> Option<Site> {
 }
 
 /// The part of a chunk being built. Places outside of it are left out.
-struct Plot<'a> {
+pub(super) struct Plot<'a> {
     chunk: &'a mut Chunk,
     corner: [i32; 2],
     seed: u32,
 }
 
 impl Plot<'_> {
-    fn put(&mut self, x: i32, y: i32, z: i32, id: u8) {
+    pub(super) fn put(&mut self, x: i32, y: i32, z: i32, id: u8) {
         let (lx, lz) = (x - self.corner[0], z - self.corner[1]);
         if (0..16).contains(&lx) && (0..16).contains(&lz) && (1..250).contains(&y) {
             self.chunk.set(lx as usize, y as usize, lz as usize, id);
@@ -119,12 +119,12 @@ impl Plot<'_> {
     }
 
     /// Old walls: mostly the one stone, sometimes another.
-    fn worn(&self, x: i32, y: i32, z: i32, one: u8, other: u8) -> u8 {
+    pub(super) fn worn(&self, x: i32, y: i32, z: i32, one: u8, other: u8) -> u8 {
         if dice(self.seed ^ y as u32, x, z, 11) % 5 == 0 { other } else { one }
     }
 }
 
-pub fn build(_seed: u32, site: &Site, x0: i32, z0: i32, chunk: &mut Chunk) {
+pub fn build(land: u8, site: &Site, x0: i32, z0: i32, chunk: &mut Chunk) {
     let [x, _, z] = site.pos;
     if x - x0 > 48 || x0 - x > 32 || z - z0 > 48 || z0 - z > 32 {
         return;
@@ -134,6 +134,11 @@ pub fn build(_seed: u32, site: &Site, x0: i32, z0: i32, chunk: &mut Chunk) {
         Kind::Village => village(&mut plot, site),
         Kind::Tower => tower(&mut plot, site),
         Kind::Temple => temple(&mut plot, site),
+    }
+    match site.kind {
+        Kind::Tower if land >= crypt::SINCE => crypt::below(&mut plot, site),
+        Kind::Temple if land >= crypt::SINCE => plot.put(site.pos[0], site.pos[1] + 1, site.pos[2] - 2, crypt::chest(0)),
+        _ => {}
     }
 }
 

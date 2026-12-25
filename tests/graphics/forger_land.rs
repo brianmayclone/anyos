@@ -192,4 +192,27 @@ fn worlds_without_railways_keep_their_land() {
     assert_eq!(sums, LAND_1, "{sums:?}");
 }
 
+/// Where a tower and a temple stand as well.
+fn sum_of_places(w: &mut World) -> u32 {
+    let mut hash = sum(w);
+    let all: Vec<_> = (-12..=12).flat_map(|z| (-12..=12).map(move |x| (x, z))).collect();
+    for kind in [Kind::Tower, Kind::Temple] {
+        let Some(at) = all.iter().find_map(|(x, z)| w.site(x * 192, z * 192).filter(|s| s.kind == kind)) else { continue };
+        let [x, _, z] = at.pos;
+        w.ensure_chunks_around(x, z, 3);
+        for i in 0..64 * 64 * 150 {
+            let id = w.get_block(x - 32 + i % 64, i / 4096, z - 32 + i / 64 % 64);
+            hash = (hash ^ id as u32).wrapping_mul(0x0100_0193);
+        }
+    }
+    hash
+}
+
+#[test]
+fn worlds_without_crypts_keep_their_land() {
+    let sums = [3, 164, 77_777].map(|seed| sum_of_places(&mut World::with_land(seed, 2)));
+    assert_eq!(sums, LAND_2, "{sums:?}");
+}
+
+const LAND_2: [u32; 3] = [641057396, 2070074979, 158588266];
 const LAND_1: [u32; 3] = [100400750, 2532587467, 2773023546];

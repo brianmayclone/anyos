@@ -8,6 +8,8 @@ use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
 #[path = "ui/breath.rs"]
 mod breath;
+#[path = "ui/chart.rs"]
+pub mod chart;
 #[path = "ui/deal.rs"]
 mod deal;
 #[path = "ui/bench.rs"]
@@ -57,7 +59,7 @@ pub fn draw_hud(
             let text = if rescued {
                 t("Rescued to the starting point")
             } else {
-                t("Click   Look around     E   Inventory     H   Helper     Esc   Pause")
+                t("Click   Look around     E   Inventory     M   Map     H   Helper     Esc   Pause")
             };
             let w = libanyui_client::measure_text(text, 1, 12).0 as i32;
             Painter::new(canvas).fill(cx - w / 2 - 14, cy + 54, w + 28, 26, 8, 0xA0161A1E);
@@ -406,6 +408,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     }
     draw_line(s);
     deal::draw(s);
+    chart::draw(s);
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {
         shaded(c, 14, y, line);

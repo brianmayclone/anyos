@@ -703,3 +703,26 @@ fn a_guest_works_at_the_laboratory_of_the_host() {
     send(&mut g, Deed::Take);
     assert_eq!(g.server.guests[at].inventory.count(block::SALT), 1);
 }
+
+#[test]
+fn a_guest_opens_a_chest_and_gets_what_is_in_it() {
+    let mut g = game(false);
+    let a = g.join("Ada");
+    g.run(20);
+    let [x, y, z] = math::cell(g.guests[a].pos);
+    let at = [x + 2, y, z];
+    let closed = block::set_cell(block::Set { item: block::CHEST, direction: 1, second: false, open: false });
+    g.sim.world.set_block(at[0], at[1], at[2], closed);
+    g.run(10);
+    let before: u32 = g.server.guests[0].inventory.counts_snapshot().iter().map(|n| *n as u32).sum();
+    // Twice at once gives the goods one time.
+    g.guests[a].client.send(ToServer::Touch(at));
+    g.guests[a].client.send(ToServer::Touch(at));
+    g.run(20);
+    let found: Vec<_> = g.guests[a].news.iter().filter_map(|n| if let News::Found(f) = n { Some(f.clone()) } else { None }).collect();
+    assert_eq!(found.len(), 1);
+    let more: u32 = found[0].goods.iter().map(|x| x.1 as u32).sum();
+    let after: u32 = g.server.guests[0].inventory.counts_snapshot().iter().map(|n| *n as u32).sum();
+    assert_eq!(after, before + more);
+    assert!(block::set(g.sim.world.get_block(at[0], at[1], at[2])).unwrap().open);
+}

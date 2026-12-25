@@ -12,6 +12,7 @@ use crate::lab::{Deed, Stuff, Vessel};
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::{Call, Seen, MOST};
+use crate::land::hoard::{self, Chart, Found};
 use crate::life::market::Trade;
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::family::Genes;
@@ -22,7 +23,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 16;
+pub const VERSION: u16 = 17;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -150,6 +151,8 @@ pub enum ToGuest {
     Weather { season: f32, kind: Kind, wet: f32, snow: f32 },
     /// Somebody of a village answers.
     Speech(Speech),
+    /// What was in a chest, or a place somebody told of.
+    Found(Found),
     /// Body and seat of the craft this guest is on, body 0 is none.
     Ride { body: u32, seat: V3 },
     Cannot(Refusal),
@@ -601,6 +604,15 @@ impl ToGuest {
                 };
                 Out::new(24).u8(n).u8(kind).f32(weight).done()
             }
+            Self::Found(f) => {
+                let mut o = Out::new(29);
+                o.u8(f.goods.len().min(8) as u8);
+                f.goods.iter().take(8).for_each(|g| {
+                    o.u8(g.0).u16(g.1);
+                });
+                let c = f.chart.unwrap_or(Chart { at: [0; 3], kind: crate::land::Kind::Tower, seen: false });
+                o.u8(f.chart.is_some() as u8).cell(c.at).u8(c.kind as u8).done()
+            }
             Self::Word(word) => {
                 let (kind, a, b) = match *word {
                     Word::Watched => (0, 0, 0),
@@ -737,6 +749,14 @@ impl ToGuest {
                 fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
                 spits: r.list(12, |r| Some((r.cell()?, r.u8().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,
             },
+            29 => {
+                let mut goods = Vec::new();
+                for _ in 0..r.u8()?.min(8) {
+                    goods.push((Some(r.u8()?).filter(|&id| block::is_collectible(id))?, r.u16()?));
+                }
+                let (some, at, kind) = (r.flag()?, r.cell()?, hoard::kind(r.u8()?)?);
+                Self::Found(Found { goods, chart: some.then_some(Chart { at, kind, seen: false }) })
+            }
             28 => {
                 let (kind, a, b) = (r.u8()?, r.u8()?, r.u16()?);
                 Self::Word(match kind {

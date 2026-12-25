@@ -199,6 +199,9 @@ pub const SHAFT_ON: u8 = 198;
 /// A generator with one to eight pieces of coal.
 const FUEL: u8 = 200;
 pub const TANK: u8 = 8;
+/// Old chests, only found: direction, closed and open.
+pub const CHEST: u8 = 248;
+const CHESTS_OPEN: u8 = CHEST + 4;
 /// A campfire with one to four logs in flames, and what is left of it.
 const CAMPS: u8 = 209;
 pub const LOGS: u8 = 4;
@@ -229,6 +232,9 @@ pub fn name(id: u8) -> &'static str {
     const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear", "Wheat", "Bread", "Cement"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     let later = || LATER_NAMES.get(id.checked_sub(CONCRETE_WET)? as usize);
+    if id >= CHEST {
+        return "Old chest";
+    }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
 }
 
@@ -245,6 +251,7 @@ pub struct Set {
 pub fn set(id: u8) -> Option<Set> {
     let of = |item, n: u8, second, open| Some(Set { item, direction: n & 3, second, open });
     match id {
+        CHEST.. => of(CHEST, id - CHEST, false, id >= CHESTS_OPEN),
         PADDOCKS..PADDOCKS_END => of(PADDOCK, (id - PADDOCKS) >> 1, false, id & 1 == 1),
         DOORS..BEDS => of(DOOR, (id - DOORS) >> 1, id - DOORS >= 8, id & 1 == 1),
         BEDS..LADDERS => of(BED, id - BEDS, id - BEDS >= 4, false),
@@ -259,6 +266,7 @@ pub fn set_cell(set: Set) -> u8 {
     let (d, second) = (set.direction & 3, set.second as u8);
     match set.item {
         PADDOCK => PADDOCKS + d * 2 + set.open as u8,
+        CHEST => CHEST + d + set.open as u8 * 4,
         DOOR => DOORS + second * 8 + d * 2 + set.open as u8,
         BED => BEDS + second * 4 + d,
         LADDER => LADDERS + d,
@@ -317,12 +325,12 @@ pub fn is_barrier(id: u8) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: u8) -> bool {
-    !matches!(id, SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, CHEST.. | SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: u8) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST)
 }
 
 /// Not a full cube.
@@ -402,7 +410,7 @@ pub fn known(id: u8) -> bool {
         || is_field(id)
         || is_plant(id)
         || LATER.contains(&id)
-        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -534,7 +542,8 @@ pub fn is_collectible(id: u8) -> bool {
 }
 
 pub fn is_breakable(id: u8) -> bool {
-    known(id) && !matches!(id, AIR | WATER | BEDROCK)
+    // A closed chest is opened first.
+    known(id) && !matches!(id, AIR | WATER | BEDROCK | CHEST..CHESTS_OPEN)
 }
 
 pub fn material_kind(id: u8) -> MaterialKind {
@@ -547,7 +556,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,

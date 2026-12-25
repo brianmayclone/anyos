@@ -252,6 +252,12 @@ broken houses make people refuse for a while. In the guest,
 `--showcase --land=2 --seed=42 --talk --tasks --reload-at=28` swaps at a station
 village and compares the markets after loading (`[forger/reload] markets same=true`).
 
+`forger_finds` walks from the gate of every old tower to its chest, looks for the
+hidden room, opens chests once and follows charts; `forger_net` does so as a
+guest. New worlds have land 3 for this, `forger_land` pins the sums of the older
+ones. `--showcase --land=3 --seed=42 --crypt --reload-at=46` shows a tower, its
+chamber, the chest and the map (`[forger/reload] charts same=true`).
+
 `--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
 sails it in bends for twenty seconds and gets off. `forger_craft` covers rafts
 and carts: floating, steering, climbing a block, mooring and what is refused.

@@ -331,6 +331,10 @@ impl Server {
                         guest.inventory.spend(block::COAL_ORE);
                     });
                     sim.touch(c);
+                    if let Some(found) = sim.open_chest(guest.id, c) {
+                        found.goods.iter().for_each(|&(id, n)| guest.inventory.gain(id, n));
+                        guest.out.extend(ToGuest::Found(found).encode());
+                    }
                 }
             }
             ToServer::Board([x, y, z]) => {
@@ -443,6 +447,9 @@ impl Server {
                         inventory.trade(speech.favour.want, speech.favour.give);
                     }
                     guest.out.extend(ToGuest::Speech(speech).encode());
+                    if let Some(chart) = sim.told_way(guest.id, &speech, crate::math::cell(guest.pos)) {
+                        guest.out.extend(ToGuest::Found(crate::land::hoard::Found { goods: Vec::new(), chart: Some(chart) }).encode());
+                    }
                 }
             }
             ToServer::Craft(n) => {
@@ -552,6 +559,7 @@ impl Server {
         }
         // Helpers leave with their masters.
         sim.life.lore.helpers.retain(|&master, _| master == HOST || self.guests.iter().any(|g| g.id == master));
+        sim.charts.retain(|&who, _| who == HOST || self.guests.iter().any(|g| g.id == who));
         sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
         for guest in &mut self.guests {
             match sim.riding(guest.id) {

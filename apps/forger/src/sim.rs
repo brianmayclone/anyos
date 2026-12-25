@@ -1,7 +1,11 @@
 //! The world and everything that happens in it by itself. The one who hosts
 //! a game runs it, guests only see the result.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+
+#[path = "sim/finds.rs"]
+mod finds;
 
 use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News};
@@ -39,6 +43,8 @@ pub struct Sim {
     pub casts: Casts,
     pub uses: Uses,
     pub plants: Plants,
+    /// Places players have heard of.
+    pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
     /// What helpers have to say with the next step.
     words: Vec<Effect>,
     /// Seconds until heat hurts again.
@@ -169,7 +175,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.

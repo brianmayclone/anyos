@@ -13,6 +13,8 @@ pub struct Facts<'a> {
     pub height: f32,
     /// Favours done for people of the villages.
     pub favours: u16,
+    /// Places of a map somebody has gone to.
+    pub places: u16,
     /// A lamp under power is near.
     pub lamp: bool,
     /// Drives a steam engine.
@@ -27,7 +29,7 @@ pub struct Goal {
     reached: fn(&Facts) -> bool,
 }
 
-pub const GOALS: [Goal; 14] = [
+pub const GOALS: [Goal; 15] = [
     Goal { name: "The first tree", hint: "Hold the left button on a trunk and collect a log.", reached: |f| (f.count)(block::WOOD_LOG) > 0 },
     Goal { name: "Planks", hint: "Open the supplies with E and make planks from a log.", reached: |f| (f.count)(block::WOOD_PLANKS) > 0 },
     Goal { name: "A workbench", hint: "Make a workbench from planks and put it down with the right button.", reached: |f| f.bench },
@@ -42,6 +44,7 @@ pub const GOALS: [Goal; 14] = [
     Goal { name: "The summit", hint: "Climb a mountain up to the snow.", reached: |f| f.height > 118.0 },
     Goal { name: "A good friend", hint: "Do five favours in the villages.", reached: |f| f.favours >= 5 },
     Goal { name: "Full steam", hint: "Lay rails, put a steam engine on them, give it coal and drive it.", reached: |f| f.steam },
+    Goal { name: "The old map", hint: "Friends in the villages and old chests have maps. Open yours with M and go to a cross.", reached: |f| f.places > 0 },
 ];
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -49,6 +52,7 @@ pub struct Goals {
     /// One bit each.
     pub done: u16,
     pub favours: u16,
+    pub places: u16,
 }
 
 impl Goals {

@@ -11,6 +11,7 @@ use crate::block;
 use crate::physics::craft::{self, Refusal};
 use crate::physics::train::{Call, Seen, Use};
 use crate::life::farm::Care;
+use crate::land::hoard::Found;
 use crate::life::village::{Speech, NAMES};
 use crate::life::learn::Word;
 use crate::life::{Order, Person, Species};
@@ -77,7 +78,7 @@ impl Session {
     }
 }
 
-fn place(s: &GameState) -> V3 {
+pub fn place(s: &GameState) -> V3 {
     let (x, y, z) = s.player.position();
     [x, y, z]
 }
@@ -146,6 +147,11 @@ pub fn read(s: &mut GameState) {
                 News::Cannot(why) => refuse(s, why),
                 News::Angled(what) => angled(s, what),
                 News::Word(word) => told(s, word),
+                News::Found(found) => {
+                    let me = own(s);
+                    found.chart.into_iter().for_each(|c| s.sim.learn_way(me, c));
+                    show_find(s, &found);
+                }
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
@@ -358,6 +364,15 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     let id = s.sim.world.get_block(x, y, z);
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);
     if tend(s, at, id, hand) {
+        return true;
+    }
+    if block::item(id) == block::CHEST {
+        if let Session::Guest { client, .. } = &mut s.session {
+            client.send(ToServer::Touch(at));
+        } else if let Some(found) = s.sim.open_chest(HOST, at) {
+            found.goods.iter().for_each(|&(id, n)| s.inventory.gain(id, n));
+            show_find(s, &found);
+        }
         return true;
     }
     if id == block::LAB {
@@ -693,6 +708,10 @@ pub fn speak(s: &mut GameState) -> bool {
             inventory.trade(speech.favour.want, speech.favour.give);
         }
         answer(s, speech);
+        let at = cell(place(s));
+        if let Some(chart) = s.sim.told_way(HOST, &speech, at) {
+            show_find(s, &Found { goods: Vec::new(), chart: Some(chart) });
+        }
     }
     true
 }
@@ -957,6 +976,20 @@ fn answer(s: &mut GameState, speech: Speech) {
     s.deal = Some((speech, anyos_std::sys::uptime_ms()));
 }
 
+/// Say what was in a chest and what a chart shows.
+fn show_find(s: &mut GameState, found: &Found) {
+    if !found.goods.is_empty() {
+        let all: Vec<String> = found.goods.iter().map(|&(id, n)| alloc::format!("{} × {}", n, t(block::name(id)))).collect();
+        say(s, t("In the chest"), &all.join(", "));
+    }
+    if let Some(chart) = found.chart {
+        say(s, "", &tf("A map shows you a place: {}. Look at it with M.", &[&t(crate::land::hoard::name(chart.kind))]));
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::PICK_UP, 1.0);
+    }
+}
+
 /// Whether the player can use a workbench.
 pub fn bench(s: &GameState) -> bool {
     crate::inventory::bench_near(&s.sim.world, place(s))
@@ -965,10 +998,18 @@ pub fn bench(s: &GameState) -> bool {
 /// Twice a second: has a task been done?
 pub fn look_at_goals(s: &mut GameState) {
     s.goals_in = s.goals_in.saturating_sub(1);
-    if s.goals_in > 0 || !s.vitals.survival {
+    if s.goals_in > 0 {
         return;
     }
     s.goals_in = 30;
+    let (me, at) = (own(s), cell(place(s)));
+    if let Some(chart) = s.sim.arrive(me, at) {
+        s.goals.places = s.goals.places.saturating_add(1);
+        say(s, "", &tf("You have found it: {}", &[&t(crate::land::hoard::name(chart.kind))]));
+    }
+    if !s.vitals.survival {
+        return;
+    }
     let pos = place(s);
     let [x, y, z] = cell(pos);
     let world = &s.sim.world;
@@ -981,6 +1022,7 @@ pub fn look_at_goals(s: &mut GameState) {
         place: site.map(|p| p.kind),
         height: pos[1],
         favours: s.goals.favours,
+        places: s.goals.places,
         lamp,
         rides: s.player.seat.is_some(),
         steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),

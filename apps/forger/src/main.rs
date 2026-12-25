@@ -157,6 +157,7 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
         Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn => s.outside = !s.outside,
         Some('x' | 'X') if session::engine(s).is_some() => session::call(s, physics::train::Call::Uncouple),
+        Some('m' | 'M') => s.sheet = if s.sheet.is_some() { None } else { Some(ui::chart::Sheet::new(&s.sim.world, session::place(s))) },
         Some('h' | 'H') => match session::helper(s) {
             Some(_) => s.orders = true,
             None => session::call_helper(s),
@@ -277,6 +278,7 @@ fn main() {
             search: None,
             day_seconds: 600,
             talk: Vec::new(),
+            sheet: None,
             deal: None,
             goals: goals::Goals::default(),
             goals_in: 0,
@@ -368,6 +370,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--rolling") {
                 s.demo = Some(demo::rolling::rolling(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--crypt") {
+                s.demo = Some(demo::crypt::crypt(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--portraits") {
                 s.demo = Some(demo::portraits::portraits(s));
@@ -543,6 +548,7 @@ fn main() {
                 game::sync_selected_block(&s.inventory, &mut s.player);
             }
             _ => match ke.keycode {
+                libanyui_client::KEY_ESCAPE if s.sheet.is_some() => s.sheet = None,
                 libanyui_client::KEY_ESCAPE => {
                     release_mouse(s);
                     menu::pause(s);

@@ -297,7 +297,7 @@ impl World {
         if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {
             self.sparks.push([x, y, z]);
         }
-        let open = |id| block::set(id).filter(|s| matches!(s.item, block::DOOR | block::PADDOCK)).map(|s| s.open);
+        let open = |id| block::set(id).filter(|s| matches!(s.item, block::DOOR | block::PADDOCK | block::CHEST)).map(|s| s.open);
         if let (Some(was), Some(is)) = (open(self.get_block(x, y, z)), open(id)) {
             if was != is && self.swinging.len() < 64 {
                 self.swinging.retain(|s| s.0 != [x, y, z]);

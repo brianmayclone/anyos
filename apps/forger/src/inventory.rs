@@ -228,6 +228,12 @@ impl Inventory {
         true
     }
 
+    pub fn gain(&mut self, id: u8, count: u16) {
+        (0..count).for_each(|_| {
+            self.add_block(id);
+        });
+    }
+
     /// Whether everything for it is there.
     pub fn can_craft(&self, recipe: &Recipe, bench: bool) -> bool {
         (bench || !recipe.bench)

@@ -379,6 +379,9 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     let steps = advance(s, now);
     s.renderer.phases.mark(9);
     crate::session::forget_old_talk(s, now);
+    if let Some(sheet) = &mut s.sheet {
+        sheet.draw_on();
+    }
     stream(s);
     s.renderer.phases.mark(10);
 

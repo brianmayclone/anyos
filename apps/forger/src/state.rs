@@ -55,6 +55,8 @@ pub struct GameState {
     /// Lines of the talk and when they came.
     pub talk: Vec<(String, u32)>,
     /// What somebody of a village has offered, and when.
+    /// The map, while it is open.
+    pub sheet: Option<crate::ui::chart::Sheet>,
     pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
     /// Steps until the tasks are looked at again.
@@ -165,6 +167,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.sim.life.village.done = snapshot.favours;
     s.sim.life.village.markets = snapshot.markets;
+    s.sim.charts = [(crate::net::server::HOST, snapshot.charts)].into_iter().collect();
     s.sim.life.lore = snapshot.lore;
     s.sim.labs.vessels = snapshot.labs;
     s.sim.plants.trees.shoots = snapshot.shoots;
@@ -218,6 +221,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.lab = None;
     s.orders = false;
     s.deal = None;
+    s.sheet = None;
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;
@@ -279,6 +283,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         favours: s.sim.life.village.done.clone(),
         lore: s.sim.life.lore.clone(),
         markets: s.sim.life.village.markets.clone(),
+        charts: s.sim.charts.get(&crate::net::server::HOST).cloned().unwrap_or_default(),
         labs: s.sim.labs.vessels.clone(),
         shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),

@@ -21,6 +21,8 @@ use crate::net::server::Absent;
 use core::fmt::Write;
 use crate::inventory::{Inventory, HOTBAR_SLOTS};
 
+#[path = "save/charts.rs"]
+mod charts;
 #[path = "save/lore.rs"]
 mod lore;
 #[path = "save/market.rs"]
@@ -65,6 +67,7 @@ pub struct WorldSnapshot {
     /// Favours done for people of the villages.
     pub favours: BTreeMap<Address, u16>,
     pub markets: crate::life::market::Markets,
+    pub charts: Vec<crate::land::hoard::Chart>,
     /// What helpers and night walkers have learnt.
     pub lore: crate::life::learn::Lore,
     /// Flasks and what is in them.
@@ -296,6 +299,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
     WorldSnapshot {
         favours: BTreeMap::new(),
         markets: Default::default(),
+        charts: Vec::new(),
         goals: crate::goals::Goals::default(),
         summary: WorldSummary {
             id: String::new(),
@@ -463,6 +467,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     Some(WorldSnapshot {
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
+        charts: charts::read(&root["charts"]),
         guests,
         helper,
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
@@ -471,6 +476,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         goals: crate::goals::Goals {
             done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
             favours: root["goals"]["favours"].as_u64().unwrap_or(0).min(9999) as u16,
+            places: root["goals"]["places"].as_u64().unwrap_or(0).min(9999) as u16,
         },
         favours,
         weather,
@@ -580,6 +586,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     }
 
     root.set("lore", lore::write(&snapshot.lore));
+    root.set("charts", charts::write(&snapshot.charts));
     root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();
     snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));
@@ -603,6 +610,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     let mut goals = Value::new_object();
     goals.set("done", (snapshot.goals.done as u32).into());
     goals.set("favours", (snapshot.goals.favours as u32).into());
+    goals.set("places", (snapshot.goals.places as u32).into());
     root.set("goals", goals);
 
     anyos_std::fs::write_bytes(

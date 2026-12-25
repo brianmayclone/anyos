@@ -16,6 +16,9 @@ struct Piece<'a> {
     open: f32,
     /// Depth of the hinges in the cell.
     hinge: f32,
+    /// How far a lid is up, 0 to 1, around its hinges behind and at half the
+    /// height.
+    lid: f32,
 }
 
 impl Piece<'_> {
@@ -28,10 +31,17 @@ impl Piece<'_> {
             x = p[0] * c + far * s - 0.5;
             z = (self.hinge - 0.5) * (1.0 + 0.39 * self.open) - p[0] * s + far * c;
         }
+        let mut y = p[1];
+        if self.lid > 0.0 {
+            let (s, c) = sin_cos(self.lid * 1.9);
+            let (up, far) = (p[1] - LID[0], p[2] - LID[1]);
+            y = LID[0] + up * c + far * s;
+            z = LID[1] - 0.5 + far * c - up * s;
+        }
         for _ in 0..self.turn {
             (x, z) = (-z, x);
         }
-        [self.cell[0] as f32 + 0.5 + x, self.cell[1] as f32 + p[1], self.cell[2] as f32 + 0.5 + z]
+        [self.cell[0] as f32 + 0.5 + x, self.cell[1] as f32 + y, self.cell[2] as f32 + 0.5 + z]
     }
 
     fn part(&mut self, low: V3, high: V3, tile: u8) {
@@ -96,8 +106,12 @@ pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, part: f32
 fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
     let set = block::set(id);
     let turn = set.map_or(0, |s| s.direction);
-    let mut p = Piece { out, cell, turn, open, hinge: if block::item(id) == PADDOCK { 0.5 } else { 0.86 } };
+    let mut p = Piece { out, cell, turn, open, hinge: if block::item(id) == PADDOCK { 0.5 } else { 0.86 }, lid: 0.0 };
     match block::item(id) {
+        CHEST => {
+            p.open = 0.0;
+            chest(&mut p, open);
+        }
         LADDER => ladder(&mut p),
         DOOR => door(&mut p, set.is_some_and(|s| s.second)),
         BED => bed(&mut p, set.is_some_and(|s| s.second)),
@@ -125,6 +139,49 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
         HAY => hay(&mut p, block::portions(id).unwrap_or(4)),
         _ => mast(&mut p, world, id),
     }
+}
+
+/// Height and depth of the hinges of a chest.
+const LID: [f32; 2] = [0.46, 0.18];
+
+/// Old boards held by iron, with a round lid.
+fn chest(p: &mut Piece, open: f32) {
+    const WOOD: u8 = WOOD_LOG;
+    let (low, high) = ([0.08, 0.05, 0.18], [0.92, LID[0], 0.82]);
+    p.part(low, [high[0], 0.12, high[2]], WOOD);
+    p.part([low[0], 0.12, low[2]], [high[0], high[1], low[2] + 0.06], WOOD);
+    p.part([low[0], 0.12, high[2] - 0.06], high, WOOD);
+    for x in [low[0], high[0] - 0.06] {
+        p.part([x, 0.12, low[2] + 0.06], [x + 0.06, high[1], high[2] - 0.06], WOOD);
+    }
+    // Feet, and bands around the body.
+    for (x, z) in [(0.07, 0.17), (0.83, 0.17), (0.07, 0.73), (0.83, 0.73)] {
+        p.part([x, 0.0, z], [x + 0.1, 0.09, z + 0.1], textures::METAL);
+    }
+    for x in [0.2, 0.72] {
+        p.part([x, 0.05, 0.165], [x + 0.08, high[1], 0.18], textures::METAL);
+        p.part([x, 0.05, 0.82], [x + 0.08, high[1], 0.838], textures::METAL);
+    }
+    if open > 0.0 {
+        // Cloth on the ground, whoever opened it took the rest.
+        p.part([0.14, 0.12, 0.24], [0.86, 0.15, 0.76], textures::RED);
+    }
+    p.lid = open;
+    // Staves of the lid, higher towards the middle.
+    const STAVES: i32 = 7;
+    for i in 0..STAVES {
+        let at = |i: i32| sin_cos(core::f32::consts::PI * i as f32 / STAVES as f32);
+        let ((s0, c0), (s1, c1)) = (at(i), at(i + 1));
+        let (z0, z1) = (0.5 - c0 * 0.33, 0.5 - c1 * 0.33);
+        let top = LID[0] + 0.05 + s0.max(s1) * 0.2;
+        p.part([0.07, LID[0] + 0.004, z0], [0.93, top, z1], WOOD);
+        for x in [0.2, 0.72] {
+            p.part([x, LID[0] + 0.03, z0 - 0.008], [x + 0.08, top + 0.014, z1 + 0.008], textures::METAL);
+        }
+    }
+    p.part([0.44, LID[0] + 0.004, 0.8], [0.56, LID[0] + 0.07, 0.858], textures::METAL);
+    p.lid = 0.0;
+    p.part([0.43, LID[0] - 0.12, 0.82], [0.57, LID[0], 0.862], textures::METAL);
 }
 
 fn ladder(p: &mut Piece) {
@@ -416,7 +473,7 @@ fn laboratory(p: &mut Piece) {
 
 /// A bottle with straps and a mask in front of it.
 fn diving_gear(out: &mut Vec<f32>) {
-    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     let yellow = textures::SHIRT + 2;
     for (half, low, high, tile) in [(0.13, 0.0, 0.06, yellow), (0.2, 0.06, 0.68, yellow), (0.12, 0.68, 0.78, yellow), (0.05, 0.78, 0.92, textures::METAL)] {
         let thin = half * 0.7;
@@ -435,7 +492,7 @@ fn diving_gear(out: &mut Vec<f32>) {
 
 /// Bottles, bars and little heaps of what a laboratory makes.
 fn ware(out: &mut Vec<f32>, id: u8) {
-    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     match id {
         ACID | LYE => {
             let tile = if id == ACID { textures::RED } else { textures::SHIRT + 2 };
@@ -485,7 +542,7 @@ fn ware(out: &mut Vec<f32>, id: u8) {
 pub fn charring(out: &mut Vec<f32>, cell: Cell, part: f32, far: f32) {
     // Depth gets coarse far away.
     let over = 0.004 + far * 0.0015;
-    let mut p = Piece { out, cell, turn: 0, open: 0.0, hinge: 0.5 };
+    let mut p = Piece { out, cell, turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     let seed = (cell[0] * 31 + cell[1] * 17 + cell[2] * 13).unsigned_abs();
     for k in 0..3usize {
         for n in 0..9u32 {
@@ -630,7 +687,7 @@ fn goods(out: &mut Vec<f32>, id: u8) {
         beam(out, [0.84, 0.17, 0.5], [1.08, 0.02, 0.74], 0.045, 0.08, textures::STRAW);
         return;
     }
-    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     let mut layers = |list: &[(f32, f32, f32, u8)]| {
         for &(half, low, high, tile) in list {
             // Two boxes across each other look round.
@@ -650,7 +707,7 @@ fn goods(out: &mut Vec<f32>, id: u8) {
 /// A fish from the side, in slices that follow its outline.
 fn fish(out: &mut Vec<f32>, id: u8) {
     let (back, side) = if id == FISH { (textures::DARK, textures::METAL) } else { (textures::DARK, textures::HAIR) };
-    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     const HALF: [f32; 14] = [0.05, 0.09, 0.125, 0.15, 0.165, 0.17, 0.168, 0.16, 0.145, 0.125, 0.1, 0.075, 0.055, 0.045];
     for (i, h) in HALF.into_iter().enumerate() {
         let x = 0.04 + i as f32 * 0.055;
@@ -706,7 +763,7 @@ pub fn shown(id: u8) -> Vec<f32> {
         MEAT | ROAST => {
             // A leg with its bone.
             let side = if id == MEAT { textures::RED } else { textures::HAIR };
-            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
             for (i, h) in [0.1f32, 0.19, 0.24, 0.26, 0.24, 0.19, 0.12, 0.07].into_iter().enumerate() {
                 let x = 0.08 + i as f32 * 0.075;
                 p.part([x, 0.45 - h, 0.5 - h * 0.7], [x + 0.076, 0.45 + h, 0.5 + h * 0.7], side);
@@ -716,7 +773,7 @@ pub fn shown(id: u8) -> Vec<f32> {
             p.part([0.9, 0.38, 0.43], [0.98, 0.52, 0.57], textures::WOOL);
         }
         HIDE => {
-            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
             p.part([0.2, 0.0, 0.14], [0.8, 0.05, 0.86], textures::FUR);
             for (x, z) in [(0.06, 0.1), (0.7, 0.1), (0.06, 0.74), (0.7, 0.74)] {
                 p.part([x, 0.0, z], [x + 0.24, 0.045, z + 0.16], textures::FUR);
@@ -744,7 +801,7 @@ pub fn shown(id: u8) -> Vec<f32> {
         BREAD => super::crops::loaf(&mut out),
         ASH..=SOAP | CEMENT => ware(&mut out, id),
         FENCE => {
-            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
             fence(&mut p, [true, false, false, false]);
             p.cell = [-1, 0, 0];
             fence(&mut p, [false, true, false, false]);
