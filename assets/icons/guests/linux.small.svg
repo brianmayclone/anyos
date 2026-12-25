@@ -1,13 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="tilegreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fd09a"/><stop offset="1" stop-color="#1b8a62"/></linearGradient>
+<linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
 </defs>
 <clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
-<rect width="16" height="16" rx="3.600" fill="url(#tilegreen)"/>
+<rect width="16" height="16" rx="3.600" fill="url(#tilesky)"/>
 <g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<path d="M18 23l9.500 8.500L18 40" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M33.500 41H46" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.75"/>
-</g>
+<path d="M8 1.300C4.900 1.300 3.300 3.600 3.300 6.300C3.300 8.300 1.900 9.700 1.900 12.600V16H14.100V12.600C14.100 9.700 12.700 8.300 12.700 6.300C12.700 3.600 11.100 1.300 8 1.300z" fill="#20252d"/><path d="M8 11.200C5.300 11.200 4.200 13 4.200 16H11.800C11.800 13 10.700 11.200 8 11.200z" fill="#ffffff"/><path d="M8 4.900C7.200 3.500 4.500 3.500 4.500 6.100C4.500 8.400 6.200 9.900 8 9.900S11.500 8.400 11.500 6.100C11.500 3.500 8.800 3.500 8 4.900z" fill="#ffffff"/><circle cx="6.350" cy="6" r=".85" fill="#20252d"/><circle cx="9.650" cy="6" r=".85" fill="#20252d"/><path d="M6.300 7.500Q8 6.500 9.700 7.500L8 9.500z" fill="#ffa321" stroke="#ffa321" stroke-width=".5" stroke-linejoin="round"/>
 </g>
 <rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

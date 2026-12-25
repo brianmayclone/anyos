@@ -5,9 +5,7 @@
 <clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
 <rect width="16" height="16" rx="3.600" fill="url(#tileindigo)"/>
 <g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<rect x="12" y="15" width="40" height="27" rx="5" fill="#ffffff"/><rect x="16.500" y="19.500" width="31" height="18" rx="2" fill="#8f8bff"/><path d="M28 42h8v5h-8z" fill="#c9c6ff"/><path d="M24.500 49h15" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
-</g>
+<rect x="2" y="2.600" width="12" height="9.200" rx="1.500" fill="#ffffff"/><rect x="3" y="3.600" width="10" height="7.200" rx=".7" fill="#5a50e0"/><rect x="5" y="12.300" width="6" height="1.400" rx=".6" fill="#ffffff"/><path d="M6.700 5.700Q6.800 4.700 8 4.700T9.300 5.700C9.300 6.700 8 6.700 8 7.700" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="9.400" r=".7" fill="#ffffff"/>
 </g>
 <rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

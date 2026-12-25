@@ -5,9 +5,7 @@
 <clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
 <rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
 <g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<rect x="15" y="13.5" width="34" height="10.500" rx="3.500" fill="#ffffff"/><circle cx="42.500" cy="18.75" r="2.100" fill="#1866de"/><path d="M20.500 18.75h11" stroke="#9db9e6" stroke-width="3.400" stroke-linecap="round"/><rect x="15" y="26.5" width="34" height="10.500" rx="3.500" fill="#ffffff"/><circle cx="42.500" cy="31.75" r="2.100" fill="#1866de"/><path d="M20.500 31.75h11" stroke="#9db9e6" stroke-width="3.400" stroke-linecap="round"/><rect x="15" y="39.5" width="34" height="10.500" rx="3.500" fill="#ffffff"/><circle cx="42.500" cy="44.75" r="2.100" fill="#1866de"/><path d="M20.500 44.75h11" stroke="#9db9e6" stroke-width="3.400" stroke-linecap="round"/>
-</g>
+<rect x="2.200" y="2.200" width="9.500" height="8.800" rx="1.200" fill="#ffffff"/><path d="M3.300 3.300h3.100v2.600H3.300zM7.500 3.300h3.100v2.600H7.500zM3.300 7.100h3.100v2.700H3.300zM7.500 7.100h3.100v2.700H7.500z" fill="#2f86ea"/><rect x="7.300" y="7.200" width="7.200" height="7.200" rx="1.200" fill="#1457bd"/><rect x="8" y="7.900" width="5.800" height="2.500" rx=".7" fill="#ffffff"/><rect x="8" y="11.200" width="5.800" height="2.500" rx=".7" fill="#ffffff"/><circle cx="12.400" cy="9.150" r=".75" fill="#22a45d"/><circle cx="12.400" cy="12.450" r=".75" fill="#22a45d"/>
 </g>
 <rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

@@ -5,9 +5,7 @@
 <clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
 <rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
 <g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<rect x="13" y="16" width="38" height="31" rx="5" fill="#ffffff"/><path d="M13 26V21q0-5 5-5h28q5 0 5 5v5z" fill="#cfe3ff"/><circle cx="19" cy="21" r="1.900" fill="#1866de"/><circle cx="25" cy="21" r="1.900" fill="#1866de"/>
-</g>
+<rect x="3" y="2.500" width="10" height="9" rx="1.200" fill="#ffffff"/><path d="M4.200 3.700h3.200v2.700H4.200zM8.600 3.700h3.200v2.700H8.600zM4.200 7.600h3.200v2.700H4.200zM8.600 7.600h3.200v2.700H8.600z" fill="#2f86ea"/><rect x="2.300" y="12" width="11.400" height="1.500" rx=".6" fill="#ffffff"/>
 </g>
 <rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

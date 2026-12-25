@@ -5,9 +5,7 @@
 <clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
 <rect width="16" height="16" rx="3.600" fill="url(#tilegrey)"/>
 <g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<path d="M15 19q0-5 5-5h21l8 8v22q0 5-5 5H20q-5 0-5-5z" fill="#39424f"/><rect x="23" y="14" width="16" height="12" rx="2" fill="#e6eaf0"/><rect x="32" y="16" width="4" height="8" rx="1" fill="#39424f"/><rect x="21" y="32" width="22" height="17" rx="2.500" fill="#ffffff"/><path d="M26 38h12M26 43.500h7" fill="none" stroke="#8f9bab" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-</g>
+<rect x="2" y="2.600" width="12" height="9.200" rx="1.500" fill="#f3efe4"/><rect x="3" y="3.600" width="10" height="7.200" rx=".7" fill="#14181f"/><rect x="5" y="12.300" width="6" height="1.400" rx=".6" fill="#f3efe4"/><path d="M6.700 6A1.700 1.700 0 1 0 6.700 8.400" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.300" cy="6.200" r=".65" fill="#ffffff"/><circle cx="8.300" cy="8.400" r=".65" fill="#ffffff"/><path d="M9.900 5.300L11.400 9" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 <rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
 </svg>

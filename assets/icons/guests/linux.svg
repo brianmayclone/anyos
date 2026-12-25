@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs>
 <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
-<linearGradient id="tilegreen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fd09a"/><stop offset="1" stop-color="#1b8a62"/></linearGradient>
+<linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
 </defs>
 <clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
-<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilegreen)"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tilesky)"/>
 <g clip-path="url(#tile)">
-<path d="M18 23l9.500 8.500L18 40" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M33.500 41H46" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.75"/>
+<ellipse cx="32" cy="55" rx="18" ry="2.600" fill="#7aa7d6" fill-opacity="0.450"/><path d="M17.500 30C12.500 35 10.500 41 11.500 45.500C14.500 45.500 18 43 20 39zM46.500 30C51.500 35 53.500 41 52.500 45.500C49.500 45.500 46 43 44 39z" fill="#20252d"/><path d="M32 9C23.800 9 20 14.800 20 21.500C20 26 16 31 16 40C16 49.500 22.500 54.500 32 54.500S48 49.500 48 40C48 31 44 26 44 21.500C44 14.800 40.200 9 32 9z" fill="#20252d"/><path d="M32 29.500C24.500 29.500 21 35 21 41.200C21 48 25.500 51.800 32 51.800S43 48 43 41.200C43 35 39.500 29.500 32 29.500z" fill="#ffffff"/><path d="M32 19.500C30 15.500 23.200 15.300 23.200 21.500C23.200 26.500 27.500 30.500 32 30.500S40.800 26.500 40.800 21.500C40.800 15.300 34 15.500 32 19.500z" fill="#ffffff"/><circle cx="28" cy="20.700" r="2.100" fill="#20252d"/><circle cx="36" cy="20.700" r="2.100" fill="#20252d"/><path d="M27.300 25.200Q32 21.800 36.700 25.200Q35 29.300 32 29.300T27.300 25.200z" fill="#ffa321"/><path d="M17.500 55.200q0-4.200 5.500-4.200t6.500 4.200zM34.500 55.200q1-4.200 6.500-4.200t5.500 4.200z" fill="#ffa321"/>
 </g>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>

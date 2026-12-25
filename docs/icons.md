@@ -23,8 +23,11 @@ licence of anyOS. anyOS is not affiliated with either company.
 
 Guest systems of virtual machines are the second kind on a tile. `guests`
 has one drawing for each family: `windows`, `windows-server`, `linux`, `bsd`,
-`dos`, `anyos` and `other`. They are neutral on purpose, so the name of the
-system always stands beside the icon.
+`dos`, `anyos` and `other`. Each shows something that people know from the
+system: a window with four panes, the same window with a server, a penguin, a
+trident, a monitor with a prompt, the sign of anyOS, a monitor with a question
+mark. All are own drawings, none is the logo of a vendor or project. A family
+stands for many systems, so the name always stands beside the icon.
 
 ## Grid
 

@@ -7,7 +7,7 @@
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tileindigo)"/>
 <g clip-path="url(#tile)">
-<rect x="12" y="15" width="40" height="27" rx="5" fill="#ffffff"/><rect x="16.500" y="19.500" width="31" height="18" rx="2" fill="#8f8bff"/><path d="M28 42h8v5h-8z" fill="#c9c6ff"/><path d="M24.500 49h15" fill="none" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="10.500" y="12" width="43" height="31" rx="5" fill="#ffffff"/><rect x="14.500" y="16" width="35" height="23" rx="2.500" fill="#5a50e0"/><path d="M28 43h8v5.500h-8z" fill="#c9c6ff"/><rect x="21.500" y="48" width="21" height="4.500" rx="2.200" fill="#ffffff"/><path d="M27.800 23.600Q28 19.800 32 19.800T36.200 23.500C36.200 26.500 32 26.700 32 30" fill="none" stroke="#ffffff" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="34.900" r="2" fill="#ffffff"/>
 </g>
 <path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
 </svg>
