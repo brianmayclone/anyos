@@ -14,7 +14,8 @@ use crate::fire::{self, Air, Fire};
 use crate::hearth::{self, Hearths};
 use crate::plants::{self, Climate, Plants};
 use crate::lab::{self, concrete::Casts, uses::{self, Uses}, Labs};
-use crate::life::{Deed, Life, Person};
+use crate::life::learn::{lesson::aim, Act, Word};
+use crate::life::{Deed, Life, Order, Person, Species};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
 use crate::physics::flow::Flow;
@@ -38,6 +39,8 @@ pub struct Sim {
     pub casts: Casts,
     pub uses: Uses,
     pub plants: Plants,
+    /// What helpers have to say with the next step.
+    words: Vec<Effect>,
     /// Seconds until heat hurts again.
     scorch: f32,
 }
@@ -47,6 +50,9 @@ pub struct Sim {
 pub enum Effect {
     Strike { person: u32, damage: f32, from: V3 },
     Give { person: u32, id: u8, count: u16 },
+    /// A helper wants something from the supplies, see `Life::supply`.
+    Ask { helper: u32, person: u32, id: u8, count: u16 },
+    Word { person: u32, word: Word },
     Impact(Impact),
     /// Something went off here.
     Blast(V3),
@@ -66,11 +72,7 @@ fn placed(id: u8, at: Cell, by: V3) -> u8 {
         return id;
     }
     let way = sub(middle(at), by);
-    let ahead = (0..4).max_by(|&a, &b| {
-        let along = |d: usize| way[0] * AHEAD[d][0] as f32 + way[2] * AHEAD[d][2] as f32;
-        along(a).total_cmp(&along(b))
-    });
-    let ahead = ahead.unwrap_or(0) as u8;
+    let ahead = aim(way);
     if set(1) != set(0) { set(ahead) } else { block::gate_cell(id, ahead, false) }
 }
 
@@ -167,7 +169,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -326,6 +328,25 @@ impl Sim {
         true
     }
 
+    /// A player digs. The own helper watches.
+    pub fn dig_as(&mut self, person: u32, at: Cell, by: V3) {
+        let id = self.world.get_block(at[0], at[1], at[2]);
+        self.dig(at, by);
+        if self.world.get_block(at[0], at[1], at[2]) != id {
+            self.life.saw(person, at, Act::Dug(id));
+        }
+    }
+
+    /// A player who looks towards `ahead` puts something down.
+    pub fn put_as(&mut self, person: u32, at: Cell, id: u8, by: V3, ahead: V3) -> bool {
+        let done = self.put(at, id, by);
+        if done {
+            let act = Act::Put { id, side: aim(sub(middle(at), by)), faces: aim(ahead) };
+            self.words.extend(self.life.saw(person, at, act).map(|word| Effect::Word { person, word }));
+        }
+        done
+    }
+
     pub fn step(&mut self, people: &[Person], dark: bool, dt: f32) -> Vec<Effect> {
         self.weather.step(dt, false);
         self.bodies.step(&mut self.world, &mut self.flow, dt);
@@ -351,10 +372,22 @@ impl Sim {
         }
         self.life.air = crate::life::wild::Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], rain: self.weather.fall };
         self.life.spring = self.weather.season < 1.0;
+        self.life.litter = self.bodies.lying().collect();
+        out.append(&mut self.words);
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
         }
+        self.help_carry(dt);
         out
+    }
+
+    /// Helpers that gather pick up what they stand at.
+    fn help_carry(&mut self, dt: f32) {
+        let busy: Vec<(u32, V3)> = self.life.creatures.iter().filter(|c| c.species == Species::Helper && c.order == Order::Gather).map(|c| (c.id, c.pos)).collect();
+        for (id, pos) in busy {
+            let life = &mut self.life;
+            self.bodies.collect(pos, dt, |thing| life.pick_up(id, thing));
+        }
     }
 
     /// Fires of every kind, and whom they hurt.
@@ -609,6 +642,14 @@ impl Sim {
             Deed::Place(at, id) => {
                 self.put(at, id, middle(at));
             }
+            Deed::Copy(part) => {
+                let way = AHEAD[part.side as usize % 4].map(|v| v as f32);
+                if !self.put(part.at, part.id, sub(middle(part.at), way)) {
+                    self.bodies.drop_item(part.id, middle(part.at));
+                }
+            }
+            Deed::Ask { helper, person, id, count } => out.push(Effect::Ask { helper, person, id, count }),
+            Deed::Say(person, word) => out.push(Effect::Word { person, word }),
             Deed::Drop(id, pos) => self.bodies.drop_item(id, pos),
             Deed::Gone { pos, .. } => self.bodies.chips(block::COBBLESTONE, pos, 18, 2.6),
         }

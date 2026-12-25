@@ -262,7 +262,7 @@ impl Server {
                     Some(time) => {
                         guest.dig -= time * 0.75;
                         let from = guest.pos;
-                        sim.dig(c, from);
+                        sim.dig_as(guest.id, c, from);
                     }
                     // The guest has already taken it away, show the truth.
                     None => guest.out.extend(ToGuest::Edits(alloc::vec![(c, id)]).encode()),
@@ -280,7 +280,7 @@ impl Server {
                 });
                 let cells = crate::sim::pieces(&sim.world, id, c, from);
                 let guest = &mut self.guests[at];
-                if near(c) && holds && has && !taken && sim.put(c, id, from) {
+                if near(c) && holds && has && !taken && sim.put_as(guest.id, c, id, from, turned(guest.yaw)) {
                     guest.inventory.spend(id);
                 } else {
                     if block::is_vehicle(id) {
@@ -551,6 +551,7 @@ impl Server {
             self.tell(&ToGuest::Burst { id, pos, count: count.min(40) as u8 }, 0);
         }
         // Helpers leave with their masters.
+        sim.life.lore.helpers.retain(|&master, _| master == HOST || self.guests.iter().any(|g| g.id == master));
         sim.life.creatures.retain(|c| c.species != Species::Helper || c.master == HOST || self.guests.iter().any(|g| g.id == c.master));
         for guest in &mut self.guests {
             match sim.riding(guest.id) {
@@ -595,6 +596,13 @@ impl Server {
                         for _ in 0..count {
                             guest.inventory.add_block(id);
                         }
+                    }
+                    Effect::Ask { helper, person, id, count } if person == guest.id => {
+                        let count = guest.inventory.hand_out(id, count);
+                        sim.life.supply(helper, id, count);
+                    }
+                    Effect::Word { person, word } if person == guest.id => {
+                        guest.out.extend(ToGuest::Word(word).encode());
                     }
                     Effect::Angled { person, news } if person == guest.id => {
                         guest.out.extend(ToGuest::Angled(news).encode());

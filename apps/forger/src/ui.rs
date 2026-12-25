@@ -456,10 +456,12 @@ fn draw_engine(s: &crate::state::GameState, e: &crate::physics::train::Seen) {
 fn draw_orders(s: &crate::state::GameState) {
     let c = &s.canvas;
     let now = crate::session::helper(s);
-    let names = ["Follow me", "Gather", "Build a hut", "Guard", "Wait here"];
-    let (x, y) = (s.canvas_w as i32 - 226, s.canvas_h as i32 / 2 - 100);
+    let names = ["Follow me", "Gather", "Build a hut", "Guard", "Wait here", "Build it like me"];
+    let (x, y) = (s.canvas_w as i32 - 226, s.canvas_h as i32 / 2 - 130);
     let p = Painter::new(c);
-    p.panel(x, y, 212, 196, 12, 0xE0242B32, 0xE8171C21);
+    // Only known where the world runs, not to guests.
+    let known = s.sim.life.lore.helpers.get(&crate::session::own(s));
+    p.panel(x, y, 212, if known.is_some() { 290 } else { 218 }, 12, 0xE0242B32, 0xE8171C21);
     c.draw_text(x + 14, y + 12, 0xFFFFFFFF, 1, 15, t("Helper"));
     for (i, name) in names.iter().chain(&["Come here"]).enumerate() {
         let line = y + 42 + i as i32 * 24;
@@ -468,5 +470,14 @@ fn draw_orders(s: &crate::state::GameState) {
         }
         c.draw_text(x + 16, line, 0xFFD8DEE2, 1, 13, &format!("{}", i + 1));
         c.draw_text(x + 38, line, 0xFFFFFFFF, 1, 13, t(name));
+    }
+    let Some(known) = known else { return };
+    for (i, skill) in crate::life::learn::skill::Skill::ALL.into_iter().enumerate() {
+        let line = y + 218 + i as i32 * 22;
+        c.draw_text(x + 16, line, 0xFFD8DEE2, 1, 12, t(skill.name()));
+        for n in 0..5 {
+            let color = if n < known.skills.level(skill) as i32 { ACCENT } else { 0x38FFFFFF };
+            p.fill(x + 122 + n * 15, line + 3, 11, 8, 3, color);
+        }
     }
 }

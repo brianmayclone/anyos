@@ -12,6 +12,7 @@ use crate::physics::craft::{self, Refusal};
 use crate::physics::train::{Call, Seen, Use};
 use crate::life::farm::Care;
 use crate::life::village::{Favour, Speech, NAMES};
+use crate::life::learn::Word;
 use crate::life::{Order, Person, Species};
 use crate::math::*;
 use crate::net::client::{Client, News};
@@ -144,6 +145,7 @@ pub fn read(s: &mut GameState) {
                 News::Speech(speech) => answer(s, speech),
                 News::Cannot(why) => refuse(s, why),
                 News::Angled(what) => angled(s, what),
+                News::Word(word) => told(s, word),
                 News::Lost(why) => lost = lost.or(Some(String::from(t(&why)))),
             }
         }
@@ -576,6 +578,11 @@ pub fn step(s: &mut GameState) {
                     s.inventory.add_block(id);
                 }
             }
+            Effect::Ask { helper, person: HOST, id, count } => {
+                let count = s.inventory.hand_out(id, count);
+                s.sim.life.supply(helper, id, count);
+            }
+            Effect::Word { person: HOST, word } => told(s, word),
             Effect::Angled { person: HOST, news } => angled(s, news),
             Effect::Blast(at) => shake(s, at),
             // Falling masonry hurts.
@@ -609,7 +616,7 @@ pub fn dig(s: &mut GameState, at: Cell) {
                 s.sim.world.set_block(x, y, z, block::AIR);
             }
         }
-        _ => s.sim.dig(at, by),
+        _ => s.sim.dig_as(HOST, at, by),
     }
 }
 
@@ -644,7 +651,7 @@ pub fn put(s: &mut GameState, at: Cell) {
             cells.into_iter().for_each(|([x, y, z], id)| s.sim.world.set_block(x, y, z, id));
         }
         _ => {
-            if !s.sim.put(at, id, by) {
+            if !s.sim.put_as(HOST, at, id, by, turned(s.player.yaw)) {
                 return;
             }
         }
@@ -888,6 +895,18 @@ pub fn reel(s: &mut GameState, on: bool) -> bool {
 }
 
 /// Tell the player what the line does.
+/// The own helper has something to say.
+fn told(s: &mut GameState, word: Word) {
+    let line = match word {
+        Word::Watched => String::from(t("I have watched you. I can build that as well.")),
+        Word::Nothing => String::from(t("Show me first: build something while I watch.")),
+        Word::Lacks(id, count) => tf("I still need {} × {}", &[&alloc::format!("{}", count), &t(block::name(id))]),
+        Word::Done => String::from(t("It is finished!")),
+        Word::Better(skill, level) => tf("I am getting better: {}, level {}", &[&t(skill.name()), &alloc::format!("{}", level)]),
+    };
+    say(s, t("Helper"), &line);
+}
+
 fn angled(s: &mut GameState, news: Bite) {
     use crate::audio::sounds;
     let (recipe, line) = match news {

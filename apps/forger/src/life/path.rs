@@ -28,6 +28,11 @@ fn guess(a: Cell, b: Cell) -> u32 {
 /// Cells to go through, without the start. `close` is the distance to the
 /// goal that is good enough. If there is no way, the one that comes closest.
 pub fn find(world: &World, from: Cell, to: Cell, close: i32, tall: i32) -> Vec<Cell> {
+    find_around(world, from, to, close, tall, &|_| 0)
+}
+
+/// The same where some cells have a price besides the effort.
+pub fn find_around(world: &World, from: Cell, to: Cell, close: i32, tall: i32, extra: &dyn Fn(Cell) -> u32) -> Vec<Cell> {
     let mut open = BinaryHeap::from([Reverse((guess(from, to), from))]);
     let mut came: BTreeMap<Cell, (u32, Cell)> = BTreeMap::from([(from, (0, from))]);
     let mut best = (guess(from, to), from);
@@ -69,7 +74,7 @@ pub fn find(world: &World, from: Cell, to: Cell, close: i32, tall: i32) -> Vec<C
                     break;
                 }
                 let wet = world.get_block(next[0], next[1] - 1, next[2]) == block::WATER;
-                let price = cost + if slant { 14 } else { 10 } + dy.unsigned_abs() * 4 + if wet { 30 } else { 0 };
+                let price = cost + if slant { 14 } else { 10 } + dy.unsigned_abs() * 4 + if wet { 30 } else { 0 } + extra(next);
                 if came.get(&next).is_none_or(|&(old, _)| price < old) {
                     came.insert(next, (price, at));
                     open.push(Reverse((price + guess(next, to), next)));

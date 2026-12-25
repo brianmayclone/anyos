@@ -9,6 +9,14 @@ pub mod mind;
 pub mod family;
 #[path = "life/farm.rs"]
 pub mod farm;
+#[path = "life/learn.rs"]
+pub mod learn;
+#[path = "life/copy.rs"]
+mod copy;
+#[path = "life/collect.rs"]
+mod collect;
+#[path = "life/prowl.rs"]
+mod prowl;
 #[path = "life/village.rs"]
 pub mod village;
 #[path = "life/wild.rs"]
@@ -110,10 +118,12 @@ pub enum Order {
     Build = 2,
     Guard = 3,
     Stay = 4,
+    /// Build what the master has shown.
+    Copy = 5,
 }
 
 impl Order {
-    pub const ALL: [Order; 5] = [Self::Follow, Self::Gather, Self::Build, Self::Guard, Self::Stay];
+    pub const ALL: [Order; 6] = [Self::Follow, Self::Gather, Self::Build, Self::Guard, Self::Stay, Self::Copy];
     pub fn from_u8(v: u8) -> Option<Self> {
         Self::ALL.get(v as usize).copied()
     }
@@ -167,6 +177,11 @@ pub enum Deed {
     Strike { person: u32, damage: f32, from: V3 },
     Break(Cell),
     Place(Cell, u8),
+    /// A part of something a player has shown.
+    Copy(learn::lesson::Part),
+    /// A helper asks for material, or tells its master something.
+    Ask { helper: u32, person: u32, id: u8, count: u16 },
+    Say(u32, learn::Word),
     /// An animal eats from a bale.
     Nibble(Cell),
     /// Something falls to the ground.
@@ -179,6 +194,9 @@ pub struct Life {
     pub creatures: Vec<Creature>,
     pub random: Random,
     pub village: village::Village,
+    pub lore: learn::Lore,
+    /// Things that lie on the ground.
+    pub litter: Vec<(u8, V3)>,
     pub air: wild::Air,
     /// The time when wild animals pair.
     pub spring: bool,
@@ -194,7 +212,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), air: Default::default(), spring: false, steps: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, steps: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -242,7 +260,7 @@ impl Life {
                     c.mind.tick(dt);
                     wish
                 }
-                None => mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt),
+                None => mind::think(c, world, people, &others, &mut self.village, &mut self.lore, &self.litter, dark, &mut self.random, &mut deeds, &mut fights, dt),
             };
             c.walk(world, wish, if c.species == Species::Husk { &others } else { &crowd }, dt);
             c.tug(world, people, &mut deeds, dt);
@@ -257,12 +275,17 @@ impl Life {
                 return false;
             }
             let near = people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR);
+            let stays = |burnt: bool| c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper);
             // Day turns the night walkers back to dust.
             let burnt = c.species == Species::Husk && !dark && c.mind.age > 8.0;
             if burnt {
                 deeds.push(Deed::Gone { species: c.species, pos: c.pos });
             }
-            c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper)
+            let stays = stays(burnt);
+            if !stays && c.mind.met {
+                self.lore.tactics.learn(c.mind.tactic, c.mind.hits);
+            }
+            stays
         });
         deeds
     }
@@ -278,6 +301,15 @@ impl Life {
         c.hurt = 0.0;
         let push = normalize(sub(c.pos, from));
         c.vel = [push[0] * 5.0, 4.0, push[2] * 5.0];
+        if c.species == Species::Helper {
+            // Whoever fights is not afraid of the place.
+            let (place, master) = (cell(c.pos), c.master);
+            let fight = self.creatures.iter().any(|o| o.species == Species::Husk && length(sub(o.pos, from)) < 2.5);
+            if !fight {
+                self.lore.of(master).fears.hurt(place);
+            }
+        }
+        let c = &mut self.creatures[at];
         if c.health > 0.0 {
             return;
         }
@@ -300,6 +332,9 @@ impl Life {
             }
         }
         if c.species == Species::Husk {
+            if c.mind.met {
+                self.lore.tactics.learn(c.mind.tactic, c.mind.hits);
+            }
             deeds.push(Deed::Drop(block::COAL_ORE, middle));
         }
     }
@@ -354,7 +389,9 @@ impl Life {
             return;
         }
         let genes = family::Genes::random(&mut self.random);
-        self.add(species, [x as f32 + 0.5, y as f32, z as f32 + 0.5]).farm.genes = genes;
+        let tactic = self.lore.tactics.choose(&mut self.random);
+        let new = self.add(species, [x as f32 + 0.5, y as f32, z as f32 + 0.5]);
+        (new.farm.genes, new.mind.tactic) = (genes, tactic);
     }
 }
 

@@ -320,6 +320,11 @@ impl Bodies {
         }
     }
 
+    /// Things to pick up that have come to rest.
+    pub fn lying(&self) -> impl Iterator<Item = (u8, V3)> + '_ {
+        self.cubes.iter().filter(|c| c.kind == Kind::Item && c.age > 0.5 && length(c.vel) < 1.5).map(|c| (c.id, c.pos))
+    }
+
     /// Draw things near a player towards them. `take` says whether there is
     /// room for one, and then has it.
     pub fn collect(&mut self, at: V3, dt: f32, mut take: impl FnMut(u8) -> bool) {

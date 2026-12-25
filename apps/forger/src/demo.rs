@@ -18,6 +18,8 @@ pub mod diving;
 pub mod rolling;
 #[path = "demo/casting.rs"]
 pub mod casting;
+#[path = "demo/apprentice.rs"]
+pub mod apprentice;
 #[path = "demo/sandbox.rs"]
 pub mod sandbox;
 #[path = "demo/chapel.rs"]
@@ -74,6 +76,8 @@ enum Scene {
     Chemist,
     Mason,
     Sandbox,
+    /// A helper watches and builds the same.
+    Apprentice([i32; 3]),
     /// Nothing happens here.
     Look,
     /// Top of the slope and the way down.
@@ -229,9 +233,13 @@ impl Demo {
         crate::save_if_needed(s);
         let (before, trains) = (Self::sums(s), Self::vehicles(s));
         let flasks = s.sim.labs.vessels.clone();
+        let lore = s.sim.life.lore.clone();
         crate::menu::open_world(s, &summary.id);
         let kept = flasks.iter().all(|(at, v)| s.sim.labs.vessels.get(at).is_some_and(|n| n.burner == v.burner && (n.full() - v.full()).abs() < 0.01 && (n.heat - v.heat).abs() < 0.1));
         anyos_std::println!("[forger/reload] flasks same={} {}", kept && flasks.len() == s.sim.labs.vessels.len(), flasks.len());
+        let (old, new) = (lore.helpers.get(&crate::net::server::HOST), s.sim.life.lore.helpers.get(&crate::net::server::HOST));
+        let same = lore.tactics == s.sim.life.lore.tactics && old.map(|h| (&h.works, h.skills, &h.taste)) == new.map(|h| (&h.works, h.skills, &h.taste));
+        anyos_std::println!("[forger/reload] learnt same={} parts={}", same, new.map_or(0, |h| h.works.now.parts.len()));
         let after = Self::sums(s);
         anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
@@ -299,11 +307,15 @@ impl Demo {
                 self.stage = second / 3;
                 return rolling::release(s, top, way);
             }
+            Scene::Apprentice(at) if second != self.stage => {
+                self.stage = second;
+                return apprentice::act(s, at, second);
+            }
             Scene::Sandbox if second != self.stage => {
                 self.stage = second;
                 return sandbox::act(s, second);
             }
-            Scene::Rocks(..) | Scene::Look | Scene::Sandbox => return,
+            Scene::Rocks(..) | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

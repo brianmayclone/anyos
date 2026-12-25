@@ -299,6 +299,15 @@ impl Inventory {
         has
     }
 
+    /// Hand out up to `most` of a kind. Returns how many it were.
+    pub fn hand_out(&mut self, id: u8, most: u16) -> u16 {
+        let count = self.count(id).min(most);
+        if count > 0 {
+            self.remove(id, count);
+        }
+        count
+    }
+
     /// Swap goods, all or nothing.
     pub fn trade(&mut self, (want, much): (u8, u16), (give, more): (u8, u16)) -> bool {
         let fits = self.count(give).checked_add(more).is_some();

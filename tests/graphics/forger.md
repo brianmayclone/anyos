@@ -430,3 +430,17 @@ Where two materials meet, `mesh/ground.rs` tells the shader the second one and
 its share at every corner, and noise draws the border. `forger_visuals` checks
 that both sides see the same share and that no floor, ceiling or wall of a cave
 looks out of a slope. The processor renderer still shows straight borders.
+
+## Learning helpers and night walkers
+
+`tests/graphics/forger_learn.rs` checks the rules of `life/learn`: a building
+that was watched is built again elsewhere, turned towards the look of the
+master, with exactly the blocks taken from the supplies; missing material is
+named; practice makes faster up to a limit; the helper brings what the master
+digs for and leaves alone what somebody built; ways lead around places that
+hurt; the choice of tactics follows what works and changes when that changes.
+
+`--showcase --apprentice` shows it: a tower is built, the helper looks on and
+builds it once more. `[forger/apprentice]` prints its order, load and practice.
+With `--reload-at=45` the world is saved and loaded, `learnt same=true` means
+that nothing was forgotten.

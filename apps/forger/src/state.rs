@@ -162,6 +162,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         c.farm = old.farm;
     }
     s.sim.life.village.done = snapshot.favours;
+    s.sim.life.lore = snapshot.lore;
     s.sim.labs.vessels = snapshot.labs;
     s.sim.plants.trees.shoots = snapshot.shoots;
     s.goals = snapshot.goals;
@@ -272,6 +273,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
+        lore: s.sim.life.lore.clone(),
         labs: s.sim.labs.vessels.clone(),
         shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),

@@ -368,6 +368,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--rolling") {
                 s.demo = Some(demo::rolling::rolling(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--apprentice") {
+                s.demo = Some(demo::apprentice::apprentice(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--sandbox") {
                 s.demo = Some(demo::sandbox::sandbox(s));
             }

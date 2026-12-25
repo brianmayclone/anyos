@@ -337,7 +337,11 @@ An endless land with villages, weather and seasons, drawn through libgl
   spread by themselves
 - Diving: a breath lasts twelve seconds, home-made gear with a bottle four
   minutes, both can be seen, and without air the senses fade
-- Villagers with favours to do, helpers, wild animals and night walkers
+- Villagers with favours to do, wild animals and night walkers
+- Helpers that learn: they watch a player build and build the same elsewhere
+  with the player's material, bring what the player digs for, get faster by
+  practice and avoid places that hurt them
+- Night walkers try four ways to attack and keep to what works in this world
 - Games over the network: one hosts, others join
 - Worlds are saved with everything that stands and moves in them
 

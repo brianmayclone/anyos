@@ -3,6 +3,8 @@
 use alloc::vec::Vec;
 
 use super::farm::{self, Tie};
+use super::learn::skill::Skill;
+use super::learn::{places, tactics::Tactic, Apprentice, Lore, Word};
 use super::path;
 use super::{Creature, Deed, Order, Person, Species, Wish};
 use crate::block;
@@ -25,6 +27,21 @@ pub struct Mind {
     last: V3,
     /// Where a helper builds, and how far it is.
     site: Option<(Cell, usize)>,
+    /// What a helper copies, and what it digs for.
+    pub(super) job: Option<super::copy::Job>,
+    pub(super) target: Option<Cell>,
+    /// Cells it could not reach.
+    pub(super) vain: Vec<Cell>,
+    pub(super) since: f32,
+    pub(super) bring: bool,
+    /// Places its ways lead around.
+    shuns: Vec<Cell>,
+    /// How a night walker attacks, whether it does so by now, and how often
+    /// it has hit a player.
+    pub tactic: Tactic,
+    pub(super) close: bool,
+    pub(super) met: bool,
+    pub(super) hits: u16,
     /// A bale an animal goes to.
     food: Option<Cell>,
     /// Where somebody of a village lives.
@@ -48,6 +65,8 @@ pub fn think(
     people: &[Person],
     others: Others,
     village: &mut super::village::Village,
+    lore: &mut Lore,
+    litter: &[(u8, V3)],
     dark: bool,
     random: &mut Random,
     deeds: &mut Vec<Deed>,
@@ -60,7 +79,7 @@ pub fn think(
         Species::Deer | Species::Boar => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
-        Species::Helper => help(c, world, people, others, random, deeds, fights, dt),
+        Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
     }
 }
 
@@ -80,7 +99,7 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
     c.mind.last = c.pos;
     if c.mind.wait <= 0.0 && (moved || c.mind.way.is_empty() || c.mind.stuck > 1.0) {
         let tall = floor(c.size().1) + 1;
-        c.mind.way = path::find(world, here, to, close, tall);
+        c.mind.way = path::find_around(world, here, to, close, tall, &|at| places::price(&c.mind.shuns, at));
         c.mind.way.reverse();
         c.mind.goal = to;
         c.mind.stuck = 0.0;
@@ -217,12 +236,17 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
         return graze(c, world, &[], others, false, random, deeds, dt);
     };
     let to = sub(who.pos, c.pos);
+    c.mind.met |= far < 16.0;
     if far < 1.6 {
         if c.mind.strike <= 0.0 {
             c.mind.strike = 1.1;
+            c.mind.hits += 1;
             deeds.push(Deed::Strike { person: who.id, damage: 11.0, from: c.pos });
         }
         return Wish { look: Some(to), ..Wish::default() };
+    }
+    if let Some(wish) = super::prowl::approach(c, world, &who, others, dt) {
+        return wish;
     }
     let goal = cell(add(who.pos, [0.0, 0.2, 0.0]));
     // The last steps go straight, a way of cells is too coarse for them.
@@ -233,12 +257,17 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
 }
 
 #[allow(clippy::too_many_arguments)]
-fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
+fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, lore: &mut Lore, litter: &[(u8, V3)], random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
     // Heal slowly in peace.
     if c.hurt > 8.0 {
         c.health = (c.health + dt).min(c.species.health());
     }
     let master = people.iter().find(|p| p.id == c.master).copied();
+    let known: &mut Apprentice = lore.of(c.master);
+    known.fears.fade(dt);
+    if c.mind.shuns.len() != known.fears.list.len() {
+        c.mind.shuns = known.fears.cells();
+    }
     let watch = if c.order == Order::Guard { 14.0 } else { 6.0 };
     let foe = others
         .iter()
@@ -250,7 +279,10 @@ fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
         if far < 1.9 {
             if c.mind.strike <= 0.0 {
                 c.mind.strike = 0.8;
-                fights.push((id, 11.0, c.pos));
+                fights.push((id, 11.0 * known.skills.pace(Skill::Fighting), c.pos));
+                if let Some(level) = known.skills.practise(Skill::Fighting) {
+                    deeds.push(Deed::Say(c.master, Word::Better(Skill::Fighting, level)));
+                }
             }
             return Wish { look: Some(sub(pos, c.pos)), ..Wish::default() };
         }
@@ -261,7 +293,8 @@ fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
             c.mind.way.clear();
             Wish::default()
         }
-        (Order::Gather, Some(who)) => gather(c, world, who, deeds, dt),
+        (Order::Gather, Some(who)) => super::collect::gather(c, world, who, litter, known, deeds, dt),
+        (Order::Copy, Some(who)) => super::copy::copy(c, world, who, people, others, known, deeds, dt),
         (Order::Build, Some(who)) => build(c, world, who, deeds, dt),
         (_, Some(who)) => {
             hand_over(c, who, deeds);
@@ -271,7 +304,7 @@ fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
     }
 }
 
-fn follow(c: &mut Creature, world: &World, who: Person, close: f32, dt: f32) -> Wish {
+pub(super) fn follow(c: &mut Creature, world: &World, who: Person, close: f32, dt: f32) -> Wish {
     let to = sub(who.pos, c.pos);
     if length(to) < close {
         c.mind.way.clear();
@@ -281,67 +314,12 @@ fn follow(c: &mut Creature, world: &World, who: Person, close: f32, dt: f32) -> 
     go(c, world, cell(add(who.pos, [0.0, 0.2, 0.0])), 1, pace, dt)
 }
 
-fn hand_over(c: &mut Creature, who: Person, deeds: &mut Vec<Deed>) {
+pub(super) fn hand_over(c: &mut Creature, who: Person, deeds: &mut Vec<Deed>) {
     if length(sub(who.pos, c.pos)) < 3.5 {
         if let Some((id, count)) = c.load.take() {
             deeds.push(Deed::Give { person: who.id, id, count });
         }
     }
-}
-
-/// Logs that can be reached from the ground, near the master.
-fn wood(world: &World, around: Cell, from: V3) -> Option<Cell> {
-    let mut best: Option<(f32, Cell)> = None;
-    for dx in -20..=20 {
-        for dz in -20..=20 {
-            let (x, z) = (around[0] + dx, around[2] + dz);
-            let top = world.top(x, z);
-            for y in (top - 9).max(1)..=top {
-                if world.get_block(x, y, z) == block::WOOD_LOG && world.get_block(x, y - 1, z) != block::WOOD_LOG {
-                    let far = length(sub([x as f32 + 0.5, y as f32, z as f32 + 0.5], from));
-                    if best.is_none_or(|(old, _)| far < old) {
-                        best = Some((far, [x, y, z]));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(_, at)| at)
-}
-
-/// Fell a tree near the master, bring what lies around, start again.
-fn gather(c: &mut Creature, world: &World, who: Person, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
-    if c.load.is_some_and(|(_, count)| count >= 8) {
-        hand_over(c, who, deeds);
-        return follow(c, world, who, 2.5, dt);
-    }
-    let known = c.mind.site.map(|(at, _)| at).filter(|&[x, y, z]| world.get_block(x, y, z) == block::WOOD_LOG);
-    if known.is_none() {
-        c.mind.site = None;
-        if c.mind.work > 0.0 {
-            // Falling logs roll to a rest, the helper waits and collects.
-            return Wish::default();
-        }
-        c.mind.work = 2.0;
-        let Some(at) = wood(world, cell(who.pos), c.pos) else {
-            hand_over(c, who, deeds);
-            return follow(c, world, who, 3.0, dt);
-        };
-        c.mind.site = Some((at, 0));
-    }
-    let Some((at, _)) = c.mind.site else { return Wish::default() };
-    let to = sub([at[0] as f32 + 0.5, at[1] as f32, at[2] as f32 + 0.5], c.pos);
-    if length([to[0], 0.0, to[2]]) < 1.9 && to[1].abs() < 2.5 {
-        c.mind.way.clear();
-        if c.mind.work < -1.6 {
-            c.mind.work = 5.0;
-            c.mind.site = None;
-            deeds.push(Deed::Break(at));
-        }
-        return Wish { look: Some(to), ..Wish::default() };
-    }
-    c.mind.work = c.mind.work.max(0.0);
-    go(c, world, at, 1, 0.9, dt)
 }
 
 /// A hut: walls with a door and a window, a flat roof and a light inside.
