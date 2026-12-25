@@ -113,6 +113,8 @@ mod shore;
 mod lamps;
 #[path = "render/air.rs"]
 mod air;
+#[path = "render/traced.rs"]
+mod traced;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;
@@ -137,6 +139,7 @@ struct ChunkBuffer {
 
 pub struct Renderer {
     raytrace_enabled: bool,
+    traced: traced::Traced,
     /// Present while a graphics card draws the high quality picture.
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
@@ -452,19 +455,46 @@ impl Renderer {
         self.raytrace_enabled
     }
 
+    /// Whether this card can follow rays of light.
+    pub fn rays_available(&self) -> bool {
+        self.traced.ready && traced::available()
+    }
+
+    pub fn set_rays(&mut self, enabled: bool) {
+        let on = enabled && self.rays_available();
+        if on == self.traced.on {
+            return;
+        }
+        self.traced.on = on;
+        anyos_std::println!("forger: ray tracing {}", if on { "on" } else { "off" });
+        self.traced.colours(&self.painted);
+        for chunk in self.chunk_vbos.values() {
+            if on {
+                self.traced.chunk_from_buffer(chunk.vbo, &chunk.ranges);
+            } else {
+                self.traced.gone(chunk.vbo);
+            }
+        }
+    }
+
     pub fn init(atlas: &crate::textures::Atlas, reader: Reader) -> Self {
         // -- Block shader program --
         let for_driver = gl::get_hw_backend();
         let mut post = post::Post::new();
         let mut block_program = 0;
+        let mut traces = false;
         let layered = post.is_some() && reader.pictures == Pictures::Layers;
         if post.is_some() {
-            block_program = if layered {
-                let [vs, fs] = gpu_shaders::layered();
-                compile_program(&vs, &fs)
-            } else {
-                compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN)
-            };
+            let [vs, fs] = if layered { gpu_shaders::layered() } else { [gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN].map(String::from) };
+            if traced::available() {
+                if let Some(fs) = traced::shader(&fs) {
+                    block_program = compile_program(&vs, &fs);
+                    traces = gl::get_program_link_status(block_program);
+                }
+            }
+            if !traces {
+                block_program = compile_program(&vs, &fs);
+            }
             if !gl::get_program_link_status(block_program) {
                 post = None;
             }
@@ -575,6 +605,7 @@ impl Renderer {
 
         Renderer {
             raytrace_enabled: false,
+            traced: traced::Traced::new(traces),
             reader: rich.then_some(reader),
             post,
             for_driver,
@@ -664,6 +695,7 @@ impl Renderer {
     pub fn clear_chunks(&mut self) {
         let mut ids = alloc::vec::Vec::new();
         for chunk in self.chunk_vbos.values() {
+            self.traced.gone(chunk.vbo);
             ids.push(chunk.vbo);
         }
         if !ids.is_empty() {
@@ -682,6 +714,7 @@ impl Renderer {
         }
         self.lamps.changed(cx, cz);
         if let Some(chunk) = self.chunk_vbos.remove(&(cx, cz)) {
+            self.traced.gone(chunk.vbo);
             gl::delete_buffers(&[chunk.vbo]);
         }
     }
@@ -713,6 +746,7 @@ impl Renderer {
 
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
         gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &mesh.vertices, gl::GL_STATIC_DRAW);
+        self.traced.chunk(vbo, &mesh.vertices, &mesh.ranges);
 
         self.chunk_vbos.insert(
             key,
@@ -746,6 +780,7 @@ impl Renderer {
             gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.movers_vbo);
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
+        self.traced.movers(self.movers_vbo, &self.movers.vertices);
         // Creatures walk slowly enough for the processor to refresh less often.
         let shadow_age = if !self.for_driver {
             150
@@ -976,6 +1011,22 @@ impl Renderer {
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &light_mvp);
         let rich = self.post.is_some().then(|| self.set_rich_light(&sun, [cam_x, cam_y, cam_z], now));
+        let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
+            eye: [cam_x, cam_y, cam_z],
+            right,
+            up,
+            ahead: fwd,
+            tan: tan_half_fov,
+            aspect,
+            sun: dir,
+            sunlight: light[0],
+            sky: light[1],
+            bounce: light[2],
+            tones: self.weather.tones(),
+            ground: [self.weather.snow, self.weather.wet],
+            lamps: self.lamps.near(),
+        });
+        let traced = self.traced.light(self.block_program, view.as_ref(), width, height);
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -1049,13 +1100,13 @@ impl Renderer {
         // Each fragment reads immutable sky and terrain textures and blends
         // only its own destination pixel.
         // From below there is no land to mirror.
-        let traced = self.raytrace_enabled && !self.under;
-        let water = &self.water[traced as usize];
+        let mirrors = self.raytrace_enabled && !self.under;
+        let water = &self.water[mirrors as usize];
         gl::use_program(water.program);
         water
             .sky
             .set(&sun, [cam_x, cam_y, cam_z], day_progress, self.clouds);
-        if traced {
+        if mirrors {
             self.surface.bind(water, cam_x, cam_z, self.atlas_tex);
             gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
         }
@@ -1143,7 +1194,8 @@ impl Renderer {
                 pattern: self.clouds,
                 now,
             };
-            post.end(&lens, &sun, &haze, self.sky_vbo);
+            // Traced light knows its corners, and how dark it is.
+            post.end(&lens, &sun, &haze, traced.map(|eyes| (self.white, eyes)), self.sky_vbo);
         }
     }
 
@@ -1283,6 +1335,7 @@ impl Renderer {
         self.shadow_strength = old.shadow_strength;
         self.shadow_softness_scale = old.shadow_softness_scale;
         self.set_reflections(old.raytrace_enabled);
+        self.set_rays(old.traced.on);
         self.phases.on = old.phases.on;
     }
 

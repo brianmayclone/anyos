@@ -22,6 +22,8 @@ pub struct GameSettings {
     pub shadows_enabled: bool,
     pub shadow_quality: ShadowQuality,
     pub reflections: bool,
+    /// Light that follows rays, where the card can.
+    pub rays: bool,
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
@@ -51,6 +53,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/shadows", "auto"),
     default_string("config/shadow_quality", "balanced"),
     default_string("config/reflections", "auto"),
+    default_bool("config/rays", false),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
@@ -64,7 +67,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    6,
+    7,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -97,6 +100,7 @@ impl GameSettings {
                 _ => ShadowQuality::Balanced,
             },
             reflections: choice("config/reflections"),
+            rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,
                 "long" => DayLength::Long,
@@ -127,6 +131,9 @@ impl GameSettings {
         }
         if self.reflections != old.reflections {
             let _ = schema().write_string("config/reflections", switch(self.reflections));
+        }
+        if self.rays != old.rays {
+            let _ = schema().write_bool("config/rays", self.rays);
         }
         if self.day_length != old.day_length {
             let key = ["short", "normal", "long"][self.day_length as usize];

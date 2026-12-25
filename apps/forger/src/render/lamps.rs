@@ -105,6 +105,11 @@ impl Lamps {
     }
 
 
+    /// The lights of this picture, the strength at the end.
+    pub fn near(&self) -> [[f32; 4]; COUNT] {
+        self.near.get()
+    }
+
     /// The same lights for another program in use, as many as it has names.
     pub fn set_for(&self, program: u32, count: usize) {
         let at = NAMES.map(|name| gl::get_uniform_location(program, name));

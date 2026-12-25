@@ -231,8 +231,9 @@ impl Post {
         t.behind.color
     }
 
-    /// Finish the picture and leave it in the window.
-    pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, quad: u32) {
+    /// Finish the picture and leave it in the window. `traced` has what
+    /// takes the place of the dark corners, and how wide the eyes are open.
+    pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, traced: Option<(u32, f32)>, quad: u32) {
         let Some(t) = &self.targets else { return };
         gl::disable(gl::GL_DEPTH_TEST);
         gl::disable(gl::GL_BLEND);
@@ -289,7 +290,7 @@ impl Post {
             ("uAir", if hazy { t.air.color } else { t.rays.color }),
             ("uDepth", t.scene.depth),
             ("uScene", t.scene.color),
-            ("uOcclusion", t.occlusion.color),
+            ("uOcclusion", traced.map_or(t.occlusion.color, |t| t.0)),
             ("uBloom", t.bloom[0].color),
             ("uWide", t.bloom[2].color),
             ("uRays", t.rays.color),
@@ -306,7 +307,7 @@ impl Post {
             gl::uniform2f(p.at("uSenses"), if haze.mask { 1.0 } else { 0.0 }, haze.faint);
             gl::uniform1f(p.at("uHazy"), if hazy { 1.0 } else { 0.0 });
             // Eyes adapt to the night, though not completely.
-            gl::uniform1f(p.at("uExposure"), 1.7 - 0.95 * sun.brightness);
+            gl::uniform1f(p.at("uExposure"), (1.7 - 0.95 * sun.brightness) * traced.map_or(1.0, |t| t.1));
         });
         let window = Target { width: t.scene.width, height: t.scene.height, ..Target::default() };
         self.smooth.draw(&window, &[("uScene", t.picture.color)], |p| texel(p, &t.picture));

@@ -66,6 +66,13 @@ impl Ranges {
         });
     }
 
+    /// Everything of a kind, as first and number.
+    pub fn all(&self, kind: Kind) -> (u32, u32) {
+        let mut own = self.0.iter().filter(|b| b.kind == kind);
+        let Some(first) = own.next() else { return (0, 0) };
+        (first.first, own.last().unwrap_or(first).end - first.first)
+    }
+
     /// Return the smallest single range covering all visible batches.
     /// Grass trails the opaque terrain and water is always drawn separately.
     pub fn draw(&self, m: &[f32; 16], pass: Kind, grass: bool) -> (u32, u32) {

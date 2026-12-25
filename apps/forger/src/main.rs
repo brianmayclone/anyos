@@ -338,6 +338,8 @@ fn main() {
             state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, opts.split_whitespace().any(|arg| arg == "--tasks")));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
+            // --rays: with traced light, if the card can.
+            s.settings.rays |= opts.split_whitespace().any(|arg| arg == "--rays");
             // --lessons: with the introduction, as at the very first time.
             let first = opts.split_whitespace().any(|arg| arg == "--lessons");
             s.lessons = lessons::Lessons::new(if first { 0 } else { lessons::ALL });

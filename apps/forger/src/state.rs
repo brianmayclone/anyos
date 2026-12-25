@@ -134,6 +134,7 @@ pub fn apply_settings(s: &mut GameState) {
     s.fb_w = (s.canvas_w / s.render_divisor).max(1);
     s.fb_h = (s.canvas_h / s.render_divisor).max(1);
     s.renderer.set_reflections(s.settings.reflections);
+    s.renderer.set_rays(s.settings.rays);
     s.player.look_speed = s.settings.look_speed();
     if s.session.guest().is_none() {
         crate::render::set_day_length(s.settings.day_seconds());
