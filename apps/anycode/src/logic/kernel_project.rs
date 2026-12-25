@@ -71,9 +71,9 @@ debug = "full"
 
 const MAKEFILE: &str = r#"# anyOS kernel for x86-64
 #
-# anyos/ has the kernel with its drivers, a Git checkout for you to change. It is
-# loaded when it is missing,
-# in the version ANYOS, as printed by /System/bin/uname -v. anyOS Studio passes it.
+# anyos/ has the kernel with its drivers, a Git checkout for you to change. If it
+# is missing, it is loaded in the version ANYOS, as printed by
+# /System/bin/uname -v. anyOS Studio passes it.
 PROFILE ?= debug
 ANYOS ?=
 # A system built from changed sources is closest to the commit it started from.
@@ -81,12 +81,13 @@ VERSION := $(firstword $(subst +, ,$(ANYOS)))
 ANYOS_URL := https://github.com/brianmayclone/anyos.git
 # Large libraries that only programs use stay away. More folders can be added
 # at any time: git -C anyos sparse-checkout add /apps/
+# Cargo reads .gitignore and fails if Git knows it but has not loaded it.
 ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ /third_party/wpa_core/ \
 	/third_party/fuse-proto/ \
 	/libs/ !/libs/libwx*/ /libs/libwxeui/ /libs/libwxecore/oleaut32.def !/libs/libwebview/ !/libs/libjs/ !/libs/anyrc*/ \
 	!/libs/libanyui*/ !/libs/libgl*/ !/libs/libc*/ !/libs/libfont*/ \
 	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/**/*.rs \
-	/x86_64-anyos.json /Cargo.lock /VERSION
+	/x86_64-anyos.json /Cargo.lock /VERSION /.gitignore
 
 K := anyos/kernel
 ELF := build/kernel/x86_64-anyos/$(PROFILE)/anyos_kernel.elf

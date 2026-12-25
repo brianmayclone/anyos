@@ -77,6 +77,9 @@ def main():
         git("checkout", "-q", "-B", "my-kernel", "HEAD")
         if gone := missing(tree):
             sys.exit("Not loaded by new kernel projects:\n  " + "\n  ".join(gone))
+        # Cargo asks Git for this file, which a sparse checkout has not loaded.
+        if not (tree / ".gitignore").exists():
+            sys.exit("New kernel projects do not load .gitignore, Cargo would fail")
         print("All path dependencies of the kernel are loaded")
         if args.build:
             (project / "Makefile").write_text(makefile)
