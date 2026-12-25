@@ -429,6 +429,54 @@ fn expr_component_hint(ctx: &LowerCtx, expr: &Expr) -> u32 {
     }
 }
 
+/// Number of components of a value, `None` where it is not certain.
+fn exact_size(ctx: &LowerCtx, expr: &Expr) -> Option<u32> {
+    let widest = |args: &[Expr]| -> Option<u32> {
+        let mut size = 1;
+        for arg in args {
+            size = size.max(exact_size(ctx, arg)?);
+        }
+        Some(size)
+    };
+    match expr {
+        Expr::FloatLit(_) | Expr::IntLit(_) | Expr::BoolLit(_) => Some(1),
+        Expr::Ident(name) => ctx.find_var(name).map(|v| v.1),
+        Expr::Swizzle(_, lanes) => Some(lanes.len() as u32),
+        Expr::Unary(_, of) => exact_size(ctx, of),
+        Expr::Binary(a, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div, b) => {
+            match (exact_size(ctx, a)?, exact_size(ctx, b)?) {
+                (1, n) | (n, 1) => Some(n),
+                (16, 4) | (4, 16) => Some(4),
+                (9, 3) | (3, 9) => Some(3),
+                (a, b) => (a == b).then_some(a),
+            }
+        }
+        Expr::Ternary(_, a, b) => exact_size(ctx, a).filter(|a| exact_size(ctx, b) == Some(*a)),
+        Expr::Call(name, args) => match name.as_str() {
+            "float" | "dot" | "length" | "distance" => Some(1),
+            "vec2" => Some(2),
+            "vec3" | "cross" => Some(3),
+            "vec4" | "texture2D" => Some(4),
+            "abs" | "floor" | "fract" | "sqrt" | "inversesqrt" | "sin" | "cos" | "normalize" | "pow" | "min" | "max"
+            | "clamp" | "mix" | "mod" | "reflect" => widest(args),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `a.x * b.x + a.y * b.y`. The other lanes of a register that holds two
+/// components are undefined, so the product of three must not read them.
+fn dot2(ctx: &mut LowerCtx, a: Reg, b: Reg) -> Reg {
+    let product = ctx.temp();
+    ctx.insts.push(Inst::Mul(product, a, b));
+    let (x, y, r) = (ctx.temp(), ctx.temp(), ctx.temp());
+    ctx.insts.push(Inst::Swizzle(x, product, [0; 4], 1));
+    ctx.insts.push(Inst::Swizzle(y, product, [1; 4], 1));
+    ctx.insts.push(Inst::Add(r, x, y));
+    r
+}
+
 fn lower_expr(ctx: &mut LowerCtx, expr: &Expr) -> Result<u32, String> {
     match expr {
         Expr::FloatLit(v) => Ok(ctx.literal(*v)),
@@ -749,17 +797,29 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
         }
         "normalize" => {
             if args.is_empty() { return Err(String::from("normalize requires 1 arg")); }
+            let two = exact_size(ctx, &args[0]) == Some(2);
             let a = lower_expr(ctx, &args[0])?;
+            if two {
+                let square = dot2(ctx, a, a);
+                let (k, r) = (ctx.temp(), ctx.temp());
+                ctx.insts.push(Inst::Rsqrt(k, square));
+                ctx.insts.push(Inst::Mul(r, a, k));
+                return Ok(r);
+            }
             let r = ctx.temp();
             ctx.insts.push(Inst::Normalize(r, a));
             Ok(r)
         }
         "dot" => {
             if args.len() < 2 { return Err(String::from("dot requires 2 args")); }
+            let size = exact_size(ctx, &args[0]).or_else(|| exact_size(ctx, &args[1]));
             let a = lower_expr(ctx, &args[0])?;
             let b = lower_expr(ctx, &args[1])?;
+            if size == Some(2) {
+                return Ok(dot2(ctx, a, b));
+            }
             let r = ctx.temp();
-            ctx.insts.push(Inst::Dp3(r, a, b));
+            ctx.insts.push(if size == Some(4) { Inst::Dp4(r, a, b) } else { Inst::Dp3(r, a, b) });
             Ok(r)
         }
         "cross" => {
@@ -772,7 +832,14 @@ fn lower_call(ctx: &mut LowerCtx, name: &str, args: &[Expr]) -> Result<u32, Stri
         }
         "length" => {
             if args.is_empty() { return Err(String::from("length requires 1 arg")); }
+            let two = exact_size(ctx, &args[0]) == Some(2);
             let a = lower_expr(ctx, &args[0])?;
+            if two {
+                let square = dot2(ctx, a, a);
+                let r = ctx.temp();
+                ctx.insts.push(Inst::Sqrt(r, square));
+                return Ok(r);
+            }
             let r = ctx.temp();
             ctx.insts.push(Inst::Length(r, a));
             Ok(r)

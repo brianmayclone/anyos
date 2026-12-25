@@ -49,6 +49,27 @@ fn pixel(p: &ir::Program, uniforms: &[[f32; 4]]) -> [f32; 4] {
     exec.frag_color
 }
 
+/// Two components have to stay two, whatever the rest of the register holds.
+#[test]
+fn products_and_lengths_use_as_many_components_as_the_value_has() {
+    let p = compile(
+        "uniform vec4 a; uniform vec2 zero; void main(){
+            vec2 cell = floor(a.xy / zero);
+            float d = dot(a.xy, vec2(2.0, 1.0));
+            vec2 n = normalize(a.xy);
+            gl_FragColor = vec4(length(a.xy), d, n.y, dot(a, a)); }",
+        GL_FRAGMENT_SHADER,
+    )
+    .unwrap();
+    let got = pixel(&p, &[[3.0, 4.0, f32::NAN, 9.0], [1.0, 1.0, 0.0, 0.0]]);
+    assert_eq!(&got[..2], &[5.0, 10.0]);
+    assert!((got[2] - 0.8).abs() < 0.01 && got[3].is_nan(), "{got:?}");
+    let got = pixel(&p, &[[1.0, 2.0, 3.0, 4.0], [1.0, 1.0, 0.0, 0.0]]);
+    assert_eq!(got[3], 30.0);
+    let text = tgsi::compile(&p, false, 0, 0);
+    assert!(!text.contains("DP3") && text.contains("DP4"), "{text}");
+}
+
 #[test]
 fn vector_division_uses_each_lane_in_the_interpreter_and_tgsi() {
     let p = compile(
