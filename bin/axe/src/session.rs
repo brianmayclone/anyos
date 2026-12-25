@@ -339,17 +339,20 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
+    let system = |online| format!(
+        "+NETWORK={online} +WIFI={} +LOCALE={} +TIMEZONE={}",
+        anyos_std::net::wifi_available() as u32,
+        locale(),
+        anyos_std::timezone::system_id()
+    );
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} +NETWORK={} +WIFI={} +LOCALE={} +TIMEZONE={}{}{}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} +WIDE={}x{} {}{}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
         dpi::scale_size(wide.0, scale),
         dpi::scale_size(wide.1, scale),
-        online,
-        anyos_std::net::wifi_available() as u32,
-        locale(),
-        anyos_std::timezone::system_id(),
+        system(online),
         if shared { " +OPEN=share" } else if !documents.is_empty() { " +OPEN=1" } else { "" },
         if ARM64.load(Ordering::Relaxed) { " +ARM64=1" } else { "" },
         anyos_std::camera::available().map_or(String::new(), |m| format!(" +CAMERA={}x{}", m.width, m.height))
@@ -420,8 +423,15 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     loop {
         let open = ui::run_once();
         let a = app();
-        if a.stream.is_none() && status == process::STILL_RUNNING {
-            a.stream = listener.accept().ok().flatten();
+        if status == process::STILL_RUNNING {
+            // The app comes first. After that only its launcher can call, for the shared services.
+            if let Some(stream) = listener.accept().ok().flatten() {
+                if a.stream.is_none() {
+                    a.stream = Some(stream);
+                } else {
+                    crate::services::start(&system(online));
+                }
+            }
         }
         let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
         listen();

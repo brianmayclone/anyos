@@ -307,6 +307,9 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     if id.len() > 150 {
         return Err("The name of this package is too long.".into());
     }
+    if crate::services::provides(&id) {
+        return Err("This app is already part of anyOS.".into());
+    }
     let old = find(&id);
     if let Some(old) = &old {
         if old.signer != app.signer {

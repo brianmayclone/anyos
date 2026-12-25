@@ -40,7 +40,8 @@ a Google account or an Android virtual machine.
 | One window | An app runs once for each user. Opening it again brings its window to the front, and files go to the running app. |
 | Restart | An app that restarts itself continues in the same window with what it asked for, also when it uses a second process for this. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
-| Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
+| Other Android apps | The Store can list and install verified packages. Whether an app works depends on what it needs. |
+| Google services | anyOS includes [microG](https://microg.org), a free replacement for a part of the Google Play services. It starts by itself when an app needs it, runs once for all apps of a user in a container of its own, and ends two minutes after the last app. It is new here: apps can find it and send it requests. Signing in to a Google account, push messages and Google Maps inside of apps do not work yet. Checks whether a device is certified by Google fail, and anyOS does not try to get around them. Apps from the Google Play Store itself cannot be loaded. |
 
 **Use synthetic accounts only.** Open the Android section in App Store to
 download a package. AXE verifies the signed F-Droid catalog and its package

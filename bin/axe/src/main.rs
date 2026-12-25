@@ -13,6 +13,7 @@ mod nearby;
 mod play;
 mod repo;
 mod running;
+mod services;
 mod session;
 mod signature;
 mod store;

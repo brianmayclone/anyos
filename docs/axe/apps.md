@@ -31,8 +31,9 @@ tried. **✗** means that it did not get that far.
 - Firefox loads pages in processes that its package does not declare as isolated.
   They have the rights of the app, on a phone as well.
 - Firefox needs about 3 GB of memory for one page.
-- Google Play services are unavailable. Encrypted packages and separate data
-  files (OBB) are not supported.
+- Of the Google Play services only a part is there, through microG. Apps cannot
+  sign in to Google, receive push messages or show Google Maps with it yet.
+- Encrypted packages and separate data files (OBB) are not supported.
 - An app can record sound. anyOS asks at every recording, and the app hears
   silence until you allow it. Only the main process of an app can record.
 - Apps that show the wireless networks around get them after you agreed. anyOS

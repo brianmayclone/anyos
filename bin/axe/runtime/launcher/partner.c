@@ -37,6 +37,15 @@ int partner_listen(const char* user) {
   int lock = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
   if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB)) _exit(0);
   unlink(a.sun_path);
+  // Whoever reads the output may go before them. For developers: create this file.
+  snprintf(path, sizeof path, "%s.log", a.sun_path);
+  int out = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+  if (out < 0) out = open("/dev/null", O_WRONLY | O_CLOEXEC);
+  if (out >= 0) {
+    dup2(out, 1);
+    dup2(out, 2);
+    close(out);
+  }
   int fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0 || bind(fd, (void*)&a, sizeof a) || chmod(a.sun_path, 0600) || listen(fd, 16)) {
     fprintf(stderr, "axe: services: %s\n", strerror(errno));
@@ -57,8 +66,18 @@ static int pass(int to, const char* text, size_t size, const int* files, int cou
   return sendmsg(to, &h, MSG_NOSIGNAL) == (ssize_t)size;
 }
 
-// The services outlive the app that needed them first.
+// The services outlive the app that needed them first. What an app's launcher
+// starts would end with it, so the window does it. It listens for this.
 static void start(const char* user, char** argv) {
+  if (strcmp(argv[4], "-")) {
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || strlen(argv[4]) >= sizeof a.sun_path) return;
+    strcpy(a.sun_path, argv[4]);
+    if (connect(fd, (void*)&a, sizeof a)) fprintf(stderr, "axe: %s: %s\n", argv[4], strerror(errno));
+    close(fd);
+    return;
+  }
   pid_t child = fork();
   if (child < 0) return;
   if (child) {
