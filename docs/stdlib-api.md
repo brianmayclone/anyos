@@ -414,6 +414,7 @@ Combine with `|`: `fs::open("file.txt", fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC
 | `fsync` | `fn fsync(fd: i32) -> bool` | Flush deferred metadata for a specific open file to disk (like POSIX fsync). |
 | `chmod` | `fn chmod(path: &str, mode: u16) -> u32` | Set a stored mode: anyOS bits (`0xF11`) or the result of `posix::encode`. 0 on success. |
 | `chmod_unix` | `fn chmod_unix(path: &str, bits: u16) -> u32` | Set Unix permissions such as `0o600`. 0 on success. |
+| `set_modified` | `fn set_modified(path: &str, seconds: u32) -> u32` | Set the time of the last change in seconds since 1970 (UTC), 0 means now. Owner or root only. 0 on success. |
 | `chown` | `fn chown(path: &str, uid: u16, gid: u16) -> u32` | Change file owner/group. 0 on success. |
 | `read_nonblock` | `fn read_nonblock(fd: u32, buf: &mut [u8]) -> i32` | Non-blocking read from FD. Returns bytes read, -11 (EAGAIN) if pipe empty, -1 on error. Requires `set_fd_nonblock` first. |
 | `set_fd_nonblock` | `fn set_fd_nonblock(fd: u32, nonblock: bool)` | Set or clear O_NONBLOCK on a file descriptor. |

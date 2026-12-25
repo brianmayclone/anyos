@@ -238,6 +238,7 @@ pub(crate) const SYS_GETUID: u32 = 221;
 pub(crate) const SYS_GETGID: u32 = 222;
 pub(crate) const SYS_AUTHENTICATE: u32 = 223;
 pub(crate) const SYS_CHMOD: u32 = 224;
+pub(crate) const SYS_SET_FILE_TIME: u32 = 729;
 pub(crate) const SYS_CHOWN: u32 = 225;
 pub(crate) const SYS_ADDUSER: u32 = 226;
 pub(crate) const SYS_DELUSER: u32 = 227;

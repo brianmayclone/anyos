@@ -25,6 +25,9 @@ fn main() {
             anyos_std::println!("touch: cannot create '{}'", path);
         } else {
             anyos_std::fs::close(fd);
+            if anyos_std::fs::set_modified(path, 0) != 0 {
+                anyos_std::println!("touch: cannot change the time of '{}'", path);
+            }
         }
     }
 }

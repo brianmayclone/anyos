@@ -223,6 +223,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_GETCWD
         | syscall::SYS_CHMOD
         | syscall::SYS_CHOWN
+        | syscall::SYS_SET_FILE_TIME
         | syscall::SYS_RENAME
         | syscall::SYS_FTRUNCATE => CAP_FILESYSTEM,
         syscall::SYS_SMB_MOUNT_PRIVATE => CAP_FILESYSTEM | CAP_NETWORK,

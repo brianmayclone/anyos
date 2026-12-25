@@ -17,6 +17,7 @@ const OFF_MODE: usize = 100;
 const OFF_UID: usize = 108;
 const OFF_GID: usize = 116;
 const OFF_SIZE: usize = 124;
+const OFF_MTIME: usize = 136;
 const OFF_CHKSUM: usize = 148;
 const OFF_TYPEFLAG: usize = 156;
 const OFF_LINKNAME: usize = 157;
@@ -34,6 +35,8 @@ pub struct TarEntry {
     pub mode: u32,
     pub uid: u32,
     pub gid: u32,
+    /// Last change in seconds since 1970 (UTC).
+    pub mtime: u64,
     pub link_name: String,
     /// Byte offset of the file data in the raw tar data.
     data_offset: usize,
@@ -52,6 +55,7 @@ impl TarEntry {
         let mode = parse_octal(&header[OFF_MODE..OFF_MODE + 8]) as u32;
         let uid = parse_octal(&header[OFF_UID..OFF_UID + 8]) as u32;
         let gid = parse_octal(&header[OFF_GID..OFF_GID + 8]) as u32;
+        let mtime = parse_octal(&header[OFF_MTIME..OFF_MTIME + 12]);
         let link_name = String::from(parse_str(&header[OFF_LINKNAME..OFF_LINKNAME + 100]));
         Some(TarEntry {
             name,
@@ -61,6 +65,7 @@ impl TarEntry {
             mode,
             uid,
             gid,
+            mtime,
             link_name,
             data_offset,
         })

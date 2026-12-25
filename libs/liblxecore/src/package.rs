@@ -1812,7 +1812,7 @@ fn extract_data_package(
             Some(temp)
         };
         let mode = crate::posix::encode(file.mode as u16, directory);
-        staged.push((path, pending, mode, file.uid as u16, file.gid as u16));
+        staged.push((path, pending, mode, file.uid as u16, file.gid as u16, file.mtime));
         Some(())
     })?;
     if files == 0 {
@@ -1822,7 +1822,8 @@ fn extract_data_package(
     let entries = staged.len() as u32;
     progress.package_total = entries + links.len() as u32;
     let mut written = 0;
-    for (i, (path, pending, mode, uid, gid)) in staged.into_iter().enumerate() {
+    for (i, (path, pending, mode, uid, gid, mtime)) in staged.into_iter().enumerate() {
+        let file = pending.is_some();
         if let Some(temp) = pending {
             if !replace_with_temp_file(&temp.0, &path) {
                 return None;
@@ -1833,6 +1834,9 @@ fn extract_data_package(
         let _ = fs::chmod(&path, mode);
         if uid != 0 || gid != 0 {
             let _ = fs::chown(&path, uid, gid);
+        }
+        if file {
+            restore_time(&path, mtime);
         }
         progress.package_file(i as u32 + 1, written);
     }
@@ -2066,6 +2070,17 @@ fn apply_tar_metadata(reader: &TarReader, index: u32, path: &str) {
     let gid = entry.gid as u16;
     if uid != 0 || gid != 0 {
         let _ = fs::chown(path, uid, gid);
+    }
+    if !entry.is_dir && entry.typeflag != b'5' {
+        restore_time(path, entry.mtime);
+    }
+}
+
+/// Files keep the time from their package. Guile, for one, compiles its whole
+/// library again if a source looks newer than the compiled file next to it.
+fn restore_time(path: &str, mtime: u64) {
+    if let Ok(seconds @ 1..) = u32::try_from(mtime) {
+        let _ = fs::set_modified(path, seconds);
     }
 }
 

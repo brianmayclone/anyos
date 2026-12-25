@@ -88,6 +88,33 @@ pub fn sys_chmod(path_ptr: u64, mode: u32) -> u32 {
     }
 }
 
+/// SYS_SET_FILE_TIME: Set when a file was last changed and read. Owner or root.
+/// arg1 = path_ptr, arg2 = seconds since 1970 (UTC), 0 = now.
+/// A symbolic link at the end of the path is not followed.
+pub fn sys_set_file_time(path_ptr: u64, seconds: u32) -> u32 {
+    let Some(path) = read_user_str_safe(path_ptr) else { return u32::MAX };
+    let resolved = resolve_path(path);
+    let stat = match crate::fs::vfs::lstat(&resolved) {
+        Ok(stat) => stat,
+        Err(e) => return fs_err(e),
+    };
+    let uid = crate::task::scheduler::current_thread_uid();
+    if uid != 0 && uid != stat.uid {
+        return u32::MAX;
+    }
+    let mtime = if seconds == 0 {
+        let now = crate::time::wall_clock_unix_ns();
+        ((now / 1_000_000_000) as u32, (now % 1_000_000_000) as u32)
+    } else {
+        (seconds, 0)
+    };
+    let change = crate::fs::timestamps::TimeUpdate { atime: Some(mtime.0), mtime: Some(mtime) };
+    match crate::fs::vfs::set_times(&resolved, change, (stat.uid, stat.gid, stat.mode)) {
+        Ok(_) => 0,
+        Err(e) => fs_err(e),
+    }
+}
+
 /// SYS_CHOWN: Change file owner/group. Root only.
 /// arg1 = path_ptr, arg2 = new_uid (u16), arg3 = new_gid (u16).
 pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {

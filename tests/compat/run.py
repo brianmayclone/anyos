@@ -19,6 +19,7 @@ import time
 import threading
 
 HERE = Path(__file__).resolve().parent
+HELD_TIME = 1700000000  # Last change of the file in the test packages.
 
 
 def stage_image(output, builder, *args):
@@ -67,6 +68,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "Maintainer: anyOS\nDescription: test\n")
             (package / "opt/held").mkdir(parents=True)
             (package / "opt/held/data").write_bytes(fill * (3 << 20))
+            os.utime(package / "opt/held/data", (HELD_TIME, HELD_TIME))
             subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", package,
                             opt / f"held{version}.deb"], check=True, stdout=subprocess.DEVNULL)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
@@ -817,6 +819,12 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     guest.wait(b"linux_held_file: PASS", 60)
                     guest.wait(guest.done, 30)
                     time.sleep(.65)
+                # Guile compiles its library again if a source is newer than its result.
+                guest.passes(str(HELD_TIME).encode(), "lxe run /usr/bin/stat -c %Y /opt/held/data",
+                             "files keep the time from their package")
+                guest.command("touch /System/var/lxe/rootfs/opt/held/data")
+                with guest.step("touch sets the time of an existing file"):
+                    guest.command("lxe run /usr/bin/test /opt/held/data -nt /usr/bin/bash")
                 # A large IDE has hundreds of threads. Tools and services list all of them.
                 # Their kernel stacks take 256 MiB, too much for the small guest.
                 if not args.pressure:

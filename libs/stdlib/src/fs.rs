@@ -460,6 +460,15 @@ pub fn chmod(path: &str, mode: u16) -> u32 {
     sys_err(syscall2(SYS_CHMOD, path_buf.as_ptr() as u64, mode as u64))
 }
 
+/// Set when a file was last changed, in seconds since 1970 (UTC). 0 means now.
+/// Only the owner and root may do it. A symbolic link is not followed.
+/// Returns 0 on success.
+pub fn set_modified(path: &str, seconds: u32) -> u32 {
+    let mut path_buf = [0u8; 257];
+    prepare_path(path, &mut path_buf);
+    sys_err(syscall2(SYS_SET_FILE_TIME, path_buf.as_ptr() as u64, seconds as u64))
+}
+
 /// Change file owner (root only). Returns 0 on success.
 pub fn chown(path: &str, uid: u16, gid: u16) -> u32 {
     let mut path_buf = [0u8; 257];

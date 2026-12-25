@@ -325,6 +325,19 @@ pub fn chmod(path: &str, mode: u16) -> u32 {
     u32::MAX
 }
 
+/// Set when a file was last changed, in seconds since 1970 (UTC). 0 means now.
+pub fn set_modified(path: &str, seconds: u32) -> u32 {
+    let time = if seconds == 0 {
+        std::time::SystemTime::now()
+    } else {
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds as u64)
+    };
+    match std::fs::File::open(path).and_then(|file| file.set_modified(time)) {
+        Ok(()) => 0,
+        Err(_) => u32::MAX,
+    }
+}
+
 pub fn getcwd(buf: &mut [u8]) -> u32 {
     if let Ok(cwd) = std::env::current_dir() {
         let s = cwd.to_string_lossy();

@@ -414,6 +414,7 @@ pub(crate) fn dispatch_inner(
         SYS_AUTHENTICATE => handlers::sys_authenticate(arg1, arg2),
         SYS_CHMOD => handlers::sys_chmod(arg1, arg2 as u32),
         SYS_CHOWN => handlers::sys_chown(arg1, arg2 as u32, arg3 as u32),
+        SYS_SET_FILE_TIME => handlers::sys_set_file_time(arg1, arg2 as u32),
         SYS_ADDUSER => handlers::sys_adduser(arg1),
         SYS_DELUSER => handlers::sys_deluser(arg1 as u32),
         SYS_LISTUSERS => handlers::sys_listusers(arg1, arg2 as u32),
