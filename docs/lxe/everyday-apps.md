@@ -273,7 +273,13 @@ driver library of the service was selected by hand. Fast Play showed terrain,
 buildings and combat for about two minutes, and six tanks followed their
 orders. Leaving the match and quitting the game returned to the terminal. A
 second match ran for ten minutes with a clean picture and steady memory use.
-The frame rate was not measured, and there was no sound.
+There was no sound.
+
+The game's own counter showed 5 to 10 pictures per second at 800 × 600 at the
+start of Fast Play, 7.7 on average. With Debian's lavapipe driver it showed 2
+to 4 in the same scene, 3.2 on average. These are three runs each, with five
+readings per run, in a VM with four processors on a busy host. No graphics card
+was involved.
 
 ### Blender 3.4.1
 
