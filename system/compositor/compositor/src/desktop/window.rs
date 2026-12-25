@@ -1907,6 +1907,59 @@ impl Desktop {
         self.fit_window_to_area(idx, placed);
     }
 
+    /// A question above all other windows. Banners and other surfaces that never
+    /// take the focus place themselves.
+    fn is_question(&self, idx: usize) -> bool {
+        let win = &self.windows[idx];
+        win.is_always_on_top()
+            && !win.is_resizable()
+            && win.flags & WIN_FLAG_NO_ACTIVATE == 0
+            && !super::work_area::parked(Rect::new(win.x, win.y, win.content_width, win.full_height()))
+    }
+
+    /// A frame or a shadow, unlike the Dock, the login and other surfaces.
+    fn is_dialog(&self, idx: usize) -> bool {
+        let win = &self.windows[idx];
+        !win.is_resizable() && (!win.is_borderless() || win.flags & WIN_FLAG_SHADOW != 0)
+    }
+
+    fn move_dialog(&mut self, idx: usize, x: i32, y: i32) {
+        let win = &mut self.windows[idx];
+        (win.x, win.y) = (x, y);
+        let (id, layer) = (win.id, win.layer_id);
+        self.compositor.move_layer(layer, x, y);
+        self.push_event(id, [EVENT_WINDOW_MOVED, x as u32, y as u32, 0, 0]);
+    }
+
+    fn center_dialog(&mut self, idx: usize) {
+        let area = self.work_area();
+        let win = &self.windows[idx];
+        let (width, height) = (win.content_width as i32, win.full_height() as i32);
+        self.move_dialog(idx, area.x + (area.width as i32 - width) / 2,
+            area.y + (area.height as i32 - height).max(0) / 2);
+    }
+
+    /// Questions that opened just before a new resolution are in the middle of
+    /// the old one.
+    pub(super) fn center_questions(&mut self) {
+        for idx in 0..self.windows.len() {
+            if self.is_dialog(idx) && self.is_question(idx) {
+                self.center_dialog(idx);
+            }
+        }
+    }
+
+    pub(super) fn fit_after_growth(&mut self, idx: usize, before: Rect) {
+        if !self.is_dialog(idx) {
+            return;
+        }
+        let win = &self.windows[idx];
+        let (width, height) = (win.content_width, win.full_height());
+        if let Some((x, y)) = super::work_area::regrown(self.work_area(), before, width, height) {
+            self.move_dialog(idx, x, y);
+        }
+    }
+
     /// Clients answer a new display scale with a new surface size. Without
     /// this a window would grow beyond the screen.
     pub(super) fn fit_after_scale(&mut self, idx: usize) {
@@ -1919,21 +1972,11 @@ impl Desktop {
             return;
         }
         self.return_home(idx);
-        let win = &self.windows[idx];
-        let (width, height) = (win.content_width as i32, win.full_height() as i32);
-        // A dialog can open before its program knows the new scale. Banners and
-        // other surfaces that never take the focus place themselves.
-        let floating = win.is_always_on_top()
-            && win.flags & WIN_FLAG_NO_ACTIVATE == 0
-            && !super::work_area::parked(Rect::new(win.x, win.y, width as u32, height as u32));
-        if !win.is_resizable() && (win.modal_owner != 0 || floating) {
-            let area = self.work_area();
-            let win = &mut self.windows[idx];
-            win.x = area.x + (area.width as i32 - width) / 2;
-            win.y = area.y + (area.height as i32 - height).max(0) / 2;
-            let (id, layer, x, y) = (win.id, win.layer_id, win.x, win.y);
-            self.compositor.move_layer(layer, x, y);
-            self.push_event(id, [EVENT_WINDOW_MOVED, x as u32, y as u32, 0, 0]);
+        // A dialog can open before its program knows the new scale.
+        if !self.windows[idx].is_resizable()
+            && (self.windows[idx].modal_owner != 0 || self.is_question(idx))
+        {
+            self.center_dialog(idx);
         }
         self.keep_on_screen(idx, Rect::new(0, 0, self.screen_width, self.screen_height));
         let win = &mut self.windows[idx];

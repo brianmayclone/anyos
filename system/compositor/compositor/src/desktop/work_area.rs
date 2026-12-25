@@ -43,6 +43,15 @@ pub(crate) fn place(
     Rect::new(x, y, w, h)
 }
 
+/// Where a dialog belongs that changed its height. One that was clear of the
+/// Dock stays clear of it. One that someone moved further out stays there.
+pub(crate) fn regrown(area: Rect, before: Rect, width: u32, height: u32) -> Option<(i32, i32)> {
+    let inside = before.x >= area.x && before.y >= area.y
+        && before.right() <= area.right() && before.bottom() <= area.bottom();
+    let placed = place(area, (before.x, before.y), width, height, false);
+    (inside && (placed.x, placed.y) != (before.x, before.y)).then_some((placed.x, placed.y))
+}
+
 /// Hidden notifications and panels wait to the left of the desktop or above it.
 /// A smaller desktop never puts a visible window there.
 pub(crate) fn parked(window: Rect) -> bool {

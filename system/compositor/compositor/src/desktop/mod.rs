@@ -955,6 +955,7 @@ impl Desktop {
         if new_w < old_screen.width || new_h < old_screen.height {
             self.fit_after_shrink(old_screen);
         }
+        self.center_questions();
 
         self.mouse_x = self.mouse_x.min(new_w as i32 - 1);
         self.mouse_y = self.mouse_y.min(new_h as i32 - 1);

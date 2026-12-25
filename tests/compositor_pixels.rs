@@ -284,6 +284,12 @@ fn dock_margins_and_automatic_placement() {
         (fixed.x, fixed.y, fixed.width, fixed.height),
         (62, 25, 900, 728)
     );
+    // A dialog that shows more moves up instead of covering the Dock.
+    let opened = compositor::Rect::new(400, 246, 564, 312);
+    assert_eq!(work_area::regrown(bottom, opened, 564, 478), Some((400, 216)));
+    assert_eq!(work_area::regrown(bottom, opened, 564, 340), None);
+    let moved = compositor::Rect::new(400, 600, 564, 312);
+    assert_eq!(work_area::regrown(bottom, moved, 564, 478), None);
     let auto_hide = work_area::primary(1024, 768, 25, 0, 0);
     let placed = work_area::place(auto_hide, (62, 32), 900, 728, true);
     assert_eq!(

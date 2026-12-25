@@ -1297,6 +1297,7 @@ impl Desktop {
             return Some(new_shm_id);
         }
         let win = &mut self.windows[idx];
+        let before = Rect::new(win.x, win.y, win.content_width, win.full_height());
         let old_shm_id = win.shm_id;
         win.shm_id = new_shm_id;
         win.shm_ptr = new_shm_addr as *mut u32;
@@ -1309,6 +1310,7 @@ impl Desktop {
         // mapping is still empty until the client sends CMD_PRESENT. Reading
         // it now blanks the content and acknowledges a frame never sent.
         self.render_titlebar(window_id);
+        self.fit_after_growth(idx, before);
         self.fit_after_scale(idx);
         (old_shm_id != 0 && !self.windows.iter().any(|w| w.shm_id == old_shm_id))
             .then_some(old_shm_id)
