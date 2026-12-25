@@ -966,6 +966,7 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
         "Markdown" => ("file-text", accent),
         _ if name.ends_with(".Designer") => ("layout", mint),
         _ if name.ends_with(".Storyboard") => ("sitemap", violet),
+        _ if name.ends_with(".ipynb") => ("notebook", mint),
         _ if name.ends_with(".css") => ("palette", violet),
         _ if name.ends_with(".html") => ("code", amber),
         _ => return None,

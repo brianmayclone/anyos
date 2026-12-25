@@ -127,7 +127,7 @@ pub fn data(address: &str) -> Option<(&str, Vec<u8>)> {
     Some((head.split(';').next()?, if base64 { base64_decode(&bytes) } else { bytes }))
 }
 
-fn base64_decode(text: &[u8]) -> Vec<u8> {
+pub fn base64_decode(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let (mut bits, mut count) = (0u32, 0);
     for b in text {

@@ -153,6 +153,23 @@ pub const ALL: &[Workload] = &[
         // The debugger and the tests are controlled by the host of the extensions.
         toolchains: &["node"],
     },
+    Workload {
+        title: "Data Analysis",
+        detail: "Notebooks, tables and charts in Python",
+        icon: "chart-histogram",
+        packages: &[
+            ("python3", super::python::SYSTEM),
+            ("python3-venv", "/usr/lib/python3.11/ensurepip/__init__.py"),
+            ("python3-pip", "/usr/bin/pip3"),
+            ("python3-ipython", "/usr/lib/python3/dist-packages/IPython/__init__.py"),
+            ("python3-matplotlib-inline", "/usr/lib/python3/dist-packages/matplotlib_inline/__init__.py"),
+            ("python3-numpy", "/usr/lib/python3/dist-packages/numpy/__init__.py"),
+            ("python3-pandas", "/usr/lib/python3/dist-packages/pandas/__init__.py"),
+            ("python3-matplotlib", "/usr/lib/python3/dist-packages/matplotlib/__init__.py"),
+            ("python3-openpyxl", "/usr/lib/python3/dist-packages/openpyxl/__init__.py"),
+        ],
+        toolchains: &[],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -162,7 +179,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, WINDOWS, NODE_TOOLS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, DATA, WINDOWS, NODE_TOOLS] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
     Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
@@ -186,6 +203,8 @@ pub const WINDOWS: usize = 8;
 pub const DOTNET: usize = 9;
 /// Index of the tools for Python programs.
 pub const PYTHON: usize = 10;
+/// Index of the tools for notebooks.
+pub const DATA: usize = 11;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -382,6 +401,7 @@ mod tests {
         assert_eq!(ALL[COVERAGE].title, "Rust Test Coverage");
         assert_eq!(ALL[WINDOWS].title, "Desktop Programs");
         assert_eq!(ALL[PYTHON].title, "Python");
+        assert_eq!(ALL[DATA].title, "Data Analysis");
     }
 
     #[test]

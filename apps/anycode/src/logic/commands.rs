@@ -10,6 +10,7 @@ use crate::logic::{
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
+use crate::ui::notebook_view;
 use crate::ui::problems_panel::ProblemFilter;
 use crate::util::path;
 use crate::AppState;
@@ -194,6 +195,8 @@ pub enum PythonKind {
     Web,
     /// Tools for assistants.
     Tools,
+    /// Notebooks.
+    Data,
 }
 
 /// A Python program or service for the Linux environment.
@@ -202,12 +205,20 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
     let (files, folders, main): (_, &[&str], _) = match kind {
         PythonKind::Web => (python::web_files(name), &["templates"], "app.py"),
         PythonKind::Tools => (python::mcp_files(name), &[], "server.py"),
+        PythonKind::Data => (python::data_files(name), &[], "analysis.ipynb"),
         PythonKind::Program => (python::program_files(), &[], "main.py"),
     };
     if !new_linux_project(name, root) || !write_project(root, folders, &files) {
         return false;
     }
-    if open_new_project(root, main) && (app().task_mgr.hint.is_some() || python::needs_packages(root)) {
+    let opened = open_new_project(root, main);
+    if kind == PythonKind::Data {
+        if opened && !super::workloads::ALL[super::workloads::DATA].installed() {
+            crate::ui::workloads_dialog::offer(super::workloads::DATA);
+        }
+        return true;
+    }
+    if opened && (app().task_mgr.hint.is_some() || python::needs_packages(root)) {
         first_build(&[super::workloads::PYTHON]);
     }
     true
@@ -439,6 +450,21 @@ pub fn save_as() {
     }
     if file.is_untitled {
         return save();
+    }
+    if notebook_view::of_file(&file.path).is_some() {
+        let old = file.path.clone();
+        ask_new_path(&old.clone(), move |to| {
+            let s = app();
+            let Some(index) = s.file_mgr.find_open(&old) else { return };
+            if !notebook_view::of_file(&old).is_some_and(|view| view.write(to)) {
+                s.status.set_analysis_status(t("Unable to save file"));
+                return;
+            }
+            close_confirmed(index);
+            open_file(to);
+            refresh_explorer();
+        });
+        return;
     }
     if !s.editor_view.is_text_editor(index) {
         s.status.set_analysis_status(t("This tab cannot be saved."));
@@ -678,6 +704,9 @@ fn packages_installed(root: &str) {
 }
 
 pub fn run() {
+    if let Some(view) = notebook_view::active() {
+        return view.run_all();
+    }
     let s = app();
     if s.current_project.is_none() {
         s.status
@@ -854,6 +883,9 @@ pub fn clean() {
 
 pub fn stop() {
     let s = app();
+    if let Some(view) = notebook_view::active().filter(|view| view.busy() && s.build_process.is_none()) {
+        return view.interrupt();
+    }
     // A driver may clean up. Stopping again ends its machine at once.
     if !s.debug.active() && s.build_process.as_mut().is_some_and(|p| p.ask_to_end()) {
         s.status.set_analysis_status(anyos_std::i18n::t("Unloading the driver"));
@@ -1553,6 +1585,45 @@ pub fn show_new_ui_form_dialog() {
     );
 }
 
+pub fn show_new_notebook_dialog() {
+    let Some(root) = app().current_project.as_ref().map(|project| project.root.clone()) else { return };
+    let free = |name: &String| !path::exists(&format!("{}/{}.ipynb", root, name));
+    let default_name = core::iter::once(String::from("notebook"))
+        .chain((2..).map(|n| format!("notebook{}", n)))
+        .find(free)
+        .unwrap_or_default();
+    crate::ui::input_dialog::show(
+        crate::ui::input_dialog::Text {
+            title: anyos_std::i18n::t("New Notebook"),
+            label: anyos_std::i18n::t("Notebook name"),
+            value: &default_name,
+            accept: anyos_std::i18n::t("Create"),
+        },
+        |name| create_notebook_named(name),
+    );
+}
+
+fn create_notebook_named(name: &str) {
+    let s = app();
+    let Some(project) = s.current_project.as_ref() else { return };
+    let name = name.trim().trim_end_matches(".ipynb");
+    if !is_valid_storyboard_name(name) {
+        s.status.set_analysis_status(anyos_std::i18n::t("The name contains characters that a file name cannot have"));
+        return;
+    }
+    let file = format!("{}/{}.ipynb", project.root, name);
+    if path::exists(&file) {
+        s.status.set_analysis_status(anyos_std::i18n::t("A file with this name exists already"));
+        return;
+    }
+    if anyos_std::fs::write_bytes(&file, super::notebook::Notebook::new().write().as_bytes()).is_err() {
+        s.status.set_analysis_status(anyos_std::i18n::t("The file could not be created"));
+        return;
+    }
+    s.sidebar.populate_project(project, &s.task_mgr);
+    open_file(&file);
+}
+
 pub fn show_new_storyboard_dialog() {
     let s = app();
     let root = match s.current_project.as_ref() {
@@ -2116,7 +2187,11 @@ pub fn path_renamed(old: &str, new: &str) {
             continue;
         };
         // Forms and pictures remember where they came from.
+        let notebook = notebook_view::of_file(&s.file_mgr.files[index].path);
         if s.editor_view.is_text_editor(index) {
+            s.file_mgr.files[index].path = target;
+        } else if let Some(view) = notebook.filter(|_| super::notebooks::is_notebook(&target)) {
+            view.renamed(&target);
             s.file_mgr.files[index].path = target;
         } else {
             close_confirmed(index);
@@ -2224,6 +2299,14 @@ fn save_index(s: &mut AppState, index: usize) {
     if let Some(page) = s.file_mgr.files.get(index).filter(|f| super::webviews::title(&f.path).is_some()) {
         return super::webviews::save(&page.path);
     }
+    if let Some(view) = s.file_mgr.files.get(index).and_then(|f| notebook_view::of_file(&f.path)) {
+        if view.write(&s.file_mgr.files[index].path) {
+            s.file_mgr.mark_saved(index);
+        } else {
+            s.status.set_analysis_status(t("Unable to save file"));
+        }
+        return;
+    }
     if !s.editor_view.is_text_editor(index) {
         s.status
             .set_analysis_status("This viewer does not edit text content");
@@ -2258,6 +2341,21 @@ fn save_index(s: &mut AppState, index: usize) {
         super::assist::saved(index);
     } else {
         s.status.set_analysis_status("Unable to save file");
+    }
+}
+
+/// Follows up on a change in a notebook.
+pub fn notebook_changed(file: &str, save: bool) {
+    let s = app();
+    let Some(index) = s.file_mgr.find_open(file) else { return };
+    let first = !s.file_mgr.files[index].modified;
+    s.file_mgr.mark_modified(index);
+    if first {
+        s.editor_view
+            .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    }
+    if save {
+        autosave_editor(index);
     }
 }
 
@@ -2942,12 +3040,17 @@ pub fn update_status() {
         s.editor_view.set_breadcrumb(title);
     } else if let Some(f) = s.file_mgr.active_file() {
         s.status.set_page(false);
-        let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
-        s.status.set_cursor(line, column);
         let filename = path::basename(&f.path);
         s.status.set_filename(filename);
-        let lang = language::language_for_filename(filename);
-        s.status.set_language(lang.id.display_name());
+        if notebook_view::of_file(&f.path).is_some() {
+            s.status.set_page(true);
+            s.status.set_language("Python");
+        } else {
+            let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
+            s.status.set_cursor(line, column);
+            let lang = language::language_for_filename(filename);
+            s.status.set_language(lang.id.display_name());
+        }
         let path = s
             .current_project
             .as_ref()
@@ -3008,15 +3111,16 @@ pub fn update_action_state() {
         profiles,
         !process_running,
     );
+    let (notebook, computing) = notebook_view::active().map_or((false, false), |view| (true, view.busy()));
     s.title_bar.show(
         &s.main_window(),
         &crate::ui::title_bar::State {
             workspace: has_project,
             project: has_project && buildable,
             can_build: has_build && !process_running,
-            can_run: has_run && !process_running,
+            can_run: (has_run || notebook) && !process_running,
             can_debug: supported,
-            running: process_running,
+            running: process_running || computing,
             debugging: debugging.then_some(can_step),
         },
     );

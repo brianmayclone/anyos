@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**457 app and platform combinations** · 200 Linux · 36 Windows · 210 Android · 11 macOS
+**460 app and platform combinations** · 203 Linux · 36 Windows · 210 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -215,12 +215,15 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [GitHub CLI](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Opened local help. Authenticated operations remain untested. |
 | [Hex Editor 1.12.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened, changed and saved a binary file in anyOS Studio. Undo works. |
 | [IntelliJ IDEA 2026.3.2](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive in about 15 seconds up to the license agreement. The open-source build reached the same page. No project was opened. |
+| [IPython 8.5.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran the cells of notebooks in anyOS Studio, with questions, stop and suggestions. |
 | [JavaScript Debugger 1.151.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Debugged a Node.js program in anyOS Studio. |
 | [Markdown Preview Enhanced 0.8.44](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | The preview follows the text while typing in anyOS Studio. Formulas are set wrongly and Mermaid diagrams fail. |
 | [.NET SDK 10.0.405](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed by anyOS Studio. Created, built and ran a C# program. Its language server showed suggestions and mistakes while typing. Large solutions are untested. |
+| [Matplotlib 3.6.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Drew a line chart in a notebook of anyOS Studio. |
 | [netcoredbg 3.1.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps and variables of a C# program in anyOS Studio. |
 | [Node.js](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Ran JavaScript timers and local file operations. |
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ? | ? | Java runtime smoke test only. |
+| [pandas 1.5.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a CSV file, summed it up by group and showed tables in anyOS Studio. |
 | [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
 | [Prettier 12.4.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Formatted a file in anyOS Studio. |
 | [Pyrefly 1.5.9005](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Checked Python files in anyOS Studio. |

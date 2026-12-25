@@ -140,6 +140,11 @@ fn prepare() -> bool {
     })
 }
 
+/// The path of one of our scripts for Linux programs.
+pub fn script(name: &str) -> Option<String> {
+    prepare().then(|| format!("{}/host/{name}", home()))
+}
+
 fn any_installed() -> bool {
     fs::read_dir(&format!("{}/extensions", native_home()))
         .is_ok_and(|mut list| list.any(|e| e.is_dir() && !e.name.starts_with('.')))

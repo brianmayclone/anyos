@@ -7,7 +7,7 @@ use crate::logic::commands;
 pub fn show() {
     let tc = ui::theme::colors();
     let project = crate::app().current_project.is_some();
-    let win = ui::Window::new(t("New Item"), -1, -1, 396, if project { 316 } else { 178 });
+    let win = ui::Window::new(t("New Item"), -1, -1, 396, if project { 362 } else { 178 });
     win.set_modal(&crate::app().main_window());
     let win_id = win.id();
     let content = ui::View::new();
@@ -25,13 +25,14 @@ pub fn show() {
     let entries = [
         ("file-plus", tc.accent, "Text File", "Ctrl+N"),
         ("apps", 0xFF38AD84, "Project", ""),
+        ("notebook", 0xFF38AD84, "Notebook", ".ipynb"),
         ("layout", tc.accent, "UI Form", ".Designer"),
         ("sitemap", 0xFFB084DE, "Storyboard", ".Storyboard"),
         ("plug", tc.success, "Connected Service", ""),
     ];
-    // These last three items write into the active project's source tree.
+    // The items after them write into the active project's source tree.
     for (i, &(icon, color, name, hint)) in
-        entries.iter().take(if project { 5 } else { 2 }).enumerate()
+        entries.iter().take(if project { 6 } else { 2 }).enumerate()
     {
         let row = super::welcome_tab::action(icon, color, t(name), &super::keys(hint));
         row.on_click_raw(activate, ((win_id as u64) << 32) | i as u64);
@@ -57,9 +58,10 @@ extern "C" fn activate(_: u32, _: u32, data: u64) {
     match data as u32 {
         0 => commands::new_text_file(),
         1 => commands::show_new_project_dialog(),
-        2 => commands::show_new_ui_form_dialog(),
-        3 => commands::show_new_storyboard_dialog(),
-        4 => commands::manage_connected_services(),
+        2 => commands::show_new_notebook_dialog(),
+        3 => commands::show_new_ui_form_dialog(),
+        4 => commands::show_new_storyboard_dialog(),
+        5 => commands::manage_connected_services(),
         _ => {}
     }
 }

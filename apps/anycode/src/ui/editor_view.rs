@@ -42,6 +42,7 @@ pub fn recolor() {
             color(editor, &file.path, &s.config.syntax_dir);
         }
     }
+    super::notebook_view::recolor();
     for (i, file) in s.side_file_mgr.files.iter().enumerate() {
         if let Some(editor) = s.side_editor_view.editor_widget(i) {
             color(editor, &file.path, &s.config.syntax_dir);
@@ -49,7 +50,7 @@ pub fn recolor() {
     }
 }
 
-fn color(editor: &ui::TextEditor, file_path: &str, syntax_dir: &str) {
+pub fn color(editor: &ui::TextEditor, file_path: &str, syntax_dir: &str) {
     let theme = theme().as_ref();
     // Those of the old theme. The extension host sends new ones.
     editor.set_line_colors(0, u32::MAX, &[]);
@@ -77,6 +78,8 @@ enum EditorTab {
     Image { panel: ui::View },
     /// A page of an extension. It belongs to `webviews`.
     Page { panel: ui::View },
+    /// Belongs to `notebook_view`.
+    Notebook { id: u32, panel: ui::View },
 }
 
 /// Manages the tab bar and TextEditor instances (UI layer).
@@ -240,6 +243,14 @@ impl EditorView {
             }
         }
 
+        if !read_only && crate::logic::notebooks::is_notebook(file_path) {
+            if let Some((id, panel)) = super::notebook_view::open(file_path, content.unwrap_or(&[])) {
+                self.panel.add(&panel);
+                self.editors.push(EditorTab::Notebook { id, panel });
+                return self.editors.len() - 1;
+            }
+        }
+
         if is_image_file(file_path) {
             let image_panel = self.create_image_viewer(file_path, content);
             let idx = self.editors.len();
@@ -338,6 +349,11 @@ impl EditorView {
         if let Some(EditorTab::Text { editor }) = self.editors.get(index) {
             editor.focus();
         }
+        if let Some(EditorTab::Notebook { id, .. }) = self.editors.get(index) {
+            if let Some(view) = super::notebook_view::of(*id) {
+                view.focus_chosen();
+            }
+        }
     }
 
     /// Remove an editor tab at the given index.
@@ -387,6 +403,7 @@ impl EditorView {
                 config.apply_to_editor(editor);
             }
         }
+        super::notebook_view::recolor();
     }
 
     pub fn is_text_editor(&self, index: usize) -> bool {
@@ -458,7 +475,7 @@ impl EditorView {
                 EditorTab::Text { editor } => editor.get_text(buf),
                 EditorTab::Designer { .. } | EditorTab::Window { .. } => 0,
                 EditorTab::Storyboard { .. } => 0,
-                EditorTab::Image { .. } | EditorTab::Page { .. } => 0,
+                EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => 0,
             }
         } else {
             0
@@ -472,7 +489,7 @@ impl EditorView {
                 EditorTab::Text { editor } => editor.cursor(),
                 EditorTab::Designer { .. } | EditorTab::Window { .. } => (0, 0),
                 EditorTab::Storyboard { .. } => (0, 0),
-                EditorTab::Image { .. } | EditorTab::Page { .. } => (0, 0),
+                EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => (0, 0),
             }
         } else {
             (0, 0)
@@ -491,7 +508,7 @@ impl EditorView {
             EditorTab::Text { editor } => Some(editor),
             EditorTab::Designer { .. } | EditorTab::Window { .. } => None,
             EditorTab::Storyboard { .. } => None,
-            EditorTab::Image { .. } | EditorTab::Page { .. } => None,
+            EditorTab::Image { .. } | EditorTab::Page { .. } | EditorTab::Notebook { .. } => None,
         })
     }
 
@@ -538,7 +555,7 @@ impl EditorTab {
             EditorTab::Designer { surface } => surface.set_visible(visible),
             EditorTab::Window { surface } => surface.panel.set_visible(visible),
             EditorTab::Storyboard { surface } => surface.set_visible(visible),
-            EditorTab::Image { panel } | EditorTab::Page { panel } => panel.set_visible(visible),
+            EditorTab::Image { panel } | EditorTab::Page { panel } | EditorTab::Notebook { panel, .. } => panel.set_visible(visible),
         }
     }
 
@@ -550,6 +567,7 @@ impl EditorTab {
             EditorTab::Storyboard { surface } => surface.remove(),
             EditorTab::Image { panel } => panel.remove(),
             EditorTab::Page { .. } => {}
+            EditorTab::Notebook { id, .. } => super::notebook_view::close(*id),
         }
     }
 }

@@ -43,6 +43,16 @@ pub fn mcp_files(title: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Files of a new analysis: a notebook and the numbers for it.
+pub fn data_files(title: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("analysis.ipynb", include_str!("../../templates/python/data/analysis.ipynb").replace("@TITLE@", title)),
+        ("sales.csv", include_str!("../../templates/python/data/sales.csv").into()),
+        ("requirements.txt", "# One package per line, for example:\n# scikit-learn\n".into()),
+        (".gitignore", IGNORED.into()),
+    ]
+}
+
 /// Whether the project is a server that talks MCP over its input and output.
 pub fn serves_tools(root: &str) -> bool {
     path::exists(&path::join(root, "server.py")) && reader(root)("requirements.txt").is_some_and(|text| names_mcp(&text))

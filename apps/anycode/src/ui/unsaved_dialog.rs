@@ -2,6 +2,7 @@
 use crate::{app, logic::{commands, debugging, webviews}, util::path};
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
+use super::notebook_view;
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -19,6 +20,7 @@ fn modified(only: Option<usize>) -> Vec<(u32, u32)> {
             }
             let id = match webviews::identity(&f.path) {
                 Some(page) => page,
+                None if notebook_view::of_file(&f.path).is_some() => notebook_view::of_file(&f.path)?.identity(),
                 None => s.editor_view.editor_widget(i)?.id(),
             };
             Some((id, f.version))

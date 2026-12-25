@@ -119,6 +119,12 @@ pub fn wire_keyboard(win: &anyui::Window) {
 
         if s.file_mgr.count() > 0 && !s.command_palette.visible {
             let handled = match e.keycode {
+                anyui::KEY_SPACE if e.ctrl() && super::notebook_view::active().is_some() => {
+                    if let Some(view) = super::notebook_view::active() {
+                        view.complete();
+                    }
+                    true
+                }
                 anyui::KEY_SPACE if e.ctrl() => {
                     commands::show_completion_list();
                     true
