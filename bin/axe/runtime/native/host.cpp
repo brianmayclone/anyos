@@ -2,6 +2,7 @@
 #include "host.h"
 #include "attach.h"
 #include "binder.h"
+#include "partner.h"
 #include "camera.h"
 #include "display.h"
 #include "images.h"
@@ -183,5 +184,6 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"order", "([B)Z", (void *)host_order},
       {"ordered", "()[B", (void *)host_ordered},
       {"restart", "(ZII[B)V", (void *)host_restart}});
+  axe_partner_register(e, e->FindClass("org/anyos/axe/Host"));
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
 }

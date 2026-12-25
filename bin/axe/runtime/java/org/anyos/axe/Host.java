@@ -41,6 +41,11 @@ final class Host {
     static native void offerPeers(android.os.IBinder object);
     /** What the container at the other end of a socket offers. Its calls arrive as this user. */
     static native android.os.IBinder peer(int socket, int user);
+    /** A new connection to the services that all apps share, or -1. */
+    static native int partner();
+    /** In those services: the next app. Its name, and as files the connection and the package. */
+    static native Object[] accept();
+    static native void close(int file);
     /** Start another process of the app, with a stream for its windows if wanted. */
     static native int spawn(String process, boolean isolated, boolean window);
     /** Show the windows of this process, 0 for the first one. */

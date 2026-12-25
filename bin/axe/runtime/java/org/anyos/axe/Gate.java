@@ -1,0 +1,234 @@
+package org.anyos.axe;
+
+import android.app.IServiceConnection;
+import android.content.AttributionSourceState;
+import android.content.Intent;
+import android.content.pm.*;
+import android.os.*;
+import android.util.Log;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Inside the services that all apps share: the only thing an app can reach.
+ * Who asks is not up to the app. The launcher names it before the app runs
+ * and passes its package, so that its signature can be read here.
+ */
+final class Gate extends Binder {
+    static final String TOKEN = "org.anyos.axe.Gate";
+    static final int HELLO = 1, BIND = 2, UNBIND = 3, START = 4, BROADCAST = 5, PROVIDER = 6;
+    private static final int USERS = 10200;
+
+    static final class Client {
+        final int uid;
+        final PackageInfo info;
+        IBinder guest;
+        final List<IServiceConnection> connections = new ArrayList<>();
+        Client(int uid, PackageInfo info) { this.uid = uid; this.info = info; }
+        boolean requests(String permission) {
+            return info.requestedPermissions != null && java.util.Arrays.asList(info.requestedPermissions).contains(permission);
+        }
+    }
+    private static final Map<Integer, Client> clients = new HashMap<>();
+    private static int next;
+
+    static void open() {
+        if (System.getenv("AXE_GATE_FD") == null) return;
+        Host.offerPeers(new Gate());
+        Thread t = new Thread(() -> {
+            for (Object[] news; (news = Host.accept()) != null; ) {
+                String name = (String) news[0];
+                int[] files = (int[]) news[1];  // the connection, then the package
+                try {
+                    int uid;
+                    synchronized (clients) { uid = USERS + next++ % 9000; }
+                    Client c = read(name, uid, files[1]);
+                    synchronized (clients) { clients.put(uid, c); }
+                    Host.peer(files[0], uid);
+                    Log.i("AXE", "AXE_GUEST " + name + " " + uid);
+                } catch (Exception e) {
+                    Log.w("AXE", "guest " + name, e);
+                    Host.close(files[0]);
+                }
+                Host.close(files[1]);
+            }
+        }, "axe-gate");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static Client read(String name, int uid, int file) throws Exception {
+        File apk = new File("/proc/self/fd/" + file);
+        PackageParser parser = new PackageParser();
+        parser.setDisplayMetrics(Display.metrics());
+        PackageParser.Package p = parser.parseMonolithicPackage(apk, 0);
+        if (!name.equals(p.packageName)) throw new SecurityException(p.packageName + " is not " + name);
+        PackageParser.collectCertificates(p, true);
+        p.applicationInfo.uid = uid;
+        p.applicationInfo.metaData = p.mAppMetaData;
+        PackageInfo i = PackageParser.generatePackageInfo(p, new int[0], Packages.ALL, 0, 0,
+                new java.util.HashSet<>(p.requestedPermissions), android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
+        i.applicationInfo = p.applicationInfo;
+        return new Client(uid, i);
+    }
+
+    static Client client(int uid) {
+        if (uid < USERS || uid >= USERS + 9000) return null;
+        synchronized (clients) {
+            Client c = clients.get(uid);
+            if (c != null || Processes.first()) return c;
+        }
+        return remember(Processes.guest(uid, null));
+    }
+    /** Further processes of the services ask the first one. */
+    private static Client remember(Client c) {
+        if (c != null) synchronized (clients) { clients.put(c.uid, c); }
+        return c;
+    }
+    static Client client(String name) {
+        if (!Processes.first()) return remember(Processes.guest(0, name));
+        synchronized (clients) {
+            Client found = null;
+            for (Client c : clients.values()) if (c.info.packageName.equals(name) && (found == null || c.guest != null)) found = c;
+            return found;
+        }
+    }
+
+    /** Pass a broadcast on to the app it names. False if that one is not connected. */
+    static boolean broadcast(String name, Intent i) {
+        if (!Processes.first()) return Processes.tell(name, i);
+        Client c = client(name);
+        IBinder to = c == null ? null : c.guest;
+        if (to == null) return false;
+        Parcel p = Partner.parcel();
+        try {
+            i = new Intent(i);
+            i.prepareToLeaveProcess(true);
+            p.writeTypedObject(i, 0);
+            return to.transact(BROADCAST, p, null, FLAG_ONEWAY);
+        } catch (RemoteException e) {
+            return false;
+        } finally {
+            p.recycle();
+        }
+    }
+
+    /** Whether an app has a permission, as far as the services know. */
+    static boolean granted(int uid, String permission) {
+        Client c = client(uid);
+        if (c == null || !c.requests(permission)) return false;
+        for (PackageParser.Permission p : Packages.pkg.permissions) if (p.info.name.equals(permission))
+            return p.info.getProtection() == PermissionInfo.PROTECTION_NORMAL;
+        return !Permissions.ask(permission);  // One the user has to grant is not known here.
+    }
+
+    private static void gone(Client c) {
+        List<IServiceConnection> left;
+        synchronized (clients) {
+            clients.remove(c.uid);
+            left = new ArrayList<>(c.connections);
+        }
+        for (IServiceConnection s : left) Components.unbind(s);
+        Log.i("AXE", "AXE_GUEST_LEFT " + c.info.packageName);
+    }
+
+    /** The component must be open to other apps, and to this one if it asks for a permission. */
+    private static void allow(ComponentInfo info, String permission, Client c) {
+        if (!info.exported) throw new SecurityException(info.name + " is not exported");
+        if (permission != null && !granted(c.uid, permission)) throw new SecurityException(info.name + " needs " + permission);
+    }
+
+    @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
+        if (code < HELLO || code > PROVIDER) return super.onTransact(code, p, reply, flags);
+        p.enforceInterface(TOKEN);
+        Client c = client(getCallingUid());
+        if (c == null) throw new SecurityException("unknown");
+        if (code == HELLO) {
+            IBinder guest = p.readStrongBinder();
+            guest.linkToDeath(() -> gone(c), 0);
+            c.guest = guest;
+            reply.writeNoException();
+            reply.writeStrongBinder(this);
+            return true;
+        }
+        if (code == PROVIDER) {
+            String name = p.readString();
+            ProviderInfo info = Packages.authority(name);
+            if (info == null) throw new SecurityException("no provider " + name);
+            if (!info.exported) throw new SecurityException(name + " is not exported");  // The rest it checks itself.
+            android.content.IContentProvider to = android.app.ActivityThread.currentApplication().getContentResolver().acquireProvider(name);
+            reply.writeNoException();
+            reply.writeStrongBinder(to == null ? null : new Provider(to.asBinder()));
+            return true;
+        }
+        Intent i = p.readTypedObject(Intent.CREATOR);
+        if (i != null) i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
+        IBinder client = p.readStrongBinder();
+        long how = p.readLong();
+        int done = 0;
+        if (code == UNBIND) {
+            IServiceConnection s = IServiceConnection.Stub.asInterface(client);
+            synchronized (clients) { c.connections.removeIf(o -> o.asBinder() == client); }
+            done = Components.unbind(s) ? 1 : 0;
+        } else if (code == BROADCAST) {
+            List<ResolveInfo> found = Packages.receivers(i, null);
+            for (ResolveInfo r : found) allow(r.activityInfo, r.activityInfo.permission, c);
+            // Those that code registers cannot say who may call them, so only the declared ones hear apps.
+            for (ResolveInfo r : found) Components.broadcast(new Intent(i).setComponent(r.activityInfo.getComponentName()), null, 0, null, null, false);
+            done = found.size();
+        } else {
+            List<ResolveInfo> found = Packages.services(i, null);
+            if (!found.isEmpty()) {
+                ServiceInfo info = found.get(0).serviceInfo;
+                allow(info, info.permission, c);
+                if (code == START) done = Components.startService(i, false) != null ? 1 : 0;
+                else {
+                    IServiceConnection s = IServiceConnection.Stub.asInterface(client);
+                    done = Components.bind(i, s, how);
+                    if (done != 0) synchronized (clients) { c.connections.add(s); }
+                }
+            }
+        }
+        reply.writeNoException();
+        reply.writeInt(done);
+        return true;
+    }
+
+    /** A provider for apps. Every request says who sends it: that is replaced by what we know. */
+    private static final class Provider extends Binder {
+        private final IBinder to;
+        Provider(IBinder to) { this.to = to; }
+        @Override public String getInterfaceDescriptor() { return android.content.IContentProvider.descriptor; }
+        @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
+            if (code == INTERFACE_TRANSACTION) { reply.writeString(getInterfaceDescriptor()); return true; }
+            Client c = client(getCallingUid());
+            if (c == null || code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) return false;
+            Parcel q = Parcel.obtain();
+            try {
+                if (code == android.content.IContentProvider.CREATE_CANCELATION_SIGNAL_TRANSACTION) {
+                    q.appendFrom(p, 0, p.dataSize());
+                } else {
+                    p.enforceInterface(getInterfaceDescriptor());
+                    AttributionSourceState s = AttributionSourceState.CREATOR.createFromParcel(p);
+                    AttributionSourceState own = new AttributionSourceState();
+                    own.pid = -1;
+                    own.uid = c.uid;
+                    own.packageName = c.info.packageName;
+                    own.attributionTag = s.attributionTag;
+                    own.token = new Binder();
+                    own.next = new AttributionSourceState[0];
+                    q.writeInterfaceToken(getInterfaceDescriptor());
+                    own.writeToParcel(q, 0);
+                    q.appendFrom(p, p.dataPosition(), p.dataAvail());
+                }
+                q.setDataPosition(0);
+                return to.transact(code, q, reply, flags);
+            } finally {
+                q.recycle();
+            }
+        }
+    }
+}

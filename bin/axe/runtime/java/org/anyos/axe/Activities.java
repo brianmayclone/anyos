@@ -634,8 +634,9 @@ final class Activities {
             main = new Handler(Looper.getMainLooper());
             bind();
             if (!Processes.first()) { Processes.attached(); return; }
+            if (System.getenv("AXE_GATE_FD") != null) main.post(Gate::open);  // once the application is there
             // The desktop passes a document to begin with.
-            if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
+            else if (System.getenv("AXE_OPEN") != null) Documents.expect("share".equals(System.getenv("AXE_OPEN")));
             else if (!Restart.begin()) begin(java.util.Collections.emptyList(), false);
         }
         void finishAttachApplication(long seq) {}
@@ -647,6 +648,7 @@ final class Activities {
             quit(71);
         }
         int checkPermission(String p, int pid, int uid) {
+            if (Partner.inside() && uid != Packages.app.uid && Gate.client(uid) != null) return Gate.granted(uid, p) ? 0 : -1;
             return uid == 0 || uid == 1000 && uid != Packages.app.uid || Packages.granted.contains(p) ? 0 : -1;
         }
         int startActivityWithFeature(IApplicationThread c, String pkg, String feature, Intent i, String type, IBinder to,
@@ -690,7 +692,10 @@ final class Activities {
             if (Folders.AUTHORITY.equals(name))
                 return Processes.first() ? Folders.holder() : Processes.provider(Folders.holder().info);
             ProviderInfo p = Packages.authority(name);
-            if (p == null) return External.provider(name);
+            if (p == null) {
+                ProviderInfo partner = Partner.authority(name);
+                return partner != null ? Partner.provider(partner) : External.provider(name);
+            }
             if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);
             ContentProviderHolder h = new ContentProviderHolder(p);
             h.noReleaseNeeded = true;

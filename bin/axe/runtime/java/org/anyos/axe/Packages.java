@@ -227,9 +227,9 @@ final class Packages {
                 intent.getData(), intent.getCategories(), "AXE");
     }
 
-    private interface Fill<I extends ComponentInfo> { void set(ResolveInfo r, I info); }
+    interface Fill<I extends ComponentInfo> { void set(ResolveInfo r, I info); }
 
-    private static <C extends PackageParser.Component<? extends PackageParser.IntentInfo>, I extends ComponentInfo>
+    static <C extends PackageParser.Component<? extends PackageParser.IntentInfo>, I extends ComponentInfo>
             List<ResolveInfo> query(List<C> components, java.util.function.Function<C, I> get, Fill<I> fill,
             Intent intent, String type) {
         ArrayList<ResolveInfo> out = new ArrayList<>();
@@ -239,9 +239,10 @@ final class Packages {
             target = intent.getComponent();
         }
         String only = target != null ? target.getPackageName() : intent.getPackage();
-        if (only != null && !mine(only)) return out;
+        if (only != null && !mine(only) && !Partner.is(only)) return out;
         for (C c : components) {
             I info = get.apply(c);
+            if (only != null && !only.equals(info.packageName)) break;  // All of them are from one package.
             if (!enabled(info)) continue;
             ResolveInfo r = new ResolveInfo();
             if (target != null) {
@@ -406,7 +407,17 @@ final class Packages {
         private final Map<String, Object> cache = new ArrayMap<>();
 
         boolean isSafeMode() { return false; }
-        boolean isPackageAvailable(String name, int user) { return mine(name) || "android".equals(name); }
+        boolean isPackageAvailable(String name, int user) { return mine(name) || "android".equals(name) || other(name) != null; }
+        /** The services that all apps share, or inside of them an app that uses them. */
+        private PackageInfo other(String name) {
+            if (Partner.is(name)) return Partner.info(name);
+            Gate.Client c = Partner.inside() ? Gate.client(name) : null;
+            return c == null ? null : c.info;
+        }
+        private <I extends ComponentInfo> I part(I[] all, ComponentName n) {
+            if (all != null) for (I i : all) if (i.name.equals(n.getClassName())) return i;
+            return null;
+        }
         boolean isInstantApp(String name, int user) { return false; }
         boolean canRequestPackageInstalls(String name, int user) { return false; }
         boolean hasSystemFeature(String name, int version) { return features.getOrDefault(name, -1) >= version; }
@@ -428,7 +439,7 @@ final class Packages {
         PackageInfo getPackageInfo(String name, long flags, int user) {
             if (mine(name)) return info(flags);
             if (WEBVIEW.equals(name)) return webview();
-            if (!"android".equals(name)) return null;
+            if (!"android".equals(name)) return other(name);
             PackageInfo p = new PackageInfo();
             p.packageName = name;
             p.versionName = Build.VERSION.RELEASE;
@@ -480,17 +491,22 @@ final class Packages {
         }
         ApplicationInfo getApplicationInfo(String name, long flags, int user) {
             if (WEBVIEW.equals(name)) return webview() == null ? null : webview().applicationInfo;
-            return mine(name) ? app : "android".equals(name) ? system() : null;
+            if (mine(name)) return app;
+            if ("android".equals(name)) return system();
+            PackageInfo o = other(name);
+            return o == null ? null : o.applicationInfo;
         }
         ActivityInfo getActivityInfo(ComponentName n, long flags, int user) {
             if (mine(n.getPackageName())) for (PackageParser.Activity a : pkg.activities)
                 if (a.info.name.equals(n.getClassName())) return a.info;
-            return null;
+            PackageInfo o = other(n.getPackageName());
+            return o == null ? null : part(o.activities, n);
         }
         ActivityInfo getReceiverInfo(ComponentName n, long flags, int user) {
             if (mine(n.getPackageName())) for (PackageParser.Activity a : pkg.receivers)
                 if (a.info.name.equals(n.getClassName())) return a.info;
-            return null;
+            PackageInfo o = other(n.getPackageName());
+            return o == null ? null : part(o.receivers, n);
         }
         ServiceInfo getServiceInfo(ComponentName n, long flags, int user) {
             if (WEBVIEW.equals(n.getPackageName())) {
@@ -499,35 +515,41 @@ final class Packages {
             }
             if (mine(n.getPackageName())) for (PackageParser.Service s : pkg.services)
                 if (s.info.name.equals(n.getClassName())) return s.info;
-            return null;
+            PackageInfo o = other(n.getPackageName());
+            return o == null ? null : part(o.services, n);
         }
         ProviderInfo getProviderInfo(ComponentName n, long flags, int user) {
             if (mine(n.getPackageName())) for (PackageParser.Provider p : pkg.providers)
                 if (p.info.name.equals(n.getClassName())) return p.info;
-            return null;
+            PackageInfo o = other(n.getPackageName());
+            return o == null ? null : part(o.providers, n);
         }
-        ProviderInfo resolveContentProvider(String name, long flags, int user) { return authority(name); }
+        ProviderInfo resolveContentProvider(String name, long flags, int user) {
+            ProviderInfo own = authority(name);
+            return own != null ? own : Partner.authority(name);
+        }
+        private List<ResolveInfo> or(List<ResolveInfo> own, List<ResolveInfo> partner) { return partner.isEmpty() ? own : partner; }
         ParceledListSlice queryContentProviders(String process, int uid, long flags, String meta) {
             ArrayList<ProviderInfo> out = new ArrayList<>();
             for (PackageParser.Provider p : pkg.providers) if (enabled(p.info)) out.add(p.info);
             return new ParceledListSlice<>(out);
         }
         ResolveInfo resolveIntent(Intent i, String type, long flags, int user) {
-            List<ResolveInfo> l = activities(i, type);
+            List<ResolveInfo> l = or(activities(i, type), Partner.activities(i, type));
             return l.isEmpty() ? null : l.get(0);
         }
         ResolveInfo resolveService(Intent i, String type, long flags, int user) {
-            List<ResolveInfo> l = services(i, type);
+            List<ResolveInfo> l = or(services(i, type), Partner.services(i, type));
             return l.isEmpty() ? null : l.get(0);
         }
         ParceledListSlice queryIntentActivities(Intent i, String type, long flags, int user) {
-            return new ParceledListSlice<>(activities(i, type));
+            return new ParceledListSlice<>(or(activities(i, type), Partner.activities(i, type)));
         }
         ParceledListSlice queryIntentReceivers(Intent i, String type, long flags, int user) {
-            return new ParceledListSlice<>(receivers(i, type));
+            return new ParceledListSlice<>(or(receivers(i, type), Partner.receivers(i, type)));
         }
         ParceledListSlice queryIntentServices(Intent i, String type, long flags, int user) {
-            return new ParceledListSlice<>(services(i, type));
+            return new ParceledListSlice<>(or(services(i, type), Partner.services(i, type)));
         }
         ParceledListSlice queryIntentContentProviders(Intent i, String type, long flags, int user) {
             List<ResolveInfo> found = providers(i, type);
@@ -552,11 +574,29 @@ final class Packages {
             return new ParceledListSlice<>(out);
         }
         List<String> getAllPackages() { return new ArrayList<>(java.util.Arrays.asList(app.packageName)); }
-        int getPackageUid(String name, long flags, int user) { return mine(name) ? app.uid : "android".equals(name) ? 1000 : -1; }
-        String[] getPackagesForUid(int uid) { return uid == app.uid ? new String[] {app.packageName} : null; }
-        String getNameForUid(int uid) { return uid == app.uid ? app.packageName : null; }
-        int checkPermission(String perm, String name, int user) { return granted.contains(perm) ? 0 : -1; }
-        int checkUidPermission(String perm, int uid) { return uid == app.uid && granted.contains(perm) ? 0 : -1; }
+        int getPackageUid(String name, long flags, int user) {
+            if (mine(name) || "android".equals(name)) return mine(name) ? app.uid : 1000;
+            PackageInfo o = other(name);
+            return o == null ? -1 : o.applicationInfo.uid;
+        }
+        String[] getPackagesForUid(int uid) {
+            String name = getNameForUid(uid);
+            return name == null ? null : new String[] {name};
+        }
+        String getNameForUid(int uid) {
+            if (uid == app.uid) return app.packageName;
+            if (uid == Partner.UID && !Partner.inside()) return Partner.NAME;
+            Gate.Client c = Partner.inside() ? Gate.client(uid) : null;
+            return c == null ? null : c.info.packageName;
+        }
+        int checkPermission(String perm, String name, int user) {
+            if (Partner.is(name)) return 0;
+            Gate.Client c = Partner.inside() && !mine(name) ? Gate.client(name) : null;
+            return (c == null ? granted.contains(perm) : Gate.granted(c.uid, perm)) ? 0 : -1;
+        }
+        int checkUidPermission(String perm, int uid) {
+            return (uid == app.uid ? granted.contains(perm) : Partner.inside() && Gate.granted(uid, perm)) ? 0 : -1;
+        }
         int checkSignatures(String a, String b, int user) {
             return a.equals(b) ? PackageManager.SIGNATURE_MATCH : PackageManager.SIGNATURE_NO_MATCH;
         }

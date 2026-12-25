@@ -60,6 +60,8 @@ final class Components {
     }
 
     static ComponentName startService(Intent i, boolean foreground) {
+        ComponentName partner = Partner.start(i);
+        if (partner != null) return partner;
         String other = elsewhere(i, null);
         if (other == null) return startHere(i);
         Processes.call(other, Processes.START, i, null, 0);
@@ -116,6 +118,7 @@ final class Components {
 
     static int bind(Intent i, IServiceConnection client, long flags) { return bind(i, null, client, flags); }
     static int bind(Intent i, String instance, IServiceConnection client, long flags) {
+        if (Partner.bind(i, client, flags) != 0) return 1;
         String other = elsewhere(i, instance);
         if (other == null) return bindHere(i, client, flags);
         return Processes.bind(other, i, client, flags) ? 1 : 0;
@@ -152,7 +155,7 @@ final class Components {
         }
     }
 
-    static boolean unbind(IServiceConnection c) { return Processes.unbind(c) || unbindHere(c); }
+    static boolean unbind(IServiceConnection c) { return Partner.unbind(c) || Processes.unbind(c) || unbindHere(c); }
     static synchronized boolean unbindHere(IServiceConnection c) {
         for (Service s : new ArrayList<>(services.values())) for (Binding b : s.bindings.values())
             if (b.clients.removeIf(o -> o.asBinder() == c.asBinder())) { release(s); return true; }
@@ -196,6 +199,7 @@ final class Components {
         i = new Intent(i);
         String only = i.getPackage() != null ? i.getPackage()
                 : i.getComponent() != null ? i.getComponent().getPackageName() : null;
+        if (Partner.broadcast(i) || Partner.inside() && only != null && Gate.broadcast(only, i)) only = "";
         Delivery d = new Delivery();
         d.intent = i;
         d.done = done;

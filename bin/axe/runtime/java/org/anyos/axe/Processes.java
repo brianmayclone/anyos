@@ -19,7 +19,7 @@ import java.util.Map;
  * hands them to the right one.
  */
 final class Processes {
-    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9;
+    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9, GATE = 10, GUEST = 11, TELL = 12;
     private static final int ISOLATED = 99000;
     private static final String TOKEN = "org.anyos.axe.Processes";
 
@@ -230,6 +230,52 @@ final class Processes {
         }
     }
 
+    /** The way to the services that all apps share, which only the first process has. */
+    static IBinder gate() {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            parent.transact(GATE, p, r, 0);
+            return r.readStrongBinder();
+        } catch (RemoteException e) {
+            return null;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
+
+    /** In the services that all apps share: who a user or a package is. */
+    static Gate.Client guest(int uid, String name) {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            p.writeInt(uid);
+            p.writeString(name);
+            parent.transact(GUEST, p, r, 0);
+            int found = r.readInt();
+            return found == 0 ? null : new Gate.Client(found, r.readTypedObject(android.content.pm.PackageInfo.CREATOR));
+        } catch (RemoteException e) {
+            return null;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
+    /** Pass a broadcast to the app of that name. */
+    static boolean tell(String name, Intent i) {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            p.writeTypedObject(i, 0);
+            p.writeString(name);
+            parent.transact(TELL, p, r, 0);
+            return r.readInt() != 0;
+        } catch (RemoteException e) {
+            return false;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
+
     private static void ended(String process) {
         Log.i("AXE", "AXE_PROCESS_LOST " + process);
         synchronized (others) { others.remove(process); }
@@ -239,7 +285,7 @@ final class Processes {
 
     private static final class Requests extends Binder {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-            if (code < ATTACH || code > CLIENT) return super.onTransact(code, p, reply, flags);
+            if (code < ATTACH || code > TELL) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(TOKEN);
             String process = p.readString();
             int user = getCallingUid();
@@ -276,6 +322,18 @@ final class Processes {
                 reply.writeStrongBinder(c == null ? null : c.asBinder());
                 return true;
             }
+            if (code == GUEST) {
+                int uid = p.readInt();
+                String name = p.readString();
+                Gate.Client c = !Partner.inside() ? null : name == null ? Gate.client(uid) : Gate.client(name);
+                reply.writeInt(c == null ? 0 : c.uid);
+                if (c != null) reply.writeTypedObject(c.info, 0);
+                return true;
+            }
+            if (code == GATE) {
+                reply.writeStrongBinder(Partner.gate());
+                return true;
+            }
             if (code == CLIENT) {
                 String what = p.readString();
                 IBinder activity = p.readStrongBinder();
@@ -284,6 +342,10 @@ final class Processes {
             }
             Intent i = p.readTypedObject(Intent.CREATOR);
             if (i != null) i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
+            if (code == TELL) {
+                reply.writeInt(Partner.inside() && Gate.broadcast(p.readString(), i) ? 1 : 0);
+                return true;
+            }
             if (code == ACTIVITY) {
                 String type = p.readString();
                 IBinder to = p.readStrongBinder();
