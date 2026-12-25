@@ -2047,6 +2047,15 @@ pub(crate) fn application_d3d11(pd: u64, name: &str) -> bool {
 
 #[cfg(target_arch = "x86_64")]
 fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bare: bool, default: u64,
+/// The program's own copy of a library that some setup also put into System32.
+/// The libraries of WXE itself are always the ones to use.
+#[cfg(target_arch = "x86_64")]
+fn beside_program(app: &str, name: &str, system: &str) -> Option<String> {
+    let local = alloc::format!("{app}/{name}");
+    (!app.is_empty() && crate::fs::vfs::stat(&local).is_ok() && crate::task::loader::foreign_library(system))
+        .then_some(local)
+}
+
     error: &mut u32) -> Option<u64> {
     if name.is_empty() || !crate::syscall::handlers::helpers::is_user_range_writable(callback, 8) {
         return None;
@@ -2077,7 +2086,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         if let Some(packaged) = packaged {
             packaged
         } else if crate::fs::vfs::stat(&system).is_ok() {
-            system
+            let local = if system_only { None } else { beside_program(&app_dir, &dll, &system) };
+            local.unwrap_or(system)
         } else if let Some(bound) = assembly_native(pd, &dll) {
             bound
         } else if !app_dir.is_empty() && !system_only {
@@ -2139,8 +2149,9 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
-    // System32 stays in front. Only an explicit absolute path on drive C
-    // can add its directory, which then precedes the application directory.
+    // The libraries of WXE stay in front. Only an explicit absolute path on
+    // drive C can add its directory, which then precedes the application
+    // directory. Libraries that a setup put into System32 come after both.
     let extra = if search_parent && matches!(name.as_bytes(), [b'C' | b'c', b':', b'/' | b'\\', ..]) {
         Some(path.rsplit_once('/')?.0.to_string())
     } else {
@@ -2177,7 +2188,9 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
                     if app_dir.is_empty() { return None; }
                     alloc::format!("{app_dir}/{dep}")
                 } else if crate::fs::vfs::stat(&system).is_ok() {
-                    system
+                    extra.as_deref().and_then(|dir| beside_program(dir, &dep, &system))
+                        .or_else(|| beside_program(&app_dir, &dep, &system))
+                        .unwrap_or(system)
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
                     let beside = extra.as_deref().map(|dir| alloc::format!("{dir}/{dep}"))
                         .filter(|path| crate::fs::vfs::stat(path).is_ok());

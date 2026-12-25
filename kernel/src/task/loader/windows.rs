@@ -1625,6 +1625,14 @@ fn ensure_wxe_module_loaded(
             Err(error) => return Err(error),
         }
     };
+    // As on Windows, the program's own copy comes before one that a setup put
+    // into System32. That one may be older than the program needs.
+    let local = |ctx: &WxeLoadContext| ctx.private.iter().find(|(dll, _)| dll == &name)
+        .map(|(_, path)| path.clone())
+        .unwrap_or_else(|| alloc::format!("{}/{}", ctx.app_dir, name));
+    let system_image = system_image.filter(|(_, info)| {
+        ctx.app_dir.is_empty() || !is_foreign(info) || crate::fs::vfs::stat(&local(ctx)).is_err()
+    });
     let (path, (mut data, mut info)) = if let Some(data) = system_image {
         (system, data)
     } else if let Some(host) = contract_host(&name) {
@@ -1633,9 +1641,7 @@ fn ensure_wxe_module_loaded(
         if name == "ntdll.dll" || ctx.app_dir.is_empty() || name.contains([':', '\0']) {
             return Err("wxe: imported DLL missing");
         }
-        let local = ctx.private.iter().find(|(dll, _)| dll == &name)
-            .map(|(_, path)| path.clone())
-            .unwrap_or_else(|| alloc::format!("{}/{}", ctx.app_dir, name));
+        let local = local(ctx);
         let (uid, gid, mode) =
             crate::fs::vfs::get_permissions(&local).map_err(|_| "wxe: imported DLL missing")?;
         if !crate::fs::permissions::check_permission(
@@ -1692,6 +1698,17 @@ fn ensure_wxe_module_loaded(
         mapped_pages
     );
     Ok(idx)
+}
+
+/// Whether a library in System32 comes from a setup program. The routes of WXE
+/// need neither an entry point nor imports.
+fn is_foreign(info: &PeImageInfo) -> bool {
+    info.entry_rva != 0 && info.import_size != 0
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn foreign_library(path: &str) -> bool {
+    image::dll64(path).is_ok_and(|(_, info)| is_foreign(&info))
 }
 
 #[cfg(target_arch = "x86_64")]
