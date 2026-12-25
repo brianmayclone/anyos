@@ -44,7 +44,7 @@ use crate::{
 use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// One folder per package: the files as the vendor delivers them. Device
-/// Manager adds `install.conf` with the devices the user chose it for.
+/// Manager adds `install.conf` with the devices the user chose it for or removed.
 const FOLDER: &str = "/System/Drivers/nt";
 /// Counts starts that did not reach a running system.
 const STARTS: &str = "/System/Drivers/nt.starts";
@@ -448,8 +448,8 @@ fn packages() -> Vec<Package> {
 /// Packages of a folder as its INF files describe them
 fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
     let all: Vec<_> = devices.iter().map(hardware).collect();
-    let chosen = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
-    let chosen = libinf::chosen(&chosen);
+    let choice = vfs::read_file_to_vec(&alloc::format!("{}/install.conf", folder)).unwrap_or_default();
+    let (chosen, skipped) = (libinf::chosen(&choice), libinf::skipped(&choice));
     for e in vfs::read_dir(folder).unwrap_or_default() {
         if !e.name.to_ascii_lowercase().ends_with(".inf") || e.size as usize > libinf::LIMIT {
             continue;
@@ -465,6 +465,9 @@ fn described(folder: &str, devices: &[PciDevice], found: &mut Vec<Package>) {
             continue;
         };
         for p in devices {
+            if skipped.contains(&(p.vendor_id, p.device_id)) {
+                continue;
+            }
             let Some(fit) = inf.find(&hardware(p)) else { continue };
             let Some(setup) = inf.setup(&fit) else { continue };
             let Some(path) = locate(folder, &setup.image) else { continue };

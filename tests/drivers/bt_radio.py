@@ -15,7 +15,7 @@ import struct
 import sys
 import time
 
-HELLO, CONNECT, RESET, IFACES, EPS = 0, 1, 3, 4, 5
+HELLO, CONNECT, DISCONNECT, RESET, IFACES, EPS = 0, 1, 2, 3, 4, 5
 SET_CONFIG, GET_CONFIG, CONFIG, SET_ALT, GET_ALT, ALT = 6, 7, 8, 9, 10, 11
 START_INT, STOP_INT, INT_STATUS, CANCEL = 15, 16, 17, 21
 CONTROL, BULK, INTERRUPT = 100, 101, 103
@@ -61,6 +61,8 @@ class Intel:
             self.running = data[3:4] == b"\1"
             log("start", "firmware" if self.running else "loader", self.received, "bytes,", self.kinds)
             self.received, self.kinds = 0, {}
+            if not self.running:
+                return [("again", None)]  # leaves the bus and comes back
             # Started: free commands, source of the start, kind, reason, settings
             return [("event", bytes([0xFF, 7, 0x02, 0, 1, 1, 0, 0, 0]))]
         return None
@@ -278,6 +280,13 @@ class Radio:
         if answers is None:
             answers = [(self.standard(op, data), False)]
         for body, over in answers:
+            if body == "again":
+                self.send(DISCONNECT, b"")
+                self.reading, self.waiting, self.events, self.bulk = False, [], [], []
+                log("radio leaves the bus")
+                time.sleep(0.5)
+                self.attach()
+                continue
             if body == "event":
                 self.event(over)
                 continue
@@ -361,7 +370,8 @@ class Radio:
         self.hello()
         buf = b""
         while True:
-            self.sock.settimeout(0.3 if self.chip.received and self.chip.CONFIRMS else None)
+            # A busy computer pauses for up to a second in the middle.
+            self.sock.settimeout(2 if self.chip.received and self.chip.CONFIRMS else None)
             try:
                 part = self.sock.recv(65536)
             except TimeoutError:

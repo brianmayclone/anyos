@@ -16,9 +16,9 @@ use ui::Widget;
 
 type State = Rc<RefCell<Manager>>;
 
-pub fn installed(hw: Hardware) -> bool {
-    let Some((_, id, _)) = hw.target() else { return false };
-    drivers::installed(hw) || windows::installed(id)
+pub fn installed(hw: Hardware, board: Option<&libinf::Hardware>) -> bool {
+    let Some((at, _, _)) = hw.target() else { return false };
+    drivers::installed(hw) || board.is_some_and(|b| windows::installed(at, b))
 }
 /// Bridges belong to the kernel.
 pub fn possible(hw: Hardware) -> bool {
@@ -68,7 +68,7 @@ pub fn start(state: &State) {
         let Some(target) = selected(&m) else { return };
         (m.win, target)
     };
-    if installed(target.hw) {
+    if installed(target.hw, Some(&target.board)) {
         return remove(state, &owner, target);
     }
     if STATE.load(Ordering::Acquire) != IDLE {
@@ -210,8 +210,8 @@ fn remove(state: &State, owner: &ui::Window, target: Target) {
         let Some((location, id, _)) = target.hw.target() else { return };
         let result = if !unchanged(&target) {
             Err(changed())
-        } else if windows::installed(id) {
-            windows::remove(id).map(|_| {
+        } else if windows::installed(location, &target.board) {
+            windows::remove(&target.board).map(|_| {
                 windows::decline(id);
                 windows::give_back(location)
             })

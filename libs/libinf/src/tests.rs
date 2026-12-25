@@ -222,3 +222,11 @@ fn finds_a_filter_for_a_usb_device() {
     assert_eq!(setup.files, ["a.sys", "fw.dat"]);
     assert_eq!(setup.values, [("Patch".into(), "a.hex".into()), ("Power".into(), "1".into())]);
 }
+
+#[test]
+fn choices_of_the_user() {
+    let text = b"device=8086:10D3\r\nskip=8087:0026\nskip=8087:zz\n\ndevice=1:2";
+    assert_eq!(crate::chosen(text), [(0x8086, 0x10d3), (1, 2)]);
+    assert_eq!(crate::skipped(text), [(0x8087, 0x0026)]);
+    assert!(crate::skipped(b"").is_empty() && crate::skipped(b"\xff\xfe").is_empty());
+}

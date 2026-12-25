@@ -500,10 +500,19 @@ impl Inf {
 /// Devices from `install.conf`, for which the user chose the package. A line
 /// is `device=VVVV:DDDD`.
 pub fn chosen(text: &[u8]) -> Vec<(u16, u16)> {
+    listed(text, "device=")
+}
+/// Devices that the package must leave alone, because the user removed the
+/// driver there. The package may still serve others. A line is
+/// `skip=VVVV:DDDD`.
+pub fn skipped(text: &[u8]) -> Vec<(u16, u16)> {
+    listed(text, "skip=")
+}
+fn listed(text: &[u8], key: &str) -> Vec<(u16, u16)> {
     let text = core::str::from_utf8(text).unwrap_or("");
     let hex = |s: &str| u16::from_str_radix(s.trim(), 16).ok();
     text.lines()
-        .filter_map(|l| l.trim().strip_prefix("device=")?.split_once(':'))
+        .filter_map(|l| l.trim().strip_prefix(key)?.split_once(':'))
         .filter_map(|(v, d)| Some((hex(v)?, hex(d)?)))
         .collect()
 }

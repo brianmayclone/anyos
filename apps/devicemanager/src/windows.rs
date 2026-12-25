@@ -219,13 +219,63 @@ fn folder(id: [u16; 2]) -> String {
 fn exists(path: &str) -> bool {
     fs::lstat(path, &mut [0; 7]) == 0
 }
-/// The user installed a Windows driver for this kind of device.
-pub fn installed(id: [u16; 2]) -> bool {
-    exists(&folder(id))
+fn choice(folder: &str) -> Vec<u8> {
+    fs::read_to_vec(&format!("{folder}/install.conf")).unwrap_or_default()
+}
+/// A package that nobody installed for this device but that serves it too. One
+/// folder can hold the driver of many devices, for example when anyOS Install
+/// Preparation added it. The kernel chooses the closest match as well.
+struct Shared {
+    folder: String,
+    version: String,
+}
+fn shared(device: &libinf::Hardware) -> Option<Shared> {
+    let own = folder([device.vendor, device.device]);
+    let mut best: Option<(Match, Shared)> = None;
+    for e in fs::read_dir(STORE).ok()?.filter(|e| e.is_dir()) {
+        let folder = format!("{STORE}/{}", e.name);
+        if e.name == "." || e.name == ".." || folder == own
+            || libinf::skipped(&choice(&folder)).contains(&(device.vendor, device.device))
+        {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        let files: Vec<String> =
+            entries.filter(|e| e.is_file()).map(|e| format!("{folder}/{}", e.name)).collect();
+        for path in files.iter().filter(|p| p.to_ascii_lowercase().ends_with(".inf")) {
+            let Ok(bytes) = fs::read_to_vec(path) else { continue };
+            if bytes.len() > libinf::LIMIT || !libinf::mentions(&bytes, core::slice::from_ref(device)) {
+                continue;
+            }
+            let Some(inf) = Inf::parse(&bytes) else { continue };
+            let Some(fit) = inf.find(device) else { continue };
+            if inf.setup(&fit).is_none_or(|s| locate(&files, &s.image).is_none()) {
+                continue;
+            }
+            if best.as_ref().is_none_or(|(known, _)| fit < *known) {
+                let version = inf.version().1;
+                best = Some((fit, Shared { folder: folder.clone(), version }));
+            }
+        }
+    }
+    best.map(|(_, found)| found)
+}
+/// A shared package leaves devices with an anyOS driver alone. Only a device
+/// that the kernel gave to a Windows driver has a status.
+fn serves(at: [u8; 3], device: &libinf::Hardware) -> Option<Shared> {
+    anyos_std::sys::windows_driver_status(at)?;
+    shared(device)
+}
+/// A Windows driver package is in use for this device.
+pub fn installed(at: [u8; 3], device: &libinf::Hardware) -> bool {
+    exists(&folder([device.vendor, device.device])) || serves(at, device).is_some()
 }
 /// Version of the installed package
-pub fn installed_version(id: [u16; 2]) -> Option<String> {
-    let folder = folder(id);
+pub fn installed_version(at: [u8; 3], device: &libinf::Hardware) -> Option<String> {
+    let folder = folder([device.vendor, device.device]);
+    if !exists(&folder) {
+        return serves(at, device).map(|s| s.version);
+    }
     let mut entries = fs::read_dir(&folder).ok()?;
     let name = entries.find(|e| e.name.to_ascii_lowercase().ends_with(".inf"))?.name;
     Some(Inf::parse(&fs::read_to_vec(&format!("{folder}/{name}")).ok()?)?.version().1)
@@ -278,7 +328,7 @@ impl Package {
         &self.version
     }
     pub fn install(&self, id: [u16; 2]) -> Result<()> {
-        if installed(id) {
+        if exists(&folder(id)) {
             return Err(failed());
         }
         self.put(id)
@@ -357,14 +407,36 @@ pub fn keep() {
 }
 /// The new driver does not run: remove it and bring back what was there.
 pub fn undo(id: [u16; 2]) -> Result<()> {
-    remove(id)?;
+    take_out(id)?;
     if exists(PREVIOUS) && fs::rename(PREVIOUS, &folder(id)) != 0 {
         return Err(failed());
     }
     fs::sync();
     Ok(())
 }
-pub fn remove(id: [u16; 2]) -> Result<()> {
+/// Remove the driver of a device. A package that may serve others stays and
+/// leaves this device alone.
+pub fn remove(device: &libinf::Hardware) -> Result<()> {
+    administrator()?;
+    let id = [device.vendor, device.device];
+    if exists(&folder(id)) {
+        take_out(id)?;
+    }
+    while let Some(package) = shared(device) {
+        let mut text = choice(&package.folder);
+        if text.last().is_some_and(|b| *b != b'\n') {
+            text.push(b'\n');
+        }
+        text.extend(format!("skip={:04X}:{:04X}\n", id[0], id[1]).into_bytes());
+        let path = format!("{}/install.conf", package.folder);
+        if fs::write_bytes(&path, &text).is_err() || choice(&package.folder) != text {
+            return Err(failed());
+        }
+    }
+    fs::sync();
+    Ok(())
+}
+fn take_out(id: [u16; 2]) -> Result<()> {
     administrator()?;
     if !clear(STAGE) || fs::rename(&folder(id), STAGE) != 0 {
         return Err(failed());

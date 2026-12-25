@@ -105,7 +105,10 @@ loader can load a package itself.
   first, copies the chosen one to the store and starts it. A device that has a
   driver changes over at once: the running driver stops, the device is reset
   and the new one starts. Only a driver that cannot stop keeps its device until
-  the next start. The same button removes the package.
+  the next start. The same button removes the package. A folder can serve
+  several devices, for example one that anyOS Install Preparation added. It
+  stays then, and a line `skip=VVVV:DDDD` in its `install.conf` keeps the
+  package away from the device whose driver was removed.
   Installation needs an administrator.
 - **At the first sign-in** of an administrator, a card appears before the
   desktop when devices have no driver; after an installation it is a page of the

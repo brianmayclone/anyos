@@ -199,7 +199,7 @@ fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
 pub fn list(automatic: bool) -> Result<()> {
     let mut done: Vec<[u16; 2]> = Vec::new();
     for d in devices()? {
-        let old = windows::installed_version(d.id);
+        let old = windows::installed_version(d.at, &d.board);
         if done.contains(&d.id) || old.is_none() && !d.missing {
             continue;
         }
@@ -236,14 +236,29 @@ fn announced(id: [u16; 2], name: &str) {
         let _ = fs::write_bytes(KNOWN, text.as_bytes());
     }
 }
+/// Where a device is now. A radio that a driver restarts leaves the USB and
+/// comes back with another address.
+fn place(d: &Device) -> [u8; 3] {
+    if !d.board.usb {
+        return d.at;
+    }
+    let same: Vec<_> = sys::driver_targets().into_iter().filter(|t| t.usb && t.id == d.id).collect();
+    same.iter().find(|t| t.place == d.at).or(same.first()).map_or(d.at, |t| t.place)
+}
 /// Wait until the driver of a device runs or has failed.
-fn runs(at: [u8; 3]) -> bool {
+fn runs(d: &Device) -> bool {
+    let mut failed = 0;
     for _ in 0..300 {
-        match sys::windows_driver_status(at) {
+        match sys::windows_driver_status(place(d)) {
             Some([_, status]) if status == "running" => return true,
-            Some([_, status]) if status != "starting" => return false,
-            _ => process::sleep(100),
+            Some([_, status]) if status != "starting" => failed += 1,
+            _ => failed = 0,
         }
+        // The first start fails when the radio leaves, the second one counts.
+        if failed > if d.board.usb { 20 } else { 0 } {
+            return false;
+        }
+        process::sleep(100);
     }
     false
 }
@@ -254,7 +269,7 @@ pub fn install(address: &str) -> Result<()> {
         return Err("admin");
     }
     let d = device(address)?;
-    let old = windows::installed_version(d.id);
+    let old = windows::installed_version(d.at, &d.board);
     let above = old.as_deref().and_then(catalog::numbers);
     if old.is_none() && !d.missing {
         return Err("device");
@@ -275,7 +290,7 @@ pub fn install(address: &str) -> Result<()> {
     clear(FOLDER);
     stored.map_err(|_| "storage")?;
     match sys::start_windows_driver(d.at) {
-        0 if runs(d.at) => {
+        0 if runs(&d) => {
             windows::keep();
             println!("DRIVER DONE {version}");
         }
@@ -285,7 +300,7 @@ pub fn install(address: &str) -> Result<()> {
         }
         _ => {
             windows::undo(d.id).map_err(|_| "storage")?;
-            sys::start_windows_driver(d.at);
+            sys::start_windows_driver(place(&d));
             remember(d.id, first.as_deref().unwrap_or(&version));
             println!("DRIVER FAILED");
         }

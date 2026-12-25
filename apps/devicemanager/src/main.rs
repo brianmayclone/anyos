@@ -249,7 +249,7 @@ impl Manager {
                 self.eject.set_visible(!self.read_only && d.eject.is_some());
                 let target = d.hardware.filter(|hw| !self.read_only && hw.target().is_some());
                 if let Some(hw) = target {
-                    let remove = install::installed(hw);
+                    let remove = install::installed(hw, d.board.as_ref());
                     if !remove && install::possible(hw) {
                         show_online = true;
                         self.online.set_enabled(self.job.is_none());
