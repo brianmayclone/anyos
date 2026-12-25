@@ -45,7 +45,7 @@ impl PseudoStyles {
 
 #[cfg(test)]
 mod tests {
-    use crate::layout::LayoutBox;
+    use crate::layout::{markers::Mark, LayoutBox};
     use crate::WebView;
 
     fn find<'a>(bx: &'a LayoutBox, wanted: &dyn Fn(&LayoutBox) -> bool) -> Option<&'a LayoutBox> {
@@ -60,7 +60,7 @@ mod tests {
         (0..dom.nodes.len()).find(|&node| dom.attr(node, "id") == Some(id)).unwrap()
     }
 
-    fn look(page: &WebView, id: &str) -> (Option<alloc::string::String>, Option<(u32, i32)>) {
+    fn look(page: &WebView, id: &str) -> (Option<Mark>, Option<(u32, i32)>) {
         let node = node_of(page, id);
         let bx = find(page.layout_root_ref().unwrap(), &|bx| bx.node_id == Some(node) && !bx.effects.is_backdrop).unwrap();
         (bx.list_marker.clone(), bx.effects.part.map(|part| (part.color, part.font_size)))
@@ -79,14 +79,14 @@ mod tests {
         assert_eq!(look(&page, "i").1.unwrap().0, 0x7F0000FF);
         assert_eq!(look(&page, "p").1.unwrap().0 >> 24, 0);
         assert_eq!(look(&page, "t"), (None, None));
-        assert_eq!(look(&page, "one"), (Some("\u{2022} ".into()), None));
-        assert_eq!(look(&page, "two"), (Some("\u{2022} ".into()), Some((0xFFFF0000, 20))));
-        assert_eq!(look(&page, "three").0.as_deref(), Some("1) "));
-        assert_eq!(look(&page, "four").0.as_deref(), Some("2) "));
+        assert_eq!(look(&page, "one"), (Some(Mark::Disc), None));
+        assert_eq!(look(&page, "two"), (Some(Mark::Disc), Some((0xFFFF0000, 20))));
+        assert_eq!(look(&page, "three").0, Some(Mark::Text("1) ".into())));
+        assert_eq!(look(&page, "four").0, Some(Mark::Text("2) ".into())));
         page.execute_js(&["document.querySelector('.b').className = ''; document.getElementById('one').className = 'a'".into()]);
         page.relayout();
         assert_eq!(look(&page, "one").1, Some((0xFFFF0000, 20)));
-        assert_eq!(look(&page, "three"), (Some("\u{2022} ".into()), None));
+        assert_eq!(look(&page, "three"), (Some(Mark::Disc), None));
         assert_eq!(look(&page, "four").0, None);
     }
 

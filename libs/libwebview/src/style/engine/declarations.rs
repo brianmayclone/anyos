@@ -870,25 +870,19 @@ pub fn apply_declaration(
                 style.border_left.width = px;
             }
         }
-        Property::ListStyleType => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.list_style = match kw.as_str() {
-                    "disc" => ListStyle::Disc,
-                    "circle" => ListStyle::Circle,
-                    "square" => ListStyle::Square,
-                    "decimal" | "decimal-leading-zero" => ListStyle::Decimal,
-                    "none" => ListStyle::None,
-                    "lower-alpha" | "lower-latin" => ListStyle::LowerAlpha,
-                    "upper-alpha" | "upper-latin" => ListStyle::UpperAlpha,
-                    "lower-roman" => ListStyle::LowerRoman,
-                    "upper-roman" => ListStyle::UpperRoman,
-                    _ => style.list_style,
-                };
+        Property::ListStyleType => match &decl.value {
+            CssValue::None => style.list_style = ListStyle::None,
+            CssValue::Keyword(text) if text.starts_with(['"', '\'']) => {
+                let text = parse_content_value(text).0.unwrap_or_default();
+                style.list_style = ListStyle::Text(text.into());
             }
-            if matches!(decl.value, CssValue::None) {
-                style.list_style = ListStyle::None;
+            CssValue::Keyword(word) => {
+                if let Some(known) = ListStyle::from_keyword(&word.to_ascii_lowercase()) {
+                    style.list_style = known;
+                }
             }
-        }
+            _ => {}
+        },
         Property::CaptionSide => match &decl.value {
             CssValue::Keyword(side) if side == "bottom" => style.caption_below = true,
             CssValue::Keyword(side) if side == "top" => style.caption_below = false,
@@ -2224,7 +2218,7 @@ pub fn apply_declaration(
             }
         }
         Property::BorderStyle | Property::Flex | Property::Cursor | Property::Outline | Property::Columns
-        | Property::ColumnRule => {}
+        | Property::ColumnRule | Property::ListStyle => {}
         Property::Gap => {
             // gap: <row-gap> <column-gap>?
             // Single value → both row and column gap

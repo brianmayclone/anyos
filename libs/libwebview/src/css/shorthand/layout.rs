@@ -102,3 +102,32 @@ fn expand_border_radius_shorthand(value_str: &str) -> Vec<Declaration> {
     v.push(Declaration { property: Property::BorderBottomLeftRadius, value: parse_property_value_ast(&Property::BorderBottomLeftRadius, bl), important: false });
     v
 }
+
+/// Type, position and image in any order; what is missing is reset.
+/// https://www.w3.org/TR/css-lists-3/#list-style-property
+fn expand_list_style_shorthand(value_str: &str) -> Vec<Declaration> {
+    let (mut kind, mut position, mut image) = (None, None, false);
+    let mut nones = 0;
+    for part in split_top_level_whitespace(value_str) {
+        let lower = to_ascii_lower(part);
+        match lower.as_str() {
+            "none" => nones += 1,
+            "inside" | "outside" if position.is_none() => position = Some(lower),
+            _ if lower.contains('(') && !part.starts_with(['"', '\'']) && !image => image = true,
+            _ if kind.is_none() => kind = Some(part),
+            // Not a valid value: an earlier declaration stays.
+            _ => return Vec::new(),
+        }
+    }
+    if nones + usize::from(kind.is_some()) + usize::from(image) > 2 {
+        return Vec::new();
+    }
+    let kind = match kind {
+        Some(kind) => CssValue::Keyword(String::from(kind)),
+        None if nones > 0 => CssValue::None,
+        None => CssValue::Keyword(String::from("disc")),
+    };
+    let position = CssValue::Keyword(position.unwrap_or_else(|| String::from("outside")));
+    [(Property::ListStyleType, kind), (Property::ListStylePosition, position)].into_iter()
+        .map(|(property, value)| Declaration { property, value, important: false }).collect()
+}

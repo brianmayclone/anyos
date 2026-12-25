@@ -192,7 +192,7 @@ fn sibling_positions_track_insertions_text_and_hidden_list_items() {
     let root = layout::layout(&dom, &resolved, &mut pseudo, 768, 256, &ImageCache::new());
     let first_visible = &root.children[0].children[0];
     assert_eq!(first_visible.node_id, Some(second));
-    assert_eq!(first_visible.list_marker.as_deref(), Some("8. "));
+    assert_eq!(first_visible.list_marker, Some(layout::markers::Mark::Text("8. ".into())));
 
     dom.remove_child(list, first);
     dom.append_child(list, first);

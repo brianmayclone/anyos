@@ -349,6 +349,7 @@ pub enum Property {
     BorderWidth,
     BorderStyle,
     BorderRadius,
+    ListStyle,
     ListStyleType,
     ListStylePosition,
     CaptionSide,

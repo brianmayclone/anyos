@@ -588,6 +588,7 @@ pub fn layout_inline_content(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -605,6 +606,7 @@ pub fn layout_inline_content_with_pseudo(
     line_height: i32,
     viewport_w: i32,
     parent_height: i32,
+    marker: Option<LayoutBox>,
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
     mut beside: Option<&mut super::LineSpace>,
@@ -620,6 +622,9 @@ pub fn layout_inline_content_with_pseudo(
     let mut text_measure_cache = TextMeasureCache::acquire();
     let mut fragments = core::mem::take(&mut text_measure_cache.scratch);
 
+    if let Some(marker) = marker {
+        fragments.push(InlineFragment { width: marker.width, height: marker.height, layout_box: marker, breaks_after: false });
+    }
     if let Some(ps) = before_ps {
         push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
     }

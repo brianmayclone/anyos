@@ -157,7 +157,7 @@ impl More {
             ellipsis: style.text_overflow,
             word_break: style.word_break,
             overflow_wrap: style.overflow_wrap,
-            list: (style.list_style, style.list_style_position),
+            list: (style.list_style.clone(), style.list_style_position),
             direction: style.direction,
             select: style.user_select,
             outline: match style.effects.outline_style {
@@ -238,19 +238,10 @@ impl More {
         });
         word("overflowWrap", break_word);
         word("wordWrap", break_word);
-        word("listStyleType", match self.list.0 {
-            ListStyle::None => "none",
-            ListStyle::Disc => "disc",
-            ListStyle::Circle => "circle",
-            ListStyle::Square => "square",
-            ListStyle::Decimal => "decimal",
-            ListStyle::LowerAlpha => "lower-alpha",
-            ListStyle::UpperAlpha => "upper-alpha",
-            ListStyle::LowerLatin => "lower-latin",
-            ListStyle::UpperLatin => "upper-latin",
-            ListStyle::LowerRoman => "lower-roman",
-            ListStyle::UpperRoman => "upper-roman",
-        });
+        match &self.list.0 {
+            ListStyle::Text(text) => word("listStyleType", &alloc::format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))),
+            kind => word("listStyleType", kind.keyword()),
+        }
         word("listStylePosition", if self.list.1 == ListStylePosition::Inside { "inside" } else { "outside" });
         word("direction", if self.direction == Direction::Rtl { "rtl" } else { "ltr" });
         word("userSelect", match self.select {

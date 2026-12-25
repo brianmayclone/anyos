@@ -815,48 +815,7 @@ impl DisplayList {
             );
         }
 
-        // List marker.
-        if let Some(ref marker) = bx.list_marker {
-            let (color, marker_size) = bx.effects.part.map_or((bx.color, bx.font_size), |part| (part.color, part.font_size));
-            let font_size = marker_size.max(1) as u16;
-            let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
-            let width = self.measure_text_fragment_width(marker, font_id, font_size, 100);
-            // The marker shares the baseline of the first line.
-            let (_, ascent) = crate::layout::font_metrics(marker_size, bx.custom_font_id, bx.bold, bx.italic);
-            let top = crate::layout::inline::first_baseline(bx).map_or(0, |baseline| baseline - ascent);
-            let marker_x = if bx.list_marker_inside {
-                // Block layout has added 20 pixels to the padding for it.
-                abs_x + bx.border_left_width + bx.padding.left - 20
-            } else if marker.starts_with(|c: char| c.is_alphanumeric()) || bx.effects.part.is_some_and(|part| part.own_text) {
-                abs_x - width
-            } else {
-                abs_x - 9 - i32::from(font_size) * 11 / 16
-            };
-            if marker.starts_with('\u{2022}') {
-                // A dot in proportion to the text, like other browsers.
-                let part = ascent * 2 / 3;
-                let size = ((part + 1) / 2).max(1);
-                let x = if bx.list_marker_inside { marker_x } else { abs_x - part - 7 };
-                let y = abs_y + top + 3 * (ascent - part) / 2;
-                self.push(x, y, size, size, DrawKind::RoundedRect { color, radii: [(size + 1) / 2; 4] });
-            } else {
-                self.push(
-                    marker_x,
-                    abs_y + top,
-                    width.max(20),
-                    draw_h,
-                    DrawKind::Text {
-                        color,
-                        font_id,
-                        font_size,
-                        scale_x_percent: 100,
-                        letter_spacing: 0,
-                        synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
-                        text: marker.clone(),
-                    },
-                );
-            }
-        }
+        self.list_marker(bx, abs_x, abs_y);
 
         // Text fragment.
         if let Some(ref text) = bx.text {

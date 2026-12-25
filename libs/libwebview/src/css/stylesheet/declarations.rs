@@ -201,7 +201,7 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
                 // Generated content distinguishes "normal" and "none" as
                 // literal strings from the unquoted CSS keywords. Preserve
                 // delimiters and escapes until parse_content_value runs.
-                if matches!(property, Property::Content) {
+                if matches!(property, Property::Content | Property::ListStyleType) {
                     return CssValue::Keyword(value.raw.clone());
                 }
                 return CssValue::Keyword(text.clone());

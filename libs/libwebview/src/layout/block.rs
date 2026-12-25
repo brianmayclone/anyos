@@ -17,7 +17,7 @@ use super::flex::layout_flex;
 use super::grid::{layout_grid, GridSpace};
 use super::{
     apply_transform_translation, edges_from, font_size_px, is_bold, is_italic,
-    layout_children_ex_with_budget, link_href, list_marker_for,
+    layout_children_ex_with_budget, link_href,
     BoxType, FormFieldKind, LayoutBox,
 };
 
@@ -209,7 +209,7 @@ pub(super) fn build_block_internal(
     layout_budget_bottom: Option<i32>,
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
-    ordinal: Option<u32>,
+    ordinal: Option<i32>,
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
     let floats = pseudo.around.arrive();
@@ -248,7 +248,7 @@ pub(super) fn build_block_internal(
 }
 
 /// A box with everything about its look that does not depend on its size.
-pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordinal: Option<u32>) -> LayoutBox {
+pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordinal: Option<i32>) -> LayoutBox {
     let mut bx = look(Some(node_id), style);
     if matches!(dom.tag(node_id), Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea))
         && style.keeps_native_look()
@@ -259,7 +259,7 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
         (bx.border_bottom_left_radius, bx.border_bottom_right_radius) = (3, 3);
     }
     bx.link_url = link_href(dom, node_id);
-    bx.list_marker = list_marker_for(dom, node_id, style, ordinal);
+    bx.list_marker = super::markers::of(dom, node_id, style, ordinal);
     bx
 }
 
@@ -384,7 +384,7 @@ fn build_block_fresh(
     layout_budget_bottom: Option<i32>,
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
-    ordinal: Option<u32>,
+    ordinal: Option<i32>,
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
     let style = &styles[node_id];
@@ -398,15 +398,9 @@ fn build_block_fresh(
     }
 
     let mut bx = styled_box(dom, node_id, style, ordinal);
+    bx.list_marker = super::markers::styled(dom, pseudo, node_id, style, ordinal);
     if let Some(part) = pseudo.part(node_id) {
         set_rare!(bx, effects, part, Some(super::rare::PartLook::new(part)));
-        if style.display == Display::ListItem {
-            match part.generated.content.as_deref() {
-                Some("") => bx.list_marker = None,
-                Some(text) => bx.list_marker = Some(String::from(text)),
-                None => {}
-            }
-        }
     }
     if style.position == Position::Static && !style.z_index_auto && is_item(dom, styles, node_id) {
         (bx.z_index, bx.z_index_auto, bx.creates_stacking_context) = (style.z_index, false, true);
@@ -701,14 +695,6 @@ fn build_block_fresh(
             (bx.width, bx.height) = (0, 0);
             return bx;
         }
-    }
-
-    // list-style-position: inside — reserve MARKER_W px at the start of the
-    // content area so that inline children begin after the marker.
-    // The renderer compensates by drawing the marker at padding.left - MARKER_W.
-    const MARKER_W: i32 = 20;
-    if bx.list_marker_inside && bx.list_marker.is_some() {
-        bx.padding.left += MARKER_W;
     }
 
     // Inner (content) width for child layout.

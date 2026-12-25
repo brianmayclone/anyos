@@ -167,7 +167,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         Tag::Summary => {
             // The marker shows whether the parent is open.
             s.display = Display::ListItem;
-            s.list_style = ListStyle::Disc;
+            s.list_style = ListStyle::DisclosureClosed;
             s.list_style_position = ListStylePosition::Inside;
             flags |= SET_LIST_STYLE | SET_LIST_STYLE_POS;
         }

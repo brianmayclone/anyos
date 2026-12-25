@@ -207,7 +207,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "border-bottom-right-radius" => Some(Property::BorderBottomRightRadius),
         "border-bottom-left-radius" => Some(Property::BorderBottomLeftRadius),
         "list-style-type" => Some(Property::ListStyleType),
-        "list-style" => Some(Property::ListStyleType),
+        "list-style" => Some(Property::ListStyle),
         "list-style-position" => Some(Property::ListStylePosition),
         "caption-side" => Some(Property::CaptionSide),
         "white-space" => Some(Property::WhiteSpace),

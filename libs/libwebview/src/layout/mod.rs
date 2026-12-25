@@ -36,6 +36,7 @@ use crate::ImageCache;
 mod breaks;
 mod children;
 pub(crate) mod letter;
+pub(crate) mod markers;
 mod columns;
 mod controls;
 pub mod rare;
@@ -112,7 +113,7 @@ pub struct LayoutBox {
     pub text_decoration: TextDeco,
     pub text_align: TextAlignVal,
     pub link_url: Option<String>,
-    pub list_marker: Option<String>,
+    pub list_marker: Option<markers::Mark>,
     pub list_marker_inside: bool,
     /// Image source URL for `<img>` elements.
     pub image_src: Option<String>,
@@ -791,88 +792,9 @@ pub(super) fn inherited_link(dom: &Dom, node_id: NodeId) -> Option<String> {
     None
 }
 
-/// The marker of a list item. Only `display: list-item` makes one, whatever the
-/// element is (CSS Lists 3, section 3).
-pub(super) fn list_marker_for(
-    dom: &Dom,
-    node_id: NodeId,
-    style: &ComputedStyle,
-    ordinal: Option<u32>,
-) -> Option<String> {
-    if style.display != Display::ListItem {
-        return None;
-    }
-    if dom.is_details_summary(node_id) {
-        let open = dom.get(node_id).parent.is_some_and(|parent| dom.attr(parent, "open").is_some());
-        return (style.list_style != ListStyle::None)
-            .then(|| String::from(if open { "\u{25BC}" } else { "\u{25B6}" }));
-    }
-    let inside = style.list_style_position == ListStylePosition::Inside;
-    // Suffix: space after the marker (wider gap for inside to separate from text)
-    let suffix = if inside { " " } else { " " };
-    match style.list_style {
-        ListStyle::Disc => Some(concat_str("\u{2022}", suffix)), // • BULLET
-        ListStyle::Circle => Some(concat_str("\u{25CB}", suffix)), // ○ WHITE CIRCLE
-        ListStyle::Square => Some(concat_str("\u{25A0}", suffix)), // ■ BLACK SQUARE
-        ListStyle::Decimal
-        | ListStyle::LowerAlpha
-        | ListStyle::UpperAlpha
-        | ListStyle::LowerLatin
-        | ListStyle::UpperLatin
-        | ListStyle::LowerRoman
-        | ListStyle::UpperRoman => {
-            let idx = ordinal.unwrap_or_else(|| li_index(dom, node_id));
-            let mut s = String::new();
-            match style.list_style {
-                ListStyle::LowerAlpha | ListStyle::LowerLatin => format_alpha(&mut s, idx, false),
-                ListStyle::UpperAlpha | ListStyle::UpperLatin => format_alpha(&mut s, idx, true),
-                ListStyle::LowerRoman => format_roman(&mut s, idx, false),
-                ListStyle::UpperRoman => format_roman(&mut s, idx, true),
-                _ => format_decimal(&mut s, idx),
-            }
-            s.push('.');
-            s.push_str(suffix);
-            Some(s)
-        }
-        ListStyle::None => None,
-    }
-}
-
-fn concat_str(a: &str, b: &str) -> String {
-    let mut s = String::new();
-    s.push_str(a);
-    s.push_str(b);
-    s
-}
-
-/// Count this `<li>`'s 1-based index among its `<li>` siblings.
-fn li_index(dom: &Dom, node_id: NodeId) -> u32 {
-    let Some(parent) = dom.get(node_id).parent else {
-        return 1;
-    };
-    let start = list_start(dom, parent);
-    let mut idx = start;
-    for &sib in &dom.get(parent).children {
-        if sib == node_id {
-            break;
-        }
-        if dom.tag(sib) == Some(Tag::Li) {
-            idx += 1;
-        }
-    }
-    idx
-}
-
 /// The parser keeps the markup of inline graphics as text.
 fn is_svg(dom: &Dom, id: NodeId) -> bool {
     dom.tag(id) == Some(Tag::Svg)
-}
-
-fn list_start(dom: &Dom, parent: NodeId) -> u32 {
-    dom.attr(parent, "start")
-        .and_then(|s| s.parse::<i32>().ok())
-        .map(|v| v.max(1) as u32)
-        .unwrap_or(1)
 }
 
 fn format_decimal(out: &mut String, mut n: u32) {
@@ -2491,7 +2413,7 @@ pub(super) fn layout_children_ex_with_budget(
     // Advance monotonically over all list items, including hidden ones.
     // Other entry points (isolated relayout, grid) use the sibling scan.
     let mut list_cursor = 0;
-    let mut list_ordinal = 0;
+    let mut numbers = None;
     // Inline generated content stands on the first and the last line. Where
     // these are not next to inline children it gets a line of its own.
     let container = &styles[_parent_node];
@@ -2500,15 +2422,16 @@ pub(super) fn layout_children_ex_with_budget(
         .and_then(|made| made.as_deref())
         .filter(|ps| !block::is_block_pseudo(ps) || block::is_inline_decoration(ps)).cloned();
     let (mut before_inline, mut after_inline) = (generated(&pseudo.before), generated(&pseudo.after));
-    let generated_line = |before: Option<&ComputedStyle>, after: Option<&ComputedStyle>, parent: &mut LayoutBox,
+    let mut marker = if parent.node_id == Some(_parent_node) { markers::inline_box(parent) } else { None };
+    let generated_line = |marker: Option<LayoutBox>, before: Option<&ComputedStyle>, after: Option<&ComputedStyle>, parent: &mut LayoutBox,
                           float_ctx: &mut FloatContext, cursor_y: &mut i32| {
-        if !own_flow || before.is_none() && after.is_none() {
+        if !own_flow || marker.is_none() && before.is_none() && after.is_none() {
             return false;
         }
         let mut space = LineSpace { floats: float_ctx, top: *cursor_y, placed: Vec::new() };
         let lines = layout_inline_content_with_pseudo(
             dom, styles, pseudo, &[], flow_width, bw + parent.padding.left, images, container.text_align,
-            container.line_height, viewport_w, parent_height, before, after, Some(&mut space), Some(container),
+            container.line_height, viewport_w, parent_height, marker, before, after, Some(&mut space), Some(container),
         );
         let any = !lines.is_empty();
         for mut line in lines {
@@ -2543,8 +2466,8 @@ pub(super) fn layout_children_ex_with_budget(
             continue;
         }
 
-        if before_inline.is_some() && in_flow_block(cid)
-            && generated_line(before_inline.take().as_ref(), None, parent, &mut float_ctx, &mut cursor_y)
+        if (before_inline.is_some() || marker.is_some()) && in_flow_block(cid)
+            && generated_line(marker.take(), before_inline.take().as_ref(), None, parent, &mut float_ctx, &mut cursor_y)
         {
             can_collapse_top = false;
             prev_margin_bottom = 0;
@@ -2722,15 +2645,12 @@ pub(super) fn layout_children_ex_with_budget(
                 let ordinal = if dom.tag(cid) == Some(Tag::Li)
                     && core::ptr::eq(child_ids, pseudo.children(dom, _parent_node))
                 {
-                    if list_cursor == 0 {
-                        list_ordinal = list_start(dom, _parent_node);
-                    }
+                    let numbers = numbers.get_or_insert_with(|| markers::Numbers::new(dom, _parent_node));
                     for &skipped in &child_ids[list_cursor..i] {
-                        list_ordinal += (dom.tag(skipped) == Some(Tag::Li)) as u32;
+                        numbers.take(dom, skipped);
                     }
                     list_cursor = i + 1;
-                    list_ordinal += 1;
-                    Some(list_ordinal - 1)
+                    numbers.take(dom, cid)
                 } else {
                     None
                 };
@@ -2950,7 +2870,7 @@ pub(super) fn layout_children_ex_with_budget(
             let is_last_run = child_ids[i..].iter().all(|&id| styles[id].display == Display::None || blank(id)
                 || matches!(styles[id].position, Position::Absolute | Position::Fixed) || styles[id].float != FloatVal::None);
             {
-                let has_no_pseudo = before_inline.is_none() && (after_inline.is_none() || !is_last_run);
+                let has_no_pseudo = marker.is_none() && before_inline.is_none() && (after_inline.is_none() || !is_last_run);
                 let all_whitespace = inline_ids.iter().all(|&nid| {
                     if styles[nid].display == Display::None {
                         return true;
@@ -2983,6 +2903,7 @@ pub(super) fn layout_children_ex_with_budget(
                 parent_style.line_height,
                 viewport_w,
                 parent_height,
+                marker.take(),
                 before_inline_ps.as_ref(),
                 after_inline_ps.as_ref(),
                 Some(&mut space),
@@ -3049,7 +2970,7 @@ pub(super) fn layout_children_ex_with_budget(
     }
 
     if i >= child_ids.len()
-        && generated_line(before_inline.as_ref(), after_inline.as_ref(), parent, &mut float_ctx, &mut cursor_y)
+        && generated_line(marker.take(), before_inline.as_ref(), after_inline.as_ref(), parent, &mut float_ctx, &mut cursor_y)
     {
         prev_margin_bottom = 0;
         prev_negative = 0;
@@ -3859,6 +3780,7 @@ fn min_content_width(
     let unbroken = st.white_space == crate::style::WhiteSpace::Nowrap
         && !matches!(st.display, Display::Flex | Display::InlineFlex);
     let mut line = 0i32;
+    width = width.max(markers::inside_width(dom, pseudo, node_id, st));
     for made in [&pseudo.before, &pseudo.after] {
         let least = made.get(node_id).and_then(|made| made.as_deref())
             .map_or(0, |made| block::generated_min_width(made, images, viewport_w));

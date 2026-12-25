@@ -614,7 +614,7 @@ fn unlimited_content_width(
         let mut widest = 0i32;
         let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w, images, viewport_w);
         let mut total = pseudo.before.get(node_id).and_then(|p| p.as_deref())
-            .map_or(0, generated);
+            .map_or(0, generated) + super::markers::inside_width(dom, pseudo, node_id, st);
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
         // Hold it until the next in-flow contribution is known.

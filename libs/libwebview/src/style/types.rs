@@ -559,19 +559,65 @@ impl ComputedStyle {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListStyle {
     None,
     Disc,
     Circle,
     Square,
+    DisclosureOpen,
+    DisclosureClosed,
+    /// A text of the page instead of a symbol.
+    Text(alloc::sync::Arc<str>),
     Decimal,
+    DecimalLeadingZero,
     LowerAlpha,
     UpperAlpha,
     LowerLatin,
     UpperLatin,
     LowerRoman,
     UpperRoman,
+}
+
+impl ListStyle {
+    pub(crate) fn keyword(&self) -> &'static str {
+        match self {
+            ListStyle::None | ListStyle::Text(_) => "none",
+            ListStyle::Disc => "disc",
+            ListStyle::Circle => "circle",
+            ListStyle::Square => "square",
+            ListStyle::DisclosureOpen => "disclosure-open",
+            ListStyle::DisclosureClosed => "disclosure-closed",
+            ListStyle::Decimal => "decimal",
+            ListStyle::DecimalLeadingZero => "decimal-leading-zero",
+            ListStyle::LowerAlpha => "lower-alpha",
+            ListStyle::UpperAlpha => "upper-alpha",
+            ListStyle::LowerLatin => "lower-latin",
+            ListStyle::UpperLatin => "upper-latin",
+            ListStyle::LowerRoman => "lower-roman",
+            ListStyle::UpperRoman => "upper-roman",
+        }
+    }
+
+    pub(crate) fn from_keyword(word: &str) -> Option<Self> {
+        Some(match word {
+            "none" => ListStyle::None,
+            "disc" => ListStyle::Disc,
+            "circle" => ListStyle::Circle,
+            "square" => ListStyle::Square,
+            "disclosure-open" => ListStyle::DisclosureOpen,
+            "disclosure-closed" => ListStyle::DisclosureClosed,
+            "decimal" => ListStyle::Decimal,
+            "decimal-leading-zero" => ListStyle::DecimalLeadingZero,
+            "lower-alpha" => ListStyle::LowerAlpha,
+            "upper-alpha" => ListStyle::UpperAlpha,
+            "lower-latin" => ListStyle::LowerLatin,
+            "upper-latin" => ListStyle::UpperLatin,
+            "lower-roman" => ListStyle::LowerRoman,
+            "upper-roman" => ListStyle::UpperRoman,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

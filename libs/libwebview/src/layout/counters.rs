@@ -163,7 +163,7 @@ fn fill(template: &str, dom: &Dom, id: NodeId, state: &[Counter]) -> String {
         } else if let Some(value) = values.last() {
             format(&mut out, value, style);
         } else if name == "list-item" && dom.tag(id) == Some(Tag::Li) {
-            format(&mut out, super::li_index(dom, id) as i32, style);
+            format(&mut out, super::markers::number_of(dom, id), style);
         } else {
             format(&mut out, 0, style);
         }
@@ -171,7 +171,7 @@ fn fill(template: &str, dom: &Dom, id: NodeId, state: &[Counter]) -> String {
     out
 }
 
-fn format(out: &mut String, value: i32, style: &str) {
+pub(super) fn format(out: &mut String, value: i32, style: &str) {
     let number = value.max(0) as u32;
     match style {
         "none" => {}

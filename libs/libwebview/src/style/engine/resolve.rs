@@ -414,7 +414,7 @@ fn resolve_styles_prepared_impl(
                 depth += matches!(dom.tag(list), Some(Tag::Ul | Tag::Ol)) as i32;
                 above = dom.nodes[list].parent;
             }
-            style.list_style = [ListStyle::Disc, ListStyle::Circle, ListStyle::Square][depth as usize];
+            style.list_style = [ListStyle::Disc, ListStyle::Circle, ListStyle::Square][depth as usize].clone();
         }
 
         // Slots and shadow trees have no box of their own.
@@ -719,17 +719,6 @@ fn resolve_styles_prepared_impl(
         // Phase 4: Inherit inheritable properties NOT explicitly set.
         if let Some(pid) = parent {
             inherit_unset(&mut style, &styles[pid], set_flags);
-        }
-
-        // Phase 5: Resolve `li` list_style from parent (ol -> decimal).
-        if let NodeType::Element { tag: Tag::Li, .. } = &node.node_type {
-            if set_flags & SET_LIST_STYLE != 0 && style.list_style == ListStyle::Disc {
-                if let Some(pid) = node.parent {
-                    if dom.tag(pid) == Some(Tag::Ol) {
-                        style.list_style = ListStyle::Decimal;
-                    }
-                }
-            }
         }
 
         lines.settle(&mut style);

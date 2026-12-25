@@ -158,14 +158,12 @@ usual!(BackgroundParts {
 pub struct PartLook {
     pub color: u32,
     pub font_size: i32,
-    /// The marker is text of the page and ends where the item begins.
-    pub own_text: bool,
 }
 
 impl PartLook {
     pub(crate) fn new(style: &crate::style::ComputedStyle) -> Self {
         let alpha = (style.color >> 24) * style.opacity.clamp(0, 255) as u32 / 255;
-        Self { color: alpha << 24 | style.color & 0x00FF_FFFF, font_size: style.font_size, own_text: style.generated.content.is_some() }
+        Self { color: alpha << 24 | style.color & 0x00FF_FFFF, font_size: style.font_size }
     }
 }
 
