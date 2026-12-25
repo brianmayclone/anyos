@@ -149,11 +149,12 @@ fn index_tree(db: &Database, root: &str, cfg: &Config) {
                 insert_file(db, &full_path, &entry.name, schema::KIND_DIR, 0, &path);
                 queue.push(full_path);
             } else {
-                let kind = classify(&entry.name, entry.size);
-                insert_file(db, &full_path, &entry.name, kind, entry.size, &path);
+                let size = entry.size.min(u32::MAX as u64) as u32;
+                let kind = classify(&entry.name, size);
+                insert_file(db, &full_path, &entry.name, kind, size, &path);
 
-                if should_index_content(kind) && entry.size > 0 && entry.size <= MAX_CONTENT_SIZE {
-                    index_file_content(db, &full_path, entry.size);
+                if should_index_content(kind) && size > 0 && size <= MAX_CONTENT_SIZE {
+                    index_file_content(db, &full_path, size);
                 }
             }
         }

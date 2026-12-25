@@ -112,6 +112,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_CHMOD, "chmod"),
     (SYS_CHOWN, "chown"),
     (SYS_SET_FILE_TIME, "set_file_time"),
+    (SYS_FILE_SIZE, "file_size"),
     (SYS_ADDUSER, "adduser"),
     (SYS_DELUSER, "deluser"),
     (SYS_LISTUSERS, "listusers"),

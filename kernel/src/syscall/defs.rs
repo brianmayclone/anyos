@@ -302,6 +302,8 @@ pub const SYS_SPAWN_STREAMS: u32 = 315;
 pub const SYS_SPAWN_REDIRECTED: u32 = 728;
 /// Set the time a file was last changed.
 pub const SYS_SET_FILE_TIME: u32 = 729;
+/// The size of a file with 64 bits.
+pub const SYS_FILE_SIZE: u32 = 730;
 pub const SYS_DEBUG_THREADS: u32 = 316;
 pub const SYS_DEBUG_GET_FPU: u32 = 317;
 pub const SYS_DEBUG_AWAIT: u32 = 318;

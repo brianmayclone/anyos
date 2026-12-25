@@ -5,7 +5,7 @@ anyos_std::entry!(main);
 
 struct Entry {
     name: anyos_std::String,
-    size: u32,
+    size: u64,
     entry_type: u8,
     is_symlink: bool,
     uid: u16,
@@ -14,7 +14,7 @@ struct Entry {
     mtime: u32,
 }
 
-fn format_size_human(buf: &mut [u8], size: u32) -> usize {
+fn format_size_human(buf: &mut [u8], size: u64) -> usize {
     const UNITS: &[u8] = b"BKMGT";
     let mut val = size;
     let mut unit = 0;
@@ -25,15 +25,15 @@ fn format_size_human(buf: &mut [u8], size: u32) -> usize {
     }
     if unit == 0 {
         // Bytes — no decimal
-        return format_u32(buf, val, 0);
+        return format_u32(buf, val as u32, 0);
     }
     // Compute one decimal place: (size * 10 / 1024^unit) % 10
     let mut denom: u64 = 1;
     for _ in 0..unit {
         denom *= 1024;
     }
-    let tenths = ((size as u64) * 10 / denom) % 10;
-    let whole = format_u32(buf, val, 0);
+    let tenths = (size as u128 * 10 / denom as u128) % 10;
+    let whole = format_u32(buf, val as u32, 0);
     let mut pos = whole;
     buf[pos] = b'.';
     pos += 1;
@@ -404,7 +404,7 @@ fn list_as_entries(
         let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
             (
                 stat_buf[0] as u8,
-                stat_buf[1],
+                anyos_std::fs::full_size(p, stat_buf[1]),
                 stat_buf[2] & 1 != 0,
                 stat_buf[3] as u16,
                 stat_buf[4] as u16,
@@ -457,7 +457,7 @@ fn list_files(
         let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
             (
                 stat_buf[0] as u8,
-                stat_buf[1],
+                anyos_std::fs::full_size(name_str, stat_buf[1]),
                 stat_buf[2] & 1 != 0,
                 stat_buf[3] as u16,
                 stat_buf[4] as u16,
@@ -465,7 +465,7 @@ fn list_files(
                 stat_buf[6],
             )
         } else {
-            (0u8, 0u32, false, 0u16, 0u16, 0u32, 0u32)
+            (0u8, 0u64, false, 0u16, 0u16, 0u32, 0u32)
         };
 
         // Extract just the filename part for display
@@ -610,7 +610,7 @@ fn main() {
                 let (etype, size, is_sym, uid, gid, mode, mtime) = if ret == 0 {
                     (
                         stat_buf[0] as u8,
-                        stat_buf[1],
+                        anyos_std::fs::full_size(name_str, stat_buf[1]),
                         stat_buf[2] & 1 != 0,
                         stat_buf[3] as u16,
                         stat_buf[4] as u16,

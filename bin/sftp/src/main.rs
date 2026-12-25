@@ -189,7 +189,7 @@ impl Shell {
                         let mut entries: Vec<_> = entries.filter(|entry| !entry.name.starts_with('.')).collect();
                         entries.sort_by(|a, b| a.name.cmp(&b.name));
                         for entry in entries {
-                            print(&entry.name, entry.is_dir(), entry.size as u64, option);
+                            print(&entry.name, entry.is_dir(), entry.size, option);
                         }
                     }
                 }

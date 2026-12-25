@@ -210,6 +210,31 @@ pub fn lstat_result(path: &str, stat_buf: &mut [u32; 7]) -> error::Result<u32> {
     ))
 }
 
+/// The full size of a file. `short` is the size from `stat`, `lstat` or
+/// `readdir`, which have only 32 bits and say `u32::MAX` for larger files.
+pub fn full_size(path: &str, short: u32) -> u64 {
+    if short != u32::MAX {
+        return short as u64;
+    }
+    let mut path_buf = [0u8; 257];
+    prepare_path(path, &mut path_buf);
+    file_size(path_buf.as_ptr() as u64, 0).unwrap_or(short as u64)
+}
+
+/// `full_size` for an open file and the size from `fstat`.
+pub fn full_size_fd(fd: u32, short: u32) -> u64 {
+    if short != u32::MAX {
+        return short as u64;
+    }
+    file_size(fd as u64, 2).unwrap_or(short as u64)
+}
+
+fn file_size(target: u64, how: u64) -> Option<u64> {
+    let mut size = 0u64;
+    let status = syscall3(SYS_FILE_SIZE, target, how, &mut size as *mut u64 as u64);
+    (status == 0).then_some(size)
+}
+
 /// Create a symbolic link. Returns 0 on success, u32::MAX on error.
 /// `target` is the path the symlink points to.
 /// `link_path` is where the symlink will be created.
@@ -630,6 +655,14 @@ impl File {
         self.fd
     }
 
+    /// Close the file. Tells if written data has not arrived, which some file
+    /// systems only know now. Dropping the file does not.
+    pub fn finish(self) -> error::Result<()> {
+        let closed = close(self.fd);
+        core::mem::forget(self);
+        if closed == u32::MAX { Err(error::Error::Other(5)) } else { Ok(()) }
+    }
+
     /// Get file metadata via fstat.
     /// Returns `[type, size, position, mtime]`.
     pub fn metadata(&self) -> error::Result<[u32; 4]> {
@@ -697,7 +730,8 @@ pub fn read_to_vec(path: &str) -> error::Result<Vec<u8>> {
 /// Write bytes to a file (creates or truncates).
 pub fn write_bytes(path: &str, data: &[u8]) -> error::Result<()> {
     let mut file = File::create(path)?;
-    file.write_all(data)
+    file.write_all(data)?;
+    file.finish()
 }
 
 // =========================================================================
@@ -713,7 +747,7 @@ pub struct DirEntry {
     /// Whether this entry is a symbolic link.
     pub is_symlink: bool,
     /// File size in bytes.
-    pub size: u32,
+    pub size: u64,
 }
 
 impl DirEntry {
@@ -782,9 +816,14 @@ pub fn read_dir(path: &str) -> error::Result<ReadDir> {
         let size = u32::from_le_bytes([buf[base + 4], buf[base + 5], buf[base + 6], buf[base + 7]]);
         let name_start = base + 8;
         let name_end = (name_start + name_len).min(base + READDIR_LONG_ENTRY_SIZE);
-        let name = core::str::from_utf8(&buf[name_start..name_end])
+        let name: String = core::str::from_utf8(&buf[name_start..name_end])
             .unwrap_or("")
             .into();
+        let size = if size == u32::MAX && entry_type == 0 {
+            full_size(&alloc::format!("{}/{}", path.trim_end_matches('/'), name), size)
+        } else {
+            size as u64
+        };
         entries.push(DirEntry {
             name,
             file_type: entry_type,

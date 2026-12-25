@@ -2270,6 +2270,7 @@
   "Replace this match": "Dä Träffer ersetze",
   "No matches": "Kei Träffer",
   "{} matches": "{} Träffer",
+  "Checking: {}": "Wird prüeft: {}",
   "{} of {}": "{} vo {}",
   "{} replaced": "{} ersetzt",
   "Go to Symbol...": "Gang zu Symbol …",

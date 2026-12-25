@@ -306,8 +306,7 @@ pub fn poll() {
     }
     drop(app().network_task.take());
     let result = unsafe { Box::from_raw(p) };
-    let count = app().entries.len();
-    app().sb_items_label.set_text(&tf("{} items", &[&count]));
+    super::show_count();
     match *result {
         Ok(Connected::Directory(root, path, share, entries)) => {
             app().share_names.push((root, share.host, share.share));

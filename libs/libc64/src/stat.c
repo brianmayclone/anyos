@@ -44,6 +44,14 @@ static unsigned int mode_to_unix(unsigned int mode, int directory) {
     return bits;
 }
 
+/* The other calls have only 32 bits and say 0xFFFFFFFF for larger files. */
+static off_t full_size(long target, int is_fd, unsigned int size) {
+    unsigned long full = 0;
+    if (size == 0xFFFFFFFFu && _syscall(SYS_FILE_SIZE, target, is_fd ? 2 : 0, (long)&full, 0, 0) == 0)
+        return (off_t)full;
+    return (off_t)size;
+}
+
 int stat(const char *path, struct stat *buf) {
     /* Kernel writes 7 × u32 (4 bytes each); use unsigned int to match. */
     unsigned int info[7]; /* type, size, flags, uid, gid, mode, mtime */
@@ -58,7 +66,7 @@ int stat(const char *path, struct stat *buf) {
             buf->st_mode = S_IFCHR | 0666;
         else
             buf->st_mode = S_IFREG | (mode ? mode_to_unix(mode, 0) : 0644);
-        buf->st_size = (off_t)info[1];
+        buf->st_size = full_size((long)path, 0, info[1]);
         buf->st_nlink = 1;
         buf->st_uid = (uid_t)info[3];
         buf->st_gid = (gid_t)info[4];
@@ -79,7 +87,7 @@ int fstat(int fd, struct stat *buf) {
         if (info[0] == 0) buf->st_mode = S_IFREG | 0644;
         else if (info[0] == 1) buf->st_mode = S_IFDIR | 0755;
         else buf->st_mode = S_IFCHR | 0666;
-        buf->st_size = (off_t)info[1];
+        buf->st_size = full_size(fd, 1, info[1]);
         buf->st_nlink = 1;
         buf->st_mtime = (time_t)info[3];
         buf->st_atime = (time_t)info[3];

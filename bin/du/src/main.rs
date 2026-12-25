@@ -111,7 +111,7 @@ fn walk(path: &str, depth: u32, opts: &Opts, out: &mut Vec<Entry>) -> u64 {
         return 0;
     }
     let ftype = st[0]; // 0=file, 1=dir
-    let fsize = st[1] as u64;
+    let fsize = anyos_std::fs::full_size(path, st[1]);
 
     if ftype != 1 {
         // Regular file (or anything that is not a directory)
@@ -143,7 +143,7 @@ fn walk(path: &str, depth: u32, opts: &Opts, out: &mut Vec<Entry>) -> u64 {
             let sub = walk(child, depth + 1, opts, out);
             total += sub;
         } else {
-            let sz = entry.size as u64;
+            let sz = entry.size;
             total += sz;
             if opts.all && !opts.summarize && depth + 1 <= opts.max_depth {
                 out.push((anyos_std::String::from(child), sz));

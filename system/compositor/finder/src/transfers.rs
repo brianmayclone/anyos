@@ -1,7 +1,28 @@
 //! Shared file transfer rules. Drops copy, explicit moves may remove the source.
 use alloc::{format, string::String};
 #[cfg(not(test))]
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(test))]
 use anyos_std::fs::{self, Read, Write};
+
+/// Set to end a transfer. What it has created is removed.
+#[cfg(not(test))]
+pub static STOP: AtomicBool = AtomicBool::new(false);
+/// A copy is compared with its original before the original is removed.
+#[cfg(not(test))]
+pub static CHECKING: AtomicBool = AtomicBool::new(false);
+/// All bytes copied so far
+#[cfg(not(test))]
+pub static BYTES: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(test))]
+pub fn going_on() -> Option<()> {
+    (!STOP.load(Ordering::Relaxed)).then_some(())
+}
+
+/// Network folders need one request for each block.
+#[cfg(not(test))]
+const BLOCK: usize = 256 * 1024;
 
 fn valid_path(path: &str) -> bool {
     path.len() <= 255
@@ -115,10 +136,40 @@ fn move_across(src: &str, dst: &str) -> Option<()> {
     // recursive delete after the copy, even if a directory changes.
     let created = copy_tree(src, dst)?;
     fs::sync();
+    CHECKING.store(true, Ordering::Relaxed);
+    let same = compare(src, dst, &created);
+    CHECKING.store(false, Ordering::Relaxed);
+    let Some(originals) = same else {
+        undo(&created);
+        return None;
+    };
+    for (input, before, output, after) in originals.iter().rev() {
+        let mut current = [0; 7];
+        let mut stored = [0; 7];
+        if fs::lstat(input, &mut current) != 0
+            || fs::lstat(output, &mut stored) != 0
+            || stored != *after
+            || current[0] != before[0]
+            || current[2] & 1 != 0
+            || (current[0] == 0 && current != *before)
+            || fs::unlink(input) != 0
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// An original and its copy, with their state when they were the same
+#[cfg(not(test))]
+type Pair<'a> = (String, [u32; 7], &'a String, [u32; 7]);
+
+#[cfg(not(test))]
+fn compare<'a>(src: &str, dst: &str, created: &'a [String]) -> Option<alloc::vec::Vec<Pair<'a>>> {
     let mut originals = alloc::vec::Vec::new();
-    let mut a = alloc::vec![0u8; 32768];
-    let mut b = alloc::vec![0u8; 32768];
-    for output in &created {
+    let mut a = alloc::vec![0u8; BLOCK];
+    let mut b = alloc::vec![0u8; BLOCK];
+    for output in created {
         let input = format!("{}{}", src, output.strip_prefix(dst)?);
         let mut before = [0; 7];
         let mut after = [0; 7];
@@ -135,6 +186,7 @@ fn move_across(src: &str, dst: &str) -> Option<()> {
             let mut bytes = 0u64;
             loop {
                 let n = original.read(&mut a).ok()?;
+                going_on()?;
                 if saved.read(&mut b).ok()? != n || a[..n] != b[..n] {
                     return None;
                 }
@@ -143,27 +195,13 @@ fn move_across(src: &str, dst: &str) -> Option<()> {
                 }
                 bytes += n as u64;
             }
-            if bytes != before[1] as u64 {
+            if bytes != fs::full_size(&input, before[1]) {
                 return None;
             }
         }
         originals.push((input, before, output, after));
     }
-    for (input, before, output, after) in originals.iter().rev() {
-        let mut current = [0; 7];
-        let mut stored = [0; 7];
-        if fs::lstat(input, &mut current) != 0
-            || fs::lstat(output, &mut stored) != 0
-            || stored != *after
-            || current[0] != before[0]
-            || current[2] & 1 != 0
-            || (current[0] == 0 && current != *before)
-            || fs::unlink(input) != 0
-        {
-            return None;
-        }
-    }
-    Some(())
+    Some(originals)
 }
 
 #[cfg(not(test))]
@@ -183,16 +221,21 @@ fn copy_tree(src: &str, dst: &str) -> Option<alloc::vec::Vec<String>> {
         return None;
     }
     let mut created = alloc::vec::Vec::new();
-    let mut buf = alloc::vec![0u8;32*1024];
+    let mut buf = alloc::vec![0u8; BLOCK];
     let ok = copy_entry(src, dst, 0, &mut buf, &mut created).is_some();
     if !ok {
-        // Only undo entries created by this operation, never recursively
-        // remove an existing destination or a concurrently added file.
-        for path in created.iter().rev() {
-            fs::unlink(path);
-        }
+        undo(&created);
     }
     ok.then_some(created)
+}
+
+/// Only undo entries created by this operation, never recursively remove an
+/// existing destination or a concurrently added file.
+#[cfg(not(test))]
+fn undo(created: &[String]) {
+    for path in created.iter().rev() {
+        fs::unlink(path);
+    }
 }
 
 #[cfg(not(test))]
@@ -248,8 +291,11 @@ fn copy_entry(
                 }
                 output.write_all(&buf[..n]).ok()?;
                 size += n as u64;
+                BYTES.fetch_add(n as u64, Ordering::Relaxed);
+                going_on()?;
             }
-            if size != stat[1] as u64 {
+            output.finish().ok()?;
+            if size != fs::full_size(src, stat[1]) {
                 return None;
             }
         }

@@ -254,7 +254,7 @@ impl DirTree {
                     self.nodes[idx].dir_count += 1 + child_dirs;
                     self.nodes[idx].children.push(child_idx);
                 } else {
-                    let size = entry.size as u64;
+                    let size = entry.size;
                     let file_idx = self.nodes.len();
                     self.nodes.push(TreeNode {
                         name: entry.name,

@@ -2275,6 +2275,7 @@
   "Replace this match": "Remplacer ce résultat",
   "No matches": "Aucun résultat",
   "{} matches": "{} résultats",
+  "Checking: {}": "Vérification : {}",
   "{} of {}": "{} sur {}",
   "{} replaced": "{} remplacés",
   "Go to Symbol...": "Atteindre un symbole…",

@@ -52,7 +52,7 @@ pub fn file_size(path: &str) -> Option<u64> {
     if fs::stat(path, &mut stat) != 0 {
         return None;
     }
-    Some(stat[1] as u64)
+    Some(fs::full_size(path, stat[1]))
 }
 
 pub fn is_config_path(path: &str) -> bool {

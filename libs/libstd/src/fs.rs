@@ -37,7 +37,7 @@ impl File {
     /// Get file metadata.
     pub fn metadata(&self) -> io::Result<Metadata> {
         let meta = self.inner.metadata().map_err(io::Error::from_anyos)?;
-        Ok(Metadata::from_raw(meta))
+        Ok(Metadata::from_raw(meta, anyos_std::fs::full_size_fd(self.inner.fd(), meta[1])))
     }
 
     /// Sync all data to disk.
@@ -195,19 +195,19 @@ pub struct Metadata {
 }
 
 impl Metadata {
-    fn from_raw(raw: [u32; 4]) -> Self {
+    fn from_raw(raw: [u32; 4], size: u64) -> Self {
         Metadata {
             file_type: raw[0],
-            size: raw[1] as u64,
+            size,
             mtime: raw[3] as u64,
             mode: 0o644,
         }
     }
 
-    fn from_stat(raw: [u32; 7]) -> Self {
+    fn from_stat(raw: [u32; 7], size: u64) -> Self {
         Metadata {
             file_type: raw[0],
-            size: raw[1] as u64,
+            size,
             mtime: raw[6] as u64,
             mode: anyos_std::posix::shown(raw[5] as u16, raw[0] == 1) as u32,
         }
@@ -292,7 +292,7 @@ pub struct DirEntry {
     path: PathBuf,
     name: String,
     file_type: u8,
-    size: u32,
+    size: u64,
 }
 
 impl DirEntry {
@@ -477,7 +477,7 @@ pub fn metadata<P: AsRef<Path>>(path: P) -> io::Result<Metadata> {
     if ret == u32::MAX {
         Err(io::Error::from_kind(io::ErrorKind::NotFound))
     } else {
-        Ok(Metadata::from_stat(buf))
+        Ok(Metadata::from_stat(buf, anyos_std::fs::full_size(path.as_ref().as_str(), buf[1])))
     }
 }
 
@@ -488,7 +488,7 @@ pub fn symlink_metadata<P: AsRef<Path>>(path: P) -> io::Result<Metadata> {
     if ret == u32::MAX {
         Err(io::Error::from_kind(io::ErrorKind::NotFound))
     } else {
-        Ok(Metadata::from_stat(buf))
+        Ok(Metadata::from_stat(buf, anyos_std::fs::full_size(path.as_ref().as_str(), buf[1])))
     }
 }
 

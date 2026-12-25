@@ -249,6 +249,7 @@
 #define SYS_GETUSERNAME      232
 #define SYS_GETHOMEDIR       235
 #define SYS_LSEEK64          236
+#define SYS_FILE_SIZE        730
 #define SYS_SHM_SIZE         237
 #define SYS_SHM_MAP_TRANSFER 238
 #define SYS_SET_IDENTITY     233

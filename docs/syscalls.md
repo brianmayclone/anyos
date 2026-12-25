@@ -181,6 +181,7 @@ status layout as the adapter descriptor.
 | 109 | `statfs` | path_ptr, path_len, buf_ptr | 0 or error | Get filesystem statistics. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
 | 224 | `chmod` | path_ptr, mode (u16) | 0 or error | Change file permission mode (owner or root only) |
 | 225 | `chown` | path_ptr, uid, gid | 0 or error | Change file owner/group (root only) |
+| 730 | `file_size` | path_ptr or fd, how, size_out | 0 or error | Store the size of a file as u64. `how`: 0 = path, 1 = path without following a symbolic link at its end, 2 = fd. `stat`, `lstat`, `fstat` and `readdir` say 0xFFFFFFFF for larger files |
 | 729 | `set_file_time` | path_ptr, seconds (u32) | 0 or error | Set when a file was last changed and read, in seconds since 1970 UTC. 0 means now. Owner or root only. A symbolic link at the end of the path is not followed |
 
 ## Mount System

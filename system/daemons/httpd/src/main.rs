@@ -473,7 +473,7 @@ fn send_redirect(sock: u32, location: &str) {
     net::tcp_send(sock, body.as_bytes());
 }
 
-fn serve_file(sock: u32, file_path: &str, file_size: u32) {
+fn serve_file(sock: u32, file_path: &str, file_size: u64) {
     let content_type = mime_type_for(file_path);
     let header = format!(
         "HTTP/1.1 200 OK\r\n\
@@ -625,7 +625,7 @@ fn handle_request(sock: u32, sites: &[SiteConfig], port: u16) {
         return;
     }
 
-    let file_size = stat_buf[1];
+    let file_size = fs::full_size(&fs_path, stat_buf[1]);
 
     if request.method == "HEAD" {
         let content_type = mime_type_for(&fs_path);

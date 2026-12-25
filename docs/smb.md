@@ -16,6 +16,7 @@ Files and folders can be created, changed, shortened, renamed, moved within the 
 - A request waits up to 30 seconds for an answer. A server that does not answer holds up only the programs that use its share, and these can be ended meanwhile.
 - After an interruption the next access connects again. For this the kernel keeps the password of a private share in its memory until the share is unmounted. If the server no longer accepts it, the share has to be opened again.
 - A file that was being written during an interruption stays incomplete. The program gets an error when it writes the next time or closes the file. A file that was only read is opened again if its size and time have not changed.
+- Finder copies and moves in the background. The window shows how much is done and can cancel, an unfinished copy is removed.
 - A full server is reported as "no space". An error that comes after part of the data is reported with the next write or when closing.
 
 ## DFS and interoperability

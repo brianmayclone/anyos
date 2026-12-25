@@ -21,7 +21,7 @@ pub fn run() {
             continue;
         }
         let path = alloc::format!("{}/{}", config::CACHE_DIR, entry.name);
-        freed += entry.size as u64;
+        freed += entry.size;
         if fs::unlink(&path) == 0 {
             removed += 1;
         }

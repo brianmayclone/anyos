@@ -885,14 +885,14 @@ impl<'a> Session<'a> {
             // Single-entry ls-style listing
             let name = path.rsplit('/').next().unwrap_or(arg);
             let mtime = stat_buf[6];
-            let size = stat_buf[1];
+            let size = fs::full_size(&path, stat_buf[1]);
             let date_str = format_list_timestamp(mtime);
             if stat_buf[0] == 1 {
                 resp.push_str("drwxr-xr-x  1 ftp  ftp          0 ");
             } else {
                 resp.push_str("-rw-r--r--  1 ftp  ftp  ");
-                let mut sbuf = [0u8; 12];
-                let s = fmt_u32(size, &mut sbuf);
+                let mut sbuf = [0u8; 20];
+                let s = fmt_u64(size, &mut sbuf);
                 for _ in s.len()..8 {
                     resp.push(' ');
                 }
@@ -918,10 +918,9 @@ impl<'a> Session<'a> {
             self.reply("550", "No such file.");
             return;
         }
-        // stat_buf[1] = file size (low 32 bits)
-        let size = stat_buf[1];
-        let mut buf = [0u8; 12];
-        let s = fmt_u32(size, &mut buf);
+        let size = fs::full_size(&path, stat_buf[1]);
+        let mut buf = [0u8; 20];
+        let s = fmt_u64(size, &mut buf);
         self.reply("213", core::str::from_utf8(s).unwrap_or("0"));
     }
 
@@ -977,6 +976,7 @@ impl<'a> Session<'a> {
                 child_path.push('/');
             }
             child_path.push_str(name);
+            let size = fs::full_size(&child_path, size);
             let mut st = [0u32; 7];
             let mtime = if fs::stat(&child_path, &mut st) != u32::MAX {
                 st[6]
@@ -989,8 +989,8 @@ impl<'a> Session<'a> {
                 output.extend_from_slice(b"drwxr-xr-x  1 ftp  ftp          0 ");
             } else {
                 output.extend_from_slice(b"-rw-r--r--  1 ftp  ftp  ");
-                let mut size_buf = [0u8; 12];
-                let s = fmt_u32(size, &mut size_buf);
+                let mut size_buf = [0u8; 20];
+                let s = fmt_u64(size, &mut size_buf);
                 for _ in s.len()..8 {
                     output.push(b' ');
                 }
@@ -1268,6 +1268,7 @@ impl<'a> Session<'a> {
                 child_path.push('/');
             }
             child_path.push_str(name);
+            let size = fs::full_size(&child_path, size);
             let mut st = [0u32; 7];
             let mtime = if fs::stat(&child_path, &mut st) != u32::MAX {
                 st[6]
@@ -1280,8 +1281,8 @@ impl<'a> Session<'a> {
                 output.extend_from_slice(b"drwxr-xr-x  1 ftp  ftp          0 ");
             } else {
                 output.extend_from_slice(b"-rw-r--r--  1 ftp  ftp  ");
-                let mut size_buf = [0u8; 12];
-                let s = fmt_u32(size, &mut size_buf);
+                let mut size_buf = [0u8; 20];
+                let s = fmt_u64(size, &mut size_buf);
                 for _ in s.len()..8 {
                     output.push(b' ');
                 }
@@ -1477,7 +1478,7 @@ impl<'a> Session<'a> {
             return;
         }
         let name = path.rsplit('/').next().unwrap_or(&path);
-        let entry = format_mlsd_entry(name, stat_buf[0], stat_buf[1], stat_buf[6]);
+        let entry = format_mlsd_entry(name, stat_buf[0], fs::full_size(&path, stat_buf[1]), stat_buf[6]);
         let mut resp = String::from("250-Begin\r\n ");
         resp.push_str(&entry);
         resp.push_str("\r\n250 End\r\n");
@@ -1581,6 +1582,7 @@ impl<'a> Session<'a> {
                 child_path.push('/');
             }
             child_path.push_str(name);
+            let size = fs::full_size(&child_path, size);
             let mut st = [0u32; 7];
             let mtime = if fs::stat(&child_path, &mut st) != u32::MAX {
                 st[6]
@@ -1816,7 +1818,11 @@ fn push_u8_str(s: &mut String, v: u8) {
     s.push_str(core::str::from_utf8(slice).unwrap_or("0"));
 }
 
-fn fmt_u32(mut v: u32, buf: &mut [u8]) -> &[u8] {
+fn fmt_u32(v: u32, buf: &mut [u8]) -> &[u8] {
+    fmt_u64(v as u64, buf)
+}
+
+fn fmt_u64(mut v: u64, buf: &mut [u8]) -> &[u8] {
     if v == 0 {
         buf[0] = b'0';
         return &buf[..1];
@@ -2099,7 +2105,7 @@ fn format_list_timestamp(ts: u32) -> String {
 
 /// Format a single MLSD entry line (without CRLF).
 /// RFC 3659: "type=<type>;size=<n>;modify=<ts>; <name>"
-fn format_mlsd_entry(name: &str, entry_type: u32, size: u32, mtime: u32) -> String {
+fn format_mlsd_entry(name: &str, entry_type: u32, size: u64, mtime: u32) -> String {
     let mut s = String::from("type=");
     if entry_type == 1 {
         s.push_str("dir");
@@ -2107,8 +2113,8 @@ fn format_mlsd_entry(name: &str, entry_type: u32, size: u32, mtime: u32) -> Stri
         s.push_str("file");
     }
     s.push_str(";size=");
-    let mut buf = [0u8; 12];
-    let sz = fmt_u32(size, &mut buf);
+    let mut buf = [0u8; 20];
+    let sz = fmt_u64(size, &mut buf);
     s.push_str(core::str::from_utf8(sz).unwrap_or("0"));
     s.push_str(";modify=");
     let ts = format_mdtm_timestamp(mtime);

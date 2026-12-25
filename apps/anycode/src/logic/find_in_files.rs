@@ -28,7 +28,7 @@ fn list(folder: &str) -> Vec<(String, bool)> {
     let Ok(entries) = anyos_std::fs::read_dir(folder) else { return Vec::new() };
     entries
         .filter(|e| !e.is_symlink && e.name != "." && e.name != "..")
-        .filter(|e| e.is_dir() || (e.is_file() && e.size <= LARGEST))
+        .filter(|e| e.is_dir() || (e.is_file() && e.size <= LARGEST as u64))
         .map(|e| (e.name.clone(), e.is_dir()))
         .collect()
 }

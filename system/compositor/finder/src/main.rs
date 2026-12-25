@@ -100,6 +100,7 @@ struct Location {
     path: String,
 }
 
+mod copying;
 mod disc_image;
 mod volumes;
 #[path = "../../../daemons/desktopd/src/label.rs"]
@@ -248,7 +249,7 @@ fn location_name_for_path(path: &str) -> String {
 struct FileEntry {
     name: String,
     entry_type: u8,
-    size: u32,
+    size: u64,
 }
 
 impl FileEntry {
@@ -366,24 +367,7 @@ struct AppState {
     clip_files: Vec<String>,
     clip_is_cut: bool,
     // Copy/move operation state
-    copy_op: Option<CopyOperation>,
-}
-
-/// State for an ongoing copy/move operation (timer-driven).
-struct CopyOperation {
-    sources: Vec<String>,
-    dest_dir: String,
-    is_cut: bool,
-    current_idx: usize,
-    total_files: u32,
-    done_files: u32,
-    cancelled: bool,
-    // Dialog widgets
-    win_id: u32,
-    file_label_id: u32,
-    progress_id: u32,
-    count_label_id: u32,
-    timer_id: u32,
+    copying: Option<copying::Operation>,
 }
 
 anyos_std::global_app_state!(AppState);
@@ -464,8 +448,8 @@ fn get_extension(name: &str) -> Option<&str> {
     }
 }
 
-fn fmt_size(size: u32) -> String {
-    anyos_std::i18n::size(size as u64)
+fn fmt_size(size: u64) -> String {
+    anyos_std::i18n::size(size)
 }
 
 // ============================================================================
@@ -1246,14 +1230,14 @@ fn pin_selection() {
 fn transfer_to(moving: bool) {
     let selected = get_selected_indices();
     let s = app();
-    if s.copy_op.is_some() { return; }
+    if s.copying.is_some() { return; }
     if selected.is_empty() {
         s.sb_sel_label.set_text(i18n::t("Select files or folders first"));
         return;
     }
     let sources = selected.iter().map(|&i| build_full_path(&s.cwd, s.entries[i].name_str())).collect();
     if let Some(dir) = ui::FileDialog::open_folder() {
-        start_copy_operation(sources, dir, moving);
+        copying::start(sources, dir, moving);
     }
 }
 
@@ -1321,185 +1305,9 @@ fn paste_entry() {
     let is_cut = s.clip_is_cut;
     let dest_dir = s.cwd.clone();
 
-    if s.copy_op.is_some() || refuse_read_only(&dest_dir) { return; }
+    if s.copying.is_some() || refuse_read_only(&dest_dir) { return; }
     if is_cut && sources.iter().any(|path| refused(path)) { return; }
-    if sources.len() == 1 {
-        let src = &sources[0];
-        let ok = if is_cut {
-            transfers::move_to(src, &dest_dir)
-        } else {
-            transfers::copy_to(src, &dest_dir).is_some()
-        };
-        if ok && is_cut { app().clip_files.clear(); }
-        refresh_current();
-        let status = match (is_cut, ok) {
-            (true, true) => "Moved",
-            (true, false) => "Move failed",
-            (false, true) => "Pasted",
-            (false, false) => "Paste failed",
-        };
-        app().sb_sel_label.set_text(i18n::t(status));
-        return;
-    }
-
-    // Multiple files — show progress dialog
-    start_copy_operation(sources, dest_dir, is_cut);
-}
-
-fn start_copy_operation(sources: Vec<String>, dest_dir: String, is_cut: bool) {
-    if sources.is_empty() || app().copy_op.is_some() { return; }
-    let tc = ui::theme::colors();
-    let total = sources.len() as u32;
-    let title = if is_cut {
-        i18n::t("Moving Files")
-    } else {
-        i18n::t("Copying Files")
-    };
-
-    let win = ui::Window::new_with_flags(
-        title,
-        -1,
-        -1,
-        420,
-        160,
-        ui::WIN_FLAG_NOT_RESIZABLE
-            | ui::WIN_FLAG_NO_MINIMIZE
-            | ui::WIN_FLAG_NO_MAXIMIZE
-            | ui::WIN_FLAG_ALWAYS_ON_TOP,
-    );
-    win.set_color(tc.window_bg);
-
-    let file_label = ui::Label::new("");
-    file_label.set_position(16, 16);
-    file_label.set_size(388, 18);
-    file_label.set_font_size(12);
-    file_label.set_text_color(tc.text);
-    win.add(&file_label);
-
-    let dest_label = ui::Label::new(&anyos_std::format!("To: {}", dest_dir));
-    dest_label.set_position(16, 38);
-    dest_label.set_size(388, 18);
-    dest_label.set_font_size(11);
-    dest_label.set_text_color(tc.text_secondary);
-    win.add(&dest_label);
-
-    let count_label = ui::Label::new(&i18n::tf("0 of {} files", &[&(total)]));
-    count_label.set_position(16, 60);
-    count_label.set_size(388, 18);
-    count_label.set_font_size(12);
-    count_label.set_text_color(tc.text);
-    win.add(&count_label);
-
-    let progress = ui::ProgressBar::new(0);
-    progress.set_position(16, 84);
-    progress.set_size(388, 18);
-    win.add(&progress);
-
-    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
-    cancel_btn.set_position(330, 114);
-    cancel_btn.set_size(74, 28);
-    cancel_btn.on_click(|_| {
-        if let Some(ref mut op) = app().copy_op {
-            op.cancelled = true;
-        }
-    });
-    win.add(&cancel_btn);
-
-    let win_id = win.id();
-    let file_label_id = file_label.id();
-    let progress_id = progress.id();
-    let count_label_id = count_label.id();
-
-    let s = app();
-    s.copy_op = Some(CopyOperation {
-        sources,
-        dest_dir,
-        is_cut,
-        current_idx: 0,
-        total_files: total,
-        done_files: 0,
-        cancelled: false,
-        win_id,
-        file_label_id,
-        progress_id,
-        count_label_id,
-        timer_id: 0,
-    });
-
-    let timer_id = ui::set_timer(10, || {
-        copy_operation_tick();
-    });
-    if let Some(ref mut op) = app().copy_op {
-        op.timer_id = timer_id;
-    }
-}
-
-fn copy_operation_tick() {
-    let s = app();
-    let op = match s.copy_op.as_mut() {
-        Some(o) => o,
-        None => return,
-    };
-
-    if op.cancelled || op.current_idx >= op.sources.len() {
-        // Done or cancelled — clean up
-        let timer_id = op.timer_id;
-        let win_id = op.win_id;
-        let was_cut = op.is_cut;
-        let cancelled = op.cancelled;
-        let done = op.done_files;
-        let failed = op.current_idx as u32 - done;
-        let clear_cut = was_cut && !cancelled && failed == 0 && s.clip_is_cut && s.clip_files == op.sources;
-        ui::kill_timer(timer_id);
-        // Destroy dialog window by reconstructing Window from saved ID.
-        // Window is a newtype wrapper (Container(Control(u32))), same size as u32.
-        let dialog_win: ui::Window = unsafe { core::mem::transmute(win_id) };
-        dialog_win.destroy();
-        let s = app();
-        s.copy_op = None;
-        if clear_cut {
-            s.clip_files.clear();
-        }
-        refresh_current();
-        if failed != 0 {
-            s.sb_sel_label.set_text(&anyos_std::format!("{} · {}", failed, i18n::t("items failed")));
-        } else if cancelled {
-            s.sb_sel_label
-                .set_text(&i18n::tf("{} files processed (cancelled)", &[&(done)]));
-        } else {
-            let text = if was_cut { "{} files moved" } else { "{} files copied" };
-            s.sb_sel_label.set_text(&i18n::tf(text, &[&done]));
-        }
-        return;
-    }
-
-    // Process one file per tick
-    let src = op.sources[op.current_idx].clone();
-    let dest_dir = op.dest_dir.clone();
-    let is_cut = op.is_cut;
-
-    let src_name = src.rsplit('/').next().unwrap_or("");
-    let text = if is_cut { "Moving: {}" } else { "Copying: {}" };
-    ui::Control::from_id(op.file_label_id).set_text(&i18n::tf(text, &[&src_name]));
-
-    let ok = if is_cut {
-        transfers::move_to(&src, &dest_dir)
-    } else {
-        transfers::copy_to(&src, &dest_dir).is_some()
-    };
-    let op = app().copy_op.as_mut().unwrap();
-    op.current_idx += 1;
-    if ok {
-        op.done_files += 1;
-    }
-
-    let pct = if op.total_files > 0 {
-        (op.done_files * 100 / op.total_files).min(100)
-    } else {
-        0
-    };
-    ui::Control::from_id(op.progress_id).set_state(pct);
-    ui::Control::from_id(op.count_label_id).set_text(&i18n::tf("{} of {} files", &[&(op.done_files), &(op.total_files)]));
+    copying::start(sources, dest_dir, is_cut);
 }
 
 fn confirm_delete() {
@@ -1876,7 +1684,7 @@ fn count_dir_contents_inner(path: &str, max_depth: u32) -> (u32, u64) {
             bytes += cb;
         } else {
             files += 1;
-            bytes += entry.size as u64;
+            bytes += entry.size;
         }
     }
 
@@ -1885,11 +1693,6 @@ fn count_dir_contents_inner(path: &str, max_depth: u32) -> (u32, u64) {
 
 fn count_dir_contents(path: &str) -> (u32, u64) {
     count_dir_contents_inner(path, 10)
-}
-
-/// Format a u64 byte count as a human-readable size string.
-fn fmt_size64(size: u64) -> String {
-    anyos_std::i18n::size(size)
 }
 
 /// The time of a file for people to read.
@@ -2215,7 +2018,7 @@ fn show_properties(idx: usize) {
     // Stat the file for metadata
     let mut stat_buf = [0u32; 7];
     let has_stat = fs::stat(&full_path, &mut stat_buf) == 0;
-    let file_size = if has_stat { stat_buf[1] } else { entry.size };
+    let file_size = if has_stat { fs::full_size(&full_path, stat_buf[1]) } else { entry.size };
     let mtime = if has_stat { stat_buf[6] } else { 0 };
     let mode = if has_stat { stat_buf[5] } else { 0 };
 
@@ -2331,7 +2134,7 @@ fn show_properties(idx: usize) {
     prop_row!("Location:", &location);
 
     if is_dir {
-        let size_str = fmt_size64(dir_bytes);
+        let size_str = fmt_size(dir_bytes);
         prop_row!("Size:", &size_str);
 
         let contains_str = if dir_files == 1 {
@@ -2634,13 +2437,8 @@ fn draw_path() {
     }
 }
 
-fn refresh_ui() {
-    end_edit();
-    draw_path();
+fn show_count() {
     let s = app();
-
-    s.path_field.set_text(&s.cwd);
-
     let unit = if s.entries.len() == 1 {
         i18n::t("item")
     } else {
@@ -2648,6 +2446,16 @@ fn refresh_ui() {
     };
     let count_str = anyos_std::format!("{} {}", s.entries.len(), unit);
     s.sb_items_label.set_text(&count_str);
+}
+
+fn refresh_ui() {
+    end_edit();
+    draw_path();
+    let s = app();
+
+    s.path_field.set_text(&s.cwd);
+
+    show_count();
     s.sb_sel_label.set_text("");
 
     s.btn_back.set_enabled(s.history_pos > 0);
@@ -2962,8 +2770,8 @@ fn receive_files() {
     let dir = app().cwd.clone();
     let sources: Vec<String> = ui::drag_get_files().into_iter()
         .filter(|src| !transfers::in_directory(src, &dir)).collect();
-    if !sources.is_empty() && app().copy_op.is_none() {
-        start_copy_operation(sources, dir, false);
+    if !sources.is_empty() && app().copying.is_none() {
+        copying::start(sources, dir, false);
     }
 }
 
@@ -3090,6 +2898,7 @@ fn main() {
 
     let sb_sel_label = ui::Label::new("");
     sb_sel_label.set_position(214, 6);
+    sb_sel_label.set_size(450, 18);
     sb_sel_label.set_font_size(12);
     sb_sel_label.set_text_color(tc.text_secondary);
     status_bar.add(&sb_sel_label);
@@ -3260,7 +3069,7 @@ fn main() {
             rename_idx: 0,
             clip_files: Vec::new(),
             clip_is_cut: false,
-            copy_op: None,
+            copying: None,
         });
     }
 
@@ -3391,7 +3200,7 @@ fn main() {
             if app().rename_active {
                 close_rename();
             } else {
-                ui::quit();
+                copying::leave();
             }
             return;
         }
@@ -3526,7 +3335,7 @@ fn main() {
         draw_path();
     });
     win.on_close(|_| {
-        ui::quit();
+        copying::leave();
     });
 
     // ── Menu bar ─────────────────────────────────────────────────────────
@@ -3564,7 +3373,7 @@ fn main() {
     let menu_data = mb.build();
     let menu: &'static ui::MenuBar = anyos_std::Box::leak(anyos_std::Box::new(ui::MenuBar::set(win.id(), menu_data)));
     menu.on_item(move |e| match e.item_id {
-        2 => ui::quit(),
+        2 => copying::leave(),
         10 => cut_selected(),
         11 => copy_selected(),
         12 => paste_entry(),

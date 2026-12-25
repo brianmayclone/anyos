@@ -25,7 +25,7 @@ fn main() {
     }
 
     let file_type = stat_buf[0];
-    let size = stat_buf[1];
+    let size = anyos_std::fs::full_size(path, stat_buf[1]);
     let flags = stat_buf[2];
     let is_symlink = flags & 1 != 0;
 

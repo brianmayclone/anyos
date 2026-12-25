@@ -248,7 +248,7 @@ fn stat_common(vm: &mut Vm, args: &[JsValue], no_follow: bool) -> JsValue {
         vm.pending_exception = Some(vm.make_type_error(&format!("ENOENT: {}", path)));
         return JsValue::Undefined;
     }
-    make_stats_object(stat)
+    make_stats_object(stat, anyos_std::fs::full_size(&path, stat[1]))
 }
 
 fn unlink_sync(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -280,9 +280,9 @@ fn rm_sync(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn make_stats_object(stat: [u32; 7]) -> JsValue {
+fn make_stats_object(stat: [u32; 7], size: u64) -> JsValue {
     let mut out = JsObject::new();
-    out.set(String::from("size"), JsValue::Number(stat[1] as f64));
+    out.set(String::from("size"), JsValue::Number(size as f64));
     out.set(String::from("mode"), JsValue::Number(stat[5] as f64));
     out.set(String::from("mtimeMs"), JsValue::Number(stat[6] as f64));
     out.set(String::from("isFile"), native_fn("isFile", stat_is_file));
@@ -295,7 +295,7 @@ fn make_stats_object(stat: [u32; 7]) -> JsValue {
         native_fn("isSymbolicLink", stat_is_symlink),
     );
     out.set_hidden(String::from(STAT_TYPE_KEY), JsValue::Number(stat[0] as f64));
-    out.set_hidden(String::from(STAT_SIZE_KEY), JsValue::Number(stat[1] as f64));
+    out.set_hidden(String::from(STAT_SIZE_KEY), JsValue::Number(size as f64));
     object(out)
 }
 

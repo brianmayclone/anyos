@@ -62,9 +62,11 @@ int close(int fd) {
 }
 
 off_t lseek(int fd, off_t offset, int whence) {
-    long ret = _syscall(SYS_LSEEK, fd, offset, whence, 0, 0);
-    if (ret < 0) { errno = (int)-ret; return -1; }
-    return (off_t)ret;
+    /* SYS_LSEEK has only 32 bits. */
+    unsigned long position = 0;
+    long ret = _syscall(SYS_LSEEK64, fd, offset, whence, (long)&position, 0);
+    if (ret != 0) { errno = -(int)ret; return -1; }
+    return (off_t)position;
 }
 
 int isatty(int fd) {

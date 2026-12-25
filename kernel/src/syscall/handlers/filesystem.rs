@@ -3,7 +3,7 @@
 //! Covers path-based operations: readdir, stat, lstat, symlink, readlink,
 //! getcwd, chdir, mkdir, unlink, truncate, rename, mount, umount.
 
-use super::helpers::{copy_to_user_bytes, fs_err, read_user_str, resolve_path};
+use super::helpers::{copy_to_user_bytes, fs_err, read_user_str, read_user_str_safe, resolve_path};
 use crate::fs::permissions::{needed_to_delete, PERM_CREATE};
 use alloc::string::String;
 
@@ -211,6 +211,33 @@ pub fn sys_lstat(path_ptr: u64, buf_ptr: u64) -> u32 {
             }
             0
         }
+        Err(e) => fs_err(e),
+    }
+}
+
+/// SYS_FILE_SIZE: The size of a file as u64. The other calls have only 32 bits
+/// for it and answer u32::MAX for everything larger.
+/// arg1 = path_ptr or fd, arg2 = 0: path, 1: path without following a symbolic
+/// link at its end, 2: fd. arg3 = pointer to the u64.
+pub fn sys_file_size(target: u64, how: u32, out: u64) -> u32 {
+    let size = match how {
+        0 | 1 => {
+            let Some(path) = read_user_str_safe(target) else { return u32::MAX };
+            let path = resolve_path(path);
+            let stat = if how == 0 { crate::fs::vfs::stat(&path) } else { crate::fs::vfs::lstat(&path) };
+            stat.map(|stat| stat.size)
+        }
+        2 => match crate::task::scheduler::current_fd_get(target as u32).map(|entry| entry.kind) {
+            Some(crate::fs::fd_table::FdKind::File { global_id }) => {
+                crate::fs::vfs::fstat(global_id).map(|(_, size, _, _)| size)
+            }
+            _ => return u32::MAX,
+        },
+        _ => return u32::MAX,
+    };
+    match size {
+        Ok(size) if copy_to_user_bytes(out, &size.to_le_bytes(), 8) => 0,
+        Ok(_) => u32::MAX,
         Err(e) => fs_err(e),
     }
 }

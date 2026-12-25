@@ -195,6 +195,23 @@ pub fn lstat(path: &str, stat_buf: &mut [u32; 7]) -> u32 {
     }
 }
 
+pub fn full_size(path: &str, short: u32) -> u64 {
+    if short != u32::MAX {
+        return short as u64;
+    }
+    fs::metadata(path).map_or(short as u64, |metadata| metadata.len())
+}
+
+pub fn full_size_fd(fd: u32, short: u32) -> u64 {
+    let guard = handles().lock().unwrap();
+    match guard.get(&fd) {
+        Some(HostHandle::File(file)) if short == u32::MAX => {
+            file.metadata().map_or(short as u64, |metadata| metadata.len())
+        }
+        _ => short as u64,
+    }
+}
+
 pub fn fstat(fd: u32, stat_buf: &mut [u32; 4]) -> u32 {
     let mut guard = handles().lock().unwrap();
     let Some(HostHandle::File(file)) = guard.get_mut(&fd) else {

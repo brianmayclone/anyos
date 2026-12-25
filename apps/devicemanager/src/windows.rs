@@ -150,7 +150,7 @@ fn tree(root: &str) -> Vec<(String, u32)> {
             if e.is_dir() && depth < 12 {
                 open.push((path, depth + 1));
             } else if e.is_file() {
-                found.push((path, e.size));
+                found.push((path, e.size.min(u32::MAX as u64) as u32));
             }
         }
     }

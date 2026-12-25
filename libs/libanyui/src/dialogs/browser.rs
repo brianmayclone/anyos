@@ -290,7 +290,7 @@ impl Browser {
             }
             data.push(0x1F);
             if !entry.is_dir() {
-                let size = anyos_std::i18n::size(entry.size as u64);
+                let size = anyos_std::i18n::size(entry.size);
                 data.extend_from_slice(size.as_bytes());
             }
         }
