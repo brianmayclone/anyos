@@ -2223,12 +2223,9 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                 }
                 Ok(mut resp) => {
                     stamp_worker_timing(&mut resp.timing, request_id, submitted_ms, dequeued_ms);
-                    surf_net_log!(
-                        "image fetch HTTP failure: status={} bytes={} src={}",
-                        resp.status,
-                        resp.body.len(),
-                        src
-                    );
+                    // The record with the address may be left out of the log.
+                    surf_net_log!("image fetch HTTP failure: status={} bytes={}", resp.status, resp.body.len());
+                    surf_net_log!("image without picture: {}", src);
                     enqueue_result(FetchResult::ImageDone {
                         tab_index,
                         src,
@@ -2245,7 +2242,8 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     });
                 }
                 Err(e) => {
-                    surf_net_log!("image fetch failed: {} ({})", src, fetch_error_msg(e));
+                    surf_net_log!("image fetch failed: {}", fetch_error_msg(e));
+                    surf_net_log!("image without picture: {}", src);
                     enqueue_result(FetchResult::ImageDone {
                         tab_index,
                         src,
