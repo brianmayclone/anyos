@@ -30,6 +30,7 @@ mod ps2;
 mod record;
 mod registers;
 mod serial;
+mod smbios;
 mod smp;
 mod tpm;
 mod training;
@@ -526,6 +527,7 @@ fn start_with_plan(
     let firmware = if uefi {
         let mut files = acpi::files(cpus, layout.low() as u32, power::BASE, security.is_some());
         files.push(firmware::boot_order(options.boot_iso));
+        files.extend(smbios::files(cpus, layout));
         firmware::Firmware::new(cpus, memory_mb, Vec::new(), files)
     } else if bios {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
