@@ -190,6 +190,10 @@ const LINUX_SYS_PREAD64: u64 = 17;
 const LINUX_SYS_PWRITE64: u64 = 18;
 const LINUX_SYS_READV: u64 = 19;
 const LINUX_SYS_WRITEV: u64 = 20;
+const LINUX_SYS_PREADV: u64 = 295;
+const LINUX_SYS_PWRITEV: u64 = 296;
+const LINUX_SYS_PREADV2: u64 = 327;
+const LINUX_SYS_PWRITEV2: u64 = 328;
 const LINUX_SYS_ACCESS: u64 = 21;
 const LINUX_SYS_PIPE: u64 = 22;
 const LINUX_SYS_SELECT: u64 = 23;
@@ -616,6 +620,14 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_PWRITE64 => linux_pwrite64(a1 as u32, a2, a3, a4),
         LINUX_SYS_READV => linux_readv(a1 as u32, a2, a3),
         LINUX_SYS_WRITEV => linux_writev(a1 as u32, a2, a3),
+        LINUX_SYS_PREADV => linux_iov_at(a1 as u32, a2, a3, a4, 0, false),
+        LINUX_SYS_PWRITEV => linux_iov_at(a1 as u32, a2, a3, a4, 0, true),
+        // The offset -1 stands for the position of the file.
+        LINUX_SYS_PREADV2 | LINUX_SYS_PWRITEV2 if a4 == u64::MAX && a6 == 0 => {
+            linux_iov_io(a1 as u32, a2, a3, nr == LINUX_SYS_PWRITEV2)
+        }
+        LINUX_SYS_PREADV2 => linux_iov_at(a1 as u32, a2, a3, a4, a6, false),
+        LINUX_SYS_PWRITEV2 => linux_iov_at(a1 as u32, a2, a3, a4, a6, true),
         LINUX_SYS_ACCESS => linux_access(a1, a2),
         LINUX_SYS_PIPE => linux_pipe2(a1, 0),
         LINUX_SYS_PIPE2 => linux_pipe2(a1, a2),
@@ -950,6 +962,10 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_PWRITE64 => "pwrite64",
         LINUX_SYS_READV => "readv",
         LINUX_SYS_WRITEV => "writev",
+        LINUX_SYS_PREADV => "preadv",
+        LINUX_SYS_PWRITEV => "pwritev",
+        LINUX_SYS_PREADV2 => "preadv2",
+        LINUX_SYS_PWRITEV2 => "pwritev2",
         LINUX_SYS_ACCESS => "access",
         LINUX_SYS_PIPE => "pipe",
         LINUX_SYS_SELECT => "select",

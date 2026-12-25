@@ -4287,6 +4287,7 @@ fn prepare_detached_write(
     slot_id: FileDescriptor,
     len: usize,
     offset: Option<u64>,
+    extend: bool,
 ) -> Result<DetachedWritePrep, FsError> {
     if len == 0 {
         return Ok(DetachedWritePrep::Empty);
@@ -4366,14 +4367,18 @@ fn prepare_detached_write(
         return Err(FsError::BadFd);
     }
     if offset.is_some() {
-        // Mapped writes cannot extend the file or move a shared seek cursor.
-        if !matches!(fs_id, 3 | 6 | 8) || position.saturating_add(len as u64) > size {
+        // These never move the shared seek cursor. Mapped ones cannot extend
+        // the file either.
+        if !matches!(fs_id, 3 | 6 | 8) {
+            return Ok(DetachedWritePrep::Unsupported);
+        }
+        if !extend && position.saturating_add(len as u64) > size {
             return Err(FsError::IoError);
         }
     } else {
         file.position = position.saturating_add(len as u64);
+        file.readahead.reset(file.position);
     }
-    file.readahead.reset(file.position);
 
     let seek_hint = if seek_cache_cluster >= 2 && seek_cache_offset <= position {
         Some((seek_cache_offset, seek_cache_cluster))
@@ -4409,9 +4414,9 @@ impl DetachedWrite {
 }
 
 /// Everything from reading the size to publishing the new one is one step.
-fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<DetachedWritten, FsError> {
+fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend: bool) -> Result<DetachedWritten, FsError> {
     let mut gate = extent::gate_of(slot)?;
-    let plan = match prepare_detached_write(slot, buf.len(), offset)? {
+    let plan = match prepare_detached_write(slot, buf.len(), offset, extend)? {
         DetachedWritePrep::Empty => return Ok(DetachedWritten::Bytes(0)),
         DetachedWritePrep::Unsupported => return Ok(DetachedWritten::Unsupported),
         DetachedWritePrep::Peer(peer) => return Ok(DetachedWritten::Peer(peer)),
@@ -5279,7 +5284,7 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
     let writer = slot_writer(slot)?;
     protected::descriptor(slot)?;
     flush_exfat_append_locked(slot, &writer)?;
-    match write_detached(slot, buf, Some(offset))? {
+    match write_detached(slot, buf, Some(offset), false)? {
         DetachedWritten::Bytes(written) => Ok(written),
         _ => Err(FsError::IoError),
     }
@@ -5294,7 +5299,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 
 /// Write without telling shared mappings of the file, for what comes from one.
 pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
-    if let Some(file) = tmpfs::get(slot_id) { return file.write(buf); }
+    if let Some(file) = tmpfs::get(slot_id) { return file.write(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
     let mut writer = slot_writer(slot_id)?;
@@ -5337,7 +5342,7 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         ExFatAppendBufferWrite::NotApplicable => {}
     }
     loop {
-        match write_detached(slot_id, buf, None)? {
+        match write_detached(slot_id, buf, None, true)? {
             DetachedWritten::Bytes(written) => return Ok(written),
             DetachedWritten::Unsupported => break,
             // Others can start to buffer until the gate is held.
@@ -5354,9 +5359,86 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
     }
 
     drop(writer);
+    write_attached(slot_id, buf, None)
+}
+
+/// Write at `offset`. The position of the file neither matters nor changes,
+/// so several of these can go on at once through one description.
+pub(crate) fn write_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
+    // Like Linux, append no matter where the caller wants the data.
+    if tmpfs::get(slot_id).is_none() && get_fd_flags(slot_id)?.append {
+        let position = lseek(slot_id, 0, 1)?;
+        let written = write(slot_id, buf);
+        let _ = lseek(slot_id, position as i64, 0);
+        return written;
+    }
+    let n = write_back_at(slot_id, offset, buf)?;
+    #[cfg(target_arch = "x86_64")]
+    file_pages::written(slot_id, Some(offset), &buf[..n]);
+    Ok(n)
+}
+
+/// `write_at` for data that comes from a shared mapping of the file.
+pub(crate) fn write_back_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) -> Result<usize, FsError> {
+    if let Some(file) = tmpfs::get(slot_id) { return file.write(Some(offset), buf); }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(result) = shm::io(slot_id, Some(offset), buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    // Data in a buffer, also in that of a peer, was written before this and
+    // counts for the size of the file.
+    let (writer, vfs) = ofd::lock_settled(slot_id)?;
+    drop(vfs);
+    protected::descriptor(slot_id)?;
+    #[cfg(feature = "kunit")]
+    extent_test::pause();
+    match write_detached(slot_id, buf, Some(offset), true)? {
+        DetachedWritten::Bytes(written) => Ok(written),
+        DetachedWritten::Unsupported | DetachedWritten::Peer(_) => {
+            drop(writer);
+            write_attached(slot_id, buf, Some(offset))
+        }
+    }
+}
+
+/// Write through a file system that needs the VFS lock all the time.
+fn write_attached(slot_id: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<usize, FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let Some(offset) = offset else {
+        let mut disks = Vec::new();
+        let written = write_locked(state, slot_id, buf, &mut disks);
+        drop(vfs);
+        return finish_attached(written, &disks);
+    };
+    // Nobody else sees the other position while the lock is held.
+    let file = state.open_files.get_mut(slot_id as usize).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
+    let position = core::mem::replace(&mut file.position, offset);
+    let mut disks = Vec::new();
+    let written = write_locked(state, slot_id, buf, &mut disks);
+    if let Some(Some(file)) = state.open_files.get_mut(slot_id as usize) {
+        file.position = position;
+        file.readahead.reset(position);
+    }
+    drop(vfs);
+    finish_attached(written, &disks)
+}
 
+fn finish_attached(written: Result<usize, FsError>, disks: &[u8]) -> Result<usize, FsError> {
+    // Without a disk the second one would flush all of them.
+    if !disks.is_empty() {
+        flush_blockcache_for_disks(disks);
+        flush_hardware_for_disks(disks);
+    }
+    let written = written?;
+    maybe_flush_exfat_metadata_periodic();
+    Ok(written)
+}
+
+fn write_locked(
+    state: &mut VfsState,
+    slot_id: FileDescriptor,
+    buf: &[u8],
+    disks: &mut Vec<u8>,
+) -> Result<usize, FsError> {
     // Direct index lookup
     let file = state
         .open_files
@@ -5440,14 +5522,9 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         drop(exfat);
         if new_cluster != old_inode || new_size != old_size { extent::publish(state, slot_id as usize, old_inode); }
         if sync_write {
-            let mut disks_to_flush = Vec::new();
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
-                queue_disk_flush(&mut disks_to_flush, disk_id);
+                queue_disk_flush(disks, disk_id);
             }
-            drop(vfs);
-            flush_blockcache_for_disks(&disks_to_flush);
-            flush_hardware_for_disks(&disks_to_flush);
-            return Ok(buf.len());
         }
         return Ok(buf.len());
     }
@@ -5588,14 +5665,9 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
             extent::publish(state, slot_id as usize, old_inode);
         }
         if sync_write {
-            let mut disks_to_flush = Vec::new();
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
-                queue_disk_flush(&mut disks_to_flush, disk_id);
+                queue_disk_flush(disks, disk_id);
             }
-            drop(vfs);
-            flush_blockcache_for_disks(&disks_to_flush);
-            flush_hardware_for_disks(&disks_to_flush);
-            return Ok(buf.len());
         }
     } else {
         let fat_drv = state.fat_fs.as_ref().ok_or(FsError::IoError)?;
@@ -5621,8 +5693,6 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
         file.readahead.reset(file.position);
     }
 
-    drop(vfs);
-    maybe_flush_exfat_metadata_periodic();
     Ok(buf.len())
 }
 

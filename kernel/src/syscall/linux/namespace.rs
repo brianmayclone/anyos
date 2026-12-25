@@ -365,6 +365,10 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_PWRITE64
         | LINUX_SYS_READV
         | LINUX_SYS_WRITEV
+        | LINUX_SYS_PREADV
+        | LINUX_SYS_PWRITEV
+        | LINUX_SYS_PREADV2
+        | LINUX_SYS_PWRITEV2
         | LINUX_SYS_DUP
         | LINUX_SYS_DUP2
         | LINUX_SYS_DUP3

@@ -194,10 +194,9 @@ fn write_dirty_pages(
         unsafe {
             core::ptr::copy_nonoverlapping(page as *const u8, buf.as_mut_ptr(), n);
         }
-        crate::fs::vfs::lseek(global_id, file_off as i64, 0).map_err(|_| EIO)?;
         let mut written = 0usize;
         while written < n {
-            match crate::fs::vfs::write_back(global_id, &buf[written..n]) {
+            match crate::fs::vfs::write_back_at(global_id, file_off + written as u64, &buf[written..n]) {
                 Ok(0) => return Err(EIO),
                 Ok(w) => written += w,
                 Err(_) => return Err(EIO),

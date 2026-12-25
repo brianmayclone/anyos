@@ -135,7 +135,6 @@ impl SwapArea {
 
 static SWAP_AREAS: Spinlock<[Option<SwapArea>; MAX_SWAP_AREAS]> =
     Spinlock::new([const { None }; MAX_SWAP_AREAS]);
-static SWAP_WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Native boot configuration. Linux swapon flags never request file creation.
@@ -298,10 +297,7 @@ pub fn write_page(slot: SwapSlot, page: &[u8; FRAME_SIZE]) -> Result<(), SwapErr
     let (backing, off) = begin_slot_io(slot, true)?;
     let result = match backing {
         Backing::Private(extent) => extent.write_page(off, page),
-        Backing::File(fd) => {
-            let _guard = SWAP_WRITE_LOCK.lock();
-            crate::fs::vfs::lseek(fd, off as i64, 0).and_then(|_| crate::fs::vfs::write(fd, page))
-        }
+        Backing::File(fd) => crate::fs::vfs::write_at(fd, off, page),
     };
     finish_slot_io(slot, matches!(result, Ok(FRAME_SIZE)))
 }

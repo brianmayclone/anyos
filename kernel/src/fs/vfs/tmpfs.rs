@@ -1056,7 +1056,7 @@ impl Handle {
         Ok(n)
     }
 
-    pub(super) fn write(&self, buf: &[u8]) -> Result<usize, FsError> {
+    pub(super) fn write(&self, offset: Option<u64>, buf: &[u8]) -> Result<usize, FsError> {
         if !self.flags.write {
             return Err(FsError::BadFd);
         }
@@ -1074,7 +1074,7 @@ impl Handle {
         let start = if self.flags.append {
             data.len
         } else {
-            *pos as usize
+            offset.unwrap_or(*pos) as usize
         };
         let end = start.checked_add(buf.len()).ok_or(FsError::NoSpace)?;
         if end > data.len {
@@ -1100,7 +1100,9 @@ impl Handle {
             }
         }
         data.modified();
-        *pos = end as u64;
+        if offset.is_none() {
+            *pos = end as u64;
+        }
         Ok(buf.len())
     }
 

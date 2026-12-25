@@ -969,17 +969,7 @@ fn linux_write_fd_kernel(fd: u32, buf: &[u8], offset: Option<u64>) -> Result<usi
         if offset > i64::MAX as u64 {
             return Err(EINVAL);
         }
-        #[cfg(target_arch = "x86_64")]
-        if crate::fs::vfs::shm::get(global_id).is_some() {
-            return crate::fs::vfs::shm::write_at(global_id, offset, buf).map_err(fs_errno);
-        }
-        // Capture the position with SEEK_CUR (cheap) instead of fstat (a full
-        // directory walk) just to restore it after the positional write.
-        let old_pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
-        crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
-        let result = crate::fs::vfs::write(global_id, buf).map_err(|e| write_errno(global_id, e));
-        let _ = crate::fs::vfs::lseek(global_id, old_pos as i64, 0);
-        result
+        crate::fs::vfs::write_at(global_id, offset, buf).map_err(|e| write_errno(global_id, e))
     } else {
         crate::fs::vfs::write(global_id, buf).map_err(|e| write_errno(global_id, e))
     }
@@ -992,19 +982,7 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
     }
     let global_id = linux_file_global_id(fd)?;
     #[cfg(target_arch = "x86_64")]
-    let anonymous = crate::fs::vfs::shm::get(global_id).is_some();
-    #[cfg(not(target_arch = "x86_64"))]
-    let anonymous = false;
-    let old_pos = if anonymous {
-        None
-    } else {
-        let pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
-        crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
-        Some(pos)
-    };
-
-    #[cfg(target_arch = "x86_64")]
-    let mapping = if !anonymous && crate::memory::vma::shared_files::any() {
+    let mapping = if crate::fs::vfs::shm::get(global_id).is_none() && crate::memory::vma::shared_files::any() {
         crate::fs::vfs::file_mapping_cookie(global_id)
             .zip(crate::task::scheduler::current_thread_page_directory())
     } else {
@@ -1022,14 +1000,8 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
             result = if total > 0 { Ok(total) } else { Err(EFAULT) };
             break;
         };
-        let write = || {
-            #[cfg(target_arch = "x86_64")]
-            if anonymous {
-                return crate::fs::vfs::shm::write_at(global_id, offset + total as u64, &buf);
-            }
-            crate::fs::vfs::write(global_id, &buf)
-        };
-        match write().map_err(|e| write_errno(global_id, e)) {
+        let written = crate::fs::vfs::write_at(global_id, offset + total as u64, &buf);
+        match written.map_err(|e| write_errno(global_id, e)) {
             Ok(0) => {
                 result = Ok(total);
                 break;
@@ -1055,9 +1027,6 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
         }
     }
 
-    if let Some(pos) = old_pos {
-        let _ = crate::fs::vfs::lseek(global_id, pos as i64, 0);
-    }
     result
 }
 
@@ -1067,6 +1036,44 @@ pub(super) fn linux_readv(fd: u32, iov_ptr: u64, iovcnt: u64) -> u64 {
 
 pub(super) fn linux_writev(fd: u32, iov_ptr: u64, iovcnt: u64) -> u64 {
     linux_iov_io(fd, iov_ptr, iovcnt, true)
+}
+
+/// preadv, preadv2, pwritev and pwritev2. The kernel gets the offset in two
+/// halves for the sake of 32-bit systems, here the first holds all of it.
+pub(super) fn linux_iov_at(fd: u32, iov_ptr: u64, iovcnt: u64, offset: u64, flags: u64, write: bool) -> u64 {
+    const HIPRI_DSYNC_SYNC: u64 = 7;
+    if flags & !HIPRI_DSYNC_SYNC != 0 {
+        return linux_err(EOPNOTSUPP);
+    }
+    if iovcnt > 1024 || offset > i64::MAX as u64 {
+        return linux_err(EINVAL);
+    }
+    if iovcnt != 0 && !handlers::helpers::is_user_range_accessible(iov_ptr, iovcnt * 16) {
+        return linux_err(EFAULT);
+    }
+    let mut total = 0u64;
+    for i in 0..iovcnt {
+        let (base, len) = unsafe { (read_u64(iov_ptr, i * 16), read_u64(iov_ptr, i * 16 + 8)) };
+        if len == 0 {
+            continue;
+        }
+        let at = offset.saturating_add(total);
+        let done = if write { linux_pwrite64(fd, base, len, at) } else { linux_pread64(fd, base, len, at) };
+        if (done as i64) < 0 {
+            return if total == 0 { done } else { total };
+        }
+        total += done;
+        if done != len {
+            break;
+        }
+    }
+    if write && flags != 0 && total != 0 {
+        let synced = fs::linux_fsync(fd);
+        if (synced as i64) < 0 {
+            return synced;
+        }
+    }
+    total
 }
 
 pub(super) fn linux_iov_io(fd: u32, iov_ptr: u64, iovcnt: u64, write: bool) -> u64 {
