@@ -255,7 +255,7 @@ class Guest:
             self.key("right")
             time.sleep(.5)
         # Startup logs can interleave with the first compositor message.
-        done = (rb"(?:authentication complete, uid=|identity switched to uid=)1000\b" if standard_user else
+        done = (rb"(?:authentication complete, uid=|identity switched to uid=|authenticated as \w+\(uid=)1000\b" if standard_user else
                 rb"authenticated as root|authentication complete, uid=0|dock: screen_size=")
         # The login ignores Enter until the field is in place, on a busy host for seconds.
         for attempt in range(3):

@@ -110,7 +110,7 @@ def main():
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
                    ("mac foundation | grep -i -e checks -e fail", "foundation: 678 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
-                   ("mac text | grep -i -e checks -e fail", "text: 87 checks, 0 failures"),
+                   ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
@@ -126,7 +126,7 @@ def main():
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 57 checks, 0 failures"),
                    ("mac service | grep -i -e checks -e fail", "service: 23 checks, 0 failures"),
-                   ("mac keychain | grep -i -e checks -e fail", "keychain: 15 checks, 0 failures"),
+                   ("mac keychain | grep -i -e checks -e fail", "keychain: 17 checks, 0 failures"),
                    ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
@@ -135,7 +135,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 100 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 114 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]

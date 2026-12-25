@@ -29,12 +29,12 @@ tracked in issue #2224.
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
-| Printing (`NSPrintOperation`, PDF from views, print dialog) | the test prints two copies on a test printer and saves a PDF file in the guest; views that a program adds to the dialog are not shown; not tried with a real printer |
+| Printing (`NSPrintOperation`, PDF from views, print dialog; the `PM` functions, which programs with Qt use) | the test prints two copies on a test printer and saves a PDF file in the guest, DB Browser for SQLite prints a table; only what was confirmed in the dialog reaches the printer; views that a program adds to the dialog are not shown; not tried with a real printer |
 | Metal | missing |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
+| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
 | `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
