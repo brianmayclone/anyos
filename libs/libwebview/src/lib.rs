@@ -184,6 +184,13 @@ pub extern "C" fn font_line_height(_font_id: u32, size: u16) -> u32 {
 #[no_mangle]
 pub extern "C" fn font_set_subpixel(_enabled: u32) {}
 
+/// Fonts from 5000 on are variable.
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
+pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
+    if font_id == 5000 { font_id + weight } else { u32::MAX }
+}
+
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
@@ -1012,8 +1019,17 @@ impl WebView {
     ) {
         let lower = family.to_ascii_lowercase();
         let weight = weight.clamp(100, 900);
-        // Replace existing entry for the same family/style.
+        let cuts = self.cuts(&lower, weight, italic, font_id);
+        let font_id = cuts.iter().find(|cut| cut.0 == weight).map_or(font_id, |cut| cut.1);
         let fonts = Arc::make_mut(&mut self.web_fonts);
+        for (weight, id) in cuts {
+            // Files of their own go before the weights of another one.
+            if !fonts.iter().any(|(f, w, i, _)| f == &lower && *w == weight && *i == italic) {
+                fonts.push((lower.clone(), weight, italic, id));
+                bump_font_generation();
+            }
+        }
+        // Replace existing entry for the same family/style.
         if let Some(existing) = fonts
             .iter_mut()
             .find(|(f, w, i, _)| f == &lower && *w == weight && *i == italic)

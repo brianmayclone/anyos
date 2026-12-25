@@ -151,6 +151,26 @@ impl WebView {
         self.fonts.seen = None;
     }
 
+    /// The weights that a variable font has to show, with a font for each.
+    pub(crate) fn cuts(&self, family: &str, weight: u32, italic: bool, font_id: u32) -> Vec<(u32, u32)> {
+        let Some(first) = libfont_client::weight(font_id, weight) else { return Vec::new() };
+        let mut cuts = alloc::vec![(weight, first)];
+        let face = (String::from(family), weight, italic);
+        let own = self.js_runtime.fonts.borrow().own.iter().find(|own| key(&own.rule) == face).map(|own| own.rule.weights);
+        let range = own.or_else(|| self.font_rules().iter().find(|rule| key(rule) == face).map(|rule| rule.weights));
+        let Some((low, high)) = range.filter(|(low, high)| low < high) else { return cuts };
+        let mut weights: Vec<u32> = (1..10).map(|step| step * 100).collect();
+        weights.extend(self.styles_of_text(&self.resolved_styles_cache).into_iter()
+            .filter(|(families, _, _)| families.split(',').any(|entry| family_name(entry).eq_ignore_ascii_case(family)))
+            .map(|(_, weight, _)| weight));
+        for weight in weights {
+            if (low..=high).contains(&weight) && !cuts.iter().any(|cut| cut.0 == weight) {
+                cuts.extend(libfont_client::weight(font_id, weight).map(|id| (weight, id)));
+            }
+        }
+        cuts
+    }
+
     /// Every combination of families, weight and slant that shows text.
     fn styles_of_text(&self, styles: &[ComputedStyle]) -> Vec<(String, u32, bool)> {
         let mut found: Vec<(String, u32, bool)> = Vec::new();
@@ -261,6 +281,20 @@ mod tests {
         let log = page.js_runtime.eval_with_dom("log.splice(0).join(' ')", &dom).to_js_string();
         page.dom_val = Some(dom);
         log
+    }
+
+    #[test]
+    fn a_variable_font_serves_every_weight_in_its_range() {
+        let mut page = page("<style>@font-face{font-family:V;font-weight:100 800;src:url(v.woff2)}
+            p{font-family:V}</style><p style=font-weight:180>A</p><p style=font-weight:900>B</p>");
+        let face = page.wanted_fonts().remove(0);
+        page.register_web_font_with_style(&face.family, face.weight, face.italic, 5000);
+        for (weight, id) in [(180, 5180), (400, 5400), (700, 5700), (900, 5800)] {
+            assert_eq!(page.web_font_id_for_style("V", weight, false), Some(id), "{weight}");
+        }
+        // One weight of such a file, as font services give it.
+        page.register_web_font_with_style("Other", 300, false, 5000);
+        assert_eq!(page.web_font_id_for_style("Other", 700, false), Some(5300));
     }
 
     #[test]

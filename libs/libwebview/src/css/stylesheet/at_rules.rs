@@ -246,6 +246,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
     let mut family = String::new();
     let mut src_url = String::new();
     let mut weight = 400u32;
+    let mut weights = (400, 400);
     let mut italic = false;
     let mut display = FontDisplay::Auto;
     let mut partial = false;
@@ -275,6 +276,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
                 let high = bounds.next().unwrap_or(low).max(low);
                 // Without the lighter weights the file is the bold cut.
                 weight = if low >= 500 { 700 } else { 400 }.clamp(low, high);
+                weights = (low, high);
             }
             "font-style" => italic = decl.value.raw.trim_start().starts_with(['i', 'o']),
             "unicode-range" => partial = !covers_latin(&decl.value.raw),
@@ -298,6 +300,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
             family,
             src_url,
             weight,
+            weights,
             italic,
             display,
             partial,

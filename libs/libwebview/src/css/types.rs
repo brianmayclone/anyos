@@ -40,6 +40,8 @@ pub struct FontFaceRule {
     pub family: String,
     pub src_url: String,
     pub weight: u32,
+    /// The first and the last weight, which differ for variable fonts.
+    pub(crate) weights: (u32, u32),
     pub italic: bool,
     pub display: FontDisplay,
     /// `unicode-range` leaves out the basic Latin letters.
