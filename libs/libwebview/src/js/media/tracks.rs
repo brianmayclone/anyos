@@ -55,6 +55,7 @@ fn list(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         return cached;
     }
     let mut object = target(vm, "TextTrackList");
+    super::super::lists::iterate_by_index(&mut object, "TextTrackList");
     object
         .properties
         .insert("length".into(), Property::readonly(JsValue::Number(0.)));

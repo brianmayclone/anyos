@@ -2,6 +2,7 @@
 //! in the last applied CSS snapshot. No cross-origin rule text is exposed.
 mod rules;
 pub(in crate::js) use rules::{adopted_sheets_property, construct, populate_prototype, register_property};
+use crate::js::lists;
 use super::{element, get_bridge, native_fn, selector, JsValue, Property, Query, Vec, Vm};
 
 pub(super) fn collection() -> JsValue {
@@ -9,6 +10,7 @@ pub(super) fn collection() -> JsValue {
     if let JsValue::Object(o) = &list {
         let mut o = o.borrow_mut();
         o.internal_tag = Some("StyleSheetList".into());
+        lists::iterate_by_index(&mut o, "StyleSheetList");
         o.properties.insert(
             "length".into(),
             Property::accessor(
@@ -173,6 +175,11 @@ fn associated_sheet(vm: &mut Vm, owner: &JsValue, id: i64) -> JsValue {
             JsValue::Null
         };
         rules::install(&mut o);
+        let media = match super::super::live_attribute(vm, id, "media") {
+            JsValue::String(text) => alloc::string::String::from(&*text),
+            _ => alloc::string::String::new(),
+        };
+        o.properties.insert("media".into(), Property::readonly(rules::media_list(&media)));
         o.properties.insert("href".into(), Property::readonly(href));
         o.properties.insert(
             "type".into(),

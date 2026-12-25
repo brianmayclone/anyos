@@ -1,6 +1,7 @@
 //! Inline CSSOM. Preserve the style element's text nodes and keep edited
 //! rules on its sheet until the owner text is replaced.
 use super::{element, get_bridge, native_fn, JsValue, Property, Vm};
+use crate::js::lists;
 use crate::js::{DomMutation, JsRuntime};
 use alloc::string::String;
 
@@ -172,15 +173,38 @@ fn rule(text: &str) -> JsValue {
     if matches!(kind, 0 | 4 | 12) && keyword.is_some() {
         put("conditionText", string(rest));
         let rules = crate::css::cssom_rules(body, false).unwrap_or_default();
-        put("cssRules", JsValue::new_array(rules.into_iter().map(rule).collect()));
+        put("cssRules", rule_list(rules.into_iter().map(rule).collect()));
         if kind == 4 {
-            let media = JsValue::new_object();
-            media.set_property("mediaText".into(), string(rest));
-            put("media", media);
+            put("media", media_list(rest));
         }
     }
     drop(object);
     value
+}
+
+/// The single queries of a MediaList (CSSOM, 4.4).
+pub(super) fn media_list(text: &str) -> JsValue {
+    let list = JsValue::new_object();
+    let JsValue::Object(object) = &list else { return list };
+    let mut media = object.borrow_mut();
+    media.internal_tag = Some("MediaList".into());
+    media.set("mediaText".into(), JsValue::String(text.into()));
+    lists::iterate_by_index(&mut media, "MediaList");
+    let queries = text.split(',').map(str::trim).filter(|query| !query.is_empty());
+    let mut count = 0;
+    for query in queries {
+        media.set_hidden(alloc::format!("{count}"), JsValue::String(query.into()));
+        count += 1;
+    }
+    media.set_hidden("length".into(), JsValue::Number(count as f64));
+    media.set_hidden("item".into(), native_fn("item", |vm, args| {
+        match vm.current_this.get_property(&alloc::format!("{}", index(args.first()))) {
+            query @ JsValue::String(_) => query,
+            _ => JsValue::Null,
+        }
+    }));
+    drop(media);
+    list
 }
 
 /// The declarations of a rule for reading, by CSS and by script name.
@@ -221,6 +245,15 @@ fn declarations(body: &str) -> JsValue {
     for (i, name) in names.into_iter().enumerate() {
         style.set_hidden_property(alloc::format!("{i}"), name);
     }
+    if let JsValue::Object(object) = &style {
+        lists::iterate_by_index(&mut object.borrow_mut(), "CSSStyleDeclaration");
+    }
+    style.set_hidden_property("item".into(), native_fn("item", |vm, args| {
+        match vm.current_this.get_property(&alloc::format!("{}", index(args.first()))) {
+            name @ JsValue::String(_) => name,
+            _ => JsValue::String("".into()),
+        }
+    }));
     style.set_hidden_property("getPropertyValue".into(), native_fn("getPropertyValue", |vm, args| {
         match vm.current_this.get_property(&args.first().map(JsValue::to_js_string).unwrap_or_default()) {
             value @ JsValue::String(_) => value,
@@ -266,10 +299,18 @@ fn list(vm: &mut Vm) -> JsValue {
         .into_iter()
         .map(rule)
         .collect();
+    let result = rule_list(items);
+    sheet.set_hidden_property("\0source".into(), JsValue::String(source.into()));
+    sheet.set_hidden_property("\0rules".into(), result.clone());
+    result
+}
+
+fn rule_list(items: alloc::vec::Vec<JsValue>) -> JsValue {
     let result = JsValue::new_object();
     if let JsValue::Object(o) = &result {
         let mut o = o.borrow_mut();
         o.internal_tag = Some("CSSRuleList".into());
+        lists::iterate_by_index(&mut o, "CSSRuleList");
         o.set_hidden("\0items".into(), JsValue::new_array(items));
         o.properties.insert(
             "length".into(),
@@ -303,8 +344,6 @@ fn list(vm: &mut Vm) -> JsValue {
             }),
         );
     }
-    sheet.set_hidden_property("\0source".into(), JsValue::String(source.into()));
-    sheet.set_hidden_property("\0rules".into(), result.clone());
     result
 }
 

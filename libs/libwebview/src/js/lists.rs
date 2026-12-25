@@ -24,6 +24,16 @@ pub(super) fn retag(vm: &Vm, list: List, nodes: JsValue) -> JsValue {
     nodes
 }
 
+/// Lets `for (x of object)` read `length` and the numbered entries, as every
+/// interface with an indexed getter does (Web IDL, 3.7.10).
+pub(super) fn iterate_by_index(object: &mut JsObject, interface: &str) {
+    object.set_hidden(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(interface.into()));
+    object.set_hidden(
+        native_symbol::WELL_KNOWN_ITERATOR.into(),
+        native_fn("values", libjs::vm::native_array::array_values),
+    );
+}
+
 pub(super) fn install(vm: &mut Vm, list: List, ctor: &JsValue) {
     let JsValue::Object(proto) = vm.get_property_with_proto(ctor, "prototype") else { return };
     {

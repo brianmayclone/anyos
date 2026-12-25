@@ -1202,6 +1202,10 @@ pub fn object_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             {
                 let mut a = arr.borrow_mut();
                 match new_proto {
+                    Some(JsValue::Object(proto)) => {
+                        a.properties.remove("__proto__");
+                        a.prototype = (!Rc::ptr_eq(&proto, &vm.array_proto)).then_some(proto);
+                    }
                     Some(proto) => {
                         a.properties
                             .insert(String::from("__proto__"), Property::hidden(proto));

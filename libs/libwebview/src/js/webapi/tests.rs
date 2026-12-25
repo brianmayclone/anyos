@@ -456,6 +456,29 @@ fn padded_inline_elements_cover_their_padding_on_every_line() {
 }
 
 #[test]
+fn every_list_can_be_walked_and_is_no_array() {
+    let dom_script = r#"
+        document.body.innerHTML = '<style>a{margin:0}b{color:red}</style><form id=f><input name=a><select><option>1<option>2</select></form>'
+            + '<table><tr><td>1</table><datalist><option></datalist>';
+        const find = tag => document.querySelector(tag), rules = document.styleSheets[0].cssRules;
+        find('form').style.cssText = 'color: red; top: 1px';
+        const lists = { sheets: document.styleSheets, rules, rule: rules[0].style, inline: find('form').style, elements: find('form').elements,
+            form: find('form'), select: find('select'), rows: find('table').rows, options: find('datalist').options, media: document.styleSheets[0].media };
+        const out = [];
+        for (const name in lists) {
+            let count = 0;
+            for (const entry of lists[name]) count++;
+            out.push(name + count + Array.isArray(lists[name]));
+        }
+        out.push([].concat(document.querySelectorAll('td')).length, find('form').style[1], find('form').style.item(0));
+        out.push(Object.prototype.toString.call(find('form').elements), find('table').rows instanceof HTMLCollection);
+        console.log(out.join());
+    "#;
+    assert_eq!(run(dom_script), "sheets1false,rules2false,rule1false,inline2false,elements2false,form2false,select2false,\
+        rows1false,options1false,media0false,1,top,color,[object HTMLFormControlsCollection],true");
+}
+
+#[test]
 fn automatic_margins_of_floats_are_zero() {
     assert_eq!(run(r#"
         document.body.innerHTML = '<div style="width:300px"><p style="float:left;width:100px;margin:0">a</p>'

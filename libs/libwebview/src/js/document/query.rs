@@ -336,6 +336,7 @@ pub(super) fn document_all() -> JsValue {
     if let JsValue::Object(o) = &collection {
         let mut o = o.borrow_mut();
         o.internal_tag = Some(libjs::value::HTML_DDA_TAG.into());
+        crate::js::lists::iterate_by_index(&mut o, "HTMLAllCollection");
         o.properties.insert("length".into(), Property::accessor(
             Some(native_fn("get length", all_length)), None,
         ));

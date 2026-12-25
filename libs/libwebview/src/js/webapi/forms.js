@@ -6,14 +6,18 @@
   function collection(items) {
     var out = items; items.forEach(function (n) { [n.id, n.getAttribute('name')].forEach(function (k) { if (k && !(k in out)) Object.defineProperty(out, k, { value: n, configurable: true }); }); });
     Object.defineProperty(out, 'item', { value: function (i) { return out[i] || null; }, configurable: true });
-    Object.defineProperty(out, 'namedItem', { value: function (k) { return items.find(function (n) { return n.id === k || n.getAttribute('name') === k; }) || null; }, configurable: true });
-    return out;
+    Object.defineProperty(out, 'namedItem', { value: function (k) { return Array.prototype.find.call(items, function (n) { return n.id === k || n.getAttribute('name') === k; }) || null; }, configurable: true });
+    return Object.setPrototypeOf(out, w.HTMLCollection.prototype);
   }
   // Controls with one name count as one (HTML 2.6.2.2).
   class RadioNodeList {}
   Object.setPrototypeOf(RadioNodeList.prototype, w.NodeList.prototype);
   Object.defineProperty(RadioNodeList.prototype, Symbol.toStringTag, { value: 'RadioNodeList', configurable: true });
   Object.defineProperty(w, 'RadioNodeList', { value: RadioNodeList, writable: true, configurable: true, enumerable: false });
+  class HTMLFormControlsCollection {}
+  Object.setPrototypeOf(HTMLFormControlsCollection.prototype, w.HTMLCollection.prototype);
+  Object.defineProperty(HTMLFormControlsCollection.prototype, Symbol.toStringTag, { value: 'HTMLFormControlsCollection', configurable: true });
+  Object.defineProperty(w, 'HTMLFormControlsCollection', { value: HTMLFormControlsCollection, writable: true, configurable: true, enumerable: false });
   function radio(n) { return n.localName === 'input' && n.type === 'radio'; }
   property(RadioNodeList.prototype, 'value', function () { var on = Array.prototype.find.call(this, function (n) { return radio(n) && n.checked; }); return on ? on.value : ''; },
     function (v) { var on = Array.prototype.find.call(this, function (n) { return radio(n) && n.value === String(v); }); if (on) on.checked = true; });
@@ -23,9 +27,9 @@
   }
   function controls(items) {
     var out = collection(items);
-    items.forEach(function (n) { [n.id, n.getAttribute('name')].forEach(function (k) { if (k && Object.prototype.hasOwnProperty.call(out, k) && out[k] !== n && isNaN(k)) Object.defineProperty(out, k, { value: named(items, k), configurable: true }); }); });
+    Array.prototype.forEach.call(items, function (n) { [n.id, n.getAttribute('name')].forEach(function (k) { if (k && Object.prototype.hasOwnProperty.call(out, k) && out[k] !== n && isNaN(k)) Object.defineProperty(out, k, { value: named(items, k), configurable: true }); }); });
     Object.defineProperty(out, 'namedItem', { value: function (k) { return k === '' ? null : named(items, String(k)); }, configurable: true });
-    return out;
+    return Object.setPrototypeOf(out, HTMLFormControlsCollection.prototype);
   }
   function children(node, names) { return Array.prototype.filter.call(node.children, function (c) { return names.indexOf(c.localName) >= 0; }); }
   function index(node) { return node.parentNode ? Array.prototype.indexOf.call(node.parentNode.children, node) : -1; }
@@ -75,7 +79,7 @@
     property(proto, 'willValidate', function () { return !barred(this); });
     method(proto, 'checkValidity', check); method(proto, 'reportValidity', report);
     method(proto, 'setCustomValidity', function (text) { messages.set(this, String(text)); });
-    property(proto, 'labels', function () { var self = this; return Array.prototype.filter.call(document.getElementsByTagName('label'), function (l) { return l.control === self; }); });
+    property(proto, 'labels', function () { var self = this; return Object.setPrototypeOf(Array.prototype.filter.call(document.getElementsByTagName('label'), function (l) { return l.control === self; }), w.NodeList.prototype); });
     if (name === 'TextArea') property(proto, 'defaultValue', function () { return this.textContent; }, function (v) { this.textContent = v; });
     else property(proto, 'defaultValue', function () { return this.getAttribute('value') || ''; }, function (v) { this.setAttribute('value', v); });
   });
@@ -103,6 +107,13 @@
     return /^\d+$/.test(name) ? fields[name] : named(fields, name) || named(this.querySelectorAll('img'), name);
   } });
   property(form, 'length', function () { return this.elements.length; });
+  // Forms and selection lists count their entries (Web IDL, 3.7.10).
+  [form, P('Select')].forEach(function (proto) {
+    Object.defineProperty(proto, Symbol.iterator, { value: function values() { return Array.from(this.options || this.elements)[Symbol.iterator](); }, writable: true, configurable: true });
+  });
+  [['FieldSet', 'elements', CONTROLS], ['DataList', 'options', 'option'], ['Map', 'areas', 'area']].forEach(function (p) {
+    property(P(p[0]), p[1], function () { return collection(Array.from(this.querySelectorAll(p[2]))); });
+  });
   // Addresses and keywords of a submission (HTML 4.10.19.6).
   function submission(proto, prefix, fallback) {
     function name(key) { return prefix ? prefix + key[0].toUpperCase() + key.slice(1) : key; }
@@ -118,8 +129,8 @@
     if (!prefix) Object.defineProperty(proto, 'encoding', Object.getOwnPropertyDescriptor(proto, 'enctype'));
   }
   submission(form, '', true); submission(P('Input'), 'form', false); submission(P('Button'), 'form', false);
-  method(form, 'checkValidity', function () { return this.elements.map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
-  method(form, 'reportValidity', function () { var bad = this.elements.filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
+  method(form, 'checkValidity', function () { return Array.from(this.elements).map(function (n) { return n.checkValidity ? n.checkValidity() : true; }).every(Boolean); });
+  method(form, 'reportValidity', function () { var bad = Array.from(this.elements).filter(function (n) { return n.checkValidity && !n.checkValidity(); }); if (bad[0]) bad[0].focus(); return !bad.length; });
 
   // The displayed option. A script choice wins over the selected attribute.
   var chosen = new WeakMap(), select = P('Select'), option = P('Option');
@@ -192,7 +203,7 @@
   property(section, 'rows', function () { return collection(children(this, ['tr'])); });
   method(section, 'insertRow', function (i) { var tr = document.createElement('tr'), rows = this.rows; i = i === undefined ? -1 : i; range(i, rows.length); this.insertBefore(tr, i === -1 ? null : rows[i] || null); return tr; });
   property(row, 'cells', function () { return collection(children(this, ['td', 'th'])); });
-  property(row, 'rowIndex', function () { var t = this.closest('table'); return t ? t.rows.indexOf(this) : -1; });
+  property(row, 'rowIndex', function () { var t = this.closest('table'); return t ? Array.prototype.indexOf.call(t.rows, this) : -1; });
   property(row, 'sectionRowIndex', function () { var p = this.parentNode; return p && p.children ? children(p, ['tr']).indexOf(this) : -1; });
   method(row, 'insertCell', function (i) { var td = document.createElement('td'), cells = this.cells; i = i === undefined ? -1 : i; range(i, cells.length); this.insertBefore(td, i === -1 ? null : cells[i] || null); return td; });
   property(P('TableCell'), 'cellIndex', function () { var p = this.parentNode; return p && p.localName === 'tr' ? children(p, ['td', 'th']).indexOf(this) : -1; });

@@ -11,7 +11,7 @@
       this.webkitRelativePath = '';
     }
   }
-  class FileList { constructor() { Object.defineProperty(this, 'length', { value: 0, writable: true }); } item(i) { return this[i] || null; } [Symbol.iterator]() { return Array.prototype.slice.call(this)[Symbol.iterator](); } }
+  class FileList { get [Symbol.toStringTag]() { return 'FileList'; } constructor() { Object.defineProperty(this, 'length', { value: 0, writable: true }); } item(i) { return this[i] || null; } [Symbol.iterator]() { return Array.prototype.slice.call(this)[Symbol.iterator](); } }
   class FileReader extends EventTarget {
     constructor() { super(); this.readyState = 0; this.result = null; this.error = null; ['loadstart', 'progress', 'load', 'abort', 'error', 'loadend'].forEach(function (n) { this['on' + n] = null; }, this); }
     abort() { if (this.readyState !== 1) return; this.readyState = 2; this.result = null; this._job = null; fire(this, 'abort'); fire(this, 'loadend'); }

@@ -807,6 +807,18 @@ impl Vm {
         self.protos().plain_array(array)
     }
 
+    /// NodeList and its relatives are kept as arrays but are none for scripts.
+    pub(crate) fn is_list_prototype(&self, proto: &Rc<RefCell<JsObject>>) -> bool {
+        let mut at = Some(proto.clone());
+        while let Some(object) = at {
+            if self.list_prototypes.iter().flatten().any(|list| Rc::ptr_eq(list, &object)) {
+                return true;
+            }
+            at = object.borrow().prototype.clone();
+        }
+        false
+    }
+
     /// The numeric key must stringify to the same canonical array index.
     /// This admits -0 as 0, excluding fractions, NaN and 2^32 - 1.
     #[inline]
@@ -5401,7 +5413,7 @@ impl Vm {
                 }
                 return None; // data property found, no getter
             }
-            if matches!(o.internal_tag.as_deref(), Some(crate::value::HTML_DDA_TAG | "StyleSheetList" | "CSSRuleList"))
+            if matches!(o.internal_tag.as_deref(), Some(crate::value::HTML_DDA_TAG | "StyleSheetList" | "CSSRuleList" | "CSSStyleDeclaration"))
                 && try_parse_index(key).is_some()
             {
                 return o.properties.get("\0index").map(|p| p.value.clone());

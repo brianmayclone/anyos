@@ -95,6 +95,10 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     ]),
     (include_str!("forms.js"), &[
         ("", "ValidityState"),
+        ("HTMLFieldSetElement.prototype", "elements"), ("HTMLDataListElement.prototype", "options"),
+        ("HTMLMapElement.prototype", "areas"),
+        ("HTMLFormElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
+        ("HTMLSelectElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
         ("HTMLFormElement.prototype", "elements length checkValidity reportValidity action method enctype encoding"),
         ("HTMLInputElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLButtonElement.prototype", "formAction formMethod formEnctype"),

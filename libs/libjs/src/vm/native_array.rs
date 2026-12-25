@@ -1232,7 +1232,10 @@ fn observe_array_species_create(vm: &mut Vm, original: &JsValue) -> bool {
 
 pub(crate) fn is_array_value(vm: &mut Vm, value: &JsValue) -> Option<bool> {
     match value {
-        JsValue::Array(_) => Some(true),
+        JsValue::Array(array) => {
+            let array = array.borrow();
+            Some(array.prototype.as_ref().is_none_or(|proto| !vm.is_list_prototype(proto)))
+        }
         JsValue::Object(obj) => {
             if obj.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                 return match native_proxy::proxy_target(value) {
@@ -1430,7 +1433,7 @@ fn is_concat_spreadable(vm: &mut Vm, value: &JsValue) -> Option<bool> {
                 vm.throw_native(err);
                 return None;
             }
-            Some(matches!(value, JsValue::Array(_)))
+            is_array_value(vm, value)
         }
         _ => Some(false),
     }

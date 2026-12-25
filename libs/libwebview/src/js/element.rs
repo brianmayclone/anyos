@@ -4975,6 +4975,7 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
     );
     if let JsValue::Object(prototype) = &prototype {
         inline_style::install_text(&mut prototype.borrow_mut());
+        super::lists::iterate_by_index(&mut prototype.borrow_mut(), "CSSStyleDeclaration");
     }
     prototype.set_property(
         "getPropertyValue".into(),
@@ -4990,7 +4991,7 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
     );
     prototype.set_property(
         "item".into(),
-        native_fn("item", |_, _| JsValue::String(String::new().into())),
+        native_fn("item", inline_style::item),
     );
     ctor
 }
@@ -5046,8 +5047,7 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
     // `__nodeId` so native methods can find the element.
     sobj.set(String::from("__nodeId"), JsValue::Number(node_id as f64));
 
-    // length
-    sobj.set(String::from("length"), JsValue::Number(0.0));
+    sobj.set_hidden("\0index".into(), native_fn("get index", inline_style::indexed));
     // Common CSSOM properties return an empty string on inline style objects
     // until explicitly set. Animation libraries probe these directly.
     for prop in [

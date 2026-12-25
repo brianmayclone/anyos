@@ -20,6 +20,14 @@ pub(super) fn install_text(style: &mut JsObject) {
             Some(native_fn("set cssText", set_text)),
         ),
     );
+    style.properties.insert(
+        "length".into(),
+        Property::accessor(Some(native_fn("get length", |vm, _| {
+            let mut count = 0;
+            visit_names(vm, |_| count += 1);
+            JsValue::Number(count as f64)
+        })), None),
+    );
 }
 
 pub(in crate::js) fn cached(owner: &JsValue) -> JsValue {
@@ -97,6 +105,42 @@ fn text(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::String(result.into())
 }
 
+/// The names of the declarations in order.
+fn visit_names(vm: &mut Vm, mut visit: impl FnMut(&str)) {
+    let inline = matches!(&vm.current_this, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some("CSSStyleDeclaration"));
+    if !inline {
+        return;
+    }
+    let id = this_node_id(vm);
+    let JsValue::String(css) = super::super::live_attribute(vm, id, "style") else { return };
+    crate::css::visit_declarations(&css, |name, value| {
+        if supported(name) && !value.is_empty() {
+            visit(name);
+        }
+    });
+}
+
+fn name_at(vm: &mut Vm, index: usize) -> Option<String> {
+    let (mut at, mut found) = (0, None);
+    visit_names(vm, |name| {
+        if at == index {
+            found = Some(String::from(name));
+        }
+        at += 1;
+    });
+    found
+}
+
+pub(super) fn item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let index = args.first().map_or(0, |v| v.to_number() as i64 as u32 as usize);
+    JsValue::String(name_at(vm, index).unwrap_or_default().into())
+}
+
+pub(super) fn indexed(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let index = vm.current_property_name.parse().ok();
+    index.and_then(|index| name_at(vm, index)).map_or(JsValue::Undefined, |name| JsValue::String(name.into()))
+}
+
 fn supported(name: &str) -> bool {
     name.starts_with("--") || crate::css::parse_property(name).is_some()
 }
@@ -113,7 +157,6 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
             property.value = JsValue::String(String::new().into());
         }
     }
-    let mut count = 0;
     crate::css::visit_declarations(source, |name, value| {
         if supported(name) && !value.is_empty() {
             let key = if name.starts_with("--") {
@@ -124,10 +167,8 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
             let value = crate::css::strip_important(value).0;
             super::style_writes::follow(&mut view, name, value);
             view.set(key, JsValue::String(value.into()));
-            count += 1;
         }
     });
-    view.set("length".into(), JsValue::Number(count as f64));
     view.set_hook = hook;
 }
 
