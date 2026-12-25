@@ -132,10 +132,11 @@ fn typed_array_constructor_is_callable() {
 }
 
 #[test]
-fn typed_array_accepts_symbol_to_string_tag_assignment() {
+fn typed_array_ignores_symbol_to_string_tag_assignment() {
+    // ECMAScript defines a getter without a setter on %TypedArray%.prototype.
     let mut e = JsEngine::new();
-    let result = e.eval("Uint8Array.prototype[Symbol.toStringTag] = 'Uint8Array'; Uint8Array.prototype[Symbol.toStringTag]");
-    assert_eq!(result.to_js_string(), "Uint8Array");
+    let result = e.eval("Uint8Array.prototype[Symbol.toStringTag] = 'Other'; [typeof Uint8Array.prototype[Symbol.toStringTag], Object.prototype.toString.call(new Uint8Array(1))].join()");
+    assert_eq!(result.to_js_string(), "undefined,[object Uint8Array]");
 }
 
 #[test]
