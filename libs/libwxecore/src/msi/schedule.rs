@@ -359,11 +359,25 @@ fn writes_script(name: &str) -> bool {
 /// without those in `done`, and the names of the actions among them that the
 /// session decides about. Everything in between has to be known to change
 /// nothing yet.
+///
+/// Not every package allows that for the whole script: a condition can depend
+/// on what a search found. The steps before the first change remain then, and
+/// the planner deals with the actions behind it.
 pub(super) fn before_files<'a>(
     db: &'a Streams,
     options: &super::options::Options,
     done: &[&str],
-    fresh: impl FnOnce(&str) -> Option<bool>,
+    fresh: impl Fn(&str) -> Option<bool>,
+) -> Option<(Vec<Live<'a>>, Vec<&'a str>)> {
+    live_steps(db, options, done, &fresh, true).or_else(|| live_steps(db, options, done, &fresh, false))
+}
+
+fn live_steps<'a>(
+    db: &'a Streams,
+    options: &super::options::Options,
+    done: &[&str],
+    fresh: &impl Fn(&str) -> Option<bool>,
+    whole: bool,
 ) -> Option<(Vec<Live<'a>>, Vec<&'a str>)> {
     let none = Some((Vec::new(), Vec::new()));
     let Some(table) = db.get("!CustomAction") else {
@@ -375,16 +389,23 @@ pub(super) fn before_files<'a>(
     let count = actions.len();
     let field = |row, col| pool.get(word(table, 2 * (col * count + row))?).copied();
     let at = |name| steps.iter().position(|s| s.name == name && s.order > 0);
-    let Some(start) = at("CostFinalize").or_else(|| at("InstallInitialize")) else {
+    let first = if whole { at("CostFinalize") } else { None };
+    let Some(start) = first.or_else(|| at("InstallInitialize")) else {
         return none;
     };
-    // The script runs at the first of these actions.
+    // The script runs at the first of these actions, or a part of it changes something.
+    let runs = |name: &str| matches!(name, "InstallExecute" | "InstallExecuteAgain" | "InstallFinalize");
+    let changes = |name: &str| {
+        matches!(name, "ProcessComponents" | "CreateFolders" | "InstallFiles"
+            | "RemoveFiles" | "RemoveRegistryValues" | "WriteRegistryValues")
+    };
     let end = steps[start..]
         .iter()
-        .position(|s| matches!(s.name, "InstallExecute" | "InstallExecuteAgain" | "InstallFinalize"))
+        .position(|s| runs(s.name) || !whole && changes(s.name))
         .map_or(steps.len(), |i| start + i);
     let is_dll = |s: &super::sequence::Step| {
-        matches!(actions.get(s.name), Some((1 | 65 | 193 | 257, 0, _)))
+        // The result of 65 does not matter to the package.
+        matches!(actions.get(s.name), Some((kind @ (1 | 65 | 193 | 257), 0, _)) if whole || *kind != 65)
             && !super::lifecycle::hook(s.name)
             && !super::native_image::action(s.name)
     };
@@ -714,6 +735,35 @@ mod tests {
         assert!(before_files(&db, &options, &[], |_| Some(false)).is_none());
         // An unknown step in front of the action could change something.
         assert!(before_files(&sample("Unknown"), &options, &[], |_| Some(true)).is_none());
+    }
+
+    #[test]
+    fn a_search_leaves_the_steps_before_the_first_change() {
+        const CODE: &str = "{11111111-2222-3333-4444-555555555555}";
+        let sample = |change: &str, kind: &str| {
+            sample(&[
+                ("Property", &[&["ProductCode"], &[CODE]]),
+                ("AppSearch", &[&["FOUND"], &["Sig"]]),
+                ("Binary", &[&["Lib"], &[""]]),
+                ("CustomAction", &[
+                    &["Set", "Late"], &["#51", kind], &["PROP", "Lib"], &["[FOUND]", "Entry"], &["", "", "", ""],
+                ]),
+                ("InstallExecuteSequence", &[
+                    &["AppSearch", "Set", "CostFinalize", "InstallInitialize", change, "Late", "InstallFinalize"],
+                    &["", "FOUND AND NOT PROP", "", "", "", "", ""],
+                    &["#50", "#51", "#1000", "#1500", "#4000", "#4100", "#6600"],
+                ]),
+            ])
+        };
+        let options = Default::default();
+        // Nothing has to run before the files, so nobody needs to know FOUND.
+        let db = sample("InstallFiles", "#1");
+        assert_eq!(before_files(&db, &options, &[], |_| Some(true)), Some((vec![], vec![])));
+        // One whose result does not matter can wait as well.
+        let free = sample("InstallValidate", "#65");
+        assert_eq!(before_files(&free, &options, &[], |_| Some(true)), Some((vec![], vec![])));
+        // The action runs before any change here and "Set" may matter to it.
+        assert!(before_files(&sample("InstallValidate", "#1"), &options, &[], |_| Some(true)).is_none());
     }
 
     #[test]
