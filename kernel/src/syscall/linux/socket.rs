@@ -33,6 +33,7 @@ const SOCK_TYPE_MASK: u64 = 0xF;
 const SOCK_STREAM: u64 = 1;
 const SOCK_SEQPACKET: u64 = 5;
 const SOCK_DGRAM: u64 = 2;
+const SOCK_RAW: u64 = 3;
 const SOCK_NONBLOCK: u64 = 0x800;
 const SOCK_CLOEXEC: u64 = 0x80000;
 
@@ -282,6 +283,11 @@ pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
         Some(id) => id,
         None => return linux_err(ENOMEM),
     };
+    if kind == LinuxSocketKind::Route {
+        let mut route = route::Route::default();
+        route.raw = sock_type == SOCK_RAW;
+        socket_set_state(socket_id, LinuxSocketState::Route(route));
+    }
 
     publish_socket(socket_id, type_)
 }
@@ -1549,10 +1555,18 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             return linux_err(92); // ENOPROTOOPT
         }
         socket.errors.enabled as u32
-    } else if level == SOL_SOCKET && optname == SO_TYPE
-        && matches!(socket.kind, LinuxSocketKind::UnixStream | LinuxSocketKind::UnixSeqpacket)
-    {
-        if socket.kind == LinuxSocketKind::UnixSeqpacket { SOCK_SEQPACKET as u32 } else { SOCK_STREAM as u32 }
+    } else if level == SOL_SOCKET && optname == SO_TYPE {
+        // Python refuses TLS on anything that is not a stream.
+        (match socket.kind {
+            LinuxSocketKind::UnixStream | LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream => SOCK_STREAM,
+            LinuxSocketKind::InetDatagram | LinuxSocketKind::Inet6Datagram => SOCK_DGRAM,
+            LinuxSocketKind::UnixSeqpacket => SOCK_SEQPACKET,
+            LinuxSocketKind::Route => match socket.state {
+                LinuxSocketState::Route(route::Route { raw: true, .. }) => SOCK_RAW,
+                _ => SOCK_DGRAM,
+            },
+            LinuxSocketKind::Empty => return linux_err(EBADF),
+        }) as u32
     } else if level == SOL_SOCKET && optname == SO_PASSCRED {
         socket.passcred as u32
     } else if level == SOL_SOCKET && matches!(optname, SO_SNDBUF | SO_RCVBUF) {
