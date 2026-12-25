@@ -344,7 +344,10 @@ fn reconstruct_glyf_loca(
         return Some(GlyfReconstruction { glyf, loca, x_mins: vec![0; num_glyphs as usize] });
     }
 
-    let version = read_u32_be(transformed, 0);
+    // Two reserved bytes come before the option flags. Their only flag says
+    // that a bitmap of glyphs with overlapping contours follows the streams.
+    // It is a hint for rasterizers that need one, which ours does not.
+    let version = read_u16_be(transformed, 0);
     let transformed_num_glyphs = read_u16_be(transformed, 4) as u32;
     let index_format = read_u16_be(transformed, 6);
     if version != 0 || transformed_num_glyphs != num_glyphs {
@@ -957,4 +960,21 @@ mod tests {
             &[2], &mut 0, &[0x2d], &mut 0,
         ).is_none());
     }
+}
+
+#[test]
+fn a_hint_about_overlaps_does_not_spoil_the_glyphs() {
+    // One glyph without contours, once with and once without the bitmap.
+    let mut table = vec![0u8; 36];
+    table[5] = 1;
+    table[11] = 2;
+    table[31] = 4;
+    table.extend([0; 6]);
+    let plain = reconstruct_glyf_loca(&table, 1, 0).unwrap();
+    table[3] = 1;
+    table.push(0x80);
+    let hinted = reconstruct_glyf_loca(&table, 1, 0).unwrap();
+    assert_eq!((plain.glyf, plain.loca), (hinted.glyf, hinted.loca));
+    table[1] = 1;
+    assert!(reconstruct_glyf_loca(&table, 1, 0).is_none());
 }

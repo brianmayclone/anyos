@@ -331,6 +331,11 @@ its own. The file is kept once. `unload` of any of them removes all. `None`
 means that the font has one weight only, or that the system library is older.
 Other axes stay at their default.
 
+`libfont_client::join(font_id, other) -> bool` (export `font_join`) completes a
+font with a further file of the same typeface. Characters that `font_id` lacks
+come from `other` before any system font. `false` means that one of the fonts is
+unknown or that the system library is older.
+
 `libfont_client::measure_fine(font_id, size, text) -> (i32, u32)` (export
 `font_measure_fine`) gives the width in 1/256 of a pixel. Add these up and round
 once when words of a line are measured one by one.

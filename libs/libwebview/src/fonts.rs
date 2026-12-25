@@ -32,6 +32,37 @@ pub(crate) fn family_name(entry: &str) -> &str {
     entry.trim().trim_matches(['\'', '"']).trim()
 }
 
+/// The typeface that a file with a part of its characters belongs to.
+pub(crate) fn part_of(family: &str) -> Option<&str> {
+    family.split_once('\0').map(|(name, _)| name)
+}
+
+/// Characters of a text style, those below 128 as bits.
+#[derive(Default)]
+struct Letters {
+    ascii: u128,
+    others: alloc::collections::BTreeSet<char>,
+}
+
+impl Letters {
+    fn add(&mut self, text: &str) {
+        for c in text.chars() {
+            if c.is_ascii() {
+                self.ascii |= 1 << c as u32;
+            } else {
+                self.others.insert(c);
+            }
+        }
+    }
+
+    fn any(&self, ranges: &[(u32, u32)]) -> bool {
+        ranges.iter().any(|&(low, high)| {
+            low < 128 && (low..=high.min(127)).any(|c| self.ascii >> c & 1 == 1)
+                || self.others.iter().any(|&c| (low..=high).contains(&(c as u32)))
+        })
+    }
+}
+
 impl WebView {
     /// The usable rules, one for each face. Of several the last one counts
     /// (section 11.4).
@@ -74,7 +105,8 @@ impl WebView {
             } else {
                 State::Unloaded
             };
-            ((rule.family, face.1, face.2), state, own)
+            let family = part_of(&rule.family).map(String::from).unwrap_or(rule.family);
+            ((family, face.1, face.2), state, own)
         }).collect();
         self.js_runtime.publish_fonts(faces);
     }
@@ -139,10 +171,61 @@ impl WebView {
                 break;
             }
         }
+        if rules.iter().any(|rule| part_of(&rule.family).is_some()) {
+            self.want_parts(&rules, &styles, &mut wanted);
+        }
         if !wanted.is_empty() {
             self.publish_fonts();
         }
         wanted
+    }
+
+    /// Further files of the typefaces, for the characters in the text.
+    fn want_parts(&mut self, rules: &[FontFaceRule], styles: &[ComputedStyle], wanted: &mut Vec<FontFaceRule>) {
+        let mut texts: Vec<(String, u32, bool, Letters)> = Vec::new();
+        self.each_text(styles, &mut |style, text| {
+            let Some(families) = style.font_family.as_ref() else { return };
+            let (weight, italic) = (u32::from(style.font_weight.0), matches!(style.font_style, crate::style::FontStyleVal::Italic));
+            let known = texts.iter().position(|(f, w, i, _)| **f == **families && *w == weight && *i == italic);
+            let at = known.unwrap_or_else(|| {
+                texts.push((String::from(&**families), weight, italic, Letters::default()));
+                texts.len() - 1
+            });
+            texts[at].3.add(text);
+        });
+        for (families, weight, italic, letters) in &texts {
+            for family in families.split(',').map(family_name) {
+                let parts: Vec<_> = rules.iter().enumerate()
+                    .filter(|(_, rule)| part_of(&rule.family).is_some_and(|name| name.eq_ignore_ascii_case(family)))
+                    .map(|(at, rule)| (String::from(family), rule.weight, rule.italic, at as u32)).collect();
+                let Some(best) = crate::choose_web_font(&parts, family, *weight, *italic) else { continue };
+                let (near, slant) = (rules[best as usize].weight, rules[best as usize].italic);
+                for (_, weight, italic, at) in &parts {
+                    let rule = &rules[*at as usize];
+                    let face = key(rule);
+                    if (*weight, *italic) == (near, slant) && letters.any(&rule.ranges) && !self.fonts.asked.contains(&face) {
+                        self.fonts.asked.push(face);
+                        wanted.push(rule.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Let the files of a typeface complete each other.
+    pub(crate) fn join_parts(&self, family: &str) {
+        let name = part_of(family).unwrap_or(family);
+        let mut parts: Vec<&str> = self.web_fonts.iter().map(|entry| entry.0.as_str())
+            .filter(|entry| part_of(entry) == Some(name)).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        for (_, weight, italic, id) in self.web_fonts.iter().filter(|entry| entry.0 == name) {
+            for part in &parts {
+                if let Some(other) = crate::choose_web_font(&self.web_fonts, part, *weight, *italic) {
+                    libfont_client::join(*id, other);
+                }
+            }
+        }
     }
 
     /// The file of a face was missing or unusable, so the next one counts.
@@ -161,7 +244,7 @@ impl WebView {
         let Some((low, high)) = range.filter(|(low, high)| low < high) else { return cuts };
         let mut weights: Vec<u32> = (1..10).map(|step| step * 100).collect();
         weights.extend(self.styles_of_text(&self.resolved_styles_cache).into_iter()
-            .filter(|(families, _, _)| families.split(',').any(|entry| family_name(entry).eq_ignore_ascii_case(family)))
+            .filter(|(families, _, _)| families.split(',').any(|entry| family_name(entry).eq_ignore_ascii_case(part_of(family).unwrap_or(family))))
             .map(|(_, weight, _)| weight));
         for weight in weights {
             if (low..=high).contains(&weight) && !cuts.iter().any(|cut| cut.0 == weight) {
@@ -174,8 +257,7 @@ impl WebView {
     /// Every combination of families, weight and slant that shows text.
     fn styles_of_text(&self, styles: &[ComputedStyle]) -> Vec<(String, u32, bool)> {
         let mut found: Vec<(String, u32, bool)> = Vec::new();
-        let Some(dom) = self.dom_val.as_ref() else { return found };
-        let mut note = |style: &ComputedStyle| {
+        self.each_text(styles, &mut |style, _| {
             let Some(family) = style.font_family.as_ref() else { return };
             let family: &str = family;
             let weight = u32::from(style.font_weight.0);
@@ -183,7 +265,13 @@ impl WebView {
             if !found.iter().any(|(f, w, i)| f == family && *w == weight && *i == italic) {
                 found.push((String::from(family), weight, italic));
             }
-        };
+        });
+        found
+    }
+
+    /// The visible texts of the page with their styles.
+    fn each_text(&self, styles: &[ComputedStyle], note: &mut dyn FnMut(&ComputedStyle, &str)) {
+        let Some(dom) = self.dom_val.as_ref() else { return };
         let mut open: Vec<usize> = (0..dom.nodes.len()).filter(|&id| dom.nodes[id].parent.is_none()).collect();
         open.reverse();
         while let Some(id) = open.pop() {
@@ -193,7 +281,7 @@ impl WebView {
                 NodeType::Text(text) => {
                     let parent = dom.nodes[id].parent.and_then(|id| styles.get(id));
                     if let Some(parent) = parent.filter(|_| !text.trim().is_empty()) {
-                        note(parent);
+                        note(parent, text);
                     }
                     continue;
                 }
@@ -202,18 +290,17 @@ impl WebView {
                         continue;
                     }
                     if matches!(tag, Tag::Input | Tag::Textarea | Tag::Select) {
-                        note(style);
+                        note(style, dom.attr(id, "value").or_else(|| dom.attr(id, "placeholder")).unwrap_or(""));
                     }
                 }
             }
             for generated in [&self.resolved_pseudo_styles.before, &self.resolved_pseudo_styles.after] {
                 if let Some(style) = generated.get(id).and_then(|style| style.as_deref()) {
-                    note(style);
+                    note(style, style.generated.content.as_deref().unwrap_or(""));
                 }
             }
             open.extend(dom.nodes[id].children.iter().rev());
         }
-        found
     }
 }
 
@@ -271,6 +358,22 @@ mod tests {
         }
         page.font_failed("B", 400, false);
         assert!(files(&mut page).is_empty());
+    }
+
+    #[test]
+    fn a_typeface_in_several_files_gets_those_its_text_needs() {
+        let mut page = page("<style>@font-face{font-family:S;src:url(latin);unicode-range:U+41-5A,U+61-7A}
+            @font-face{font-family:S;src:url(signs);unicode-range:U+20-40}
+            @font-face{font-family:S;src:url(greek);unicode-range:U+370-3FF}</style><p style=font-family:S>Text</p>");
+        assert_eq!(files(&mut page), ["latin"]);
+        for (text, expected) in [("Text 1", "signs"), ("Ωmega 2", "greek"), ("α", "")] {
+            page.set_html_no_js(&alloc::format!("<style>@font-face{{font-family:S;src:url(latin);unicode-range:U+41-5A,U+61-7A}}
+                @font-face{{font-family:S;src:url(signs);unicode-range:U+20-40}}
+                @font-face{{font-family:S;src:url(greek);unicode-range:U+370-3FF}}</style><p style=font-family:S>{text}</p>"));
+            let mut wanted = files(&mut page);
+            wanted.retain(|file| file != "latin" && (text != "Ωmega 2" || file != "signs"));
+            assert_eq!(wanted.join(" "), expected, "{text}");
+        }
     }
 
     fn logged(page: &mut WebView) -> String {

@@ -179,6 +179,8 @@ pub struct FontManager {
     glyph_hash: [u16; GLYPH_HASH_SIZE],
     access_counter: u32,
     smoothing_override: Option<u32>,
+    /// Fonts and those that complete them, see `font_join`.
+    joined: Vec<(u16, u16)>,
 }
 
 /// Compute hash table index from glyph cache key.
@@ -197,6 +199,7 @@ impl FontManager {
             glyph_hash: [GLYPH_HASH_EMPTY; GLYPH_HASH_SIZE],
             access_counter: 0,
             smoothing_override: None,
+            joined: Vec::new(),
         }
     }
 
@@ -284,6 +287,14 @@ impl FontManager {
     // Keep measurement and painting on the same face and outline. Prefer
     // real glyphs, then use a text square for an unavailable empty checkbox.
     fn missing_glyph(&mut self, primary: u16, ch: char) -> (u16, u16) {
+        // The other files of the same typeface come first.
+        for at in 0..self.joined.len() {
+            let (font, other) = self.joined[at];
+            if font != primary { continue; }
+            if let Some(gid) = self.get_font_mut(other).map(|font| font.char_to_glyph_cached(ch as u32)).filter(|&gid| gid != 0) {
+                return (gid, other);
+            }
+        }
         // Symbols such as arrows and hearts are text unless asked otherwise.
         if !is_emoji_by_default(ch) {
             for id in [SYSTEM_FONT_ID, SYSTEM_FONT_MONO] {
@@ -385,6 +396,7 @@ impl FontManager {
     }
 
     fn remove_font(&mut self, font_id: u16) {
+        self.joined.retain(|&(font, other)| font != font_id && other != font_id);
         if let Some(slot) = self.fonts.get_mut(font_id as usize) {
             *slot = FontSlot::Failed;
         }
@@ -861,6 +873,17 @@ pub fn unload_font(font_id: u16) {
 /// See `font_weight`.
 pub fn weight(font_id: u16, weight: u16) -> Option<u16> {
     ManagerLock::acquire().manager().add_weight(font_id, weight)
+}
+
+/// See `font_join`.
+pub fn join(font_id: u16, other: u16) -> bool {
+    let mut guard = ManagerLock::acquire();
+    let manager = guard.manager();
+    let known = font_id != other && manager.get_font(font_id).is_some() && manager.get_font(other).is_some();
+    if known && !manager.joined.contains(&(font_id, other)) {
+        manager.joined.push((font_id, other));
+    }
+    known
 }
 
 /// Set subpixel (LCD) rendering mode.

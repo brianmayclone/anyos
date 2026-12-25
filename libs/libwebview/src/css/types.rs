@@ -49,8 +49,8 @@ pub struct FontFaceRule {
     pub(crate) weights: (u32, u32),
     pub italic: bool,
     pub display: FontDisplay,
-    /// `unicode-range` leaves out the basic Latin letters.
-    pub(crate) partial: bool,
+    /// The first and last characters of `unicode-range`, empty for all.
+    pub(crate) ranges: Vec<(u32, u32)>,
 }
 
 #[derive(Clone)]

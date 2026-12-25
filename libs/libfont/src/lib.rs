@@ -224,3 +224,11 @@ pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
     let (Ok(id), Ok(weight)) = (u16::try_from(font_id), u16::try_from(weight)) else { return u32::MAX };
     font_manager::weight(id, weight).map_or(u32::MAX, u32::from)
 }
+
+/// Characters that a font lacks come from `other`, a further file of the same
+/// typeface, before any system font. Returns 0 if one of them is unknown.
+#[no_mangle]
+pub extern "C" fn font_join(font_id: u32, other: u32) -> u32 {
+    let (Ok(id), Ok(other)) = (u16::try_from(font_id), u16::try_from(other)) else { return 0 };
+    font_manager::join(id, other) as u32
+}

@@ -249,7 +249,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
     let mut weights = (400, 400);
     let mut italic = false;
     let mut display = FontDisplay::Auto;
-    let mut partial = false;
+    let mut ranges = Vec::new();
 
     for decl in parse_declaration_list_ast(block) {
         match decl.name.to_ascii_lowercase().as_str() {
@@ -279,7 +279,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
                 weights = (low, high);
             }
             "font-style" => italic = decl.value.raw.trim_start().starts_with(['i', 'o']),
-            "unicode-range" => partial = !covers_latin(&decl.value.raw),
+            "unicode-range" => ranges = unicode_ranges(&decl.value.raw),
             "font-display" => {
                 display = match decl.value.raw.trim() {
                     "block" => FontDisplay::Block,
@@ -303,28 +303,43 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
             weights,
             italic,
             display,
-            partial,
+            ranges,
         })
     }
 }
 
-/// Whether a `unicode-range` has the letter `a`.
-fn covers_latin(ranges: &str) -> bool {
-    ranges.split(',').any(|range| {
+fn unicode_ranges(list: &str) -> Vec<(u32, u32)> {
+    list.split(',').filter_map(|range| {
         let range = range.trim().to_ascii_lowercase();
-        let Some(range) = range.strip_prefix("u+") else { return false };
+        let range = range.strip_prefix("u+")?;
         let (low, high) = range.split_once('-').unwrap_or((range, range));
         let number = |text: &str, wild| u32::from_str_radix(&text.trim().replace('?', wild), 16).ok();
-        number(low, "0").zip(number(high, "f")).is_some_and(|(low, high)| (low..=high).contains(&('a' as u32)))
-    })
+        number(low, "0").zip(number(high, "f")).filter(|(low, high)| low <= high)
+    }).collect()
 }
 
-/// Fonts come in files for one script each. One file per style is in use, so
-/// take the one with Latin letters, whatever the order.
-fn drop_partial_faces(faces: &mut Vec<FontFaceRule>) {
+/// Fonts come in files for one script each. The one with Latin letters, or
+/// else the last, stands for the face. The others get a name of their own,
+/// see `fonts::part_of`, and only help out with characters.
+fn name_partial_faces(faces: &mut [FontFaceRule]) {
     let key = |face: &FontFaceRule| (face.family.to_ascii_lowercase(), face.weight, face.italic);
-    let whole: Vec<_> = faces.iter().filter(|face| !face.partial).map(key).collect();
-    faces.retain(|face| !face.partial || !whole.contains(&key(face)));
+    let latin = |face: &FontFaceRule| face.ranges.is_empty() || face.ranges.iter().any(|(low, high)| (*low..=*high).contains(&('a' as u32)));
+    let mut main = alloc::collections::BTreeMap::new();
+    for (at, face) in faces.iter().enumerate() {
+        let best = main.entry(key(face)).or_insert(at);
+        if latin(face) || !latin(&faces[*best]) {
+            *best = at;
+        }
+    }
+    let parts: Vec<usize> = (0..faces.len()).filter(|&at| !faces[at].ranges.is_empty() && main[&key(&faces[at])] != at).collect();
+    for at in parts {
+        let (low, high) = faces[at].ranges[0];
+        // Two whole faces: the later one counts.
+        if latin(&faces[at]) {
+            continue;
+        }
+        faces[at].family.push_str(&alloc::format!("\0{low:x}-{high:x}"));
+    }
 }
 
 #[test]
@@ -347,7 +362,9 @@ fn latin_font_files_win_over_other_scripts() {
         face("U+E000-F8FF", "icons", "700"),
     ].concat());
     let files: Vec<_> = sheet.font_faces.iter().map(|face| (face.src_url.as_str(), face.weight)).collect();
-    assert_eq!(files, [("latin", 400), ("icons", 700)]);
+    assert_eq!(files, [("cyrillic", 400), ("latin", 400), ("icons", 700)]);
+    let names: Vec<_> = sheet.font_faces.iter().map(|face| face.family.as_str()).collect();
+    assert_eq!(names, ["X\x00460-52f", "X", "X"]);
 }
 
 #[test]

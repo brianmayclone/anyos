@@ -174,6 +174,7 @@ extern "C" {
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_weight(font_id: u32, weight: u32) -> u32;
+    fn font_join(font_id: u32, other: u32) -> u32;
     fn font_measure_fine(font_id: u32, size: u16, text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32);
     fn font_set_subpixel(enabled: u32);
     fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;
@@ -310,6 +311,19 @@ pub fn weight(font_id: u32, weight: u32) -> Option<u32> {
     #[cfg(feature = "host")]
     let id = unsafe { font_weight(font_id, weight) };
     (id != u32::MAX).then_some(id)
+}
+
+/// Take characters that a font lacks from `other`, a further file of the same
+/// typeface. False if a font is unknown, and with older system libraries.
+pub fn join(font_id: u32, other: u32) -> bool {
+    #[cfg(not(feature = "host"))]
+    {
+        let Some(raw) = dynlink::dl_sym(&lib()._handle, "font_join") else { return false };
+        let join: extern "C" fn(u32, u32) -> u32 = unsafe { core::mem::transmute(raw) };
+        join(font_id, other) != 0
+    }
+    #[cfg(feature = "host")]
+    unsafe { font_join(font_id, other) != 0 }
 }
 
 /// The export that came together with sizes in fractions of a pixel.

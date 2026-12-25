@@ -221,6 +221,12 @@ pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
 
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
+pub extern "C" fn font_join(_font_id: u32, _other: u32) -> u32 {
+    1
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
 pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
     (font_parts(size) + 32) / 64 * 4 / 5
 }
@@ -1075,6 +1081,7 @@ impl WebView {
             fonts.push((lower, weight, italic, font_id));
             bump_font_generation();
         }
+        self.join_parts(&family.to_ascii_lowercase());
     }
 
     /// Install a platform fallback for every document in this view. A page
