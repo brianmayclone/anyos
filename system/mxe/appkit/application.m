@@ -89,9 +89,10 @@ static void arrived(void) { if (!display_read()) { CFRunLoopStop(CFRunLoopGetMai
 @end
 @interface NSView (MXEKeys) - (BOOL)_wantsKeyDownForEvent:(NSEvent *)e; @end
 // A shortcut that no menu takes becomes one with Control, as terminals expect
-// it. Browsers look at the Command key themselves and say so. Going through
-// tabs is a shortcut with Control in all of them.
-static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; return [e keyCode] != 48 && [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
+// it. Browsers look at the Command key themselves and say so, programs with Qt
+// have shortcuts that are in no menu. Going through tabs is a shortcut with
+// Control in all of them.
+static BOOL takes_command(NSWindow *w, NSEvent *e) { id r = [w firstResponder]; if ([e keyCode] == 48) return NO; if ([NSStringFromClass([r class]) hasPrefix:@"QNSView"]) return YES; return [r respondsToSelector:@selector(_wantsKeyDownForEvent:)] && [r _wantsKeyDownForEvent:e]; }
 @implementation NSApplication
 static NSApplicationActivationPolicy first_policy; // from before there was an application
 void _MXESetActivationPolicy(NSApplicationActivationPolicy p) {
