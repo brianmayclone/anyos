@@ -8,6 +8,7 @@ mod assessment;
 #[cfg(not(target_os = "linux"))]
 mod debug;
 mod driver;
+mod e1000;
 pub mod dump;
 mod bootstrap;
 mod exit_reason;
@@ -97,12 +98,22 @@ pub struct VmInstance {
     platform_io: PlatformIoState,
     pci: PciBus,
     usb: Vec<uhci::Controller>,
+    networks: Vec<Network>,
     ide: IdeController,
     display: vga::GuestFramebuffer,
     apic: ApicState,
     msrs: MsrState,
     processors: Vec<smp::Processor>,
     firmware: firmware::Firmware,
+}
+
+/// A network card and where it is plugged in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Network {
+    slot: usize,
+    card: e1000::Card,
+    #[cfg(not(target_os = "linux"))]
+    cable: net::cable::Cable,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -407,10 +418,18 @@ fn start_with_plan(
     let mut pci = PciBus::default();
     let mut usb = alloc::vec![uhci::Controller::default()];
     if options.kernel.is_empty() {
-        usb.push(uhci::Controller::peripherals(options.nics[0], true)?);
+        usb.push(uhci::Controller::peripherals(0, true)?);
         // The third bus also exposes a hot-pluggable gamepad slot.
         pci.add_adapter();
-        usb.push(uhci::Controller::peripherals(options.nics[1], false)?);
+        usb.push(uhci::Controller::peripherals(0, false)?);
+    }
+    let mut networks = Vec::new();
+    if options.kernel.is_empty() {
+        for (slot, mode) in options.nics.into_iter().enumerate().filter(|(_, mode)| *mode != 0) {
+            let cable = net::cable::Cable::open(mode)?;
+            pci.add_network(slot);
+            networks.push(Network { slot, card: e1000::Card::new(cable.mac()), cable });
+        }
     }
     if !options.driver.is_empty() {
         pci.add_training();
@@ -474,6 +493,7 @@ fn start_with_plan(
         platform_io,
         pci,
         usb,
+        networks,
         ide,
         display: vga::GuestFramebuffer::default(),
         apic: ApicState::default(),
@@ -653,6 +673,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_apic_mmio_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if handle_network_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_training_exit(instance, vcpu, exit)? {
@@ -1034,6 +1057,73 @@ fn handle_training_exit(
     Ok(true)
 }
 
+/// Lets the network cards work and returns their interrupt lines.
+#[cfg(not(target_os = "linux"))]
+fn run_networks(instance: &mut VmInstance, now: u32) -> [Option<u8>; 2] {
+    let mut lines = [None; 2];
+    for network in &mut instance.networks {
+        let Some(slot) = instance.pci.network(network.slot) else { continue };
+        if slot.dma && instance.guest_memory_addr != 0 {
+            // The serial vCPU loop owns the stopped guest at this point.
+            let ram = unsafe {
+                core::slice::from_raw_parts_mut(
+                    instance.guest_memory_addr as *mut u8,
+                    instance.guest_memory_size,
+                )
+            };
+            let room = network.card.room();
+            for frame in network.cable.exchange(now, &mut network.card.outgoing, room) {
+                network.card.receive(frame);
+            }
+            network.card.tick(ram);
+        }
+        lines[network.slot] = slot.line.filter(|_| network.card.irq());
+    }
+    lines
+}
+
+#[cfg(not(target_os = "linux"))]
+fn handle_network_exit(
+    instance: &mut VmInstance,
+    vcpu: &libavm::AvmVcpu,
+    exit: &VmExitInfo,
+) -> Result<bool, VmError> {
+    for index in 0..instance.networks.len() {
+        let Some(slot) = instance.pci.network(instance.networks[index].slot) else { continue };
+        if exit.reason == exit_reason::EPT_VIOLATION {
+            let Some(base) = slot.memory else { continue };
+            if exit.guest_phys_addr.wrapping_sub(base) >= e1000::BYTES {
+                continue;
+            }
+            handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+                let card = &mut instance.networks[index].card;
+                let offset = access.guest_phys_addr - base;
+                if access.is_read != 0 {
+                    return Ok(Some(card.read(offset) >> ((offset & 3) * 8)));
+                }
+                card.write(offset, access.io_data as u32);
+                Ok(None)
+            })?;
+            return Ok(true);
+        }
+        let port = slot.ports.map(|base| exit.io_port.wrapping_sub(base));
+        if let Some(offset) = port.filter(|&offset| {
+            exit.reason == exit_reason::IO_INSTRUCTION && offset < 64
+        }) {
+            let card = &mut instance.networks[index].card;
+            if exit.is_read != 0 {
+                let value = card.io(offset, None) >> ((offset & 3) * 8);
+                write_io_read_value(vcpu, exit.access_size, value)?;
+            } else {
+                card.io(offset, Some(exit.io_data as u32));
+            }
+            advance_guest_rip(vcpu, exit.instruction_len)?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Lets the training device work and passes on its interrupt.
 #[cfg(not(target_os = "linux"))]
 fn run_training(instance: &mut VmInstance, now: u32) {
@@ -1068,6 +1158,7 @@ fn inject_pending_device_irqs(
     // priority. Linux may assign the two IDE channels to different CPUs.
     let now = anyos_std::sys::uptime_ms();
     run_training(instance, now);
+    let networks = run_networks(instance, now);
     let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
@@ -1093,7 +1184,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1], usb[2]]
+    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1]]
         .into_iter()
         .flatten()
     {

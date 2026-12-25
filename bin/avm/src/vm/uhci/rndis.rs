@@ -1,7 +1,7 @@
 //! Full-speed USB network adapter. Control messages and Ethernet frames are
 //! reassembled from UHCI transactions before delivery to the virtual gateway.
 use alloc::{collections::VecDeque, vec, vec::Vec};
-const MAC: [u8; 6] = [2, 0x41, 0x56, 0x4d, 0, 2];
+use crate::vm::net::GUEST_MAC as MAC;
 const CONFIG: &[u8] = &[
     9, 2, 75, 0, 2, 1, 0, 0x80, 50, 8, 11, 0, 2, 0xe0, 1, 3, 0, 9, 4, 0, 0, 1, 0xe0, 1, 3, 0, 5,
     0x24, 0, 0x10, 1, 5, 0x24, 1, 0, 1, 4, 0x24, 2, 0, 5, 0x24, 6, 0, 1, 7, 5, 0x81, 3, 8, 0, 8, 9,
@@ -25,7 +25,7 @@ fn value(b: &[u8], i: usize) -> Option<u32> {
 pub(in crate::vm) struct Adapter {
     pub addr: u8,
     #[cfg(not(target_os = "linux"))]
-    port: Option<alloc::rc::Rc<libavm::lan::Port>>,
+    cable: Option<crate::vm::net::cable::Cable>,
     configured: bool,
     pending: Option<(u8, u8)>,
     reply: Vec<u8>,
@@ -46,28 +46,22 @@ pub(in crate::vm) struct Adapter {
 impl Adapter {
     #[cfg(not(target_os = "linux"))]
     pub(super) fn open(mode: u8) -> Result<Self, crate::errors::VmError> {
-        let mut adapter = Self::default();
-        if mode != 1 {
-            let lan = mode
-                .checked_sub(1)
-                .ok_or(crate::errors::VmError::InvalidArgument("invalid LAN"))?;
-            adapter.port = Some(alloc::rc::Rc::new(libavm::lan::Port::open(lan).ok_or(
-                crate::errors::VmError::BackendUnavailable("cannot connect to virtual LAN"),
-            )?));
-        }
-        Ok(adapter)
+        Ok(Self {
+            cable: Some(crate::vm::net::cable::Cable::open(mode)?),
+            ..Self::default()
+        })
     }
     pub(super) fn reset(&mut self) {
         *self = Self {
             #[cfg(not(target_os = "linux"))]
-            port: self.port.take(),
+            cable: self.cable.take(),
             ..Default::default()
         }
     }
     fn mac(&self) -> [u8; 6] {
         #[cfg(not(target_os = "linux"))]
-        if let Some(port) = &self.port {
-            return port.mac();
+        if let Some(cable) = &self.cable {
+            return cable.mac();
         }
         MAC
     }
@@ -78,36 +72,12 @@ impl Adapter {
             return;
         }
         self.last = now;
-        let mut frames = core::mem::take(&mut self.outgoing);
-        if let Some(port) = self.port.clone() {
-            while let Some(frame) = frames.pop_front() {
-                if let Some(reply) = crate::vm::net::private(&frame, port.mac()) {
-                    self.receive(&reply);
-                } else {
-                    port.send(&frame);
-                }
+        let room = 32 - self.rx.len();
+        if let Some(cable) = &mut self.cable {
+            for frame in cable.exchange(now, &mut self.outgoing, room) {
+                self.receive(&frame);
             }
-            self.outgoing = frames;
-            let mut buf = [0u8; 1518];
-            for _ in 0..(32 - self.rx.len()).min(8) {
-                let n = port.receive(&mut buf);
-                if n == 0 {
-                    break;
-                }
-                self.receive(&buf[..n]);
-            }
-            return;
         }
-        frames.retain(|f| {
-            if let Some(reply) = crate::vm::net::local(f) {
-                self.receive(&reply);
-                false
-            } else {
-                true
-            }
-        });
-        crate::vm::net::host::exchange(&mut frames, |frame| self.receive(&frame));
-        self.outgoing = frames;
     }
 
     fn query(&self, oid: u32) -> Option<Vec<u8>> {

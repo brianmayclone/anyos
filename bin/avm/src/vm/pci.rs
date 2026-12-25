@@ -39,6 +39,7 @@ struct PciBar {
 }
 
 const TRAINING_SLOT: u8 = 6;
+const NETWORK_SLOTS: [u8; 2] = [5, 7];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct TrainingSlot {
@@ -46,6 +47,15 @@ pub(super) struct TrainingSlot {
     pub dma: bool,
     /// Address and data of its interrupt message.
     pub msi: Option<(u32, u32)>,
+}
+
+/// Where a network card answers now and what it may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NetworkSlot {
+    pub memory: Option<u64>,
+    pub ports: Option<u16>,
+    pub dma: bool,
+    pub line: Option<u8>,
 }
 
 impl Default for PciBus {
@@ -77,6 +87,28 @@ impl PciBus {
 
     pub(super) fn add_adapter(&mut self) {
         self.devices.push(PciDevice::piix_usb(2));
+    }
+
+    pub(super) fn add_network(&mut self, index: usize) {
+        self.devices.push(PciDevice::network(NETWORK_SLOTS[index]));
+    }
+
+    pub(super) fn network(&self, index: usize) -> Option<NetworkSlot> {
+        let slot = NETWORK_SLOTS[index];
+        let dev = self.find_device(0, slot, 0)?;
+        let place = |index: usize, enable: u8, mask: u32| {
+            let bar = &dev.bars[index];
+            let base = bar.value & mask;
+            (dev.config[4] & enable != 0 && base != 0 && !bar.probe).then_some(base)
+        };
+        let irq = self.find_device(0, 1, 0)?.config[0x60 + (slot as usize - 1) % 4];
+        let line = matches!(irq, 3..=7 | 9..=12 | 14..=15) && dev.config[5] & 4 == 0;
+        Some(NetworkSlot {
+            memory: place(0, 2, !15).map(u64::from),
+            ports: place(1, 1, 0xffc0).map(|port| port as u16),
+            dma: dev.config[4] & 4 != 0,
+            line: line.then_some(irq),
+        })
     }
 
     pub(super) fn add_training(&mut self) {
@@ -291,6 +323,24 @@ impl PciDevice {
             size_mask: 0xff00_0000,
             probe: false,
         };
+        dev
+    }
+
+    /// The card of `e1000.rs`: 128 KiB of registers, also through 64 ports.
+    fn network(slot: u8) -> Self {
+        let mut dev = Self::new(0, slot, 0);
+        dev.write_ro16(0, 0x8086);
+        dev.write_ro16(2, 0x100e);
+        dev.write_rw16(4, 0, 0x407);
+        dev.write_ro8(8, 2);
+        dev.write_ro8(0x0b, 2);
+        dev.write_ro16(0x2c, 0x8086);
+        dev.write_ro16(0x2e, 0x001e);
+        dev.write_rw16(0x3c, 0x0100, 0xff);
+        dev.write_rw32(0x10, 0, 0xfffe_0000);
+        dev.bars[0] = PciBar { offset: 0x10, value: 0, size_mask: 0xfffe_0000, probe: false };
+        dev.write_rw32(0x14, 1, 0xffff_ffc0);
+        dev.bars[1] = PciBar { offset: 0x14, value: 1, size_mask: 0xffff_ffc1, probe: false };
         dev
     }
 
@@ -538,6 +588,26 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_DATA_START, 0xfe00_0000);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0xfe00_0000);
+    }
+
+    #[test]
+    fn a_network_card_answers_where_the_guest_puts_it() {
+        let mut bus = PciBus::default();
+        assert_eq!(bus.network(0), None);
+        bus.add_network(0);
+        let mut write = |reg: u32, value| {
+            outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_2800 | reg);
+            outl(&mut bus, PCI_CONFIG_DATA_START, value);
+            bus.network(0).unwrap()
+        };
+        let slot = write(0x10, 0xe012_3456);
+        assert_eq!((slot.memory, slot.ports, slot.dma, slot.line), (None, None, false, Some(10)));
+        write(0x14, 0xc07f);
+        let slot = write(4, 7);
+        assert_eq!((slot.memory, slot.ports, slot.dma), (Some(0xe012_0000), Some(0xc040), true));
+        assert_eq!(write(4, 0x407).line, None);
+        assert_eq!(write(0x10, u32::MAX).memory, None);
+        assert_eq!(bus.network(1), None);
     }
 
     #[test]

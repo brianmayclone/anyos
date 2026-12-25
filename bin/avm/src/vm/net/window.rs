@@ -1,10 +1,10 @@
 //! A bounded sliding window on the virtual link. The host TCP stack handles
-//! congestion control on the external network. The USB link needs enough data
-//! in flight to avoid waiting for the guest's delayed ACK on every packet.
+//! congestion control on the external network. Enough data has to be in flight
+//! to avoid waiting for the guest's delayed ACK on every packet.
 use super::{tcp, Flow};
 use alloc::{collections::VecDeque, vec::Vec};
 
-const LIMIT: usize = 12;
+const LIMIT: usize = 44;
 const RETRY_MS: u32 = 500;
 
 struct Segment {

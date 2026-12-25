@@ -5,6 +5,8 @@ type Ip = [u8; 4];
 const GATEWAY: Ip = [10, 31, 0, 1];
 const CLIENT: Ip = [10, 31, 0, 2];
 const MAC: [u8; 6] = [2, 0x41, 0x56, 0x4d, 0, 1];
+/// The card of a guest that leads out.
+pub(super) const GUEST_MAC: [u8; 6] = [2, 0x41, 0x56, 0x4d, 0, 2];
 const BROADCAST: Ip = [255; 4];
 
 fn short(b: &[u8]) -> u16 {
@@ -246,12 +248,14 @@ fn tcp(f: Flow, seq: u32, ack: u32, flags: u8, data: &[u8]) -> Vec<u8> {
     }
     b[12] = (b.len() as u8 / 4) << 4;
     b[13] = flags;
-    b[14..16].copy_from_slice(&16384u16.to_be_bytes());
+    b[14..16].copy_from_slice(&65535u16.to_be_bytes());
     b.extend_from_slice(data);
     ip_packet(&f.mac, f.ip, CLIENT, 6, &b)
 }
 #[cfg(not(target_os = "linux"))]
 pub(crate) mod host;
+#[cfg(not(target_os = "linux"))]
+pub(super) mod cable;
 mod window;
 
 #[cfg(test)]

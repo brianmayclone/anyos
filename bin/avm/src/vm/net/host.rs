@@ -32,6 +32,8 @@ static BOX: Mailbox = Mailbox {
     busy: AtomicBool::new(false),
     queues: UnsafeCell::new((VecDeque::new(), VecDeque::new())),
 };
+/// Segments that one connection may add in one round.
+const BURST: usize = 32;
 static ON: AtomicBool = AtomicBool::new(false);
 pub struct Worker(process::Thread);
 impl Worker {
@@ -56,17 +58,20 @@ impl Worker {
         });
     }
 }
-pub(in crate::vm) fn exchange(send: &mut Frames, mut receive: impl FnMut(Vec<u8>)) {
+/// Frames that wait in one direction.
+const QUEUE: usize = 128;
+
+pub(in crate::vm) fn exchange(send: &mut Frames, room: usize, mut receive: impl FnMut(Vec<u8>)) {
     if !ON.load(Ordering::Acquire) {
         send.clear();
         return;
     }
     BOX.visit(|tx, rx| {
-        while tx.len() < 32 {
+        while tx.len() < QUEUE {
             let Some(frame) = send.pop_front() else { break };
             tx.push_back(frame);
         }
-        while let Some(frame) = rx.pop_front() {
+        for frame in rx.drain(..room.min(rx.len())) {
             receive(frame)
         }
     })
@@ -142,13 +147,13 @@ fn run() {
     let mut streams: Vec<Stream> = Vec::new();
     let mut tx = Frames::new();
     let mut rx = Frames::new();
-    let mut buffer = vec![0u8; 8 * 1460];
+    let mut buffer = vec![0u8; BURST * 1460];
     while ON.load(Ordering::Acquire) {
         BOX.visit(|send, recv| {
             if tx.is_empty() {
                 core::mem::swap(&mut tx, send)
             }
-            while recv.len() < 32 {
+            while recv.len() < QUEUE {
                 if let Some(b) = rx.pop_front() {
                     recv.push_back(b)
                 } else {
@@ -159,7 +164,7 @@ fn run() {
         let now = sys::uptime_ms();
         ports.retain(|p| now.wrapping_sub(p.last) < 30000);
         streams.retain(|p| now.wrapping_sub(p.last) < 120000 && !p.dead);
-        while rx.len() < 30 && ON.load(Ordering::Relaxed) {
+        while rx.len() < QUEUE - 2 && ON.load(Ordering::Relaxed) {
             let Some(frame) = tx.pop_front() else { break };
             let Some((flow, proto, p)) = outbound(&frame) else {
                 continue;
@@ -185,13 +190,13 @@ fn run() {
             }
         }
         for port in &mut ports {
-            if rx.len() >= 32 {
+            if rx.len() >= QUEUE {
                 break;
             }
             port.poll(&mut rx)
         }
         for s in &mut streams {
-            if rx.len() >= 32 {
+            if rx.len() >= QUEUE {
                 break;
             }
             s.poll(&mut rx, now, &mut buffer)
@@ -336,7 +341,7 @@ impl Stream {
         let budget = self
             .tx
             .budget(self.mss)
-            .min((32 - rx.len()).min(8) * self.mss)
+            .min((QUEUE - rx.len()).min(BURST) * self.mss)
             .min(buffer.len());
         if budget == 0 {
             return;
