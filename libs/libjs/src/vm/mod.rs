@@ -5010,7 +5010,21 @@ impl Vm {
         None
     }
 
+    /// Whether a list of the document that computes its entries has the one
+    /// with this index. None for everything else.
+    pub(crate) fn lists_index(&mut self, obj: &JsValue, key: &str) -> Option<bool> {
+        let JsValue::Object(list) = obj else { return None };
+        if !matches!(list.borrow().internal_tag.as_deref(), Some("StyleSheetList" | "CSSRuleList")) {
+            return None;
+        }
+        let index = try_parse_index(key)?;
+        Some((index as f64) < self.get_property_invoking_getter(obj, "length").to_number())
+    }
+
     pub fn has_property(&mut self, obj: &JsValue, key: &str) -> Option<bool> {
+        if let Some(listed) = self.lists_index(obj, key) {
+            return Some(listed);
+        }
         if let JsValue::Object(o) = obj {
             if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
                 return native_proxy::proxy_has(self, obj, key);

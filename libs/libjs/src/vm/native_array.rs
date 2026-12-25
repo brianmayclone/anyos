@@ -1344,6 +1344,9 @@ fn wrap_primitive_for_concat(vm: &Vm, value: &JsValue) -> JsValue {
 }
 
 fn has_concat_property(vm: &mut Vm, value: &JsValue, key: &str) -> Option<bool> {
+    if let Some(listed) = vm.lists_index(value, key) {
+        return Some(listed);
+    }
     match value {
         JsValue::Array(arr) => {
             if let Some(idx) = super::try_parse_index(key) {
