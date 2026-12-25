@@ -531,30 +531,28 @@ fn angle(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 {
 
 // ── Rect → polygon ───────────────────────────────────────────────────
 
-/// Convert a rounded rectangle to a flat polyline.
-pub fn rect_to_poly(x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
+/// Convert a rounded rectangle to a flat polyline in the picture. Every corner
+/// is a quarter of an ellipse, as smooth as the picture is large.
+pub fn rect_to_poly(x: f32, y: f32, w: f32, h: f32, rx: f32, ry: f32, xform: &Transform) -> Vec<(f32, f32)> {
     let rx = rx.min(w * 0.5);
     let ry = ry.min(h * 0.5);
-    if rx < 0.5 && ry < 0.5 {
-        return vec![
-            (x, y), (x+w, y), (x+w, y+h), (x, y+h), (x, y),
-        ];
+    if !(rx > 0.0 && ry > 0.0) {
+        return [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+            .map(|(x, y)| xform.apply(x, y)).to_vec();
     }
-    // Approximate rounded corners with bezier segments
-    let mut d = alloc::string::String::new();
-    use alloc::format;
-    d.push_str(&format!(
-        "M {},{} H {} Q {},{} {},{} V {} Q {},{} {},{} H {} Q {},{} {},{} V {} Q {},{} {},{} Z",
-        x+rx, y,
-        x+w-rx, x+w, y, x+w, y+ry,
-        y+h-ry, x+w, y+h, x+w-rx, y+h,
-        x+rx, x, y+h, x, y+h-ry,
-        y+ry, x, y, x+rx, y,
-    ));
-    let cmds = parse_path_d(&d);
-    let t = Transform::identity();
-    let polys = flatten(&cmds, &t, 1.0);
-    polys.into_iter().next().unwrap_or_default()
+    let quarter = core::f32::consts::FRAC_PI_2;
+    let steps = (arc_segment_count(quarter, rx, ry, device_scale(xform)) as usize).clamp(2, 64);
+    let mut points = Vec::with_capacity(4 * (steps + 1) + 1);
+    // Centres from the upper right corner on, clockwise.
+    let corners = [(x + w - rx, y + ry), (x + w - rx, y + h - ry), (x + rx, y + h - ry), (x + rx, y + ry)];
+    for (turn, (cx, cy)) in corners.into_iter().enumerate() {
+        for step in 0..=steps {
+            let angle = quarter * (turn as f32 - 1.0 + step as f32 / steps as f32);
+            points.push(xform.apply(cx + rx * libm_cos(angle), cy + ry * libm_sin(angle)));
+        }
+    }
+    points.push(points[0]);
+    points
 }
 
 /// Convert a circle to a flat polygon.
@@ -584,6 +582,22 @@ pub fn ellipse_to_poly(cx: f32, cy: f32, rx: f32, ry: f32, xform: &Transform, sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounded_corners_follow_an_ellipse_at_every_size() {
+        for (size, scale) in [(1.0, 200.0), (24.0, 5.0), (300.0, 1.0)] {
+            let (rx, ry) = (size * 0.25, size * 0.125);
+            let xform = Transform([scale, 0.0, 0.0, scale, 0.0, 0.0]);
+            let points = rect_to_poly(0.0, 0.0, size, size, rx, ry, &xform);
+            assert!(points.len() > 24 && points.first() == points.last(), "{}", points.len());
+            for &(x, y) in &points {
+                let (x, y) = (x / scale, y / scale);
+                let out = |v: f32, r: f32| ((r - v).max(v - (size - r)).max(0.0) / r).powi(2);
+                assert!(out(x, rx) + out(y, ry) <= 1.001, "{x} {y}");
+            }
+        }
+        assert_eq!(rect_to_poly(1.0, 1.0, 2.0, 2.0, 0.0, 1.0, &Transform::identity()).len(), 5);
+    }
 
     #[test]
     fn arc_flags_are_single_digits_even_without_separators() {

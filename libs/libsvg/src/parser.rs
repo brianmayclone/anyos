@@ -56,6 +56,8 @@ struct Parser {
     in_defs: usize,
     // Gradient being built
     pending_grad: Option<PendingGrad>,
+    // Gradients without stops of their own, and the gradient they refer to.
+    borrowed_stops: Vec<(String, String)>,
     // Simple CSS rules from <style> blocks: selector -> declarations.
     css_rules: Vec<CssRule>,
     in_style: bool,
@@ -115,6 +117,7 @@ impl Parser {
             viewport: (0.0, 0.0),
             in_defs: 0,
             pending_grad: None,
+            borrowed_stops: Vec::new(),
             css_rules: Vec::new(),
             in_style: false,
             style_text: String::new(),
@@ -454,17 +457,13 @@ impl Parser {
         if let Some(grad) = self.pending_grad.take() {
             match grad {
                 PendingGrad::Linear { id, x1, y1, x2, y2, units, xform, spread, stops, href } => {
-                    let stops = if stops.is_empty() {
-                        inherit_stops(&self.defs, href.as_deref())
-                    } else { stops };
+                    self.note_borrowed_stops(&id, &stops, href);
                     self.defs.insert(id, Def::LinearGradient(LinearGradient {
                         x1, y1, x2, y2, units, xform, spread, stops,
                     }));
                 }
                 PendingGrad::Radial { id, cx, cy, r, fx, fy, units, xform, spread, stops, href } => {
-                    let stops = if stops.is_empty() {
-                        inherit_stops(&self.defs, href.as_deref())
-                    } else { stops };
+                    self.note_borrowed_stops(&id, &stops, href);
                     self.defs.insert(id, Def::RadialGradient(RadialGradient {
                         cx, cy, r, fx, fy, units, xform, spread, stops,
                     }));
@@ -473,8 +472,36 @@ impl Parser {
         }
     }
 
+    fn note_borrowed_stops(&mut self, id: &str, stops: &[GradientStop], href: Option<String>) {
+        self.borrowed_stops.retain(|(borrower, _)| borrower != id);
+        if let Some(href) = href.filter(|_| stops.is_empty()) {
+            self.borrowed_stops.push((String::from(id), href));
+        }
+    }
+
+    /// A gradient may refer to one that comes later in the file, and that one
+    /// to a third.
+    fn resolve_borrowed_stops(&mut self) {
+        let mut open = core::mem::take(&mut self.borrowed_stops);
+        loop {
+            let before = open.len();
+            open.retain(|(id, href)| {
+                let stops = self.defs.get(href).map(|def| stops_of(def).clone()).unwrap_or_default();
+                if stops.is_empty() { return true; }
+                match self.defs.get_mut(id) {
+                    Some(Def::LinearGradient(g)) => g.stops = stops,
+                    Some(Def::RadialGradient(g)) => g.stops = stops,
+                    None => {}
+                }
+                false
+            });
+            if open.len() == before { return; }
+        }
+    }
+
     fn finish(mut self) -> Option<SvgDoc> {
         self.flush_pending_grad();
+        self.resolve_borrowed_stops();
         while let Some(frame) = self.stack.last() {
             if frame.outer.is_some() {
                 self.close_nested_svg();
@@ -606,8 +633,9 @@ impl Parser {
         let h = self.length(attrs, "height").filter(|&v| v > 0.0)?;
         let x  = self.length(attrs, "x").unwrap_or(0.0);
         let y  = self.length(attrs, "y").unwrap_or(0.0);
-        let rx = self.length(attrs, "rx").unwrap_or(0.0);
-        let ry = self.length(attrs, "ry").unwrap_or(rx);
+        // One radius alone counts for both directions.
+        let (rx, ry) = (self.length(attrs, "rx"), self.length(attrs, "ry"));
+        let (rx, ry) = (rx.or(ry).unwrap_or(0.0), ry.or(rx).unwrap_or(0.0));
         Some(Element::Rect {
             x, y, w, h, rx, ry,
             style: self.resolve_style("rect", attrs),
@@ -1169,9 +1197,9 @@ fn parse_stop_color(attrs: &[Attr]) -> u32 {
     (alpha << 24) | (color & 0x00FFFFFF)
 }
 
-fn inherit_stops(defs: &BTreeMap<String, Def>, href: Option<&str>) -> Vec<GradientStop> {
-    href.and_then(|id| defs.get(id)).map(|def| match def {
-        Def::LinearGradient(g) => g.stops.clone(),
-        Def::RadialGradient(g) => g.stops.clone(),
-    }).unwrap_or_default()
+fn stops_of(def: &Def) -> &Vec<GradientStop> {
+    match def {
+        Def::LinearGradient(g) => &g.stops,
+        Def::RadialGradient(g) => &g.stops,
+    }
 }

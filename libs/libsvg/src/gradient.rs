@@ -3,110 +3,106 @@
 
 //! Gradient colour computation.
 //!
-//! Evaluates linear and radial gradients at a given (x,y) position,
-//! returning ARGB8888.
+//! A gradient is defined in its own coordinate system. `Shade` keeps the way
+//! back from a pixel to that system, so that scaled, turned and slanted
+//! gradients all come out right. Colours are ARGB8888.
 
 use crate::types::{
-    LinearGradient, RadialGradient, GradientUnits, Spread, GradientStop,
+    Def, GradientUnits, Spread, GradientStop, Transform,
     libm_sqrt, libm_floor, clamp01,
 };
 
-/// Bounds of a shape (in pixel space) — needed for objectBoundingBox gradients.
+/// Bounds of a shape in its own coordinate system.
 #[derive(Clone, Copy)]
 pub struct Bounds {
     pub x: f32, pub y: f32,
     pub w: f32, pub h: f32,
 }
 
-// ── Linear gradient ──────────────────────────────────────────────────
-
-/// Evaluate a linear gradient at pixel position `(px, py)`.
-pub fn eval_linear(grad: &LinearGradient, px: f32, py: f32, bounds: Bounds) -> u32 {
-    let (x1, y1, x2, y2) = if grad.units == GradientUnits::ObjectBoundingBox {
-        (
-            bounds.x + grad.x1 * bounds.w,
-            bounds.y + grad.y1 * bounds.h,
-            bounds.x + grad.x2 * bounds.w,
-            bounds.y + grad.y2 * bounds.h,
-        )
-    } else {
-        let (gx1, gy1) = grad.xform.apply(grad.x1, grad.y1);
-        let (gx2, gy2) = grad.xform.apply(grad.x2, grad.y2);
-        (gx1, gy1, gx2, gy2)
-    };
-
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let len2 = dx * dx + dy * dy;
-    let t = if len2 < 1e-10 {
-        0.0
-    } else {
-        ((px - x1) * dx + (py - y1) * dy) / len2
-    };
-
-    let t = apply_spread(t, grad.spread);
-    interpolate_stops(&grad.stops, t)
+/// A paint that is ready to give the colour of every pixel.
+pub enum Shade<'a> {
+    Solid(u32),
+    Gradient { stops: &'a [GradientStop], spread: Spread, to_gradient: Transform, line: Line },
 }
 
-// ── Radial gradient ──────────────────────────────────────────────────
+/// How a place in the gradient's coordinate system becomes an offset.
+pub enum Line {
+    /// Start, and the direction divided by its squared length.
+    Straight { x: f32, y: f32, dx: f32, dy: f32 },
+    /// Focal point, the way from there to the centre, and the radius.
+    Round { fx: f32, fy: f32, ex: f32, ey: f32, r: f32 },
+}
 
-/// Evaluate a radial gradient at pixel position `(px, py)`.
-pub fn eval_radial(grad: &RadialGradient, px: f32, py: f32, bounds: Bounds) -> u32 {
-    let (cx, cy, r, fx, fy) = if grad.units == GradientUnits::ObjectBoundingBox {
-        (
-            bounds.x + grad.cx * bounds.w,
-            bounds.y + grad.cy * bounds.h,
-            (grad.r * (bounds.w + bounds.h) * 0.5),
-            bounds.x + grad.fx * bounds.w,
-            bounds.y + grad.fy * bounds.h,
-        )
-    } else {
-        let (gcx, gcy) = grad.xform.apply(grad.cx, grad.cy);
-        let (gfx, gfy) = grad.xform.apply(grad.fx, grad.fy);
-        // scale r by the transform scale
-        let sx = libm_sqrt(grad.xform.0[0]*grad.xform.0[0] + grad.xform.0[1]*grad.xform.0[1]);
-        (gcx, gcy, grad.r * sx, gfx, gfy)
-    };
-
-    if r < 1e-6 {
-        return grad.stops.last().map(|s| s.1).unwrap_or(0);
+impl<'a> Shade<'a> {
+    /// `to_pixels` leads from the shape's coordinate system to the picture.
+    pub fn new(def: &'a Def, to_pixels: &Transform, shape: Bounds) -> Shade<'a> {
+        let (units, xform, spread, stops) = match def {
+            Def::LinearGradient(g) => (g.units, &g.xform, g.spread, &g.stops),
+            Def::RadialGradient(g) => (g.units, &g.xform, g.spread, &g.stops),
+        };
+        let last = match stops.as_slice() {
+            // Without stops nothing is painted.
+            [] => return Shade::Solid(0),
+            [only] => return Shade::Solid(only.1),
+            [.., last] => last.1,
+        };
+        let line = match def {
+            Def::LinearGradient(g) => {
+                let (dx, dy) = (g.x2 - g.x1, g.y2 - g.y1);
+                let len2 = dx * dx + dy * dy;
+                if !(len2 > 0.0) { return Shade::Solid(last); }
+                Line::Straight { x: g.x1, y: g.y1, dx: dx / len2, dy: dy / len2 }
+            }
+            Def::RadialGradient(g) => {
+                if !(g.r > 0.0) { return Shade::Solid(last); }
+                let (mut ex, mut ey) = (g.cx - g.fx, g.cy - g.fy);
+                // A focal point outside the circle moves to its edge.
+                let away = libm_sqrt(ex * ex + ey * ey);
+                if away > g.r * 0.999 {
+                    let shorter = g.r * 0.999 / away;
+                    ex *= shorter;
+                    ey *= shorter;
+                }
+                Line::Round { fx: g.cx - ex, fy: g.cy - ey, ex, ey, r: g.r }
+            }
+        };
+        let placed = if units == GradientUnits::ObjectBoundingBox {
+            to_pixels.concat(&Transform([shape.w, 0.0, 0.0, shape.h, shape.x, shape.y])).concat(xform)
+        } else {
+            to_pixels.concat(xform)
+        };
+        match placed.inverse() {
+            Some(to_gradient) => Shade::Gradient { stops, spread, to_gradient, line },
+            None => Shade::Solid(0),
+        }
     }
 
-    // Distance from focal point to pixel
-    let dx = px - fx;
-    let dy = py - fy;
-    let dfx = fx - cx;
-    let dfy = fy - cy;
-
-    // Solve: |P - F + t*(F - C)| = t*r  (SVG spec focal-point formula)
-    // Simplified when fx==cx, fy==cy: t = distance/r
-    let t = if (dfx * dfx + dfy * dfy) < 1e-6 {
-        libm_sqrt(dx * dx + dy * dy) / r
-    } else {
-        // General focal-point case
-        let a = (dx - dfx) * (dx - dfx) + (dy - dfy) * (dy - dfy)
-              - r * r * ((dfx * dfx + dfy * dfy) / (r * r));
-        let b2 = dx * (dx - dfx) + dy * (dy - dfy);
-        let disc = b2 * b2 - a * (dx * dx + dy * dy - r * r);
-        if disc < 0.0 { 1.0 }
-        else {
-            let sq = libm_sqrt(disc);
-            let t1 = (b2 + sq) / a;
-            let t2 = (b2 - sq) / a;
-            let t = if t1 > 0.0 { t1 } else { t2 };
-            if t < 0.0 { 0.0 } else { t }
-        }
-    };
-
-    let t = apply_spread(t, grad.spread);
-    interpolate_stops(&grad.stops, t)
+    /// The colour in the middle of a pixel.
+    pub fn color(&self, px: f32, py: f32) -> u32 {
+        let (stops, spread, to_gradient, line) = match self {
+            Shade::Solid(color) => return *color,
+            Shade::Gradient { stops, spread, to_gradient, line } => (stops, spread, to_gradient, line),
+        };
+        let (x, y) = to_gradient.apply(px, py);
+        let t = match *line {
+            Line::Straight { x: x1, y: y1, dx, dy } => (x - x1) * dx + (y - y1) * dy,
+            Line::Round { fx, fy, ex, ey, r } => {
+                // The circle through this place: |d - t e| = t r.
+                let (dx, dy) = (x - fx, y - fy);
+                let along = dx * ex + dy * ey;
+                let a = r * r - ex * ex - ey * ey;
+                (libm_sqrt(along * along + a * (dx * dx + dy * dy)) - along) / a
+            }
+        };
+        interpolate_stops(stops, apply_spread(t, *spread))
+    }
 }
 
 // ── Stop interpolation ───────────────────────────────────────────────
 
 /// Interpolate between gradient stops at parameter `t` ∈ [0, 1].
 pub fn interpolate_stops(stops: &[GradientStop], t: f32) -> u32 {
-    if stops.is_empty() { return 0xFF000000; }
+    if stops.is_empty() { return 0; }
     if stops.len() == 1 { return stops[0].1; }
 
     // Clamp to first/last stop

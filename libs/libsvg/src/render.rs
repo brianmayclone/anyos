@@ -14,7 +14,7 @@ use alloc::string::String;
 
 use crate::types::{self, *};
 use crate::path;
-use crate::gradient::{self, Bounds};
+use crate::gradient::{Bounds, Shade};
 
 // ── Public API ───────────────────────────────────────────────────────
 
@@ -92,24 +92,17 @@ impl<'a> RenderCtx<'a> {
                 let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
                 let polys = path::flatten(cmds, &xform, self.scale);
-                let bounds = poly_bounds(&polys);
-                self.fill_polys(&polys, style, bounds, effective_op);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.fill(&polys, style, &xform, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Rect { x, y, w, h, rx, ry, style, transform } => {
                 if !style.display { return; }
                 let xform = parent_xform.concat(transform);
                 let effective_op = style.opacity * parent_opacity;
-                let pts = path::rect_to_poly(*x, *y, *w, *h, *rx, *ry);
-                let scaled: Vec<(f32,f32)> = pts.iter().map(|(px,py)| {
-                    let (tx,ty) = xform.apply(*px, *py);
-                    (tx, ty)
-                }).collect();
-                let polys = vec![scaled];
-                let bounds = poly_bounds(&polys);
-                self.fill_polys(&polys, style, bounds, effective_op);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                let polys = vec![path::rect_to_poly(*x, *y, *w, *h, *rx, *ry, &xform)];
+                self.fill(&polys, style, &xform, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Circle { cx, cy, r, style, transform } => {
@@ -118,9 +111,8 @@ impl<'a> RenderCtx<'a> {
                 let effective_op = style.opacity * parent_opacity;
                 let pts = path::circle_to_poly(*cx, *cy, *r, &xform, self.scale);
                 let polys = vec![pts];
-                let bounds = poly_bounds(&polys);
-                self.fill_polys(&polys, style, bounds, effective_op);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.fill(&polys, style, &xform, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Ellipse { cx, cy, rx, ry, style, transform } => {
@@ -129,9 +121,8 @@ impl<'a> RenderCtx<'a> {
                 let effective_op = style.opacity * parent_opacity;
                 let pts = path::ellipse_to_poly(*cx, *cy, *rx, *ry, &xform, self.scale);
                 let polys = vec![pts];
-                let bounds = poly_bounds(&polys);
-                self.fill_polys(&polys, style, bounds, effective_op);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.fill(&polys, style, &xform, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Line { x1, y1, x2, y2, style, transform } => {
@@ -141,8 +132,7 @@ impl<'a> RenderCtx<'a> {
                 let (ax, ay) = xform.apply(*x1, *y1);
                 let (bx, by) = xform.apply(*x2, *y2);
                 let polys = vec![vec![(ax, ay), (bx, by)]];
-                let bounds = poly_bounds(&polys);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Polyline { pts, style, transform } => {
@@ -154,8 +144,7 @@ impl<'a> RenderCtx<'a> {
                     (tx, ty)
                 }).collect();
                 let polys = vec![scaled];
-                let bounds = poly_bounds(&polys);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
 
             Element::Polygon { pts, style, transform } => {
@@ -173,27 +162,25 @@ impl<'a> RenderCtx<'a> {
                     }
                 }
                 let polys = vec![scaled];
-                let bounds = poly_bounds(&polys);
-                self.fill_polys(&polys, style, bounds, effective_op);
-                self.stroke_polys(&polys, style, bounds, effective_op);
+                self.fill(&polys, style, &xform, effective_op);
+                self.stroke_polys(&polys, style, &xform, effective_op);
             }
         }
     }
 
     // ── Fill rasterization ───────────────────────────────────────────
 
-    /// Scanline-fill the given polylines using the style's fill paint.
-    fn fill_polys(
-        &mut self,
-        polys: &[Vec<(f32, f32)>],
-        style: &Style,
-        bounds: Bounds,
-        opacity: f32,
-    ) {
-        let total_alpha = clamp01(style.fill_opacity * opacity);
-        if total_alpha < 1.0 / 255.0 { return; }
-        if matches!(style.fill, Paint::None) { return; }
+    /// Fill the shape using the style's fill paint.
+    fn fill(&mut self, polys: &[Vec<(f32, f32)>], style: &Style, xform: &Transform, opacity: f32) {
+        let alpha = clamp01(style.fill_opacity * opacity);
+        if alpha < 1.0 / 255.0 || matches!(style.fill, Paint::None) { return; }
+        let shade = shade(self.defs, &style.fill, polys, xform);
+        self.fill_polys(polys, style.fill_rule, &shade, alpha);
+    }
 
+    /// Scanline-fill the given polylines.
+    fn fill_polys(&mut self, polys: &[Vec<(f32, f32)>], fill_rule: FillRule, shade: &Shade, alpha: f32) {
+        let bounds = poly_bounds(polys);
         let w = self.width as i32;
         let h = self.height as i32;
 
@@ -202,7 +189,6 @@ impl<'a> RenderCtx<'a> {
         let y_max = types::libm_ceil(bounds.y + bounds.h) as i32;
         let y_max = y_max.min(h - 1);
 
-        let fill_rule = style.fill_rule;
         const AA_SAMPLES: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
         const AA_WEIGHT: f32 = 1.0 / AA_SAMPLES.len() as f32;
 
@@ -269,7 +255,7 @@ impl<'a> RenderCtx<'a> {
                 }
             }
 
-            self.fill_coverage_row(y as u32, &coverage, style, bounds, total_alpha);
+            self.fill_coverage_row(y as u32, &coverage, shade, alpha);
         }
     }
 
@@ -277,8 +263,7 @@ impl<'a> RenderCtx<'a> {
         &mut self,
         y: u32,
         coverage: &[f32],
-        style: &Style,
-        bounds: Bounds,
+        shade: &Shade,
         alpha: f32,
     ) {
         let row_off = (y * self.width) as usize;
@@ -289,7 +274,7 @@ impl<'a> RenderCtx<'a> {
             }
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
-            let color = self.resolve_paint(&style.fill, px, py, bounds);
+            let color = shade.color(px, py);
             let color = apply_alpha(color, alpha * coverage);
             let idx = row_off + x;
             if idx < self.pixels.len() {
@@ -305,14 +290,18 @@ impl<'a> RenderCtx<'a> {
         &mut self,
         polys: &[Vec<(f32, f32)>],
         style: &Style,
-        _bounds: Bounds,
+        xform: &Transform,
         opacity: f32,
     ) {
+        // A line thinner than the sampling is drawn wider and paler.
+        const THINNEST: f32 = 0.5;
         let sw = style.stroke_width * self.scale;
-        if sw < 0.5 { return; }
-        let total_alpha = clamp01(style.stroke_opacity * opacity);
-        if total_alpha < 1.0 / 255.0 { return; }
+        let pale = (sw / THINNEST).min(1.0);
+        let sw = sw.max(THINNEST);
+        let total_alpha = clamp01(style.stroke_opacity * opacity) * pale;
+        if !(total_alpha >= 1.0 / 255.0) { return; }
         if matches!(style.stroke, Paint::None) { return; }
+        let shade = shade(self.defs, &style.stroke, polys, xform);
 
         for poly in polys {
             if poly.len() < 2 { continue; }
@@ -320,40 +309,30 @@ impl<'a> RenderCtx<'a> {
             let thick = stroke_expand(poly, sw * 0.5, style.stroke_linecap);
             if thick.len() < 3 { continue; }
 
-            let thick_polys = vec![thick];
-            let stroke_bounds = poly_bounds(&thick_polys);
-
-            // Fill the stroke polygon
-            let stroke_style = Style {
-                fill: style.stroke.clone(),
-                fill_opacity: total_alpha,
-                fill_rule: FillRule::NonZero,
-                stroke: Paint::None,
-                stroke_width: 0.0,
-                stroke_opacity: 1.0,
-                stroke_linecap: LineCap::Butt,
-                stroke_linejoin: LineJoin::Miter,
-                opacity: 1.0,
-                display: true,
-            };
-            self.fill_polys(&thick_polys, &stroke_style, stroke_bounds, 1.0);
+            self.fill_polys(&[thick], FillRule::NonZero, &shade, total_alpha);
         }
     }
+}
 
-    // ── Paint resolution ─────────────────────────────────────────────
+// ── Paint resolution ─────────────────────────────────────────────────
 
-    fn resolve_paint(&self, paint: &Paint, x: f32, y: f32, bounds: Bounds) -> u32 {
-        match paint {
-            Paint::None => 0,
-            Paint::Color(c) => *c,
-            Paint::Url(id) => {
-                match self.defs.get(id.as_str()) {
-                    Some(Def::LinearGradient(g)) => gradient::eval_linear(g, x, y, bounds),
-                    Some(Def::RadialGradient(g)) => gradient::eval_radial(g, x, y, bounds),
-                    None => 0xFF808080,
-                }
+/// `polys` is the shape itself, also for its stroke.
+fn shade<'d>(
+    defs: &'d BTreeMap<String, Def>, paint: &Paint, polys: &[Vec<(f32, f32)>], xform: &Transform,
+) -> Shade<'d> {
+    match paint {
+        Paint::None => Shade::Solid(0),
+        Paint::Color(color) => Shade::Solid(*color),
+        Paint::Url(id) => match (defs.get(id.as_str()), xform.inverse()) {
+            (Some(def), Some(back)) => {
+                let own: Vec<Vec<(f32, f32)>> = polys.iter()
+                    .map(|poly| poly.iter().map(|&(x, y)| back.apply(x, y)).collect())
+                    .collect();
+                Shade::new(def, xform, poly_bounds(&own))
             }
-        }
+            (Some(_), None) => Shade::Solid(0),
+            (None, _) => Shade::Solid(0xFF808080),
+        },
     }
 }
 
@@ -622,6 +601,81 @@ mod tests {
             <rect width='2' height='2'/>";
         assert_eq!(alpha(placed, &[(2, 2), (10, 10), (17, 17), (28, 28)]), [255, 0, 255, 255]);
         assert_eq!(alpha("<svg width='0'><rect width='9' height='9'/></svg>", &[(3, 3)]), [0]);
+    }
+
+    /// The red share of the pixels `at` of a gradient from black to red.
+    fn reds(shape: &str, gradient: &str, side: u32, at: &[(u32, u32)]) -> Vec<i32> {
+        let text = alloc::format!("<svg viewBox='0 0 10 10'><defs>{gradient}</defs>{shape}</svg>")
+            .replace("STOPS", "<stop stop-color='#000'/><stop offset='1' stop-color='#f00'/>");
+        let mut pixels = vec![0u32; (side * side) as usize];
+        render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, side, side, 0);
+        at.iter().map(|&(x, y)| (pixels[(y * side + x) as usize] >> 16 & 0xFF) as i32).collect()
+    }
+
+    fn near(found: Vec<i32>, expected: &[i32]) {
+        assert!(found.len() == expected.len() && found.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 6),
+            "{found:?} instead of {expected:?}");
+    }
+
+    #[test]
+    fn gradients_scale_and_turn_with_their_shape() {
+        let all = "<rect width='10' height='10' fill='url(#a)'/>";
+        let user = "gradientUnits='userSpaceOnUse'";
+        // The same share of the way at every size of the picture.
+        for side in [10, 40, 100] {
+            let q = side / 4;
+            let expected = [255 * q as i32 / side as i32, 255 * 3 * q as i32 / side as i32];
+            let half = 128 / side as i32;
+            near(reds(all, &alloc::format!("<linearGradient id='a' {user} x1='0' x2='10' y1='0' y2='0'>STOPS</linearGradient>"),
+                side, &[(q, 1), (3 * q, 1)]), &expected.map(|red| red + half));
+        }
+        // Moved shapes take their coordinate system along.
+        near(reds("<g transform='translate(5 0) scale(.5)'><rect width='10' height='10' fill='url(#a)'/></g>",
+            &alloc::format!("<linearGradient id='a' {user} x1='0' x2='10' y1='0' y2='0'>STOPS</linearGradient>"),
+            100, &[(50, 10), (75, 10), (99, 10)]), &[3, 130, 253]);
+        // Turned relative to the shape: from top to bottom.
+        near(reds(all, "<linearGradient id='a' gradientTransform='rotate(90)'>STOPS</linearGradient>",
+            100, &[(10, 25), (90, 25), (50, 75)]), &[65, 65, 193]);
+        // An ellipse in a wide shape reaches both edges at the same time.
+        near(reds("<rect width='10' height='5' fill='url(#a)'/>", "<radialGradient id='a'>STOPS</radialGradient>",
+            100, &[(50, 25), (99, 25), (50, 49), (75, 25)]), &[7, 252, 250, 130]);
+        // A flattened circle.
+        near(reds(all, &alloc::format!("<radialGradient id='a' {user} cx='0' cy='0' r='1' \
+            gradientTransform='matrix(10 0 0 5 0 0)'>STOPS</radialGradient>"),
+            100, &[(50, 0), (0, 25), (0, 75)]), &[129, 130, 255]);
+        // Seen from a focal point at the left.
+        near(reds(all, "<radialGradient id='a' fx='.25'>STOPS</radialGradient>",
+            100, &[(25, 50), (62, 50), (12, 50)]), &[2, 128, 128]);
+        // The stroke uses the box of the shape, without its own width.
+        near(reds("<path d='M2 5H8V6' stroke='url(#a)' stroke-width='2' fill='none'/>",
+            "<linearGradient id='a'>STOPS</linearGradient>", 100, &[(35, 50), (65, 50)]), &[66, 193]);
+    }
+
+    #[test]
+    fn thin_lines_stay_visible() {
+        let mut pixels = vec![0u32; 400];
+        let text = b"<svg viewBox='0 0 200 200'><path d='M0 105H200' stroke='red' stroke-width='2'/></svg>";
+        render(&parser::parse(text).unwrap(), &mut pixels, 20, 20, 0);
+        let alpha: u32 = (0..20).map(|y| pixels[y * 20 + 10] >> 24).sum();
+        assert!((40..=64).contains(&alpha), "{alpha}");
+    }
+
+    #[test]
+    fn a_gradient_takes_its_stops_from_one_that_comes_later() {
+        let red = "<stop stop-color='red'/><stop offset='1' stop-color='red'/>";
+        for (defs, expected) in [
+            (alloc::format!("<radialGradient id='a' href='#b'/><linearGradient id='b'>{red}</linearGradient>"), 0xFFFF0000),
+            (alloc::format!("<linearGradient id='b'>{red}</linearGradient><radialGradient id='a' xlink:href='#b'/>"), 0xFFFF0000),
+            (alloc::format!("<linearGradient id='a' href='#c'/><linearGradient id='c' href='#b'/>\
+                <linearGradient id='b'>{red}</linearGradient>"), 0xFFFF0000),
+        ] {
+            let text = alloc::format!("<svg viewBox='0 0 10 10'><defs>{defs}</defs><rect width='10' height='10' fill='url(#a)'/></svg>");
+            let mut pixels = vec![0u32; 100];
+            render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, 10, 10, 0);
+            assert_eq!(pixels[55], expected, "{defs}");
+        }
+        // References in a circle end.
+        assert!(parser::parse(b"<svg viewBox='0 0 1 1'><linearGradient id='a' href='#b'/><linearGradient id='b' href='#a'/></svg>").is_some());
     }
 
     #[test]

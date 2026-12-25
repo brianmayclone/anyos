@@ -44,6 +44,15 @@ impl Transform {
         ])
     }
 
+    /// The way back, unless everything falls onto a line or a point.
+    pub fn inverse(&self) -> Option<Transform> {
+        let [a, b, c, d, e, f] = self.0;
+        let det = a * d - b * c;
+        if det == 0.0 || !det.is_finite() { return None; }
+        Some(Transform([d / det, -b / det, -c / det, a / det,
+            (c * f - d * e) / det, (b * e - a * f) / det]))
+    }
+
     /// Parse a transform attribute string into a `Transform`.
     ///
     /// Supports: `matrix(a b c d e f)`, `translate(x[,y])`, `scale(x[,y])`,
