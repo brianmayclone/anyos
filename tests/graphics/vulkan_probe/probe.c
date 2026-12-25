@@ -147,6 +147,33 @@ static void pieces(int count, int most) {
   printf("PROBE %d pieces at once\n", most);
 }
 
+/* As much as the card gives one program at once, up to so many MiB. */
+static void hold(int most) {
+  enum { BLOCK = 64, WORDS = (BLOCK << 20) / 4 };
+  const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  static VkDeviceMemory held[256];
+  static uint32_t *at[256];
+  int n = 0;
+  VkResult result = VK_SUCCESS;
+  while (n < 256 && (n + 1) * BLOCK <= most) {
+    result = vkAllocateMemory(device, &(VkMemoryAllocateInfo){VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, 0, (VkDeviceSize)BLOCK << 20,
+                                                              memory_type(~0u, wanted)}, 0, &held[n]);
+    if (result) break;
+    result = vkMapMemory(device, held[n], 0, VK_WHOLE_SIZE, 0, (void **)&at[n]);
+    if (result) {
+      vkFreeMemory(device, held[n], 0);
+      break;
+    }
+    at[n][0] = at[n][WORDS - 1] = n + 1;
+    n++;
+  }
+  for (int i = 0; i < n; i++) {
+    if (at[i][0] != (uint32_t)i + 1 || at[i][WORDS - 1] != (uint32_t)i + 1) fail("large blocks are mixed up", i);
+    vkFreeMemory(device, held[i], 0);
+  }
+  printf("PROBE %d MiB held at once, then result %d\n", n * BLOCK, result);
+}
+
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
   int rounds = argc > 1 ? atoi(argv[1]) : 1;
@@ -293,6 +320,7 @@ int main(int argc, char **argv) {
   }
   printf("PROBE empty work and back %.1f us\n", (now() - from) / 2);
   if (argc > 2) pieces(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 1000);
+  if (argc > 4) hold(atoi(argv[4]));
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);

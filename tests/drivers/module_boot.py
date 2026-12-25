@@ -179,6 +179,7 @@ def main():
     parser.add_argument("--no-module", action="store_true", help="Only run the programs of --run")
     parser.add_argument("--vulkan", type=Path, metavar="DIR",
                         help="Virtual card with Vulkan on the host's processor, DIR is an installed virglrenderer with Venus")
+    parser.add_argument("--window", type=int, default=4, metavar="GB", help="Memory window of the virtual card")
     parser.add_argument("--expect", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
@@ -231,7 +232,7 @@ def main():
             os.environ.update(env)
             command[command.index("-display") + 1] = "sdl,gl=on"
             command[command.index("-vga") + 1] = "none"
-            command += ["-device", "virtio-vga-gl,xres=1024,yres=768,blob=on,hostmem=4G,venus=on"]
+            command += ["-device", f"virtio-vga-gl,xres=1024,yres=768,blob=on,hostmem={args.window}G,venus=on"]
         if live == "live":
             command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
         if program:

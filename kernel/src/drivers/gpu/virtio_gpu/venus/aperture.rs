@@ -1,18 +1,19 @@
 //! Process-owned runs in the HOST3D window. All operations hold the GPU lock.
 //! Reserve slot zero for kernel diagnostics and never move a published mapping.
 const MIN_SLOT: u64 = 16 << 20;
-// Preserve the existing per-client allowance on small BARs. On larger
-// windows a single process can own at most half the tracked slots.
 const BASE_ALLOWANCE: u32 = 16;
 
-/// The negotiated window is fixed for the device lifetime. Keep the bitmap
-/// bounded and double the granularity on 4 and 8 GiB BARs.
+/// How many slots one process may own. Small windows keep a fixed number, in
+/// large ones enough is left for others when a single game takes most of it.
+fn allowance(bytes: u64, slots: u32) -> u32 {
+    let share = if bytes >> 30 >= 4 { slots / 4 * 3 } else { slots / 2 };
+    share.max(BASE_ALLOWANCE)
+}
+
+/// The negotiated window is fixed for the device lifetime. The bitmap has one
+/// bit per slot, so the slots grow with the window and always cover all of it.
 fn slot_size(bytes: u64) -> u64 {
-    match bytes >> 30 {
-        0..=3 => MIN_SLOT,
-        4..=7 => MIN_SLOT * 2,
-        _ => MIN_SLOT * 4,
-    }
+    bytes.div_ceil(u128::BITS as u64).next_power_of_two().max(MIN_SLOT)
 }
 
 #[derive(Default)]
@@ -43,8 +44,7 @@ impl Aperture {
         let slot = slot_size(bytes);
         let count = size.div_ceil(slot) as u32;
         let slots = (bytes / slot).min(u128::BITS as u64) as u32;
-        let allowance = (slots / 2).max(BASE_ALLOWANCE);
-        if self.owned.count_ones() + count > allowance {
+        if self.owned.count_ones() + count > allowance(bytes, slots) {
             return None;
         }
         for start in 1..=slots.checked_sub(count)? {

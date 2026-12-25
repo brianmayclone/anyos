@@ -29,7 +29,8 @@ Android needs:
   `tests/axe/unpack_textures.sh` compares every texel with Mesa's own decoders.
   The shaders need Vulkan 1.2, so the driver asks the card for that even if the app wants less.
 
-A virtual card needs a memory window (`hostmem`) of 8 GB for 3DMark. A program may use half of it,
+A virtual card needs a memory window (`hostmem`) of 8 GB for 3DMark. A program may use
+three quarters of a window from 4 GB on, half of a smaller one,
 and the host's software driver puts all textures there. Linux also shares at most 64 MB per block
 with such a card, `tests/graphics/large_buffers.c` helps.
 
