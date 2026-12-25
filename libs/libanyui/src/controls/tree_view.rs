@@ -151,6 +151,7 @@ impl TreeView {
                 self.selected_node = None;
             } else if sel < old_len {
                 self.selected_node = Some(new_indices[sel]);
+                self.base.state = new_indices[sel] as u32;
             } else {
                 self.selected_node = None;
             }
@@ -250,6 +251,10 @@ impl TreeView {
     pub fn set_selected(&mut self, index: Option<usize>) {
         if self.selected_node != index {
             self.selected_node = index;
+            // Applications read it from there.
+            if let Some(index) = index {
+                self.base.state = index as u32;
+            }
             self.base.mark_dirty();
         }
     }
