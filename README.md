@@ -44,6 +44,7 @@ covers Windows Server installation and startup from a virtual disk.
 | [WXE](docs/wxe/README.md) · Alpha | A Windows PE loader and Win32 APIs. |
 | [AVM](docs/avm-control-center.md) | Runs a guest operating system in a window with its own virtual disk. |
 | [AXE](docs/axe/README.md) · Experimental | Desktop windows and runtime profiles for selected Android APKs. |
+| [MXE](docs/mxe/README.md) · In development | Runs selected macOS applications for Apple silicon and Intel Macs. |
 
 ## Build and contribute
 

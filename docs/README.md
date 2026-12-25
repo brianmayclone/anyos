@@ -7,12 +7,13 @@
 | I want to… | Start here |
 |---|---|
 | Set up a desktop | [Dock](dock.md) · [Account pictures](profile-art.md) · [Applications](applications.md) · [System updates](system-updates.md) |
-| Check app compatibility | [Installation and usability](app-compatibility.md) · [Linux](app-compatibility.md#linux-apps) · [Windows](app-compatibility.md#windows-apps) · [Android](app-compatibility.md#android-apps) |
+| Check app compatibility | [Installation and usability](app-compatibility.md) · [Linux](app-compatibility.md#linux-apps) · [Windows](app-compatibility.md#windows-apps) · [Android](app-compatibility.md#android-apps) · [macOS](app-compatibility.md#macos-apps) |
 | Configure a managed desktop | [Join Active Directory](directory-login.md#join-active-directory) · [Automatic console policy](directory-login.md#automatic-computer-policy) · [LDAP](directory-login.md#advanced-ldap-and-manual-profiles) · [Network folders](smb.md) |
 | Prepare an installer with drivers | [Install-Preparation for Windows, macOS and Linux](install-preparation.md) |
 | Install apps | [App Store](app-store.md) · [Open installed Linux apps in Finder](lxe/cli.md#desktop-applications-in-finder) |
 | Run Linux software | [LXE setup](lxe/README.md) · [App guides](lxe/cli.md) · [OpenGL](lxe/glx.md) |
 | Run Android apps and games | [AXE preview and compatibility](axe/README.md) |
+| Run macOS apps | [MXE state and limits](mxe/README.md) · [Tested apps](app-compatibility.md#macos-apps) |
 | Open a Windows executable | [WXE](wxe/README.md) · [Office setup status](wxe/office.md) |
 | Check notebook hardware | [Built-in keyboard and touchpad](notebook-hardware.md#installer-input) · [Graphics and hybrid systems](notebook-hardware.md#graphics-on-multi-gpu-systems) · [GPU diagnostics in German](gpu-initialisierung.md) |
 | Start a guest OS | [AVM control center](avm-control-center.md) · [Boot profiles and hardware](avm.md) · [Guest app tests](avm/everyday-apps.md) |
