@@ -155,25 +155,9 @@ pub fn log_snapshot() -> (u32, String) {
     (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.clone()))
 }
 
-/// Keep the reason visible when the details window is closed. Skip the
-/// final generic worker summary and look for the CLI's actual diagnostic.
+/// Keep the reason visible when the details window is closed.
 pub fn failure_reason() -> Option<String> {
-    with_log(|log| {
-        log.lines().rev().find_map(|line| {
-            let text = line.trim();
-            let reason = text
-                .strip_prefix("[ERROR]")
-                .or_else(|| text.strip_prefix("axe:"))
-                .or_else(|| text.strip_prefix("[FATAL]"))?
-                .trim();
-            let reason = reason
-                .strip_prefix("lxe desktop-remove: ")
-                .or_else(|| reason.strip_prefix("lxe apt remove: "))
-                .unwrap_or(reason);
-            (!reason.is_empty() && !reason.starts_with("Administrator approval"))
-                .then(|| reason.chars().take(180).collect())
-        })
-    })
+    with_log(|log| crate::reason::of(log))
 }
 
 pub fn log_version() -> u32 {

@@ -7,6 +7,8 @@ mod axe_source;
 pub use axe_source::{shared_icon, source, UPSTREAM};
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
+#[path = "../../apps/store/src/reason.rs"]
+mod reason;
 #[path = "../../apps/store/src/source.rs"]
 mod source;
 
