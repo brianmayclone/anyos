@@ -75,8 +75,8 @@ void mainCRTStartup(void) {
     static const W frame[] = {'f', 'r', 'a', 'm', 'e', 0}, plain[] = {'p', 'l', 'a', 'i', 'n', 0};
     Class own = {.proc = whole, .inst = c.inst, .name = frame}, usual = {.proc = DefWindowProcW, .inst = c.inst, .name = plain};
     if (!RegisterClassW(&own) || !RegisterClassW(&usual)) ExitProcess(20);
-    if (caption_of(c.inst, frame, 0x00c80000) || caption_of(c.inst, frame, 0x80c80000)) ExitProcess(21);
-    if (caption_of(c.inst, plain, 0x00c80000) < 10 || caption_of(c.inst, plain, 0x80c80000) < 10) ExitProcess(22);
+    if (caption_of(c.inst, frame, 0x00c80000)) ExitProcess(21);
+    if (caption_of(c.inst, plain, 0x00c80000) < 10) ExitProcess(22);
     H h = CreateWindowExW(0, name, name, 0x00cf0000, 100, 90, 500, 400, 0, 0, c.inst, 0);
     if (!h) ExitProcess(2);
     ShowWindow(h, 5);

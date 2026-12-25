@@ -1740,7 +1740,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     // its full title budget, including when the client uses high DPI.
     let surface = unsafe { &*(address as *const Surface) };
     surface.control_base.store(control_base, Ordering::Relaxed);
-    if frame.top != 0 && regs.r9 as u32 & 0x40c0_0000 == 0x00c0_0000 && procedure != 0
+    if frame.top != 0 && procedure != 0
         && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
     {
         surface.client_frame.store(1, Ordering::Release);
