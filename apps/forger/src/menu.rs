@@ -321,7 +321,7 @@ fn together(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
 
 fn settings(v: &mut View, s: &GameState) -> Option<Action> {
     let fly = s.in_world && !s.vitals.survival;
-    let rows = 9 + fly as i32;
+    let rows = 10 + fly as i32;
     let (x, mut y, w, foot) = page(v, t("Settings"), 74 + rows * ROW + 70);
     let mut c = s.settings.clone();
     let mut changed = false;
