@@ -523,11 +523,20 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         _ => {}
     }
     let len = len.min(TRANSFER_LIMIT);
-    let ret = anyos_u32_ret(handlers::read_from_entry(fd, buf_ptr, len as u32, Some(entry)));
+    let ret = transfer_ret(handlers::read_from_entry(fd, buf_ptr, len as u32, Some(entry)), buf_ptr, len);
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         trace::trace_file_io("file-read", fd, global_id, len, ret, buf_ptr);
     }
     ret
+}
+
+/// The native calls have one value for every failure without a reason of the
+/// file system. Tell memory that is not there apart.
+fn transfer_ret(ret: u32, buf_ptr: u64, len: u64) -> u64 {
+    if ret == u32::MAX && !handlers::helpers::is_user_range_accessible(buf_ptr, len) {
+        return linux_err(EFAULT);
+    }
+    anyos_u32_ret(ret)
 }
 
 pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
@@ -590,7 +599,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return linux_fb_write(fd, position, buf_ptr, len);
     }
     let len = len.min(TRANSFER_LIMIT);
-    let ret = anyos_u32_ret(handlers::sys_write(fd, buf_ptr, len as u32));
+    let ret = transfer_ret(handlers::sys_write(fd, buf_ptr, len as u32), buf_ptr, len);
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         if ret == linux_err(EACCES) {
             return linux_err(write_errno(global_id, crate::fs::vfs::FsError::PermissionDenied));
@@ -1209,14 +1218,7 @@ fn linux_append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool {
     if len == 0 {
         return true;
     }
-    if !handlers::helpers::is_user_range_accessible(ptr, len as u64) {
-        return false;
-    }
-    unsafe {
-        let src = core::slice::from_raw_parts(ptr as usize as *const u8, len);
-        out.extend_from_slice(src);
-    }
-    true
+    handlers::helpers::append_user_bytes(out, ptr, len)
 }
 
 fn linux_writev_flush_pending(

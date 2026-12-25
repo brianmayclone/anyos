@@ -23,6 +23,8 @@ pub mod virtual_mem_stub;
 #[cfg(target_arch = "aarch64")]
 pub use virtual_mem_stub as virtual_mem;
 pub mod user_vmap;
+#[cfg(target_arch = "x86_64")]
+pub mod user_copy;
 pub mod vma;
 
 /// Size of a single memory page/frame in bytes (4 KiB).

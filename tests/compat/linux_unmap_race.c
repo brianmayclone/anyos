@@ -32,6 +32,16 @@ static void *touch(void *kind) {
     }
 }
 
+// The same through the kernel, which may refuse but not end the program.
+static void *transfer(void *arg) {
+    int *files = arg;
+    for (unsigned i = 0;; i += 37) {
+        char *p = area + (size_t)(i % (SIZE / PAGE - 16)) * PAGE;
+        ssize_t n = i & 1 ? pread(files[0], p, 16 * PAGE, 0) : pwrite(files[1], p, 16 * PAGE, 0);
+        if (n < 0) return (void *)(long)errno;
+    }
+}
+
 // The kernel refuses to read what is not there, without a signal.
 static int left_behind(char *p, int out, int in) {
     int found = 0;
@@ -72,6 +82,26 @@ int main(int argc, char **argv) {
             CHECK(!munmap(q, SIZE));
         }
     }
+    // Large copies of the kernel while the memory goes away
+    int files[2] = { file, open("/tmp/linux_unmap_race.out", O_RDWR | O_CREAT | O_TRUNC, 0600) };
+    CHECK(files[1] >= 0);
+    signal(SIGSEGV, SIG_DFL);
+    for (round = 0; round < ROUNDS; round++) {
+        char *p = mmap(0, SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHECK(p != MAP_FAILED);
+        area = p;
+        pthread_t t[THREADS];
+        for (int i = 0; i < THREADS; i++) CHECK(!pthread_create(&t[i], 0, transfer, files));
+        usleep(100 + round % 7 * 300);
+        CHECK(!munmap(p, SIZE));
+        for (int i = 0; i < THREADS; i++) {
+            void *error;
+            pthread_join(t[i], &error);
+            errno = (int)(long)error;
+            CHECK(errno == EFAULT);
+        }
+    }
+    unlink("/tmp/linux_unmap_race.out");
     puts("linux_unmap_race: PASS");
     return 0;
 }

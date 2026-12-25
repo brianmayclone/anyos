@@ -141,19 +141,42 @@ pub(crate) fn copy_user_bytes(ptr: u64, len: usize, max_len: usize) -> Option<Ve
     if len == 0 || len > max_len {
         return None;
     }
-    // Validate the whole range (first page + every crossed page boundary) once,
-    // then bulk-copy. A byte-at-a-time loop defeats autovectorization and turns
-    // a 16 KiB read/write into thousands of bound-checked pushes.
-    if !is_user_range_accessible(ptr, len as u64) {
-        return None;
-    }
+    let mut out = Vec::new();
+    append_user_bytes(&mut out, ptr, len).then_some(out)
+}
 
-    let mut out = Vec::with_capacity(len);
-    unsafe {
-        let src = core::slice::from_raw_parts(ptr as usize as *const u8, len);
-        out.extend_from_slice(src);
+/// Append `len` bytes of the program to `out`. False if they are not all
+/// readable, `out` is as before then.
+pub(crate) fn append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool {
+    for _ in 0..RETRIES {
+        // Validate the whole range (first page + every crossed page boundary)
+        // once, then bulk-copy.
+        if !is_user_range_accessible(ptr, len as u64) {
+            return false;
+        }
+        out.reserve(len);
+        // SAFETY: there is room for `len` bytes, all written before set_len.
+        unsafe {
+            if copy_checked(out.as_mut_ptr().add(out.len()), ptr as usize as *const u8, len) {
+                out.set_len(out.len() + len);
+                return true;
+            }
+        }
     }
-    Some(out)
+    false
+}
+
+/// Copy between the kernel and a range of the program that was just checked.
+/// False if another thread has taken a page away since.
+#[inline]
+unsafe fn copy_checked(to: *mut u8, from: *const u8, len: usize) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::memory::user_copy::copy(to, from, len);
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        core::ptr::copy_nonoverlapping(from, to, len);
+        true
+    }
 }
 
 /// A user output buffer must allow stores, including after a potential
@@ -196,17 +219,17 @@ pub(crate) fn copy_to_user_bytes(ptr: u64, data: &[u8], max_len: usize) -> bool 
     if len == 0 || len > max_len {
         return false;
     }
-    // Validate the whole destination range once, then bulk-copy (see
-    // copy_user_bytes — byte-at-a-time stores are the slow path for I/O).
-    if !is_user_range_writable(ptr, len as u64) {
-        return false;
+    // Validate the whole destination range once, then bulk-copy.
+    for _ in 0..RETRIES {
+        if !is_user_range_writable(ptr, len as u64) {
+            return false;
+        }
+        // SAFETY: the range lies in the lower half, `data` in the kernel.
+        if unsafe { copy_checked(ptr as usize as *mut u8, data.as_ptr(), len) } {
+            return true;
+        }
     }
-
-    unsafe {
-        let dst = core::slice::from_raw_parts_mut(ptr as usize as *mut u8, len);
-        dst.copy_from_slice(data);
-    }
-    true
+    false
 }
 
 /// Read a null-terminated string from user memory (max 4096 bytes).

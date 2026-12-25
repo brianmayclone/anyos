@@ -102,6 +102,17 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "memory_copies_of_all_lengths", run: test_memory_copies },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "copies_with_a_program_survive_missing_pages",
+            run: |ctx| {
+                let wrong = crate::memory::user_copy::kunit_check();
+                if let Some(n) = wrong {
+                    crate::serial_println!("  wrong at {} bytes", n);
+                }
+                ctx.expect_true(wrong.is_none(), "all lengths, and an error where nothing is mapped");
+            },
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "answers_instead_of_table_addresses",
             run: |ctx| ctx.expect_true(crate::arch::x86::umip::kunit_check(), "SGDT and its relatives"),
         },

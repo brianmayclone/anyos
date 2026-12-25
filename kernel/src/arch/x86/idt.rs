@@ -1971,6 +1971,14 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 }
             }
 
+            // Nothing brings this page back: the copy reports it to its caller.
+            if !is_user_mode {
+                if let Some(next) = crate::memory::user_copy::after_fault(frame.rip, cr2) {
+                    frame.rip = next;
+                    return;
+                }
+            }
+
             if err_not_present && is_user_mode && try_handle_linux_vsyscall_fault(frame, cr2) {
                 return;
             }
