@@ -33,6 +33,7 @@ mod types;
 pub use drawing::{Drawing, SvgRenderer};
 
 pub(crate) use cache::Extent;
+pub(crate) use display_list::rotation_components;
 pub use cache::{
     ImageCache, ImageEntry, PROGRESSIVE_BAND_VIEWPORTS_AFTER, PROGRESSIVE_BAND_VIEWPORTS_BEFORE,
 };

@@ -68,7 +68,7 @@ impl DrawRotation {
 /// Reduce in integer hundredths of a degree first, so quarter turns are
 /// exact even for large or negative angles. On [-pi/4, pi/4] these Taylor
 /// series have less than 2e-9 truncation error and need no libm in the guest.
-fn rotation_components(angle: i32) -> (f32, f32) {
+pub(crate) fn rotation_components(angle: i32) -> (f32, f32) {
     let a = angle.rem_euclid(36000);
     let quadrant = (a + 4500) / 9000;
     let x = f64::from(a - quadrant * 9000) * (core::f64::consts::PI / 18000.0);

@@ -40,6 +40,7 @@ mod errors;
 mod images;
 mod lists;
 mod page_scroll;
+mod transformed;
 mod ready;
 mod webapi;
 pub mod websocket;
@@ -1930,6 +1931,8 @@ pub(super) struct Geometry {
     scroll_sizes: BTreeMap<usize, [i32; 4]>,
     /// Column and row sizes of grids.
     grid_tracks: BTreeMap<usize, Arc<[Vec<i32>; 2]>>,
+    /// Bounds of rotated and scaled elements in 1/64 px.
+    transformed: BTreeMap<usize, [i32; 4]>,
     /// How far the contents of the document reach, right and down.
     extent: [i32; 2],
     /// Lines of texts and other boxes in lines, by node.
@@ -1966,10 +1969,13 @@ impl core::ops::Deref for Geometry {
 impl Geometry {
     fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], viewport: (i32, i32)) {
         type Fragments = Vec<Fragment>;
-        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry, inline: &mut Fragments) -> (i32, i32) {
+        use transformed::Matrix;
+        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, outer: Option<&Matrix>, out: &mut Geometry, inline: &mut Fragments, turned: &mut Vec<(usize, Matrix)>) -> (i32, i32) {
             let fixed = fixed || b.is_fixed;
             let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
             let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
+            let own = transformed::of(b, x, y, outer.unwrap_or(&transformed::SAME));
+            let matrix = own.as_ref().or(outer);
             let replaced = matches!(b.box_type, crate::layout::BoxType::Inline | crate::layout::BoxType::InlineBlock);
             if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
                 let text = b.text.as_deref().filter(|_| b.text_node.is_some()).unwrap_or("");
@@ -1984,6 +1990,9 @@ impl Geometry {
             if let Some(id) = first {
                 out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
                 out.fixed[id] = fixed;
+                if let Some(matrix) = matrix {
+                    turned.push((id, *matrix));
+                }
                 if let Some(tracks) = &b.grid_tracks {
                     out.grid_tracks.insert(id, tracks.clone());
                 }
@@ -1997,7 +2006,7 @@ impl Geometry {
             let (mut sw, mut sh) = (width, height);
             for child in &b.children {
                 let (right, bottom) = visit(child, x.saturating_sub(b.scroll_left),
-                    y.saturating_sub(b.scroll_top), fixed, out, inline);
+                    y.saturating_sub(b.scroll_top), fixed, matrix, out, inline, turned);
                 // Extents are local to the unscrolled padding box. A nested
                 // scroller clips its own contents, and fixed layers escape.
                 if !child.is_fixed {
@@ -2028,7 +2037,8 @@ impl Geometry {
         let mut inline = core::mem::take(&mut self.fragments);
         inline.clear();
         let before = core::mem::replace(&mut self.used, alloc::vec![false; node_count]);
-        let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);
+        let mut turned = Vec::new();
+        let (right, bottom) = visit(root, 0, 0, false, None, self, &mut inline, &mut turned);
         for id in (0..before.len().min(node_count)).filter(|&id| before[id] && !self.used[id]) {
             if let Some((control, style)) = self.controls.get_mut(id).zip(styles.get(id)) {
                 control.forget_used(style);
@@ -2047,6 +2057,8 @@ impl Geometry {
             self.rects[id] = edges.map(|[left, top, right, bottom]| [left, top, right - left, bottom - top]);
         }
         self.fragments = inline;
+        self.transformed = turned.into_iter()
+            .filter_map(|(id, matrix)| Some((id, transformed::around(&matrix, self.rects[id]?)))).collect();
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
         // The layout starts from the body. The root element contains it.
         if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {

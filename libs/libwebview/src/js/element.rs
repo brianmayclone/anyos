@@ -4295,7 +4295,8 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let (top, left, width, height) = if let Some([x, y, w, h]) = committed_rect(vm, id) {
         // Client coordinates start at the visible part of the page.
         let scroll = if super::page_scroll::is_fixed(vm, id) { 0. } else { super::page_scroll::offset(vm) };
-        (y as f64 - scroll, x as f64, w as f64, h as f64)
+        let [x, y, w, h] = super::transformed::rect(vm, id).unwrap_or([x, y, w, h].map(f64::from));
+        (y - scroll, x, w, h)
     } else if get_bridge(vm).is_some_and(|bridge| bridge.layout_is_current()) {
         (0.0, 0.0, 0.0, 0.0)
     } else if let Some((w, h)) = detached_text_size(&vm.current_this) {
@@ -4340,6 +4341,10 @@ pub(super) fn rect_object([left, top, width, height]: [f64; 4]) -> JsValue {
 fn el_get_client_rects(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let rect = el_get_bounding_rect(vm,args);
     let id = this_node_id(vm);
+    let turned = super::transformed::rect(vm, id).is_some();
+    if turned {
+        return make_array(alloc::vec![rect]);
+    }
     if let Some(lines) = super::selection::lines(vm, id) {
         return make_array(lines.into_iter().map(rect_object).collect());
     }
