@@ -44,6 +44,19 @@ static H proc(H h, U m, H w, H l) {
     if (m == 0x10) closing = 1;
     return DefWindowProcW(h, m, w, l);
 }
+// A dialog of a fixed size may draw its whole frame as well.
+static H whole(H h, U m, H w, H l) { return m == 0x83 && w ? 0 : DefWindowProcW(h, m, w, l); }
+static int caption_of(H instance, const W *name, U style) {
+    int window[4], client[4];
+    H h = CreateWindowExW(0, name, name, style, 100, 90, 400, 300, 0, 0, instance, 0);
+    if (!h) return -1;
+    ShowWindow(h, 5);
+    for (int i = 0; i < 20; ++i) { Msg m; while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m); Sleep(10); }
+    if (!GetWindowRect(h, window) || !GetClientRect(h, client) || window[2] - window[0] != 400) return -1;
+    int height = window[3] - window[1] - client[3];
+    SendMessageW(h, 0x10, 0, 0);
+    return height;
+}
 static int wait_state(int state) {
     for (int i = 0; i < 300; ++i) {
         Msg m;
@@ -59,6 +72,11 @@ void mainCRTStartup(void) {
     static const W name[] = {'c', 'a', 'p', 0};
     Class c = {.proc = proc, .inst = GetModuleHandleA(0), .name = name};
     if (!RegisterClassW(&c)) ExitProcess(1);
+    static const W frame[] = {'f', 'r', 'a', 'm', 'e', 0}, plain[] = {'p', 'l', 'a', 'i', 'n', 0};
+    Class own = {.proc = whole, .inst = c.inst, .name = frame}, usual = {.proc = DefWindowProcW, .inst = c.inst, .name = plain};
+    if (!RegisterClassW(&own) || !RegisterClassW(&usual)) ExitProcess(20);
+    if (caption_of(c.inst, frame, 0x00c80000) || caption_of(c.inst, frame, 0x80c80000)) ExitProcess(21);
+    if (caption_of(c.inst, plain, 0x00c80000) < 10 || caption_of(c.inst, plain, 0x80c80000) < 10) ExitProcess(22);
     H h = CreateWindowExW(0, name, name, 0x00cf0000, 100, 90, 500, 400, 0, 0, c.inst, 0);
     if (!h) ExitProcess(2);
     ShowWindow(h, 5);

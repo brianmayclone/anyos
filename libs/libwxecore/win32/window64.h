@@ -590,10 +590,10 @@ static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t 
 int WIN(GetSystemMetrics, 4) GetSystemMetrics(int);
 #include "window_style64.h"
 static void client_frame(uintptr_t h, u32 serial, u32 style) {
-    // Resizable, captioned, non-popup root. The proposed outer rectangle
+    // Any root with a caption, also a dialog of a fixed size. The proposed outer rectangle
     // becomes the entire client only when the class leaves it unchanged. The
     // result just tells how to redraw (WVR_*), WPF asks for all of it.
-    if ((style & 0xc0c40000u) != 0x00c40000u) return;
+    if ((style & 0x40c00000u) != 0x00c00000u) return;
     struct { uintptr_t h, after; int x, y, width, height; u32 flags; } pos = {.h = h};
     struct { int r[3][4]; void *pos; } params = {.pos = &pos};
     if (!GetWindowRect(h, params.r[0])) return;
