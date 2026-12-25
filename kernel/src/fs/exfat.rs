@@ -3298,6 +3298,8 @@ impl ExFatFs {
                     // Partial cluster — read-modify-write
                     let mut cbuf = vec![0u8; cs as usize];
                     self.read_cluster(cur, &mut cbuf)?;
+                    #[cfg(feature = "kunit")]
+                    crate::fs::vfs::extent_test::half_done();
                     cbuf[start_in..start_in + to_write]
                         .copy_from_slice(&data[written..written + to_write]);
                     self.write_cluster(cur, &cbuf)?;
