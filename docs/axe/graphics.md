@@ -50,6 +50,7 @@ show their first pages.
 | Sling Shot Extreme, OpenGL | 1169 |
 | Sling Shot Extreme, Vulkan | 2005 |
 | Sling Shot | 1098 |
+| Wild Life stress test, 20 rounds | 977 best, 236 worst |
 
 Steel Nomad Light ends while loading: it needs more than the 4 GB of card memory that a program
 may have here. Solar Bay cannot be started, because the driver does not pass ray tracing on yet.
