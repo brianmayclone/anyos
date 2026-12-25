@@ -85,26 +85,71 @@ pub fn number_to_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         });
     }
 
-    // Integer radix conversion
-    let negative = n < 0.0;
-    let mut value = if negative { -n } else { n } as u64;
+    JsValue::String(in_radix(n, radix as u32).into())
+}
 
-    if value == 0 {
-        return JsValue::String(String::from("0").into());
+/// The shortest digits that tell the number from its neighbours, as in V8.
+fn in_radix(number: f64, radix: u32) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    const WHOLE: f64 = 9007199254740992.0; // Greater numbers have no fraction.
+    let value = number.abs();
+    let base = f64::from(radix);
+    let mut whole = if value < WHOLE { value as u64 as f64 } else { value };
+    let mut fraction = value - whole;
+    let mut after = Vec::new();
+    let mut delta = (0.5 * (f64::from_bits(value.to_bits() + 1) - value)).max(f64::from_bits(1));
+    if fraction >= delta {
+        loop {
+            fraction *= base;
+            delta *= base;
+            let digit = fraction as usize;
+            after.push(digit);
+            fraction -= digit as f64;
+            if (fraction > 0.5 || fraction == 0.5 && digit % 2 == 1) && fraction + delta > 1.0 {
+                // Round up. The carry may reach the whole part.
+                loop {
+                    match after.pop() {
+                        None => {
+                            whole += 1.0;
+                            break;
+                        }
+                        Some(digit) if digit + 1 < radix as usize => {
+                            after.push(digit + 1);
+                            break;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                break;
+            }
+            if fraction < delta {
+                break;
+            }
+        }
     }
-
-    let digits = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    let mut buf = Vec::new();
-    while value > 0 {
-        buf.push(digits[(value % radix as u64) as usize]);
-        value /= radix as u64;
+    let mut before = Vec::new();
+    while whole > WHOLE {
+        whole /= base;
+        before.push(b'0');
     }
-    if negative {
-        buf.push(b'-');
+    let mut rest = whole as u64;
+    loop {
+        before.push(DIGITS[(rest % u64::from(radix)) as usize]);
+        rest /= u64::from(radix);
+        if rest == 0 {
+            break;
+        }
     }
-    buf.reverse();
-    // SAFETY: buf contains only ASCII
-    JsValue::String(unsafe { String::from_utf8_unchecked(buf).into() })
+    let mut text = String::new();
+    if number < 0.0 {
+        text.push('-');
+    }
+    text.extend(before.iter().rev().map(|digit| *digit as char));
+    if !after.is_empty() {
+        text.push('.');
+        text.extend(after.iter().map(|digit| DIGITS[*digit] as char));
+    }
+    text
 }
 
 pub fn number_value_of(vm: &mut Vm, _args: &[JsValue]) -> JsValue {

@@ -2014,9 +2014,16 @@ pub fn parse_js_float(s: &str) -> f64 {
         return f64::NAN;
     }
 
-    // Hex
-    if s.starts_with("0x") || s.starts_with("0X") {
-        return parse_hex_float(&s[2..]);
+    if let [b'0', base, _, ..] = s.as_bytes() {
+        let radix = match base {
+            b'x' | b'X' => 16,
+            b'o' | b'O' => 8,
+            b'b' | b'B' => 2,
+            _ => 0,
+        };
+        if radix != 0 {
+            return parse_digits(&s[2..], radix);
+        }
     }
 
     // Rust core converts the entire decimal in one rounding step. Summing
@@ -2029,18 +2036,8 @@ pub fn parse_js_float(s: &str) -> f64 {
     s.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-fn parse_hex_float(s: &str) -> f64 {
-    let mut result: f64 = 0.0;
-    for b in s.bytes() {
-        let digit = match b {
-            b'0'..=b'9' => (b - b'0') as f64,
-            b'a'..=b'f' => (b - b'a' + 10) as f64,
-            b'A'..=b'F' => (b - b'A' + 10) as f64,
-            _ => return f64::NAN,
-        };
-        result = result * 16.0 + digit;
-    }
-    result
+fn parse_digits(s: &str, radix: u32) -> f64 {
+    s.chars().try_fold(0.0, |value, c| Some(value * f64::from(radix) + f64::from(c.to_digit(radix)?))).unwrap_or(f64::NAN)
 }
 
 /// Format a number for JavaScript string output.

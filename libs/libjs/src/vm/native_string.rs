@@ -210,7 +210,14 @@ pub(crate) fn arg_to_number_checked(vm: &mut Vm, value: &JsValue) -> Option<f64>
 /// The arguments with those at the given places turned into numbers, or
 /// None after an exception.
 pub(super) fn numbers<'a>(vm: &mut Vm, args: &'a [JsValue], places: &[usize]) -> Option<alloc::borrow::Cow<'a, [JsValue]>> {
-    coerced(args, places, |value| arg_to_number_checked(vm, value).map(JsValue::Number))
+    coerced(args, places, |value| {
+        if super::is_symbol_value(value) {
+            let error = vm.make_type_error("Cannot convert a Symbol value to a number");
+            vm.throw_native(error);
+            return None;
+        }
+        arg_to_number_checked(vm, value).map(JsValue::Number)
+    })
 }
 
 /// The same for strings.
@@ -224,7 +231,9 @@ fn coerced<'a>(
 ) -> Option<alloc::borrow::Cow<'a, [JsValue]>> {
     let mut args = alloc::borrow::Cow::Borrowed(args);
     for &at in places {
-        if matches!(args.get(at), Some(JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))) {
+        if args.get(at).is_some_and(|value| {
+            matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) || super::is_symbol_value(value)
+        }) {
             let value = convert(&args[at])?;
             args.to_mut()[at] = value;
         }
@@ -932,7 +941,7 @@ pub fn string_repeat(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let n = args.first().map(|v| v.to_number()).unwrap_or(0.0);
     // §22.1.3.16: throw RangeError if count is negative or Infinity
-    if n < 0.0 || !n.is_finite() {
+    if n <= -1.0 || n.is_infinite() {
         let err = vm.make_range_error("Invalid count value");
         vm.throw_native(err);
         return JsValue::Undefined;

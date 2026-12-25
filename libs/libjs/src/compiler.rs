@@ -4658,7 +4658,7 @@ impl Compiler {
                     }
                     let skip = self.emit_logical_skip(op); // [old_val] — jumps if should skip RHS
                     self.emit(Op::Pop); // [] — discard old_val
-                    self.compile_expr(right); // [new_val]
+                    self.compile_expr_with_name(right, &name); // [new_val]
                     self.emit_store_name(&name); // [new_val]
                     self.patch_jump(skip);
                     // At skip: [old_val] still on stack as result
@@ -4668,7 +4668,7 @@ impl Compiler {
                     self.emit_compound_op(op);
                     self.emit_store_name(&name);
                 } else {
-                    self.compile_expr(right);
+                    self.compile_expr_with_name(right, &name);
                     self.emit_store_name(&name);
                 }
             }

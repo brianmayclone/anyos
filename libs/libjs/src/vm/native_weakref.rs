@@ -42,13 +42,13 @@ fn construct(vm: &mut Vm, tag: &str, args: &[JsValue]) -> JsValue {
         } else {
             (vm.get_property_invoking_getter(&entry, "0"), vm.get_property_invoking_getter(&entry, "1"))
         };
-        if obj_ptr(&key).is_none() && vm.pending_exception.is_none() {
-            vm.throw_native(vm.make_type_error("Invalid value used as weak key"));
-        }
         if vm.pending_exception.is_some() {
             break;
         }
-        insert(&this, Some(&key), value);
+        if !insert(&this, Some(&key), value) {
+            vm.throw_native(vm.make_type_error("Invalid value used as weak key"));
+            break;
+        }
     }
     JsValue::Undefined
 }
@@ -67,16 +67,24 @@ fn obj_ptr(val: &JsValue) -> Option<usize> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WeakEntries {
     entries: BTreeMap<usize, (alloc::rc::Weak<dyn core::any::Any>, JsValue)>,
+    /// Symbols live as long as the engine.
+    symbols: BTreeMap<crate::text::JsStr, JsValue>,
     sweep_at: usize,
 }
 
-fn insert(this: &JsValue, key: Option<&JsValue>, value: JsValue) {
-    let (JsValue::Object(object), Some(key)) = (this, key) else { return };
+/// False if the key can not be held weakly.
+fn insert(this: &JsValue, key: Option<&JsValue>, value: JsValue) -> bool {
+    let (JsValue::Object(object), Some(key)) = (this, key) else { return false };
     let weak: alloc::rc::Weak<dyn core::any::Any> = match key {
         JsValue::Object(rc) => Rc::<RefCell<_>>::downgrade(rc),
         JsValue::Array(rc) => Rc::<RefCell<_>>::downgrade(rc),
         JsValue::Function(rc) => Rc::<RefCell<_>>::downgrade(rc),
-        _ => return,
+        JsValue::String(symbol) if super::is_symbol_value(key) => {
+            let mut object = object.borrow_mut();
+            object.weak_entries.get_or_insert_with(Default::default).symbols.insert(symbol.clone(), value);
+            return true;
+        }
+        _ => return false,
     };
     let mut object = object.borrow_mut();
     let table = object.weak_entries.get_or_insert_with(Default::default);
@@ -87,19 +95,25 @@ fn insert(this: &JsValue, key: Option<&JsValue>, value: JsValue) {
         table.sweep_at = table.entries.len().saturating_mul(2).max(64);
     }
     table.entries.insert(weak.as_ptr() as *const () as usize, (weak, value));
+    true
 }
 
 fn lookup(vm: &Vm, args: &[JsValue]) -> Option<JsValue> {
     let JsValue::Object(object) = &vm.current_this else { return None };
-    let id = obj_ptr(args.first()?)?;
     let object = object.borrow();
+    if let JsValue::String(symbol) = args.first()? {
+        return object.weak_entries.as_ref()?.symbols.get(symbol).cloned();
+    }
+    let id = obj_ptr(args.first()?)?;
     let (_, value) = object.weak_entries.as_ref()?.entries.get(&id)?;
     Some(value.clone())
 }
 
 /// `WeakMap.prototype.set(key, value)`
 pub fn weakmap_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    insert(&vm.current_this, args.first(), args.get(1).cloned().unwrap_or(JsValue::Undefined));
+    if !insert(&vm.current_this, args.first(), args.get(1).cloned().unwrap_or(JsValue::Undefined)) {
+        vm.throw_native(vm.make_type_error("Invalid value used as weak map key"));
+    }
     vm.current_this.clone()
 }
 
@@ -113,6 +127,9 @@ pub fn weakmap_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub fn weakmap_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let JsValue::Object(object) = &vm.current_this else { return JsValue::Bool(false) };
+    if let Some(JsValue::String(symbol)) = args.first() {
+        return JsValue::Bool(object.borrow_mut().weak_entries.as_mut().and_then(|table| table.symbols.remove(symbol)).is_some());
+    }
     let Some(id) = args.first().and_then(obj_ptr) else { return JsValue::Bool(false) };
     JsValue::Bool(object.borrow_mut().weak_entries.as_mut()
         .and_then(|table| table.entries.remove(&id)).is_some())
@@ -131,7 +148,9 @@ pub fn ctor_weakset(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `WeakSet.prototype.add(value)`
 pub fn weakset_add(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    insert(&vm.current_this, args.first(), JsValue::Bool(true));
+    if !insert(&vm.current_this, args.first(), JsValue::Bool(true)) {
+        vm.throw_native(vm.make_type_error("Invalid value used in weak set"));
+    }
     vm.current_this.clone()
 }
 

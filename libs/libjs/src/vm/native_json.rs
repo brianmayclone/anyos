@@ -265,6 +265,9 @@ fn serialize_json_property(
             }
         }
     }
+    if super::is_symbol_value(&value) {
+        return Some(false);
+    }
     // Step 5–10: serialize.
     match value {
         JsValue::Null => out.push_str("null"),

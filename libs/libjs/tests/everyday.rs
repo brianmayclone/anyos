@@ -1,0 +1,45 @@
+//! Everyday functions in cases that were wrong once.
+use libjs::JsEngine;
+
+#[track_caller]
+fn check(code: &str, expected: &str) {
+    assert_eq!(JsEngine::new().eval(code).to_js_string(), expected, "{code}");
+}
+
+#[test]
+fn numbers_in_other_bases() {
+    check("[(0.5).toString(2), (0.5).toString(3), (-255.5).toString(16), (0.1).toString(2), (1e21).toString(16), (2 ** 53).toString(36), (0).toString(2), (0.000001).toString(36)].join()",
+        "0.1,0.1111111111111111111111111111111112,-ff.8,0.0001100110011001100110011001100110011001100110011001101,3635c9adc5dea00000,2gosa7pa2gw,0,0.0001ogs5wo29m8");
+    check("const ids = new Set; for (let i = 0; i < 200; i++) ids.add(Math.random().toString(36).slice(2)); ids.size", "200");
+    check("[Number('0b11'), +'0o17', +'0X1f', +'0b', +'0b12', +'-0x1', +'0x'].join()", "3,15,31,NaN,NaN,NaN,NaN");
+}
+
+#[test]
+fn lists() {
+    check("[[3, 1, 2].sort(undefined).join(), (() => { try { [1].sort(null) } catch (e) { return e.name } })()].join('|')", "1,2,3|TypeError");
+    check("const a = [1, 2, 3]; let n = 0; a.find(() => { n++; a.pop() }); [n, [, 1].findIndex(x => x === undefined), 'ab'.repeat(-0.5)].join('|')", "3|0|");
+}
+
+#[test]
+fn json_leaves_symbols_out() {
+    check("[JSON.stringify({ a: Symbol('x'), b: [Symbol('y')], c: '__s' }), typeof JSON.stringify(Symbol())].join('|')", r#"{"b":[null],"c":"__s"}|undefined"#);
+}
+
+#[test]
+fn deleted_names_are_not_visited() {
+    check("const o = { a: 1, b: 2, c: 3 }, r = []; for (const k in o) { r.push(k); delete o.b } r.join()", "a,c");
+    check("const p = { x: 1 }, o = { __proto__: p, a: 1, b: 2 }, r = []; for (const k in o) { r.push(k); delete o[k] } r.join()", "a,b,x");
+}
+
+#[test]
+fn assigned_functions_have_names() {
+    check("let f, g, h, i, j = 1; f = () => 1; g ??= function () {}; h ||= class {}; j &&= () => 2; i = function own() {}; [f.name, g.name, h.name, i.name, j.name].join()", "f,g,h,own,j");
+}
+
+#[test]
+fn weak_collections_check_their_keys() {
+    check("const s = Symbol('s'), m = new WeakMap([[s, 1]]), w = new WeakSet; w.add(s);
+        const bad = f => { try { f(); return 'no' } catch (e) { return e.name } };
+        [m.get(s), m.has(s), w.has(s), m.delete(s), m.has(s), bad(() => m.set(1, 2)), bad(() => w.add('x')), bad(() => new WeakSet([1]))].join()",
+        "1,true,true,true,false,TypeError,TypeError,TypeError");
+}

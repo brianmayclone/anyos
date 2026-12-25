@@ -3990,7 +3990,7 @@ impl Vm {
                     self.stack.push(if keys.is_empty() {
                         JsValue::Undefined
                     } else {
-                        JsValue::new_array(keys)
+                        fast::key_list(keys, &val)
                     });
                 }
                 Op::ForInNext => {

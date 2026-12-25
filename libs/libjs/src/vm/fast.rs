@@ -71,7 +71,30 @@ pub(crate) fn plain_equality(a: &JsValue, b: &JsValue) -> Option<bool> {
 #[inline]
 pub(crate) fn next_key(keys: &JsValue) -> Option<JsValue> {
     let JsValue::Array(keys) = keys else { return None };
-    keys.borrow_mut().elements.pop_first().map(|(_, key)| key)
+    let keys = &mut *keys.borrow_mut();
+    loop {
+        let (_, key) = keys.elements.pop_first()?;
+        if let Some(object) = &keys.prototype {
+            let object = object.borrow();
+            if object.properties.len() < keys.length && !object.has(&key.to_js_string()) {
+                continue;
+            }
+        }
+        return Some(key);
+    }
+}
+
+/// The names a `for (name in object)` still has to visit. The list keeps the
+/// object and how many properties it had: names deleted meanwhile are left out.
+pub(super) fn key_list(names: Vec<JsValue>, object: &JsValue) -> JsValue {
+    let mut list = crate::value::JsArray::from_vec(names);
+    if let JsValue::Object(object) = object {
+        if object.borrow().internal_tag.is_none() {
+            list.length = object.borrow().properties.len();
+            list.prototype = Some(object.clone());
+        }
+    }
+    JsValue::Array(Rc::new(core::cell::RefCell::new(list)))
 }
 
 /// Drop the top value. Most are plain and need no destructor.

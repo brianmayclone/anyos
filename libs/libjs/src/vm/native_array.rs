@@ -727,7 +727,11 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !require_object_coercible(vm) {
         return JsValue::Undefined;
     }
-    let comparefn = args.first().cloned();
+    let comparefn = args.first().filter(|compare| !compare.is_undefined()).cloned();
+    if comparefn.as_ref().is_some_and(|compare| !compare.is_function()) {
+        vm.throw_native(vm.make_type_error("The comparison function must be either a function or undefined"));
+        return JsValue::Undefined;
+    }
     if let Some(arr) = this_array(vm) {
         let mut values: Vec<JsValue> = {
             let a = arr.borrow();
@@ -753,7 +757,7 @@ pub fn array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::Array(arr)
     } else {
         generic_reorder(vm, |vm, values| match &comparefn {
-            Some(compare) if !compare.is_undefined() => sort_values_with_compare(vm, values, compare),
+            Some(compare) => sort_values_with_compare(vm, values, compare),
             _ => sort_by_text(values),
         }).unwrap_or(JsValue::Undefined)
     }
@@ -2137,12 +2141,11 @@ pub fn array_find(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        let Some(el) = present_element(vm, &this_obj, idx) else {
-            if vm.pending_exception.is_some() {
-                return JsValue::Undefined;
-            }
-            continue;
-        };
+        // Holes count as `undefined` here.
+        let el = present_element(vm, &this_obj, idx).unwrap_or(JsValue::Undefined);
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
         let val = call_callback_with_this(
             vm,
             &callback,
@@ -2170,12 +2173,11 @@ pub fn array_find_index(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     for idx in 0..len {
-        let Some(el) = present_element(vm, &this_obj, idx) else {
-            if vm.pending_exception.is_some() {
-                return JsValue::Undefined;
-            }
-            continue;
-        };
+        // Holes count as `undefined` here.
+        let el = present_element(vm, &this_obj, idx).unwrap_or(JsValue::Undefined);
+        if vm.pending_exception.is_some() {
+            return JsValue::Undefined;
+        }
         let val = call_callback_with_this(
             vm,
             &callback,
