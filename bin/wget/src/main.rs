@@ -82,15 +82,15 @@ fn parse_u16(s: &str) -> Option<u16> {
     Some(val as u16)
 }
 
-fn parse_u32(s: &str) -> Option<u32> {
-    let mut val: u32 = 0;
+fn parse_u64(s: &str) -> Option<u64> {
+    let mut val: u64 = 0;
     if s.is_empty() {
         return None;
     }
     for b in s.bytes() {
         match b {
             b'0'..=b'9' => {
-                val = val.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+                val = val.checked_mul(10)?.checked_add((b - b'0') as u64)?;
             }
             b'\r' | b'\n' | b' ' => break,
             _ => return None,
@@ -231,9 +231,9 @@ fn find_header_value<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-fn parse_content_length(headers: &str) -> Option<u32> {
+fn parse_content_length(headers: &str) -> Option<u64> {
     let val = find_header_value(headers, "content-length")?;
-    parse_u32(val)
+    parse_u64(val)
 }
 
 fn parse_content_type<'a>(headers: &'a str) -> &'a str {
@@ -345,17 +345,20 @@ fn fmt_timestamp() -> String {
 
 // ── Human-readable size & speed ─────────────────────────────────────────────
 
-fn fmt_size(bytes: u32, buf: &mut [u8; 16]) -> usize {
+fn fmt_size(bytes: u64, buf: &mut [u8; 16]) -> usize {
     if bytes < 1024 {
-        return fmt_u32_into(bytes, buf);
+        return fmt_u32_into(bytes as u32, buf);
     }
     // Use integer math: size * 100 / 1024 for one decimal place
     if bytes < 1024 * 1024 {
-        let kb100 = (bytes as u64 * 100) / 1024;
+        let kb100 = bytes * 100 / 1024;
         return fmt_fixed_point(kb100 as u32, b'K', buf);
     }
-    let mb100 = (bytes as u64 * 100) / (1024 * 1024);
-    fmt_fixed_point(mb100 as u32, b'M', buf)
+    if bytes < 1024 * 1024 * 1024 {
+        return fmt_fixed_point((bytes * 100 / (1024 * 1024)) as u32, b'M', buf);
+    }
+    let gb100 = (bytes / 1024 * 100 / (1024 * 1024)).min(u32::MAX as u64);
+    fmt_fixed_point(gb100 as u32, b'G', buf)
 }
 
 /// Format value*100 as "X.YYS" where S is suffix
@@ -439,11 +442,15 @@ fn progress_line() -> ProgressLine {
     }
 }
 
+fn per_second(bytes: u64, ticks: u32, tick_hz: u32) -> u32 {
+    (bytes as u128 * tick_hz as u128 / ticks as u128).min(u32::MAX as u128) as u32
+}
+
 fn draw_progress(
     display: &ProgressLine,
     filename: &str,
-    received: u32,
-    total: Option<u32>,
+    received: u64,
+    total: Option<u64>,
     elapsed_ticks: u32,
     tick_hz: u32,
 ) {
@@ -474,7 +481,7 @@ fn draw_progress(
             let pct = if received >= tot {
                 100u32
             } else {
-                (received as u64 * 100 / tot as u64) as u32
+                (received as u128 * 100 / tot as u128) as u32
             };
             // "100%" or " 42%"
             if pct < 10 {
@@ -493,7 +500,7 @@ fn draw_progress(
             let filled = if received >= tot {
                 bar_width
             } else {
-                (received as u64 * bar_width as u64 / tot as u64) as u32
+                (received as u128 * bar_width as u128 / tot as u128) as u32
             };
             for i in 0..bar_width {
                 if i < filled {
@@ -529,7 +536,7 @@ fn draw_progress(
     // Speed
     line.push_str("  ");
     let bps = if elapsed_ticks > 0 {
-        (received as u64 * tick_hz as u64 / elapsed_ticks as u64) as u32
+        per_second(received, elapsed_ticks, tick_hz)
     } else {
         0
     };
@@ -740,14 +747,12 @@ impl RequestBuf {
         true
     }
 
-    fn push_u32(&mut self, val: u32) -> bool {
-        let mut tmp = [0u8; 12];
-        let s = anyos_std::fmt::fmt_u32(&mut tmp, val);
-        self.push_str(s)
+    fn push_number(&mut self, val: u64) -> bool {
+        self.push_str(&anyos_std::format!("{}", val))
     }
 }
 
-fn build_request(url: &Url, resume_offset: u32) -> Option<RequestBuf> {
+fn build_request(url: &Url, resume_offset: u64) -> Option<RequestBuf> {
     let mut req = RequestBuf::new();
     if !req.push_str("GET ")
         || !req.push_str(&url.path)
@@ -758,7 +763,7 @@ fn build_request(url: &Url, resume_offset: u32) -> Option<RequestBuf> {
     }
     let default_port = if url.https { HTTPS_PORT } else { HTTP_PORT };
     if url.port != default_port {
-        if !req.push_byte(b':') || !req.push_u32(url.port as u32) {
+        if !req.push_byte(b':') || !req.push_number(url.port as u64) {
             return None;
         }
     }
@@ -770,7 +775,7 @@ fn build_request(url: &Url, resume_offset: u32) -> Option<RequestBuf> {
     }
 
     if resume_offset > 0 {
-        if !req.push_str("Range: bytes=") || !req.push_u32(resume_offset) || !req.push_str("-\r\n")
+        if !req.push_str("Range: bytes=") || !req.push_number(resume_offset) || !req.push_str("-\r\n")
         {
             return None;
         }
@@ -860,11 +865,11 @@ fn main() -> u32 {
     let to_stdout = out_filename == "-";
 
     // Check existing file size for resume
-    let mut existing_size: u32 = 0;
+    let mut existing_size: u64 = 0;
     if resume && !to_stdout {
         let mut stat_buf = [0u32; 7];
         if fs::stat(&out_filename, &mut stat_buf) == 0 {
-            existing_size = stat_buf[1];
+            existing_size = fs::full_size(&out_filename, stat_buf[1]);
         }
     }
 
@@ -1119,9 +1124,9 @@ fn main() -> u32 {
         let mut carry: Vec<u8> = response[header_end..].to_vec();
         let mut file_buf = Vec::new();
         file_buf.reserve(FILE_WRITE_CHUNK);
-        let mut received: u32 = 0;
+        let mut received: u64 = 0;
         let start_ticks = sys::uptime();
-        let mut last_progress_bytes: u32 = 0;
+        let mut last_progress_bytes: u64 = 0;
 
         // Helper: ensure carry has at least `n` bytes by recv()'ing more.
         // Returns false on EOF/error before reaching n.
@@ -1211,7 +1216,7 @@ fn main() -> u32 {
                         transfer_ok = false;
                         break 'chunks;
                     }
-                    received += take as u32;
+                    received += take as u64;
                     carry.drain(..take);
                     to_read -= take;
 
@@ -1246,14 +1251,14 @@ fn main() -> u32 {
             // Flush whatever is already in carry first.
             if !carry.is_empty() {
                 let write_len = if let Some(cl) = content_length {
-                    carry.len().min(cl as usize)
+                    (carry.len() as u64).min(cl) as usize
                 } else {
                     carry.len()
                 };
                 if write_len > 0 && !buffer_file_write(fd, &mut file_buf, &carry[..write_len]) {
                     transfer_ok = false;
                 }
-                received += write_len as u32;
+                received += write_len as u64;
                 carry.clear();
             }
 
@@ -1268,8 +1273,8 @@ fn main() -> u32 {
                     break;
                 }
                 let write_len = if let Some(cl) = content_length {
-                    let remaining = cl.saturating_sub(received) as usize;
-                    (n as usize).min(remaining)
+                    let remaining = cl.saturating_sub(received);
+                    (n as u64).min(remaining) as usize
                 } else {
                     n as usize
                 };
@@ -1277,7 +1282,7 @@ fn main() -> u32 {
                     transfer_ok = false;
                     break;
                 }
-                received += write_len as u32;
+                received += write_len as u64;
 
                 if !quiet && !to_stdout && received - last_progress_bytes >= 2048 {
                     last_progress_bytes = received;
@@ -1342,10 +1347,12 @@ fn main() -> u32 {
         if !to_stdout {
             if let Some(tot) = total_size {
                 let mut stat_buf = [0u32; 7];
-                if fs::stat(&out_filename, &mut stat_buf) != 0 || stat_buf[1] != tot {
+                let found = fs::stat(&out_filename, &mut stat_buf) == 0;
+                let size = fs::full_size(&out_filename, stat_buf[1]);
+                if !found || size != tot {
                     println!(
                         "wget: saved size mismatch for '{}' (stat={}, expected={})",
-                        out_filename, stat_buf[1], tot
+                        out_filename, size, tot
                     );
                     return 4;
                 }
@@ -1357,7 +1364,7 @@ fn main() -> u32 {
             let ts = fmt_timestamp();
             let total = received + existing_size;
             let bps = if elapsed > 0 && tick_hz > 0 {
-                (total as u64 * tick_hz as u64 / elapsed as u64) as u32
+                per_second(total, elapsed, tick_hz)
             } else {
                 0
             };
