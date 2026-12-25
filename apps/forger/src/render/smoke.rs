@@ -58,14 +58,14 @@ impl Smoke {
     }
 
     /// Let the engines breathe. `eye` is where somebody looks from.
-    pub fn step(&mut self, seen: &[Seen], fires: &[V3], eye: V3, wind: f32, now: u32) {
+    pub fn step(&mut self, seen: &[Seen], fires: &[V3], eye: V3, wind: [f32; 2], now: u32) {
         let dt = (now.wrapping_sub(self.then) as f32 * 0.001).min(0.1);
         self.then = now;
         self.passed = dt;
         for p in &mut self.puffs {
             p.age += dt;
             let slow = 1.0 - (1.6 * dt).min(1.0);
-            p.vel = [wind + (p.vel[0] - wind) * slow, 0.55 + (p.vel[1] - 0.55) * slow, p.vel[2] * slow];
+            p.vel = [wind[0] + (p.vel[0] - wind[0]) * slow, 0.55 + (p.vel[1] - 0.55) * slow, wind[1] + (p.vel[2] - wind[1]) * slow];
             p.pos = add(p.pos, scale(p.vel, dt));
         }
         self.puffs.retain(|p| p.age < p.life);
@@ -106,12 +106,13 @@ impl Smoke {
 
     /// Tongues, sparks and dark smoke over everything that burns. A fire is
     /// its foot, the half of its width and the size of its flames.
-    pub fn burn(&mut self, fires: &[(V3, f32, f32)], eye: V3, wind: f32) {
+    pub fn burn(&mut self, fires: &[(V3, f32, f32)], eye: V3, wind: [f32; 2]) {
         let dt = self.passed;
         for p in &mut self.tongues {
             p.age += dt;
             // Hot air pulls them together and up.
-            p.vel[0] += (wind * 0.8 - p.vel[0]) * (2.5 * dt).min(1.0);
+            p.vel[0] += (wind[0] * 0.8 - p.vel[0]) * (2.5 * dt).min(1.0);
+            p.vel[2] += (wind[1] * 0.8 - p.vel[2]) * (2.5 * dt).min(1.0);
             p.vel[1] += 1.8 * dt;
             p.vel[2] *= 1.0 - (2.5 * dt).min(1.0);
             p.pos = add(p.pos, scale(p.vel, dt));
@@ -129,11 +130,11 @@ impl Smoke {
             }
             if self.random.unit() < dt * rate * 0.09 && self.tongues.len() < TONGUES {
                 // A spark.
-                let vel = add([wind * 0.5, 2.2 + size, 0.0], self.random.vector(0.8));
+                let vel = add([wind[0] * 0.5, 2.2 + size, wind[1] * 0.5], self.random.vector(0.8));
                 self.tongues.push(Puff { pos: add(foot, [0.0, 0.4, 0.0]), vel, age: 0.0, life: 1.3, size: 0.016, grows: 0.0, light: HOT, dense: 1.0 });
             }
             if self.random.unit() < dt * (rate * 0.14).min(2.4) * size {
-                self.puff(add(foot, [0.0, 0.7 + size * 0.5, 0.0]), [wind * 0.3, 1.5, 0.0], 3.6, 0.16 + half * 0.2, 0.5 + half * 0.4, 0.3, 0.3 + half * 0.2);
+                self.puff(add(foot, [0.0, 0.7 + size * 0.5, 0.0]), [wind[0] * 0.3, 1.5, wind[1] * 0.3], 3.6, 0.16 + half * 0.2, 0.5 + half * 0.4, 0.3, 0.3 + half * 0.2);
             }
         }
     }

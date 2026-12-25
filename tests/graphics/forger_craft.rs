@@ -31,6 +31,7 @@ struct Yard {
     w: World,
     b: Bodies,
     f: Flow,
+    wind: [f32; 2],
 }
 
 impl Yard {
@@ -47,7 +48,7 @@ impl Yard {
                 }
             }
         }
-        Self { w, b: Bodies::new(1), f: Flow::default() }
+        Self { w, b: Bodies::new(1), f: Flow::default(), wind: [0.0; 2] }
     }
 
     fn raft(&mut self, floor: block::Id) {
@@ -80,7 +81,7 @@ impl Yard {
     fn run(&mut self, seconds: f32, wish: [f32; 2]) {
         self.b.steer(ME, wish);
         for _ in 0..(seconds / DT) as usize {
-            self.b.sail(&mut self.w, &mut self.f, |id| id == ME, DT);
+            self.b.sail(&mut self.w, &mut self.f, |id| id == ME, self.wind, DT);
             self.f.step(&mut self.w);
         }
     }
@@ -192,4 +193,64 @@ fn gates_turn_with_the_craft() {
         assert_eq!(gate(turned(gate_cell(GATE_OR, 1, true), n)), Some((GATE_OR, (1 + n) % 4, true)));
     }
     assert_eq!(turned(LAMP_ON, 3), LAMP_ON);
+}
+
+/// A mast with a sheet of cloth three wide and three high, one block above
+/// the deck. It is spread across the course or along the keel.
+fn rigged(y: &mut Yard, across: bool) {
+    y.raft(WOOD_PLANKS);
+    for up in 1..=5 {
+        y.w.set_block(0, SEA_LEVEL + up, 1, WOOD_LOG);
+    }
+    let cloth = set_cell(Set { item: SAIL, direction: !across as u8, second: false, open: false });
+    for (a, up) in (-1..=1).flat_map(|a| (3..=5).map(move |up| (a, up))) {
+        if across {
+            y.w.set_block(a, SEA_LEVEL + up, 0, cloth);
+        } else {
+            y.w.set_block(0, SEA_LEVEL + up, 2 + a + 1, cloth);
+        }
+    }
+    y.board([0, SEA_LEVEL + 1, -1]).unwrap();
+    y.run(2.0, [0.0; 2]);
+}
+
+/// Blocks a second to the north after a few seconds under way.
+fn pace(across: bool, wind: [f32; 2]) -> f32 {
+    let mut y = Yard::new();
+    rigged(&mut y, across);
+    y.wind = wind;
+    y.run(2.5, [1.0, 0.0]);
+    let from = y.me()[2];
+    y.run(1.0, [1.0, 0.0]);
+    from - y.me()[2]
+}
+
+#[test]
+fn sails_pull_with_the_wind_and_not_against_it() {
+    let calm = pace(true, [0.0; 2]);
+    let (astern, abeam, against) = (pace(true, [0.0, -0.8]), pace(true, [0.8, 0.0]), pace(true, [0.0, 0.8]));
+    println!("across: calm {calm}, astern {astern}, abeam {abeam}, against {against}");
+    assert!(astern > calm + 4.0 && abeam > calm + 1.0 && abeam < astern && against < calm - 0.5);
+    let (astern, abeam, close, against) = (pace(false, [0.0, -0.8]), pace(false, [0.8, 0.0]), pace(false, [0.62, 0.5]), pace(false, [0.0, 0.8]));
+    println!("along: astern {astern}, abeam {abeam}, close {close}, against {against}");
+    assert!(abeam > astern + 1.0 && close > calm + 1.0 && (against - calm).abs() < 0.3);
+}
+
+#[test]
+fn a_ship_leans_away_from_the_wind_and_stands_up_again() {
+    let mut y = Yard::new();
+    rigged(&mut y, false);
+    let up = |y: &Yard| y.b.riding(ME).unwrap().0.turn.apply([0.0, 1.0, 0.0]);
+    y.wind = [0.8, 0.0];
+    y.run(2.5, [1.0, 0.0]);
+    let lean = up(&y)[0];
+    assert!((0.05..0.3).contains(&lean), "{lean}");
+    assert!(y.b.riding(ME).unwrap().0.yaw().abs() < 0.02);
+    y.run(4.0, [0.0; 2]);
+    assert!(up(&y)[0].abs() < 0.01);
+    // It moors with all of its cloth.
+    y.b.leave(ME);
+    y.run(0.1, [0.0; 2]);
+    let cloth = y.w.modifications.values().filter(|id| item(**id) == SAIL).count();
+    assert!(y.b.bodies.is_empty() && cloth == 9);
 }

@@ -112,6 +112,30 @@ pub fn cart(s: &mut GameState) -> Demo {
     Demo::of(Scene::Craft(Cruise { helm: [x0, y + 3, z0 + 1], right: (10, 10), left: (12, 12), end: 15 }))
 }
 
+/// The raft with a mast, cloth across the course and more along the keel.
+pub fn ship(s: &mut GameState) -> Demo {
+    use crate::block::*;
+    let demo = raft(s);
+    let Scene::Craft(Cruise { helm: [x, y, z], .. }) = demo.scene else { return demo };
+    let cloth = |direction| set_cell(Set { item: SAIL, direction, second: false, open: false });
+    let mut set = |i: i32, up: i32, j: i32, id| s.sim.world.set_block(x + i, y + up, z + j, id);
+    // The bow, and a lower deck on both sides.
+    for i in -1..=1 {
+        set(i, -1, -3, WOOD_PLANKS);
+    }
+    set(0, -1, -4, WOOD_LOG);
+    for up in 0..=8 {
+        set(0, up, -2, WOOD_LOG);
+    }
+    for (i, up) in (-2..=2).flat_map(|i| (3..=6).map(move |up| (i, up))) {
+        set(i, up, -3, cloth(0));
+    }
+    for (j, up) in [(-1, 3), (0, 3), (1, 3), (-1, 4), (0, 4), (1, 4), (-1, 5), (0, 5), (-1, 6)] {
+        set(0, up, j, cloth(1));
+    }
+    demo
+}
+
 /// A raft with a cabin on the nearest open water.
 pub fn raft(s: &mut GameState) -> Demo {
     use crate::block::*;

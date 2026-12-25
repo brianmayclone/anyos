@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use super::bodies::{Bodies, Body, Impact};
 use super::flow::Flow;
+use super::rig::Rig;
 use super::structure::Group;
 use super::{centre, step, Cell, SIDES};
 use crate::block;
@@ -50,6 +51,9 @@ pub struct Craft {
     /// What the first rider wants: forward and to the right, from -1 to 1.
     wish: [f32; 2],
     wheels: usize,
+    rig: Rig,
+    /// To the right, in radians.
+    lean: f32,
     mass: f32,
     grounded: bool,
 }
@@ -58,7 +62,7 @@ pub struct Craft {
 fn joins(id: block::Id) -> bool {
     matches!(
         block::item(id),
-        block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
+        block::SAIL | block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
     ) || id == block::TORCH
         || block::is_electric(id)
 }
@@ -69,6 +73,7 @@ fn weight(id: block::Id) -> f32 {
         id if block::is_slim(id) => 0.0,
         block::WOOD_PLANKS | block::WOOD_LOG | block::HELM | block::WORKBENCH => 0.45,
         block::WHEEL => 0.7,
+        block::SAIL => 0.05,
         block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::LAMP => 0.9,
         _ => 2.0,
     }
@@ -81,6 +86,16 @@ fn at(world: &World, [x, y, z]: Cell) -> block::Id {
 fn heading(yaw: f32) -> Turn {
     let (s, c) = sin_cos(yaw);
     Turn::facing([s, 0.0, -c])
+}
+
+/// Roll around the keel, to the right above zero.
+fn leaning(turn: Turn, ahead: V3, by: f32) -> Turn {
+    let (s, c) = sin_cos(by);
+    let roll = |v: V3| {
+        let keel = scale(ahead, dot(ahead, v));
+        add(keel, add(scale(sub(v, keel), c), scale(cross(ahead, v), s)))
+    };
+    Turn([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| turn.apply(roll(axis))))
 }
 
 /// Everything that hangs together with the helm.
@@ -117,7 +132,7 @@ impl Bodies {
         let parts = gather(world, helm)?;
         let wheels = parts.iter().filter(|(_, id)| *id == block::WHEEL).count();
         let mass: f32 = parts.iter().map(|(_, id)| weight(*id)).sum();
-        let volume = parts.iter().filter(|(_, id)| block::is_solid(*id)).count() as f32;
+        let volume = parts.iter().filter(|(_, id)| block::is_solid(*id) && block::item(*id) != block::SAIL).count() as f32;
         if wheels < 2 {
             if !afloat(world, &parts) {
                 return Err(Refusal::NoWheels);
@@ -147,6 +162,12 @@ impl Bodies {
         let sum = cells.iter().fold([0; 3], |s: Cell, c| [s[0] + c[0], s[1], s[2] + c[2]]);
         let n = cells.len() as i32;
         let pivot = [sum[0].div_euclid(n) as f32 + 0.5, helm[1] as f32, sum[2].div_euclid(n) as f32 + 0.5];
+        let mut rig = Rig::default();
+        for s in parts.iter().filter_map(|(_, id)| block::set(*id)).filter(|s| s.item == block::SAIL) {
+            // Even directions look north and south.
+            let across = (s.direction & 1 == 0) == (ahead[2] != 0.0);
+            *(if across { &mut rig.across } else { &mut rig.along }) += 1;
+        }
         let craft = Craft {
             riders: alloc::vec![Rider { person, seat: sub(centre(stand), [0.0, 0.5, 0.0]) }],
             ahead,
@@ -155,6 +176,8 @@ impl Bodies {
             turning: 0.0,
             wish: [0.0; 2],
             wheels,
+            rig,
+            lean: 0.0,
             mass: mass.max(0.1),
             grounded: false,
         };
@@ -226,7 +249,7 @@ impl Bodies {
     }
 
     /// Move all crafts. `here` tells who is still in the world.
-    pub fn sail(&mut self, world: &mut World, flow: &mut Flow, here: impl Fn(u32) -> bool, dt: f32) {
+    pub fn sail(&mut self, world: &mut World, flow: &mut Flow, here: impl Fn(u32) -> bool, wind: [f32; 2], dt: f32) {
         let mut i = 0;
         while i < self.bodies.len() {
             let body = &mut self.bodies[i];
@@ -240,7 +263,7 @@ impl Bodies {
                 self.park(world, flow, body);
                 continue;
             }
-            let hit = craft.drive(body, world, dt);
+            let hit = craft.drive(body, world, wind, dt);
             body.craft = Some(craft);
             if hit > 4.0 {
                 let (pos, id) = (add(body.pivot, body.moved), body.parts[0].1);
@@ -321,7 +344,7 @@ impl Body {
 
 impl Craft {
     /// Returns the speed of a hit.
-    fn drive(&mut self, body: &mut Body, world: &World, dt: f32) -> f32 {
+    fn drive(&mut self, body: &mut Body, world: &World, wind: [f32; 2], dt: f32) -> f32 {
         let immersed = body.immersed(world);
         let wet = immersed > self.mass * 0.2;
         let rolls = self.wheels >= 2 && self.grounded;
@@ -335,7 +358,10 @@ impl Craft {
             // It slides to a halt on dry land, and nothing holds it in the air.
             _ => (0.0, if self.grounded { 6.0 } else { 0.0 }),
         };
-        let goal = scale(ahead, if push < 0.0 { push * top * 0.4 } else { push * top });
+        // Whoever steers ahead sets the sails, else they hang loose.
+        let level = normalize([ahead[0], 0.0, ahead[2]]);
+        let (blown, lean) = if wet && push > 0.0 { self.rig.drive(level, wind, self.mass) } else { (0.0, 0.0) };
+        let goal = scale(ahead, if push < 0.0 { push * top * 0.4 } else { (push * top + blown).max(0.0) });
         for axis in [0, 2] {
             self.vel[axis] += (goal[axis] - self.vel[axis]) * (grip * dt).min(1.0);
         }
@@ -345,13 +371,14 @@ impl Craft {
             _ => 0.0,
         };
         self.turning += (side * bend - self.turning) * (5.0 * dt).min(1.0);
-        if self.turning.abs() > 0.001 {
+        let leans = self.lean + (lean - self.lean) * (1.4 * dt).min(1.0);
+        if self.turning.abs() > 0.001 || (leans - self.lean).abs() > 1.0e-5 {
             let yaw = self.yaw + self.turning * dt;
-            let turn = heading(yaw);
+            let turn = leaning(heading(yaw), self.ahead, leans);
             if body.stuck(world, body.moved, &turn) {
                 self.turning = 0.0;
             } else {
-                (self.yaw, body.turn) = (yaw, turn);
+                (self.yaw, self.lean, body.turn) = (yaw, leans, turn);
             }
         }
 

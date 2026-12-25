@@ -15,6 +15,8 @@ pub use devices::{beam, rope};
 pub mod furniture;
 #[path = "mesh/machines.rs"]
 pub mod machines;
+#[path = "mesh/rigging.rs"]
+pub mod rigging;
 #[path = "mesh/cactus.rs"]
 mod cactus;
 #[path = "mesh/ground.rs"]

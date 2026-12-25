@@ -242,3 +242,27 @@ fn a_year_passes_with_snow_only_in_the_cold() {
     }
     assert!(rained > 200 && snowed > 60 && flashes > 5, "{rained} {snowed} {flashes}");
 }
+
+#[test]
+fn the_wind_veers_and_blows_up_with_a_storm() {
+    let mut w = weather::Weather::new(1);
+    let mut at = |season: f32, kind| {
+        w.set(season, kind, 0.0, 0.0);
+        w.settle();
+        w.wind()
+    };
+    let force = |[x, z]: [f32; 2]| math::length([x, 0.0, z]);
+    let (mut north, mut south) = (0, 0);
+    for i in 0..400 {
+        let season = i as f32 * 0.01;
+        let (calm, storm) = (at(season, weather::Kind::Clear), at(season, weather::Kind::Storm));
+        assert!((0.2..0.5).contains(&force(calm)) && (0.65..1.2).contains(&force(storm)), "{calm:?} {storm:?}");
+        assert!(calm[0] > 0.0, "mostly from the west");
+        north += (calm[1] < -0.1) as i32;
+        south += (calm[1] > 0.1) as i32;
+        // No jumps, also not into the new year.
+        let next = at((season + 0.0004) % 4.0, weather::Kind::Clear);
+        assert!(math::length([next[0] - calm[0], 0.0, next[1] - calm[1]]) < 0.06);
+    }
+    assert!(north > 60 && south > 60, "{north} {south}");
+}

@@ -1,7 +1,7 @@
 //! Seasons, clouds, rain and snow. A few numbers that change slowly. The
 //! renderer reads them, saves and guests carry them on.
 
-use crate::math::Random;
+use crate::math::{sin_cos, Random};
 
 /// Seconds a season lasts, four days of the usual length.
 pub const SEASON: f32 = 2400.0;
@@ -99,6 +99,19 @@ impl Weather {
     pub fn settle(&mut self) {
         let (cloud, fall) = self.goal();
         (self.cloud, self.fall, self.flakes) = (cloud, fall, self.cold());
+    }
+
+    /// Where the air goes near the ground, a gale is 1 long. It mostly comes
+    /// from the west, veers within minutes and blows in gusts. The date alone
+    /// decides, so everybody in a game feels the same.
+    pub fn wind(&self) -> [f32; 2] {
+        // Whole turns in a year, for a smooth new year.
+        let wave = |turns: f32| sin_cos(self.season * core::f32::consts::FRAC_PI_2 * turns).0;
+        let way = wave(15.0) * 0.7 + wave(37.0) * 0.4;
+        let gust = 1.0 + (wave(410.0) + wave(633.0)) * 0.12;
+        let strength = (0.3 + 0.12 * self.cloud + 0.5 * self.fall) * gust;
+        let (s, c) = sin_cos(way);
+        [c * strength, s * strength]
     }
 
     fn goal(&self) -> (f32, f32) {

@@ -352,6 +352,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--craft") {
                 s.demo = Some(demo::ride::raft(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--ship") {
+                s.demo = Some(demo::ride::ship(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--cart") {
                 s.demo = Some(demo::ride::cart(s));
             }

@@ -376,7 +376,7 @@ impl Sim {
         self.weather.step(dt, false);
         self.work_machines(people, dt);
         self.bodies.step(&mut self.world, &mut self.flow, dt);
-        self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), dt);
+        self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), self.weather.wind(), dt);
         self.flow.step(&mut self.world);
         self.settle();
         let mut hits = self.run_trains(people, dt);
@@ -396,7 +396,7 @@ impl Sim {
             }
             out.push(Effect::Angled { person, news });
         }
-        self.life.air = crate::life::wild::Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], rain: self.weather.fall };
+        self.life.air = crate::life::wild::Air { wind: self.weather.wind(), rain: self.weather.fall };
         self.life.spring = self.weather.season < 1.0;
         self.life.litter = self.bodies.lying().collect();
         out.append(&mut self.words);
@@ -418,8 +418,7 @@ impl Sim {
 
     /// Fires of every kind, and whom they hurt.
     fn burn(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
-        // The clouds move the same way.
-        let air = Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
+        let air = Air { wind: self.weather.wind(), wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
         for sign in self.hearths.step(&mut self.world, air, dt) {
             match sign {
                 hearth::Sign::Done(cell, id) => self.bodies.drop_item(id, add(middle(cell), [0.0, 0.5, 0.0])),

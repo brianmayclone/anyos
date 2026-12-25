@@ -282,7 +282,8 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
-    let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
+    let wind = s.sim.weather.wind().map(|v| v * 1.3);
+    s.renderer.movers.wind = s.sim.weather.wind();
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);
@@ -316,7 +317,7 @@ fn show_breath(s: &mut crate::state::GameState, others: &[crate::session::Shown]
 }
 
 /// Flames, their light, and food over a campfire.
-fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: f32, now: u32) {
+fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], now: u32) {
     let world = &s.sim.world;
     let mut fires: alloc::vec::Vec<([f32; 3], f32, f32)> = alloc::vec::Vec::new();
     // Neighbours share one light, so it does not jump from cell to cell.

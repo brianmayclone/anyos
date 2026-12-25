@@ -765,3 +765,31 @@ fn layers_in_blocks_look_like_the_painted_ones() {
     println!("worst {worst:?}, mean {} dB", sum / TILE_COUNT as f32);
     assert!(worst.0 > 33.0 && sum / TILE_COUNT as f32 > 38.0, "{worst:?} {}", sum / TILE_COUNT as f32);
 }
+
+#[test]
+fn a_sail_of_many_cells_is_one_sheet() {
+    use mesh::rigging::Sheet;
+    let cells: Vec<[i32; 3]> = (0..4).flat_map(|x| (0..3).map(move |y| [x, y, 0])).collect();
+    // Cloth put up from the other side belongs to it, cloth across does not.
+    let at = |c: [i32; 3]| if cells.contains(&c) { block::SAIL + (c[0] & 1) as block::Id * 2 } else if c == [4, 1, 0] { block::SAIL + 1 } else { block::AIR };
+    let mut all: Vec<[f32; 3]> = Vec::new();
+    for &c in &cells {
+        let mut out = Vec::new();
+        Sheet::of(c, at(c), at).unwrap().cloth(&mut out, 1.0, 0.7);
+        assert!(out.iter().all(|v| v.is_finite()));
+        // The cloth comes first, ten triangles with both sides per strip.
+        for v in out.chunks_exact(mesh::FLOATS_PER_VERTEX).take(5 * 5 * 12) {
+            all.push([v[0] + c[0] as f32, v[1] + c[1] as f32, v[2]]);
+        }
+    }
+    // Where cells meet there is only one depth.
+    let key = |p: &[f32; 3]| ((p[0] * 100.0).round() as i32, (p[1] * 100.0).round() as i32);
+    let mut depth = std::collections::BTreeMap::new();
+    for p in &all {
+        let old = *depth.entry(key(p)).or_insert(p[2]);
+        assert!((old - p[2]).abs() < 0.001, "{p:?} {old}");
+    }
+    assert_eq!(depth.len(), 21 * 16);
+    let deepest = depth.values().fold(0.0f32, |a, v| a.max(v.abs()));
+    assert!((0.5..1.2).contains(&deepest), "{deepest}");
+}

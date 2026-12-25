@@ -147,6 +147,10 @@ pub fn is_machine(id: Id) -> bool {
     matches!(id, WATER_WHEEL | LIFT) || BELTS.contains(&id)
 }
 
+/// Cloth for ships, see `physics/rig.rs`. It has a direction.
+pub const SAIL: Id = 256;
+const SAILS_END: Id = SAIL + 4;
+
 /// Materials to own. Cells know more blocks, the states of parts below.
 pub const BLOCK_COUNT: usize = 63;
 /// More things that are only carried. They have numbers beyond the states.
@@ -178,7 +182,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = BELT as usize + 1;
+pub const KINDS: usize = SAIL as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -257,6 +261,7 @@ pub fn name(id: Id) -> &'static str {
         WATER_WHEEL => return "Water wheel",
         LIFT => return "Lift",
         BELT => return "Conveyor belt",
+        SAIL => return "Sail",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -276,6 +281,7 @@ pub fn set(id: Id) -> Option<Set> {
     let of = |item, n: Id, second, open| Some(Set { item, direction: (n & 3) as u8, second, open });
     match id {
         CHEST..CHESTS_END => of(CHEST, id - CHEST, false, id >= CHESTS_OPEN),
+        SAIL..SAILS_END => of(SAIL, id - SAIL, false, false),
         PADDOCKS..PADDOCKS_END => of(PADDOCK, (id - PADDOCKS) >> 1, false, id & 1 == 1),
         DOORS..BEDS => of(DOOR, (id - DOORS) >> 1, id - DOORS >= 8, id & 1 == 1),
         BEDS..LADDERS => of(BED, id - BEDS, id - BEDS >= 4, false),
@@ -297,6 +303,7 @@ pub fn set_cell(set: Set) -> Id {
         LADDER => LADDERS + d,
         CHAIR => CHAIRS + d,
         SHELF => SHELVES + d,
+        SAIL => SAIL + d,
         BELT => BELTS[d as usize],
         item => item,
     }
@@ -356,7 +363,7 @@ pub fn yields(id: Id) -> bool {
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL)
 }
 
 /// Not a full cube.
@@ -437,7 +444,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -565,7 +572,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -581,7 +588,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
-        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | LIFT | BELT | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
@@ -638,6 +645,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         CACTUS => (0.27, 0.50, 0.24),
         WORKBENCH => (0.62, 0.44, 0.26),
         HELM => (0.55, 0.38, 0.22),
+        SAIL => (0.90, 0.87, 0.78),
         WHEEL => (0.30, 0.24, 0.20),
         RAIL => (0.42, 0.38, 0.35),
         LOCO => (0.12, 0.27, 0.20),

@@ -95,7 +95,7 @@ pub fn slot(id: block::Id) -> usize {
             block::SAPLING => block::LEAVES,
             block::PINE_SAPLING => block::NEEDLES,
             block::BREAD => HAIR,
-            block::WOOL | block::EGG => WOOL,
+            block::WOOL | block::EGG | block::SAIL => WOOL,
             block::FENCE | block::CAMPFIRE => block::WOOD_LOG,
             block::PADDOCK => block::WOOD_PLANKS,
             block::BED => RED,

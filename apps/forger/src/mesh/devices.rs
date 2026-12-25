@@ -154,6 +154,7 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
         return super::crops::plant(out, cell, id);
     }
     match item(id) {
+        SAIL => super::rigging::moored(out, world, cell, id),
         LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {

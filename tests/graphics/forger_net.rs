@@ -334,6 +334,10 @@ fn every_message_survives_the_way() {
         ToGuest::Things(vec![Thing { key: 8, item: true, id: 3, pos: [-5.0; 3], turn: [1, -2, 3, -4, 5, -6] }]),
         ToGuest::Poses(vec![Pose { id: 1, moved: [0.0, -4.0, 0.0], turn: [127, 0, 0, 0, 127, 0] }]),
         ToGuest::Burst { id: 3, pos: [1.0; 3], count: 3 },
+        // Numbers beyond one byte.
+        ToGuest::Edits(vec![([1, 80, -2], block::SAIL + 3), ([1, 81, -2], block::CHEST)]),
+        ToGuest::Body { id: 2, pivot: [0.0; 3], tips: None, parts: vec![([0, 80, 0], block::SAIL + 1)] },
+        ToGuest::Things(vec![Thing { key: 9, item: true, id: block::SAIL, pos: [5.0; 3], turn: [0; 6] }]),
         ToGuest::Strike { damage: 4.0, from: [1.0; 3] },
         ToGuest::Left(4),
         ToGuest::Word(life::learn::Word::Watched),
@@ -761,4 +765,13 @@ fn a_guest_rides_a_lift_that_everybody_sees() {
     let seen = g.guests[a].sim.machines.lifts.heights()[0].1;
     assert!((seen - 5.0).abs() < 0.05, "{seen}");
     assert!((g.server.guests[0].pos[1] - (y as f32 + 5.0)).abs() < 0.1, "{:?}", g.server.guests[0].pos);
+}
+
+#[test]
+fn a_cell_beyond_all_blocks_is_refused() {
+    for id in [block::SAIL + 4, 999, 1000, u16::MAX] {
+        assert_eq!(ToGuest::decode(&ToGuest::Edits(vec![([1, 80, 2], id)]).encode()[2..]), None, "{id}");
+    }
+    let place = ToServer::Place([1, 80, 2], block::SAIL);
+    assert_eq!(ToServer::decode(&place.encode()[2..]), Some(place));
 }

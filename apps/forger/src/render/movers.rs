@@ -13,6 +13,7 @@ use crate::math::*;
 use crate::mesh::{self, FLOATS_PER_VERTEX};
 use crate::physics::bodies::{Bodies, Body, Kind};
 use crate::physics::train::Seen;
+use crate::physics::Cell;
 use crate::textures::{self, Face};
 use crate::world::World;
 
@@ -29,6 +30,8 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 #[derive(Default)]
 pub struct Movers {
     pub vertices: Vec<f32>,
+    /// See `Weather::wind`.
+    pub wind: [f32; 2],
     /// Where the picture is taken from.
     pub eye: V3,
     /// Meshes of falling trees in their old place, by number of the body.
@@ -148,7 +151,7 @@ impl Movers {
                         self.vertices.extend_from_slice(&[p[0], p[1], p[2], v[3], v[4], v[5], n[0], n[1], n[2], v[9].min(0.09)]);
                     }
                 }
-                None => self.blocks(body),
+                None => self.blocks(body, now),
             }
         }
         for &(cell, id, since) in &world.swinging {
@@ -174,9 +177,24 @@ impl Movers {
         }
     }
 
-    fn blocks(&mut self, body: &Body) {
+    /// Cloth of a ship, filled by the wind that blows on it.
+    fn sail(&mut self, body: &Body, cell: Cell, id: block::Id, now: u32) {
+        let part = |c: Cell| body.parts.iter().find(|p| p.0 == c).map_or(block::AIR, |p| p.1);
+        let Some(sheet) = mesh::rigging::Sheet::of(cell, id, part) else { return };
+        let blown = dot(body.turn.apply(sheet.normal()), [self.wind[0], 0.0, self.wind[1]]);
+        let belly = (blown * 2.6).clamp(-1.0, 1.0);
+        let mut cloth = Vec::new();
+        sheet.cloth(&mut cloth, belly, 0.001 + (now % 628_318) as f32 * 0.01);
+        self.shape(&cloth, body.place(cell), &body.turn, 1.0);
+    }
+
+    fn blocks(&mut self, body: &Body, now: u32) {
         let own: alloc::collections::BTreeSet<_> = body.parts.iter().filter(|(_, id)| !block::is_transparent(*id)).map(|(c, _)| *c).collect();
         for &(c, id) in &body.parts {
+            if block::item(id) == block::SAIL {
+                self.sail(body, c, id, now);
+                continue;
+            }
             if block::is_furniture(id) {
                 let mesh = self.pieces.remove(&id).unwrap_or_else(|| {
                     let mut mesh = mesh::furniture::single(id);
