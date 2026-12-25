@@ -13,3 +13,4 @@ EXPORTS
     font_probe_char
     font_ascent
     font_glyph_outline
+    font_weight

@@ -6,7 +6,13 @@
 //! character mapping, horizontal metrics, and CBDT/CBLC color bitmap lookup.
 
 use crate::cff;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use variation::{rounded, Variation};
+
+// Belongs to this file, which others include by its path.
+#[path = "variation.rs"]
+mod variation;
 
 // ---------------------------------------------------------------------------
 // FontData — dual-mode storage (embedded static or heap-allocated)
@@ -19,6 +25,8 @@ pub enum FontData {
     Static(&'static [u8]),
     /// Dynamically loaded font — owned heap allocation.
     Owned(Vec<u8>),
+    /// The file of a variable font, for all of its cuts.
+    Shared(Arc<Vec<u8>>),
 }
 
 impl core::ops::Deref for FontData {
@@ -28,6 +36,7 @@ impl core::ops::Deref for FontData {
         match self {
             FontData::Static(s) => s,
             FontData::Owned(v) => v,
+            FontData::Shared(v) => v,
         }
     }
 }
@@ -78,6 +87,17 @@ pub struct GlyphOutline {
     pub y_max: i16,
     pub contour_ends: Vec<u16>,
     pub points: Vec<GlyphPoint>,
+}
+
+impl GlyphOutline {
+    /// Take the bounds from the points.
+    fn settle_bounds(&mut self) {
+        let bounds = |values: &mut dyn Iterator<Item = i16>| values.fold(None, |found: Option<(i16, i16)>, value| {
+            Some(found.map_or((value, value), |(low, high)| (low.min(value), high.max(value))))
+        }).unwrap_or((0, 0));
+        (self.x_min, self.x_max) = bounds(&mut self.points.iter().map(|p| p.x));
+        (self.y_min, self.y_max) = bounds(&mut self.points.iter().map(|p| p.y));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -168,6 +188,8 @@ pub struct TtfFont {
     pub cblc_offset: usize,
     /// Byte offset of the `CBDT` table.
     pub cbdt_offset: usize,
+    /// Not the default cut of a variable font.
+    variation: Option<Variation>,
 }
 
 impl TtfFont {
@@ -302,7 +324,56 @@ impl TtfFont {
             has_bitmaps,
             cblc_offset: cblc_off,
             cbdt_offset: cbdt_off,
+            variation: None,
         })
+    }
+
+    /// Another weight of a variable font. Both share the file.
+    pub(crate) fn with_weight(&mut self, weight: u16) -> Option<Self> {
+        if !self.has_glyf_outlines {
+            return None;
+        }
+        let variation = Variation::weight(&self.data, self.num_glyphs, weight)?;
+        let data = match &mut self.data {
+            FontData::Static(data) => FontData::Static(data),
+            FontData::Shared(data) => FontData::Shared(Arc::clone(data)),
+            FontData::Owned(data) => {
+                let data = Arc::new(core::mem::take(data));
+                self.data = FontData::Shared(Arc::clone(&data));
+                FontData::Shared(data)
+            }
+        };
+        let mut cut = Self::parse_inner(data)?;
+        cut.variation = Some(variation);
+        Some(cut)
+    }
+
+    /// Whether both are cuts of one loaded file.
+    pub(crate) fn shares_file(&self, other: &Self) -> bool {
+        matches!((&self.data, &other.data), (FontData::Shared(a), FontData::Shared(b)) if Arc::ptr_eq(a, b))
+    }
+
+    /// Points of a glyph, or parts of one made of others.
+    fn point_count(&self, glyph_id: u16) -> usize {
+        let d = &self.data;
+        let Some(abs) = self.glyph_offset(glyph_id).map(|offset| self.glyf_offset + offset) else { return 0 };
+        if d.len() < abs + 10 { return 0; }
+        let contours = read_i16_be(d, abs);
+        if contours >= 0 {
+            let last = abs + 8 + contours as usize * 2;
+            return if contours == 0 || d.len() < last + 2 { 0 } else { read_u16_be(d, last) as usize + 1 };
+        }
+        let (mut off, mut count) = (abs + 10, 0);
+        while off + 2 <= d.len() {
+            let flags = read_u16_be(d, off);
+            count += 1;
+            off += 4 + if flags & ARG_1_AND_2_ARE_WORDS != 0 { 4 } else { 2 };
+            off += if flags & WE_HAVE_A_SCALE != 0 { 2 }
+                else if flags & WE_HAVE_AN_X_AND_Y_SCALE != 0 { 4 }
+                else if flags & WE_HAVE_A_TWO_BY_TWO != 0 { 8 } else { 0 };
+            if flags & MORE_COMPONENTS == 0 { break; }
+        }
+        count
     }
 
     // ------------------------------------------------------------------
@@ -564,7 +635,11 @@ impl TtfFont {
 
         let off = hmtx + idx * 4;
         if d.len() < off + 2 { return 0; }
-        read_u16_be(d, off)
+        let usual = read_u16_be(d, off);
+        match &self.variation {
+            Some(variation) => variation.advance(d, glyph_id, usual, || self.point_count(glyph_id)),
+            None => usual,
+        }
     }
 
     pub fn lsb(&self, glyph_id: u16) -> i16 {
@@ -615,14 +690,14 @@ impl TtfFont {
         let y_max = read_i16_be(d, abs + 8);
 
         if num_contours >= 0 {
-            self.parse_simple_glyph(abs, num_contours, x_min, y_min, x_max, y_max)
+            self.parse_simple_glyph(glyph_id, abs, num_contours, x_min, y_min, x_max, y_max)
         } else {
-            self.parse_composite_glyph(abs, x_min, y_min, x_max, y_max, depth)
+            self.parse_composite_glyph(glyph_id, abs, x_min, y_min, x_max, y_max, depth)
         }
     }
 
     fn parse_simple_glyph(
-        &self, abs: usize, num_contours: i16,
+        &self, glyph_id: u16, abs: usize, num_contours: i16,
         x_min: i16, y_min: i16, x_max: i16, y_max: i16,
     ) -> Option<GlyphOutline> {
         let d = &self.data;
@@ -716,19 +791,33 @@ impl TtfFont {
             });
         }
 
-        Some(GlyphOutline {
+        let mut outline = GlyphOutline {
             num_contours, x_min, y_min, x_max, y_max, contour_ends, points,
-        })
+        };
+        if let Some(variation) = &self.variation {
+            let places: Vec<(i16, i16)> = outline.points.iter().map(|p| (p.x, p.y)).collect();
+            if let Some(moves) = variation.moves(d, glyph_id, num_points, Some((&places, &outline.contour_ends))) {
+                for (point, (x, y)) in outline.points.iter_mut().zip(moves.points) {
+                    point.x = rounded(point.x as f32 + x) as i16;
+                    point.y = rounded(point.y as f32 + y) as i16;
+                }
+            }
+            outline.settle_bounds();
+        }
+        Some(outline)
     }
 
     fn parse_composite_glyph(
-        &self, abs: usize,
+        &self, glyph_id: u16, abs: usize,
         x_min: i16, y_min: i16, x_max: i16, y_max: i16,
         depth: u32,
     ) -> Option<GlyphOutline> {
         let d = &self.data;
         let mut off = abs + 10;
 
+        let moves = self.variation.as_ref()
+            .and_then(|variation| variation.moves(d, glyph_id, self.point_count(glyph_id), None));
+        let mut part = 0;
         let mut all_points: Vec<GlyphPoint> = Vec::new();
         let mut all_contour_ends: Vec<u16> = Vec::new();
 
@@ -739,7 +828,7 @@ impl TtfFont {
             let component_glyph = read_u16_be(d, off + 2);
             off += 4;
 
-            let (arg1, arg2): (i32, i32);
+            let (mut arg1, mut arg2): (i32, i32);
             if flags & ARG_1_AND_2_ARE_WORDS != 0 {
                 if off + 4 > d.len() { return None; }
                 if flags & ARGS_ARE_XY_VALUES != 0 {
@@ -761,6 +850,12 @@ impl TtfFont {
                 }
                 off += 2;
             }
+
+            if let Some(&(x, y)) = moves.as_ref().and_then(|moves| moves.points.get(part)) {
+                arg1 += rounded(x);
+                arg2 += rounded(y);
+            }
+            part += 1;
 
             let mut a: i32 = 0x4000;
             let mut b: i32 = 0;
@@ -812,12 +907,16 @@ impl TtfFont {
             if flags & MORE_COMPONENTS == 0 { break; }
         }
 
-        Some(GlyphOutline {
+        let mut outline = GlyphOutline {
             num_contours: all_contour_ends.len() as i16,
             x_min, y_min, x_max, y_max,
             contour_ends: all_contour_ends,
             points: all_points,
-        })
+        };
+        if self.variation.is_some() {
+            outline.settle_bounds();
+        }
+        Some(outline)
     }
 
     // ------------------------------------------------------------------

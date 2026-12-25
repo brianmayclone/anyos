@@ -204,3 +204,11 @@ pub extern "C" fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, r
     }
     all.len() as u32
 }
+
+/// Another weight of a variable font, as a font of its own, or UINT32_MAX if the
+/// font has only one. Unloading the font unloads its weights too.
+#[no_mangle]
+pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
+    let (Ok(id), Ok(weight)) = (u16::try_from(font_id), u16::try_from(weight)) else { return u32::MAX };
+    font_manager::weight(id, weight).map_or(u32::MAX, u32::from)
+}

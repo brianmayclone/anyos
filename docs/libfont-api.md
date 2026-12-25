@@ -322,3 +322,11 @@ licence texts lie next to the fonts, the sources are listed in
 - **libfont.so**: Per-process DLL. Each process has its own FontManager, glyph cache, and gamma LUTs, but font **data** is shared via SHM.
 - **libfont_client**: Thin wrapper crate that loads libfont.so and provides safe Rust types.
 - **libanyui.so**: Loads libfont.so internally for text rendering in controls. Triggers `ensure_init()` → `font_init()` on first text draw.
+
+## Weights of variable fonts
+
+`libfont_client::weight(font_id, weight) -> Option<u32>` (export `font_weight`)
+gives another weight of a loaded TrueType font with a `wght` axis as a font of
+its own. The file is kept once. `unload` of any of them removes all. `None`
+means that the font has one weight only, or that the system library is older.
+Other axes stay at their default.

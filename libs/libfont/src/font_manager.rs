@@ -369,6 +369,21 @@ impl FontManager {
         }
     }
 
+    /// Another weight of a variable font, as a font of its own.
+    fn add_weight(&mut self, font_id: u16, weight: u16) -> Option<u16> {
+        let cut = self.get_font_mut(font_id)?.ttf.with_weight(weight)?;
+        Some(self.add_font(cut))
+    }
+
+    /// Remove a font and the weights that came from its file.
+    fn remove_file(&mut self, font_id: u16) {
+        let Some(FontSlot::Loaded(font)) = self.fonts.get(font_id as usize) else { return self.remove_font(font_id) };
+        let ids: Vec<u16> = self.fonts.iter().enumerate()
+            .filter(|(id, slot)| *id == font_id as usize || matches!(slot, FontSlot::Loaded(other) if other.ttf.shares_file(&font.ttf)))
+            .map(|(id, _)| id as u16).collect();
+        ids.into_iter().for_each(|id| self.remove_font(id));
+    }
+
     fn remove_font(&mut self, font_id: u16) {
         if let Some(slot) = self.fonts.get_mut(font_id as usize) {
             *slot = FontSlot::Failed;
@@ -820,7 +835,12 @@ pub fn unload_font(font_id: u16) {
     if font_id == SYSTEM_FONT_ID {
         return;
     }
-    ManagerLock::acquire().manager().remove_font(font_id);
+    ManagerLock::acquire().manager().remove_file(font_id);
+}
+
+/// See `font_weight`.
+pub fn weight(font_id: u16, weight: u16) -> Option<u16> {
+    ManagerLock::acquire().manager().add_weight(font_id, weight)
 }
 
 /// Set subpixel (LCD) rendering mode.

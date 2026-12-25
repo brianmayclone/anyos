@@ -173,6 +173,7 @@ extern "C" {
     );
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
+    fn font_weight(font_id: u32, weight: u32) -> u32;
     fn font_set_subpixel(enabled: u32);
     fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;
 }
@@ -294,4 +295,18 @@ pub fn ascent(font_id: u32, size: u16) -> Option<u32> {
     #[cfg(feature = "host")]
     let ascent = unsafe { font_ascent(font_id, size) };
     Some(ascent)
+}
+
+/// Another weight of a variable font. None if the font has only one, and with
+/// older system libraries. `unload` of the font takes its weights along.
+pub fn weight(font_id: u32, weight: u32) -> Option<u32> {
+    #[cfg(not(feature = "host"))]
+    let id = {
+        let raw = dynlink::dl_sym(&lib()._handle, "font_weight")?;
+        let get: extern "C" fn(u32, u32) -> u32 = unsafe { core::mem::transmute(raw) };
+        get(font_id, weight)
+    };
+    #[cfg(feature = "host")]
+    let id = unsafe { font_weight(font_id, weight) };
+    (id != u32::MAX).then_some(id)
 }
