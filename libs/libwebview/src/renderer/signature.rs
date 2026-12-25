@@ -89,7 +89,7 @@ impl Signature {
             }
             DrawKind::Text { color, font_id, font_size, scale_x_percent, letter_spacing, synthesis, text } => {
                 self.ints(&[
-                    4, *color as i32, *font_id as i32, *font_size as i32, *scale_x_percent, *letter_spacing,
+                    4, *color as i32, *font_id as i32, font_size.in_hundredths(), *scale_x_percent, *letter_spacing,
                     synthesis.bold as i32 | (synthesis.italic as i32) << 1,
                 ]);
                 self.text(text);

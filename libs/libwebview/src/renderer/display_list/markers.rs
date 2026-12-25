@@ -16,7 +16,6 @@ impl DisplayList {
         };
         if let Mark::Text(text) = mark {
             let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
-            let font_size = font_size.max(1) as u16;
             let width = self.measure_text_fragment_width(text, font_id, font_size, 100);
             self.push(abs_x - width, abs_y + top, width, height, DrawKind::Text {
                 color,

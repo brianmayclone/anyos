@@ -35,7 +35,7 @@ impl Columns {
             return None;
         }
         let ColumnParts { count, width, zero_gap, .. } = *style.columns;
-        let gap = if style.column_gap > 0 || zero_gap { style.column_gap } else { style.font_size };
+        let gap = if style.column_gap > 0 || zero_gap { style.column_gap } else { style.font_size.px() };
         let fitting = if width > 0 { ((room + gap) / (width + gap)).max(1) } else { i32::MAX };
         let count = if count > 0 { fitting.min(count) } else { fitting };
         let width = ((room - (count - 1).saturating_mul(gap)) / count).max(0);

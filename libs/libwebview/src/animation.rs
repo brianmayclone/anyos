@@ -31,7 +31,7 @@ impl Paint {
     }
 
     /// Like `set`, for values that need the other values of the style.
-    fn apply(&mut self, declaration: &Declaration, base: Option<&super::style::ComputedStyle>, root_font: i32) -> bool {
+    fn apply(&mut self, declaration: &Declaration, base: Option<&super::style::ComputedStyle>, root_font: crate::style::FontSize) -> bool {
         let (transform, layers) = match declaration.property {
             Property::Transform | Property::Translate | Property::Scale | Property::Rotate => (true, false),
             Property::BackgroundPosition | Property::BackgroundPositionX | Property::BackgroundPositionY => (false, true),
@@ -73,7 +73,7 @@ impl WebView {
             };
             let value = super::css::parse_value(&property, value);
             let declaration = Declaration { property, value, important: false };
-            let root_font = self.resolved_styles_cache.first().map_or(16, |style| style.font_size);
+            let root_font = self.resolved_styles_cache.first().map_or(crate::style::FontSize::MEDIUM, |style| style.font_size);
             if !updates.entry(id).or_default().apply(&declaration, self.resolved_styles_cache.get(id), root_font) {
                 return false;
             }
@@ -182,7 +182,7 @@ impl WebView {
             let update = updates.entry(*id).or_default();
             // These still hold the previous frame, whose values this one replaces.
             let styles = &self.animated_styles.styles;
-            let root_font = styles.first().map_or(16, |style| style.font_size);
+            let root_font = styles.first().map_or(crate::style::FontSize::MEDIUM, |style| style.font_size);
             for decl in declarations {
                 if !update.apply(decl, styles.get(*id), root_font) {
                     return false;

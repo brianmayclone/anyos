@@ -1,3 +1,4 @@
+pub use super::font_size::FontSize;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -987,7 +988,7 @@ pub struct ComputedStyle {
     /// Distinguish an author's transparent background from initial transparency.
     pub background_color_specified: bool,
     pub accent_color: u32,
-    pub font_size: i32,
+    pub font_size: FontSize,
     pub font_size_basis: FontSizeBasis,
     pub font_weight: FontWeight,
     pub font_style: FontStyleVal,

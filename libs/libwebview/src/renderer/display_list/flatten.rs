@@ -133,13 +133,13 @@ impl DisplayList {
         &self,
         text: &str,
         font_id: u32,
-        font_size: u16,
+        font_size: crate::style::FontSize,
         scale_x_percent: i32,
     ) -> i32 {
         if crate::is_ahem_font_id(font_id) {
-            return text.chars().count() as i32 * font_size as i32;
+            return text.chars().count() as i32 * font_size.px();
         }
-        let (w, _) = libfont_client::measure(font_id, font_size, text);
+        let (w, _) = libfont_client::measure(font_id, font_size.face(), text);
         let mut w = w as i32;
         if scale_x_percent != 100 {
             w = w * scale_x_percent / 100;
@@ -819,10 +819,10 @@ impl DisplayList {
 
         // Text fragment.
         if let Some(ref text) = bx.text {
-            if !text.is_empty() && bx.font_size > 0 && bx.form_field.is_none() {
+            if !text.is_empty() && !bx.font_size.is_zero() && bx.form_field.is_none() {
                 let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
                 let scale_x_percent = crate::synthetic_font_width_scale_percent(bx.custom_font_id);
-                let font_size = bx.font_size.max(1) as u16;
+                let font_size = bx.font_size;
                 let color = self.text_clip_color(bx).unwrap_or(bx.color);
                 // The background of the text would hide an earlier shadow.
                 if bx.bg_color != 0 && !bx.text_shadows.is_empty() {
@@ -948,7 +948,7 @@ impl DisplayList {
                 let deco_thick = if bx.text_decoration_thickness > 0 {
                     bx.text_decoration_thickness
                 } else {
-                    (font_size as i32 / 16).max(1)
+                    (font_size.px() / 16).max(1)
                 };
                 let deco_offset = bx.text_underline_offset;
 
@@ -969,7 +969,7 @@ impl DisplayList {
                 if bx.text_decoration == TextDeco::Underline {
                     // A little below the baseline, as fonts ask for.
                     let (_, ascent) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
-                    let gap = if deco_offset != 0 { deco_offset } else { (font_size as i32 / 9).max(1) };
+                    let gap = if deco_offset != 0 { deco_offset } else { (font_size.px() / 9).max(1) };
                     let y_pos = abs_y + ascent + gap;
                     self.emit_text_deco_line(
                         abs_x,

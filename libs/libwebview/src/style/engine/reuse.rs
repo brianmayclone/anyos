@@ -35,7 +35,7 @@ pub struct StyleReuse {
     /// alone do not tell what depends on what.
     inline_definitions: bool,
     pseudo: Option<PseudoStyles>,
-    root_font: i32,
+    root_font: FontSize,
     /// The width of 100vw.
     unit_width: i32,
     /// Which fonts the line heights come from.
@@ -1034,8 +1034,8 @@ mod reuse_tests {
             "i { font-size: 40px; --w: 7px } p { font-size: 0.5em } b { font-size: 2em; width: var(--w); height: 1em }",
         );
         let (styles, _) = resolve_styles(&dom, &[&sheet], 800, 600, &mut Vec::new());
-        assert_eq!(styles[middle].font_size, 20);
-        assert_eq!(styles[child].font_size, 40);
+        assert_eq!(styles[middle].font_size.px(), 20);
+        assert_eq!(styles[child].font_size.px(), 40);
         assert_eq!((styles[child].width, styles[child].height), (Some(7), Some(40)));
     }
 

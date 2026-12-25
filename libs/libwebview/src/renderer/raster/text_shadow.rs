@@ -21,9 +21,9 @@ pub(in crate::renderer) struct TextShadow {
 const MOST_BLUR: i32 = 200;
 
 impl TextShadow {
-    pub fn new(color: u32, blur: i32, font_size: i32, text: DrawKind) -> Self {
+    pub fn new(color: u32, blur: i32, font_size: crate::style::FontSize, text: DrawKind) -> Self {
         let blur = blur.clamp(0, MOST_BLUR);
-        Self { color, blur, margin: super::shadow::reach(blur) + font_size / 4 + 1, text }
+        Self { color, blur, margin: super::shadow::reach(blur) + font_size.px() / 4 + 1, text }
     }
 }
 

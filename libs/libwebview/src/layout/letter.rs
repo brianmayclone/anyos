@@ -189,7 +189,7 @@ mod tests {
     fn a_first_letter_looks_like_the_text_around_it() {
         let mut view = WebView::new_headless(500, 400);
         view.set_html_no_js("<!doctype html><style>p::first-letter{color:red}b{font-size:30px}</style><p>one</p><p><b>two</b></p><p>three</p>");
-        let sizes: alloc::vec::Vec<i32> = view.resolved_pseudo_styles.letters.shown.values().map(|letter| letter.style.font_size).collect();
+        let sizes: alloc::vec::Vec<i32> = view.resolved_pseudo_styles.letters.shown.values().map(|letter| letter.style.font_size.px()).collect();
         assert_eq!(sizes, [16, 30, 16]);
     }
 

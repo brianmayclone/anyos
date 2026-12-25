@@ -313,7 +313,7 @@ fn keyword_media_feature(name: &str, value: &str) -> Option<MediaExpr> {
 /// CSS pixels of the first entry of a `sizes` attribute that applies
 /// (HTML, 4.8.4.2.2: parse a sizes attribute).
 pub(crate) fn source_size(sizes: &str, viewport: (i32, i32)) -> i32 {
-    let basis = MathBasis { viewport, font_size: 16, root_font_size: 16 };
+    let basis = MathBasis { viewport, font_size: FontSize::MEDIUM, root_font_size: FontSize::MEDIUM };
     for entry in split_selector_list_text(sizes) {
         let entry = entry.trim();
         let start = if entry.ends_with(')') {
@@ -342,7 +342,7 @@ pub(crate) fn source_size(sizes: &str, viewport: (i32, i32)) -> i32 {
 fn parse_media_length(value: &str) -> Option<f32> {
     if value.contains('(') {
         // Font relative units refer to the initial font size.
-        let basis = MathBasis { viewport: (0, 0), font_size: 16, root_font_size: 16 };
+        let basis = MathBasis { viewport: (0, 0), font_size: FontSize::MEDIUM, root_font_size: FontSize::MEDIUM };
         return match resolve_math(value, basis) {
             CssValue::Length(px, Unit::Px) => Some(px as f32 / 100.0),
             _ => None,

@@ -42,18 +42,19 @@ pub struct Placement<'a> {
     pub fit: Option<&'a VerticalFit>,
 }
 
-pub fn rasterize(outline: &GlyphOutline, size_px: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
-    rasterize_impl(outline, size_px, units_per_em, 1, at)
+/// `size` is in 1/64 of a pixel.
+pub fn rasterize(outline: &GlyphOutline, size: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
+    rasterize_impl(outline, size, units_per_em, 1, at)
 }
 
-pub fn rasterize_subpixel(outline: &GlyphOutline, size_px: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
-    rasterize_impl(outline, size_px, units_per_em, 3, at)
+pub fn rasterize_subpixel(outline: &GlyphOutline, size: u32, units_per_em: u16, at: Placement) -> Option<GlyphBitmap> {
+    rasterize_impl(outline, size, units_per_em, 3, at)
 }
 
-fn rasterize_impl(outline: &GlyphOutline, size_px: u32, units_per_em: u16, h_scale: u32, at: Placement) -> Option<GlyphBitmap> {
+fn rasterize_impl(outline: &GlyphOutline, size: u32, units_per_em: u16, h_scale: u32, at: Placement) -> Option<GlyphBitmap> {
     if outline.points.is_empty() || outline.contour_ends.is_empty() { return None; }
-    if units_per_em == 0 || size_px == 0 { return None; }
-    let scale_fp = ((size_px as i64 * FP_ONE as i64 * FP_ONE as i64) / units_per_em as i64) as i32;
+    if units_per_em == 0 || size == 0 { return None; }
+    let scale_fp = ((size as i64 * FP_ONE as i64 * FP_ONE as i64) / (units_per_em as i64 * 64)) as i32;
     if scale_fp == 0 { return None; }
     let scale_x_fp = scale_fp * h_scale as i32;
     let scale_y_fp = scale_fp;
@@ -272,7 +273,7 @@ mod tests {
                 .map(|(x, y, on_curve)| GlyphPoint { x, y, on_curve }).to_vec(),
         };
         for scale in [1, 3] {
-            let bitmap = rasterize_impl(&arch, 12, 12, scale, Placement::default()).unwrap();
+            let bitmap = rasterize_impl(&arch, 12 * 64, 12, scale, Placement::default()).unwrap();
             let ink = bitmap.coverage.iter().map(|&v| v as u32).sum::<u32>();
             assert!(ink.abs_diff(24 * 255 * scale) < 48 * scale, "ink {ink} scale {scale}");
         }
@@ -299,12 +300,12 @@ mod tests {
             points: [(-9, 0, true), (15, 56, false), (42, 0, true), (17, 7, false)]
                 .map(|(x, y, on_curve)| GlyphPoint { x, y, on_curve }).to_vec(),
         };
-        let expected = rasterize(&outline, 17, 64, Placement::default()).unwrap().coverage;
+        let expected = rasterize(&outline, 17 * 64, 64, Placement::default()).unwrap().coverage;
         for _ in 0..4 {
             outline.points.rotate_left(1);
-            assert_eq!(rasterize(&outline, 17, 64, Placement::default()).unwrap().coverage, expected);
+            assert_eq!(rasterize(&outline, 17 * 64, 64, Placement::default()).unwrap().coverage, expected);
         }
-        let lcd = rasterize_subpixel(&outline, 17, 64, Placement::default()).unwrap();
+        let lcd = rasterize_subpixel(&outline, 17 * 64, 64, Placement::default()).unwrap();
         assert_eq!(lcd.x_offset % 3, 0);
         assert_eq!(lcd.width % 3, 0);
         assert!(lcd.x_offset < 0);

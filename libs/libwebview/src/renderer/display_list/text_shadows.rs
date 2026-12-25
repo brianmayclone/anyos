@@ -3,7 +3,7 @@ impl DisplayList {
     /// The first shadow of the list lies on top.
     fn text_shadows(&mut self, bx: &LayoutBox, x: i32, y: i32) {
         let Some(text) = bx.text.as_ref().filter(|text| !text.trim().is_empty()) else { return };
-        if bx.visibility_hidden || bx.font_size <= 0 || bx.form_field.is_some() {
+        if bx.visibility_hidden || bx.font_size.is_zero() || bx.form_field.is_some() {
             return;
         }
         for shadow in bx.text_shadows.iter().rev() {
@@ -14,7 +14,7 @@ impl DisplayList {
             let cast = super::raster::text_shadow::TextShadow::new(color, shadow.blur, bx.font_size, DrawKind::Text {
                 color: 0xFF00_0000,
                 font_id: crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic),
-                font_size: bx.font_size as u16,
+                font_size: bx.font_size,
                 scale_x_percent: crate::synthetic_font_width_scale_percent(bx.custom_font_id),
                 letter_spacing: bx.letter_spacing,
                 synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),

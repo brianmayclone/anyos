@@ -394,7 +394,7 @@ mod wide_keyword_tests {
         assert_eq!(style.color, 0xff010203);
         assert_eq!((style.border_top.width, style.border_left.color), (2, 0xff010203));
         assert_eq!((style.margin_top, style.margin_right, style.margin_bottom), (1, 2, 3));
-        assert_eq!((style.font_size, style.line_height, style.font_weight.0), (20, 40, 700));
+        assert_eq!((style.font_size.px(), style.line_height, style.font_weight.0), (20, 40, 700));
         assert_eq!(style.background_color, 0xffffffff);
         assert_eq!(style.padding_left, 0);
     }

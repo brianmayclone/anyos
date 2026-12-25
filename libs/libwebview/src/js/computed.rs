@@ -15,7 +15,7 @@ pub(super) struct QueryStyle {
     opacity: u8,
     color: u32,
     background: u32,
-    font_size: i32,
+    font_size: FontSize,
     line_height: Option<i32>,
     weight: FontWeight,
     slant: FontStyleVal,
@@ -501,7 +501,7 @@ impl QueryStyle {
         });
         set("color", color(self.color));
         set("backgroundColor", color(self.background));
-        set("fontSize", format!("{}px", self.font_size));
+        set("fontSize", hundredths(self.font_size.in_hundredths()) + "px");
         set("lineHeight", self.line_height.map_or(String::from("normal"), |px| format!("{px}px")));
         set("zIndex", self.z_index.map_or(String::from("auto"), |z| format!("{z}")));
         set("outlineColor", color(self.color));

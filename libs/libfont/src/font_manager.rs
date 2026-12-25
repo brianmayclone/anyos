@@ -117,14 +117,14 @@ impl LoadedFont {
     /// Factor from font units to 1/256 pixel with 16 fractional bits. Text
     /// layout applies it to every glyph, so it replaces two divisions there.
     fn pen_scale(&self, size: u16) -> i64 {
-        ((size as i64 * PEN_ONE as i64) << 16) / self.ttf.units_per_em.max(1) as i64
+        ((sixty_fourths(size) as i64 * (PEN_ONE / 64) as i64) << 16) / self.ttf.units_per_em.max(1) as i64
     }
 
-    /// Advance in 1/256 pixel.
+    /// Advance in 1/256 pixel. `scale` belongs to `size`.
     #[inline]
-    fn advance(&self, glyph: u16, scale: i64) -> i32 {
+    fn advance(&self, glyph: u16, size: u16, scale: i64) -> i32 {
         let advance = scale_units(self.ttf.advance_width(glyph) as i64, scale);
-        if self.fixed_pitch || !self.ttf.has_outlines { round_pen(advance) * PEN_ONE } else { advance }
+        if self.fixed_pitch && size & EXACT_SIZE == 0 || !self.ttf.has_outlines { round_pen(advance) * PEN_ONE } else { advance }
     }
 
     /// Distance change between two neighbours in 1/256 pixel.
@@ -346,7 +346,7 @@ impl FontManager {
     fn tab_advance(&mut self, face: u16, size: u16) -> i32 {
         self.get_font_mut(face).map_or(0, |f| {
             let gid = f.char_to_glyph_cached(' ' as u32);
-            f.advance(gid, f.pen_scale(size)) * 4
+            f.advance(gid, size, f.pen_scale(size)) * 4
         })
     }
 
@@ -521,7 +521,7 @@ impl FontManager {
         &mut self, font_id: u16, glyph_id: u16, size: u16, subpixel: bool, phase: u8,
     ) -> Option<usize> {
         let font = self.get_font_mut(font_id)?;
-        let advance = font.advance(glyph_id, font.pen_scale(size));
+        let advance = font.advance(glyph_id, size, font.pen_scale(size));
         let ttf = &font.ttf;
         let units_per_em = ttf.units_per_em.max(1);
 
@@ -529,12 +529,12 @@ impl FontManager {
         if ttf.has_outlines {
             if let Some(outline) = ttf.glyph_outline(glyph_id) {
                 let fit = font.heights.as_ref()
-                    .and_then(|h| VerticalFit::new(h, &outline, size as u32, units_per_em));
+                    .and_then(|h| VerticalFit::new(h, &outline, sixty_fourths(size), units_per_em));
                 let at = Placement { shift: phase as i32 * PEN_ONE / 4, fit: fit.as_ref() };
                 let mut bitmap = if subpixel {
-                    ttf_rasterizer::rasterize_subpixel(&outline, size as u32, units_per_em, at)?
+                    ttf_rasterizer::rasterize_subpixel(&outline, sixty_fourths(size), units_per_em, at)?
                 } else {
-                    ttf_rasterizer::rasterize(&outline, size as u32, units_per_em, at)?
+                    ttf_rasterizer::rasterize(&outline, sixty_fourths(size), units_per_em, at)?
                 };
                 if subpixel {
                     filter_lcd(&mut bitmap.coverage, bitmap.width as usize);
@@ -559,7 +559,7 @@ impl FontManager {
         if ttf.has_bitmaps {
             if let Some(bmp) = ttf.get_bitmap_glyph(glyph_id) {
                 if let Some(png) = png_decode::decode_png(bmp.png_data) {
-                    let scale_num = size as u32;
+                    let scale_num = whole_size(size);
                     let scale_den = bmp.strike_ppem as u32;
                     if scale_den == 0 { return None; }
                     let scaled_w = ((png.width * scale_num) + scale_den / 2) / scale_den;
@@ -587,6 +587,25 @@ impl FontManager {
     }
 }
 
+/// Marks a size in 1/64 of a pixel. Letters of fixed-pitch fonts then keep the
+/// width of their design; with whole sizes they fill cells of whole pixels.
+const EXACT_SIZE: u16 = 0x8000;
+
+fn sixty_fourths(size: u16) -> u32 {
+    if size & EXACT_SIZE != 0 { (size & !EXACT_SIZE) as u32 } else { size as u32 * 64 }
+}
+
+/// The nearest whole pixel.
+fn whole_size(size: u16) -> u32 {
+    (sixty_fourths(size) + 32) / 64
+}
+
+/// A height in font units, rounded to pixels.
+fn scale_height(units: u32, size: u16, units_per_em: u32) -> u32 {
+    let em = units_per_em * 64;
+    ((units as u64 * sixty_fourths(size) as u64 + em as u64 / 2) / em as u64) as u32
+}
+
 fn line_height_internal(ttf: &TtfFont, size: u16) -> u32 {
     let upm = (ttf.units_per_em as u32).max(1);
     let ascent = ttf.ascent.unsigned_abs() as u32;
@@ -594,7 +613,7 @@ fn line_height_internal(ttf: &TtfFont, size: u16) -> u32 {
     let line_gap = ttf.line_gap.max(0) as u32;
     // Round like the baseline in the drawing path. Truncating the sum would
     // cut the last row of descenders.
-    let px = |units: u32| (units * size as u32 + upm / 2) / upm;
+    let px = |units: u32| scale_height(units, size, upm);
     px(ascent) + px(descent) + px(line_gap)
 }
 
@@ -630,6 +649,7 @@ fn init_gamma_lut() {
 /// Returns a pointer to the 256-byte LUT, or None for large text (no correction).
 #[inline(always)]
 fn gamma_lut_for_size(size: u16) -> Option<&'static [u8; 256]> {
+    let size = whole_size(size);
     if size <= 14 {
         Some(unsafe { &GAMMA_LUT_S })
     } else if size <= 24 {
@@ -880,15 +900,15 @@ pub fn line_height(font_id: u16, size: u16) -> u32 {
     if let Some(ttf) = mgr.get_font_or_fallback(font_id) {
         return line_height_internal(ttf, size);
     }
-    size as u32
+    whole_size(size)
 }
 
 /// Distance from the draw origin to the baseline, as drawing uses it.
 pub fn ascent(font_id: u16, size: u16) -> u32 {
     let mut guard = ManagerLock::acquire();
-    let Some(ttf) = guard.manager().get_font_or_fallback(font_id) else { return size as u32 };
+    let Some(ttf) = guard.manager().get_font_or_fallback(font_id) else { return whole_size(size) };
     let upm = (ttf.units_per_em as u32).max(1);
-    (ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm
+    scale_height(ttf.ascent.unsigned_abs() as u32, size, upm)
 }
 
 /// Twice the distance from the draw origin to the centre of a capital.
@@ -897,10 +917,10 @@ pub fn caption_center(font_id: u16, size: u16) -> i32 {
     let mut guard = ManagerLock::acquire();
     let mgr = guard.manager();
     let id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
-    let Some(ttf) = mgr.get_font(id) else { return size as i32 };
+    let Some(ttf) = mgr.get_font(id) else { return whole_size(size) as i32 };
     let fallback = line_height_internal(ttf, size) as i32;
     let upm = (ttf.units_per_em as u32).max(1);
-    let ascent = ((ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm) as i32;
+    let ascent = (scale_height(ttf.ascent.unsigned_abs() as u32, size, upm)) as i32;
     let gid = ttf.char_to_glyph('H' as u32);
     if gid == 0 { return fallback; }
     let Some(i) = mgr.find_cached(id, gid, size, false, 0)
@@ -957,9 +977,9 @@ pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
     let actual_font_id = if mgr.get_font(font_id).is_some() { font_id } else { SYSTEM_FONT_ID };
 
     let Some(scale) = mgr.get_font_mut(actual_font_id).map(|f| f.pen_scale(size)) else {
-        let char_w = (size as u32 * 6) / 10;
+        let char_w = (whole_size(size) * 6) / 10;
         let w = drawable_chars(text).filter(|c| c.0 != '\n').count() as u32 * char_w;
-        return (w as i32 * PEN_ONE, size as u32);
+        return (w as i32 * PEN_ONE, whole_size(size));
     };
 
     let mut pen = 0i32;
@@ -986,19 +1006,19 @@ pub fn measure_pen(text: &str, font_id: u16, size: u16) -> (i32, u32) {
                 if let Some((left, left_gid, face)) = last {
                     if face == actual_font_id { pen += font.kern((left, left_gid), (ch, gid), scale); }
                 }
-                pen += font.advance(gid, scale);
+                pen += font.advance(gid, size, scale);
                 last = Some((ch, gid, actual_font_id));
                 continue;
             }
         }
         let (gid, face) = mgr.resolve(actual_font_id, ch, emoji);
         pen += mgr.kern(last, ch, gid, face, size);
-        pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
+        pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, size, f.pen_scale(size)));
         last = Some((ch, gid, face));
     }
     let lh = match mgr.get_font(actual_font_id) {
         Some(ttf) => line_height_internal(ttf, size),
-        None => size as u32,
+        None => whole_size(size),
     };
     (max_pen.max(pen), lines * lh)
 }
@@ -1042,7 +1062,7 @@ pub fn draw_string_buf_clipped(
         };
         let upm = (ttf.units_per_em as u32).max(1);
         // Avoid losing a full row of accents at fractional DPI scales.
-        let ascent_px = (ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm;
+        let ascent_px = scale_height(ttf.ascent.unsigned_abs() as u32, size, upm);
         let lh = line_height_internal(ttf, size) as i32;
         (ascent_px, lh)
     };
@@ -1077,7 +1097,7 @@ pub fn draw_string_buf_clipped(
         pen += mgr.kern(last, ch, gid, render_font_id, size);
         last = Some((ch, gid, render_font_id));
         // Nearest quarter pixel. Cells of fixed-pitch fonts are whole pixels.
-        let (cx, phase) = if size <= MAX_PHASED_SIZE {
+        let (cx, phase) = if whole_size(size) <= MAX_PHASED_SIZE as u32 {
             let quarters = (pen + PEN_ONE / 8) >> 6;
             (x + (quarters >> 2), (quarters & 3) as u8)
         } else {
@@ -1091,7 +1111,7 @@ pub fn draw_string_buf_clipped(
             Some(i) => i,
             None => {
                 // Spaces and other empty outlines can still move the pen.
-                pen += mgr.get_font_mut(render_font_id).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
+                pen += mgr.get_font_mut(render_font_id).map_or(0, |f| f.advance(gid, size, f.pen_scale(size)));
                 continue;
             }
         };

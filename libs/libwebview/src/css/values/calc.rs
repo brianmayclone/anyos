@@ -4,8 +4,8 @@
 #[derive(Clone, Copy)]
 pub(crate) struct MathBasis {
     pub(crate) viewport: (i32, i32),
-    pub(crate) font_size: i32,
-    pub(crate) root_font_size: i32,
+    pub(crate) font_size: FontSize,
+    pub(crate) root_font_size: FontSize,
 }
 
 /// A number, or a length with a share of percentages.
@@ -260,13 +260,13 @@ impl MathParser<'_> {
             "deg" | "ms" | "s" | "fr" => return None,
             _ => {
                 self.relative = true;
-                let basis = self.basis.unwrap_or(MathBasis { viewport: (0, 0), font_size: 16, root_font_size: 16 });
+                let basis = self.basis.unwrap_or(MathBasis { viewport: (0, 0), font_size: FontSize::MEDIUM, root_font_size: FontSize::MEDIUM });
                 let (width, height) = (basis.viewport.0 as f64 / 100.0, basis.viewport.1 as f64 / 100.0);
                 match unit {
-                    "em" => basis.font_size as f64,
-                    "rem" => basis.root_font_size as f64,
-                    "ch" | "ex" => basis.font_size as f64 / 2.0,
-                    "lh" => basis.font_size as f64 * 1.2,
+                    "em" => basis.font_size.in_pixels(),
+                    "rem" => basis.root_font_size.in_pixels(),
+                    "ch" | "ex" => basis.font_size.in_pixels() / 2.0,
+                    "lh" => basis.font_size.in_pixels() * 1.2,
                     "vw" | "svw" | "lvw" | "dvw" | "vi" | "cqw" | "cqi" => width,
                     "vh" | "svh" | "lvh" | "dvh" | "vb" | "cqh" | "cqb" => height,
                     "vmin" | "svmin" | "lvmin" | "dvmin" | "cqmin" => width.min(height),
@@ -396,7 +396,7 @@ mod math_tests {
     fn eval(text: &str) -> String {
         let value = match parse_value(&Property::Width, text) {
             CssValue::ViewportMath(text) => {
-                resolve_math(&text, MathBasis { viewport: (1000, 500), font_size: 20, root_font_size: 10 })
+                resolve_math(&text, MathBasis { viewport: (1000, 500), font_size: FontSize::pixels(20), root_font_size: FontSize::pixels(10) })
             }
             value => value,
         };

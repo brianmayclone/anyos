@@ -330,3 +330,13 @@ gives another weight of a loaded TrueType font with a `wght` axis as a font of
 its own. The file is kept once. `unload` of any of them removes all. `None`
 means that the font has one weight only, or that the system library is older.
 Other axes stay at their default.
+
+`libfont_client::measure_fine(font_id, size, text) -> (i32, u32)` (export
+`font_measure_fine`) gives the width in 1/256 of a pixel. Add these up and round
+once when words of a line are measured one by one.
+
+`libfont_client::exact_size(hundredths) -> u16` makes a size such as 15.6 px for
+every function that takes a size: bit 15 is set and the rest is the size in 1/64
+of a pixel. Letters of fixed-pitch fonts keep the width of their design with it,
+while whole sizes round them to cells of whole pixels. System libraries without
+`font_measure_fine` get whole pixels.

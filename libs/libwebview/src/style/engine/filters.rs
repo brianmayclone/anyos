@@ -3,7 +3,7 @@
 
 /// A CSS `filter` value like `blur(5px) grayscale(50%) brightness(120%)`.
 /// Nothing for a value that is not valid as a whole.
-fn parse_filter_value(text: &str, parent_fs: i32, root_fs: i32) -> Option<FilterVal> {
+fn parse_filter_value(text: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<FilterVal> {
     let mut filter = FilterVal::none();
     let mut rest = text.trim();
     if rest.eq_ignore_ascii_case("none") {

@@ -4,8 +4,8 @@
 /// Font sizes for the relative lengths in a track list.
 #[derive(Clone, Copy)]
 struct TrackUnits {
-    font_size: i32,
-    root_font_size: i32,
+    font_size: FontSize,
+    root_font_size: FontSize,
 }
 
 /// `grid-template-columns` and `-rows`; an outer None marks an invalid value.
@@ -228,7 +228,7 @@ fn split_whitespace_respecting_parens(s: &str) -> Vec<&str> {
     tokens
 }
 
-fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: i32, root_fs: i32) {
+fn apply_padding_shorthand(style: &mut ComputedStyle, value: &str, parent_fs: FontSize, root_fs: FontSize) {
     let parts = split_whitespace_respecting_parens(value);
     if parts.is_empty() {
         return;
@@ -278,8 +278,8 @@ fn apply_padding_side(
     pct_slot: &mut Option<i32>,
     value: &str,
     property: &Property,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
 ) {
     let mut parsed = crate::css::parse_value(property, value);
     if let CssValue::ViewportMath(text) = &parsed {

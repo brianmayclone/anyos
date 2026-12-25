@@ -138,6 +138,12 @@ pub extern "C" fn font_load_data(_data_ptr: *const u8, _data_len: u32) -> u32 {
 #[no_mangle]
 pub extern "C" fn font_unload(_font_id: u32) {}
 
+/// A size as the font library gets it, in 1/64 of a pixel.
+#[cfg(all(test, feature = "host"))]
+fn font_parts(size: u16) -> u32 {
+    if size & 0x8000 != 0 { (size & 0x7FFF) as u32 } else { size as u32 * 64 }
+}
+
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_measure_string(
@@ -150,10 +156,10 @@ pub extern "C" fn font_measure_string(
 ) {
     unsafe {
         if !out_w.is_null() {
-            *out_w = len.saturating_mul(size as u32).saturating_div(2);
+            *out_w = len.saturating_mul(font_parts(size)) / 128;
         }
         if !out_h.is_null() {
-            *out_h = size as u32;
+            *out_h = (font_parts(size) + 32) / 64;
         }
     }
 }
@@ -162,8 +168,8 @@ pub extern "C" fn font_measure_string(
 #[no_mangle]
 pub extern "C" fn font_measure_fine(_font_id: u32, size: u16, _text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32) {
     unsafe {
-        *out_w = (len.saturating_mul(size as u32) as i32).saturating_mul(128);
-        *out_h = size as u32;
+        *out_w = (len.saturating_mul(font_parts(size)) as i32).saturating_mul(2);
+        *out_h = (font_parts(size) + 32) / 64;
     }
 }
 
@@ -186,7 +192,7 @@ pub extern "C" fn font_draw_string_buf(
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_line_height(_font_id: u32, size: u16) -> u32 {
-    size as u32
+    (font_parts(size) + 32) / 64
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -203,7 +209,7 @@ pub extern "C" fn font_weight(font_id: u32, weight: u32) -> u32 {
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
 pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
-    size as u32 * 4 / 5
+    (font_parts(size) + 32) / 64 * 4 / 5
 }
 
 /// Detached JavaScript execution state.
@@ -6134,7 +6140,7 @@ impl WebView {
         let root_fs = if !styles.is_empty() {
             styles[0].font_size
         } else {
-            16
+            style::FontSize::MEDIUM
         };
         let completed = self.js_runtime.completed_animations.iter()
             .map(|(node, _, declarations)| (node, declarations));
@@ -6317,7 +6323,7 @@ impl WebView {
         styles: &mut [style::ComputedStyle],
         mutations: &[js::DomMutation],
     ) {
-        let root_fs = styles.first().map(|s| s.font_size).unwrap_or(16);
+        let root_fs = styles.first().map(|s| s.font_size).unwrap_or(style::FontSize::MEDIUM);
         for mutation in mutations {
             let js::DomMutation::SetStyleProperty {
                 node_id,
@@ -7728,7 +7734,7 @@ fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: u
             "  font-family:      {}\n",
             style.font_family.as_deref().unwrap_or("(default)")
         ));
-        out.push_str(&format!("  font-size:        {}px\n", style.font_size));
+        out.push_str(&format!("  font-size:        {}px\n", style.font_size.in_pixels()));
         out.push_str(&format!("  line-height:      {}px\n", style.line_height));
         out.push_str(&format!(
             "  width / height:   {} / {}\n",
@@ -8536,7 +8542,7 @@ mod tests {
 
         assert_eq!(style.color, 0xFFFFFFFF);
         assert_eq!(style.background_color, 0xFF020617);
-        assert_eq!(style.font_size, 48);
+        assert_eq!(style.font_size.px(), 48);
         assert!(matches!(style.display, Display::Flex));
     }
 
@@ -8571,7 +8577,7 @@ mod tests {
         let hero_style = wv.resolved_style_ref(hero).expect("hero style");
         let link_style = wv.resolved_style_ref(link).expect("link style");
 
-        assert_eq!(hero_style.font_size, 96);
+        assert_eq!(hero_style.font_size.px(), 96);
         assert_eq!(link_style.color, 0xFFFFFFFF);
         assert!(matches!(link_style.text_decoration, style::TextDeco::None));
     }

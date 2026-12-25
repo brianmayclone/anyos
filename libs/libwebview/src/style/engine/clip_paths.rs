@@ -3,7 +3,7 @@
 
 /// Parse `clip: rect(top, right, bottom, left)` into [top, right, bottom, left] in px.
 /// Also accepts space-separated values (legacy syntax).
-fn parse_clip_rect(s: &str, parent_fs: i32, root_fs: i32) -> Option<[i32; 4]> {
+fn parse_clip_rect(s: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<[i32; 4]> {
     let s = s.trim();
     // Must start with "rect("
     let inner = s.strip_prefix("rect(")?.strip_suffix(')')?.trim();
@@ -292,7 +292,7 @@ fn extract_css_url(s: &str) -> String {
     String::from(inner.trim_matches('"').trim_matches('\''))
 }
 
-fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
+fn parse_clip_path_value(s: &str, parent_fs: FontSize, root_fs: FontSize) -> ClipPathVal {
     let s = s.trim();
     if s == "none" {
         return ClipPathVal::None;

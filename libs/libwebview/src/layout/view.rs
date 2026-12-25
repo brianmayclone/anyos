@@ -163,7 +163,7 @@ impl LayoutBox {
             let text = self.text_shadows.iter().map(|s| s.offset_y.abs() + 2 * s.blur.abs());
             let edge = shadow.chain(text).max().unwrap_or(0)
                 .max(self.effects.outline_width + self.effects.outline_offset.max(0))
-                .max(if self.text.is_some() { self.font_size / 2 } else { 0 });
+                .max(if self.text.is_some() { self.font_size.px() / 2 } else { 0 });
             (y - edge, y + self.height + edge)
         });
         let clip = self.overflow_hidden.then_some((y, y + self.height));

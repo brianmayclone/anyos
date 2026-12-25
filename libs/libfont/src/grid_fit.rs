@@ -11,6 +11,8 @@ use crate::ttf::{GlyphOutline, TtfFont};
 
 /// Above this size strokes span enough rows to look sharp by themselves.
 const MAX_SIZE: u32 = 48;
+/// Sizes are given in fractions of a pixel.
+const PARTS: u32 = 64;
 const ONE: i32 = 256;
 
 /// Heights of the Latin letters of a face in font units.
@@ -65,7 +67,7 @@ fn round_px(v: i32) -> i32 { (v + ONE / 2).div_euclid(ONE) * ONE }
 
 impl VerticalFit {
     pub fn new(face: &FaceHeights, outline: &GlyphOutline, size: u32, em: u16) -> Option<Self> {
-        if size > MAX_SIZE || size < 6 { return None; }
+        if size > MAX_SIZE * PARTS || size < 6 * PARTS { return None; }
         let mut fit = VerticalFit { knots: Vec::new(), size: size as i32, em: em as i32 };
         // A larger x-height helps small text, so round up a little early.
         let x = round_px(fit.scale(face.x) + ONE / 10);
@@ -96,7 +98,7 @@ impl VerticalFit {
         Some(fit)
     }
 
-    fn scale(&self, y: i32) -> i32 { (y as i64 * self.size as i64 * ONE as i64 / self.em as i64) as i32 }
+    fn scale(&self, y: i32) -> i32 { (y as i64 * self.size as i64 * ONE as i64 / (self.em as i64 * PARTS as i64)) as i32 }
 
     /// Insert a point unless it would fold the outline over.
     fn add(&mut self, from: i32, to: i32) -> bool {

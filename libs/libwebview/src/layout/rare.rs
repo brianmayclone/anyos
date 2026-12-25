@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::style::{
+    FontSize,
     BackgroundClipVal, BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, BorderStyleVal, ClipPathVal,
     FilterVal, ImageLayer, ObjectFit,
 };
@@ -157,7 +158,7 @@ usual!(BackgroundParts {
 #[derive(Clone, Copy, PartialEq)]
 pub struct PartLook {
     pub color: u32,
-    pub font_size: i32,
+    pub font_size: FontSize,
 }
 
 impl PartLook {

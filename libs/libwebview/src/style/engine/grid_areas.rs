@@ -303,7 +303,7 @@ mod layout_regression_tests {
             .expect("small");
 
         assert!(matches!(styles[child_id].text_align, TextAlignVal::Center));
-        assert_eq!(styles[small_id].font_size, 13);
+        assert_eq!(styles[small_id].font_size.px(), 13);
     }
 
     #[test]
@@ -441,7 +441,7 @@ mod layout_regression_tests {
             let (styles, _) = resolve_styles(&dom, &[&stylesheet], 900, 547, &mut Vec::new());
             let query = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("query")).unwrap();
             let input = &styles[query];
-            assert_eq!(input.font_size, 16);
+            assert_eq!(input.font_size.px(), 16);
             assert_eq!(input.line_height, 24);
             assert_eq!(input.font_family.as_deref(), Some("Arial"));
             assert!(input.font_weight == FontWeight::BOLD);

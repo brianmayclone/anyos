@@ -6,7 +6,7 @@ fn change_border_image(style: &mut ComputedStyle, change: impl FnOnce(&mut super
 }
 
 /// The longhands of `border-image`. Invalid values change nothing.
-fn apply_border_image(style: &mut ComputedStyle, decl: &Declaration, root_fs: i32) {
+fn apply_border_image(style: &mut ComputedStyle, decl: &Declaration, root_fs: FontSize) {
     use super::border_image::{four, Extent, Filling};
     let text = match &decl.value {
         CssValue::Keyword(text) => text.as_str(),

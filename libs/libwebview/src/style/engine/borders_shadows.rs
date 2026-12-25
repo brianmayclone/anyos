@@ -1,7 +1,7 @@
 // Border helpers
 // ---------------------------------------------------------------------------
 
-fn resolve_border_width(val: &CssValue, parent_fs: i32, root_fs: i32, out: &mut i32) {
+fn resolve_border_width(val: &CssValue, parent_fs: FontSize, root_fs: FontSize, out: &mut i32) {
     if let Some(px) = resolve_line_width(val, parent_fs, root_fs) {
         *out = px;
     }
@@ -43,7 +43,7 @@ fn resolve_border_style_val(val: &CssValue) -> BorderStyleVal {
 // ---------------------------------------------------------------------------
 
 /// Parse `box-shadow` value: `offset-x offset-y [blur [spread]] color [inset], ...`
-fn parse_box_shadows(s: &str, parent_fs: i32, root_fs: i32) -> Vec<BoxShadowVal> {
+fn parse_box_shadows(s: &str, parent_fs: FontSize, root_fs: FontSize) -> Vec<BoxShadowVal> {
     let mut shadows = Vec::new();
     for layer in split_comma_respecting_parens(s) {
         let layer = layer.trim();
@@ -90,7 +90,7 @@ fn parse_box_shadows(s: &str, parent_fs: i32, root_fs: i32) -> Vec<BoxShadowVal>
 }
 
 /// Parse `text-shadow` value: `offset-x offset-y [blur] color, ...`
-fn parse_text_shadows(s: &str, parent_fs: i32, root_fs: i32) -> Vec<TextShadowVal> {
+fn parse_text_shadows(s: &str, parent_fs: FontSize, root_fs: FontSize) -> Vec<TextShadowVal> {
     let mut shadows = Vec::new();
     for layer in split_comma_respecting_parens(s) {
         let layer = layer.trim();

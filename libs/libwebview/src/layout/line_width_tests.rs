@@ -52,3 +52,12 @@ fn many_short_texts_do_not_lose_the_fractions_of_their_widths() {
     let script = "[...document.querySelectorAll('div')].map(d => d.offsetWidth + 'x' + d.offsetHeight / 20).join()";
     assert_eq!(eval("<style>div{float:left;font-size:15px}</style><div>a<b>b</b><i>c</i><u>d</u></div><div>a <b>b</b> <i>c</i></div>", script), "30x1,38x1");
 }
+
+#[test]
+fn letters_have_the_fraction_of_their_size() {
+    // Letters are half as wide as high here: 7.8 px at 15.6 px.
+    let script = "[...document.querySelectorAll('b')].map(b => getComputedStyle(b).fontSize + ' ' + b.offsetWidth).join()";
+    assert_eq!(eval("<style>b{float:left;clear:both}section{font-size:13px}</style><b style='font-size:15.6px'>0123456789</b>
+        <section><b style='font-size:1.2em'>0123456789</b></section><b style='font-size:.8125rem'>0123456789</b>", script),
+        "15.6px 78,15.6px 78,13px 65");
+}

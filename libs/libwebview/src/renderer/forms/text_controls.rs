@@ -344,7 +344,7 @@ impl Renderer {
 }
 
 fn form_control_font_size(bx: &LayoutBox) -> u32 {
-    bx.font_size.clamp(10, 32) as u32
+    bx.font_size.px().clamp(10, 32) as u32
 }
 
 /// Pages hide the hint with a transparent color, usually below a label that

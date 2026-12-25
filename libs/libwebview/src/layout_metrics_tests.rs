@@ -553,7 +553,7 @@ fn rem_uses_the_cascaded_root_size_including_generated_content() {
     assert_eq!(rect(&view, "link"), (0, 0, 176, 30));
     assert_eq!(rect(&view, "child"), (20, 20, 156, 10));
     let body = view.dom().unwrap().find_body().unwrap();
-    assert_eq!(view.resolved_style_ref(body).unwrap().font_size, 14);
+    assert_eq!(view.resolved_style_ref(body).unwrap().font_size.px(), 14);
 }
 
 #[test]
@@ -1666,7 +1666,7 @@ fn fractional_font_sizes_round_at_the_final_pixel() {
     let dom = view.dom().unwrap();
     for (id, expected) in [("root", 10), ("local", 11), ("pct", 12), ("other", 13)] {
         let n = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
-        assert_eq!(view.resolved_style_ref(n).unwrap().font_size, expected, "{id}");
+        assert_eq!(view.resolved_style_ref(n).unwrap().font_size.px(), expected, "{id}");
     }
 }
 
@@ -2290,7 +2290,7 @@ fn body_inherits_root_font_size_until_author_override() {
         ));
         let dom = view.dom().unwrap();
         let code = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("code")).unwrap();
-        assert_eq!(view.resolved_style_ref(code).unwrap().font_size, expected, "{style}");
+        assert_eq!(view.resolved_style_ref(code).unwrap().font_size.px(), expected, "{style}");
     }
 }
 
@@ -3563,7 +3563,7 @@ fn a_font_survives_a_reset_of_everything_before_it() {
 fn normal_lines_take_their_height_from_the_font() {
     let mut view = WebView::new_headless(600, 300);
     view.set_html_no_js("<style>p{margin:0;font:20px Page}</style><p id=a>x</p><p id=b style='line-height:1.5'>x</p>");
-    let normal = |font| crate::layout::font_metrics(20, font, false, false).0;
+    let normal = |font| crate::layout::font_metrics(crate::style::FontSize::pixels(20), font, false, false).0;
     assert_eq!((rect(&view, "a").3, rect(&view, "b").3), (normal(0), 30));
     view.register_web_font("Page", crate::SYNTHETIC_AHEM_FONT_ID);
     view.relayout();

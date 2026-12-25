@@ -7,6 +7,7 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::dom::Tag;
+use crate::style::FontSize;
 
 include!("types.rs");
 

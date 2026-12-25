@@ -7,10 +7,10 @@ impl DisplayList {
         };
 
         // Center text in button.
-        let font_size = bx.font_size.max(1) as u16;
+        let font_size = bx.font_size;
         let text_color = self.default_control_fg(bx);
         let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
-        let (tw, _) = libfont_client::measure(font_id, font_size, &label_text);
+        let (tw, _) = libfont_client::measure(font_id, font_size.face(), &label_text);
         // Indentation consumes inline space before centering. Keep an
         // offscreen label in the form value, outside the button's paint.
         let tx = x.saturating_add((bx.width - tw as i32).saturating_add(bx.form.text_indent) / 2);
@@ -18,12 +18,12 @@ impl DisplayList {
             return;
         }
         self.push_clip((x, y, bx.width, bx.height), [0; 4]);
-        let ty = y + (bx.height - font_size as i32) / 2;
+        let ty = y + (bx.height - font_size.px()) / 2;
         self.push(
             tx,
             ty,
             tw as i32,
-            font_size as i32,
+            font_size.px(),
             DrawKind::Text {
                 color: text_color,
                 font_id,
@@ -73,7 +73,7 @@ impl DisplayList {
         self.push(x, y, width.max(0), line, DrawKind::Text {
             color,
             font_id: crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic),
-            font_size: bx.font_size.max(1) as u16,
+            font_size: bx.font_size,
             scale_x_percent: 100,
             letter_spacing: 0,
             synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),

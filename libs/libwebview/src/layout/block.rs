@@ -308,7 +308,7 @@ pub(super) fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox 
     bx.border_width = style.border_width;
     bx.border_color = style.border_color;
     bx.border_radius = style.border_radius;
-    bx.font_size = font_size_px(style);
+    bx.font_size = style.font_size;
     bx.bold = is_bold(style);
     bx.italic = is_italic(style);
     bx.set_text_line(style.text_line());
@@ -1534,7 +1534,7 @@ fn build_generated_box(
         }
     }
 
-    let fs = font_size_px(ps);
+    let fs = ps.font_size;
     let bold = ps.font_weight.is_bold();
     let italic = matches!(ps.font_style, FontStyleVal::Italic);
 

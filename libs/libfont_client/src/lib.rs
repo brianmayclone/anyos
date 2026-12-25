@@ -312,24 +312,45 @@ pub fn weight(font_id: u32, weight: u32) -> Option<u32> {
     (id != u32::MAX).then_some(id)
 }
 
+/// The export that came together with sizes in fractions of a pixel.
+#[cfg(not(feature = "host"))]
+fn fine_export() -> Option<usize> {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    // 0: not looked up yet, 1: missing.
+    static EXPORT: AtomicUsize = AtomicUsize::new(0);
+    let mut found = EXPORT.load(Ordering::Relaxed);
+    if found == 0 {
+        found = dynlink::dl_sym(&lib()._handle, "font_measure_fine").map_or(1, |raw| raw as usize);
+        EXPORT.store(found, Ordering::Relaxed);
+    }
+    (found != 1).then_some(found)
+}
+
+/// A size in hundredths of a pixel for all functions that take a size. Letters
+/// of fixed-pitch fonts keep the width of their design with it. Older system
+/// libraries and very large sizes get whole pixels.
+pub fn exact_size(hundredths: u32) -> u16 {
+    let parts = (hundredths as u64 * 64 + 50) / 100;
+    #[cfg(not(feature = "host"))]
+    let known = fine_export().is_some();
+    #[cfg(feature = "host")]
+    let known = true;
+    if known && parts < 0x8000 {
+        return 0x8000 | parts as u16;
+    }
+    ((hundredths + 50) / 100).min(0x7FFF) as u16
+}
+
 /// Width in 1/256 of a pixel and height in pixels. Older system libraries give
 /// whole pixels.
 pub fn measure_fine(font_id: u32, size: u16, text: &str) -> (i32, u32) {
     let (mut w, mut h) = (0i32, 0u32);
     #[cfg(not(feature = "host"))]
     {
-        use core::sync::atomic::{AtomicUsize, Ordering};
-        // 0: not looked up yet, 1: missing.
-        static EXPORT: AtomicUsize = AtomicUsize::new(0);
-        let mut found = EXPORT.load(Ordering::Relaxed);
-        if found == 0 {
-            found = dynlink::dl_sym(&lib()._handle, "font_measure_fine").map_or(1, |raw| raw as usize);
-            EXPORT.store(found, Ordering::Relaxed);
-        }
-        if found == 1 {
+        let Some(found) = fine_export() else {
             let (w, h) = measure(font_id, size, text);
             return (w as i32 * 256, h);
-        }
+        };
         let measure: extern "C" fn(u32, u16, *const u8, u32, *mut i32, *mut u32) = unsafe { core::mem::transmute(found) };
         measure(font_id, size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
     }

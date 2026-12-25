@@ -1,4 +1,5 @@
 //! Gradients (CSS Images 4, section 3): parsing, and placing on a box.
+use super::font_size::FontSize;
 use alloc::vec::Vec;
 
 use super::engine::{split_comma_respecting_parens, split_transform_component_list};
@@ -75,7 +76,7 @@ pub struct PlacedGradient {
     pub stops: Vec<GradientStop>,
 }
 
-fn length(text: &str, font_size: i32) -> Option<GradientLength> {
+fn length(text: &str, font_size: FontSize) -> Option<GradientLength> {
     if !text.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.'))
         && !text.ends_with(')')
     {
@@ -83,7 +84,7 @@ fn length(text: &str, font_size: i32) -> Option<GradientLength> {
     }
     let mut value = crate::css::parse_value(&Property::Width, text);
     if let CssValue::ViewportMath(raw) = &value {
-        let basis = crate::css::MathBasis { viewport: viewport(), font_size, root_font_size: 16 };
+        let basis = crate::css::MathBasis { viewport: viewport(), font_size, root_font_size: FontSize::MEDIUM };
         value = crate::css::resolve_math(raw, basis);
     }
     match value {
@@ -91,7 +92,7 @@ fn length(text: &str, font_size: i32) -> Option<GradientLength> {
         CssValue::Calc(px, percent) =>
             Some(GradientLength { px: px as f32 / 100.0, share: percent as f32 / 10000.0 }),
         CssValue::Length(..) =>
-            Some(GradientLength { px: resolve_fine_length(&value, font_size, 16)? as f32 / 100.0, share: 0.0 }),
+            Some(GradientLength { px: resolve_fine_length(&value, font_size, FontSize::MEDIUM)? as f32 / 100.0, share: 0.0 }),
         _ => None,
     }
 }
@@ -105,7 +106,7 @@ fn angle(text: &str) -> Option<f32> {
     None
 }
 
-fn position(words: &[&str], font_size: i32) -> Option<[GradientLength; 2]> {
+fn position(words: &[&str], font_size: FontSize) -> Option<[GradientLength; 2]> {
     const MIDDLE: GradientLength = GradientLength { px: 0.0, share: 0.5 };
     let mut out = [None; 2];
     let mut index = 0;
@@ -138,7 +139,7 @@ fn position(words: &[&str], font_size: i32) -> Option<[GradientLength; 2]> {
 
 impl Gradient {
     /// `text` is the whole function in lower case.
-    pub fn parse(text: &str, font_size: i32) -> Option<Self> {
+    pub fn parse(text: &str, font_size: FontSize) -> Option<Self> {
         let (name, inner) = text.strip_suffix(')')?.split_once('(')?;
         let (repeating, kind) = match name.strip_prefix("repeating-") {
             Some(kind) => (true, kind),
@@ -534,7 +535,7 @@ mod tests {
     use super::*;
 
     fn stops(css: &str, w: i32, h: i32) -> Vec<(u32, i32)> {
-        let placed = Gradient::parse(css, 16).unwrap().place(w, h, 0xff123456);
+        let placed = Gradient::parse(css, FontSize::MEDIUM).unwrap().place(w, h, 0xff123456);
         placed.stops.iter().map(|stop| (stop.color, stop.position)).collect()
     }
 
@@ -550,13 +551,13 @@ mod tests {
             [(RED, 0), (BLUE, 1000), (RED, 5500), (BLUE, 10000)]);
         assert_eq!(stops("repeating-linear-gradient(90deg, red 0 10px, blue 0 20px)", 40, 10).len(), 12);
         for wrong in ["linear-gradient(red, 20%)", "linear-gradient(to top bottom, red, blue)", "linear-gradient(red 1px 2px 3px, blue)"] {
-            assert!(Gradient::parse(wrong, 16).is_none(), "{wrong}");
+            assert!(Gradient::parse(wrong, FontSize::MEDIUM).is_none(), "{wrong}");
         }
     }
 
     #[test]
     fn the_older_spelling_starts_from_the_named_side() {
-        let place = |css: &str| Gradient::parse(css, 16).map(|gradient| gradient.place(20, 10, 0xFF000000));
+        let place = |css: &str| Gradient::parse(css, FontSize::MEDIUM).map(|gradient| gradient.place(20, 10, 0xFF000000));
         for (old, new) in [("top", "to bottom"), ("left", "to right"), ("top left", "to bottom right"), ("315deg", "135deg"),
             ("0deg", "90deg"), ("90deg", "0deg"), ("red", "red")] {
             let (old, new) = (format!("-webkit-linear-gradient({old}, red, blue)"), format!("linear-gradient({new}, red, blue)"));
@@ -569,7 +570,7 @@ mod tests {
 
     #[test]
     fn radial_sizes_and_corners_follow_the_box() {
-        let shape = |css: &str| Gradient::parse(css, 16).unwrap().place(200, 100, 0).shape;
+        let shape = |css: &str| Gradient::parse(css, FontSize::MEDIUM).unwrap().place(200, 100, 0).shape;
         let radial = |center, radii| PlacedShape::Radial { center, radii };
         assert_eq!(shape("radial-gradient(red, blue)"), radial([100, 50], [141, 71]));
         assert_eq!(shape("radial-gradient(circle, red, blue)"), radial([100, 50], [112, 112]));

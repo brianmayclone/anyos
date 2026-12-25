@@ -7,7 +7,7 @@ use super::raster_utils::{
     interpolate_gradient_color, lighten_color, resolve_object_position_offset, sin_approx,
 };
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
-use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, PlacedGradient, PlacedShape};
+use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, FontSize, PlacedGradient, PlacedShape};
 
 pub(super) mod backdrop;
 pub(super) mod border_image;
@@ -23,10 +23,10 @@ fn draw_ahem_string_buf(
     x: i32,
     y: i32,
     color: u32,
-    font_size: u16,
+    font_size: FontSize,
     text: &str,
 ) {
-    let cell = font_size.max(1) as i32;
+    let cell = font_size.px().max(1);
     let mut cursor_x = x;
     for ch in text.chars() {
         if !ch.is_whitespace() {
@@ -116,15 +116,15 @@ fn draw_scaled_text_buf(
     y: i32,
     color: u32,
     font_id: u32,
-    font_size: u16,
+    font_size: FontSize,
     scale_x_percent: i32,
     synthesis: crate::FontSynthesis,
     text: &str,
 ) {
     let scale = scale_x_percent.clamp(10, 400);
-    let (measured_w, measured_h) = libfont_client::measure(font_id, font_size, text);
-    let src_h = (measured_h.max(font_size as u32) + 4).max(1);
-    let baseline = libfont_client::ascent(font_id, font_size).unwrap_or(font_size as u32) as i32;
+    let (measured_w, measured_h) = libfont_client::measure(font_id, font_size.face(), text);
+    let src_h = (measured_h.max(font_size.px() as u32) + 4).max(1);
+    let baseline = libfont_client::ascent(font_id, font_size.face()).unwrap_or(font_size.px() as u32) as i32;
     // Room for the glyph tops and descenders that lean out of the line.
     let lean = |rows: i32| if synthesis.italic { (rows.max(0) + SLANT - 1) / SLANT } else { 0 };
     let (lead, trail) = (lean(src_h as i32 - baseline), lean(baseline));
@@ -139,7 +139,7 @@ fn draw_scaled_text_buf(
         0,
         color,
         font_id,
-        font_size,
+        font_size.face(),
         text,
     );
     if synthesis.bold {
@@ -152,7 +152,7 @@ fn draw_scaled_text_buf(
                 0,
                 color,
                 font_id,
-                font_size,
+                font_size.face(),
                 text,
             );
         }
@@ -210,8 +210,8 @@ fn slant_row(row: &mut [u32], shift: i32) {
     }
 }
 
-fn synthetic_bold_passes(font_size: u16) -> i32 {
-    match font_size {
+fn synthetic_bold_passes(font_size: FontSize) -> i32 {
+    match font_size.px() {
         0..=23 => 1,
         24..=55 => 2,
         _ => 3,
@@ -233,7 +233,7 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
             draw_y,
             color,
             font_id,
-            font_size,
+            font_size.px(),
             text
         );
     }
@@ -258,7 +258,7 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
             );
         } else {
             libfont_client::draw_string_buf(
-                buf, stride, buf_h, x, draw_y, *color, *font_id, *font_size, text,
+                buf, stride, buf_h, x, draw_y, *color, *font_id, font_size.face(), text,
             );
             if synthesis.bold {
                 for offset in 1..=synthetic_bold_passes(*font_size) {
@@ -270,7 +270,7 @@ fn paint_text(kind: &DrawKind, buf: *mut u32, stride: u32, buf_h: u32, draw_x: i
                         draw_y,
                         *color,
                         *font_id,
-                        *font_size,
+                        font_size.face(),
                         text,
                     );
                 }

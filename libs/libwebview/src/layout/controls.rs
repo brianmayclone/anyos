@@ -76,7 +76,7 @@ pub(super) fn content_width(dom: &Dom, style: &ComputedStyle, node_id: NodeId) -
     let font = style.font_family.as_ref()
         .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
         .unwrap_or(0);
-    let measure = |text: &str| measure_text(text, size, font, is_bold(style), italic).0;
+    let measure = |text: &str| measure_text(text, style.font_size, font, is_bold(style), italic).0;
     // Widths in characters refer to the digit zero.
     let chars = |count: i32| (count as i64 * measure("0000000000") as i64 / 10) as i32;
     Some(match kind {

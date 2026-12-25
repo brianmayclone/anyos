@@ -46,9 +46,9 @@ impl DisplayList {
         let prefix = &text[..byte_end];
         let extent = crate::layout::letter_spacing_extent(*letter_spacing, prefix);
         if crate::is_ahem_font_id(*font_id) {
-            return prefix.chars().count() as i32 * (*font_size).max(1) as i32 + extent;
+            return prefix.chars().count() as i32 * font_size.px().max(1) + extent;
         }
-        let (w, _) = libfont_client::measure(*font_id, *font_size, prefix);
+        let (w, _) = libfont_client::measure(*font_id, font_size.face(), prefix);
         let mut w = w as i32;
         if *scale_x_percent != 100 {
             w = w * *scale_x_percent / 100;

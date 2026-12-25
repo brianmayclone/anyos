@@ -3786,7 +3786,7 @@ fn debug_dump_text_runs(bx: &libwebview::LayoutBox, depth: usize) {
                 bx.width,
                 bx.height,
                 bx.custom_font_id,
-                bx.font_size,
+                bx.font_size.in_pixels(),
                 bx.color,
                 text
             );

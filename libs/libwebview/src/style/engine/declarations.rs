@@ -12,7 +12,7 @@ fn relative_margin(value: &CssValue) -> Option<(i32, i32)> {
 }
 
 /// Whole pixels, or a share of the containing block's width.
-pub(super) fn padding_length(value: &CssValue, parent_fs: i32, root_fs: i32) -> Option<(i32, Option<i32>)> {
+pub(super) fn padding_length(value: &CssValue, parent_fs: FontSize, root_fs: FontSize) -> Option<(i32, Option<i32>)> {
     match *value {
         CssValue::Percentage(share) => Some((0, Some(share))),
         CssValue::Calc(0, share) => Some((0, Some(share))),
@@ -38,8 +38,8 @@ fn apply_inset_side(
     value: &CssValue,
     offset: &mut Option<i32>,
     calc: &mut Option<(i32, i32)>,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
 ) {
     if matches!(value, CssValue::Auto) {
         *offset = None;
@@ -100,8 +100,8 @@ pub fn apply_declaration(
     style: &mut ComputedStyle,
     decl: &Declaration,
     parent_style: Option<&ComputedStyle>,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
 ) {
     // Relative to the parent's font size for font-size itself, and to the
     // element's own for everything else (CSS Values §6.1.1).
@@ -239,18 +239,13 @@ pub fn apply_declaration(
             _ => {}
         },
         Property::FontSize => {
-            // The font backend uses integer pixels. Round after scaling to
-            // avoid losing a pixel on each level of inherited relative sizes.
-            let px = match decl.value {
-                CssValue::Percentage(v) | CssValue::Length(v, Unit::Percent) =>
-                    Some(((parent_fs as i64 * v as i64 + 5000) / 10000) as i32),
-                CssValue::Length(v, Unit::Em) =>
-                    Some(((parent_fs as i64 * v as i64 + 50) / 100) as i32),
-                CssValue::Length(v, Unit::Rem) =>
-                    Some(((root_fs as i64 * v as i64 + 50) / 100) as i32),
-                _ => resolve_length(&decl.value, parent_fs, root_fs),
+            let size = match decl.value {
+                CssValue::Percentage(v) | CssValue::Length(v, Unit::Percent) => Some(parent_fs.part(v, 10_000)),
+                CssValue::Length(v, Unit::Em) => Some(parent_fs.times(v)),
+                CssValue::Length(v, Unit::Rem) => Some(root_fs.times(v)),
+                _ => resolve_fine_length(&decl.value, parent_fs, root_fs).filter(|&size| size >= 0).map(FontSize::hundredths),
             };
-            if let Some(size) = px.filter(|&size| size >= 0) {
+            if let Some(size) = size {
                 style.font_size = size;
                 style.font_size_basis = match decl.value {
                     CssValue::Percentage(_) | CssValue::Length(_, Unit::Percent | Unit::Em) =>
@@ -260,15 +255,15 @@ pub fn apply_declaration(
             }
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.font_size = match kw.as_str() {
-                    "xx-small" => 9,
-                    "x-small" => 10,
-                    "small" => 13,
-                    "medium" => 16,
-                    "large" => 18,
-                    "x-large" => 24,
-                    "xx-large" => 32,
-                    "smaller" => (parent_fs * 5 + 3) / 6, // ~0.833x
-                    "larger" => (parent_fs * 6 + 2) / 5,  // ~1.2x
+                    "xx-small" => FontSize::pixels(9),
+                    "x-small" => FontSize::pixels(10),
+                    "small" => FontSize::pixels(13),
+                    "medium" => FontSize::pixels(16),
+                    "large" => FontSize::pixels(18),
+                    "x-large" => FontSize::pixels(24),
+                    "xx-large" => FontSize::pixels(32),
+                    "smaller" => parent_fs.part(5, 6),
+                    "larger" => parent_fs.part(6, 5),
                     _ => return,
                 };
                 style.font_size_basis = if matches!(kw.as_str(), "smaller" | "larger") {
@@ -375,7 +370,7 @@ pub fn apply_declaration(
                 CssValue::Number(v) if *v >= 0 => style.line_height_factor = Some(*v),
                 CssValue::Percentage(v) if *v >= 0 => {
                     style.line_height_factor = None;
-                    style.line_height = ((style.font_size as i64 * *v as i64 + 5000) / 10000)
+                    style.line_height = ((style.font_size.in_hundredths() as i64 * *v as i64 + 500_000) / 1_000_000)
                         .min(i32::MAX as i64) as i32;
                 }
                 CssValue::Keyword(kw) if kw == "normal" => style.line_height_factor = Some(line_heights::NORMAL),

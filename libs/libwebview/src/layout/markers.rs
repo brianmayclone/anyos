@@ -5,7 +5,7 @@ use alloc::string::String;
 
 use super::{font_metrics, LayoutBox};
 use crate::dom::{Dom, NodeId, Tag};
-use crate::style::{ComputedStyle, Display, ListStyle, ListStylePosition, PseudoStyles};
+use crate::style::{ComputedStyle, Display, FontSize, ListStyle, ListStylePosition, PseudoStyles};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
@@ -28,18 +28,18 @@ pub(crate) struct Symbol {
 
 impl Mark {
     /// `None` for text. The proportions are those of other browsers.
-    pub(crate) fn symbol(&self, font_size: i32, ascent: i32) -> Option<Symbol> {
+    pub(crate) fn symbol(&self, font_size: FontSize, ascent: i32) -> Option<Symbol> {
         match self {
             Mark::Text(_) => None,
             Mark::Triangle { .. } => {
-                let size = (font_size * 66 + 50) / 100;
-                let advance = (font_size * 106 + 50) / 100;
+                let size = font_size.part(66, 100).px();
+                let advance = font_size.part(106, 100).px();
                 Some(Symbol { outside: -(ascent * 2 / 3) - 8, top: ascent - size, size, advance })
             }
             _ => {
                 let part = ascent * 2 / 3;
                 let size = ((part + 1) / 2).max(1);
-                Some(Symbol { outside: -part - 7, top: 3 * (ascent - part) / 2, size, advance: size + 1 + font_size })
+                Some(Symbol { outside: -part - 7, top: 3 * (ascent - part) / 2, size, advance: size + 1 + font_size.px() })
             }
         }
     }
@@ -104,7 +104,7 @@ pub(super) fn inline_box(item: &LayoutBox) -> Option<LayoutBox> {
     Some(bx)
 }
 
-fn advance(mark: &Mark, size: i32, ascent: i32, font: &LayoutBox) -> i32 {
+fn advance(mark: &Mark, size: FontSize, ascent: i32, font: &LayoutBox) -> i32 {
     match mark {
         Mark::Text(text) => super::measure_text(text, size, font.custom_font_id, font.bold, font.italic).0,
         _ => mark.symbol(size, ascent).map_or(0, |symbol| symbol.advance),

@@ -63,7 +63,7 @@ mod tests {
     fn look(page: &WebView, id: &str) -> (Option<Mark>, Option<(u32, i32)>) {
         let node = node_of(page, id);
         let bx = find(page.layout_root_ref().unwrap(), &|bx| bx.node_id == Some(node) && !bx.effects.is_backdrop).unwrap();
-        (bx.list_marker.clone(), bx.effects.part.map(|part| (part.color, part.font_size)))
+        (bx.list_marker.clone(), bx.effects.part.map(|part| (part.color, part.font_size.px())))
     }
 
     #[test]

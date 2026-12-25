@@ -12,7 +12,7 @@ pub(super) fn default_style() -> ComputedStyle {
         background_color_is_current: false,
         background_color_specified: false,
         accent_color: 0,
-        font_size: 16,
+        font_size: FontSize::MEDIUM,
         font_size_basis: FontSizeBasis::Keyword,
         font_weight: FontWeight::NORMAL,
         font_style: FontStyleVal::Normal,

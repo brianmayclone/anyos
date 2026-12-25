@@ -167,7 +167,7 @@ fn resolve_styles_prepared_impl(
     // The font-size declaration on the root uses the initial font size.
     // Descendants resolve rem against the cascaded size of that element.
     let root = dom.find_html();
-    let mut root_font_size: i32 = 16;
+    let mut root_font_size = FontSize::MEDIUM;
 
     let all_rules = prepared.as_rule_refs();
     let rule_scopes = scopes.unwrap_or_else(|| prepared.rule_scopes(dom, Some));
@@ -310,7 +310,7 @@ fn resolve_styles_prepared_impl(
             continue;
         }
         let old_cp = core::mem::take(&mut custom_props[id]);
-        let parent_fs = parent.map_or(16, |pid| styles[pid].font_size);
+        let parent_fs = parent.map_or(FontSize::MEDIUM, |pid| styles[pid].font_size);
         let available_inline_size = active_containers
             .last()
             .map(|container| container.inline_size)
@@ -345,7 +345,7 @@ fn resolve_styles_prepared_impl(
             }
             // font-size: smaller
             if matches!(dom.tag(id), Some(Tag::Sub | Tag::Sup | Tag::Small)) {
-                style.font_size = (parent.font_size * 5 + 3) / 6;
+                style.font_size = parent.font_size.part(5, 6);
                 style.font_size_basis = parent.font_size_basis;
                 set_flags |= SET_FONT_SIZE;
             }
@@ -981,8 +981,8 @@ fn apply_author_rules(
     candidates: &mut Vec<usize>,
     match_slots: &mut [usize],
     matches: &mut Vec<((u32, u32, u32), usize)>,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
     own: &mut Variables,
     ancestors_cp: &[Variables],
     variable_sets: &mut VariableSets,
@@ -1188,7 +1188,7 @@ fn fit_monospace_size(style: &mut ComputedStyle, parent: Option<&ComputedStyle>,
         FontSizeBasis::Keyword if now != before => (style.font_size, now),
         _ => return,
     };
-    style.font_size = if scaled { (size * 13 + 8) / 16 } else { (size * 16 + 6) / 13 };
+    style.font_size = if scaled { size.part(13, 16) } else { size.part(16, 13) };
     *set_flags |= SET_FONT_SIZE;
 }
 
@@ -1204,7 +1204,7 @@ struct SharedRule {
     matches: Vec<((u32, u32, u32), usize)>,
     environment: usize,
     parent: Option<NodeId>,
-    font_sizes: (i32, i32),
+    font_sizes: (FontSize, FontSize),
     before: ComputedStyle,
     after: ComputedStyle,
     custom: Variables,
@@ -1224,7 +1224,7 @@ fn number_attribute(dom: &Dom, id: NodeId, name: &str) -> Option<i32> {
 
 /// `width` and `height` of an outer `<svg>` are properties written as
 /// attributes: any length, and pixels without a unit (SVG 2, 7.2).
-fn apply_drawing_size(style: &mut ComputedStyle, dom: &Dom, id: NodeId, parent_fs: i32, root_fs: i32) {
+fn apply_drawing_size(style: &mut ComputedStyle, dom: &Dom, id: NodeId, parent_fs: FontSize, root_fs: FontSize) {
     for name in ["width", "height"] {
         let Some(text) = dom.attr(id, name).map(str::trim).filter(|text| !text.is_empty()) else { continue };
         let plain = text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
@@ -1873,7 +1873,7 @@ fn seed_registered(registered: &[crate::css::PropertyRule], own: &mut Vec<(Strin
 /// Lengths in `em` count for the element that sets a typed property, not for
 /// those that use it.
 fn fix_lengths(
-    registered: &[crate::css::PropertyRule], own: &mut Variables, font_size: i32,
+    registered: &[crate::css::PropertyRule], own: &mut Variables, font_size: FontSize,
     dom: &Dom, node: NodeId, all: &[Variables],
 ) {
     let relative = |name: &str, value: &str| (value.contains("em") || value.contains("var("))
@@ -1893,7 +1893,7 @@ fn fix_lengths(
 }
 
 /// Replace lengths in `em` by pixels.
-fn in_pixels(text: &str, font_size: i32) -> String {
+fn in_pixels(text: &str, font_size: FontSize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("em") {
@@ -1904,7 +1904,7 @@ fn in_pixels(text: &str, font_size: i32) -> String {
         match before[digits.len()..].parse::<f32>() {
             Ok(number) if ends && !named => {
                 out.push_str(digits);
-                out.push_str(&format!("{}px", number * font_size as f32));
+                out.push_str(&format!("{}px", number * font_size.in_pixels() as f32));
             }
             _ => out.push_str(&rest[..at + 2]),
         }

@@ -4119,7 +4119,7 @@ pub(super) fn measure_element_text(el:&JsValue, text:&str) -> (f64,f64) {
     let size = size.unwrap_or(16).clamp(1, 512);
     let font = crate::lookup_web_font_variant(&family, 400, false)
         .unwrap_or_else(|| if family.contains("monospace") { 4 } else { 0 });
-    let (w, h) = crate::layout::measure_text(&text, size, font, false, false);
+    let (w, h) = crate::layout::measure_text(&text, crate::style::FontSize::pixels(size), font, false, false);
     (w as f64, h as f64)
 }
 

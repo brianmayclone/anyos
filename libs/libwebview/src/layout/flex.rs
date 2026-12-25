@@ -320,7 +320,7 @@ pub(super) fn text_max_content(
 }
 
 fn flex_item_baseline(style: &ComputedStyle, bx: &LayoutBox, is_row: bool) -> i32 {
-    let font_baseline = style.font_size.max(1) * 4 / 5;
+    let font_baseline = style.font_size.px().max(1) * 4 / 5;
     if is_row {
         super::inline::first_baseline(bx).unwrap_or(font_baseline).max(0)
     } else {
@@ -1031,7 +1031,7 @@ pub fn layout_flex(
     // using the actual content extent as the base size.
     //
     // Text nodes (anonymous flex items) are measured directly via text measurement.
-    let parent_font_size = parent_style.font_size.max(1);
+    let parent_font_size = parent_style.font_size;
     let parent_bold = parent_style.font_weight.is_bold();
     let parent_italic = matches!(parent_style.font_style, crate::style::FontStyleVal::Italic);
     let parent_color = parent_style.color;

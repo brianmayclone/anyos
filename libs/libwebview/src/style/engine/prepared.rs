@@ -1220,7 +1220,7 @@ fn resolve_pseudo_matches(
     matches: &mut Vec<RuleMatch>,
     all_rules: &[(&Rule, usize)],
     layer_count: usize,
-    root_fs: i32,
+    root_fs: FontSize,
     rule_scopes: &[RuleScope],
     selector_context: &SelectorContext,
     part: PseudoElement,
@@ -1316,8 +1316,8 @@ fn apply_decl_with_vars(
     node_id: usize,
     node_cp: &[(String, String)],
     ancestors_cp: &[Variables],
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
     set_flags: &mut u32,
 ) {
     // https://www.w3.org/TR/css-variables-1/#substitute-a-var
@@ -1449,8 +1449,8 @@ fn apply_decls(
     node_id: usize,
     node_cp: &[(String, String)],
     ancestors_cp: &[Variables],
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
     set_flags: &mut u32,
 ) {
     for decl in declarations {

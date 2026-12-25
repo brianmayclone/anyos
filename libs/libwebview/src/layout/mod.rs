@@ -26,7 +26,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::dom::{NodeType, Dom, NodeId, Tag};
-use crate::style::{ContentSize, TablePart, 
+use crate::style::{ContentSize, FontSize, TablePart,
     resolve_inset, resolve_margins, AlignItems, BoxSizing, ClearVal, ComputedStyle, Direction,
     Display, FlexDirection, FloatVal, FontStyleVal, FontWeight, InlineAxisAlignment, ListStyle,
     ListStylePosition, OverflowVal, Position, PseudoStyles, TextAlignVal, TextDeco, TextTransform,
@@ -101,7 +101,7 @@ pub struct LayoutBox {
     pub children: Children,
     /// Text content for text runs.
     pub text: Option<String>,
-    pub font_size: i32,
+    pub font_size: FontSize,
     pub bold: bool,
     pub italic: bool,
     pub color: u32,
@@ -498,7 +498,7 @@ impl LayoutBox {
             border_width: 0,
             children: Children::default(),
             text: None,
-            font_size: 16,
+            font_size: FontSize::MEDIUM,
             bold: false,
             italic: false,
             color: 0xFF000000,
@@ -588,7 +588,7 @@ impl LayoutBox {
 
     pub(super) fn new_text(
         text: String,
-        font_size: i32,
+        font_size: FontSize,
         bold: bool,
         italic: bool,
         color: u32,
@@ -728,7 +728,7 @@ pub(crate) fn resolve_font_id(custom_font_id: u32, bold: bool, italic: bool) -> 
 
 pub(super) fn measure_text(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -747,7 +747,7 @@ pub(super) fn whole_pixels(fine: i32) -> i32 {
 /// Like `measure_text`, with the width in 1/256 of a pixel.
 pub(super) fn measure_text_fine(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -755,13 +755,13 @@ pub(super) fn measure_text_fine(
     let font_id = resolve_font_id(custom_font_id, bold, italic);
     if crate::is_ahem_font_id(font_id) {
         let glyph_count = text.chars().count() as i32;
-        let size = font_size.max(0);
+        let size = font_size.px();
         return (glyph_count * size * FINE, size);
     }
-    if font_size <= 0 {
+    if font_size.is_zero() {
         return (0, 0);
     }
-    let (mut w, h) = libfont_client::measure_fine(font_id, font_size as u16, text);
+    let (mut w, h) = libfont_client::measure_fine(font_id, font_size.face(), text);
     let scale = crate::synthetic_font_width_scale_percent(custom_font_id);
     if scale != 100 {
         // Fallback for CSS families such as "Arial Narrow",
@@ -774,8 +774,9 @@ pub(super) fn measure_text_fine(
     (w, h as i32)
 }
 
+/// Size of the text in whole pixels, for everything but its letters.
 pub(super) fn font_size_px(style: &ComputedStyle) -> i32 {
-    style.font_size.max(0)
+    style.font_size.px()
 }
 
 pub(super) fn is_bold(style: &ComputedStyle) -> bool {
@@ -1136,23 +1137,23 @@ pub(super) fn letter_spacing_fine(spacing: i32, text: &str) -> i32 {
 }
 
 /// Height and distance from the top to the baseline of a text run.
-pub(crate) fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
+pub(crate) fn font_metrics(font_size: FontSize, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
     let font_id = resolve_font_id(custom_font_id, bold, italic);
-    if font_size <= 0 {
+    if font_size.is_zero() {
         return (0, 0);
     }
-    let size = font_size;
+    let size = font_size.px();
     if crate::is_ahem_font_id(font_id) {
         return (size, (size * 4 + 2) / 5);
     }
-    let height = libfont_client::line_height(font_id, size as u16) as i32;
-    let ascent = libfont_client::ascent(font_id, size as u16).map_or(height * 4 / 5, |ascent| ascent as i32);
+    let height = libfont_client::line_height(font_id, font_size.face()) as i32;
+    let ascent = libfont_client::ascent(font_id, font_size.face()).map_or(height * 4 / 5, |ascent| ascent as i32);
     (height, ascent)
 }
 
 pub(super) fn measure_collapsed_text_width(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -1164,7 +1165,7 @@ pub(super) fn measure_collapsed_text_width(
 
 pub(super) fn collapsed_text_width_fine(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,

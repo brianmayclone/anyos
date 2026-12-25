@@ -4,6 +4,7 @@ mod gradient;
 mod initial;
 mod lengths;
 pub(crate) mod clip_shape;
+pub(crate) mod font_size;
 pub(crate) mod line_heights;
 pub(crate) mod parts;
 pub mod rare;

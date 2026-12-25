@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::display_list::TextSelection;
 use crate::layout::FormFieldKind;
-use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal};
+use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, FontSize};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Hit regions
@@ -183,7 +183,7 @@ pub(super) enum DrawKind {
     Text {
         color: u32,
         font_id: u32,
-        font_size: u16,
+        font_size: FontSize,
         scale_x_percent: i32,
         /// Hundredths of a pixel after each character.
         letter_spacing: i32,

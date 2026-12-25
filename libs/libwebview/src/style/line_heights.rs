@@ -1,6 +1,7 @@
 //! `line-height: normal` follows the first font of the element.
 //! https://www.w3.org/TR/css-inline-3/#line-height-property
 
+use super::font_size::FontSize;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -13,7 +14,7 @@ struct Known {
     family: Option<Arc<str>>,
     weight: u16,
     italic: bool,
-    size: i32,
+    size: FontSize,
     height: i32,
 }
 
@@ -65,6 +66,6 @@ impl NormalLines {
 }
 
 /// Hundredths of the font size.
-pub(super) fn scaled(font_size: i32, factor: i32) -> i32 {
-    ((font_size as i64 * factor as i64 + 50) / 100).clamp(0, i32::MAX as i64) as i32
+pub(super) fn scaled(font_size: FontSize, factor: i32) -> i32 {
+    ((font_size.in_hundredths() as i64 * factor as i64 + 5000) / 10_000).clamp(0, i32::MAX as i64) as i32
 }

@@ -1,3 +1,4 @@
+use super::font_size::FontSize;
 use crate::css::{CssValue, Unit};
 
 use crate::css::deferred::percent_of;
@@ -15,13 +16,13 @@ pub(crate) fn viewport() -> (i32, i32) {
 
 /// Length in whole pixels, to the nearest one. Authors write sixteenths of
 /// a rem for exact pixels, which two decimals only come close to.
-pub(super) fn resolve_length(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+pub(super) fn resolve_length(val: &CssValue, font_size: FontSize, root_fs: FontSize) -> Option<i32> {
     let (viewport_width, viewport_height) = viewport();
     let (value, times, per) = match val {
         CssValue::Length(v, unit) => match unit {
             Unit::Px => (*v, 1, 100),
-            Unit::Em => (*v, font_size, 100),
-            Unit::Rem => (*v, root_fs, 100),
+            Unit::Em => (*v, font_size.in_hundredths(), 10_000),
+            Unit::Rem => (*v, root_fs.in_hundredths(), 10_000),
             Unit::In => (*v, 96, 100),
             Unit::Cm => (*v, 9600, 25400),
             Unit::Mm => (*v, 960, 25400),
@@ -44,7 +45,7 @@ pub(super) fn resolve_length(val: &CssValue, font_size: i32, root_fs: i32) -> Op
 
 /// Borders are never wider than written, but always visible
 /// (CSS Values 4, section 6.2: snapping as a border width).
-pub(super) fn resolve_line_width(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+pub(super) fn resolve_line_width(val: &CssValue, font_size: FontSize, root_fs: FontSize) -> Option<i32> {
     // Allow for the two decimals of the stored value.
     let fine = resolve_fine_length(val, font_size, root_fs)?;
     Some(match fine {
@@ -54,12 +55,18 @@ pub(super) fn resolve_line_width(val: &CssValue, font_size: i32, root_fs: i32) -
     })
 }
 
+/// A length in font sizes, in hundredths of a pixel like the result.
+fn share(factor: i32, size: FontSize) -> i32 {
+    let scaled = i64::from(factor) * i64::from(size.in_hundredths());
+    ((scaled + 50 * scaled.signum()) / 100) as i32
+}
+
 /// Like `resolve_length`, in hundredths of a pixel.
-pub(super) fn resolve_fine_length(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+pub(super) fn resolve_fine_length(val: &CssValue, font_size: FontSize, root_fs: FontSize) -> Option<i32> {
     match val {
         CssValue::Length(v, Unit::Px) | CssValue::Calc(v, _) => Some(*v),
-        CssValue::Length(v, Unit::Em) => Some(v * font_size),
-        CssValue::Length(v, Unit::Rem) => Some(v * root_fs),
+        CssValue::Length(v, Unit::Em) => Some(share(*v, font_size)),
+        CssValue::Length(v, Unit::Rem) => Some(share(*v, root_fs)),
         _ => resolve_length(val, font_size, root_fs).map(|px| px * 100),
     }
 }
@@ -104,17 +111,17 @@ pub fn resolve_margins(style: &ComputedStyle, containing_width: i32) -> (i32, i3
 }
 
 /// A translation as whole pixels and hundredths of a percent.
-pub(super) fn parse_transform_translate_component(s: &str, font_size: i32) -> (i32, i32) {
+pub(super) fn parse_transform_translate_component(s: &str, font_size: FontSize) -> (i32, i32) {
     let mut value = crate::css::parse_value(&crate::css::Property::Width, s);
     if let CssValue::ViewportMath(text) = &value {
-        let basis = crate::css::MathBasis { viewport: viewport(), font_size, root_font_size: 16 };
+        let basis = crate::css::MathBasis { viewport: viewport(), font_size, root_font_size: FontSize::MEDIUM };
         value = crate::css::resolve_math(text, basis);
     }
     let percent = match value {
         CssValue::Percentage(pct) | CssValue::Calc(_, pct) => pct,
         _ => 0,
     };
-    (resolve_length(&value, font_size, 16).unwrap_or(0), percent)
+    (resolve_length(&value, font_size, FontSize::MEDIUM).unwrap_or(0), percent)
 }
 
 pub(super) fn parse_simple_float(s: &str) -> i32 {

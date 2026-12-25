@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{
+    FontSize,
     resolve_inset, resolve_margins, BoxSizing, ComputedStyle, Display, FloatVal, OverflowVal, Position,
     PseudoStyles, TextAlignVal, TextTransform, VerticalAlign, Visibility, WhiteSpace,
 };
@@ -29,7 +30,7 @@ fn generated_text_metrics(
     if text.is_empty() || ps.display == Display::None || super::block::is_positioned_pseudo(ps) {
         return None;
     }
-    let size = font_size_px(ps);
+    let size = ps.font_size;
     let bold = is_bold(ps);
     let italic = is_italic(ps);
     let font = ps.font_family.as_ref()
@@ -59,7 +60,7 @@ pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32, images: &
 /// Ends a line. The empty run keeps an empty line as high as its font.
 fn forced_break(style: &ComputedStyle) -> InlineFragment {
     let mut layout_box = LayoutBox::new(None, BoxType::Inline);
-    layout_box.font_size = font_size_px(style);
+    layout_box.font_size = style.font_size;
     layout_box.text = Some(String::new());
     InlineFragment { width: 0, height: style.line_height.max(0), drift: 0, layout_box, breaks_after: true }
 }
@@ -125,7 +126,7 @@ fn push_generated_fragment(
     }
     let Some((width, height, font, left, right)) =
         generated_text_metrics(ps, available, Some(cache)) else { return };
-    let size = font_size_px(ps);
+    let size = ps.font_size;
     let mut text = LayoutBox::new_text(
         ps.generated.content.clone().unwrap_or_default(), size, is_bold(ps), is_italic(ps), ps.color,
     );
@@ -182,7 +183,7 @@ const WRAP_TOLERANCE: i32 = FINE / 2;
 struct TextMeasureCacheEntry {
     text: String,
     text_hash: u64,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -248,7 +249,7 @@ impl TextMeasureCache {
     fn measure(
         &mut self,
         text: &str,
-        font_size: i32,
+        font_size: FontSize,
         custom_font_id: u32,
         bold: bool,
         italic: bool,
@@ -260,7 +261,7 @@ impl TextMeasureCache {
     fn measure_fine(
         &mut self,
         text: &str,
-        font_size: i32,
+        font_size: FontSize,
         custom_font_id: u32,
         bold: bool,
         italic: bool,
@@ -364,7 +365,7 @@ fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> Layo
     } else {
         style.background_color
     };
-    bx.font_size = font_size_px(style);
+    bx.font_size = style.font_size;
     bx.bold = is_bold(style);
     bx.italic = is_italic(style);
     bx.text_decoration = style.text_decoration;
@@ -416,7 +417,7 @@ fn inline_replaced_fragment_metrics(bx: &LayoutBox) -> (i32, i32) {
 /// The invisible text every line starts with: font and `line-height` of the
 /// block (CSS Inline Layout 3, section 5.4.1).
 struct Strut {
-    font_size: i32,
+    font_size: FontSize,
     ascent: i32,
     descent: i32,
     /// Extent of the line above and below the baseline.
@@ -426,12 +427,12 @@ struct Strut {
 
 impl Strut {
     fn new(style: Option<&ComputedStyle>, line_height: i32) -> Self {
-        let (font_size, height, ascent) = style.map_or((16, 19, 15), |style| {
+        let (font_size, height, ascent) = style.map_or((FontSize::MEDIUM, 19, 15), |style| {
             let (bold, italic) = (is_bold(style), is_italic(style));
             let font = style.font_family.as_ref()
                 .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
                 .unwrap_or(0);
-            let size = font_size_px(style);
+            let size = style.font_size;
             let (height, ascent) = super::font_metrics(size, font, bold, italic);
             (size, height, ascent)
         });
@@ -524,7 +525,7 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
                     places.push(None);
                     continue;
                 }
-                Some(VerticalAlign::Middle) => advance / 2 + strut.font_size / 4,
+                Some(VerticalAlign::Middle) => advance / 2 + strut.font_size.px() / 4,
                 Some(VerticalAlign::TextTop) => strut.ascent,
                 Some(VerticalAlign::TextBottom) => advance - strut.descent,
                 align => {
@@ -539,8 +540,8 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
                         None
                     };
                     baseline.unwrap_or(advance) + match align {
-                        Some(VerticalAlign::Sub) => -(strut.font_size / 5),
-                        Some(VerticalAlign::Super) => strut.font_size / 3,
+                        Some(VerticalAlign::Sub) => -(strut.font_size.px() / 5),
+                        Some(VerticalAlign::Super) => strut.font_size.px() / 3,
                         Some(VerticalAlign::Length(offset)) => offset,
                         _ => 0,
                     }
@@ -1059,6 +1060,7 @@ fn has_inline_box(style: &ComputedStyle) -> bool {
 }
 
 /// Backgrounds clipped to the text stay with the text.
+
 fn paints_inline_box(style: &ComputedStyle) -> bool {
     style.backdrop.background_clip != crate::style::BackgroundClipVal::Text
         && (style.background_color != 0
@@ -1083,7 +1085,7 @@ fn inline_part(
     // Top of the content area: from text of the element, or else from
     // the text around it.
     let (mut top, mut other) = (None, None);
-    let size = font_size_px(style);
+    let size = style.font_size;
     let mut bx = build_empty_inline_visual_box(inline_box.node_id, style);
     let (height, ascent) = super::font_metrics(size, bx.custom_font_id, bx.bold, bx.italic);
     let (mut first, mut last) = (false, false);
@@ -1554,7 +1556,7 @@ fn collect_inline_fragments(
                 }
             }
 
-            let fs = font_size_px(style);
+            let fs = style.font_size;
             let bold = is_bold(style);
             let italic = is_italic(style);
             let color = style.color;
@@ -1699,7 +1701,7 @@ fn collect_inline_fragments(
             // Handle <br>
             if *tag == Tag::Br {
                 let mut brk = LayoutBox::new(Some(node_id), BoxType::Inline);
-                brk.font_size = font_size_px(style);
+                brk.font_size = style.font_size;
                 // An empty text run keeps the line on the baseline of its font.
                 brk.text = Some(String::new());
                 brk.visibility_hidden =
@@ -2083,7 +2085,7 @@ fn collect_inline_fragments(
 /// Emit fragments for nowrap text (no line breaking within words or between them).
 fn emit_nowrap_fragments(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -2130,7 +2132,7 @@ fn emit_nowrap_fragments(
 
 fn usable_text_font_id(
     text: &str,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -2206,7 +2208,7 @@ pub(super) fn collect_datalist_suggestions(dom: &Dom, input_node_id: NodeId) -> 
 fn emit_word_fragments(
     text: &str,
     wrap: bool,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -2355,7 +2357,7 @@ fn trim_trailing_collapsible_spaces(line: &mut LayoutBox) {
 fn emit_preformatted_fragments(
     text: &str,
     wrap: bool,
-    font_size: i32,
+    font_size: FontSize,
     custom_font_id: u32,
     bold: bool,
     italic: bool,
@@ -2404,7 +2406,7 @@ fn emit_preformatted_fragments(
             let brk = LayoutBox::new(None, BoxType::Inline);
             out.push(InlineFragment {
                 width: 0,
-                height: font_size,
+                height: font_size.px(),
                 drift: 0,
                 layout_box: brk,
                 breaks_after: true,

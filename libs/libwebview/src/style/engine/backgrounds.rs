@@ -105,7 +105,7 @@ fn css_image_set(s: &str) -> Option<String> {
 }
 
 /// Parse `background-image` value: `url(...)`, `image-set(...)`, or CSS gradients.
-fn parse_background_image_val(s: &str, font_size: i32) -> Option<BackgroundImageVal> {
+fn parse_background_image_val(s: &str, font_size: FontSize) -> Option<BackgroundImageVal> {
     let trimmed = s.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower == "none" {
@@ -198,8 +198,8 @@ pub(super) fn split_transform_component_list(s: &str) -> Vec<&str> {
 
 fn parse_individual_translate(
     value: &CssValue,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
 ) -> Option<(i32, i32, i32, i32)> {
     match value {
         CssValue::Length(_, _)
@@ -228,8 +228,8 @@ fn parse_individual_translate(
 
 fn translate_component_from_value(
     value: &CssValue,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
 ) -> Option<(i32, i32)> {
     match value {
         CssValue::Length(_, _) => resolve_length(value, parent_fs, root_fs).map(|px| (px, 0)),
@@ -241,7 +241,7 @@ fn translate_component_from_value(
 }
 
 /// A length or percentage inside a longer value.
-fn parse_length_value(text: &str, font_size: i32, root_font_size: i32) -> CssValue {
+fn parse_length_value(text: &str, font_size: FontSize, root_font_size: FontSize) -> CssValue {
     match crate::css::parse_value(&Property::Width, text) {
         CssValue::ViewportMath(text) => {
             let viewport = super::lengths::viewport();
@@ -251,7 +251,7 @@ fn parse_length_value(text: &str, font_size: i32, root_font_size: i32) -> CssVal
     }
 }
 
-fn translate_component_from_str(s: &str, parent_fs: i32, root_fs: i32) -> Option<(i32, i32)> {
+fn translate_component_from_str(s: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<(i32, i32)> {
     if s.contains('(') {
         translate_component_from_value(&parse_length_value(s, parent_fs, root_fs), parent_fs, root_fs)
     } else {
@@ -376,7 +376,7 @@ mod declaration_tests {
         assert_eq!(decls.len(), 1);
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.max_width, None);
         assert_eq!(style.mixed.max_width_calc, Some((-300, 5000)));
@@ -407,7 +407,7 @@ mod declaration_tests {
         );
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
 
         assert_eq!(style.left_offset, Some(3));
@@ -422,7 +422,7 @@ mod declaration_tests {
     fn zero_depth_translation_keeps_its_percentages() {
         let mut style = default_style();
         for decl in &crate::css::parse_inline_style("transform:translate3d(0,-50%,0)") {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.effects.transform_ty_pct, -5000);
     }
@@ -434,7 +434,7 @@ mod declaration_tests {
         );
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!((style.effects.transform_sx, style.effects.transform_sy), (500, 250));
         assert_eq!((style.effects.transform_tx, style.effects.transform_ty), (20, 3));
@@ -447,7 +447,7 @@ mod declaration_tests {
         let decls = crate::css::parse_inline_style("transform: translateX(-50%) translateY(25%)");
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.effects.transform_tx_pct, -5000);
         assert_eq!(style.effects.transform_ty_pct, 2500);
@@ -458,7 +458,7 @@ mod declaration_tests {
         let decls = crate::css::parse_inline_style("translate: -50% 25%");
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.effects.transform_tx_pct, -5000);
         assert_eq!(style.effects.transform_ty_pct, 2500);
@@ -471,7 +471,7 @@ mod declaration_tests {
         );
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.effects.transform_tx, -32);
         assert_eq!(style.effects.transform_ty_pct, 5000);
@@ -490,7 +490,7 @@ mod declaration_tests {
         ] {
             let mut style = default_style();
             for decl in crate::css::parse_inline_style(input) {
-                apply_declaration(&mut style, &decl, None, 16, 16);
+                apply_declaration(&mut style, &decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
             }
             assert_eq!(style.effects.transform_rotate, expected, "{input}");
         }
@@ -501,7 +501,7 @@ mod declaration_tests {
         let decls = crate::css::parse_inline_style("border-radius: 50%");
         let mut style = default_style();
         for decl in &decls {
-            apply_declaration(&mut style, decl, None, 16, 16);
+            apply_declaration(&mut style, decl, None, FontSize::MEDIUM, FontSize::MEDIUM);
         }
         assert_eq!(style.border_top_left_radius, -5000);
         assert_eq!(style.border_top_right_radius, -5000);
@@ -511,19 +511,19 @@ mod declaration_tests {
 
     #[test]
     fn invalid_gradient_angle_is_rejected() {
-        assert!(parse_background_image_val("linear-gradient(90degree, red, red)", 16).is_none());
-        assert!(parse_background_image_val("-webkit-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", 16).is_some());
-        assert!(parse_background_image_val("-moz-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", 16).is_none());
-        assert!(parse_background_image_val("linear-gradient(100gradian, red, red)", 16).is_none());
-        assert!(parse_background_image_val("linear-gradient(1.57radian, red, red)", 16).is_none());
-        assert!(parse_background_image_val("linear-gradient(0.25turns, red, red)", 16).is_none());
+        assert!(parse_background_image_val("linear-gradient(90degree, red, red)", FontSize::MEDIUM).is_none());
+        assert!(parse_background_image_val("-webkit-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", FontSize::MEDIUM).is_some());
+        assert!(parse_background_image_val("-moz-linear-gradient(#e6e6e6 10%, #d9d9d9 90%)", FontSize::MEDIUM).is_none());
+        assert!(parse_background_image_val("linear-gradient(100gradian, red, red)", FontSize::MEDIUM).is_none());
+        assert!(parse_background_image_val("linear-gradient(1.57radian, red, red)", FontSize::MEDIUM).is_none());
+        assert!(parse_background_image_val("linear-gradient(0.25turns, red, red)", FontSize::MEDIUM).is_none());
     }
 
     #[test]
     fn gradients_accept_modern_colors_and_spaces() {
         for css in ["linear-gradient(to right, oklch(0.65 0.2 280), rgb(59 130 246 / 1))",
             "linear-gradient(to right in oklab, #863bff 0%, #47bfff 100%)"] {
-            assert!(matches!(parse_background_image_val(css, 16), Some(BackgroundImageVal::Gradient(_))), "{css}");
+            assert!(matches!(parse_background_image_val(css, FontSize::MEDIUM), Some(BackgroundImageVal::Gradient(_))), "{css}");
         }
     }
 
@@ -538,7 +538,7 @@ mod declaration_tests {
             (r#"url("pic\n\t.png")"#, "picnt.png"),
             (r"url(\0 \d800 \110000)", "���"),
         ] {
-            let Some(BackgroundImageVal::Url(actual)) = parse_background_image_val(css, 16) else {
+            let Some(BackgroundImageVal::Url(actual)) = parse_background_image_val(css, FontSize::MEDIUM) else {
                 panic!("expected image URL for {css}");
             };
             assert_eq!(actual, expected, "{css}");
@@ -547,7 +547,7 @@ mod declaration_tests {
 
     #[test]
     fn background_url_preserves_asset_path_case() {
-        let parsed = parse_background_image_val("url('/Images/HeroLarge.PNG')", 16);
+        let parsed = parse_background_image_val("url('/Images/HeroLarge.PNG')", FontSize::MEDIUM);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/Images/HeroLarge.PNG"
@@ -578,14 +578,14 @@ mod declaration_tests {
     #[test]
     fn background_image_set_uses_first_url_candidate() {
         let parsed =
-            parse_background_image_val("image-set(url('/hero.avif') 1x, url('/hero@2x.avif') 2x)", 16);
+            parse_background_image_val("image-set(url('/hero.avif') 1x, url('/hero@2x.avif') 2x)", FontSize::MEDIUM);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/hero.avif"
         ));
 
         let parsed = parse_background_image_val(
-            "-webkit-image-set(url(\"/Promo/Hero.JPG\") 1x, url(\"/Promo/Hero_2x.JPG\") 2x)", 16);
+            "-webkit-image-set(url(\"/Promo/Hero.JPG\") 1x, url(\"/Promo/Hero_2x.JPG\") 2x)", FontSize::MEDIUM);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/Promo/Hero.JPG"
@@ -593,7 +593,7 @@ mod declaration_tests {
     }
 }
 
-fn resolve_border_radius(value: &CssValue, parent_fs: i32, root_fs: i32) -> Option<i32> {
+fn resolve_border_radius(value: &CssValue, parent_fs: FontSize, root_fs: FontSize) -> Option<i32> {
     match value {
         CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => Some(-(*v).max(0)),
         _ => resolve_length(value, parent_fs, root_fs),
@@ -601,7 +601,7 @@ fn resolve_border_radius(value: &CssValue, parent_fs: i32, root_fs: i32) -> Opti
 }
 
 /// The entries of a layered property. An invalid entry voids the declaration.
-fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i32, root_fs: i32) {
+fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: FontSize, root_fs: FontSize) {
     let text = match &decl.value {
         CssValue::Keyword(text) => text.as_str(),
         CssValue::None => "none",
@@ -736,7 +736,7 @@ fn parse_layer_box(entry: &str) -> Option<BackgroundClipVal> {
     })
 }
 
-fn layer_length(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerLength> {
+fn layer_length(word: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<LayerLength> {
     if word == "auto" {
         return Some(LayerLength::Auto);
     }
@@ -748,7 +748,7 @@ fn layer_length(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerLength>
     }
 }
 
-fn parse_layer_size(entry: &str, parent_fs: i32, root_fs: i32) -> Option<BackgroundSizeVal> {
+fn parse_layer_size(entry: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<BackgroundSizeVal> {
     match entry {
         "cover" => return Some(BackgroundSizeVal::Cover),
         "contain" => return Some(BackgroundSizeVal::Contain),
@@ -769,7 +769,7 @@ fn parse_layer_size(entry: &str, parent_fs: i32, root_fs: i32) -> Option<Backgro
     })
 }
 
-fn layer_position(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerPosition> {
+fn layer_position(word: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<LayerPosition> {
     let part = |value| Some(LayerPosition { value, percent: true, offset: 0 });
     match word {
         "left" | "top" => part(0),
@@ -784,7 +784,7 @@ fn layer_position(word: &str, parent_fs: i32, root_fs: i32) -> Option<LayerPosit
 }
 
 /// `right 10px`: a distance from the named edge.
-fn position_from_edge(side: &str, offset: &str, parent_fs: i32, root_fs: i32) -> Option<LayerPosition> {
+fn position_from_edge(side: &str, offset: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<LayerPosition> {
     let mut at = layer_position(offset, parent_fs, root_fs)?;
     if matches!(side, "right" | "bottom") {
         at = if at.percent {
@@ -797,7 +797,7 @@ fn position_from_edge(side: &str, offset: &str, parent_fs: i32, root_fs: i32) ->
 }
 
 /// https://www.w3.org/TR/css-backgrounds-3/#background-position
-fn parse_layer_position(entry: &str, parent_fs: i32, root_fs: i32) -> Option<[LayerPosition; 2]> {
+fn parse_layer_position(entry: &str, parent_fs: FontSize, root_fs: FontSize) -> Option<[LayerPosition; 2]> {
     let words = crate::css::split_words(entry);
     let horizontal = |word: &str| matches!(word, "left" | "right");
     let vertical = |word: &str| matches!(word, "top" | "bottom");
@@ -833,8 +833,8 @@ fn parse_layer_position(entry: &str, parent_fs: i32, root_fs: i32) -> Option<[La
 
 fn parse_position_component(
     s: &str,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
     default_value: i32,
     default_is_percent: bool,
 ) -> (i32, bool) {
@@ -872,8 +872,8 @@ fn parse_position_component(
 
 fn parse_position_pair(
     s: &str,
-    parent_fs: i32,
-    root_fs: i32,
+    parent_fs: FontSize,
+    root_fs: FontSize,
     default_x: i32,
     default_x_is_percent: bool,
     default_y: i32,
