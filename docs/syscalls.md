@@ -132,7 +132,7 @@ resources.
 | 211 | `random_strong` | destination, bytes | bytes copied or 0 | At most 256 bytes. Requires a complete read from a hardware or VirtIO random source. |
 | 522 | `gpu_video` | op, index or handle, x, y, flags | operation result or 0xffffffff | x86-64 native H.264. Only query is available without display permission. |
 | 523 | `gpu_venus` | operation | result or zero | Operation 0 opens one Venus protocol context per address space. The kernel releases it at process teardown. Operation 1 returns the renderer Vulkan instance version or zero. Operation 2 takes the adapter index as its second argument and verifies the graphics queue, returning one on success. |
-| 708 | `desktop_session` | op | token, frame serial or 0 | Query active session (0) or frame serial (3). Only the compositor may publish login (1), logout (2) or a frame (4), and ask for the place of a window embedded in another process (7, host, 40-byte result; see wxe/ui.md). |
+| 708 | `desktop_session` | op | token, frame serial or 0 | Query active session (0) or frame serial (3). Only the compositor may publish login (1), logout (2) or a frame (4), and ask for the place of a window embedded in another process (7, host, 40-byte result; see wxe/ui.md). Everybody may ask for the thread of the running desktop (8), which changes when a standard user signs out. |
 
 The desktop token combines generation in the high half and UID in the low
 half. Zero means no session. The frame serial grants no capture permission.
@@ -322,7 +322,7 @@ unmaps the region or exits.
 | 702 | `display_map_fb` | output_id, info_ptr | 0 or error | Map a scanout for the compositor. The result holds the user address, width, height and byte pitch. |
 | 703 | `display_flush` | output_id, xy, wh | 0 or error | Flush a physical rectangle. The high 16 bits hold X and width. |
 | 704 | `display_poll_event` | format | event | Drain a compositor event. The low byte is 0 for idle, 1 for hotplug, 2 for a preferred-mode change or 3 for a committed layout. Layout bits 8–23 carry the primary scale in percent. Pass `0x31495044` (DPI1) to receive bit 24 when the existing primary mapping is reusable. |
-| 705 | `register_display_owner` | — | 0 or error | Register the layout daemon. |
+| 705 | `register_display_owner` | — | 0 or error | Register the layout daemon. Only root, one at a time. |
 | 706 | `display_get_rotation` | output_id | quarter turns | Read the currently committed output rotation. |
 | 707 | `display_modes` | output_id, buf_ptr, capacity | pairs written | Read 1–64 physical mode pairs of two little-endian u32 values, width then height. Capacity counts pairs. An absent connector returns 0. |
 
@@ -517,14 +517,14 @@ preferences. The desktop agent retains ownership of the encrypted records.
 
 ## Compositor-Privileged
 
-These syscalls require prior `register_compositor()` call (first caller wins).
+These syscalls require prior `register_compositor()` call (only root, first caller wins until its process has ended).
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 144 | `map_framebuffer` | out_info_ptr (16 bytes) | 0 or error | Map GPU framebuffer to 0x20000000. Output: [vaddr, width, height, pitch] |
 | 145 | `gpu_command` | cmd_buf_ptr, cmd_count | cmds_executed | Submit GPU commands: UPDATE, FILL_RECT, COPY_RECT, CURSOR, DEFINE_CURSOR, FLIP |
 | 146 | `input_poll` | buf_ptr, max_events | event_count | Poll raw keyboard/mouse events. Each: 20 bytes [type, args[4]] |
-| 147 | `register_compositor` | — | 0 or error | Register as compositor (first caller wins, sets priority 127) |
+| 147 | `register_compositor` | — | 0 or error | Register as compositor (only root, first caller wins until its process has ended, sets priority 127) |
 | 148 | `cursor_takeover` | — | (x<<16)\|(y&0xFFFF) | Take cursor control from boot splash; returns splash cursor position |
 | 256 | `gpu_vram_size` | — | bytes | Get total GPU VRAM size in bytes (compositor only) |
 | 257 | `vram_map` | target_tid, vram_offset, num_bytes | 0x18000000 or 0 | Map VRAM into target process at 0x18000000 with Write-Through caching (compositor only) |

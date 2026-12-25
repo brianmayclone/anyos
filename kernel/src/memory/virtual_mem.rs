@@ -581,7 +581,8 @@ pub(crate) fn map_private_device_page(virt: VirtAddr, phys: PhysAddr) -> bool {
     result
 }
 
-const PTE_PRIVATE_DEVICE: u64 = 1 << 56;
+/// Not inherited by fork, and nobody may note the address of the page.
+pub(crate) const PTE_PRIVATE_DEVICE: u64 = 1 << 56;
 
 pub(crate) fn is_private_device(pte: u64) -> bool {
     pte & PTE_PRIVATE_DEVICE != 0

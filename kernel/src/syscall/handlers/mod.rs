@@ -22,6 +22,8 @@ mod monitor;
 pub(crate) mod net;
 mod platform;
 mod process;
+#[cfg(target_arch = "x86_64")]
+mod screen_grants;
 mod security;
 mod signal;
 mod system;
@@ -66,6 +68,22 @@ pub(crate) static COMPOSITOR_PD: AtomicU64 = AtomicU64::new(0);
 /// (driven by display.conf, hot-plug, vdagent monitors-config, etc.).
 /// First-caller-wins, same registration semantics as the compositor.
 pub(crate) static DISPLAY_OWNER_PD: AtomicU64 = AtomicU64::new(0);
+
+/// The last thread left this address space. The next desktop may take the
+/// screen, and a reused page directory is no longer mistaken for the old one.
+pub(crate) fn release_screen(pd: u64) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        screen_grants::space_ended(pd);
+        if COMPOSITOR_PD.load(Ordering::SeqCst) == pd {
+            screen_grants::revoke_all();
+        }
+    }
+    let _ = DISPLAY_OWNER_PD.compare_exchange(pd, 0, Ordering::SeqCst, Ordering::SeqCst);
+    if COMPOSITOR_PD.compare_exchange(pd, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        COMPOSITOR_TID.store(0, Ordering::SeqCst);
+    }
+}
 
 /// Check if the current thread belongs to the compositor process.
 /// Returns true if the calling thread is the compositor's management thread

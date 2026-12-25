@@ -45,6 +45,10 @@ pub fn sys_desktop_session(op: u32) -> u32 {
         }
         return super::sys_uptime_ms().wrapping_sub(LAST_DESKTOP_INPUT.load(Ordering::Relaxed));
     }
+    // Programs with windows end when this changes.
+    if op == 8 {
+        return COMPOSITOR_TID.load(Ordering::Acquire);
+    }
     if op != 0 && !is_compositor() {
         return 0;
     }
@@ -457,9 +461,13 @@ pub fn sys_audio_ctl(cmd: u32, _arg: u32, _value: u32) -> u32 {
 // Compositor-privileged syscalls
 // =========================================================================
 
-/// Register calling process as the compositor. First caller wins.
-/// Returns 0 on success, u32::MAX if already registered.
+/// Register calling process as the compositor. First caller wins until its
+/// process has ended. Only root: between two desktops nobody else may take it.
+/// Returns 0 on success, u32::MAX if refused or already registered.
 pub fn sys_register_compositor() -> u32 {
+    if !crate::task::scheduler::current_thread_is_root() {
+        return u32::MAX;
+    }
     let tid = crate::task::scheduler::current_tid();
     if COMPOSITOR_TID
         .compare_exchange(0, tid, Ordering::SeqCst, Ordering::SeqCst)
@@ -1341,30 +1349,14 @@ pub fn sys_vram_map(target_tid: u32, vram_offset: u32, num_bytes: u32) -> u32 {
         return 0;
     }
 
-    // Get target thread's page directory
-    let pd_phys = match crate::task::scheduler::thread_page_directory(target_tid) {
-        Some(pd) => pd,
-        None => {
-            crate::serial_verbose_println!("VRAM_MAP: thread {} has no page directory", target_tid);
-            return 0;
-        }
-    };
-
     let user_va_base: u64 = 0x1800_0000;
     let start_page = map_offset / 4096;
     let pages = map_bytes / 4096;
-    if start_page.saturating_add(pages) > pages_vec.len() {
+    let Some(frames) = pages_vec.get(start_page..start_page.saturating_add(pages)) else {
         return 0;
-    }
-
-    // Map VRAM pages into the target's address space
-    // Flags: Present + Writable + User + Write-Through + PTE_VRAM
-    let flags: u64 = 0x0F | crate::memory::virtual_mem::PTE_VRAM; // 0x20F
-
-    for i in 0..pages {
-        let phys = crate::memory::address::PhysAddr::new(pages_vec[start_page + i]);
-        let virt = crate::memory::address::VirtAddr::new(user_va_base + (i * 4096) as u64);
-        crate::memory::virtual_mem::map_page_in_pd(pd_phys, virt, phys, flags);
+    };
+    if !super::screen_grants::map(target_tid, user_va_base, frames) {
+        return 0;
     }
 
     crate::serial_verbose_println!(
@@ -1546,26 +1538,14 @@ pub fn sys_grant_framebuffer(target_tid: u32, out_info_ptr: u64) -> u32 {
             None => return u32::MAX,
         };
 
-    // Get target thread's page directory
-    let pd_phys = match crate::task::scheduler::thread_page_directory(target_tid) {
-        Some(pd) => pd,
-        None => return u32::MAX,
-    };
-
     let fb_user_base: u64 = 0x1900_0000;
     let fb_total_bytes = height as usize * pitch as usize;
     let pages = (fb_total_bytes + 4095) / 4096;
-    if pages > pages_vec.len() {
+    let Some(frames) = pages_vec.get(..pages) else {
         return u32::MAX;
-    }
-
-    // Map framebuffer pages into the target's address space.
-    // PTE_VRAM keeps process cleanup from freeing GPU-owned frames.
-    let flags = 0x0F | crate::memory::virtual_mem::PTE_VRAM;
-    for i in 0..pages {
-        let phys = crate::memory::address::PhysAddr::new(pages_vec[i]);
-        let virt = crate::memory::address::VirtAddr::new(fb_user_base + (i * 4096) as u64);
-        crate::memory::virtual_mem::map_page_in_pd(pd_phys, virt, phys, flags);
+    };
+    if !super::screen_grants::map(target_tid, fb_user_base, frames) {
+        return u32::MAX;
     }
 
     // Write info struct to compositor's user memory
@@ -1644,35 +1624,7 @@ pub fn sys_revoke_framebuffer(target_tid: u32) -> u32 {
         return u32::MAX;
     }
 
-    // Get framebuffer info to know how many pages to unmap
-    let (_, height, pitch, _) = match crate::drivers::gpu::with_gpu(|g| g.get_mode()) {
-        Some(m) => m,
-        None => return u32::MAX,
-    };
-
-    // Get target thread's page directory
-    let pd_phys = match crate::task::scheduler::thread_page_directory(target_tid) {
-        Some(pd) => pd,
-        None => return u32::MAX,
-    };
-
-    let fb_user_base: u64 = 0x1900_0000;
-    let fb_total_bytes = height as usize * pitch as usize;
-    let pages = (fb_total_bytes + 4095) / 4096;
-
-    // Unmap pages from the target's address space
-    for i in 0..pages {
-        let virt = crate::memory::address::VirtAddr::new(fb_user_base + (i * 4096) as u64);
-        crate::memory::virtual_mem::unmap_page_in_pd(pd_phys, virt);
-    }
-
-    crate::serial_verbose_println!(
-        "REVOKE_FRAMEBUFFER: unmapped {} pages at VA {:#x} for T{}",
-        pages,
-        fb_user_base,
-        target_tid
-    );
-    0
+    if super::screen_grants::revoke(target_tid, 0x1900_0000) { 0 } else { u32::MAX }
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -2660,13 +2612,13 @@ pub fn sys_display_flush(_output_id: u32, _xy: u32, _wh: u32) -> u32 {
 /// it isn't the registered compositor. First caller wins; subsequent
 /// callers receive `u32::MAX`.
 ///
-/// No additional capability check beyond first-caller-wins — the same
-/// design SYS_REGISTER_COMPOSITOR uses. In practice the system-services
-/// layer (sessionhost / compositor bootstrap) is responsible for
-/// spawning a single trusted displayd before any other process gets to
-/// register.
+/// Only root, and free again when that process has ended, like
+/// SYS_REGISTER_COMPOSITOR.
 #[cfg(target_arch = "x86_64")]
 pub fn sys_register_display_owner() -> u32 {
+    if !crate::task::scheduler::current_thread_is_root() {
+        return u32::MAX;
+    }
     if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
         if DISPLAY_OWNER_PD
             .compare_exchange(0, pd.as_u64(), Ordering::SeqCst, Ordering::SeqCst)
