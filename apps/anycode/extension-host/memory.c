@@ -2,21 +2,19 @@
  *
  * anyOS Studio compiles this for "Record Memory" and loads it into the program
  * before all other libraries. The numbers are in a file next to this library
- * that the program shares and brings up to date several times a second, so they
- * survive any end of the program: a head and entries of 256 bytes each. src/logic/memory_use.rs reads them. */
+ * that the program shares, so they survive any end of the program: a head and
+ * entries of 256 bytes each. src/logic/memory_use.rs reads them. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
 #include <unistd.h>
 
 enum { ENTRIES = 16384, FRAMES = 26, SKIPPED = 4 };
@@ -52,7 +50,6 @@ static struct head *head;               /* 0 while nothing is counted */
 static struct entry *entries;
 static struct block *blocks;
 static size_t room, used;               /* of blocks, room is a power of two */
-static volatile uint64_t changes;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 /* What the stack walk asks for itself does not count. */
 static __thread int inside __attribute__((tls_model("initial-exec")));
@@ -138,7 +135,6 @@ static void add(void *address, size_t size, void *caller)
 		entry->left_blocks++;
 		entry->left_bytes += size;
 		head->now += size;
-		changes++;
 		if (head->now > head->most)
 			head->most = head->now;
 	} else if (head) {
@@ -164,7 +160,6 @@ static void drop(void *address)
 		entry->left_blocks--;
 		entry->left_bytes -= blocks[i].size;
 		head->now -= blocks[i].size;
-		changes++;
 		used--;
 		/* Later blocks move up, so that searches do not end too early. */
 		for (size_t next = (i + 1) & (room - 1); blocks[next].address; next = (next + 1) & (room - 1)) {
@@ -267,37 +262,6 @@ static void child(void)
 
 enum { BYTES = sizeof(struct head) + ENTRIES * sizeof(struct entry) };
 
-/* When Studio stops the program, the file keeps only what was written. */
-static void *write_often(void *file)
-{
-	uint64_t written = 0;
-	prctl(PR_SET_NAME, "memory recorder");
-	for (;;) {
-		usleep(250000);
-		if (written != changes) {
-			written = changes;
-			msync(file, BYTES, MS_ASYNC);
-		}
-	}
-	return 0;
-}
-
-/* The signals of the program are not for this thread. */
-static void start_writing(void *file)
-{
-	sigset_t all, old;
-	pthread_attr_t small;
-	pthread_t thread;
-	sigfillset(&all);
-	pthread_sigmask(SIG_SETMASK, &all, &old);
-	pthread_attr_init(&small);
-	pthread_attr_setdetachstate(&small, PTHREAD_CREATE_DETACHED);
-	pthread_attr_setstacksize(&small, 65536);
-	pthread_create(&thread, &small, write_often, file);
-	pthread_attr_destroy(&small);
-	pthread_sigmask(SIG_SETMASK, &old, 0);
-}
-
 __attribute__((constructor)) static void start(void)
 {
 	Dl_info self;
@@ -321,6 +285,5 @@ __attribute__((constructor)) static void start(void)
 	pthread_atfork(before, parent, child);
 	entries = (struct entry *)((struct head *)file + 1);
 	memcpy(((struct head *)file)->magic, "anyOSmemory 1\n", 15);
-	start_writing(file);
 	head = file;
 }
