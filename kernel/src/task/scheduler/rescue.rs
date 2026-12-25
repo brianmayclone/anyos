@@ -30,11 +30,19 @@ pub(super) fn passed(cpu: usize, busy: bool) {
 
 const CALL_AFTER: u8 = 2;
 const MOVE_AFTER: u8 = 10;
+/// Ticks that a thread waits behind a busy CPU before another one takes it
+const BUSY_PATIENCE: i32 = 100;
+/// Timer interrupts between two looks at the busy CPUs
+const BUSY_LOOK: u32 = 16;
+static LOOKS: AtomicU32 = AtomicU32::new(0);
 
 impl Scheduler {
     /// On the first CPU, with the scheduler held
     pub(super) fn rescue(&mut self) {
         self.call_resting_cpu();
+        if LOOKS.fetch_add(1, Ordering::Relaxed) % BUSY_LOOK == 0 {
+            self.relieve();
+        }
         for cpu in 1..self.num_cpus() {
             if self.per_cpu[cpu].run_queue.is_empty() || self.running_work(cpu) {
                 WAITED[cpu].store(0, Ordering::Relaxed);
@@ -50,7 +58,20 @@ impl Scheduler {
                 record_pending_kick(0, Some(cpu));
             }
             if waited % MOVE_AFTER == 0 {
-                self.evacuate(cpu);
+                self.evacuate(cpu, i32::from(MOVE_AFTER), false);
+            }
+        }
+    }
+
+    /// Threads that went to sleep inside the kernel wake up on their old CPU,
+    /// and others do not steal them. If urgent work keeps that CPU busy, they
+    /// go on where there is less to do.
+    fn relieve(&mut self) {
+        let n = self.num_cpus();
+        let least = (0..n).map(|c| self.effective_cpu_load(c)).min().unwrap_or(0);
+        for cpu in 0..n {
+            if self.running_work(cpu) && self.effective_cpu_load(cpu) > least + 1 {
+                self.evacuate(cpu, BUSY_PATIENCE, true);
             }
         }
     }
@@ -75,13 +96,14 @@ impl Scheduler {
     }
 
     /// Move the threads that may go on anywhere away from a CPU, if they
-    /// have really waited. New work can arrive just before each look.
-    pub(super) fn evacuate(&mut self, cpu: usize) {
+    /// have waited for `patience` ticks. New work can arrive just before each
+    /// look. With `lighter` only CPUs with less work take them.
+    pub(super) fn evacuate(&mut self, cpu: usize, patience: i32, lighter: bool) {
         let now = crate::arch::hal::timer_current_ticks();
         for idx in 0..self.threads.len() {
             let t = &self.threads[idx];
             let waited = t.woken_at.map_or(0, |at| now.wrapping_sub(at) as i32);
-            if waited < i32::from(MOVE_AFTER) || t.last_cpu != cpu && t.affinity_cpu != cpu
+            if waited < patience || t.last_cpu != cpu && t.affinity_cpu != cpu
                 || t.state != ThreadState::Ready || t.is_idle || !self.context_saved(idx)
                 || !self.per_cpu[cpu].run_queue.contains(t.tid)
                 || frost::held(t)
@@ -95,12 +117,18 @@ impl Scheduler {
                 .filter(|c| WAITED[*c].load(Ordering::Relaxed) < CALL_AFTER)
                 .min_by_key(|c| self.effective_cpu_load(*c));
             let Some(target) = target else { continue };
+            if lighter && self.effective_cpu_load(target) + 1 >= self.effective_cpu_load(cpu) {
+                continue;
+            }
             self.per_cpu[cpu].run_queue.remove(tid);
             let t = &mut self.threads[idx];
             t.last_cpu = target;
             t.affinity_cpu = target;
             self.per_cpu[target].run_queue.enqueue(tid, priority);
             record_pending_kick(0, Some(target));
+            if lighter {
+                continue; // Nothing is wrong with the CPU that it left.
+            }
             MOVED.fetch_add(1, Ordering::Relaxed);
             LONGEST.fetch_max(waited as u32, Ordering::Relaxed);
             WHO.store(tid, Ordering::Relaxed);

@@ -569,7 +569,12 @@ pub(crate) fn background_turn(ctx: &mut TestContext) {
     queue.remove(3);
     ctx.expect_true(turns(&mut queue, 4) >= 8, "at every level below normal");
     queue.enqueue(5, 110);
-    ctx.expect_eq(turns(&mut queue, 5), 1000, "time-critical work is never displaced");
+    let urgent = turns(&mut queue, 5);
+    ctx.expect_true((980..1000).contains(&urgent), "urgent work comes first, but waiting work gets a rare turn");
+    for tid in [1, 2, 4] {
+        queue.remove(tid);
+    }
+    ctx.expect_eq(turns(&mut queue, 5), 1000, "urgent work alone keeps every turn");
 }
 
 pub(crate) fn busy_user_handoff(ctx: &mut TestContext) {
@@ -621,7 +626,7 @@ pub(crate) fn stranded_work(ctx: &mut TestContext) {
     unsaved.context.save_complete = 0;
     let unsaved_tid = unsaved.tid;
     insert(&mut sched, unsaved);
-    sched.evacuate(1);
+    sched.evacuate(1, 10, false);
     rescue::MOVED.store(0, Ordering::Relaxed);
     rescue::LEFT.store(0, Ordering::Relaxed);
     ctx.expect_false(sched.per_cpu[1].run_queue.contains(parked_tid), "parked thread left");
@@ -629,6 +634,32 @@ pub(crate) fn stranded_work(ctx: &mut TestContext) {
     ctx.expect_true(sched.threads[idx].last_cpu != 1, "its new CPU owns it");
     ctx.expect_true(sched.per_cpu[1].run_queue.contains(interrupted_tid), "interrupted kernel work stays");
     ctx.expect_true(sched.per_cpu[1].run_queue.contains(unsaved_tid), "unsaved context stays");
+
+    rescue::MOVED.store(0, Ordering::Relaxed);
+    rescue::LEFT.store(0, Ordering::Relaxed);
+
+    // The same behind a busy CPU, but only towards one with less to do.
+    let mut sched = Scheduler::new();
+    if sched.num_cpus() < 2 {
+        return;
+    }
+    let mut waiting = [0u32; 3];
+    for tid in &mut waiting {
+        let mut parked = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+        parked.cpu_mask = 3;
+        parked.woken_at = long_ago;
+        *tid = parked.tid;
+        insert(&mut sched, parked);
+    }
+    let queued = |sched: &Scheduler, cpu: usize| {
+        waiting.iter().filter(|&&tid| sched.per_cpu[cpu].run_queue.contains(tid)).count()
+    };
+    sched.evacuate(0, 100, true);
+    ctx.expect_eq(queued(&sched, 0), 3usize, "a short wait is no reason");
+    sched.evacuate(0, 10, true);
+    ctx.expect_eq(queued(&sched, 1), 1usize, "one goes to the CPU without work");
+    ctx.expect_eq(queued(&sched, 0), 2usize, "the others stay, both have enough to do");
+    ctx.expect_eq(rescue::MOVED.load(Ordering::Relaxed), 0u32, "relief is not reported as a broken CPU");
 }
 
 pub(crate) fn control_of_others(ctx: &mut TestContext) {

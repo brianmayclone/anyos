@@ -18,6 +18,12 @@ const NORMAL_MAX: usize = 102;
 const FAIR_INTERVAL: usize = 16;
 // One reserved turn each for 98..=101, and one for everything below.
 const FAIR_CLASSES: usize = NORMAL_MAX - NORMAL_MIN + 1;
+// Threads above the normal band come first. But two of them can hand the CPU
+// to each other forever while they wait for a lock of an ordinary thread that
+// is queued behind them. After this many turns without a break it runs once.
+const URGENT_TURNS: u8 = 64;
+// The levels of the upper bitmap word up to NORMAL_MAX
+const ORDINARY_HIGH: u64 = (1 << (NORMAL_MAX + 1 - 64)) - 1;
 
 #[inline]
 fn bucket(tid: u32) -> usize {
@@ -47,6 +53,8 @@ pub(super) struct RunQueue {
     wake_budget_delay: [i8; NUM_PRIORITIES],
     // Count only ordinary dispatches so unrelated work cannot consume a turn.
     turn: u8,
+    /// Dispatches above the normal band in a row while ordinary work waited
+    urgent: u8,
     /// Set only after a complete inspection found exclusively saved
     /// kernel continuations owned by this CPU. Removing entries preserves
     /// that fact. Every insertion must invalidate it.
@@ -76,6 +84,7 @@ impl RunQueue {
             count: 0,
             wake_budget_delay: [0; NUM_PRIORITIES],
             turn: 0,
+            urgent: 0,
             local_only: false,
             occupancy: alloc::vec![0; TID_BUCKETS],
         }
@@ -145,9 +154,20 @@ impl RunQueue {
         if (1..=NORMAL_MAX).contains(&priority) {
             self.turn = self.turn.wrapping_add(1);
         }
+        // Without a candidate at the end of the row, start a new one.
+        self.urgent = if priority > NORMAL_MAX && self.ordinary() != [0; 2] && self.urgent < URGENT_TURNS {
+            self.urgent + 1
+        } else {
+            0
+        };
         // A dispatch at a different priority cannot repay a skipped peer.
         let delay = &mut self.wake_budget_delay[priority];
         *delay = (*delay - 1).max(-2);
+    }
+
+    /// The levels up to the normal band, without the idle threads
+    fn ordinary(&self) -> [u64; 2] {
+        [self.bits[0] & !1, self.bits[1] & ORDINARY_HIGH]
     }
 
     /// Inspect the queued TIDs, preserving FIFO within a level. A skipped
@@ -156,14 +176,27 @@ impl RunQueue {
         &self,
         mut inspect: impl FnMut(u32) -> Option<T>,
     ) -> Option<(usize, usize, T)> {
+        if self.urgent >= URGENT_TURNS {
+            if let Some(found) = self.find_in(self.ordinary(), &mut inspect) {
+                return Some(found);
+            }
+        }
+        self.find_in(self.bits, &mut inspect)
+    }
+
+    fn find_in<T>(
+        &self,
+        bits: [u64; 2],
+        inspect: &mut impl FnMut(u32) -> Option<T>,
+    ) -> Option<(usize, usize, T)> {
         let reserved_turn = self.turn as usize % FAIR_INTERVAL == FAIR_INTERVAL - 1;
         let class = (self.turn as usize / FAIR_INTERVAL) % FAIR_CLASSES;
         // Background work can hold a resource that normal threads poll for.
         // If those keep this CPU busy, nobody would ever release it. The
         // time-critical classes above the normal band still come first.
-        if reserved_turn && class == FAIR_CLASSES - 1 && self.bits[1] >> (NORMAL_MAX + 1 - 64) == 0 {
+        if reserved_turn && class == FAIR_CLASSES - 1 && bits[1] >> (NORMAL_MAX + 1 - 64) == 0 {
             for priority in (1..NORMAL_MIN).rev() {
-                if self.bits[priority / 64] & (1u64 << (priority % 64)) == 0 {
+                if bits[priority / 64] & (1u64 << (priority % 64)) == 0 {
                     continue;
                 }
                 for (offset, &tid) in self.levels[priority].iter().enumerate() {
@@ -174,7 +207,7 @@ impl RunQueue {
             }
         }
         for word_index in (0..2).rev() {
-            let mut word = self.bits[word_index];
+            let mut word = bits[word_index];
             // On a continuously busy CPU, a pair of above-normal workers
             // can otherwise alternate forever while depending on a pinned
             // normal-priority worker. Reserve one in 16 dispatches, rotating
