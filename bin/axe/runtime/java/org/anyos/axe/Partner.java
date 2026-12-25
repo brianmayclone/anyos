@@ -31,7 +31,7 @@ final class Partner {
     private static final Set<IBinder> bound = new HashSet<>();
 
     /** This process belongs to the services themselves. */
-    static boolean inside() { return Packages.app != null && NAME.equals(Packages.app.packageName); }
+    static boolean inside() { return System.getenv("AXE_GATE_FD") != null; }
     static boolean is(String name) { return (NAME.equals(name) || SHOP.equals(name)) && !inside() && APK.exists(); }
 
     private static PackageParser.Package parse(File apk) {
@@ -67,16 +67,19 @@ final class Partner {
                 | PackageManager.GET_SIGNING_CERTIFICATES), 0, 0, new HashSet<>(),
                 android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         i.applicationInfo = p.applicationInfo;
+        sign(i, p);
+        return i;
+    }
+    static void sign(PackageInfo i, PackageParser.Package p) {
         i.signatures = signature(p);
         if (i.signatures != null) try {
             i.signingInfo = new SigningInfo(new SigningDetails(i.signatures, SigningDetails.SignatureSchemeVersion.SIGNING_BLOCK_V2));
         } catch (java.security.cert.CertificateException e) {
             Log.w("AXE", "partner signature", e);
         }
-        return i;
     }
     /** Apps only talk to services with this signature. The package itself names it, for systems that support it. */
-    private static Signature[] signature(PackageParser.Package p) {
+    static Signature[] signature(PackageParser.Package p) {
         Object value = p.mAppMetaData == null ? null : p.mAppMetaData.get("fake-signature");
         try {
             if (value instanceof Integer) {

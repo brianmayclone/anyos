@@ -3,7 +3,7 @@
 
 Output: DEST/enter (launcher), DEST/tree (system files), DEST/licenses.
 Everything comes from the AOSP system image without Google apps, from
-Mesa and from bin/axe/runtime. Host tools never enter the output.
+Mesa, from microG and from bin/axe/runtime. Host tools never enter the output.
 """
 import argparse
 import fcntl
@@ -273,6 +273,7 @@ def main():
     os.umask(0o022)  # The same rights in every checkout.
     import build_a64  # which needs this module
     import build_axe_lavapipe as lavapipe
+    import build_axe_services as services
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache, dest = args.cache.resolve(), args.destination.resolve()
     prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
@@ -321,13 +322,14 @@ def main():
             shutil.copyfile(RUNTIME / name, out / "tree/vendor/etc" / name)
         for name in ("ld.config.txt", "environment"):
             shutil.copyfile(RUNTIME / name, out / "tree/linkerconfig" / name)
-        run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", RUNTIME / "launcher/enter.c", "-o", out / "enter")
+        run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", *sorted((RUNTIME / "launcher").glob("*.c")), "-o", out / "enter")
 
     # Several checkouts share this cache. Building twice at once would only
     # write gigabytes twice.
     with (cache / "tree.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         vulkan = keep(cache, lavapipe.name(), graphics)
+        shared = keep(cache, services.name(), lambda work, out: services.build(cache, out))
         base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
         layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
@@ -336,17 +338,18 @@ def main():
                 shutil.rmtree(old, ignore_errors=True)
         # A checkout that has this base only gets the small parts again.
         listed = dest / "licenses/sources.tsv"
-        mark = f"Android tree\t{base.name}\t{vulkan.name}\n"
+        mark = f"Android tree\t{base.name}\t{vulkan.name}\t{shared.name}\n"
         if not listed.is_file() or mark not in listed.read_text():
             shutil.rmtree(dest, ignore_errors=True)
             dest.mkdir(parents=True)
             link(base, dest)
+            link(shared, dest)
             copy(vulkan / "vulkan.lavapipe.so", dest / "tree/vendor/lib64/hw/vulkan.lavapipe.so")
             for text in (vulkan / "licenses").iterdir():
                 copy(text, dest / "licenses" / f"lavapipe-{text.name}")
         listed.unlink(missing_ok=True)
         link(layer, dest)
-        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK, *lavapipe.SOURCES))
+        listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK, *lavapipe.SOURCES, *services.SOURCES))
                           + f"dynarmic\t{build_a64.DYNARMIC[1]}\t{build_a64.DYNARMIC[0]}\n"
                           + "\t".join((build_a64.BOOST[0], build_a64.BOOST[2], build_a64.BOOST[1])) + "\n" + mark)
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)

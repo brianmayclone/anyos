@@ -35,8 +35,20 @@ final class Gate extends Binder {
     private static final Map<Integer, Client> clients = new HashMap<>();
     private static int next;
 
+    /** Without apps the services end after this time. The next app starts them again. */
+    private static final long IDLE_MS = 120_000;
+    private static final Runnable idle = () -> {
+        synchronized (clients) { if (!clients.isEmpty()) return; }
+        Log.i("AXE", "AXE_SERVICES idle");
+        System.exit(0);
+    };
+    private static void rest() {
+        Activities.main.removeCallbacks(idle);
+        Activities.main.postDelayed(idle, IDLE_MS);
+    }
+
     static void open() {
-        if (System.getenv("AXE_GATE_FD") == null) return;
+        rest();
         Host.offerPeers(new Gate());
         Thread t = new Thread(() -> {
             for (Object[] news; (news = Host.accept()) != null; ) {
@@ -132,6 +144,7 @@ final class Gate extends Binder {
             left = new ArrayList<>(c.connections);
         }
         for (IServiceConnection s : left) Components.unbind(s);
+        rest();
         Log.i("AXE", "AXE_GUEST_LEFT " + c.info.packageName);
     }
 

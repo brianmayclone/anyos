@@ -87,6 +87,7 @@ final class Packages {
         info = PackageParser.generatePackageInfo(pkg, new int[] {3003}, ALL,
                 apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         info.applicationInfo = app;
+        if (Partner.inside()) Partner.sign(info, pkg);  // They look for this on themselves too.
         Services.add("android.content.pm.IPackageManager", new Manager());
         Services.add("android.permission.IPermissionManager", new Permissions());
         load();

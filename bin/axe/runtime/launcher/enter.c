@@ -25,6 +25,8 @@
 #include <grp.h>
 #include <unistd.h>
 
+#include "partner.h"
+
 enum { APP = 10100 };
 
 static void die(const char* what) {
@@ -196,6 +198,18 @@ int main(int argc, char** argv) {
   // LXE lets nobody pass who may not also list the folder.
   private_directory(user, uid ? 0700 : 0755, uid, uid);
   private_directory(data, 0700, uid, uid ? uid : APP);
+  int services = 0, asks = partner_exists(tree), partner = -1, helper = -1;
+  for (int i = 8; i < argc; i++) {
+    if (!strcmp(argv[i], "+SERVICES=1")) services = 1;
+    if (!strcmp(argv[i], "AXE_DESCRIBE=1")) asks = 0;  // None of its code runs.
+  }
+  if (services) partner = partner_listen(user);
+  else if (asks) {
+    int ends[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, ends)) die("socketpair");
+    helper = ends[0];
+    partner = ends[1];
+  }
   int pair[2], channel;
   if (strcmp(argv[4], "-")) channel = window(argv[4]);
   else {
@@ -204,6 +218,8 @@ int main(int argc, char** argv) {
     if (child < 0) die("fork");
     if (child) {
       close(pair[1]);
+      if (helper >= 0) close(helper);
+      if (partner >= 0) close(partner);
       report(pair[0]);
       int status;
       waitpid(child, &status, 0);
@@ -222,12 +238,15 @@ int main(int argc, char** argv) {
   if (child < 0) die("private namespaces");
   if (child) {
     close(channel);
+    if (partner >= 0) close(partner);
+    if (helper >= 0) partner_serve(helper, user, apk, argv);
     int status;
     while (waitpid(child, &status, 0) < 0)
       if (errno != EINTR) die("wait");
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   }
   prctl(PR_SET_PDEATHSIG, SIGKILL);
+  if (helper >= 0) close(helper);
   if (uid) {
     put("/proc/self/setgroups", "deny");
     // The number of an account may mean something else in Android, 1000 is the system.
@@ -297,6 +316,7 @@ int main(int argc, char** argv) {
   snprintf(out, sizeof out, "AXE_OUT_FD=%s", fd);
   env[n++] = in;
   env[n++] = out;
+  if (partner >= 0 && asprintf(&env[n++], "AXE_%s_FD=%d", services ? "GATE" : "PARTNER", partner) < 0) die("environment");
   // "+NAME=value" is short for "AXE_NAME=value", as arguments have little room.
   for (int i = 8; i < argc && n < 62; i++)
     if (*argv[i] != '+') env[n++] = argv[i];
