@@ -76,12 +76,20 @@ pub(super) fn read_guest_bytes(
             .translate(guest_linear)
             .map_err(|_| VmError::BackendUnavailable("avm translate failed"))?
             .unwrap_or(guest_linear);
-        read_guest_physical_checked(
-            instance.guest_memory_addr,
-            instance.guest_memory_size,
-            gpa,
-            &mut bytes[pos..pos + len],
-        )?;
+        let part = &mut bytes[pos..pos + len];
+        // UEFI firmware runs in its chip and prints texts from there.
+        let chip = instance.flash.start;
+        if instance.flash_memory_addr != 0 && (chip..1 << 32).contains(&gpa) {
+            let size = ((1 << 32) - chip) as usize;
+            read_guest_physical_checked(instance.flash_memory_addr, size, gpa - chip, part)?;
+        } else {
+            read_guest_physical_checked(
+                instance.guest_memory_addr,
+                instance.guest_memory_size,
+                gpa,
+                part,
+            )?;
+        }
         guest_linear = guest_linear.wrapping_add(len as u64);
         pos += len;
     }

@@ -240,6 +240,10 @@ impl PciDevice {
         let mut dev = Self::new(0, 1, 0);
         dev.write_ro16(0x00, 0x8086);
         dev.write_ro16(0x02, 0x7000);
+        // Ports, memory and bus access cannot be switched off. UEFI looks for
+        // the keyboard only behind a bridge that has them on.
+        dev.write_ro16(0x04, 0x0007);
+        dev.write_ro16(0x06, 0x0200);
         dev.write_ro8(0x08, 0x00);
         dev.write_ro8(0x0a, 0x01);
         dev.write_ro8(0x0b, 0x06);

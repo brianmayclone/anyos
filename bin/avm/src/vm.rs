@@ -96,6 +96,8 @@ pub struct VmInstance {
     recorder: Option<record::Recorder>,
     pub guest_memory_addr: usize,
     pub guest_memory_size: usize,
+    /// End of the memory below 4 GiB
+    guest_low_memory: u64,
     allocation_size: usize,
     pub total_vm_exits: u64,
     pub last_vm_exit_summary: String,
@@ -558,6 +560,7 @@ fn start_with_plan(
         direct_console: Vec::new(),
         guest_memory_addr: guest_memory as usize,
         guest_memory_size,
+        guest_low_memory: layout.low() as u64,
         allocation_size,
         total_vm_exits: 0,
         last_vm_exit_summary: String::new(),
@@ -789,6 +792,15 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_xsetbv_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    // Nobody answers between the memory and 4 GiB. Systems look there for
+    // devices such as a TPM and find all bits set, writes have no effect.
+    let gap = instance.guest_low_memory..1 << 32;
+    if exit.reason == exit_reason::EPT_VIOLATION && gap.contains(&exit.guest_phys_addr) {
+        handle_mmio_exit(instance, vcpu, exit, |_, access| {
+            Ok((access.is_read != 0).then_some(u32::MAX))
+        })?;
         return Ok(true);
     }
     Ok(false)
