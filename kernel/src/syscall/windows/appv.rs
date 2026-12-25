@@ -240,6 +240,14 @@ pub(super) fn instead_of_system(pd: u64, app: &str, dll: &str) -> Option<String>
     find(pd, app, dll)
 }
 
+/// The file a package has in its own System32
+#[cfg(not(test))]
+pub(super) fn system_file(pd: u64, app: &str, dll: &str) -> Option<String> {
+    let path = find(pd, app, dll)?;
+    let folder = path.strip_suffix(dll)?.to_ascii_lowercase();
+    folder.ends_with("/vfs/system/").then_some(path)
+}
+
 #[cfg(not(test))]
 pub(super) fn find(pd: u64, app: &str, dll: &str) -> Option<String> {
     if !component(dll)

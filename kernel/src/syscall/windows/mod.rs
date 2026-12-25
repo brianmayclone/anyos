@@ -2113,9 +2113,11 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         let processes = WXE_PROCESSES.lock();
         processes.iter().find(|p| p.pd == pd)?.app_dir.clone()
     };
-    // `default` is what SetDefaultDllDirectories chose. Without
-    // APPLICATION_DIR and DEFAULT_DIRS the program's directory is left out.
-    let system_only = default & 0x1e00 != 0 && default & 0x1200 == 0;
+    // The directories of this call replace those SetDefaultDllDirectories
+    // chose. Without APPLICATION_DIR and DEFAULT_DIRS the program's directory
+    // is left out.
+    let chosen = if records & 0x1f00 != 0 { records } else { default };
+    let system_only = chosen & 0x1e00 != 0 && chosen & 0x1200 == 0;
     let dll = normalize_module_name(name);
     let path = if name.contains(['/', '\\', ':']) {
         let path = dos_path_to_native(name)?;
@@ -2137,6 +2139,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             bound
         } else if !app_dir.is_empty() && !system_only {
             package_or_local(pd, &app_dir, &dll)
+        } else if let Some(packaged) = appv::system_file(pd, &app_dir, &dll) {
+            packaged
         } else {
             return None;
         }
