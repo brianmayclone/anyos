@@ -271,8 +271,8 @@ pub fn layered() -> [alloc::string::String; 2] {
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
         .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")
         .replace(&alloc::format!("uv = (floor(uv) + fract(uv) * 0.8 + 0.1){CELL}"), "face = floor(uv);\n        uv = fract(uv);")
-        .replace("vec4 tex = texture2D(uTexture, uv);", "vec3 place = vec3(uv, face.x + face.y * 16.0);\n    vec4 tex = texture2DArray(uTexture, place);")
-        .replace("vec4 material = texture2D(uNormalMap, uv);", "vec4 material = vec4(texture2DArray(uNormalMap, place).rg, 0.0, tex.a);");
+        .replace("vec4 tex = texture2D(uTexture, uv);", "vec3 layer = vec3(uv, face.x + face.y * 16.0);\n    vec4 tex = texture2DArray(uTexture, layer);")
+        .replace("vec4 material = texture2D(uNormalMap, uv);", "vec4 material = vec4(texture2DArray(uNormalMap, layer).rg, 0.0, tex.a);");
     [vs, fs]
 }
 
