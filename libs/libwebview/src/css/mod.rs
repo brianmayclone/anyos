@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use crate::dom::Tag;
 use crate::style::FontSize;
 
+mod spacing;
 include!("types.rs");
 
 include!("ast.rs");

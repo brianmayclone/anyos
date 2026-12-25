@@ -9,6 +9,7 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         });
         return;
     }
+    let raw = &*spacing::separated(raw);
     if name.eq_ignore_ascii_case("container") {
         let (names, kind) = raw.split_once('/').unwrap_or((raw, "normal"));
         append_declaration(decls, "container-name", names.trim(), important);
