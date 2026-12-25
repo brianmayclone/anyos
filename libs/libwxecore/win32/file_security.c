@@ -7,6 +7,7 @@
 
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 DISPATCH_IMPORT void __stdcall SetLastError(u32);
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 u32 wxe_rpc_thread_identity(u32 *);
 #ifdef _M_IX86
@@ -39,7 +40,7 @@ static u32 rights(u32 bits) {
     return (bits & MAY_READ ? 0x1200a9 : 0) | (bits & MAY_MODIFY ? 0x120116 : 0) | (bits & MAY_DELETE ? 0x10040 : 0) |
            (bits & MAY_CREATE ? 0x6 : 0);
 }
-static u32 *entry(u32 *acl, u32 type, u32 mask, u32 kind, u32 number) {
+static u32 *entry(u32 *acl, u32 type, u32 mask, u32 kind, u32 number) { // type: also the inheritance flags
     if (!mask) return acl;
     u32 *ace = acl + (acl[0] >> 16) / 4, bytes = kind ? 24 : 20;
     ace[0] = type | bytes << 16;
@@ -78,13 +79,16 @@ u32 wxe_file_descriptor(const u16 *path, u32 info, u32 *out, u32 *status) {
         out[4] = (u32)(next - out) * 4;
         next[0] = 2 | 8u << 16;
         next[1] = 0;
+        // Files and directories in a directory take over these modes.
+        int passed_on = mode == 0xfff || (!uid && (mode == 0xf00 || mode == 0xf11));
+        u32 flags = passed_on && (GetFileAttributesW(path) & 0x80000010u) == 16 ? 3u << 8 : 0;
         // The first class that fits decides in anyOS, a Windows list adds up.
-        entry(next, DENY, rights((group | others) & ~owner) & ~rights(owner), 1, uid);
-        entry(next, DENY, rights(others & ~group) & ~rights(group), 2, gid);
-        entry(next, ALLOW, rights(owner), 1, uid);
-        if (uid) entry(next, ALLOW, rights(MAY_ALL), 1, 0); // root passes every check
-        entry(next, ALLOW, rights(group), 2, gid);
-        entry(next, ALLOW, rights(others), 0, 0);
+        entry(next, DENY | flags, rights((group | others) & ~owner) & ~rights(owner), 1, uid);
+        entry(next, DENY | flags, rights(others & ~group) & ~rights(group), 2, gid);
+        entry(next, ALLOW | flags, rights(owner), 1, uid);
+        if (uid) entry(next, ALLOW | flags, rights(MAY_ALL), 1, 0); // root passes every check
+        entry(next, ALLOW | flags, rights(group), 2, gid);
+        entry(next, ALLOW | flags, rights(others), 0, 0);
         next += (next[0] >> 16) / 4;
     }
     return (u32)(next - out) * 4;

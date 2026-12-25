@@ -36,8 +36,8 @@ void mainCRTStartup(void) {
     if (!CreateDirectoryA("trial1989", 0) || !SetCurrentDirectoryA("trial1989"))
         ExitProcess(8);
     U temp = CreateFileW(L"t\u00e9st.tmp", 0x40000000, 0, 0, 1, 0, 0);
-    if (temp == UINT32_MAX || !CloseHandle(temp) || !DeleteFileA("t\xc3\xa9st.tmp") ||
-        DeleteFileA("t\xc3\xa9st.tmp") || GetFileAttributesW(L"t\u00e9st.tmp") != UINT32_MAX)
+    if (temp == UINT32_MAX || !CloseHandle(temp) || !DeleteFileA("t\xe9st.tmp") ||
+        DeleteFileA("t\xe9st.tmp") || GetFileAttributesW(L"t\u00e9st.tmp") != UINT32_MAX)
         ExitProcess(9);
     if (!SetCurrentDirectoryA("..") || !RemoveDirectoryA("trial1989"))
         ExitProcess(10);
@@ -97,7 +97,7 @@ void mainCRTStartup(void) {
         SetNamedSecurityInfoW(L"open601", 1, 4, 0, 0, empty, 0) != 50 ||
         SetNamedSecurityInfoW(L"open601", 1, 5, acl + 15, 0, acl, 0) != 50 ||
         SetNamedSecurityInfoW(L"none601", 1, 4, 0, 0, acl, 0) != 2 ||
-        SetNamedSecurityInfoW(L"MACHINE\\SOFTWARE", 4, 4, 0, 0, acl, 0) != 50) ExitProcess(18);
+        SetNamedSecurityInfoW(L"printer601", 3, 4, 0, 0, acl, 0) != 50) ExitProcess(18);
     uint16_t dir[64];
     if (GetSystemWow64DirectoryW(0, 0) != 20 || GetSystemWow64DirectoryW(dir, 64) != 19 || dir[11] != 'S' ||
         !DecryptFileW(L"sddl601\\copy", 0) || DecryptFileW(L"none601", 0)) ExitProcess(19);

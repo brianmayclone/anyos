@@ -556,6 +556,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:resource:find-language" => priv_syscall_stub(0x030e),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
         "win32:security:file-owner" => priv_syscall_stub(0x0310),
+        "win32:security:file-rights" => priv_syscall_stub(0x02d8),
         "win32:system:smbios" => priv_syscall_stub(0x0314),
         "win32:system:language" => priv_syscall_stub(0x0322),
         "win32:process:query" => priv_syscall_stub(0x02dd),

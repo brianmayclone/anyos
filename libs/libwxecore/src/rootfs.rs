@@ -4644,6 +4644,7 @@ ucrtbase.dll!_ldsign=forward:wxegdi.dll!_ldsign
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
 kernel32.dll!WxeBoundFile=win32:loader:bound
 kernel32.dll!WxeNamedPrincipal=win32:security:file-owner
+kernel32.dll!WxeFileRights=win32:security:file-rights
 kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random
 kernel32.dll!WxeCpuAffinity=win32:system:affinity

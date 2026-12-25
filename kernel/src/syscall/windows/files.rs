@@ -1220,8 +1220,8 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
     Err(50)
 }
 
-/// Create a directory with one of the two modes that stand for a Windows
-/// access list, or give it to an `existing` file or directory. Mode zero
+/// Create a directory with one of the three modes that stand for a Windows
+/// access list (private to root, readable by all, open to all), or give it to an `existing` file or directory. Mode zero
 /// restores what the parent directory passes on.
 pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
     if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR)
@@ -1229,7 +1229,7 @@ pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Resul
     {
         return Err(5);
     }
-    if !(matches!(mode, 0xf00 | 0xf11) || existing && mode == 0) {
+    if !(matches!(mode, 0xf00 | 0xf11 | 0xfff) || existing && mode == 0) {
         return Err(87);
     }
     if existing {

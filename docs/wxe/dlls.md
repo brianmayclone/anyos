@@ -699,8 +699,8 @@ Every token holds `SeChangeNotifyPrivilege` and no other privilege. `AdjustToken
 and `CreateRestrictedToken` can remove it from a token. A new process has it again.
 
 Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard without a job. `SetSecurityInfo` changes the access list of services
-only, for PE32 and PE32+. For other objects it reports `ERROR_NOT_SUPPORTED`, as do
-`AddConditionalAce` and, for PE32+, `SetNamedSecurityInfoW`. `MiniDumpWriteDump` writes no dump. PE32
+only, for PE32 and PE32+. For other objects it reports `ERROR_NOT_SUPPORTED`, as does
+`AddConditionalAce`. `MiniDumpWriteDump` writes no dump. PE32
 programs are limited too, but cannot create such tokens.
 Test: `tests/compat/windows_restricted_token.c`.
 
@@ -835,8 +835,14 @@ refused. The interfaces for scripts are missing. Test: `build-pe-sax.sh`.
 
 `GetFileSecurity` and `GetNamedSecurityInfo` build the owner, the group and the access list
 of a file from its anyOS owner, group and mode (`win32/file_security.c`). The auditing list
-needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Setting any of them fails with
-`ERROR_NOT_SUPPORTED`. Test: `build-pe-filesecurity32.sh`.
+needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Tests: `build-pe-filesecurity32.sh`.
+
+`SetNamedSecurityInfoW` changes the list of a file or directory that belongs to root, so
+setup programs can copy the rights of one directory to another (`win32/file_rights.c`).
+Three lists have an exact counterpart: only administrators, all others read, and everybody
+changes everything. In a directory the grants must also apply to its children. Every other
+list fails with `ERROR_NOT_SUPPORTED` and changes nothing. `SetFileSecurity` always fails
+that way. Test: `build-pe-file-lists.sh`.
 
 ## Error reports, cabinets and HTTP settings
 

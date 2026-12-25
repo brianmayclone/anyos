@@ -4,6 +4,7 @@
 // limit a thread or a new process, see restricted.h.
 #include "dispatcher.h"
 #include "window_station.h"
+#include "file_rights.h"
 #ifdef _M_IX86
 extern void *malloc(size_t);
 extern void free(void *);
@@ -1167,6 +1168,14 @@ u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 inf
     sid_free(sd);
     return status;
 }
+u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group,
+                          const void *dacl, const void *sacl) {
+    enum { FILE_OBJECT = 1 };
+    (void)sacl;
+    if (!name) return 87;
+    if (key_object(type)) return set_named_key_list(name, type, info, owner, dacl);
+    return type == FILE_OBJECT ? wxe_set_file_list(name, info, owner, group, dacl) : 50;
+}
 #ifndef _M_IX86
 // anyOS stores no access list with an object and evaluates no conditions.
 // Say so, the caller must not believe that its rule is in force.
@@ -1174,12 +1183,6 @@ int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 
                       u32 *length) {
     (void)acl, (void)revision, (void)flags, (void)type, (void)mask, (void)id, (void)condition, (void)length;
     return error(50);
-}
-u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
-                          const void *sacl) {
-    (void)group, (void)sacl;
-    if (!name) return 87;
-    return key_object(type) ? set_named_key_list(name, type, info, owner, dacl) : 50;
 }
 // HKEY_CURRENT_USER is resolved again for every call, nothing is cached.
 u32 WIN(RegDisablePredefinedCache, 0) RegDisablePredefinedCache(void) { return 0; }
@@ -1401,91 +1404,19 @@ static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
 }
 
 #ifdef _M_IX86
-// Root represents Administrators and LocalSystem.
-static int root_owner(const u8 *owner) {
-    u32 tmp[4];
-    sid(tmp, 22, 1, 0); // WXE token for UID 0
-    if (EqualSid(owner, (const u8 *)tmp)) return 1;
-    sid(tmp, 5, 32, 544); // BUILTIN\Administrators
-    if (EqualSid(owner, (const u8 *)tmp)) return 1;
-    sid(tmp, 5, 18, 0); // LocalSystem
-    tmp[0] = 0x101;
-    return EqualSid(owner, (const u8 *)tmp);
-}
-
-// Translate a list of allow entries with an exact native mapping: full
-// control for Administrators and LocalSystem, optionally reading for
-// everyone. A grant to Users is redundant only when Everyone has the same
-// access. Native children take over the mode, so in a directory each grant
-// must also apply to them, in one entry or in two.
-static u32 list_mode(WxeAcl *acl, int directory, u32 *mode) {
-    enum { ADMINS, SYSTEM, EVERYONE, USERS, SELF = 1, CHILDREN = 2 };
-    if (!acl) return 50;
-    if (!acl_position(acl, acl->count)) return 1336;
-    u32 granted[4] = {0};
-    const u8 *ace = (const u8 *)(acl + 1);
-    for (u32 i = 0; i < acl->count; ++i, ace += ace_bytes(ace)) {
-        const u32 *words = (const u32 *)ace;
-        u32 length = ace_bytes(ace), who;
-        if (ace[0] || (length != 20 && length != 24)) return 50;
-        if (length == 24 && words[2] == 0x201 && words[3] == 0x05000000 && words[4] == 32 &&
-            (words[5] == 544 || words[5] == 545))
-            who = words[5] == 544 ? ADMINS : USERS;
-        else if (length == 20 && words[2] == 0x101 && words[3] == 0x05000000 && words[4] == 18) who = SYSTEM;
-        else if (length == 20 && words[2] == 0x101 && words[3] == 0x01000000 && !words[4]) who = EVERYONE;
-        else return 50;
-        // The generic and the file specific form of the same rights.
-        int full = words[1] == 0x10000000 || words[1] == 0x001f01ff;
-        int read = words[1] == 0xa0000000 || words[1] == 0x001200a9;
-        if (who <= SYSTEM ? !full : !read) return 50;
-        if (!ace[1]) granted[who] |= SELF;
-        else if (ace[1] == 3) granted[who] |= SELF | CHILDREN;
-        else if (ace[1] == 11) granted[who] |= CHILDREN; // inherit only
-        else return 50;
-    }
-    u32 all = directory ? SELF | CHILDREN : SELF;
-    for (u32 i = 0; i < 4; ++i) {
-        granted[i] &= all;
-        if (granted[i] != all && (granted[i] || i <= SYSTEM)) return 50;
-    }
-    if (granted[USERS] && !granted[EVERYONE]) return 50;
-    *mode = granted[EVERYONE] ? 0xf11 : 0xf00;
-    return 0;
-}
 u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
     WxeDescriptor sd;
     if (!descriptor_view(d, &sd)) return 1338;
     // Present, defaulted, inheritance hints and protected
     if (sd.group || sd.sacl || (sd.control & ~0x150cu) || !(sd.control & 4)) return 50;
-    if (sd.owner && !root_owner(sd.owner)) return 50;
-    return list_mode(sd.dacl, 1, mode);
+    if (sd.owner && !wxe_root_owner(sd.owner)) return 50;
+    return wxe_list_mode(sd.dacl, 1, UINT32_MAX, mode);
 }
 
-// Files and directories only, and only lists the native mode can express.
-DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
 // Trustees given by SID look the same in both character sets.
 u32 WIN(SetEntriesInAclA, 16)
 SetEntriesInAclA(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
     return SetEntriesInAclW(count, entries, old, result);
-}
-u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, void *dacl,
-                          const void *sacl) {
-    enum { FILE_OBJECT = 1, OWNER = 1, DACL = 4, UNPROTECTED = 0x20000000, PROTECTED = 0x80000000 };
-    (void)group, (void)sacl;
-    if (!name) return 87;
-    if (key_object(type)) return set_named_key_list(name, type, info, owner, dacl);
-    if (type != FILE_OBJECT || !(info & DACL) || (info & ~(OWNER | DACL | UNPROTECTED | PROTECTED))) return 50;
-    if (info & OWNER) {
-        if (!owner) return 87;
-        if (!root_owner(owner)) return 50;
-    }
-    u32 attributes = GetFileAttributesW(name), mode = 0, status;
-    if (attributes == UINT32_MAX) return GetLastError();
-    // An empty list that is open to inheritance takes the parent's rights.
-    WxeAcl *acl = dacl;
-    if (!((info & UNPROTECTED) && acl && !acl->count) && (status = list_mode(acl, !!(attributes & 16), &mode)))
-        return status;
-    return wxe_call(0x2d8, U(name), mode, 1, 0) ? 0 : GetLastError();
 }
 #endif
 
