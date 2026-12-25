@@ -3,6 +3,8 @@
   wait SECONDS | until FILE SECONDS (it exists on this computer) | expect REGEX | click X Y | right X Y | double X Y | move X Y | drag X Y X Y | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
   allow NAME (the recording for which anyOS asks, with --microphone)
+  live FILE SECONDS (steps that are added to this file while the guest runs, up to the line "end" or until none came for so long;
+    FILE.done holds the number of the finished ones)
 Coordinates are pixels of the 1024x768 screen.
 
 Without --host, --command and --root the guest uses what its image contains, and
@@ -41,6 +43,34 @@ args = cli.parse_args()
 base = args.base.resolve(strict=True)
 args.output = args.output.resolve()
 args.output.mkdir(parents=True)
+
+
+def live(path, patience):
+    """The lines of a file that grows during the test."""
+    path, count, end = Path(path), 0, time.monotonic() + patience
+    while time.monotonic() < end:
+        text = path.read_text() if path.exists() else ""
+        lines = text[:text.rfind("\n") + 1].splitlines()
+        if len(lines) == count:
+            time.sleep(.2)
+            continue
+        if lines[count].strip() == "end":
+            return
+        yield lines[count]
+        count += 1
+        Path(f"{path}.done").write_text(f"{count}\n")
+        end = time.monotonic() + patience
+
+
+def steps(path):
+    for line in path.read_text().splitlines():
+        words = shlex.split(line, comments=True)
+        if words and words[0] == "live":
+            yield from live(words[1], float(words[2]))
+        else:
+            yield line
+
+
 app = args.app and args.app.resolve(strict=True)
 disk = args.output / "test.qcow2"
 overlay(base, disk, [
@@ -64,7 +94,7 @@ with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, sta
             guest.enter("export MXE_ARCH=arm64")
         guest.enter(args.run or f"mxe run /Applications/{app.name}/Contents/MacOS/{app.stem}")
     with pointer(guest, q) as mouse:
-        for line in args.steps.read_text().splitlines():
+        for line in steps(args.steps):
             step = shlex.split(line, comments=True)
             if not step:
                 continue
