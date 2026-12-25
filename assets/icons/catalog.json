@@ -422,5 +422,26 @@
   ],
   "providers/other": [
     "sysroot/System/media/icons/providers/other.ico"
+  ],
+  "guests/windows": [
+    "sysroot/System/media/icons/guests/windows.ico"
+  ],
+  "guests/windows-server": [
+    "sysroot/System/media/icons/guests/windows-server.ico"
+  ],
+  "guests/linux": [
+    "sysroot/System/media/icons/guests/linux.ico"
+  ],
+  "guests/bsd": [
+    "sysroot/System/media/icons/guests/bsd.ico"
+  ],
+  "guests/dos": [
+    "sysroot/System/media/icons/guests/dos.ico"
+  ],
+  "guests/anyos": [
+    "sysroot/System/media/icons/guests/anyos.ico"
+  ],
+  "guests/other": [
+    "sysroot/System/media/icons/guests/other.ico"
   ]
 }

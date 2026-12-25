@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="tilegrey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4cbd5"/><stop offset="1" stop-color="#8792a2"/></linearGradient>
+</defs>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tilegrey)"/>
+<g clip-path="url(#tile)">
+<g transform="translate(-1.660 -1.510) scale(0.302)">
+<path d="M15 19q0-5 5-5h21l8 8v22q0 5-5 5H20q-5 0-5-5z" fill="#39424f"/><rect x="23" y="14" width="16" height="12" rx="2" fill="#e6eaf0"/><rect x="32" y="16" width="4" height="8" rx="1" fill="#39424f"/><rect x="21" y="32" width="22" height="17" rx="2.500" fill="#ffffff"/><path d="M26 38h12M26 43.500h7" fill="none" stroke="#8f9bab" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
+</svg>
