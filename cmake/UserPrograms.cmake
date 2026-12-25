@@ -1365,7 +1365,7 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
   )
   add_custom_target(avm_seabios_firmware ALL DEPENDS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
   list(APPEND SYSTEM_BINS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
-  foreach(_AVM_UEFI_FILE uefi-code.bin uefi-vars.bin)
+  foreach(_AVM_UEFI_FILE uefi-code.bin uefi-vars.bin uefi-vars-secure.bin)
     set(_AVM_UEFI_SOURCE "${CMAKE_SOURCE_DIR}/third_party/ovmf/${_AVM_UEFI_FILE}")
     set(_AVM_UEFI_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/${_AVM_UEFI_FILE}")
     add_custom_command(
