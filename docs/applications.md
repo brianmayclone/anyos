@@ -580,16 +580,17 @@ offline use and test coverage.
 |---|---|
 | ID | `com.anyos.surf` |
 | Category | Internet |
-| Capabilities | filesystem, network, display, dll, event, thread, pipe, shm |
+| Capabilities | all |
 
 Tabbed web browser:
-- HTML rendering with CSS styling (via libwebview)
-- HTTP/1.1 client with TLS (BearSSL)
-- WebSocket support
-- Multiple tabs
-- URL bar with navigation (back, forward, reload)
-- Bookmarks
-- JavaScript execution (via libjs)
+- Pages with HTML, CSS and JavaScript (libwebview, libjs), HTTP/1.1 with TLS (libtls), WebSocket
+- Address bar that also searches, with a choice of search engines
+- Downloads with a save dialog and their progress in the toolbar
+- Bookmarks, navigation and developer tools with a debugger (F12)
+
+Known limits, tested in an anyOS guest: YouTube videos stop after about 50 seconds
+without signing in, Google Search refuses Surf, and articles on bild.de stay
+empty. WebGL, WebAssembly, IndexedDB and printing are missing. See [Surf](surf.md).
 
 ---
 
