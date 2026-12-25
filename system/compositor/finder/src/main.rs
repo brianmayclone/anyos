@@ -1318,6 +1318,7 @@ fn paste_entry() {
     let dest_dir = s.cwd.clone();
 
     if s.copy_op.is_some() || refuse_read_only(&dest_dir) { return; }
+    if is_cut && sources.iter().any(|path| refused(path)) { return; }
     if sources.len() == 1 {
         let src = &sources[0];
         let ok = if is_cut {
@@ -1583,6 +1584,8 @@ fn refused(path: &str) -> bool {
         i18n::t("anyOS needs this item. It cannot be deleted, moved or renamed.")
     } else if transfers::for_all_users(path) && !anyos_std::authorization::Action::Applications.allowed() {
         i18n::t("This app is there for all users. Only an administrator can change it. You can remove it in Settings or in the App Store.")
+    } else if volumes::in_use(path) {
+        i18n::t("A drive is mounted in this folder. Eject the drive first, then you can move, rename or delete the folder.")
     } else {
         return false;
     };

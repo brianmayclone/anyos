@@ -529,6 +529,7 @@
   "Paste": "Coller",
   "Paste (Ctrl+V)": "Coller (Ctrl+V)",
   "Paste failed": "Échec du collage",
+  "A drive is mounted in this folder. Eject the drive first, then you can move, rename or delete the folder.": "Un lecteur est monté dans ce dossier. Éjectez-le d’abord, puis vous pourrez déplacer, renommer ou supprimer le dossier.",
   "This drive can only be read": "Ce lecteur est accessible en lecture seule",
   "Pasted": "Collé",
   "Pasted from clipboard": "Collé depuis le presse-papiers",

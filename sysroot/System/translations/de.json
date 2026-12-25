@@ -848,6 +848,7 @@
   "Paste": "Einfügen",
   "Paste (Ctrl+V)": "Einfügen (Strg+V)",
   "Paste failed": "Einfügen fehlgeschlagen",
+  "A drive is mounted in this folder. Eject the drive first, then you can move, rename or delete the folder.": "In diesem Ordner ist ein Laufwerk eingehängt. Wirf es zuerst aus, dann kannst du den Ordner bewegen, umbenennen oder löschen.",
   "This drive can only be read": "Dieses Laufwerk kann nur gelesen werden",
   "Pasted": "Eingefügt",
   "Pasted from clipboard": "Aus Zwischenablage eingefügt",

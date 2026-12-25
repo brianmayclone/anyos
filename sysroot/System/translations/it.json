@@ -529,6 +529,7 @@
   "Paste": "Incolla",
   "Paste (Ctrl+V)": "Incolla (Ctrl+V)",
   "Paste failed": "Incolla fallito",
+  "A drive is mounted in this folder. Eject the drive first, then you can move, rename or delete the folder.": "In questa cartella è montata un’unità. Espellila prima, poi potrai spostare, rinominare o eliminare la cartella.",
   "This drive can only be read": "Questa unità è di sola lettura",
   "Pasted": "Incollato",
   "Pasted from clipboard": "Incollato dagli appunti",

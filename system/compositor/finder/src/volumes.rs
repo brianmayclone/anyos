@@ -120,13 +120,31 @@ fn is_read_only(mounts: &str, path: &str) -> bool {
         .is_some_and(|(_, rest)| matches!(rest.split('\t').next(), Some("fat16" | "iso9660")))
 }
 
+/// A folder keeps its place while a drive is mounted in it.
+fn has_mount(mounts: &str, path: &str) -> bool {
+    mounts
+        .split_terminator('\n')
+        .filter_map(|line| line.split('\t').next())
+        .any(|mount| mount.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
 #[cfg(not(test))]
-pub fn read_only(path: &str) -> bool {
+fn ask_mounts(check: impl Fn(&str) -> bool) -> bool {
     let mut buf = [0; 16384];
     let n = fs::list_mounts(&mut buf) as usize;
     buf.get(..n)
         .and_then(|bytes| core::str::from_utf8(bytes).ok())
-        .is_some_and(|mounts| is_read_only(mounts, path))
+        .is_some_and(check)
+}
+
+#[cfg(not(test))]
+pub fn read_only(path: &str) -> bool {
+    ask_mounts(|mounts| is_read_only(mounts, path))
+}
+
+#[cfg(not(test))]
+pub fn in_use(path: &str) -> bool {
+    ask_mounts(|mounts| has_mount(mounts, path))
 }
 
 #[cfg(not(test))]
@@ -188,6 +206,16 @@ pub fn desktop_path() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folders_with_a_drive_in_them() {
+        let mounts = "/\texfat\t1\n/Users/a/work/disk\texfat\t7\n";
+        for path in ["/Users/a/work", "/Users/a/work/disk"] {
+            assert!(has_mount(mounts, path), "{path}");
+        }
+        for path in ["/Users/a/wo", "/Users/a/work/disk/file", "/Users/b"] {
+            assert!(!has_mount(mounts, path), "{path}");
+        }
+    }
     #[test]
     fn internal_mounts_hidden_usb_eject_by_disk_id() {
         let mut devices = [0u8; 128];
