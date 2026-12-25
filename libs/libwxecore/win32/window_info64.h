@@ -71,6 +71,22 @@ int WIN(GetTitleBarInfo, 8) GetTitleBarInfo(uintptr_t h, TitleBarInfo64 *info) {
     return 1;
 }
 
+// The kernel knows children and siblings. Only this side knows who owns a
+// top-level window.
+DISPATCH_IMPORT uintptr_t WxeRelatedWindow(uintptr_t, u32);
+uintptr_t WIN(GetWindow, 8) GetWindow(uintptr_t h, u32 relation) {
+    enum { OWNER = 4 };
+    if (relation != OWNER) return WxeRelatedWindow(h, relation);
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    uintptr_t owner = b && !child_parent(b) && b->parent != MESSAGE_ONLY ? b->parent : 0;
+    leave();
+    if (b) return owner;
+    PeerInfo peer;
+    if (peer_info(h, &peer)) return peer.child ? 0 : peer.parent;
+    return WxeRelatedWindow(h, relation);
+}
+
 // The most recently created visible popup owned by h, or h itself.
 uintptr_t WIN(GetLastActivePopup, 4) GetLastActivePopup(uintptr_t h) {
     uintptr_t result = h, active = GetActiveWindow();

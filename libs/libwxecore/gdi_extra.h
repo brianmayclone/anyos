@@ -238,7 +238,7 @@ EXPORT int ScrollDC(Handle dc, int dx, int dy, const Rect *scroll, const Rect *c
   return 1;
 }
 #ifndef WXE_HOST_TEST
-IMPORT Handle GetWindow(Handle, unsigned);
+IMPORT Handle WxeRelatedWindow(Handle, unsigned);
 int InvalidateRect(Handle, const Rect *, int);
 IMPORT int ClientToScreen(Handle, Point *);
 IMPORT int GetWindowRect(Handle, Rect *);
@@ -257,9 +257,9 @@ EXPORT int ScrollWindowEx(Handle hwnd, int dx, int dy, const Rect *scroll, const
   if (flags & 1) { // SW_SCROLLCHILDREN
     Point origin = {0, 0};
     ClientToScreen(hwnd, &origin);
-    for (Handle child = GetWindow(hwnd, 5), next; child; child = next) {
+    for (Handle child = WxeRelatedWindow(hwnd, 5), next; child; child = next) {
       Rect r;
-      next = GetWindow(child, 2);
+      next = WxeRelatedWindow(child, 2);
       if (!GetWindowRect(child, &r)) continue;
       r = (Rect){r.left - origin.x, r.top - origin.y, r.right - origin.x, r.bottom - origin.y};
       if (scroll) {

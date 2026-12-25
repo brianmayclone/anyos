@@ -112,14 +112,22 @@ int WIN(AnimateWindow, 12) AnimateWindow(uintptr_t h, u32 time, u32 flags) {
     ShowWindow(h, flags & 0x10000 ? 0 : flags & 0x20000 ? 5 : 8);
     return 1;
 }
+// Only popups that this function has hidden come back. One that was hidden
+// before, or never shown, stays as it is.
 int WIN(ShowOwnedPopups, 8) ShowOwnedPopups(uintptr_t h, int show) {
     if (!IsWindow(h)) return fail(1400);
     for (unsigned i = 0; i < WINDOWS; ++i) {
         enter();
         Window64 *b = &bindings[i];
         uintptr_t popup = b->h && !child_parent(b) && b->parent == h ? b->h : 0;
+        u32 serial = b->serial;
+        int put_away = b->put_away;
         leave();
-        if (popup) ShowWindow(popup, show ? 8 : 0);
+        if (!popup || (show ? !put_away : !IsWindowVisible(popup))) continue;
+        ShowWindow(popup, show ? 8 : 0);
+        enter();
+        if (b->h == popup && b->serial == serial) b->put_away = !show;
+        leave();
     }
     return 1;
 }

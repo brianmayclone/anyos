@@ -39,6 +39,7 @@ typedef struct {
     struct WindowProperty *properties;
     struct WindowStore *shell_store;
     u32 touch_policy, shown, initial_size;
+    int put_away; // hidden by ShowOwnedPopups
     int popup_restore[4];
     ScrollState scroll[3];
     Annotation *annotations;
@@ -57,6 +58,7 @@ typedef struct {
     const u16 *class_name; // of a control drawn by the desktop
 } Window64;
 static Window64 bindings[WINDOWS];
+#define MESSAGE_ONLY (UINTPTR_MAX - 2) // HWND_MESSAGE as parent
 static u32 pending_lists;
 static void list_dirty(Window64 *b, int dirty) {
     if (b->list_dirty == dirty) return;
@@ -87,7 +89,7 @@ static int enumerate_windows(uintptr_t root, u32 tid, EnumProc64 fn, intptr_t da
     enter();
     for (unsigned i = 0; i < WINDOWS; ++i) {
         Window64 *b = &bindings[i];
-        if (!b->h || b->h == root || (tid && tid != b->tid) || b->parent == UINTPTR_MAX - 2)
+        if (!b->h || b->h == root || (tid && tid != b->tid) || b->parent == MESSAGE_ONLY)
             continue;
         uintptr_t parent = child_parent(b);
         if (root) {
@@ -371,6 +373,17 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     if (!field || (index == -4 && write && !value)) {
         leave();
         return fail(field ? 87 : 1413);
+    }
+    if (write && index == -8 && !child_parent(b) && b->parent != MESSAGE_ONLY) {
+        // A top-level window gets another owner, or none.
+        leave();
+        if (value && !IsWindow(value)) return fail(1400);
+        enter();
+        b = binding(h);
+        uintptr_t before = b ? b->parent : 0;
+        if (b) b->parent = value;
+        leave();
+        return b ? before : fail(1400);
     }
     if (write && (index == -8 || (index == -12 && !(b->style & 0x40000000)))) {
         leave();
