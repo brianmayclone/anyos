@@ -1027,6 +1027,13 @@ pub fn task_denials() -> u32 {
     syscall2(SYS_TASK_LIMIT, 2, 0)
 }
 
+/// Give up the rights of an administrator for good, for this program and all
+/// it starts. As root it then only reads files of root and those that
+/// everybody may read. Returns false on kernels without this call.
+pub fn give_up_administrator() -> bool {
+    syscall2(SYS_TASK_LIMIT, 4, 0) == 0
+}
+
 /// Load an administrator-provisioned directory login profile. Root only.
 pub fn directory_profile(uid: u16, buf: &mut [u8]) -> Option<&str> {
     let n = syscall3(SYS_DIRECTORY_PROFILE, uid as u64, buf.as_mut_ptr() as u64, buf.len() as u64);

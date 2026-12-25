@@ -396,6 +396,18 @@ pub fn sys_set_identity(uid: u32) -> u32 {
     0
 }
 
+/// The calling process and all it starts lose the rights of an administrator
+/// for good. As root it then only reads files that belong to root or that
+/// everybody may read. Returns 0 on success.
+pub fn sys_give_up_administrator() -> u32 {
+    use crate::task::{restriction::{Restriction, ADMINISTRATORS, FULL}, scheduler};
+    let Some(space) = scheduler::current_thread_page_directory() else {
+        return u32::MAX;
+    };
+    scheduler::restrict_process(space.as_u64(), Restriction::new(ADMINISTRATORS, None, FULL));
+    0
+}
+
 // =========================================================================
 // App permission syscalls
 // =========================================================================

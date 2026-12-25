@@ -68,6 +68,11 @@ children remain in their original groups. The caller and its future descendants
 count against every ancestor, across native, LXE and WXE process creation.
 Threads consume one slot each. Exec and detaching preserve group membership.
 
+Operation 4 takes the rights of an administrator from the calling process and all
+it starts, for good. As root it then only reaches files that belong to root or that
+everybody may use, and cannot change its identity any more. It returns zero on
+success.
+
 LXE additionally exposes a per-launch cgroup v1 hierarchy at
 `/sys/fs/cgroup/pids`. Non-root groups expose `pids.max`, `pids.current`
 and `pids.events`. Administrators in the controller root can place tasks in

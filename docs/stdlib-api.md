@@ -141,6 +141,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `exit` | `fn exit(code: u32) -> !` | Terminate process with exit code. Never returns. |
 | `getpid` | `fn getpid() -> u32` | Get current thread ID. |
 | `restrict_tasks` | `fn restrict_tasks(limit: u32) -> bool` | Enter a stricter task group for this thread and future descendants. Each thread counts as one slot. |
+| `give_up_administrator` | `fn give_up_administrator() -> bool` | Give up the rights of an administrator for good, for this program and all it starts. As root it then only reads files of root and those that everybody may read. |
 | `task_limit` | `fn task_limit() -> u32` | Current native group ceiling or `u32::MAX` for unlimited. |
 | `task_count` | `fn task_count() -> u32` | Live tasks in this native group and its descendants. |
 | `task_denials` | `fn task_denials() -> u32` | Creations refused by this native group's ceiling. |
