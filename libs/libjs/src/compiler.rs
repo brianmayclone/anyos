@@ -2363,14 +2363,8 @@ impl Compiler {
                 }
             }
             ForInit::Expr(Expr::Ident(name)) => {
-                if let Some(slot) = self.scope().resolve_local(name.as_str()) {
-                    self.emit(Op::StoreLocal(slot));
-                    self.emit(Op::Pop);
-                } else {
-                    let ci = self.add_const(Constant::String(name.clone().into()));
-                    self.emit(Op::StoreGlobal(ci));
-                    self.emit(Op::Pop);
-                }
+                self.emit_store_name(name);
+                self.emit(Op::Pop);
             }
             ForInit::Expr(expr) => {
                 self.compile_assign_target(expr);
@@ -2510,14 +2504,8 @@ impl Compiler {
                 }
             }
             ForInit::Expr(Expr::Ident(name)) => {
-                if let Some(local_slot) = self.scope().resolve_local(name.as_str()) {
-                    self.emit(Op::StoreLocal(local_slot));
-                    self.emit(Op::Pop);
-                } else {
-                    let ci = self.add_const(Constant::String(name.clone().into()));
-                    self.emit(Op::StoreGlobal(ci));
-                    self.emit(Op::Pop);
-                }
+                self.emit_store_name(name);
+                self.emit(Op::Pop);
             }
             ForInit::Expr(expr) => {
                 self.compile_assign_target(expr);
