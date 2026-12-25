@@ -319,6 +319,13 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Re
 
     // None keeps the rights. A copy never gains any.
     let rights = match desired {
+        // A pipe end cannot lose rights. Its copy has those of the direction.
+        Some(desired) if super::pipe_handles::grants(fd, desired).is_some() => {
+            if super::pipe_handles::grants(fd, desired) == Some(false) {
+                return Err(5);
+            }
+            None
+        }
         // The rights stay with this process, not with an inherited descriptor.
         Some(_) if inherit || io(fd).is_none() => return Err(50),
         Some(desired) => {
@@ -497,7 +504,7 @@ fn with_open<T>(fd: u32, f: impl FnOnce(&mut Open) -> Result<T, u32>) -> Result<
 
 /// Specific file rights for the generic ones. Opening a file always adds
 /// SYNCHRONIZE and FILE_READ_ATTRIBUTES.
-fn granted(desired: u32) -> u32 {
+pub(super) fn granted(desired: u32) -> u32 {
     const FILE_ALL: u32 = 0x1f_01ff;
     let generic = [(1 << 31, 0x12_0089), (1 << 30, 0x12_0116), (1 << 29, 0x12_00a0), (1 << 28, FILE_ALL)];
     generic.iter().filter(|(bit, _)| desired & bit != 0)

@@ -785,8 +785,27 @@ fn duplicate_between(
     let descriptor = u32::try_from(handle).ok()
         .filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
     if let Some(fd) = descriptor {
-        // Files travel from the caller to the target.
+        // Files and pipes travel from the caller to the target.
         let to = to.as_ref().filter(|_| src == NT_CURRENT_PROCESS).ok_or(50u32)?;
+        if let Some(granted) = pipe_handles::grants(fd, desired) {
+            let send = || {
+                if !granted && flags & 2 == 0 {
+                    return Err(5);
+                }
+                let (pd, files, caps) = resources(to)?;
+                if caps & crate::task::capabilities::CAP_PIPE == 0 {
+                    return Err(5);
+                }
+                pipe_handles::send(fd, inherit, pd, &to.1, &files)
+            };
+            let result = send();
+            // The source closes even if the copy fails, as documented.
+            if flags & 1 != 0 {
+                sharing::close(fd);
+            }
+            let copy = result?;
+            return if out == 0 || write_user_u64(out, u64::from(copy)) { Ok(()) } else { Err(998) };
+        }
         if inherit {
             return Err(50);
         }

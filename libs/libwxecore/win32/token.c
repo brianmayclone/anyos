@@ -3,6 +3,7 @@
 // permission, and cannot be used to impersonate anyone else. They can only
 // limit a thread or a new process, see restricted.h.
 #include "dispatcher.h"
+#include "window_station.h"
 #ifdef _M_IX86
 extern void *malloc(size_t);
 extern void free(void *);
@@ -1088,11 +1089,54 @@ DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 #endif
 int WIN(SetServiceObjectSecurity, 12) SetServiceObjectSecurity(uintptr_t, u32, const u32 *);
 int WIN(QueryServiceObjectSecurity, 20) QueryServiceObjectSecurity(uintptr_t, u32, void *, u32, u32 *);
+// LABEL_SECURITY_INFORMATION of a window station or desktop
+enum { LABEL_INFO = 0x10, LABEL_ACE = 0x11 };
+static u32 set_window_label(uintptr_t object, const void *sacl) {
+    if (!sacl) return wxe_window_object_set_label(object, NULL);
+    const u32 *acl = sacl;
+    if (!IsValidAcl((WxeAcl *)sacl)) return 1336;
+    if (!acl[1]) return wxe_window_object_set_label(object, NULL);
+    const u8 *sid = (const u8 *)(acl + 4);
+    if (acl[1] != 1 || (acl[2] & 0xff) != LABEL_ACE || acl[2] >> 16 != 20 || sid[0] != 1 || sid[1] != 1 || sid[7] != 16)
+        return 1336;
+    u32 principal, label[WINDOW_LABEL / 4];
+    if (!WxeCurrentPrincipal(&principal)) return 5;
+#ifdef _M_IX86
+    u32 own = principal & 65535 ? 0x2000 : 0x3000;
+#else
+    u32 own = limits_level(WxeRestrict(LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID, principal);
+#endif
+    if (acl[6] > own) return 1314; // ERROR_PRIVILEGE_NOT_HELD
+    __builtin_memcpy(label, acl, sizeof label);
+    label[0] = (acl[0] & 0xffff) | sizeof label << 16;
+    return wxe_window_object_set_label(object, label);
+}
+static u32 window_label(uintptr_t object, void **sacl, void **descriptor) {
+    u32 *sd = sid_alloc(20 + WINDOW_LABEL);
+    if (!sd) return 8;
+    int size = wxe_window_object_label(object, sd + 5);
+    if (size < 0) {
+        sid_free(sd);
+        return 6;
+    }
+    sd[0] = 0x80000001u | (size ? 0x10u << 16 : 0); // SE_SACL_PRESENT
+    sd[1] = sd[2] = sd[4] = 0;
+    sd[3] = size ? 20 : 0;
+    if (sacl && size) *sacl = sd + 5;
+    *descriptor = sd;
+    return 0;
+}
 u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
                     const void *sacl) {
-    (void)group, (void)sacl;
+    (void)group;
     if (!object) return 6;
     if (key_object(type)) return set_key_list(object, info, owner, dacl, 1);
+    if (type == SE_WINDOW_OBJECT) {
+        if ((info & 0x0fffffffu) == LABEL_INFO) return set_window_label(object, sacl);
+        if ((info & 0x0fffffffu) != 4) return 50;
+        if (dacl && !IsValidAcl((WxeAcl *)dacl)) return 1336;
+        return wxe_window_object_restrict(object, dacl, dacl ? ((const WxeAcl *)dacl)->bytes : 0);
+    }
     // Services keep a list. The upper bits say whether it is protected from
     // inheritance, of which there is none.
     if (type != SE_SERVICE || (info & 0x0fffffffu) != 4) return 50;
@@ -1755,21 +1799,32 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
         return 0;
     }
 #endif
-    if (type != 6 || (info & ~7u)) return 50;
-    u32 identity[2], caller;
-    if (object == UINTPTR_MAX) {
+    if (type == SE_WINDOW_OBJECT && info == LABEL_INFO) return window_label(object, sacl, descriptor);
+    if ((type != 6 && type != SE_WINDOW_OBJECT) || (info & ~7u)) return 50;
+    u32 identity[2], caller, own[256];
+    int listed = 0;
+    if (type == SE_WINDOW_OBJECT) {
+        listed = wxe_window_object_list(object, own, sizeof own);
+        if (listed < 0) return 6;
+        if (!process_identity(identity)) return 5;
+    } else if (object == UINTPTR_MAX) {
         if (!process_identity(identity) || (wxe_rpc_thread_identity(&caller) && caller != identity[0])) return 5;
     } else if (!wxe_process_owner(object, identity)) {
         return GetLastError() == 5 ? 5 : 50;
     }
     if (!(info & 4)) return describe_owner(identity[0], info, owner, group, descriptor);
     // Who may open a process: its user and the administrators.
-    u32 *sd = sid_alloc(20 + 32 + 56);
+    u32 *sd = sid_alloc(20 + 32 + (listed ? (u32)listed : 56));
     if (!sd) return 8;
     fill_owner(sd, identity[0], info, owner, group);
     u32 *acl = sd + 5 + (info & 1 ? 4 : 0) + (info & 2 ? 4 : 0);
-    standard_acl(acl, identity[0]);
-    acl[3] = acl[9] = 0x1fffff; // PROCESS_ALL_ACCESS
+    if (listed) {
+        __builtin_memcpy(acl, own, (u32)listed);
+    } else {
+        standard_acl(acl, identity[0]);
+        // PROCESS_ALL_ACCESS or all rights of stations and desktops
+        acl[3] = acl[9] = type == 6 ? 0x1fffff : 0xf03ff;
+    }
     sd[0] |= 4u << 16; // SE_DACL_PRESENT
     sd[4] = (u32)(acl - sd) * 4;
     if (dacl) *dacl = acl;

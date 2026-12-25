@@ -60,6 +60,7 @@ mod activation;
 mod rpc;
 mod named_pipe;
 mod pipe_files;
+mod pipe_handles;
 mod security;
 mod secrets;
 #[cfg(target_arch = "x86_64")]

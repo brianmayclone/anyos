@@ -206,7 +206,6 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
     return 1;
 }
 
-#include "window_station.h"
 #ifdef _WIN64
 #include "jobs.h"
 #endif
@@ -343,7 +342,7 @@ enum { STARTUP_MAGIC = 0x57584541 };
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static int used(const StartupAttributes *list) {
     return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->single >> 14 & 1) +
-           (list->single >> 15 & 1) + (list->single >> 18 & 1);
+           (list->single >> 15 & 1) + (list->single >> 18 & 1) + (list->single >> 26 & 1);
 }
 int WIN(InitializeProcThreadAttributeList, 16)
 InitializeProcThreadAttributeList(StartupAttributes *list, u32 count, u32 flags, uintptr_t *bytes) {
@@ -415,11 +414,12 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         SetLastError(6);
         return 0;
     }
-    if (key == 0x2000e || key == 0x2000f || key == 0x20012) {
+    if (key == 0x2000e || key == 0x2000f || key == 0x20012 || key == 0x2001a) {
         // CHILD_PROCESS_POLICY: 1 restricted, 2 override of an inherited one.
         // ALL_APPLICATION_PACKAGES_POLICY and DESKTOP_APP_POLICY only concern
         // app containers and packaged programs. No process here is either.
-        u32 allowed = key == 0x2000e ? 3 : key == 0x2000f ? 1 : 7, bit = 1u << (key & 31);
+        // COMPONENT_FILTER takes transactions away, which nobody has here.
+        u32 allowed = key == 0x2000e ? 3 : key == 0x20012 ? 7 : 1, bit = 1u << (key & 31);
         if (bytes != sizeof(u32) || (*(const u32 *)value & ~allowed)) {
             SetLastError(87);
             return 0;

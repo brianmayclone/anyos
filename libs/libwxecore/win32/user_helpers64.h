@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // USER32 helpers of the PE32+ profile: ANSI forms, scroll bar styles,
-// clipboard enumeration, desktops and keyboard names.
+// clipboard enumeration and keyboard names.
 DISPATCH_IMPORT int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 DISPATCH_IMPORT u32 MapVirtualKeyW(u32, u32);
@@ -171,15 +171,6 @@ int WIN(GetClipboardFormatNameA, 12) GetClipboardFormatNameA(u32 format, char *o
     int n = GetClipboardFormatNameW(format, wide, 256);
     return n > 0 && out && cap > 1 ? WideCharToMultiByte(0, 0, wide, n + 1, out, cap, NULL, NULL) - 1 : 0;
 }
-
-// ---- One interactive desktop per session
-enum { DESKTOP_HANDLE = 0x64 };
-uintptr_t WIN(GetThreadDesktop, 4) GetThreadDesktop(u32 tid) { return tid ? DESKTOP_HANDLE : fail(87); }
-uintptr_t WIN(OpenInputDesktop, 12) OpenInputDesktop(u32 flags, int inherit, u32 access) {
-    (void)flags, (void)inherit, (void)access;
-    return DESKTOP_HANDLE;
-}
-int WIN(CloseDesktop, 4) CloseDesktop(uintptr_t h) { return h == DESKTOP_HANDLE ? 1 : fail(6); }
 
 // ---- Keyboard
 int WIN(GetKeyNameTextW, 12) GetKeyNameTextW(int data, u16 *out, int cap) {

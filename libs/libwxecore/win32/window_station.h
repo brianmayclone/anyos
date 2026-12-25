@@ -1,54 +1,15 @@
 // SPDX-License-Identifier: MIT
-// WXE binds a process to its launch desktop. The loader populates the PEB
-// only for a matching session owner. This local USER handle supports queries
-// only and never grants compositor, clipboard or input privileges.
-static const char process_station[] = "WinSta0";
-
-uintptr_t WIN(GetProcessWindowStation, 0) GetProcessWindowStation(void) {
-    u32 session;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return 0;
-    if (!session) {
-        SetLastError(6);
-        return 0;
-    }
-    return (uintptr_t)process_station;
-}
-
-static int station_query(uintptr_t object, int index, void *out, u32 bytes, u32 *needed, u32 width) {
-    if (!object || object != GetProcessWindowStation()) {
-        SetLastError(6);
-        return 0;
-    }
-    static const char type[] = "WindowStation";
-    static const u32 flags[] = {0, 0, 1}; // Not inheritable, WSF_VISIBLE
-    const char *name = NULL;
-    u32 size;
-    switch (index) {
-    case 1: size = sizeof flags; break;
-    case 2: name = process_station; size = width * sizeof process_station; break;
-    case 3: name = type; size = width * sizeof type; break;
-    default:
-        SetLastError(87);
-        return 0;
-    }
-    if (needed) *needed = size;
-    if (!out || bytes < size) {
-        SetLastError(122);
-        return 0;
-    }
-    for (u32 i = 0; i < size; ++i) {
-        uint8_t value = name ? (i % width ? 0 : name[i / width]) : ((const uint8_t *)flags)[i];
-        ((uint8_t *)out)[i] = value;
-    }
-    return 1;
-}
-
-int WIN(GetUserObjectInformationW, 20) GetUserObjectInformationW(
-    uintptr_t object, int index, void *out, u32 bytes, u32 *needed) {
-    return station_query(object, index, out, bytes, needed, 2);
-}
-
-int WIN(GetUserObjectInformationA, 20) GetUserObjectInformationA(
-    uintptr_t object, int index, void *out, u32 bytes, u32 *needed) {
-    return station_query(object, index, out, bytes, needed, 1);
-}
+// What the access lists of window stations and desktops need from their owner.
+#pragma once
+#include <stdint.h>
+enum { SE_WINDOW_OBJECT = 7 };
+// Copies the access list of a window station or desktop. Returns its size, 0
+// for an object without a list of its own, -1 for an unknown handle.
+int wxe_window_object_list(uintptr_t object, void *out, uint32_t capacity);
+// Replaces the list, NULL removes it. Returns a Windows error.
+uint32_t wxe_window_object_restrict(uintptr_t object, const void *list, uint32_t bytes);
+// The integrity label as an access list with one entry. The getter returns 0
+// for an object without one, and -1 for an unknown handle.
+enum { WINDOW_LABEL = 28 };
+int wxe_window_object_label(uintptr_t object, void *out);
+uint32_t wxe_window_object_set_label(uintptr_t object, const void *list);
