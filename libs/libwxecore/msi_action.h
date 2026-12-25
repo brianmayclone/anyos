@@ -478,6 +478,9 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         case 1 | 0x100:
             result = run_dll_action(session, state, db, row, type);
             break;
+        case 1 | 0x40: // Continue, whatever the DLL reports
+            run_dll_action(session, state, db, row, type);
+            break;
         case 51:
             result = run_property_action(session, row);
             break;

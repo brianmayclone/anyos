@@ -1,0 +1,163 @@
+//! The environment variables that the registry keeps for the machine and the
+//! user. The launcher hands them to the first Windows process, as Explorer
+//! does; the children of that process inherit them.
+use crate::clr_registry::create;
+use crate::rootfs::path_exists;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use anyos_std::fs;
+
+/// The same directories that the kernel uses without a registry.
+const PATH: &str = r"%SystemRoot%\System32;%SystemRoot%;C:\Program Files\Sysinternals;C:\Program Files\Microsoft\Edit";
+/// The kernel takes up to 8 KiB for all variables together.
+const MAX_VALUE: usize = 4095;
+const MAX_NAME: usize = 56;
+
+fn machine(drive: &str) -> String {
+    format!("{drive}/Windows/WXERegistry/800000026/KSYSTEM/KCurrentControlSet/KControl/KSession~0020Manager/KEnvironment")
+}
+
+fn user(drive: &str) -> String {
+    let uid = anyos_std::process::getuid() as u32;
+    format!("{drive}/Windows/WXERegistry/80000001-{uid:08X}/KEnvironment")
+}
+
+pub(crate) fn present(drive: &str) -> bool {
+    path_exists(&format!("{}/VPath", machine(drive)))
+}
+
+pub(crate) fn seed(drive: &str) -> bool {
+    let key = machine(drive);
+    present(drive) || create(drive, &key) && {
+        let mut record = 2u32.to_le_bytes().to_vec();
+        record.extend(PATH.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        fs::write_bytes(&format!("{key}/VPath"), &record).is_ok()
+    }
+}
+
+/// A registry file name without its mark, see component() in registry.c.
+fn name(file: &str) -> Option<String> {
+    let mut parts = file.strip_prefix('V')?.split('~');
+    let mut out = String::from(parts.next()?);
+    for part in parts {
+        let (code, rest) = part.split_at_checked(4)?;
+        out.push(char::from_u32(u32::from_str_radix(code, 16).ok()?)?);
+        out.push_str(rest);
+    }
+    (!out.is_empty() && out.len() <= MAX_NAME && !out.contains(['=', '\0'])).then_some(out)
+}
+
+/// The type and the text of a string value.
+fn text(record: &[u8]) -> Option<(bool, String)> {
+    let kind = u32::from_le_bytes(record.get(..4)?.try_into().ok()?);
+    if !matches!(kind, 1 | 2) || record.len() > 2 * MAX_VALUE + 6 {
+        return None;
+    }
+    let units = record[4..].chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]]));
+    let units: Vec<u16> = units.take_while(|&c| c != 0).collect();
+    Some((kind == 2, String::from_utf16(&units).ok()?))
+}
+
+/// Replace references to variables that are known, and leave others alone.
+fn expand(value: &str, known: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let found = after.split_once('%').and_then(|(name, tail)| {
+            let fixed = [("SystemRoot", r"C:\Windows"), ("windir", r"C:\Windows"), ("SystemDrive", "C:"),
+                ("ProgramData", r"C:\ProgramData"), ("USERPROFILE", r"C:\Users\Default"),
+                ("APPDATA", r"C:\Users\Default\AppData\Roaming"),
+                ("LOCALAPPDATA", r"C:\Users\Default\AppData\Local")];
+            let value = known.iter().map(|(n, v)| (n.as_str(), v.as_str())).chain(fixed)
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))?.1;
+            Some((value, tail))
+        });
+        let Some((value, tail)) = found else {
+            out.push('%');
+            rest = after;
+            continue;
+        };
+        out.push_str(value);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Variables of the user replace those of the machine, but both search paths
+/// count, the one of the machine first.
+fn merge(all: &mut Vec<(String, String)>, mut values: Vec<(String, bool, String)>) {
+    // Plain values first, because the others can refer to them.
+    values.sort_by_key(|v| v.1);
+    for (name, expandable, value) in values {
+        let value = if expandable { expand(&value, all) } else { value };
+        if value.is_empty() || value.len() > MAX_VALUE {
+            continue;
+        }
+        match all.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some((_, old)) if name.eq_ignore_ascii_case("Path") && old.len() + value.len() < MAX_VALUE => {
+                *old = format!("{};{value}", old.trim_end_matches(';'));
+            }
+            Some((_, old)) => *old = value,
+            None => all.push((name, value)),
+        }
+    }
+}
+
+fn read(key: &str) -> Vec<(String, bool, String)> {
+    let Ok(entries) = fs::read_dir(key) else { return Vec::new() };
+    entries
+        .filter_map(|e| {
+            let name = name(&e.name)?;
+            let (expandable, value) = text(&fs::read_to_vec(&format!("{key}/{}", e.name)).ok()?)?;
+            Some((name, expandable, value))
+        })
+        .collect()
+}
+
+/// Hand the variables over, see `default_environment_entries` in the kernel.
+/// What the command line sets has priority.
+pub(crate) fn publish(drive: &str) {
+    let mut all = Vec::new();
+    merge(&mut all, read(&machine(drive)));
+    merge(&mut all, read(&user(drive)));
+    let mut set = alloc::vec![0; 8192];
+    let len = (anyos_std::env::list(&mut set) as usize).min(set.len());
+    let given = |name: &str| {
+        set[..len].split(|&b| b == 0).filter_map(|e| core::str::from_utf8(e).ok()).any(|e| {
+            e.strip_prefix("WXE_ENV_").and_then(|e| e.split_once('=')).is_some_and(|(n, _)| n.eq_ignore_ascii_case(name))
+        })
+    };
+    for (name, value) in all.iter().filter(|(name, _)| !given(name)) {
+        anyos_std::env::set(&format!("WXE_ENV_{name}"), value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_values_become_variables() {
+        assert_eq!(name("VPath").as_deref(), Some("Path"));
+        assert_eq!(name("VA~0020B").as_deref(), Some("A B"));
+        for bad in ["KPath", "V", "VA~00", "VA~003DB"] {
+            assert_eq!(name(bad), None, "{bad}");
+        }
+        let mut record = 2u32.to_le_bytes().to_vec();
+        record.extend("%x%".encode_utf16().chain([0, 7]).flat_map(u16::to_le_bytes));
+        assert_eq!(text(&record), Some((true, "%x%".into())));
+        assert_eq!(text(&[4, 0, 0, 0, 1, 0, 0, 0]), None);
+
+        let row = |n: &str, e, v: &str| (String::from(n), e, String::from(v));
+        let mut all = Vec::new();
+        merge(&mut all, vec![row("Path", true, r"%SystemRoot%;%ROOT%\bin;%none%;"), row("Root", false, r"D:\r")]);
+        merge(&mut all, vec![row("PATH", false, r"C:\u"), row("root", false, "x")]);
+        assert_eq!(all, [
+            (String::from("Root"), String::from("x")),
+            (String::from("Path"), String::from(r"C:\Windows;D:\r\bin;%none%;C:\u")),
+        ]);
+    }
+}

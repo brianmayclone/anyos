@@ -299,6 +299,33 @@ pub(super) fn cost_prefix<'a>(
     Some(plan)
 }
 
+/// Immediate DLL actions behind the end of the script. They run after the
+/// commit and cannot undo it.
+pub(super) fn after_commit<'a>(db: &'a Streams) -> Option<Vec<&'a str>> {
+    let Some(table) = db.get("!CustomAction") else {
+        return Some(Vec::new());
+    };
+    let pool = strings(db)?;
+    let actions = index(db, &pool, table)?;
+    let steps = ordered_steps(db, &pool)?;
+    let end = steps.iter().position(|s| s.name == "InstallFinalize" && s.order > 0);
+    let mut names = Vec::new();
+    for step in steps.iter().skip(end.map_or(steps.len(), |i| i + 1)) {
+        let Some(&(kind, 0, row)) = actions.get(step.name) else {
+            continue;
+        };
+        if !super::sequence::immediate_dll(kind)
+            || super::lifecycle::hook(step.name)
+            || super::sequence::first_condition(db, &pool, step.condition) != Some(true)
+        {
+            continue;
+        }
+        validate_dll(db, &pool, table, actions.len(), row)?;
+        names.push(step.name);
+    }
+    (names.len() <= 128).then_some(names)
+}
+
 /// Live steps up to the last immediate DLL action of the script generation,
 /// without those in `done`, and the names of these actions. Everything in
 /// between has to be known to change nothing yet.
@@ -327,7 +354,7 @@ pub(super) fn before_files<'a>(
                 | "RemoveFiles" | "RemoveRegistryValues" | "WriteRegistryValues")
         })
         .map_or(steps.len(), |i| start + i);
-    let active = |s: &super::sequence::Step| super::sequence::fresh_condition(db, &pool, s.condition);
+    let active = |s: &super::sequence::Step| super::sequence::first_condition(db, &pool, s.condition);
     let is_dll = |s: &super::sequence::Step| {
         matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
             && !super::lifecycle::hook(s.name)
@@ -483,7 +510,7 @@ pub(super) fn early_for(
             s.order > 0
                 && matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
                 // Actions for maintenance do not extend the prefix.
-                && super::sequence::fresh_condition(db, &pool, s.condition) != Some(false)
+                && super::sequence::first_condition(db, &pool, s.condition) != Some(false)
         })
     else {
         return Some(Vec::new());
@@ -527,7 +554,7 @@ pub(super) fn early_for(
                 }
             }
             condition => {
-                let active = super::sequence::fresh_condition(db, &pool, condition)?;
+                let active = super::sequence::first_condition(db, &pool, condition)?;
                 if let Some(check) = is_new.take() {
                     if !check(product_code(db, &pool)?)? {
                         return None;

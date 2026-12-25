@@ -210,6 +210,7 @@ mod tests {
             features: vec![],
             advertised: vec![],
             overrides: vec![],
+            source: None,
             scope: None,
             rows: vec![],
             directory: "Demo".into(),

@@ -27,6 +27,8 @@ pub mod pe;
 mod clr_registry;
 #[cfg(not(feature = "host"))]
 mod directx_registry;
+#[cfg(not(feature = "host"))]
+mod environment;
 mod typelib_registry;
 #[cfg(not(feature = "host"))]
 mod time_zones;

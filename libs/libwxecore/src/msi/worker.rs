@@ -233,7 +233,7 @@ fn run_deferred(action: &super::deferred::Action) -> Result<u32, u32> {
 // Only a live execute session owns terminal actions. Keep just the validated
 // names across the transaction, never borrowed package data or DLL paths.
 #[derive(Default)]
-struct Terminal([Option<String>; 4], Vec<String>);
+struct Terminal([Option<String>; 4], Vec<String>, Vec<u8>);
 
 impl Terminal {
     fn select(&self, status: u32) -> Option<&str> {
@@ -262,6 +262,7 @@ fn upgrade_rows_select_versions() {
 fn selects_one_terminal_action_by_outcome() {
     let actions = Terminal(
         ["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))),
+        Vec::new(),
         Vec::new(),
     );
     for (status, name) in [
@@ -344,12 +345,13 @@ fn run_early(
     }
     let done = [&actions[..], &cost[..]].concat();
     let (late, names) = super::schedule::before_files(db, &done, |_| Some(true)).ok_or(BAD_PACKAGE)?;
-    if done.is_empty() && late.is_empty() {
+    let after = super::schedule::after_commit(db).ok_or(BAD_PACKAGE)?;
+    if done.is_empty() && late.is_empty() && after.is_empty() {
         // Without an initial session there is no live handle for cleanup.
         // Strict planning will still reject any unhandled terminal DLL.
         return Ok(());
     }
-    options.script_actions = names.into_iter().map(String::from).collect();
+    options.script_actions = names.into_iter().chain(after.iter().copied()).map(String::from).collect();
     let mut generate = Vec::new();
     let mut finish = Vec::new();
     if !actions.is_empty() {
@@ -379,7 +381,9 @@ fn run_early(
         changes = immediate_call(name, &initial)?;
         initial.clear();
     }
-    terminal.1 = finish.into_iter().map(String::from).collect();
+    terminal.1 = finish.into_iter().chain(after).map(String::from).collect();
+    // The first action of the session brings the command line along.
+    terminal.2 = initial;
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
         use super::registry::{Row, MAX_ROWS};
@@ -413,6 +417,8 @@ fn run_early(
                 | "ALLUSERS"
                 | "VersionNT"
                 | "VersionNT64"
+                | "Msix64"
+                | "MsiAMD64"
         ) {
             return Err(50);
         }
@@ -776,6 +782,10 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 options.values.insert(id.into(), path.into());
                 continue;
             }
+            if id == "SourceDir" {
+                options.source = Some(path.into());
+                continue;
+            }
             if id.starts_with(super::registry::Row::RECEIPT) {
                 continue;
             }
@@ -986,6 +996,27 @@ fn prepare(
     }
     related(db, op, drive)?;
     options.unrelated = true;
+    if op == 1 && db.get("!LockPermissions").is_some_and(|t| !t.is_empty()) {
+        fs::write(2, b"[wxe-msi] drive C has no access control lists, permissions of folders are not set\n");
+    }
+    if op == 1 {
+        let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+        if super::properties::reads_source(db, &pool).ok_or(BAD_PACKAGE)? {
+            // A repetition from another place still is the same product.
+            let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+            let known = cached(drive, code)?.and_then(|(_, _, stored)| {
+                stored.split(';').find_map(|f| f.strip_prefix("SourceDir=")).map(String::from)
+            });
+            let path = match known {
+                Some(path) => path,
+                None => package_directory()?,
+            };
+            if path.len() > 512 || path.contains(';') || path.chars().any(char::is_control) {
+                return Err(1612);
+            }
+            options.source = Some(path);
+        }
+    }
     if op == 1 && super::sequence::with_options(db, &options).is_some_and(|p| p.refused) {
         fs::write(2, b"[wxe-msi] the package refuses to install in this state\n");
         return Err(FAILED);
@@ -1011,10 +1042,7 @@ fn prepare(
     options.registry = true;
     options.deferred = true;
     options.replay = op != 1;
-    if db
-        .get(super::native_image::TABLE)
-        .is_some_and(|t| !t.is_empty())
-    {
+    if super::native_image::wanted(db) {
         let jobs = super::native_image::requests(db, &options).ok_or_else(|| {
             fs::write(
                 2,
@@ -1023,11 +1051,9 @@ fn prepare(
             BAD_PACKAGE
         })?;
         if jobs != [0, 0] && has_generator(drive, jobs)? {
-            fs::write(
-                2,
-                b"[wxe-msi] native image execution requires framework support\n",
-            );
-            return Err(BAD_PACKAGE);
+            // They only make programs start faster. The runtime compiles the
+            // assemblies while they run, and "ngen" can still be called later.
+            fs::write(2, b"[wxe-msi] native images are not generated, the assemblies are installed without them\n");
         }
         options.empty_native_schedule = true;
         fs::write(
@@ -1095,19 +1121,24 @@ impl Drop for Media {
     }
 }
 
+/// The directory of the package on drive C, as the caller names it.
+fn package_directory() -> Result<String, u32> {
+    send(&LOCATION.to_le_bytes())?;
+    let mut units = [0; 4];
+    receive(&mut units)?;
+    let units = u32::from_le_bytes(units) as usize;
+    if units > 260 {
+        return Err(INVALID);
+    }
+    let mut raw = vec![0; 2 * units];
+    receive(&mut raw)?;
+    let words: Vec<_> = raw.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+    String::from_utf16(&words).map_err(|_| INVALID)
+}
+
 impl Media {
     fn request(drive: &str) -> Result<Self, u32> {
-        send(&LOCATION.to_le_bytes())?;
-        let mut units = [0; 4];
-        receive(&mut units)?;
-        let units = u32::from_le_bytes(units) as usize;
-        if units > 260 {
-            return Err(INVALID);
-        }
-        let mut raw = vec![0; 2 * units];
-        receive(&mut raw)?;
-        let words: Vec<_> = raw.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
-        let path = String::from_utf16(&words).map_err(|_| INVALID)?;
+        let path = package_directory()?;
         let path = super::folders::source_path(&path).ok_or_else(|| {
             fs::write(2, b"[wxe-msi] package has no usable media directory\n");
             1612u32
@@ -1284,7 +1315,11 @@ fn complete<T: super::staged::Source>(
     if !package.advertised.is_empty() {
         selected.push(';');
         selected.push_str(&package.advertised.join(","));
-    } else if !package.overrides.is_empty() || package.scope.is_some() {
+    } else if !package.overrides.is_empty()
+        || package.scope.is_some()
+        || package.source.is_some()
+        || !package.rows.is_empty()
+    {
         selected.push(';');
     }
     // Repair, queries and removal have to find the same destination.
@@ -1293,6 +1328,9 @@ fn complete<T: super::staged::Source>(
     }
     if let Some(scope) = &package.scope {
         selected.push_str(&format!(";ALLUSERS={scope}"));
+    }
+    if let Some(source) = &package.source {
+        selected.push_str(&format!(";SourceDir={source}"));
     }
     let selection = selected.len();
     for row in &package.rows {
@@ -1355,7 +1393,7 @@ fn complete<T: super::staged::Source>(
         for v in package.registry.iter().chain(&font_values(&package.fonts, drive)?) {
             let (kind, data) =
                 registry_message(v.root, &v.key, &v.name, None, v.kind == 0)?.ok_or(FAILED)?;
-            if kind != v.kind || data != v.data {
+            if !super::environment::holds(v, kind, &data) {
                 return Err(FAILED);
             }
         }
@@ -1505,8 +1543,8 @@ pub(crate) fn run() {
     let mut status = request(&mut terminal, &mut response).err().unwrap_or(0);
     // Post-finalize failures cannot undo an already committed installation.
     if status == 0 {
-        for name in &terminal.1 {
-            if let Err(error) = immediate_call(name, &[]) {
+        for name in &core::mem::take(&mut terminal.1) {
+            if let Err(error) = immediate_call(name, &core::mem::take(&mut terminal.2)) {
                 // Still run the setup-file cleanup after a failed reboot hook.
                 if status == 0 {
                     status = error;
@@ -1516,8 +1554,8 @@ pub(crate) fn run() {
     }
     // The transaction has already committed or rolled back. Dispatch just
     // one exit action in the caller's original session, preserving its result.
-    if let Some(name) = terminal.select(status) {
-        if immediate_call(name, &[]).is_err() {
+    if let Some(name) = terminal.select(status).map(String::from) {
+        if immediate_call(&name, &core::mem::take(&mut terminal.2)).is_err() {
             fs::write(2, b"[wxe-msi] terminal action failed\n");
         }
     }

@@ -1,36 +1,40 @@
-//! WiX v4 NetFx. Without the matching framework there is no NGen work
+//! The NetFx extension of WiX 3 and 4. Without the matching framework there is no NGen work
 //! to enqueue. Never treat arbitrary deferred DLL actions as optional.
 use super::{long, options::Options, sequence, strings, word, Streams};
 use alloc::collections::{BTreeMap, BTreeSet};
 
-pub(super) const TABLE: &str = "!Wix4NetFxNativeImage";
+/// Table, first and last part of the action names, and binary.
+const SPELLINGS: [[&str; 4]; 2] = [
+    ["!Wix4NetFxNativeImage", "Wix4NetFx", "_X64", "Wix4NetFxCA_X64"],
+    ["!NetFxNativeImage", "NetFx", "", "NetFxCA"],
+];
 const COMMIT: &str = "RollbackDisabled <> 1";
 const EXECUTE: &str = "RollbackDisabled = 1";
 const ACTIONS: [(&str, usize, &str, i16, &str); 5] = [
-    ("Wix4NetFxScheduleNativeImage_X64", 1, "SchedNetFx", -1, ""),
+    ("ScheduleNativeImage", 1, "SchedNetFx", -1, ""),
     (
-        "Wix4NetFxExecuteNativeImageCommitUninstall_X64",
+        "ExecuteNativeImageCommitUninstall",
         3649,
         "ExecNetFx",
         1,
         COMMIT,
     ),
     (
-        "Wix4NetFxExecuteNativeImageUninstall_X64",
+        "ExecuteNativeImageUninstall",
         3137,
         "ExecNetFx",
         2,
         EXECUTE,
     ),
     (
-        "Wix4NetFxExecuteNativeImageCommitInstall_X64",
+        "ExecuteNativeImageCommitInstall",
         3649,
         "ExecNetFx",
         3,
         COMMIT,
     ),
     (
-        "Wix4NetFxExecuteNativeImageInstall_X64",
+        "ExecuteNativeImageInstall",
         3137,
         "ExecNetFx",
         4,
@@ -39,10 +43,26 @@ const ACTIONS: [(&str, usize, &str, i16, &str); 5] = [
 ];
 
 pub(super) fn action(name: &str) -> bool {
-    ACTIONS.iter().any(|a| a.0 == name)
+    SPELLINGS.iter().any(|[_, first, last, _]| {
+        let stem = name.strip_prefix(first).and_then(|n| n.strip_suffix(last));
+        stem.is_some_and(|stem| ACTIONS.iter().any(|a| a.0 == stem))
+    })
 }
 
-fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
+/// Whether this table asks for native images.
+pub(super) fn table(key: &str) -> bool {
+    SPELLINGS.iter().any(|s| s[0] == key)
+}
+
+fn spelling(db: &Streams) -> Option<&'static [&'static str; 4]> {
+    SPELLINGS.iter().find(|s| db.get(s[0]).is_some_and(|t| !t.is_empty()))
+}
+
+pub(super) fn wanted(db: &Streams) -> bool {
+    spelling(db).is_some()
+}
+
+fn actions(db: &Streams, pool: &[&str], [_, first, last, binary]: &[&str; 4]) -> Option<()> {
     let custom = db.get("!CustomAction")?;
     // This WiX schedule requires the ExtendedType column.
     if super::action_width(db, pool)? != 12 {
@@ -62,7 +82,8 @@ fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
     if files <= 1 || publish <= files {
         return None;
     }
-    for (name, kind, target, delta, condition) in ACTIONS {
+    for (stem, kind, target, delta, condition) in ACTIONS {
+        let name = alloc::format!("{first}{stem}{last}");
         let order = (if delta < 0 { files } else { publish }).checked_add(delta)?;
         let step = steps.iter().find(|step| step.name == name)?;
         if step.order != order || step.condition != condition {
@@ -76,7 +97,7 @@ fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
             }
             if found
                 || word(custom, 2 * (n + i))? ^ 0x8000 != kind
-                || text(2)? != "Wix4NetFxCA_X64"
+                || text(2)? != *binary
                 || text(3)? != target
                 || long(custom, 8 * n + 4 * i)? != 0
             {
@@ -95,14 +116,14 @@ fn actions(db: &Streams, pool: &[&str]) -> Option<()> {
 // no-dependencies form with no application or base directory overrides.
 pub(super) fn requests(db: &Streams, options: &Options) -> Option<[usize; 2]> {
     let pool = strings(db)?;
-    actions(db, &pool)?;
+    let spelling = spelling(db)?;
+    actions(db, &pool, spelling)?;
     let selection = sequence::with_options(db, options)?;
     let local = sequence::local_components(db, &pool, &selection)?;
     let components: BTreeMap<_, _> = selection.components.into_iter().collect();
     let table = db.get("!File")?;
-    // This WiX schema uses a four-byte Sequence column.
-    let n = table.len() / 20;
-    if n > 16384 || n * 20 != table.len() {
+    let n = super::media::sequences(db, &pool)?.len();
+    if n > super::MAX_ROWS {
         return None;
     }
     let mut files = BTreeMap::new();
@@ -113,7 +134,7 @@ pub(super) fn requests(db: &Streams, options: &Options) -> Option<[usize; 2]> {
             return None;
         }
     }
-    let data = db.get(TABLE)?;
+    let data = db.get(spelling[0])?;
     let n = data.len() / 14;
     if !(1..=4096).contains(&n) || n * 14 != data.len() {
         return None;
@@ -157,6 +178,8 @@ mod tests {
         };
         for (i, (name, kind, target, order, cond)) in ACTIONS.into_iter().enumerate() {
             let id = pool.len();
+            let name: &str = alloc::format!("Wix4NetFx{name}_X64").leak();
+            assert!(action(name) && !action(&name[4..]));
             pool.extend([name, target, cond]);
             put(&mut custom, i, id);
             put(&mut custom, i + 5, kind ^ 0x8000);
@@ -180,7 +203,7 @@ mod tests {
             ("!CustomAction".into(), custom),
             ("!InstallExecuteSequence".into(), seq),
         ]);
-        assert_eq!(actions(&db, &pool), Some(()));
+        assert_eq!(actions(&db, &pool, &SPELLINGS[0]), Some(()));
         let mut shifted = db.clone();
         let sequence = shifted.get_mut("!InstallExecuteSequence").unwrap();
         for (i, order) in [3899, 3951, 3952, 3953, 3954, 3900, 3950]
@@ -189,7 +212,7 @@ mod tests {
         {
             put(sequence, i + 14, order ^ 0x8000);
         }
-        assert_eq!(actions(&shifted, &pool), Some(()));
+        assert_eq!(actions(&shifted, &pool, &SPELLINGS[0]), Some(()));
         for (table, offset) in [
             ("!CustomAction", 10),
             ("!CustomAction", 20),
@@ -201,7 +224,7 @@ mod tests {
         ] {
             let mut altered = db.clone();
             altered.get_mut(table).unwrap()[offset] ^= 1;
-            assert_eq!(actions(&altered, &pool), None);
+            assert_eq!(actions(&altered, &pool, &SPELLINGS[0]), None);
         }
     }
 
@@ -287,7 +310,7 @@ mod tests {
         )
         .is_some());
         let opts = planned;
-        let table = db.get_mut(TABLE).unwrap();
+        let table = db.get_mut(SPELLINGS[0][0]).unwrap();
         table[2..4].copy_from_slice(&0u16.to_le_bytes());
         assert_eq!(requests(&db, &opts), None);
     }

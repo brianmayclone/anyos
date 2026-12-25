@@ -64,6 +64,12 @@ pub(super) fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_'))
 }
 
+/// DLL actions that run at their place in the sequence: type 1, also with
+/// Continue (64), Async (128) or FirstSequence (256).
+pub(super) fn immediate_dll(kind: usize) -> bool {
+    matches!(kind, 1 | 65 | 193 | 257)
+}
+
 type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
 
 fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
@@ -161,7 +167,25 @@ const FRESH: [&str; 11] = [
 
 /// The version that Windows Installer reports on Windows 10 (Microsoft KB
 /// 3202260), here and in the live session of the PE side.
-const SYSTEM: [(&str, &str); 2] = [("VersionNT", "603"), ("VersionNT64", "603")];
+/// The level of the processor is its family, set on 64-bit systems alone.
+fn system<'a>() -> [(&'a str, Cow<'a, str>); 4] {
+    [
+        ("VersionNT", Cow::Borrowed("603")),
+        ("VersionNT64", Cow::Borrowed("603")),
+        ("Msix64", Cow::Owned(alloc::format!("{}", processor_level()))),
+        ("MsiAMD64", Cow::Owned(alloc::format!("{}", processor_level()))),
+    ]
+}
+
+#[cfg(target_arch = "x86_64")]
+fn processor_level() -> u32 {
+    #[allow(unused_unsafe)] // CPUID exists on every 64-bit processor
+    let id = unsafe { core::arch::x86_64::__cpuid(1) }.eax;
+    let family = id >> 8 & 15;
+    if family == 15 { family + (id >> 20 & 255) } else { family }
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn processor_level() -> u32 { 6 }
 
 /// Conditions read the environment of the installer service, a 64-bit program.
 const ARCHITECTURE: (&str, &str) = ("%PROCESSOR_ARCHITECTURE", "AMD64");
@@ -170,7 +194,27 @@ const ARCHITECTURE: (&str, &str) = ("%PROCESSOR_ARCHITECTURE", "AMD64");
 /// else, or a property that the package itself defines.
 pub(super) fn fresh_condition(db: &Streams, pool: &[&str], text: &str) -> Option<bool> {
     let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed("")))
-        .chain(SYSTEM.map(|(k, v)| (k, Cow::Borrowed(v)))).collect();
+        .chain(system()).collect();
+    let table = db.get("!Property").map_or(&[][..], |t| &t[..]);
+    for row in 0..table.len() / 4 {
+        props.remove(*pool.get(word(table, 2 * row)?)?);
+    }
+    condition(text, &props)
+}
+
+/// The same when the caller has found no related product. The properties of the
+/// Upgrade table are empty then.
+pub(super) fn first_condition(db: &Streams, pool: &[&str], text: &str) -> Option<bool> {
+    let result = fresh_condition(db, pool, text);
+    let Some(table) = db.get("!Upgrade").filter(|t| result.is_none() && !t.is_empty()) else {
+        return result;
+    };
+    let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed("")))
+        .chain(system()).collect();
+    let rows = table.len() / 16;
+    for r in 0..rows {
+        props.insert(pool.get(word(table, 14 * rows + 2 * r)?)?, Cow::Borrowed(""));
+    }
     let table = db.get("!Property").map_or(&[][..], |t| &t[..]);
     for row in 0..table.len() / 4 {
         props.remove(*pool.get(word(table, 2 * row)?)?);
@@ -629,7 +673,7 @@ fn cost_for_user<'a>(
         ("CommonFilesFolder", r"C:\Program Files (x86)\Common Files\"),
         ("ProgramFiles64Folder", r"C:\Program Files\"),
         ("CommonFiles64Folder", r"C:\Program Files\Common Files\"),
-    ].into_iter().chain(SYSTEM).chain([ARCHITECTURE]).map(|(k, v)| (k, Cow::Borrowed(v))).collect();
+    ].into_iter().chain([ARCHITECTURE]).map(|(k, v)| (k, Cow::Borrowed(v))).chain(system()).collect();
     if let Some(data) = db.get("!Property") {
         let n = data.len() / 4;
         if data.len() != n * 4 {
@@ -665,7 +709,12 @@ fn cost_for_user<'a>(
     // of dependent products before a removal.
     let dormant = |name: &str| {
         actions.iter().any(|a| {
-            a.name == name && fresh_condition(db, &pool, a.condition) == Some(false)
+            a.name == name
+                && Some(false) == if options.unrelated {
+                    first_condition(db, &pool, a.condition)
+                } else {
+                    fresh_condition(db, &pool, a.condition)
+                }
         })
     };
     let mut custom = BTreeMap::new();
@@ -689,7 +738,7 @@ fn cost_for_user<'a>(
             if strict
                 && actions.iter().any(|a| a.name == name)
                 && ((!matches!(ty, 19 | 35 | 51)
-                    && !(matches!(ty, 1 | 193 | 257) && (options.immediate || dormant(name)))
+                    && !(immediate_dll(ty) && (options.immediate || dormant(name)))
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
                     || (width == 12 && super::long(table, 8 * rows + r * 4)? != 0))
@@ -704,6 +753,8 @@ fn cost_for_user<'a>(
     let mut aliases = folders::Aliases::new();
     let mut assignments = folders::Aliases::new();
     let mut handled_actions = Vec::new();
+    // Assignments that are proven not to run
+    let mut skipped = alloc::collections::BTreeSet::new();
     let mut searched = false;
     let mut refused = false;
     if options.unrelated {
@@ -774,12 +825,23 @@ fn cost_for_user<'a>(
             handled_actions.push(action.name);
             continue;
         }
-        if matches!(ty, 1 | 193 | 257) && (options.immediate || dormant(action.name)) {
+        if immediate_dll(ty) && (options.immediate || dormant(action.name)) {
             handled_actions.push(action.name);
             continue;
         }
         if ty != 51 || !identifier(key) || matches!(key, "VersionNT" | "VersionNT64") {
             continue;
+        }
+        // Every earlier action has delivered its values here, so a public
+        // property without one is empty. What does not run may name anything.
+        if strict && options.registry && (searched || !db.contains_key("!AppSearch")) {
+            let mut input = props.clone();
+            absent_inputs(action.condition, &mut input);
+            if condition(action.condition, &input) == Some(false) {
+                skipped.insert(action.name);
+                handled_actions.push(action.name);
+                continue;
+            }
         }
         if let Some(folder) = folders::reference(value) {
             if key == "TARGETDIR"
@@ -826,9 +888,8 @@ fn cost_for_user<'a>(
             // Changing an install directory or feature selection is not a
             // property-only operation and must never be treated as one.
             let dirs = db.get("!Directory")?;
-            if !key
-                .bytes()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+            if super::properties::installer(key)
+                || folders::resolve(key).is_some()
                 || matches!(
                     key,
                     "ADDLOCAL"
@@ -963,7 +1024,7 @@ fn cost_for_user<'a>(
             .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
         // Late DLL actions are acceptable once proven inactive.
         || (strict && actions.iter().skip_while(|s| s.name != "CostFinalize")
-            .any(|s| matches!(custom.get(s.name), Some((1 | 193 | 257, _, _)))))
+            .any(|s| matches!(custom.get(s.name), Some((kind, _, _)) if immediate_dll(*kind))))
     {
         let states = owners
             .iter()
@@ -986,7 +1047,11 @@ fn cost_for_user<'a>(
                 .as_ref()
                 .is_some_and(|s| searched && s.unsupported == 0);
         let mut written = alloc::collections::BTreeSet::new();
-        for step in actions.iter().take_while(|s| s.name != "CostFinalize") {
+        for step in actions
+            .iter()
+            .take_while(|s| s.name != "CostFinalize")
+            .filter(|s| !skipped.contains(s.name))
+        {
             if let Some(&(51, key, _)) = custom.get(step.name) {
                 written.insert(key);
             }
@@ -1368,6 +1433,27 @@ mod tests {
         assert_eq!(condition("NOT (OPTION AND 1)", &p), Some(false));
         assert_eq!(condition("(X OR OPTION", &p), None);
     }
+
+    #[test]
+    fn conditions_of_a_first_installation() {
+        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
+        let pool = ["", "NEWER", "OWN", "text"];
+        let mut db = Streams::new();
+        assert_eq!(fresh_condition(&db, &pool, "VersionNT64 AND Msix64 AND MsiAMD64 > 5"), Some(true));
+        assert_eq!(fresh_condition(&db, &pool, "NOT NEWER"), None);
+        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), None);
+        // Without a related product the properties of the Upgrade table are empty.
+        let mut row = [0u16; 8];
+        row[7] = 1;
+        db.insert("!Upgrade".into(), words(&row));
+        assert_eq!(fresh_condition(&db, &pool, "NOT NEWER"), None);
+        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), Some(true));
+        assert_eq!(first_condition(&db, &pool, "NEWER OR OWN"), None);
+        // A default of the package takes part in its own way.
+        db.insert("!Property".into(), words(&[1, 3]));
+        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), None);
+    }
+
     #[test]
     fn copy_property_without_expanding_twice() {
         let p = set([("Source", "[Nested]"), ("Nested", "text")]);

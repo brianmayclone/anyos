@@ -29,3 +29,21 @@ int wxe_msi_lzx_frame(void *state, u32 bits, const u8 *data, u32 packed, u8 *out
     }
     return 1;
 }
+
+// One frame of a folder whose earlier output is no longer all in memory.
+// "out" holds at least the last window before "at", untranslated. "pos" is
+// the place of the frame in the folder, and "plain" receives its bytes.
+int wxe_msi_lzx_step(void *state, u32 bits, const u8 *data, u32 packed, u8 *out,
+                     u32 at, u32 pos, u32 size, u8 *plain) {
+    Lzx *s = state;
+    if (bits < 15 || bits > 21 || size == 0 || size > 32768 || at > pos || (pos && !at))
+        return 0;
+    if (!pos)
+        lzx_init(s, bits);
+    if (!lzx_frame(s, data, packed, out, at, size))
+        return 0;
+    for (u32 i = 0; i < size; ++i)
+        plain[i] = out[at + i];
+    lzx_translate_frame(plain, size, pos, s->intel);
+    return 1;
+}

@@ -134,10 +134,11 @@ static unsigned execute_properties(struct Slot *s, const Unit *filter) {
             status = live_property(&rows, p->text, override_value(p));
     if (!status && props->source_file && !*find_change(s->session, L"OriginalDatabase"))
         status = live_property(&rows, L"OriginalDatabase", props->source_file);
-    static const Unit *const more[] = {L"WindowsVolume", L"VersionNT", L"VersionNT64"};
+    static const Unit *const more[] = {L"WindowsVolume", L"VersionNT", L"VersionNT64", L"Msix64", L"MsiAMD64"};
     unsigned folders = sizeof property_folders / sizeof property_folders[0];
+    unsigned others = sizeof more / sizeof more[0];
     Unit directory[260];
-    for (unsigned i = 0; i < folders + 3 && !status; ++i) {
+    for (unsigned i = 0; i < folders + others && !status; ++i) {
         const Unit *name = i < folders ? property_folders[i].name : more[i - folders];
         if (*find_change(s->session, name))
             continue;

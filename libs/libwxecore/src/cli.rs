@@ -694,6 +694,7 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         );
         return None;
     }
+    crate::environment::publish(&WxeConfig::load().drive_c);
     let tid = process::wxe_spawn(native_path, &join_args(args));
     if tid == u32::MAX {
         log_fatal!("wxe run: failed to start '{}'", native_path);

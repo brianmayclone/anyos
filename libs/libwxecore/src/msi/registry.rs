@@ -220,6 +220,7 @@ pub(super) fn plan(
             continue;
         }
         let mut key = expand(key, files, directories, components)?;
+        let name = expand(name, files, directories, components)?;
         let key_only = name == "+" && no_value;
         if root == -1 || root == 0 {
             if root == 0 {
@@ -267,7 +268,7 @@ pub(super) fn plan(
         values.push(Value {
             root: root as u32,
             key,
-            name: if key_only { String::new() } else { name.into() },
+            name: if key_only { String::new() } else { name },
             kind,
             data,
         });

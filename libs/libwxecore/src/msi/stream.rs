@@ -1,4 +1,4 @@
-//! Check a single embedded stored/MSZIP cabinet without keeping whole files.
+//! Check the embedded cabinets of a package without keeping whole files.
 use super::{checksum, compound, file_hashes, inflate, long, strings, word};
 use alloc::{collections::BTreeMap, vec, vec::Vec};
 use anyos_std::crypto::Md5;
@@ -57,6 +57,92 @@ pub(super) fn block(
 }
 
 /// Append untrusted chunks to a private, initially empty scratch stream.
+#[cfg(wxe_native_lzx)]
+extern "C" {
+    fn wxe_msi_lzx_step(
+        state: *mut u32,
+        bits: u32,
+        data: *const u8,
+        packed: u32,
+        out: *mut u8,
+        at: u32,
+        pos: u32,
+        size: u32,
+        plain: *mut u8,
+    ) -> i32;
+}
+
+/// The frames of one folder after another, in constant memory.
+#[derive(Default)]
+struct Frames {
+    method: usize,
+    /// Output of the last frame. It is the dictionary of the next MSZIP one.
+    plain: Vec<u8>,
+    input: Vec<u8>,
+    #[cfg(wxe_native_lzx)]
+    state: Vec<u32>,
+    /// LZX output before the translation of calls, twice the window long.
+    #[cfg(wxe_native_lzx)]
+    window: Vec<u8>,
+    #[cfg(wxe_native_lzx)]
+    at: usize,
+    #[cfg(wxe_native_lzx)]
+    pos: usize,
+}
+
+impl Frames {
+    fn start(&mut self, method: usize) -> Option<()> {
+        self.method = method;
+        self.plain.clear();
+        match method {
+            0 | 1 => Some(()),
+            #[cfg(wxe_native_lzx)]
+            m if m & 255 == 3 && (15..=21).contains(&(m >> 8)) => {
+                self.state.resize(1024, 0);
+                self.window.resize(2 << (m >> 8), 0);
+                (self.at, self.pos) = (0, 0);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    fn next(&mut self, data: &[u8], length: usize) -> Option<()> {
+        #[cfg(wxe_native_lzx)]
+        if self.method & 255 == 3 {
+            let window = self.window.len() / 2;
+            if self.at + length > self.window.len() {
+                self.window.copy_within(self.at - window..self.at, 0);
+                self.at = window;
+            }
+            self.plain.resize(length, 0);
+            // SAFETY: lzx.c checks the size and alignment of the state. The
+            // frame fits behind "at", and "plain" has its full length.
+            let ok = unsafe {
+                wxe_msi_lzx_step(
+                    self.state.as_mut_ptr(),
+                    (self.method >> 8) as u32,
+                    data.as_ptr(),
+                    data.len() as u32,
+                    self.window.as_mut_ptr(),
+                    self.at as u32,
+                    u32::try_from(self.pos).ok()?,
+                    length as u32,
+                    self.plain.as_mut_ptr(),
+                )
+            };
+            self.at += length;
+            self.pos += length;
+            return (ok != 0).then_some(());
+        }
+        block(self.method, data, length, &mut self.plain, &mut self.input)
+    }
+
+    fn output(&self) -> &[u8] {
+        &self.plain
+    }
+}
+
 /// Only a fully validated cabinet yields a file index. Discard the scratch
 /// stream on failure, including a failed flush or close by the caller.
 pub fn stage(
@@ -67,29 +153,9 @@ pub fn stage(
 ) -> Option<Payload> {
     let db = compound::decode_metadata(size, &mut read)?;
     let pool = strings(&db)?;
-    let media = db.get("!Media")?;
-    if !matches!(media.len(), 12 | 14) || word(media, 0)? != 0x8001 {
-        return None;
-    }
-    let id = pool.get(word(media, media.len() - 6)?)?.strip_prefix('#')?;
-    let cab = compound::open_stream(size, &mut read, id)?;
-    let mut head = [0; 36];
-    cab.read_at(&mut read, 0, &mut head)?;
-    let folders = word(&head, 26)?;
-    let rows = word(&head, 28)?;
-    if &head[..4] != b"MSCF"
-        || long(&head, 8)? != cab.len
-        || !(1..=512).contains(&folders)
-        || !(folders..=512).contains(&rows)
-        || word(&head, 30)? != 0
-        || long(&head, 16)? != 36 + 8 * folders
-    {
-        return None;
-    }
-    let t = db.get("!File")?;
-    if ![18 * rows, 20 * rows].contains(&t.len()) {
-        return None;
-    }
+    let media = super::media::table(&db, &pool)?;
+    let rows = super::media::sequences(&db, &pool)?.len();
+    let t = db.get("!File").filter(|t| rows != 0 && !t.is_empty())?;
     let mut hashes = file_hashes(&db, &pool, rows)?;
     let checked = hashes.len();
     let mut sizes = BTreeMap::new();
@@ -99,6 +165,54 @@ pub fn stage(
         if key.is_empty() || n > i32::MAX as usize || sizes.insert(key, n).is_some() {
             return None;
         }
+    }
+    let total = sizes.values().try_fold(0usize, |sum, &n| sum.checked_add(n))?;
+    if total > budget {
+        return None;
+    }
+    let mut index = BTreeMap::new();
+    let mut last = 0;
+    for medium in media {
+        if medium.cabinet.is_empty() && medium.last == last {
+            continue; // A medium without files needs no cabinet.
+        }
+        last = medium.last;
+        let cab = compound::open_stream(size, &mut read, medium.cabinet.strip_prefix('#')?)?;
+        unpack(&cab, &mut read, &mut sizes, &mut hashes, &mut index, &mut append)?;
+    }
+    (sizes.is_empty() && hashes.is_empty() && index.len() == rows).then_some(Payload {
+        metadata: db,
+        // Shared content counts once.
+        bytes: index.values().map(|r| r.end).max().unwrap_or(0),
+        files: index,
+        hashes: checked,
+    })
+}
+
+type Index = BTreeMap<alloc::string::String, core::ops::Range<usize>>;
+
+/// Append the files of one cabinet. Every file has to be one that is still
+/// expected, with the size and hash from the package.
+fn unpack(
+    cab: &compound::Stream,
+    mut read: &mut dyn FnMut(usize, &mut [u8]) -> Option<()>,
+    sizes: &mut BTreeMap<&str, usize>,
+    hashes: &mut BTreeMap<&str, [u8; 16]>,
+    index: &mut Index,
+    append: &mut dyn FnMut(&[u8]) -> Option<()>,
+) -> Option<()> {
+    let mut head = [0; 36];
+    cab.read_at(&mut read, 0, &mut head)?;
+    let folders = word(&head, 26)?;
+    let rows = word(&head, 28)?;
+    if &head[..4] != b"MSCF"
+        || long(&head, 8)? != cab.len
+        || !(1..=super::MAX_ROWS).contains(&folders)
+        || !(folders..=super::MAX_ROWS).contains(&rows)
+        || word(&head, 30)? != 0
+        || long(&head, 16)? != 36 + 8 * folders
+    {
+        return None;
     }
     let mut directory = vec![0; 8 * folders];
     cab.read_at(&mut read, 36, &mut directory)?;
@@ -112,7 +226,6 @@ pub fn stage(
     cab.read_at(&mut read, start, &mut files)?;
     let mut rest = files.as_slice();
     let mut entries = Vec::with_capacity(rows);
-    let mut total = 0usize;
     for _ in 0..rows {
         let n = long(rest, 0)?;
         let offset = long(rest, 4)?;
@@ -123,20 +236,18 @@ pub fn stage(
         if folder >= folders || sizes.remove(key)? != n {
             return None;
         }
-        total = total.checked_add(n)?;
         entries.push((folder, offset, n, hashes.remove(key), key));
         rest = &rest[end + 1..];
     }
-    if total > budget || !rest.is_empty() || !sizes.is_empty() || !hashes.is_empty() {
+    if !rest.is_empty() {
         return None;
     }
-    let mut index = BTreeMap::new();
-    let mut cursor = 0usize;
+    let mut cursor = index.values().map(|r| r.end).max().unwrap_or(0);
+    let done = index.len();
     entries.sort_unstable();
     let mut entries = entries.into_iter().peekable();
     let mut packet = vec![0; 65535 + 8];
-    let mut input = Vec::with_capacity(65535 + 32768 + 5);
-    let mut history = Vec::with_capacity(32768);
+    let mut frames = Frames::default();
     for folder in 0..folders {
         let base = folder * 8;
         if long(&directory, base)? != pos {
@@ -144,15 +255,21 @@ pub fn stage(
         }
         let blocks = word(&directory, base + 4)?;
         let method = word(&directory, base + 6)?;
-        if !matches!(method, 0 | 1) {
-            return None;
-        }
+        frames.start(method)?;
         let mut offset = 0;
         let mut frame = 0;
-        history.clear();
         let mut available = 0;
+        let mut previous: Option<(usize, usize, [u8; 16])> = None;
         while entries.peek().is_some_and(|e| e.0 == folder) {
             let (_, start, n, expected, key) = entries.next()?;
+            // Identical files can share their place in the folder.
+            if let Some(digest) = previous.filter(|p| (p.0, p.1) == (start, n) && n != 0).map(|p| p.2) {
+                if expected.is_some_and(|hash| !super::matches_file_hash(n, digest, hash)) {
+                    return None;
+                }
+                index.insert(key.into(), cursor - n..cursor);
+                continue;
+            }
             if offset != start {
                 return None;
             }
@@ -174,24 +291,25 @@ pub fn stage(
                     if sum != 0 && checksum(&packet[4..8 + bytes]) != sum {
                         return None;
                     }
-                    block(method, &packet[8..8 + bytes], length, &mut history, &mut input)?;
+                    frames.next(&packet[8..8 + bytes], length)?;
                     pos += 8 + bytes;
                     frame += 1;
                     available = length;
                 }
                 let take = available.min(left);
-                let at = history.len() - available;
-                if expected.is_some() {
-                    md5.update(&history[at..at + take]);
-                }
-                append(&history[at..at + take])?;
+                let output = frames.output();
+                let at = output.len() - available;
+                md5.update(&output[at..at + take]);
+                append(&output[at..at + take])?;
                 left -= take;
                 available -= take;
             }
-            if expected.is_some_and(|hash| !super::matches_file_hash(n, md5.finish(), hash)) {
+            let digest = md5.finish();
+            if expected.is_some_and(|hash| !super::matches_file_hash(n, digest, hash)) {
                 return None;
             }
             index.insert(key.into(), cursor..cursor + n);
+            previous = Some((start, n, digest));
             cursor += n;
             offset += n;
         }
@@ -199,13 +317,7 @@ pub fn stage(
             return None;
         }
     }
-    (pos == cab.len && entries.next().is_none() && cursor == total && index.len() == rows)
-        .then_some(Payload {
-            metadata: db,
-            files: index,
-            bytes: total,
-            hashes: checked,
-        })
+    (pos == cab.len && entries.next().is_none() && index.len() == done + rows).then_some(())
 }
 
 /// Resolve default File destinations for a private staging tree. This
@@ -316,4 +428,31 @@ pub(crate) fn plan_default<'a>(
         Ok(Default::default())
     })
     .ok()
+}
+
+#[cfg(all(test, wxe_native_lzx))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lzx_folder_longer_than_its_window() {
+        const FRAME: usize = 32768;
+        let plain: Vec<u8> = (0..5 * FRAME - 100).map(|i| (i * 7 + i / 251) as u8 & 0x7f).collect();
+        // One stored block: no translation of calls, type 3, 24-bit length.
+        let bits = 3u32 << 28 | (plain.len() as u32) << 4;
+        let mut head = Vec::new();
+        head.extend(((bits >> 16) as u16).to_le_bytes());
+        head.extend((bits as u16).to_le_bytes());
+        head.extend([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]); // last distances
+        let mut frames = Frames::default();
+        frames.start(15 << 8 | 3).unwrap();
+        for (i, part) in plain.chunks(FRAME).enumerate() {
+            let packed = if i == 0 { [&head[..], part].concat() } else { part.to_vec() };
+            frames.next(&packed, part.len()).unwrap();
+            assert!(frames.output() == part, "frame {i}");
+        }
+        frames.start(15 << 8 | 3).unwrap();
+        assert!(frames.next(&plain[..FRAME], FRAME).is_none());
+        assert!(frames.start(22 << 8 | 3).is_none());
+    }
 }

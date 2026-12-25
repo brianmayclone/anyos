@@ -101,6 +101,8 @@ static int shared_value(uintptr_t root, unsigned view, const Unit *path, const U
     return result;
 }
 
+#include "msi_list_value.h"
+
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
     if (!read_bytes(read_fd, header, sizeof header))
@@ -131,7 +133,8 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned change[2] = {0, 0};
     int different = 0;
     if (op != REG_QUERY) {
-        if (!read_bytes(read_fd, change, sizeof change) || (change[0] > 4 && change[0] != 7) ||
+        if (!read_bytes(read_fd, change, sizeof change) || 
+            (change[0] > 4 && change[0] != 7 && change[0] != LIST_APPEND && change[0] != LIST_PREPEND) ||
             (!change[0] && (op != REG_PUBLISH || header[2] || change[1])) ||
             change[1] > MAX_REG_DATA || !read_bytes(read_fd, expected, change[1])) {
             discard(data);
@@ -148,6 +151,13 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     // MSI "+" is a key creation marker. An existing key satisfies it
     // even if its default value is absent, unrelated or too large to read.
     if (!reply[0] && key_only) {
+        RegCloseKey(key);
+    } else if (!reply[0] && change[0] >= LIST_APPEND) {
+        unsigned units = change[1] / 2;
+        reply[0] = units && change[1] % 2 == 0
+                       ? list_change(root, access & 0x300, key, path, name, (Unit *)data, MAX_REG_DATA / 2,
+                                     (const Unit *)expected, units - 1, change[0] == LIST_PREPEND, op == REG_REMOVE)
+                       : 87;
         RegCloseKey(key);
     } else if (!reply[0]) {
         reply[2] = MAX_REG_DATA;

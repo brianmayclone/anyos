@@ -90,7 +90,7 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
     )?;
     let text = |b: &[u8], index| pool.get(word(b, 2 * index)?).copied();
     let mut declared = BTreeSet::new();
-    let n = rows(signatures, 6, 512)?;
+    let n = rows(signatures, 6, super::MAX_ROWS)?;
     for i in 0..n {
         let id = text(signatures, i)?;
         let lang = word(signatures, 2 * (n + i))? ^ 0x8000;
@@ -104,12 +104,12 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
     }
     let table = db.get("!Component")?;
     let mut components = BTreeSet::new();
-    for i in 0..rows(table, 12, 512)? {
+    for i in 0..rows(table, 12, super::MAX_ROWS)? {
         if !components.insert(text(table, i)?) {
             return None;
         }
     }
-    let n = rows(links, 6, 512)?;
+    let n = rows(links, 6, super::MAX_ROWS)?;
     for i in 0..n {
         let component = text(links, i)?;
         let id = text(links, n + i)?;

@@ -5,6 +5,8 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 #[derive(Default)]
 pub(super) struct Options {
     pub values: BTreeMap<String, String>,
+    /// The directory that the product is or was installed from.
+    pub source: Option<String>,
     pub search: Option<super::appsearch::Search>,
     pub registry: bool,
     pub immediate: bool,

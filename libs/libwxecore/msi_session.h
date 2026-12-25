@@ -288,11 +288,24 @@ static const struct {
     {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
     {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
 };
+// The family of the processor in decimal digits.
+static const Unit *processor_level(Unit *text) {
+    unsigned a = 1, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    unsigned family = a >> 8 & 15, n = 0;
+    if (family == 15) family += a >> 20 & 255;
+    for (unsigned unit = 100; unit; unit /= 10)
+        if (n || family >= unit || unit == 1) text[n++] = (Unit)('0' + family / unit % 10);
+    text[n] = 0;
+    return text;
+}
 static const Unit *standard_property(const Unit *name, Unit *dir) {
     if (same_property(name, L"WindowsVolume"))
         return L"C:\\";
     if (same_property(name, L"VersionNT") || same_property(name, L"VersionNT64"))
         return L"603";
+    if (same_property(name, L"Msix64") || same_property(name, L"MsiAMD64"))
+        return processor_level(dir);
     for (unsigned i = 0; i < sizeof property_folders / sizeof property_folders[0]; ++i) {
         if (!same_property(name, property_folders[i].name))
             continue;

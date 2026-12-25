@@ -6,6 +6,7 @@ mod assembly;
 mod compound;
 mod deferred;
 mod duplicate;
+mod environment;
 mod folders;
 mod font;
 mod installshield;
@@ -143,6 +144,8 @@ pub struct Package<T = Vec<u8>> {
     pub advertised: Vec<String>,
     /// Directory identifiers with a caller-selected path below C:.
     pub overrides: Vec<(String, String)>,
+    /// SourceDir of the first installation, if registry rows name it.
+    pub source: Option<String>,
     /// ALLUSERS from the command line, kept for repair and removal.
     pub scope: Option<String>,
     /// Registry rows of package actions, kept for repair and removal.
@@ -194,8 +197,8 @@ fn cabinet(b: &[u8]) -> Option<BTreeMap<&str, Vec<u8>>> {
     let size = long(b, 8)?;
     if b.get(..4)? != b"MSCF"
         || !(size == b.len() || signed && size < b.len())
-        || !(1..=512).contains(&folders)
-        || !(folders..=512).contains(&count)
+        || !(1..=MAX_ROWS).contains(&folders)
+        || !(folders..=MAX_ROWS).contains(&count)
         || !(signed || word(b, 30)? == 0)
         || long(b, 16)? != table + folders * 8
     {
@@ -387,6 +390,10 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
     hashes.is_empty().then_some((rows, size, checked))
 }
 
+/// Most rows that a table or a cabinet may have. Row numbers of a table with
+/// two-byte references cannot go beyond 65535 anyway.
+const MAX_ROWS: usize = 32768;
+
 fn safe(name: &str) -> bool {
     name.len() <= 54 && safe_leaf(name)
 }
@@ -395,11 +402,13 @@ fn safe_leaf(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     !name.is_empty()
         && name.len() <= 220
-        && !name.starts_with(['.', ' '])
+        && !name.starts_with(' ')
         && !name.ends_with(['.', ' '])
+        // The receipt of an installation lies among the files.
+        && !name.get(..4).is_some_and(|s| s.eq_ignore_ascii_case(".wxe"))
         && name
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" ._-()+'&,!{}".contains(&c))
+            .all(|c| (32..127).contains(&c) && !b"<>:\"/\\|?*[]".contains(&c))
         && !matches!(stem.as_str(), "CON" | "AUX" | "PRN" | "NUL")
         && !(stem.len() == 4
             && (stem.starts_with("COM") || stem.starts_with("LPT"))
@@ -446,8 +455,13 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
         return None;
     }
     let mut out = alloc::vec![""];
-    for entry in pool[4..].chunks_exact(4) {
-        let n = word(entry, 0)?;
+    let mut entries = pool[4..].chunks_exact(4);
+    while let Some(entry) = entries.next() {
+        let mut n = word(entry, 0)?;
+        // A text of 64 KiB and more has its length in a second entry.
+        if n == 0 && word(entry, 2)? != 0 {
+            n = long(entries.next()?, 0)?;
+        }
         out.push(core::str::from_utf8(data.get(..n)?).ok()?);
         data = &data[n..];
     }
@@ -537,6 +551,9 @@ fn string_bytes(text: &str) -> Vec<u8> {
 const REG_KEY: usize = 4;
 const SHARED_DLL: usize = 8;
 const TRANSITIVE: usize = 64;
+/// An existing key file is kept. The transaction never replaces a file that
+/// belongs to somebody else, whether or not this is set.
+const NEVER_OVERWRITE: usize = 128;
 const WIN64: usize = 256;
 type ComponentPaths<'a> = BTreeMap<&'a str, (String, &'a str, bool, usize)>;
 
@@ -558,11 +575,11 @@ fn targets<'a>(
     let count = comp.len() / 12;
     let features = selected.len();
     let pairs = links.len() / 4;
-    if !(1..=512).contains(&count)
+    if !(1..=MAX_ROWS).contains(&count)
         || comp.len() != count * 12
         || !(1..=512).contains(&features)
         || feature.len() != 16 * features
-        || !(count..=16384).contains(&pairs)
+        || !(count..=65535).contains(&pairs)
         || links.len() != pairs * 4
     {
         return None;
@@ -619,7 +636,7 @@ fn targets<'a>(
         // during fresh costing and verified again on receipt replay.
         if id != costed_id
             || id.is_empty()
-            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | WIN64) != 0)
+            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | NEVER_OVERWRITE | WIN64) != 0)
         {
             return None;
         }
@@ -748,7 +765,7 @@ fn plan_with<T: Content>(
     for (key, value) in db {
         if !value.is_empty()
             && key.starts_with('!')
-            && !(key == native_image::TABLE && options.empty_native_schedule)
+            && !(native_image::table(key) && options.empty_native_schedule)
             && !(options.immediate && installshield::table(key))
             && !(key == "!SelfReg" && options.registry && options.deferred)
             && !(key == "!Upgrade" && options.unrelated)
@@ -783,6 +800,7 @@ fn plan_with<T: Content>(
                     | "!LockPermissions"
                     | "!CustomAction"
                     | "!Registry"
+                    | "!Environment"
                     | "!Class"
                     | "!ProgId"
                     | "!AppId"
@@ -849,6 +867,7 @@ fn plan_with<T: Content>(
     let (mut register_class, mut unregister_class) = (false, false);
     let (mut register_progid, mut unregister_progid) = (false, false);
     let (mut register_types, mut unregister_types) = (false, false);
+    let (mut write_environment, mut remove_environment) = (false, false);
     let steps = sequence::steps(db, &pool, &preview.assignments)?;
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
@@ -892,7 +911,7 @@ fn plan_with<T: Content>(
                     | "MsiConfigureServices")
                 && sequence::version_only(step.condition)
                 && sequence::fresh_condition(db, &pool, step.condition) == Some(true))
-            || (step.name == "AllocateRegistrySpace"
+            || (matches!(step.name, "AllocateRegistrySpace" | "InstallExecute")
                 && step.condition.eq_ignore_ascii_case("Not Installed"))
             || (step.name == "MsiUnpublishAssemblies" && step.condition == "MsiNetAssemblySupport");
         if (!custom_action && !checked && !step.condition.is_empty()) || step.order <= 0 {
@@ -938,10 +957,14 @@ fn plan_with<T: Content>(
             "InstallExecute" if after => {}
             // No actionable rows remain after resource costing and the table
             // allowlist above.
-            "MigrateFeatureStates" | "RemoveExistingProducts" if finalized && !install => {}
+            "MigrateFeatureStates" if finalized && !install => {}
+            // Behind the files, too, once no related product is left to remove.
+            "RemoveExistingProducts" if finalized && (!install || options.unrelated) => {}
             "UnregisterTypeLibraries" if finalized && !install => unregister_types = true,
             "RegisterTypeLibraries" if after => register_types = true,
-            "RemoveEnvironmentStrings" | "UnregisterComPlus" if finalized && !install => {}
+            "RemoveEnvironmentStrings" if finalized && !install => remove_environment = true,
+            "WriteEnvironmentStrings" if after => write_environment = true,
+            "UnregisterComPlus" if finalized && !install => {}
             "PatchFiles" | "RegisterComPlus" if after => {}
             "SetODBCFolders" | "CreateShortcuts" | "RegisterExtensionInfo" | "RegisterMIMEInfo"
             | "PublishComponents" | "AllocateRegistrySpace" | "RemoveODBC"
@@ -980,6 +1003,7 @@ fn plan_with<T: Content>(
         replay.replay = true;
         replay.empty_native_schedule = options.empty_native_schedule;
         replay.unrelated = options.unrelated;
+        replay.source = options.source.clone();
         if selection.len() > 1 {
             let ids = selection
                 .iter()
@@ -1050,6 +1074,10 @@ fn plan_with<T: Content>(
     if (classes && !(options.registry && register_class && unregister_class))
         || (progids && !(options.registry && register_progid && unregister_progid))
     {
+        return None;
+    }
+    let environment = db.get("!Environment").is_some_and(|t| !t.is_empty());
+    if environment && !(options.registry && write_environment && remove_environment) {
         return None;
     }
     let assemblies = ["!MsiAssembly", "!MsiAssemblyName"]
@@ -1258,6 +1286,19 @@ fn plan_with<T: Content>(
     for (key, value) in properties::fixed(db, &pool, options)? {
         names.entry(key).or_insert(value);
     }
+    let mut origin = None;
+    if properties::reads_source(db, &pool)? {
+        origin = Some(options.source.clone()?);
+        names.entry("SourceDir").or_insert(options.source.clone()?);
+    }
+    for key in properties::undefined(db, &pool, options)? {
+        names.entry(key).or_default();
+    }
+    // A reference to a file that the package does not have is empty, too.
+    let mut named_files = installed.clone();
+    for id in properties::missing_files(db, &pool)? {
+        named_files.entry(id).or_default();
+    }
     let mut registry = registry::plan(
         db,
         &pool,
@@ -1266,9 +1307,10 @@ fn plan_with<T: Content>(
         &paths,
         &names,
         &component_dirs,
-        &installed,
+        &named_files,
         &selection,
     )?;
+    environment::plan(db, &pool, &paths, &names, &component_dirs, &named_files, &mut registry)?;
     type_libraries::publish(&libraries, all_users, &paths, &directories, &installed, &selection, &mut registry)?;
     registry.extend(resources::services(db, &pool, &paths, &installed,
         install_services && options.registry && all_users == Some("1") && sequence::privileged(),
@@ -1308,6 +1350,7 @@ fn plan_with<T: Content>(
             .into_iter()
             .map(|(id, path)| (id.into(), path))
             .collect(),
+        source: origin,
         scope: scope.map(String::from),
         rows: options.rows.clone(),
         features: selection

@@ -4,6 +4,107 @@
 use super::{action_width, options::Options, word, Streams};
 use alloc::{collections::{BTreeMap, BTreeSet}, string::String};
 
+/// Names that the installer itself fills in. Text that uses one of them must
+/// not silently lose it.
+const INSTALLER: [&str; 24] = [
+    "AdminUser", "COMPUTERNAME", "ComputerName", "Date", "Installed", "Intel", "Intel64",
+    "LogonUser", "MsiAMD64", "Msix64", "OriginalDatabase", "PhysicalMemory", "Privileged",
+    "ProductState", "ScreenX", "ScreenY", "ServicePackLevel", "SourceDir", "SystemLanguageID",
+    "Time", "UserLanguageID", "UserSID", "VersionMsi", "WindowsBuild",
+];
+
+/// Whether the installer itself defines this name.
+pub(super) fn installer(name: &str) -> bool {
+    INSTALLER.contains(&name)
+}
+
+/// Whether a formatted field of the Registry table names the directory of the
+/// package.
+pub(super) fn reads_source(db: &Streams, pool: &[&str]) -> Option<bool> {
+    let Some(table) = db.get("!Registry") else { return Some(false) };
+    let n = table.len() / 12;
+    for at in 2 * n..5 * n {
+        if pool.get(word(table, 2 * at)?)?.contains("[SourceDir]") {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// References in formatted fields of the Registry table to properties that
+/// nothing defines. Windows Installer replaces them with an empty text.
+pub(super) fn undefined<'a>(
+    db: &Streams,
+    pool: &[&'a str],
+    options: &Options,
+) -> Option<BTreeSet<&'a str>> {
+    let mut defined = BTreeSet::new();
+    let mut take = |name: &str, width: usize, column: usize| {
+        let Some(table) = db.get(name) else { return Some(()) };
+        let n = table.len() / width;
+        for r in 0..n {
+            defined.insert(*pool.get(word(table, 2 * (column * n + r))?)?);
+        }
+        Some(())
+    };
+    take("!Property", 4, 0)?;
+    take("!Directory", 6, 0)?;
+    take("!AppSearch", 4, 0)?;
+    take("!Upgrade", 16, 7)?;
+    if db.get("!CustomAction").is_some_and(|t| !t.is_empty()) {
+        // The source of types 35 and 51 is the name that they set.
+        take("!CustomAction", action_width(db, pool)?, 2)?;
+    }
+    let mut result = BTreeSet::new();
+    let Some(table) = db.get("!Registry") else { return Some(result) };
+    let n = table.len() / 12;
+    for column in 2..5 {
+        for r in 0..n {
+            let text = *pool.get(word(table, 2 * (column * n + r))?)?;
+            for part in text.split('[').skip(1) {
+                let Some((name, _)) = part.split_once(']') else { continue };
+                if super::sequence::identifier(name)
+                    && !defined.contains(name)
+                    && options.get(name).is_none()
+                    && super::folders::canonical(name).is_none()
+                    && !INSTALLER.contains(&name)
+                    && !name.starts_with("Version")
+                {
+                    result.insert(name);
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
+/// Files in formatted fields of the Registry table without a File row. Files
+/// that exist but are not installed are left out, so that they stay an error.
+pub(super) fn missing_files<'a>(db: &Streams, pool: &[&'a str]) -> Option<BTreeSet<&'a str>> {
+    let mut known = BTreeSet::new();
+    if let Some(table) = db.get("!File") {
+        for r in 0..super::media::sequences(db, pool)?.len() {
+            known.insert(*pool.get(word(table, 2 * r)?)?);
+        }
+    }
+    let mut result = BTreeSet::new();
+    let Some(table) = db.get("!Registry") else { return Some(result) };
+    let n = table.len() / 12;
+    for column in 2..5 {
+        for r in 0..n {
+            let text = *pool.get(word(table, 2 * (column * n + r))?)?;
+            for part in text.split('[').skip(1) {
+                let Some((token, _)) = part.split_once(']') else { continue };
+                let Some(id) = token.strip_prefix(['#', '!']) else { continue };
+                if super::sequence::identifier(id) && !known.contains(id) {
+                    result.insert(id);
+                }
+            }
+        }
+    }
+    Some(result)
+}
+
 pub(super) fn fixed<'a>(
     db: &Streams,
     pool: &[&'a str],

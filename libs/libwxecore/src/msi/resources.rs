@@ -257,16 +257,18 @@ pub(super) fn inactive(
     if folders.len() != count * 4 || count > 4096 {
         return None;
     }
-    let mut inactive = BTreeMap::new();
+    // The drive has no access control lists. As on every such volume, the
+    // folder is created without the listed permissions; the worker says so.
+    let mut created = BTreeSet::new();
     for i in 0..count {
         let dir = *pool.get(word(folders, 2 * i)?)?;
-        let owner = *pool.get(word(folders, 2 * (count + i))?)?;
-        *inactive.entry(dir).or_insert(true) &= states.get(owner) == Some(&Some(false));
+        states.get(*pool.get(word(folders, 2 * (count + i))?)?)?;
+        created.insert(dir);
     }
     for i in 0..n {
         let dir = *pool.get(word(rows, 2 * i)?)?;
         if *pool.get(word(rows, 2 * (n + i))?)? != "CreateFolder"
-            || inactive.get(dir) != Some(&true)
+            || !created.contains(dir)
         {
             return None;
         }
@@ -402,7 +404,11 @@ mod tests {
         db.remove("!Wix4SecureObject");
         db.remove("!ServiceInstall");
         db.remove("!ServiceControl");
+        // The folder of an installed component, without its permissions
         states.insert("Other", Some(true));
+        assert!(inactive(&db, &pool, &states).is_some());
+        // A folder that the package does not create
+        db.insert("!CreateFolder".into(), alloc::vec![1, 0, 4, 0]);
         assert!(inactive(&db, &pool, &states).is_none());
     }
 }
