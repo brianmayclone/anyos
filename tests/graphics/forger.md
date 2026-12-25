@@ -251,3 +251,17 @@ and carts: floating, steering, climbing a block, mooring and what is refused.
 lake, stokes a steam engine and drives it round, first from the cab, then seen
 from outside. `forger_train` covers laying, slopes, switches, coupling, coal and
 derailing, `forger_net` a guest who drives and another one who rides along.
+
+## Houses, mines and power lines
+
+`--showcase --home` builds a furnished house, a generator with a line of
+masts and a mine with a chamber, and visits them one after the other.
+`--stop=7` begins in the chamber, where the props are taken away and the roof
+comes down. `--backpack` and `--crafting` open the pages of the supplies.
+
+`forger_home` checks the rules without a window: things of several cells are
+put down and taken away as a whole, ladders fall with their last wall, a
+generator feeds a lamp over masts until its coal is gone, one battery feeds
+64 cells of cable, and grown rock comes down over a dug room that is too wide.
+Rock reaches two blocks from a wall or a prop, earth one. It crumbles for
+about two seconds first, and a prop put up in that time holds it.

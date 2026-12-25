@@ -349,15 +349,31 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         board(s, at);
         return true;
     }
-    let rail = block::item(s.sim.world.get_block(x, y, z)) == block::RAIL;
+    let id = s.sim.world.get_block(x, y, z);
+    if block::item(id) == block::BED {
+        sleep(s, at);
+        return true;
+    }
+    if block::item(id) == block::GENERATOR {
+        return stoke(s, at);
+    }
+    let rail = block::item(id) == block::RAIL;
+    if block::set(id).is_some_and(|s| s.open) {
+        let me = place(s);
+        let stands = |p: V3| crate::sim::whole(&s.sim.world, at).iter().any(|c| crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (c[0], c[1], c[2])));
+        if stands(me) || s.session.others().iter().any(|o| stands(o.pos)) {
+            return true;
+        }
+    }
     if rail && !crate::physics::rail::is_switch(&s.sim.world, at) {
         return false;
     }
-    if !rail && !matches!(s.sim.world.get_block(x, y, z), block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
+    if !rail && block::item(id) != block::DOOR && !matches!(id, block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
     }
     if let Some(sound) = &mut s.sound {
-        sound.near(crate::audio::sounds::SWITCH, 0.6);
+        let recipe = if block::item(id) == block::DOOR { crate::audio::sounds::material(id).touch } else { crate::audio::sounds::SWITCH };
+        sound.near(recipe, 0.6);
     }
     match &mut s.session {
         Session::Guest { client, .. } => client.send(ToServer::Touch(at)),
@@ -366,6 +382,57 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         }
     }
     true
+}
+
+/// Coal from the supplies into a generator.
+fn stoke(s: &mut GameState, at: Cell) -> bool {
+    let [x, y, z] = at;
+    let now = block::fuel(s.sim.world.get_block(x, y, z)).unwrap_or(0);
+    let coal = s.inventory.count(block::COAL_ORE);
+    if now == block::TANK || coal == 0 {
+        say(s, "", t(if coal == 0 { "A generator burns coal. You have none." } else { "The generator is full of coal." }));
+        return true;
+    }
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Touch(at));
+    } else {
+        for _ in 0..s.sim.stoke(at, coal) {
+            s.inventory.spend(block::COAL_ORE);
+        }
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::material(block::COAL_ORE).touch, 0.8);
+    }
+    true
+}
+
+/// Lie down: the place to come back to, and the night passes.
+fn sleep(s: &mut GameState, at: Cell) {
+    if !matches!(s.session, Session::Alone) {
+        say(s, "", t("There is no rest while others are awake."));
+        return;
+    }
+    s.home = Some(at);
+    if !render::dark(render::hour(anyos_std::sys::uptime_ms())) {
+        say(s, "", t("You will come back to this bed. You can sleep in it at night."));
+        return;
+    }
+    render::set_day(s.settings.day_seconds(), 6.6);
+    s.vitals.rest();
+    say(s, "", t("Good morning! You have slept well."));
+}
+
+/// Where the player comes back to life: the own bed, else the first place.
+pub fn home(s: &mut GameState) -> (f32, f32, f32) {
+    if let Some([x, y, z]) = s.home {
+        s.sim.world.ensure_chunks_around(x, z, 2);
+        if block::item(s.sim.world.get_block(x, y, z)) == block::BED {
+            return (x as f32 + 0.5, y as f32 + 0.1, z as f32 + 0.5);
+        }
+        s.home = None;
+    }
+    s.sim.world.load_start();
+    s.sim.world.spawn()
 }
 
 pub fn say(s: &mut GameState, from: &str, text: &str) {
@@ -459,9 +526,10 @@ pub fn dig(s: &mut GameState, at: Cell) {
     match &mut s.session {
         Session::Guest { client, .. } => {
             // Shown at once, the server tells the rest.
-            let [x, y, z] = at;
             client.send(ToServer::Break(at));
-            s.sim.world.set_block(x, y, z, block::AIR);
+            for [x, y, z] in crate::sim::whole(&s.sim.world, at) {
+                s.sim.world.set_block(x, y, z, block::AIR);
+            }
         }
         _ => s.sim.dig(at, by),
     }
@@ -483,18 +551,19 @@ pub fn put(s: &mut GameState, at: Cell) {
         }
         return;
     }
-    let taken = |p: V3| {
-        crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (x, y, z))
-    };
     let by = place(s);
-    let loose = block::is_slim(id) && !s.sim.world.is_solid(x, y - 1, z);
-    if loose || !s.sim.world.can_place(x, y, z) || !block::is_slim(id) && taken(by) || s.session.others().iter().any(|o| taken(o.pos)) {
+    let Some(cells) = crate::sim::pieces(&s.sim.world, id, at, by) else { return };
+    let fills = cells.iter().any(|(_, id)| block::is_solid(*id));
+    let within = |p: V3| {
+        cells.iter().any(|(c, _)| crate::survival::overlaps_player((p[0], p[1], p[2]), player::PLAYER_WIDTH, player::PLAYER_HEIGHT, (c[0], c[1], c[2])))
+    };
+    if fills && within(by) || s.session.others().iter().any(|o| within(o.pos)) {
         return;
     }
     match &mut s.session {
         Session::Guest { client, .. } => {
             client.send(ToServer::Place(at, id));
-            s.sim.world.set_block(x, y, z, crate::sim::placed(id, at, by));
+            cells.into_iter().for_each(|([x, y, z], id)| s.sim.world.set_block(x, y, z, id));
         }
         _ => {
             if !s.sim.put(at, id, by) {

@@ -277,6 +277,8 @@ impl Client {
         sim.bodies.step_chips(&sim.world, dt);
         sim.bodies.bursts.clear();
         sim.world.sparks.clear();
+        sim.world.loosened.clear();
+        sim.world.undermined.clear();
         sim.weather.step(dt, true);
         self.beat -= dt;
         if self.begun && self.beat <= 0.0 {

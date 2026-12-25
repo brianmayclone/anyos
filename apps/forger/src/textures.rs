@@ -35,7 +35,9 @@ fn simple_hash(px: usize, py: usize, id: u8) -> i8 {
 }
 
 // Alternate faces are atlas tiles only, never persisted as world block IDs.
-const GRASS_BANK: u8 = block::BLOCK_COUNT as u8;
+// They count from here and follow the painted materials in the atlas.
+const EXTRA: u8 = 232;
+const GRASS_BANK: u8 = EXTRA;
 const CUT_LOG: u8 = GRASS_BANK + 1;
 const CANOPY: u8 = CUT_LOG + 1;
 const NEEDLE_TOP: u8 = CANOPY + 1;
@@ -57,7 +59,29 @@ const SHIRT_END: u8 = SHIRT + 4;
 pub const COPPER_LIVE: u8 = SHIRT + 5;
 const LAMP_LIT: u8 = COPPER_LIVE + 1;
 const BENCH_TOP: u8 = LAMP_LIT + 1;
-const TILE_COUNT: usize = BENCH_TOP as usize + 1;
+const TILE_COUNT: usize = (BENCH_TOP - EXTRA + block::PAINTED) as usize + 1;
+
+/// Place of a tile in the atlas. Furniture borrows the look of others.
+pub fn slot(id: u8) -> usize {
+    match id {
+        EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
+        ..block::PAINTED => id as usize,
+        _ => slot(match block::item(id) {
+            block::PICKAXE => METAL,
+            block::BED => RED,
+            block::GENERATOR => block::HOPPER,
+            block::POLE => block::WOOD_LOG,
+            block::LADDER..=block::SHELF => block::WOOD_PLANKS,
+            known if known < block::PAINTED => known,
+            _ => DARK,
+        }),
+    }
+}
+
+fn tile_at(slot: usize) -> u8 {
+    let n = slot as u8;
+    if n < block::PAINTED { n } else { n - block::PAINTED + EXTRA }
+}
 
 /// Signs on the gates, five by seven dots a letter.
 const SIGNS: [&[[u8; 7]]; 4] = [
@@ -179,8 +203,8 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
 }
 
 pub fn block_uv(id: u8) -> (f32, f32, f32, f32) {
-    let col = (id as usize) % ATLAS_COLS;
-    let row = (id as usize) / ATLAS_COLS;
+    let col = slot(id) % ATLAS_COLS;
+    let row = slot(id) / ATLAS_COLS;
     let u0 = col as f32 / ATLAS_COLS as f32;
     let v0 = row as f32 / ATLAS_ROWS as f32;
     let u1 = (col + 1) as f32 / ATLAS_COLS as f32;
@@ -217,9 +241,10 @@ type Color = (u8, u8, u8, u8);
 /// Return albedo and a separate relief value. The darkest parts of bark
 /// and soil often sit in recesses, whereas pigment and flecks add no height.
 fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
-    let grain = simple_hash(x, y, id) as i16;
-    let patch = field(x, y, 16, 16, id);
-    let clump = field(x, y, 4, 4, id + 31);
+    let own = slot(id) as u8;
+    let grain = simple_hash(x, y, own) as i16;
+    let patch = field(x, y, 16, 16, own);
+    let clump = field(x, y, 4, 4, own + 31);
     match id {
         block::GRASS | GRASS_BANK => {
             let fray = 14 + field(x, 0, 8, 1, 23) / 3 + field(x, 0, 2, 1, 33) / 4;
@@ -532,7 +557,7 @@ pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
 /// All tiles in the large size, one after the other: place, colours, slopes.
 pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
     let step = FINE + FINE / 4;
-    (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(id as u8, FINE, softness(id as u8))))
+    (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
 }
 
 /// How much broad patches of light and dark show on a material.
@@ -553,7 +578,7 @@ pub fn generate_atlas() -> Atlas {
     let mut tile = alloc::vec![((0,0,0,0),0); TEX_SIZE*TEX_SIZE];
     for id in 0..TILE_COUNT {
         let base = id / ATLAS_COLS * TEX_SIZE * ATLAS_W + id % ATLAS_COLS * TEX_SIZE;
-        let id = id as u8;
+        let id = tile_at(id);
         match fine::reduced(id) {
             Some(picture) => tile = picture,
             None => tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE)),
@@ -617,7 +642,7 @@ pub fn seasonal(color: &[u8], tones: &[[f32; 4]; 2], snow: f32) -> Vec<u8> {
         (CANOPY, &tones[1], true),
         (NEEDLE_TOP, &[0.0; 4], true),
     ] {
-        let base = id as usize / ATLAS_COLS * TEX_SIZE * ATLAS_W + id as usize % ATLAS_COLS * TEX_SIZE;
+        let base = slot(id) / ATLAS_COLS * TEX_SIZE * ATLAS_W + slot(id) % ATLAS_COLS * TEX_SIZE;
         for y in 0..TEX_SIZE {
             for x in 0..TEX_SIZE {
                 let i = (base + y * ATLAS_W + x) * 4;

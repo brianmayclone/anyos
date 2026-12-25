@@ -73,6 +73,12 @@ impl Vitals {
         self.health <= 0.0 || y < -16.0
     }
 
+    /// A night in a bed.
+    pub fn rest(&mut self) {
+        self.health = 100.0;
+        self.recovering = 0.0;
+    }
+
     pub fn rescue(&mut self) {
         let rescues = self.rescues.saturating_add(1);
         *self = Self::new(true);

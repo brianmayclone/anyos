@@ -76,6 +76,10 @@ pub struct GameState {
     pub fps_log: bool,
     pub fps_frame_count: u32,
     pub fps_last_ms: u32,
+    /// The bed to wake up in.
+    pub home: Option<[i32; 3]>,
+    /// The backpack shows the recipes.
+    pub crafting: bool,
     /// The own vehicle is seen from outside.
     pub outside: bool,
     pub fps_display: u32,
@@ -140,6 +144,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         weather.restore(&mut s.sim.weather);
     }
     s.sim.rails.trains = snapshot.trains;
+    s.home = snapshot.home;
     s.absent = snapshot.guests;
     if let Some(old) = snapshot.helper {
         let helper = s.sim.life.add(crate::life::Species::Helper, old.pos);
@@ -242,6 +247,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         inventory_selected_slot: s.inventory.selected_slot(),
         modifications: s.sim.moored(),
         trains: s.sim.rails.trains.clone(),
+        home: s.home,
         guests: match &s.session {
             Session::Host { server, .. } => crate::net::alone::everybody(server),
             _ => s.absent.clone(),

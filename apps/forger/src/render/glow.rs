@@ -90,7 +90,7 @@ impl Flood {
         let Some(i) = index(c) else { return false };
         if self.state[i] == UNKNOWN {
             let id = world.get_block(c[0] + self.from[0], c[1] + self.from[1], c[2] + self.from[2]);
-            self.state[i] = if block::is_transparent(id) { OPEN } else { SOLID };
+            self.state[i] = if block::is_transparent(id) && (block::item(id) != block::DOOR || block::set(id).is_some_and(|s| s.open)) { OPEN } else { SOLID };
         }
         self.state[i] == OPEN
     }

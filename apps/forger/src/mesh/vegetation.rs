@@ -36,7 +36,7 @@ pub(super) struct Plants {
 impl Plants {
     pub fn new(world: &World, cx: i32, cz: i32) -> Self {
         let corner = [cx * 16 - 1, cz * 16 - 1];
-        let shuts = |id| block::is_solid(id) && !block::is_leaves(id) && id != block::GLASS;
+        let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && id != block::GLASS;
         let roofs = (0..18 * 18)
             .map(|i| {
                 let (x, z) = (corner[0] + i % 18, corner[1] + i / 18);
@@ -52,7 +52,7 @@ impl Plants {
         let column = (z + nz - self.corner[1]) * 18 + x + nx - self.corner[0];
         cell.roofed = self.roofs.get(column as usize).is_some_and(|&top| y + ny < top);
         match cell.block_id {
-            id if block::is_slim(id) && id != block::TORCH => {
+            id if block::is_shaped(id) && id != block::TORCH => {
                 if face == 0 {
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
                 }

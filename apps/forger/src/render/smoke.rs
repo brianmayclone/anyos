@@ -52,7 +52,7 @@ impl Smoke {
     }
 
     /// Let the engines breathe. `eye` is where somebody looks from.
-    pub fn step(&mut self, seen: &[Seen], eye: V3, wind: f32, now: u32) {
+    pub fn step(&mut self, seen: &[Seen], fires: &[V3], eye: V3, wind: f32, now: u32) {
         let dt = (now.wrapping_sub(self.then) as f32 * 0.001).min(0.1);
         self.then = now;
         for p in &mut self.puffs {
@@ -62,6 +62,11 @@ impl Smoke {
             p.pos = add(p.pos, scale(p.vel, dt));
         }
         self.puffs.retain(|p| p.age < p.life);
+        for &chimney in fires.iter().filter(|c| length(sub(**c, eye)) < 80.0) {
+            if self.random.unit() < dt * 5.0 {
+                self.puff(chimney, [0.0, 1.5, 0.0], 2.6, 0.06, 0.3, 0.42, 0.4);
+            }
+        }
         let before = core::mem::take(&mut self.beats);
         for s in seen.iter().filter(|s| s.kind == LOCO && length(sub(s.pos, eye)) < 120.0) {
             let mut way = before.iter().find(|b| b.0 == s.id).map_or(0.0, |b| b.1);

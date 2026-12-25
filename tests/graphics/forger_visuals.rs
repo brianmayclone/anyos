@@ -106,7 +106,7 @@ fn atlas_faces_are_populated_and_inset() {
             for (u, v) in [(left, top), (right, bottom)] {
                 let x = (u * ATLAS_W as f32) as usize;
                 let y = (v * ATLAS_H as f32) as usize;
-                assert_eq!((y / TEX_SIZE) * ATLAS_COLS + x / TEX_SIZE, tile as usize);
+                assert_eq!((y / TEX_SIZE) * ATLAS_COLS + x / TEX_SIZE, slot(tile));
                 assert_ne!(atlas[(y * ATLAS_W + x) * 4 + 3], 0);
             }
         }

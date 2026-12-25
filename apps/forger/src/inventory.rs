@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 37] = [
+pub const MATERIALS: [u8; 46] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -39,6 +39,15 @@ pub const MATERIALS: [u8; 37] = [
     block::LOCO,
     block::COACH,
     block::HOPPER,
+    block::PICKAXE,
+    block::LADDER,
+    block::DOOR,
+    block::BED,
+    block::TABLE,
+    block::CHAIR,
+    block::SHELF,
+    block::GENERATOR,
+    block::POLE,
 ];
 
 pub struct Recipe {
@@ -57,7 +66,7 @@ const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) ->
     Recipe { needs, product, yield_count, bench: true }
 }
 
-pub const RECIPES: [Recipe; 22] = [
+pub const RECIPES: [Recipe; 31] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -80,6 +89,15 @@ pub const RECIPES: [Recipe; 22] = [
     at_bench(&[(block::IRON_ORE, 8), (block::WHEEL, 6), (block::GLASS, 1)], block::LOCO, 1),
     at_bench(&[(block::WOOD_PLANKS, 8), (block::WHEEL, 4), (block::GLASS, 2)], block::COACH, 1),
     at_bench(&[(block::IRON_ORE, 3), (block::WHEEL, 4)], block::HOPPER, 1),
+    at_bench(&[(block::IRON_ORE, 3), (block::WOOD_PLANKS, 2)], block::PICKAXE, 1),
+    by_hand(&[(block::WOOD_PLANKS, 2)], block::LADDER, 4),
+    at_bench(&[(block::WOOD_PLANKS, 5)], block::DOOR, 1),
+    at_bench(&[(block::WOOD_PLANKS, 4), (block::LEAVES, 6)], block::BED, 1),
+    by_hand(&[(block::WOOD_PLANKS, 3)], block::TABLE, 1),
+    by_hand(&[(block::WOOD_PLANKS, 2)], block::CHAIR, 1),
+    by_hand(&[(block::WOOD_PLANKS, 4)], block::SHELF, 1),
+    at_bench(&[(block::IRON_ORE, 6), (block::CABLE, 4), (block::WHEEL, 1)], block::GENERATOR, 1),
+    at_bench(&[(block::WOOD_LOG, 2), (block::CABLE, 6)], block::POLE, 2),
 ];
 
 /// Whether a workbench stands in reach of somebody at `pos`.
@@ -101,6 +119,11 @@ impl Inventory {
             hotbar: [block::AIR; HOTBAR_SLOTS],
             selected_slot: 0,
         }
+    }
+
+    /// A pickaxe in the supplies is always at hand.
+    pub fn tool(&self) -> block::ToolKind {
+        if self.count(block::PICKAXE) > 0 { block::ToolKind::Pick } else { block::ToolKind::Hand }
     }
 
     pub fn count(&self, id: u8) -> u16 {

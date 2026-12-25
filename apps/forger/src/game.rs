@@ -143,6 +143,7 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 }
 
 fn simulate(s: &mut crate::state::GameState) {
+    s.sim.world.swing(STEP);
     crate::session::ride(s);
     let rides = s.player.seat.is_some();
     let (x, y, z) = s.player.position();
@@ -152,7 +153,9 @@ fn simulate(s: &mut crate::state::GameState) {
         .get_block(player::floor(x), player::floor(y + 0.3), player::floor(z))
         == block::WATER
         && !rides;
-    s.player.update(STEP, wet);
+    let ladder = |y: f32| block::item(s.sim.world.get_block(player::floor(x), player::floor(y), player::floor(z))) == block::LADDER;
+    let climbs = !rides && !wet && (ladder(y + 0.1) || ladder(y + 1.0));
+    s.player.update(STEP, wet, climbs);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
         .sim
@@ -162,11 +165,11 @@ fn simulate(s: &mut crate::state::GameState) {
     if s.vitals.step(
         y - player::EYE_HEIGHT,
         rides || libphysics_client::is_on_ground(s.player.body_id),
-        wet,
+        wet || climbs,
         submerged,
     ) {
         s.sim.world.load_start();
-        let (x, y, z) = s.sim.world.spawn();
+        let (x, y, z) = crate::session::home(s);
         libphysics_client::physics_init(crate::state::world_query);
         s.player = player::Player::new(x, y, z);
         sync_selected_block(&s.inventory, &mut s.player);
@@ -255,7 +258,8 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     }
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, now);
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
-    s.renderer.smoke.step(&s.sim.rails.seen, [x, y, z], wind, now);
+    let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
+    s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
 }
 
 fn run_ingame_tick(s: &mut crate::state::GameState) {
@@ -383,6 +387,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
+            s.crafting,
             s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks),
         );
     } else {
@@ -414,7 +419,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
         s.mining_progress = 0.0;
     }
 
-    let Some(break_time) = block::break_time_seconds(target.block_id, block::ToolKind::Hand) else {
+    let Some(break_time) = block::break_time_seconds(target.block_id, s.inventory.tool()) else {
         reset_mining(s);
         return;
     };

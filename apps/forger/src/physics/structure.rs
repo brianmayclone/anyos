@@ -17,8 +17,8 @@ pub type Group = Vec<(Cell, u8)>;
 
 /// Blocks a material reaches sideways from its support.
 fn strength(id: u8) -> u8 {
-    match id {
-        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL => 8,
+    match block::item(id) {
+        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TABLE | block::SHELF | block::DOOR => 8,
         block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
         block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::COAL_ORE => 7,
         block::GLASS => 3,

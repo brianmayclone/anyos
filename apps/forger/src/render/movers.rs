@@ -31,6 +31,9 @@ pub struct Movers {
     pub eye: V3,
     /// Meshes of falling trees in their old place, by number of the body.
     trees: BTreeMap<u32, Vec<f32>>,
+    /// Shapes of furniture: by cell while it falls, by material as a thing.
+    pieces: BTreeMap<u8, Vec<f32>>,
+    things: BTreeMap<u8, Vec<f32>>,
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
@@ -66,6 +69,33 @@ impl Movers {
         }
     }
 
+    /// A shape around its middle, turned and in another size.
+    fn shape(&mut self, mesh: &[f32], pos: V3, turn: &Turn, size: f32) {
+        for v in mesh.chunks_exact(FLOATS_PER_VERTEX) {
+            let p = add(pos, turn.apply(scale([v[0], v[1], v[2]], size)));
+            let n = turn.apply([v[6], v[7], v[8]]);
+            self.vertices.extend_from_slice(&[p[0], p[1], p[2], v[3], v[4], v[5], n[0], n[1], n[2], v[9]]);
+        }
+    }
+
+    /// A piece of furniture that lies around.
+    fn thing(&mut self, id: u8, pos: V3, turn: &Turn, half: f32) {
+        let mesh = self.things.remove(&id).unwrap_or_else(|| {
+            let mut mesh = mesh::furniture::shown(id);
+            let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for v in mesh.chunks_exact(FLOATS_PER_VERTEX) {
+                (0..3).for_each(|k| (low[k], high[k]) = (low[k].min(v[k]), high[k].max(v[k])));
+            }
+            let most = (0..3).map(|k| high[k] - low[k]).fold(0.1, f32::max);
+            for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
+                (0..3).for_each(|k| v[k] = (v[k] - (low[k] + high[k]) * 0.5) * 2.6 / most);
+            }
+            mesh
+        });
+        self.shape(&mesh, pos, turn, half);
+        self.things.insert(id, mesh);
+    }
+
     pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], cars: &[Seen], now: u32) {
         self.vertices.clear();
         for c in creatures {
@@ -95,6 +125,9 @@ impl Movers {
                 None => self.blocks(body),
             }
         }
+        for &(cell, id, since) in &world.swinging {
+            mesh::furniture::swinging(&mut self.vertices, world, cell, id, since / World::SWING);
+        }
         for c in &bodies.cubes {
             let (pos, part) = match c.kind {
                 Kind::Loose => (c.pos, 1.0),
@@ -105,6 +138,10 @@ impl Movers {
                     (add(c.pos, [0.0, 0.07 + wave * 0.04, 0.0]), 1.0)
                 }
             };
+            if c.kind == Kind::Item && c.id >= block::PICKAXE {
+                self.thing(c.id, pos, &c.turn, c.half);
+                continue;
+            }
             // Chips shrink away at the end.
             let left = if c.kind == Kind::Chip { (0.9 + c.half * 9.0 - c.age).min(0.3) / 0.3 } else { 1.0 };
             self.cuboid(pos, &c.turn, [c.half * left.max(0.0); 3], c.id, part, 0x3F);
@@ -114,6 +151,16 @@ impl Movers {
     fn blocks(&mut self, body: &Body) {
         let own: alloc::collections::BTreeSet<_> = body.parts.iter().filter(|(_, id)| !block::is_transparent(*id)).map(|(c, _)| *c).collect();
         for &(c, id) in &body.parts {
+            if block::is_furniture(id) {
+                let mesh = self.pieces.remove(&id).unwrap_or_else(|| {
+                    let mut mesh = mesh::furniture::single(id);
+                    mesh.chunks_exact_mut(FLOATS_PER_VERTEX).for_each(|v| (0..3).for_each(|k| v[k] -= 0.5));
+                    mesh
+                });
+                self.shape(&mesh, body.place(c), &body.turn, 1.0);
+                self.pieces.insert(id, mesh);
+                continue;
+            }
             let mut sides = 0;
             for (i, (n, ..)) in SIDES.iter().enumerate() {
                 let next = [c[0] + n[0] as i32, c[1] + n[1] as i32, c[2] + n[2] as i32];

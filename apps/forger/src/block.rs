@@ -46,8 +46,23 @@ pub const LOCO: u8 = 37;
 pub const COACH: u8 = 38;
 pub const HOPPER: u8 = 39;
 
+/// Helps to break stone, from the supplies.
+pub const PICKAXE: u8 = 40;
+pub const LADDER: u8 = 41;
+pub const DOOR: u8 = 42;
+pub const BED: u8 = 43;
+pub const TABLE: u8 = 44;
+pub const CHAIR: u8 = 45;
+pub const SHELF: u8 = 46;
+/// Burns coal and feeds long lines.
+pub const GENERATOR: u8 = 47;
+/// The head of a mast. Masts in reach of each other hold a line.
+pub const POLE: u8 = 48;
+
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 40;
+pub const BLOCK_COUNT: usize = 49;
+/// The first ones have a tile of their own in the atlas.
+pub const PAINTED: u8 = 40;
 
 pub const CABLE_ON: u8 = 64;
 pub const SWITCH_ON: u8 = 65;
@@ -62,6 +77,84 @@ pub const RAIL_SHAPES: u8 = 10;
 const GATES: u8 = 128;
 const GATES_END: u8 = GATES + 32;
 
+/// Doors: half, direction and whether they are open.
+const DOORS: u8 = 160;
+/// Beds: half and direction. Then others that only have a direction.
+const BEDS: u8 = 176;
+const LADDERS: u8 = 184;
+const CHAIRS: u8 = 188;
+const SHELVES: u8 = 192;
+/// Under power: the head of a mast, and its shaft without and with it.
+pub const POLE_ON: u8 = 196;
+pub const SHAFT: u8 = 197;
+pub const SHAFT_ON: u8 = 198;
+/// A generator with one to eight pieces of coal.
+const FUEL: u8 = 200;
+pub const TANK: u8 = 8;
+
+/// A piece of furniture as a cell knows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Set {
+    pub item: u8,
+    pub direction: u8,
+    /// The upper half of a door, the head of a bed.
+    pub second: bool,
+    pub open: bool,
+}
+
+pub fn set(id: u8) -> Option<Set> {
+    let of = |item, n: u8, second, open| Some(Set { item, direction: n & 3, second, open });
+    match id {
+        DOORS..BEDS => of(DOOR, (id - DOORS) >> 1, id - DOORS >= 8, id & 1 == 1),
+        BEDS..LADDERS => of(BED, id - BEDS, id - BEDS >= 4, false),
+        LADDERS..CHAIRS => of(LADDER, id - LADDERS, false, false),
+        CHAIRS..SHELVES => of(CHAIR, id - CHAIRS, false, false),
+        SHELVES..POLE_ON => of(SHELF, id - SHELVES, false, false),
+        _ => None,
+    }
+}
+
+pub fn set_cell(set: Set) -> u8 {
+    let (d, second) = (set.direction & 3, set.second as u8);
+    match set.item {
+        DOOR => DOORS + second * 8 + d * 2 + set.open as u8,
+        BED => BEDS + second * 4 + d,
+        LADDER => LADDERS + d,
+        CHAIR => CHAIRS + d,
+        SHELF => SHELVES + d,
+        item => item,
+    }
+}
+
+/// Pieces of coal in a generator.
+pub fn fuel(id: u8) -> Option<u8> {
+    if id == GENERATOR { Some(0) } else { id.checked_sub(FUEL).filter(|n| (1..=TANK).contains(n)) }
+}
+
+pub fn fueled(pieces: u8) -> u8 {
+    if pieces == 0 { GENERATOR } else { FUEL + pieces.min(TANK) }
+}
+
+pub fn is_pole(id: u8) -> bool {
+    matches!(id, POLE | POLE_ON)
+}
+
+/// Whether something is left of a cell that is broken. Things of several
+/// cells count once.
+pub fn yields(id: u8) -> bool {
+    !matches!(id, SHAFT | SHAFT_ON) && !set(id).is_some_and(|s| s.second)
+}
+
+/// Things with a shape of their own that stand in a room.
+pub fn is_furniture(id: u8) -> bool {
+    matches!(item(id), LADDER..=POLE)
+}
+
+/// Not a full cube.
+pub fn is_shaped(id: u8) -> bool {
+    is_slim(id) || is_furniture(id)
+}
+
 /// A gate in the world: which one, where it looks and whether it is on.
 pub fn gate_cell(kind: u8, direction: u8, on: bool) -> u8 {
     GATES + (kind - GATE_AND) * 8 + (direction & 3) * 2 + on as u8
@@ -72,8 +165,11 @@ pub fn gate(id: u8) -> Option<(u8, u8, bool)> {
     Some((GATE_AND + n / 8, n / 2 % 4, n % 2 == 1))
 }
 
-/// A cell after a turn to the right by quarters. Only gates have a direction.
+/// A cell after a turn to the right by quarters.
 pub fn turned(id: u8, quarters: u8) -> u8 {
+    if let Some(s) = set(id) {
+        return set_cell(Set { direction: s.direction + quarters, ..s });
+    }
     gate(id).map_or(id, |(kind, direction, on)| gate_cell(kind, direction + quarters, on))
 }
 
@@ -97,6 +193,9 @@ pub fn item(id: u8) -> u8 {
         SWITCH_ON | SWITCH_LIVE => SWITCH,
         LAMP_ON => LAMP,
         CHARGE_LIT => CHARGE,
+        POLE_ON | SHAFT | SHAFT_ON => POLE,
+        id if set(id).is_some() => set(id).map_or(id, |s| s.item),
+        id if fuel(id).is_some() => GENERATOR,
         id if rail(id).is_some() => RAIL,
         _ => gate(id).map_or(id, |(kind, ..)| kind),
     }
@@ -104,7 +203,10 @@ pub fn item(id: u8) -> u8 {
 
 /// Whether a cell can hold this.
 pub fn known(id: u8) -> bool {
-    (id as usize) < BLOCK_COUNT || rail(id).is_some() || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END)
+    (id as usize) < BLOCK_COUNT && id != PICKAXE
+        || rail(id).is_some()
+        || fuel(id).is_some()
+        || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END | DOORS..=SHAFT_ON)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -118,12 +220,13 @@ pub fn is_leaves(id: u8) -> bool {
 
 /// Parts of a circuit.
 pub fn is_electric(id: u8) -> bool {
-    matches!(item(id), CHARGE..=GATE_NOT)
+    matches!(item(id), CHARGE..=GATE_NOT | GENERATOR | POLE)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
     Hand,
+    Pick,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -180,14 +283,27 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Steam engine",
     "Carriage",
     "Goods wagon",
+    "Pickaxe",
+    "Ladder",
+    "Door",
+    "Bed",
+    "Table",
+    "Chair",
+    "Shelf",
+    "Generator",
+    "Power pole",
 ];
 
 pub fn is_solid(id: u8) -> bool {
-    !matches!(id, AIR | WATER) && !is_slim(id)
+    match item(id) {
+        AIR | WATER | LADDER | BED | CHAIR => false,
+        DOOR => !set(id).is_some_and(|s| s.open),
+        _ => !is_slim(id),
+    }
 }
 
 pub fn is_transparent(id: u8) -> bool {
-    matches!(id, AIR | WATER | GLASS | LEAVES | NEEDLES) || is_slim(id)
+    matches!(id, AIR | WATER | GLASS | LEAVES | NEEDLES) || is_shaped(id)
 }
 
 pub fn is_light_source(id: u8) -> bool {
@@ -221,8 +337,8 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | POLE => MaterialKind::Wood,
+        LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -234,10 +350,12 @@ pub fn break_time_seconds(id: u8, tool: ToolKind) -> Option<f32> {
         return None;
     }
     let time = match (material_kind(id), tool) {
-        (MaterialKind::Fragile, ToolKind::Hand) => 0.18,
-        (MaterialKind::Plant, ToolKind::Hand) => 0.25,
+        (MaterialKind::Stone | MaterialKind::Metal, ToolKind::Pick) => 0.5,
+        (MaterialKind::Dirt, ToolKind::Pick) => 0.4,
+        (MaterialKind::Fragile, _) => 0.18,
+        (MaterialKind::Plant, _) => 0.25,
         (MaterialKind::Dirt, ToolKind::Hand) => 0.55,
-        (MaterialKind::Wood, ToolKind::Hand) => 0.95,
+        (MaterialKind::Wood, _) => 0.95,
         (MaterialKind::Stone, ToolKind::Hand) => 1.55,
         (MaterialKind::Metal, ToolKind::Hand) => 1.95,
         (MaterialKind::Utility, _) | (MaterialKind::Liquid, _) | (MaterialKind::Unbreakable, _) => {
@@ -278,7 +396,10 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         RAIL => (0.42, 0.38, 0.35),
         LOCO => (0.12, 0.27, 0.20),
         COACH => (0.46, 0.13, 0.12),
-        HOPPER => (0.30, 0.32, 0.35),
+        HOPPER | GENERATOR | PICKAXE => (0.30, 0.32, 0.35),
+        LADDER | DOOR | TABLE | CHAIR | SHELF => (0.72, 0.56, 0.35),
+        BED => (0.72, 0.24, 0.22),
+        POLE => (0.40, 0.28, 0.15),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

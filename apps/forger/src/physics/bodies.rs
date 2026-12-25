@@ -113,8 +113,9 @@ impl Bodies {
 
     /// Let a thing jump out of a broken block.
     pub fn drop_item(&mut self, id: u8, pos: V3) {
+        let whole = block::yields(id);
         let id = block::item(id);
-        if !block::is_collectible(id) {
+        if !whole || !block::is_collectible(id) {
             return;
         }
         if self.count(Kind::Item) >= ITEMS {
@@ -186,6 +187,20 @@ impl Bodies {
                 age: 0.0,
                 craft: None,
             });
+        }
+    }
+
+    /// Rock of the land comes down, block by block.
+    pub fn cave_in(&mut self, world: &mut World, flow: &mut Flow, cells: &[Cell]) {
+        for &[x, y, z] in cells {
+            let id = world.get_block(x, y, z);
+            world.set_block(x, y, z, block::AIR);
+            flow.wake([x, y, z]);
+            self.next += 1;
+            let pivot = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
+            // Not all at once.
+            let speed = self.random.unit() * 1.2;
+            self.bodies.push(Body { parts: alloc::vec![([x, y, z], id)], id: self.next, pivot, moved: [0.0; 3], turn: Turn::NONE, tips: None, speed, age: 0.0, craft: None });
         }
     }
 

@@ -250,7 +250,7 @@ impl Server {
             }
             ToServer::Break(c) => {
                 let id = sim.world.get_block(c[0], c[1], c[2]);
-                let time = block::break_time_seconds(id, block::ToolKind::Hand);
+                let time = block::break_time_seconds(id, guest.inventory.tool());
                 match time.filter(|t| near(c) && guest.dig >= t * 0.75) {
                     Some(time) => {
                         guest.dig -= time * 0.75;
@@ -271,6 +271,7 @@ impl Server {
                 let taken = self.guests.iter().any(|g| {
                     g.name.is_some() && survival::overlaps_player((g.pos[0], g.pos[1], g.pos[2]), 0.6, HEIGHT, (c[0], c[1], c[2]))
                 });
+                let cells = crate::sim::pieces(&sim.world, id, c, from);
                 let guest = &mut self.guests[at];
                 if near(c) && holds && has && !taken && sim.put(c, id, from) {
                     guest.inventory.spend(id);
@@ -278,8 +279,9 @@ impl Server {
                     if block::is_vehicle(id) {
                         guest.out.extend(ToGuest::Cannot(Refusal::NoRails).encode());
                     }
-                    let real = sim.world.get_block(c[0], c[1], c[2]);
-                    guest.out.extend(ToGuest::Edits(alloc::vec![(c, real)]).encode());
+                    let cells = cells.map_or(alloc::vec![c], |all| all.into_iter().map(|(c, _)| c).collect());
+                    let real = cells.into_iter().map(|c| (c, sim.world.get_block(c[0], c[1], c[2]))).collect();
+                    guest.out.extend(ToGuest::Edits(real).encode());
                     guest.supplies = None;
                 }
             }
@@ -312,6 +314,10 @@ impl Server {
             }
             ToServer::Touch(c) => {
                 if near(c) {
+                    let coal = sim.stoke(c, guest.inventory.count(block::COAL_ORE));
+                    (0..coal).for_each(|_| {
+                        guest.inventory.spend(block::COAL_ORE);
+                    });
                     sim.touch(c);
                 }
             }

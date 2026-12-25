@@ -14,7 +14,7 @@ pub struct Icons {
 
 /// Colour of a face at `u`, `v` from 0 to 1.
 fn texel(atlas: &[u8], id: u8, face: Face, u: f32, v: f32) -> [f32; 3] {
-    let tile = textures::face_block_id(id, face) as usize;
+    let tile = textures::slot(textures::face_block_id(id, face));
     let side = textures::TEX_SIZE;
     let at = |t: f32| ((t * side as f32) as usize).min(side - 1);
     let per_row = textures::ATLAS_W / side;
@@ -98,10 +98,82 @@ fn sample(atlas: &[u8], id: u8, x: f32, y: f32) -> Option<[f32; 3]> {
     }
 }
 
+/// A picture of a thing made of triangles, seen from above its corner.
+fn model(atlas: &[u8], points: &[f32]) -> [u32; SIZE * SIZE] {
+    const FINE: usize = SIZE * 3;
+    let flat = |v: &[f32]| [(v[0] - v[2]) * 0.866, (v[0] + v[2]) * 0.42 - v[1], v[0] + v[2] + v[1] * 0.84];
+    let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for v in points.chunks_exact(10) {
+        let p = flat(v);
+        for k in 0..2 {
+            low[k] = low[k].min(p[k]);
+            high[k] = high[k].max(p[k]);
+        }
+    }
+    let unit = (FINE as f32 - 9.0) / (high[0] - low[0]).max(high[1] - low[1]).max(0.1);
+    let mut canvas = alloc::vec![(f32::MIN, [0.0f32; 3]); FINE * FINE];
+    for t in points.chunks_exact(30) {
+        let p = [0, 1, 2].map(|i| {
+            let v = flat(&t[i * 10..]);
+            let place = |k: usize| (v[k] - (low[k] + high[k]) * 0.5) * unit + FINE as f32 * 0.5;
+            [place(0), place(1), v[2]]
+        });
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if area.abs() < 0.01 {
+            continue;
+        }
+        let light = if t[7] > 0.5 { 1.15 } else if t[8].abs() > t[6].abs() { 0.95 } else { 0.68 };
+        let range = |k: usize| {
+            let v = [p[0][k], p[1][k], p[2][k]];
+            let (a, b) = (v.iter().fold(f32::MAX, |a, b| a.min(*b)), v.iter().fold(0.0f32, |a, b| a.max(*b)));
+            a.max(0.0) as usize..(b as usize + 1).min(FINE)
+        };
+        for y in range(1) {
+            for x in range(0) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let part = |a: usize, b: usize| ((p[a][0] - px) * (p[b][1] - py) - (p[b][0] - px) * (p[a][1] - py)) / area;
+                let w = [part(1, 2), part(2, 0), part(0, 1)];
+                if w.iter().any(|w| *w < 0.0) {
+                    continue;
+                }
+                let mix = |f: [f32; 3]| f[0] * w[0] + f[1] * w[1] + f[2] * w[2];
+                let depth = mix([p[0][2], p[1][2], p[2][2]]);
+                let dot = &mut canvas[y * FINE + x];
+                if depth <= dot.0 {
+                    continue;
+                }
+                let u = (mix([t[3], t[13], t[23]]).abs() * textures::ATLAS_W as f32) as usize;
+                let v = (mix([t[4], t[14], t[24]]) * textures::ATLAS_H as f32) as usize;
+                let i = (v.min(textures::ATLAS_H - 1) * textures::ATLAS_W + u.min(textures::ATLAS_W - 1)) * 4;
+                *dot = (depth, [0, 1, 2].map(|k| atlas[i + k] as f32 * light));
+            }
+        }
+    }
+    core::array::from_fn(|i| {
+        let (x, y) = (i % SIZE * 3, i / SIZE * 3);
+        let (mut sum, mut n) = ([0.0f32; 3], 0);
+        for k in 0..9 {
+            let (depth, c) = canvas[(y + k / 3) * FINE + x + k % 3];
+            if depth > f32::MIN {
+                n += 1;
+                (0..3).for_each(|k| sum[k] += c[k]);
+            }
+        }
+        if n == 0 {
+            return 0;
+        }
+        let c = sum.map(|v| (v / n as f32).min(255.0) as u32);
+        (n * 255 / 9) << 24 | c[0] << 16 | c[1] << 8 | c[2]
+    })
+}
+
 impl Icons {
     pub fn new(atlas: &[u8]) -> Self {
         let pixels = (0..BLOCK_COUNT as u8)
             .map(|id| {
+                if id >= PICKAXE {
+                    return model(atlas, &crate::mesh::furniture::shown(id));
+                }
                 core::array::from_fn(|i| {
                     let (x, y) = ((i % SIZE) as f32, (i / SIZE) as f32);
                     let mut sum = [0.0f32; 4];

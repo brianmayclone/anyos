@@ -8,6 +8,8 @@ use crate::{block, surface};
 
 #[path = "mesh/devices.rs"]
 mod devices;
+#[path = "mesh/furniture.rs"]
+pub mod furniture;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/visibility.rs"]
@@ -120,6 +122,10 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 }
                 if world.get_block(wx, wy, wz) == block::LAMP_ON {
                     torches.push(lamp_glow(world, wx, wy, wz));
+                }
+                // The fire of a generator shines out of its door.
+                if block::fuel(world.get_block(wx, wy, wz)).is_some_and(|n| n > 0) {
+                    torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 1);
             }
@@ -389,7 +395,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
 
     let (dx, dy, dz) = FACE_DIRS[face];
     let neighbor = world.get_block(wx + dx, wy + dy, wz + dz);
-    if !block::is_slim(id) && (neighbor == id || !block::is_transparent(neighbor)) {
+    if !block::is_shaped(id) && (neighbor == id || !block::is_transparent(neighbor)) {
         return None;
     }
 

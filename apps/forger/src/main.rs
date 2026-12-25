@@ -263,6 +263,8 @@ fn main() {
             inventory: Inventory::new(),
             fps_log,
             fps_frame_count: 0,
+            home: None,
+            crafting: false,
             outside: false,
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
@@ -314,6 +316,13 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--cart") {
                 s.demo = Some(demo::ride::cart(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--home") {
+                s.demo = Some(demo::home::home(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--backpack" || arg == "--crafting") {
+                s.backpack = true;
+                s.crafting = opts.split_whitespace().any(|arg| arg == "--crafting");
+            }
             if opts.split_whitespace().any(|arg| arg == "--train") {
                 s.demo = Some(demo::rails::train(s));
             }
@@ -326,6 +335,7 @@ fn main() {
             // --by-hand: mouse and keys act. --reload-at=20: save and load then.
             if let Some(demo) = &mut s.demo {
                 demo.by_hand = opts.split_whitespace().any(|arg| arg == "--by-hand");
+                demo.skip(number("--stop=").unwrap_or(0));
                 demo.reload_at = number("--reload-at=").or(demo.reload_at);
             }
             if opts.split_whitespace().any(|arg| arg == "--torches") {
@@ -498,7 +508,7 @@ fn main() {
         if s.backpack {
             if button == 1 {
                 let bench = session::bench(s);
-                if let Some(recipe) = ui::inventory_click(&mut s.inventory, bench, s.canvas_w, s.canvas_h, x, y) {
+                if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.crafting, bench, s.canvas_w, s.canvas_h, x, y) {
                     if let Some(client) = s.session.guest() {
                         client.send(net::protocol::ToServer::Craft(recipe as u8));
                     }

@@ -46,6 +46,8 @@ pub struct WorldSnapshot {
     pub inventory_selected_slot: usize,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
     pub trains: Vec<Train>,
+    /// The bed to wake up in.
+    pub home: Option<[i32; 3]>,
     /// Guests of earlier games and what they own.
     pub guests: Vec<Absent>,
     pub helper: Option<HelperSnapshot>,
@@ -208,6 +210,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         inventory_selected_slot: 0,
         modifications: BTreeMap::new(),
         trains: Vec::new(),
+        home: None,
         guests: Vec::new(),
         weather: None,
         helper: None,
@@ -364,6 +367,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             .min((HOTBAR_SLOTS - 1) as u64) as usize,
         modifications,
         trains: read_trains(&root["trains"]),
+        home: root["home"].as_object().map(|_| ["x", "y", "z"].map(|k| root["home"][k].as_i64().unwrap_or(0) as i32)),
     })
 }
 
@@ -418,6 +422,13 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
 
     root.set("blocks", pack(&snapshot.modifications).into());
 
+    if let Some(bed) = snapshot.home {
+        let mut place = Value::new_object();
+        for (k, v) in ["x", "y", "z"].into_iter().zip(bed) {
+            place.set(k, (v as i64).into());
+        }
+        root.set("home", place);
+    }
     root.set("trains", write_trains(&snapshot.trains));
 
     let mut guests = Value::new_array();

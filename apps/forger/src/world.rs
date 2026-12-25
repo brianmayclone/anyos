@@ -117,6 +117,15 @@ pub struct World {
     pub hosting: bool,
     /// Places where the power has to look again.
     pub sparks: alloc::vec::Vec<[i32; 3]>,
+    /// Doors on their way: cell, new state and seconds since.
+    pub swinging: alloc::vec::Vec<([i32; 3], u8, f32)>,
+    /// Cells below grown rock that no longer carry it.
+    pub undermined: alloc::vec::Vec<[i32; 3]>,
+    /// Cells beside furniture that no longer hold anything.
+    pub loosened: alloc::vec::Vec<[i32; 3]>,
+    /// Heads of masts, and generators.
+    pub poles: alloc::collections::BTreeSet<[i32; 3]>,
+    pub engines: alloc::collections::BTreeSet<[i32; 3]>,
 }
 
 impl World {
@@ -136,6 +145,11 @@ impl World {
             journal: alloc::vec::Vec::new(),
             hosting: false,
             sparks: alloc::vec::Vec::new(),
+            swinging: alloc::vec::Vec::new(),
+            undermined: alloc::vec::Vec::new(),
+            loosened: alloc::vec::Vec::new(),
+            poles: Default::default(),
+            engines: Default::default(),
         }
     }
 
@@ -208,6 +222,23 @@ impl World {
         if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {
             self.sparks.push([x, y, z]);
         }
+        let open = |id| block::set(id).filter(|s| s.item == block::DOOR).map(|s| s.open);
+        if let (Some(was), Some(is)) = (open(self.get_block(x, y, z)), open(id)) {
+            if was != is && self.swinging.len() < 64 {
+                self.swinging.retain(|s| s.0 != [x, y, z]);
+                self.swinging.push(([x, y, z], id, 0.0));
+            }
+        }
+        let held = block::is_solid(self.get_block(x, y, z)) || block::is_furniture(self.get_block(x, y, z));
+        if held && !block::is_solid(id) {
+            if block::is_solid(self.get_block(x, y + 1, z)) && !self.modifications.contains_key(&(x, y + 1, z)) {
+                self.undermined.push([x, y, z]);
+            }
+            let sides = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+            if sides.iter().any(|s| block::is_furniture(self.get_block(x + s[0], y + s[1], z + s[2]))) {
+                self.loosened.push([x, y, z]);
+            }
+        }
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
@@ -215,10 +246,58 @@ impl World {
             chunk.dirty = true;
         }
         self.modifications.insert((x, y, z), id);
+        self.note(([x, y, z], id));
         if self.hosting {
             self.journal.push(([x, y, z], id));
         }
         self.mark_neighbor_chunks_dirty(x, z);
+    }
+
+    /// Move the doors on. A door that has arrived goes back into its chunk.
+    pub fn swing(&mut self, dt: f32) {
+        let mut arrived = alloc::vec::Vec::new();
+        for (cell, _, since) in &mut self.swinging {
+            let before = *since;
+            *since += dt;
+            if before < Self::SWING && *since >= Self::SWING {
+                arrived.push(*cell);
+            }
+        }
+        // The new mesh takes a moment.
+        self.swinging.retain(|s| s.2 < Self::SWING + 0.12);
+        for [x, _, z] in arrived {
+            if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
+    /// Seconds a door takes to open.
+    pub const SWING: f32 = 0.42;
+
+    /// Heads of masts in reach of a cell.
+    pub fn masts_near(&self, cell: [i32; 3]) -> alloc::vec::Vec<[i32; 3]> {
+        /// Blocks between two masts of a line.
+        const SPAN: i32 = 24;
+        let gap = |c: &[i32; 3]| (0..3).map(|i| (c[i] - cell[i]).pow(2)).sum::<i32>();
+        let near = self.poles.range([cell[0] - SPAN, i32::MIN, i32::MIN]..=[cell[0] + SPAN, i32::MAX, i32::MAX]);
+        near.filter(|c| **c != cell && gap(c) <= SPAN * SPAN).copied().collect()
+    }
+
+    /// Remember where masts and generators are.
+    pub fn note(&mut self, (cell, id): ([i32; 3], u8)) {
+        let pole = block::is_pole(id);
+        if pole != self.poles.contains(&cell) {
+            // The lines around it change as well.
+            for [x, y, z] in self.masts_near(cell) {
+                self.sparks.push([x, y, z]);
+                if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z))) {
+                    chunk.dirty = true;
+                }
+            }
+            if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
+        }
+        if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
     }
 
     fn mark_neighbor_chunks_dirty(&mut self, x: i32, z: i32) {

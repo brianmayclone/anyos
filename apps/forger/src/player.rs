@@ -103,7 +103,7 @@ impl Player {
         (x, y + EYE_HEIGHT, z)
     }
 
-    pub fn update(&mut self, dt: f32, swimming: bool) {
+    pub fn update(&mut self, dt: f32, swimming: bool, climbing: bool) {
         let mut look_dx = 0.0f32;
         let mut look_dy = 0.0f32;
         if self.look_left {
@@ -159,7 +159,7 @@ impl Player {
         let flying = physics::is_flying(self.body_id);
         let speed = if flying {
             FLY_SPEED
-        } else if swimming {
+        } else if swimming || climbing {
             WALK_SPEED * 0.68
         } else {
             WALK_SPEED
@@ -184,6 +184,15 @@ impl Player {
                 -3.0
             } else {
                 0.46
+            }
+        } else if climbing {
+            // Up when walking against the wall, down when looking there.
+            if self.jump || self.forward && self.pitch < 0.7 {
+                3.2
+            } else if self.descend || self.backward || self.forward {
+                -3.2
+            } else {
+                0.0
             }
         } else if self.jump && physics::is_on_ground(self.body_id) {
             JUMP_VEL
@@ -321,7 +330,7 @@ pub fn raycast(world: &World, ox: f32, oy: f32, oz: f32, yaw: f32, pitch: f32) -
 
     loop {
         let b = world.get_block(x, y, z);
-        if block::is_solid(b) || block::is_slim(b) {
+        if block::is_solid(b) || block::is_shaped(b) {
             return Some(RayHit {
                 x,
                 y,

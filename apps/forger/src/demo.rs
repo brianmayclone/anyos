@@ -3,6 +3,7 @@
 use crate::block;
 use crate::state::GameState;
 
+pub mod home;
 pub mod rails;
 pub mod ride;
 
@@ -17,6 +18,8 @@ pub struct Demo {
     pub by_hand: bool,
     /// Save and load the world after so many seconds.
     pub reload_at: Option<u32>,
+    /// Corner of the furnished house, where things happen at the stops.
+    home: Option<[i32; 3]>,
 }
 
 #[derive(PartialEq)]
@@ -49,13 +52,18 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None };
         demo.raise(s);
         demo
     }
 
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None }
+    }
+
+    /// Begin at a later stop of a tour.
+    pub fn skip(&mut self, stops: u32) {
+        self.begin = self.begin.wrapping_sub(stops * 4000);
     }
 
     pub fn year() -> Demo {
@@ -102,6 +110,9 @@ impl Demo {
         let stage = second / 4 % stops.len().max(1) as u32;
         let Some(stop) = stops.get(stage as usize).filter(|_| stage != self.stage) else { return };
         self.stage = stage;
+        if let Some(place) = self.home {
+            home::arrive(s, place, stage);
+        }
         s.player.set_flying(true);
         s.player.move_to(stop.from[0], stop.from[1], stop.from[2]);
         let way = crate::math::sub(stop.to, stop.from);

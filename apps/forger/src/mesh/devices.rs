@@ -54,7 +54,7 @@ fn arm(d: usize, half: f32, height: f32) -> ([f32; 3], [f32; 3]) {
 }
 
 /// A beam from `a` to `b`, seen from above and both sides.
-fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
+pub(super) fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
     let along = sub(b, a);
     let right = scale(normalize(cross(along, [0.0, 1.0, 0.0])), half);
     let up = [0.0, height, 0.0];
@@ -141,6 +141,7 @@ fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
 
 pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: u8) {
     match item(id) {
+        LADDER..=POLE => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {
             let on = id == CABLE_ON;

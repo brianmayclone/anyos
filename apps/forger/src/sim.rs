@@ -5,14 +5,14 @@ use alloc::vec::Vec;
 
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
-use crate::physics::{blast, rail, train::Rails};
+use crate::physics::{blast, cave, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
 use crate::physics::flow::Flow;
-use crate::physics::Cell;
+use crate::physics::{step, Cell};
 use crate::world::World;
 
 pub struct Sim {
@@ -23,6 +23,7 @@ pub struct Sim {
     pub circuit: Circuit,
     pub rails: Rails,
     pub weather: Weather,
+    pub roofs: cave::Roofs,
 }
 
 /// What a step does to players.
@@ -41,8 +42,9 @@ pub fn middle([x, y, z]: Cell) -> V3 {
 }
 
 /// The block a material becomes in a cell, seen from `by`.
-pub fn placed(id: u8, at: Cell, by: V3) -> u8 {
-    if !(block::GATE_AND..=block::GATE_NOT).contains(&id) {
+fn placed(id: u8, at: Cell, by: V3) -> u8 {
+    let set = |direction| block::set_cell(block::Set { item: id, direction, second: false, open: false });
+    if !(block::GATE_AND..=block::GATE_NOT).contains(&id) && set(1) == set(0) {
         return id;
     }
     let way = sub(middle(at), by);
@@ -50,7 +52,88 @@ pub fn placed(id: u8, at: Cell, by: V3) -> u8 {
         let along = |d: usize| way[0] * AHEAD[d][0] as f32 + way[2] * AHEAD[d][2] as f32;
         along(a).total_cmp(&along(b))
     });
-    block::gate_cell(id, ahead.unwrap_or(0) as u8, false)
+    let ahead = ahead.unwrap_or(0) as u8;
+    if set(1) != set(0) { set(ahead) } else { block::gate_cell(id, ahead, false) }
+}
+
+/// The cells something fills when it is put down. `None` if it cannot stand
+/// there.
+pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>> {
+    let mut one = placed(id, at, by);
+    let floor = |[x, y, z]: Cell| world.is_solid(x, y - 1, z);
+    let mut out = Vec::new();
+    match id {
+        block::PICKAXE => return None,
+        block::DOOR => {
+            let set = block::set(one)?;
+            out.push((step(at, [0, 1, 0]), block::set_cell(block::Set { second: true, ..set })));
+        }
+        block::BED => {
+            let set = block::set(one)?;
+            let head = step(at, AHEAD[set.direction as usize]);
+            if !floor(head) {
+                return None;
+            }
+            out.push((head, block::set_cell(block::Set { second: true, ..set })));
+        }
+        block::POLE => {
+            out.extend((1..MAST).map(|i| (step(at, [0, i, 0]), if i + 1 == MAST { block::POLE } else { block::SHAFT })));
+            one = block::SHAFT;
+        }
+        block::LADDER => one = wall(world, at, block::set(one)?.direction)?,
+        _ => {}
+    }
+    // Small parts lie on the ground, furniture stands on it.
+    if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE)) && !floor(at) {
+        return None;
+    }
+    out.insert(0, (at, one));
+    out.iter().all(|&([x, y, z], _)| world.can_place(x, y, z)).then_some(out)
+}
+
+/// Blocks a mast is high.
+const MAST: i32 = 4;
+
+/// A ladder in this cell, on the wall that is most ahead or below another.
+fn wall(world: &World, at: Cell, ahead: u8) -> Option<u8> {
+    let cell = |direction| block::set_cell(block::Set { item: block::LADDER, direction, second: false, open: false });
+    let holds = |d: &u8| {
+        let [x, y, z] = step(at, AHEAD[*d as usize & 3]);
+        world.is_solid(x, y, z)
+    };
+    if let Some(d) = [0, 1, 3, 2].map(|n| (ahead + n) & 3).iter().find(|d| holds(d)) {
+        return Some(cell(*d));
+    }
+    [1, -1].into_iter().map(|y| world.get_block(at[0], at[1] + y, at[2])).find(|id| block::item(*id) == block::LADDER)
+}
+
+/// All cells of the thing this cell belongs to.
+pub fn whole(world: &World, at: Cell) -> Vec<Cell> {
+    let get = |[x, y, z]: Cell| world.get_block(x, y, z);
+    let id = get(at);
+    let mut out = alloc::vec![at];
+    if block::item(id) == block::POLE {
+        for way in [1, -1] {
+            let mut next = step(at, [0, way, 0]);
+            // Another mast may stand on top of this one.
+            while block::item(get(next)) == block::POLE && !block::is_pole(if way > 0 { get(step(next, [0, -1, 0])) } else { get(next) }) {
+                out.push(next);
+                next = step(next, [0, way, 0]);
+            }
+        }
+        return out;
+    }
+    let Some(set) = block::set(id) else { return out };
+    let back = if set.second { -1 } else { 1 };
+    let other = match set.item {
+        block::DOOR => step(at, [0, back, 0]),
+        block::BED => step(at, AHEAD[set.direction as usize].map(|v| v * back)),
+        _ => return out,
+    };
+    if block::set(get(other)).is_some_and(|o| o.item == set.item && o.direction == set.direction && o.second != set.second) {
+        out.push(other);
+    }
+    out
 }
 
 impl Sim {
@@ -59,14 +142,107 @@ impl Sim {
         // A saved circuit looks at itself once.
         let parts = world.modifications.iter().filter(|(_, id)| block::is_electric(**id));
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), rails: Rails::default(), weather: Weather::new(seed) }
+        let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
+        known.into_iter().for_each(|part| world.note(part));
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
     pub fn changed(&mut self, at: Cell, by: V3) {
+        self.settle();
         let away = sub(middle(at), by);
         self.flow.wake(at);
         self.bodies.collapse(&mut self.world, &mut self.flow, &[at], [away[0], 0.0, away[2]]);
+    }
+
+    /// Roofs of mines without props.
+    fn roofs_give_way(&mut self, people: &[Person], dt: f32) -> Vec<Effect> {
+        let mut out = Vec::new();
+        // A few in every step, a blast makes many.
+        let mut few = 16;
+        while few > 0 {
+            let Some([x, y, z]) = self.world.undermined.pop() else { break };
+            if self.world.is_solid(x, y + 1, z) {
+                self.roofs.look(&self.world, [x, y, z]);
+                few -= 1;
+            }
+        }
+        for sign in self.roofs.step(&self.world, dt) {
+            match sign {
+                cave::Sign::Dust(cell) => {
+                    let [x, y, z] = middle(cell);
+                    let id = self.world.get_block(cell[0], cell[1], cell[2]);
+                    self.bodies.chips(id, [x, y - 0.62, z], 3, 0.5);
+                }
+                cave::Sign::Falls(cells) => {
+                    for p in people {
+                        if let Some(cell) = cells.iter().find(|c| cave::below(**c, p.pos)) {
+                            out.push(Effect::Strike { person: p.id, damage: 28.0, from: middle(*cell) });
+                        }
+                    }
+                    let hit: Vec<(u32, V3)> = self.life.creatures.iter().filter_map(|c| cells.iter().find(|r| cave::below(**r, c.pos)).map(|r| (c.id, middle(*r)))).collect();
+                    for (id, from) in hit {
+                        out.extend(self.hit(id, 28.0, from));
+                    }
+                    // What was above is the roof now.
+                    self.bodies.cave_in(&mut self.world, &mut self.flow, &cells);
+                }
+            }
+        }
+        out
+    }
+
+    /// Look after everything beside cells that gave way.
+    fn settle(&mut self) {
+        for _ in 0..64 {
+            let Some(cell) = self.world.loosened.pop() else { return };
+            self.let_go(cell);
+        }
+    }
+
+    /// Ladders without a wall and furniture without a floor come off.
+    fn let_go(&mut self, at: Cell) {
+        for side in crate::physics::SIDES {
+            let cell = step(at, side);
+            let [x, y, z] = cell;
+            let id = self.world.get_block(x, y, z);
+            let falls = match block::item(id) {
+                block::LADDER => {
+                    // A row of ladders holds as long as one of them has a wall.
+                    let d = block::set(id).map_or(0, |s| s.direction);
+                    let row: Vec<Cell> = [1, -1]
+                        .into_iter()
+                        .flat_map(|up| (0..).map(move |i| [x, y + i * up, z]).take_while(|c| self.world.get_block(c[0], c[1], c[2]) == id))
+                        .collect();
+                    let loose = !row.iter().any(|c| {
+                        let [a, b, c] = step(*c, AHEAD[d as usize]);
+                        self.world.is_solid(a, b, c)
+                    });
+                    if loose {
+                        row.into_iter().for_each(|c| self.take_down(c));
+                    }
+                    false
+                }
+                block::DOOR | block::BED if whole(&self.world, cell).len() < 2 => true,
+                block::POLE => whole(&self.world, cell).len() < MAST as usize,
+                block::CHAIR | block::BED => !self.world.is_solid(x, y - 1, z),
+                _ => false,
+            };
+            if falls {
+                self.take_down(cell);
+            }
+        }
+    }
+
+    /// Remove a thing with all its cells and leave it lying there once.
+    fn take_down(&mut self, at: Cell) {
+        let cells = whole(&self.world, at);
+        for cell in cells {
+            let [x, y, z] = cell;
+            let id = self.world.get_block(x, y, z);
+            self.world.set_block(x, y, z, block::AIR);
+            self.bodies.drop_item(id, middle(at));
+        }
     }
 
     /// Break a block. It jumps out as a thing to pick up.
@@ -76,10 +252,12 @@ impl Sim {
         if !block::is_breakable(id) || block::item(id) == block::RAIL && self.rails.cells(&self.world).contains(&at) {
             return;
         }
-        self.world.set_block(x, y, z, block::AIR);
-        self.bodies.drop_item(id, middle(at));
+        let cells = whole(&self.world, at);
+        self.take_down(at);
         self.bodies.chips(block::item(id), middle(at), 14, 2.4);
-        self.changed(at, by);
+        for cell in cells {
+            self.changed(cell, by);
+        }
     }
 
     pub fn put(&mut self, at: Cell, id: u8, by: V3) -> bool {
@@ -91,15 +269,12 @@ impl Sim {
         if !self.world.can_place(x, y, z) || !block::is_collectible(id) {
             return false;
         }
-        // Small parts lie on the ground, and gates look away from the player.
-        if block::is_slim(id) && !self.world.is_solid(x, y - 1, z) {
-            return false;
-        }
+        let Some(cells) = pieces(&self.world, id, at, by) else { return false };
         if id == block::RAIL {
             let busy = self.rails.cells(&self.world);
             rail::put(&mut self.world, at, sub(middle(at), by), &|c| busy.contains(&c));
         } else {
-            self.world.set_block(x, y, z, placed(id, at, by));
+            cells.into_iter().for_each(|([x, y, z], id)| self.world.set_block(x, y, z, id));
         }
         self.changed(at, by);
         true
@@ -110,8 +285,9 @@ impl Sim {
         self.bodies.step(&mut self.world, &mut self.flow, dt);
         self.bodies.sail(&mut self.world, &mut self.flow, |id| people.iter().any(|p| p.id == id), dt);
         self.flow.step(&mut self.world);
+        self.settle();
         let mut hits = self.run_trains(people, dt);
-        let mut blasts = Vec::new();
+        let mut blasts = self.roofs_give_way(people, dt);
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));
         }
@@ -196,10 +372,23 @@ impl Sim {
         self.rails.steer(person, wish);
     }
 
-    /// Flip a switch or light a charge.
+    /// Fill a generator from a supply of coal. Returns what it took.
+    pub fn stoke(&mut self, at: Cell, coal: u16) -> u16 {
+        self.circuit.stoke(&mut self.world, at, coal)
+    }
+
+    /// Flip a switch, open a door or light a charge.
     pub fn touch(&mut self, at: Cell) -> bool {
         if block::item(self.world.get_block(at[0], at[1], at[2])) == block::RAIL {
             return !self.rails.cells(&self.world).contains(&at) && rail::throw(&mut self.world, at);
+        }
+        if let Some(set) = block::set(self.world.get_block(at[0], at[1], at[2])).filter(|s| s.item == block::DOOR) {
+            for [x, y, z] in whole(&self.world, at) {
+                if let Some(half) = block::set(self.world.get_block(x, y, z)) {
+                    self.world.set_block(x, y, z, block::set_cell(block::Set { open: !set.open, ..half }));
+                }
+            }
+            return true;
         }
         self.circuit.touch(&mut self.world, at)
     }
