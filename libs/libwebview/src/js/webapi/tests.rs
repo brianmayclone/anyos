@@ -562,3 +562,28 @@ fn a_shadow_tree_is_no_child_for_selectors() {
         assert_eq!(run(&script), "80000 316000 | 00000 00050 016200 | 00000 016204 00050 | 70000");
     }
 }
+
+#[test]
+fn drawings_have_no_setters_for_their_attributes() {
+    let out = run(r#"
+        const p = document.getElementById('p');
+        p.innerHTML = '<svg><circle /></svg>';
+        const settable = (type, name) => !!Object.getOwnPropertyDescriptor(type.prototype, name).set;
+        console.log('A', settable(SVGSVGElement, 'width'), settable(SVGSVGElement, 'viewBox'), settable(SVGCircleElement, 'r'),
+            settable(SVGGraphicsElement, 'transform'), settable(HTMLImageElement, 'width'));
+        p.querySelector('circle').setAttribute('r', 4);
+        console.log('B', p.querySelector('circle').r.baseVal.value, settable(SVGCircleElement, 'r'));
+    "#);
+    assert!(out.contains("A false false false false true") && out.contains("B 4 false"), "{out}");
+}
+
+#[test]
+fn documents_of_scripts_have_a_root() {
+    let out = run(r#"
+        const feed = new DOMParser().parseFromString('<feed><entry><title>A</title></entry><entry/><x><entry/></x></feed>', 'application/xml');
+        const page = new DOMParser().parseFromString('<p>x</p>', 'text/html');
+        console.log('A', feed.querySelectorAll(':root > entry').length, feed.querySelector(':root').tagName, page.querySelector(':root').tagName);
+        console.log('B', document.querySelectorAll(':root').length, document.createElement('p').matches(':root'), document.documentElement.matches(':root'));
+    "#);
+    assert!(out.contains("A 2 feed HTML") && out.contains("B 1 false true"), "{out}");
+}

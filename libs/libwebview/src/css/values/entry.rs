@@ -5,6 +5,9 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
     }
 
     let lower = to_ascii_lower(s);
+    if matches!(property, Property::SvgLook(1..)) && lower != "inherit" {
+        return CssValue::Keyword(String::from(s));
+    }
     match lower.as_str() {
         "auto" => return CssValue::Auto,
         "none" => return CssValue::None,
@@ -150,6 +153,7 @@ fn is_color_property(p: &Property) -> bool {
         Property::Color
             | Property::SvgFill
             | Property::SvgStroke
+            | Property::SvgLook(0)
             | Property::BackgroundColor
             | Property::Background
             | Property::BorderColor

@@ -133,17 +133,17 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
     (include_str!("svg.js"), &[
         ("", "SVGPoint SVGRect SVGMatrix SVGLength SVGTransform SVGTransformList SVGAnimatedLength SVGAnimatedRect \
             SVGAnimatedTransformList"),
-        ("SVGElement.prototype", "ownerSVGElement viewportElement"),
-        ("SVGGraphicsElement.prototype", "getBBox getCTM getScreenCTM getBoundingClientRect transform"),
+        ("SVGElement.prototype", "=ownerSVGElement =viewportElement"),
+        ("SVGGraphicsElement.prototype", "getBBox getCTM getScreenCTM getBoundingClientRect =transform"),
         ("SVGGeometryElement.prototype", "getTotalLength getPointAtLength"),
         ("SVGTextContentElement.prototype", "getComputedTextLength getNumberOfChars getSubStringLength \
             getStartPositionOfChar getEndPositionOfChar"),
         ("SVGSVGElement.prototype", "createSVGPoint createSVGMatrix createSVGRect createSVGTransform \
-            createSVGTransformFromMatrix getElementById viewBox x y width height"),
-        ("SVGRectElement.prototype", "x y width height rx ry"), ("SVGImageElement.prototype", "x y width height"),
-        ("SVGUseElement.prototype", "x y width height"), ("SVGCircleElement.prototype", "cx cy r"),
-        ("SVGEllipseElement.prototype", "cx cy rx ry"), ("SVGLineElement.prototype", "x1 y1 x2 y2"),
-        ("SVGPolylineElement.prototype", "points"), ("SVGPolygonElement.prototype", "points"),
+            createSVGTransformFromMatrix getElementById =viewBox =x =y =width =height"),
+        ("SVGRectElement.prototype", "=x =y =width =height =rx =ry"), ("SVGImageElement.prototype", "=x =y =width =height"),
+        ("SVGUseElement.prototype", "=x =y =width =height"), ("SVGCircleElement.prototype", "=cx =cy =r"),
+        ("SVGEllipseElement.prototype", "=cx =cy =rx =ry"), ("SVGLineElement.prototype", "=x1 =y1 =x2 =y2"),
+        ("SVGPolylineElement.prototype", "=points"), ("SVGPolygonElement.prototype", "=points"),
     ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
     (include_str!("window.js"), &[
@@ -344,9 +344,15 @@ pub(super) fn install(vm: &mut Vm, window: &JsValue) {
         };
         let mut accessor = Property::accessor(Some(bind(load_get)), Some(bind(load_set)));
         accessor.enumerable = false;
+        // Frameworks look for setters to tell properties from attributes.
+        let mut fixed = Property::accessor(Some(bind(load_get)), None);
+        fixed.enumerable = false;
         for &(path, names) in *owners {
             for name in names.split_whitespace() {
-                define_missing(vm, window, path, name, &accessor);
+                match name.strip_prefix('=') {
+                    Some(name) => define_missing(vm, window, path, name, &fixed),
+                    None => define_missing(vm, window, path, name, &accessor),
+                }
             }
         }
     }
@@ -392,7 +398,8 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
                     Some(named)
                 };
                 let mut own = Property::accessor(
-                    named(accessor.getter(), false, load_get), named(accessor.setter(), true, load_set));
+                    named(accessor.getter(), false, load_get),
+                    accessor.setter().and_then(|set| named(Some(set), true, load_set)));
                 own.enumerable = accessor.enumerable;
                 object.properties.insert(name.into(), own);
             }

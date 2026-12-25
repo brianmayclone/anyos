@@ -2484,22 +2484,18 @@ pub(super) fn layout_children_ex_with_budget(
         && before_block.is_none()
         && parent.node_id == Some(_parent_node);
 
+    // Generated blocks move below floats even if they are empty and have no
+    // box here.
+    let before_clear = pseudo.before.get(_parent_node)
+        .and_then(|ps| ps.as_deref())
+        .filter(|ps| block::is_block_pseudo(ps) && !block::is_positioned_pseudo(ps))
+        .map_or(ClearVal::None, |ps| ps.clear);
+    if before_clear != ClearVal::None {
+        cursor_y = cursor_y.max(float_ctx.clear_y(before_clear));
+    }
+
     // Place ::before block pseudo-element at the start of the flow.
     if let Some(mut b) = before_block {
-        let clear = if _parent_node < pseudo.before.len() {
-            pseudo.before[_parent_node]
-                .as_ref()
-                .map(|ps| ps.clear)
-                .unwrap_or(ClearVal::None)
-        } else {
-            ClearVal::None
-        };
-        if clear != ClearVal::None {
-            let clear_to = float_ctx.clear_y(clear);
-            if clear_to > cursor_y {
-                cursor_y = clear_to;
-            }
-        }
         let mt = b.margin.top;
         let mb = b.margin.bottom;
         b.x += bw + parent.padding.left + b.margin.left;
@@ -3799,7 +3795,7 @@ fn min_content_width(
     }
 
     // An explicit width is the min-content width. Cells combine both.
-    if let Some(w) = st.width.filter(|&w| sized && w > 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
+    if let Some(w) = st.width.filter(|&w| sized && w >= 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
         return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
     }

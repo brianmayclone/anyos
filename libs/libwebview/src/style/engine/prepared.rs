@@ -596,6 +596,15 @@ struct SheetRun {
     parts: alloc::sync::Arc<SheetParts>,
 }
 
+/// What the style sheets of a page decide about the elements of a drawing.
+pub(crate) const SVG_PAINTS: [Property; 5 + crate::css::SVG_LOOKS.len()] = [
+    Property::SvgFill, Property::SvgStroke, Property::Display, Property::Visibility, Property::Opacity,
+    Property::SvgLook(0), Property::SvgLook(1), Property::SvgLook(2), Property::SvgLook(3), Property::SvgLook(4),
+    Property::SvgLook(5), Property::SvgLook(6), Property::SvgLook(7), Property::SvgLook(8), Property::SvgLook(9),
+    Property::SvgLook(10),
+];
+type SvgPaints<'a> = [Option<&'a CssValue>; SVG_PAINTS.len()];
+
 #[derive(Clone)]
 pub struct PreparedStylesheets {
     has_utility_css: bool,
@@ -712,8 +721,8 @@ impl SheetParts {
             // A page draws hundreds of icons, and few of its rules have
             // anything to do with them. The defaults of HTML do not concern SVG.
             let sets = |wanted: fn(&Property) -> bool| rule.declarations.iter().any(|d| wanted(&d.property));
-            let paints = sets(|property| matches!(property, Property::SvgFill | Property::SvgStroke));
-            let hides = sets(|property| matches!(property, Property::Display | Property::Visibility));
+            let paints = sets(|property| matches!(property, Property::SvgFill | Property::SvgStroke | Property::SvgLook(_)));
+            let hides = sets(|property| matches!(property, Property::Display | Property::Visibility | Property::Opacity));
             parts.has_svg_paint |= paints || hides;
             if rule.container_query.is_none() {
                 if paints {
@@ -909,9 +918,10 @@ impl PreparedStylesheets {
         self.attr_features.selector_keys_on(name_lower)
     }
 
+    /// The declared value of each of `SVG_PAINTS` for the elements of `dom`.
     /// Reuse the active media rules, selector index and cascade priorities.
     /// HTML keeps SVG contents as raw markup instead of HTML layout nodes.
-    pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<[Option<&CssValue>; 4]> {
+    pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<SvgPaints<'_>> {
         let state = SelectorState::default();
         let context = SelectorContext::new(dom, &state, &self.attr_features, false);
         let mut owners = BTreeMap::new();
@@ -920,11 +930,11 @@ impl PreparedStylesheets {
         let mut candidates = Vec::new();
         let mut paints = Vec::new();
         for (id, node) in dom.nodes.iter().enumerate() {
-            let mut winners = [None; 4];
+            let mut winners = [None; SVG_PAINTS.len()];
             if let crate::dom::NodeType::Element { tag, attrs } = &node.node_type {
                 // Of the ancestors only the paint is inherited here.
-                let indexes = [(&self.paint_index, 0), (&self.hide_index, 2)];
-                for (index, first) in indexes.into_iter().take(if id < start { 1 } else { 2 }) {
+                let indexes = [(&self.paint_index, false), (&self.hide_index, true)];
+                for (index, hiding) in indexes.into_iter().take(if id < start { 1 } else { 2 }) {
                     index.candidates(*tag, attrs, &mut candidates);
                     for &key in &candidates {
                         let item = index.selectors[key];
@@ -934,13 +944,12 @@ impl PreparedStylesheets {
                             continue;
                         }
                         for d in rule.declarations.iter() {
-                            let winner = match (&d.property, first) {
-                                (Property::SvgFill, 0) => &mut winners[0],
-                                (Property::SvgStroke, 0) => &mut winners[1],
-                                (Property::Display, 2) => &mut winners[2],
-                                (Property::Visibility, 2) => &mut winners[3],
-                                _ => continue,
+                            // Each index answers for its own properties.
+                            let hides = matches!(d.property, Property::Display | Property::Visibility | Property::Opacity);
+                            let Some(at) = SVG_PAINTS.iter().position(|paint| *paint == d.property).filter(|_| hides == hiding) else {
+                                continue;
                             };
+                            let winner = &mut winners[at];
                             let key = (
                                 d.important,
                                 scope_rank(scope, &context, dom, id, d.important),

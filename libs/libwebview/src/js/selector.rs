@@ -295,16 +295,29 @@ impl<'t> Tree<'t> {
     }
 
     fn parent(&self, id: i64) -> Option<i64> {
+        self.container(id).filter(|&parent| self.is_element(parent))
+    }
+
+    /// The outermost element of a document. Only documents made by scripts
+    /// have a node of their own.
+    fn is_root(&self, id: i64) -> bool {
+        match self.container(id).and_then(|parent| self.node(parent)) {
+            Some(parent) => parent.tag == "#document",
+            None => self.is_tag(id, "html") && self.parent(id).is_none(),
+        }
+    }
+
+    /// The parent, whether or not it is an element.
+    fn container(&self, id: i64) -> Option<i64> {
         let parent = self.live.then(|| self.bridge?.element_wrappers.get(&id)).flatten()
             .map(|handle| handle.get_property("parentNode"))
             .filter(|link| !link.is_undefined())
             .map(|link| super::element::extract_node_id_pub(&link));
-        let parent = match (parent, self.real(id)) {
-            (Some(parent), _) => parent,
-            (None, Some(real)) => self.dom.nodes[real].parent? as i64,
-            (None, None) => self.node(id)?.parent_id?,
-        };
-        self.is_element(parent).then_some(parent)
+        match (parent, self.real(id)) {
+            (Some(parent), _) => Some(parent),
+            (None, Some(real)) => self.dom.nodes[real].parent.map(|parent| parent as i64),
+            (None, None) => self.node(id)?.parent_id,
+        }
     }
 
     /// Child elements in document order, until `each` returns false.
@@ -643,7 +656,7 @@ impl<'t> Tree<'t> {
         const FIELDS: [&str; 3] = ["input", "select", "textarea"];
         match state {
             State::Never => false,
-            State::Root => self.is_tag(id, "html") && self.parent(id).is_none(),
+            State::Root => self.is_root(id),
             State::Empty => self.is_empty(id),
             State::Link => self.one_of(id, &["a", "area"]) && self.has(id, "href"),
             State::Checked => if self.is_tag(id, "option") { self.selected(id) } else {

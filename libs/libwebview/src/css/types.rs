@@ -312,12 +312,21 @@ pub struct Declaration {
     pub important: bool,
 }
 
+/// Properties that only drawings have, besides `fill` and `stroke`. The first
+/// one is a color, the others keep their text for the SVG parser.
+pub const SVG_LOOKS: [&str; 11] = [
+    "stop-color", "stop-opacity", "fill-opacity", "fill-rule", "stroke-opacity", "stroke-width", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Property {
     Display,
     Color,
     SvgFill,
     SvgStroke,
+    /// Another property of drawings, by its place in `SVG_LOOKS`.
+    SvgLook(u8),
     BackgroundColor,
     Background,
     FontSize,

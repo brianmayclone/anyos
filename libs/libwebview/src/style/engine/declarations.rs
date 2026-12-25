@@ -2348,7 +2348,7 @@ pub fn apply_declaration(
             (style.grid.grid_row_start, style.grid.grid_column_start, style.grid.grid_row_end) = (row_start, column_start, row_end);
         }
         // Inline SVG descendants are parsed separately at raster time.
-        Property::SvgFill | Property::SvgStroke => {}
+        Property::SvgFill | Property::SvgStroke | Property::SvgLook(_) => {}
         Property::CustomProperty(_) => {
             // Custom properties stored separately in resolve_styles; no-op here.
         }

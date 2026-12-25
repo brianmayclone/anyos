@@ -9,6 +9,8 @@ use libjs::{value::JsObject, JsValue};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QueryStyle {
     position: Position,
+    /// `top`, `right`, `bottom` and `left`, None for `auto`.
+    offsets: [Mixed; 4],
     holds_absolute: bool,
     visibility: Visibility,
     pointer_events_none: bool,
@@ -38,6 +40,7 @@ pub(super) struct QueryStyle {
 }
 
 mod effects;
+pub(super) mod offsets;
 
 /// A length of the cascade: pixels and percent, each times 100.
 type Mixed = Option<(i32, i32)>;
@@ -358,6 +361,10 @@ impl QueryStyle {
         let sides = [&style.border_top, &style.border_right, &style.border_bottom, &style.border_left];
         Self {
             position: style.position,
+            offsets: [
+                (style.mixed.top_calc, style.top), (style.mixed.right_calc, style.right_offset),
+                (style.mixed.bottom_calc, style.bottom_offset), (style.mixed.left_calc, style.left_offset),
+            ].map(|(calc, px)| calc.or(px.map(|px| (px.saturating_mul(100), 0)))),
             holds_absolute: style.holds_absolute(),
             visibility: style.visibility,
             pointer_events_none: style.pointer_events == PointerEventsVal::None,
@@ -443,6 +450,9 @@ impl QueryStyle {
             Visibility::Hidden => "hidden",
             Visibility::Collapse => "collapse",
         });
+        for (side, value) in offsets::SIDES.iter().zip(self.offsets) {
+            word(side, &value.map_or(String::from("auto"), mixed));
+        }
         word("pointerEvents", if self.pointer_events_none { "none" } else { "auto" });
         if let Some(family) = &self.family {
             word("fontFamily", &family_list(family));

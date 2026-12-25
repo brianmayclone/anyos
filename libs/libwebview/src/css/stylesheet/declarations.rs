@@ -141,7 +141,7 @@ fn parse_property_value_ast(property: &Property, value_str: &str) -> CssValue {
 }
 
 fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValue {
-    if is_layer_list(property) {
+    if is_layer_list(property) || matches!(property, Property::SvgLook(1..)) {
         return parse_value(property, &value.raw);
     }
     if value.components.len() == 1 {

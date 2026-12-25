@@ -653,7 +653,9 @@ fn resolve_styles_prepared_impl(
             }
         }
 
-        if dom.is_closed_details_content(id) {
+        // Where scripts run, `<noscript>` stands for nothing, whatever the
+        // page says about it.
+        if dom.is_closed_details_content(id) || dom.tag(id) == Some(Tag::Noscript) {
             style.display = Display::None;
         }
 

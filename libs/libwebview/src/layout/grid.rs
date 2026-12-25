@@ -948,12 +948,14 @@ fn lay_out_subgrid(
     let children = cx.pseudo.children(cx.dom, id);
     let out_of_flow: Vec<LayoutBox> = bx.children.iter().filter(|child| child.is_out_of_flow).cloned().collect();
     bx.children.clear();
+    // Sizes of the border box, as the content box has them.
+    let inner = |outer: i32| if style.box_sizing == crate::style::BoxSizing::BorderBox { (outer - down).max(0) } else { outer };
     let height = layout_grid(
         cx.dom, cx.styles, cx.pseudo, children,
         GridSpace {
             width: bx.width - across,
-            height: None,
-            min_height: 0,
+            height: style.height.map(inner),
+            min_height: inner(style.mixed.min_height_calc.map_or(style.min_height, |(px, _)| px / 100).max(0)),
             columns: columns.as_ref().map(|(sizes, gap)| (sizes.as_slice(), *gap)),
             rows: rows.as_ref().map(|(sizes, gap)| (sizes.as_slice(), *gap)),
         },
@@ -1044,6 +1046,31 @@ fn distribute_grid_content_inline(
 #[cfg(test)]
 mod tests {
     use crate::layout::columns::tests::places;
+
+    #[test]
+    fn a_subgrid_centers_within_its_own_height() {
+        let mut page = crate::WebView::new_headless(600, 300);
+        page.set_html_no_js("<style>body{margin:0}.o,.s{display:grid;grid-template-columns:100px 1fr}\
+            .s{grid-column:1/-1;grid-template-columns:subgrid;align-items:center}i{height:20px}</style>\
+            <div class=o><p class=s style='margin:0;min-height:40px'><i></i></p><p class=s style='margin:0;height:60px'><i></i></p>\
+            <p class=s style='margin:0;min-height:50px;padding:5px;box-sizing:border-box'><i></i></p></div>");
+        let dom = page.dom().unwrap();
+        let places: Vec<i32> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(crate::dom::Tag::I))
+            .map(|id| page.node_bounds(id).unwrap().1).collect();
+        assert_eq!(places, [10, 60, 115]);
+    }
+
+    #[test]
+    fn a_width_of_zero_keeps_long_lines_out_of_the_tracks() {
+        let mut page = crate::WebView::new_headless(600, 300);
+        page.set_html_no_js("<style>body{margin:0}.g{display:grid;grid-template-columns:1fr 1fr}.f{display:flex}.l{flex-grow:1;width:0}\
+            .t{overflow:hidden;white-space:nowrap}b{display:block;width:900px}</style>\
+            <div class=g><section><p class=f><span class=l><b class=t></b></span></p></section><section></section></div>");
+        let dom = page.dom().unwrap();
+        let widths: Vec<i32> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(crate::dom::Tag::Section))
+            .map(|id| page.node_bounds(id).unwrap().2).collect();
+        assert_eq!(widths, [300, 300]);
+    }
 
     #[test]
     fn items_of_a_subgrid_size_the_tracks_of_its_parent() {

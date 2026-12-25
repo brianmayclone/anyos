@@ -2,6 +2,10 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+/// Bytes of a drawing that the page may style. Detailed landscapes have few
+/// elements with very long paths.
+const LIMIT: usize = 2 * 1024 * 1024;
+
 type Raster = (Vec<u32>, u32, u32);
 
 /// Reuse repeated icons within one document scan. Key the fully painted
@@ -234,7 +238,6 @@ impl PaintKey {
         sprite_revision: u64,
     ) -> Option<Self> {
         use crate::dom::NodeType;
-        const LIMIT: usize = 256 * 1024;
         if svg.len() > LIMIT {
             return None;
         }
@@ -415,9 +418,44 @@ fn attribute_value(tag: &str, wanted: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// The nodes of the page that the elements of a drawing were written from.
+/// Elements that came from elsewhere count as the drawing itself.
+fn page_nodes(page: &crate::dom::Dom, root: usize, drawing: &crate::dom::Dom, start: usize) -> Vec<usize> {
+    let mut found = alloc::vec![root; drawing.nodes.len() - start];
+    let mut open = alloc::vec![(root, start)];
+    while let Some((from, to)) = open.pop() {
+        let elements = |dom: &crate::dom::Dom, id: usize| -> Vec<usize> {
+            dom.nodes[id].children.iter().copied().filter(|&child| dom.tag(child).is_some()).collect()
+        };
+        let (from, to) = (elements(page, from), elements(drawing, to));
+        // Symbols of other drawings stand in front.
+        let Some(added) = to.len().checked_sub(from.len()) else { continue };
+        for (&from, &to) in from.iter().zip(&to[added..]) {
+            if page.tag(from) == drawing.tag(to) {
+                found[to - start] = from;
+                open.push((from, to));
+            }
+        }
+    }
+    found
+}
+
+/// A color as the SVG parsers read it.
+fn color_text(value: &crate::css::CssValue) -> Option<String> {
+    use crate::css::CssValue;
+    match value {
+        CssValue::CurrentColor => Some("currentColor".into()),
+        CssValue::Color(rgb) if rgb >> 24 == 255 => Some(alloc::format!("#{:06x}", rgb & 0x00ff_ffff)),
+        CssValue::Color(rgb) => {
+            let [alpha, r, g, b] = rgb.to_be_bytes();
+            Some(alloc::format!("rgba({r},{g},{b},{:.3})", f32::from(alpha) / 255.0))
+        }
+        _ => None,
+    }
+}
+
 fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
     use crate::dom::{Attr, Dom, NodeType, Tag};
-    const LIMIT: usize = 256 * 1024;
     let Some(css) = view.prepared_stylesheets.as_ref() else {
         return svg;
     };
@@ -529,10 +567,12 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut remaining = LIMIT - svg.len();
     use crate::css::{CssValue, Property};
+    use crate::style::SVG_PAINTS;
     // The standalone SVG parser cannot see the HTML control's paint.
     // Carry only the nearest enclosing values to the SVG root. Descendant
     // inheritance stays inside the SVG tree (e.g. a group with fill=none).
     let mut inherited: [Option<CssValue>; 2] = [None, None];
+    let places = page_nodes(source, root, &dom, start);
     for (id, paints) in css.svg_paints(&dom, source, &ancestors, start).into_iter().enumerate() {
         let inline = dom.attr(id, "style").map(crate::css::parse_inline_style).unwrap_or_default();
         for (index, attr) in ["fill", "stroke"].into_iter().enumerate() {
@@ -562,20 +602,22 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
                     if text.contains('(') && crate::css::is_deferred(&text.to_ascii_lowercase()) =>
                 {
                     let property = if index == 0 { Property::SvgFill } else { Property::SvgStroke };
-                    resolved = view.resolve_variables(root, text).map(|text| crate::css::parse_value(&property, &text));
+                    resolved = view.resolve_variables(places[id - start], text).map(|text| crate::css::parse_value(&property, &text));
                     resolved.as_ref()
                 }
                 other => other,
             };
             let color;
             let value = match paint {
-                Some(CssValue::Color(rgb)) if rgb >> 24 == 255 => {
-                    color = alloc::format!("#{:06x}", rgb & 0x00ff_ffff);
-                    &color[..]
-                }
-                Some(CssValue::CurrentColor) => "currentColor",
                 Some(CssValue::None | CssValue::Color(0)) => "none",
-                _ => continue,
+                Some(value) => match color_text(value) {
+                    Some(text) => {
+                        color = text;
+                        &color[..]
+                    }
+                    None => continue,
+                },
+                None => continue,
             };
             let Some(left) = remaining.checked_sub(attr.len() + value.len() + 4) else {
                 return svg;
@@ -588,8 +630,53 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
                 edits.push((slot + from, slot + to, String::from(value)));
             }
         }
+        if id < start {
+            continue;
+        }
+        for (property, paint) in SVG_PAINTS.iter().zip(paints).skip(4) {
+            let (attr, value) = match (property, paint) {
+                (Property::SvgLook(at), Some(value)) => (crate::css::SVG_LOOKS[usize::from(*at)], value),
+                // The page itself blends the whole drawing.
+                (Property::Opacity, Some(value)) if id > start => ("opacity", value),
+                _ => continue,
+            };
+            if inline.iter().any(|d| d.property == *property) {
+                continue;
+            }
+            let resolved;
+            let value = match value {
+                CssValue::Keyword(text) if text.contains('(') && crate::css::is_deferred(&text.to_ascii_lowercase()) => {
+                    let Some(text) = view.resolve_variables(places[id - start], text) else { continue };
+                    resolved = crate::css::parse_value(property, &text);
+                    &resolved
+                }
+                value => value,
+            };
+            let text = match value {
+                CssValue::Number(hundredths) if attr == "opacity" => alloc::format!("{}", *hundredths as f32 / 100.0),
+                CssValue::Keyword(text) if attr != "opacity" && attr != "stop-color" && !text.contains('(') => text.trim().into(),
+                value if attr == "stop-color" => match color_text(value) {
+                    Some(text) => text,
+                    None => continue,
+                },
+                _ => continue,
+            };
+            let Some(left) = remaining.checked_sub(attr.len() + text.len() + 4) else { return svg };
+            remaining = left;
+            let (slot, end) = slots[id - start];
+            if dom.attr(id, attr).is_none() {
+                let mut edit = alloc::format!(" {attr}=\"");
+                escape_xml(&text, &mut edit);
+                edit.push('"');
+                edits.push((slot, slot, edit));
+            } else if let Some((from, to)) = attribute_value(&svg[slot..end], attr) {
+                let mut edit = String::new();
+                escape_xml(&text, &mut edit);
+                edits.push((slot + from, slot + to, edit));
+            }
+        }
         // The layout of the page decides about the root itself.
-        if id <= start {
+        if id == start {
             continue;
         }
         for (attr, value) in [("display", paints[2]), ("visibility", paints[3])] {
@@ -900,7 +987,7 @@ mod tests {
             )
             .replacen("fill=\"none\"", "fill=\"#f26522\"", 1);
         assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
-        let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
+        let big = alloc::format!("{svg}{}", " ".repeat(LIMIT - svg.len()));
         assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
     }
 
@@ -917,6 +1004,23 @@ mod tests {
         assert_eq!(
             apply_svg_paints(&view, id, svg.into()),
             r##"<svg viewBox="0 0 1 1"><path fill="#ffffff"/><path fill="#123456"/><path class="b" stroke='#ffffff'/></svg>"##
+        );
+    }
+
+    #[test]
+    fn style_sheets_decide_about_every_look_of_a_drawing() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg viewBox="0 0 1 1"><defs><stop class="s"/></defs><g class="m"><path class="a" stroke-width="1"/><path class="b" style="stroke-width:9"/></g><path class="a"/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            "<style>div{{--c:#111111;--w:2px}} .m{{--c:#222222;opacity:.5}} .a{{fill:var(--c);stroke-width:var(--w);stroke-dasharray:3 1}}
+            .b{{stroke-width:4px;fill:rgba(255,0,0,.5);fill-rule:evenodd}} .s{{stop-color:var(--c);stop-opacity:.3}}</style><div>{svg}</div>"
+        ));
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg)).unwrap();
+        assert_eq!(
+            apply_svg_paints(&view, id, svg.into()),
+            r##"<svg viewBox="0 0 1 1"><defs><stop stop-color="#111111" stop-opacity=".3" class="s"/></defs><g opacity="0.5" class="m"><path fill="#222222" stroke-dasharray="3 1" class="a" stroke-width="2px"/><path fill="rgba(255,0,0,0.502)" fill-rule="evenodd" class="b" style="stroke-width:9"/></g><path fill="#111111" stroke-width="2px" stroke-dasharray="3 1" class="a"/></svg>"##
         );
     }
 

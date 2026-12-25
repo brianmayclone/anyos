@@ -1749,6 +1749,8 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
+    super::computed::offsets::resolve(vm, node_id, &mut obj);
+
     // A hidden element has no used box, but fixed CSS dimensions remain
     // observable while a script prepares to reveal the element.
     if let Some([width, height]) = get_bridge(vm).and_then(|bridge| {
@@ -1890,7 +1892,7 @@ fn win_css_escape(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::String(out.into())
 }
 
-fn current_viewport(vm: &mut Vm) -> (u32, u32) {
+pub(super) fn current_viewport(vm: &mut Vm) -> (u32, u32) {
     let win = vm.get_global("window");
     let vw = match win.get_property("innerWidth") {
         JsValue::Number(n) if n > 0.0 => n as u32,

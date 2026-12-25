@@ -144,6 +144,9 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "display" => Some(Property::Display),
         "fill" => Some(Property::SvgFill),
         "stroke" => Some(Property::SvgStroke),
+        _ if lower.starts_with("st") || lower.starts_with("fill-") => {
+            SVG_LOOKS.iter().position(|name| *name == lower).map(|at| Property::SvgLook(at as u8))
+        }
         "color" | "-webkit-text-fill-color" => Some(Property::Color),
         "background-color" => Some(Property::BackgroundColor),
         "background" => Some(Property::Background),
