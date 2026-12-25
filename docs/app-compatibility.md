@@ -4,7 +4,7 @@
 
 **304 app and platform combinations** · 90 Linux · 36 Windows · 167 Android · 11 macOS
 
-Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
 
@@ -33,8 +33,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. Saved and reopened a scaled cube using [VirGL](https://github.com/brianmayclone/anyos/issues/1995). |
 | [Caja 1.26.1-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in place and preserved the extension. |
 | [ChatGPT Desktop](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Sign-in screen verified. Account access and chat untested. |
-| [Claude Code](lxe/vendor-desktops.md#claude-code) | Linux · LXE | ✓ | ? | Signed in and answered questions in the Terminal. Work on projects untested. |
-| [Claude Desktop](lxe/vendor-desktops.md) | Linux · LXE | ✓ | ? | Welcome screen and cookie choices verified. Sign-in untested. |
+| [Claude Code](lxe/vendor-desktops.md#claude-code) | Linux · LXE | ✓ | ✓ | Version 2.1.352 installed from the App Store and opened its sign-in menu, also after a restart. Version 2.1.357 from Anthropic's installer was signed in and answered questions in the Terminal. On a real notebook over Wi-Fi it could not reach Anthropic. Fixes for [large packets](https://github.com/brianmayclone/anyos/issues/2278) and [IPv6 addresses](https://github.com/brianmayclone/anyos/issues/2284) are not confirmed there yet. Work on projects untested. |
+| [Claude Desktop 19.28495.1](lxe/vendor-desktops.md#compatibility) | Linux · LXE | ✓ | ✓ | Installed from the App Store, signed in with an email code and answered a chat question. The sign-in was kept after closing and reopening the app. A question from the app [hid behind its window](https://github.com/brianmayclone/anyos/issues/2257), which has been changed since but not repeated with Claude. The app warns about the [missing keyring](https://github.com/brianmayclone/anyos/issues/2258). Local code sessions, voice and extensions untested. |
 | [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
 | [DB Browser for SQLite](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Imported CSV, ran SQL, reopened a committed row and checked database integrity. |
 | [Diffuse 0.7.7-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Highlighted the first difference in two panes with python3-distutils installed. |

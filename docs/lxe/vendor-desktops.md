@@ -72,7 +72,11 @@ At 1024 × 768 the [GTK file chooser](https://github.com/brianmayclone/anyos/iss
 
 The Claude and ChatGPT local package installations passed on disposable anyOS guests. The tests verified each desktop ID, launcher and app icon from the stopped image. ChatGPT's 1024-pixel pixmap was scaled to a 128-pixel icon. With the vendor package and its staging copy on disk, a 4 GiB test image ran out of space before ChatGPT extraction. The guest test now uses a private overlay on the shared UEFI baseline. Fresh guests also fetched both complete vendor packages over HTTPS and verified their SHA-256 digests.
 
-Both apps are marked **Tested, limited**. Claude reached the welcome screen and cookie choices after fixes to [local socket messages](https://github.com/brianmayclone/anyos/issues/1795) and [D-Bus signal handling](https://github.com/brianmayclone/anyos/issues/1799). ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
+Both apps are marked **Tested, limited**. Claude reached the welcome screen and cookie choices after fixes to [local socket messages](https://github.com/brianmayclone/anyos/issues/1795) and [D-Bus signal handling](https://github.com/brianmayclone/anyos/issues/1799). ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). ChatGPT was not tested with an account.
+
+Claude Desktop 19.28495.1 was later installed from the App Store and signed in with an email code in a guest. It answered a question in an incognito chat and was still signed in after closing and reopening it. Two problems were seen: a question from the app [hid behind its main window](https://github.com/brianmayclone/anyos/issues/2257), which has been changed since but not repeated with Claude, and the app warns that it finds [no keyring](https://github.com/brianmayclone/anyos/issues/2258). Local code sessions, voice and extensions are unverified.
+
+Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 
 ## Claude Code
 
@@ -86,7 +90,12 @@ version comes with a new reviewed pin. The APT channel of Anthropic is signed
 with the same key as the one for Claude Desktop.
 
 With the installer of Anthropic, version 2.1.357 was signed in and answered
-questions with `-p` and in its own interface. Work on projects is unverified. See
+questions with `-p` and in its own interface. Version 2.1.352 from the App
+Store was opened up to its sign-in menu, also after a restart of anyOS. Work on
+projects is unverified. On a real notebook over Wi-Fi the program could not
+reach Anthropic. Fixes for [large packets](https://github.com/brianmayclone/anyos/issues/2278)
+and [IPv6 addresses](https://github.com/brianmayclone/anyos/issues/2284) passed
+in guests and are not confirmed on that notebook yet. See
 [issue #2241](https://github.com/brianmayclone/anyos/issues/2241) for what had
 to change in LXE and the Terminal.
 
