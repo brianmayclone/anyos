@@ -2613,5 +2613,9 @@
   "New Notebook": "Neus Notebook",
   "Notebook name": "Name vom Notebook",
   "A file with this name exists already": "E Datei mit dem Name gits scho",
-  "The file could not be created": "D Datei het nöd chöne aagleit wärde"
+  "The file could not be created": "D Datei het nöd chöne aagleit wärde",
+  "Machine Learning": "Maschinells Lerne",
+  "Data and Learning": "Date und Lerne",
+  "Train, check and use models with scikit-learn": "Modäll mit scikit-learn trainiere, prüefe und bruuche",
+  "Start with a notebook that trains a model and a program that uses it.": "Fang mit emne Notebook aa, wo es Modäll trainiert, und emne Programm, wo s bruucht."
 }

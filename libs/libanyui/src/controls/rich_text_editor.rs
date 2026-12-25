@@ -1634,7 +1634,7 @@ impl Control for RichTextEditor {
         }
 
         // Caret.
-        if self.focused && !self.has_selection() {
+        if self.focused && !self.read_only && !self.has_selection() {
             let idx = self.line_index_of(self.cursor);
             if let Some(line) = layout.lines.get(idx) {
                 let cx = self.x_in_line(line, self.cursor);
@@ -1667,7 +1667,7 @@ impl Control for RichTextEditor {
         true
     }
     fn has_caret(&self) -> bool {
-        true
+        !self.read_only
     }
 
     fn accepts_focus(&self) -> bool {

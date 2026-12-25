@@ -197,6 +197,8 @@ pub enum PythonKind {
     Tools,
     /// Notebooks.
     Data,
+    /// Models that learn.
+    Learning,
 }
 
 /// A Python program or service for the Linux environment.
@@ -206,15 +208,21 @@ pub fn create_python_project_named(kind: PythonKind, project_name: String, proje
         PythonKind::Web => (python::web_files(name), &["templates"], "app.py"),
         PythonKind::Tools => (python::mcp_files(name), &[], "server.py"),
         PythonKind::Data => (python::data_files(name), &[], "analysis.ipynb"),
+        PythonKind::Learning => (python::learning_files(name), &[], "training.ipynb"),
         PythonKind::Program => (python::program_files(), &[], "main.py"),
     };
     if !new_linux_project(name, root) || !write_project(root, folders, &files) {
         return false;
     }
     let opened = open_new_project(root, main);
-    if kind == PythonKind::Data {
-        if opened && !super::workloads::ALL[super::workloads::DATA].installed() {
-            crate::ui::workloads_dialog::offer(super::workloads::DATA);
+    let notebook = match kind {
+        PythonKind::Data => Some(super::workloads::DATA),
+        PythonKind::Learning => Some(super::workloads::LEARNING),
+        _ => None,
+    };
+    if let Some(tools) = notebook {
+        if opened && !super::workloads::ALL[tools].installed() {
+            crate::ui::workloads_dialog::offer(tools);
         }
         return true;
     }

@@ -6653,5 +6653,9 @@
   "New Notebook": "Neues Notebook",
   "Notebook name": "Name des Notebooks",
   "A file with this name exists already": "Eine Datei mit diesem Namen gibt es schon",
-  "The file could not be created": "Die Datei konnte nicht angelegt werden"
+  "The file could not be created": "Die Datei konnte nicht angelegt werden",
+  "Machine Learning": "Maschinelles Lernen",
+  "Data and Learning": "Daten und Lernen",
+  "Train, check and use models with scikit-learn": "Modelle mit scikit-learn trainieren, prüfen und nutzen",
+  "Start with a notebook that trains a model and a program that uses it.": "Beginne mit einem Notebook, das ein Modell trainiert, und einem Programm, das es benutzt."
 }

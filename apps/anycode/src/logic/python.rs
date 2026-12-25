@@ -53,6 +53,16 @@ pub fn data_files(title: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Files of a new model: a notebook that trains it and a program that uses it.
+pub fn learning_files(title: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("training.ipynb", include_str!("../../templates/python/learning/training.ipynb").replace("@TITLE@", title)),
+        ("main.py", include_str!("../../templates/python/learning/main.py").into()),
+        ("requirements.txt", "# One package per line, for example:\n# xgboost\n".into()),
+        (".gitignore", format!("{IGNORED}*.joblib\n")),
+    ]
+}
+
 /// Whether the project is a server that talks MCP over its input and output.
 pub fn serves_tools(root: &str) -> bool {
     path::exists(&path::join(root, "server.py")) && reader(root)("requirements.txt").is_some_and(|text| names_mcp(&text))

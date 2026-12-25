@@ -23,15 +23,16 @@ const PYTHON: u32 = 6;
 const PYTHON_WEB: u32 = 7;
 const PYTHON_TOOLS: u32 = 8;
 const PYTHON_DATA: u32 = 9;
-const C_WINDOW: u32 = 10;
-const CPP_WINDOW: u32 = 11;
-const RUST_WINDOW: u32 = 12;
-const WINDOWS_FORM: u32 = 13;
-const DRIVER: u32 = 14;
-const KERNEL: u32 = 15;
-const TEMPLATES: [&str; 16] = [
+const PYTHON_LEARNING: u32 = 10;
+const C_WINDOW: u32 = 11;
+const CPP_WINDOW: u32 = 12;
+const RUST_WINDOW: u32 = 13;
+const WINDOWS_FORM: u32 = 14;
+const DRIVER: u32 = 15;
+const KERNEL: u32 = 16;
+const TEMPLATES: [&str; 17] = [
     "anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "C# Program",
-    "Python Program", "Python Web Service", "MCP Server", "Data Analysis",
+    "Python Program", "Python Web Service", "MCP Server", "Data Analysis", "Machine Learning",
     "C Desktop Program", "C++ Desktop Program", "Rust Desktop Program", "C# Windows Program", "anyOS Driver", "anyOS Kernel",
 ];
 
@@ -193,6 +194,7 @@ pub fn show() {
             PYTHON_WEB => commands::create_python_project_named(commands::PythonKind::Web, name, location),
             PYTHON_TOOLS => commands::create_python_project_named(commands::PythonKind::Tools, name, location),
             PYTHON_DATA => commands::create_python_project_named(commands::PythonKind::Data, name, location),
+            PYTHON_LEARNING => commands::create_python_project_named(commands::PythonKind::Learning, name, location),
             CSHARP => commands::create_dotnet_project_named(name, location),
             C_WINDOW => commands::create_window_project_named(Language::C, name, location),
             CPP_WINDOW => commands::create_window_project_named(Language::Cpp, name, location),
@@ -231,6 +233,7 @@ fn tools_for(template: u32) -> Option<usize> {
         CSHARP => workloads::DOTNET,
         PYTHON | PYTHON_WEB | PYTHON_TOOLS => workloads::PYTHON,
         PYTHON_DATA => workloads::DATA,
+        PYTHON_LEARNING => workloads::LEARNING,
         C_WINDOW | CPP_WINDOW | RUST_WINDOW => workloads::WINDOWS,
         _ => workloads::APPS,
     })
@@ -245,6 +248,7 @@ fn describe(template: u32) -> (&'static str, &'static str) {
         PYTHON => ("Program", "Start with a small Python program and a test for it."),
         PYTHON_TOOLS => ("MCP Server", "Offer your own functions to AI assistants as tools."),
         PYTHON_DATA => ("Data Analysis", "Start with a notebook that reads a table, adds it up and draws it."),
+        PYTHON_LEARNING => ("Machine Learning", "Start with a notebook that trains a model and a program that uses it."),
         PYTHON_WEB => ("Web Service", "Start with a small website in Python and a test for it."),
         CSHARP => ("Program", "Start with a small C# program for the Linux environment."),
         C_WINDOW | CPP_WINDOW | RUST_WINDOW => ("Desktop Program", "Start with a window for the Linux environment that you can design."),
@@ -261,6 +265,7 @@ fn next_default_name(template: u32) -> String {
         PYTHON_WEB => "MyService",
         PYTHON_TOOLS => "MyTools",
         PYTHON_DATA => "MyAnalysis",
+        PYTHON_LEARNING => "MyModel",
         _ => "MyApp",
     };
     let mut idx = 1u32;
