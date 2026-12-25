@@ -38,7 +38,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | Renderer | Where | State |
 | --- | --- | --- |
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
-| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. No layer uses it by default yet |
+| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. Linux programs use it by default, the other layers do not yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
 | NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
 
@@ -252,6 +252,18 @@ semaphores that are signaled from outside. The driver for the processor cannot
 import them. The service then signals them on a queue of the device itself, see
 `signal_semaphores` in [its patch](../drivers/gpu/service/virglrenderer.patch).
 Before that, programs saw Vulkan 1.2 and no `VK_KHR_swapchain`.
+
+Shaders on the processor read textures texel by texel. For BC7 textures Mesa
+unpacked the whole description of a block for every texel, which took about three
+quarters of all processor time in Warzone 2100. [Our change](../drivers/gpu/service/mesa.patch)
+keeps the last 1024 unpacked blocks of each thread and unpacks whole blocks
+faster. Blocks are found by their content, so a changed texture cannot show old
+colors. The game went from 7 to about 30 pictures per second at 800 x 600, see
+[the measurements](lxe/everyday-apps.md#warzone-2100-433). On the build computer,
+19 million texels of random blocks in all modes had the same values as before.
+Reading neighbors takes 6 to 10 ns instead of 40 to 60 ns per texel. Reading
+every texel at an unrelated place, which no filter does, can take up to 40 percent
+longer than before. Other compressed formats are unchanged.
 
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a

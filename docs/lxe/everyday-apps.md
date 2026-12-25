@@ -281,6 +281,13 @@ to 4 in the same scene, 3.2 on average. These are three runs each, with five
 readings per run, in a VM with four processors on a busy host. No graphics card
 was involved.
 
+Most of that time went into unpacking the BC7 textures of the game. Since the
+service [keeps unpacked blocks](../graphics-api.md#programs-with-windows), three
+runs in the same scene showed 36, 30 and 13 pictures per second on average, the
+last one while the host had three times more work than processors. Debian's
+driver showed 4 and 2 in the runs between them. The library was no longer
+selected by hand.
+
 ### Blender 3.4.1
 
 `lxe blender --setup` installed Debian `3.4.1+dfsg-2+b1` on a fresh

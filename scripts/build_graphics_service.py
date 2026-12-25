@@ -159,6 +159,7 @@ def program(cache, jobs, work, out):
         raise RuntimeError("offline cache has no graphics service")
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
+    run("git", "apply", "--directory=mesa", SERVICE / "mesa.patch", cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
     compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
     c, extra, sources = musl_flags(cache, work)
     # Paths of the builder do not belong into the image.
