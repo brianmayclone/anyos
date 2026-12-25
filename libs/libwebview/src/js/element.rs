@@ -393,8 +393,7 @@ fn install_connection(obj: &mut JsObject) {
     let get = native_fn("get isConnected", |vm, _| {
         let mut node = vm.current_this.clone();
         for _ in 0..4096 {
-            let host = node.get_property("__shadowHost");
-            let above = if host.is_object() { host } else { live_parent(vm, &node) };
+            let above = shadow_including_parent(vm, &node);
             if !above.is_object() {
                 break;
             }
@@ -3981,6 +3980,12 @@ pub(super) fn live_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
     if parent == -9999 { JsValue::Null } else { make_element(vm, parent) }
 }
 
+/// The parent, or the host of a shadow root.
+fn shadow_including_parent(vm: &mut Vm, node: &JsValue) -> JsValue {
+    let host = node.get_property("__shadowHost");
+    if host.is_object() { host } else { live_parent(vm, node) }
+}
+
 fn el_contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let mut node = args.first().cloned().unwrap_or(JsValue::Null);
     let target = vm.current_this.clone();
@@ -5583,7 +5588,7 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             }
             break;
         }
-        ancestor = live_parent(vm, &ancestor);
+        ancestor = shadow_including_parent(vm, &ancestor);
     }
     if !connected {
         return;
@@ -5709,7 +5714,17 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
 fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
     let doc = vm.get_global("document");
     let previous = doc.get_property("currentScript");
-    doc.set_property("currentScript".into(), script.clone());
+    // The document does not tell what happens inside shadow trees.
+    let mut root = script.clone();
+    for _ in 0..4096 {
+        let above = live_parent(vm, &root);
+        if !above.is_object() {
+            break;
+        }
+        root = above;
+    }
+    let shown = if root.get_property("__shadowHost").is_object() { JsValue::Null } else { script.clone() };
+    doc.set_property("currentScript".into(), shown);
     let result = libjs::vm::builtins::run_prepared_script(vm, source);
     doc.set_property("currentScript".into(), previous);
     if let Err(message) = result {

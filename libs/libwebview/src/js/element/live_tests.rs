@@ -80,6 +80,29 @@ fn scripts_in_templates_stay_inert() {
 }
 
 #[test]
+fn scripts_inside_shadow_trees_run() {
+    assert_eq!(
+        run(
+            "<body><x-a></x-a><div id=d></div></body>",
+            r#"const add=(to,text)=>{const s=document.createElement('script');s.textContent=text;to.appendChild(s)};
+            customElements.define('x-a',class extends HTMLElement{
+                constructor(){super();this.attachShadow({mode:'open'})}
+                connectedCallback(){add(this.shadowRoot,"console.log('a',document.currentScript)")}
+            });
+            const host=document.createElement('div');
+            add(host.attachShadow({mode:'closed'}),"console.log('b')");
+            console.log('later');
+            at('d').append(host);
+            const box=document.createElement('p');
+            at('d').attachShadow({mode:'open'}).append(box);
+            add(box,"console.log('c')");
+            add(document.body,"console.log(document.currentScript.localName)");"#
+        ),
+        "a null\nlater\nb\nc\nscript"
+    );
+}
+
+#[test]
 fn parsed_elements_answer_like_page_elements_and_survive_adoption() {
     assert_eq!(
         run(
