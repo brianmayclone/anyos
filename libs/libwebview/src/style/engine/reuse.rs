@@ -47,6 +47,8 @@ pub struct StyleReuse {
     pass: u64,
     /// Entries the last pass replaced, unless it started from nothing.
     replaced: Option<Vec<(NodeId, ComputedStyle)>>,
+    /// Line heights followed other fonts, which `replaced` does not tell.
+    other_lines: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -472,7 +474,13 @@ impl StyleReuse {
     /// Number of the last pass and the previous styles of the nodes it
     /// changed. None if it did not build on the pass before.
     pub fn last_pass(&self) -> (u64, Option<&[(NodeId, ComputedStyle)]>) {
-        (self.pass, self.replaced.as_deref())
+        (self.pass, self.replaced.as_deref().filter(|_| !self.other_lines))
+    }
+
+    /// The same without what other fonts did to the height of lines. That is
+    /// no reason for a transition.
+    pub fn replaced(&self) -> Option<&[(NodeId, ComputedStyle)]> {
+        self.replaced.as_deref()
     }
 
     /// Whether these are the styles the next pass wants to build on.

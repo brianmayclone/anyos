@@ -70,6 +70,21 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn a_font_that_arrives_does_not_prevent_transitions() {
+        let mut view = WebView::new_headless(300, 200);
+        view.set_html("<!doctype html><style>#a{max-height:10px;transition:max-height .1s}</style><div id=a>x</div><script>var log=[];\
+            document.addEventListener('transitionend',e=>log.push(e.propertyName))</script>");
+        view.tick(20);
+        view.eval_js_for_devtools("a.style.maxHeight='50px'");
+        crate::bump_font_generation();
+        for _ in 0..10 {
+            view.tick(20);
+        }
+        view.eval_js_for_devtools("console.log('L'+log.join())");
+        assert!(view.js_console().iter().any(|line| line.ends_with("Lmax-height")), "{:?}", view.js_console());
+    }
+
+    #[test]
     fn effects_report_their_start_and_end() {
         let mut view = WebView::new_headless(300, 200);
         view.set_html("<!doctype html><style>@keyframes k{from{opacity:0}to{opacity:1}}#a{max-height:10px;transition:max-height .1s}\

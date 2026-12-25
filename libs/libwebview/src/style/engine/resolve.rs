@@ -947,7 +947,8 @@ fn resolve_styles_prepared_impl(
             _ => None,
         }).collect();
         old.scopes = rule_scopes;
-        old.replaced = (plan.usable && same_fonts).then_some(replaced);
+        old.replaced = plan.usable.then_some(replaced);
+        old.other_lines = !same_fonts;
         old.fonts = crate::font_generation();
         old.prints = plan.prints;
         old.near = plan.near;

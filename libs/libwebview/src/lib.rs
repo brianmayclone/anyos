@@ -6987,9 +6987,9 @@ impl WebView {
 
         // Detect CSS property changes and start transitions. Later rounds only
         // correct what was never seen.
-        match self.style_reuse.last_pass() {
+        match self.style_reuse.replaced() {
             _ if round > 0 => {}
-            (_, Some(replaced)) if style_budget.is_none() => {
+            Some(replaced) if style_budget.is_none() => {
                 shown.start_transitions(&mut self.js_runtime, d, Some(replaced), &styles, &styles)
             }
             _ => shown.start_transitions(&mut self.js_runtime, d, None, &self.prev_styles, &styles),
