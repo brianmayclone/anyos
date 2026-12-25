@@ -234,9 +234,6 @@
     "system/utilities/terminal/Icon.ico",
     "sysroot/System/media/icons/apps/terminal.ico"
   ],
-  "apps/claudecode": [
-    "sysroot/System/media/icons/apps/claude-code.ico"
-  ],
   "apps/amiconsole": [
     "system/utilities/amiconsole/Icon.ico"
   ],

@@ -21,6 +21,8 @@ lxe desktop-install chatgpt
 
 LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. LXE itself unpacks the verified payload piece by piece, so one approval covers the whole installation and other Linux programs get no access to the shared files. The installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
 
+The package of Claude Code has no icon, and Microsoft Teams (Web) is a shortcut without a package. For both, the installer fetches the icon that the vendor publishes, checks its size and SHA-256 and keeps it in `/usr/share/pixmaps` of the Linux environment. Without a network the installation goes on and Finder shows a general icon. Removing Claude Code deletes its icon too. Address and SHA-256 are in `libs/liblxecore/src/vendor_icon.rs` and `apps/store/vendor-icons.tsv`.
+
 The resulting applications appear in Finder under **Applications** alongside native apps. The launcher uses the Linux desktop entry and starts as a non-root Linux user. No sandbox-disabling flags are added.
 
 A local download also works. Use the matching file from the table and pass its anyOS path as the final argument. The same verification applies. LXE still needs network access for uncached Debian dependencies. Leave space for the archive, its staging copy, the installed files and Debian packages.

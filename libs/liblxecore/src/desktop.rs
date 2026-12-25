@@ -164,11 +164,7 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
         && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
     if ready {
-        // Programs for the Terminal ship no icon. The system has one for them.
-        let own = app.terminal.then(|| format!("/System/media/icons/apps/{}.ico", app.icon));
-        let data = own
-            .and_then(|path| fs::read_to_vec(&path).ok())
-            .or_else(|| icon(&config.rootfs, &app.icon));
+        let data = icon(&config.rootfs, &app.icon);
         if let Some(data) = data {
             let _ = fs::write_bytes(&format!("{stage}/Icon.ico"), &data);
         }

@@ -14,6 +14,8 @@ use crate::{
     },
     vendor::{self, Package},
 };
+#[path = "vendor_icon.rs"]
+mod vendor_icon;
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use anyos_std::{
     fs::{self, Read, Write},
@@ -221,6 +223,8 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         );
         write_entry(config, app.desktop, &entry)?;
         paths.push(format!("usr/share/applications/{}", app.desktop));
+        let mut progress = InstallProgress::new(verbose, 1, "icon");
+        paths.extend(vendor_icon::install(config, app.icon, &mut progress));
     } else {
         // Some packages normally create the CLI alias in a maintainer script.
         if !path_exists_no_follow(&link) {
@@ -354,7 +358,7 @@ fn write_entry(config: &LxeConfig, id: &str, entry: &str) -> Result<()> {
 // No external URL, flags or package name can be supplied by a catalog.
 fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
     const ID: &str = "teams-web.desktop";
-    const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Microsoft Teams (Web)\nExec=/usr/bin/firefox-esr https://teams.microsoft.com/\nIcon=firefox-esr\nCategories=Network;Office;\n";
+    const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Microsoft Teams (Web)\nExec=/usr/bin/firefox-esr https://teams.microsoft.com/\nIcon=teams-web\nCategories=Network;Office;\n";
     let _lease = lease(config)?;
     ensure_rootfs_layout(config);
     if !apt_install(
@@ -364,6 +368,13 @@ fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
         verbose,
     ) {
         return Err("Firefox ESR installation failed");
+    }
+    let mut progress = InstallProgress::new(verbose, 1, "icon");
+    vendor_icon::install(config, "teams-web", &mut progress);
+    // The entry of older versions showed the icon of Firefox.
+    let old = linux_path_in_rootfs(&config.rootfs, &format!("/usr/share/applications/{ID}"));
+    if fs::read_to_string(&old).is_ok_and(|text| text == ENTRY.replace("Icon=teams-web", "Icon=firefox-esr")) {
+        let _ = fs::unlink(&old);
     }
     write_entry(config, ID, ENTRY)?;
     if desktop::lookup(config, ID).is_none() || !desktop::sync(config, true) {
