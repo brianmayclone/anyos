@@ -780,71 +780,8 @@ fn parse_i64(s: &str) -> Option<i64> {
 }
 
 fn parse_f64(s: &str) -> Option<f64> {
-    // Simple float parser for JSON numbers.
-    // Handles: [-]digits[.digits][e[+-]digits]
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-
-    let (negative, mut pos) = if bytes[0] == b'-' { (true, 1) } else { (false, 0) };
-
-    // Integer part
-    let mut int_part: f64 = 0.0;
-    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-        int_part = int_part * 10.0 + (bytes[pos] - b'0') as f64;
-        pos += 1;
-    }
-
-    // Fractional part
-    let mut frac_part: f64 = 0.0;
-    if pos < bytes.len() && bytes[pos] == b'.' {
-        pos += 1;
-        let mut scale: f64 = 0.1;
-        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-            frac_part += (bytes[pos] - b'0') as f64 * scale;
-            scale *= 0.1;
-            pos += 1;
-        }
-    }
-
-    let mut result = int_part + frac_part;
-
-    // Exponent
-    if pos < bytes.len() && (bytes[pos] == b'e' || bytes[pos] == b'E') {
-        pos += 1;
-        let (exp_neg, exp_start) = if pos < bytes.len() && bytes[pos] == b'-' {
-            (true, pos + 1)
-        } else if pos < bytes.len() && bytes[pos] == b'+' {
-            (false, pos + 1)
-        } else {
-            (false, pos)
-        };
-        pos = exp_start;
-        let mut exp: i32 = 0;
-        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
-            exp = exp * 10 + (bytes[pos] - b'0') as i32;
-            pos += 1;
-        }
-        if exp_neg {
-            exp = -exp;
-        }
-        // Apply exponent via repeated multiply (no libm pow)
-        if exp > 0 {
-            for _ in 0..exp.min(308) {
-                result *= 10.0;
-            }
-        } else if exp < 0 {
-            for _ in 0..(-exp).min(308) {
-                result /= 10.0;
-            }
-        }
-    }
-
-    if negative {
-        result = -result;
-    }
-    Some(result)
+    // JSON has no word for infinity.
+    s.parse().ok().map(|f: f64| f.clamp(f64::MIN, f64::MAX))
 }
 
 // ── Serialization ────────────────────────────────────────────────────────

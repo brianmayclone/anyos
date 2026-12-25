@@ -3327,7 +3327,10 @@ pub extern "C" fn anyui_texteditor_set_suggesting(id: ControlId, on: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(te) = as_text_editor(ctrl) {
-            te.suggesting = on != 0;
+            match on {
+                2 | 3 => te.submits = on == 3,
+                _ => te.suggesting = on != 0,
+            }
         }
     }
 }

@@ -24,6 +24,7 @@ pub const PROP_ALIGN: u32 = 8;
 pub const PROP_LIST: u32 = 9;
 pub const PROP_QUOTE: u32 = 10;
 pub const PROP_INDENT: u32 = 11;
+pub const PROP_HEIGHT: u32 = 12;
 
 // Edit operations for `edit_op`.
 pub const OP_UNDO: u32 = 1;
@@ -976,6 +977,11 @@ impl RichTextEditor {
                     _ => p.indent,
                 }) as i32
             }
+            PROP_HEIGHT => {
+                self.ensure_layout();
+                let scale = crate::theme::scale_i32(100).max(1);
+                (self.layout.borrow().content_h * 100 + scale - 1) / scale
+            }
             _ => 0,
         }
     }
@@ -1477,10 +1483,13 @@ impl Control for RichTextEditor {
         let corner = crate::theme::input_corner();
         let palette =
             crate::controls::chrome::flat_field_palette(bg, b.hovered, self.focused, b.disabled);
-        if self.focused && !b.disabled {
-            crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+        // A colour without substance leaves only the text.
+        if !(b.color_set && b.color >> 24 == 0) {
+            if self.focused && !b.disabled {
+                crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
+            }
+            crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
-        crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
 
         self.ensure_layout();
         let clipped = surface.with_clip(x + 2, y + 2, w.saturating_sub(4), h.saturating_sub(4));
@@ -1917,6 +1926,10 @@ impl Control for RichTextEditor {
     fn handle_scroll(&mut self, delta: i32) -> EventResponse {
         let step = crate::theme::scale_i32(40);
         let max = self.max_scroll();
+        if max == 0 && self.scroll_y.get() == 0 {
+            // Leave the wheel to a view around this one.
+            return EventResponse::IGNORED;
+        }
         self.scroll_y.set((self.scroll_y.get() - delta * step).clamp(0, max));
         self.text_base.base.mark_dirty();
         EventResponse::CONSUMED

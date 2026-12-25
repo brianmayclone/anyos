@@ -1013,6 +1013,7 @@ fn set_editor_font(&self, font_id: u32, size: u32)
 
 // Code assistance
 fn set_suggesting(&self, on: bool)       // Up, down, enter, tab, escape only reach on_key_down
+fn set_submits(&self, on: bool)          // The same for Shift+Enter, Ctrl+Enter and escape
 fn caret_position(&self) -> (i32, i32)   // Lower left corner of the caret in the editor
 fn hovered(&self) -> Option<(u32, u32)>  // Row and column under the pointer
 fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) // One undo step

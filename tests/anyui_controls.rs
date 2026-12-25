@@ -990,3 +990,11 @@ fn an_empty_field_shows_the_text_cursor_before_its_hint() {
     assert_eq!(paint(&f), 2);
     assert!(f.has_caret());
 }
+
+#[test]
+fn json_numbers_are_exact() {
+    for text in ["0.1", "-2.5e-7", "123456.789", "1.7976931348623157e308"] {
+        assert_eq!(json::Value::parse(text).unwrap().as_f64(), text.parse().ok());
+    }
+    assert_eq!(json::Value::parse("1e999").unwrap().as_f64(), Some(f64::MAX));
+}

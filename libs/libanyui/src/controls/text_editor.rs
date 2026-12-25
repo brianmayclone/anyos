@@ -249,6 +249,8 @@ pub struct TextEditor {
     /// A list of suggestions is open next to the caret. Its navigation keys
     /// only reach the key callback.
     pub(crate) suggesting: bool,
+    /// Shift+Enter, Ctrl+Enter and Escape belong to the application.
+    pub(crate) submits: bool,
     /// Last pointer position within the control.
     pointer: (i32, i32),
     /// Screen column that moving up and down keeps to.
@@ -291,6 +293,7 @@ impl TextEditor {
             folded_ranges: Vec::new(),
             read_only: false,
             suggesting: false,
+            submits: false,
             pointer: (0, 0),
             goal: None,
             typed: None,
@@ -1253,6 +1256,9 @@ impl Control for TextEditor {
         }
         (b.w, b.h) = (w, h);
         b.mark_dirty();
+        // A field that grew shows no empty space below its last line.
+        let last = (self.content_height() - (h as i32 - 2)).max(0);
+        self.scroll_y = self.scroll_y.min(last);
         // A panel that opens below must not cover the line in use.
         if seen {
             self.ensure_line_visible(self.cursor_row as u32);
@@ -1554,7 +1560,7 @@ impl Control for TextEditor {
 
         // The caret and the marked line show the focus. A document that fills
         // its place meets its neighbours without a frame.
-        if b.dock != crate::control::DockStyle::Fill {
+        if b.dock != crate::control::DockStyle::Fill && !(b.color_set && b.color >> 24 == 0) {
             crate::draw::draw_border(surface, x, y, w, h, tc.card_border);
         }
 
@@ -1675,6 +1681,9 @@ impl Control for TextEditor {
         if self.suggesting
             && matches!(keycode, KEY_UP | KEY_DOWN | KEY_ENTER | KEY_TAB | KEY_ESCAPE)
         {
+            return EventResponse::CONSUMED;
+        }
+        if self.submits && ((has_shift || has_ctrl) && keycode == KEY_ENTER || keycode == KEY_ESCAPE) {
             return EventResponse::CONSUMED;
         }
 
@@ -1853,6 +1862,10 @@ impl Control for TextEditor {
 
     fn handle_scroll(&mut self, delta: i32) -> EventResponse {
         let max_scroll = (self.content_height() - (self.base.h as i32 - 2)).max(0);
+        if max_scroll == 0 && self.scroll_y == 0 {
+            // Leave the wheel to a view around this one.
+            return EventResponse::IGNORED;
+        }
         self.scroll_y = (self.scroll_y - delta * self.line_height as i32).clamp(0, max_scroll);
         self.base.mark_dirty();
         EventResponse::CONSUMED

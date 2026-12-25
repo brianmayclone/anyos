@@ -244,6 +244,13 @@ impl TextEditor {
         }
     }
 
+    /// Shift+Enter, Ctrl+Enter and Escape only call the key-down handler.
+    pub fn set_submits(&self, on: bool) {
+        if let Some(set) = lib().texteditor_set_suggesting {
+            set(self.ctrl.id, 2 + on as u32);
+        }
+    }
+
     /// Lower left corner of the caret within the editor.
     pub fn caret_position(&self) -> (i32, i32) {
         let mut at = [0i32; 2];

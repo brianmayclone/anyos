@@ -26,6 +26,8 @@ pub enum RichProp {
     /// Quote nesting level.
     Quote = 10,
     Indent = 11,
+    /// Height of the whole text in logical pixels. Read only.
+    Height = 12,
 }
 
 const OP_UNDO: u32 = 1;

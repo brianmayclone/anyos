@@ -2074,6 +2074,10 @@ impl Control for DataGrid {
         let viewport_h = self.data_viewport_height() as i32;
         let max_scroll = (content_h - viewport_h).max(0);
         let prev = self.scroll_y;
+        if max_scroll == 0 && prev == 0 {
+            // Leave the wheel to a view around this one.
+            return EventResponse::IGNORED;
+        }
         self.scroll_y = (self.scroll_y - delta * 20).max(0).min(max_scroll);
         if self.scroll_y != prev {
             self.base.mark_dirty();
