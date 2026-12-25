@@ -4500,6 +4500,14 @@ impl Compiler {
                         let ci = self.add_const(Constant::String(name.clone().into()));
                         self.emit(Op::DeleteName(ci));
                     }
+                    Expr::Ident(name) => {
+                        if !matches!(self.resolve_name(name), NameLookup::Global) {
+                            self.emit(Op::LoadFalse);
+                        } else {
+                            let ci = self.add_const(Constant::String(name.clone().into()));
+                            self.emit(Op::DeleteName(ci));
+                        }
+                    }
                     _ => {
                         self.emit(Op::LoadTrue);
                     }

@@ -1345,6 +1345,18 @@ impl Vm {
         false
     }
 
+    /// The window and the engine both hold the global variables. Remove what
+    /// was deleted from the window here as well.
+    pub(crate) fn forget_global(&mut self, object: &JsValue, name: &str, deleted: bool) {
+        let (true, JsValue::Object(object)) = (deleted, object) else { return };
+        if Self::is_vm_intrinsic_global(name) || matches!(name, "window" | "self" | "globalThis" | "document") {
+            return;
+        }
+        if matches!(self.browser_global(), JsValue::Object(window) if Rc::ptr_eq(&window, object)) {
+            self.globals.borrow_mut().delete(name);
+        }
+    }
+
     fn browser_window_global_get(&mut self, name: &str) -> Option<JsValue> {
         if matches!(name, "window" | "self" | "globalThis") || Self::is_vm_intrinsic_global(name) {
             return None;
@@ -2331,7 +2343,15 @@ impl Vm {
                     if !deleted {
                         // Try global scope
                         if self.globals.borrow().has(&name) {
-                            self.globals.borrow_mut().delete(&name);
+                            let window = self.browser_global();
+                            deleted = if window.is_object() {
+                                let done = window.delete_property(&name);
+                                self.forget_global(&window, &name, done);
+                                done
+                            } else {
+                                self.globals.borrow_mut().delete(&name)
+                            };
+                        } else {
                             deleted = true;
                         }
                     }
@@ -2339,13 +2359,20 @@ impl Vm {
                 }
                 Op::DeclareGlobal(name_idx) => {
                     let name = self.get_const_string(frame_idx, name_idx);
+                    let new = !self.browser_window_global_has(&name);
                     if !self.globals.borrow().has(&name) {
                         self.globals
                             .borrow_mut()
                             .set(name.clone().into(), JsValue::Undefined);
                     }
-                    if !self.browser_window_global_has(&name) {
+                    if new {
                         self.browser_window_global_set(&name, &JsValue::Undefined);
+                        // Declared variables cannot be deleted.
+                        if let JsValue::Object(window) = self.browser_global() {
+                            if let Some(property) = window.borrow_mut().properties.get_mut(&name) {
+                                property.configurable = false;
+                            }
+                        }
                     }
                 }
                 Op::LeaveWith => {
@@ -3786,7 +3813,9 @@ impl Vm {
                         }
                         deleted.unwrap_or(false)
                     } else {
-                        obj.delete_property(&key_str)
+                        let deleted = obj.delete_property(&key_str);
+                        self.forget_global(&obj, &key_str, deleted);
+                        deleted
                     };
                     // Strict mode: TypeError when deleting non-configurable property.
                     if !success && self.frames[frame_idx].chunk.strict {
@@ -5448,6 +5477,7 @@ impl Vm {
             }
         }
         let ok = obj.delete_property(key);
+        self.forget_global(obj, key, ok);
         if !ok {
             let err = self.make_type_error("Cannot delete property");
             self.throw_native(err);

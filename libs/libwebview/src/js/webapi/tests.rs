@@ -23,6 +23,18 @@ fn modules_load_on_first_use_and_page_versions_win() {
     assert!(out.contains("C 3 0 true x"), "{out}");
 }
 
+#[test]
+fn deleted_globals_are_gone_and_declared_ones_stay() {
+    let out = run(r#"
+        var declared = 1; made = 2; window.put = 3; free = 4;
+        console.log([delete window.declared, declared, delete window.made, typeof made, 'made' in window,
+            Reflect.deleteProperty(window, 'put'), typeof put, delete free, typeof free, window.free].join());
+        made = 5; declared = 6;
+        console.log([made, window.made, window.declared, typeof document].join());
+    "#);
+    assert_eq!(out.trim(), "false,1,true,undefined,false,true,undefined,true,undefined,\n5,5,6,object");
+}
+
 /// Machine code remembers where the window has a variable.
 #[test]
 fn global_variables_stay_current() {

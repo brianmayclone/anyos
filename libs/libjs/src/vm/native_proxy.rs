@@ -490,7 +490,9 @@ pub fn reflect_delete_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Some(v) => v.to_js_string(),
         None => String::new(),
     };
-    JsValue::Bool(target.delete_property(&key))
+    let deleted = target.delete_property(&key);
+    vm.forget_global(&target, &key, deleted);
+    JsValue::Bool(deleted)
 }
 
 pub fn reflect_own_keys(vm: &mut Vm, args: &[JsValue]) -> JsValue {
