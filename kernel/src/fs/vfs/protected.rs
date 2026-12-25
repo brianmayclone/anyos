@@ -8,7 +8,7 @@ const SYSTEM_PARENT: u32 = u32::MAX;
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 13] = [
+const IMAGES: [(&str, u32); 14] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -22,6 +22,7 @@ const IMAGES: [(&str, u32); 13] = [
     ("/Applications/Settings.app/Settings", 14),
     ("/System/bin/mxe", 15),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
+    ("/System/certdialog", 17),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.

@@ -18,6 +18,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "shm_blocks_program_break",
             run: crate::ipc::shared_memory::test_break_overlap,
         },
+        TestCase {
+            name: "keyring_pipes_know_the_sender",
+            run: test_keyring_pipes,
+        },
         // MessageQueue
         TestCase {
             name: "mq_new_empty",
@@ -342,4 +346,20 @@ fn test_pipe_close(ctx: &mut TestContext) {
     // Opening a closed pipe should return 0 (not found).
     let reopened = pipe::open("kunit_pipe_close");
     ctx.expect_eq(reopened, 0u32, "open returns 0 after close");
+}
+
+/// A program must not speak for another one, take over the service or wait for
+/// the answers of somebody else.
+fn test_keyring_pipes(ctx: &mut TestContext) {
+    let own = b"42\tkeyring-42-1\tGET\tname\n";
+    ctx.expect_true(pipe::is_request_of(own, 42), "the sender names itself");
+    ctx.expect_false(pipe::is_request_of(own, 43), "the sender names another thread");
+    ctx.expect_false(pipe::is_request_of(&own[..own.len() - 1], 42), "half a line");
+    ctx.expect_false(
+        pipe::is_request_of(b"42\tkeyring-42-1\tGET\tname\n7\tkeyring-7-1\tGET\tname\n", 42),
+        "a second line for another thread",
+    );
+    ctx.expect_false(pipe::is_request_of(b"", 42), "nothing");
+    ctx.expect_eq(pipe::create("keyringd"), 0u32, "only the service creates its pipe");
+    ctx.expect_eq(pipe::create("keyring-4000000000-1"), 0u32, "answers belong to the thread they name");
 }

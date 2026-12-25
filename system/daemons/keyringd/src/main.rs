@@ -3,6 +3,8 @@
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use libtls::crypto::chacha20poly1305;
 
+mod servers;
+
 anyos_std::entry!(main);
 const ROOT: &str = "/System/keyring";
 const MASTER: &str = "/System/keyring/master.key";
@@ -51,8 +53,12 @@ fn handle(line: &str, master: &[u8;32]) {
     let tid=match fields.next().and_then(|s|s.parse::<u32>().ok()){Some(v)=>v,None=>return};
     let reply=match fields.next(){Some(v)=>v,None=>return};
     if !valid_reply(tid, reply) { return; }
-    let (uid, app, caps)=match identity(tid){Some(v)=>v,None=>{send(reply,"ERR\tforbidden");return}};
+    let Some(Sender { uid, app, caps, image }) = identity(tid) else { send(reply,"ERR\tforbidden"); return };
     let verb=fields.next().unwrap_or("");
+    if let Some(answer) = servers::handle(verb, &mut fields, uid, image, master) {
+        send(reply, &answer);
+        return;
+    }
     if verb == "PUT_FOR" {
         let target = fields.next().unwrap_or(""); let name = fields.next().unwrap_or("");
         if caps & (1 << 10) == 0 || !valid_name(target) || !valid_name(name) { send(reply,"ERR\tforbidden"); return; }
@@ -102,7 +108,34 @@ fn store(path:&str,key:&[u8;32],aad:&[u8],secret:&[u8])->bool{
     anyos_std::fs::write_bytes(path,&record).is_ok()
 }
 fn load(path:&str,key:&[u8;32],aad:&[u8])->Option<Vec<u8>>{let r=anyos_std::fs::read_to_vec(path).ok()?;if r.len()<29||r[0]!=RECORD_VERSION{return None}let mut n=[0;12];n.copy_from_slice(&r[1..13]);let mut t=[0;16];t.copy_from_slice(&r[13..29]);let mut b=r[29..].to_vec();if chacha20poly1305::decrypt(key,&n,aad,&mut b,&t){Some(b)}else{None}}
-fn identity(tid:u32)->Option<(u16,String,u32)>{let mut live_uid=None;for row in anyos_std::sys::threads()?.chunks_exact(anyos_std::sys::THREAD_RECORD){if u32::from_le_bytes(row[0..4].try_into().ok()?)==tid&&row[5]<=2&&row[32..36]!=[0;4]{live_uid=Some(u16::from_le_bytes([row[56],row[57]]));break}}let uid=live_uid?;let mut id=[0u8;72];id[..4].copy_from_slice(&tid.to_le_bytes());if anyos_std::sys::sysinfo(9,&mut id)==u32::MAX{return None}let kernel_uid=u16::from_le_bytes([id[64],id[65]]);if kernel_uid!=uid{return None}let caps=u32::from_le_bytes(id[68..72].try_into().ok()?);let end=id[..64].iter().position(|b|*b==0).unwrap_or(64);let app=core::str::from_utf8(&id[..end]).ok()?;if app.is_empty(){None}else{Some((uid,safe(app),caps))}}
+/// Who sent a request. The kernel checked that the sender told its own number.
+struct Sender {
+    uid: u16,
+    app: String,
+    caps: u32,
+    /// Number of a system program that the kernel recognized, else 0.
+    image: u16,
+}
+
+fn identity(tid: u32) -> Option<Sender> {
+    let threads = anyos_std::sys::threads()?;
+    let row = threads.chunks_exact(anyos_std::sys::THREAD_RECORD).find(|row| {
+        row[..4] == tid.to_le_bytes() && row[5] <= 2 && row[32..36] != [0; 4]
+    })?;
+    let mut id = [0u8; 72];
+    id[..4].copy_from_slice(&tid.to_le_bytes());
+    if anyos_std::sys::sysinfo(9, &mut id) == u32::MAX || id[64..66] != row[56..58] {
+        return None;
+    }
+    let end = id[..64].iter().position(|b| *b == 0).unwrap_or(64);
+    let app = core::str::from_utf8(&id[..end]).ok().filter(|app| !app.is_empty())?;
+    Some(Sender {
+        uid: u16::from_le_bytes([id[64], id[65]]),
+        app: safe(app),
+        caps: u32::from_le_bytes(id[68..72].try_into().ok()?),
+        image: u16::from_le_bytes([id[66], id[67]]),
+    })
+}
 fn record_path(uid:u16,app:&str,name:&str)->String{let u=format!("{}/{}",ROOT,uid);let _=anyos_std::fs::mkdir(&u);let _=anyos_std::fs::chmod_unix(&u, 0o700);let a=format!("{}/{}",u,app);let _=anyos_std::fs::mkdir(&a);let _=anyos_std::fs::chmod_unix(&a, 0o700);record_name(uid,app,name)}
 /// Looking something up changes nothing on the disk.
 fn record_name(uid:u16,app:&str,name:&str)->String{format!("{}/{}/{}/{}",ROOT,uid,app,hex(name.as_bytes()))}

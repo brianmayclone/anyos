@@ -22,6 +22,67 @@ struct Pipe {
     /// Reader side exited: writers must stop instead of waiting for space.
     reader_gone: bool,
     readers: Vec<u32>,
+    guard: Guard,
+}
+
+/// The keyring decides by the thread that a request names, so the kernel
+/// checks that it is the sender. Nobody else can take the requests or read
+/// the answers.
+#[derive(Clone, Copy, PartialEq)]
+enum Guard {
+    None,
+    /// The requests to the service.
+    Requests,
+    /// The answers to one process, named by its first thread.
+    Answers(u32),
+}
+
+const KEYRING: &str = "keyringd";
+const KEYRING_IMAGE: u32 = 11;
+
+impl Guard {
+    /// The guard of a new pipe, None if the caller must not create it.
+    fn of(name: &str) -> Option<Self> {
+        use crate::task::scheduler;
+        if name == KEYRING {
+            return (scheduler::current_system_image() == KEYRING_IMAGE).then_some(Self::Requests);
+        }
+        let Some(rest) = name.strip_prefix("keyring-") else { return Some(Self::None) };
+        let tid = scheduler::current_tid();
+        let named = rest.split_once('-').and_then(|(tid, _)| tid.parse().ok());
+        (named == Some(tid)).then(|| Self::Answers(process(tid)))
+    }
+
+    fn may_read(self) -> bool {
+        use crate::task::scheduler;
+        match self {
+            Self::None => true,
+            Self::Requests => scheduler::current_system_image() == KEYRING_IMAGE,
+            Self::Answers(owner) => process(scheduler::current_tid()) == owner,
+        }
+    }
+
+    fn may_write(self, data: &[u8]) -> bool {
+        use crate::task::scheduler;
+        match self {
+            Self::None => true,
+            Self::Requests => is_request_of(data, scheduler::current_tid()),
+            Self::Answers(_) => scheduler::current_system_image() == KEYRING_IMAGE,
+        }
+    }
+}
+
+fn process(tid: u32) -> u32 {
+    crate::task::scheduler::process_of(tid).map_or(tid, |process| process.leader)
+}
+
+/// Exactly one line that starts with the number of the sender.
+pub(crate) fn is_request_of(data: &[u8], tid: u32) -> bool {
+    let line = data.iter().position(|&b| b == b'\n');
+    let sender = data.split(|&b| b == b'\t').next();
+    line == data.len().checked_sub(1)
+        && line.is_some()
+        && sender.and_then(|s| core::str::from_utf8(s).ok()).and_then(|s| s.parse().ok()) == Some(tid)
 }
 
 impl Pipe {
@@ -33,12 +94,14 @@ impl Pipe {
 static PIPES: Spinlock<Vec<Pipe>> = Spinlock::new(Vec::new());
 static NEXT_PIPE_ID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
 
-/// Create a new named pipe. Returns a unique pipe ID (always > 0).
+/// Create a new named pipe. Returns a unique pipe ID, 0 for a name that is
+/// reserved for another program.
 ///
 /// If a stale pipe with the same name exists, replace it.  The old
 /// implementation allowed duplicate names, which made `open(name)` return the
 /// first stale pipe and could silently route replies into a dead buffer.
 pub fn create(name: &str) -> u32 {
+    let Some(guard) = Guard::of(name) else { return 0 };
     let id = NEXT_PIPE_ID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let mut name_buf = [0u8; MAX_PIPE_NAME];
     let len = name.len().min(MAX_PIPE_NAME - 1);
@@ -55,6 +118,7 @@ pub fn create(name: &str) -> u32 {
         eof: false,
         reader_gone: false,
         readers: Vec::new(),
+        guard,
     });
     drop(pipes);
     if let Some(old) = replaced {
@@ -151,6 +215,9 @@ fn write_inner(pipe_id: u32, data: &[u8], notify_pty: bool) -> u32 {
     let (written, readers) = {
         let mut pipes = PIPES.lock();
         if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
+            if !pipe.guard.may_write(data) {
+                return u32::MAX;
+            }
             let available = MAX_PIPE_BUFFER.saturating_sub(pipe.buffer.len());
             if data.len() <= ATOMIC_WRITE_LIMIT && available < data.len() {
                 return 0;
@@ -210,6 +277,9 @@ pub(crate) fn read_if_fits(pipe_id: u32, scratch: &mut [u8], limit: usize) -> Op
 
     let mut pipes = PIPES.lock();
     if let Some(pipe) = pipes.iter_mut().find(|p| p.id == pipe_id) {
+        if !pipe.guard.may_read() {
+            return Some(u32::MAX);
+        }
         let n = pipe.buffer.len().min(limit);
         if n == 0 {
             return Some(0);
@@ -240,7 +310,7 @@ pub fn clear(pipe_id: u32) {
 /// Close and destroy a pipe, freeing its buffer.
 pub fn close(pipe_id: u32) {
     let mut pipes = PIPES.lock();
-    if let Some(index) = pipes.iter().position(|p| p.id == pipe_id) {
+    if let Some(index) = pipes.iter().position(|p| p.id == pipe_id && p.guard.may_read()) {
         let pipe = pipes.swap_remove(index);
         drop(pipes);
         wake_readers(pipe.readers);

@@ -1126,7 +1126,7 @@ fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: 
         let key = instances::Key::new(resolved, start);
         match APP_INSTANCES.reserve(uid, key, |tid, owner| {
             scheduler::thread_exists(tid)
-                && scheduler::thread_app_identity(tid).is_some_and(|(_, user, _)| user == owner)
+                && scheduler::thread_app_identity(tid).is_some_and(|(_, user, ..)| user == owner)
         }) {
             Ok(slot) => Some(slot),
             Err(tid) => {

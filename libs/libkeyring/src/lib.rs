@@ -54,6 +54,42 @@ impl Keyring {
         if response == "OK" { Ok(()) } else { Err(map_error(&response)) }
     }
 
+    /// Trust one certificate of a server until a time in seconds since 1970, 0
+    /// for always. Only the dialog of the system and Settings may do this.
+    pub fn trust_certificate(&mut self, host: &str, sha256: &str, until: i64) -> Result<(), Error> {
+        self.change(&format!("TRUST\t{}\t{}\t{}", field(host)?, field(sha256)?, until))
+    }
+
+    /// Remove every exception of a server.
+    pub fn forget_certificate(&mut self, host: &str) -> Result<(), Error> {
+        self.change(&format!("UNTRUST\t{}", field(host)?))
+    }
+
+    /// All exceptions of this user.
+    pub fn trusted_certificates(&mut self) -> Result<Vec<TrustedCertificate>, Error> {
+        let response = self.request("TRUSTLIST")?;
+        let mut fields = response.split('\t');
+        if fields.next() != Some("OK") {
+            return Err(map_error(&response));
+        }
+        fields
+            .map(|entry| {
+                let mut parts = entry.split(' ');
+                Some(TrustedCertificate {
+                    host: parts.next()?.into(),
+                    sha256: parts.next()?.into(),
+                    until: parts.next()?.parse().ok()?,
+                })
+            })
+            .collect::<Option<_>>()
+            .ok_or(Error::Protocol)
+    }
+
+    fn change(&mut self, command: &str) -> Result<(), Error> {
+        let response = self.request(command)?;
+        if response == "OK" { Ok(()) } else { Err(map_error(&response)) }
+    }
+
     fn request(&mut self, command: &str) -> Result<String, Error> {
         let tid = current_tid();
         let line = format!("{}\t{}\t{}\n", tid, self.reply_name, command);
@@ -76,6 +112,20 @@ impl Keyring {
 }
 
 impl Drop for Keyring { fn drop(&mut self) { let _ = anyos_std::ipc::pipe_close(self.reply); } }
+
+/// The certificate of a server that the user trusts although the check
+/// refused it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedCertificate {
+    pub host: String,
+    pub sha256: String,
+    /// Seconds since 1970, 0 for always.
+    pub until: i64,
+}
+
+fn field(text: &str) -> Result<&str, Error> {
+    if text.is_empty() || text.chars().any(char::is_control) { Err(Error::Invalid) } else { Ok(text) }
+}
 
 fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() || name.len() > 128 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)) { Err(Error::Invalid) } else { Ok(()) }

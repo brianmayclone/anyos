@@ -233,11 +233,11 @@ pub fn current_system_image() -> u32 {
 }
 
 /// Return kernel-owned application identity and UID for a live thread.
-pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet)> {
+pub fn thread_app_identity(tid: u32) -> Option<([u8; 64], u16, crate::task::capabilities::CapSet, u32)> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     let thread = sched.thread_by_tid(tid)?;
-    Some((thread.app_id, thread.uid, thread.capabilities))
+    Some((thread.app_id, thread.uid, thread.capabilities, thread.system_image))
 }
 
 /// Get the user ID of the currently running thread.

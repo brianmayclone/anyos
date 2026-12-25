@@ -381,10 +381,11 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             if buf_ptr == 0 || buf_size < 72 { return u32::MAX; }
             let Some(request) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };
             let tid = u32::from_le_bytes([request[0], request[1], request[2], request[3]]);
-            let Some((app_id, uid, caps)) = crate::task::scheduler::thread_app_identity(tid) else { return u32::MAX };
+            let Some((app_id, uid, caps, image)) = crate::task::scheduler::thread_app_identity(tid) else { return u32::MAX };
             let mut out = [0u8; 72];
             out[..64].copy_from_slice(&app_id);
             out[64..66].copy_from_slice(&uid.to_le_bytes());
+            out[66..68].copy_from_slice(&(image as u16).to_le_bytes());
             out[68..72].copy_from_slice(&caps.to_le_bytes());
             if !copy_to_user_bytes(buf_ptr, &out, out.len()) { return u32::MAX; }
             0
