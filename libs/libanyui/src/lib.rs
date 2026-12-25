@@ -3116,10 +3116,7 @@ pub extern "C" fn anyui_texteditor_copy(id: ControlId) -> u32 {
     let st = state();
     if let Some(ctrl) = st.controls.iter().find(|c| c.id() == id) {
         if let Some(te) = as_text_editor_ref(ctrl) {
-            if let Some(text) = te.extract_selected_text() {
-                compositor::clipboard_set(&text);
-                return 1;
-            }
+            return te.copy() as u32;
         }
     }
     0
@@ -3131,12 +3128,7 @@ pub extern "C" fn anyui_texteditor_cut(id: ControlId) -> u32 {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(te) = as_text_editor(ctrl) {
-            if let Some(text) = te.extract_selected_text() {
-                compositor::clipboard_set(&text);
-                te.delete_selection();
-                te.base_mut().mark_dirty();
-                return 1;
-            }
+            return te.cut() as u32;
         }
     }
     0
@@ -3149,10 +3141,7 @@ pub extern "C" fn anyui_texteditor_paste(id: ControlId) -> u32 {
         let st = state();
         if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
             if let Some(te) = as_text_editor(ctrl) {
-                te.delete_selection();
-                te.clamp_cursor();
-                te.insert_text_at_cursor(&data);
-                te.base_mut().mark_dirty();
+                te.paste(&data);
                 return data.len() as u32;
             }
         }
@@ -3457,6 +3446,15 @@ pub extern "C" fn anyui_texteditor_edit_lines(id: ControlId, command: u32) -> u3
     let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
     let command = controls::text_lines::LineCommand::from_number(command);
     editor.zip(command).is_some_and(|(te, command)| te.edit_lines(command)) as u32
+}
+
+/// Add carets: 0 in the line above, 1 below, 2 at the next place with the
+/// selected text, 3 at all of them. Returns how many carets there are.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_add_carets(id: ControlId, command: u32) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    let command = controls::text_carets::CaretCommand::from_number(command);
+    editor.zip(command).map_or(0, |(te, command)| te.add_carets(command) as u32)
 }
 
 /// Copy the selected text into `buf`. Returns its whole length.

@@ -53,6 +53,7 @@ pub mod table_view;
 pub mod tag;
 pub(crate) mod text_columns;
 pub(crate) mod text_find;
+pub(crate) mod text_carets;
 pub(crate) mod text_lines;
 pub(crate) mod text_pattern;
 pub mod text_editor;

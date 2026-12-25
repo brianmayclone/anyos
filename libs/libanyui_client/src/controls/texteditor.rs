@@ -32,6 +32,18 @@ pub enum FindStep {
     Previous,
 }
 
+/// Where `TextEditor::add_carets` puts them.
+#[derive(Clone, Copy, PartialEq)]
+pub enum CaretCommand {
+    Above,
+    Below,
+    /// The next place with the selected text. Without a selection it selects
+    /// the name at the caret first.
+    Next,
+    /// All places with the selected text or the name at the caret.
+    All,
+}
+
 /// What `TextEditor::edit_lines` does with whole lines.
 #[derive(Clone, Copy, PartialEq)]
 pub enum LineCommand {
@@ -315,6 +327,12 @@ impl TextEditor {
     /// the text is another one now. `on_text_changed` is not called.
     pub fn edit_lines(&self, command: LineCommand) -> bool {
         lib().texteditor_edit_lines.is_some_and(|f| f(self.ctrl.id, command as u32) != 0)
+    }
+
+    /// Adds carets to write in several places at once. Returns how many there
+    /// are. Escape or a click ends it.
+    pub fn add_carets(&self, command: CaretCommand) -> u32 {
+        lib().texteditor_add_carets.map_or(0, |f| f(self.ctrl.id, command as u32))
     }
 
     pub fn selected_text(&self) -> alloc::string::String {

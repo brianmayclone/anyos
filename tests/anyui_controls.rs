@@ -52,6 +52,12 @@ mod text_pattern {
 mod text_find;
 #[path = "../libs/libanyui/src/controls/text_lines.rs"]
 mod text_lines;
+#[path = "../libs/libanyui/src/controls/text_carets.rs"]
+mod text_carets;
+#[path = "../libs/libanyui/src/controls/text_editor.rs"]
+mod text_editor;
+#[path = "anyui/carets.rs"]
+mod caret_tests;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]
@@ -121,6 +127,10 @@ mod compositor {
 }
 #[path = "../libs/libanyui/src/controls/radio_group.rs"]
 mod radio_group;
+#[macro_export]
+macro_rules! log {
+    ($($t:tt)*) => {};
+}
 mod draw {
     use crate::{color::Color, rect::Rect, renderer::Renderer, surface::RenderSurface, theme};
     pub struct Surface(pub *mut u32, pub u32, pub u32);
@@ -160,6 +170,7 @@ mod draw {
             Rect::new(0, 0, s.1, s.2),
         );
     }
+    pub fn draw_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32) {}
     pub fn draw_shadow_rounded_rect(
         _: &Surface,
         _: i32,
@@ -195,7 +206,7 @@ mod draw {
             return (text.len() as u32 * 8, size as u32 + 3);
         }
         // Font 0 is the system font, controls without their own font use it.
-        assert!(font_id == 7 || font_id == 0);
+        assert!(matches!(font_id, 0 | 4 | 7));
         (size as u32 * 3, size as u32 + 3)
     }
     pub fn draw_text_ex(_: &Surface, x: i32, y: i32, _: u32, _: &[u8], font_id: u16, size: u16) {

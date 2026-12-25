@@ -1023,6 +1023,8 @@ fn caret_position(&self) -> (i32, i32)   // Lower left corner of the caret in th
 fn hovered(&self) -> Option<(u32, u32)>  // Row and column under the pointer
 fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) // One undo step
 fn edit_lines(&self, what: LineCommand)  // Up, Down, Duplicate, Delete, Comment: the selected lines, one undo step
+fn add_carets(&self, what: CaretCommand) -> u32 // Above, Below, Next, All (places with the selected text); returns their number
+                                          // Keys: Alt+Shift+Up, Down, period, comma. Alt+click adds one, Alt+drag selects a box
 
 // Finding text. All matches are marked. FindBar offers this to the user
 fn set_find(&self, text: &str, flags: u32) -> bool // FIND_CASE, FIND_WORD, FIND_PATTERN. Empty text ends it, false: invalid pattern

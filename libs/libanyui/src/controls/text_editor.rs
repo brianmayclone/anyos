@@ -5,6 +5,7 @@ use super::text_columns::{
     block_end, byte_at, class, indentation, next_char, next_word, opening_row, opens_block, previous_char, previous_word, screen_column,
 };
 use super::chrome::Symbol;
+use super::text_carets::{Caret, CaretCommand, Drag};
 use super::text_find::{Place, Query, Search, Step};
 use super::text_lines::{self, LineCommand, Signs};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
@@ -13,16 +14,17 @@ use alloc::vec::Vec;
 
 // ── Selection ────────────────────────────────────────────────────────
 
-struct Selection {
-    start_row: usize,
-    start_col: usize,
-    end_row: usize,
-    end_col: usize,
+#[derive(Clone)]
+pub(super) struct Selection {
+    pub(super) start_row: usize,
+    pub(super) start_col: usize,
+    pub(super) end_row: usize,
+    pub(super) end_col: usize,
 }
 
 impl Selection {
     /// Return (start_row, start_col, end_row, end_col) in reading order.
-    fn ordered(&self) -> (usize, usize, usize, usize) {
+    pub(super) fn ordered(&self) -> (usize, usize, usize, usize) {
         if self.start_row < self.end_row
             || (self.start_row == self.end_row && self.start_col <= self.end_col)
         {
@@ -32,7 +34,7 @@ impl Selection {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.start_row == self.end_row && self.start_col == self.end_col
     }
 }
@@ -181,6 +183,7 @@ struct UndoState {
     lines: Vec<Vec<u8>>,
     cursor_row: usize,
     cursor_col: usize,
+    carets: Vec<Caret>,
 }
 
 // ── TextEditor ───────────────────────────────────────────────────────
@@ -215,20 +218,23 @@ struct DiagnosticMark {
 }
 
 #[derive(Clone)]
-struct FoldRange {
-    start: usize,
-    end: usize,
+pub(super) struct FoldRange {
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
 pub struct TextEditor {
     pub(crate) base: ControlBase,
-    lines: Vec<Vec<u8>>,
+    pub(super) lines: Vec<Vec<u8>>,
     pub(crate) cursor_row: usize,
     pub(crate) cursor_col: usize,
-    scroll_y: i32,
-    scroll_x: i32,
+    pub(super) scroll_y: i32,
+    pub(super) scroll_x: i32,
     focused: bool,
-    selection: Option<Selection>,
+    pub(super) selection: Option<Selection>,
+    /// The carets besides the main one, the newest last.
+    pub(super) carets: Vec<Caret>,
+    drag: Drag,
     syntax: Option<SyntaxDef>,
     pub(crate) show_line_numbers: bool,
     marks: Option<Vec<(u32, u32)>>,
@@ -244,7 +250,7 @@ pub struct TextEditor {
     /// Per-line background highlights (e.g., current RIP in a debugger).
     highlighted_lines: Vec<LineHighlight>,
     diagnostic_marks: Vec<DiagnosticMark>,
-    folded_ranges: Vec<FoldRange>,
+    pub(super) folded_ranges: Vec<FoldRange>,
     /// When true, text cannot be edited (navigation and copy still work).
     pub(crate) read_only: bool,
     /// A list of suggestions is open next to the caret. Its navigation keys
@@ -255,10 +261,10 @@ pub struct TextEditor {
     /// Last pointer position within the control.
     pointer: (i32, i32),
     /// Screen column that moving up and down keeps to.
-    goal: Option<usize>,
+    pub(super) goal: Option<usize>,
     /// Where the last typed character ended, and its kind. Typing on there
     /// belongs to the same undo step.
-    typed: Option<(usize, usize, u8)>,
+    pub(super) typed: Option<(usize, usize, u8)>,
     line_colors: Vec<LineColors>,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
@@ -279,6 +285,8 @@ impl TextEditor {
             scroll_x: 0,
             focused: false,
             selection: None,
+            carets: Vec::new(),
+            drag: Drag::None,
             syntax: None,
             show_line_numbers: true,
             gutter_width: 40,
@@ -365,7 +373,7 @@ impl TextEditor {
         }
     }
 
-    fn screen_column(&self, row: usize, col: usize) -> usize {
+    pub(super) fn screen_column(&self, row: usize, col: usize) -> usize {
         self.lines.get(row).map_or(0, |line| screen_column(line, col, self.tab_width as usize))
     }
 
@@ -421,6 +429,12 @@ impl TextEditor {
             return;
         }
         self.push_undo();
+        let caret = (self.cursor_row, self.cursor_col);
+        if !self.carets.is_empty() && end == caret && start.0 == end.0 && self.selections().next().is_none() {
+            let old = self.lines[start.0][start.1..end.1].to_vec();
+            return self.replace_before_carets(&old, text);
+        }
+        self.drop_carets();
         self.selection = Some(Selection {
             start_row: start.0,
             start_col: start.1,
@@ -525,6 +539,7 @@ impl TextEditor {
             lines: self.lines.clone(),
             cursor_row: self.cursor_row,
             cursor_col: self.cursor_col,
+            carets: self.carets.clone(),
         });
         // Any new edit clears the redo history.
         self.redo_stack.clear();
@@ -540,10 +555,11 @@ impl TextEditor {
                 lines: core::mem::replace(&mut self.lines, state.lines),
                 cursor_row: self.cursor_row,
                 cursor_col: self.cursor_col,
+                carets: core::mem::replace(&mut self.carets, state.carets),
             });
             self.cursor_row = state.cursor_row;
             self.cursor_col = state.cursor_col;
-            self.selection = None;
+            self.deselect();
             if let Some(before) = self.redo_stack.last() {
                 let old = before.lines.clone();
                 self.move_folds_from(&old);
@@ -564,10 +580,11 @@ impl TextEditor {
                 lines: core::mem::replace(&mut self.lines, state.lines),
                 cursor_row: self.cursor_row,
                 cursor_col: self.cursor_col,
+                carets: core::mem::replace(&mut self.carets, state.carets),
             });
             self.cursor_row = state.cursor_row;
             self.cursor_col = state.cursor_col;
-            self.selection = None;
+            self.deselect();
             if let Some(before) = self.undo_stack.last() {
                 let old = before.lines.clone();
                 self.move_folds_from(&old);
@@ -598,6 +615,7 @@ impl TextEditor {
         self.scroll_y = 0;
         self.scroll_x = 0;
         self.selection = None;
+        self.carets.clear();
         self.folded_ranges.clear();
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -745,6 +763,7 @@ impl TextEditor {
     }
 
     pub fn set_cursor(&mut self, row: usize, col: usize) {
+        self.carets.clear();
         self.cursor_row = row.min(self.lines.len().saturating_sub(1));
         self.cursor_col = col.min(self.lines[self.cursor_row].len());
         self.goal = None;
@@ -758,6 +777,7 @@ impl TextEditor {
     }
 
     pub fn insert_text_at_cursor(&mut self, text: &[u8]) {
+        self.carets.clear();
         let rest = self.lines[self.cursor_row].split_off(self.cursor_col);
         let mut parts = text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
         self.lines[self.cursor_row].extend_from_slice(parts.next().unwrap_or(b""));
@@ -854,7 +874,7 @@ impl TextEditor {
         self.gutter_width = self.mark_column() + 15 + digits * self.char_width + 8 + TEXT_GAP;
     }
 
-    fn ensure_cursor_visible(&mut self) {
+    pub(super) fn ensure_cursor_visible(&mut self) {
         let cursor_y = self.visible_index_for_row(self.cursor_row) as i32 * self.line_height as i32;
         let visible_h = self.base.h as i32 - 2;
         if cursor_y < self.scroll_y {
@@ -901,6 +921,12 @@ impl TextEditor {
         let next = next_char(line, col);
         let side = |col| (self.screen_column(row, col) as i32 * self.char_width as i32 - text_lx).abs();
         (row, if side(next) < side(col) { next } else { col })
+    }
+
+    /// The screen column at whose left side the pointer is nearest.
+    fn shown_column(&self, lx: i32) -> usize {
+        let width = self.char_width.max(1) as i32;
+        ((lx - self.gutter_width as i32 - 1 + self.scroll_x + width / 2) / width).max(0) as usize
     }
 
     /// The place one character or word to the left or right of the caret.
@@ -981,6 +1007,54 @@ impl TextEditor {
         self.cursor_col = to_col;
         self.ensure_cursor_visible();
         self.base.mark_dirty();
+    }
+
+    /// Writes a sign at the caret in place of the selection.
+    fn type_sign(&mut self, text: &[u8]) {
+        self.delete_selection();
+        // A closing bracket at the start of a line stands below the line it ends.
+        if indentation(&self.lines[self.cursor_row]) >= self.cursor_col {
+            if let Some(row) = opening_row(&self.lines, self.cursor_row, text[0]) {
+                let line = &self.lines[row];
+                let space = line[..indentation(line)].to_vec();
+                let col = space.len();
+                self.lines[self.cursor_row].splice(..self.cursor_col, space);
+                self.cursor_col = col;
+            }
+        }
+        let at = self.cursor_col;
+        self.lines[self.cursor_row].splice(at..at, text.iter().copied());
+        self.cursor_col += text.len();
+    }
+
+    /// The Enter key.
+    fn new_line(&mut self) {
+        self.delete_selection();
+        let line = &mut self.lines[self.cursor_row];
+        let mut next = line[..indentation(line).min(self.cursor_col)].to_vec();
+        // The content of a block stands further in than the line that opens it.
+        let before = line[..self.cursor_col].trim_ascii_end();
+        if matches!(before.last(), Some(b'{' | b'[' | b'(')) {
+            let tab = next.first() == Some(&b'\t');
+            next.extend_from_slice(if tab { b"\t" } else { b"    " });
+        }
+        let rest = line.split_off(self.cursor_col);
+        self.cursor_col = next.len();
+        next.extend_from_slice(&rest);
+        self.move_folds(self.cursor_row, 0, 1);
+        self.cursor_row += 1;
+        self.lines.insert(self.cursor_row, next);
+        self.update_gutter_width();
+    }
+
+    /// Deletes the selection, or the sign or word on this side.
+    fn erase(&mut self, side: u32, word: bool) -> bool {
+        if self.selection.as_ref().is_none_or(Selection::is_empty) {
+            let (row, col) = (self.cursor_row, self.cursor_col);
+            let (end_row, end_col) = self.beside(side, word);
+            self.selection = Some(Selection { start_row: row, start_col: col, end_row, end_col });
+        }
+        self.delete_selection()
     }
 
     /// The Tab key: moves selected lines, otherwise fills up to the next stop.
@@ -1066,6 +1140,7 @@ impl TextEditor {
             }
         }
         self.push_undo();
+        self.carets.clear();
         let old = core::mem::replace(&mut self.lines, new);
         self.move_folds_from(&old);
         if command == LineCommand::Delete {
@@ -1158,7 +1233,7 @@ impl TextEditor {
         visible.saturating_sub(1)
     }
 
-    fn previous_visible_row(&self, row: usize) -> usize {
+    pub(super) fn previous_visible_row(&self, row: usize) -> usize {
         let mut candidate = row.saturating_sub(1);
         while candidate > 0 && self.is_line_hidden(candidate) {
             candidate = candidate.saturating_sub(1);
@@ -1166,7 +1241,7 @@ impl TextEditor {
         candidate
     }
 
-    fn next_visible_row(&self, row: usize) -> usize {
+    pub(super) fn next_visible_row(&self, row: usize) -> usize {
         let mut candidate = row + 1;
         while candidate < self.lines.len() && self.is_line_hidden(candidate) {
             candidate += 1;
@@ -1201,7 +1276,10 @@ impl TextEditor {
 
     /// Extract selected text as bytes. Returns None if no selection.
     pub fn extract_selected_text(&self) -> Option<Vec<u8>> {
-        let sel = self.selection.as_ref()?;
+        self.selection.as_ref().and_then(|s| self.text_of(s))
+    }
+
+    pub(super) fn text_of(&self, sel: &Selection) -> Option<Vec<u8>> {
         if sel.is_empty() {
             return None;
         }
@@ -1234,6 +1312,7 @@ impl TextEditor {
 
     /// Select all text.
     pub fn select_all(&mut self) {
+        self.drop_carets();
         let last_row = self.lines.len().saturating_sub(1);
         let last_col = self.lines[last_row].len();
         self.selection = Some(Selection {
@@ -1248,6 +1327,7 @@ impl TextEditor {
 
     /// Delete the selected text and place cursor at the start of the selection.
     pub fn delete_selection(&mut self) -> bool {
+        self.carets.clear();
         let sel = match self.selection.take() {
             Some(s) if !s.is_empty() => s,
             _ => return false,
@@ -1455,37 +1535,35 @@ impl Control for TextEditor {
             }
 
             // Selection highlight
-            if let Some(ref sel) = self.selection {
-                if !sel.is_empty() {
-                    let (sr, sc, er, ec) = sel.ordered();
-                    if row >= sr && row <= er {
-                        let line_len = self.lines[row].len();
-                        let sel_start = if row == sr { sc.min(line_len) } else { 0 };
-                        let sel_end = if row == er {
-                            ec.min(line_len)
+            for sel in self.selections() {
+                let (sr, sc, er, ec) = sel.ordered();
+                if row >= sr && row <= er {
+                    let line_len = self.lines[row].len();
+                    let sel_start = if row == sr { sc.min(line_len) } else { 0 };
+                    let sel_end = if row == er {
+                        ec.min(line_len)
+                    } else {
+                        line_len
+                    };
+                    if sel_start < sel_end || (row > sr && row < er) {
+                        let from = self.screen_column(row, sel_start);
+                        let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
+                        let sel_chars = self.screen_column(row, sel_end).saturating_sub(from);
+                        // For middle lines of multiline selection, extend to edge
+                        let sw = if row > sr && row < er && sel_chars == 0 {
+                            w.saturating_sub(s_gutter_w).saturating_sub(2)
                         } else {
-                            line_len
+                            (sel_chars as u32) * s_char_w
                         };
-                        if sel_start < sel_end || (row > sr && row < er) {
-                            let from = self.screen_column(row, sel_start);
-                            let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
-                            let sel_chars = self.screen_column(row, sel_end).saturating_sub(from);
-                            // For middle lines of multiline selection, extend to edge
-                            let sw = if row > sr && row < er && sel_chars == 0 {
-                                w.saturating_sub(s_gutter_w).saturating_sub(2)
-                            } else {
-                                (sel_chars as u32) * s_char_w
-                            };
-                            if sw > 0 {
-                                crate::draw::fill_rect(
-                                    &inside,
-                                    sx,
-                                    row_y,
-                                    sw,
-                                    s_line_h,
-                                    tc.editor_selection,
-                                );
-                            }
+                        if sw > 0 {
+                            crate::draw::fill_rect(
+                                &inside,
+                                sx,
+                                row_y,
+                                sw,
+                                s_line_h,
+                                tc.editor_selection,
+                            );
                         }
                     }
                 }
@@ -1617,6 +1695,12 @@ impl Control for TextEditor {
                 }
             }
 
+            for col in self.other_carets(row).filter(|_| self.focused) {
+                let left = text_x_base + self.screen_column(row, col) as i32 * s_char_w as i32 - s_scroll_x;
+                let height = s_line_h.saturating_sub(crate::theme::scale(2));
+                crate::draw::fill_rect(&inside, left, row_y + 1, crate::theme::scale(2), height, tc.accent);
+            }
+
             // Cursor
             if row == self.cursor_row && self.focused {
                 let column = self.screen_column(row, self.cursor_col);
@@ -1694,8 +1778,14 @@ impl Control for TextEditor {
                 return EventResponse::CONSUMED;
             }
             let (row, col) = self.pixel_to_cursor(lx, ly);
-            self.goal = None;
             self.typed = None;
+            if crate::state().last_modifiers & crate::control::MOD_ALT != 0 {
+                self.drag = Drag::Box(row, self.shown_column(lx), false);
+                return EventResponse::CONSUMED;
+            }
+            self.goal = None;
+            self.carets.clear();
+            self.drag = Drag::Text;
             self.cursor_row = row;
             self.cursor_col = col;
             self.selection = Some(Selection {
@@ -1710,9 +1800,7 @@ impl Control for TextEditor {
         if button & 4 != 0 && !self.read_only {
             // Middle button: paste clipboard
             if let Some(data) = crate::compositor::clipboard_get() {
-                self.delete_selection();
-                self.clamp_cursor();
-                self.insert_text_at_cursor(&data);
+                self.paste(&data);
                 return EventResponse::CHANGED;
             }
         }
@@ -1721,7 +1809,15 @@ impl Control for TextEditor {
 
     fn handle_mouse_move(&mut self, lx: i32, ly: i32) -> EventResponse {
         self.pointer = (lx, ly);
-        if self.selection.is_some() {
+        if let Drag::Box(from, column, moved) = self.drag {
+            let to = (self.pixel_to_cursor(lx, ly).0, self.shown_column(lx));
+            if moved || to != (from, column) {
+                self.drag = Drag::Box(from, column, true);
+                self.select_box((from, column), to);
+            }
+            return EventResponse::CONSUMED;
+        }
+        if self.drag == Drag::Text && self.selection.is_some() {
             let (row, col) = self.pixel_to_cursor(lx, ly);
             if let Some(ref mut sel) = self.selection {
                 sel.end_row = row;
@@ -1736,16 +1832,24 @@ impl Control for TextEditor {
         EventResponse::IGNORED
     }
 
-    fn handle_mouse_up(&mut self, _lx: i32, _ly: i32, _button: u32) -> EventResponse {
+    fn handle_mouse_up(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
+        match core::mem::replace(&mut self.drag, Drag::None) {
+            Drag::Box(_, _, false) => {
+                self.toggle_caret(self.pixel_to_cursor(lx, ly));
+                return EventResponse::CONSUMED;
+            }
+            Drag::Box(..) if self.selection.is_none() => {
+                self.copy();
+            }
+            _ => {}
+        }
         if let Some(ref sel) = self.selection {
             if sel.is_empty() {
                 // Single click, no drag — just position cursor
                 self.selection = None;
             } else {
                 // Copy selected text to clipboard
-                if let Some(text) = self.extract_selected_text() {
-                    crate::compositor::clipboard_set(&text);
-                }
+                self.copy();
             }
             self.base.mark_dirty();
         }
@@ -1775,7 +1879,24 @@ impl Control for TextEditor {
             return EventResponse::CONSUMED;
         }
 
+        if keycode == KEY_ESCAPE && self.drop_carets() {
+            return EventResponse::CONSUMED;
+        }
+
         if has_alt && !has_ctrl {
+            let carets = match (keycode, char::from_u32(char_code)) {
+                _ if !has_shift => None,
+                (KEY_UP, _) => Some(CaretCommand::Above),
+                (KEY_DOWN, _) => Some(CaretCommand::Below),
+                // What Shift makes of these keys depends on the layout.
+                (_, Some('.' | ':' | '>')) => Some(CaretCommand::Next),
+                (_, Some(',' | ';' | '<')) => Some(CaretCommand::All),
+                _ => None,
+            };
+            if let Some(command) = carets {
+                self.add_carets(command);
+                return EventResponse::CONSUMED;
+            }
             match keycode {
                 KEY_UP | KEY_DOWN => {
                     let command = if keycode == KEY_UP { LineCommand::Up } else { LineCommand::Down };
@@ -1791,23 +1912,12 @@ impl Control for TextEditor {
         if has_ctrl {
             // Ctrl+C: copy
             if char_code == b'c' as u32 || char_code == b'C' as u32 {
-                if let Some(text) = self.extract_selected_text() {
-                    crate::compositor::clipboard_set(&text);
-                } else {
-                }
+                self.copy();
                 return EventResponse::CONSUMED;
             }
             // Ctrl+X: cut (blocked in read-only)
             if char_code == b'x' as u32 || char_code == b'X' as u32 {
-                if self.read_only {
-                    return EventResponse::CONSUMED;
-                }
-                if let Some(text) = self.extract_selected_text() {
-                    self.push_undo();
-                    crate::compositor::clipboard_set(&text);
-                    self.delete_selection();
-                }
-                return EventResponse::CHANGED;
+                return if self.cut() { EventResponse::CHANGED } else { EventResponse::CONSUMED };
             }
             // Ctrl+V: paste (blocked in read-only)
             if char_code == b'v' as u32 || char_code == b'V' as u32 {
@@ -1815,10 +1925,7 @@ impl Control for TextEditor {
                     return EventResponse::CONSUMED;
                 }
                 if let Some(data) = crate::compositor::clipboard_get() {
-                    self.push_undo();
-                    self.delete_selection();
-                    self.clamp_cursor();
-                    self.insert_text_at_cursor(&data);
+                    self.paste(&data);
                 }
                 return EventResponse::CHANGED;
             }
@@ -1844,16 +1951,7 @@ impl Control for TextEditor {
             }
             // Ctrl+A: select all
             if char_code == b'a' as u32 || char_code == b'A' as u32 {
-                let last_row = self.lines.len().saturating_sub(1);
-                let last_col = self.lines[last_row].len();
-                self.selection = Some(Selection {
-                    start_row: 0,
-                    start_col: 0,
-                    end_row: last_row,
-                    end_col: last_col,
-                });
-                self.cursor_row = last_row;
-                self.cursor_col = last_col;
+                self.select_all();
                 self.base.mark_dirty();
                 return EventResponse::CONSUMED;
             }
@@ -1890,7 +1988,7 @@ impl Control for TextEditor {
                 | KEY_PAGE_UP
                 | KEY_PAGE_DOWN
         ) {
-            self.move_caret(keycode, has_ctrl, has_shift);
+            self.at_carets(|t, _| t.move_caret(keycode, has_ctrl, has_shift));
             return EventResponse::CONSUMED;
         }
         self.goal = None;
@@ -1903,8 +2001,6 @@ impl Control for TextEditor {
             return EventResponse::CONSUMED;
         }
         self.clamp_cursor();
-        let selected = self.selection.as_ref().is_some_and(|s| !s.is_empty());
-
         if let Some(c) = typed {
             let mut buf = [0u8; 4];
             let text = c.encode_utf8(&mut buf).as_bytes();
@@ -1913,57 +2009,29 @@ impl Control for TextEditor {
             let goes_on = self.typed.is_some_and(|(row, col, last)| {
                 (row, col) == (self.cursor_row, self.cursor_col) && (kind == last || kind == 0)
             });
-            if selected || !goes_on {
+            if self.selections().next().is_some() || !goes_on {
                 self.push_undo();
             }
-            self.delete_selection();
-            // A closing bracket at the start of a line stands below the line it ends.
-            if indentation(&self.lines[self.cursor_row]) >= self.cursor_col {
-                if let Some(row) = opening_row(&self.lines, self.cursor_row, text[0]) {
-                    let line = &self.lines[row];
-                    let space = line[..indentation(line)].to_vec();
-                    let col = space.len();
-                    self.lines[self.cursor_row].splice(..self.cursor_col, space);
-                    self.cursor_col = col;
-                }
-            }
-            let at = self.cursor_col;
-            self.lines[self.cursor_row].splice(at..at, text.iter().copied());
-            self.cursor_col += text.len();
+            self.at_carets(|t, _| t.type_sign(text));
             self.typed = Some((self.cursor_row, self.cursor_col, kind));
         } else if keycode == KEY_TAB {
             self.push_undo();
-            self.indent(has_shift);
+            let rows = self.caret_rows();
+            self.at_carets(|t, nth| {
+                // A line moves back only once, with its first caret.
+                if !has_shift || nth == 0 || rows[nth - 1] != rows[nth] {
+                    t.indent(has_shift);
+                }
+            });
         } else if keycode == KEY_ENTER {
             self.push_undo();
-            self.delete_selection();
-            let line = &mut self.lines[self.cursor_row];
-            let mut next = line[..indentation(line).min(self.cursor_col)].to_vec();
-            // The content of a block stands further in than the line that opens it.
-            let before = line[..self.cursor_col].trim_ascii_end();
-            if matches!(before.last(), Some(b'{' | b'[' | b'(')) {
-                let tab = next.first() == Some(&b'\t');
-                next.extend_from_slice(if tab { b"\t" } else { b"    " });
-            }
-            self.cursor_col = {
-                let rest = line.split_off(self.cursor_col);
-                let col = next.len();
-                next.extend_from_slice(&rest);
-                col
-            };
-            self.move_folds(self.cursor_row, 0, 1);
-            self.cursor_row += 1;
-            self.lines.insert(self.cursor_row, next);
-            self.update_gutter_width();
+            self.at_carets(|t, _| t.new_line());
         } else {
             self.push_undo();
-            if !selected {
-                let (row, col) = (self.cursor_row, self.cursor_col);
-                let key = if keycode == KEY_BACKSPACE { KEY_LEFT } else { KEY_RIGHT };
-                let (end_row, end_col) = self.beside(key, has_ctrl);
-                self.selection = Some(Selection { start_row: row, start_col: col, end_row, end_col });
-            }
-            if !self.delete_selection() {
+            let key = if keycode == KEY_BACKSPACE { KEY_LEFT } else { KEY_RIGHT };
+            let mut changed = false;
+            self.at_carets(|t, _| changed |= t.erase(key, has_ctrl));
+            if !changed {
                 self.undo_stack.pop();
                 return EventResponse::CONSUMED;
             }

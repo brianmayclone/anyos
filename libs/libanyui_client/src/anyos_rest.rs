@@ -404,6 +404,7 @@ struct AnyuiLib {
     texteditor_find: Option<extern "C" fn(u32, u32, *mut u32)>,
     texteditor_replace_found: Option<extern "C" fn(u32, *const u8, u32, u32) -> u32>,
     texteditor_edit_lines: Option<extern "C" fn(u32, u32) -> u32>,
+    texteditor_add_carets: Option<extern "C" fn(u32, u32) -> u32>,
     texteditor_get_selected_text: Option<extern "C" fn(u32, *mut u8, u32) -> u32>,
     texteditor_set_marks: Option<extern "C" fn(u32, *const u32, u32)>,
     texteditor_take_clicked_mark: Option<extern "C" fn(u32) -> u32>,
@@ -833,6 +834,7 @@ pub fn init() -> bool {
             texteditor_find: resolve_optional(&handle, "anyui_texteditor_find"),
             texteditor_replace_found: resolve_optional(&handle, "anyui_texteditor_replace_found"),
             texteditor_edit_lines: resolve_optional(&handle, "anyui_texteditor_edit_lines"),
+            texteditor_add_carets: resolve_optional(&handle, "anyui_texteditor_add_carets"),
             texteditor_get_selected_text: resolve_optional(
                 &handle,
                 "anyui_texteditor_get_selected_text",
