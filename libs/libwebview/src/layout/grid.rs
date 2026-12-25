@@ -520,11 +520,11 @@ fn arrange(style: &ComputedStyle, space: &GridSpace, width: Option<i32>, items: 
     let areas = &style.grid.grid_template_areas;
     let extent = |edge: fn(&GridArea) -> i32| areas.iter().map(edge).max().unwrap_or(1).max(1) as usize - 1;
     let mut columns = Axis::new(
-        style.grid.grid_template_columns.as_deref(), &style.grid.grid_auto_columns, style.column_gap, space.columns, width,
+        style.grid.grid_template_columns.as_deref(), &style.grid.grid_auto_columns, style.used_column_gap(width.unwrap_or(0)), space.columns, width,
         extent(|area| area.col_end),
     );
     let mut rows = Axis::new(
-        style.grid.grid_template_rows.as_deref(), &style.grid.grid_auto_rows, style.row_gap, space.rows,
+        style.grid.grid_template_rows.as_deref(), &style.grid.grid_auto_rows, style.used_row_gap(space.height), space.rows,
         space.height.or((space.min_height > 0).then_some(space.min_height)),
         extent(|area| area.row_end),
     );

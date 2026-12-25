@@ -1139,19 +1139,16 @@ pub fn apply_declaration(
             }
         }
         Property::RowGap => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+            if let Some((px, share)) = gap_length(&decl.value, parent_fs, root_fs) {
                 style.row_gap = px;
-            } else if matches!(&decl.value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("normal")) {
-                style.row_gap = 0;
+                set_rare!(style, columns, row_gap_pct, share);
             }
         }
         Property::ColumnGap => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+            if let Some((px, share)) = gap_length(&decl.value, parent_fs, root_fs) {
                 style.column_gap = px;
-                set_rare!(style, columns, zero_gap, px == 0);
-            } else if matches!(&decl.value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("normal")) {
-                style.column_gap = 0;
-                set_rare!(style, columns, zero_gap, false);
+                set_rare!(style, columns, gap_pct, share);
+                set_rare!(style, columns, zero_gap, px == 0 && share == 0 && !matches!(decl.value, CssValue::Keyword(_)));
             }
         }
         Property::ColumnCount => match decl.value {
@@ -2214,36 +2211,8 @@ pub fn apply_declaration(
         }
         Property::BorderStyle | Property::Flex | Property::Cursor | Property::Outline | Property::Columns
         | Property::ColumnRule | Property::ListStyle => {}
-        Property::Gap => {
-            // gap: <row-gap> <column-gap>?
-            // Single value → both row and column gap
-            // Two values → row then column
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
-                style.row_gap = px;
-                style.column_gap = px;
-            } else if let CssValue::Keyword(ref s) = decl.value {
-                let parts: Vec<&str> = s.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    if let Some(v1) = crate::css::try_parse_dimension_pub(parts[0]) {
-                        if let Some(rg) = resolve_length(&v1, parent_fs, root_fs) {
-                            style.row_gap = rg;
-                        }
-                    }
-                    if let Some(v2) = crate::css::try_parse_dimension_pub(parts[1]) {
-                        if let Some(cg) = resolve_length(&v2, parent_fs, root_fs) {
-                            style.column_gap = cg;
-                        }
-                    }
-                } else if parts.len() == 1 {
-                    if let Some(v) = crate::css::try_parse_dimension_pub(parts[0]) {
-                        if let Some(g) = resolve_length(&v, parent_fs, root_fs) {
-                            style.row_gap = g;
-                            style.column_gap = g;
-                        }
-                    }
-                }
-            }
-        }
+        // Always taken apart when the sheet is read.
+        Property::Gap => {}
         // Grid container properties
         Property::GridTemplateColumns => {
             if let Some(list) = decode_track_list(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
@@ -2469,3 +2438,13 @@ pub fn apply_declaration(
 }
 
 // ---------------------------------------------------------------------------
+
+/// Pixels and hundredths of a percent of a gap, both 0 for `normal`.
+fn gap_length(value: &CssValue, parent_fs: FontSize, root_fs: FontSize) -> Option<(i32, i32)> {
+    if matches!(value, CssValue::Keyword(word) if word.eq_ignore_ascii_case("normal")) {
+        return Some((0, 0));
+    }
+    relative_margin(value).map(|(px, share)| (px / 100, share))
+        .or_else(|| resolve_length(value, parent_fs, root_fs).map(|px| (px, 0)))
+        .filter(|&(px, share)| px >= 0 && share >= 0 || px != 0 && share != 0)
+}

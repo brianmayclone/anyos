@@ -56,7 +56,7 @@ struct More {
     align_items: AlignItems,
     align_self: Option<AlignItems>,
     align_content: AlignContent,
-    gap: [i32; 2],
+    gap: [(i32, i32); 2],
     order: i32,
     grid_flow: (bool, bool),
     /// Hundredths of a pixel.
@@ -102,7 +102,7 @@ impl More {
         align_items: AlignItems::Stretch,
         align_self: None,
         align_content: AlignContent::Stretch,
-        gap: [0; 2],
+        gap: [(0, 0); 2],
         order: 0,
         grid_flow: (false, false),
         spacing: [0; 2],
@@ -141,7 +141,7 @@ impl More {
             align_items: style.align_items,
             align_self: style.align_self.filter(|_| !style.align_self_is_normal),
             align_content: if style.align_content_is_normal { AlignContent::Stretch } else { style.align_content },
-            gap: [style.row_gap, style.column_gap],
+            gap: [(style.row_gap * 100, style.columns.row_gap_pct), (style.column_gap * 100, style.columns.gap_pct)],
             order: style.order,
             grid_flow: (style.grid.grid_auto_flow_column, style.grid.grid_auto_flow_dense),
             spacing: [style.letter_spacing, style.word_spacing],
@@ -265,7 +265,7 @@ impl More {
         set("flexShrink", shrink);
         set("flexBasis", basis);
         set("order", format!("{}", self.order));
-        let [row, column] = self.gap.map(|gap| if gap == 0 { String::from("normal") } else { format!("{gap}px") });
+        let [row, column] = self.gap.map(|gap| if gap == (0, 0) { String::from("normal") } else { mixed(gap) });
         set("gap", if row == column { row.clone() } else { format!("{row} {column}") });
         set("rowGap", row);
         set("columnGap", column);

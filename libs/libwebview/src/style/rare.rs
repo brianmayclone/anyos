@@ -48,6 +48,9 @@ pub struct ColumnParts {
     pub width: i32,
     /// `column-gap: 0` differs from `normal` here.
     pub zero_gap: bool,
+    /// Shares of the container in `column-gap` and `row-gap`.
+    pub gap_pct: i32,
+    pub row_gap_pct: i32,
     pub fill_auto: bool,
     pub span_all: bool,
     pub rule: BorderSide,
@@ -62,6 +65,8 @@ usual!(ColumnParts {
     count: 0,
     width: 0,
     zero_gap: false,
+    gap_pct: 0,
+    row_gap_pct: 0,
     fill_auto: false,
     span_all: false,
     rule: BorderSide::none(),

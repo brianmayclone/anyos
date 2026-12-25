@@ -1204,3 +1204,21 @@ impl ComputedStyle {
             && self.border_bottom_left_radius == 0 && self.border_bottom_right_radius == 0
     }
 }
+
+impl ComputedStyle {
+    /// A percentage counts as nothing while its basis depends on the content.
+    pub(crate) fn used_column_gap(&self, width: i32) -> i32 {
+        used_gap(self.column_gap, self.columns.gap_pct, width)
+    }
+
+    pub(crate) fn used_row_gap(&self, height: Option<i32>) -> i32 {
+        used_gap(self.row_gap, self.columns.row_gap_pct, height.unwrap_or(0))
+    }
+}
+
+fn used_gap(px: i32, share: i32, basis: i32) -> i32 {
+    if share == 0 {
+        return px;
+    }
+    (px + (i64::from(basis.max(0)) * i64::from(share) / 10000) as i32).max(0)
+}

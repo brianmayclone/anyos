@@ -882,8 +882,7 @@ pub fn layout_flex(
     let justify = parent_style.justify_content;
     let align = parent_style.align_items;
     let align_content = parent_style.align_content;
-    let row_gap = parent_style.row_gap;
-    let col_gap = parent_style.column_gap;
+    let col_gap = parent_style.used_column_gap(available_width);
 
     let is_row = matches!(direction, FlexDirection::Row | FlexDirection::RowReverse);
     let is_reverse = matches!(
@@ -1235,6 +1234,7 @@ pub fn layout_flex(
     let wrap_limit = column_limits.map_or(main_size, |(_, max)| if max == i32::MAX { 0 } else { max });
 
     // Phase 2: Break into flex lines (if wrapping).
+    let row_gap = parent_style.used_row_gap(definite_container_height);
     let gap = if is_row { col_gap } else { row_gap };
     let mut lines: Vec<FlexLine> = Vec::new();
     let mut line_start = 0;

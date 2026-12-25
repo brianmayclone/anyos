@@ -3645,3 +3645,19 @@ fn empty_inline_elements_have_a_place_and_no_line() {
     // Margins meet across the box without a line.
     assert_eq!((rect(&view, "d").1, rect(&view, "d").3, text.1, text.3), (40, 0, 40, 20));
 }
+
+#[test]
+fn gaps_may_be_shares_of_the_container() {
+    let mut view = WebView::new_headless(600, 300);
+    view.set_html_no_js(
+        "<style>body{margin:0}div{display:flex;width:500px}b{display:block;width:20px;height:10px}
+        #g{display:grid;grid-template-columns:20px 20px}#v{flex-direction:column;height:100px}</style>
+        <div style='gap:3%'><b></b><b id=a></b></div>
+        <div style='gap:3%;column-gap:7px'><b></b><b id=b></b></div>
+        <div style='gap:7px;column-gap:calc(1% + 4px)'><b></b><b id=c></b></div>
+        <div id=g style='gap:0 10%'><b></b><b id=d></b></div>
+        <div id=v style='gap:10%'><b></b><b id=e></b></div>",
+    );
+    assert_eq!(["a", "b", "c", "d"].map(|id| rect(&view, id).0), [35, 27, 29, 70]);
+    assert_eq!(rect(&view, "e").1 - rect(&view, "v").1, 20);
+}
