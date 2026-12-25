@@ -177,7 +177,7 @@ classes! {
     Audio => ("Sound and multimedia", "Audio und Multimedia"),
     Camera => ("Cameras", "Kameras"),
     Network => ("Network adapters", "Netzwerkadapter"),
-    Bluetooth => ("Bluetooth", "Bluetooth"),
+    Bluetooth => ("Bluetooth adapters", "Bluetooth-Adapter"),
     Drive => ("Disk drives", "Laufwerke"),
     Storage => ("Storage controllers", "Speichercontroller"),
     Usb => ("USB controllers and devices", "USB-Controller und Geräte"),
@@ -236,6 +236,22 @@ pub fn usb([major, sub, protocol]: [u8; 3]) -> Class {
         (0xe0, 1, 1) => Bluetooth,
         _ => Usb,
     }
+}
+
+/// A Bluetooth adapter has one interface for data and more for voice. All carry
+/// the name of the device, which often is only "Bluetooth".
+pub fn usb_name(name: String, class: [u8; 3], interface: u8, german: bool) -> String {
+    if usb(class) != Class::Bluetooth {
+        return name;
+    }
+    let mut name = match name.trim() {
+        "" | "Bluetooth" => String::from(if german { "Bluetooth-Adapter" } else { "Bluetooth adapter" }),
+        _ => name,
+    };
+    if interface > 0 {
+        name.push_str(if german { " · Sprache" } else { " · Voice" });
+    }
+    name
 }
 
 pub fn hal(path: &str, driver: &str, kind: u8) -> Class {
@@ -297,6 +313,11 @@ mod tests {
         assert_eq!(usb([3, 1, 2]), Class::Mouse);
         assert_eq!(usb([3, 0, 2]), Class::Input);
         assert_eq!(usb([0xe0, 1, 1]), Class::Bluetooth);
+        let named = |name: &str, class, interface| usb_name(name.into(), class, interface, true);
+        assert_eq!(named("Bluetooth", [0xe0, 1, 1], 0), "Bluetooth-Adapter");
+        assert_eq!(named("Bluetooth", [0xe0, 1, 1], 1), "Bluetooth-Adapter · Sprache");
+        assert_eq!(named("BT 5.3 Dongle", [0xe0, 1, 1], 0), "BT 5.3 Dongle");
+        assert_eq!(named("Bluetooth", [3, 1, 1], 1), "Bluetooth");
         assert_eq!(hal("/dev/kbd", "", 4), Class::Keyboard);
         assert_eq!(hal("/dev/blk0", "", 0), Class::Drive);
         assert_eq!(hal("/dev/tpm0", "", 1), Class::Security);

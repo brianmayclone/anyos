@@ -270,6 +270,7 @@ fn hardware(devices: &mut Vec<Device>) {
         } else {
             u.name
         };
+        let name = model::usb_name(name, u.class, u.interface, crate::de());
         let key = format!("usb-{ctrl}-{}-{}-{}", u.port, u.address, u.interface);
         let mut d = Device::new(key, model::usb(u.class), name, u.binding.into());
         d.hardware = Some(model::Hardware::Usb {
