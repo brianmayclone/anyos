@@ -1,7 +1,7 @@
 # Certificates of servers
 
 Every program that uses `libs/libtls` checks who it talks to: Surf, anyMail,
-wget, Git, Node, the App Store, System Update and everything on `libhttp`.
+wget, [curl](curl.md), Git, Node, the App Store, System Update and everything on `libhttp`.
 `libtls::connect` succeeds only if the server
 
 1. proves that it holds the key of its certificate, in TLS 1.2 and 1.3,

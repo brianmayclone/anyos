@@ -285,7 +285,8 @@ pub fn connect(fd: u32, host: &str) -> i32 {
 }
 
 /// Like `connect`, but with any certificate. Only for tools that examine a
-/// server and send it nothing private.
+/// server and send it nothing private, and where the user switches the check
+/// off for one call, like `curl -k`.
 pub fn connect_to_inspect(fd: u32, host: &str) -> i32 {
     open(fd, host, false)
 }

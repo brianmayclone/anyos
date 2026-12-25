@@ -1,0 +1,17 @@
+[package]
+name = "curl"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libhttpwire = { path = "../../libs/libhttpwire" }
+libtls = { path = "../../libs/libtls" }
+libzip = { path = "../../libs/libzip", features = ["embedded"] }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
