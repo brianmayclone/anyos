@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Runs the lines of /commands one after another and reports how each ended.
  * Words are separated by single spaces, NAME=value before a program is its
- * environment. */
+ * environment. A line that names a device waits until it exists. */
 #include "linux_program.h"
 #define MAX_WORDS 24
 
@@ -44,13 +44,15 @@ void _start(void)
 	int fd = OK("commands", SYS(open, "/commands", O_RDONLY, 0));
 	long n = SYS(read, fd, text, sizeof(text) - 1);
 	SYS(close, fd, 0, 0);
-	SYS(close, open_device("/dev/dri/renderD128"), 0, 0);
 	for (char *p = text; n > 0 && p < text + n;) {
 		char *line = p;
 		while (p < text + n && *p != '\n')
 			p++;
 		*p++ = 0;
-		run(line);
+		if (line[0] == '/' && line[1] == 'd' && line[2] == 'e' && line[3] == 'v' && line[4] == '/')
+			SYS(close, open_device(line), 0, 0);
+		else
+			run(line);
 	}
 	finish();
 }

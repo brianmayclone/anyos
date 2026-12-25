@@ -87,3 +87,15 @@ rustc --edition 2021 --test tests/graphics/lxe_venus.rs -o /tmp/lxe-venus && /tm
 
 This runs the kernel's real entry code against a recording renderer. It covers
 allowed calls, rejected arguments, foreign personalities and missing rights.
+
+```sh
+tests/graphics/vulkan_probe/build.sh build/vulkan-probe
+python3 tests/drivers/module_boot.py --vulkan build/vulkan-probe/host \
+    --root build/vulkan-probe/root --run '/bin/vulkan_probe 200' \
+    --memory 4096 --log build/vulkan-probe/guest.log
+```
+
+This starts anyOS in a VM whose graphics card is computed by the processor of
+the host, so no real card is touched. A Linux program squares 4096 numbers in a
+compute shader and draws a triangle, and checks every number and every pixel.
+1000 rounds passed on 2026-12-25. It says nothing about real cards or speed.

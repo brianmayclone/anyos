@@ -1,5 +1,7 @@
 # Vulkan on LXE
 
+How this fits into the graphics of anyOS: [one interface for every card](../graphics-api.md).
+
 Run `lxe vulkan` in an anyOS terminal. The first launch needs network
 access. It installs the Vulkan loader, Mesa drivers and Vulkan tools in
 the active Debian base, refreshes the loader cache and runs

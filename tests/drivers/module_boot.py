@@ -110,7 +110,7 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
     if root:
         rootfs = sysroot / "System/var/lxe/rootfs"
         shutil.copytree(root, rootfs, symlinks=True)
-        (rootfs / "commands").write_text("".join(line + "\n" for line in commands))
+        (rootfs / "commands").write_text("".join(line + "\n" for line in ([] if not modules else ["/dev/dri/renderD128"]) + list(commands)))
     used = sum(p.stat().st_size for p in sysroot.rglob("*") if p.is_file()) >> 20
     image = work / "anyos.img"
     subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader", build / "bootx64.efi",
@@ -119,6 +119,22 @@ def build_image(work, build, modules, files, brightness=None, client=None, root=
                     "--image-size", str(192 + 2 * used), "--reset"],
                    check=True, stdout=subprocess.DEVNULL)
     return image
+
+
+def software_vulkan(renderer, display=":88"):
+    """Environment and X server for a virtual card that no graphics card of the host computes."""
+    server = next(renderer.resolve().glob("**/virgl_render_server"))
+    library = next(renderer.resolve().glob("**/libvirglrenderer.so.1"))
+    env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
+    env.update(DISPLAY=display, SDL_VIDEODRIVER="x11", LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe",
+               __GLX_VENDOR_LIBRARY_NAME="mesa", __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+               VK_DRIVER_FILES="/usr/share/vulkan/icd.d/lvp_icd.json", RENDER_SERVER_EXEC_PATH=str(server),
+               LD_LIBRARY_PATH=str(library.parent))
+    screen = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x800x24", "-nolisten", "tcp"], stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    if screen.poll() is not None:
+        raise SystemExit(f"Xvfb {display} did not start")
+    return env, screen
 
 
 def wake(path):
@@ -159,11 +175,13 @@ def main():
     parser.add_argument("--root", type=Path, help="Linux root directory for the guest")
     parser.add_argument("--run", action="append", default=[], metavar="COMMAND",
                         help="Command to run in it, with full paths")
+    parser.add_argument("--vulkan", type=Path, metavar="DIR",
+                        help="Virtual card with Vulkan on the host's processor, DIR is an installed virglrenderer with Venus")
     parser.add_argument("--expect", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    if not args.module and args.test == "services":
+    if not args.module and not args.vulkan and args.test == "services":
         args.device += ["edu", "pci-testdev,membar=32G"]
         args.client = args.client or ROOT / "tests/drivers/files_client.c"
     live = args.test if not args.module and args.test in ("live", "closed") else None
@@ -185,13 +203,13 @@ def main():
     if not args.expect and args.sleep:
         args.expect = r"is back[\s\S]*awake after[\s\S]*CLIENT PASS"
     if not args.expect:
-        args.expect = r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
+        args.expect = "CLIENT PASS" if args.vulkan else r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Kernel module")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or (compile_live(work) if live else [] if null or program else [compile_test(work, args.test)])
+        modules = args.module or (compile_live(work) if live else [] if null or program or args.vulkan else [compile_test(work, args.test)])
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
                             args.root, args.run, args.sleep, args.bits, live)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
@@ -203,6 +221,14 @@ def main():
         if args.shared_memory:
             command[command.index("q35")] = "q35,memory-backend=ram"
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
+        screen = None
+        if args.vulkan:
+            env, screen = software_vulkan(args.vulkan)
+            os.environ.clear()
+            os.environ.update(env)
+            command[command.index("-display") + 1] = "sdl,gl=on"
+            command[command.index("-vga") + 1] = "none"
+            command += ["-device", "virtio-vga-gl,xres=1024,yres=768,blob=on,hostmem=4G,venus=on"]
         if live == "live":
             command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
         if program:
@@ -241,6 +267,9 @@ def main():
                     continue
                 time.sleep(.5)
                 break
+        if screen:
+            screen.terminate()
+            screen.wait()
     print(f"{result} after {time.monotonic() - start:.0f} s, log {args.log}")
     if result != "PASS":
         lines = [l for l in args.log.read_text(errors="replace").splitlines() if l.strip()]
