@@ -5296,7 +5296,7 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<Option<FileDescr
     };
     let mut eof = own_size;
     for entry in state.open_files.iter().flatten() {
-        if entry.fs_id == fs_id && extent::same_name(entry, &path) {
+        if entry.fs_id == fs_id && !entry.path_retired && shm::has_name(entry, &path) {
             let buffered_end = entry
                 .append_buffer_offset
                 .saturating_add(entry.append_buffer.len() as u64);
