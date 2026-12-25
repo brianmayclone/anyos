@@ -411,7 +411,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // A Windows creator has already passed its block, adapted to the child's
     // architecture. Copying its variables again would undo that.
     if !windows_parent {
-        super::inherit_environment(pd_phys);
+        if let Some(creator) = crate::task::scheduler::current_thread_page_directory() {
+            crate::task::env::clone_selected(creator.as_u64(), pd_phys.as_u64(), for_windows);
+        }
     }
     super::apply_spawn_stdio(tid, stdio);
     if let Some((files, _)) = inherited {
@@ -834,6 +836,14 @@ fn write_utf16_z(
     Ok(units * 2)
 }
 
+/// Variables of anyOS that a first Windows process takes over: the language
+/// and the switches of WXE. PATH, HOME or GIT describe native programs and
+/// would replace or accompany the variables of Windows. `wxe run --env` and
+/// the registry have their own way, see `default_environment_entries`.
+fn for_windows(name: &str) -> bool {
+    name == "LANG" || (name.starts_with("WXE_") && !name.starts_with("WXE_ENV_"))
+}
+
 fn default_environment_entries(wow64: bool) -> Vec<String> {
     let mut entries = profile_environment(wow64, true);
     // `wxe run --env NAME=VALUE` stores WXE_ENV_NAME in the native launcher.
@@ -944,7 +954,7 @@ pub(crate) fn profile_environment(wow64: bool, include_profile: bool) -> Vec<Str
         entries.push(alloc::format!("NUMBER_OF_PROCESSORS={count}"));
     }
     temp::defaults(&mut entries, include_profile);
-    entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD"));
+    entries.push(String::from("PATHEXT=.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"));
     entries.push(String::from(
         "PATH=C:\\Windows\\System32;C:\\Windows;C:\\Program Files\\Sysinternals;C:\\Program Files\\Microsoft\\Edit",
     ));

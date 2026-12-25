@@ -91,12 +91,18 @@ pub fn list(pd: u64, buf: &mut [u8]) -> usize {
 
 /// Clone all environment variables from one process to another (for fork).
 pub fn clone_env(src_pd: u64, dst_pd: u64) {
+    clone_selected(src_pd, dst_pd, |_| true);
+}
+
+/// Copy the variables whose names are wanted from one process to another.
+pub fn clone_selected(src_pd: u64, dst_pd: u64, wanted: impl Fn(&str) -> bool) {
     // Collect entries under lock, then set them outside the lock
     let entries: Vec<(String, String)> = {
         let table = ENV_TABLE.lock();
         if let Some(pe) = table.iter().find(|pe| pe.pd == src_pd) {
             pe.entries
                 .iter()
+                .filter(|e| wanted(&e.key))
                 .map(|e| (e.key.clone(), e.value.clone()))
                 .collect()
         } else {
