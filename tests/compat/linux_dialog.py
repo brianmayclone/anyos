@@ -104,6 +104,21 @@ def main():
 
             mouse.drag((dialog[0] + dialog[2]) // 2, (dialog[1] + dialog[3]) // 2)
             guest.wait(rb"CLICK-DIALOG", 10)
+
+            # VLC opens its first dialog before the main window.
+            guest.open_terminal()
+            guest.enter("killall lxegui")
+            guest.wait(rb"lxe gui: application exited", 60)
+            time.sleep(3)
+            guest.offset = guest.log.stat().st_size
+            guest.enter("lxe gui --user /opt/linux_x11_dialog first")
+            guest.wait(rb"DIALOG-READY", 60)
+            time.sleep(2)
+            (_, owner), (blue, dialog) = look("dialog-first")
+            check(owner and dialog, "a window is missing when the dialog opens first")
+            check(blue >= 240 * 160 * .98, "a main window covers the dialog that opened before it")
+            guest.key("a")
+            guest.wait(rb"KEY-DIALOG", 10)
             if args.apps:
                 programs(guest, mouse)
     print("PASS dialog above its usable main window")

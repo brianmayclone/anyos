@@ -501,9 +501,23 @@ impl Display {
             },
         );
         if !surface.override_redirect {
+            self.adopt_dialogs(xid);
             self.publish_icon(xid);
         }
         Ok(())
+    }
+
+    /// Some programs open a dialog before the main window it belongs to. The
+    /// main window would cover it and wait for an answer that nobody can give.
+    fn adopt_dialogs(&self, xid: u32) {
+        let owner = &self.views[&xid];
+        for (&dialog, view) in &self.views {
+            if self.tree.get(dialog).is_ok_and(|s| !s.override_redirect)
+                && self.owner_view(dialog).is_some_and(|found| core::ptr::eq(found, owner))
+            {
+                view.window.keep_above(&owner.window);
+            }
+        }
     }
 
     /// The open window that a dialog belongs to. Programs may name a window

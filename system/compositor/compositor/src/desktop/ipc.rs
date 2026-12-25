@@ -988,6 +988,10 @@ impl Desktop {
                     // The dialog moves directly above its owner.
                     self.raise_with_dialogs(modal_id);
                     self.ensure_top_layers();
+                    // The owner opened after its dialog and took the keyboard.
+                    if owner_id != 0 && self.focused_window == Some(owner_id) {
+                        self.focus_window(modal_id);
+                    }
                 }
                 None
             }
