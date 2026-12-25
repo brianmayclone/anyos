@@ -43,6 +43,12 @@ pub(crate) fn place(
     Rect::new(x, y, w, h)
 }
 
+/// Hidden notifications and panels wait to the left of the desktop or above it.
+/// A smaller desktop never puts a visible window there.
+pub(crate) fn parked(window: Rect) -> bool {
+    window.right() <= 0 || window.bottom() <= 0
+}
+
 /// Where the content of a window was before the display scale changed. The
 /// window returns there with the old scale, unless someone moved it since.
 #[derive(Clone, Copy)]

@@ -1921,8 +1921,12 @@ impl Desktop {
         self.return_home(idx);
         let win = &self.windows[idx];
         let (width, height) = (win.content_width as i32, win.full_height() as i32);
-        // A dialog can open before its program knows the new scale.
-        if !win.is_resizable() && (win.modal_owner != 0 || win.is_always_on_top()) {
+        // A dialog can open before its program knows the new scale. Banners and
+        // other surfaces that never take the focus place themselves.
+        let floating = win.is_always_on_top()
+            && win.flags & WIN_FLAG_NO_ACTIVATE == 0
+            && !super::work_area::parked(Rect::new(win.x, win.y, width as u32, height as u32));
+        if !win.is_resizable() && (win.modal_owner != 0 || floating) {
             let area = self.work_area();
             let win = &mut self.windows[idx];
             win.x = area.x + (area.width as i32 - width) / 2;

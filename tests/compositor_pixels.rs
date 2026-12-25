@@ -849,3 +849,13 @@ fn windows_return_to_their_place_with_the_old_scale() {
     let home = Home::before(Some(home), Rect::new(10, 38, 800, 400), 200);
     assert_eq!(key(home.at_scale(100)), (10, 38, 400, 200));
 }
+
+#[test]
+fn hidden_banners_stay_parked_and_dialogs_do_not_count_as_hidden() {
+    // A hidden notification at 100 and at 200 percent.
+    assert!(work_area::parked(Rect::new(-10_000, -10_000, 340, 86)));
+    assert!(work_area::parked(Rect::new(-20_000, -20_000, 680, 172)));
+    // A dialog beyond the right edge after the desktop became smaller.
+    assert!(!work_area::parked(Rect::new(1500, 900, 564, 300)));
+    assert!(!work_area::parked(Rect::new(-20, 40, 564, 300)));
+}
