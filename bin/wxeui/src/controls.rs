@@ -1189,6 +1189,10 @@ impl Controls {
                     }
                 }
                 child.reflow();
+                // A new text starts at its first line, with the caret in front.
+                if let Some(edit) = &child.edit {
+                    edit.set_cursor(0);
+                }
                 child.modified.set(false);
                 if child.incomplete {
                     child.edit?.set_read_only(child.read_only);
