@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::js::{element::committed_rect, get_bridge, DomBridge};
+use crate::css::deferred::{is_expression, percent_of};
 use crate::style::Display;
 use libjs::Vm;
 
@@ -60,7 +61,13 @@ pub(in crate::js) fn resolve(vm: &mut Vm, node: i64, style: &mut JsObject) {
         .map_or(across as i32, |html| html[2]);
     let Some([left, top, wide, high]) = container(bridge, id, position, [0, 0, across, down as i32]) else { return };
     let given = |side: usize| offsets[side].map(|(px, share)| {
-        i64::from(px) + i64::from(share) * i64::from(if side % 2 == 0 { high } else { wide }) / 100
+        let whole = if side % 2 == 0 { high } else { wide };
+        // The share may stand for an expression such as `max(82%, 50% + 9px)`.
+        i64::from(px) + if is_expression(share) {
+            i64::from(percent_of(whole, share)) * 100
+        } else {
+            i64::from(share) * i64::from(whole) / 100
+        }
     });
     let taken = [
         y - margin[0] - top, left + wide - (x + width + margin[1]),
@@ -93,15 +100,16 @@ fn offsets_of_positioned_boxes_are_lengths() {
     let mut page = crate::WebView::new_headless(500, 400);
     page.set_html_no_js("<style>body{margin:0}.c{position:relative;width:200px;height:100px;border:5px solid;padding:10px}\
         #f{position:fixed;bottom:16px;left:10%;height:20px;width:50px}#a{position:absolute;top:10%;right:8px;width:40px;height:30px}\
-        #r{position:relative;bottom:3px}#s{position:sticky;top:4px}#n{position:absolute;top:10%;display:none}</style>\
-        <div class=c><i id=a></i><p id=r>r</p></div><p id=s>s</p><p id=n>n</p><b id=t style='top:7px'>t</b><u id=f></u>");
+        #r{position:relative;bottom:3px}#s{position:sticky;top:4px}#n{position:absolute;top:10%;display:none}\
+        #m{position:absolute;left:max(20%,10% + 90px);top:min(50%,3px + 10%)}</style>\
+        <div class=c><i id=a></i><i id=m></i><p id=r>r</p></div><p id=s>s</p><p id=n>n</p><b id=t style='top:7px'>t</b><u id=f></u>");
     page.execute_js(&[String::from(r#"
-        window.seen = ['f', 'a', 'r', 's', 'n', 't'].map(id => {
+        window.seen = ['f', 'a', 'r', 's', 'n', 't', 'm'].map(id => {
             const s = getComputedStyle(document.getElementById(id));
             return [s.top, s.right, s.bottom, s.left].join(' ');
         }).join('|');
     "#)]);
     let seen = page.js_runtime.eval_with_dom("window.seen", page.dom_val.as_ref().unwrap());
     assert_eq!(seen.to_js_string(), "364px 400px 16px 50px|12px 8px 78px 172px|-3px 0px 3px 0px|4px auto auto auto|\
-        10% auto auto auto|7px auto auto auto");
+        10% auto auto auto|7px auto auto auto|15px 108px 105px 112px");
 }
