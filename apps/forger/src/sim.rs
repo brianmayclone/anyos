@@ -13,6 +13,7 @@ use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
+use crate::world::cover::Cover;
 use crate::physics::{blast, cave, gale, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
@@ -127,6 +128,8 @@ pub fn pieces(world: &World, id: block::Id, at: Cell, by: V3) -> Option<Vec<(Cel
     out.iter().all(|&([x, y, z], _)| world.can_place(x, y, z)).then_some(out)
 }
 
+/// Columns around a player whose roofs drop their snow.
+const SNOWFIELD: i32 = 36;
 /// Blocks a mast is high.
 const MAST: i32 = 4;
 
@@ -191,6 +194,31 @@ impl Sim {
         let away = sub(middle(at), by);
         self.flow.wake(at);
         self.bodies.collapse(&mut self.world, &mut self.flow, &[at], [away[0], 0.0, away[2]]);
+    }
+
+    /// The level of the rivers and the snow on the roofs follow the weather.
+    /// Hands back whom sliding snow hits.
+    pub fn soak(&mut self, people: &[Person]) -> Vec<Effect> {
+        let calm = !self.rough;
+        self.world.rise = if calm { 0.0 } else { self.weather.rise() };
+        let cover = if calm { Cover::default() } else { Cover::of(self.weather.snow, self.weather.thaws()) };
+        let places: Vec<[i32; 2]> = people.iter().map(|p| [floor(p.pos[0]), floor(p.pos[2])]).collect();
+        let mut hit = Vec::new();
+        for (at, [dx, dz]) in self.world.snow_on(cover, &places, SNOWFIELD) {
+            let edge = step(at, [dx, 1, dz]);
+            // It gathers at the edge and comes down there.
+            let over = self.world.roof(edge[0], edge[2]).is_none();
+            self.bodies.chips(block::SNOW, middle(if over { edge } else { step(at, [0, 1, 0]) }), if over { 7 } else { 2 }, 1.6);
+            for p in people.iter().filter(|_| over) {
+                let [x, _, z] = sub(p.pos, middle(edge));
+                let below = (0.5..14.0).contains(&(edge[1] as f32 - p.pos[1]));
+                let new = !hit.iter().any(|e| matches!(e, Effect::Strike { person, .. } if *person == p.id));
+                if below && x * x + z * z < 1.7 && new {
+                    hit.push(Effect::Strike { person: p.id, damage: 4.0, from: middle(edge) });
+                }
+            }
+        }
+        hit
     }
 
     /// The wind takes what has no hold.
@@ -420,6 +448,7 @@ impl Sim {
         self.settle();
         let mut hits = self.run_trains(people, dt);
         self.storm(people, dt);
+        hits.extend(self.soak(people));
         let mut blasts = self.roofs_give_way(people, dt);
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));

@@ -509,6 +509,17 @@ fn main() {
             w.set(season, kind, falls, if season > 3.0 { 0.45 + falls * 0.4 } else { 0.0 });
             w.settle();
         }
+        // --stage=100: high water, --stage=0: a drought, --stage=50: as usual.
+        if let Some(n) = number("--stage=") {
+            s.sim.weather.stage = n as f32 / 50.0 - 1.0;
+        }
+        if let Some(n) = number("--snow=") {
+            s.sim.weather.snow = n as f32 / 100.0;
+        }
+        // --sight=500: blocks up to there.
+        if let Some(n) = number("--sight=") {
+            s.renderer.set_view_quality(0.0, Some(n as f32));
+        }
         if opts.split_whitespace().any(|arg| arg == "--workshop") {
             demo::workshop(s);
         }

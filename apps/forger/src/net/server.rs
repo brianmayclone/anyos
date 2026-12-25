@@ -101,7 +101,7 @@ pub const HOST: u32 = 1;
 
 fn weather(sim: &Sim) -> ToGuest {
     let w = &sim.weather;
-    ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }
+    ToGuest::Weather { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
 }
 
 impl Server {

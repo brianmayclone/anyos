@@ -19,6 +19,10 @@ pub mod machines;
 pub mod rigging;
 #[path = "mesh/cactus.rs"]
 mod cactus;
+#[path = "mesh/flood.rs"]
+mod flood;
+#[path = "mesh/roofs.rs"]
+mod roofs;
 #[path = "mesh/ground.rs"]
 mod ground;
 #[path = "mesh/vegetation.rs"]
@@ -303,6 +307,8 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         );
     }
 
+    roofs::build(world, cx, cz, &mut layers);
+    flood::build(world, cx, cz, &mut water_vertices);
     ground.below_trees(world, &mut plants.trees);
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
@@ -548,8 +554,10 @@ fn emit_quad(
     }
     let mut uvs = [(u0, v0), (u1, v1), (u1, v0), (u0, v0), (u0, v1), (u1, v1)];
     if cell.block_id == block::WATER {
-        // Water has no picture. Its corners tell where the land is.
-        uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), 0.0));
+        // Water has no picture. Its corners tell where the land is, and
+        // whether it is a basin that rivers do not fill.
+        let still = if positions[0][1] as i32 == crate::world::SEA_LEVEL + 1 { 0.0 } else { 2.0 };
+        uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), still));
     }
     // The water pass reuses the scalar light slot for optical depth.
     let light = if cell.block_id == block::TORCH {

@@ -514,7 +514,7 @@ impl Creature {
         self.hurt += dt;
         self.mind.age += dt;
         let [x, y, z] = cell(add(self.pos, [0.0, 0.3, 0.0]));
-        let wet = world.get_block(x, y, z) == block::WATER;
+        let wet = world.water_top(x, y, z).is_some_and(|top| self.pos[1] + 0.3 < top);
         let speed = self.species.speed() * if wet { 0.6 } else { 1.0 };
         let mut target = scale(wish.go, speed);
         // Keep some distance to each other.

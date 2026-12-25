@@ -23,7 +23,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -148,7 +148,7 @@ pub enum ToGuest {
     Chat { from: String, text: String },
     /// Time of the day, sent now and then.
     Hour(f32),
-    Weather { season: f32, kind: Kind, wet: f32, snow: f32 },
+    Weather { season: f32, kind: Kind, wet: f32, snow: f32, stage: f32 },
     /// Somebody of a village answers.
     Speech(Speech),
     /// What was in a chest, or a place somebody told of.
@@ -528,7 +528,7 @@ impl ToGuest {
             Self::Teleport(pos) => Out::new(14).v3(*pos).done(),
             Self::Chat { from, text } => Out::new(15).text(from, NAME).text(text, CHAT).done(),
             Self::Hour(hour) => Out::new(16).f32(*hour).done(),
-            Self::Weather { season, kind, wet, snow } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).done(),
+            Self::Weather { season, kind, wet, snow, stage } => Out::new(17).u8(*kind as u8).f32(*season).f32(*wet).f32(*snow).f32(*stage).done(),
             Self::Ride { body, seat } => Out::new(19).u32(*body).v3(*seat).done(),
             Self::Cannot(why) => Out::new(20).u8(*why as u8).done(),
             Self::Cars(list) => {
@@ -711,7 +711,7 @@ impl ToGuest {
             16 => Self::Hour(r.f32()?.clamp(0.0, 24.0)),
             17 => {
                 let kind = Kind::from_u8(r.u8()?)?;
-                Self::Weather { kind, season: r.f32()?.clamp(0.0, 3.999), wet: r.f32()?.clamp(0.0, 1.0), snow: r.f32()?.clamp(0.0, 1.0) }
+                Self::Weather { kind, season: r.f32()?.clamp(0.0, 3.999), wet: r.f32()?.clamp(0.0, 1.0), snow: r.f32()?.clamp(0.0, 1.0), stage: r.f32()?.clamp(-1.0, 1.0) }
             }
             19 => Self::Ride { body: r.u32()?, seat: r.place()? },
             20 => Self::Cannot(Refusal::from_u8(r.u8()?)?),

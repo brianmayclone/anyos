@@ -990,12 +990,15 @@ pub const VS_SHORE: &str = "attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 uniform mat4 uMVP;
+uniform float uRise;
 varying vec3 vWorld;
 varying float vShore;
 void main() {
-    gl_Position = uMVP * vec4(aPosition, 1.0);
-    vWorld = aPosition;
-    vShore = aTexCoord.x + aLight * 0.0;
+    vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - clamp(aTexCoord.y, 0.0, 1.0)), aPosition.z);
+    gl_Position = uMVP * vec4(place, 1.0);
+    vWorld = place;
+    // High water leaves the old line of the shore behind.
+    vShore = aTexCoord.x * clamp(1.0 - uRise * 3.0, 0.0, 1.0) + aLight * 0.0;
 }
 ";
 

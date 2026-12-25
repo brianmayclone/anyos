@@ -49,7 +49,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
     if s.fps_log {
         anyos_std::println!(
-            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{}",
+            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?}",
             now,
             elapsed,
             s.fps_frame_count,
@@ -57,7 +57,8 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             gl::get_hw_backend() as u32,
             (s.app_mode == AppMode::InGame) as u32,
             s.fb_w,
-            s.fb_h
+            s.fb_h,
+            s.renderer.stock()
         );
     }
     s.renderer.phases.report(elapsed, s.fps_frame_count);
@@ -151,8 +152,7 @@ fn simulate(s: &mut crate::state::GameState) {
     let wet = s
         .sim
         .world
-        .get_block(player::floor(x), player::floor(y + 0.3), player::floor(z))
-        == block::WATER
+        .is_under([x, y + 0.3, z])
         && !rides;
     let ladder = |y: f32| block::item(s.sim.world.get_block(player::floor(x), player::floor(y), player::floor(z))) == block::LADDER;
     let climbs = !rides && !wet && (ladder(y + 0.1) || ladder(y + 1.0));
@@ -170,8 +170,7 @@ fn simulate(s: &mut crate::state::GameState) {
     let submerged = s
         .sim
         .world
-        .get_block(player::floor(x), player::floor(y), player::floor(z))
-        == block::WATER;
+        .is_under([x, y, z]);
     if s.vitals.step(
         y - player::EYE_HEIGHT,
         rides || s.player.on_ground(),
@@ -249,12 +248,25 @@ fn stream(s: &mut crate::state::GameState) {
     if let crate::session::Session::Host { server, .. } = &s.session {
         places.extend(server.people().map(|p| (player::floor(p.pos[0]), player::floor(p.pos[2]), 3)));
     }
-    s.sim.world.stream_around(&places, 1, |x, z| s.renderer.remove_chunk(x, z));
+    // Whoever wants to see far has a fast machine, its spare time builds land.
+    let until = anyos_std::sys::uptime_ms().wrapping_add(if view > 8 { 5 } else { 0 });
+    let mut first = true;
+    let spare = move || {
+        let left = until.wrapping_sub(anyos_std::sys::uptime_ms()) as i32;
+        core::mem::replace(&mut first, false) || left > 0
+    };
+    s.sim.world.stream_while(&places, |x, z| s.renderer.remove_chunk(x, z), spare);
     mesh_dirty(s, (px >> 4, pz >> 4), view);
+    while until.wrapping_sub(anyos_std::sys::uptime_ms()) as i32 > 0 {
+        if !mesh_dirty(s, (px >> 4, pz >> 4), view) {
+            break;
+        }
+    }
 }
 
-/// New meshes for at most two changed chunks, the nearest first.
-fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) {
+/// New meshes for at most two changed chunks, the nearest first. False if
+/// nothing is left to do.
+fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) -> bool {
     for _ in 0..2 {
         let world = &s.sim.world;
         let next = world
@@ -264,13 +276,14 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
             .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
             .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
             .min();
-        let Some((_, cx, cz)) = next else { return };
+        let Some((_, cx, cz)) = next else { return false };
         let m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
         s.renderer.upload_chunk(cx, cz, m);
         if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
         }
     }
+    true
 }
 
 /// A place behind the own vehicle or the swimmer, before any wall.
@@ -473,8 +486,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
-    let [cx, cy, cz] = crate::math::cell(eye);
-    s.renderer.under = s.sim.world.get_block(cx, cy, cz) == block::WATER;
+    s.renderer.under = s.sim.world.is_under(eye);
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.look_far(&s.sim.world, x, z);
     s.renderer.spread_light(&s.sim.world, eye, now);

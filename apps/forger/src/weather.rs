@@ -40,6 +40,8 @@ pub struct Weather {
     pub flakes: f32,
     pub wet: f32,
     pub snow: f32,
+    /// Stage of the rivers: 0 as usual, 1 at high water, -1 after a drought.
+    pub stage: f32,
     /// Light of a flash of lightning, fades quickly.
     pub flash: f32,
     random: Random,
@@ -60,6 +62,7 @@ impl Weather {
             flakes: 0.0,
             wet: 0.0,
             snow: 0.0,
+            stage: 0.0,
             flash: 0.0,
             random: Random(seed ^ 0x5EA5_0125),
         }
@@ -114,6 +117,32 @@ impl Weather {
         [c * strength, s * strength]
     }
 
+    /// Blocks the rivers stand above their usual level.
+    pub fn rise(&self) -> f32 {
+        self.stage * if self.stage > 0.0 { 0.9 } else { 0.35 }
+    }
+
+    /// Warm enough for snow to get wet and slide.
+    pub fn thaws(&self) -> bool {
+        self.cold() < 0.5 && self.flakes < 0.5
+    }
+
+    /// Rain fills the rivers within minutes, they need longer to fall.
+    fn swell(&mut self, rain: f32, dt: f32) {
+        let melts = self.snow > 0.05 && self.cold() < 0.5;
+        let summer = (0.9..2.2).contains(&self.season);
+        let (goal, step) = if rain > 0.1 && self.stage < rain {
+            (rain, rain / 130.0)
+        } else if melts && self.stage < 0.45 {
+            (0.45, 1.0 / 200.0)
+        } else if summer && self.wet < 0.05 && self.stage <= 0.0 {
+            (-1.0, 1.0 / 900.0)
+        } else {
+            (0.0, 1.0 / 300.0)
+        };
+        toward(&mut self.stage, goal, dt * step);
+    }
+
     fn goal(&self) -> (f32, f32) {
         match self.kind {
             Kind::Clear => (0.12, 0.0),
@@ -158,6 +187,7 @@ impl Weather {
             let speed = if self.snow > floor { (1.0 - cold) * (0.012 + rain * 0.03) + 0.001 } else { 0.01 };
             toward(&mut self.snow, floor, dt * speed);
         }
+        self.swell(rain, dt);
         self.flash = (self.flash - dt * 5.0).max(0.0);
         if self.kind == Kind::Storm && self.fall > 0.6 && self.flakes < 0.5 && self.random.unit() < dt * 0.14 {
             self.flash = 0.7 + self.random.unit() * 0.6;

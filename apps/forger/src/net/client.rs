@@ -271,8 +271,9 @@ impl Client {
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),
             ToGuest::Speech(speech) => news.push(News::Speech(speech)),
             ToGuest::Hour(hour) => news.push(News::Hour(hour)),
-            ToGuest::Weather { season, kind, wet, snow } => {
+            ToGuest::Weather { season, kind, wet, snow, stage } => {
                 sim.weather.set(season, kind, wet, snow);
+                sim.weather.stage = stage;
                 // It was like that before this guest came.
                 if !core::mem::replace(&mut self.sky, true) {
                     sim.weather.settle();
@@ -358,6 +359,7 @@ impl Client {
         sim.world.loosened.clear();
         sim.world.undermined.clear();
         sim.weather.step(dt, true);
+        sim.soak(&[]);
         self.beat -= dt;
         if self.begun && self.beat <= 0.0 {
             self.beat = BEAT;

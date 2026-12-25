@@ -124,6 +124,7 @@ pub fn join(s: &mut GameState, address: &str) -> bool {
 
 /// Take in what the server sent. Called for every picture.
 pub fn read(s: &mut GameState) {
+    s.sim.rough = s.settings.weather;
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut lost = None;
     if let Session::Guest { link, client } = &mut session {
@@ -636,7 +637,6 @@ pub fn step(s: &mut GameState) {
         }
         Session::Alone => {}
     }
-    s.sim.rough = s.settings.weather;
     effects.extend(s.sim.step(&people, render::dark(hour), STEP));
     if s.sim.gale.warns(pos) {
         say(s, "", t("The storm shakes what has no hold. Prop it up or keep away!"));

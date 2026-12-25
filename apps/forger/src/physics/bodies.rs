@@ -519,7 +519,7 @@ impl Cube {
     fn fly(&mut self, world: &World, dt: f32) -> f32 {
         self.age += dt;
         let [x, y, z] = cell(self.pos);
-        let wet = world.get_block(x, y, z) == block::WATER;
+        let wet = world.water_top(x, y, z).is_some_and(|top| self.pos[1] < top);
         let floats = matches!(self.id, block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::LEAVES | block::NEEDLES) || self.kind == Kind::Item;
         self.vel[1] -= GRAVITY * dt;
         if wet {

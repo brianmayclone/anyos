@@ -332,12 +332,12 @@ impl Body {
 
     /// Blocks of water it pushes aside.
     fn immersed(&self, world: &World) -> f32 {
-        let wet = |[x, y, z]: Cell| world.get_block(x, y, z) == block::WATER;
+        let below = |[x, y, z]: Cell, low: f32| world.water_top(x, y, z).map_or(0.0, |top| (top - low).clamp(0.0, 1.0));
         self.parts.iter().filter(|(_, id)| block::is_solid(*id)).map(|&(c, _)| {
             let low = sub(self.place(c), [0.0, 0.5, 0.0]);
             let [x, y, z] = cell(low);
             let part = (y + 1) as f32 - low[1];
-            wet([x, y, z]) as u8 as f32 * part + wet([x, y + 1, z]) as u8 as f32 * (1.0 - part)
+            below([x, y, z], low[1]).min(part) + below([x, y + 1, z], (y + 1) as f32).min(1.0 - part)
         }).sum()
     }
 }

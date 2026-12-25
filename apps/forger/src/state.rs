@@ -142,7 +142,7 @@ pub fn apply_settings(s: &mut GameState) {
     if s.session.guest().is_none() {
         crate::render::set_day_length(s.settings.day_seconds());
     }
-    s.renderer.set_view_quality(s.settings.fog_distance());
+    s.renderer.set_view_quality(s.settings.fog_distance(), s.settings.sight.blocks());
     s.renderer.set_shadow_quality(
         s.settings.shadow_strength(),
         s.settings.shadow_softness_scale(),

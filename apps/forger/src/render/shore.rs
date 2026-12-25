@@ -19,6 +19,8 @@ pub struct Scene<'a> {
     pub fog: [f32; 2],
     pub now: u32,
     pub clouds: u32,
+    /// Blocks the rivers stand above their usual level.
+    pub rise: f32,
 }
 
 impl Shore {
@@ -35,6 +37,7 @@ impl Shore {
         gl::uniform3f(at("uLight"), scene.light[0], scene.light[1], scene.light[2]);
         gl::uniform2f(at("uFog"), scene.fog[0], scene.fog[1]);
         gl::uniform1f(at("uTime"), (scene.now % 62832) as f32 * (2.0 * gl::PI / 62832.0));
+        gl::uniform1f(at("uRise"), scene.rise);
         lamps.set_for(self.program, 4);
         gl::active_texture(gl::GL_TEXTURE0);
         gl::bind_texture(gl::GL_TEXTURE_2D, scene.clouds);

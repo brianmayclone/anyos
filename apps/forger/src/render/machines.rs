@@ -80,7 +80,7 @@ impl Movers {
                 let p = [x as f32 + 0.5 + flow[0] * along - flow[2] * k * 0.5, 0.0, z as f32 + 0.5 + flow[2] * along + flow[0] * k * 0.5];
                 let here: Cell = cell([p[0], SEA_LEVEL as f32 + 0.5, p[2]]);
                 if world.get_block(here[0], here[1], here[2]) == block::WATER {
-                    self.cuboid([p[0], crate::mesh::SURFACE, p[2]], &Turn::facing(flow), [size * small * 0.7, 0.006, size * small * 1.5], block::SNOW, 0.2, 1);
+                    self.cuboid([p[0], crate::mesh::SURFACE + world.rise, p[2]], &Turn::facing(flow), [size * small * 0.7, 0.006, size * small * 1.5], block::SNOW, 0.2, 1);
                 }
             }
         }

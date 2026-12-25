@@ -49,6 +49,26 @@ impl DepthBlur {
     }
 }
 
+/// How far the land is drawn block by block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    /// As far as the frame rate allows, up to a limit.
+    Auto,
+    Far,
+    Wide,
+    Extreme,
+}
+
+impl Sight {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Far, Self::Wide, Self::Extreme];
+    const KEYS: [&'static str; 4] = ["auto", "far", "wide", "extreme"];
+
+    /// Blocks, if somebody has decided.
+    pub fn blocks(self) -> Option<f32> {
+        [None, Some(200.0), Some(320.0), Some(500.0)][self as usize]
+    }
+}
+
 #[derive(Clone)]
 pub struct GameSettings {
     pub graphics_quality: GraphicsQuality,
@@ -59,6 +79,7 @@ pub struct GameSettings {
     pub rays: bool,
     pub smoothing: Smoothing,
     pub depth: DepthBlur,
+    pub sight: Sight,
     pub day_length: DayLength,
     /// Speed of the view, 50 is the middle.
     pub mouse_speed: u32,
@@ -91,6 +112,7 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/rays", false),
     default_string("config/smoothing", "fast"),
     default_string("config/depth_blur", "light"),
+    default_string("config/sight", "auto"),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
@@ -104,7 +126,7 @@ const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    8,
+    9,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -145,6 +167,10 @@ impl GameSettings {
                 let key = text("config/depth_blur");
                 DepthBlur::KEYS.iter().position(|k| *k == key.as_str()).map_or(DepthBlur::Light, |i| DepthBlur::ALL[i])
             },
+            sight: {
+                let key = text("config/sight");
+                Sight::KEYS.iter().position(|k| *k == key.as_str()).map_or(Sight::Auto, |i| Sight::ALL[i])
+            },
             rays: schema().read_bool("config/rays").unwrap_or(false),
             day_length: match text("config/day_length").as_str() {
                 "short" => DayLength::Short,
@@ -182,6 +208,9 @@ impl GameSettings {
         }
         if self.depth != old.depth {
             let _ = schema().write_string("config/depth_blur", DepthBlur::KEYS[self.depth as usize]);
+        }
+        if self.sight != old.sight {
+            let _ = schema().write_string("config/sight", Sight::KEYS[self.sight as usize]);
         }
         if self.rays != old.rays {
             let _ = schema().write_bool("config/rays", self.rays);

@@ -237,13 +237,19 @@ pub const VS_WATER: &str = "attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 uniform mat4 uMVP;
+uniform float uRise;
 varying vec3 vSurface;
 varying float vDepth;
 varying float vDist;
 void main() {
-    gl_Position = uMVP * vec4(aPosition, 1.0);
-    vSurface = aPosition;
-    vDepth = aLight;
+    // The second value of a corner tells how much of high water is lost on
+    // its way, 2 is a basin of its own.
+    float lost = clamp(aTexCoord.y, 0.0, 1.0);
+    vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - lost), aPosition.z);
+    gl_Position = uMVP * vec4(place, 1.0);
+    vSurface = place;
+    // Its thin edge is clear.
+    vDepth = aLight - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     vDist = gl_Position.w;
 }
 ";

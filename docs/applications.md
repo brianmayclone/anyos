@@ -337,6 +337,12 @@ An endless land with villages, weather and seasons, drawn through libgl
   thin walls creak for some seconds and tear off, now and then a tree falls. Short spans,
   corners, walls across and props hold. Villages stand, and without "Weather and seasons"
   nothing breaks.
+- High water: rain and melting snow raise rivers and lakes, dry summers lower them. High
+  water runs faster and over low banks, walls and dams keep it out. No block changes.
+- Snow lies on roofs, grows with every snowfall and slides off sloping roofs when it gets
+  warm. Whoever stands below gets hurt a little.
+- Exact view: with a 3D graphics card blocks can be drawn up to 200, 320 or 500 m, "Auto"
+  follows the frame rate up to 124 m. 500 m need up to 1.5 GB of graphics memory.
 - Depth of field: the distance is a little soft, more so behind something close (with a
   3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that

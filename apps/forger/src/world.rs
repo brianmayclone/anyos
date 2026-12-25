@@ -3,11 +3,18 @@ use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::land;
 use alloc::collections::BTreeMap;
 
+#[path = "world/cover.rs"]
+pub mod cover;
+#[path = "world/flood.rs"]
+pub mod flood;
+
 const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
 const CHUNK_SIZE: usize = CHUNK_X * CHUNK_Y * CHUNK_Z;
 pub(crate) const SEA_LEVEL: i32 = 64;
+/// A chunk grows by this many layers.
+const LAYERS: usize = 16;
 /// Everything beside a column or a chunk.
 const AROUND: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
@@ -79,7 +86,8 @@ fn index(x: usize, y: usize, z: usize) -> usize {
 }
 
 pub struct Chunk {
-    blocks: alloc::boxed::Box<[block::Id]>,
+    /// Layer by layer from below, only as high as there is something.
+    blocks: alloc::vec::Vec<block::Id>,
     pub dirty: bool,
     pub max_y: usize,
     /// Highest cell of grown ground per column, as the land was made.
@@ -91,7 +99,7 @@ pub struct Chunk {
 impl Chunk {
     pub fn new() -> Self {
         Chunk {
-            blocks: alloc::vec![block::AIR; CHUNK_SIZE].into_boxed_slice(),
+            blocks: alloc::vec::Vec::new(),
             dirty: true,
             max_y: 0,
             natural: [0; 256],
@@ -134,11 +142,20 @@ impl Chunk {
     }
 
     pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
-        self.blocks[index(x, y, z)]
+        self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
     }
 
     pub fn set(&mut self, x: usize, y: usize, z: usize, id: block::Id) {
-        self.blocks[index(x, y, z)] = id;
+        let at = index(x, y, z);
+        if at >= self.blocks.len() {
+            if id == block::AIR {
+                return;
+            }
+            let size = ((y / LAYERS + 1) * LAYERS * CHUNK_X * CHUNK_Z).min(CHUNK_SIZE);
+            self.blocks.reserve_exact(size - self.blocks.len());
+            self.blocks.resize(size, block::AIR);
+        }
+        self.blocks[at] = id;
         if id != block::AIR && y > self.max_y {
             self.max_y = y;
         }
@@ -182,6 +199,10 @@ pub struct World {
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
     /// Concrete that has not set yet.
     pub casts: alloc::collections::BTreeSet<[i32; 3]>,
+    /// How far rivers and lakes stand above their usual level.
+    pub rise: f32,
+    /// Snow on the roofs.
+    pub cover: cover::Cover,
 }
 
 impl World {
@@ -193,6 +214,8 @@ impl World {
     pub fn with_land(seed: u32, land: u8) -> Self {
         let lines = land::Lines::new(land::Origin { seed, land });
         World {
+            rise: 0.0,
+            cover: Default::default(),
             land,
             start: if land == 0 { (0, 0) } else { land::start(&lines) },
             lines,
@@ -332,6 +355,9 @@ impl World {
             self.journal.push(([x, y, z], id));
         }
         self.mark_neighbor_chunks_dirty(x, z);
+        if (SEA_LEVEL..=SEA_LEVEL + 1).contains(&y) {
+            self.reroute(x, z);
+        }
     }
 
     /// Move the doors on. A door that has arrived goes back into its chunk.
@@ -404,7 +430,11 @@ impl World {
 
     /// How the water of a river moves here. Old worlds have none.
     pub fn current(&self, x: i32, z: i32) -> crate::math::V3 {
-        if self.land == 0 { [0.0; 3] } else { land::river::current(self.seed, x, z) }
+        if self.land == 0 {
+            return [0.0; 3];
+        }
+        // More water runs faster.
+        crate::math::scale(land::river::current(self.seed, x, z), 1.0 + self.rise * 0.7)
     }
 
     /// Whether the ground around a column is there yet.
@@ -672,7 +702,17 @@ impl World {
     /// the cache. The ground below a place comes at once, everything else
     /// `budget` chunks at a time, nearest first, so that walking never stops
     /// the picture.
-    pub fn stream_around(&mut self, places: &[(i32, i32, i32)], budget: usize, mut evict: impl FnMut(i32, i32)) {
+    pub fn stream_around(&mut self, places: &[(i32, i32, i32)], budget: usize, evict: impl FnMut(i32, i32)) {
+        let mut left = budget;
+        self.stream_while(places, evict, || {
+            left = left.wrapping_sub(1);
+            left != usize::MAX
+        });
+    }
+
+    /// Load the land around some places, the nearest first, as long as there
+    /// is `time` for one more chunk.
+    pub fn stream_while(&mut self, places: &[(i32, i32, i32)], mut evict: impl FnMut(i32, i32), mut time: impl FnMut() -> bool) {
         let centers: alloc::vec::Vec<_> = places.iter().map(|&(x, z, r)| (chunk_coord(x), chunk_coord(z), r)).collect();
         if self.resident == centers {
             return;
@@ -703,15 +743,13 @@ impl World {
         }
         missing.sort_unstable();
         missing.dedup();
-        let mut left = budget;
         let mut done = true;
         for (distance, (x, z)) in missing {
             if distance > 2 {
-                if left == 0 {
+                if !time() {
                     done = false;
                     break;
                 }
-                left -= 1;
             }
             self.generate_chunk(x, z);
         }

@@ -4,11 +4,11 @@ use anyos_std::i18n::t;
 
 use super::view::{View, ROW};
 use super::{page, Action, Menu};
-use crate::settings::{DayLength, DepthBlur, Smoothing};
+use crate::settings::{DayLength, DepthBlur, Sight, Smoothing};
 use crate::state::{AppMode, GameState};
 
 /// Rows of the larger part, so the page keeps its size.
-const ROWS: i32 = 8;
+const ROWS: i32 = 9;
 const TABS: i32 = 46;
 
 pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> {
@@ -41,6 +41,11 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= v.switch(x, next(), w, t("Water reflections"), &mut c.reflections);
         // Only the picture of a graphics card has edges to smooth and a depth.
         if s.renderer.smooths() {
+            let mut sight = c.sight as u32;
+            if v.choice(x, next(), w, t("Exact view"), t("Auto|200 m|320 m|500 m"), &mut sight) {
+                c.sight = Sight::ALL[sight as usize % 4];
+                changed = true;
+            }
             let mut smoothing = c.smoothing as u32;
             if v.choice(x, next(), w, t("Antialiasing"), t("Off|Fast|Smooth"), &mut smoothing) {
                 c.smoothing = Smoothing::ALL[smoothing as usize % 3];

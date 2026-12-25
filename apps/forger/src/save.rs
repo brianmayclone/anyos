@@ -87,15 +87,17 @@ pub struct WeatherSnapshot {
     pub kind: Kind,
     pub wet: f32,
     pub snow: f32,
+    pub stage: f32,
 }
 
 impl WeatherSnapshot {
     pub fn of(w: &crate::weather::Weather) -> Self {
-        Self { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow }
+        Self { season: w.season, kind: w.kind, wet: w.wet, snow: w.snow, stage: w.stage }
     }
 
     pub fn restore(&self, w: &mut crate::weather::Weather) {
         w.set(self.season, self.kind, self.wet, self.snow);
+        w.stage = self.stage.clamp(-1.0, 1.0);
         w.settle();
     }
 }
@@ -487,7 +489,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let weather = sky["kind"]
         .as_u64()
         .and_then(|n| Kind::from_u8(n.min(255) as u8))
-        .map(|kind| WeatherSnapshot { season: part("season"), kind, wet: part("wet"), snow: part("snow") });
+        .map(|kind| WeatherSnapshot { season: part("season"), kind, wet: part("wet"), snow: part("snow"), stage: part("stage") });
 
     let mut favours = BTreeMap::new();
     for item in root["favours"].as_array().into_iter().flatten() {
@@ -563,6 +565,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         sky.set("kind", (w.kind as u32).into());
         sky.set("wet", (w.wet as f64).into());
         sky.set("snow", (w.snow as f64).into());
+        sky.set("stage", (w.stage as f64).into());
         root.set("weather", sky);
     }
 

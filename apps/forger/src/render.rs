@@ -137,6 +137,7 @@ struct ChunkBuffer {
     vbo: u32,
     ranges: crate::mesh::Ranges,
     torches: Vec<[f32; 3]>,
+    bytes: usize,
 }
 
 pub struct Renderer {
@@ -226,12 +227,16 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// Blocks the rivers stand above their usual level.
+    rise: f32,
     /// Behind a mask, and how far the senses fade.
     pub mask: bool,
     pub faint: f32,
     pub bubbles: bubbles::Bubbles,
     air: air::Air,
     pub target_fog_distance: f32,
+    /// Chosen by the player.
+    sight: Option<f32>,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
     shade: shade::Shade,
@@ -318,6 +323,7 @@ struct Water {
     blocks: i32,
     ray_shadows: i32,
     offset: i32,
+    rise: i32,
 }
 
 impl Water {
@@ -338,6 +344,7 @@ impl Water {
             blocks: gl::get_uniform_location(program, "uBlocks"),
             ray_shadows: gl::get_uniform_location(program, "uRayShadows"),
             offset: gl::get_uniform_location(program, "uOffset"),
+            rise: gl::get_uniform_location(program, "uRise"),
         }
     }
 }
@@ -687,11 +694,13 @@ impl Renderer {
             pitch: 0.0,
             fog_distance: 32.0,
             under: false,
+            rise: 0.0,
             mask: false,
             faint: 0.0,
             bubbles: bubbles::Bubbles::new(),
             air: air::Air::default(),
             target_fog_distance: 32.0,
+            sight: None,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
             shade: shade::Shade::default(),
@@ -702,8 +711,15 @@ impl Renderer {
     }
 
     /// Farthest ring of chunks worth loading.
+    /// Chunks on the graphics card, their size in megabytes, and how far the
+    /// exact view goes at the moment.
+    pub fn stock(&self) -> (usize, usize, i32) {
+        let bytes: usize = self.chunk_vbos.values().map(|c| c.bytes).sum();
+        (self.chunk_vbos.len(), bytes >> 20, self.fog_distance as i32)
+    }
+
     pub fn max_chunk_radius(&self) -> i32 {
-        if self.post.is_some() { 8 } else { 4 }
+        if self.post.is_some() { (self.target_fog_distance.max(self.fog_distance) / 16.0) as i32 + 2 } else { 4 }
     }
 
     pub fn clear_chunks(&mut self) {
@@ -768,6 +784,7 @@ impl Renderer {
                 vbo,
                 ranges: mesh.ranges,
                 torches: mesh.torches,
+                bytes: mesh.vertices.len() * 4,
             },
         );
     }
@@ -1130,6 +1147,7 @@ impl Renderer {
             gl::uniform1f(water.ray_shadows, if shadows_ready { 1.0 } else { 0.0 });
         }
         gl::uniform_matrix4fv(water.mvp, false, &mvp);
+        gl::uniform1f(water.rise, self.rise);
         gl::uniform2f(water.fog, fog_start, fog_end);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
         gl::blend_func_separate(
@@ -1142,7 +1160,7 @@ impl Renderer {
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
-            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds }, &self.lamps);
+            shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds, rise: self.rise }, &self.lamps);
             gl::depth_func(gl::GL_LEQUAL);
             self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
             gl::depth_func(gl::GL_LESS);
@@ -1353,6 +1371,7 @@ impl Renderer {
         self.pitch = old.pitch;
         self.fog_distance = old.fog_distance;
         self.target_fog_distance = old.target_fog_distance;
+        self.sight = old.sight;
         self.shadow_strength = old.shadow_strength;
         self.shadow_softness_scale = old.shadow_softness_scale;
         self.set_reflections(old.raytrace_enabled);
@@ -1365,6 +1384,7 @@ impl Renderer {
     /// Take over the weather of the world, `None` for eternal summer.
     pub fn set_weather(&mut self, weather: Option<&Weather>, world: &World, x: f32, z: f32, now: u32) {
         self.weather = weather.cloned().unwrap_or_else(|| Weather::new(1));
+        self.rise = world.rise;
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
         }
@@ -1471,6 +1491,9 @@ impl Renderer {
     }
 
     pub fn adapt_view_distance(&mut self, fps: f32) {
+        if self.sight.is_some() {
+            return;
+        }
         if self.post.is_some() {
             // A graphics card has room for a wider view.
             let step = if fps < 40.0 { -8.0 } else { 4.0 };
@@ -1482,7 +1505,14 @@ impl Renderer {
         }
     }
 
-    pub fn set_view_quality(&mut self, distance: f32) {
+    /// `sight` is how far the player wants to see blocks, whatever it costs.
+    pub fn set_view_quality(&mut self, distance: f32, sight: Option<f32>) {
+        self.sight = sight.filter(|_| self.post.is_some());
+        if let Some(blocks) = self.sight {
+            // What is on the picture stays, the rest comes as it gets ready.
+            self.target_fog_distance = blocks;
+            return;
+        }
         let distance = if self.post.is_some() { distance * 2.0 } else { distance };
         self.fog_distance = distance;
         self.target_fog_distance = distance;

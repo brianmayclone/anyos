@@ -3597,6 +3597,8 @@
   "Antialiasing": "Kantenglättung",
   "Off|Fast|Smooth": "Aus|Schnell|Fein",
   "The storm shakes what has no hold. Prop it up or keep away!": "Der Sturm rüttelt an allem ohne Halt. Stütze es ab oder bleib weg!",
+  "Exact view": "Exakte Sichtweite",
+  "Auto|200 m|320 m|500 m": "Auto|200 m|320 m|500 m",
   "Depth of field": "Tiefenunschärfe",
   "Off|Light|Strong": "Aus|Leicht|Stark",
   "Ray tracing": "Raytracing",
