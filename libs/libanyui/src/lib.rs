@@ -3475,6 +3475,19 @@ pub extern "C" fn anyui_texteditor_follow_text(id: ControlId, data: *const u8, l
     editor.is_some_and(|te| te.follow_text(text)) as u32
 }
 
+/// Show notes behind lines, each as "row text" on a line of its own. They
+/// replace all earlier ones.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_notes(id: ControlId, data: *const u8, len: u32) {
+    if data.is_null() && len > 0 {
+        return;
+    }
+    let notes = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_notes(notes);
+    }
+}
+
 /// Copy the selected text into `buf`. Returns its whole length.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {

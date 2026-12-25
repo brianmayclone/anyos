@@ -2993,5 +2993,6 @@
   "Message. Staged changes are added to the commit.": "Message. L'index y est ajouté.",
   "There are no changes to set aside": "Aucune modification à mettre de côté",
   "Set aside": "Mises de côté",
-  "No changes were set aside": "Aucune modification n'a été mise de côté"
+  "No changes were set aside": "Aucune modification n'a été mise de côté",
+  "Show Parameters": "Afficher les paramètres"
 }

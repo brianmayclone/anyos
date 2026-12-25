@@ -150,6 +150,15 @@ pub struct Action {
     raw: Option<Value>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Signature {
+    pub label: String,
+    /// Where the parameter at the caret stands in the label.
+    pub active: Option<(usize, usize)>,
+    /// The first line about the parameter, or else about the function.
+    pub about: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
     Completion,
@@ -187,7 +196,8 @@ pub enum Event {
     Problems { path: String, problems: Vec<Problem> },
     Completions(Context, Vec<Completion>),
     Hover(Context, String),
-    Signature(Context, String),
+    /// The functions that may be called here, and which one fits best.
+    Signature(Context, Vec<Signature>, usize),
     Locations(Request, Context, Vec<Location>),
     Edits(Request, Context, Vec<FileEdit>),
     Actions(Context, Vec<Action>),
@@ -290,7 +300,8 @@ impl Client {
               "completion":{"completionItem":{"snippetSupport":false,"insertReplaceSupport":false,
                 "documentationFormat":["plaintext"]}},
               "hover":{"contentFormat":["plaintext"]},
-              "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"]}},
+              "signatureHelp":{"signatureInformation":{"documentationFormat":["plaintext"],
+                "parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},
               "definition":{"linkSupport":false},"references":{},"formatting":{},
               "rename":{"prepareSupport":false},
               "codeAction":{"dataSupport":true,"resolveSupport":{"properties":["edit"]},
@@ -793,11 +804,9 @@ impl Client {
             Request::Hover => Event::Hover(context, markup(&result["contents"])),
             Request::Signature => {
                 let active = result["activeSignature"].as_i64().unwrap_or(0).max(0) as usize;
-                let text = items(&result["signatures"])
-                    .get(active)
-                    .map(|s| string(&s["label"]))
-                    .unwrap_or_default();
-                Event::Signature(context, text)
+                let number = result["activeParameter"].as_i64().unwrap_or(0);
+                let list = items(&result["signatures"]).iter().map(|s| signature(s, number)).collect();
+                Event::Signature(context, list, active)
             }
             Request::Definition | Request::Implementation | Request::References => {
                 let first = if result.is_array() { &result[0] } else { result };
@@ -1207,6 +1216,42 @@ fn name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+fn signature(value: &Value, number: i64) -> Signature {
+    let label = string(&value["label"]).replace('\n', " ");
+    let number = value["activeParameter"].as_i64().unwrap_or(number);
+    let list = items(&value["parameters"]);
+    // Bytes from UTF-16, as the protocol counts.
+    let byte = |units: i64| {
+        let mut seen = 0;
+        let found = label.char_indices().find(|(_, c)| {
+            let here = seen >= units;
+            seen += c.len_utf16() as i64;
+            here
+        });
+        found.map_or(label.len(), |c| c.0)
+    };
+    let mut end = label.find('(').map_or(0, |at| at + 1);
+    let mut active = None;
+    for (index, parameter) in list.iter().enumerate() {
+        let range = match parameter["label"].as_str() {
+            // Equal types follow each other, so each is looked for behind the last.
+            Some(text) => label[end..].find(text).map(|at| (end + at, end + at + text.len())),
+            None => {
+                let at = |i: usize| parameter["label"][i].as_i64().map(byte);
+                at(0).zip(at(1)).filter(|r| r.0 <= r.1)
+            }
+        };
+        end = range.map_or(end, |r| r.1);
+        if index as i64 == number {
+            active = range.filter(|r| r.0 < r.1);
+        }
+    }
+    let about = |value: &Value| markup(&value["documentation"]).lines().next().map(String::from).unwrap_or_default();
+    let of_parameter = usize::try_from(number).ok().and_then(|n| list.get(n)).map(about).filter(|t| !t.is_empty());
+    let about = of_parameter.unwrap_or_else(|| about(value));
+    Signature { label, active, about }
+}
+
 fn string(value: &Value) -> String {
     value.as_str().map(String::from).unwrap_or_default()
 }
@@ -1234,6 +1279,20 @@ fn parse(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_parameter_at_the_caret_is_marked() {
+        let of = |text: &str, n| signature(&parse(text), n);
+        let c = of(r#"{"label":"add(int a, int b) -> int","parameters":[{"label":[4,9]},{"label":[11,16],"documentation":"The other\nMore"}],"documentation":"Adds"}"#, 1);
+        assert_eq!(c.active.map(|r| &c.label[r.0..r.1]), Some("int b"));
+        assert_eq!(c.about, "The other");
+        let same = of(r#"{"label":"int(int, int)","parameters":[{"label":"int"},{"label":"int"}],"documentation":"Adds"}"#, 1);
+        assert_eq!((same.active, same.about.as_str()), (Some((9, 12)), "Adds"));
+        let wide = of(r#"{"label":"f(ü, b)","parameters":[{"label":[2,3]},{"label":[5,6]}],"activeParameter":1}"#, 0);
+        assert_eq!(wide.active.map(|r| &wide.label[r.0..r.1]), Some("b"));
+        assert_eq!(of(r#"{"label":"f()"}"#, 0).active, None);
+    }
+
 
     const MOUNT: &str = "/System/var/lxe/rootfs";
     const FILE: &str = "/System/var/lxe/rootfs/home/a b/main.c";

@@ -312,6 +312,7 @@ fn build_and_run(
             git_switch: String::new(),
             git_argument: String::new(),
             line_history: Default::default(),
+            parameters: Default::default(),
             git_comparison: None,
             sidebar_view: 0,
             editor_view,

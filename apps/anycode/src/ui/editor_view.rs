@@ -95,6 +95,7 @@ pub struct EditorView {
     pub completion_panel: ui::Card,
     pub completion_list: ui::TreeView,
     pub completion_detail: ui::Label,
+    pub parameter_hint: super::parameter_hint::ParameterHint,
     /// Entries of the open suggestion list, 0 while it is closed.
     completions: core::cell::Cell<u32>,
     pub conflict_bar: super::conflict_bar::ConflictBar,
@@ -188,6 +189,7 @@ impl EditorView {
         );
         panel.add(&context_menu);
 
+        let parameter_hint = super::parameter_hint::ParameterHint::new(&panel);
         let completion_panel = ui::Card::new();
         completion_panel.set_size(400, 252);
         completion_panel.set_color(tc.sidebar_bg);
@@ -219,6 +221,7 @@ impl EditorView {
             completion_list,
             completions: core::cell::Cell::new(0),
             completion_detail,
+            parameter_hint,
             conflict_bar,
             find_bar,
             breadcrumb_bar,

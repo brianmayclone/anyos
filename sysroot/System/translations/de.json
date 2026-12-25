@@ -7176,5 +7176,6 @@
   "Message. Staged changes are added to the commit.": "Nachricht. Vorgemerktes kommt dazu.",
   "There are no changes to set aside": "Es gibt keine Änderungen zum Beiseitelegen",
   "Set aside": "Beiseitegelegt",
-  "No changes were set aside": "Es liegen keine Änderungen beiseite"
+  "No changes were set aside": "Es liegen keine Änderungen beiseite",
+  "Show Parameters": "Parameter anzeigen"
 }

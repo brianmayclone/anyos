@@ -82,6 +82,7 @@ pub struct AppState {
     /// What the next Git command is about.
     pub git_argument: anyos_std::String,
     pub line_history: crate::logic::line_history::Known,
+    pub parameters: crate::logic::parameters::Parameters,
     pub git_comparison: Option<crate::logic::source_control::Comparison>,
     /// The view shown beside the editor.
     pub sidebar_view: u32,

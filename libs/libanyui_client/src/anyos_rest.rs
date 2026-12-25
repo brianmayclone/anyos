@@ -406,6 +406,7 @@ struct AnyuiLib {
     texteditor_edit_lines: Option<extern "C" fn(u32, u32) -> u32>,
     texteditor_add_carets: Option<extern "C" fn(u32, u32) -> u32>,
     texteditor_follow_text: Option<extern "C" fn(u32, *const u8, u32) -> u32>,
+    texteditor_set_notes: Option<extern "C" fn(u32, *const u8, u32)>,
     texteditor_get_selected_text: Option<extern "C" fn(u32, *mut u8, u32) -> u32>,
     texteditor_set_marks: Option<extern "C" fn(u32, *const u32, u32)>,
     texteditor_take_clicked_mark: Option<extern "C" fn(u32) -> u32>,
@@ -839,6 +840,7 @@ pub fn init() -> bool {
             texteditor_edit_lines: resolve_optional(&handle, "anyui_texteditor_edit_lines"),
             texteditor_add_carets: resolve_optional(&handle, "anyui_texteditor_add_carets"),
             texteditor_follow_text: resolve_optional(&handle, "anyui_texteditor_follow_text"),
+            texteditor_set_notes: resolve_optional(&handle, "anyui_texteditor_set_notes"),
             texteditor_get_selected_text: resolve_optional(
                 &handle,
                 "anyui_texteditor_get_selected_text",

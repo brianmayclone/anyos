@@ -5,6 +5,7 @@ pub mod choice_dialog;
 pub mod command_palette;
 pub mod connected_services_dialog;
 pub mod packages_dialog;
+pub mod parameter_hint;
 pub mod design_sheet;
 pub mod designer_surface;
 pub mod designer_toolbox;

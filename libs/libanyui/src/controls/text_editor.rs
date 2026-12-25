@@ -54,7 +54,7 @@ struct LineColors {
     spans: Vec<(u32, u32)>,
 }
 
-fn text_key(line: &[u8]) -> u64 {
+pub(super) fn text_key(line: &[u8]) -> u64 {
     line.iter()
         .fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
 }
@@ -266,6 +266,7 @@ pub struct TextEditor {
     /// belongs to the same undo step.
     pub(super) typed: Option<(usize, usize, u8)>,
     line_colors: Vec<LineColors>,
+    pub(super) notes: Vec<super::text_notes::Note>,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
     /// All matches of this are marked.
@@ -307,6 +308,7 @@ impl TextEditor {
             goal: None,
             typed: None,
             line_colors: Vec::new(),
+            notes: Vec::new(),
             palette: [0; 5],
             find: None,
             marks: None,
@@ -1654,6 +1656,14 @@ impl Control for TextEditor {
             } else if let Some(ref syn) = self.syntax {
                 let (_, still_in) = tokenize_line(line, in_block_comment, syn);
                 in_block_comment = still_in;
+            }
+
+            if let Some(note) = self.note_of(row) {
+                let folded = if self.folded_range_at_start(row).is_some() { 5 } else { 0 };
+                let column = self.screen_column(row, self.lines[row].len()) + folded + super::text_notes::GAP;
+                let note_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
+                let color = tc.text_secondary;
+                crate::draw::draw_text_ex(&inside, note_x, row_y + s_text_pad, color, note, self.font_id, s_font_size);
             }
 
             for diag in &self.diagnostic_marks {

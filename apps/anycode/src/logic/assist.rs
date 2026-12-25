@@ -248,6 +248,7 @@ fn tick() {
         s.status.set_analysis_status("");
     }
     synchronize();
+    super::parameters::follow();
     quick_info();
     if !s.assist.servers.active() {
         if s.assist.timer != 0 {
@@ -315,9 +316,9 @@ fn handle(kind: Kind, event: Event) {
                 editor.set_tooltip(&text);
             }
         }
-        Event::Signature(context, text) => {
-            if !text.is_empty() && current(&context).is_some() {
-                s.status.set_analysis_status(&text);
+        Event::Signature(context, list, active) => {
+            if current(&context).is_some() {
+                super::parameters::arrived(&context, list, active);
             }
         }
         Event::Locations(request, _, list) => match (request, &list[..]) {
@@ -590,11 +591,8 @@ pub fn typed() -> bool {
         request(Request::Completion);
     } else {
         hide_offer();
-        if line
-            .get(..column)
-            .is_some_and(|l| l.ends_with(['(', ',']))
-        {
-            request(Request::Signature);
+        if line.get(..column).is_some_and(|l| l.trim_end_matches(' ').ends_with(['(', ','])) {
+            super::parameters::ask();
         }
     }
     true
@@ -719,6 +717,9 @@ fn insert(active: usize, word: Completion) {
     }
     editor.set_cursor(row, column);
     changed(active);
+    if line_before_caret().is_some_and(|(line, column)| line.get(..column).is_some_and(|l| l.ends_with('('))) {
+        super::parameters::ask();
+    }
 }
 
 /// Changes made by us do not raise the text event of the editor.

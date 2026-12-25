@@ -902,9 +902,22 @@ pub fn refresh_marks() {
         for (index, file) in files.files.iter().enumerate() {
             if let Some(editor) = view.editor_widget(index) {
                 editor.set_marks(&marks(&s.debug, &file.path));
+                editor.set_notes(&values(&s.debug, &file.path, editor));
             }
         }
     }
+}
+
+/// The values of variables behind the lines of the shown function.
+fn values(debug: &Debugging, file: &str, editor: &ui::TextEditor) -> Vec<(u32, String)> {
+    let view = debug.session.as_ref().map(|s| s.engine.view()).filter(|v| v.is_stopped());
+    let Some(view) = view else { return Vec::new() };
+    let Some(frame) = view.current_frame().filter(|f| f.file_path == file) else { return Vec::new() };
+    let known = view.locals.iter().filter(|v| !v.missing);
+    let list: Vec<(&str, &str)> = known.map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    let text = editor.text_bytes().and_then(|t| String::from_utf8(t).ok()).unwrap_or_default();
+    let comment = super::language::language_for_filename(crate::util::path::basename(file)).id.line_comment();
+    super::inline_values::notes(&text, frame.line as usize, &list, comment)
 }
 
 fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {

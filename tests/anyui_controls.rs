@@ -56,12 +56,16 @@ mod text_lines;
 mod text_carets;
 #[path = "../libs/libanyui/src/controls/text_follow.rs"]
 mod text_follow;
+#[path = "../libs/libanyui/src/controls/text_notes.rs"]
+mod text_notes;
 #[path = "../libs/libanyui/src/controls/text_editor.rs"]
 mod text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/follow.rs"]
 mod follow_tests;
+#[path = "anyui/notes.rs"]
+mod note_tests;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]

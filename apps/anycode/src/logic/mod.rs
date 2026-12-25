@@ -62,6 +62,8 @@ pub mod window_editor;
 pub mod window_project;
 pub mod windows_project;
 pub mod blame;
+pub mod inline_values;
+pub mod parameters;
 pub mod branches;
 pub mod places;
 pub mod project;

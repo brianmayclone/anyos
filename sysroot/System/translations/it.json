@@ -2992,5 +2992,6 @@
   "Message. Staged changes are added to the commit.": "Messaggio. Si aggiunge lo stage.",
   "There are no changes to set aside": "Nessuna modifica da mettere da parte",
   "Set aside": "Messe da parte",
-  "No changes were set aside": "Nessuna modifica è stata messa da parte"
+  "No changes were set aside": "Nessuna modifica è stata messa da parte",
+  "Show Parameters": "Mostra parametri"
 }

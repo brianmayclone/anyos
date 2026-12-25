@@ -181,6 +181,7 @@ impl CommandPalette {
             (248, "Add Cursor Below", "Code", "Alt+Shift+Down"),
             (249, "Add Cursor at Next Match", "Code", "Alt+Shift+."),
             (250, "Add Cursors at All Matches", "Code", "Alt+Shift+,"),
+            (255, "Show Parameters", "Code", "Ctrl+Shift+Space"),
             (241, "Comment Lines In or Out", "Code", "Ctrl+/"),
             (242, "Move Lines Up", "Code", "Alt+Up"),
             (243, "Move Lines Down", "Code", "Alt+Down"),

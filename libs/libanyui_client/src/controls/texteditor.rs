@@ -342,6 +342,18 @@ impl TextEditor {
         lib().texteditor_follow_text.is_some_and(|f| f(self.ctrl.id, text.as_ptr(), text.len() as u32) != 0)
     }
 
+    /// Shows a quiet note behind the text of lines, counted from 0. Replaces
+    /// all earlier ones. A note disappears once its line changes.
+    pub fn set_notes(&self, notes: &[(u32, alloc::string::String)]) {
+        let mut data = alloc::string::String::new();
+        for (row, text) in notes {
+            data.push_str(&alloc::format!("{row} {}\n", text.replace('\n', " ")));
+        }
+        if let Some(set) = lib().texteditor_set_notes {
+            set(self.ctrl.id, data.as_ptr(), data.len() as u32);
+        }
+    }
+
     pub fn selected_text(&self) -> alloc::string::String {
         let Some(get) = lib().texteditor_get_selected_text else { return Default::default() };
         let len = get(self.ctrl.id, core::ptr::null_mut(), 0);

@@ -2988,5 +2988,6 @@
   "Message. Staged changes are added to the commit.": "Nachricht. Vorgmerkts chunnt dezue.",
   "There are no changes to set aside": "Es git kei Änderige zum uf d Site lege",
   "Set aside": "Uf d Site gleit",
-  "No changes were set aside": "Es ligged kei Änderige uf de Site"
+  "No changes were set aside": "Es ligged kei Änderige uf de Site",
+  "Show Parameters": "Parameter aazeige"
 }

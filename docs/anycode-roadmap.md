@@ -36,6 +36,7 @@ was not operated for this list.
 | Navigation | Go to definition, across files | works | |
 | Navigation | Go to implementation | works | Alt+F12. Tested with Java |
 | Navigation | Back and forward between places | works | Alt+Left, Alt+Right and two buttons above the text |
+| Editor | Parameters of a function while typing | works | the parameter at the caret is highlighted, functions of the same name are counted and a click on the number shows the next one. Ctrl+Shift+Space opens it, Escape closes it. Needs a language server. Only in the left editor of a split view. Tested with C and Java in a VM |
 | Navigation | Callers of a function, family of a class | missing | |
 | Navigation | Find all references | works | results use the search panel |
 | Navigation | Find a symbol in the project | works | Ctrl+T. Needs an open source file, whose language service knows the symbols |
@@ -76,6 +77,7 @@ was not operated for this list.
 | Debugger | Registers, instructions, memory, GDB console | works | |
 | Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyOS Studio |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
+| Debugger | Values behind the lines | works | simple values of the shown function, from its head to the line where it stopped. A line that is edited loses its values. Tested with C in a VM |
 | Debugger | Breakpoints that count or write a message | works | "Edit Breakpoint..." in the Debug menu or at the breakpoint. It stops from a chosen pass on, or writes a message with values in braces to the output and goes on. Tested in a VM with C, Python and Java; Node.js only on the host; C#, drivers and the kernel are unchecked. In Java one breakpoint cannot both count and write a message. If a debugger lacks this, the list says so |
 | Debugger | Breakpoints that watch a variable | missing | |
 | Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |

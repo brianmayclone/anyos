@@ -74,6 +74,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if e.keycode == anyui::KEY_ESCAPE && crate::logic::parameters::is_open() {
+            crate::logic::parameters::hide();
+            return;
+        }
+
         // Go to Symbol: Ctrl+T
         if e.ctrl() && !e.shift() && key == b'T' as u32 {
             assist::show_symbols();
@@ -123,6 +128,12 @@ pub fn wire_keyboard(win: &anyui::Window) {
                 anyui::KEY_SPACE if e.ctrl() && super::notebook_view::active().is_some() => {
                     if let Some(view) = super::notebook_view::active() {
                         view.complete();
+                    }
+                    true
+                }
+                anyui::KEY_SPACE if e.ctrl() && e.shift() => {
+                    if !crate::logic::parameters::ask() {
+                        assist::no_server();
                     }
                     true
                 }
@@ -1310,6 +1321,11 @@ fn execute_palette_command(cmd_id: u32) {
         252 => crate::logic::source_control::ask_last_commit(),
         253 => crate::logic::source_control::set_aside(),
         254 => crate::logic::source_control::ask_aside(),
+        255 => {
+            if !crate::logic::parameters::ask() {
+                assist::no_server();
+            }
+        }
         241 => commands::edit_lines(LineCommand::Comment),
         242 => commands::edit_lines(LineCommand::Up),
         243 => commands::edit_lines(LineCommand::Down),
