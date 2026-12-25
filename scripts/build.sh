@@ -313,5 +313,10 @@ if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ] && [ ! -e "$BUILD_DIR/amdgpu
     MISSING_PARTS="${MISSING_PARTS:+$MISSING_PARTS, }AMD's graphics driver (needs a network, the next build tries again)"
 fi
 [ -z "$MISSING_PARTS" ] || echo "Note: this system lacks: $MISSING_PARTS"
+# A file that only this computer has breaks the build of everyone else.
+if [ "$ANYOS_ARCH" = x86_64 ] && git -C "$PROJECT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+    NOT_IN_GIT="$(python3 "$PROJECT_DIR/scripts/check_build_inputs.py" "$BUILD_DIR")" ||
+        [ -z "$NOT_IN_GIT" ] || printf 'Note: the build uses files that Git does not contain:\n%s\n' "$NOT_IN_GIT"
+fi
 ELAPSED=$(( $(date +%s) - BUILD_START ))
 printf "Build complete in %02d:%02d\n" $((ELAPSED / 60)) $((ELAPSED % 60))

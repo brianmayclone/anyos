@@ -55,6 +55,7 @@ needed.
 | A compiler is killed, or the build stops without an error | Memory ran out. Use `scripts/build.sh --jobs 2`. |
 | A download fails | Connect to a network and repeat the build. It continues where it stopped. |
 | The installer stops while loading in a QEMU machine without a window | QEMU 10.2.1 can miss the end of a disk read. Run it with a window, or attach the ISO as a SATA drive instead of `-cdrom`. |
+| `Note: the build uses files that Git does not contain` | Add the named files with `git add`, or `git add -f` if `.gitignore` excludes them. Without them the build fails for everyone else. |
 | KVM is missing or not accessible | `run.sh` explains how to turn it on. Without `--kvm` the system runs, but slowly. |
 
 ## Other results
