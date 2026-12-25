@@ -46,11 +46,15 @@ content, pages that are already mapped stay as they are. An access behind the
 end of a file that was cut off raises `SIGBUS`. `MAP_POPULATE`, `MAP_LOCKED`,
 files open for writing and other file systems still load at once.
 
-These guarantees cover inherited resident mappings. Separate `mmap` calls
-on the same file still get separate buffers. Write-back tracks dirty bits
-per address space. A process that modified a mapping should use `msync`
-before a forced exit. Moving a mapping through the copying `mremap` path
-does not preserve shared backing.
+All shared mappings of a file on an exFAT volume use the same pages, whichever
+process or `mmap` call made them. `read` and `write` see and change these pages
+as well. A background task writes changes to the disk about once a second. They
+also reach the disk if the program ends without `msync`, for example by
+`SIGKILL`. Only `msync` and `fsync` tell a program when they are there, which
+matters if the computer loses power. On other file systems each `mmap` call
+gets its own buffer, and a program should use `msync` before a forced exit.
+Moving a mapping through the copying `mremap` path does not preserve shared
+backing.
 
 Open LXE `/dev/shm` objects survive unlink. An application can create
 an empty object, unlink its name, size it once with `ftruncate` and map
