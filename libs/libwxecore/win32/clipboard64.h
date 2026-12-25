@@ -82,6 +82,19 @@ int WIN(IsClipboardFormatAvailable, 4) IsClipboardFormatAvailable(u32 format) {
     return clipboard_read(format, 1) != 0;
 }
 
+// The first format of the list that the clipboard has, 0 for an empty
+// clipboard and -1 for one with other formats only.
+int WIN(GetPriorityClipboardFormat, 8) GetPriorityClipboardFormat(const u32 *formats, int count) {
+    if (!formats) return (int)fail(87);
+    for (int i = 0; i < count; ++i)
+        if (IsClipboardFormatAvailable(formats[i])) return (int)formats[i];
+    int used = 0;
+    enter();
+    for (unsigned i = 0; i < CLIP_FORMATS; ++i) used |= !!clipboard_formats[i].data;
+    leave();
+    return -used;
+}
+
 uintptr_t WIN(GetClipboardData, 4) GetClipboardData(u32 format) {
     return clipboard_read(format, 0);
 }

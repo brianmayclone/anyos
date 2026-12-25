@@ -98,3 +98,26 @@ int WIN(GetCurrentPackageId, 8) GetCurrentPackageId(u32 *len, void *buffer) {
     __builtin_memcpy(buffer, &id, sizeof id);
     return 0;
 }
+
+#ifdef _WIN64
+// Rules of the application model for the process behind a token. Tokens are
+// always of the caller's user, and a package runs as a desktop program.
+enum { CLASSIC_DESKTOP = 1, PACKAGED_DESKTOP = 3 };
+static int policy(uintptr_t token, int *out, int value) {
+    if (!token || !out) return INVALID;
+    *out = value;
+    return 0;
+}
+int WIN(AppPolicyGetProcessTerminationMethod, 8) AppPolicyGetProcessTerminationMethod(uintptr_t token, int *out) { return policy(token, out, 0); } // ExitProcess
+int WIN(AppPolicyGetThreadInitializationType, 8) AppPolicyGetThreadInitializationType(uintptr_t token, int *out) { return policy(token, out, 0); } // none
+int WIN(AppPolicyGetShowDeveloperDiagnostic, 8) AppPolicyGetShowDeveloperDiagnostic(uintptr_t token, int *out) { return policy(token, out, 1); }  // show it
+int WIN(AppPolicyGetClrCompat, 8) AppPolicyGetClrCompat(uintptr_t token, int *out) {
+    return policy(token, out, package_current() ? PACKAGED_DESKTOP : CLASSIC_DESKTOP);
+}
+int WIN(GetCurrentPackageInfo, 8) GetCurrentPackageInfo(u32 flags, u32 *len, void *buffer, u32 *count) {
+    const PackageIdentity *p;
+    (void)flags, (void)count;
+    int err = own(len, buffer, &p);
+    return err ? err : 50; // not available for a package yet
+}
+#endif

@@ -108,7 +108,5 @@ IMPORT __declspec(noreturn) void WINAPI ExitProcess(DWORD);
 // msvcrt
 IMPORT int printf(const char *, ...);
 IMPORT int strcmp(const char *, const char *);
-IMPORT wchar_t *wcsstr(const wchar_t *, const wchar_t *);
 IMPORT wchar_t *wcscpy(wchar_t *, const wchar_t *);
 IMPORT wchar_t *wcscat(wchar_t *, const wchar_t *);
-IMPORT wchar_t *_wcslwr(wchar_t *);

@@ -11,6 +11,15 @@ void *memset(void *out, int value, size_t bytes) {
     return out;
 }
 
+static int contains(const wchar_t *text, const wchar_t *part) {
+    for (; *text; ++text) {
+        int i = 0;
+        while (part[i] && (text[i] | 32) == (part[i] | 32)) ++i;
+        if (!part[i]) return 1;
+    }
+    return 0;
+}
+
 static volatile LONG hits;
 __declspec(noinline) int target(int value) { return value * 3 + hits; }
 static DWORD WINAPI worker(void *arg) { return (DWORD)(ULONG_PTR)arg + 1; }
@@ -86,7 +95,7 @@ static int launch(void) {
             CHECK(6, file && e.u.LoadDll.lpBaseOfDll);
             CHECK(7, GetFinalPathNameByHandleW(file, name, MAX_PATH, 0));
             ++libraries;
-            ntdll |= !!wcsstr(_wcslwr(name), L"ntdll.dll");
+            ntdll |= contains(name, L"ntdll.dll");
             CloseHandle(file);
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
@@ -189,8 +198,8 @@ static int abandoned(void) {
 
 void mainCRTStartup(void) {
     AddVectoredExceptionHandler(1, handler);
-    if (wcsstr(GetCommandLineW(), L" debuggee")) ExitProcess(debuggee());
-    if (wcsstr(GetCommandLineW(), L" waiting")) ExitProcess(waiting());
+    if (contains(GetCommandLineW(), L" debuggee")) ExitProcess(debuggee());
+    if (contains(GetCommandLineW(), L" waiting")) ExitProcess(waiting());
     int result = launch();
     printf("DBG launch %d\n", result);
     if (!result) result = attach();

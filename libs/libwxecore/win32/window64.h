@@ -510,6 +510,9 @@ int WIN(GetAwarenessFromDpiAwarenessContext, 4) GetAwarenessFromDpiAwarenessCont
     }
 }
 
+int WIN(IsValidDpiAwarenessContext, 4) IsValidDpiAwarenessContext(intptr_t context) {
+    return GetAwarenessFromDpiAwarenessContext(context) != -1;
+}
 int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a, intptr_t b) {
     return a == b && GetAwarenessFromDpiAwarenessContext(a) != -1;
 }
