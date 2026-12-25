@@ -153,14 +153,9 @@ impl DiskEntry {
         }
     }
 
+    /// anyOS does not use CoreFS for now, so nobody can choose it.
     pub fn supports_corefs(&self) -> bool {
-        #[cfg(target_os = "none")]
-        if self.efi.is_some() {
-            return false;
-        }
-        self.existing.is_none()
-            && self.partition_index.is_none()
-            && self.size_sectors >= MIN_SECTORS + 128 * 2048
+        false
     }
 
     pub fn eligible(&self, devices: &[Self]) -> bool {
