@@ -7,6 +7,8 @@ pub(super) const VGA_FB_SIZE: u64 = 16 * 1024 * 1024;
 
 const BGA_INDEX_PORT: u16 = 0x01ce;
 const BGA_DATA_PORT: u16 = 0x01cf;
+/// The same register. UEFI firmware uses this one because its address is even.
+const BGA_DATA_PORT_EVEN: u16 = 0x01d0;
 
 const BGA_INDEX_ID: usize = 0;
 const BGA_INDEX_XRES: usize = 1;
@@ -356,7 +358,7 @@ pub(super) fn handle_vga_exit(
 }
 
 fn is_bga_port(port: u16) -> bool {
-    port == BGA_INDEX_PORT || port == BGA_DATA_PORT
+    matches!(port, BGA_INDEX_PORT | BGA_DATA_PORT | BGA_DATA_PORT_EVEN)
 }
 
 fn normalize_bpp(value: u16) -> u16 {
@@ -380,7 +382,7 @@ fn rgb565(r: u8, g: u8, b: u8) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::{GuestFramebuffer, BGA_DATA_PORT, BGA_INDEX_PORT, VGA_FB_BASE};
+    use super::{GuestFramebuffer, BGA_DATA_PORT, BGA_DATA_PORT_EVEN, BGA_INDEX_PORT, VGA_FB_BASE};
     use crate::vm::{exit_reason, VmExitInfo};
 
     fn outw(fb: &mut GuestFramebuffer, port: u16, value: u16) {
@@ -399,7 +401,7 @@ mod tests {
         outw(&mut fb, BGA_INDEX_PORT, 1);
         outw(&mut fb, BGA_DATA_PORT, 640);
         outw(&mut fb, BGA_INDEX_PORT, 2);
-        outw(&mut fb, BGA_DATA_PORT, 480);
+        outw(&mut fb, BGA_DATA_PORT_EVEN, 480);
         outw(&mut fb, BGA_INDEX_PORT, 3);
         outw(&mut fb, BGA_DATA_PORT, 32);
         outw(&mut fb, BGA_INDEX_PORT, 4);
