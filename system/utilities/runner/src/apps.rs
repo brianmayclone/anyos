@@ -10,7 +10,10 @@ pub const ICON_SIZE: u32 = 28;
 
 /// Metadata for an installed application bundle.
 pub struct AppEntry {
+    /// In the language of the user.
     pub name: String,
+    /// The name in the bundle, also found by the search.
+    pub original: String,
     pub keywords: String,
     pub path: String,
     /// Decoded ARGB8888 icon pixels (ICON_SIZE x ICON_SIZE), or empty if missing.
@@ -22,10 +25,11 @@ pub fn scan_apps() -> Vec<AppEntry> {
     let mut apps = Vec::new();
     for path in icons::collect_app_bundles() {
         let folder_name = path.rsplit('/').next().unwrap_or(path.as_str());
-        let (display_name, keywords) = read_app_info(&path, folder_name);
+        let (original, keywords) = read_app_info(&path, folder_name);
 
         apps.push(AppEntry {
-            name: display_name,
+            name: String::from(anyos_std::i18n::t(&original)),
+            original,
             keywords,
             path,
             icon: None,

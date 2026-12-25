@@ -92,14 +92,14 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     let mut groups = [[0usize; MAX_APPS]; 4];
     let mut lengths = [0usize; 4];
     for (i, app) in apps.iter().enumerate() {
-        let name = app.name.as_bytes();
-        let rank = if name.eq_ignore_ascii_case(qb) {
+        let names = [app.name.as_bytes(), app.original.as_bytes()];
+        let rank = if names.iter().any(|n| n.eq_ignore_ascii_case(qb)) {
             0
-        } else if name.get(..qb.len()).is_some_and(|s| s.eq_ignore_ascii_case(qb)) {
+        } else if names.iter().any(|n| n.get(..qb.len()).is_some_and(|s| s.eq_ignore_ascii_case(qb))) {
             1
         } else if app.keywords.split(',').any(|s| s.trim().as_bytes().eq_ignore_ascii_case(qb)) {
             2
-        } else if contains_ci(name, qb) || app.keywords.split(',').any(|s| contains_ci(s.as_bytes(), qb)) {
+        } else if names.iter().any(|n| contains_ci(n, qb)) || app.keywords.split(',').any(|s| contains_ci(s.as_bytes(), qb)) {
             3
         } else {
             continue;

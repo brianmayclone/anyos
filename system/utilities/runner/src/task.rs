@@ -576,7 +576,9 @@ pub fn begin(s: &mut RunnerState, query: String) {
     let apps = s
         .apps
         .iter()
-        .map(|a| (a.name.clone(), a.path.clone()))
+        // Both names are understood.
+        .flat_map(|a| [Some(&a.original), Some(&a.name).filter(|n| **n != a.original)].into_iter().flatten()
+            .map(|n| (n.clone(), a.path.clone())))
         .collect();
     INPUT.store(
         Box::into_raw(Box::new(Request { query, apps })),
