@@ -15,6 +15,7 @@ mod minipng;
 mod motion;
 mod power;
 mod program_names;
+mod quick_search;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
@@ -252,8 +253,7 @@ pub struct Desktop {
 
     /// Whether a Super/Win key is currently held down (for shortcut matching).
     pub(crate) super_held: bool,
-    /// Thread and start time of the quick search opened last.
-    pub(crate) runner: (u32, u32),
+    pub(crate) quick_search: quick_search::QuickSearch,
 
     /// Window ID of the currently fullscreen window, or None.
     pub(crate) fullscreen_window: Option<u32>,
@@ -380,7 +380,7 @@ impl Desktop {
             super_key_solo: false,
             shortcuts: crate::config::read_shortcuts(),
             super_held: false,
-            runner: (0, 0),
+            quick_search: Default::default(),
             fullscreen_window: None,
             fullscreen_hidden: Vec::new(),
             fkey_slots: [0u32; 12],
@@ -760,12 +760,19 @@ impl Desktop {
 
     // ── Menubar ────────────────────────────────────────────────────────
 
-    /// Draw the menubar layer.
+    /// The language changed: the system menu and the names of the programs.
     pub fn reload_menu_texts(&mut self) {
         self.menu_bar.reload_texts();
+        for id in self.menu_bar.named_after_program() {
+            let owner = self.windows.iter().find(|w| w.id == id).map_or(0, |w| w.owner_tid);
+            if let Some(program) = self.program_names.of_owner(owner) {
+                self.menu_bar.translate(id, program);
+            }
+        }
         self.draw_menubar();
     }
 
+    /// Draw the menubar layer.
     pub fn draw_menubar(&mut self) {
         let w = self.screen_width;
         let mb_h = menubar_height();

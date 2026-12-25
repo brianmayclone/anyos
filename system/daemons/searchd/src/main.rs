@@ -183,10 +183,7 @@ fn main() {
             anyos_std::println!("searchd: incremental re-index complete (flushed to disk)");
         }
 
-        if active {
-            anyos_std::process::sleep(100);
-        } else {
-            anyos_std::process::sleep(1000);
-        }
+        // Somebody waits for the answer while typing.
+        anyos_std::process::sleep(if active { 20 } else { 80 });
     }
 }

@@ -20,34 +20,41 @@ pub struct AppEntry {
     pub icon: Option<Vec<u32>>,
 }
 
-/// Scans `/Applications/` for `.app` bundles, returning them sorted by name.
-pub fn scan_apps() -> Vec<AppEntry> {
-    let mut apps = Vec::new();
-    for path in icons::collect_app_bundles() {
-        let folder_name = path.rsplit('/').next().unwrap_or(path.as_str());
-        let (original, keywords) = read_app_info(&path, folder_name);
+/// Finds the `.app` bundles in `/Applications/` step by step. The window of
+/// the search is open meanwhile and takes the text.
+pub struct Scan {
+    paths: Option<anyos_std::vec::IntoIter<String>>,
+    apps: Vec<AppEntry>,
+}
 
-        apps.push(AppEntry {
-            name: String::from(anyos_std::i18n::t(&original)),
-            original,
-            keywords,
-            path,
-            icon: None,
-        });
+impl Scan {
+    pub fn new() -> Self {
+        Scan { paths: None, apps: Vec::new() }
     }
-    apps.sort_by(|a, b| {
-        let la = a.name.as_bytes();
-        let lb = b.name.as_bytes();
-        for i in 0..la.len().min(lb.len()) {
-            let ca = la[i].to_ascii_lowercase();
-            let cb = lb[i].to_ascii_lowercase();
-            if ca != cb {
-                return ca.cmp(&cb);
-            }
+
+    /// Go on for a few milliseconds. All programs, sorted by name, at the end.
+    pub fn step(&mut self) -> Option<Vec<AppEntry>> {
+        let start = anyos_std::sys::uptime_ms();
+        let paths = self.paths.get_or_insert_with(|| icons::collect_app_bundles().into_iter());
+        while anyos_std::sys::uptime_ms().wrapping_sub(start) < 12 {
+            let Some(path) = paths.next() else {
+                let mut apps = core::mem::take(&mut self.apps);
+                let key = |app: &AppEntry| app.name.to_ascii_lowercase();
+                apps.sort_by_cached_key(key);
+                return Some(apps);
+            };
+            let folder_name = path.rsplit('/').next().unwrap_or(path.as_str());
+            let (original, keywords) = read_app_info(&path, folder_name);
+            self.apps.push(AppEntry {
+                name: String::from(anyos_std::i18n::t(&original)),
+                original,
+                keywords,
+                path,
+                icon: None,
+            });
         }
-        la.len().cmp(&lb.len())
-    });
-    apps
+        None
+    }
 }
 
 /// Read the display name and optional comma-separated search terms.

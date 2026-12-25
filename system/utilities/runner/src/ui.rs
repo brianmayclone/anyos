@@ -3,7 +3,7 @@
 //! UI construction and event handling — Spotlight-style launcher.
 
 use crate::search::SearchResult;
-use crate::{apps, render, search, state};
+use crate::{apps, render, search, searchd, state};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -11,12 +11,10 @@ const BLUR_RADIUS: u32 = 18;
 const FONT_SIZE: u32 = 23;
 const MAX_HEIGHT: u32 = 500;
 
-/// Minimum interval between searchd queries (ms).
-const SEARCHD_INTERVAL_MS: u32 = 300;
+/// How often the search looks for more programs and files (ms).
+const TICK_MS: u32 = 30;
 
 pub fn build() {
-    let apps_list = apps::scan_apps();
-
     let (sw, sh) = ui::screen_size();
     let width = sw.saturating_sub(40).clamp(240, 580);
     let limit = sh.saturating_sub(120).clamp(170, MAX_HEIGHT);
@@ -46,7 +44,7 @@ pub fn build() {
     canvas.set_position(0, 0);
     win.add(&canvas);
 
-    render::draw(&canvas, width, render::SEARCH_HEIGHT, 0, &[], &apps_list, 0);
+    render::draw(&canvas, width, render::SEARCH_HEIGHT, 0, &[], &[], 0);
     canvas.on_click(|_| on_canvas_click());
 
     let field = ui::TextField::new();
@@ -60,7 +58,7 @@ pub fn build() {
     win.add(&field);
 
     let field_id = field.id();
-    state::init(apps_list, field_id, canvas, win, width, limit);
+    state::init(field_id, canvas, win, width, limit);
 
     field.on_text_changed(|_| on_query_changed());
     field.on_submit(|_| on_submit());
@@ -72,9 +70,8 @@ pub fn build() {
         _ => {}
     });
 
-    // Catch-up timer for skipped searchd queries
     let mut glassy = ui::theme::glassy_active();
-    ui::set_timer(SEARCHD_INTERVAL_MS, move || {
+    ui::set_timer(TICK_MS, move || {
         if state::get().task_active {
             return;
         }
@@ -83,7 +80,7 @@ pub fn build() {
             glassy = active;
             redraw();
         }
-        on_catchup_tick();
+        on_tick();
     });
 
     // A click elsewhere closes the search, but never a running task.
@@ -105,46 +102,64 @@ fn on_query_changed() {
     let s = state::get();
     let query = read_query(s.field_id);
 
-    let now = anyos_std::sys::uptime_ms();
-    let searchd_ready = now.wrapping_sub(s.last_searchd_time) >= SEARCHD_INTERVAL_MS;
-
-    s.pending_query = false;
-    if query.trim().is_empty() {
-        s.results.clear();
-    } else if query.len() >= 2 && searchd_ready {
-        s.results = search::filter_all(&s.apps, &query);
-        s.last_searchd_time = now;
-        s.pending_query = false;
-    } else {
-        s.results = search::filter_apps(&s.apps, &query);
-        if query.len() >= 2 {
-            s.pending_query = true;
-        }
-    }
+    s.submit_after_scan = false;
+    // Files found before stay if they still fit, so the list does not jump.
+    s.files.retain(|file| search::contains_ci(file.name.as_bytes(), query.trim().as_bytes()));
+    show_results(&query);
     s.selected = 0;
     s.first = 0;
     redraw();
+    ask_for_files(&query);
 }
 
-fn on_catchup_tick() {
+fn show_results(query: &str) {
     let s = state::get();
-    if !s.pending_query {
-        return;
+    s.results = if query.trim().is_empty() {
+        s.files.clear();
+        Default::default()
+    } else {
+        search::filter_all(&s.apps, &s.files, query)
+    };
+    if s.selected >= s.results.len() {
+        s.selected = 0;
     }
-    let now = anyos_std::sys::uptime_ms();
-    if now.wrapping_sub(s.last_searchd_time) < SEARCHD_INTERVAL_MS {
-        return;
-    }
-    s.pending_query = false;
+}
 
-    let query = read_query(s.field_id);
-    if query.len() >= 2 {
-        s.results = search::filter_all(&s.apps, &query);
-        s.last_searchd_time = now;
-        if s.selected >= s.results.len() {
-            s.selected = 0;
-        }
+/// One question at a time. The next one follows with the text of then.
+fn ask_for_files(query: &str) {
+    let s = state::get();
+    if s.asked.is_none() && search::wants_files(query) {
+        s.asked = searchd::Query::send(query);
+    }
+}
+
+fn on_tick() {
+    let s = state::get();
+    if let Some(apps) = s.scan.as_mut().and_then(|scan| scan.step()) {
+        s.scan = None;
+        s.apps = apps;
+        show_results(&read_query(s.field_id));
         redraw();
+        if s.submit_after_scan {
+            on_submit();
+            return;
+        }
+    }
+    let Some(asked) = &mut s.asked else { return };
+    let answer = asked.poll();
+    if matches!(answer, searchd::Answer::Waiting) {
+        return;
+    }
+    let query = read_query(s.field_id);
+    let current = asked.text == query;
+    s.asked = None;
+    match answer {
+        searchd::Answer::Files(files) if current => {
+            s.files = files;
+            show_results(&query);
+            redraw();
+        }
+        _ => ask_for_files(&query),
     }
 }
 
@@ -171,6 +186,10 @@ fn on_submit() {
         return;
     }
     let s = state::get();
+    if s.scan.is_some() {
+        s.submit_after_scan = true;
+        return;
+    }
     if let Some(result) = s.results.get(s.selected) {
         s.launch = Some(match result {
             SearchResult::Task => {
@@ -209,15 +228,6 @@ fn redraw() {
     field.set_size(s.width - 134, 46 + extra);
     s.extra = extra;
     let new_h = (render::calc_height(&s.results) + extra).min(s.limit);
-    if new_h != s.current_height {
-        let (sw, sh) = ui::screen_size();
-        s.win.resize(s.width, new_h);
-        s.win.move_to(
-            (sw.saturating_sub(s.width) / 2) as i32,
-            (sh.saturating_sub(new_h) / 2) as i32,
-        );
-        s.current_height = new_h;
-    }
     s.first = s.first.min(s.selected);
     while s.first < s.selected
         && render::calc_height(&s.results[s.first..=s.selected]) + extra > new_h
@@ -233,6 +243,16 @@ fn redraw() {
         end += 1;
     }
     s.end = end;
+    // The icons are loaded: the window grows together with its content.
+    if new_h != s.current_height {
+        let (sw, sh) = ui::screen_size();
+        s.win.resize(s.width, new_h);
+        s.win.move_to(
+            (sw.saturating_sub(s.width) / 2) as i32,
+            (sh.saturating_sub(new_h) / 2) as i32,
+        );
+        s.current_height = new_h;
+    }
     render::draw(
         &s.canvas,
         s.width,

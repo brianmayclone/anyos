@@ -80,6 +80,26 @@ impl MenuBar {
         self.system_items = Self::system_menu_items();
     }
 
+    /// The windows whose first menu has the name of their program.
+    pub fn named_after_program(&self) -> Vec<u32> {
+        self.window_menus.iter().filter(|(_, def)| def.names_program).map(|(id, _)| *id).collect()
+    }
+
+    /// Show the texts that the desktop added to a menu in a new language.
+    pub fn translate(&mut self, window_id: u32, program: &str) {
+        let Some((_, def)) = self.window_menus.iter_mut().find(|(id, _)| *id == window_id) else { return };
+        let Some(menu) = def.menus.first_mut() else { return };
+        menu.title = String::from(program);
+        for &(id, text) in &def.supplied {
+            if let Some(item) = menu.items.iter_mut().find(|item| item.item_id == id) {
+                item.label = String::from(anyos_std::i18n::t(text));
+            }
+        }
+        if self.active_window_id == Some(window_id) {
+            self.recompute_title_layout();
+        }
+    }
+
     /// Whether the visible menus name `keys` as the keys of an item. The
     /// desktop then leaves them to the program.
     pub fn names_keys(&self, keys: &str) -> bool {
@@ -106,6 +126,7 @@ impl MenuBar {
         let own = def.menus.first().and_then(|menu| menu.items.first()).is_some_and(|item| item.flags & MENU_FLAG_PROGRAM != 0);
         let app_name = program.unwrap_or(window_title);
         def.follows_title = program.is_none() && !own;
+        def.names_program = program.is_some() && !own;
         match def.menus.first_mut() {
             Some(_) if own => {}
             Some(menu) if menu.title == app_name || menu.title == window_title => {
@@ -131,10 +152,18 @@ impl MenuBar {
                 break;
             }
             let translated = anyos_std::i18n::t(command);
+            // "Taschenrechner beenden": other languages have another order.
+            let verb = translated.to_lowercase();
+            let names_both = |text: &str| {
+                text.split_once(app_name).is_some_and(|(before, after)| {
+                    before.trim().to_lowercase() == verb || after.trim().to_lowercase() == verb
+                })
+            };
             if items.iter().any(|item| {
                 item.item_id == item_id
                     || item.text() == command
                     || item.text() == translated
+                    || names_both(item.text())
                     || item
                         .text()
                         .strip_prefix(command)
@@ -155,6 +184,7 @@ impl MenuBar {
                 flags: 0,
                 label: String::from(translated),
             });
+            def.supplied.push((item_id, command));
         }
 
         if let Some(entry) = self
@@ -174,7 +204,7 @@ impl MenuBar {
     /// The menu of a program that has none: its name with Hide and Quit.
     /// "About" is left out, because the program does not answer it.
     pub fn set_plain_menu(&mut self, window_id: u32, program: &str) {
-        let def = MenuBarDef { menus: Vec::new(), follows_title: false };
+        let def = MenuBarDef::new(Vec::new());
         self.set_menu(window_id, def, Some(program), program);
         if let Some((_, def)) = self.window_menus.iter_mut().find(|(id, _)| *id == window_id) {
             let items = &mut def.menus[0].items;

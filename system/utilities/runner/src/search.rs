@@ -83,7 +83,7 @@ impl Category {
 const MAX_APPS: usize = 5;
 const MAX_PER_FILE_CAT: usize = 4;
 
-/// Fast local-only filter (never blocks).
+/// Programs only.
 pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     let qb = query.trim().as_bytes();
     // Rank before truncating. A full name such as "Settings" must
@@ -122,19 +122,16 @@ pub fn filter_apps(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     results
 }
 
-/// Full filter: apps + blocking searchd query.
-pub fn filter_all(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
+/// Programs and the files that searchd has found so far.
+pub fn filter_all(apps: &[AppEntry], files: &[searchd::FileResult], query: &str) -> Vec<SearchResult> {
     let mut results = filter_apps(apps, query);
-    if crate::intent::candidate(query) || query.contains('@') { return results; }
-
-    if query.len() >= 2 {
-        let file_results = searchd::search(query);
+    if wants_files(query) {
         let mut doc_count = 0usize;
         let mut img_count = 0usize;
         let mut dir_count = 0usize;
         let mut other_count = 0usize;
 
-        for fr in file_results {
+        for fr in files.iter().cloned() {
             let cat = Category::from_kind(&fr.kind);
             let count = match cat {
                 Category::Documents => &mut doc_count,
@@ -159,7 +156,12 @@ pub fn filter_all(apps: &[AppEntry], query: &str) -> Vec<SearchResult> {
     results
 }
 
-fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
+/// Tasks and mail addresses name no files.
+pub fn wants_files(query: &str) -> bool {
+    query.len() >= 2 && !crate::intent::candidate(query) && !query.contains('@')
+}
+
+pub fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() {
         return true;
     }

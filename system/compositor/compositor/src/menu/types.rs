@@ -172,6 +172,16 @@ pub struct MenuBarDef {
     pub menus: Vec<Menu>,
     /// The first menu shows the window title because the program is unknown.
     pub follows_title: bool,
+    /// The first menu has the name of the program in the language of the user.
+    pub names_program: bool,
+    /// Items added by the desktop, with their untranslated texts.
+    pub supplied: Vec<(u32, &'static str)>,
+}
+
+impl MenuBarDef {
+    pub fn new(menus: Vec<Menu>) -> Self {
+        MenuBarDef { menus, follows_title: false, names_program: false, supplied: Vec::new() }
+    }
 }
 
 pub(crate) struct MenuTitleLayout {
@@ -345,7 +355,7 @@ impl MenuBarDef {
             });
         }
 
-        Some(MenuBarDef { menus, follows_title: false })
+        Some(MenuBarDef::new(menus))
     }
 }
 

@@ -1166,6 +1166,7 @@ impl Desktop {
             // The shell notification goes to a different channel. Preserve
             // ordering with key and pointer events on this window's queue.
             self.push_event(id, [EVENT_FOCUS_GAINED, 0, 0, 0, 0]);
+            self.hand_keys_to_quick_search(idx);
         }
     }
 

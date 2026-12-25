@@ -7,6 +7,7 @@ use anyos_std::{String, Vec};
 const PIPE_NAME: &str = "searchd";
 
 /// A single search result from searchd.
+#[derive(Clone)]
 pub struct FileResult {
     pub path: String,
     pub name: String,
@@ -14,61 +15,66 @@ pub struct FileResult {
     pub size: u32,
 }
 
-/// Query searchd for files matching `query`. Returns an empty Vec if searchd
-/// is not running or no results are found.
-pub fn search(query: &str) -> Vec<FileResult> {
-    if query.len() < 2 {
-        return Vec::new();
+/// The service may be busy with its index. Then ask again.
+const ANSWER_LIMIT_MS: u32 = 3000;
+
+pub enum Answer {
+    Waiting,
+    Late,
+    Files(Vec<FileResult>),
+}
+
+/// A question to searchd. The answer comes later, so typing never waits.
+pub struct Query {
+    pub text: String,
+    pipe: u32,
+    asked: u32,
+    data: Vec<u8>,
+}
+
+impl Query {
+    /// None if searchd is not running.
+    pub fn send(text: &str) -> Option<Query> {
+        static NUMBER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        let service = anyos_std::ipc::pipe_open(PIPE_NAME);
+        if service == 0 {
+            return None;
+        }
+        // Each question has its own pipe. A late answer never meets the next one.
+        let number = NUMBER.fetch_add(1, core::sync::atomic::Ordering::Relaxed) & 0xfff;
+        let id = anyos_std::process::getpid() & 0xf_ffff | number << 20;
+        let pipe = anyos_std::ipc::pipe_create(&anyos_std::format!("searchd-{}", id));
+        if pipe == 0 {
+            return None;
+        }
+        let request = anyos_std::format!("{}\tSEARCH {}\n", id, text);
+        anyos_std::ipc::pipe_write(service, request.as_bytes());
+        Some(Query { text: String::from(text), pipe, asked: anyos_std::sys::uptime_ms(), data: Vec::new() })
     }
 
-    let tid = anyos_std::process::getpid();
-    let mut tbuf = [0u8; 16];
-    let tlen = fmt_u32(tid, &mut tbuf);
-    let tid_str = core::str::from_utf8(&tbuf[..tlen]).unwrap_or("0");
-
-    let mut resp_name = String::from("searchd-");
-    resp_name.push_str(tid_str);
-
-    let main_pipe = anyos_std::ipc::pipe_open(PIPE_NAME);
-    if main_pipe == 0 {
-        return Vec::new();
-    }
-
-    let resp_pipe = anyos_std::ipc::pipe_create(&resp_name);
-    if resp_pipe == 0 {
-        return Vec::new();
-    }
-
-    // Send request: "{tid}\tSEARCH {query}\n"
-    let mut req = String::from(tid_str);
-    req.push('\t');
-    req.push_str("SEARCH ");
-    req.push_str(query);
-    req.push('\n');
-    anyos_std::ipc::pipe_write(main_pipe, req.as_bytes());
-
-    // Read response — growable buffer, multiple attempts
-    let mut data = Vec::new();
-    let mut chunk = [0u8; 4096];
-    for _ in 0..30 {
-        let n = anyos_std::ipc::pipe_read(resp_pipe, &mut chunk);
-        if n > 0 && n != u32::MAX {
-            data.extend_from_slice(&chunk[..n as usize]);
-            if data.len() >= 2 && data[data.len() - 1] == b'\n' && data[data.len() - 2] == b'\n' {
+    pub fn poll(&mut self) -> Answer {
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = anyos_std::ipc::pipe_read(self.pipe, &mut chunk);
+            if n == 0 || n == u32::MAX {
                 break;
             }
+            self.data.extend_from_slice(&chunk[..n as usize]);
+        }
+        if self.data.ends_with(b"\n\n") {
+            Answer::Files(parse_response(&self.data))
+        } else if anyos_std::sys::uptime_ms().wrapping_sub(self.asked) > ANSWER_LIMIT_MS {
+            Answer::Late
         } else {
-            anyos_std::process::sleep(15);
+            Answer::Waiting
         }
     }
+}
 
-    anyos_std::ipc::pipe_close(resp_pipe);
-
-    if data.is_empty() {
-        return Vec::new();
+impl Drop for Query {
+    fn drop(&mut self) {
+        anyos_std::ipc::pipe_close(self.pipe);
     }
-
-    parse_response(&data)
 }
 
 fn parse_response(data: &[u8]) -> Vec<FileResult> {
@@ -128,24 +134,6 @@ fn parse_u32(s: &str) -> u32 {
         }
     }
     val
-}
-
-fn fmt_u32(mut val: u32, buf: &mut [u8]) -> usize {
-    if val == 0 {
-        buf[0] = b'0';
-        return 1;
-    }
-    let mut tmp = [0u8; 10];
-    let mut i = 0;
-    while val > 0 {
-        tmp[i] = b'0' + (val % 10) as u8;
-        val /= 10;
-        i += 1;
-    }
-    for j in 0..i {
-        buf[j] = tmp[i - 1 - j];
-    }
-    i
 }
 
 /// Format file size as human-readable string.

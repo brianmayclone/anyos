@@ -27,16 +27,18 @@ pub struct RunnerState {
     pub end: usize,
     pub width: u32,
     pub limit: u32,
-    /// True when a searchd query was skipped (rate-limited).
-    pub pending_query: bool,
-    /// Timestamp of last searchd query (for rate-limiting).
-    pub last_searchd_time: u32,
+    /// Reads the programs while the window is already open.
+    pub scan: Option<crate::apps::Scan>,
+    /// Enter was pressed before all programs were known.
+    pub submit_after_scan: bool,
+    /// Files for the text, and the question that is still open.
+    pub files: Vec<crate::searchd::FileResult>,
+    pub asked: Option<crate::searchd::Query>,
 }
 
 static mut STATE: Option<RunnerState> = None;
 
 pub fn init(
-    apps: Vec<AppEntry>,
     field_id: u32,
     canvas: ui::Canvas,
     win: ui::Window,
@@ -47,7 +49,7 @@ pub fn init(
         STATE = Some(RunnerState {
             launch: None,
             task_active: false,
-            apps,
+            apps: Vec::new(),
             results: Vec::new(),
             selected: 0,
             first: 0,
@@ -59,8 +61,10 @@ pub fn init(
             win,
             extra:0,
             current_height: crate::render::SEARCH_HEIGHT,
-            pending_query: false,
-            last_searchd_time: 0,
+            scan: Some(crate::apps::Scan::new()),
+            submit_after_scan: false,
+            files: Vec::new(),
+            asked: None,
         });
     }
 }
