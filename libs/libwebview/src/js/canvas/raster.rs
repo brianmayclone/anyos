@@ -709,7 +709,6 @@ impl Path {
         let mut used = (0, 0);
         let (mut active, mut next): (Vec<usize>, usize) = (Vec::new(), 0);
         let mut crossings: Vec<(f32, i32)> = Vec::new();
-        let weight = 1. / ROWS as f32;
         for y in top..bottom {
             while next < edges.len() && edges[next].0 < (y + 1) as f32 {
                 active.push(next);
@@ -719,12 +718,20 @@ impl Path {
             if active.is_empty() {
                 continue;
             }
+            // Upright edges through the whole row, as of bars and grid lines,
+            // look the same on every line.
+            let upright = active.iter().all(|&i| {
+                let (a, z, _, slope, _) = edges[i];
+                slope == 0. && a <= y as f32 && z >= (y + 1) as f32
+            });
+            let lines = if upright { 1 } else { ROWS };
+            let weight = 1. / lines as f32;
             if active.len() > 48 {
                 arrange(&mut active, &edges, y as f32 + 0.5 * weight);
             }
             coverage[used.0..used.1].fill(0.);
             used = (coverage.len(), 0);
-            for sample in 0..ROWS {
+            for sample in 0..lines {
                 let sy = y as f32 + (sample as f32 + 0.5) * weight;
                 crossings.clear();
                 for &i in &active {
@@ -900,12 +907,21 @@ fn runs_of_a_row_cover_what_whole_rows_do() {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         (seed >> 8) % n
     };
-    for round in 0..400 {
+    for round in 0..600 {
         let mut path = Path::default();
         let many = if round % 10 == 0 { 30 } else { 5 };
         for _ in 0..1 + random(4) {
             let points = (0..3 + random(many)).map(|_| (random(900) as f32 / 10. - 15., random(900) as f32 / 10. - 15.)).collect();
             path.parts.push((points, true));
+        }
+        if round % 4 == 1 {
+            // Upright rectangles, alone or over each other and of both turns.
+            path.parts.clear();
+            for _ in 0..1 + random(4) {
+                let mut at = || random(900) as f32 / 10. - 15.;
+                let (l, t, r, b) = (at(), at(), at(), at());
+                path.parts.push((vec![(l, t), (r, t), (r, b), (l, b)], true));
+            }
         }
         let clip = [random(8) as i32, random(8) as i32, 40 + random(20) as i32, 40 + random(20) as i32];
         let mut shares = vec![0f32; 60 * 60];
