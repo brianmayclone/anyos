@@ -3,13 +3,13 @@
 // as the time and the Microsoft Root Authority of 1997. Windows still accepts
 // such old files. Everything stays verified: file, signer, countersignature
 // and both chains. The time has to lie within every certificate's validity.
-// The root counts only by its pinned SHA-256 fingerprint, wherever its bytes
-// come from. Files of 2006 and earlier carry a countersignature with MD5. It is
+// The root is the built-in one, never a certificate of the file. Files of 2006 and earlier carry a countersignature with MD5. It is
 // accepted for the time alone and only up to February 2009. The code and its
 // chain always need SHA-1. SHA-1 lists of revoked certificates are not
 // supported, so only callers that ask for no revocation check may use this
 // profile.
 #pragma once
+#include "authenticode_root1997.h"
 
 static const uint8_t sha1_oid[] = {43, 14, 3, 2, 26};
 static const uint8_t rsa1_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 5};
@@ -70,7 +70,7 @@ static int legacy_authority(Bytes cert) {
     return !memcmp(digest, pinned[0], 32) || !memcmp(digest, pinned[1], 32);
 }
 
-// The root's own signature is MD5. Its fingerprint replaces that check.
+// The root's own signature is MD5. It is built in, so nothing depends on that.
 static int legacy_certificate(Bytes bytes, Certificate *cert, int root) {
     Bytes outer, tbs, alg, bits, wrapper, version, inner, validity, extensions;
     *cert = (Certificate){.encoded = bytes};
@@ -145,7 +145,7 @@ static int legacy_rsa_verify(const Certificate *cert, const uint8_t *digest, uin
     const br_x509_pkey *key = br_x509_decoder_get_pkey(&dec);
     uint8_t actual[20];
     // The 1997 root names no basic constraints, so `authority` 2 skips the flag.
-    // Its fingerprint and that of the timestamp root are pinned, and the latter
+    // It and the timestamp root are built in, and the latter
     // has a key of 1024 bits.
     if (!key || (authority != 2 && !!br_x509_decoder_isCA(&dec) != authority) ||
         key->key_type != BR_KEYTYPE_RSA || key->key.rsa.nlen < (authority == 2 ? 128 : 256))
@@ -175,23 +175,6 @@ static int legacy_find(Bytes bag, Bytes issuer, Bytes serial, Bytes subject, Cer
             continue;
         if (subject.n ? equal(out->subject, subject) : equal(out->issuer, issuer) && equal(out->serial, serial))
             return 1;
-    }
-    return 0;
-}
-
-static int legacy_root(Bytes bag, Certificate *root) {
-    // Microsoft Root Authority, SHA-1 A43489159A520F0D93D032CCAF37E7FE20A8B419
-    static const uint8_t pinned[32] = {
-        0xf3, 0x84, 0x06, 0xe5, 0x40, 0xd7, 0xa9, 0xd9, 0x0c, 0xb4, 0xa9, 0x47, 0x92, 0x99, 0x64, 0x0f,
-        0xfb, 0x6d, 0xf9, 0xe2, 0x24, 0xec, 0xc7, 0xa0, 0x1c, 0x0d, 0x95, 0x58, 0xd8, 0xda, 0xd7, 0x7d};
-    for (unsigned count = 0; bag.n && count < 16; ++count) {
-        Bytes encoded;
-        uint8_t digest[32];
-        if (!der(&bag, 0x30, NULL, &encoded))
-            return 0;
-        hash(encoded, digest);
-        if (!memcmp(digest, pinned, sizeof pinned))
-            return legacy_certificate(encoded, root, 1);
     }
     return 0;
 }
@@ -330,7 +313,7 @@ static uint32_t legacy_message(Bytes input, const uint8_t digest[20], const Auth
         !parse_time(text, 1, 0, &at) || before(store->now, at) ||
         (is_md5(counter.digest) && at.date > LAST_MD5_TIME))
         return AUTH_BAD_TIMESTAMP;
-    if (!legacy_root(bag, &root))
+    if (!legacy_certificate((Bytes){legacy_code_root, sizeof legacy_code_root}, &root, 1))
         return AUTH_UNTRUSTED_ROOT;
     if (!legacy_certificate((Bytes){legacy_time_root, sizeof legacy_time_root}, &time_root, 1) ||
         (!legacy_chain(&time_leaf, &time_issuer, &root, bag, at, 1) &&

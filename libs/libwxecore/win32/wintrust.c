@@ -465,7 +465,8 @@ u32 wxe_trust_package(Bytes signature, AuthPackage *digests, u16 *publisher, u32
 
 // The checks cover the whole chain with its revocation lists, so flags that
 // ask for less, for no user interface or for cached lists change nothing. Only
-// the SHA-1 profile has no such lists and refuses callers that want them.
+// the SHA-1 profile and that of other vendors have no such lists and refuse
+// callers that want them.
 enum { TRUST_FLAGS = 0x1000 | 0x2000 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 };
 u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
@@ -497,6 +498,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         wxe_load_trust(&store);
         // WTD_REVOKE_NONE without a flag that checks revocation anyway.
         store.legacy = !data->revocation && !(data->flags & (0x20 | 0x40 | 0x80));
+        store.anchor = wxe_tls_root;
         if (data->action == 1) {
             store.record = record;
             store.context = &state;

@@ -36,7 +36,7 @@ class Store(c.Structure):
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
                 ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
-                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2)]
+                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p)]
 
 
 def build(folder):
@@ -238,6 +238,60 @@ def check_payload(auth, folder, root, crls):
     return count > 0 and passed == count
 
 
+def check_vendor(auth, path, samples=400):
+    """SHA-256 images of other vendors below one of the pinned public roots."""
+    original = path.read_bytes()
+    now = int(datetime.now(timezone.utc).strftime("%Y%m%d"))
+    start = struct.unpack_from("<I", original, struct.unpack_from("<I", original, 60)[0] + 24 +
+                               (128 if original[struct.unpack_from("<I", original, 60)[0] + 24] == 0x0b and
+                                original[struct.unpack_from("<I", original, 60)[0] + 25] == 1 else 144))[0]
+
+    def check(label, expected, *, flip=None, legacy=1, date=now):
+        data = bytearray(original)
+        if flip is not None:
+            data[flip] ^= 1
+        cursor = 0
+
+        @READ
+        def read(_, target, count):
+            nonlocal cursor
+            if count > len(data) - cursor:
+                return 0
+            c.memmove(target, bytes(data[cursor:cursor + count]), count)
+            cursor += count
+            return 1
+
+        store = Store(date=date, legacy=legacy)
+        status = auth(None, read, len(data), c.byref(store))
+        if expected is not None and status not in (expected if isinstance(expected, tuple) else (expected,)):
+            raise RuntimeError(f"{path.name} {label}: {status:#x}")
+        return status
+
+    def after(prefix, last=False):
+        pattern = bytes.fromhex(prefix)
+        return (original.rindex(pattern) if last else original.index(pattern, start)) + len(pattern)
+
+    check("valid", 0)
+    if check("revocation requested", None, legacy=0) == 0:
+        raise RuntimeError(f"{path.name}: accepted without revocation lists")
+    check("signed in the future", BAD_TIMESTAMP, date=20150101)
+    check("code", BAD_DIGEST, flip=start // 2)
+    check("messageDigest", BAD_DIGEST, flip=after("06092a864886f70d01090431220420"))
+    check("messageDigest of the time", BAD_TIMESTAMP, flip=after("06092a864886f70d01090431220420", last=True))
+    time = bytes.fromhex("06092a864886f70d010905310f170d")
+    if time in original[start:]:
+        check("signing time", BAD_TIMESTAMP, flip=original.rindex(time) + len(time) + 5)
+    # The bag has certificates that the chain does not use, and an unsigned
+    # attribute or the algorithm's parameters may differ. No change may do more
+    # than leave the result as it is, and most have to be noticed.
+    rng, noticed = random.Random(7), 0
+    for flip in rng.sample(range(start + 8, len(original) - 8), samples):
+        noticed += check("random bit", None, flip=flip) != 0
+    if noticed < samples // 2:
+        raise RuntimeError(f"{path.name}: only {noticed} of {samples} changes noticed")
+    print(f"{path.name}: vendor signature valid, {noticed} of {samples} changed bits of it noticed")
+
+
 def check_legacy(auth, path):
     """SHA-1 cabinets or images signed below the Microsoft Root Authority."""
     original = path.read_bytes()
@@ -287,7 +341,8 @@ def check_legacy(auth, path):
     if md5 in original[start:]:
         check("MD5 messageDigest of the time", BAD_TIMESTAMP, flip=after(md5.hex()))
     root = original.index(b"Microsoft Root Authority", start)
-    check("first copy of the root", (0, UNTRUSTED), flip=root)
+    # The name of the issuer in an authority, or an unused copy of the root.
+    check("first name of the root", (0, BAD_CHAIN, BAD_TIMESTAMP), flip=root)
     damaged = 0
     # Every bit in the certificate signatures and keys counts. The bag repeats
     # some certificates, so a damaged unused copy may still verify. SHA-1 has
@@ -303,8 +358,8 @@ def check_legacy(auth, path):
                     check("", 0, flip=flip)
                 except RuntimeError:
                     damaged += 1
-    # Both signers, both authorities and, in some files, the only root.
-    if damaged < (3 if md5 not in original[start:] else 5):
+    # Both signers and both authorities. The root is not taken from the file.
+    if damaged < (3 if md5 not in original[start:] else 4):
         raise RuntimeError(f"{path.name}: only {damaged} certificate signatures count")
     print(f"{path.name}: SHA-1 signature and rejection checks passed")
 
@@ -524,6 +579,8 @@ def main():
     parser.add_argument("--retail-root", type=Path)
     parser.add_argument("--legacy", type=Path, nargs="+", default=[],
                         help="Cabinets with a SHA-1 signature, such as the DirectX redistributables of 2006 and 2007")
+    parser.add_argument("--vendor", type=Path, nargs="+", default=[],
+                        help="PE files that carry a SHA-256 signature and a pinned root of another vendor")
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
     parser.add_argument("--windows-pca2024", type=Path, nargs="+", default=[], metavar="FILE",
@@ -544,8 +601,8 @@ def main():
     for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4), (args.installer, 4), (args.package, 4)):
         if given and (len(given) < least or not args.trust_crls):
             parser.error("the checks of 2024 require a signed file, --trust-root and --trust-crls")
-    if not (args.retail_root or args.legacy or args.installer or args.package or args.pca2024 or args.windows_pca2024):
-        parser.error("--retail-root, --legacy, --pca2024, --windows-pca2024, --installer or --package is required")
+    if not (args.retail_root or args.legacy or args.vendor or args.installer or args.package or args.pca2024 or args.windows_pca2024):
+        parser.error("--retail-root, --legacy, --vendor, --pca2024, --windows-pca2024, --installer or --package is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
     if args.trust_root:
@@ -555,6 +612,8 @@ def main():
         auth = build(folder)
         for path in args.legacy:
             check_legacy(auth, path)
+        for path in args.vendor:
+            check_vendor(auth, path)
         for path in args.windows_pca2024[1:]:
             check_second_authority(auth, path, root, crls, args.windows_pca2024[0].read_bytes())
         for path in args.pca2024[3:]:

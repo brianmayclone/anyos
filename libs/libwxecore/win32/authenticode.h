@@ -36,12 +36,16 @@ typedef struct {
     int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime, int application_root);
     void *context;
     Bytes root2011, root2011_crl, signing2011_crl;
-    // Accept the SHA-1 profile of authenticode_legacy.h. It has no revocation
-    // check, so set this only for a caller that asked for none.
+    // Accept the profiles of authenticode_legacy.h and authenticode_vendor.h.
+    // They have no revocation check, so set this only for a caller that asked
+    // for none.
     int legacy;
     // Lists of the code signing authorities of 2024: Microsoft Code Signing
     // below root2011, Microsoft Windows Code Signing below root.
     Bytes signing2024_crl[2];
+    // Certificates in which authenticode_vendor.h may find its pinned roots,
+    // by index until an empty one. NULL leaves only those in the file.
+    Bytes (*anchor)(uint32_t index);
 } AuthStore;
 // SHA-256 values that the signature of an MSIX package covers.
 typedef struct {

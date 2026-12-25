@@ -29,6 +29,7 @@ static const uint8_t ess_v2_oid[] = {42, 134, 72, 134, 247, 13, 1, 9, 16, 2, 47}
 typedef struct {
     Bytes content, content_id, signed_attributes, certificates, leaf, issuer;
     Signer signer;
+    int several; // Any certificates beside the signer's, which the caller looks up
 } Message;
 
 static int equal(Bytes a, Bytes b) {
@@ -96,7 +97,7 @@ static int find_leaf(Message *msg, int timestamp) {
             if (msg->leaf.n)
                 return 0;
             msg->leaf = encoded;
-        } else {
+        } else if (!msg->several) {
             if (msg->issuer.n)
                 return 0; // only the two-certificate chain profile
             msg->issuer = encoded;
@@ -649,7 +650,18 @@ static int package_digests(Bytes fields, AuthPackage *out) {
 }
 
 enum FileKind { CAB_FILE, PE_FILE, CATALOG_FILE, MSI_FILE, PACKAGE_FILE };
-static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
+static uint32_t file_digest(Bytes fields, const uint8_t digest[32], enum FileKind kind) {
+    Bytes object, id, expected;
+    if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) ||
+        !(kind == PE_FILE ? IS_OID(id, image_oid) :
+          kind == MSI_FILE ? IS_OID(id, installer_oid) : IS_OID(id, cabinet_oid)) ||
+        !digest_info(&fields, &expected) || fields.n)
+        return AUTH_BAD_MESSAGE;
+    return memcmp(expected.p, digest, 32) ? AUTH_BAD_DIGEST : 0;
+}
+
+// The profile of Microsoft's own files, with its revocation lists.
+static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
                                enum FileKind kind) {
     Message msg = {0};
     if (!message(signature, &msg, kind == CATALOG_FILE ? CATALOG : INDIRECT_DATA))
@@ -661,14 +673,9 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
         if (!package_digests(msg.content, NULL))
             return AUTH_BAD_MESSAGE;
     } else {
-        Bytes fields = msg.content, object, id, expected;
-        if (!der(&fields, 0x30, &object, NULL) || !oid(&object, &id) ||
-            !(kind == PE_FILE ? IS_OID(id, image_oid) :
-              kind == MSI_FILE ? IS_OID(id, installer_oid) : IS_OID(id, cabinet_oid)) ||
-            !digest_info(&fields, &expected) || fields.n)
-            return AUTH_BAD_MESSAGE;
-        if (memcmp(expected.p, digest, 32))
-            return AUTH_BAD_DIGEST;
+        uint32_t status = file_digest(msg.content, digest, kind);
+        if (status)
+            return status;
     }
     if (!verify_signature(&msg))
         return AUTH_BAD_DIGEST;
@@ -728,6 +735,17 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
 }
 
 #include "authenticode_legacy.h"
+#include "authenticode_vendor.h"
+
+static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const AuthStore *store,
+                               enum FileKind kind) {
+    uint32_t status = microsoft_message(signature, digest, store, kind);
+    if (!status || !store || !store->legacy)
+        return status;
+    // A file of Microsoft keeps its own error, such as a missing list.
+    uint32_t vendor = vendor_message(signature, digest, store, kind);
+    return !vendor || status == (uint32_t)AUTH_BAD_MESSAGE ? vendor : status;
+}
 #include "authenticode_msi.h"
 
 enum { BUFFER = 65536, MAX_SIGNATURE = 1024 * 1024 };
