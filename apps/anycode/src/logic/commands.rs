@@ -188,12 +188,21 @@ pub fn create_dotnet_project_named(project_name: String, project_root: String) -
     true
 }
 
-/// A Python program or web service for the Linux environment.
-pub fn create_python_project_named(web: bool, project_name: String, project_root: String) -> bool {
+#[derive(Clone, Copy, PartialEq)]
+pub enum PythonKind {
+    Program,
+    Web,
+    /// Tools for assistants.
+    Tools,
+}
+
+/// A Python program or service for the Linux environment.
+pub fn create_python_project_named(kind: PythonKind, project_name: String, project_root: String) -> bool {
     let (name, root) = (project_name.trim(), project_root.trim());
-    let (files, folders, main): (_, &[&str], _) = match web {
-        true => (python::web_files(name), &["templates"], "app.py"),
-        false => (python::program_files(), &[], "main.py"),
+    let (files, folders, main): (_, &[&str], _) = match kind {
+        PythonKind::Web => (python::web_files(name), &["templates"], "app.py"),
+        PythonKind::Tools => (python::mcp_files(name), &[], "server.py"),
+        PythonKind::Program => (python::program_files(), &[], "main.py"),
     };
     if !new_linux_project(name, root) || !write_project(root, folders, &files) {
         return false;
@@ -639,6 +648,28 @@ pub fn packages_first(go_on: impl Fn() + 'static) -> bool {
     true
 }
 
+/// A server with tools waits for an assistant, so a window plays that part.
+fn try_tools() -> bool {
+    let s = app();
+    let Some(p) = s.current_project.as_ref().filter(|p| super::debugger::runs_python(p) && python::serves_tools(&p.root)) else {
+        return false;
+    };
+    let selected = s.task_mgr.selected_run().and_then(|task| task.program.as_deref());
+    if selected.is_some_and(|program| path::basename(program) != "server.py") {
+        return false;
+    }
+    if !super::workloads::ALL[super::workloads::PYTHON].installed() {
+        return false;
+    }
+    let Some(folder) = super::workspace::relative(&p.root, super::workspace::LINUX) else { return false };
+    if !super::linux_tool::home_ready() {
+        return false;
+    }
+    let command = format!("run --user /usr/bin/env -C {folder} {} -u server.py", python::interpreter(&p.root));
+    crate::ui::mcp_window::show(&p.name, command);
+    true
+}
+
 /// The environment of the project has changed.
 fn packages_installed(root: &str) {
     python::packages_installed(root);
@@ -658,6 +689,9 @@ pub fn run() {
         return;
     }
     if packages_first(run) {
+        return;
+    }
+    if try_tools() {
         return;
     }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {

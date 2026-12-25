@@ -33,6 +33,25 @@ pub fn web_files(title: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Files of a new server with tools for assistants.
+pub fn mcp_files(title: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("server.py", include_str!("../../templates/python/mcp/server.py").replace("@TITLE@", title)),
+        ("server_test.py", include_str!("../../templates/python/mcp/server_test.py").into()),
+        ("requirements.txt", "mcp>=2,<3\n".into()),
+        (".gitignore", IGNORED.into()),
+    ]
+}
+
+/// Whether the project is a server that talks MCP over its input and output.
+pub fn serves_tools(root: &str) -> bool {
+    path::exists(&path::join(root, "server.py")) && reader(root)("requirements.txt").is_some_and(|text| names_mcp(&text))
+}
+
+fn names_mcp(text: &str) -> bool {
+    text.lines().any(|line| line.trim().split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').next() == Some("mcp"))
+}
+
 const IGNORED: &str = "/.venv/\n__pycache__/\n/.anycode-workspace\n";
 
 /// Programs of the project, as native paths.
@@ -102,6 +121,12 @@ pub fn packages_installed(root: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servers_with_tools_are_recognised() {
+        assert!(names_mcp("# tools\nmcp[cli]>=2\n") && names_mcp("mcp"));
+        assert!(!names_mcp("mcp-types\nflask") && !names_mcp("# mcp"));
+    }
 
     fn choice(files: &[(&str, &str)]) -> Option<&'static str> {
         wanted(|name| files.iter().find(|f| f.0 == name).map(|f| String::from(f.1))).map(|w| w.0)
