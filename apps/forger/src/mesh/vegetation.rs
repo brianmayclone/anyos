@@ -25,7 +25,8 @@ pub(super) fn unit(seed: u32, shift: u32) -> f32 {
     ((seed >> shift) & 255) as f32 / 255.0
 }
 
-pub(super) struct Plants {
+pub(super) struct Plants<'a> {
+    ground: &'a super::ground::Ground,
     /// Highest block that keeps the rain off, per column with a margin of one.
     roofs: Vec<i32>,
     corner: [i32; 2],
@@ -33,8 +34,8 @@ pub(super) struct Plants {
     pub detail: Vec<f32>,
 }
 
-impl Plants {
-    pub fn new(world: &World, cx: i32, cz: i32) -> Self {
+impl<'a> Plants<'a> {
+    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground) -> Self {
         let corner = [cx * 16 - 1, cz * 16 - 1];
         let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && id != block::GLASS;
         let roofs = (0..18 * 18)
@@ -43,7 +44,7 @@ impl Plants {
                 (0..=world.top(x, z)).rev().find(|&y| shuts(world.get_block(x, y, z))).unwrap_or(0)
             })
             .collect();
-        Self { roofs, corner, trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs, corner, trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -65,7 +66,8 @@ impl Plants {
             block::WOOD_LOG => {
                 if let Some((base, top)) = tree_column(world, x, y, z) {
                     if face == 2 && y == base {
-                        trunk(&mut self.trees, x, base, z, top, world.get_block(x, base - 1, z));
+                        let ground = world.get_block(x, base - 1, z);
+                        trunk(&mut self.trees, x, base, z, top, (!self.ground.slopes([x, base - 1, z])).then_some(ground));
                     }
                     return None;
                 }
@@ -73,7 +75,7 @@ impl Plants {
             block::GRASS if face == 0 && world.get_block(x, y + 1, z) == block::AIR => {
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {
-                    meadow(&mut self.detail, x, y + 1, z, seed);
+                    meadow(&mut self.detail, self.ground, [x, y, z], seed);
                 }
             }
             _ => {}
@@ -199,7 +201,7 @@ pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, 
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
+fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<u8>) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -227,6 +229,12 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
         let b = [cx + dx * 1.35, top as f32 - 1.28, cz + dz * 1.35];
         limb(out, a, b, 0.19, 0.075);
     }
+    let Some(ground) = ground else {
+        // Roots reach down the slope.
+        let (foot, wide) = stem(base);
+        limb(out, [foot[0], foot[1] - 2.0, foot[2]], foot, wide * 1.25, wide);
+        return;
+    };
     // Close the ground previously hidden by the square log.
     let (u0, v0, u1, v1) = textures::block_uv(ground);
     for (a, b) in [(0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)] {
@@ -236,10 +244,10 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: u8) {
     }
 }
 
-fn meadow(out: &mut Vec<f32>, x: i32, y: i32, z: i32, seed: u32) {
+fn meadow(out: &mut Vec<f32>, ground: &super::ground::Ground, [x, y, z]: [i32; 3], seed: u32) {
     let cx = x as f32 + 0.24 + unit(seed, 0) * 0.52;
     let cz = z as f32 + 0.24 + unit(seed, 8) * 0.52;
-    let base = y as f32;
+    let base = ground.height(cx, y, cz);
     let tall = seed % 7 == 0;
     let height = (0.13 + unit(seed, 16) * 0.16) * if tall { 1.65 } else { 1.0 };
     let tile = if tall { block::LEAVES } else { block::GRASS };

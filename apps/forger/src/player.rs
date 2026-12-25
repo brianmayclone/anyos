@@ -1,4 +1,5 @@
 use crate::block;
+use crate::relief::{self, Tread};
 use crate::world::World;
 use libgl_client as gl;
 use libphysics_client as physics;
@@ -21,6 +22,8 @@ pub const JUMP_VEL: f32 = 8.5;
 pub const MOUSE_SENS: f32 = 0.006;
 pub const KEY_LOOK_SPEED: f32 = 2.8;
 pub const REACH: f32 = 5.0;
+/// Gravity of the physics library.
+const PULL: f32 = 32.0;
 
 pub struct Player {
     pub body_id: u32,
@@ -44,6 +47,8 @@ pub struct Player {
     pub look_speed: f32,
     /// Place of the feet on a craft, and its direction at that moment.
     pub seat: Option<([f32; 3], f32)>,
+    /// Stands on a slope, which the bodies of the library do not know.
+    footed: bool,
 }
 
 impl Player {
@@ -68,6 +73,7 @@ impl Player {
             look_down: false,
             look_speed: 1.0,
             seat: None,
+            footed: false,
         }
     }
 
@@ -92,6 +98,7 @@ impl Player {
             look_down: false,
             look_speed: 1.0,
             seat: None,
+            footed: false,
         }
     }
 
@@ -107,7 +114,11 @@ impl Player {
         (x, y + EYE_HEIGHT, z)
     }
 
-    pub fn update(&mut self, dt: f32, swimming: bool, climbing: bool) {
+    pub fn on_ground(&self) -> bool {
+        self.footed || physics::is_on_ground(self.body_id)
+    }
+
+    pub fn update(&mut self, world: &World, dt: f32, swimming: bool, climbing: bool) {
         let mut look_dx = 0.0f32;
         let mut look_dy = 0.0f32;
         if self.look_left {
@@ -174,8 +185,8 @@ impl Player {
             WALK_SPEED
         };
 
-        let vx = dx * speed;
-        let vz = dz * speed;
+        let mut vx = dx * speed;
+        let mut vz = dz * speed;
 
         let vy = if flying {
             let mut v = 0.0f32;
@@ -203,15 +214,40 @@ impl Player {
             } else {
                 0.0
             }
-        } else if self.jump && physics::is_on_ground(self.body_id) {
+        } else if self.jump && self.on_ground() {
             JUMP_VEL
         } else {
             let (_, cur_vy, _) = physics::get_velocity(self.body_id);
             cur_vy
         };
 
+        let mut vy = vy;
+        let (x, y, z) = self.position();
+        let at = [x, y, z];
+        let next = |vx: f32, vz: f32| [x + vx * dt, y + vy.min(0.0) * dt, z + vz * dt];
+        let mut way = relief::tread(world, at, next(vx, vz));
+        if way == Tread::Wall {
+            // Along the slope, if not up.
+            let along = [[vx, 0.0], [0.0, vz], [0.0, 0.0]].into_iter().find(|v| relief::tread(world, at, next(v[0], v[1])) != Tread::Wall);
+            [vx, vz] = along.unwrap_or([0.0; 2]);
+            way = relief::tread(world, at, next(vx, vz));
+        }
+        let stood = core::mem::replace(&mut self.footed, false);
+        if let Tread::Ground(ground) = way {
+            // Down a slope the feet stay on it.
+            let holds = stood && vy <= 0.0 && y - ground < 0.3 && !flying && !swimming && !climbing;
+            let lands = y + vy.min(0.0) * dt <= ground && vy <= 0.0 || y + vy * dt < ground;
+            if holds || lands {
+                self.footed = vy <= 0.0 && !flying;
+                // The library adds its own pull before it moves.
+                vy = (ground - y) / dt + if flying { 0.0 } else { PULL * dt };
+            }
+        }
         physics::set_velocity(self.body_id, vx, vy, vz);
         physics::step(dt);
+        if self.footed {
+            physics::set_velocity(self.body_id, vx, 0.0, vz);
+        }
     }
 
     pub fn clear_keys(&mut self) {

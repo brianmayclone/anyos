@@ -74,7 +74,7 @@ pub(super) fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool
 
 /// Walk towards a cell, along a way that is looked for now and then.
 pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f32, dt: f32) -> Wish {
-    let here = cell(add(c.pos, [0.0, 0.2, 0.0]));
+    let here = crate::relief::standing(world, c.pos);
     let moved = (0..3).any(|i| (c.mind.goal[i] - to[i]).abs() > 1);
     c.mind.stuck = if length(sub(c.pos, c.mind.last)) > 0.02 { 0.0 } else { c.mind.stuck + dt };
     c.mind.last = c.pos;
@@ -94,7 +94,9 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
             c.mind.way.pop();
             continue;
         }
-        return Wish { go: scale(gap, pace / far.max(0.01)), jump: next[1] as f32 > c.pos[1] + 0.5 && far < 1.3, look: None };
+        // Up a slope they walk.
+        let ledge = next[1] as f32 > c.pos[1] + 0.5 && far < 1.3 && crate::relief::Slope::of(world, next[0], next[2]).is_none();
+        return Wish { go: scale(gap, pace / far.max(0.01)), jump: ledge, look: None };
     }
     Wish::default()
 }

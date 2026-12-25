@@ -159,7 +159,7 @@ fn simulate(s: &mut crate::state::GameState) {
     // Whoever gives the gear away does not wear it any more.
     s.vitals.breath.worn &= s.inventory.count(block::GEAR) > 0;
     s.player.fins = s.vitals.breath.worn;
-    s.player.update(STEP, wet, climbs);
+    s.player.update(&s.sim.world, STEP, wet, climbs);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
         .sim
@@ -168,7 +168,7 @@ fn simulate(s: &mut crate::state::GameState) {
         == block::WATER;
     if s.vitals.step(
         y - player::EYE_HEIGHT,
-        rides || libphysics_client::is_on_ground(s.player.body_id),
+        rides || s.player.on_ground(),
         wet || climbs,
         submerged,
     ) {

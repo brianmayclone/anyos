@@ -109,7 +109,7 @@ pub struct GameState {
 pub static mut STATE: Option<GameState> = None;
 
 pub extern "C" fn world_query(x: i32, y: i32, z: i32) -> bool {
-    unsafe { STATE.as_ref().map_or(false, |s| s.sim.world.is_solid(x, y, z)) }
+    unsafe { STATE.as_ref().map_or(false, |s| crate::relief::blocks(&s.sim.world, x, y, z)) }
 }
 
 pub fn apply_settings(s: &mut GameState) {

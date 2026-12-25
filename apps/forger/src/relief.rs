@@ -1,0 +1,216 @@
+//! The shape of the ground. Grown land has slopes instead of steps: where
+//! four columns meet, their heights run together. Whatever people dug or
+//! built keeps its edges. Picture, players and animals share these heights.
+
+use crate::block;
+use crate::math::*;
+use crate::world::World;
+
+/// Columns further apart than this are a cliff.
+const CLIFF: i32 = 40;
+/// What feet climb in one step, and how steep ground may be to walk up.
+const STEP: f32 = 0.62;
+const STEEP: f32 = 1.75;
+
+/// Ground that rounds off in wind and rain.
+fn grown(id: u8) -> bool {
+    matches!(
+        id,
+        block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE
+    )
+}
+
+/// The highest cell of grown ground in a column that nobody has touched yet,
+/// or zero below buildings.
+pub fn surface(cells: impl Iterator<Item = (usize, u8)>) -> u8 {
+    let bare = |id: u8| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS) || block::is_leaves(id) || block::is_plant(id);
+    cells.into_iter().find(|(_, id)| !bare(*id)).filter(|(_, id)| grown(*id)).map_or(0, |(y, _)| y as u8)
+}
+
+/// What a column gives to the corners around it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Column {
+    /// Dug, built, or not there yet.
+    Cut,
+    /// Open ground, and its highest cell.
+    Open(i32),
+    /// The same under water.
+    Wet(i32),
+    /// Something stands on it, so it stays level.
+    Held(i32),
+    /// A tree grows there, its roots reach down any slope.
+    Rooted(i32),
+}
+
+impl Column {
+    pub fn of(world: &World, x: i32, z: i32) -> Self {
+        let y = world.natural(x, z);
+        if y == 0 || !grown(world.get_block(x, y, z)) {
+            return Self::Cut;
+        }
+        match world.get_block(x, y + 1, z) {
+            block::AIR => Self::Open(y),
+            block::WATER => Self::Wet(y),
+            block::WOOD_LOG => Self::Rooted(y),
+            block::CACTUS => Self::Held(y),
+            id if block::is_slim(id) || block::is_leaves(id) => Self::Held(y),
+            _ => Self::Cut,
+        }
+    }
+
+    pub fn cell(self) -> Option<i32> {
+        match self {
+            Self::Cut => None,
+            Self::Open(y) | Self::Wet(y) | Self::Held(y) | Self::Rooted(y) => Some(y),
+        }
+    }
+}
+
+/// Height of the point between four columns, `None` if each keeps its own.
+/// `water` is the level of the water, asked for at a shore.
+pub fn corner(around: [Column; 4], water: impl FnOnce() -> f32) -> Option<f32> {
+    let (mut low, mut high, mut sum) = (i32::MAX, i32::MIN, 0);
+    for c in around {
+        let y = c.cell()?;
+        (low, high, sum) = (low.min(y), high.max(y), sum + y);
+    }
+    if high - low > CLIFF {
+        return None;
+    }
+    let mut held = around.iter().filter_map(|c| if let Column::Held(y) = c { Some(*y) } else { None });
+    if let Some(y) = held.next() {
+        return held.all(|other| other == y).then_some(y as f32 + 1.0);
+    }
+    let wet = around.iter().filter(|c| matches!(c, Column::Wet(_))).count();
+    if wet > 0 && wet < 4 {
+        // The land meets the water in one line.
+        return Some(water() + 0.02);
+    }
+    Some(sum as f32 * 0.25 + 1.0)
+}
+
+/// Top of the water in a column.
+fn level(world: &World, x: i32, y: i32, z: i32) -> f32 {
+    (y + 1..y + 40).find(|&y| world.get_block(x, y, z) != block::WATER).unwrap_or(y + 1) as f32
+}
+
+/// The upper end of one column.
+#[derive(Clone, Copy, Debug)]
+pub struct Slope {
+    /// Highest cell.
+    pub cell: i32,
+    /// Heights at x + 2 z, and whether the neighbours have the same there.
+    pub corners: [f32; 4],
+    pub shared: [bool; 4],
+}
+
+impl Slope {
+    /// `None` for ground that is an ordinary block.
+    pub fn new(cell: i32, corners: [Option<f32>; 4]) -> Option<Self> {
+        let own = cell as f32 + 1.0;
+        corners.iter().any(|c| c.is_some_and(|h| (h - own).abs() > 0.001)).then(|| Self { cell, corners: corners.map(|c| c.unwrap_or(own)), shared: corners.map(|c| c.is_some()) })
+    }
+
+    pub fn of(world: &World, x: i32, z: i32) -> Option<Self> {
+        let own = Column::of(world, x, z).cell()?;
+        let mut columns = [Column::Cut; 9];
+        for (i, c) in columns.iter_mut().enumerate() {
+            *c = Column::of(world, x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
+        }
+        Self::new(own, core::array::from_fn(|i| {
+            let first = i % 2 + i / 2 * 3;
+            meet(world, [0, 1, 3, 4].map(|k| columns[first + k]), [x + i as i32 % 2, z + i as i32 / 2])
+        }))
+    }
+
+    /// Whether the quad is split from the first to the last corner.
+    pub fn split(&self) -> bool {
+        (self.corners[0] - self.corners[3]).abs() <= (self.corners[1] - self.corners[2]).abs()
+    }
+
+    /// Height at a place inside of the column, from 0 to 1.
+    pub fn at(&self, u: f32, v: f32) -> f32 {
+        let [a, b, c, d] = self.corners;
+        if self.split() {
+            if u >= v { a + (b - a) * u + (d - b) * v } else { a + (d - c) * u + (c - a) * v }
+        } else if u + v <= 1.0 {
+            a + (b - a) * u + (c - a) * v
+        } else {
+            d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v)
+        }
+    }
+
+    pub fn lowest(&self) -> f32 {
+        self.corners.into_iter().fold(f32::MAX, f32::min)
+    }
+}
+
+/// The corner at the low end of cell `x`, `z`, between the four columns there.
+pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
+    corner(columns, || {
+        let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;
+        level(world, x - 1 + i % 2, columns[i as usize].cell().unwrap_or(0), z - 1 + i / 2)
+    })
+}
+
+/// Height of sloping ground at a place, `None` where blocks are blocks.
+pub fn height(world: &World, x: f32, z: f32) -> Option<f32> {
+    let [cx, _, cz] = cell([x, 0.0, z]);
+    Slope::of(world, cx, cz).map(|s| s.at(x - cx as f32, z - cz as f32))
+}
+
+/// Whether a cell is in the way as a whole block. Cells a slope cuts through
+/// are not, `tread` takes care of them.
+pub fn blocks(world: &World, x: i32, y: i32, z: i32) -> bool {
+    if !world.is_solid(x, y, z) {
+        return false;
+    }
+    // Most cells are far away from the surface.
+    let top = world.natural(x, z);
+    if y > top || y + CLIFF < top {
+        return true;
+    }
+    Slope::of(world, x, z).is_none_or(|s| y as f32 + 1.0 <= s.lowest() + 0.001)
+}
+
+/// What feet meet at a place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tread {
+    /// Nothing but what `blocks` tells.
+    Free,
+    /// Ground at this height.
+    Ground(f32),
+    /// Too steep to get up there.
+    Wall,
+}
+
+/// How far a place lies below sloping ground, negative above it. `None`
+/// where there is no slope, and in caves below it.
+pub fn depth(world: &World, p: V3) -> Option<f32> {
+    let [x, y, z] = cell(p);
+    let slope = Slope::of(world, x, z)?;
+    let deep = slope.at(p[0] - x as f32, p[2] - z as f32) - p[1];
+    // Above its uppermost block, or inside of that rock.
+    (deep < 1.0 || y > slope.cell || world.is_solid(x, y, z)).then_some(deep)
+}
+
+/// Feet go from one place to another.
+pub fn tread(world: &World, from: V3, to: V3) -> Tread {
+    let Some(up) = depth(world, to) else { return Tread::Free };
+    let ground = to[1] + up;
+    let way = sqrt((to[0] - from[0]) * (to[0] - from[0]) + (to[2] - from[2]) * (to[2] - from[2]));
+    let steep = way > 0.0001 && height(world, from[0], from[2]).is_some_and(|before| before - from[1] > -0.05 && ground - before > way * STEEP);
+    if up > STEP || up > 0.0 && steep {
+        return Tread::Wall;
+    }
+    Tread::Ground(ground)
+}
+
+/// The cell somebody stands in, on a slope the one above its block.
+pub fn standing(world: &World, pos: V3) -> [i32; 3] {
+    let [x, y, z] = cell(add(pos, [0.0, 0.2, 0.0]));
+    match Slope::of(world, x, z) {
+        Some(s) if (s.at(pos[0] - x as f32, pos[2] - z as f32) - pos[1]).abs() < 0.8 => [x, s.cell + 1, z],
+        _ => [x, y, z],
+    }
+}

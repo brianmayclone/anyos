@@ -337,6 +337,12 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Games over the network: one hosts, others join
 - Worlds are saved with everything that stands and moves in them
 
+Grown ground has slopes, not steps: hills, dunes and shores are smooth, rock
+shows where it is too steep for soil or snow, and people, animals and falling
+blocks rest on the slope. What somebody digs or builds keeps the edges of
+blocks. The heights come from `apps/forger/src/relief.rs` alone, which the
+picture, the feet and the physics all ask.
+
 The checks and their results are in `tests/graphics/forger.md`.
 
 ---

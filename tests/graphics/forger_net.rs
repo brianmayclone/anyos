@@ -40,6 +40,8 @@ mod survival;
 mod weather;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

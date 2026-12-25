@@ -237,7 +237,7 @@ impl Server {
                 let inside = |p: V3| {
                     [0.4, 1.4].iter().any(|h| {
                         let [x, y, z] = cell(add(p, [0.0, *h, 0.0]));
-                        sim.world.is_solid(x, y, z)
+                        crate::relief::blocks(&sim.world, x, y, z)
                     })
                 };
                 // Who got buried may dig and walk out.

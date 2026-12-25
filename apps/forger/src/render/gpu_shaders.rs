@@ -128,6 +128,20 @@ void main() {
         uv = vec2(-vTexCoord.x, vTexCoord.y) * 8.0;
         uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * 0.125;
         right = vec3(n.z, 0.0, -n.x);
+        if (vSurface.y > 0.01 && vSurface.y < 0.06) {
+            // Sloping land takes the tile from above, or from the side where it is steep.
+            side = n.y > 0.5 ? vec3(0.0, 1.0, 0.0) : side.x > side.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+            flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
+            face = floor(vec2(-vTexCoord.x, vTexCoord.y) * 8.0);
+            // Soil and snow slip off where it is too steep, below lies rock.
+            float bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
+            face = bare > 0.0 ? (face.x > 6.5 && face.y < 0.5 ? vec2(7.0, 3.0) : vec2(1.0, 0.0)) : face;
+            // Large stones, small ones show their pattern.
+            flat *= face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 0.29 : 1.0;
+            uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
+            right = vec3(1.0 - side.x, 0.0, side.x);
+            down = vec3(0.0, side.y - 1.0, side.y);
+        }
     }
     vec4 tex = texture2D(uTexture, uv);
     vec4 material = texture2D(uNormalMap, uv);

@@ -372,3 +372,14 @@ draw it on graphics cards:
 
 `shader_execution` checks that `dot`, `length` and `normalize` of two components never
 read the rest of a register. One undefined component had made whole pictures black.
+
+## Sloping land
+
+`forger_relief` checks the heights: neighbours meet without a gap, dug or
+built columns keep their edges, feet go up and down a slope but not through a
+wall, and animals stand on it. In anyOS over VirGL (800x600, a busy computer)
+the tour of the open world ran at 46 to 62 frames a second. Walking, digging
+and placing blocks on a slope by keyboard and mouse were checked there too.
+Without a 3D card (400x300) the same tour ran at 17 to 41 frames, below the
+goal of 30 at two of five places. The first click only takes the mouse, so a
+test by hand starts with `click`; `hold MS` keeps the button down to dig.

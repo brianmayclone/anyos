@@ -22,6 +22,8 @@ mod noise;
 mod plants;
 #[path = "../../apps/forger/src/physics.rs"]
 mod physics;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

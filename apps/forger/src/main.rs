@@ -35,6 +35,7 @@ mod math;
 mod mesh;
 mod noise;
 mod physics;
+mod relief;
 mod plants;
 mod paint;
 mod player;

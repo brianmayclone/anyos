@@ -8,6 +8,8 @@ pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
 const CHUNK_SIZE: usize = CHUNK_X * CHUNK_Y * CHUNK_Z;
 pub(crate) const SEA_LEVEL: i32 = 64;
+/// Everything beside a column or a chunk.
+const AROUND: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 
 pub fn terrain_height(wx: i32, wz: i32, seed: u32) -> i32 {
     let seed_fx = seed_offset(seed ^ 0xA511_E9B3, 4096.0);
@@ -80,6 +82,8 @@ pub struct Chunk {
     blocks: alloc::boxed::Box<[u8]>,
     pub dirty: bool,
     pub max_y: usize,
+    /// Highest cell of grown ground per column, as the land was made.
+    natural: [u8; 256],
 }
 
 impl Chunk {
@@ -88,6 +92,14 @@ impl Chunk {
             blocks: alloc::vec![block::AIR; CHUNK_SIZE].into_boxed_slice(),
             dirty: true,
             max_y: 0,
+            natural: [0; 256],
+        }
+    }
+
+    /// Remember the ground before anybody changes it.
+    fn survey(&mut self) {
+        for i in 0..256 {
+            self.natural[i] = crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
         }
     }
 
@@ -173,6 +185,12 @@ impl World {
             Some(chunk) => chunk.get(local_coord(x), y as usize, local_coord(z)),
             None => block::AIR,
         }
+    }
+
+    /// Highest cell of grown ground in a column, as the land was made. Zero
+    /// below buildings and outside of the chunks.
+    pub fn natural(&self, x: i32, z: i32) -> i32 {
+        self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| c.natural[local_coord(z) * 16 + local_coord(x)] as i32)
     }
 
     /// Highest cell of a column that is not empty, zero outside the chunks.
@@ -313,29 +331,14 @@ impl World {
     }
 
     fn mark_neighbor_chunks_dirty(&mut self, x: i32, z: i32) {
-        let lx = local_coord(x);
-        let lz = local_coord(z);
-        let cx = chunk_coord(x);
-        let cz = chunk_coord(z);
-
-        if lx == 0 {
-            if let Some(chunk) = self.chunks.get_mut(&(cx - 1, cz)) {
-                chunk.dirty = true;
-            }
-        }
-        if lx == CHUNK_X - 1 {
-            if let Some(chunk) = self.chunks.get_mut(&(cx + 1, cz)) {
-                chunk.dirty = true;
-            }
-        }
-        if lz == 0 {
-            if let Some(chunk) = self.chunks.get_mut(&(cx, cz - 1)) {
-                chunk.dirty = true;
-            }
-        }
-        if lz == CHUNK_Z - 1 {
-            if let Some(chunk) = self.chunks.get_mut(&(cx, cz + 1)) {
-                chunk.dirty = true;
+        // Corners of the ground reach across the corners of chunks too.
+        let own = (chunk_coord(x), chunk_coord(z));
+        for (dx, dz) in AROUND {
+            let key = (chunk_coord(x + dx), chunk_coord(z + dz));
+            if key != own {
+                if let Some(chunk) = self.chunks.get_mut(&key) {
+                    chunk.dirty = true;
+                }
             }
         }
     }
@@ -388,6 +391,9 @@ impl World {
             self.dirty_borders(cx, cz);
         } else {
             self.first_land(cx, cz, chunk);
+        }
+        if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
+            chunk.survey();
         }
         self.apply_changes(cx, cz);
     }
@@ -591,7 +597,7 @@ impl World {
     }
 
     fn dirty_borders(&mut self, cx: i32, cz: i32) {
-        for key in [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)] {
+        for key in AROUND.map(|(x, z)| (cx + x, cz + z)) {
             if let Some(chunk) = self.chunks.get_mut(&key) {
                 chunk.dirty = true;
             }
@@ -651,9 +657,9 @@ impl World {
         }
     }
 
-    /// All four neighbours are there, so the borders of a mesh are final.
+    /// All neighbours are there, so the borders of a mesh are final.
     pub fn enclosed(&self, cx: i32, cz: i32) -> bool {
-        [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)].iter().all(|key| self.chunks.contains_key(key))
+        AROUND.iter().all(|(x, z)| self.chunks.contains_key(&(cx + x, cz + z)))
     }
 
     /// Load the land where players begin.

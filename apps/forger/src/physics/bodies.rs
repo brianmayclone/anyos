@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use super::flow::Flow;
 use super::structure::Group;
 use super::{structure, Cell};
+use crate::relief;
 use crate::block;
 use crate::math::*;
 use crate::world::World;
@@ -408,8 +409,8 @@ impl Cube {
         let low = cell(sub(pos, [r; 3]));
         let high = cell(add(pos, [r; 3]));
         (low[1]..=high[1]).any(|y| {
-            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| world.is_solid(x, y, z)))
-        })
+            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z)))
+        }) || relief::depth(world, sub(pos, [0.0, r, 0.0])).is_some_and(|deep| deep > 0.0)
     }
 
     /// Move on by a step. Returns the speed of a hit.

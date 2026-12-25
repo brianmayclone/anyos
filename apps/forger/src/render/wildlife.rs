@@ -185,7 +185,7 @@ impl Tracks {
             let side = if count % 2 == 0 { wide } else { -wide };
             let at = add(c.pos, turn.apply([side, 0.0, 0.0]));
             let Some(id) = soft(world, at) else { continue };
-            let level = cell(add(at, [0.0, -0.1, 0.0]))[1] as f32 + 1.0;
+            let level = crate::relief::height(world, at[0], at[2]).unwrap_or(cell(add(at, [0.0, -0.1, 0.0]))[1] as f32 + 1.0);
             if (at[1] - level).abs() > 0.1 {
                 continue;
             }

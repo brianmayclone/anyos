@@ -237,7 +237,7 @@ fn walk(a: &mut Sound, s: &GameState, foot: V3, dt: f32) {
         a.near(sounds::SPLASH, (0.35 - a.fell * 0.08).clamp(0.3, 1.0));
     }
     a.swims = swims;
-    let grounded = libphysics_client::is_on_ground(s.player.body_id);
+    let grounded = s.player.on_ground();
     let level = length([moved[0], 0.0, moved[2]]);
     if s.player.seat.is_some() {
         // Sits on a craft, which makes its own noise.

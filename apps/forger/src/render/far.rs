@@ -201,8 +201,11 @@ fn tile(map: &Map, world: &World, x0: i32, z0: i32) -> Vec<f32> {
                     p.height - if p.kind == 0.5 { land::CROWNS } else { 0.0 }
                 };
                 let slope = [level(i - 1, j) - level(i + 1, j), 2.0 * STEP as f32, level(i, j - 1) - level(i, j + 1)];
-                // A little lower than the blocks, which lie on top.
-                out.extend([(x0 + i * STEP) as f32, p.height - 0.6, (z0 + j * STEP) as f32]);
+                // A little lower than the blocks, which lie on top. Steep land
+                // is hollow between two points, there it has to be more.
+                let grade = (slope[0].abs() + slope[2].abs()) / slope[1];
+                let below = if world.land > 0 && p.kind < 0.75 { 0.6 + (grade * 3.0).min(9.0) } else { 0.6 };
+                out.extend([(x0 + i * STEP) as f32, p.height - below, (z0 + j * STEP) as f32]);
                 out.extend(normalize(slope));
                 out.extend(p.tint);
                 out.push(p.kind);

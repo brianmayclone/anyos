@@ -13,6 +13,8 @@ mod noise;
 mod physics;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
@@ -158,7 +160,7 @@ fn herds_stay_small_dry_and_out_of_blocks() {
     assert!((4..=14).contains(&life.creatures.len()));
     for c in &life.creatures {
         let [x, y, z] = math::cell(math::add(c.pos, [0.0, 0.3, 0.0]));
-        assert!(!w.is_solid(x, y, z), "{:?} stuck", c.species);
+        assert!(!relief::blocks(&w, x, y, z), "{:?} stuck", c.species);
     }
     run(&mut w, &mut life, who, true, 30.0);
     let husks = life.creatures.iter().filter(|c| c.species == Species::Husk).count();

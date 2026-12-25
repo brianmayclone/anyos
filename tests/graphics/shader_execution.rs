@@ -17,7 +17,7 @@ mod gl_math;
 mod forger_math;
 /// libgl and Forger both call theirs `math`.
 pub mod math {
-    pub use crate::forger_math::sin_cos;
+    pub use crate::forger_math::{add, cell, sin_cos, V3};
     pub use crate::gl_math::*;
 }
 #[path = "../../libs/libgl/src/compiler/parser.rs"]
@@ -396,6 +396,8 @@ mod surface;
 mod textures;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 

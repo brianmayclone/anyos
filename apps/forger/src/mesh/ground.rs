@@ -1,0 +1,133 @@
+//! Sloping ground, see `relief`.
+
+use super::{block, push_vertex, textures, MaskCell, Vec, World, FACE_DIRS, FACE_LIGHT, FACE_NORMALS};
+use crate::math::normalize;
+use crate::relief::{meet, Column, Slope};
+
+/// Tells the shader to lay the tile over the land, not over the face.
+const MARK: f32 = 0.03;
+/// Columns of a chunk with a margin of one on every side.
+const WIDE: usize = 18;
+
+pub(super) struct Ground {
+    from: [i32; 2],
+    columns: Vec<Column>,
+    /// Points between the columns, 17 in a row.
+    corners: Vec<(Option<f32>, [f32; 3])>,
+    slopes: Vec<Option<Slope>>,
+}
+
+impl Ground {
+    pub fn new(world: &World, cx: i32, cz: i32) -> Self {
+        let from = [cx * 16, cz * 16];
+        let columns: Vec<Column> = (0..WIDE * WIDE).map(|i| Column::of(world, from[0] + (i % WIDE) as i32 - 1, from[1] + (i / WIDE) as i32 - 1)).collect();
+        let corners: Vec<_> = (0..17 * 17)
+            .map(|i| {
+                let (x, z) = (i % 17, i / 17);
+                let four = [0, 1, WIDE, WIDE + 1].map(|k| columns[z * WIDE + x + k]);
+                let height = meet(world, four, [from[0] + x as i32, from[1] + z as i32]);
+                let normal = match (height, four.map(|c| c.cell().unwrap_or(0) as f32)) {
+                    (Some(_), [a, b, c, d]) => normalize([(a + c - b - d) * 0.5, 1.0, (a + b - c - d) * 0.5]),
+                    _ => [0.0, 1.0, 0.0],
+                };
+                (height, normal)
+            })
+            .collect();
+        let slopes = (0..256)
+            .map(|i| {
+                let (x, z) = (i % 16, i / 16);
+                let own = columns[(z + 1) * WIDE + x + 1].cell()?;
+                Slope::new(own, [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0))
+            })
+            .collect();
+        Self { from, columns, corners, slopes }
+    }
+
+    /// The ground below trunks, whose foot does not cover it.
+    pub fn below_trees(&self, world: &World, out: &mut Vec<f32>) {
+        for (i, slope) in self.slopes.iter().enumerate() {
+            let Some(slope) = slope else { continue };
+            let (x, z) = (self.from[0] + i as i32 % 16, self.from[1] + i as i32 / 16);
+            if world.get_block(x, slope.cell + 1, z) == block::WOOD_LOG {
+                let id = world.get_block(x, slope.cell, z);
+                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: 0, shore: 0, roofed: false };
+                self.top(out, x, z, slope, cell);
+            }
+        }
+    }
+
+    /// Whether a column slopes at this cell.
+    pub fn slopes(&self, [x, y, z]: [i32; 3]) -> bool {
+        self.slope(x, z).is_some_and(|s| s.cell == y)
+    }
+
+    fn slope(&self, x: i32, z: i32) -> Option<&Slope> {
+        self.slopes[((z - self.from[1]) * 16 + x - self.from[0]) as usize].as_ref()
+    }
+
+    /// Height of the ground above a cell.
+    pub fn height(&self, x: f32, y: i32, z: f32) -> f32 {
+        let (cx, cz) = (crate::math::floor(x), crate::math::floor(z));
+        self.slope(cx, cz).filter(|s| s.cell == y).map_or(y as f32 + 1.0, |s| s.at(x - cx as f32, z - cz as f32))
+    }
+
+    /// Take over a face if it belongs to a slope.
+    pub fn take(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], cell: MaskCell) -> bool {
+        let Some(slope) = self.slope(x, z) else { return false };
+        match cell.face {
+            0 if y == slope.cell => self.top(out, x, z, slope, cell),
+            // The floor of a cave that would look out of the slope.
+            0 | 1 if y < slope.cell && y as f32 >= slope.lowest() => {}
+            2.. if y <= slope.cell => return self.side(out, [x, y, z], slope, cell),
+            _ => return false,
+        }
+        true
+    }
+
+    fn top(&self, out: &mut Vec<f32>, x: i32, z: i32, slope: &Slope, cell: MaskCell) {
+        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
+        let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
+        let light = FACE_LIGHT[0] * if cell.roofed { 0.5 } else { 1.0 };
+        let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
+        for k in order {
+            let (dx, dz) = (k % 2, k / 2);
+            let at = [(x + dx as i32) as f32, slope.corners[k], (z + dz as i32) as f32];
+            // Negative values carry their own place on the tile.
+            let uv = (-[u0, u1][dx], [v0, v1][dz]);
+            push_vertex(out, at, uv, light, self.corners[first + dx + dz * 17].1, MARK);
+        }
+    }
+
+    /// Sides end where the slope begins.
+    fn side(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) -> bool {
+        let (dx, _, dz) = FACE_DIRS[cell.face];
+        let beside = (z + dz - self.from[1] + 1) as usize * WIDE + (x + dx - self.from[0] + 1) as usize;
+        let cave = self.columns[beside].cell().is_some_and(|other| y <= other);
+        // Ends of the edge, from left to right as seen from outside.
+        let (left, right) = match cell.face {
+            2 => (3, 1),
+            3 => (0, 2),
+            4 => (2, 3),
+            _ => (1, 0),
+        };
+        if cave && y as f32 + 1.0 <= slope.corners[left].min(slope.corners[right]) {
+            return false;
+        }
+        if !cave && slope.shared[left] && slope.shared[right] {
+            return true;
+        }
+        let (low, light) = (y as f32, FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 });
+        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
+        let point = |k: usize, up: bool| {
+            // The uppermost cell has its whole slope, others are cut off by it.
+            let high = if y == slope.cell && !cave { slope.corners[k] } else { slope.corners[k].min(low + 1.0) };
+            let tall = if up { high } else { low.min(high) };
+            ([(x + k as i32 % 2) as f32, tall, (z + k as i32 / 2) as f32], (tall - low).clamp(0.0, 1.0))
+        };
+        for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
+            let (at, tall) = point(k, up);
+            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, FACE_NORMALS[cell.face], MARK);
+        }
+        true
+    }
+}

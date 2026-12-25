@@ -16,6 +16,7 @@ pub mod wild;
 
 use alloc::vec::Vec;
 
+use crate::relief::{self, Tread};
 use crate::block;
 use crate::math::*;
 use crate::physics::Cell;
@@ -466,7 +467,7 @@ impl Creature {
         let below = pos[1] - low[1] as f32;
         let barrier = below < 0.45 && (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| block::is_barrier(world.get_block(x, low[1] - 1, z))));
         !barrier && !(low[1]..=high[1]).any(|y| {
-            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| world.is_solid(x, y, z)))
+            (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z)))
         })
     }
 
@@ -506,12 +507,25 @@ impl Creature {
             self.vel[1] = JUMP;
         }
         let before = self.pos;
-        self.grounded = false;
+        let stood = core::mem::replace(&mut self.grounded, false);
         let mut bumped = false;
         for axis in [1, 0, 2] {
             let mut next = self.pos;
             next[axis] += self.vel[axis] * dt;
             if self.fits(world, next) || !self.fits(world, self.pos) {
+                match relief::tread(world, self.pos, next) {
+                    // Too steep, unless they sit in it already.
+                    Tread::Wall if axis != 1 => {
+                        self.vel[axis] = 0.0;
+                        continue;
+                    }
+                    Tread::Ground(ground) if next[1] < ground || stood && self.vel[1] <= 0.0 && next[1] - ground < 0.3 => {
+                        next[1] = ground;
+                        self.vel[1] = self.vel[1].max(0.0);
+                        self.grounded = true;
+                    }
+                    _ => {}
+                }
                 self.pos = next;
                 continue;
             }

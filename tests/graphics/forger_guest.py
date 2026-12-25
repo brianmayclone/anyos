@@ -51,7 +51,7 @@ def main():
     cli.add_argument("--options", default="--showcase --fps-log", help="arguments of Forger")
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
                      help="press keys, comma separated with an optional time in ms, then take a picture; "
-                          "click and rclick are the buttons of the mouse, click:X:Y elsewhere")
+                          "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
     if args.software and args.host_gpu:
@@ -96,6 +96,13 @@ def main():
             def press():
                 for name, keys in args.keys:
                     for key in keys.split(","):
+                        if key.startswith("hold"):
+                            # hold MS keeps the left button down, to dig.
+                            with pointer(guest, qmp) as mouse:
+                                mouse((450, 380), "left-down")
+                                time.sleep(int(key.split()[1]) / 1000)
+                                mouse((450, 380), "left-up")
+                            continue
                         if key.startswith(("click", "rclick")):
                             button = "right" if key[0] == "r" else "left"
                             at = [int(n) for n in key.split(":")[1:]] or (450, 380)

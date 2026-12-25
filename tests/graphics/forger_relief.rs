@@ -1,0 +1,141 @@
+//! The slopes of grown ground: heights without gaps, and feet on them.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
+#[path = "../../apps/forger/src/life.rs"]
+mod life;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use life::{Life, Person, Species};
+use math::*;
+use relief::{Column, Slope, Tread};
+use world::World;
+
+fn wild() -> World {
+    let mut w = World::with_land(42, 2);
+    let (x, z) = w.start;
+    w.ensure_chunks_around(x, z, 5);
+    w
+}
+
+/// Cells of the loaded land, a few hundred.
+fn columns(w: &World) -> Vec<[i32; 2]> {
+    let (x, z) = w.start;
+    (-60..60).flat_map(|i| (-60..60).map(move |k| [x + i, z + k])).collect()
+}
+
+#[test]
+fn neighbours_meet_without_a_gap() {
+    let w = wild();
+    let mut met = 0;
+    for [x, z] in columns(&w) {
+        let (Some(a), Some(b)) = (Slope::of(&w, x, z), Slope::of(&w, x + 1, z)) else { continue };
+        for (mine, other) in [(1, 0), (3, 2)] {
+            assert_eq!(a.shared[mine], b.shared[other]);
+            if a.shared[mine] {
+                assert_eq!(a.corners[mine], b.corners[other], "at {x},{z}");
+                met += 1;
+            }
+        }
+    }
+    assert!(met > 1000, "{met}");
+}
+
+#[test]
+fn corners_follow_the_columns() {
+    let open = Column::Open;
+    assert_eq!(relief::corner([open(9), open(9), open(10), open(10)], || 0.0), Some(10.5));
+    assert_eq!(relief::corner([open(9), open(9), Column::Held(10), open(8)], || 0.0), Some(11.0));
+    assert_eq!(relief::corner([open(9), Column::Held(9), Column::Held(10), open(8)], || 0.0), None);
+    assert_eq!(relief::corner([open(9), open(9), Column::Cut, open(9)], || 0.0), None);
+    assert_eq!(relief::corner([open(9), open(90), open(9), open(9)], || 0.0), None);
+    // At a shore the land ends where the water does.
+    let shore = relief::corner([open(64), Column::Wet(63), Column::Wet(61), open(65)], || 65.0).unwrap();
+    assert!((shore - 65.0).abs() < 0.05);
+}
+
+#[test]
+fn what_somebody_digs_or_builds_has_edges() {
+    let mut w = wild();
+    let [x, z] = columns(&w).into_iter().find(|&[x, z]| Slope::of(&w, x, z).is_some_and(|s| s.shared == [true; 4])).unwrap();
+    let y = Slope::of(&w, x, z).unwrap().cell;
+    w.set_block(x, y, z, block::AIR);
+    assert!(Slope::of(&w, x, z).is_none());
+    assert_eq!(Column::of(&w, x, z), Column::Cut);
+    if let Some(beside) = Slope::of(&w, x + 1, z) {
+        assert!(!beside.shared[0] && !beside.shared[2]);
+        assert_eq!(beside.corners[0], beside.cell as f32 + 1.0);
+    }
+    // Filled again, it is grown ground again. A block on top holds it.
+    w.set_block(x, y, z, block::DIRT);
+    assert!(Slope::of(&w, x, z).is_some());
+    w.set_block(x, y + 1, z, block::BRICK);
+    assert_eq!(Column::of(&w, x, z), Column::Cut);
+}
+
+#[test]
+fn feet_go_up_and_down_but_not_through() {
+    let w = wild();
+    let (mut walked, mut walls) = (0, 0);
+    for [x, z] in columns(&w).into_iter().step_by(7) {
+        let mut at = [x as f32 + 0.5, 0.0, z as f32 + 0.5];
+        let Some(y) = relief::height(&w, at[0], at[2]) else { continue };
+        at[1] = y;
+        for _ in 0..60 {
+            let next = add(at, [0.07, 0.0, 0.02]);
+            match relief::tread(&w, at, next) {
+                Tread::Ground(ground) => {
+                    assert!(ground - at[1] < 0.63);
+                    at = [next[0], ground, next[2]];
+                    walked += 1;
+                }
+                Tread::Wall => {
+                    walls += 1;
+                    break;
+                }
+                Tread::Free => break,
+            }
+            assert!(relief::depth(&w, at).is_none_or(|deep| deep < 0.01));
+            // At the knees are only things that stand on the ground, like trees.
+            let [x, y, z] = cell(add(at, [0.0, 0.5, 0.0]));
+            if relief::blocks(&w, x, y, z) {
+                assert!(y > w.natural(x, z), "stuck at {at:?}");
+                break;
+            }
+        }
+    }
+    assert!(walked > 5000, "{walked} steps, {walls} walls");
+}
+
+#[test]
+fn animals_stand_on_the_slope() {
+    let w = wild();
+    let mut life = Life::new(3);
+    let mut put = 0;
+    for [x, z] in columns(&w).into_iter().step_by(29).filter(|c| (c[0] - w.start.0).abs() < 34 && (c[1] - w.start.1).abs() < 34) {
+        let Some(slope) = Slope::of(&w, x, z).filter(|s| s.shared == [true; 4]) else { continue };
+        let c = life.add(Species::Woolly, [x as f32 + 0.5, slope.at(0.5, 0.5) + 0.4, z as f32 + 0.5]);
+        c.farm.kept = true;
+        put += 1;
+    }
+    assert!(put > 20, "{put}");
+    let (x, z) = w.start;
+    let who = Person { id: 1, pos: [x as f32, 100.0, z as f32], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
+    for _ in 0..60 * 20 {
+        life.step(&w, &[who], false, 1.0 / 60.0);
+    }
+    let on = life.creatures.iter().filter(|c| c.farm.kept).filter(|c| relief::depth(&w, c.pos).is_none_or(|deep| deep.abs() < 0.35)).count();
+    assert!(on * 10 >= put * 9, "{on} of {put}");
+}
