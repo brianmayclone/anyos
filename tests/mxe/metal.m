@@ -114,14 +114,14 @@ static void bundles(id<Metal> d, id<Metal> queue) {
 }
 // The parts of a picture of a film as textures.
 extern int CVPixelBufferCreate(CFAllocatorRef, size_t, size_t, uint32_t, CFDictionaryRef, CFTypeRef *), CVMetalTextureCacheCreate(CFAllocatorRef, CFDictionaryRef, id, CFDictionaryRef, CFTypeRef *), CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef, CFTypeRef, CFTypeRef, CFDictionaryRef, NSUInteger, size_t, size_t, size_t, CFTypeRef *);
-extern void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef, size_t); extern size_t CVPixelBufferGetBytesPerRowOfPlane(CFTypeRef, size_t); extern id CVMetalTextureGetTexture(CFTypeRef); extern CFTypeID CVMetalTextureGetTypeID(void);
+extern void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef, size_t); extern size_t CVPixelBufferGetBytesPerRowOfPlane(CFTypeRef, size_t); extern id CVMetalTextureGetTexture(CFTypeRef); extern void CVMetalTextureCacheFlush(CFTypeRef, uint64_t); extern CFTypeID CVMetalTextureGetTypeID(void);
 static void pictures(id<Metal> d) {
   CFTypeRef cache = NULL; check(!CVMetalTextureCacheCreate(NULL, NULL, d, NULL, &cache) && cache, "texture cache");
   for (int whole = 0; whole < 2; whole++) {
-    CFTypeRef b = NULL, t[2] = {NULL, NULL}; NSDictionary *how = whole ? @{@"MetalCompatibility": @YES} : nil; check(!CVPixelBufferCreate(NULL, 102, 50, 0x34323076, (__bridge CFDictionaryRef)how, &b), "picture"); CFRetain(b);
+    CFTypeRef b = NULL, t[2] = {NULL, NULL}, first = NULL; NSDictionary *how = whole ? @{@"MetalCompatibility": @YES} : nil; check(!CVPixelBufferCreate(NULL, 102, 50, 0x34323076, (__bridge CFDictionaryRef)how, &b), "picture"); CFRetain(b);
     for (int i = 0; i < 2; i++) { size_t row = CVPixelBufferGetBytesPerRowOfPlane(b, i); uint8_t *p = CVPixelBufferGetBaseAddressOfPlane(b, i); check(!whole || (!(row & 255) && !((uintptr_t)p & 4095)), "rows for a graphics card"); p[row * 7 + (i ? 10 : 5)] = (uint8_t)(70 + i);
-      check(!CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, i ? 30 : 10, i ? 51 : 102, i ? 25 : 50, i, &t[i]) && CFGetTypeID(t[i]) == CVMetalTextureGetTypeID(), "texture of a part"); uint8_t got[2] = {0, 0}; [(id<Metal>)CVMetalTextureGetTexture(t[i]) getBytes:got bytesPerRow:256 fromRegion:(Box){5, 7, 0, {1, 1, 1}} mipmapLevel:0]; check(got[0] == 70 + i, "sees the picture"); }
-    check(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, 10, 102, 51, 0, &t[1]) && !t[1], "higher than the picture"); @autoreleasepool { CFIndex held = CFGetRetainCount(b); id x = CVMetalTextureGetTexture(t[0]); CFRelease(t[0]); check(x && CFGetRetainCount(b) == held, "picture stays with the texture"); x = nil; } CFRelease(b); CFRelease(b);
+      check(!CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, i ? 30 : 10, i ? 51 : 102, i ? 25 : 50, i, &t[i]) && CFGetTypeID(t[i]) == CVMetalTextureGetTypeID(), "texture of a part"); uint8_t got[2] = {0, 0}; [(id<Metal>)CVMetalTextureGetTexture(t[i]) getBytes:got bytesPerRow:256 fromRegion:(Box){5, 7, 0, {1, 1, 1}} mipmapLevel:0]; check(got[0] == 70 + i, "sees the picture"); } first = t[1];
+    check(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, 10, 102, 51, 0, &t[1]) && !t[1], "higher than the picture"); @autoreleasepool { CFIndex held = CFGetRetainCount(b); id x = CVMetalTextureGetTexture(t[0]); CFRelease(t[0]); CFRelease(first); CVMetalTextureCacheFlush(cache, 0); check(x && CFGetRetainCount(b) == held - 1, "picture stays with the texture"); x = nil; } @autoreleasepool { CVMetalTextureCacheFlush(cache, 0); } check(CFGetRetainCount(b) == 2, "picture is free again"); CFRelease(b); CFRelease(b);
   }
   CFRelease(cache);
 }

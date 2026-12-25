@@ -12,19 +12,22 @@ enum { WRONG = -6661, NOT_FOR_METAL = -6683, PAGE = 4096, READ = 1 };
 - (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r;
 @end
 
-extern const CFStringRef kCVMetalTextureUsage;
+extern const CFStringRef kCVMetalTextureUsage, kCVMetalTextureCacheMaximumTextureAgeKey;
 extern void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef b, size_t plane);
 extern size_t CVPixelBufferGetBytesPerRowOfPlane(CFTypeRef b, size_t plane), CVPixelBufferGetHeightOfPlane(CFTypeRef b, size_t plane);
 extern CFTypeID CVPixelBufferGetTypeID(void);
 
-@interface MXETextureCache : NSObject { @public id _device; NSUInteger _usage; }
+// Programs rely on textures that stay for a while after they gave them back.
+@interface MXETextureCache : NSObject { @public id _device; NSUInteger _usage; NSTimeInterval _age; NSMutableArray *_kept; }
+- (void)_keep:(id)t;
+- (void)_drop:(BOOL)unused;
 @end
-@interface MXEPictureTexture : NSObject { @public id _texture; }
+@interface MXEPictureTexture : NSObject { @public id _texture; NSTimeInterval _made; }
 @end
 CF_TYPE(CVMetalTextureCache)
 @implementation MXETextureCache
 TYPE_ID(CVMetalTextureCache)
-- (void)dealloc { [_device release]; [super dealloc]; }
+- (void)dealloc { [_kept release]; [_device release]; [super dealloc]; }
 @end
 CF_TYPE(CVMetalTexture)
 @implementation MXEPictureTexture
@@ -37,6 +40,26 @@ static NSUInteger usage(CFDictionaryRef d, NSUInteger otherwise) {
   return n ? [n unsignedIntegerValue] : otherwise;
 }
 
+@implementation MXETextureCache (Keeping)
+- (void)_drop:(BOOL)unused {
+  NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+  NSMutableIndexSet *old = [NSMutableIndexSet indexSet];
+  for (NSUInteger i = 0; i < [_kept count]; i++) {
+    MXEPictureTexture *t = [_kept objectAtIndex:i];
+    // Held by this list alone, and its texture by it alone.
+    if (now - t->_made > _age || (unused && [t retainCount] == 1 && [t->_texture retainCount] == 1)) [old addIndex:i];
+  }
+  [_kept removeObjectsAtIndexes:old];
+}
+- (void)_keep:(MXEPictureTexture *)t {
+  @synchronized (self) {
+    [self _drop:NO];
+    t->_made = [NSDate timeIntervalSinceReferenceDate];
+    [_kept addObject:t];
+  }
+}
+@end
+
 int CVMetalTextureCacheCreate(CFAllocatorRef a, CFDictionaryRef c, id device, CFDictionaryRef t, CFTypeRef *out) {
   if (!out) return WRONG;
   *out = NULL;
@@ -44,6 +67,9 @@ int CVMetalTextureCacheCreate(CFAllocatorRef a, CFDictionaryRef c, id device, CF
   MXETextureCache *cache = [[MXETextureCache alloc] init];
   cache->_device = [device retain];
   cache->_usage = usage(t, READ);
+  cache->_kept = [[NSMutableArray alloc] init];
+  id age = [(NSDictionary *)c objectForKey:(id)kCVMetalTextureCacheMaximumTextureAgeKey];
+  cache->_age = age ? [age doubleValue] : 1;
   *out = (CFTypeRef)cache;
   return 0;
 }
@@ -69,6 +95,7 @@ int CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef a, CFTypeRef cache,
   if (!texture) return NOT_FOR_METAL;
   MXEPictureTexture *t = [[MXEPictureTexture alloc] init];
   t->_texture = texture;
+  [(MXETextureCache *)cache _keep:t];
   *out = (CFTypeRef)t;
   return 0;
 }
@@ -78,5 +105,6 @@ Boolean CVMetalTextureIsFlipped(CFTypeRef t) { return true; }
 void CVMetalTextureGetCleanTexCoords(CFTypeRef t, float a[2], float b[2], float c[2], float d[2]) {
   a[0] = 0; a[1] = 1; b[0] = 1; b[1] = 1; c[0] = 1; c[1] = 0; d[0] = 0; d[1] = 0;
 }
-// Nothing is kept once the program has let go of a texture.
-void CVMetalTextureCacheFlush(CFTypeRef cache, uint64_t options) { }
+void CVMetalTextureCacheFlush(CFTypeRef cache, uint64_t options) {
+  if (cache) @synchronized ((id)cache) { [(MXETextureCache *)cache _drop:YES]; }
+}
