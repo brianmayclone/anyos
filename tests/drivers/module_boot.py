@@ -175,13 +175,15 @@ def main():
     parser.add_argument("--root", type=Path, help="Linux root directory for the guest")
     parser.add_argument("--run", action="append", default=[], metavar="COMMAND",
                         help="Command to run in it, with full paths")
+    parser.add_argument("--no-module", action="store_true", help="Only run the programs of --run")
     parser.add_argument("--vulkan", type=Path, metavar="DIR",
                         help="Virtual card with Vulkan on the host's processor, DIR is an installed virglrenderer with Venus")
     parser.add_argument("--expect", help="Regular expression for success")
     parser.add_argument("--timeout", type=int, default=50)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    if not args.module and not args.vulkan and args.test == "services":
+    plain = args.vulkan or args.no_module
+    if not args.module and not plain and args.test == "services":
         args.device += ["edu", "pci-testdev,membar=32G"]
         args.client = args.client or ROOT / "tests/drivers/files_client.c"
     live = args.test if not args.module and args.test in ("live", "closed") else None
@@ -203,13 +205,13 @@ def main():
     if not args.expect and args.sleep:
         args.expect = r"is back[\s\S]*awake after[\s\S]*CLIENT PASS"
     if not args.expect:
-        args.expect = "CLIENT PASS" if args.vulkan else r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
+        args.expect = "CLIENT PASS" if plain else r"MODTEST PASS[\s\S]*CLIENT PASS" if args.client else "MODTEST PASS"
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Kernel module")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or (compile_live(work) if live else [] if null or program or args.vulkan else [compile_test(work, args.test)])
+        modules = args.module or (compile_live(work) if live else [] if null or program or plain else [compile_test(work, args.test)])
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
                             args.root, args.run, args.sleep, args.bits, live)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",

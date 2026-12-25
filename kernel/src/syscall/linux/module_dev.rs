@@ -142,6 +142,15 @@ pub(super) fn poll(id: u32, events: i16) -> i16 {
     device::hold(id).map_or(0x20, |f| f.poll() as i16 & (events | ALWAYS))
 }
 
+/// A descriptor of the calling process, kept open independently of it.
+pub(super) fn hold(fd: u32) -> Option<device::Held> {
+    current(fd).map(|(file, _)| file)
+}
+/// Map a buffer that another process has handed over.
+pub(super) fn show(file: device::Held, bytes: u64) -> u64 {
+    map(file, 0, bytes, false, 3, 0, true).unwrap_or_else(|error| error)
+}
+
 pub(super) fn mmap(
     fd: u32, addr: u64, len: u64, fixed: bool, prot: u64, offset: u64, shared: bool,
 ) -> Option<u64> {

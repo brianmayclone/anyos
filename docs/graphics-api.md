@@ -5,8 +5,9 @@ anyOS decides which card does the work. A program and the runtime layers for
 Linux (LXE), Windows (WXE), Android (AXE) and macOS (MXE) never load a driver
 for a particular card and never ask who made it.
 
-Status: the shared calls exist and serve VMs. The part for real cards is
-planned. The tables below say which is which.
+Status: the shared calls exist and serve VMs. The graphics service computes on
+the processor in tests, but is not in the image yet. Real cards are planned.
+The tables below say which is which.
 
 ## What programs use
 
@@ -37,12 +38,14 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | Renderer | Where | State |
 | --- | --- | --- |
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
-| Graphics service in anyOS, driver on the processor | everywhere | Planned, first step because it needs no card |
+| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | Works in tests, not in the image |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
 | NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
 
-The graphics service is one ordinary process without special rights in the
-kernel. It uses the same command format as the host renderer, so programs do
+The graphics service is one ordinary Linux process of the system. The kernel
+[hands it the jobs](../kernel/src/drivers/gpu/service.rs) of all programs and
+shows its memory to them. Only a system process may take this place, because it
+sees the graphics memory of every program. It uses the same command format as the host renderer, so programs do
 not notice a difference between a VM and a real card. If it crashes, programs
 get `VK_ERROR_DEVICE_LOST` and the desktop goes on.
 
@@ -68,6 +71,19 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | Linux, 64-bit: `syscall(0x4159564e, a, b, c, instance, op, 0)` | Uses the shared operations |
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
 | Android, macOS, native programs | Planned |
+
+## Speed and fallback
+
+Both are requirements, not extras.
+
+* Drawing never enters the kernel per command. Program and renderer share the
+  ring and the buffers. The kernel is asked for new memory, for a new ring and
+  to wake a renderer that sleeps.
+* Every step is measured with the same program and the same driver, once with
+  and once without the interface. A step that slows programs down is not done.
+* Without a usable card the processor computes, behind the same calls. If a
+  card fails, programs see a lost device. When they open it again, they get
+  the processor.
 
 ## Rules for changes
 
@@ -98,4 +114,20 @@ python3 tests/drivers/module_boot.py --vulkan build/vulkan-probe/host \
 This starts anyOS in a VM whose graphics card is computed by the processor of
 the host, so no real card is touched. A Linux program squares 4096 numbers in a
 compute shader and draws a triangle, and checks every number and every pixel.
-1000 rounds passed on 2026-12-25. It says nothing about real cards or speed.
+1000 rounds passed on 2026-12-25. It says nothing about real cards.
+
+The same program without a virtual card, computed by the graphics service in
+the guest, needs a Linux root directory with the service, Mesa's lavapipe, the
+Vulkan loader and their libraries. `drivers/gpu/service/build.sh` builds the
+service. Then:
+
+```sh
+python3 tests/drivers/module_boot.py --no-module --root DIR --memory 4096 \
+    --run '& VK_DRIVER_FILES=/lvp.json /bin/graphics_service' \
+    --run '/bin/vulkan_probe 200' --log guest.log
+```
+
+First measurement, 200 rounds, 2026-12-25: 0.41 ms per round with the driver
+inside the program, 1.0 to 1.3 ms through the service. The difference is time
+spent asleep: both sides poll with short pauses, and a pause in anyOS takes at
+least 1 ms. Next step: they wake each other instead.

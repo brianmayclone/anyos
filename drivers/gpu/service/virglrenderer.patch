@@ -1,0 +1,170 @@
+diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
+index 9144180..7b0b56d 100644
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -132,6 +132,7 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+    uint32_t ext_count = args->pCreateInfo->enabledExtensionCount;
+    ext_count += physical_dev->KHR_external_memory_fd;
+    ext_count += physical_dev->EXT_external_memory_dma_buf;
++   ext_count += physical_dev->use_host_pointer;
+    ext_count += physical_dev->KHR_external_fence_fd;
+    if (ext_count > args->pCreateInfo->enabledExtensionCount) {
+       exts = malloc(sizeof(*exts) * ext_count);
+@@ -145,6 +146,8 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+       ext_count = args->pCreateInfo->enabledExtensionCount;
+       if (physical_dev->KHR_external_memory_fd)
+          exts[ext_count++] = "VK_KHR_external_memory_fd";
++      if (physical_dev->use_host_pointer)
++         exts[ext_count++] = "VK_EXT_external_memory_host";
+       if (physical_dev->EXT_external_memory_dma_buf)
+          exts[ext_count++] = "VK_EXT_external_memory_dma_buf";
+       if (physical_dev->KHR_external_fence_fd)
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index bd92ff4..6d158cf 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -5,6 +5,8 @@
+ 
+ #include "vkr_device_memory.h"
+ 
++#include <sys/mman.h>
++
+ #include "venus-protocol/vn_protocol_renderer_transport.h"
+ 
+ #include "vkr_device_memory_gen.h"
+@@ -227,6 +229,24 @@ vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *phys
+ 
+ #endif /* ENABLE_MINIGBM_ALLOCATION */
+ 
++/* anyOS: pages of a memory file that the driver uses as its memory. */
++static void *
++vkr_host_pointer_create(uint64_t bytes, int *out_fd)
++{
++   const int fd = memfd_create("vkr-memory", MFD_CLOEXEC);
++   if (fd < 0)
++      return NULL;
++   void *ptr = MAP_FAILED;
++   if (!ftruncate(fd, bytes))
++      ptr = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++   if (ptr == MAP_FAILED) {
++      close(fd);
++      return NULL;
++   }
++   *out_fd = fd;
++   return ptr;
++}
++
+ static void
+ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+                               struct vn_command_vkAllocateMemory *args)
+@@ -281,7 +301,26 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    int udmabuf_fd = -1;
+    void *gbm_bo = NULL;
+    VkExportMemoryAllocateInfo local_export_info;
+-   if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info) {
++   VkImportMemoryHostPointerInfoEXT host_info = {
++      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
++   };
++   if (physical_dev->use_host_pointer && !res_info && !might_export &&
++       (property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
++      if (!alloc_info->allocationSize || alloc_info->allocationSize > UINT64_C(1) << 40) {
++         args->ret = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++         return;
++      }
++      alloc_info->allocationSize = align64(alloc_info->allocationSize, getpagesize());
++      host_info.pHostPointer = vkr_host_pointer_create(alloc_info->allocationSize, &udmabuf_fd);
++      if (!host_info.pHostPointer) {
++         args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
++         return;
++      }
++      host_info.pNext = alloc_info->pNext;
++      alloc_info->pNext = &host_info;
++      valid_fd_types = 1 << VIRGL_RESOURCE_FD_OPAQUE;
++   } else if ((property_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !res_info) {
+       /* An implementation can support dma_buf import along with opaque fd export/import.
+        * If the client driver is using external memory and requesting dma_buf, without
+        * dma_buf fd export support, we must use gbm bo import path instead of forcing
+@@ -371,6 +410,10 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    if (!mem) {
+       if (local_import_info.fd >= 0)
+          close(local_import_info.fd);
++      if (host_info.pHostPointer) {
++         munmap(host_info.pHostPointer, alloc_info->allocationSize);
++         close(udmabuf_fd);
++      }
+       if (gbm_bo)
+          vkr_gbm_bo_destroy(gbm_bo);
+       return;
+@@ -381,6 +424,8 @@ vkr_dispatch_vkAllocateMemory(struct vn_dispatch_context *dispatch,
+    mem->property_flags = property_flags;
+    mem->valid_fd_types = valid_fd_types;
+    mem->udmabuf_fd = udmabuf_fd;
++   mem->host_pointer = host_info.pHostPointer;
++   mem->host_bytes = host_info.pHostPointer ? alloc_info->allocationSize : 0;
+    mem->gbm_bo = gbm_bo;
+    mem->allocation_size = alloc_info->allocationSize;
+    mem->memory_type_index = mem_type_index;
+@@ -494,6 +539,8 @@ vkr_device_memory_release(struct vkr_device_memory *mem)
+       vkr_gbm_bo_destroy(mem->gbm_bo);
+    if (mem->udmabuf_fd >= 0)
+       close(mem->udmabuf_fd);
++   if (mem->host_pointer)
++      munmap(mem->host_pointer, mem->host_bytes);
+ }
+ 
+ bool
+diff --git a/src/venus/vkr_device_memory.h b/src/venus/vkr_device_memory.h
+index 6e4e12e..01fb4c3 100644
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -25,6 +25,8 @@ struct vkr_device_memory {
+ 
+    /* udmabuf backing non-external mappable memory */
+    int udmabuf_fd;
++   void *host_pointer;
++   size_t host_bytes;
+ 
+    uint64_t allocation_size;
+    uint32_t memory_type_index;
+diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
+index ea72d7b..e965b9b 100644
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -227,8 +227,13 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+           VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
+    }
+ 
++   /* anyOS: a driver without dma-buf gets memory that can be shared from here. */
++   physical_dev->use_host_pointer =
++      physical_dev->EXT_external_memory_host && !physical_dev->is_dma_buf_fd_export_supported;
++
+    /* fallback to gbm allocation with dma-buf import */
+-   if (!physical_dev->is_dma_buf_fd_export_supported &&
++   if (!physical_dev->use_host_pointer &&
++       !physical_dev->is_dma_buf_fd_export_supported &&
+        !physical_dev->is_opaque_fd_export_supported &&
+        physical_dev->EXT_external_memory_dma_buf)
+       physical_dev->gbm_device = vkr_physical_device_get_gbm_device();
+@@ -273,6 +278,8 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+          physical_dev->KHR_external_memory_fd = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+          physical_dev->EXT_external_memory_dma_buf = true;
++      else if (!strcmp(props->extensionName, "VK_EXT_external_memory_host"))
++         physical_dev->EXT_external_memory_host = true;
+       else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
+          physical_dev->KHR_external_fence_fd = true;
+ 
+diff --git a/src/venus/vkr_physical_device.h b/src/venus/vkr_physical_device.h
+index b0b6691..9696250 100644
+--- a/src/venus/vkr_physical_device.h
++++ b/src/venus/vkr_physical_device.h
+@@ -23,6 +23,8 @@ struct vkr_physical_device {
+ 
+    bool KHR_external_memory_fd;
+    bool EXT_external_memory_dma_buf;
++   bool EXT_external_memory_host;
++   bool use_host_pointer;
+ 
+    bool KHR_external_fence_fd;
+    bool KHR_external_semaphore_fd;

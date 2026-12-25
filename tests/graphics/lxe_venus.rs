@@ -12,7 +12,18 @@ mod syscall {
     }
 }
 
+mod linux {
+    pub mod vulkan_service {
+        pub fn show(pages: &'static str, bytes: u64) -> Option<u64> {
+            assert_eq!((pages, bytes), ("pages", 4096));
+            Some(0x2_0000_0000)
+        }
+    }
+}
+
 thread_local! {
+    /// Whether a virtual card brings its own renderer.
+    static CARD: Cell<bool> = const { Cell::new(true) };
     static GRANT: Cell<bool> = const { Cell::new(true) };
     static ABI: Cell<task::abi::AbiPersonality> = const { Cell::new(task::abi::AbiPersonality::LinuxX86_64) };
     static OWNER: Cell<u64> = const { Cell::new(0x1000) };
@@ -67,7 +78,28 @@ mod drivers {
             crate::CALLS.set(crate::CALLS.get() + 1);
             Some(f(&mut Renderer))
         }
+        /// Answers are cheap and must not count as use of the card.
+        pub fn probe_renderer<T>(f: impl FnOnce(&mut Renderer) -> T) -> Option<T> {
+            Some(f(&mut Renderer))
+        }
+        pub mod service {
+            pub const MARK: u32 = 1 << 31;
+            pub const CAPS_BYTES: usize = 256;
+            pub fn caps() -> Option<[u8; 256]> { Some([7; 256]) }
+            pub fn open() -> Option<u32> { Some(MARK | 5) }
+            pub fn close(instance: u32) -> bool { instance == MARK | 5 }
+            pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(&'static str, u32)> {
+                assert!(matches!((bytes, object), (4096, 0 | 9)));
+                (instance == MARK | 5).then_some(("pages", 0x1234))
+            }
+            pub fn control(instance: u32, words: &[u32]) -> bool {
+                instance == MARK | 5 && words[0] == 189 && words.len() == 4
+            }
+        }
         impl Renderer {
+            pub fn venus_version(&mut self) -> u32 {
+                crate::CARD.get() as u32
+            }
             pub fn venus_instance(&mut self, slot: u32) -> u32 {
                 match slot {
                     0 => 42,
@@ -106,6 +138,9 @@ mod handlers {
             at == 4096 && n == 4
         }
         pub fn copy_to_user_bytes(at: u64, b: &[u8], limit: usize) -> bool {
+            if limit == 256 {
+                return at == 4096 && b == [7; 256];
+            }
             assert_eq!(b, 0x1234u32.to_le_bytes());
             at == 4096 && limit == 4
         }
@@ -188,4 +223,22 @@ fn renderer_decision_is_final() {
     assert_eq!(dispatch([4194304, 4096, 0, 43, 2, 0]), 0);
     assert_eq!(dispatch([0, 0, 0, 43, 1, 0]), 0);
     assert_eq!(CALLS.get(), 5);
+}
+
+#[test]
+fn service_instead_of_a_card() {
+    CARD.set(false);
+    const OURS: u64 = 1 << 31 | 5;
+    assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
+    assert_eq!(dispatch([0; 6]), OURS);
+    // Whole pages are mapped.
+    assert_eq!(dispatch([100, 4096, 0, OURS, 2, 0]), 2 << 32);
+    assert_eq!(dispatch([4096, 4096, 9, OURS, 4, 0]), 2 << 32);
+    assert_eq!(dispatch([189, 16, 0, OURS, 3, 0]), 1);
+    assert_eq!(dispatch([189, 16, 0, OURS + 1, 3, 0]), 0);
+    assert_eq!(CALLS.get(), 0);
+    // An instance stays with its renderer, even if a card appears.
+    CARD.set(true);
+    assert_eq!(dispatch([0, 0, 0, OURS, 1, 0]), 1);
+    assert_eq!(CALLS.get(), 0);
 }

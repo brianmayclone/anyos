@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * Runs the lines of /commands one after another and reports how each ended.
  * Words are separated by single spaces, NAME=value before a program is its
- * environment. A line that names a device waits until it exists. */
+ * environment. A line that names a device waits until it exists. A
+ * program after "& " goes on running while the next lines follow 3 s later. */
 #include "linux_program.h"
 #define MAX_WORDS 24
 
@@ -10,8 +11,10 @@ static char text[4096];
 static void run(char *line)
 {
 	char *words[MAX_WORDS + 1], *env[MAX_WORDS + 1];
-	int n = 0, e = 0;
+	int n = 0, e = 0, stays = line[0] == '&' && line[1] == ' ';
 	say(line, 0);
+	if (stays)
+		line += 2;
 	for (char *p = line; *p;) {
 		char *word = p;
 		int assigned = 0;
@@ -33,6 +36,11 @@ static void run(char *line)
 		long r = SYS(execve, words[0], words, env);
 		say("cannot start", r);
 		SYS(exit_group, 127, 0, 0);
+	}
+	if (stays) {
+		OK("started", child);
+		sleep_ms(3000);
+		return;
 	}
 	int status = -1;
 	long r = OK("started", child) < 0 ? child : call(__NR_wait4, child, (long)&status, 0, 0, 0, 0);

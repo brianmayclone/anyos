@@ -9,8 +9,8 @@
 //! Zero means unavailable or rejected. Instances and mappings belong to one
 //! address space and are not inherited. Closing an instance retires its rings.
 //! The memory goes back once the last thread of the program has ended.
-use super::handlers::{self, helpers};
-use crate::drivers::gpu;
+use super::{handlers::{self, helpers}, linux::vulkan_service};
+use crate::drivers::gpu::{self, service};
 use crate::task::{capabilities::CAP_DISPLAY, scheduler};
 
 const OPEN: u64 = 0;
@@ -44,7 +44,20 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
     let Ok(instance) = u32::try_from(instance) else {
         return 0;
     };
+    // The renderer of a virtual card comes first. An instance remembers in its
+    // number who made it.
+    let in_service = if instance == 0 {
+        gpu::probe_renderer(|g| g.venus_version()).unwrap_or(0) == 0
+    } else {
+        instance & service::MARK != 0
+    };
     match (op, instance) {
+        (CAPS, 0) if in_service && b == service::CAPS_BYTES as u64 && c == 0 => match service::caps() {
+            Some(caps) if helpers::copy_to_user_bytes(a, &caps, caps.len()) => b,
+            _ => 0,
+        },
+        (OPEN, 0) if in_service && [a, b, c] == [0; 3] => service::open().unwrap_or(0) as u64,
+        (CLOSE, 1..) if in_service && [a, b, c] == [0; 3] => service::close(instance) as u64,
         (CAPS, 0) if b == 256 && c == 0 => handlers::sys_gpu_3d_query(6, a, b) as u64,
         (OPEN, 0) | (CLOSE, 1..) if [a, b, c] == [0; 3] => {
             gpu::with_renderer(|g| g.venus_instance(instance)).unwrap_or(0) as u64
@@ -61,7 +74,14 @@ fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
     if bytes == 0 || !helpers::is_user_range_writable(id_at, 4) {
         return 0;
     }
-    match gpu::with_renderer(|g| g.venus_map(instance, bytes, memory, None)).flatten() {
+    let mapped = if instance & service::MARK != 0 {
+        let size = (bytes as u64).next_multiple_of(4096);
+        service::memory(instance, size, memory)
+            .and_then(|(pages, id)| Some((vulkan_service::show(pages, size)?, id)))
+    } else {
+        gpu::with_renderer(|g| g.venus_map(instance, bytes, memory, None)).flatten()
+    };
+    match mapped {
         Some((addr, id)) if helpers::copy_to_user_bytes(id_at, &id.to_le_bytes(), 4) => addr,
         _ => 0,
     }
@@ -77,5 +97,9 @@ fn control(instance: u32, at: u64, bytes: usize) -> u64 {
     for (word, data) in words.iter_mut().zip(data.chunks_exact(4)) {
         *word = u32::from_le_bytes(data.try_into().unwrap());
     }
-    (gpu::with_renderer(|g| g.venus_control(instance, &words[..bytes / 4])) == Some(true)) as u64
+    let words = &words[..bytes / 4];
+    if instance & service::MARK != 0 {
+        return service::control(instance, words) as u64;
+    }
+    (gpu::with_renderer(|g| g.venus_control(instance, words)) == Some(true)) as u64
 }

@@ -14,6 +14,8 @@ pub(crate) mod fill;
 pub(crate) mod firmware;
 pub(crate) mod native;
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod service;
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod video;
 pub mod amd_fb;
 pub mod bochs_vga;
@@ -62,6 +64,7 @@ pub fn release_process(owner: u64) {
     let Some(secondary) = GPU_OWNERS.lock().retire(owner) else { return; };
     #[cfg(target_arch = "x86_64")]
     {
+        service::release(owner);
         video::release(owner);
         let retired = READBACKS.lock().take(owner);
         drop(retired);
