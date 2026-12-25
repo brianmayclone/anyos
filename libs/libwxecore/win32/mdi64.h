@@ -132,7 +132,7 @@ static uintptr_t mdi_create(uintptr_t client, u32 ex, uintptr_t cls, const void 
     if (!c || !GetClientRect(client, area)) return fail(1406); // ERROR_TLW_WITH_WSCHILD
     style |= 0x44000000; // WS_CHILD | WS_CLIPSIBLINGS
     if (!(GetWindowLongW(client, -16) & 1)) // MDIS_ALLCHILDSTYLES
-        style |= 0x02cf0000; // WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW
+        style |= 0x12cf0000; // WS_VISIBLE | WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW
     int step = GetSystemMetrics(4) + GetSystemMetrics(33);
     if (x == INT32_MIN || y == INT32_MIN) x = y = (int)(c->cascade++ % 8) * step;
     if (w == INT32_MIN || w == 0) w = area[2] * 3 / 4;
@@ -230,9 +230,10 @@ static uintptr_t mdi_client_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     }
     case MDI_MAXIMIZE:
     case MDI_RESTORE:
+        // Both also show a document that is still hidden.
         if (mdi_owns(h, w)) {
             mdi_activate(h, w);
-            mdi_zoom(h, w, m == MDI_MAXIMIZE);
+            ShowWindow(w, m == MDI_MAXIMIZE ? 3 : 9);
         }
         return 0;
     case MDI_TILE:

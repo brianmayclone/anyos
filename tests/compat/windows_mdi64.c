@@ -95,6 +95,14 @@ void start(void) {
     H menu = CreateMenu();
     CHECK(menu && !GetMenu(frame) && SetMenu(frame, menu) && GetMenu(frame) == menu);
     CHECK(!SetMenu(one, menu) && SetMenu(frame, 0) && !GetMenu(frame) && DestroyMenu(menu));
+    // Maximizing or restoring by message also shows a hidden document.
+    ShowWindow(one, 0);
+    CHECK(!(GetWindowLongW(one, -16) & 0x10000000));
+    SendMessageW(client, 0x225, one, 0);
+    CHECK(IsZoomed(one) && (GetWindowLongW(one, -16) & 0x10000000));
+    ShowWindow(one, 0);
+    SendMessageW(client, 0x223, one, 0);
+    CHECK(!IsZoomed(one) && (GetWindowLongW(one, -16) & 0x10000000));
     unsigned info[15] = {60};
     CHECK(GetWindowInfo(one, info) && info[3] - info[1] == 200 && !GetWindowInfo(two, info));
     CHECK(DestroyWindow(one) && !active(0) && DestroyWindow(frame) && !IsWindow(client));
