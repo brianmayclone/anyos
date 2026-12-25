@@ -1,6 +1,8 @@
 //! cargo test --target x86_64-unknown-linux-gnu. The tests that need real
 //! images make them with xorriso and are left out without it.
 use libiso::{index, read_file, Error, Index, Kind};
+
+mod udf;
 use std::{fs, path::PathBuf, process::Command};
 
 fn from(image: &[u8]) -> impl FnMut(u64, &mut [u8]) -> bool + '_ {
@@ -159,6 +161,15 @@ fn use_all(image: &[u8]) {
 
 #[test]
 fn random_damage() {
+    let mut images = vec![image(false), image(true)];
+    images.extend(made(&["-R", "-J"]).into_iter().chain(made(&["--norock", "-J"])).map(|(image, _)| image));
+    for good in images {
+        damage(&good, 40_000, |_, _| {});
+    }
+}
+
+/// Change a few bytes at random, `repair` sees the image and the places.
+fn damage(good: &[u8], times: usize, repair: impl Fn(&mut [u8], &[usize])) {
     let mut seed = 0x2545_F491_4F6C_DD1Du64;
     let mut random = move |below: usize| {
         seed ^= seed << 13;
@@ -166,24 +177,23 @@ fn random_damage() {
         seed ^= seed << 17;
         (seed >> 16) as usize % below
     };
-    let mut images = vec![image(false), image(true)];
-    images.extend(made(&["-R", "-J"]).into_iter().chain(made(&["--norock", "-J"])).map(|(image, _)| image));
-    for good in images {
-        // Only the sectors with descriptors and folders.
-        let used: Vec<usize> = (0..good.len()).filter(|&at| at >= 16 * 2048 && good[at] != 0).take(20_000).collect();
-        for _ in 0..40_000 {
-            let mut bad = good.clone();
-            for _ in 0..1 + random(4) {
-                let at = used[random(used.len())] + random(3);
-                if at < bad.len() {
-                    bad[at] = [0, 1, 0x7F, 0x80, 0xFF, random(256) as u8][random(6)];
-                }
+    // Only the sectors with descriptors and folders.
+    let used: Vec<usize> = (0..good.len()).filter(|&at| at >= 16 * 2048 && good[at] != 0).take(20_000).collect();
+    for _ in 0..times {
+        let mut bad = good.to_vec();
+        let mut places = Vec::new();
+        for _ in 0..1 + random(4) {
+            let at = used[random(used.len())] + random(3);
+            if at < bad.len() {
+                bad[at] = [0, 1, 0x7F, 0x80, 0xFF, random(256) as u8][random(6)];
+                places.push(at);
             }
-            if random(8) == 0 {
-                bad.truncate(random(good.len()));
-            }
-            use_all(&bad);
         }
+        repair(&mut bad, &places);
+        if random(8) == 0 {
+            bad.truncate(random(good.len()));
+        }
+        use_all(&bad);
     }
 }
 

@@ -1,5 +1,5 @@
-//! Reads the folders of a CD or DVD image (ISO 9660, with the long names of
-//! Rock Ridge or Joliet).
+//! Reads the folders of a CD, DVD or Blu-ray image: ISO 9660, with the long
+//! names of Rock Ridge or Joliet, and UDF.
 //!
 //! The image can come from anywhere, so nothing in it is trusted: every
 //! position is checked against the size, and memory, folders and records are
@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod links;
 mod names;
+mod udf;
 
 use alloc::{collections::BTreeSet, string::String, vec, vec::Vec};
 use names::Extras;
@@ -29,7 +30,7 @@ const MOST_PARTS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// This is not an ISO 9660 image.
+    /// This is no image with ISO 9660 or a supported kind of UDF.
     Unknown,
     /// The image contradicts itself or ends too early.
     Damaged,
@@ -38,6 +39,9 @@ pub enum Error {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+/// Start of a part that is not stored in the image. It reads as zeros.
+pub const HOLE: u64 = u64::MAX;
 
 /// Consecutive bytes of the image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,10 +117,23 @@ fn word(data: &[u8], at: usize) -> u64 {
 /// fills the whole buffer from a position or returns false.
 pub fn index(read: impl FnMut(u64, &mut [u8]) -> bool, size: u64, most: usize) -> Result<Index> {
     let mut reader = Reader { read, size };
-    let (tree, style) = reader.tree()?;
-    let mut items = reader.items(&tree, style, most)?;
+    let plain = reader.tree();
+    // Often only UDF has all files, and the other part just says so. Images
+    // with Rock Ridge are complete, and have the names and links of Unix.
+    let disc = if matches!(plain, Ok((_, Style::RockRidge(_)))) { None } else { reader.disc()? };
+    let (label, mut items) = match disc {
+        Some(mut disc) => {
+            let items = reader.udf_items(&mut disc, most)?;
+            (disc.label, items)
+        }
+        None => {
+            let (tree, style) = plain?;
+            let items = reader.items(&tree, style, most)?;
+            (tree.label, items)
+        }
+    };
     links::follow(&mut items);
-    Ok(Index { label: tree.label, items })
+    Ok(Index { label, items })
 }
 
 /// Read from a file. Returns the number of bytes, 0 behind its end.
@@ -136,8 +153,10 @@ pub fn read_file(
             continue;
         }
         let count = (part.len - offset).min((buf.len() - done) as u64) as usize;
-        let from = part.start.checked_add(offset).ok_or(Error::Damaged)?;
-        if !read(from, &mut buf[done..done + count]) {
+        let piece = &mut buf[done..done + count];
+        if part.start == HOLE {
+            piece.fill(0);
+        } else if !read(part.start.checked_add(offset).ok_or(Error::Damaged)?, piece) {
             return Err(Error::Damaged);
         }
         done += count;
