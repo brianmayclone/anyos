@@ -481,6 +481,7 @@ fn build_graphics() {
         "stream",
         "adapter",
         "netlist",
+        "url_zones",
         "text_services",
         "shell_link",
         "link_properties",
@@ -663,7 +664,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "event_log" | "sddl_text" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "shell_link" | "link_properties" | "propvariant" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
+            | "resource" | "actctx" | "program_manifest" | "icons" | "icon_bits" | "png" | "gdiplus" | "gdiplus_window" | "gdiplus_font" | "gdiplus_format" | "gdiplus_text" | "crypt_text" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "url_zones" | "shell_link" | "link_properties" | "propvariant" | "recent_documents" | "urls" | "winrt" | "ro_metadata" | "lsa" | "url_cache" | "power" | "winrt_iid" | "packages" | "appmodel" | "package_identity" | "package_inventory" | "msix_archive" | "msix_deploy" | "package_menu" | "xml_query" | "trust_store" | "format"
             | "private_profile" | "scroll_state" | "tree_view" | "pointer" | "input_method" | "message_beep64" | "caret64" | "departing" | "device_callback" | "text_services" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "server_check" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl" | "access_check" | "property_keys" | "property_description"

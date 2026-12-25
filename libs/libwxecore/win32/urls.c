@@ -393,7 +393,9 @@ static u32 __stdcall map_zone(Manager *m, const u16 *input, u32 *zone, u32 flags
     *zone = 4; // URLZONE_UNTRUSTED, also on failure.
     if (!input || !*input)
         return E_INVALIDARG;
-    if (flags & ~(1u | 0x100u | 0x800u | 0x1000u | 0x4000u))
+    // There are no alternate streams, so no file carries the mark of a zone.
+    // Checking for a saved mark (0x400) or not (1) gives the same answer.
+    if (flags & ~(1u | 2u | 0x80u | 0x100u | 0x400u | 0x800u | 0x1000u | 0x4000u))
         return E_NOTIMPL;
     int place = file_place(input);
     if (place == 1) {

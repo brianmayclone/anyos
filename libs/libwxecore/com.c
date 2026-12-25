@@ -705,6 +705,7 @@ u32 wxe_graph_factory(const void *iid, void **out);
 int wxe_sound_class(const void *id);
 u32 wxe_sound_factory(const void *id, const void *iid, void **out);
 #endif
+#include "win32/url_zones.h"
 int wxe_netlist_class(const void *id);
 uint32_t wxe_netlist_factory(const void *iid, void **out);
 int wxe_text_services_class(const void *id);
@@ -838,6 +839,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return kf_make(kf_factory_vt, NULL, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_netlist_class(id))
         return wxe_netlist_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_zones_class(id))
+        return wxe_zones_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_text_services_class(id))
         return wxe_text_services_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
