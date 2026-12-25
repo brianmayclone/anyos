@@ -5,7 +5,7 @@
 //! mode. The native calls check in their handlers. These gates apply the
 //! same rules here, below every caller, and to this process type only.
 use super::{stat, FsError, StatResult};
-use crate::fs::file::FileFlags;
+use crate::fs::file::{FileFlags, FileType};
 use crate::fs::permissions::{check_permission, needed_to_delete, posix, PERM_CREATE, PERM_MODIFY, PERM_READ};
 use crate::task::{abi::AbiPersonality, scheduler};
 
@@ -55,6 +55,23 @@ pub(super) fn open(path: &str, flags: FileFlags) -> Result<(), FsError> {
         Err(FsError::NotFound) if flags.create => need(parent(path), PERM_CREATE),
         result => result,
     }
+}
+
+/// What `access` answers about reading and writing an entry without a POSIX
+/// mode. Its mode for Linux programs is made up, but programs ask before they
+/// save, so the answer has to be the one that opening the file would give.
+/// None: the POSIX mode decides, or there is nothing to ask here.
+pub(crate) fn access(path: &str, st: &StatResult, reads: bool, writes: bool) -> Option<Result<(), FsError>> {
+    if !active() || !(reads || writes) || posix::decode(st.mode).is_some() || path == "/dev" || path.starts_with("/dev/") {
+        return None;
+    }
+    let folder = st.file_type == FileType::Directory;
+    let write = if !writes { 0 } else if folder { PERM_CREATE } else { PERM_MODIFY };
+    Some(need(path, if reads { PERM_READ } else { 0 } | write).and_then(|()| match (writes, folder) {
+        (false, _) => Ok(()),
+        (true, false) => super::protected::change(path),
+        (true, true) => super::protected::change(&alloc::format!("{}/new", path.trim_end_matches('/'))),
+    }))
 }
 
 pub(crate) fn read(path: &str) -> Result<(), FsError> {

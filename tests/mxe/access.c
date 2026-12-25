@@ -9,7 +9,7 @@
 int dup2(int, int); int setuid(uint32_t); int setgid(uint32_t); int setgroups(int, const uint32_t *); uint32_t getuid(void); uint32_t geteuid(void);
 int chmod(const char *, uint16_t); int chown(const char *, uint32_t, uint32_t); int link(const char *, const char *);
 int rename(const char *, const char *); int truncate(const char *, off_t); int utimes(const char *, const struct timeval *);
-int mkfifo(const char *, uint16_t); ssize_t readlink(const char *, char *, size_t);
+int access(const char *, int); int mkfifo(const char *, uint16_t); ssize_t readlink(const char *, char *, size_t);
 
 static int failures, checks;
 static const char *dir;
@@ -103,6 +103,13 @@ static void attack(void) {
   struct timeval times[2] = {{1000000000, 0}, {1000000000, 0}};
   CHECK(getuid() == 1000 && geteuid() == 1000);
   CHECK(setuid(0) == -1);
+  // Programs ask before they save. The answer is what opening the file would give.
+  const char *asked[] = {in("open"), in("secret"), in("shared/theirs"), "/System/bin/ls"};
+  for (int i = 0; i < 4; i++) for (int writes = 0; writes < 2; writes++) {
+    int fd = open(asked[i], writes); CHECK((access(asked[i], writes ? 2 : 4) == 0) == (fd >= 0)); if (fd >= 0) close(fd);
+  }
+  CHECK(access("/Users/Shared", 2) == 0 && access(in("secret"), 4) == -1 && access(in("secret"), 2) == -1);
+  CHECK(access("/System", 2) == -1 && access("/System/bin", 2) == -1 && access("/System", 4 | 1) == 0);
   CHECK(stat(in("secret"), &s) == 0);
   if (s.st_uid) { failures++; printf("FAIL owner of secret is %u, mode %o\n", s.st_uid, s.st_mode); }
   DENIED(open(in("secret"), 0));
