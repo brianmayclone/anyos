@@ -403,3 +403,22 @@ fn channels_of_one_name_hear_each_other_but_not_themselves() {
     assert_eq!(page.js_console().join("\n"),
         "InvalidStateError x [object BroadcastChannel]\nb 1,2 https://site.test");
 }
+
+#[test]
+fn windows_have_their_older_names_and_documents_can_be_copied() {
+    let out = run(r#"
+        console.log('A', webkitURL === URL, webkitRequestAnimationFrame === requestAnimationFrame, crossOriginIsolated, typeof focus());
+        const copy = document.cloneNode(true);
+        copy.querySelector('#p').textContent = 'changed';
+        console.log('B', copy !== document, copy.querySelector('#p').textContent, p.textContent, document.cloneNode().childNodes.length);
+        p.setHTMLUnsafe('<b><template shadowrootmode=open><i>in</i></template></b>');
+        console.log('C', p.firstChild.shadowRoot.innerHTML, p.querySelector('template'));
+        console.log('D', Notification.permission, new Notification('x').title);
+        Notification.requestPermission().then(answer => console.log('E', answer));
+    "#);
+    assert!(out.contains("A true true false undefined"), "{out}");
+    assert!(out.contains("B true changed text 0"), "{out}");
+    assert!(out.contains("C <i>in</i> null"), "{out}");
+    assert!(out.contains("D denied x"), "{out}");
+    assert!(out.contains("E denied"), "{out}");
+}

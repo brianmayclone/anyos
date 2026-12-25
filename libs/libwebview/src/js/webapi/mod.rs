@@ -142,6 +142,11 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("SVGPolylineElement.prototype", "points"), ("SVGPolygonElement.prototype", "points"),
     ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
+    (include_str!("window.js"), &[
+        ("", "webkitURL webkitRequestAnimationFrame webkitCancelAnimationFrame focus moveTo moveBy resizeTo resizeBy \
+            crossOriginIsolated originAgentCluster Notification"),
+        ("Document.prototype", "cloneNode"), ("Element.prototype", "setHTMLUnsafe"), ("ShadowRoot.prototype", "setHTMLUnsafe"),
+    ]),
     (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
