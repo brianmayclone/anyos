@@ -5,7 +5,7 @@
 //! access to a file waits forever. Whoever ends threads therefore takes these
 //! locks first.
 
-use super::{cache, extent, fat_drive, file_pages, mapped, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
+use super::{cache, extent, fat_drive, file_pages, mapped, smb, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
 use crate::fs::blockcache::{self, WritebackGuard};
 use crate::fs::exfat::ExFatFs;
 use crate::sync::mutex::MutexGuard;
@@ -35,6 +35,7 @@ pub(crate) struct Calm {
     // Again before the drives that they point into.
     _sticks: Vec<fat_drive::Guard>,
     _drives: Vec<fat_drive::Drive>,
+    _shares: Vec<smb::Still>,
     _lists: [Box<dyn Drop>; 3],
     _vfs: MutexGuard<'static, Option<VfsState>>,
     _gates: Vec<SlotWriter>,
@@ -138,6 +139,11 @@ fn in_order(ms: u64) -> Result<Calm, Stuck> {
         let drive = unsafe { fat_drive::outlived(drive) };
         sticks.push(step(ms, || drive.try_lock()).ok_or_else(|| ("USB stick", drive.owner()))?);
     }
+    // Whoever waits for a server may end there, see `smbfs::Turn`.
+    let mut shares = Vec::new();
+    for (_, share) in vfs.iter().flat_map(|state| &state.shares) {
+        shares.push(step(ms, || smb::Still::try_new(share)).ok_or_else(|| ("network folder", smb::owner(share)))?);
+    }
     let mut writeback = Vec::with_capacity(blockcache::MAX_DISKS);
     for disk in 0..blockcache::MAX_DISKS {
         writeback.push(step(ms, || blockcache::try_enter_writeback(disk)).ok_or(("writeback", None))?);
@@ -151,6 +157,7 @@ fn in_order(ms: u64) -> Result<Calm, Stuck> {
         _drivers: drivers,
         _sticks: sticks,
         _drives: drives,
+        _shares: shares,
         _lists: lists,
         _vfs: vfs,
         _gates: gates,

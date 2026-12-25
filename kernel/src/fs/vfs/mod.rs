@@ -13,6 +13,7 @@ pub(crate) use protected::{shared_library, system_image};
 mod mounts;
 mod esp;
 mod fat_drive;
+mod smb;
 mod extent;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
@@ -809,7 +810,7 @@ struct VfsState {
     devfs: Option<DevFs>,
     /// SMB network filesystem instances (mount_path, instance).
     /// Vec because multiple different SMB shares can be mounted simultaneously.
-    smbfs: Vec<(String, SmbFs)>,
+    shares: Vec<(String, smb::Drive)>,
     /// Mounted exFAT instances (mount_path, instance) for additional partitions.
     /// Separate from `exfat_fs` which is the root filesystem.
     mounted_exfat: Vec<(String, Arc<ExFatFsDriver>)>,
@@ -2001,7 +2002,7 @@ pub fn init() {
         mount_points: Vec::new(),
         iso9660_fs: None,
         devfs: None,
-        smbfs: Vec::new(),
+        shares: Vec::new(),
         mounted_exfat: Vec::new(),
         overlay_fs: None,
         exfat_fs: None,
@@ -2385,6 +2386,9 @@ fn open_backing(
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::open(&drive, path, rest, flags);
     }
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::open(&drive, path, rest, flags);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::open(&driver, path, rel, flags);
     }
@@ -2631,67 +2635,6 @@ fn open_backing(
                 let rel_owned = String::from(relative_path);
                 let path_owned = String::from(path);
                 return fuse_open_entry(state, &mount_path_owned, &rel_owned, flags, &path_owned, mode);
-            }
-            FsType::Smb => {
-                let mount_path_owned = String::from(mount_path);
-                let relative_path_owned = String::from(relative_path);
-                let smb = state
-                    .smbfs
-                    .iter_mut()
-                    .find(|(p, _)| *p == mount_path_owned)
-                    .map(|(_, s)| s)
-                    .ok_or(FsError::IoError)?;
-                let lookup_result = smb.lookup(&relative_path_owned);
-                let (inode, file_type, size) = match lookup_result {
-                    Ok(r) => r,
-                    Err(FsError::NotFound) if flags.create => {
-                        // Create file on the SMB share
-                        let rel = relative_path_owned.trim_end_matches('/');
-                        let (parent, name) = match rel.rfind('/') {
-                            Some(0) => ("/", &rel[1..]),
-                            Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                            None => ("/", rel),
-                        };
-                        let (parent_inode, _, _) = smb.lookup(parent)?;
-                        let new_inode = smb.create_entry(parent_inode, name, FileType::Regular)?;
-                        (new_inode, FileType::Regular, 0)
-                    }
-                    Err(e) => return Err(e),
-                };
-                let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
-                let file = OpenFile {
-                    dos_attrs: 0,
-                    mount_pin: None,
-                    path_retired: false,
-                    link: None,
-                    mode: 0,
-                    times: FileTimes::default(),
-                    fd: slot_id,
-                    path: String::from(path),
-                    file_type,
-                    flags,
-                    position: 0,
-                    size,
-                    fs_id: 5, // SMB
-                    inode,
-                    parent_cluster: 0,
-                    refcount: 1,
-                    seek_cache_offset: 0,
-                    seek_cache_cluster: 0,
-                    entry_dirty: false,
-                    append_buffer_offset: 0,
-                    append_buffer: Vec::new(),
-                    advisory_lock: None,
-                    lock_cookie: 0,
-                    ofd_locks: Vec::new(),
-                    listing: None,
-                    #[cfg(target_arch = "x86_64")]
-                    shm: None,
-                    tmpfs: None,
-                    readahead: ReadAheadState::new(0),
-                };
-                state.open_files[slot_id as usize] = Some(file);
-                return Ok(slot_id);
             }
             _ => {
                 return Err(FsError::NotFound);
@@ -3031,6 +2974,7 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     let mut exfat_commit = false;
     let mut fuse_release: Option<(Arc<crate::fs::fuse::FuseSession>, fuse_proto::Request)> = None;
     let mut free_after_commit = false;
+    let mut on_share = None;
     {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -3066,6 +3010,7 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
                 exfat_commit = true;
                 do_writeback = durable;
             }
+            on_share = state.open_files[slot_id as usize].as_ref().and_then(|file| smb::closing(state, file));
             if fs_id == 9 {
                 // Send Release to the FUSE daemon. Failures are logged but
                 // don't block slot-free — the kernel side must always
@@ -3102,6 +3047,9 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
         state.free_slot(slot_id);
     }
     drop(writer);
+    if let Some(file) = on_share {
+        result = result.and(smb::close(file));
+    }
     if let Some((session, req)) = fuse_release {
         let _ = crate::fs::fuse::fuse_call(&session, &req);
     }
@@ -3184,6 +3132,7 @@ pub fn preferred_write_chunk(slot_id: FileDescriptor) -> usize {
         .map(|f| f.fs_id)
     {
         Some(3) | Some(6) => 128 * 1024,
+        Some(smb::ID) => 64 * 1024,
         _ => 16 * 1024,
     }
 }
@@ -4298,6 +4247,7 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
     if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
+    if let Some(result) = smb::read(slot_id, None, buf) { return result; }
     match prepare_detached_read(slot_id, buf.len())? {
         DetachedReadPrep::Eof => return Ok(0),
         DetachedReadPrep::Changed => return Err(FsError::Busy),
@@ -4448,33 +4398,6 @@ fn try_read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsErr
         return Ok(n);
     }
 
-    // --- SMB file (network) ---
-    if file.fs_id == 5 {
-        if file.position >= file.size {
-            return Ok(0);
-        }
-        let remaining = (file.size - file.position) as usize;
-        let to_read = buf.len().min(remaining);
-        let file_inode = file.inode;
-        let file_position = file.position;
-        let file_path = file.path.clone();
-        let smb = state
-            .smbfs
-            .iter_mut()
-            .find(|(p, _)| on_volume(&file_path, p.as_str()))
-            .map(|(_, s)| s)
-            .ok_or(FsError::IoError)?;
-        let bytes_read = smb.read_file(file_inode, file_position, &mut buf[..to_read])?;
-        // Re-borrow file after mutable smb use
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        file.position += bytes_read as u64;
-        return Ok(bytes_read);
-    }
-
     // --- exFAT / FAT file ---
     if file.position >= file.size {
         return Ok(0); // EOF
@@ -4533,6 +4456,7 @@ fn try_read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Res
     if buf.is_empty() {
         return Ok(0);
     }
+    if let Some(result) = smb::read(slot_id, Some(offset), buf) { return result; }
     let vfs = positional_read_lock(slot_id)?;
     // Executable images on live installer media are pinned by a VFS
     // handle and loaded with positional I/O. ISO9660 and its writable
@@ -4664,6 +4588,7 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
     if let Some(file) = tmpfs::get(slot_id) { return file.write(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    if let Some(result) = smb::write(slot_id, None, buf) { return result; }
     let mut writer = slot_writer(slot_id)?;
     protected::descriptor(slot_id)?;
     // Data that a peer still holds in its buffer was written before this.
@@ -4745,6 +4670,7 @@ pub(crate) fn write_back_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) ->
     if let Some(file) = tmpfs::get(slot_id) { return file.write(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    if let Some(result) = smb::write(slot_id, Some(offset), buf) { return result; }
     #[cfg(feature = "kunit")]
     extent_test::on_disk();
     // Data in a buffer, also in that of a peer, was written before this and
@@ -4923,32 +4849,6 @@ fn write_locked(
         return Ok(written);
     }
 
-    // --- SMB file (network) ---
-    if file.fs_id == 5 {
-        let file_inode = file.inode;
-        let file_position = file.position;
-        let file_path = file.path.clone();
-        let smb = state
-            .smbfs
-            .iter_mut()
-            .find(|(p, _)| on_volume(&file_path, p.as_str()))
-            .map(|(_, s)| s)
-            .ok_or(FsError::IoError)?;
-        let bytes_written = smb.write_file(file_inode, file_position, buf)?;
-        // Re-borrow file after mutable smb use
-        let file = state
-            .open_files
-            .get_mut(slot_id as usize)
-            .and_then(|e| e.as_mut())
-            .ok_or(FsError::BadFd)?;
-        file.position += bytes_written as u64;
-        if file.position > file.size {
-            file.size = file.position;
-        }
-        file.readahead.reset(file.position);
-        return Ok(bytes_written);
-    }
-
     // --- exFAT / FAT file ---
     let old_inode = file.inode;
     let old_size = file.size;
@@ -5033,6 +4933,9 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::read_dir(&drive, rest);
     }
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::read_dir(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_dir(&driver, rel);
     }
@@ -5116,20 +5019,6 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 }
                 let (cluster, _) = crate::fs::exfat::decode_inode(folder.inode);
                 return exfat.read_dir(cluster);
-            }
-            FsType::Smb => {
-                let mount_path_owned = String::from(mount_path);
-                let smb = state
-                    .smbfs
-                    .iter_mut()
-                    .find(|(p, _)| *p == mount_path_owned)
-                    .map(|(_, s)| s)
-                    .ok_or(FsError::IoError)?;
-                let (inode, file_type, _size) = smb.lookup(relative_path)?;
-                if file_type != FileType::Directory {
-                    return Err(FsError::NotADirectory);
-                }
-                return smb.read_dir(inode);
             }
             FsType::Fuse => {
                 let session_id = fuse_session_id_for(state, mount_path).ok_or(FsError::IoError)?;
@@ -5322,6 +5211,9 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::read_all(&drive, rest);
     }
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::read_all(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
@@ -5380,23 +5272,6 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
                     }
                     let mut buf = alloc::vec![0u8; size as usize];
                     let n = exfat.read_file(inode, 0, &mut buf)?;
-                    buf.truncate(n);
-                    return Ok(buf);
-                }
-                FsType::Smb => {
-                    let mount_path_owned = String::from(mount_path);
-                    let smb = state
-                        .smbfs
-                        .iter_mut()
-                        .find(|(p, _)| *p == mount_path_owned)
-                        .map(|(_, s)| s)
-                        .ok_or(FsError::IoError)?;
-                    let (inode, file_type, size) = smb.lookup(relative_path)?;
-                    if file_type == FileType::Directory {
-                        return Err(FsError::IsADirectory);
-                    }
-                    let mut buf = alloc::vec![0u8; size as usize];
-                    let n = smb.read_file(inode, 0, &mut buf)?;
                     buf.truncate(n);
                     return Ok(buf);
                 }
@@ -5462,6 +5337,9 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     let path = route.writable(path)?;
     protected::change(path)?;
     foreign::delete(path)?;
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::delete(&drive, rest);
+    }
     let _change = file_bind::changing(path, None)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
@@ -5528,25 +5406,6 @@ pub fn delete(path: &str) -> Result<(), FsError> {
             let _ = crate::fs::fuse::fuse_call(&session, &req).map_err(fuse_err)?;
             return Ok(());
         }
-        if mnt_fs_type == FsType::Smb {
-            let mount_path_owned = String::from(mount_path);
-            let rel_parent_name = {
-                let rel = relative_path.trim_end_matches('/');
-                match rel.rfind('/') {
-                    Some(0) => ("/", &rel[1..]),
-                    Some(pos) => (&rel[..pos], &rel[pos + 1..]),
-                    None => ("/", rel),
-                }
-            };
-            let smb = state
-                .smbfs
-                .iter_mut()
-                .find(|(p, _)| *p == mount_path_owned)
-                .map(|(_, s)| s)
-                .ok_or(FsError::IoError)?;
-            let (parent_inode, _, _) = smb.lookup(rel_parent_name.0)?;
-            return smb.delete_entry(parent_inode, rel_parent_name.1);
-        }
         return Err(FsError::PermissionDenied);
     }
 
@@ -5580,6 +5439,9 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     protected::change(new_path)?;
     foreign::rename(old_path, new_path)?;
     mounts::may_move(old_path)?;
+    if let Some(result) = smb::rename(old_path, new_path) {
+        return result;
+    }
     let _change = file_bind::changing(old_path, Some(new_path))?;
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
@@ -5677,6 +5539,9 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     let path = route.writable(path)?;
     protected::change(path)?;
     foreign::create(path)?;
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::mkdir(&drive, rest);
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -5841,6 +5706,9 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::stat(&drive, rest);
     }
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::stat(&drive, rest);
+    }
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
@@ -5943,17 +5811,6 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
                     mode: r.mode,
                     times: r.times,
                 });
-            }
-            FsType::Smb => {
-                let mount_path_owned = String::from(mount_path);
-                let smb = state
-                    .smbfs
-                    .iter_mut()
-                    .find(|(p, _)| *p == mount_path_owned)
-                    .map(|(_, s)| s)
-                    .ok_or(FsError::IoError)?;
-                let (_inode, file_type, size) = smb.lookup(relative_path)?;
-                return Ok(default_stat(file_type, size, false));
             }
             FsType::Fuse => {
                 let session_id = state
@@ -6325,6 +6182,9 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     let path = route.writable(path)?;
     protected::change(path)?;
     foreign::modify(path)?;
+    if let Some((drive, rest)) = smb::volume(path) {
+        return smb::truncate(&drive, path, rest, new_size);
+    }
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6520,26 +6380,7 @@ fn resolve_mount_device(
 /// Publish only a fully authenticated, signed tree. Network setup runs
 /// outside the global VFS lock. The user cannot supply a local mount path.
 pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
-    let mut vfs = vfs_lock();
-    let state = vfs.as_mut().ok_or(FsError::IoError)?;
-    if state
-        .mount_points
-        .iter()
-        .any(|mp| on_volume(&mp.path, root))
-    {
-        drop(vfs);
-        smb.disconnect();
-        return Err(FsError::AlreadyExists);
-    }
-    state.mount_points.push(MountPoint {
-        path: String::from(root),
-        fs_type: FsType::Smb,
-        device_id: 0,
-        owner: crate::task::scheduler::current_thread_uid(),
-        way: Vec::new(),
-    });
-    state.smbfs.push((String::from(root), smb));
-    Ok(())
+    smb::mount(root, smb)
 }
 
 /// Mount a filesystem at the given path from userspace (syscall handler).
@@ -6712,25 +6553,7 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
             // device = "//server_ip/share_name"
             // Must drop VFS lock before TCP connect (TCP uses poll which might need VFS)
             drop(vfs);
-            let smb = SmbFs::connect(device)?;
-            // Re-acquire lock to update state
-            let mut vfs = vfs_lock();
-            let state = vfs.as_mut().ok_or(FsError::IoError)?;
-            // Re-check for duplicate (could have been added while lock was dropped)
-            for mp in &state.mount_points {
-                if mp.path == mount_path {
-                    smb.disconnect();
-                    return Err(FsError::AlreadyExists);
-                }
-            }
-            state.mount_points.push(MountPoint {
-                path: String::from(mount_path),
-                fs_type: FsType::Smb,
-                device_id: 0,
-                owner: 0,
-                way: Vec::new(),
-            });
-            state.smbfs.push((String::from(mount_path), smb));
+            smb::mount(mount_path, SmbFs::connect(device)?)?;
             crate::serial_verbose_println!("  Mounted SMB at '{}'", mount_path);
             Ok(())
         }
@@ -6756,6 +6579,7 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
     if tmpfs::get(slot_id).is_some() { return Ok(()); }
     #[cfg(target_arch = "x86_64")]
     if shm::get(slot_id).is_some() { return Ok(()); }
+    if let Some(result) = smb::flush(slot_id) { return result; }
     let writer = slot_writer(slot_id)?;
     flush_exfat_append_locked(slot_id, &writer)?;
     let mut exfat_commit = false;
@@ -7070,7 +6894,7 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
 
-    if state.smbfs.iter().any(|(path,smb)| path==mount_path && !smb.visible_to(uid)) {
+    if state.shares.iter().any(|(path, share)| path == mount_path && !share.visible_to(uid)) {
         return Err(FsError::PermissionDenied);
     }
 
@@ -7135,12 +6959,10 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
 
         // If it was SMB, remove and disconnect the SmbFs instance
         if mp.fs_type == FsType::Smb {
-            if let Some(idx) = state.smbfs.iter().position(|(p, _)| p == mount_path) {
-                let (_, smb) = state.smbfs.remove(idx);
-                // Drop VFS lock before TCP close (which may do network I/O)
+            if let Some(share) = smb::forget(state, mount_path) {
+                // It may be waiting for the server right now.
                 drop(vfs);
-                smb.disconnect();
-                // Re-log after disconnect
+                smb::disconnect(share);
                 crate::serial_verbose_println!("  Unmounted SMB '{}'", mount_path);
                 return Ok(());
             }
@@ -7676,6 +7498,9 @@ pub fn statfs(path: &str) -> Option<StatFs> {
     if let Some((drive, _)) = fat_drive::volume(path) {
         return Some(fat_drive::space(&drive));
     }
+    if let Some((drive, _)) = smb::volume(path) {
+        return smb::space(&drive);
+    }
     if let Some((driver, _)) = esp::volume(path) {
         return Some(driver.lock().stats());
     }
@@ -7742,8 +7567,7 @@ pub fn statfs(path: &str) -> Option<StatFs> {
                         free_bytes: 0,
                     })
                 }),
-                FsType::Smb => state.smbfs.iter().find(|(mount,smb)|mount==path && smb.visible_to(crate::task::scheduler::current_thread_uid())).and_then(|(_,smb)|smb.cached_volume_stats()).map(|(total,free)|StatfsSource::Ready(StatFs{total_bytes:total,free_bytes:free,used_bytes:total.saturating_sub(free)})),
-                FsType::DevFs | FsType::Overlay => None,
+                FsType::DevFs | FsType::Overlay | FsType::Smb => None,
                 FsType::Fuse => fuse_session_id_for(state, mp.path.as_str())
                     .and_then(crate::fs::fuse::session)
                     .map(StatfsSource::Fuse),
@@ -7807,8 +7631,8 @@ pub fn list_mounts() -> Vec<(String, &'static str, u32)> {
         state
             .mount_points
             .iter()
-            .filter(|mp|mp.fs_type!=FsType::Smb || state.smbfs.iter()
-                .any(|(path,smb)| *path==mp.path && smb.visible_to(uid)))
+            .filter(|mp|mp.fs_type!=FsType::Smb || state.shares.iter()
+                .any(|(path, share)| *path == mp.path && share.visible_to(uid)))
             .map(|mp| {
                 let fs_name = match mp.fs_type {
                     FsType::ExFat => "exfat",

@@ -1,13 +1,24 @@
 //! SMB2 network filesystem client -- mounts remote SMB/CIFS shares via TCP.
 //!
 //! Implements a minimal SMB2 (dialect 0x0202) client that connects over TCP port 445,
-//! performs negotiate + session setup (signed NTLMv2 or explicit guest) + tree connect, then provides
-//! standard Filesystem trait operations (lookup, read, write, readdir, create, delete).
+//! performs negotiate + session setup (signed NTLMv2 or explicit guest) + tree connect. The files are
+//! in `files`, the connection in `session`.
 
+#[path = "smbfs/files.rs"]
+mod files;
+#[path = "smbfs/session.rs"]
+mod session;
 #[path = "smbfs/signing.rs"]
 mod signing;
 #[path = "smbfs/srvsvc.rs"]
 pub mod srvsvc;
+#[path = "smbfs/turn.rs"]
+mod turn;
+
+#[allow(unused_imports)] // The host tests need no name for it.
+pub use files::{Access, Node};
+pub use turn::Turn;
+use session::{Link, Login};
 
 use zeroize::Zeroizing;
 
@@ -22,7 +33,9 @@ use crate::fs::file::{DirEntry, FileType};
 use crate::fs::vfs::FsError;
 use crate::net::tcp;
 use crate::net::types::Ipv4Addr;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -58,12 +71,10 @@ const STATUS_NO_MORE_FILES: u32 = 0x80000006;
 // SMB2 CREATE disposition
 const FILE_OPEN: u32 = 1;
 const FILE_CREATE: u32 = 2;
-const FILE_OPEN_IF: u32 = 5;
 
 // SMB2 CREATE options
 const FILE_DIRECTORY_FILE: u32 = 0x00000001;
 const FILE_NON_DIRECTORY_FILE: u32 = 0x00000040;
-const FILE_DELETE_ON_CLOSE: u32 = 0x00001000;
 
 // SMB2 access masks
 const GENERIC_READ: u32 = 0x80000000;
@@ -82,10 +93,6 @@ const FILE_ATTRIBUTE_NORMAL: u32 = 0x00000080;
 // FileInformationClass for QueryDirectory
 const FILE_BOTH_DIR_INFORMATION: u8 = 0x03;
 
-// TCP timeout for SMB operations (in PIT ticks, ~5 seconds at 100 Hz)
-const SMB_TIMEOUT: u32 = 500;
-const SMB_CONNECT_TIMEOUT: u32 = 1000;
-
 // ---------------------------------------------------------------------------
 // NTLMSSP Constants for anonymous authentication
 // ---------------------------------------------------------------------------
@@ -102,18 +109,24 @@ const NTLMSSP_NEGOTIATE_NTLM: u32 = 0x00000200;
 // SmbFs -- the filesystem instance
 // ---------------------------------------------------------------------------
 
-/// An open SMB2 file handle cached for inode lookups.
-struct SmbHandle {
-    /// Inode (path hash) this handle maps to.
-    inode: u32,
-    /// Original path relative to share root.
-    path: String,
-}
-
 /// SMB2 network filesystem instance.
 pub struct SmbFs {
     namespace: bool,
-    volume_stats: Option<(u64,u64)>,
+    turn: Arc<Turn>,
+    link: Link,
+    /// Counts the connections, so that a handle of an old one is noticed.
+    session: u32,
+    /// A request is on its way, or a new connection.
+    sending: bool,
+    /// Part of the next message from the server
+    inbox: Vec<u8>,
+    login: Option<Login>,
+    /// The share as the server knows it
+    tree: String,
+    /// The network namespace of the socket
+    network: u32,
+    files: BTreeMap<u32, files::Handle>,
+    last_file: u32,
     owner: Option<u16>,
     key: Option<signing::Key>,
     /// Kernel TCP socket id.
@@ -128,8 +141,6 @@ pub struct SmbFs {
     server_ip: [u8; 4],
     /// Share path (e.g. "//192.168.1.1/share").
     share_path: String,
-    /// Inode → path mapping (inode = hash of path).
-    path_map: Vec<SmbHandle>,
     /// Max read size from negotiate response.
     max_read_size: u32,
     /// Max write size from negotiate response.
@@ -137,19 +148,28 @@ pub struct SmbFs {
 }
 
 impl SmbFs {
-    pub fn cached_volume_stats(&self)->Option<(u64,u64)>{self.volume_stats}
-    fn query_volume_stats(&mut self)->Result<(u64,u64),FsError>{
-        let (id,_,_)=self.smb2_create("",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,FILE_DIRECTORY_FILE)?;
-        let result=(||{
-            let mut body=vec![0u8;40];put_u16_le(&mut body[0..2],41);body[2]=2;body[3]=3;put_u32_le(&mut body[4..8],24);body[24..40].copy_from_slice(&id);
-            let header=self.build_header(16);let reply=self.transact(&header,&body)?;
-            if Self::response_status(&reply)!=STATUS_SUCCESS||reply.len()<72{return Err(FsError::IoError);}
-            let offset=get_u16_le(&reply[66..68])as usize;let len=get_u32_le(&reply[68..72])as usize;
-            if len<24||offset<72||offset.checked_add(len).map_or(true,|n|n>reply.len()){return Err(FsError::IoError);}
-            let data=&reply[offset..];let units=get_u64_le(&data[0..8]);let free=get_u64_le(&data[8..16]);let size=(get_u32_le(&data[16..20])as u64).checked_mul(get_u32_le(&data[20..24])as u64).ok_or(FsError::IoError)?;
-            Ok((units.checked_mul(size).ok_or(FsError::IoError)?,free.checked_mul(size).ok_or(FsError::IoError)?))
-        })();let _=self.smb2_close(&id);result
+    /// Take it before every use, except while nobody else knows the connection.
+    pub fn turn(&self) -> Arc<Turn> {
+        self.turn.clone()
     }
+
+    pub fn owner(&self) -> Option<u16> {
+        self.owner
+    }
+    /// Size of the volume and free space, in bytes
+    pub fn space(&mut self) -> Result<(u64, u64), FsError> {
+        self.authorize()?;
+        self.again(|fs| {
+            let folder = fs.smb2_create("", GENERIC_READ, FILE_OPEN, FILE_DIRECTORY_FILE)?;
+            let data = fs.query_info(&folder.id, 2, 3, 24);
+            let _ = fs.smb2_close(&folder.id);
+            let data = data?;
+            let unit = u64::from(get_u32_le(&data[16..20])) * u64::from(get_u32_le(&data[20..24]));
+            let bytes = |units: u64| units.checked_mul(unit).ok_or(FsError::IoError);
+            Ok((bytes(get_u64_le(&data[0..8]))?, bytes(get_u64_le(&data[8..16]))?))
+        })
+    }
+
     fn srvsvc_read(&mut self,id:&[u8;16],kind:u8,call:u32)->Result<Vec<u8>,FsError>{
         let mut joined=Vec::new();
         for index in 0..16 {
@@ -164,7 +184,7 @@ impl SmbFs {
         Err(FsError::IoError)
     }
     pub fn enumerate_shares(&mut self)->Result<Vec<String>,FsError>{
-        let (id,_,_)=self.smb2_create("srvsvc",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,0)?;
+        let id=self.smb2_create("srvsvc",GENERIC_READ|GENERIC_WRITE,FILE_OPEN,0)?.id;
         let result=(||{
             let bind=srvsvc::bind();if self.smb2_write(&id,0,&bind)? as usize!=bind.len(){return Err(FsError::IoError);}
             let reply=self.srvsvc_read(&id,12,1)?;if !srvsvc::accepted(&reply){return Err(FsError::IoError);}
@@ -214,7 +234,7 @@ impl SmbFs {
         if !self.namespace || suffix.is_empty() {
             return Ok(None);
         }
-        match self.lookup(suffix) {
+        match self.stat(suffix) {
             Ok(_) => return Ok(None),
             Err(FsError::NotFound) => (),
             Err(e) => return Err(e),
@@ -280,67 +300,38 @@ impl SmbFs {
 
         let ip = parse_ipv4(ip_str).ok_or(FsError::InvalidPath)?;
 
-        crate::serial_verbose_println!("[SMBFS] Connecting to {}:{}", ip_str, 445);
-
-        // TCP connect to port 445
-        let socket_id = tcp::connect(Ipv4Addr(ip), 445, SMB_CONNECT_TIMEOUT);
-        if socket_id == u32::MAX {
-            crate::serial_verbose_println!("[SMBFS] TCP connect failed");
-            return Err(FsError::IoError);
-        }
-
-        crate::serial_verbose_println!("[SMBFS] TCP connected, socket={}", socket_id);
-
+        let tree = alloc::format!(r"\\{}\{}", account.as_ref().map_or(ip_str, |a| a.host), share_name);
         let mut fs = SmbFs {
             namespace: false,
-            volume_stats: None,
-            owner: account
-                .as_ref()
-                .map(|_| crate::task::scheduler::current_thread_uid()),
+            turn: Arc::new(Turn::new()),
+            link: Link::Lost,
+            session: 0,
+            sending: false,
+            inbox: Vec::new(),
+            tree,
+            network: crate::net::namespace::current().id(),
+            files: BTreeMap::new(),
+            last_file: 0,
+            owner: account.as_ref().map(|_| crate::task::scheduler::current_thread_uid()),
+            login: account.map(|a| Login {
+                host: a.host.into(),
+                domain: a.domain.into(),
+                user: a.user.into(),
+                password: Zeroizing::new(a.password.into()),
+            }),
             key: None,
-            socket_id,
+            socket_id: u32::MAX,
             session_id: 0,
             tree_id: 0,
             message_id: 0,
             server_ip: ip,
             share_path: String::from(device),
-            path_map: Vec::new(),
             max_read_size: 65536,
             max_write_size: 65536,
         };
-
-        // SMB2 negotiation and guest session setup.
-        if let Err(err) = fs.negotiate().and_then(|_| match account.as_ref() {
-            Some(a) => fs.authenticated_setup(a),
-            None => fs.session_setup(),
-        }) {
-            fs.disconnect();
-            return Err(err);
-        }
-
-        // SMB2 Tree Connect
-        let tree_path = {
-            let mut s = String::from("\\\\");
-            s.push_str(account.as_ref().map_or(ip_str, |a| a.host));
-            s.push('\\');
-            s.push_str(share_name);
-            s
-        };
-        if let Err(err) = fs.tree_connect(&tree_path) {
-            fs.disconnect();
-            return Err(err);
-        }
-
-        if !share_name.eq_ignore_ascii_case("IPC$") { fs.volume_stats=fs.query_volume_stats().ok(); }
-        // The mount owns this socket until unmount, even if its worker exits.
-        tcp::util::own_by_descriptor(socket_id);
-        crate::serial_verbose_println!("[SMBFS] Mounted //{}:{}/{}", ip_str, 445, share_name);
+        fs.establish()?;
+        crate::serial_verbose_println!("[SMBFS] Mounted {}", device);
         Ok(fs)
-    }
-
-    /// Disconnect from the server (close TCP).
-    pub fn disconnect(self) {
-        tcp::close(self.socket_id);
     }
 
     // -----------------------------------------------------------------------
@@ -377,104 +368,6 @@ impl SmbFs {
         put_u64_le(&mut hdr[40..48], self.session_id);
         // Signature = 0 (unsigned)
         hdr
-    }
-
-    /// Send an SMB2 message (NetBIOS length prefix + header + payload) and receive response.
-    fn transact(
-        &mut self,
-        header: &[u8; SMB2_HEADER_SIZE],
-        payload: &[u8],
-    ) -> Result<Vec<u8>, FsError> {
-        let total_len = SMB2_HEADER_SIZE + payload.len();
-
-        // Build packet: 4-byte NetBIOS length + header + payload
-        let mut packet = Vec::with_capacity(4 + total_len);
-        // NetBIOS session service: 4-byte big-endian length
-        packet.push(0);
-        packet.push(((total_len >> 16) & 0xFF) as u8);
-        packet.push(((total_len >> 8) & 0xFF) as u8);
-        packet.push((total_len & 0xFF) as u8);
-        packet.extend_from_slice(header);
-        packet.extend_from_slice(payload);
-
-        if let Some(key) = self.key.as_ref() {
-            signing::sign(key, &mut packet[4..]);
-        }
-        let packet = Zeroizing::new(packet);
-        // Send
-        let sent = tcp::send(self.socket_id, &packet, SMB_TIMEOUT);
-        if sent as usize != packet.len() {
-            crate::serial_verbose_println!("[SMBFS] send failed");
-            return Err(FsError::IoError);
-        }
-
-        // A server that needs longer first says that it works on the request.
-        for _ in 0..8 {
-            let response = self.receive()?;
-            if response[..4] != SMB2_MAGIC
-                || get_u16_le(&response[4..]) != 64
-                || response[12..14] != header[12..14]
-                || response[16] & 1 == 0
-                || response[24..32] != header[24..32]
-            {
-                return Err(FsError::IoError);
-            }
-            // That message carries no data and need not be signed.
-            if Self::is_interim(&response) {
-                continue;
-            }
-            if let Some(key) = self.key.as_ref() {
-                if !signing::verify(key, &response)
-                    || Self::response_session_id(&response) != self.session_id
-                {
-                    return Err(FsError::PermissionDenied);
-                }
-            }
-            return Ok(response);
-        }
-        Err(FsError::IoError)
-    }
-
-    fn is_interim(response: &[u8]) -> bool {
-        Self::response_status(response) == STATUS_PENDING && response[16] & FLAG_ASYNC != 0
-    }
-
-    /// Receive one message without its length in front.
-    fn receive(&mut self) -> Result<Vec<u8>, FsError> {
-        // Receive response: first read 4-byte NetBIOS header
-        let mut nb_hdr = [0u8; 4];
-        let mut offset = 0;
-        while offset < nb_hdr.len() {
-            let n = tcp::recv(self.socket_id, &mut nb_hdr[offset..], SMB_TIMEOUT) as usize;
-            if n == 0 || n > nb_hdr.len() - offset {
-                return Err(FsError::IoError);
-            }
-            offset += n;
-        }
-
-        let resp_len =
-            ((nb_hdr[1] as usize) << 16) | ((nb_hdr[2] as usize) << 8) | (nb_hdr[3] as usize);
-        if nb_hdr[0] != 0 || resp_len < SMB2_HEADER_SIZE || resp_len > 1024 * 1024 {
-            crate::serial_verbose_println!("[SMBFS] invalid response length: {}", resp_len);
-            return Err(FsError::IoError);
-        }
-
-        // Read full response
-        let mut response = vec![0u8; resp_len];
-        let mut received = 0usize;
-        while received < resp_len {
-            let n = tcp::recv(self.socket_id, &mut response[received..], SMB_TIMEOUT);
-            if n == u32::MAX || n == 0 {
-                crate::serial_verbose_println!(
-                    "[SMBFS] recv body failed at {}/{}",
-                    received,
-                    resp_len
-                );
-                return Err(FsError::IoError);
-            }
-            received += n as usize;
-        }
-        Ok(response)
     }
 
     /// Parse response status from an SMB2 response.
@@ -563,7 +456,7 @@ impl SmbFs {
         let header = self.build_header(SMB2_SESSION_SETUP);
         self.transact(&header, &body)
     }
-    fn authenticated_setup(&mut self, account: &Account<'_>) -> Result<(), FsError> {
+    fn authenticated_setup(&mut self, account: &Login) -> Result<(), FsError> {
         let first = self.auth_round(&signing::negotiate())?;
         if Self::response_status(&first) != STATUS_MORE_PROCESSING_REQUIRED
             || first.len() < 72
@@ -580,10 +473,10 @@ impl SmbFs {
         let challenge = first.get(start..start + size).ok_or(FsError::IoError)?;
         let (token, key) = signing::authenticate(
             challenge,
-            account.domain,
-            account.user,
-            account.password,
-            account.host,
+            &account.domain,
+            &account.user,
+            &account.password,
+            &account.host,
         )?;
         let response = self.auth_round(&token)?;
         // Reject anonymous, guest, encrypted-only or unsigned responses.
@@ -699,106 +592,6 @@ impl SmbFs {
         Ok(())
     }
 
-    /// SMB2 CREATE — open a file or directory on the share.
-    /// Returns (file_id_persistent[8], file_id_volatile[8], end_of_file, file_attributes).
-    fn smb2_create(
-        &mut self,
-        path: &str,
-        access_mask: u32,
-        share_access: u32,
-        disposition: u32,
-        options: u32,
-    ) -> Result<([u8; 16], u64, u32), FsError> {
-        // Convert path to UTF-16LE (strip leading /)
-        let clean = path.trim_start_matches('/');
-        // SMB paths use backslashes
-        let smb_path: String = clean
-            .chars()
-            .map(|c| if c == '/' { '\\' } else { c })
-            .collect();
-        let path_u16 = to_utf16le(&smb_path);
-
-        // CREATE request body: StructureSize=57, then fields
-        let mut body = vec![0u8; 56]; // 56 fixed bytes before variable
-        put_u16_le(&mut body[0..2], 57); // StructureSize
-        body[2] = 0; // SecurityFlags
-        body[3] = 0; // RequestedOplockLevel
-        put_u32_le(&mut body[4..8], 2); // ImpersonationLevel
-        put_u64_le(&mut body[8..16], 0); // SmbCreateFlags
-        put_u64_le(&mut body[16..24], 0); // Reserved
-        put_u32_le(&mut body[24..28], access_mask); // DesiredAccess
-        put_u32_le(&mut body[28..32], FILE_ATTRIBUTE_NORMAL); // FileAttributes
-        put_u32_le(&mut body[32..36], share_access); // ShareAccess
-        put_u32_le(&mut body[36..40], disposition); // CreateDisposition
-        put_u32_le(&mut body[40..44], options); // CreateOptions
-                                                // NameOffset = 120 (header 64 + body 56)
-        put_u16_le(&mut body[44..46], 120);
-        put_u16_le(&mut body[46..48], path_u16.len() as u16); // NameLength
-        put_u32_le(&mut body[48..52], 0); // CreateContextsOffset
-        put_u32_le(&mut body[52..56], 0); // CreateContextsLength
-        body.extend_from_slice(&path_u16);
-
-        // CREATE requires a Buffer byte even for the tree root.
-        if path_u16.is_empty() {
-            body.push(0);
-        }
-
-        let hdr = self.build_header(SMB2_CREATE);
-        let resp = self.transact(&hdr, &body)?;
-        let status = Self::response_status(&resp);
-
-        if status != STATUS_SUCCESS {
-            // Map to VFS errors
-            return match status {
-                0xC0000257 => Err(FsError::NotFound), // STATUS_PATH_NOT_COVERED
-                0xC000000F | 0xC0000034 => Err(FsError::NotFound), // STATUS_OBJECT_NAME_NOT_FOUND
-                0xC000003A => Err(FsError::NotFound), // STATUS_OBJECT_PATH_NOT_FOUND
-                0xC0000035 => Err(FsError::AlreadyExists), // STATUS_OBJECT_NAME_COLLISION
-                0xC0000022 => Err(FsError::PermissionDenied), // STATUS_ACCESS_DENIED
-                _ => {
-                    crate::serial_verbose_println!(
-                        "[SMBFS] Create failed: 0x{:08X} path='{}'",
-                        status,
-                        path
-                    );
-                    Err(FsError::IoError)
-                }
-            };
-        }
-
-        // Parse response: body starts at offset 64
-        let rbody = &resp[SMB2_HEADER_SIZE..];
-        if rbody.len() < 88 {
-            return Err(FsError::IoError);
-        }
-
-        // FileId at offset 64 from body start
-        let mut file_id = [0u8; 16];
-        file_id.copy_from_slice(&rbody[64..80]);
-
-        // FileAttributes at offset 56
-        let attrs = get_u32_le(&rbody[56..60]);
-
-        // EndOfFile at offset 48
-        let end_of_file = get_u64_le(&rbody[48..56]);
-
-        Ok((file_id, end_of_file, attrs))
-    }
-
-    /// SMB2 CLOSE — close a file handle.
-    fn smb2_close(&mut self, file_id: &[u8; 16]) -> Result<(), FsError> {
-        let mut body = vec![0u8; 24];
-        put_u16_le(&mut body[0..2], 24); // StructureSize
-        put_u16_le(&mut body[2..4], 0); // Flags
-        put_u32_le(&mut body[4..8], 0); // Reserved
-        body[8..24].copy_from_slice(file_id);
-
-        let hdr = self.build_header(SMB2_CLOSE);
-        let _resp = self.transact(&hdr, &body)?;
-        // We don't check status on close — best effort
-        Ok(())
-    }
-
     /// SMB2 READ — read data from a file.
     fn smb2_read(
         &mut self,
@@ -832,8 +625,7 @@ impl SmbFs {
                 // STATUS_END_OF_FILE
                 return Ok(Vec::new());
             }
-            crate::serial_verbose_println!("[SMBFS] Read failed: 0x{:08X}", status);
-            return Err(FsError::IoError);
+            return Err(files::error(status));
         }
 
         // Parse read response
@@ -879,8 +671,7 @@ impl SmbFs {
         let status = Self::response_status(&resp);
 
         if status != STATUS_SUCCESS {
-            crate::serial_verbose_println!("[SMBFS] Write failed: 0x{:08X}", status);
-            return Err(FsError::IoError);
+            return Err(files::error(status));
         }
 
         // Parse response: BytesWritten at offset 4 in body
@@ -924,8 +715,7 @@ impl SmbFs {
                 break;
             }
             if status != STATUS_SUCCESS {
-                crate::serial_verbose_println!("[SMBFS] QueryDirectory failed: 0x{:08X}", status);
-                return Err(FsError::IoError);
+                return Err(files::error(status));
             }
 
             // Parse response
@@ -963,11 +753,7 @@ impl SmbFs {
 
             let next_offset = get_u32_le(&data[offset..offset + 4]) as usize;
             let file_name_length = get_u32_le(&data[offset + 60..offset + 64]) as usize;
-            // LastWriteTime counts 100 ns from 1601.
-            let written = (get_u64_le(&data[offset + 24..offset + 32]) / 10_000_000)
-                .checked_sub(11_644_473_600)
-                .and_then(|seconds| u32::try_from(seconds).ok())
-                .unwrap_or(0);
+            let written = files::seconds(get_u64_le(&data[offset + 24..offset + 32]));
             let end_of_file = get_u64_le(&data[offset + 40..offset + 48]);
             let file_attributes = get_u32_le(&data[offset + 56..offset + 60]);
 
@@ -995,7 +781,7 @@ impl SmbFs {
 
                 entries.push(DirEntry {
                     mtime: written,
-                    dos_attrs: 0,
+                    dos_attrs: file_attributes as u8 & 0x27,
                     name,
                     file_type,
                     size: end_of_file,
@@ -1013,231 +799,6 @@ impl SmbFs {
         }
     }
 
-    /// SMB2 SET_INFO — used for delete-on-close.
-    fn smb2_set_delete_on_close(&mut self, file_id: &[u8; 16]) -> Result<(), FsError> {
-        let mut body = vec![0u8; 32];
-        put_u16_le(&mut body[0..2], 33); // StructureSize
-        body[2] = 0x01; // InfoType = FILE
-        body[3] = 0x0D; // FileInfoClass = FileDispositionInformation
-        put_u32_le(&mut body[4..8], 1); // BufferLength
-                                        // BufferOffset = 96 (header 64 + body 32)
-        put_u16_le(&mut body[8..10], 96);
-        put_u16_le(&mut body[10..12], 0); // Reserved
-        put_u32_le(&mut body[12..16], 0); // AdditionalInformation
-        body[16..32].copy_from_slice(file_id); // FileId
-                                               // Disposition info: DeletePending = 1
-        body.push(1);
-
-        let hdr = self.build_header(SMB2_SET_INFO);
-        let resp = self.transact(&hdr, &body)?;
-        let status = Self::response_status(&resp);
-        if status != STATUS_SUCCESS {
-            crate::serial_verbose_println!("[SMBFS] SetInfo delete failed: 0x{:08X}", status);
-            return Err(FsError::IoError);
-        }
-        Ok(())
-    }
-
-    // -----------------------------------------------------------------------
-    // Inode / Path Mapping
-    // -----------------------------------------------------------------------
-
-    /// Get or register a path in the inode map. Returns a stable inode.
-    fn path_to_inode(&mut self, path: &str) -> u32 {
-        let clean = normalize_smb_path(path);
-        let hash = hash_path(&clean);
-        // Check if already registered
-        if !self.path_map.iter().any(|h| h.inode == hash) {
-            self.path_map.push(SmbHandle {
-                inode: hash,
-                path: clean,
-            });
-        }
-        hash
-    }
-
-    /// Look up a path from an inode.
-    fn inode_to_path(&self, inode: u32) -> Option<&str> {
-        self.path_map
-            .iter()
-            .find(|h| h.inode == inode)
-            .map(|h| h.path.as_str())
-    }
-
-    // -----------------------------------------------------------------------
-    // Filesystem trait methods (called from VFS)
-    // -----------------------------------------------------------------------
-
-    /// Look up a path and return (inode, file_type, size).
-    pub fn lookup(&mut self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.authorize()?;
-        let clean = normalize_smb_path(path);
-
-        // Root directory
-        if clean.is_empty() || clean == "/" {
-            let inode = self.path_to_inode("/");
-            return Ok((inode, FileType::Directory, 0));
-        }
-
-        // Open file to get attributes, then immediately close
-        let (file_id, end_of_file, attrs) = self.smb2_create(
-            &clean,
-            GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_OPEN,
-            0, // Let server decide if directory or file
-        )?;
-        let _ = self.smb2_close(&file_id);
-
-        let file_type = if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
-            FileType::Directory
-        } else {
-            FileType::Regular
-        };
-
-        let inode = self.path_to_inode(&clean);
-        Ok((inode, file_type, end_of_file))
-    }
-
-    /// Read bytes from a file at the given offset.
-    pub fn read_file(&mut self, inode: u32, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
-        self.authorize()?;
-        let path = String::from(self.inode_to_path(inode).ok_or(FsError::NotFound)?);
-
-        let (file_id, _eof, _attrs) = self.smb2_create(
-            &path,
-            GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE,
-        )?;
-
-        let data = self.smb2_read(&file_id, offset, buf.len() as u32);
-        let _ = self.smb2_close(&file_id);
-
-        let data = data?;
-        let n = data.len().min(buf.len());
-        buf[..n].copy_from_slice(&data[..n]);
-        Ok(n)
-    }
-
-    /// Write bytes to a file at the given offset.
-    pub fn write_file(&mut self, inode: u32, offset: u64, data: &[u8]) -> Result<usize, FsError> {
-        self.authorize()?;
-        let path = String::from(self.inode_to_path(inode).ok_or(FsError::NotFound)?);
-
-        let (file_id, _eof, _attrs) = self.smb2_create(
-            &path,
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_OPEN,
-            FILE_NON_DIRECTORY_FILE,
-        )?;
-
-        let written = self.smb2_write(&file_id, offset, data);
-        let _ = self.smb2_close(&file_id);
-
-        Ok(written? as usize)
-    }
-
-    /// Read directory entries.
-    pub fn read_dir(&mut self, inode: u32) -> Result<Vec<DirEntry>, FsError> {
-        self.authorize()?;
-        let path = String::from(self.inode_to_path(inode).ok_or(FsError::NotFound)?);
-
-        let (file_id, _eof, _attrs) = self.smb2_create(
-            &path,
-            FILE_LIST_DIRECTORY | GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_OPEN,
-            FILE_DIRECTORY_FILE,
-        )?;
-
-        let entries = self.smb2_query_directory(&file_id);
-        let _ = self.smb2_close(&file_id);
-
-        entries
-    }
-
-    /// Create a new file or directory.
-    pub fn create_entry(
-        &mut self,
-        parent_inode: u32,
-        name: &str,
-        file_type: FileType,
-    ) -> Result<u32, FsError> {
-        self.authorize()?;
-        let parent_path = String::from(self.inode_to_path(parent_inode).ok_or(FsError::NotFound)?);
-
-        let full_path = if parent_path == "/" || parent_path.is_empty() {
-            let mut p = String::from("/");
-            p.push_str(name);
-            p
-        } else {
-            let mut p = parent_path;
-            p.push('/');
-            p.push_str(name);
-            p
-        };
-
-        let options = if file_type == FileType::Directory {
-            FILE_DIRECTORY_FILE
-        } else {
-            FILE_NON_DIRECTORY_FILE
-        };
-
-        let (file_id, _eof, _attrs) = self.smb2_create(
-            &full_path,
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_CREATE,
-            options,
-        )?;
-        let _ = self.smb2_close(&file_id);
-
-        let inode = self.path_to_inode(&full_path);
-        Ok(inode)
-    }
-
-    /// Delete a file or directory by name under a parent.
-    pub fn delete_entry(&mut self, parent_inode: u32, name: &str) -> Result<(), FsError> {
-        self.authorize()?;
-        let parent_path = String::from(self.inode_to_path(parent_inode).ok_or(FsError::NotFound)?);
-
-        let full_path = if parent_path == "/" || parent_path.is_empty() {
-            let mut p = String::from("/");
-            p.push_str(name);
-            p
-        } else {
-            let mut p = parent_path;
-            p.push('/');
-            p.push_str(name);
-            p
-        };
-
-        // Open with DELETE access and FILE_DELETE_ON_CLOSE
-        let (file_id, _eof, _attrs) = self.smb2_create(
-            &full_path,
-            DELETE | GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            FILE_OPEN,
-            FILE_DELETE_ON_CLOSE,
-        )?;
-        let _ = self.smb2_close(&file_id);
-
-        // Remove from path map
-        self.path_map.retain(|h| {
-            let hp = h.path.as_str();
-            hp != full_path
-                && !hp.starts_with(&{
-                    let mut prefix = full_path.clone();
-                    prefix.push('/');
-                    prefix
-                })
-        });
-
-        Ok(())
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,46 +869,6 @@ fn from_utf16le(data: &[u8]) -> String {
     char::decode_utf16(words)
         .collect::<Result<String, _>>()
         .unwrap_or_default()
-}
-
-/// Normalize an SMB path: strip leading slashes, replace double slashes.
-fn normalize_smb_path(path: &str) -> String {
-    let trimmed = path.trim_start_matches('/');
-    if trimmed.is_empty() {
-        return String::from("/");
-    }
-    let mut result = String::from("/");
-    let mut last_was_slash = false;
-    for c in trimmed.chars() {
-        if c == '/' || c == '\\' {
-            if !last_was_slash {
-                result.push('/');
-                last_was_slash = true;
-            }
-        } else {
-            result.push(c);
-            last_was_slash = false;
-        }
-    }
-    // Remove trailing slash (unless root)
-    if result.len() > 1 && result.ends_with('/') {
-        result.pop();
-    }
-    result
-}
-
-/// Simple hash function for path→inode mapping.
-fn hash_path(path: &str) -> u32 {
-    let mut hash: u32 = 5381;
-    for &b in path.as_bytes() {
-        hash = hash.wrapping_mul(33).wrapping_add(b as u32);
-    }
-    // Ensure non-zero (0 has special meaning in some FS code)
-    if hash == 0 {
-        1
-    } else {
-        hash
-    }
 }
 
 /// Build NTLMSSP Negotiate message (Type 1) for anonymous authentication.

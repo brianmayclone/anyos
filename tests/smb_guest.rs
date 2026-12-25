@@ -3,8 +3,25 @@
 #![allow(dead_code)]
 extern crate alloc;
 #[macro_export]
+macro_rules! serial_println { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
+#[macro_export]
 macro_rules! serial_verbose_println { ($($arg:tt)*) => { eprintln!($($arg)*) }; }
+mod arch {
+    pub mod hal {
+        pub fn timer_frequency_hz() -> u64 { 1000 }
+        pub fn timer_current_ticks() -> u32 {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u32
+        }
+    }
+}
 mod net {
+    pub fn poll() {}
+    pub mod namespace {
+        pub struct Current;
+        impl Current { pub fn id(&self) -> u32 { 0 } }
+        pub fn current() -> Current { Current }
+    }
     pub mod types {
         pub struct Ipv4Addr(pub [u8; 4]);
     }
@@ -15,7 +32,7 @@ mod net {
         use std::{
             io::{Read, Write},
             net::TcpStream,
-            sync::Mutex,
+            sync::{atomic::{AtomicBool, Ordering}, Mutex},
             time::Duration,
         };
         static STREAM: Mutex<Option<TcpStream>> = Mutex::new(None);
@@ -38,6 +55,33 @@ mod net {
             *STREAM.lock().unwrap() = Some(s);
             1
         }
+        /// Bytes that still get through before the connection breaks
+        pub static CUT: Mutex<Option<usize>> = Mutex::new(None);
+        /// The next thread that waits for an answer ends there.
+        pub static END: AtomicBool = AtomicBool::new(false);
+        pub fn recv_available(_: u32) -> u32 {
+            let waiting = !INTERIM.lock().unwrap().is_empty();
+            let mut guard = STREAM.lock().unwrap();
+            let Some(stream) = guard.as_mut() else { return u32::MAX };
+            if waiting {
+                return 3;
+            }
+            stream.set_nonblocking(true).unwrap();
+            let result = stream.peek(&mut [0; 3]);
+            stream.set_nonblocking(false).unwrap();
+            match result {
+                Ok(0) => u32::MAX - 1,
+                Ok(n) => {
+                    if END.swap(false, Ordering::Relaxed) {
+                        drop(guard);
+                        panic!("the thread ends here, as intended");
+                    }
+                    n as u32
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => 0,
+                Err(_) => u32::MAX,
+            }
+        }
         pub fn recv(_: u32, b: &mut [u8], _: u32) -> u32 {
             let n = b.len().min(3);
             let mut first = INTERIM.lock().unwrap();
@@ -47,26 +91,26 @@ mod net {
                 first.drain(..n);
                 return n as u32;
             }
-            STREAM
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .read(&mut b[..n])
-                .unwrap() as u32
+            STREAM.lock().unwrap().as_mut().unwrap().read(&mut b[..n]).unwrap() as u32
         }
         pub fn send(_: u32, b: &[u8], _: u32) -> u32 {
             // Reading takes longer than everything else.
             if b[4 + 12..4 + 14] == [8, 0] {
                 *INTERIM.lock().unwrap() = interim(b);
             }
-            STREAM
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .write_all(b)
-                .unwrap();
+            let mut cut = CUT.lock().unwrap();
+            let mut stream = STREAM.lock().unwrap();
+            if let Some(left) = cut.as_mut() {
+                if *left < b.len() {
+                    stream.as_mut().unwrap().write_all(&b[..*left]).unwrap();
+                    *cut = None;
+                    *stream = None;
+                    INTERIM.lock().unwrap().clear();
+                    return u32::MAX;
+                }
+                *left -= b.len();
+            }
+            stream.as_mut().unwrap().write_all(b).unwrap();
             b.len() as u32
         }
         pub fn close(_: u32) -> u32 {
@@ -98,6 +142,14 @@ mod fs {
         #[derive(Debug)]
         pub enum FsError {
             AlreadyExists,
+            BadFd,
+            Busy,
+            DirectoryNotEmpty,
+            IsADirectory,
+            NoSpace,
+            NotADirectory,
+            NotSupported,
+            ReadOnly,
             InvalidPath,
             IoError,
             NotFound,
@@ -109,6 +161,9 @@ mod fs {
 mod smbfs;
 #[path = "../system/compositor/finder/src/unc.rs"]
 mod unc;
+#[path = "smb_files.rs"]
+mod smb_files;
+const READ: smbfs::Access = smbfs::Access { read: true, write: false, create: false, truncate: false };
 #[test]
 #[ignore = "requires local Samba guest fixtures on 127.0.0.1:15445"]
 fn guest() {
@@ -117,15 +172,15 @@ fn guest() {
         client.signed_referral("127.0.0.1", "public", "/link"),
         Err(fs::vfs::FsError::PermissionDenied)
     ));
-    let dir = client.lookup("/").unwrap();
+    assert!(client.stat("/").unwrap().directory);
     assert!(client
-        .read_dir(dir.0)
+        .read_dir("/")
         .unwrap()
         .iter()
         .any(|entry| entry.name == "hello.txt"));
-    let file = client.lookup("/hello.txt").unwrap();
+    let file = client.open("/hello.txt", READ).unwrap();
     let mut buf = [0; 32];
-    let n = client.read_file(file.0, 0, &mut buf).unwrap();
+    let n = client.read(file.0, 0, &mut buf).unwrap();
     assert_eq!(&buf[..n], b"ok\n");
     client.disconnect();
     let q = unc::Share::parse("//127.0.0.1/dfs/link/hello.txt").unwrap();
@@ -140,6 +195,12 @@ mod task {
     pub mod scheduler {
         use std::sync::atomic::{AtomicU16, Ordering};
         pub static UID: AtomicU16 = AtomicU16::new(23);
+        pub fn pinned_current_tid() -> u32 { 7 }
+        pub fn thread_is_gone(_: u32) -> bool { true }
+        pub fn contention_backoff(attempts: &mut u32) {
+            *attempts += 1;
+            std::thread::sleep(std::time::Duration::from_micros(50));
+        }
         pub fn current_thread_uid() -> u16 {
             UID.load(Ordering::Relaxed)
         }
@@ -175,23 +236,23 @@ fn signed() {
     let mut client = smbfs::SmbFs::connect_as("//127.0.0.1/private", Some(account)).unwrap();
     assert!(client.visible_to(23));
     assert!(!client.visible_to(24));
-    let file = client.lookup("/hello.txt").unwrap();
+    let file = client.open("/hello.txt", READ).unwrap();
     task::scheduler::UID.store(24, std::sync::atomic::Ordering::Relaxed);
     assert!(matches!(
-        client.lookup("/"),
+        client.stat("/"),
         Err(fs::vfs::FsError::PermissionDenied)
     ));
     assert!(matches!(
-        client.read_file(file.0, 0, &mut [0; 16]),
+        client.read(file.0, 0, &mut [0; 16]),
         Err(fs::vfs::FsError::PermissionDenied)
     ));
     assert!(matches!(
-        client.write_file(file.0, 0, b"x"),
+        client.write(file.0, 0, b"x"),
         Err(fs::vfs::FsError::PermissionDenied)
     ));
     task::scheduler::UID.store(23, std::sync::atomic::Ordering::Relaxed);
     let mut buf = [0; 32];
-    let n = client.read_file(file.0, 0, &mut buf).unwrap();
+    let n = client.read(file.0, 0, &mut buf).unwrap();
     assert_eq!(&buf[..n], b"ok\n");
     client.disconnect();
 }
