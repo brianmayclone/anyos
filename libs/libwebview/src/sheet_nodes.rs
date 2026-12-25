@@ -1,7 +1,7 @@
 //! The few nodes of a document that can hold style sheets, found without
 //! visiting the whole document again after each change.
 
-use crate::dom::{Dom, Tag};
+use crate::dom::{Dom, NodeType, Tag};
 use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 
 #[derive(Default)]
@@ -11,6 +11,14 @@ pub(crate) struct SheetNodes {
     owners: BTreeSet<usize>,
     /// Shadow roots, which scripts can give sheets.
     roots: BTreeSet<usize>,
+    /// Marks of the `<style>` elements and their text when it was last read.
+    texts: BTreeMap<usize, u64>,
+    /// Marks of everything above the owners, and the order they had.
+    placed: (u64, Vec<usize>),
+}
+
+fn mix(hash: u64, value: u64) -> u64 {
+    (hash ^ value).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29)
 }
 
 impl SheetNodes {
@@ -43,8 +51,40 @@ impl SheetNodes {
         self.owners.iter().copied()
     }
 
+    /// Whether a `<style>` element has the same attributes and text as at the
+    /// last call. Only counts for sheets that are `untouched` by scripts.
+    pub fn keeps_text(&mut self, dom: &Dom, id: usize, untouched: bool) -> bool {
+        let marks = dom.nodes.marks();
+        let children = &dom.nodes[id].children;
+        if !untouched || !children.iter().all(|&child| matches!(dom.nodes[child].node_type, NodeType::Text(_))) {
+            self.texts.remove(&id);
+            return false;
+        }
+        let print = children.iter().fold(marks[id], |print, &child| mix(print, marks[child]));
+        self.texts.insert(id, print) == Some(print)
+    }
+
     /// The connected owners in tree order.
-    pub fn places(&self, dom: &Dom) -> Vec<usize> {
+    pub fn places(&mut self, dom: &Dom) -> Vec<usize> {
+        let marks = dom.nodes.marks();
+        let mut print = 0;
+        for id in self.owners() {
+            print = mix(print, id as u64);
+            let mut at = dom.nodes[id].parent;
+            while let Some(id) = at {
+                print = mix(print, marks[id]);
+                at = dom.nodes[id].parent;
+            }
+        }
+        if self.placed.0 != print {
+            self.placed = (print, self.find_places(dom));
+        }
+        #[cfg(test)]
+        assert_eq!(self.placed.1, self.find_places(dom));
+        self.placed.1.clone()
+    }
+
+    fn find_places(&self, dom: &Dom) -> Vec<usize> {
         let mut index = BTreeMap::new();
         let mut path = |mut id: usize| {
             let mut path = Vec::new();

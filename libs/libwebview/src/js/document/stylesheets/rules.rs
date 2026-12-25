@@ -437,6 +437,11 @@ fn announce(vm: &mut Vm) {
 }
 
 impl JsRuntime {
+    /// Whether a script has asked for the sheet of this element.
+    pub(crate) fn has_script_sheet(&self, id: usize) -> bool {
+        self.element_wrappers.get(&(id as i64)).is_some_and(|owner| owner.get_property("\0sheet").is_object())
+    }
+
     pub(crate) fn apply_sheet_edits(&self, id: usize, text: &mut String) {
         let Some(owner) = self.element_wrappers.get(&(id as i64)) else {
             return;

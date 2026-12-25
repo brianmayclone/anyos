@@ -41,7 +41,7 @@ impl WebView {
     /// Called when the `<style>` and `<link>` elements were read again.
     pub(super) fn want_preloads(&mut self, dom: &Dom) {
         let (width, height) = (self.viewport_width, self.viewport_height as i32);
-        let wishes: Vec<Wish> = (0..dom.nodes.len())
+        let wishes: Vec<Wish> = self.sheet_nodes.owners()
             // The file itself comes from its later use. Only a script that
             // may listen needs to know about it now.
             .filter(|&link| dom.tag(link) == Some(Tag::Link) && self.js_runtime.link_is_watched(dom, link))

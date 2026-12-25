@@ -1282,12 +1282,17 @@ impl WebView {
             core::mem::take(&mut self.inline_sheet_sources)
                 .into_iter()
                 .zip(core::mem::take(&mut self.inline_sheets))
+                .map(|(source, sheet)| (source.0, (source, sheet)))
                 .collect();
+        let take = |known: &mut alloc::collections::BTreeMap<usize, ((usize, String, String), _)>, source: &(usize, String, String)| {
+            known.remove(&source.0).filter(|(own, _)| own == source).map(|(_, sheet)| sheet)
+        };
         let previous = known.len();
         let mut reused = 0;
         let known_media = core::mem::take(&mut self.link_media);
         self.sheet_nodes.update(dom);
-        for i in self.sheet_nodes.owners() {
+        let owners: Vec<usize> = self.sheet_nodes.owners().collect();
+        for i in owners {
             let node = &dom.nodes[i];
             if matches!(node.node_type, dom::NodeType::Element { tag: dom::Tag::Link, .. }) && dom.is_connected(i) {
                 let rel = dom.attr(i, "rel").unwrap_or("").to_ascii_lowercase();
@@ -1300,7 +1305,7 @@ impl WebView {
                 }
                 if let Some((href, sheet)) = self.preloaded_sheet(dom, i) {
                     let source = (i, String::from(media), href);
-                    let sheet = if let Some(sheet) = known.remove(&source) {
+                    let sheet = if let Some(sheet) = take(&mut known, &source) {
                         reused += 1;
                         sheet
                     } else {
@@ -1320,11 +1325,22 @@ impl WebView {
                 if !dom.is_connected(i) {
                     continue;
                 }
+                let untouched = !self.js_runtime.has_script_sheet(i);
+                if self.sheet_nodes.keeps_text(dom, i, untouched) {
+                    if let Some((source, sheet)) = known.remove(&i) {
+                        #[cfg(test)]
+                        assert_eq!(source.2, dom.text_content(i));
+                        reused += 1;
+                        self.inline_sheets.push(sheet);
+                        self.inline_sheet_sources.push(source);
+                        continue;
+                    }
+                }
                 let mut css_text = dom.text_content(i);
                 self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
                     let source = (i, String::from(dom.attr(i, "media").unwrap_or("")), css_text);
-                    let sheet = if let Some(sheet) = known.remove(&source) {
+                    let sheet = if let Some(sheet) = take(&mut known, &source) {
                         reused += 1;
                         sheet
                     } else {
@@ -1342,7 +1358,7 @@ impl WebView {
             // They follow all sheets of the document.
             let order = usize::MAX - 65536 + at;
             let source = (order, tree.map_or(String::new(), |id| alloc::format!("{id}")), text);
-            let sheet = if let Some(sheet) = known.remove(&source) {
+            let sheet = if let Some(sheet) = take(&mut known, &source) {
                 reused += 1;
                 sheet
             } else {
@@ -1363,7 +1379,10 @@ impl WebView {
         self.want_late_sheets(dom);
         let same_media = known_media.iter().map(|link| (link.0, &link.1))
             .eq(self.link_media.iter().map(|link| (link.0, &link.1)));
-        let moved = self.set_sheet_places(self.sheet_nodes.places(dom));
+        let moved = {
+            let places = self.sheet_nodes.places(dom);
+            self.set_sheet_places(places)
+        };
         if reused != previous || reused != self.inline_sheets.len() || !same_media || moved || linked_edits {
             self.keyframes_dirty = true;
             self.prepared_stylesheets = None;

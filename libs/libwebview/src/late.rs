@@ -79,7 +79,7 @@ impl WebView {
             }
         }
         if self.late.loaders.is_some() {
-            wanted.extend((0..dom.nodes.len()).filter_map(|node| Some((alloc::vec![node, usize::MAX], sheet_link(dom, node)?))));
+            wanted.extend(self.sheet_nodes.owners().filter_map(|node| Some((alloc::vec![node, usize::MAX], sheet_link(dom, node)?))));
         }
         if wanted.is_empty() && self.late.roots.is_empty() {
             return;
