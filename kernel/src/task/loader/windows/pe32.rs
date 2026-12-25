@@ -406,7 +406,7 @@ fn link(
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
                     206 => exports.get("MsiSetFeatureAttributesA"),
-                    238 => exports.get("MsiSetExternalUIRecord"),
+                    238 => exports.get("MsiRemovePatchesW"),
                     246 => exports.get("MsiEnumProductsExW"),
                     248 => exports.get("MsiGetProductInfoExW"),
                     256 => exports.get("MsiSourceListAddSourceExW"),

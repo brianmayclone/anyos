@@ -511,6 +511,7 @@ pub fn build() {
                 "/export:MsiUseFeatureW=_MsiUseFeatureW@8",
                 "/export:MsiDatabaseIsTablePersistentW=_MsiDatabaseIsTablePersistentW@8",
                 "/export:MsiApplyPatchW=_MsiApplyPatchW@16",
+                "/export:MsiRemovePatchesW=_MsiRemovePatchesW@16",
                 "/export:MsiUseFeatureExW=_MsiUseFeatureExW@16",
                 "/export:MsiLocateComponentW=_MsiLocateComponentW@12",
                 "/export:MsiQueryFeatureStateW=_MsiQueryFeatureStateW@8",

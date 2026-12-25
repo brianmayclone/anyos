@@ -191,6 +191,7 @@ bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_
 | `MsiLocateComponentW` | 90 | Resolve a registered component through the component inventory |
 | `MsiSetInternalUI` | 141 | Exchange process-local UI level and owner window |
 | `MsiEnableLogW` | 169 | UTF-16 log with the beginning and the result of every installation and removal of this process, no detailed messages |
+| `MsiRemovePatchesW` | 238 | Check the arguments and the product. No patch is ever applied, so each one is unknown (1647) |
 | `MsiApplyPatchW` | 175 | Check file availability, compound storage and MSP class. Patch transforms remain unsupported |
 | `MsiProvideAssemblyW` | 226 | Query published assembly paths without installing new assemblies |
 

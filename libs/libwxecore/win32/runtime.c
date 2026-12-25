@@ -1014,7 +1014,7 @@ static const char *msi_export(u32 ordinal) {
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
-    case 238: return "MsiSetExternalUIRecord";
+    case 238: return "MsiRemovePatchesW";
     case 246: return "MsiEnumProductsExW";
     case 248: return "MsiGetProductInfoExW";
     case 256: return "MsiSourceListAddSourceExW";

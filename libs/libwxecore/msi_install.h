@@ -672,6 +672,15 @@ int API MsiQueryProductStateW(const Unit *product) {
     return indexed_product(product) || !local_package(product, package) ? 5 : STATE_UNKNOWN;
 }
 
+// WXE never applies a patch, so a product has none that could be removed.
+unsigned API MsiRemovePatchesW(const Unit *patches, const Unit *product, unsigned type,
+                               const Unit *properties) {
+    (void)properties;
+    if (!patches || !*patches || !guid(product) || type != 2) // INSTALLTYPE_SINGLE_INSTANCE
+        return INVALID;
+    return MsiQueryProductStateW(product) == STATE_UNKNOWN ? UNKNOWN_PRODUCT : 1647; // ERROR_UNKNOWN_PATCH
+}
+
 int API MsiQueryProductStateA(const char *product) {
     Unit code[39];
     if (!product || !MultiByteToWideChar(0, 0, product, -1, code, 39))
