@@ -124,6 +124,7 @@ void main() {
     vec2 uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
     vec3 right = vec3(1.0 - side.x, 0.0, side.x);
     vec3 down = vec3(0.0, side.y - 1.0, side.y);
+    float rock = 0.0;
     if (vTexCoord.x < 0.0) {
         uv = vec2(-vTexCoord.x, vTexCoord.y) * 8.0;
         uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * 0.125;
@@ -133,11 +134,21 @@ void main() {
             side = n.y > 0.5 ? vec3(0.0, 1.0, 0.0) : side.x > side.z ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
             face = floor(vec2(-vTexCoord.x, vTexCoord.y) * 8.0);
+            // Two materials run into each other in patches. Both sides of the
+            // border have to agree, so the lower number has the noise reversed.
+            float code = (vSurface.y - 0.01) * 1428.5714;
+            float other = floor(code + 0.02);
+            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.35;
+            float bent = edge;
+            edge *= other > face.x + face.y * 8.0 ? 1.0 : -1.0;
+            face = (code - other) * 1.1111 > 0.5 + edge ? vec2(fract(other * 0.125) * 8.0, floor(other * 0.125)) : face;
             // Soil and snow slip off where it is too steep, below lies rock.
             float bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
             face = bare > 0.0 ? (face.x > 6.5 && face.y < 0.5 ? vec2(7.0, 3.0) : vec2(1.0, 0.0)) : face;
-            // Large stones, small ones show their pattern.
-            flat *= face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 0.29 : 1.0;
+            // Large stones, small ones show their pattern. Bent, no stone is
+            // like the next.
+            rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
+            flat = mix(flat, flat * 0.29 + bent, rock);
             uv = (face + fract(flat) * 0.8 + 0.1) * 0.125;
             right = vec3(1.0 - side.x, 0.0, side.x);
             down = vec3(0.0, side.y - 1.0, side.y);
@@ -151,6 +162,9 @@ void main() {
     float wide = texture2D(uVariation, fract(vWorld.xz * 0.047 + vWorld.y * vec2(0.012, 0.017))).r;
     float patch = (wide - 0.43) * material.a;
     vec3 albedo = tex.rgb * tex.rgb * (vec3(1.0) + vec3(0.9, 0.35, -0.35) * patch);
+
+    // Layers of rock, some paler than others.
+    albedo *= 1.0 + rock * (texture2D(uVariation, fract(vec2((vWorld.x + vWorld.z) * 0.009, vWorld.y * 0.055 + wide * 0.12))).r - 0.45) * 1.35;
 
     // Squaring makes the painted colours stronger than real ground.
     albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.2);

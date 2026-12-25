@@ -553,3 +553,54 @@ fn a_free_cactus_grows_round_and_a_walled_one_stays_a_block() {
     assert!(widest > 0.6, "it has arms: {widest}");
     assert!(mesh(true).solid_vertex_count < 200);
 }
+
+#[test]
+fn materials_share_every_border_and_no_cave_looks_out_of_a_slope() {
+    let mut scene = world::World::with_land(42, 2);
+    let (x, z) = scene.start;
+    scene.ensure_chunks_around(x, z, 4);
+    // Tile and share at every point of the ground, from all columns there.
+    let mut points: std::collections::HashMap<[i32; 3], Vec<(i32, i32, f32)>> = Default::default();
+    let mut mixed = 0;
+    for (cx, cz) in (-2..=2).flat_map(|i| (-2..=2).map(move |k| (x.div_euclid(16) + i, z.div_euclid(16) + k))) {
+        let out = mesh::build_chunk_mesh(&scene, cx, cz);
+        for face in out.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX * 3) {
+            let v: Vec<&[f32]> = face.chunks_exact(mesh::FLOATS_PER_VERTEX).collect();
+            if !(0.0100001..0.06).contains(&v[0][9]) {
+                continue;
+            }
+            // The middle of the triangle, a little inside, tells the column.
+            let upright = if v[0][7] == 0.0 { 0.01 } else { 0.0 };
+            let mid = [0, 2].map(|i| (v[0][i] + v[1][i] + v[2][i]) / 3.0 - v[0][6 + i] * upright);
+            let [bx, bz] = mid.map(|c| c.floor() as i32);
+            let slope = relief::Slope::of(&scene, bx, bz);
+            for p in &v {
+                let code = (p[9] - 0.01) / 0.0007;
+                let (other, share) = ((code + 0.02).floor(), (code - (code + 0.02).floor()) / 0.9);
+                assert!((-0.01..=0.76).contains(&share), "{share}");
+                let own = (-p[3] * 8.0).floor() + (p[4] * 8.0).floor() * 8.0;
+                if let Some(s) = &slope {
+                    let ground = s.at(p[0] - bx as f32, p[2] - bz as f32);
+                    assert!(p[1] <= ground + 0.01, "{p:?} above {ground}");
+                }
+                if share > 0.1 {
+                    mixed += 1;
+                    let at = [p[0], p[1] * 16.0, p[2]].map(|c| c.round() as i32);
+                    points.entry(at).or_default().push((own as i32, other as i32, share));
+                }
+            }
+        }
+    }
+    assert!(mixed > 500, "{mixed}");
+    // Where only two materials meet, both sides see the same border.
+    let mut agreed = 0;
+    for seen in points.values() {
+        for a in seen {
+            for b in seen.iter().filter(|b| b.0 == a.1 && b.1 == a.0) {
+                assert!(a.2 + b.2 < 1.01);
+                agreed += ((a.2 + b.2 - 1.0).abs() < 0.01) as usize;
+            }
+        }
+    }
+    assert!(agreed > 200, "{agreed}");
+}

@@ -388,3 +388,8 @@ test by hand starts with `click`; `hold MS` keeps the button down to dig.
 `forger_physics` lets blocks go on open hillsides: a stone came 9 blocks far
 on a gentle hill and 12 on a steep one, up to 9 blocks a second fast, and sand
 stayed where it fell. `forger_visuals` checks the round cactus and its arms.
+
+Where two materials meet, `mesh/ground.rs` tells the shader the second one and
+its share at every corner, and noise draws the border. `forger_visuals` checks
+that both sides see the same share and that no floor, ceiling or wall of a cave
+looks out of a slope. The processor renderer still shows straight borders.
