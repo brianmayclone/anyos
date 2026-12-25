@@ -1057,9 +1057,8 @@ static int valid_section(const Header *h) {
 }
 EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
                                void **out, Handle mapping, unsigned offset) {
-  if (!out)
-    return 0;
-  *out = NULL;
+  if (out) // A program that only draws into the bitmap may leave it out.
+    *out = NULL;
   if ((id && !context(id)) || !valid_section(h) || usage ||
       (mapping && (offset & 3)))
     return 0;
@@ -1096,7 +1095,8 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
     o->dib.size = sizeof(Header);
     o->dib.height = o->image.h;
     o->dib.bytes = o->image.w * o->image.h * 4;
-    *out = o->image.bits;
+    if (out)
+      *out = o->image.bits;
   }
   return result;
 }
@@ -1629,12 +1629,16 @@ EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
 }
 EXPORT int SetROP2(Handle id, int mode) {
   Context *d = context(id);
-  if (!d || (mode != 13 && mode != 6 && mode != 7))
+  if (!d || mode < 1 || mode > 16 || (!d->recorder && mode != 13 && mode != 6 && mode != 7))
     return 0;
   RECORD_STATE(d, 20, mode);
   int old = d->rop;
   d->rop = mode;
   return old;
+}
+EXPORT int GetROP2(Handle id) {
+  Context *d = context(id);
+  return d ? d->rop : 0;
 }
 EXPORT int MoveToEx(Handle id, int x, int y, Point *prev) {
   Context *d = context(id);

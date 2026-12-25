@@ -40,8 +40,17 @@ int gp_read_row(int format, const u8 *row, int first, int count, const u32 *pale
     }
     return 1;
 }
-static void write_row(int format, const u32 *in, int count, u8 *row) {
+static void write_row(int format, const u32 *in, int count, const u32 *palette, u8 *row) {
     int bits = gp_format_bits(format);
+    if (bits <= 8) {
+        u32 last = 0, number = 0;
+        __builtin_memset(row, 0, (size_t)(count * bits + 7) / 8);
+        for (int i = 0; i < count; ++i) {
+            if (!i || in[i] != last) number = gp_nearest(palette + 2, palette[1], last = in[i]);
+            row[i * bits / 8] |= (u8)(number << (8 - bits - i * bits % 8));
+        }
+        return;
+    }
     for (int i = 0; i < count; ++i) {
         u32 v = in[i], r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255, a = v >> 24;
         if (bits == 16) {
@@ -58,7 +67,8 @@ static int has_no_alpha(int format) { return format != ARGB32 && format != PARGB
 static u32 *row_of(const Bitmap *b, int x, int y) { return b->pixels + (ptrdiff_t)y * b->pitch + x; }
 int gp_lock_converted(Bitmap *b, int x, int y, int w, int h, unsigned flags, int format, BitmapData *out) {
     int bits = gp_format_bits(format);
-    if (bits < 16) return bits ? GP_UNSUPPORTED : GP_INVALID;
+    const u32 *palette = bits && bits <= 8 && format == b->format ? gp_palette(b) : NULL;
+    if (bits <= 8 && !palette) return bits ? GP_UNSUPPORTED : GP_INVALID;
     // With flag 4 the program brings the memory along.
     int own = !!(flags & 4), stride = own ? out->stride : (w * bits + 31) / 32 * 4;
     if (own && !out->pixels) return GP_INVALID;
@@ -71,16 +81,17 @@ int gp_lock_converted(Bitmap *b, int x, int y, int w, int h, unsigned flags, int
     for (int k = 0; k < h; ++k) {
         const u32 *from = row_of(b, x, y + k);
         u8 *to = data + (ptrdiff_t)k * stride;
-        write_row(format, from, w, to);
+        write_row(format, from, w, palette, to);
         for (int i = 3; i < 4 * w && b->rgb && bits == 32; i += 4) to[i] = 255;
     }
     return GP_OK;
 }
 void gp_unlock_converted(Bitmap *b, const BitmapData *data) {
     u32 *to = b->pixels + ((ptrdiff_t)data->reserved >> 1);
+    const u32 *palette = data->format == b->format ? gp_palette(b) : NULL;
     if (data->reserved & 1)
         for (int k = 0; k < (int)data->height; ++k)
-            gp_read_row(data->format, (const u8 *)data->pixels + (ptrdiff_t)k * data->stride, 0, (int)data->width, NULL, to + (ptrdiff_t)k * b->pitch);
+            gp_read_row(data->format, (const u8 *)data->pixels + (ptrdiff_t)k * data->stride, 0, (int)data->width, palette ? palette + 2 : NULL, to + (ptrdiff_t)k * b->pitch);
     free(b->converted);
     b->converted = NULL;
 }

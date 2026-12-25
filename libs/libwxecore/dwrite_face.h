@@ -68,6 +68,27 @@ __declspec(dllexport) unsigned GetGlyphIndicesW(Handle dc, const uint16_t *text,
     }
     return count;
 }
+// GLYPHSET: four numbers, then the first character and length of every range.
+__declspec(dllexport) unsigned GetFontUnicodeRanges(Handle dc, unsigned *out) {
+    unsigned n = 0, total = 0, low = 0, high = 0;
+    uint16_t *ranges = (uint16_t *)(out ? out + 4 : 0);
+    if (!GetCurrentObject(dc, 6)) return 0;
+    for (unsigned i = 0; i <= sizeof dw_map / sizeof *dw_map; ++i) {
+        const DwGlyphRange *r = i < sizeof dw_map / sizeof *dw_map ? dw_map + i : 0;
+        if (r && r->first > 0xffff) continue;
+        unsigned last = r && r->last > 0xffff ? 0xffff : r ? r->last : 0;
+        if (r && high && r->first == high + 1) { high = last; continue; }
+        if (high) {
+            if (out) ranges[2 * n] = (uint16_t)low, ranges[2 * n + 1] = (uint16_t)(high - low + 1);
+            total += high - low + 1;
+            ++n;
+        }
+        if (r) low = r->first, high = last;
+    }
+    unsigned bytes = 16 + 4 * n;
+    if (out) out[0] = bytes, out[1] = 0, out[2] = total, out[3] = n;
+    return bytes;
+}
 typedef struct { int a; unsigned b; int c; } GdiABC;
 static int glyph_pixels(int units, int em) {
     int64_t n = (int64_t)units * em;

@@ -31,6 +31,7 @@ void gp_store_path(Blob *b, const Path *path);
 void gp_store_brush(Blob *b, const Brush *brush);
 void gp_store_pen(Blob *b, const Pen *pen);
 void gp_store_region(Blob *b, const Region *region);
+int gp_load_region(const u8 *data, u32 bytes, Region *out);
 void gp_store_image(Blob *b, const Bitmap *image, const Adjustment *adjust);
 
 typedef struct Metafile {

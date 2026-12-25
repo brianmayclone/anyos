@@ -57,18 +57,6 @@ int WIN(GdipGetImageBounds, 12) GdipGetImageBounds(const Bitmap *b, RectF *r, in
     *unit = 2;
     return GP_OK;
 }
-// Pixels are stored as colors, so no image has a palette.
-int WIN(GdipGetImagePaletteSize, 8) GdipGetImagePaletteSize(const Bitmap *b, int *out) {
-    if (!b || !out) return GP_INVALID;
-    *out = 12;
-    return GP_OK;
-}
-int WIN(GdipGetImagePalette, 12) GdipGetImagePalette(const Bitmap *b, u32 *palette, int size) {
-    if (!b || !palette || size < 8) return GP_INVALID;
-    palette[0] = palette[1] = 0;
-    return GP_OK;
-}
-int WIN(GdipSetImagePalette, 8) GdipSetImagePalette(Bitmap *b, const u32 *palette) { return b && palette ? GP_OK : GP_INVALID; }
 int WIN(GdipImageForceValidation, 4) GdipImageForceValidation(const Bitmap *b) { return b ? GP_OK : GP_INVALID; }
 
 int WIN(GdipImageGetFrameDimensionsCount, 8) GdipImageGetFrameDimensionsCount(const Bitmap *b, unsigned *out) {
@@ -234,3 +222,7 @@ int WIN(GdipCreateFromHDC2, 12) GdipCreateFromHDC2(uintptr_t dc, void *device, G
     (void)device;
     return GdipCreateFromHDC(dc, out);
 }
+// The program may stop long operations through a callback. None is long enough here.
+int WIN(GdipImageSetAbort, 8) GdipImageSetAbort(Bitmap *b, const void *abort) { return (void)abort, b ? GP_OK : GP_INVALID; }
+int WIN(GdipGraphicsSetAbort, 8) GdipGraphicsSetAbort(void *graphics, const void *abort) { return (void)abort, graphics ? GP_OK : GP_INVALID; }
+int WIN(GdipGetImageItemData, 8) GdipGetImageItemData(const Bitmap *b, void *item) { return b && item ? 6 : GP_INVALID; } // no decoder keeps items

@@ -32,5 +32,9 @@ void gp_unlock_converted(Bitmap *b, const BitmapData *data);
 int gp_bitmap_convert(int w, int h, int stride, int format, const void *bits, Bitmap **out);
 int gp_format_bits(int format); // for each pixel, 0 for one that is not known
 int gp_read_row(int format, const u8 *row, int first, int count, const u32 *palette, u32 *out);
+// Palettes: NULL for a format without one. Flags and count come first.
+const u32 *gp_palette(Bitmap *b);
+int gp_palette_copy(const Bitmap *from, Bitmap *to);
+u32 gp_nearest(const u32 *entries, u32 count, u32 color);
 // Reads the kind of a file and its resolution.
 void gp_image_about(const u8 *bytes, u32 size, Bitmap *about);

@@ -171,6 +171,7 @@ int WIN(GdipCloneImage, 8) GdipCloneImage(const Bitmap *b, Bitmap **out) {
     if (!status) {
         (*out)->dpi_x = b->dpi_x, (*out)->dpi_y = b->dpi_y;
         (*out)->format = b->format, (*out)->raw = b->raw;
+        gp_palette_copy(b, *out);
     }
     return status;
 }
@@ -288,6 +289,8 @@ int WIN(GdipDisposeImage, 4) GdipDisposeImage(Bitmap *b) {
         return BUSY;
     if (b->owns)
         free(b->pixels);
+    if (b->palette)
+        free(b->palette);
 #ifndef _M_IX86
     if (b->meta) gp_meta_free(b->meta);
 #endif

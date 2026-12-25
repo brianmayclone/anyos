@@ -53,6 +53,16 @@ EXPORT int ModifyWorldTransform(Handle id, const World *m, unsigned mode) {
   d->world = next;
   return 1;
 }
+// First a, then b. The result may be one of them.
+EXPORT int CombineTransform(World *out, const World *a, const World *b) {
+  if (!out || !a || !b)
+    return 0;
+  *out = (World){a->xx * b->xx + a->xy * b->yx, a->xx * b->xy + a->xy * b->yy,
+                 a->yx * b->xx + a->yy * b->yx, a->yx * b->xy + a->yy * b->yy,
+                 a->dx * b->xx + a->dy * b->yx + b->dx,
+                 a->dx * b->xy + a->dy * b->yy + b->dy};
+  return 1;
+}
 EXPORT int SetWorldTransform(Handle id, const World *m) {
   return ModifyWorldTransform(id, m, 4);
 }

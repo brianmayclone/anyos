@@ -6,6 +6,10 @@ enum { BAD_ARGUMENT = (int)0x80070057, FAILED = (int)0x80004005, GLYPHS = 16, LE
 typedef struct { int du, dv; } Offset;
 typedef struct { int a; u32 b; int c; } Widths;
 int ExtTextOutW(Handle, int, int, u32, const Rect *, const u16 *, u32, const int *);
+// TEXTMETRICW: height, ascent and what follows
+typedef struct { int height, ascent, rest[13]; } TextMetrics;
+_Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW");
+int GetTextMetricsW(Handle, TextMetrics *);
 int GetCharABCWidthsI(Handle, u32, u32, const u16 *, Widths *);
 u32 GetGlyphOutlineW(Handle, u32, u32, void *, u32, void *, const void *);
 Handle GetCurrentObject(Handle, u32);
@@ -14,7 +18,8 @@ Handle GetCurrentObject(Handle, u32);
 // once. A glyph above or below it, such as an accent, starts a run of its own.
 EXPORT int ScriptTextOut(Handle dc, void **cache, int x, int y, u32 options, const Rect *box, const void *analysis, const u16 *reserved,
                          int none, const u16 *glyphs, int count, const int *advances, const int *justified, const Offset *offsets) {
-    if (!dc || !cache || !analysis || reserved || none || !glyphs || !advances || count < 0 || options & ~6u) return BAD_ARGUMENT;
+    if (!dc || !cache || !analysis || reserved || none || !glyphs || !advances || count < 0) return BAD_ARGUMENT;
+    options &= 6; // Office sets bits that no header names.
     if (options && !box) return BAD_ARGUMENT;
     const int *widths = justified ? justified : advances;
     int steps[256];
@@ -56,6 +61,26 @@ EXPORT int GetCharWidthI(Handle dc, u32 first, u32 count, const u16 *glyphs, int
         out[i] = w.a + (int)w.b + w.c;
     }
     return 1;
+}
+// Extents run up to and with each glyph. `fit` counts those within `most`.
+EXPORT int GetTextExtentExPointI(Handle dc, const u16 *glyphs, int count, int most, int *fit, int *extents, Point *size) {
+    TextMetrics m;
+    int x = 0, inside = 0;
+    if (!glyphs || count < 0 || !size) return fail_with(87);
+    if (!GetTextMetricsW(dc, &m)) return 0;
+    for (int i = 0; i < count; ++i) {
+        int step;
+        if (!GetCharWidthI(dc, glyphs[i], 1, 0, &step)) return 0;
+        x += step;
+        if (extents && (!fit || x <= most)) extents[i] = x;
+        if (x <= most && inside == i) ++inside;
+    }
+    if (fit) *fit = inside;
+    *size = (Point){x, m.height};
+    return 1;
+}
+EXPORT int GetTextExtentPointI(Handle dc, const u16 *glyphs, int count, Point *size) {
+    return GetTextExtentExPointI(dc, glyphs, count, 0, 0, 0, size);
 }
 EXPORT u32 GetGlyphOutlineA(Handle dc, u32 ch, u32 format, void *metrics, u32 bytes, void *out, const void *matrix) {
     u16 wide = (u16)ch;

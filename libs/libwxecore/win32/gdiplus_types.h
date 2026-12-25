@@ -14,6 +14,7 @@ typedef struct {
     int format;         // what the program asked for, 0 for ARGB32 or RGB32
     int raw;            // the kind of file it came from, see image_info.c
     struct Metafile *meta; // then there are no pixels, see emfplus.h
+    u32 *palette;       // flags, count and up to 256 colors, see image_palette.c
     u8 *converted;      // rows of a lock in another format
 } Bitmap;
 typedef struct {
