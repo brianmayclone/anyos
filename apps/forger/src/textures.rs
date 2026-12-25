@@ -59,7 +59,9 @@ const SHIRT_END: u8 = SHIRT + 4;
 pub const COPPER_LIVE: u8 = SHIRT + 5;
 const LAMP_LIT: u8 = COPPER_LIVE + 1;
 const BENCH_TOP: u8 = LAMP_LIT + 1;
-const TILE_COUNT: usize = (BENCH_TOP - EXTRA + block::PAINTED) as usize + 1;
+/// Dry stalks, for hay and ropes.
+pub const STRAW: u8 = BENCH_TOP + 1;
+const TILE_COUNT: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
 pub fn slot(id: u8) -> usize {
@@ -67,7 +69,11 @@ pub fn slot(id: u8) -> usize {
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
-            block::PICKAXE => METAL,
+            block::PICKAXE | block::MILK => METAL,
+            block::HAY | block::ROPE => STRAW,
+            block::WOOL | block::EGG => WOOL,
+            block::FENCE => block::WOOD_LOG,
+            block::PADDOCK => block::WOOD_PLANKS,
             block::BED => RED,
             block::GENERATOR => block::HOPPER,
             block::POLE => block::WOOD_LOG,
@@ -385,6 +391,14 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
                     -ring * 5,
                 )
             }
+        }
+        STRAW => {
+            // Stalks across each other, dark between them.
+            let lean = (x as i16 + 64 + field(x, y, 16, 16, 84) / 4) as usize % 64;
+            let stalk = field(lean, y, 1, 16, 85);
+            let over = field(x, (y + lean / 3) % 64, 8, 1, 86);
+            let gap = (3 - stalk).max(0) + (-over - 7).max(0);
+            (shade([204, 168, 84], stalk + over / 2 + clump / 3 - gap * 4), stalk + over / 2 - gap)
         }
         WOOL => {
             let curl = field(x + field(x, y, 8, 8, 5) as usize % 64, y, 4, 4, 81);

@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use super::farm::{self, Tie};
 use super::path;
 use super::{Creature, Deed, Order, Person, Species, Wish};
 use crate::block;
@@ -24,6 +25,8 @@ pub struct Mind {
     last: V3,
     /// Where a helper builds, and how far it is.
     site: Option<(Cell, usize)>,
+    /// A bale an animal goes to.
+    food: Option<Cell>,
     /// Where somebody of a village lives.
     pub home: Option<super::village::Home>,
 }
@@ -47,7 +50,7 @@ pub fn think(
     c.mind.strike -= dt;
     c.mind.work -= dt;
     match c.species {
-        Species::Woolly | Species::Hopper => graze(c, world, people, dark, random, dt),
+        Species::Woolly | Species::Hopper | Species::Hen | Species::Shaggy => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, random, deeds, fights, dt),
@@ -69,7 +72,7 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
     c.mind.stuck = if length(sub(c.pos, c.mind.last)) > 0.02 { 0.0 } else { c.mind.stuck + dt };
     c.mind.last = c.pos;
     if c.mind.wait <= 0.0 && (moved || c.mind.way.is_empty() || c.mind.stuck > 1.0) {
-        let tall = floor(c.species.size().1) + 1;
+        let tall = floor(c.size().1) + 1;
         c.mind.way = path::find(world, here, to, close, tall);
         c.mind.way.reverse();
         c.mind.goal = to;
@@ -89,8 +92,59 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
     Wish::default()
 }
 
-fn graze(c: &mut Creature, world: &World, people: &[Person], dark: bool, random: &mut Random, dt: f32) -> Wish {
-    let shy = c.species == Species::Hopper;
+/// Level way to a place at the pace of somebody who is led, without a search.
+fn straight(c: &Creature, to: V3, pace: f32) -> Wish {
+    let gap = sub(to, c.pos);
+    let far = sqrt(gap[0] * gap[0] + gap[2] * gap[2]).max(0.01);
+    Wish { go: scale([gap[0], 0.0, gap[2]], pace / far), ..Wish::default() }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dark: bool, random: &mut Random, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+    c.farm.lying = false;
+    // On a rope they follow whoever holds it.
+    if let Tie::Hand(id) = c.farm.tie {
+        if let Some(p) = people.iter().find(|p| p.id == id) {
+            let far = length(sub(p.pos, c.pos));
+            c.mind.way.clear();
+            return if far > 2.6 { straight(c, p.pos, (0.5 + (far - 2.6) * 0.6).min(1.9)) } else { Wish::default() };
+        }
+    }
+    if c.hurt > 5.0 {
+        // Hay in a hand is worth a walk.
+        let feeder = nearest(people, c.pos, |p| p.hand == block::HAY).filter(|(_, far)| *far < 10.0 && c.farm.full < farm::MEAL * 0.8);
+        if let Some((who, far)) = feeder {
+            if far < 2.0 {
+                c.mind.way.clear();
+                return Wish { look: Some(sub(who.pos, c.pos)), ..Wish::default() };
+            }
+            return go(c, world, cell(add(who.pos, [0.0, 0.2, 0.0])), 1, 0.9, dt);
+        }
+        if c.farm.fond > 0.0 {
+            let mate = others.iter().filter(|o| o.0 != c.id && o.1 == c.species).map(|o| (o.2, length(sub(o.2, c.pos)))).min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((pos, _)) = mate.filter(|(_, far)| (1.6..12.0).contains(far)) {
+                return go(c, world, cell(add(pos, [0.0, 0.2, 0.0])), 1, 0.7, dt);
+            }
+        }
+        if c.farm.kept && c.farm.full <= 0.0 && !dark {
+            if c.mind.work <= 0.0 {
+                c.mind.work = 3.0 + random.unit();
+                c.mind.food = farm::bale(world, c.pos);
+            }
+            if let Some(at) = c.mind.food {
+                if farm::beside(c.pos, at) {
+                    c.mind.food = None;
+                    c.mind.rest = 5.0;
+                    c.mind.way.clear();
+                    c.farm.full = farm::MEAL;
+                    deeds.push(Deed::Nibble(at));
+                    return Wish { look: Some(sub([at[0] as f32 + 0.5, c.pos[1], at[2] as f32 + 0.5], c.pos)), ..Wish::default() };
+                }
+                return go(c, world, at, 1, 0.8, dt);
+            }
+        }
+    }
+    let shy = matches!(c.species, Species::Hopper | Species::Hen) && !c.farm.kept;
     if let Some((who, far)) = nearest(people, c.pos, |_| true) {
         if c.hurt < 5.0 || shy && far < 4.5 {
             let away = sub(c.pos, who.pos);
@@ -104,6 +158,7 @@ fn graze(c: &mut Creature, world: &World, people: &[Person], dark: bool, random:
     // Animals sleep at night and stop often by day.
     if dark || c.mind.rest > 0.0 {
         c.mind.way.clear();
+        c.farm.lying = dark && c.grounded && c.still > 4.0 + (c.id % 5) as f32;
         return Wish::default();
     }
     if c.mind.way.is_empty() {
@@ -111,7 +166,11 @@ fn graze(c: &mut Creature, world: &World, people: &[Person], dark: bool, random:
             c.mind.rest = 1.0 + random.unit() * 5.0;
             return Wish::default();
         }
-        let (x, z) = (floor(c.pos[0] + random.around(9.0)), floor(c.pos[2] + random.around(9.0)));
+        let (from, wide) = match c.farm.tie {
+            Tie::Post(at) => (farm::post(at), 2.6),
+            _ => (c.pos, 9.0),
+        };
+        let (x, z) = (floor(from[0] + random.around(wide)), floor(from[2] + random.around(wide)));
         if let Some(y) = super::ground(world, x, z).filter(|y| (*y as f32 - c.pos[1]).abs() < 5.0) {
             return go(c, world, [x, y, z], 1, 0.5, dt);
         }
@@ -140,7 +199,7 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
         }
     }
     let Some((who, far)) = prey else {
-        return graze(c, world, &[], false, random, dt);
+        return graze(c, world, &[], others, false, random, deeds, dt);
     };
     let to = sub(who.pos, c.pos);
     if far < 1.6 {
@@ -193,7 +252,7 @@ fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
             hand_over(c, who, deeds);
             follow(c, world, who, 3.0, dt)
         }
-        (_, None) => graze(c, world, &[], false, random, dt),
+        (_, None) => graze(c, world, &[], others, false, random, deeds, dt),
     }
 }
 

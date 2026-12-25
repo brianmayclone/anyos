@@ -14,6 +14,8 @@ struct Piece<'a> {
     turn: u8,
     /// How far a door is open, 0 to 1.
     open: f32,
+    /// Depth of the hinges in the cell.
+    hinge: f32,
 }
 
 impl Piece<'_> {
@@ -22,9 +24,9 @@ impl Piece<'_> {
         if self.open > 0.0 {
             // Around the hinges, which stay inside of the cell.
             let (s, c) = sin_cos(self.open * core::f32::consts::FRAC_PI_2);
-            let far = p[2] - 0.86;
+            let far = p[2] - self.hinge;
             x = p[0] * c + far * s - 0.5;
-            z = 0.36 + 0.14 * self.open - p[0] * s + far * c;
+            z = (self.hinge - 0.5) * (1.0 + 0.39 * self.open) - p[0] * s + far * c;
         }
         for _ in 0..self.turn {
             (x, z) = (-z, x);
@@ -89,7 +91,7 @@ pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, part: f32
 fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
     let set = block::set(id);
     let turn = set.map_or(0, |s| s.direction);
-    let mut p = Piece { out, cell, turn, open };
+    let mut p = Piece { out, cell, turn, open, hinge: if block::item(id) == PADDOCK { 0.5 } else { 0.86 } };
     match block::item(id) {
         LADDER => ladder(&mut p),
         DOOR => door(&mut p, set.is_some_and(|s| s.second)),
@@ -104,6 +106,16 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
         CHAIR => chair(&mut p),
         SHELF => shelf(&mut p),
         GENERATOR => generator(&mut p, block::fuel(id).unwrap_or(0) > 0),
+        FENCE => {
+            let joined = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].map(|s| {
+                let [x, y, z] = step(cell, s);
+                let next = world.get_block(x, y, z);
+                matches!(block::item(next), FENCE | PADDOCK) || block::is_solid(next) && !block::is_shaped(next) && !block::is_leaves(next)
+            });
+            fence(&mut p, joined);
+        }
+        PADDOCK => paddock(&mut p),
+        HAY => hay(&mut p, block::portions(id).unwrap_or(4)),
         _ => mast(&mut p, world, id),
     }
 }
@@ -187,6 +199,81 @@ fn table(p: &mut Piece, same: [bool; 4]) {
                 p.part([x, 0.0, z], [x + 0.1, 0.82, z + 0.1], WOOD_LOG);
             }
         }
+    }
+}
+
+/// A post and split rails to every side that goes on, none quite level.
+fn fence(p: &mut Piece, joined: [bool; 4]) {
+    let seed = (p.cell[0] * 31 + p.cell[2] * 17 + p.cell[1] * 7).unsigned_abs();
+    let odd = |n: u32| ((seed.wrapping_mul(2654435761) >> (n * 5)) & 15) as f32 / 15.0 - 0.5;
+    let top = 0.98 + odd(1) * 0.1;
+    p.part([0.42, 0.0, 0.42], [0.58, top, 0.58], WOOD_LOG);
+    p.part([0.44, top, 0.44], [0.56, top + 0.05, 0.56], WOOD_LOG);
+    let base = [p.cell[0] as f32, p.cell[1] as f32, p.cell[2] as f32];
+    for (side, along) in [(0, [-0.5, 0.0]), (1, [0.5, 0.0]), (2, [0.0, -0.5]), (3, [0.0, 0.5])] {
+        if !joined[side] {
+            continue;
+        }
+        for (n, high) in [(2, 0.32), (3, 0.7)] {
+            // Both halves meet at the border of the cells.
+            let own = add(base, [0.5, high + odd(n) * 0.09, 0.5]);
+            let meet = add(base, [0.5 + along[0], high, 0.5 + along[1]]);
+            beam(p.out, own, meet, 0.032, 0.11, WOOD_PLANKS);
+        }
+    }
+}
+
+fn paddock(p: &mut Piece) {
+    let open = core::mem::replace(&mut p.open, 0.0);
+    for x in [0.0, 0.88] {
+        p.part([x, 0.0, 0.43], [x + 0.12, 1.06, 0.57], WOOD_LOG);
+    }
+    p.open = open;
+    for y in [0.16, 0.46, 0.78] {
+        p.part([0.13, y, 0.465], [0.87, y + 0.12, 0.505], WOOD_PLANKS);
+    }
+    for x in [0.14, 0.77] {
+        p.part([x, 0.12, 0.505], [x + 0.09, 0.94, 0.535], WOOD_PLANKS);
+    }
+    // The brace, and the latch.
+    let (low, high) = (p.place([0.24, 0.2, 0.52]), p.place([0.77, 0.8, 0.52]));
+    beam(p.out, low, high, 0.016, 0.1, WOOD_PLANKS);
+    p.part([0.74, 0.6, 0.535], [0.93, 0.645, 0.555], textures::METAL);
+    for y in [0.2, 0.82] {
+        p.part([0.08, y, 0.44], [0.32, y + 0.045, 0.465], textures::METAL);
+    }
+}
+
+/// A bale held by two cords. Every meal takes a quarter from its end.
+fn hay(p: &mut Piece, portions: u8) {
+    let right = 0.03 + 0.94 * portions as f32 / 4.0;
+    p.part([0.03, 0.0, 0.08], [right, 0.74, 0.92], textures::STRAW);
+    p.part([0.06, 0.74, 0.12], [right - 0.03, 0.78, 0.88], textures::STRAW);
+    for x in [0.24, 0.72] {
+        if x + 0.05 < right {
+            p.part([x, 0.0, 0.066], [x + 0.025, 0.795, 0.934], textures::HAIR);
+        }
+    }
+    // Stalks that stick out, and what fell down where they ate.
+    let mut seed = (p.cell[0] * 73 + p.cell[2] * 37 + p.cell[1]).unsigned_abs().wrapping_mul(2654435761);
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16 & 1023) as f32 / 1023.0
+    };
+    let base = [p.cell[0] as f32, p.cell[1] as f32, p.cell[2] as f32];
+    for i in 0..18 {
+        let (x, y) = (0.06 + next() * (right - 0.1), 0.05 + next() * 0.66);
+        let (dx, dy) = (next() * 0.2 - 0.1, next() * 0.16 - 0.1);
+        let (from, to) = match i % 3 {
+            0 => ([x, y, 0.1], [x + dx, y + dy, 0.015]),
+            1 => ([x, y, 0.9], [x + dx, y + dy, 0.985]),
+            _ => ([x, 0.76, 0.2 + y * 0.8], [x + dx, 0.82, 0.2 + y * 0.8 + dy]),
+        };
+        beam(p.out, add(base, from), add(base, to), 0.007, 0.012, textures::STRAW);
+    }
+    for _ in 0..(4 - portions.min(4)) * 7 {
+        let (x, z, a) = (right + next() * (0.97 - right), 0.1 + next() * 0.8, next() * 0.24 - 0.12);
+        beam(p.out, add(base, [x, 0.012, z]), add(base, [x + a, 0.012, z + 0.13]), 0.01, 0.012, textures::STRAW);
     }
 }
 
@@ -325,6 +412,37 @@ pub fn single(id: u8) -> Vec<f32> {
     out
 }
 
+/// Goods of a farm that are only carried, and a ball of wool.
+fn goods(out: &mut Vec<f32>, id: u8) {
+    if id == ROPE {
+        // Three turns and a loose end.
+        const TURN: [(f32, f32); 9] = [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7), (1.0, 0.0)];
+        for ring in 0..3 {
+            let (r, y) = (0.36 - (ring % 2) as f32 * 0.03, ring as f32 * 0.085);
+            for w in TURN.windows(2) {
+                beam(out, [0.5 + w[0].0 * r, y, 0.5 + w[0].1 * r], [0.5 + w[1].0 * r, y, 0.5 + w[1].1 * r], 0.048, 0.09, textures::STRAW);
+            }
+        }
+        beam(out, [0.84, 0.17, 0.5], [1.08, 0.02, 0.74], 0.045, 0.08, textures::STRAW);
+        return;
+    }
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let mut layers = |list: &[(f32, f32, f32, u8)]| {
+        for &(half, low, high, tile) in list {
+            // Two boxes across each other look round.
+            let thin = half * 0.7;
+            p.part([0.5 - half, low, 0.5 - thin], [0.5 + half, high, 0.5 + thin], tile);
+            p.part([0.5 - thin, low, 0.5 - half], [0.5 + thin, high, 0.5 + half], tile);
+        }
+    };
+    match id {
+        WOOL => layers(&[(0.36, 0.0, 0.16, textures::WOOL), (0.46, 0.14, 0.52, textures::WOOL), (0.36, 0.5, 0.68, textures::WOOL), (0.2, 0.66, 0.76, textures::WOOL)]),
+        EGG => layers(&[(0.2, 0.0, 0.08, textures::WOOL), (0.29, 0.06, 0.2, textures::WOOL), (0.33, 0.18, 0.44, textures::WOOL), (0.27, 0.42, 0.62, textures::WOOL), (0.19, 0.6, 0.76, textures::WOOL), (0.1, 0.74, 0.82, textures::WOOL)]),
+        // A can with a lid.
+        _ => layers(&[(0.33, 0.0, 0.62, textures::METAL), (0.35, 0.05, 0.1, textures::METAL), (0.35, 0.5, 0.55, textures::METAL), (0.26, 0.62, 0.72, textures::METAL), (0.19, 0.72, 0.84, textures::METAL), (0.25, 0.84, 0.9, textures::METAL), (0.08, 0.9, 0.96, textures::DARK)]),
+    }
+}
+
 /// Triangles of a thing as it is shown in the supplies.
 pub fn shown(id: u8) -> Vec<f32> {
     let world = World::new(0);
@@ -337,6 +455,13 @@ pub fn shown(id: u8) -> Vec<f32> {
             for (i, w) in arc.windows(2).enumerate() {
                 beam(&mut out, w[0], w[1], if i % 3 == 0 { 0.035 } else { 0.055 }, 0.1, textures::METAL);
             }
+        }
+        WOOL | EGG | MILK | ROPE => goods(&mut out, id),
+        FENCE => {
+            let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+            fence(&mut p, [true, false, false, false]);
+            p.cell = [-1, 0, 0];
+            fence(&mut p, [false, true, false, false]);
         }
         DOOR => {
             piece(&mut out, &world, [0, 0, 0], half(false));

@@ -256,7 +256,8 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         let (id, name) = (crate::session::own(s), alloc::string::String::new());
         others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0 });
     }
-    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, now);
+    let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
+    s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.life.creatures, &others, &s.sim.rails.seen, me, now);
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);

@@ -13,6 +13,9 @@ const EFFORT: usize = 900;
 
 /// Whether somebody of `tall` cells can stand here.
 pub fn stands(world: &World, [x, y, z]: Cell, tall: i32) -> bool {
+    if block::is_barrier(world.get_block(x, y - 1, z)) {
+        return false;
+    }
     let floor = world.is_solid(x, y - 1, z) || world.get_block(x, y - 1, z) == block::WATER;
     floor && (0..tall).all(|h| !world.is_solid(x, y + h, z))
 }

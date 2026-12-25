@@ -29,6 +29,7 @@ mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
+use life::farm::{Farm, Tie};
 use life::{Order, Species};
 use math::*;
 use net::client::{Client, News};
@@ -300,7 +301,8 @@ fn every_message_survives_the_way() {
         ToGuest::Refused("full".into()),
         ToGuest::Joined { id: 3, name: "Zoë".into() },
         ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1 }]),
-        ToGuest::Beasts(vec![Beast { id: 1, species: Species::Husk, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: true, master: 1, order: Order::Guard }]),
+        ToGuest::Beasts(vec![Beast { id: 1, species: Species::Husk, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: true, master: 1, order: Order::Guard, farm: Farm::default() }]),
+        ToGuest::Beasts(vec![Beast { id: 2, species: Species::Shaggy, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: false, master: 0, order: Order::Follow, farm: Farm { kept: true, wares: 1.0, young: life::farm::YOUNG, lying: true, tie: Tie::Post([-4, 90, 7]), ..Farm::default() } }]),
         ToGuest::Things(vec![Thing { key: 8, item: true, id: 3, pos: [-5.0; 3], turn: [1, -2, 3, -4, 5, -6] }]),
         ToGuest::Poses(vec![Pose { id: 1, moved: [0.0, -4.0, 0.0], turn: [127, 0, 0, 0, 127, 0] }]),
         ToGuest::Burst { id: 3, pos: [1.0; 3], count: 3 },
@@ -515,4 +517,44 @@ fn guests_ride_a_train() {
     let real = g.sim.rails.seen.iter().find(|c| c.id == loco).unwrap();
     let seen = g.guests[b].sim.rails.seen.iter().find(|c| c.id == loco).unwrap();
     assert!(math::length(math::sub(seen.pos, real.pos)) < 1.5);
+}
+
+#[test]
+fn a_guest_feeds_ropes_and_shears() {
+    let mut g = game(true);
+    let at = g.join("Ada");
+    let who = g.server.guests[at].id;
+    let c = g.sim.life.add(Species::Woolly, math::add(g.guests[at].pos, [1.5, 0.5, 0.0]));
+    let animal = c.id;
+    for thing in [block::HAY, block::ROPE] {
+        assert!(g.server.guests[at].inventory.add_block(thing));
+    }
+    let count = |g: &Game, id| g.server.guests[at].inventory.count(id);
+    let farm = |g: &Game| g.sim.life.creatures.iter().find(|c| c.id == animal).unwrap().farm;
+    // Nothing without the thing in the supplies.
+    g.guests[at].client.hold(block::HAY);
+    g.guests[at].client.send(ToServer::Care { animal, with: block::HAY });
+    g.run(4);
+    assert_eq!(g.server.people().next().unwrap().hand, block::AIR);
+    assert!(farm(&g).kept && count(&g, block::HAY) == 0);
+    g.guests[at].client.send(ToServer::Care { animal, with: block::ROPE });
+    g.run(8);
+    assert_eq!((farm(&g).tie, count(&g, block::ROPE)), (Tie::Hand(who), 0));
+    let seen = g.guests[at].sim.life.creatures.iter().find(|c| c.id == animal).unwrap();
+    assert!(seen.farm.tie == Tie::Hand(who) && seen.farm.kept && seen.ready());
+    g.guests[at].client.send(ToServer::Care { animal, with: block::AIR });
+    g.guests[at].client.send(ToServer::Care { animal, with: block::AIR });
+    g.guests[at].client.send(ToServer::Care { animal, with: block::AIR });
+    g.run(8);
+    assert_eq!((count(&g, block::WOOL), count(&g, block::ROPE), farm(&g).tie), (3, 1, Tie::Free));
+    assert!(!g.guests[at].sim.life.creatures.iter().find(|c| c.id == animal).unwrap().ready());
+    // Food is only spent if it is there, and what is no food stays.
+    g.guests[at].client.send(ToServer::Eat(block::MILK));
+    g.guests[at].client.send(ToServer::Eat(block::WOOL));
+    g.run(4);
+    assert_eq!(count(&g, block::WOOL), 3);
+    // A tool in the hand is no reason to throw somebody out.
+    g.guests[at].client.send(ToServer::Handle { car: 1, with: block::PICKAXE });
+    g.run(4);
+    assert_eq!(g.gone(g.guests[at].link), None);
 }

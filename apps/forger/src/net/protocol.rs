@@ -10,12 +10,13 @@ use crate::weather::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::{Call, Seen, MOST};
 use crate::life::village::{Favour, Speech, NAMES};
+use crate::life::farm::{Farm, Tie, YOUNG};
 use crate::life::{Order, Species};
 use crate::math::V3;
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -57,6 +58,14 @@ pub enum ToServer {
     Unrail(u32),
     /// Whistle or uncouple.
     Call(Call),
+    /// The material in the hand has changed.
+    Hand(u8),
+    /// Look after an animal with what is in the hand.
+    Care { animal: u32, with: u8 },
+    /// Tie the animals on the own rope to a fence.
+    Moor(Cell),
+    /// Eat or drink one of these.
+    Eat(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +87,7 @@ pub struct Beast {
     pub hurt: bool,
     pub master: u32,
     pub order: Order,
+    pub farm: Farm,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,6 +234,31 @@ impl In<'_> {
     fn block(&mut self) -> Option<u8> {
         self.u8().filter(|&id| block::known(id))
     }
+    /// Something in a hand or lying around, also what never stands in a cell.
+    fn held(&mut self) -> Option<u8> {
+        self.u8().filter(|&id| block::known(id) || block::is_collectible(id))
+    }
+    /// How an animal is kept.
+    fn farm(&mut self) -> Option<Farm> {
+        let (flags, young) = (self.u8()?, self.u8()?);
+        let tie = match flags >> 3 {
+            0 => Tie::Free,
+            1 => Tie::Hand(self.u32()?),
+            2 => Tie::Post(self.cell()?),
+            _ => return None,
+        };
+        let has = |bit: u8| flags & bit != 0;
+        Some(Farm {
+            kept: has(1),
+            wares: if has(2) { 0.0 } else { 1.0 },
+            lying: has(4),
+            young: young as f32 / 255.0 * YOUNG,
+            // The host decides whether it is hungry.
+            full: 0.0,
+            fond: 0.0,
+            tie,
+        })
+    }
     fn flag(&mut self) -> Option<bool> {
         self.u8().filter(|v| *v < 2).map(|v| v == 1)
     }
@@ -273,6 +308,10 @@ impl ToServer {
             Self::Handle { car, with } => Out::new(17).u32(*car).u8(*with).done(),
             Self::Unrail(car) => Out::new(18).u32(*car).done(),
             Self::Call(call) => Out::new(19).u8(*call as u8).done(),
+            Self::Hand(id) => Out::new(20).u8(*id).done(),
+            Self::Care { animal, with } => Out::new(21).u32(*animal).u8(*with).done(),
+            Self::Moor(c) => Out::new(22).cell(*c).done(),
+            Self::Eat(id) => Out::new(23).u8(*id).done(),
         }
     }
 
@@ -304,9 +343,13 @@ impl ToServer {
                 let mut axis = || r.u8().filter(|v| *v < 3).map(|v| v as i8 - 1);
                 Self::Steer([axis()?, axis()?])
             }
-            17 => Self::Handle { car: r.u32()?, with: r.block()? },
+            17 => Self::Handle { car: r.u32()?, with: r.held()? },
             18 => Self::Unrail(r.u32()?),
             19 => Self::Call(Call::from_u8(r.u8()?)?),
+            20 => Self::Hand(r.held()?),
+            21 => Self::Care { animal: r.u32()?, with: r.held()? },
+            22 => Self::Moor(r.cell()?),
+            23 => Self::Eat(r.held()?),
             _ => return None,
         };
         r.0.is_empty().then_some(message)
@@ -344,6 +387,14 @@ impl ToGuest {
                 for b in list {
                     o.u32(b.id).u8(b.species as u8).v3(b.pos).f32(b.ahead[0]).f32(b.ahead[2]).f32(b.stride);
                     o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8);
+                    let (kind, f) = (match b.farm.tie { Tie::Free => 0, Tie::Hand(_) => 1, Tie::Post(_) => 2 }, &b.farm);
+                    o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | kind << 3);
+                    o.u8((f.young / YOUNG * 255.0).clamp(0.0, 255.0) as u8);
+                    match f.tie {
+                        Tie::Free => {}
+                        Tie::Hand(id) => { o.u32(id); }
+                        Tie::Post(c) => { o.cell(c); }
+                    }
                 }
                 o.done()
             }
@@ -428,7 +479,7 @@ impl ToGuest {
             6 => Self::People(r.list(24, |r| {
                 Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()? })
             })?),
-            7 => Self::Beasts(r.list(36, |r| {
+            7 => Self::Beasts(r.list(38, |r| {
                 Some(Beast {
                     id: r.u32()?,
                     species: Species::from_u8(r.u8()?)?,
@@ -439,10 +490,11 @@ impl ToGuest {
                     hurt: r.flag()?,
                     master: r.u32()?,
                     order: Order::from_u8(r.u8()?)?,
+                    farm: r.farm()?,
                 })
             })?),
             8 => Self::Things(r.list(24, |r| {
-                Some(Thing { key: r.u32()?, item: r.flag()?, id: r.block()?, pos: r.place()?, turn: r.turn()? })
+                Some(Thing { key: r.u32()?, item: r.flag()?, id: r.held()?, pos: r.place()?, turn: r.turn()? })
             })?),
             9 => {
                 let (id, pivot, tree, side) = (r.u32()?, r.place()?, r.flag()?, r.place()?);

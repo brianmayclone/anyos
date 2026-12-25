@@ -5,6 +5,8 @@
 pub mod path;
 #[path = "life/mind.rs"]
 pub mod mind;
+#[path = "life/farm.rs"]
+pub mod farm;
 #[path = "life/village.rs"]
 pub mod village;
 
@@ -35,11 +37,18 @@ pub enum Species {
     Helper = 3,
     /// Lives in a village.
     Villager = 4,
+    /// Scratches around and lays eggs.
+    Hen = 5,
+    /// Long hair and long horns, gives milk.
+    Shaggy = 6,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy].get(v as usize).copied()
+    }
+    pub fn is_animal(self) -> bool {
+        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy)
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -49,6 +58,8 @@ impl Species {
             Self::Husk => (0.35, 1.85),
             Self::Helper => (0.3, 1.5),
             Self::Villager => (0.3, 1.75),
+            Self::Hen => (0.2, 0.62),
+            Self::Shaggy => (0.48, 1.55),
         }
     }
     pub fn health(self) -> f32 {
@@ -58,6 +69,8 @@ impl Species {
             Self::Husk => 40.0,
             Self::Helper => 60.0,
             Self::Villager => 45.0,
+            Self::Hen => 8.0,
+            Self::Shaggy => 45.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -67,6 +80,8 @@ impl Species {
             Self::Husk => 3.1,
             Self::Helper => 4.4,
             Self::Villager => 3.0,
+            Self::Hen => 2.4,
+            Self::Shaggy => 1.8,
         }
     }
 }
@@ -108,6 +123,11 @@ pub struct Creature {
     pub order: Order,
     /// Load of a helper: material and number.
     pub load: Option<(u8, u16)>,
+    pub farm: farm::Farm,
+    /// How far the head is down to the grass, and seconds without a step.
+    pub nod: f32,
+    pub still: f32,
+    walked: f32,
     pub mind: mind::Mind,
 }
 
@@ -117,6 +137,8 @@ pub struct Person {
     pub id: u32,
     pub pos: V3,
     pub ahead: V3,
+    /// The material in the hand.
+    pub hand: u8,
     /// Can be hunted.
     pub mortal: bool,
 }
@@ -127,6 +149,8 @@ pub enum Deed {
     Strike { person: u32, damage: f32, from: V3 },
     Break(Cell),
     Place(Cell, u8),
+    /// An animal eats from a bale.
+    Nibble(Cell),
     /// Something falls to the ground.
     Drop(u8, V3),
     Give { person: u32, id: u8, count: u16 },
@@ -165,6 +189,7 @@ impl Life {
             self.until_spawn = 1.5;
             self.spawn(world, people, dark);
             self.tend_villages(world, people, 1.5);
+            self.breed();
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
         // Everybody but husks leaves room for players.
@@ -172,8 +197,18 @@ impl Life {
         crowd.extend(people.iter().map(|p| (PLAYER, Species::Villager, p.pos)));
         let mut fights = Vec::new();
         for c in &mut self.creatures {
+            // Far away, the animals of a farm wait until somebody comes.
+            let [x, _, z] = cell(c.pos);
+            if c.farm.kept && (!people.iter().any(|p| length(sub(p.pos, c.pos)) < FAR) || !world.is_loaded(x, z)) {
+                continue;
+            }
+            if c.is_animal() {
+                c.age(dt, &mut deeds);
+            }
             let wish = mind::think(c, world, people, &others, &mut self.village, dark, &mut self.random, &mut deeds, &mut fights, dt);
             c.walk(world, wish, if c.species == Species::Husk { &others } else { &crowd }, dt);
+            c.tug(world, people, &mut deeds, dt);
+            c.pose(dt);
         }
         for (id, damage, from) in fights {
             self.hit(id, damage, from, &mut deeds);
@@ -185,7 +220,7 @@ impl Life {
             if burnt {
                 deeds.push(Deed::Gone { species: c.species, pos: c.pos });
             }
-            c.pos[1] > -8.0 && !burnt && (near || c.species == Species::Helper)
+            c.pos[1] > -8.0 && !burnt && (near || c.farm.kept || c.species == Species::Helper)
         });
         deeds
     }
@@ -213,6 +248,12 @@ impl Life {
         if c.species == Species::Husk {
             deeds.push(Deed::Drop(block::COAL_ORE, middle));
         }
+        if c.species == Species::Woolly && c.ready() {
+            deeds.push(Deed::Drop(block::WOOL, middle));
+        }
+        if c.farm.tie != farm::Tie::Free {
+            deeds.push(Deed::Drop(block::ROPE, middle));
+        }
     }
 
     /// The first creature a look from `eye` meets within `reach`.
@@ -220,7 +261,7 @@ impl Life {
         self.creatures
             .iter()
             .filter_map(|c| {
-                let (half, height) = c.species.size();
+                let (half, height) = c.size();
                 let middle = add(c.pos, [0.0, height * 0.5, 0.0]);
                 let far = dot(sub(middle, eye), ray).clamp(0.0, reach);
                 let miss = sub(add(eye, scale(ray, far)), middle);
@@ -235,12 +276,17 @@ impl Life {
             return;
         }
         let who = people[self.random.next() as usize % people.len()];
-        let animals = self.creatures.iter().filter(|c| matches!(c.species, Species::Woolly | Species::Hopper)).count();
+        let animals = self.creatures.iter().filter(|c| c.is_animal() && !c.farm.kept).count();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
         let species = if dark && walkers < WALKERS && people.iter().any(|p| p.mortal) {
             Species::Husk
         } else if animals < ANIMALS {
-            if self.random.next() % 3 == 0 { Species::Hopper } else { Species::Woolly }
+            match self.random.next() % 6 {
+                0 => Species::Hopper,
+                1 => Species::Hen,
+                2 => Species::Shaggy,
+                _ => Species::Woolly,
+            }
         } else {
             return;
         };
@@ -300,6 +346,10 @@ impl Creature {
             master: 0,
             order: Order::Follow,
             load: None,
+            farm: farm::Farm::default(),
+            nod: 0.0,
+            still: 0.0,
+            walked: 0.0,
             mind: mind::Mind::default(),
         }
     }
@@ -310,11 +360,25 @@ impl Creature {
         self.mind = mind::Mind::default();
     }
 
+    /// Lower the head after a while, on the host and for guests alike.
+    pub fn pose(&mut self, dt: f32) {
+        self.still = if (self.stride - self.walked).abs() > 0.002 { 0.0 } else { self.still + dt };
+        self.walked = self.stride;
+        // They look up now and then.
+        let grazes = self.still > 0.9 && !self.farm.lying && sin_cos(self.still * 0.8 + self.id as f32).0 > -0.55;
+        self.nod += (grazes as u8 as f32 - self.nod) * (dt * 3.5).min(1.0);
+    }
+
     fn fits(&self, world: &World, pos: V3) -> bool {
-        let (half, height) = self.species.size();
+        let (half, height) = self.size();
+        // Broad animals squeeze through a gate.
+        let half = half.min(0.36);
         let low = cell([pos[0] - half, pos[1] + 0.001, pos[2] - half]);
         let high = cell([pos[0] + half, pos[1] + height, pos[2] + half]);
-        !(low[1]..=high[1]).any(|y| {
+        // A fence is higher than its cell for them.
+        let below = pos[1] - low[1] as f32;
+        let barrier = below < 0.45 && (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| block::is_barrier(world.get_block(x, low[1] - 1, z))));
+        !barrier && !(low[1]..=high[1]).any(|y| {
             (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| world.is_solid(x, y, z)))
         })
     }
@@ -330,7 +394,11 @@ impl Creature {
         for &(id, species, pos) in others {
             let apart = sub(self.pos, pos);
             // Nobody walks through the eyes of a player.
-            let (room, push) = if id == PLAYER { (1.0, 4.0) } else { (self.species.size().0 + species.size().0, 1.2) };
+            let (room, push) = match id {
+                PLAYER => (1.0, 4.0),
+                // One of two gives way, so nobody gets stuck in a gate.
+                _ => (self.size().0 + species.size().0, if id < self.id { 1.6 } else { 0.3 }),
+            };
             let far = sqrt(apart[0] * apart[0] + apart[2] * apart[2]);
             if id != self.id && far < room && apart[1].abs() < 1.5 {
                 target[0] += apart[0] / far.max(0.05) * push;
@@ -377,7 +445,10 @@ impl Creature {
         if !self.fits(world, self.pos) {
             self.pos[1] += 6.0 * dt;
         }
-        if bumped && dot(wish.go, wish.go) > 0.01 && (self.grounded || wet) {
+        // Nobody hops along a fence.
+        let [x, y, z] = cell(add(add(self.pos, [0.0, 0.2, 0.0]), scale(normalize(add(wish.go, [0.0, 0.0, 0.0001])), 0.8)));
+        let shut = block::is_barrier(world.get_block(x, y, z));
+        if bumped && !shut && dot(wish.go, wish.go) > 0.01 && (self.grounded || wet) {
             self.vel[1] = JUMP;
         }
         let way = sub(self.pos, before);

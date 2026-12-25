@@ -77,6 +77,10 @@ mod trains;
 pub mod movers;
 #[path = "render/figures.rs"]
 mod figures;
+#[path = "render/flesh.rs"]
+mod flesh;
+#[path = "render/beasts.rs"]
+mod beasts;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/shore.rs"]

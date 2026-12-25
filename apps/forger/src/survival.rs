@@ -87,6 +87,15 @@ impl Vitals {
     }
 }
 
+/// Health a meal gives back.
+pub fn food(id: u8) -> Option<f32> {
+    match id {
+        crate::block::EGG => Some(20.0),
+        crate::block::MILK => Some(35.0),
+        _ => None,
+    }
+}
+
 pub fn overlaps_player(
     pos: (f32, f32, f32),
     width: f32,

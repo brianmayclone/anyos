@@ -152,6 +152,11 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         helper.order = old.order;
         helper.load = old.load;
     }
+    for old in snapshot.animals {
+        let c = s.sim.life.add(old.species, old.pos);
+        c.health = old.health;
+        c.farm = old.farm;
+    }
     s.sim.life.village.done = snapshot.favours;
     s.goals = snapshot.goals;
     show_land(s);
@@ -255,6 +260,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
+        animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })
 }

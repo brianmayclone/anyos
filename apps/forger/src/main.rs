@@ -69,7 +69,8 @@ pub(crate) fn release_mouse(s: &mut GameState) {
 }
 
 fn place_targeted_block(s: &mut GameState) {
-    if session::speak(s) {
+    if session::speak(s) || session::care(s) {
+        game::sync_selected_block(&s.inventory, &mut s.player);
         return;
     }
     if session::join_craft(s) || session::handle(s) {
@@ -80,10 +81,15 @@ fn place_targeted_block(s: &mut GameState) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
             return;
         }
+        if session::eat(s) {
+            return;
+        }
         let vehicle = s.inventory.selected_block().is_some_and(block::is_vehicle);
         let rail = block::item(s.sim.world.get_block(hit.x, hit.y, hit.z)) == block::RAIL;
         session::put(s, if vehicle && rail { [hit.x, hit.y, hit.z] } else { [hit.prev_x, hit.prev_y, hit.prev_z] });
         game::sync_selected_block(&s.inventory, &mut s.player);
+    } else {
+        session::eat(s);
     }
 }
 
@@ -318,6 +324,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--home") {
                 s.demo = Some(demo::home::home(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--farm") {
+                s.demo = Some(demo::farm::farm(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--backpack" || arg == "--crafting") {
                 s.backpack = true;

@@ -222,7 +222,7 @@ impl World {
         if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {
             self.sparks.push([x, y, z]);
         }
-        let open = |id| block::set(id).filter(|s| s.item == block::DOOR).map(|s| s.open);
+        let open = |id| block::set(id).filter(|s| matches!(s.item, block::DOOR | block::PADDOCK)).map(|s| s.open);
         if let (Some(was), Some(is)) = (open(self.get_block(x, y, z)), open(id)) {
             if was != is && self.swinging.len() < 64 {
                 self.swinging.retain(|s| s.0 != [x, y, z]);
@@ -330,6 +330,11 @@ impl World {
 
     pub fn is_solid(&self, x: i32, y: i32, z: i32) -> bool {
         block::is_solid(self.get_block(x, y, z))
+    }
+
+    /// Whether the ground around a column is there yet.
+    pub fn is_loaded(&self, x: i32, z: i32) -> bool {
+        self.chunks.contains_key(&(chunk_coord(x), chunk_coord(z)))
     }
 
     /// An empty chunk for the column, to fill by hand.

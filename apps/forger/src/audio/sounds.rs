@@ -69,9 +69,9 @@ pub fn material(id: u8) -> &'static Material {
         block::DIRT | block::CLAY => &EARTH,
         block::GRASS => &GRASS,
         block::SAND | block::GRAVEL => &SAND,
-        block::SNOW => &SNOW,
-        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE => &WOOD,
-        block::LEAVES | block::NEEDLES | block::CACTUS => &LEAVES,
+        block::SNOW | block::WOOL => &SNOW,
+        block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TORCH | block::CHARGE | block::LADDER..=block::SHELF | block::POLE..=block::PADDOCK => &WOOD,
+        block::LEAVES | block::NEEDLES | block::CACTUS | block::HAY => &LEAVES,
         block::GLASS | block::LAMP => &GLASS,
         block::RAIL..=block::HOPPER | block::IRON_ORE | block::CABLE..=block::SWITCH | block::GATE_AND..=block::GATE_NOT => &METAL,
         _ => &STONE,
@@ -135,6 +135,22 @@ const HUSK: &[Layer] = &[
 ];
 const HELPER: &[Layer] = &[t(Sine, 620.0, 780.0, 0.1, 0.25).swell(0.02), t(Sine, 780.0, 930.0, 0.12, 0.22).after(0.13).swell(0.02)];
 
+const HEN: &[Layer] = &[
+    t(Triangle, 520.0, 610.0, 0.07, 0.3).swell(0.01).within(400.0, 3000.0),
+    t(Triangle, 500.0, 590.0, 0.06, 0.26).after(0.15).swell(0.01).within(400.0, 3000.0),
+    t(Triangle, 540.0, 880.0, 0.2, 0.34).after(0.32).swell(0.03).within(400.0, 3600.0),
+];
+const SHAGGY: &[Layer] = &[
+    t(Square, 98.0, 128.0, 1.3, 0.35).swell(0.2).trembling(5.0, 0.03).within(80.0, 750.0),
+    t(Triangle, 98.0, 126.0, 1.3, 0.6).swell(0.22).trembling(5.0, 0.03).within(70.0, 520.0),
+    n(150.0, 700.0, 1.1, 0.25).swell(0.25),
+];
+/// Hay between teeth, shears through wool, milk into a can, a tight knot.
+pub const MUNCH: &[Layer] = &[n(900.0, 5200.0, 0.09, 0.7).swell(0.02), n(700.0, 4600.0, 0.1, 0.8).after(0.2).swell(0.02), n(800.0, 5000.0, 0.09, 0.6).after(0.41).swell(0.02)];
+pub const SHEARS: &[Layer] = &[n(2500.0, 9000.0, 0.05, 0.8), t(Sine, 2900.0, 2700.0, 0.06, 0.12), n(2500.0, 9000.0, 0.05, 0.8).after(0.18), t(Sine, 3000.0, 2750.0, 0.06, 0.12).after(0.18), n(1200.0, 4000.0, 0.14, 0.5).after(0.26).swell(0.03)];
+pub const MILKING: &[Layer] = &[n(1600.0, 7000.0, 0.16, 0.55).swell(0.03), t(Sine, 900.0, 1250.0, 0.14, 0.1), n(1400.0, 6000.0, 0.17, 0.55).after(0.3).swell(0.03), t(Sine, 980.0, 1380.0, 0.14, 0.1).after(0.3)];
+pub const ROPE: &[Layer] = &[n(500.0, 2400.0, 0.12, 0.7).swell(0.03), t(Triangle, 150.0, 190.0, 0.1, 0.14).after(0.1).swell(0.03)];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -150,6 +166,8 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Husk => HUSK,
         Species::Helper => HELPER,
         Species::Villager => VILLAGER,
+        Species::Hen => HEN,
+        Species::Shaggy => SHAGGY,
     }
 }
 

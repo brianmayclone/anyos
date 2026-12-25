@@ -290,7 +290,7 @@ fn creatures(a: &mut Sound, s: &GameState, dt: f32) {
         }
         if steps != before && c.grounded {
             let id = at_block(s, add(c.pos, [0.0, -0.2, 0.0]));
-            let weight = if c.species == Species::Hopper { 0.12 } else { 0.3 };
+            let weight = if matches!(c.species, Species::Hopper | Species::Hen) { 0.1 } else { 0.3 };
             a.at(ground(s, id, c.pos), c.pos, weight, 5.0);
         }
         // Every one speaks now and then.

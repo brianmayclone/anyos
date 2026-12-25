@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use super::{material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, TEX_SIZE, TROUSERS, WOOL};
+use super::{material, Color, BENCH_TOP, CANOPY, CUT_LOG, DARK, FUR, GRASS_BANK, HAIR, HUSK, METAL, NEEDLE_TOP, RED, SHIRT, SHIRT_END, SKIN, STRAW, TEX_SIZE, TROUSERS, WOOL};
 use crate::block;
 use crate::math::{sin_cos, sqrt};
 
@@ -314,6 +314,10 @@ fn structure(id: u8, u: f32, v: f32) -> (f32, f32) {
             // Threads over and under each other.
             let ((a, _), (b, _)) = (sin_cos(u * 48.0 * 6.283_185), sin_cos(v * 48.0 * 6.283_185));
             (a * b * 9.0 + grain * 5.0, a * b * 0.9)
+        }
+        STRAW => {
+            let stalk = noise(u, v, 70, 6, 480) + 0.6 * noise(u, v, 9, 60, 481);
+            (stalk * 20.0, stalk * 1.6)
         }
         FUR | HAIR => {
             let strand = noise(u, v, 90, 9, 440) + 0.5 * noise(u, v, 50, 5, 441);

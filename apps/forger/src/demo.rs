@@ -4,6 +4,8 @@ use crate::block;
 use crate::state::GameState;
 
 pub mod home;
+#[path = "demo/farm.rs"]
+pub mod farm;
 pub mod rails;
 pub mod ride;
 
@@ -20,6 +22,7 @@ pub struct Demo {
     pub reload_at: Option<u32>,
     /// Corner of the furnished house, where things happen at the stops.
     home: Option<[i32; 3]>,
+    pasture: Option<[i32; 3]>,
 }
 
 #[derive(PartialEq)]
@@ -52,13 +55,13 @@ impl Demo {
         let (x, _, z) = s.sim.world.spawn();
         let (x, z) = (x as i32 - W / 2, z as i32 - 17);
         let y = (0..=W).flat_map(|i| [s.sim.world.top(x + i, z), s.sim.world.top(x + i, z + W)]).max().unwrap_or(70);
-        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None };
+        let demo = Demo { tower: [x, y + 1, z], begin: anyos_std::sys::uptime_ms(), stage: 0, scene: Scene::Collapse, by_hand: false, reload_at: None, home: None, pasture: None };
         demo.raise(s);
         demo
     }
 
     fn of(scene: Scene) -> Demo {
-        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None }
+        Demo { tower: [0; 3], begin: anyos_std::sys::uptime_ms(), stage: u32::MAX, scene, by_hand: false, reload_at: None, home: None, pasture: None }
     }
 
     /// Begin at a later stop of a tour.
@@ -113,6 +116,9 @@ impl Demo {
         if let Some(place) = self.home {
             home::arrive(s, place, stage);
         }
+        if let Some(place) = self.pasture {
+            farm::arrive(s, place, stage);
+        }
         s.player.set_flying(true);
         s.player.move_to(stop.from[0], stop.from[1], stop.from[2]);
         let way = crate::math::sub(stop.to, stop.from);
@@ -166,7 +172,11 @@ impl Demo {
     /// Vehicles with their places and goods.
     fn vehicles(s: &GameState) -> alloc::string::String {
         let all = s.sim.rails.trains.iter().flat_map(|t| &t.cars).map(|c| alloc::format!("{}:{:?}:{}:{:?} ", c.kind, c.front.cell, c.coal, c.load));
-        all.collect()
+        let farm = s.sim.life.creatures.iter().filter(|c| c.farm.kept).map(|c| {
+            let f = &c.farm;
+            alloc::format!("{:?}:{}:{}:{}:{:?} ", c.species, (f.young * 0.1) as i32, (f.full * 0.1) as i32, (f.wares * 0.1) as i32, f.tie)
+        });
+        all.chain(farm).collect()
     }
 
     fn check_reload(s: &mut GameState) {
@@ -282,7 +292,7 @@ impl Demo {
 pub fn zoo(s: &mut GameState) {
     use crate::life::{Order, Species};
     let (x, _, z) = s.player.position();
-    let kinds = [Species::Woolly, Species::Hopper, Species::Husk, Species::Helper];
+    let kinds = [Species::Woolly, Species::Hopper, Species::Hen, Species::Shaggy, Species::Husk, Species::Helper];
     for (i, species) in kinds.into_iter().enumerate() {
         let (cx, cz) = (x as i32 + 2 + i as i32 * 2, z as i32 - 3 - i as i32 % 2);
         let Some(y) = crate::life::ground(&s.sim.world, cx, cz) else { continue };

@@ -36,7 +36,7 @@ fn field() -> World {
 }
 
 fn person(x: f32, z: f32) -> Person {
-    Person { id: 1, pos: [x, 151.0, z], ahead: [0.0, 0.0, -1.0], mortal: true }
+    Person { id: 1, pos: [x, 151.0, z], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true }
 }
 
 /// Run for some seconds, carry out what creatures ask for.
@@ -135,7 +135,7 @@ fn a_helper_fells_trees_in_the_real_land() {
     let mut w = World::new(164);
     w.ensure_chunks_around(0, 0, 4);
     let (x, y, z) = w.spawn();
-    let who = Person { id: 1, pos: [x, y, z], ahead: [0.0, 0.0, -1.0], mortal: true };
+    let who = Person { id: 1, pos: [x, y, z], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
     let mut life = Life::new(3);
     let helper = life.add(Species::Helper, [x, y, z]);
     helper.master = 1;
@@ -150,7 +150,7 @@ fn herds_stay_small_dry_and_out_of_blocks() {
     let mut w = World::new(164);
     w.ensure_chunks_around(0, 0, 4);
     let (x, y, z) = w.spawn();
-    let who = Person { id: 1, pos: [x, y, z], ahead: [0.0, 0.0, -1.0], mortal: true };
+    let who = Person { id: 1, pos: [x, y, z], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
     let mut life = Life::new(9);
     let start = std::time::Instant::now();
     run(&mut w, &mut life, who, false, 60.0);
@@ -188,7 +188,7 @@ fn people_live_in_villages_and_sleep_at_home() {
         println!("house {} is {} steps away, arrived {}", house.number, way.len(), way.last() == Some(&house.bed()));
     }
     let mut life = Life::new(3);
-    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
     run(&mut w, &mut life, who, false, 40.0);
     let people = |life: &Life| life.creatures.iter().filter(|c| c.species == Species::Villager).cloned().collect::<Vec<_>>();
     assert_eq!(people(&life).len(), homes.len());
@@ -205,7 +205,7 @@ fn a_village_mends_a_broken_house_but_not_a_small_change() {
     let [x, h, z] = site.pos;
     let bed = land::houses(&site).next().unwrap().bed();
     let mut life = Life::new(3);
-    let who = Person { id: 1, pos: [x as f32 + 0.5, h as f32 + 1.0, z as f32 + 20.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let who = Person { id: 1, pos: [x as f32 + 0.5, h as f32 + 1.0, z as f32 + 20.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
     let wall = |w: &World| (0..5).flat_map(|y| (-4..=4).flat_map(move |dx| (-4..=4).map(move |dz| [bed[0] + dx, bed[1] + y, bed[2] + dz]))).filter(|c| w.is_solid(c[0], c[1], c[2])).collect::<Vec<_>>();
     let whole = wall(&w);
     for c in &whole[..5] {
@@ -228,7 +228,7 @@ fn people_ask_first_and_then_swap() {
     let (mut w, site) = village(42);
     let mut life = Life::new(3);
     let [x, h, z] = site.pos;
-    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
     run(&mut w, &mut life, who, false, 2.0);
     let id = life.creatures.iter().find(|c| c.species == Species::Villager).unwrap().id;
     let first = life.talk(id, 1, |_| 99).unwrap();
@@ -245,7 +245,7 @@ fn nobody_walks_through_a_player() {
     let (mut w, site) = village(42);
     let [x, h, z] = site.pos;
     let mut life = Life::new(3);
-    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], mortal: false };
+    let who = Person { id: 1, pos: [x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
     let mut nearest = f32::MAX;
     for _ in 0..600 {
         run(&mut w, &mut life, who, false, 0.1);

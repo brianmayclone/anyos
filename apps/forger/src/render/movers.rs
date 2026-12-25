@@ -34,6 +34,7 @@ pub struct Movers {
     /// Shapes of furniture: by cell while it falls, by material as a thing.
     pieces: BTreeMap<u8, Vec<f32>>,
     things: BTreeMap<u8, Vec<f32>>,
+    ropes: super::beasts::Ropes,
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
@@ -86,9 +87,10 @@ impl Movers {
             for v in mesh.chunks_exact(FLOATS_PER_VERTEX) {
                 (0..3).for_each(|k| (low[k], high[k]) = (low[k].min(v[k]), high[k].max(v[k])));
             }
+            let wide = if id == block::EGG { 0.75 } else { 2.6 };
             let most = (0..3).map(|k| high[k] - low[k]).fold(0.1, f32::max);
             for v in mesh.chunks_exact_mut(FLOATS_PER_VERTEX) {
-                (0..3).for_each(|k| v[k] = (v[k] - (low[k] + high[k]) * 0.5) * 2.6 / most);
+                (0..3).for_each(|k| v[k] = (v[k] - (low[k] + high[k]) * 0.5) * wide / most);
             }
             mesh
         });
@@ -96,14 +98,18 @@ impl Movers {
         self.things.insert(id, mesh);
     }
 
-    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], cars: &[Seen], now: u32) {
+    pub fn build(&mut self, world: &World, bodies: &Bodies, creatures: &[Creature], people: &[Shown], cars: &[Seen], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         for c in creatures {
-            self.creature(c);
+            self.creature(c, now);
         }
         for p in people {
             self.person(p);
         }
+        let mut hands = alloc::vec![me];
+        hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
+        self.ropes.step(world, creatures, &hands, now);
+        self.ropes.draw(&mut self.vertices);
         for car in cars {
             self.vehicle(car);
         }

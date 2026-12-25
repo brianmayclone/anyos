@@ -60,6 +60,7 @@ pub struct Client {
     /// Body and seat of the craft this player is on.
     pub ride: Option<(u32, V3)>,
     wish: [i8; 2],
+    hand: u8,
     /// Bodies announced but not yet moved by a pose.
     pub begun: bool,
     /// Whether the weather of the server is known.
@@ -80,6 +81,7 @@ impl Client {
             cars: BTreeMap::new(),
             ride: None,
             wish: [0; 2],
+            hand: block::AIR,
             begun: false,
             sky: false,
         }
@@ -153,6 +155,7 @@ impl Client {
                     c.health = b.health as f32 / 255.0 * c.species.health();
                     c.hurt = if b.hurt { 0.0 } else { 9.0 };
                     c.master = b.master;
+                    c.farm = b.farm;
                     c.order = b.order;
                     sim.life.creatures.push(c);
                 }
@@ -228,6 +231,14 @@ impl Client {
     }
 
     /// Let everything glide towards its last known place and report the own.
+    /// Tell the server what is in the hand now.
+    pub fn hold(&mut self, id: u8) {
+        if id != self.hand {
+            self.hand = id;
+            self.send(ToServer::Hand(id));
+        }
+    }
+
     pub fn step(&mut self, sim: &mut Sim, pos: V3, yaw: f32, pitch: f32, dt: f32) {
         let k = (dt * 16.0).min(1.0);
         let glide = |at: &mut V3, goal: V3| {
@@ -245,6 +256,8 @@ impl Client {
             if let Some(&goal) = self.beasts.get(&c.id) {
                 glide(&mut c.pos, goal);
             }
+            c.grounded = true;
+            c.pose(dt);
         }
         for c in &mut sim.bodies.cubes {
             if c.kind != Kind::Chip {

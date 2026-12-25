@@ -8,6 +8,7 @@ use crate::{block, surface};
 
 #[path = "mesh/devices.rs"]
 mod devices;
+pub use devices::rope;
 #[path = "mesh/furniture.rs"]
 pub mod furniture;
 #[path = "mesh/vegetation.rs"]

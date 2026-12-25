@@ -58,9 +58,20 @@ pub const SHELF: u8 = 46;
 pub const GENERATOR: u8 = 47;
 /// The head of a mast. Masts in reach of each other hold a line.
 pub const POLE: u8 = 48;
+/// Keeps animals in, they do not jump over it.
+pub const FENCE: u8 = 49;
+/// The gate of a pasture.
+pub const PADDOCK: u8 = 50;
+/// A bale of hay, animals eat from it.
+pub const HAY: u8 = 51;
+pub const WOOL: u8 = 52;
+/// Only in the supplies.
+pub const ROPE: u8 = 53;
+pub const EGG: u8 = 54;
+pub const MILK: u8 = 55;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 49;
+pub const BLOCK_COUNT: usize = 56;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: u8 = 40;
 
@@ -73,6 +84,12 @@ pub const CHARGE_LIT: u8 = 68;
 /// Rails lie in ten shapes, see `physics::rail`.
 const RAILS: u8 = 72;
 pub const RAIL_SHAPES: u8 = 10;
+/// Gates of pastures: direction and whether they are open.
+const PADDOCKS: u8 = 96;
+const PADDOCKS_END: u8 = PADDOCKS + 8;
+/// Bales with three, two and one of four portions left.
+const BALES: u8 = 104;
+const BALES_END: u8 = BALES + 3;
 /// Gates: kind, direction and output, see `gate_cell`.
 const GATES: u8 = 128;
 const GATES_END: u8 = GATES + 32;
@@ -105,6 +122,7 @@ pub struct Set {
 pub fn set(id: u8) -> Option<Set> {
     let of = |item, n: u8, second, open| Some(Set { item, direction: n & 3, second, open });
     match id {
+        PADDOCKS..PADDOCKS_END => of(PADDOCK, (id - PADDOCKS) >> 1, false, id & 1 == 1),
         DOORS..BEDS => of(DOOR, (id - DOORS) >> 1, id - DOORS >= 8, id & 1 == 1),
         BEDS..LADDERS => of(BED, id - BEDS, id - BEDS >= 4, false),
         LADDERS..CHAIRS => of(LADDER, id - LADDERS, false, false),
@@ -117,6 +135,7 @@ pub fn set(id: u8) -> Option<Set> {
 pub fn set_cell(set: Set) -> u8 {
     let (d, second) = (set.direction & 3, set.second as u8);
     match set.item {
+        PADDOCK => PADDOCKS + d * 2 + set.open as u8,
         DOOR => DOORS + second * 8 + d * 2 + set.open as u8,
         BED => BEDS + second * 4 + d,
         LADDER => LADDERS + d,
@@ -139,15 +158,48 @@ pub fn is_pole(id: u8) -> bool {
     matches!(id, POLE | POLE_ON)
 }
 
+/// Portions left in a bale of hay.
+pub fn portions(id: u8) -> Option<u8> {
+    match id {
+        HAY => Some(4),
+        BALES..BALES_END => Some(3 - (id - BALES)),
+        _ => None,
+    }
+}
+
+/// A bale after a meal.
+pub fn nibbled(id: u8) -> u8 {
+    match portions(id) {
+        Some(4) => BALES,
+        Some(n @ 2..) => BALES + 4 - n,
+        Some(_) => AIR,
+        None => id,
+    }
+}
+
+/// Things to carry that never stand in the world.
+pub fn is_carried(id: u8) -> bool {
+    matches!(id, PICKAXE | ROPE | EGG | MILK)
+}
+
+/// What keeps animals from going on, though it is only one block high.
+pub fn is_barrier(id: u8) -> bool {
+    match item(id) {
+        FENCE => true,
+        PADDOCK => !set(id).is_some_and(|s| s.open),
+        _ => false,
+    }
+}
+
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: u8) -> bool {
-    !matches!(id, SHAFT | SHAFT_ON) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, SHAFT | SHAFT_ON | BALES..BALES_END) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: u8) -> bool {
-    matches!(item(id), LADDER..=POLE)
+    matches!(item(id), LADDER..=HAY)
 }
 
 /// Not a full cube.
@@ -196,6 +248,7 @@ pub fn item(id: u8) -> u8 {
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         id if set(id).is_some() => set(id).map_or(id, |s| s.item),
         id if fuel(id).is_some() => GENERATOR,
+        BALES..BALES_END => HAY,
         id if rail(id).is_some() => RAIL,
         _ => gate(id).map_or(id, |(kind, ..)| kind),
     }
@@ -203,10 +256,10 @@ pub fn item(id: u8) -> u8 {
 
 /// Whether a cell can hold this.
 pub fn known(id: u8) -> bool {
-    (id as usize) < BLOCK_COUNT && id != PICKAXE
+    (id as usize) < BLOCK_COUNT && !is_carried(id)
         || rail(id).is_some()
         || fuel(id).is_some()
-        || matches!(id, CABLE_ON..=CHARGE_LIT | GATES..GATES_END | DOORS..=SHAFT_ON)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -292,12 +345,19 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Shelf",
     "Generator",
     "Power pole",
+    "Fence",
+    "Pasture gate",
+    "Hay",
+    "Wool",
+    "Rope",
+    "Egg",
+    "Milk",
 ];
 
 pub fn is_solid(id: u8) -> bool {
     match item(id) {
         AIR | WATER | LADDER | BED | CHAIR => false,
-        DOOR => !set(id).is_some_and(|s| s.open),
+        DOOR | PADDOCK => !set(id).is_some_and(|s| s.open),
         _ => !is_slim(id),
     }
 }
@@ -335,9 +395,9 @@ pub fn material_kind(id: u8) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER => MaterialKind::Liquid,
-        LEAVES | NEEDLES | CACTUS | SNOW => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | POLE => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
@@ -399,7 +459,9 @@ pub fn block_color(id: u8, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         HOPPER | GENERATOR | PICKAXE => (0.30, 0.32, 0.35),
         LADDER | DOOR | TABLE | CHAIR | SHELF => (0.72, 0.56, 0.35),
         BED => (0.72, 0.24, 0.22),
-        POLE => (0.40, 0.28, 0.15),
+        POLE | FENCE | PADDOCK => (0.40, 0.28, 0.15),
+        HAY | ROPE => (0.80, 0.66, 0.32),
+        WOOL | EGG | MILK => (0.92, 0.90, 0.84),
         GLASS => (0.75, 0.85, 0.90),
         IRON_ORE => (0.58, 0.55, 0.50),
         COAL_ORE => (0.30, 0.30, 0.30),

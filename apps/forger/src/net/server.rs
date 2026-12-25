@@ -46,6 +46,8 @@ pub struct Guest {
     pub yaw: f32,
     pub pitch: f32,
     pub inventory: Inventory,
+    /// The material in the hand.
+    hand: u8,
     frames: Frames,
     pub out: Vec<u8>,
     /// Bytes the connection has not sent yet.
@@ -132,6 +134,7 @@ impl Server {
             yaw: 0.0,
             pitch: 0.0,
             inventory: Inventory::new(),
+            hand: block::AIR,
             frames: Frames::default(),
             out: Vec::new(),
             waiting: 0,
@@ -165,6 +168,7 @@ impl Server {
             id: g.id,
             pos: g.pos,
             ahead: turned(g.yaw),
+            hand: if g.inventory.count(g.hand) > 0 { g.hand } else { block::AIR },
             mortal: self.survival,
         })
     }
@@ -349,6 +353,33 @@ impl Server {
                         guest.inventory.add_block(id);
                     }),
                     Use::Boarded | Use::Nothing => {}
+                }
+            }
+            ToServer::Hand(id) => guest.hand = id,
+            ToServer::Care { animal, with } => {
+                let close = sim.life.creatures.iter().any(|c| c.id == animal && length(sub(c.pos, guest.pos)) < REACH);
+                let has = with == block::AIR || guest.inventory.count(with) > 0;
+                if let Some((_, spent, given)) = (close && has).then(|| sim.life.care(animal, guest.id, with)).flatten() {
+                    if let Some(id) = spent {
+                        guest.inventory.spend(id);
+                    }
+                    if let Some((id, n)) = given {
+                        (0..n).for_each(|_| {
+                            guest.inventory.add_block(id);
+                        });
+                    }
+                    guest.supplies = None;
+                }
+            }
+            ToServer::Moor(c) => {
+                if near(c) && block::item(sim.world.get_block(c[0], c[1], c[2])) == block::FENCE {
+                    sim.life.moor(guest.id, c);
+                }
+            }
+            ToServer::Eat(id) => {
+                if survival::food(id).is_some() {
+                    guest.inventory.spend(id);
+                    guest.supplies = None;
                 }
             }
             ToServer::Unrail(car) => {
@@ -582,6 +613,7 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         hurt: c.hurt < 0.25,
         master: c.master,
         order: c.order,
+        farm: c.farm,
     });
     out.extend(ToGuest::Beasts(beasts.collect()).encode());
     let things = sim.bodies.cubes.iter().filter(|c| c.kind != Kind::Chip && near(c.pos, 64.0)).map(|c| Thing {

@@ -305,7 +305,9 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Houses with doors, beds, tables, chairs and shelves, ladders, pickaxe
 - Generators, power lines, cables, switches, lamps and gates
 - Steam engines, carriages and goods wagons on rails, rafts and carts
-- Villagers with favours to do, helpers, animals and night walkers
+- Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk,
+  eggs and young
+- Villagers with favours to do, helpers, wild animals and night walkers
 - Games over the network: one hosts, others join
 - Worlds are saved with everything that stands and moves in them
 

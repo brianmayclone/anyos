@@ -144,7 +144,7 @@ fn a_charge_lit_by_hand_waits_and_strikes_who_is_near() {
     let mut s = table();
     s.world.set_block(0, Y, 0, CHARGE);
     assert!(s.touch([0, Y, 0]));
-    let person = |id, x| life::Person { id, pos: [x, Y as f32, 0.5], ahead: [0.0, 0.0, 1.0], mortal: true };
+    let person = |id, x| life::Person { id, pos: [x, Y as f32, 0.5], ahead: [0.0, 0.0, 1.0], hand: 0, mortal: true };
     let people = [person(1, 3.0), person(2, 30.0)];
     let mut strikes = Vec::new();
     for i in 0..(4.0 / DT) as usize {

@@ -80,6 +80,13 @@ pub(super) fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, til
     quad([al, ar, add(ar, up), add(al, up)], scale(end, -1.0), low);
 }
 
+/// A piece of rope between two knots.
+pub fn rope(out: &mut Vec<f32>, a: V3, b: V3) {
+    // Nothing goes straight up here.
+    let b = if (a[0] - b[0]).abs() + (a[2] - b[2]).abs() < 0.004 { [b[0] + 0.004, b[1], b[2]] } else { b };
+    beam(out, a, b, 0.017, 0.034, textures::STRAW);
+}
+
 /// Sleepers on ballast and two rails on top.
 fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
     const GAUGE: f32 = 0.33;
@@ -141,7 +148,7 @@ fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
 
 pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: u8) {
     match item(id) {
-        LADDER..=POLE => super::furniture::piece(out, world, cell, id),
+        LADDER..=HAY => super::furniture::piece(out, world, cell, id),
         RAIL => track(out, cell, block::rail(id).unwrap_or(0)),
         CABLE => {
             let on = id == CABLE_ON;

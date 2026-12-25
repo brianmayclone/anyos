@@ -9,7 +9,8 @@ use anyos_std::json::Value;
 use crate::block;
 use crate::weather::Kind;
 use crate::life::village::Address;
-use crate::life::Order;
+use crate::life::farm::{Farm, Tie};
+use crate::life::{Order, Species};
 use crate::math::V3;
 use crate::physics::rail::Spot;
 use crate::physics::train::{Car, Train};
@@ -51,6 +52,8 @@ pub struct WorldSnapshot {
     /// Guests of earlier games and what they own.
     pub guests: Vec<Absent>,
     pub helper: Option<HelperSnapshot>,
+    /// Animals somebody looks after.
+    pub animals: Vec<Animal>,
     /// Favours done for people of the villages.
     pub favours: BTreeMap<Address, u16>,
     pub goals: crate::goals::Goals,
@@ -81,6 +84,45 @@ pub struct HelperSnapshot {
     pub pos: V3,
     pub order: Order,
     pub load: Option<(u8, u16)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Animal {
+    pub species: Species,
+    pub pos: V3,
+    pub health: f32,
+    pub farm: Farm,
+}
+
+fn animal(v: &Value) -> Option<Animal> {
+    let part = |k: &str| v[k].as_f64().unwrap_or(0.0).clamp(0.0, 1000.0) as f32;
+    let species = Species::from_u8(v["species"].as_u64()?.min(255) as u8).filter(|s| s.is_animal())?;
+    let post = v["post"].as_array().map(|c| {
+        let n = |i: usize| c.get(i).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+        Tie::Post([n(0), n(1), n(2)])
+    });
+    let led = v["led"].as_bool().unwrap_or(false).then_some(Tie::Hand(crate::net::server::HOST));
+    let farm = Farm { kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
+    Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, species.health()), farm })
+}
+
+fn set_animal(a: &Animal) -> Value {
+    let mut item = Value::new_object();
+    set_place(&mut item, a.pos);
+    item.set("species", (a.species as u32).into());
+    for (k, n) in [("health", a.health), ("young", a.farm.young), ("full", a.farm.full), ("wares", a.farm.wares)] {
+        item.set(k, (n.max(0.0) as f64).into());
+    }
+    match a.farm.tie {
+        Tie::Post(c) => {
+            let mut post = Value::new_array();
+            c.into_iter().for_each(|n| post.push((n as i64).into()));
+            item.set("post", post);
+        }
+        Tie::Hand(crate::net::server::HOST) => item.set("led", true.into()),
+        _ => {}
+    }
+    item
 }
 
 fn place(v: &Value) -> V3 {
@@ -214,6 +256,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         guests: Vec::new(),
         weather: None,
         helper: None,
+        animals: Vec::new(),
     }
 }
 
@@ -346,6 +389,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     Some(WorldSnapshot {
         guests,
         helper,
+        animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
         goals: crate::goals::Goals {
             done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
             favours: root["goals"]["favours"].as_u64().unwrap_or(0).min(9999) as u16,
@@ -454,6 +498,10 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
         }
         root.set("helper", item);
     }
+
+    let mut animals = Value::new_array();
+    snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));
+    root.set("animals", animals);
 
     let mut favours = Value::new_array();
     for (&([x, y, z], house), &count) in &snapshot.favours {

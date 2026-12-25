@@ -63,7 +63,7 @@ pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>
     let floor = |[x, y, z]: Cell| world.is_solid(x, y - 1, z);
     let mut out = Vec::new();
     match id {
-        block::PICKAXE => return None,
+        id if block::is_carried(id) => return None,
         block::DOOR => {
             let set = block::set(one)?;
             out.push((step(at, [0, 1, 0]), block::set_cell(block::Set { second: true, ..set })));
@@ -417,6 +417,13 @@ impl Sim {
 
     pub fn carry_out(&mut self, deed: Deed, out: &mut Vec<Effect>) {
         match deed {
+            Deed::Nibble([x, y, z]) => {
+                let id = self.world.get_block(x, y, z);
+                if block::portions(id).is_some() {
+                    self.bodies.chips(block::HAY, middle([x, y, z]), 8, 1.4);
+                    self.world.set_block(x, y, z, block::nibbled(id));
+                }
+            }
             Deed::Strike { person, damage, from } => out.push(Effect::Strike { person, damage, from }),
             Deed::Give { person, id, count } => out.push(Effect::Give { person, id, count }),
             Deed::Break(at) => self.dig(at, add(middle(at), [0.8, 0.0, 0.3])),

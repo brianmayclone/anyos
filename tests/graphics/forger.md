@@ -265,3 +265,15 @@ generator feeds a lamp over masts until its coal is gone, one battery feeds
 64 cells of cable, and grown rock comes down over a dug room that is too wide.
 Rock reaches two blocks from a wall or a prop, earth one. It crumbles for
 about two seconds first, and a prop put up in that time holds it.
+
+## Keeping animals
+
+`--showcase --farm` shows a pasture with a shed, hay, grown animals and young
+ones, and one that is tied to the fence. With `--reload-at=6` the herd is saved
+and loaded, the log compares food, wool, age and ropes before and after.
+
+`forger_farm` checks the rules: a fence holds everybody and an open gate lets
+them out, a rope pulls and holds over an edge, hungry animals walk to a bale and
+eat a quarter of it, only who eats gives wool, milk and eggs, two that were fed
+get young, and a farm waits while nobody is near. `forger_net` lets a guest
+feed, lead and shear.

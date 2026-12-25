@@ -9,6 +9,7 @@ use anyos_std::i18n::{t, tf};
 use crate::block;
 use crate::physics::craft::{self, Refusal};
 use crate::physics::train::{Call, Seen, Use};
+use crate::life::farm::Care;
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::{Order, Person, Species};
 use crate::math::*;
@@ -357,6 +358,9 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if block::item(id) == block::GENERATOR {
         return stoke(s, at);
     }
+    if block::item(id) == block::FENCE {
+        return moor(s, at);
+    }
     let rail = block::item(id) == block::RAIL;
     if block::set(id).is_some_and(|s| s.open) {
         let me = place(s);
@@ -368,11 +372,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if rail && !crate::physics::rail::is_switch(&s.sim.world, at) {
         return false;
     }
-    if !rail && block::item(id) != block::DOOR && !matches!(id, block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
+    if !rail && !matches!(block::item(id), block::DOOR | block::PADDOCK) && !matches!(id, block::SWITCH | block::SWITCH_ON | block::SWITCH_LIVE | block::CHARGE) {
         return false;
     }
     if let Some(sound) = &mut s.sound {
-        let recipe = if block::item(id) == block::DOOR { crate::audio::sounds::material(id).touch } else { crate::audio::sounds::SWITCH };
+        let recipe = if matches!(block::item(id), block::DOOR | block::PADDOCK) { crate::audio::sounds::material(id).touch } else { crate::audio::sounds::SWITCH };
         sound.near(recipe, 0.6);
     }
     match &mut s.session {
@@ -474,9 +478,10 @@ pub fn step(s: &mut GameState) {
     s.struck = (s.struck - STEP * 2.0).max(0.0);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
-    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), mortal: s.vitals.survival }];
+    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival }];
     match &mut session {
         Session::Guest { link, client } => {
+            client.hold(s.inventory.selected_block().unwrap_or(block::AIR));
             client.step(&mut s.sim, pos, yaw, pitch, STEP);
             link.write(&mut client.out);
             s.session = session;
@@ -608,6 +613,85 @@ pub fn speak(s: &mut GameState) -> bool {
             inventory.trade(speech.favour.want, speech.favour.give);
         }
         answer(s, speech);
+    }
+    true
+}
+
+/// Look after the animal in view with what is in the hand. False if there
+/// is none.
+pub fn care(s: &mut GameState) -> bool {
+    let Some(id) = in_view(s) else { return false };
+    let hand = s.inventory.selected_block().unwrap_or(block::AIR);
+    let Some(c) = s.sim.life.creatures.iter().find(|c| c.id == id) else { return false };
+    let (species, pos) = (c.species, c.pos);
+    // Guests do not know whether it is hungry, the host tells.
+    let Some(care) = c.care(hand) else { return false };
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Care { animal: id, with: hand });
+    } else if let Some((_, spent, given)) = s.sim.life.care(id, HOST, hand) {
+        if let Some(id) = spent {
+            s.inventory.spend(id);
+        }
+        if let Some((id, n)) = given {
+            (0..n).for_each(|_| {
+                s.inventory.add_block(id);
+            });
+        }
+    }
+    use crate::audio::sounds;
+    let (recipe, line) = match care {
+        Care::Feed => (sounds::MUNCH, None),
+        Care::Rope | Care::Untie => (sounds::ROPE, None),
+        Care::Take(block::WOOL, _) => (sounds::SHEARS, None),
+        Care::Take(..) => (sounds::MILKING, None),
+        Care::NotHungry => (sounds::voice(species), Some("It has eaten enough for now.")),
+        Care::TooYoung => (sounds::voice(species), Some("It is still young. Give it time to grow.")),
+        Care::NotReady if species == Species::Hen => (sounds::voice(species), Some("Hens that are fed lay eggs by themselves.")),
+        Care::NotReady if species == Species::Hopper => (sounds::voice(species), None),
+        Care::NotReady => (sounds::voice(species), Some("It has nothing to give yet. Feed it hay and wait.")),
+    };
+    if let Some(sound) = &mut s.sound {
+        sound.at(recipe, pos, 0.9, 7.0);
+    }
+    if let Some(line) = line.map(t).filter(|line| !s.talk.iter().any(|(old, _)| old == line)) {
+        say(s, "", line);
+    }
+    true
+}
+
+/// Tie the animals on the own rope to a fence. False without one.
+fn moor(s: &mut GameState, at: Cell) -> bool {
+    let me = own(s);
+    if !s.sim.life.leads(me) {
+        return false;
+    }
+    let tied = match &mut s.session {
+        Session::Guest { client, .. } => {
+            client.send(ToServer::Moor(at));
+            true
+        }
+        _ => s.sim.life.moor(HOST, at),
+    };
+    if let Some(sound) = s.sound.as_mut().filter(|_| tied) {
+        sound.near(crate::audio::sounds::ROPE, 0.8);
+    }
+    true
+}
+
+/// Eat or drink what is in the hand. False if it is no food.
+pub fn eat(s: &mut GameState) -> bool {
+    let Some(id) = s.inventory.selected_block() else { return false };
+    let Some(good) = crate::survival::food(id) else { return false };
+    if !s.vitals.survival || s.vitals.health >= 100.0 {
+        return true;
+    }
+    s.vitals.health = (s.vitals.health + good).min(100.0);
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Eat(id));
+    }
+    s.inventory.spend(id);
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::MUNCH, 0.9);
     }
     true
 }
