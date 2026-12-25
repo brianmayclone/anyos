@@ -473,6 +473,56 @@ impl Vm {
             self.control_flow_restored = false;
             return true;
         }
+        drop(function);
+        self.push_script_frame(callee_index, method, None);
+        true
+    }
+
+    /// `new` for an ordinary function or class whose arguments end the
+    /// operand stack. False if nothing was done.
+    fn enter_new(&mut self, callee_index: usize) -> bool {
+        if self.frames.len() >= Self::MAX_CALL_DEPTH {
+            return false;
+        }
+        let JsValue::Function(function) = &self.stack[callee_index] else { return false };
+        let (expected, prototype) = {
+            let function = function.borrow();
+            let FnKind::Bytecode(chunk) = &function.kind else { return false };
+            if chunk.pending.is_some() || chunk.is_generator || chunk.is_arrow || !chunk.is_constructable()
+                || function.bound_target.is_some() || !function.bound_args.is_empty()
+            {
+                return false;
+            }
+            let prototype = match function.own_props.get("prototype") {
+                Some(JsValue::Object(prototype)) => prototype.clone(),
+                None => match &function.prototype {
+                    Some(prototype) => prototype.clone(),
+                    None => return false,
+                },
+                Some(_) => return false,
+            };
+            (chunk.made.get(), prototype)
+        };
+        let instance = JsObject::allocate(Some(prototype));
+        if expected > 0 {
+            instance.borrow_mut().properties.expect(expected as usize);
+        }
+        if let Some(realm) = &mut self.realm_allocations {
+            realm.objects.remember(&instance);
+        }
+        let instance = JsValue::Object(instance);
+        self.current_this = instance.clone();
+        self.push_script_frame(callee_index, false, Some(instance));
+        true
+    }
+
+    /// Begin the script function at this place of the operand stack with the
+    /// arguments behind it. `made` is the new object of a constructor.
+    #[inline(always)]
+    fn push_script_frame(&mut self, callee_index: usize, method: bool, made: Option<JsValue>) {
+        let JsValue::Function(callee) = &self.stack[callee_index] else { unreachable!() };
+        let function = callee.borrow();
+        let FnKind::Bytecode(chunk) = &function.kind else { unreachable!() };
         let chunk = chunk.clone();
         // `arguments` and rest parameters read all of them.
         let all_args = if chunk.call_entry == 0 {
@@ -480,7 +530,7 @@ impl Vm {
         } else {
             Vec::new()
         };
-        let bound_this = function.this_binding.clone();
+        let bound_this = if made.is_some() { None } else { function.this_binding.clone() };
         let mut locals = self.spare_locals.pop().unwrap_or_default();
         let upvalue_cells = function.upvalues.clone();
         // Hardly any function was made within `with`.
@@ -517,11 +567,15 @@ impl Vm {
         let self_ref = self.stack.pop().unwrap();
         let receiver = if method {
             self.stack.pop().unwrap()
-        } else {
+        } else if made.is_none() {
             self.current_this = JsValue::Undefined;
             JsValue::Undefined
+        } else {
+            JsValue::Undefined
         };
-        let this_val = bound_this.unwrap_or(receiver);
+        let is_constructor = made.is_some();
+        let new_target = if is_constructor { self_ref.clone() } else { JsValue::Undefined };
+        let this_val = made.or(bound_this).unwrap_or(receiver);
         let global_this = !chunk.is_arrow && !chunk.strict && this_val.is_nullish();
         let stack_base = self.stack.len();
         let ip = chunk.call_entry;
@@ -536,16 +590,15 @@ impl Vm {
             with_scopes: with_scopes,
             this_val: this_val,
             global_this: global_this,
-            is_constructor: false,
+            is_constructor: is_constructor,
             bind_super_receiver: false,
             all_args: all_args,
             self_ref: self_ref,
-            new_target: JsValue::Undefined,
+            new_target: new_target,
             after: Default::default(),
         });
         self.last_exception = None;
         self.control_flow_restored = false;
-        true
     }
 
     /// Read `proxy[key]` by a script trap that runs as a frame of its own: the
@@ -1113,6 +1166,9 @@ impl Vm {
         }
         let args_start = self.stack.len() - argc;
         let ctor_idx = args_start - 1;
+        if self.enter_new(ctor_idx) {
+            return;
+        }
 
         let ctor = self.stack[ctor_idx].clone();
         let args: Vec<JsValue> = self.stack[args_start..].to_vec();

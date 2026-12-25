@@ -473,6 +473,24 @@ unsafe fn call_with_frame(
     resume(context)
 }
 
+/// `new` for the function on the operand stack. Otherwise like `call_script`.
+unsafe extern "sysv64" fn new_script(
+    context: *mut Context, count: usize, _method: u32, next: usize, at: usize, room: usize,
+) -> usize {
+    {
+        let vm = &mut *(*context).vm;
+        vm.stack.set_len((*context).sp.offset_from(vm.stack.as_ptr()) as usize);
+        let caller = vm.frames.last_mut().unwrap();
+        caller.ip = next;
+        caller.after = After { at, ip: next, depth: room };
+        // An exception may remove the frame whose code this returns to.
+        let chunk = caller.chunk.clone();
+        vm.new_object(count);
+        vm.left_code = Some(chunk);
+    }
+    resume(context)
+}
+
 /// Leave the frame with the value on the operand stack, unless that takes
 /// more than an ordinary function needs.
 unsafe extern "sysv64" fn return_script(context: *mut Context) -> usize {

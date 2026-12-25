@@ -126,7 +126,7 @@ fn jump_target(pc: usize, offset: i32) -> usize {
 
 /// Calls and returns end a block, but not the machine code.
 fn is_transfer(op: Op) -> bool {
-    matches!(op, Op::Call(_) | Op::CallMethod(_) | Op::Return)
+    matches!(op, Op::Call(_) | Op::CallMethod(_) | Op::New(_) | Op::Return)
 }
 
 /// Whether the instruction is translated. All others end a block.
@@ -1561,6 +1561,7 @@ impl Compiler<'_> {
         let call = match op {
             Op::Call(count) => Some((count, 0)),
             Op::CallMethod(count) => Some((count, 1)),
+            Op::New(count) => Some((count, 0)),
             _ => None,
         };
         if let Some((count, method)) = call {
@@ -1576,7 +1577,8 @@ impl Compiler<'_> {
                 self.asm.imm(R8, 0);
             }
             self.asm.imm(R9, self.depth as u64);
-            self.asm.call(call_script as *const () as usize);
+            let function = if matches!(op, Op::New(_)) { new_script } else { call_script };
+            self.asm.call(function as *const () as usize);
         } else if self.leaf {
             self.asm.call(leaf::done as *const () as usize);
         } else {
