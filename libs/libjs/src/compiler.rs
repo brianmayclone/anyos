@@ -3335,8 +3335,14 @@ impl Compiler {
         }
         func_chunk.local_mutable = func_scope.locals.iter().map(|l| l.mutable).collect();
         func_chunk.local_starts_tdz = func_scope.locals.iter().map(|l| l.starts_tdz).collect();
-        func_chunk.plain_locals =
-            !func_chunk.captured_locals.contains(&true) && !func_chunk.local_starts_tdz.contains(&true);
+        func_chunk.special_locals = Some(
+            (0..func_chunk.local_count)
+                .filter(|&at| {
+                    func_chunk.captured_locals.get(at as usize) == Some(&true)
+                        || func_chunk.local_starts_tdz.get(at as usize) == Some(&true)
+                })
+                .collect(),
+        );
         func_chunk.local_names = func_scope.locals.iter().map(|l| l.name.clone()).collect();
         // Copy upvalue descriptors into the chunk so the VM knows how to capture them.
         Self::describe_upvalues(&mut func_chunk, &func_scope.upvalues);

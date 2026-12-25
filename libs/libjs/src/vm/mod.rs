@@ -47,6 +47,31 @@ fn async_await_reject_runner(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// Take the last frame apart in place. Its named fields become variables, all
+/// others are released.
+macro_rules! pop_frame {
+    ($frames:expr, $keep:ident, $also:ident, [$($field:ident),* $(,)?]) => {
+        // Does not compile if a field is missing.
+        let _ = |frame: $crate::vm::CallFrame| {
+            let $crate::vm::CallFrame { $keep: _, $also: _, $($field: _),* } = frame;
+        };
+        let frames: &mut Vec<$crate::vm::CallFrame> = &mut $frames;
+        let depth = frames.len() - 1;
+        // SAFETY: The frame leaves the list first. Then every field is read
+        // or released exactly once.
+        let ($keep, $also) = unsafe {
+            frames.set_len(depth);
+            let frame = frames.as_mut_ptr().add(depth);
+            let kept = (
+                core::ptr::addr_of!((*frame).$keep).read(),
+                core::ptr::addr_of!((*frame).$also).read(),
+            );
+            $(core::ptr::drop_in_place(core::ptr::addr_of_mut!((*frame).$field));)*
+            kept
+        };
+    };
+}
+
 /// Append a frame, writing each field in place. Assembling the frame first and
 /// copying it takes longer than the rest of a call: the wide copy has to wait
 /// for all the small stores.
@@ -876,7 +901,40 @@ impl Vm {
         }));
     }
 
-    /// Keep a full copy only if the compiler retained the arguments prologue.
+    /// Give a captured local its cell and mark one that is not initialized
+    /// yet. The slot holds the argument if there are `given` more than `at`.
+    #[inline]
+    fn begin_special_local(slot: &mut LocalSlot, chunk: &Chunk, at: usize, given: usize) {
+        if at >= given && chunk.local_starts_tdz.get(at) == Some(&true) {
+            *slot = LocalSlot::Direct(JsValue::Empty);
+        }
+        if chunk.captured_locals.get(at) == Some(&true) {
+            if let LocalSlot::Direct(value) = slot {
+                let value = core::mem::replace(value, JsValue::Undefined);
+                *slot = LocalSlot::Cell(Rc::new(CapturedCell::new(value)));
+            }
+        }
+    }
+
+    /// Release the values of a finished call. Most own nothing.
+    #[inline]
+    fn clear_locals(locals: &mut Vec<LocalSlot>) {
+        let count = locals.len();
+        // SAFETY: Each value is released once, after it left the list.
+        unsafe {
+            locals.set_len(0);
+            let start = locals.as_mut_ptr();
+            for at in 0..count {
+                let slot = start.add(at);
+                if !matches!(&*slot, LocalSlot::Direct(
+                    JsValue::Empty | JsValue::Undefined | JsValue::Null | JsValue::Bool(_) | JsValue::Number(_)))
+                {
+                    core::ptr::drop_in_place(slot);
+                }
+            }
+        }
+    }
+
     /// What to run for this function. Compiles it before its first call.
     fn callable_kind(&mut self, function: &Rc<RefCell<JsFunction>>) -> FnKind {
         let waiting = match &function.borrow().kind {
@@ -899,6 +957,7 @@ impl Vm {
         self.index_names[index].clone()
     }
 
+    /// Keep a full copy only if the compiler retained the arguments prologue.
     fn call_prologue(chunk: &Chunk, args: &[JsValue]) -> (usize, Vec<JsValue>) {
         if chunk.call_entry == 0 {
             (0, args.to_vec())

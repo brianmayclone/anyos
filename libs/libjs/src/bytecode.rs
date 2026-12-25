@@ -2,6 +2,7 @@
 //!
 //! Opcodes for a stack-based virtual machine.
 
+use alloc::boxed::Box;
 use alloc::rc::{Rc, Weak};
 use crate::name::Name as String;
 use alloc::vec::Vec;
@@ -488,9 +489,10 @@ pub struct Chunk {
     /// First instruction for calls that need no copy of the arguments.
     /// Zero keeps the complete prologue for dynamic scopes and rest parameters.
     pub call_entry: usize,
-    /// No local is captured or starts uninitialized. Set together with
-    /// `call_entry` once the function is complete.
-    pub plain_locals: bool,
+    /// The locals that are captured or start uninitialized. All others begin
+    /// as the argument or undefined. Set together with `call_entry` once the
+    /// function is complete, `None` before.
+    pub special_locals: Option<Box<[u16]>>,
     /// Function name (for debugging).
     pub name: Option<JsStr>,
     /// Upvalue capture descriptors — one entry per upvalue the function closes over.
@@ -587,7 +589,7 @@ impl Chunk {
             param_count: 0,
             parameter_slots: 0,
             call_entry: 0,
-            plain_locals: false,
+            special_locals: None,
             name: None,
             upvalues: Vec::new(),
             strict: false,

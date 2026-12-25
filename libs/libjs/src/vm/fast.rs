@@ -163,13 +163,15 @@ impl Vm {
                 _ => return false,
             }
         }
-        let mut locals = core::mem::take(&mut frame.locals);
+        pop_frame!(self.frames, chunk, locals, [
+            ip, stack_base, upvalue_cells, with_scopes, captured_with_scope_len, this_val, global_this,
+            is_constructor, bind_super_receiver, all_args, self_ref, new_target,
+        ]);
         // Its machine code may be what called this.
-        self.left_code = Some(frame.chunk.clone());
-        // Drop the frame in place rather than moving it out first.
-        self.frames.truncate(depth - 1);
+        self.left_code = Some(chunk);
+        let mut locals = locals;
         if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
-            locals.clear();
+            Self::clear_locals(&mut locals);
             self.spare_locals.push(locals);
         }
         true

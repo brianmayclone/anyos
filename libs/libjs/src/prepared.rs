@@ -178,7 +178,7 @@ impl Chunk {
             param_count: self.param_count,
             parameter_slots: self.parameter_slots,
             call_entry: self.call_entry,
-            plain_locals: self.plain_locals,
+            special_locals: self.special_locals.clone(),
             name: self.name.as_ref().map(|name| JsStr::new(name.as_str().into())),
             upvalues: self.upvalues.clone(),
             strict: self.strict,

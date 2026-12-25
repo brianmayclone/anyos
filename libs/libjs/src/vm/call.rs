@@ -474,7 +474,7 @@ impl Vm {
         let with_scopes = function.with_scopes.clone();
         drop(function);
 
-        if chunk.plain_locals {
+        if let Some(special) = &chunk.special_locals {
             // Parameters move over as they are, all other slots are undefined.
             let given = self.stack.len() - callee_index - 1;
             let count = chunk.local_count as usize;
@@ -494,6 +494,9 @@ impl Vm {
                     target.add(at).write(super::LocalSlot::Direct(JsValue::Undefined));
                 }
                 locals.set_len(count);
+            }
+            for &at in special.iter() {
+                Self::begin_special_local(&mut locals[at as usize], &chunk, at as usize, taken);
             }
         } else {
             Self::init_locals(&mut locals, &chunk, self.stack.drain(callee_index + 1..));
