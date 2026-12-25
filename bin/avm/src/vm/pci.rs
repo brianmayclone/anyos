@@ -93,6 +93,13 @@ impl PciBus {
         self.devices.push(PciDevice::network(NETWORK_SLOTS[index]));
     }
 
+    /// Where the guest placed the video memory, if it is switched on.
+    pub(super) fn video_memory(&self) -> Option<u64> {
+        let dev = self.find_device(0, 2, 0)?;
+        let base = dev.bars[0].value & dev.bars[0].size_mask;
+        (dev.config[4] & 2 != 0 && base != 0 && !dev.bars[0].probe).then_some(base as u64)
+    }
+
     pub(super) fn network(&self, index: usize) -> Option<NetworkSlot> {
         let slot = NETWORK_SLOTS[index];
         let dev = self.find_device(0, slot, 0)?;

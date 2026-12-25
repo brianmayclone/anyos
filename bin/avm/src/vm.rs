@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use crate::errors::VmError;
 
+mod acpi;
 mod apic;
 mod assessment;
 #[cfg(not(target_os = "linux"))]
@@ -13,7 +14,9 @@ pub mod dump;
 mod bootstrap;
 mod exit_reason;
 mod firmware;
+mod flash;
 mod ide;
+mod layout;
 mod memory;
 mod mmio;
 mod msr;
@@ -22,10 +25,10 @@ mod net;
 pub use net::host::Worker as NetworkWorker;
 mod pci;
 mod platform;
+mod power;
 mod ps2;
 mod record;
 mod registers;
-mod runtime_io;
 mod serial;
 mod smp;
 mod training;
@@ -59,7 +62,6 @@ use pci::PciBus;
 #[cfg(not(target_os = "linux"))]
 use platform::platform_io_action;
 use platform::PlatformIoState;
-use runtime_io::align_guest_memory_size;
 #[cfg(not(target_os = "linux"))]
 use serial::serial_io_action;
 use serial::SerialPortState;
@@ -75,6 +77,10 @@ const BOOT_PD_ADDR: usize = 0x3000;
 const BOOT_CODE_ADDR: usize = 0x20_0000;
 const BOOT_STACK_GUARD: usize = 0x2000;
 const SERIAL_IRQ: u8 = 4;
+/// Places of guest memory: 0 to 4 are fixed, from 5 on follows the memory above
+/// 4 GiB, then the UEFI firmware and the addresses of the video memory.
+const CHIP_SLOT: u32 = 24;
+const VIDEO_SLOTS: core::ops::Range<u32> = 25..32;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmInstance {
@@ -106,6 +112,11 @@ pub struct VmInstance {
     processors: Vec<smp::Processor>,
     turn: smp::Turn,
     firmware: firmware::Firmware,
+    flash: flash::Flash,
+    /// Where AVM sees the chip, or 0 without UEFI
+    flash_memory_addr: usize,
+    /// Addresses at which the guest already reaches the video memory
+    video_at: Vec<u64>,
 }
 
 /// A network card and where it is plugged in.
@@ -137,10 +148,16 @@ pub struct MachineOptions<'a> {
     pub cmdline: &'a str,
     pub disk: &'a str,
     pub nics: [u8; 2],
+    /// The clock shows the time of day instead of UTC.
+    pub local_clock: bool,
+    /// See [`VmInstance::clock_shift`]
+    pub clock_shift: i64,
     pub disk2: &'a str,
     pub disk3: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
+    /// File with the settings of the UEFI firmware. Empty for a BIOS.
+    pub uefi: &'a str,
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
@@ -156,10 +173,10 @@ pub struct MachineOptions<'a> {
 #[cfg(not(target_os = "linux"))]
 pub fn start_machine(options: MachineOptions<'_>) -> Result<VmInstance, VmError> {
     let plan = crate::boot::BootPlan {
-        mode: if options.kernel.is_empty() {
-            "firmware-seabios".into()
-        } else {
-            "direct-linux".into()
+        mode: match (options.kernel, options.uefi) {
+            ("", "") => "firmware-seabios".into(),
+            ("", _) => "firmware-uefi".into(),
+            _ => "direct-linux".into(),
         },
         kernel_path: options.kernel.into(),
         initrd_path: options.initrd.into(),
@@ -171,6 +188,10 @@ pub fn start_machine(options: MachineOptions<'_>) -> Result<VmInstance, VmError>
 impl VmInstance {
     pub fn reset_requested(&self) -> bool {
         self.platform_io.reset
+    }
+    /// Seconds by which the guest set its clock ahead. A restart keeps them.
+    pub fn clock_shift(&mut self) -> i64 {
+        self.platform_io.set_clock()
     }
     /// Mistakes in the use of the training device since the last call.
     pub fn training_notes(&mut self) -> Vec<String> {
@@ -230,7 +251,7 @@ impl VmInstance {
         self.driver_test.finish = true;
     }
     pub fn powered_off(&self) -> bool {
-        self.platform_io.powered_off
+        self.platform_io.power.off
     }
     pub fn console_bytes(&mut self) -> &mut Vec<u8> {
         &mut self.direct_console
@@ -250,6 +271,10 @@ impl VmInstance {
         if !self.usb[0].key(code) {
             self.platform_io.ps2.key(code);
         }
+    }
+    /// Asks the guest to shut down.
+    pub fn press_power_button(&mut self) {
+        self.platform_io.power.press();
     }
     /// The guest removed the medium that the machine started with.
     pub fn dvd_ejected(&self) -> bool {
@@ -308,14 +333,24 @@ fn start_with_plan(
         .map_err(|_| VmError::BackendUnavailable("avm create_vm failed"))?;
     let vm_id = (vm.raw_handle() & 0xFFFF_FFFF) as u32;
 
-    let guest_memory_size = align_guest_memory_size(memory_mb);
-    let video_bytes = if boot_plan.mode == "firmware-seabios" {
+    let layout = layout::Layout::new(memory_mb);
+    let bios = boot_plan.mode == "firmware-seabios";
+    let uefi = boot_plan.mode == "firmware-uefi";
+    if layout.high_mib != 0 && !bios && !uefi {
+        return Err(VmError::InvalidArgument("a directly started kernel gets at most 3 GiB"));
+    }
+    let guest_memory_size = layout.span();
+    let chip = if uefi { Some(crate::boot::read_uefi(options.uefi)?) } else { None };
+    let chip_bytes = chip.as_ref().map_or(0, |(settings, program)| settings.len() + program.len());
+    let video_bytes = if bios || uefi {
         vga::VGA_FB_SIZE as usize
     } else {
         0
     };
-    let allocation_size = guest_memory_size + 4096 + video_bytes;
-    let guest_memory = anyos_std::process::mmap_large(allocation_size);
+    let chip_at = guest_memory_size + 4096 + video_bytes;
+    let allocation_size = chip_at + chip_bytes;
+    // The kernel provides and holds the pages when they join the machine.
+    let guest_memory = anyos_std::process::mmap_pageable(allocation_size);
     if guest_memory.is_null() {
         let _ = vm.destroy();
         return Err(VmError::BackendUnavailable(
@@ -349,7 +384,7 @@ fn start_with_plan(
         slot: 0,
         flags: 0,
         guest_phys_addr: 0,
-        memory_size: guest_memory_size as u64,
+        memory_size: layout.low() as u64,
         userspace_addr: guest_memory as u64,
     };
     // SeaBIOS transitions from segment F000 to its 32-bit alias at the top
@@ -384,15 +419,45 @@ fn start_with_plan(
         memory_size: 4096,
         userspace_addr: guest_memory as u64 + guest_memory_size as u64,
     };
-    if vm.set_user_memory_region(&memory_region).is_err()
+    let high = layout.high().into_iter().zip(5..).all(|((start, length), slot)| {
+        vm.set_user_memory_region(&libavm::AvmUserspaceMemoryRegion {
+            slot,
+            flags: 0,
+            guest_phys_addr: start,
+            memory_size: length,
+            userspace_addr: guest_memory as u64 + start,
+        })
+        .is_ok()
+    });
+    if !high
+        || vm.set_user_memory_region(&memory_region).is_err()
         || vm.set_user_memory_region(&absent_hpet).is_err()
-        || (video_bytes != 0 && vm.set_user_memory_region(&framebuffer).is_err())
+        || (bios && vm.set_user_memory_region(&framebuffer).is_err())
         || vm.set_user_memory_region(&pmio).is_err()
-        || (boot_plan.mode == "firmware-seabios" && vm.set_user_memory_region(&rom).is_err())
+        || (bios && vm.set_user_memory_region(&rom).is_err())
     {
         return Err(VmError::BackendUnavailable(
             "avm set_user_memory_region failed",
         ));
+    }
+
+    let mut flash = flash::Flash::default();
+    if let Some((settings, program)) = &chip {
+        flash = flash::Flash::new(options.uefi, (1 << 32) - chip_bytes as u64, settings.len());
+        let memory =
+            unsafe { core::slice::from_raw_parts_mut(guest_memory.add(chip_at), chip_bytes) };
+        memory[..settings.len()].copy_from_slice(settings);
+        memory[settings.len()..].copy_from_slice(program);
+        let region = libavm::AvmUserspaceMemoryRegion {
+            slot: CHIP_SLOT,
+            flags: libavm::MEMORY_READ_ONLY,
+            guest_phys_addr: flash.start,
+            memory_size: chip_bytes as u64,
+            userspace_addr: guest_memory as u64 + chip_at as u64,
+        };
+        if vm.set_user_memory_region(&region).is_err() {
+            return Err(VmError::BackendUnavailable("cannot place the UEFI firmware"));
+        }
     }
 
     let vcpu_id = 0u32;
@@ -400,8 +465,10 @@ fn start_with_plan(
         .create_vcpu(vcpu_id)
         .map_err(|_| VmError::BackendUnavailable("avm create_vcpu failed"))?;
     let processors = smp::create(vm, vcpu, cpus)?;
-    let boot_result = if boot_plan.mode == "firmware-seabios" {
-        configure_seabios_vcpu(&vcpu, guest_memory, guest_memory_size)
+    let boot_result = if uefi {
+        bootstrap::configure_uefi_vcpu(&vcpu)
+    } else if bios {
+        configure_seabios_vcpu(&vcpu, guest_memory, layout.low())
     } else {
         configure_direct_linux_vcpu(&boot_plan, &vcpu, guest_memory, guest_memory_size).and_then(
             |_| {
@@ -447,10 +514,12 @@ fn start_with_plan(
     };
 
     let mut driver_test = driver::DriverTest::new(options.kernel_test, ("", &[]));
-    let firmware = if boot_plan.mode == "firmware-seabios" {
+    let firmware = if uefi {
+        firmware::Firmware::new(cpus, memory_mb, Vec::new(), acpi::files(cpus, layout.low() as u32, power::BASE))
+    } else if bios {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
             .unwrap_or_default();
-        let extra = if options.kernel_test {
+        let mut extra = if options.kernel_test {
             driver::DriverTest::reports()
         } else if options.driver.is_empty() {
             Vec::new()
@@ -465,12 +534,15 @@ fn start_with_plan(
             driver_test = driver::DriverTest::new(true, (options.program, &program));
             driver::DriverTest::files(options.driver, file, program, options.arguments)
         };
+        extra.extend(acpi::files(cpus, layout.low() as u32, power::BIOS_BASE));
         firmware::Firmware::new(cpus, memory_mb, video, extra)
     } else {
         firmware::Firmware::default()
     };
     let mut platform_io = PlatformIoState::default();
-    platform_io.setup(memory_mb, cpus, options.boot_iso);
+    platform_io.setup(layout, cpus, options.boot_iso);
+    platform_io.zone = options.local_clock.then(anyos_std::timezone::system);
+    platform_io.keep_clock(options.clock_shift);
     core::mem::forget(setup);
     Ok(VmInstance {
         boot_mode: boot_plan.mode,
@@ -506,6 +578,9 @@ fn start_with_plan(
         processors,
         turn: smp::Turn::default(),
         firmware,
+        flash,
+        flash_memory_addr: if uefi { guest_memory as usize + chip_at } else { 0 },
+        video_at: if bios { alloc::vec![vga::VGA_FB_BASE] } else { Vec::new() },
         driver_test,
         training: training::Training::default(),
         recorder: None,
@@ -626,6 +701,7 @@ fn is_runtime_idle_hlt(exit: &VmExitInfo) -> bool {
 #[cfg(not(target_os = "linux"))]
 pub fn stop_vm(instance: &mut VmInstance) -> Result<(), VmError> {
     instance.ide.close();
+    instance.save_flash(true);
     let vm = libavm::AvmVm::from_raw_handle(instance.vm_handle);
     if vm.destroy().is_err() {
         return Err(VmError::BackendUnavailable("avm destroy_vm failed"));
@@ -653,6 +729,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if firmware::Firmware::handle(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if flash::handle(instance, vcpu, exit)? || vga::place_memory(instance, exit)? {
         return Ok(true);
     }
     if handle_serial_io_exit(instance, vcpu, exit)? {
@@ -1169,9 +1248,10 @@ fn inject_pending_device_irqs(
         return Ok(true);
     }
     let now = anyos_std::sys::uptime_ms();
+    instance.save_flash(false);
     run_training(instance, now);
     let networks = run_networks(instance, now);
-    let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
+    let [timer, ps2, rtc, power] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {
         if let Some((_, true, line)) = instance.pci.usb(i) {
@@ -1196,7 +1276,7 @@ fn inject_pending_device_irqs(
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;
-    for line in [timer, ps2, rtc, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1]]
+    for line in [timer, ps2, rtc, power, serial, ata, cd, usb[0], usb[1], usb[2], networks[0], networks[1]]
         .into_iter()
         .flatten()
     {

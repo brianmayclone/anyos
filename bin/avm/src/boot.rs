@@ -74,6 +74,33 @@ pub struct SeaBiosLayout {
     pub reset_vector: usize,
 }
 
+const UEFI_PROGRAM_PATH: &str = "/System/firmware/avm/uefi-code.bin";
+const UEFI_SETTINGS_PATH: &str = "/System/firmware/avm/uefi-vars.bin";
+
+/// The settings of one machine and the program of the UEFI firmware. A machine
+/// without settings begins with those of the firmware.
+#[cfg(not(target_os = "linux"))]
+pub fn read_uefi(file: &str) -> Result<(Vec<u8>, Vec<u8>), VmError> {
+    let program = read_file_bytes(UEFI_PROGRAM_PATH)?;
+    let fresh = read_file_bytes(UEFI_SETTINGS_PATH)?;
+    let settings = match anyos_std::fs::read_to_vec(file) {
+        Ok(data) if data.len() == fresh.len() => data,
+        Ok(data) if !data.is_empty() => {
+            return Err(VmError::InvalidState("the file with the UEFI settings is damaged"))
+        }
+        _ => {
+            anyos_std::fs::write_bytes(file, &fresh)
+                .map_err(|_| VmError::InvalidState("cannot create the file with the UEFI settings"))?;
+            fresh
+        }
+    };
+    let pages = |data: &[u8]| !data.is_empty() && data.len() % 4096 == 0;
+    if !pages(&program) || !pages(&settings) || program.len() + settings.len() > 8 << 20 {
+        return Err(VmError::InvalidState("unexpected size of the UEFI firmware"));
+    }
+    Ok((settings, program))
+}
+
 pub fn prepare_seabios_boot(
     guest_memory: *mut u8,
     guest_memory_size: usize,

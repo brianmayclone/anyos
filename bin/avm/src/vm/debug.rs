@@ -233,7 +233,7 @@ impl Debugger {
                         }
                         Action::Kill => {
                             self.leave(vm);
-                            vm.platform_io.powered_off = true;
+                            vm.platform_io.power.off = true;
                             return true;
                         }
                     }

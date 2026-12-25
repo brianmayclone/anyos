@@ -304,6 +304,35 @@ pub(super) fn is_vga_mmio_region(gpa: u64) -> bool {
     (VGA_FB_BASE..VGA_FB_BASE + VGA_FB_SIZE).contains(&gpa)
 }
 
+/// UEFI chooses the address of the video memory. It is placed there at the
+/// first access, which is then repeated.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn place_memory(
+    instance: &mut super::VmInstance,
+    exit: &VmExitInfo,
+) -> Result<bool, crate::errors::VmError> {
+    if instance.flash_memory_addr == 0 || exit.reason != exit_reason::EPT_VIOLATION {
+        return Ok(false);
+    }
+    let Some(base) = instance.pci.video_memory() else { return Ok(false) };
+    if exit.guest_phys_addr.wrapping_sub(base) >= VGA_FB_SIZE || instance.video_at.contains(&base) {
+        return Ok(false);
+    }
+    let Some(slot) = super::VIDEO_SLOTS.nth(instance.video_at.len()) else { return Ok(false) };
+    let vm = libavm::AvmVm::from_raw_handle(instance.vm_handle);
+    let memory = instance.guest_memory_addr + instance.guest_memory_size + 4096;
+    vm.set_user_memory_region(&libavm::AvmUserspaceMemoryRegion {
+        slot,
+        flags: 0,
+        guest_phys_addr: base,
+        memory_size: VGA_FB_SIZE,
+        userspace_addr: memory as u64,
+    })
+    .map_err(|_| crate::errors::VmError::BackendUnavailable("cannot place the video memory"))?;
+    instance.video_at.push(base);
+    Ok(true)
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(super) fn handle_vga_exit(
     instance: &mut super::VmInstance,

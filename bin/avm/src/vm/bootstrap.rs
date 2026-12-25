@@ -52,6 +52,11 @@ pub(super) fn seabios_gprs(_layout: &crate::boot::SeaBiosLayout) -> GuestGprs {
 }
 
 pub(super) fn seabios_sregs(layout: &crate::boot::SeaBiosLayout) -> GuestSregs {
+    GuestSregs { rip: (layout.reset_vector - 0xf0000) as u64, ..reset_sregs() }
+}
+
+/// The state of a processor after its reset.
+fn reset_sregs() -> GuestSregs {
     const REAL_CODE_AR: u32 = 0x009B;
     const REAL_DATA_AR: u32 = 0x0093;
     const REAL_TSS_AR: u32 = 0x008B;
@@ -101,7 +106,7 @@ pub(super) fn seabios_sregs(layout: &crate::boot::SeaBiosLayout) -> GuestSregs {
         cr3: 0,
         cr4: 0,
         efer: 0,
-        rip: (layout.reset_vector - 0xf0000) as u64,
+        rip: 0xfff0,
         rsp: 0,
         rflags: 0x2,
     }
@@ -266,6 +271,17 @@ pub(super) fn configure_seabios_vcpu(
     }
     if vcpu.set_sregs(&sregs).is_err() {
         return Err(VmError::BackendUnavailable("avm set_sregs failed"));
+    }
+    Ok(())
+}
+
+/// The firmware starts at the end of its chip, as on a real processor.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn configure_uefi_vcpu(vcpu: &libavm::AvmVcpu) -> Result<(), VmError> {
+    let mut sregs = reset_sregs();
+    sregs.cs_base = 0xffff_0000;
+    if vcpu.set_regs(&GuestGprs::default()).is_err() || vcpu.set_sregs(&sregs).is_err() {
+        return Err(VmError::BackendUnavailable("cannot set the start of the processor"));
     }
     Ok(())
 }

@@ -9,6 +9,7 @@ mod display;
 mod driver_test;
 mod kernel_test;
 mod profile;
+use libavm::systems;
 mod transfer;
 use avm::vm::MachineOptions;
 type Result<T> = core::result::Result<T, &'static str>;
@@ -72,8 +73,8 @@ fn probe(quiet: bool) -> Result<AvmBackendInfo> {
     };
     if !quiet {
         println!(
-            "AVM API {}  {}  max_vcpus={}",
-            info.api_version, backend, info.max_vcpus
+            "AVM API {}  {}  max_vcpus={} memory={}",
+            info.api_version, backend, info.max_vcpus, info.memory_mib
         );
     }
     Ok(info)
@@ -241,7 +242,7 @@ fn linux(input: &str) -> Result<()> {
             _ => return Err("unknown option"),
         }
     }
-    if kernel.is_empty() || !profile::MEMORY_MIB.contains(&memory) {
+    if kernel.is_empty() || !(128..=systems::DIRECT_MIB).contains(&memory) {
         return Err("specify --kernel and 128 to 3072 MiB RAM");
     }
     start(
@@ -279,8 +280,11 @@ fn boot(input: &str) -> Result<()> {
         disk2: profile.disk2,
         disk3: profile.disk3,
         nics: profile.nics,
+        local_clock: profile.local_clock,
+        clock_shift: 0,
         iso: profile.iso,
         boot_iso: profile.boot_iso,
+        uefi: profile.uefi,
         read_only: false,
         driver: profile.driver,
         program: "",
@@ -346,6 +350,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
             network.stop()
         }
         let reboot = inst.reset_requested();
+        machine.clock_shift = inst.clock_shift();
         avm::vm::stop_vm(&mut inst).map_err(|_| "could not stop VM")?;
         result?;
         if !reboot {

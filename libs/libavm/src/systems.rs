@@ -5,6 +5,11 @@
 //! `docs/avm/guests.md`. Everything else goes through [`OTHER`].
 use crate::media::{Medium, UBUNTU, WINDOWS};
 
+/// Memory that a machine can have, in MiB.
+pub const MEMORY_MIB: core::ops::RangeInclusive<u32> = 128..=32768;
+/// The most for a Linux kernel that starts without firmware.
+pub const DIRECT_MIB: u32 = 3072;
+
 /// Selects the picture and the general behaviour of a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
@@ -24,6 +29,12 @@ impl Family {
             Self::Other => "other",
         }
     }
+
+    /// Windows expects the time of day in the clock of the computer, all other
+    /// systems expect UTC.
+    pub const fn local_clock(self) -> bool {
+        matches!(self, Self::Windows | Self::WindowsServer)
+    }
 }
 
 pub struct System {
@@ -37,6 +48,8 @@ pub struct System {
     pub memory: u32,
     pub cpus: u32,
     pub disk: u32,
+    /// The system starts with UEFI instead of a BIOS.
+    pub uefi: bool,
     /// Official installer that AVM can download.
     pub medium: Option<&'static Medium>,
 }
@@ -49,6 +62,7 @@ pub const OTHER: System = System {
     memory: 2048,
     cpus: 2,
     disk: 32,
+    uefi: false,
     medium: None,
 };
 
@@ -61,6 +75,7 @@ pub const KERNEL: System = System {
     memory: 256,
     cpus: 1,
     disk: 0,
+    uefi: false,
     medium: None,
 };
 
@@ -71,8 +86,9 @@ pub const SYSTEMS: &[System] = &[
         note: "Evaluation from Microsoft, German",
         family: Family::WindowsServer,
         memory: 2048,
-        cpus: 1,
+        cpus: 2,
         disk: 64,
+        uefi: false,
         medium: Some(&WINDOWS),
     },
     System {
@@ -83,6 +99,7 @@ pub const SYSTEMS: &[System] = &[
         memory: 3072,
         cpus: 2,
         disk: 32,
+        uefi: false,
         medium: Some(&UBUNTU),
     },
     System {
@@ -93,6 +110,7 @@ pub const SYSTEMS: &[System] = &[
         memory: 2048,
         cpus: 2,
         disk: 32,
+        uefi: false,
         medium: None,
     },
     OTHER,

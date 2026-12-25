@@ -1,4 +1,5 @@
-use super::{exit_reason, VmExitInfo};
+use super::{exit_reason, layout::Layout, power::{self, Power}, VmExitInfo};
+use anyos_std::timezone::{self, DateTime, Zone};
 
 pub(super) const IO_PORT_POST_DELAY: u16 = 0x80;
 pub(super) const IO_PORT_PIC1_CMD: u16 = 0x20;
@@ -26,57 +27,20 @@ pub(super) struct PlatformIoState {
     rtc_deadline: u32,
     rtc_pending: bool,
     cmos: [u8; 128],
+    /// Zone of the clock, none for UTC.
+    pub(super) zone: Option<Zone>,
+    /// Seconds by which the guest set the clock ahead of this computer.
+    clock_shift: i64,
+    /// When the guest last wrote a register of the running clock. Windows sets
+    /// the time without holding the clock.
+    clock_written: Option<i64>,
     speaker: u8,
-    power_control: u16,
-    pm_enable: u16,
-    pub(super) powered_off: bool,
+    pub(super) power: Power,
     pub(super) reset: bool,
     channel2_low: Option<u8>,
     channel2_reload: u16,
     channel2_start: u32,
     channel2_high: bool,
-    pm_clock: PmTimer,
-}
-
-// ACPI PM_TMR is a free-running 24-bit, 3.579545 MHz counter. The
-// usual millisecond timer is too coarse for guest hardware calibration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct PmTimer {
-    ticks_per_ms: u64,
-    epoch: u64,
-}
-impl PmTimer {
-    const HZ: u64 = 3_579_545;
-
-    fn ticks(elapsed: u64, ticks_per_ms: u64) -> u32 {
-        if ticks_per_ms == 0 {
-            return 0;
-        }
-        let value = (elapsed as u128 * Self::HZ as u128) / (ticks_per_ms as u128 * 1000);
-        value as u32 & 0xff_ffff
-    }
-
-    fn read(&mut self) -> u32 {
-        #[cfg(all(target_arch = "x86_64", not(target_os = "linux")))]
-        {
-            if self.ticks_per_ms == 0 {
-                let start = anyos_std::sys::uptime_ms();
-                self.epoch = unsafe { core::arch::x86_64::_rdtsc() };
-                anyos_std::process::sleep(24);
-                let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
-                self.ticks_per_ms = (unsafe { core::arch::x86_64::_rdtsc() }
-                    .wrapping_sub(self.epoch)
-                    / elapsed.max(1) as u64)
-                    .max(1);
-            }
-            return Self::ticks(
-                unsafe { core::arch::x86_64::_rdtsc() }.wrapping_sub(self.epoch),
-                self.ticks_per_ms,
-            );
-        }
-        #[cfg(any(not(target_arch = "x86_64"), target_os = "linux"))]
-        Self::ticks(anyos_std::sys::uptime_ms() as u64, 1)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,22 +103,23 @@ impl Default for PlatformIoState {
             rtc_deadline: 0,
             rtc_pending: false,
             cmos: [0; 128],
+            zone: None,
+            clock_shift: 0,
+            clock_written: None,
             speaker: 0,
-            power_control: 1,
-            pm_enable: 0,
-            powered_off: false,
+            power: Power::default(),
             reset: false,
             channel2_low: None,
             channel2_reload: 0,
             channel2_start: 0,
             channel2_high: false,
-            pm_clock: PmTimer::default(),
         }
     }
 }
 
 impl PlatformIoState {
-    pub(super) fn setup(&mut self, ram_mb: u32, cpus: u32, boot_iso: bool) {
+    pub(super) fn setup(&mut self, layout: Layout, cpus: u32, boot_iso: bool) {
+        let ram_mb = layout.low_mib;
         self.cmos[0x0a] = 0x26;
         self.cmos[0x0b] = 2;
         self.cmos[7] = 1;
@@ -168,6 +133,8 @@ impl PlatformIoState {
         self.cmos[0x30..0x32].copy_from_slice(&ext.to_le_bytes());
         let ext64k = (ram_mb.saturating_sub(16) * 16).min(65535) as u16;
         self.cmos[0x34..0x36].copy_from_slice(&ext64k.to_le_bytes());
+        // Memory above 4 GiB in units of 64 KiB
+        self.cmos[0x5b..0x5e].copy_from_slice(&(layout.high_mib * 16).to_le_bytes()[..3]);
         self.cmos[0x38] = 1;
         self.cmos[0x3d] = if boot_iso { 0x23 } else { 0x32 };
         self.cmos[0x5f] = cpus.saturating_sub(1) as u8;
@@ -229,13 +196,14 @@ impl PlatformIoState {
     }
     // Sample all sources at the same instant. A masked IRQ must stay pending
     // without preventing delivery of other lines on the two controllers.
-    pub(super) fn pending_irqs(&mut self, now: u32) -> [Option<u8>; 3] {
+    pub(super) fn pending_irqs(&mut self, now: u32) -> [Option<u8>; 4] {
         self.pit.refresh(now);
         self.rtc_tick(now);
         [
             self.pit.pending_irq(),
             self.ps2.pending(),
             self.rtc_pending.then_some(8),
+            self.power.irq().then_some(power::IRQ),
         ]
     }
 
@@ -271,20 +239,13 @@ pub(super) fn platform_io_action(
         });
     }
 
+    if let Some(port) = power::register(exit.io_port) {
+        state.power.write(port, exit.access_size as u32, exit.io_data as u32);
+        return Some(PlatformIoAction { read_value: None });
+    }
     let value = (exit.io_data & 0xff) as u8;
     match exit.io_port {
-        0xb2 => match value {
-            0xf1 => state.power_control |= 1,
-            0xf0 => state.power_control &= !1,
-            _ => {}
-        },
-        0xb002 => state.pm_enable = exit.io_data as u16,
-        0xb004 => {
-            state.power_control = exit.io_data as u16;
-            if state.power_control & 0x3c00 == 0x2000 {
-                state.powered_off = true;
-            }
-        }
+        0xb2 => state.power.command(value),
         IO_PORT_PIC1_CMD => state.pic1.command_write(value),
         IO_PORT_PIC1_DATA => state.pic1.data_write(value),
         IO_PORT_PIC2_CMD => state.pic2.command_write(value),
@@ -307,8 +268,24 @@ pub(super) fn platform_io_action(
         }
         IO_PORT_CMOS_DATA => {
             let index = state.cmos_index as usize;
+            // While the guest holds the clock it can set the time.
+            let held = state.cmos[11] & 0x80 != 0;
+            if index == 11 && !held && value & 0x80 != 0 {
+                state.set_clock();
+                state.hold_clock();
+            }
+            if !held && CLOCK_REGISTERS.contains(&(index as u8)) {
+                if state.clock_written.is_none() {
+                    state.hold_clock();
+                }
+                state.clock_written = Some(state.computer_time());
+            }
             if !matches!(index, 12 | 13) {
                 state.cmos[index] = value;
+            }
+            if index == 11 && held && value & 0x80 == 0 {
+                state.clock_written = Some(state.computer_time());
+                state.set_clock();
             }
             if matches!(index, 10 | 11) {
                 state.rtc_deadline = anyos_std::sys::uptime_ms().wrapping_add(state.rtc_period());
@@ -333,10 +310,10 @@ pub(super) fn platform_io_action(
 }
 
 fn platform_io_read(state: &mut PlatformIoState, port: u16) -> u32 {
+    if let Some(port) = power::register(port) {
+        return state.power.read(port);
+    }
     match port {
-        0xb002 => state.pm_enable as u32,
-        0xb004 => state.power_control as u32,
-        0xb008 => state.pm_clock.read(),
         IO_PORT_PIC1_CMD => state.pic1.command as u32,
         IO_PORT_PIC1_DATA => state.pic1.data_read() as u32,
         IO_PORT_PIC2_CMD => state.pic2.command as u32,
@@ -370,24 +347,8 @@ fn platform_io_read(state: &mut PlatformIoState, port: u16) -> u32 {
 fn cmos_read(state: &mut PlatformIoState, index: u8) -> u32 {
     match index {
         0 | 2 | 4 | 6..=9 | 0x32 if state.cmos[0x0b] & 0x80 == 0 => {
-            let mut t = [0; 8];
-            anyos_std::sys::time(&mut t);
-            let year = u16::from_le_bytes([t[0], t[1]]);
-            let value = match index {
-                0 => t[6],
-                2 => t[5],
-                4 => t[4],
-                6 => 1,
-                7 => t[3],
-                8 => t[2],
-                9 => (year % 100) as u8,
-                _ => (year / 100) as u8,
-            };
-            if state.cmos[0xb] & 4 == 0 {
-                (((value / 10) << 4) | (value % 10)) as u32
-            } else {
-                value as u32
-            }
+            let shift = state.set_clock();
+            state.clock_register(index, state.computer_time() + shift) as u32
         }
         0x0a => state.cmos[0x0a] as u32 & 0x7f,
         0x0c => {
@@ -399,18 +360,79 @@ fn cmos_read(state: &mut PlatformIoState, index: u8) -> u32 {
     }
 }
 
+impl PlatformIoState {
+    /// What the clock of the machine shows unless the guest sets it.
+    fn computer_time(&self) -> i64 {
+        let utc = timezone::now_utc();
+        self.zone.map_or(utc, |zone| zone.to_local(utc))
+    }
+
+    fn clock_register(&self, index: u8, seconds: i64) -> u8 {
+        let value = clock(index, seconds);
+        if self.cmos[11] & 4 == 0 { value / 10 << 4 | value % 10 } else { value }
+    }
+
+    fn hold_clock(&mut self) {
+        let now = self.computer_time() + self.clock_shift;
+        for index in CLOCK_REGISTERS {
+            self.cmos[index as usize] = self.clock_register(index, now);
+        }
+    }
+
+    /// Goes on from the time in the registers if the guest wrote them. Returns
+    /// the seconds by which the clock is ahead of this computer.
+    pub(super) fn set_clock(&mut self) -> i64 {
+        let Some(written) = self.clock_written.take() else { return self.clock_shift };
+        let [second, minute, hour, day, month, year, century] = CLOCK_REGISTERS.map(|index| {
+            let value = self.cmos[index as usize] as u32;
+            if self.cmos[11] & 4 == 0 { (value >> 4) * 10 + (value & 15) } else { value }
+        });
+        let valid = second < 60 && minute < 60 && hour < 24 && year < 100 && century < 100
+            && (1..=12).contains(&month) && (1..=31).contains(&day);
+        if valid {
+            let year = (century * 100 + year) as i32;
+            let set = DateTime { year, month, day, hour, minute, second }.seconds();
+            self.clock_shift = set - written;
+        }
+        self.clock_shift
+    }
+
+    /// Continues with the clock of an earlier start.
+    pub(super) fn keep_clock(&mut self, shift: i64) {
+        self.clock_shift = shift;
+    }
+}
+
+const CLOCK_REGISTERS: [u8; 7] = [0, 2, 4, 7, 8, 9, 0x32];
+
+/// The register of the clock at this time in seconds since 1970.
+fn clock(index: u8, seconds: i64) -> u8 {
+    let time = DateTime::from_seconds(seconds);
+    let value = match index {
+        0 => time.second,
+        2 => time.minute,
+        4 => time.hour,
+        // 1970 began on a Thursday, the week of the clock on Sunday.
+        6 => (seconds.div_euclid(86400) + 4).rem_euclid(7) as u32 + 1,
+        7 => time.day,
+        8 => time.month,
+        9 => time.year as u32 % 100,
+        _ => time.year as u32 / 100,
+    };
+    value as u8
+}
+
 fn is_platform_io_port(port: u16) -> bool {
     // SeaBIOS describes PCIU / PCID and B0EJ in the PIIX4 DSDT. An
     // unclaimed port floats high, which makes _E01 report removal of
     // every slot, including the IDE controller hosting the boot DVD.
     // AVM has a fixed PCI topology. No PCI or GPE event is pending.
-    if matches!(port, 0xae00..=0xae0b | 0xafe0..=0xafe3) {
+    if power::register(port).is_some() || matches!(port, 0xae00..=0xae0b | 0xafe0..=0xafe3) {
         return true;
     }
     matches!(
         port,
-        IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xcf9 | 0xb2 | 0xb3 | 0xb000
-            ..=0xb03f
+        IO_PORT_POST_DELAY | 0x61 | 0x92 | 0xcf9 | 0xb2 | 0xb3
                 | IO_PORT_PIC1_CMD
                 | IO_PORT_PIC1_DATA
                 | IO_PORT_PIC2_CMD
@@ -566,6 +588,36 @@ mod tests {
     use crate::vm::exit_reason;
 
     #[test]
+    fn guest_sets_the_clock() {
+        let mut state = PlatformIoState::default();
+        let write = |state: &mut PlatformIoState, index: u32, value: u32| {
+            write_port(state, 0x70, index as _);
+            write_port(state, 0x71, value as _);
+        };
+        write(&mut state, 11, 0x82);
+        for (index, value) in [(0, 0x30), (2, 0x59), (4, 0x23), (7, 0x31), (8, 0x12), (9, 0x99)] {
+            write(&mut state, index, value);
+        }
+        write(&mut state, 0x32, 0x20);
+        write(&mut state, 11, 2);
+        assert_eq!(super::cmos_read(&mut state, 4), 0x23);
+        assert_eq!(super::cmos_read(&mut state, 9), 0x99);
+        // Nonsense leaves the clock alone.
+        let shift = state.clock_shift;
+        write(&mut state, 11, 0x82);
+        write(&mut state, 8, 0x77);
+        write(&mut state, 11, 2);
+        assert_eq!(state.set_clock(), shift);
+        // Without holding the clock the registers count together. The 31st
+        // stays the 31st although the month follows later.
+        write(&mut state, 8, 0x11);
+        write(&mut state, 7, 0x31);
+        write(&mut state, 8, 0x10);
+        write(&mut state, 9, 0x26);
+        assert_eq!([7, 8, 9].map(|index| super::cmos_read(&mut state, index)), [0x31, 0x10, 0x26]);
+    }
+
+    #[test]
     fn pit_reload_uses_legacy_18hz_period_for_zero_count() {
         assert_eq!(pit_period_ms(0), 55);
     }
@@ -590,14 +642,14 @@ mod tests {
         state.pic1.mask = 0xfe;
         state.rtc_pending = true;
         state.pit.program_reload(1193, 10);
-        assert_eq!(state.pending_irqs(10), [None, None, Some(8)]);
-        assert_eq!(state.pending_irqs(11), [Some(0), None, Some(8)]);
+        assert_eq!(state.pending_irqs(10), [None, None, Some(8), None]);
+        assert_eq!(state.pending_irqs(11), [Some(0), None, Some(8), None]);
         assert!(state.irq_vector(8).is_none());
         assert_eq!(state.irq_vector(0), Some(8));
         state.ack_irq(0);
-        assert_eq!(state.pending_irqs(11), [None, None, Some(8)]);
+        assert_eq!(state.pending_irqs(11), [None, None, Some(8), None]);
         state.ack_irq(8);
-        assert_eq!(state.pending_irqs(12), [Some(0), None, None]);
+        assert_eq!(state.pending_irqs(12), [Some(0), None, None, None]);
     }
 
     #[test]
@@ -612,15 +664,15 @@ mod tests {
     }
 
     #[test]
-    fn pm_counter_has_fractional_millisecond_precision_and_wraps() {
-        use super::PmTimer;
-        assert_eq!(PmTimer::ticks(300_000, 3_000_000), 357);
-        assert_eq!(PmTimer::ticks(3_000_000_000, 3_000_000), 3_579_545);
-        assert_eq!(
-            PmTimer::ticks(15_000_000_000, 3_000_000),
-            5 * 3_579_545 - 0x1000000
-        );
+    fn the_clock_knows_the_day_of_the_week() {
+        // Friday, 25 December 2026, 14:07:09
+        let seconds = 1_798_207_629;
+        let registers = [0, 2, 4, 6, 7, 8, 9, 0x32].map(|i| super::clock(i, seconds));
+        assert_eq!(registers, [9, 7, 14, 6, 25, 12, 26, 20]);
+        let sunday = [6, 7].map(|i| super::clock(i, seconds + 2 * 86400));
+        assert_eq!(sunday, [1, 27]);
     }
+
     #[test]
     fn fixed_piix_slots_do_not_raise_acpi_eject_events() {
         let mut state = PlatformIoState::default();
@@ -654,7 +706,7 @@ mod tests {
             assert!(!s.reset);
             write_port(&mut s, port, reset);
             assert!(s.reset);
-            assert!(!s.powered_off);
+            assert!(!s.power.off);
         }
     }
 

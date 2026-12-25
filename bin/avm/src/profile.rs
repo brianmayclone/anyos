@@ -1,8 +1,6 @@
 //! Saved boot profiles deliberately take one UTF-8 field per line. This
 //! preserves exact paths without shell interpolation or an argv size limit.
-// Keep the upper GiB of the 32-bit physical address space available for
-// PCI MMIO and firmware until the machine maps high RAM above 4 GiB.
-pub const MEMORY_MIB: core::ops::RangeInclusive<u32> = 128..=3072;
+use crate::systems::{DIRECT_MIB, MEMORY_MIB};
 
 #[derive(Debug)]
 pub struct Profile<'a> {
@@ -17,7 +15,11 @@ pub struct Profile<'a> {
     pub disk3: &'a str,
     pub iso: &'a str,
     pub boot_iso: bool,
+    /// File with the settings of the UEFI firmware. Empty for a BIOS.
+    pub uefi: &'a str,
     pub nics: [u8; 2],
+    /// The clock of the machine shows the time of day instead of UTC.
+    pub local_clock: bool,
     /// Where a debugger connects: a network port, or the path of a socket
     /// in the Linux environment.
     pub debug: &'a str,
@@ -41,7 +43,9 @@ impl<'a> Profile<'a> {
             disk3: "",
             iso: "",
             boot_iso: false,
+            uefi: "",
             nics: [1, 0],
+            local_clock: false,
             debug: "",
             debug_wait: false,
             driver: "",
@@ -113,6 +117,18 @@ impl<'a> Profile<'a> {
                     profile.nics = [a - b'0', b - b'0'];
                     1024
                 }
+                "clock" => {
+                    profile.local_clock = match value {
+                        "local" => true,
+                        "utc" => false,
+                        _ => return Err("clock must be local or utc"),
+                    };
+                    32768
+                }
+                "uefi" => {
+                    profile.uefi = value;
+                    65536
+                }
                 "display_shm" => {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;
                     512
@@ -147,7 +163,18 @@ impl<'a> Profile<'a> {
             seen |= bit;
         }
         if !MEMORY_MIB.contains(&profile.memory) || !(1..=16).contains(&profile.cpus) {
-            return Err("select 128 to 3072 MiB RAM and 1 to 16 CPUs");
+            return Err("select 128 to 32768 MiB RAM and 1 to 16 CPUs");
+        }
+        if !profile.kernel.is_empty() && profile.memory > DIRECT_MIB {
+            return Err("a Linux kernel without firmware gets at most 3072 MiB RAM");
+        }
+        if !profile.uefi.is_empty()
+            && [profile.kernel, profile.disk, profile.disk2, profile.disk3, profile.iso]
+                .iter()
+                .enumerate()
+                .any(|(i, file)| if i == 0 { !file.is_empty() } else { file.eq_ignore_ascii_case(profile.uefi) })
+        {
+            return Err("uefi needs its own file and no Linux kernel");
         }
         if profile.kernel.is_empty() {
             if profile.boot_iso && profile.iso.is_empty() {
@@ -191,7 +218,14 @@ mod tests {
     fn accepts_three_gib_but_keeps_mmio_space_reserved() {
         let p = Profile::parse("memory=3072\nboot=iso\niso=/ubuntu.iso").unwrap();
         assert_eq!(p.memory, 3072);
-        assert!(Profile::parse("memory=3073\ndisk=/system.img").is_err());
+        assert!(Profile::parse("memory=32769\ndisk=/system.img").is_err());
+    }
+    #[test]
+    fn uefi_settings_have_their_own_file() {
+        assert_eq!(Profile::parse("disk=/a\nuefi=/a.nvram").unwrap().uefi, "/a.nvram");
+        assert!(Profile::parse("disk=/a\nuefi=/A").is_err());
+        assert!(Profile::parse("disk=/a\niso=/b\nuefi=/b").is_err());
+        assert!(Profile::parse("kernel=/v\nuefi=/a.nvram").is_err());
     }
     #[test]
     fn debugger_address() {
@@ -210,7 +244,7 @@ mod tests {
             "disk=/a\ndisk2=/a",
             "kernel=/v\ncpus=0",
             "kernel=/v\ncpus=2\ncpus=3",
-            "kernel=/v\nmemory=4096",
+            "kernel=/v\nmemory=3073",
             "disk=abc\nno_such_arg=yes",
         ] {
             assert!(Profile::parse(raw).is_err());

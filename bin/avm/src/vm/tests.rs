@@ -13,19 +13,19 @@ use super::serial::{
     UART_LSR, UART_RBR_THR_DLL,
 };
 use super::{
-    align_guest_memory_size, exit_reason, VmExitInfo, BOOT_CODE_ADDR, BOOT_PDPT_ADDR, BOOT_PD_ADDR,
+    exit_reason, VmExitInfo, BOOT_CODE_ADDR, BOOT_PDPT_ADDR, BOOT_PD_ADDR,
     BOOT_PML4_ADDR,
 };
 
 #[test]
 fn bootstrap_layout_requires_enough_memory() {
     assert!(BootstrapLayout::new(0x100000).is_err());
-    assert!(BootstrapLayout::new(align_guest_memory_size(16)).is_ok());
+    assert!(BootstrapLayout::new((16 << 20)).is_ok());
 }
 
 #[test]
 fn bootstrap_sregs_target_long_mode_identity_map() {
-    let layout = BootstrapLayout::new(align_guest_memory_size(16)).unwrap();
+    let layout = BootstrapLayout::new((16 << 20)).unwrap();
     let regs = bootstrap_gprs();
     let sregs = bootstrap_sregs(&layout);
     assert_eq!(regs, Default::default());
@@ -99,7 +99,7 @@ fn seabios_sregs_target_real_mode_reset_vector() {
 
 #[test]
 fn bootstrap_image_writes_page_tables_and_hlt_stub() {
-    let guest_memory_size = align_guest_memory_size(16);
+    let guest_memory_size = (16 << 20);
     let layout = BootstrapLayout::new(guest_memory_size).unwrap();
     let mut memory = vec![0u8; guest_memory_size];
     write_bootstrap_image(memory.as_mut_ptr(), guest_memory_size, &layout).unwrap();

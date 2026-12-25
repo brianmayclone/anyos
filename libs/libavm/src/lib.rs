@@ -17,6 +17,10 @@ pub mod gamepad;
 /// time: it restarted during an installation or ejected the medium.
 pub const EXIT_DISK_NEXT: u32 = 3;
 
+/// Byte on the standard input of `avm boot` that presses the power button of
+/// the machine. It never occurs in UTF-8 text.
+pub const POWER_BUTTON: u8 = 0xfb;
+
 pub const AVM_SYSTEM_HANDLE: u64 = 0;
 pub const AVM_API_VERSION: u32 = 1;
 
@@ -79,7 +83,14 @@ pub struct AvmBackendInfo {
     pub exit_info_size: u32,
     pub regs_size: u32,
     pub sregs_size: u32,
+    /// Memory of the computer in MiB
+    pub memory_mib: u32,
+    pub reserved: u32,
 }
+
+/// Flag of a memory region that the guest can only read and execute. Writes
+/// end the run as a nested page fault.
+pub const MEMORY_READ_ONLY: u32 = 1 << 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

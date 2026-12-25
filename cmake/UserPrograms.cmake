@@ -1347,7 +1347,7 @@ add_rust_system_program(certdialog)
 add_rust_system_program(notifyd)
 add_rust_user_program(amid)
 
-# Standalone AVM boots PC guests with SeaBIOS in user space.
+# Standalone AVM boots PC guests with SeaBIOS or UEFI in user space.
 if(NOT ANYOS_ARCH STREQUAL "arm64")
   set(_AVM_VGA_SOURCE "${CMAKE_SOURCE_DIR}/third_party/seabios/vgabios-stdvga.bin")
   set(_AVM_VGA_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/vgabios-stdvga.bin")
@@ -1365,6 +1365,20 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
   )
   add_custom_target(avm_seabios_firmware ALL DEPENDS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
   list(APPEND SYSTEM_BINS ${_AVM_SEABIOS_SYSROOT} ${_AVM_VGA_SYSROOT})
+  foreach(_AVM_UEFI_FILE uefi-code.bin uefi-vars.bin)
+    set(_AVM_UEFI_SOURCE "${CMAKE_SOURCE_DIR}/third_party/ovmf/${_AVM_UEFI_FILE}")
+    set(_AVM_UEFI_SYSROOT "${SYSROOT_DIR}/System/firmware/avm/${_AVM_UEFI_FILE}")
+    add_custom_command(
+      OUTPUT ${_AVM_UEFI_SYSROOT}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${SYSROOT_DIR}/System/firmware/avm
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_AVM_UEFI_SOURCE} ${_AVM_UEFI_SYSROOT}
+      DEPENDS ${_AVM_UEFI_SOURCE}
+      COMMENT "Installing ${_AVM_UEFI_FILE} for AVM"
+    )
+    list(APPEND _AVM_UEFI_FILES ${_AVM_UEFI_SYSROOT})
+  endforeach()
+  add_custom_target(avm_uefi_firmware ALL DEPENDS ${_AVM_UEFI_FILES})
+  list(APPEND SYSTEM_BINS ${_AVM_UEFI_FILES})
 endif()
 add_rust_user_program(confd)
 add_rust_user_program(keyringd)

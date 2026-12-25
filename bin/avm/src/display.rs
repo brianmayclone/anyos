@@ -108,6 +108,10 @@ impl Input {
             if self.len == 0 {
                 match b {
                     END => return false,
+                    libavm::POWER_BUTTON => {
+                        inst.press_power_button();
+                        continue;
+                    }
                     0xff | 0xfe | 0xfd | 0xfc => {}
                     _ => {
                         inst.console_input(&[b]);
