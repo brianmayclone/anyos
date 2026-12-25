@@ -243,8 +243,8 @@ static uintptr_t make_carrier(uintptr_t parent, u32 style) {
     if (!(style & 0x40000000) || parent < 0x7ffe0000 || parent == UINTPTR_MAX - 2) return 0;
     enter();
     Window64 *b = binding(parent);
-    // Other windows without pixels are hidden popups of no size.
-    u32 serial = b && b->tid == me() && b->parent == UINTPTR_MAX - 2 ? b->serial : 0;
+    // A message-only window, or a hidden popup of no size: neither has pixels.
+    u32 serial = b && b->tid == me() ? b->serial : 0;
     leave();
     if (!serial) return 0;
     uintptr_t carrier = WxeCreateWindowExW(0, (uintptr_t)L"Static", L"", 0x80000000u, 0, 0, 1, 1, 0, 0, 0, NULL);

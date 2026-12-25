@@ -79,5 +79,20 @@ void mainCRTStartup(void) {
     destroyed = 0;
     CHECK(19, DestroyWindow(top) && destroyed == 3 && !IsWindow(child) && !IsWindow(grandchild));
     CHECK(20, DestroyWindow(other));
+    // A hidden popup without a size holds children in the same way.
+    hidden = CreateWindowExW(0, c.name, 0, 0x80000000, 0, 0, 0, 0, 0, 0, instance, 0);
+    CHECK(21, hidden && !IsWindowVisible(hidden));
+    child = CreateWindowExW(0, c.name, 0, 0x56000000, 0, 0, 30, 20, hidden, 0, instance, 0);
+    CHECK(22, child);
+    CHECK(23, named_parent == hidden && GetParent(child) == hidden && IsChild(hidden, child));
+    top = CreateWindowExW(0, c.name, L"Third", 0x10cf0000, 60, 60, 400, 300, 0, 0, instance, 0);
+    painted = 0;
+    CHECK(24, top && SetParent(child, top) == hidden && GetParent(child) == top && SetWindowPos(child, 0, 4, 5, 90, 60, 0x14));
+    pump();
+    CHECK(25, IsWindowVisible(child) && painted && GetClientRect(child, r) && r[2] == 90 && r[3] == 60);
+    CHECK(26, SetParent(child, hidden) == top);
+    destroyed = 0;
+    CHECK(27, DestroyWindow(hidden) && destroyed == 2 && !IsWindow(child));
+    CHECK(28, DestroyWindow(top));
     ExitProcess(0);
 }
