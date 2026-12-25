@@ -13,7 +13,7 @@ use crate::archery::{self, Archery};
 use crate::angling::{fish, Angling, News};
 use crate::block;
 use crate::circuit::{Circuit, AHEAD};
-use crate::physics::{blast, cave, rail, train::Rails};
+use crate::physics::{blast, cave, gale, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
@@ -37,6 +37,9 @@ pub struct Sim {
     pub rails: Rails,
     pub weather: Weather,
     pub roofs: cave::Roofs,
+    pub gale: gale::Gale,
+    /// Whether storms do harm, the player can do without weather.
+    pub rough: bool,
     pub angling: Angling,
     pub fire: Fire,
     pub hearths: Hearths,
@@ -179,7 +182,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -188,6 +191,42 @@ impl Sim {
         let away = sub(middle(at), by);
         self.flow.wake(at);
         self.bodies.collapse(&mut self.world, &mut self.flow, &[at], [away[0], 0.0, away[2]]);
+    }
+
+    /// The wind takes what has no hold.
+    fn storm(&mut self, people: &[Person], dt: f32) {
+        // Rain alone brings gusts too, but no storm.
+        let wind = if self.rough && self.weather.kind == crate::weather::Kind::Storm { self.weather.wind() } else { [0.0; 2] };
+        let places: Vec<V3> = people.iter().map(|p| p.pos).collect();
+        for sign in self.gale.step(&self.world, wind, &places, dt) {
+            match sign {
+                gale::Sign::Creaks(cell) => {
+                    let id = self.world.get_block(cell[0], cell[1], cell[2]);
+                    self.bodies.chips(id, middle(cell), 2, 0.7);
+                }
+                gale::Sign::Tears(cells, speed) => {
+                    for &at in &cells {
+                        let [x, y, z] = at;
+                        let id = self.world.get_block(x, y, z);
+                        if whole(&self.world, at).len() > 1 || !block::is_collectible(id) || !block::yields(id) {
+                            self.take_down(at);
+                            continue;
+                        }
+                        self.world.set_block(x, y, z, block::AIR);
+                        self.bodies.chips(id, middle(at), 4, 2.0);
+                        self.bodies.throw(id, middle(at), speed);
+                    }
+                    // What rested on it comes down as well.
+                    self.settle();
+                    self.bodies.collapse(&mut self.world, &mut self.flow, &cells, speed);
+                }
+                gale::Sign::Topples(at, away) => {
+                    self.bodies.chips(block::WOOD_LOG, middle(at), 8, 2.0);
+                    self.take_down(at);
+                    self.changed(at, sub(middle(at), away));
+                }
+            }
+        }
     }
 
     /// Roofs of mines without props.
@@ -380,6 +419,7 @@ impl Sim {
         self.flow.step(&mut self.world);
         self.settle();
         let mut hits = self.run_trains(people, dt);
+        self.storm(people, dt);
         let mut blasts = self.roofs_give_way(people, dt);
         for at in self.circuit.step(&mut self.world, dt) {
             blasts.extend(self.explode(at, people));

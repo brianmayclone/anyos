@@ -415,6 +415,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--sandbox") {
                 s.demo = Some(demo::sandbox::sandbox(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--storm") {
+                s.demo = Some(demo::storm::storm(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--chapel") {
                 s.demo = Some(demo::chapel::chapel(s));
             }

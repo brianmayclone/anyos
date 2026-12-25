@@ -636,7 +636,11 @@ pub fn step(s: &mut GameState) {
         }
         Session::Alone => {}
     }
+    s.sim.rough = s.settings.weather;
     effects.extend(s.sim.step(&people, render::dark(hour), STEP));
+    if s.sim.gale.warns(pos) {
+        say(s, "", t("The storm shakes what has no hold. Prop it up or keep away!"));
+    }
     let inventory = &mut s.inventory;
     s.sim.bodies.collect(pos, STEP, |id| inventory.add_block(id));
     for effect in &effects {

@@ -333,6 +333,12 @@ An endless land with villages, weather and seasons, drawn through libgl
   sand and gravel makes concrete. It is poured wet, needs boards beneath it, and
   hardens in under a minute, slower in the cold. Hard concrete spans further than
   stone. Gold, iron and sulphur colour molten glass red, green and amber.
+- Storms: gusts press on what stands open to the wind. Parts that reach far out and high
+  thin walls creak for some seconds and tear off, now and then a tree falls. Short spans,
+  corners, walls across and props hold. Villages stand, and without "Weather and seasons"
+  nothing breaks.
+- Depth of field: the distance is a little soft, more so behind something close (with a
+  3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
 - Plants: soil turned with the pickaxe, wheat that wants water, light and warmth,

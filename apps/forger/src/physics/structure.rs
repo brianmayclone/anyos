@@ -16,7 +16,7 @@ const CROWN: u8 = 5;
 pub type Group = Vec<(Cell, block::Id)>;
 
 /// Blocks a material reaches sideways from its support.
-fn strength(id: block::Id) -> u8 {
+pub(super) fn strength(id: block::Id) -> u8 {
     match block::item(id) {
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TABLE | block::SHELF | block::DOOR => 8,
         block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
@@ -28,17 +28,17 @@ fn strength(id: block::Id) -> u8 {
     }
 }
 
-fn at(world: &World, [x, y, z]: Cell) -> block::Id {
+pub(super) fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
 /// Whether a block carries others. Leaves only hang on trees.
-fn bears(id: block::Id) -> bool {
+pub(super) fn bears(id: block::Id) -> bool {
     block::is_solid(id) && !block::is_leaves(id)
 }
 
 /// Ground as the world was made, and bedrock. It never falls.
-fn natural(world: &World, cell: Cell) -> bool {
+pub(super) fn natural(world: &World, cell: Cell) -> bool {
     let [x, y, z] = cell;
     at(world, cell) == block::BEDROCK
         || !world.modifications.contains_key(&(x, y, z)) && y <= world.height(x, z)
@@ -70,7 +70,7 @@ pub fn falling(world: &World, changed: &[Cell]) -> Vec<Group> {
                 continue;
             }
         }
-        groups.extend(split(world, unsupported(world, &parts)));
+        groups.extend(split(world, unsupported(world, &parts, |c| strength(at(world, c)))));
     }
     groups
 }
@@ -99,7 +99,7 @@ fn pour(world: &World, cell: Cell, seen: &mut BTreeSet<Cell>, groups: &mut Vec<G
 }
 
 /// All bearing blocks joined to `start` that are not natural ground.
-fn connected(world: &World, start: Cell) -> Option<BTreeSet<Cell>> {
+pub(super) fn connected(world: &World, start: Cell) -> Option<BTreeSet<Cell>> {
     let mut parts = BTreeSet::from([start]);
     let mut open = alloc::vec![start];
     while let Some(cell) = open.pop() {
@@ -118,8 +118,8 @@ fn connected(world: &World, start: Cell) -> Option<BTreeSet<Cell>> {
 }
 
 /// Spread the hold from the ground: straight up for free, sideways and
-/// downwards at the cost of one step.
-fn unsupported(world: &World, parts: &BTreeSet<Cell>) -> BTreeSet<Cell> {
+/// downwards at the cost of one step. `reaches` is what a cell bears.
+pub(super) fn unsupported(world: &World, parts: &BTreeSet<Cell>, reaches: impl Fn(Cell) -> u8) -> BTreeSet<Cell> {
     let mut reach: BTreeMap<Cell, u8> = BTreeMap::new();
     let mut open = VecDeque::new();
     for &cell in parts {
@@ -149,7 +149,7 @@ fn unsupported(world: &World, parts: &BTreeSet<Cell>) -> BTreeSet<Cell> {
                 continue;
             }
             let cost = have.saturating_add((i != 1) as u8);
-            if cost <= strength(at(world, next)) && reach.get(&next).is_none_or(|&old| cost < old) {
+            if cost <= reaches(next) && reach.get(&next).is_none_or(|&old| cost < old) {
                 reach.insert(next, cost);
                 if i == 1 { open.push_front(next) } else { open.push_back(next) }
             }

@@ -13,6 +13,8 @@ pub mod craft;
 pub mod rig;
 #[path = "physics/flow.rs"]
 pub mod flow;
+#[path = "physics/gale.rs"]
+pub mod gale;
 #[path = "physics/heap.rs"]
 pub mod heap;
 #[path = "physics/rail.rs"]

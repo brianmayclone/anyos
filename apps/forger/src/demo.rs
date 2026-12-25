@@ -30,6 +30,8 @@ pub mod portraits;
 pub mod sandbox;
 #[path = "demo/cave.rs"]
 pub mod cave;
+#[path = "demo/storm.rs"]
+pub mod storm;
 #[path = "demo/chapel.rs"]
 pub mod chapel;
 #[path = "demo/chemistry.rs"]
