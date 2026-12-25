@@ -23,6 +23,29 @@ fn modules_load_on_first_use_and_page_versions_win() {
     assert!(out.contains("C 3 0 true x"), "{out}");
 }
 
+/// Machine code remembers where the window has a variable.
+#[test]
+fn global_variables_stay_current() {
+    let out = run(r#"
+        var count = 0, early = 1; function next() { return ++count; }
+        function read() { return typeof late === "undefined" ? early : late + early; }
+        function call() { return next() + (typeof gone === "undefined" ? 0 : gone); }
+        gone = 100;
+        var out = [];
+        for (var i = 0; i < 600; i++) {
+            if (i == 300) late = 10;
+            if (i == 350) delete window.gone;
+            if (i == 400) Object.defineProperty(window, "late", { get() { return 1000; }, configurable: true });
+            if (i == 500) next = function () { return 7; };
+            var r = read(), c = call();
+            if (i % 100 == 99) out.push(r, c);
+        }
+        try { (function () { return missing; })(); } catch (e) { out.push(e.name); }
+        console.log(out.join());
+    "#);
+    assert_eq!(out.trim(), "1,200,1,300,1,400,11,400,1001,500,1001,7,ReferenceError");
+}
+
 #[test]
 fn reflected_attributes_and_form_controls_follow_the_document() {
     let out = run(r#"

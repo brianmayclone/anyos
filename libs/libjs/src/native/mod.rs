@@ -559,7 +559,7 @@ unsafe extern "sysv64" fn set_index(context: *const Context, operands: *mut JsVa
 }
 
 unsafe extern "sysv64" fn load_global(context: *const Context, site: *const Site, out: *mut JsValue) -> u32 {
-    match Vm::window_data((*context).globals, &(*site).key) {
+    match (*site).global((*context).globals) {
         Some(value) => {
             out.write(value);
             1

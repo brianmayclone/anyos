@@ -6,6 +6,7 @@ use crate::value::{JsObject, JsValue, Property};
 use crate::vm::fast::member;
 use crate::vm::lookup::Protos;
 use crate::vm::native_proxy::PROXY_TAG;
+use crate::vm::Vm;
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
@@ -24,6 +25,8 @@ pub(super) struct Site {
     hash: u32,
     /// Neither an index nor a name with a meaning of its own.
     ordinary: bool,
+    /// A global variable of this name is a property of the window.
+    of_window: bool,
     /// Where the last prototype had it, and the name stored there. This is
     /// only where a search begins.
     above: Cell<usize>,
@@ -53,6 +56,7 @@ impl Site {
             hash: key.key_hash(),
             ordinary: first.is_some_and(|first| !first.is_ascii_digit() && first != b'#')
                 && !matches!(key.as_str(), "length" | "__proto__" | "_DumpException" | "name" | "prototype"),
+            of_window: !matches!(key.as_str(), "window" | "self" | "globalThis") && !key.starts_with("__"),
             above: Cell::new(usize::MAX),
             above_name: RefCell::new(key.clone()),
             key,
@@ -161,6 +165,36 @@ impl Site {
             current = next;
         }
         Answer::Open
+    }
+
+    /// See `Vm::window_data`. `above` is where the engine keeps the window.
+    #[inline]
+    pub(super) fn global(&self, outer: &Rc<RefCell<JsObject>>) -> Option<JsValue> {
+        if !self.of_window {
+            return Vm::window_data(outer, &self.key);
+        }
+        let globals = outer.borrow();
+        let known = globals.properties.at(self.above.get()).filter(|(name, _)| name.as_str() == "window");
+        let window = match known {
+            Some((_, property)) => property,
+            None => {
+                let Some(at) = globals.properties.position("window") else {
+                    drop(globals);
+                    return Vm::window_data(outer, &self.key);
+                };
+                self.above.set(at);
+                globals.properties.at(at)?.1
+            }
+        };
+        let JsValue::Object(window) = &window.value else { return None };
+        let window = window.borrow();
+        let slot = window.properties.position_near(&self.seen.borrow(), self.hash, self.slot.get())?;
+        let (name, property) = window.properties.at(slot)?;
+        if property.is_accessor() {
+            return None;
+        }
+        self.learn(slot, name);
+        Some(property.value.clone())
     }
 
     /// See `fusion::store`.

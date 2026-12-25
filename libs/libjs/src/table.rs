@@ -172,6 +172,10 @@ impl<V> Table<V> {
         self.find_hashed(key, key.key_hash()).map(|at| &self.entries[at].key)
     }
 
+    pub(crate) fn position(&self, key: &str) -> Option<usize> {
+        self.find(key)
+    }
+
     /// Number of the entry with this name. One entry is tried first.
     #[inline]
     pub(crate) fn position_near(&self, key: &JsStr, hash: u32, guess: usize) -> Option<usize> {
