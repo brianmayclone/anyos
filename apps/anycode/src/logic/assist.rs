@@ -171,7 +171,7 @@ pub fn saved(index: usize) {
     synchronize();
     let s = app();
     let path = s.file_mgr.files[index].path.clone();
-    if path::basename(&path) == super::java::MANIFEST {
+    if super::java::describes_build(&path) {
         if let Some(server) = s.assist.servers.of(Kind::Java) {
             server.client.changed(&path);
             server.flush();

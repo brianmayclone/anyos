@@ -252,16 +252,16 @@ pub fn create_go_project_named(web: bool, project_name: String, project_root: St
 }
 
 /// A Java program or web service for the Linux environment.
-pub fn create_java_project_named(web: bool, project_name: String, project_root: String) -> bool {
+pub fn create_java_project_named(web: bool, builder: &java::Builder, project_name: String, project_root: String) -> bool {
     let (name, root) = (project_name.trim(), project_root.trim());
-    let files = if web { java::web_files(name) } else { java::program_files(name) };
+    let files = if web { java::web_files(name) } else { java::program_files(name, builder) };
     let more = if web { java::WEB_FOLDERS } else { &[] };
     let folders: Vec<&str> = java::FOLDERS.iter().chain(more).copied().collect();
     if !new_linux_project(name, root) || !write_project(root, &folders, &files) {
         return false;
     }
     if open_new_project(root, java::MAIN) {
-        first_build(&[super::workloads::JAVA]);
+        first_build(&[if builder == &java::GRADLE { super::workloads::JAVA_GRADLE } else { super::workloads::JAVA }]);
     }
     true
 }

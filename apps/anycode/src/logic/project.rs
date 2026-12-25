@@ -18,7 +18,7 @@ pub enum ProjectType {
     Python,     // Python project (setup.py, pyproject.toml, requirements.txt)
     NodeJS,     // Node.js project (package.json)
     Go,         // Go module (go.mod)
-    Java,       // Maven project (pom.xml)
+    Java,       // Built by Maven or Gradle
     Generic,    // Unknown / single-file project
 }
 
@@ -782,8 +782,7 @@ impl Project {
     }
 
     fn scan_java(&mut self) {
-        let text = super::java::read(&path::join(&self.root, super::java::MANIFEST));
-        if let Some(name) = text.and_then(|text| super::java::manifest(&text).0) {
+        if let Some(name) = super::java::title(&self.root) {
             self.name = name;
         }
     }
@@ -841,7 +840,9 @@ pub fn detect_project_type(root: &str) -> ProjectType {
         ProjectType::Cargo
     } else if path::exists(&path::join(root, super::go::MANIFEST)) {
         ProjectType::Go
-    } else if path::exists(&path::join(root, super::java::MANIFEST)) {
+    } else if path::exists(&path::join(root, super::java::MANIFEST))
+        || super::gradle::MANIFESTS.iter().any(|name| path::exists(&path::join(root, name)))
+    {
         ProjectType::Java
     } else if has_nested_cargo_project(root, 3) {
         ProjectType::RustFolder
@@ -936,7 +937,7 @@ fn classify(root: &str, entry: &str) -> (ProjectType, Option<super::workspace::D
         Some("CMakeLists.txt") => ProjectType::CMake,
         Some("package.json") => ProjectType::NodeJS,
         Some(super::go::MANIFEST) => ProjectType::Go,
-        Some(super::java::MANIFEST) => ProjectType::Java,
+        Some(name) if super::java::describes_build(name) => ProjectType::Java,
         Some(n) if super::workspace::dotnet(n) => {
             let names = dotnet_candidates(root);
             let targets = super::workspace::DotnetTargets::from_files(names, selected);

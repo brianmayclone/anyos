@@ -5,7 +5,7 @@ use super::{
     driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
-    go, java, python,
+    go, gradle, java, python,
     tasks::{Task, TaskCategory},
     workloads::{self, ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
@@ -350,12 +350,18 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             None
         }
         ProjectType::Go => Some("Go is missing. Choose Build > Install Tools."),
+        ProjectType::Java if java::builder_of(root) == &java::GRADLE && gradle::is_android(root) => {
+            Some("Projects for Android cannot be built here yet.")
+        }
+        ProjectType::Java if java::installed() && java::builder_of(root) == &java::GRADLE && !gradle::installed() => {
+            Some("Gradle is missing. Choose Build > Install Tools.")
+        }
         ProjectType::Java if java::installed() => {
             let mut add = |category, label: &str, arguments: &str, program: Option<&java::Source>| {
                 let Some(mut found) = task(category, label, java::TOOL, arguments) else { return };
                 found.display_label = match program {
                     Some(program) => format!("LXE · java {}", program.class),
-                    None => format!("LXE · mvn {arguments}"),
+                    None => format!("LXE · {} {arguments}", java::builder_of(root).command),
                 };
                 found.program = program.map(|p| p.file.clone());
                 tasks.push(found);
@@ -522,7 +528,7 @@ pub fn workload_for(project: &Project) -> Option<usize> {
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::Python => workloads::PYTHON,
         ProjectType::Go => workloads::GO,
-        ProjectType::Java => workloads::JAVA,
+        ProjectType::Java => java::tools(&project.root),
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,
         _ => return None,

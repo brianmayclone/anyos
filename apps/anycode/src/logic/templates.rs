@@ -26,6 +26,7 @@ pub enum Kind {
     Go,
     GoWeb,
     Java,
+    JavaGradle,
     JavaWeb,
 }
 
@@ -79,6 +80,7 @@ pub const GROUPS: &[Group] = &[
             template(Kind::Python, "braces", "Python Program", "Start with a small Python program and a test for it.", "MyProgram", Some(workloads::PYTHON)),
             template(Kind::Go, "brand-golang", "Go Program", "Start with a small Go program and a test for it.", "MyProgram", Some(workloads::GO)),
             template(Kind::Java, "coffee", "Java Program", "Start with a small Java program and a test for it.", "MyProgram", Some(workloads::JAVA)),
+            template(Kind::JavaGradle, "coffee", "Java Program with Gradle", "The same program, built by Gradle instead of Maven.", "MyProgram", Some(workloads::JAVA_GRADLE)),
         ],
     },
     Group {

@@ -1,12 +1,20 @@
 #!/bin/sh
-# Builds, runs and tests Maven projects. The first word is the task.
+# Builds, runs and tests projects of Maven and Gradle. The first word is the
+# task.
 export JAVA_HOME=/opt/java/jdk
 PATH=$JAVA_HOME/bin:/usr/bin:/bin
 # Maven lives only for seconds, so the quick compiler of Java is enough.
 export MAVEN_OPTS="-XX:TieredStopAtLevel=1 -XX:+UseSerialGC $MAVEN_OPTS"
-classpath=target/anycode-classpath
+if [ -f pom.xml ]; then
+    builder=maven
+    output=target
+else
+    builder=gradle
+    output=build
+fi
+classpath=$output/anycode-classpath
 # As old as the start of the last good build.
-stamp=target/anycode-built
+stamp=$output/anycode-built
 task=$1
 shift
 # Maven explains every mistake twice and adds advice about itself.
@@ -26,21 +34,108 @@ maven() {
     result=$({ { /opt/java/maven/bin/mvn -B -ntp -q "$@" 2>&1 4>&-; echo $? >&3; } | sed -u "$quiet" >&4; } 3>&1)
     return "$result"
 }
+
+own=/opt/gradle/bin/gradle
+# Its server stays for the next build, but not for hours as usual.
+options="--console=plain --warning-mode=none --no-configuration-cache -Dorg.gradle.daemon.idletimeout=180000 -q -I $(dirname "$0")/java.gradle"
+# The program that builds. A project may bring the version it wants, but those
+# before 9.1 do not run with this Java.
+choose() {
+    program=$own
+    wanted=$(sed -n 's/^distributionUrl=.*\/gradle-\([0-9.]*[0-9]\).*/\1/p' gradle/wrapper/gradle-wrapper.properties 2>/dev/null)
+    [ -n "$wanted" ] && [ -f gradlew ] || return
+    major=${wanted%%.*}
+    minor=${wanted#*.}
+    minor=${minor%%.*}
+    if [ "$major" -gt 9 ] || { [ "$major" -eq 9 ] && [ "$minor" -ge 1 ]; }; then
+        program=./gradlew
+    elif [ "$task" = build ]; then
+        echo "This project asks for Gradle $wanted, which cannot run with Java 25. The installed Gradle is used instead."
+    fi
+}
+gradle() {
+    choose
+    [ -d "$HOME/.gradle/caches" ] || echo "Loading what Gradle needs. This happens only once."
+    exec 4>&1
+    result=$({ { sh $program $options "$@" 2>&1 4>&-; echo $? >&3; } | sed -u -f "$(dirname "$0")/java-gradle.sed" >&4; } 3>&1)
+    return "$result"
+}
+# "-Dtest=a.B#one+two,a.C*" becomes a list of options in $chosen.
+choices() {
+    chosen=
+    case "$1" in
+    -Dtest=*) ;;
+    *) return ;;
+    esac
+    set -f
+    old=$IFS
+    IFS=,
+    for class in ${1#-Dtest=}; do
+        case "$class" in
+        *#*)
+            IFS=+
+            for method in ${class#*#}; do
+                chosen="$chosen --tests ${class%%#*}.$method"
+            done
+            IFS=,
+            ;;
+        *) chosen="$chosen --tests $class" ;;
+        esac
+    done
+    IFS=$old
+}
+if [ $builder = gradle ]; then
+    case "$task" in
+    package)
+        gradle assemble
+        exit
+        ;;
+    clean)
+        rm -f $stamp
+        gradle clean
+        exit
+        ;;
+    test | cover)
+        choices "$1"
+        # Old results would count as new ones.
+        find . -path '*/build/anycode-tests/TEST-*.xml' -delete
+        if [ "$task" = test ]; then
+            gradle test --continue $chosen
+        else
+            gradle -Danycode.cover=1 test --continue $chosen jacocoTestReport
+        fi
+        exit
+        ;;
+    debug) # PORT OPTIONS
+        choices "$2"
+        choose
+        exec sh $program $options "-Danycode.debug=$1" test $chosen
+        ;;
+    esac
+fi
 case "$task" in
 build)
-    # Maven takes long to find out that there is nothing to do.
-    if [ -f $stamp ] && [ -z "$(find . -mindepth 1 \( -name target -o -name '.*' \) -prune -o -newer $stamp -print -quit)" ]; then
+    # Both take long to find out that there is nothing to do. Packages of the
+    # sources can have the name of the folder with the results.
+    if [ -f $stamp ] && [ -z "$(find . -mindepth 1 \( -name $output -o -name '.*' \) ! -path '*/src/*' -prune -o -newer $stamp -print -quit)" ]; then
         exit 0
     fi
-    mkdir -p target
+    mkdir -p $output
     rm -f $stamp
     touch $stamp.new
+    if [ $builder = gradle ]; then
+        gradle testClasses anycodeClasspath && mv $stamp.new $stamp
+        exit
+    fi
     maven test-compile org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath -Dmdep.outputFile=$classpath "$@" && mv $stamp.new $stamp
     ;;
 run) # MODULE CLASS [ARGUMENTS]
     module=$1
     shift
-    exec java -cp "$module/target/classes:$(cat "$module/$classpath")" "$@"
+    list=$(cat "$module/$classpath") || exit
+    # Gradle lists the classes of the program, too.
+    [ $builder = gradle ] || list=$module/target/classes:$list
+    exec java -cp "$list" "$@"
     ;;
 test)
     last=$tests

@@ -71,7 +71,7 @@ pub(crate) fn visit(
     let input = match archive.packing {
         Packing::Xz => Input::Xz(XzStream::new(&data, DICTIONARY)?),
         Packing::Gzip | Packing::Npm => Input::Gzip(GzipReader::new(&data)?),
-        Packing::Nupkg => return visit_package(toolchain, archive, data, entry),
+        Packing::Nupkg | Packing::Zip => return visit_package(toolchain, archive, data, entry),
         Packing::Jar => {
             let item = Item { folder: false, size: data.len() as u64, mode: 0o644 };
             return entry(archive.place?.1, &item, &mut Input::File(data, 0));
@@ -95,8 +95,9 @@ fn visit_package(
         if content.len() as u64 != size {
             return None;
         }
-        // These packages say nothing about rights.
-        entry(&rel, &Item { folder, size, mode: 0o644 }, &mut Input::File(content, 0))?;
+        // Nothing is read about rights, so programs have to be known.
+        let mode = if toolchain.programs.contains(&rel.as_str()) { 0o755 } else { 0o644 };
+        entry(&rel, &Item { folder, size, mode }, &mut Input::File(content, 0))?;
     }
     Some(())
 }

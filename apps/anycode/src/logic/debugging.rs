@@ -205,7 +205,7 @@ pub fn ready() -> bool {
         } else if debugger::runs_python(project) {
             workloads::PYTHON
         } else if debugger::runs_java(project) {
-            workloads::JAVA
+            super::java::tools(&project.root)
         } else if project.driver.is_some() {
             workloads::DRIVERS
         } else if project.app.is_some() {

@@ -117,7 +117,8 @@ pub fn manifest(name: &str) -> bool {
     matches!(
         name,
         "Cargo.toml" | "CMakeLists.txt" | "Makefile" | "GNUmakefile" | "makefile" | "package.json" | "go.mod" | "pom.xml"
-    ) || dotnet(name)
+    ) || super::gradle::MANIFESTS.contains(&name)
+        || dotnet(name)
 }
 
 /// Explicit selections win. Folder discovery gives root-level manifests
@@ -136,6 +137,10 @@ pub fn select_entry<'a>(
         // Its makefile only calls Go.
         "go.mod",
         "pom.xml",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "build.gradle",
+        "build.gradle.kts",
         "Makefile",
         "makefile",
         "GNUmakefile",

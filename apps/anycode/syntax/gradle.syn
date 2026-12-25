@@ -1,0 +1,15 @@
+keywords=abstract,apply,as,break,by,case,catch,class,continue,def,do,else,enum,extends,final,finally,for,fun,if,implements,import,in,include,instanceof,interface,is,new,package,plugins,private,protected,public,return,static,super,switch,this,throw,throws,try,val,var,version,when,while
+types=boolean,double,float,int,long,void,Boolean,Copy,Exec,File,Int,Jar,JavaCompile,JavaExec,List,Map,Set,String,Test
+builtins=false,null,true,allprojects,api,application,compileOnly,configurations,dependencies,ext,extra,file,files,implementation,java,project,repositories,rootProject,runtimeOnly,sourceSets,subprojects,task,tasks,testImplementation,testRuntimeOnly
+line_comment=//
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

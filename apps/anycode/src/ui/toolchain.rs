@@ -89,12 +89,14 @@ fn fill(list: &ui::ScrollView) {
         ("Go", "go"),
         ("Java", "javac"),
         ("Maven", "mvn"),
+        ("Gradle", "gradle"),
     ] {
         let available = match binary {
             "rustc" | "cargo" => subsystem::rust(),
             "dotnet" => crate::logic::dotnet::installed(),
             "go" => crate::logic::go::installed(),
             "javac" | "mvn" => crate::logic::java::installed(),
+            "gradle" => crate::logic::gradle::installed(),
             "node" | "npm" => subsystem::node(),
             _ => subsystem::linux(binary),
         };

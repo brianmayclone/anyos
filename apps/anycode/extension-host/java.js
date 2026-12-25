@@ -5,12 +5,12 @@ const { spawn } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');
 
-// Maven tells it when the tests wait for a debugger.
+// Java tells it when the tests wait for a debugger.
 const WAITS = /^Listening for transport dt_socket at address: \d+\s*$/m;
-// Behind it Maven repeats the mistakes and explains itself.
-const ADVICE = /^\[ERROR\] Failed to execute goal /m;
+// Behind it Maven and Gradle repeat the mistakes and explain themselves.
+const ADVICE = /^(?:\[ERROR\] Failed to execute goal |FAILURE: )/m;
 // Nobody wants to step through the library or what runs the tests.
-const FOREIGN = ['java.*', 'javax.*', 'jdk.*', 'sun.*', 'com.sun.*', 'org.junit.*', 'org.apache.maven.*'];
+const FOREIGN = ['java.*', 'javax.*', 'jdk.*', 'sun.*', 'com.sun.*', 'org.junit.*', 'org.apache.maven.*', 'org.gradle.*'];
 
 const JAVA = {
   type: 'anycode-java',
@@ -32,7 +32,7 @@ const freePort = () => new Promise((resolve, reject) => {
   });
 });
 
-/** Passes on whole lines up to the advice of Maven. `end` gives the rest. */
+/** Passes on whole lines up to the advice of the build. `end` gives the rest. */
 function filter(said) {
   let rest = '';
   let over = false;

@@ -39,7 +39,7 @@ pub fn available(project: &Project) -> bool {
         return workloads::ALL[workloads::PYTHON].installed();
     }
     if runs_java(project) {
-        return workloads::ALL[workloads::JAVA].installed();
+        return workloads::ALL[super::java::tools(&project.root)].installed();
     }
     if runs_node(project) {
         return path::exists(&format!("{}{NODE}", workspace::LINUX));

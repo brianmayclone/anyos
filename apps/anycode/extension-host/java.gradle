@@ -1,0 +1,74 @@
+// What anyOS Studio adds to a run of Gradle. The files of the project stay as
+// they are. The values come from java-tool.sh.
+def port = System.getProperty('anycode.debug')
+def cover = System.getProperty('anycode.cover') != null
+
+/** Text for XML, which does not know every character. */
+def plain = { groovy.xml.XmlUtil.escapeXml(String.valueOf(it).replaceAll(/[^\t\n\r -\uD7FF\uE000-\uFFFD]/, '?')) }
+
+allprojects { project ->
+    project.pluginManager.withPlugin('java') {
+        def main = project.extensions.getByName('sourceSets').named('main')
+        // A program is started without Gradle, so it needs to know its libraries.
+        project.tasks.register('anycodeClasspath') { task ->
+            def files = project.files(main.map { it.runtimeClasspath })
+            def list = project.layout.buildDirectory.file('anycode-classpath')
+            task.inputs.files(files)
+            task.outputs.file(list)
+            task.doLast { list.get().asFile.text = files.asPath }
+        }
+        project.tasks.withType(Test).configureEach { test ->
+            // Whoever starts tests wants to see them run.
+            test.outputs.upToDateWhen { false }
+            test.outputs.cacheIf { false }
+            // The chosen tests are not in every module.
+            test.filter.failOnNoMatchingTests = false
+            // Everything else that Gradle tells is turned off.
+            test.testLogging.quiet {
+                events 'failed', 'skipped', 'standard_out', 'standard_error'
+                exceptionFormat = 'full'
+            }
+            // The reports of Gradle leave out which method a test belongs to.
+            def cases = Collections.synchronizedList([])
+            test.afterTest { about, result ->
+                def text = "<testcase name=\"${plain(about.name)}\" classname=\"${plain(about.className)}\" time=\"${(result.endTime - result.startTime) / 1000}\">"
+                if (result.resultType == TestResult.ResultType.SKIPPED) text += '<skipped/>'
+                result.exceptions.take(1).each { mistake ->
+                    def trace = new StringWriter()
+                    mistake.printStackTrace(new PrintWriter(trace))
+                    text += "<failure message=\"${plain(mistake.message ?: '')}\">${plain(trace.toString().replace('at app//', 'at '))}</failure>"
+                }
+                cases << text + '</testcase>'
+            }
+            def report = project.layout.buildDirectory.file("anycode-tests/TEST-${test.name}.xml")
+            test.afterSuite { about, result ->
+                if (about.parent == null) {
+                    def file = report.get().asFile
+                    file.parentFile.mkdirs()
+                    file.setText("<testsuite>\n${cases.join('\n')}\n</testsuite>\n", 'UTF-8')
+                }
+            }
+            if (port) {
+                test.maxParallelForks = 1
+                test.forkEvery = 0
+                test.debugOptions {
+                    enabled = true
+                    host = '127.0.0.1'
+                    it.port = port as int
+                    server = true
+                    suspend = true
+                }
+            }
+        }
+        if (cover) {
+            project.pluginManager.apply('jacoco')
+            // The version that comes with Gradle can be too old for this Java.
+            project.extensions.getByName('jacoco').toolVersion = '0.8.16'
+            project.tasks.named('jacocoTestReport') { report ->
+                report.reports.xml.required = true
+                report.reports.html.required = false
+                report.reports.xml.outputLocation = project.layout.buildDirectory.file('anycode-coverage.xml')
+            }
+        }
+    }
+}

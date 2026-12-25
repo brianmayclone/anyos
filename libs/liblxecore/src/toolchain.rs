@@ -325,7 +325,31 @@ pub(crate) const JAVA: Toolchain = Toolchain {
     builds: &[],
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO, &JAVA];
+/// Builds many projects in Java and runs with the Java above. It is under the
+/// Apache license.
+pub(crate) const GRADLE: Toolchain = Toolchain {
+    name: "gradle",
+    title: "Gradle",
+    version: "9.9.4",
+    folder: "/opt/gradle",
+    source: "https://services.gradle.org/distributions",
+    archives: &[Archive {
+        name: "gradle-9.9.4-bin",
+        size: 135071037,
+        checksum: "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b",
+        installed: 152112064,
+        packing: Packing::Zip,
+        place: Some(("gradle-9.9.4/", "")),
+        ..USUAL
+    }],
+    programs: &["bin/gradle"],
+    only: &[],
+    scripts: &[],
+    skips: |rel| rel.ends_with(".bat"),
+    builds: &[],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO, &JAVA, &GRADLE];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -349,6 +373,7 @@ pub(crate) enum Packing {
     Npm,
     /// A package of the .NET world, which is a zip archive.
     Nupkg,
+    Zip,
     /// A single file of the Java world, installed as it is.
     Jar,
 }
@@ -360,6 +385,7 @@ impl Packing {
             Self::Gzip => "tar.gz",
             Self::Npm => "tgz",
             Self::Nupkg => "nupkg",
+            Self::Zip => "zip",
             Self::Jar => "jar",
         }
     }
@@ -576,6 +602,15 @@ mod tests {
         assert_eq!(target(server, "../x"), None);
         assert!(JAVA.url(jdk).ends_with("/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"));
         assert!(JAVA.url(&JAVA.archives[3]).ends_with("/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar"));
+    }
+
+    #[test]
+    fn gradle_is_a_zip_archive() {
+        let target = |name| GRADLE.archives[0].target(&GRADLE, name);
+        assert_eq!(target("gradle-9.9.4/bin/gradle"), Some(Some("bin/gradle".into())));
+        assert_eq!(target("gradle-9.9.4/bin/gradle.bat"), Some(None));
+        assert_eq!(target("gradle-9.9.4/../x"), None);
+        assert_eq!(GRADLE.url(&GRADLE.archives[0]), "https://services.gradle.org/distributions/gradle-9.9.4-bin.zip");
     }
 
     #[test]

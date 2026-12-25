@@ -213,6 +213,13 @@ pub const ALL: &[Workload] = &[
         packages: &[],
         toolchains: &["java", "node"],
     },
+    Workload {
+        title: "Java with Gradle",
+        detail: "For projects that are built by Gradle",
+        icon: "coffee",
+        packages: &[],
+        toolchains: &["java", "gradle", "node"],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -222,7 +229,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, JAVA, WINDOWS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, JAVA, JAVA_GRADLE, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
@@ -258,6 +265,8 @@ pub const DATABASE: usize = 13;
 pub const GO: usize = 14;
 /// Index of the tools for Java programs.
 pub const JAVA: usize = 15;
+/// Index of the tools for Java projects that Gradle builds.
+pub const JAVA_GRADLE: usize = 16;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -271,6 +280,7 @@ fn toolchain(name: &str) -> bool {
         "web" => super::language_server::web(),
         "go" => super::go::installed(),
         "java" => super::java::installed(),
+        "gradle" => super::gradle::installed(),
         // Extensions, the debugger and projects share it.
         _ => super::subsystem::node(),
     }
@@ -365,7 +375,7 @@ pub fn plan(line: &str) -> Option<Size> {
 pub fn readable(bytes: u64) -> String {
     const MB: u64 = 1_000_000;
     if bytes >= 1000 * MB {
-        format!("{}.{} GB", bytes / (1000 * MB), bytes / (100 * MB) % 10)
+        format!("{} GB", anyos_std::i18n::decimal(bytes / (100 * MB)))
     } else {
         format!("{} MB", bytes.div_ceil(MB))
     }
@@ -465,6 +475,7 @@ mod tests {
         assert_eq!(ALL[DATA].title, "Data Analysis");
         assert_eq!(ALL[GO].title, "Go");
         assert_eq!(ALL[JAVA].title, "Java");
+        assert_eq!(ALL[JAVA_GRADLE].title, "Java with Gradle");
         assert_eq!(ALL[LEARNING].title, "Machine Learning");
     }
 

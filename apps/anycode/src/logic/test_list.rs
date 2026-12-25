@@ -39,7 +39,7 @@ pub enum Kind {
         /// Below the root of the module.
         folder: String,
     },
-    /// A class of a Maven project.
+    /// A class of a Java project.
     Java {
         /// The folder of its module below the root.
         module: String,

@@ -9,6 +9,7 @@ use ui::Widget;
 use crate::app;
 use crate::logic::{
     commands::{self, PythonKind},
+    java,
     program_project::Language,
     templates::{Kind, Template, GROUPS},
     workspace::{LINUX, WINDOWS},
@@ -130,14 +131,19 @@ pub fn show() {
         }
     });
     let shared = choice.clone();
+    let mut before = 1;
     tree.on_selection_changed(move |e| {
+        // Folding a group tells the same row again.
+        if core::mem::replace(&mut before, e.index) == e.index {
+            return;
+        }
         let chosen = rows.get(e.index as usize).copied().flatten();
         ui::Control::from_id(create_id).set_enabled(chosen.is_some());
         ui::Control::from_id(error_id).set_text("");
         let Some(template) = chosen else {
             ui::TreeView::from_id(e.id).set_expanded(e.index, true);
-            let before = rows.iter().take(e.index as usize).filter(|row| row.is_none()).count();
-            ui::Control::from_id(title_id).set_text(GROUPS.get(before).map_or("", |group| t(group.title)));
+            let above = rows.iter().take(e.index as usize).filter(|row| row.is_none()).count();
+            ui::Control::from_id(title_id).set_text(GROUPS.get(above).map_or("", |group| t(group.title)));
             ui::Control::from_id(detail_id).set_text(t("Choose a template from this group."));
             return;
         };
@@ -208,8 +214,9 @@ fn start(kind: Kind, name: String, location: String) -> bool {
         Kind::Python => commands::create_python_project_named(PythonKind::Program, name, location),
         Kind::Go => commands::create_go_project_named(false, name, location),
         Kind::GoWeb => commands::create_go_project_named(true, name, location),
-        Kind::Java => commands::create_java_project_named(false, name, location),
-        Kind::JavaWeb => commands::create_java_project_named(true, name, location),
+        Kind::Java => commands::create_java_project_named(false, &java::MAVEN, name, location),
+        Kind::JavaGradle => commands::create_java_project_named(false, &java::GRADLE, name, location),
+        Kind::JavaWeb => commands::create_java_project_named(true, &java::MAVEN, name, location),
         Kind::PythonWeb => commands::create_python_project_named(PythonKind::Web, name, location),
         Kind::PythonTools => commands::create_python_project_named(PythonKind::Tools, name, location),
         Kind::PythonDatabase => commands::create_python_project_named(PythonKind::Database, name, location),

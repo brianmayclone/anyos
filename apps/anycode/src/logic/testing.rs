@@ -418,7 +418,7 @@ fn go_steps(project: &Project, options: &[String], how: How, steps: &mut Vec<Ste
     }
 }
 
-/// All chosen tests in one run of Maven.
+/// All chosen tests in one run of Maven or Gradle.
 fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bool, how: How, steps: &mut Vec<Step>) {
     let task = if how == How::Coverage { "cover" } else { "test" };
     let mut arguments = String::from(task);
@@ -437,7 +437,7 @@ fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bo
         }
     }
     let Some(mut task) = subsystem::linux_task(project, TaskCategory::Test, super::java::TOOL, &arguments) else { return };
-    task.display_label = format!("LXE · mvn {}", arguments.replacen("cover", "test", 1));
+    task.display_label = format!("LXE · {} {}", super::java::builder_of(&project.root).command, arguments.replacen("cover", "test", 1));
     steps.push(Step::Follow(task));
     steps.push(Step::Results);
     if how == How::Coverage {
@@ -445,7 +445,7 @@ fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bo
     }
 }
 
-/// Reads what Maven wrote about the tests. Tells how many ran.
+/// Reads what the build wrote about the tests. Tells how many ran.
 fn java_results() -> usize {
     let s = app();
     let Some(root) = s.current_project.as_ref().map(|p| p.root.clone()) else { return 0 };
@@ -453,7 +453,7 @@ fn java_results() -> usize {
     let place = |class: &str, file: &str| super::java::file_of(&root, &modules, class, file, &path::exists);
     let mut count = 0;
     for module in &modules {
-        let folder = path::join(&path::join(&root, module), super::java::REPORTS);
+        let folder = path::join(&path::join(&root, module), super::java::builder_of(&root).reports);
         for (name, _) in super::java::list(&folder) {
             if name.starts_with("TEST-") && name.ends_with(".xml") {
                 let text = read(&path::join(&folder, &name)).unwrap_or_default();
@@ -740,7 +740,7 @@ fn read_report(kind: &Kind) {
     } else if matches!(kind, Kind::Java { .. }) {
         for module in super::java::modules(&root, &read) {
             let folder = path::join(&root, &module);
-            let text = read(&path::join(&folder, super::java::PROFILE)).unwrap_or_default();
+            let text = read(&path::join(&folder, super::java::builder_of(&root).profile)).unwrap_or_default();
             coverage.read_jacoco(&text, &|f| Some(path::join(&folder, &format!("{}/{f}", super::java::SOURCES))).filter(|f| path::exists(f)));
         }
     } else if matches!(kind, Kind::Go { .. }) {

@@ -1,24 +1,18 @@
-//! Maven projects in the Linux environment: what they contain and how they are
-//! built. `lxe toolchain` installs Java, Maven and the language server.
+//! Java projects in the Linux environment: what they contain and how Maven or
+//! Gradle build them. `lxe toolchain` installs all that and the language server.
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{json::Value, xml};
 
-use super::{lsp, workspace::LINUX};
+use super::{gradle, lsp, workspace::LINUX};
 use crate::util::path;
 
 pub const ROOT: &str = "/opt/java";
 /// Marks a project.
 pub const MANIFEST: &str = "pom.xml";
-/// Our script that starts Java and Maven.
+/// Our script that starts Java, Maven and Gradle.
 pub const TOOL: &str = "java-tool.sh";
-/// The build lists there what a program needs, below its module.
-pub const CLASSPATH: &str = "target/anycode-classpath";
-/// What the tests reached, below a module.
-pub const PROFILE: &str = "target/site/jacoco/jacoco.xml";
 /// The debugger inside the language server.
 const DEBUGGER: &str = "/opt/java/server/debug.jar";
-/// What the tests did, below a module.
-pub const REPORTS: &str = "target/surefire-reports";
 pub const SOURCES: &str = "src/main/java";
 const TESTS: &str = "src/test/java";
 const MOST_FOLDERS: usize = 2000;
@@ -28,12 +22,72 @@ const MOST_MODULES: usize = 100;
 pub type List<'a> = &'a dyn Fn(&str) -> Vec<(String, bool)>;
 pub type Read<'a> = &'a dyn Fn(&str) -> Option<String>;
 
+/// Where a build puts its results, below a module.
+#[derive(PartialEq, Debug)]
+pub struct Builder {
+    /// The program in commands.
+    pub command: &'static str,
+    /// Lists what a program needs.
+    pub classpath: &'static str,
+    /// The classes of the module, unless the list has them, too.
+    classes: Option<&'static str>,
+    /// What the tests did.
+    pub reports: &'static str,
+    /// What the tests reached.
+    pub profile: &'static str,
+}
+
+pub const MAVEN: Builder = Builder {
+    command: "mvn",
+    classpath: "target/anycode-classpath",
+    classes: Some("target/classes"),
+    reports: "target/surefire-reports",
+    profile: "target/site/jacoco/jacoco.xml",
+};
+
+/// These files come from our `java.gradle`.
+pub const GRADLE: Builder = Builder {
+    command: "gradle",
+    classpath: "build/anycode-classpath",
+    classes: None,
+    reports: "build/anycode-tests",
+    profile: "build/anycode-coverage.xml",
+};
+
+/// Who builds the project. `java-tool.sh` decides in the same way.
+pub fn builder(root: &str, read: Read) -> &'static Builder {
+    if read(&path::join(root, MANIFEST)).is_some() { &MAVEN } else { &GRADLE }
+}
+
+pub fn builder_of(root: &str) -> &'static Builder {
+    if path::exists(&path::join(root, MANIFEST)) { &MAVEN } else { &GRADLE }
+}
+
+/// Whether the file says how a project is built.
+pub fn describes_build(file: &str) -> bool {
+    let name = path::basename(file);
+    name == MANIFEST || gradle::MANIFESTS.contains(&name)
+}
+
+/// The name that the project gives itself.
+pub fn title(root: &str) -> Option<String> {
+    if builder_of(root) == &MAVEN {
+        return manifest(&read(&path::join(root, MANIFEST))?).0;
+    }
+    gradle::name(&gradle::settings(root, &read)?)
+}
+
+/// The group of tools that this project needs.
+pub fn tools(root: &str) -> usize {
+    if builder_of(root) == &GRADLE { super::workloads::JAVA_GRADLE } else { super::workloads::JAVA }
+}
+
 pub fn installed() -> bool {
     ["jdk/bin/javac", "maven/bin/mvn", "server/debug.jar"].iter().all(|file| path::exists(&format!("{LINUX}{ROOT}/{file}")))
 }
 
 /// Program and arguments of the language server. A project can name programs
-/// that Maven loads, so it only gets to see Maven once the user has built
+/// that the build loads, so it only gets to see the build once the user has built
 /// something.
 pub fn server(script: &str, allowed: bool) -> String {
     format!("sh {script} server {}", if allowed { "full" } else { "safe" })
@@ -43,8 +97,8 @@ pub fn server(script: &str, allowed: bool) -> String {
 pub fn options(allowed: bool) -> Value {
     let enabled = |yes: bool| lsp::object(&[("enabled", Value::Bool(yes))]);
     let java = lsp::object(&[
-        ("import", lsp::object(&[("maven", enabled(allowed)), ("gradle", enabled(false))])),
-        // Maven writes the classes.
+        ("import", lsp::object(&[("maven", enabled(allowed)), ("gradle", gradle::options(allowed))])),
+        // The build writes the classes.
         ("autobuild", enabled(false)),
         ("configuration", lsp::object(&[("updateBuildConfiguration", "automatic".into())])),
         ("signatureHelp", enabled(true)),
@@ -69,17 +123,33 @@ pub fn manifest(text: &str) -> (Option<String>, Vec<String>) {
     (name, modules.filter_map(content).collect())
 }
 
-/// How the language server calls the project of this manifest. Modules can take
-/// the group from the project above.
-pub fn project_name(text: &str) -> Option<String> {
+/// How the language server calls a module, below the root.
+pub fn project_name(root: &str, module: &str) -> String {
+    if builder_of(root) == &MAVEN {
+        let text = read(&path::join(&inside(root, module), MANIFEST)).unwrap_or_default();
+        return maven_name(&text).unwrap_or_default();
+    }
+    match module.rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.into(),
+        _ => title(root).unwrap_or_else(|| path::basename(root).into()),
+    }
+}
+
+/// Modules can take the group from the project above.
+fn maven_name(text: &str) -> Option<String> {
     let document = xml::Document::parse(text).ok()?;
     let root = &document.root;
     let group = root.child("groupId").or_else(|| root.child("parent")?.child("groupId"))?.text_content();
     Some(format!("{}-{}", group.trim(), root.child("artifactId")?.text_content().trim()))
 }
 
-/// Folders with a `pom.xml` below the root, which is the empty name.
+/// Folders of the modules below the root, which is the empty name.
 pub fn modules(root: &str, read: Read) -> Vec<String> {
+    if builder(root, read) == &GRADLE {
+        let settings = gradle::settings(root, read).unwrap_or_default();
+        let others = gradle::modules(&settings).into_iter().take(MOST_MODULES - 1);
+        return core::iter::once(String::new()).chain(others).collect();
+    }
     let mut found = vec![String::new()];
     let mut at = 0;
     while at < found.len() {
@@ -209,16 +279,20 @@ pub fn run_arguments(program: &Source) -> String {
 
 /// The class path of a built program, as the Linux environment names it. The
 /// root is a path there, too.
-pub fn classpath(root: &str, module: &str, listed: &str) -> Vec<String> {
+pub fn classpath(builder: &Builder, root: &str, module: &str, listed: &str) -> Vec<String> {
     let others = listed.trim().split(':').filter(|p| !p.is_empty()).map(String::from);
-    core::iter::once(format!("{}/target/classes", inside(root, module))).chain(others).collect()
+    builder.classes.iter().map(|classes| format!("{}/{classes}", inside(root, module))).chain(others).collect()
 }
 
 // ── Problems ───────────────────────────────────────────────────
 
-/// "[ERROR] /p/A.java:[13,20] cannot find symbol": file, line, column, text
+/// "[ERROR] /p/A.java:[13,20] cannot find symbol" of Maven or
+/// "/p/A.java:13: error: cannot find symbol" of Java: file, line, column, text
 /// and whether it is only a warning.
 pub fn problem(line: &str) -> Option<(&str, u32, u32, &str, bool)> {
+    if !line.starts_with('[') {
+        return gradle::problem(line);
+    }
     let (rest, warning) = match line.strip_prefix("[ERROR] ") {
         Some(rest) => (rest, false),
         None => (line.strip_prefix("[WARNING] ")?, true),
@@ -248,7 +322,7 @@ pub fn file_of(root: &str, modules: &[String], class: &str, name: &str, exists: 
 
 // ── New projects ───────────────────────────────────────────────
 
-const IGNORED: &str = "target/\n.classpath\n.project\n.settings/\n/.anycode-workspace\n";
+const IGNORED: &str = "target/\nbuild/\n.gradle/\n.classpath\n.project\n.settings/\n/.anycode-workspace\n";
 /// Folders of a new project, those above first.
 pub const FOLDERS: &[&str] = &["src", "src/main", "src/main/java", "src/main/java/app", "src/test", "src/test/java", "src/test/java/app"];
 /// More of them for a web service.
@@ -262,19 +336,27 @@ fn artifact(title: &str) -> String {
     if name.is_empty() { String::from("program") } else { name }
 }
 
+/// The name in `settings.gradle`. The language server renames the project of a
+/// folder to it. If only the case differs, that fails on anyOS.
+fn gradle_name(title: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    if !title.is_empty() && title.chars().all(plain) { title.into() } else { artifact(title) }
+}
+
 fn new_manifest(title: &str) -> (&'static str, String) {
     (MANIFEST, include_str!("../../templates/java/pom.xml").replace("@NAME@", &artifact(title)))
 }
 
 /// Files of a new program with a test.
-pub fn program_files(title: &str) -> Vec<(&'static str, String)> {
-    vec![
-        new_manifest(title),
+pub fn program_files(title: &str, builder: &Builder) -> Vec<(&'static str, String)> {
+    let mut files = if builder == &MAVEN { vec![new_manifest(title)] } else { gradle::new_manifests(&gradle_name(title)) };
+    files.extend([
         (MAIN, include_str!("../../templates/java/program/Main.java").into()),
         ("src/main/java/app/Average.java", include_str!("../../templates/java/program/Average.java").into()),
         ("src/test/java/app/AverageTest.java", include_str!("../../templates/java/program/AverageTest.java").into()),
         (".gitignore", IGNORED.into()),
-    ]
+    ]);
+    files
 }
 
 /// Files of a new web service. The page lies in the folder `pages`.
@@ -321,11 +403,18 @@ mod tests {
     }
 
     #[test]
+    fn gradle_projects_are_called_like_their_folder() {
+        assert_eq!(gradle_name("MyProgram_2"), "MyProgram_2");
+        assert_eq!(gradle_name("it's \"mine\""), "it-s-mine");
+        assert_eq!(gradle_name(""), "program");
+    }
+
+    #[test]
     fn reads_manifests() {
         assert_eq!(manifest(FILES[0].1), (Some("shop".into()), vec!["core".into(), "../x".into()]));
         assert_eq!(manifest("<project"), (None, vec![]));
         assert_eq!(modules("/p", &read), ["", "core"]);
-        assert_eq!(project_name("<project><parent><groupId>g</groupId></parent><artifactId>a</artifactId></project>").as_deref(), Some("g-a"));
+        assert_eq!(maven_name("<project><parent><groupId>g</groupId></parent><artifactId>a</artifactId></project>").as_deref(), Some("g-a"));
     }
 
     #[test]
@@ -338,8 +427,9 @@ mod tests {
         assert_eq!(source("/p", &all[1].file), Some((all[1].clone(), false)));
         assert_eq!(source("/p", &tests[0].file), Some((tests[0].clone(), true)));
         assert_eq!(source("/p", "/p/x/Main.java"), None);
-        assert_eq!(classpath("/h/p", "core", "/m/a.jar:/m/b.jar\n"), ["/h/p/core/target/classes", "/m/a.jar", "/m/b.jar"]);
-        assert_eq!(classpath("/h/p", "", ""), ["/h/p/target/classes"]);
+        assert_eq!(classpath(&MAVEN, "/h/p", "core", "/m/a.jar:/m/b.jar\n"), ["/h/p/core/target/classes", "/m/a.jar", "/m/b.jar"]);
+        assert_eq!(classpath(&GRADLE, "/h/p", "core", "/h/a:/m/b.jar\n"), ["/h/a", "/m/b.jar"]);
+        assert_eq!(classpath(&MAVEN, "/h/p", "", ""), ["/h/p/target/classes"]);
     }
 
     #[test]
@@ -361,9 +451,9 @@ mod tests {
         assert!(web.iter().any(|f| f.1.contains("<h1>My Shop</h1>")));
         assert_eq!(manifest(&web[0].1).0.as_deref(), Some("my-shop"));
         let folders: Vec<&str> = FOLDERS.iter().chain(WEB_FOLDERS).copied().collect();
-        for (file, _) in web.iter().chain(&program_files("x")).filter(|f| f.0.contains('/')) {
+        for (file, _) in web.iter().chain(&program_files("x", &MAVEN)).chain(&program_files("x", &GRADLE)).filter(|f| f.0.contains('/')) {
             assert!(folders.contains(&path::parent(file)), "{file}");
         }
-        assert!(starts_program(&program_files("x")[1].1) && starts_program(&web[1].1));
+        assert!(starts_program(&program_files("x", &MAVEN)[1].1) && starts_program(&web[1].1));
     }
 }

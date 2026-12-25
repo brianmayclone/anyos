@@ -15,7 +15,7 @@ const START: &str = "vscode.java.startDebugSession";
 enum What {
     /// The file with the main method.
     Program(String),
-    /// How Maven chooses the test.
+    /// How our script chooses the test.
     Test(String),
 }
 
@@ -39,7 +39,7 @@ pub fn launch(program: &str, begin: Begin) {
     start(What::Program(program.into()), source.module, name, begin);
 }
 
-/// Debugs one test. Maven builds it first.
+/// Debugs one test. It is built first.
 pub fn launch_test(module: &str, choice: &str, name: &str) {
     start(What::Test(choice.into()), module.into(), name.into(), Begin::Debug);
 }
@@ -49,8 +49,7 @@ fn start(what: What, module: String, name: String, begin: Begin) {
     commands::save_all();
     let s = app();
     let Some(root) = s.current_project.as_ref().map(|p| p.root.clone()) else { return };
-    let manifest = java::read(&path::join(&path::join(&root, &module), java::MANIFEST)).unwrap_or_default();
-    let project = java::project_name(&manifest).unwrap_or_default();
+    let project = java::project_name(&root, &module);
     if !extensions::prepare_debugger() || !s.assist.servers.ensure(&root, "Main.java") {
         return s.status.set_analysis_status(t("The debugger cannot start"));
     }
@@ -100,7 +99,7 @@ pub fn answered(command: &str, result: Result<Value, String>) {
     let Some(waiting) = waiting() else { return };
     match (command, result) {
         (FIND_PROGRAMS, result) => {
-            // Without an answer the name from the manifest has to do.
+            // Without an answer the name from the files has to do.
             if let Ok(Value::Array(found)) = &result {
                 if let Some(name) = project_of(found, waiting) {
                     waiting.project = name;
@@ -143,13 +142,14 @@ fn hand_over(port: Value) {
         }
         What::Program(program) => {
             let Some((source, _)) = java::source(&root, program) else { return };
-            let listed = java::read(&path::join(&path::join(&root, &source.module), java::CLASSPATH)).unwrap_or_default();
+            let builder = java::builder_of(&root);
+            let listed = java::read(&path::join(&path::join(&root, &source.module), builder.classpath)).unwrap_or_default();
             let strings = |list: Vec<String>| Value::Array(list.iter().map(|w| w.as_str().into()).collect());
             configuration.set("request", "launch".into());
             configuration.set("mainClass", source.class.as_str().into());
             configuration.set("javaExec", format!("{}/jdk/bin/java", java::ROOT).as_str().into());
             configuration.set("modulePaths", Value::new_array());
-            configuration.set("classPaths", strings(java::classpath(folder, &source.module, &listed)));
+            configuration.set("classPaths", strings(java::classpath(builder, folder, &source.module, &listed)));
             // One text, a list is not understood. The debugger splits it.
             configuration.set("args", s.debug.arguments(program).into());
         }

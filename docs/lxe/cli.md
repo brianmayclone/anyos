@@ -30,7 +30,7 @@ lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe apt remove <package> [package...]
-lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go|java>
+lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go|java|gradle>
 ```
 
 ## Remove packages
@@ -99,6 +99,10 @@ makers with pinned versions and hashes. Java is under the GPL 2 with the
 Classpath Exception, Maven under Apache 2.0, the other two under the Eclipse
 Public License. Set `JAVA_HOME=/opt/java/jdk` and add `/opt/java/jdk/bin` and
 `/opt/java/maven/bin` to `PATH` to use them in a shell.
+
+`lxe toolchain install gradle` installs in `/opt/gradle` the official Gradle
+with a pinned version and hash, under Apache 2.0. It needs the Java above and
+runs as `/opt/gradle/bin/gradle`.
 
 ## Inspect a local Snap
 

@@ -1,4 +1,4 @@
-//! JUnit tests of Maven projects: found in the sources, chosen for Maven and
+//! JUnit tests of Java projects: found in the sources, chosen for the build and
 //! read from the reports that it writes. Nothing here touches the window or
 //! the system.
 use alloc::{format, string::String, vec::Vec};
@@ -149,7 +149,7 @@ pub fn keep_parts(old: &Tests, new: &mut [Group]) {
 
 // ── Choosing ───────────────────────────────────────────────────
 
-/// How Maven chooses these tests of a class. Parts of a test cannot be chosen
+/// How Maven and our script choose these tests of a class. Parts of a test cannot be chosen
 /// on their own.
 pub fn choice(group: &Group, chosen: &[usize]) -> Option<String> {
     let Kind::Java { class, .. } = &group.kind else { return None };
