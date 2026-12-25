@@ -434,6 +434,8 @@ struct hostent *gethostbyname2(const char *name, int family) {
   struct addrinfo want = {.ai_family = family, .ai_socktype = SOCK_STREAM}, *all = NULL; if ((family != AF_INET && family != AF_INET6) || getaddrinfo(name, NULL, &want, &all)) { h_errno = 1; return NULL; }
   struct hostent *h = answer(name, family, NULL, family == AF_INET ? 4 : 16); int n = 0; for (struct addrinfo *a = all; a && n < 16; a = a->ai_next) memcpy(h->h_addr_list[n] = ROOM(h, n), family == AF_INET ? (void *)&((struct sockaddr_in *)a->ai_addr)->sin_addr : (void *)&((struct sockaddr_in6 *)a->ai_addr)->sin6_addr, (size_t)h->h_length), h->h_addr_list[++n] = NULL; freeaddrinfo(all); return n ? h : NULL;
 }
+// Each thread has its own answer. That of the C library of the host is shared.
+struct hostent *gethostbyname(const char *name) { return gethostbyname2(name, AF_INET); }
 struct hostent *gethostbyaddr(const void *data, socklen_t size, int family) {
   struct sockaddr_storage s = {0}; char name[256]; s.ss_family = (sa_family_t)family; if (family == AF_INET && size == 4) { s.ss_len = sizeof(struct sockaddr_in); memcpy(&((struct sockaddr_in *)&s)->sin_addr, data, 4); } else if (family == AF_INET6 && size == 16) { s.ss_len = sizeof(struct sockaddr_in6); memcpy(&((struct sockaddr_in6 *)&s)->sin6_addr, data, 16); } else { h_errno = 3; return NULL; }
   if (getnameinfo((struct sockaddr *)&s, s.ss_len, name, sizeof name, NULL, 0, 8)) { h_errno = 1; return NULL; } return answer(name, family, data, (int)size); // 8: only real names

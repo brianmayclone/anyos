@@ -143,12 +143,18 @@ static void ciphers(void) {
 typedef struct { unsigned interface; const struct sockaddr *from; socklen_t from_size; const struct sockaddr *to; socklen_t to_size; } Ends;
 extern int host_get_clock_service(unsigned, int, unsigned *), clock_get_time(unsigned, unsigned *), host_info(unsigned, int, int *, unsigned *), task_for_pid(unsigned, int, unsigned *), getitimer(int, struct itimerval *), connectx(int, const Ends *, unsigned, unsigned, const struct iovec *, unsigned, size_t *, unsigned *);
 extern FILE *fmemopen(void *, size_t, const char *);
+static void *asks(void *p) {
+  char name[16]; long n = (long)p, bad = 0; snprintf(name, sizeof name, "127.0.0.%ld", n);
+  for (int i = 0; i < 300; i++) { struct hostent *h = gethostbyname(name); bad += !h || h->h_addr_list[0][3] != n || strcmp(h->h_name, name); }
+  return (void *)bad;
+}
 static void machine(void) {
   // Compilers call it before large stack frames, by one of two names.
   CHECK(dlsym(RTLD_DEFAULT, "__chkstk_darwin") && dlsym(RTLD_DEFAULT, "___chkstk_darwin"));
   unsigned p = 0, t[2] = {0, 0}, n = 12; int facts[12]; CHECK(!host_get_clock_service(0, 1, &p) && p && !clock_get_time(p, t) && labs((long)t[0] - time(NULL)) < 2 && t[1] < 1000000000); CHECK(host_get_clock_service(0, 9, &p)); CHECK(!host_info(0, 1, facts, &n) && n == 12 && facts[0] > 0 && facts[3] && facts[11] | facts[10]); CHECK(task_for_pid(0, 1, &p) && !p);
   struct itimerval i; CHECK(!getitimer(ITIMER_REAL, &i) && !i.it_value.tv_sec); char text[] = "one two"; char a[8], b[8]; FILE *f = fmemopen(text, 7, "r"); CHECK(f && fscanf(f, "%7s %7s", a, b) == 2 && !strcmp(b, "two") && fgetc(f) == EOF); fclose(f);
   struct hostent *h = gethostbyname2("127.0.0.1", AF_INET); CHECK(h && h->h_length == 4 && !memcmp(h->h_addr_list[0], "\x7f\0\0\1", 4) && !h->h_addr_list[1] && !h->h_aliases[0]); h = gethostbyname2("::1", AF_INET6); CHECK(h && h->h_length == 16 && h->h_addr_list[0][15] == 1);
+  pthread_t ask[8]; long wrong = 0; for (long i = 0; i < 8; i++) pthread_create(&ask[i], NULL, asks, (void *)(i + 1)); for (int i = 0; i < 8; i++) { void *r; pthread_join(ask[i], &r); wrong += (long)r; } CHECK(!wrong); // names asked for by several threads
   int s = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}; socklen_t z = sizeof at; CHECK(!bind(s, (void *)&at, z) && !listen(s, 1) && !getsockname(s, (void *)&at, &z));
   struct iovec v = {"hi", 2}; size_t sent = 0; Ends e = {0, NULL, 0, (void *)&at, z}; CHECK(!connectx(c, &e, 0, 0, &v, 1, &sent, NULL) && sent == 2); int d = accept(s, NULL, NULL); CHECK(read(d, a, 2) == 2 && a[0] == 'h'); close(d); close(c); close(s);
 }

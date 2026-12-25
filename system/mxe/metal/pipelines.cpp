@@ -7,12 +7,12 @@
 namespace metal {
 static bool stage(const MXEMetalFunction &f, const char *varyings, Stage &s, std::string &layout, std::string &error) {
   Device *d = device(); MXEShader x; mxe_air_translate(f.code, f.bytes, f.name ? f.name : "", varyings, &x); if (x.error) { error = std::string(f.name ? f.name : "function") + ": " + x.error; mxe_air_free(&x); return false; }
-  VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; m.codeSize = x.count * 4; m.pCode = x.words; bool ok = d->good(d->CreateShaderModule(d->device, &m, nullptr, &s.module)); layout = x.layout; s.group_memory = x.group_memory;
+  VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; m.codeSize = x.count * 4; m.pCode = x.words; bool ok = d->good(d->CreateShaderModule(d->device, &m, nullptr, &s.module)); layout = x.layout; s.name = f.name ? f.name : ""; s.group_memory = x.group_memory;
   if (ok && x.constant_bytes) { s.constants = buffer(x.constant_bytes); ok = s.constants; if (ok) memcpy(s.constants->contents, x.constants, x.constant_bytes); } mxe_air_free(&x); if (!ok) { error = "the graphics driver does not take the function"; return false; }
   std::istringstream lines(layout); std::string line; while (std::getline(lines, line)) {
     std::istringstream w(line); std::string what, shape, kind, how; uint64_t n = 0, value = 0; w >> what >> n; Place p{}; p.index = uint32_t(n);
     if (what == "texture") { w >> shape >> kind >> how; p.what = how == "sample" ? 't' : 'i'; p.binding = p.index + (p.what == 't' ? MXE_TEXTURES : MXE_IMAGES); p.shape = shape; p.kind = kind[0]; }
-    else if (what == "sampler") { p.what = 's'; p.binding = p.index + MXE_SAMPLERS; } else if (what == "fixed") { w >> value; p.what = 'f'; p.binding = p.index + MXE_FIXED_SAMPLERS; p.fixed = value; } else if (what == "fetch") { p.what = 'c'; p.binding = p.index + MXE_TARGETS; } else { if (what == "group") s.group.push_back(p.index); continue; } s.places.push_back(p);
+    else if (what == "sampler") { p.what = 's'; p.binding = p.index + MXE_SAMPLERS; } else if (what == "fixed") { w >> value; p.what = 'f'; p.binding = p.index + MXE_FIXED_SAMPLERS; p.fixed = value; } else if (what == "fetch") { p.what = 'c'; p.binding = p.index + MXE_TARGETS; } else { if (what == "group") s.group.push_back(p.index); if (what == "buffer" && p.index < 31) s.buffers |= 1u << p.index; continue; } s.places.push_back(p);
   }
   return true;
 }
