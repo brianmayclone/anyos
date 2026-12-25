@@ -97,8 +97,15 @@ pub(super) fn gate_of(slot: FileDescriptor) -> Result<Option<FileGate>, FsError>
     }
 }
 
-fn same_name(file: &OpenFile, path: &str) -> bool {
-    matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path.eq_ignore_ascii_case(path)
+/// Whether this path still leads to an open file on exFAT, in any spelling.
+pub(super) fn same_name(file: &OpenFile, path: &str) -> bool {
+    matches!(file.fs_id, 3 | 6) && !file.path_retired && shm::has_name(file, path)
+}
+
+/// Where a file inside a renamed folder is now.
+pub(super) fn below(file: &str, old: &str, new: &str) -> Option<String> {
+    let (folder, rest) = (file.get(..old.len())?, file.get(old.len()..)?);
+    (folder.eq_ignore_ascii_case(old) && rest.starts_with('/')).then(|| alloc::format!("{new}{rest}"))
 }
 
 /// Tell the other descriptions of a file what a writer has changed. A WAL
@@ -142,9 +149,10 @@ pub(super) fn resized(state: &mut VfsState, path: &str, inode: u32, size: u64, t
 }
 
 /// Whether an open file was deleted or replaced. Look at it with the gate held.
+/// Its content can be in memory already, then it is on no file system any more.
 pub(super) fn removed(state: &VfsState, slot: FileDescriptor) -> bool {
     state.open_files.get(slot as usize).and_then(Option::as_ref)
-        .is_some_and(|file| file.path_retired && matches!(file.fs_id, 3 | 6))
+        .is_some_and(|file| file.shm.is_some() || file.path_retired && matches!(file.fs_id, 3 | 6))
 }
 
 fn appends(state: &VfsState, slot: FileDescriptor) -> bool {

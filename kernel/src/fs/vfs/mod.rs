@@ -529,9 +529,7 @@ impl VfsState {
     fn pending_for<'a>(&'a self, path: &'a str) -> impl Iterator<Item = usize> + 'a {
         self.pending_exfat.candidates().filter(move |&idx| {
             self.open_files[idx].as_ref().is_some_and(|file| {
-                matches!(file.fs_id, 3 | 6)
-                    && (file.entry_dirty || !file.append_buffer.is_empty())
-                    && file.path == path
+                (file.entry_dirty || !file.append_buffer.is_empty()) && extent::same_name(file, path)
             })
         })
     }
@@ -557,7 +555,7 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
             let vfs = vfs_lock();
             let state = vfs.as_ref().ok_or(FsError::IoError)?;
             let Some(Some(file)) = state.open_files.get(slot) else { continue };
-            if file.path != path || !matches!(file.fs_id, 3 | 6) {
+            if !extent::same_name(file, path) {
                 continue;
             }
         }
@@ -594,23 +592,17 @@ fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
         if !matches!(file.fs_id, 3 | 6) || file.path_retired {
             continue;
         }
-        if old_path != new_path && file.path == new_path {
+        if !old_path.eq_ignore_ascii_case(new_path) && extent::same_name(file, new_path) {
             file.path_retired = true;
             continue;
         }
-        if file.path == old_path {
+        if extent::same_name(file, old_path) {
             file.path = String::from(new_path);
             file.readahead.reset(file.position);
             continue;
         }
-        if file.path.len() > old_path.len()
-            && file.path.starts_with(old_path)
-            && file.path.as_bytes()[old_path.len()] == b'/'
-        {
-            let suffix = String::from(&file.path[old_path.len()..]);
-            let mut updated = String::from(new_path);
-            updated.push_str(&suffix);
-            file.path = updated;
+        if let Some(moved) = extent::below(&file.path, old_path, new_path) {
+            file.path = moved;
             file.readahead.reset(file.position);
         }
     }
@@ -5304,7 +5296,7 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<Option<FileDescr
     };
     let mut eof = own_size;
     for entry in state.open_files.iter().flatten() {
-        if entry.fs_id == fs_id && entry.path == path {
+        if entry.fs_id == fs_id && extent::same_name(entry, &path) {
             let buffered_end = entry
                 .append_buffer_offset
                 .saturating_add(entry.append_buffer.len() as u64);
@@ -5425,6 +5417,8 @@ pub(crate) fn write_back_at(slot_id: FileDescriptor, offset: u64, buf: &[u8]) ->
     if let Some(file) = tmpfs::get(slot_id) { return file.write(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    #[cfg(feature = "kunit")]
+    extent_test::on_disk();
     // Data in a buffer, also in that of a peer, was written before this and
     // counts for the size of the file.
     let (writer, vfs) = ofd::lock_settled(slot_id)?;
@@ -6247,7 +6241,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
             file_pages::removed(path);
             if let Some(state) = vfs_lock().as_mut() {
                 for file in state.open_files.iter_mut().flatten() {
-                    if matches!(file.fs_id, 3 | 6) && file.path == path {
+                    if extent::same_name(file, path) {
                         file.path_retired = true;
                     }
                 }

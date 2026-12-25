@@ -258,6 +258,9 @@ const PLANNED: u32 = 2;
 const CHANGED: u32 = 3;
 const REMOVE: u32 = 4;
 const REMOVED: u32 = 5;
+const CHECK: u32 = 6;
+const CHECKED: u32 = 7;
+const GONE: u32 = 8;
 
 /// The thread that runs the tests cannot sleep, so look at the clock.
 fn until(limit: u32, done: impl Fn() -> bool) -> bool {
@@ -390,6 +393,51 @@ extern "C" fn late_writer() {
     scheduler::exit_current(0);
 }
 
+/// A writer saw that its file is on the disk. Now the file goes completely.
+pub(super) fn on_disk() {
+    if STEP.compare_exchange(CHECK, CHECKED, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        until(3000, || STEP.load(Ordering::Acquire) == GONE);
+    }
+}
+
+extern "C" fn early_writer() {
+    let fd = JOB.lock().next as FileDescriptor;
+    let result = write_back_at(fd, 0, &[1; 512]);
+    let mut job = JOB.lock();
+    if !matches!(result, Ok(512)) { job.failed = Some(format!("{result:?}")); }
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+/// Remove a file between the first look of a writer and its lock.
+fn write_across_removal() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/across");
+    let fd = open(&path, FileFlags { read: true, write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 1024]).map_err(fail)?;
+    fdatasync(fd).map_err(fail)?;
+    *JOB.lock() = Job { append: false, path: path.clone(), order: Vec::new(), next: fd as usize, busy: 1, failed: None, seed: 0 };
+    STEP.store(CHECK, Ordering::Release);
+    scheduler::spawn_worker(early_writer, 100, "kunit/extent");
+    let waits = until(3000, || STEP.load(Ordering::Acquire) == CHECKED);
+    let result = shm::unlink(&path);
+    STEP.store(GONE, Ordering::Release);
+    let ended = until(3000, || JOB.lock().busy == 0);
+    STEP.store(IDLE, Ordering::Release);
+    let failed = JOB.lock().failed.take();
+    let mut data = [0; 1024];
+    let size = read_at(fd, 0, &mut data);
+    let _ = close(fd);
+    result.map_err(fail)?;
+    if !waits || !ended { return Err(format!("the writer hangs: {waits} {ended}")); }
+    if let Some(e) = failed { return Err(format!("writing: {e}")); }
+    if !matches!(size, Ok(1024)) || data[..512] != [1; 512] || data[512..] != [2; 512] {
+        return Err(String::from("the removed file lacks the data"));
+    }
+    Ok(())
+}
+
 /// The other file got all clusters and still has its own content.
 fn rest_is_whole() -> Result<(), String> {
     crate::fs::blockcache::writeback_flush(DISK);
@@ -429,14 +477,79 @@ fn write_while_removed() -> Result<(), String> {
     Ok(())
 }
 
-/// Use a description after its file was removed and a new one has the name.
 fn write_after_removal() -> Result<(), String> {
+    write_to_nothing(|path| delete(path))
+}
+
+/// A lookup finds a file by every spelling of its name.
+fn write_after_other_spelling() -> Result<(), String> {
+    write_to_nothing(|path| delete(&path.replace("again", "AGAIN")))
+}
+
+fn write_after_replacement() -> Result<(), String> {
+    write_to_nothing(|path| {
+        let other = format!("{MOUNT}/other");
+        close(open(&other, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?)?;
+        rename(&other, &path.replace("again", "AGAIN"))
+    })
+}
+
+/// Only the spelling changes, so the open file is still there.
+fn write_after_new_spelling() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let (old, new) = (format!("{MOUNT}/a.txt"), format!("{MOUNT}/A.txt"));
+    for shared in [false, true] {
+        let fd = open(&old, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+        let result = write_back(fd, &[2; 1024])
+            .and_then(|_| if shared { shm::rename(&old, &new) } else { rename(&old, &new) })
+            .and_then(|_| write_back(fd, &[3; 5000]));
+        let closed = close(fd);
+        let data = content(&new);
+        let _ = delete(&new);
+        result.map_err(fail)?;
+        closed.map_err(fail)?;
+        let data = data.map_err(fail)?;
+        if data.len() != 6024 || data[..1024] != [2; 1024] || data[1024..] != [3; 5000] {
+            return Err(format!("wrong content of {} bytes", data.len()));
+        }
+    }
+    Ok(())
+}
+
+/// An open file follows its new name, also inside a renamed folder.
+fn write_after_rename() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let folder = format!("{MOUNT}/Folder");
+    mkdir(&folder).map_err(fail)?;
+    let fd = open(&format!("{folder}/Name"), FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    let result = (|| {
+        write_back(fd, &[2; 1024])?;
+        rename(&format!("{MOUNT}/FOLDER/NAME"), &format!("{MOUNT}/FOLDER/new"))?;
+        rename(&format!("{MOUNT}/folder"), &format!("{MOUNT}/moved"))?;
+        write_back(fd, &[3; 5000])
+    })().map_err(fail);
+    let path = vfs_lock().as_ref().and_then(|state| state.open_files.get(fd as usize)?.as_ref().map(|file| file.path.clone()));
+    let closed = close(fd).map_err(fail);
+    let data = content(&format!("{MOUNT}/moved/new")).map_err(fail);
+    for name in ["moved/new", "moved", "Folder/Name", "Folder/new", "Folder"] { let _ = delete(&format!("{MOUNT}/{name}")); }
+    result?;
+    closed?;
+    let data = data?;
+    if path.as_deref() != Some(&format!("{MOUNT}/moved/new")) { return Err(format!("the open file is {path:?}")); }
+    if data.len() != 6024 || data[..1024] != [2; 1024] || data[1024..] != [3; 5000] {
+        return Err(format!("wrong content of {} bytes", data.len()));
+    }
+    Ok(())
+}
+
+/// Use a description after its file was removed and a new one has the name.
+fn write_to_nothing(remove: impl Fn(&str) -> Result<(), FsError>) -> Result<(), String> {
     let fail = |e: FsError| format!("{e:?}");
     let path = format!("{MOUNT}/again");
     let fd = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
     write_back(fd, &[2; 1024]).map_err(fail)?;
-    delete(&path).map_err(fail)?;
-    let new = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    remove(&path).map_err(fail)?;
+    let new = open(&path, FileFlags { write: true, create: true, truncate: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
     write_back(new, &[4; 5000]).map_err(fail)?;
     close(new).map_err(fail)?;
     fill(&format!("{MOUNT}/rest")).map_err(fail)?;
@@ -491,6 +604,11 @@ fn overwriting(seed: u64) -> usize {
         #[cfg(target_arch = "x86_64")]
         (write_while_removed as fn() -> Result<(), String>, "gone"),
         (write_after_removal, "again"),
+        (write_after_other_spelling, "again"),
+        (write_after_replacement, "again"),
+        (write_after_rename, "moved"),
+        (write_after_new_spelling, "a.txt"),
+        (write_across_removal, "across"),
     ] {
         look(case().map_err(|e| format!("{name}: {e}")));
         for name in [name, "rest"] { let _ = delete(&format!("{MOUNT}/{name}")); }
