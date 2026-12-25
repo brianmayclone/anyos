@@ -51,7 +51,7 @@ jobs:
           test -z "$(ls -A /tmp/small)"
       - name: Use it like a screen reader
         run: |
-          sudo apt-get update -q && sudo apt-get install -qy xvfb at-spi2-core python3-gi gir1.2-atspi-2.0
+          sudo apt-get update -q && sudo apt-get install -qy xvfb at-spi2-core python3-gi gir1.2-atspi-2.0 libxkbcommon-x11-0
           /usr/bin/python3 tests/reader.py target/$T/release/anyos-prep
       - run: |
           mkdir out && python3 licenses.py > LICENSES.txt

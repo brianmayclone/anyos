@@ -6,7 +6,8 @@ macOS and Linux. It downloads the installer of anyOS, adds these drivers and
 writes the result to a USB stick or into an ISO file.
 
 The source is in [`tools/preptool`](../tools/preptool). It is one program
-without an installation and without further packages.
+without an installation and without further packages. On Linux with X11 it uses
+`libxkbcommon-x11`, which common desktops already have.
 
 Download: [releases that start with `preptool-`](https://github.com/brianmayclone/anyos/releases?q=preptool)
 
