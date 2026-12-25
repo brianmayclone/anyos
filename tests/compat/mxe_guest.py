@@ -111,7 +111,7 @@ def main():
                    ("mac foundation | grep -i -e checks -e fail", "foundation: 678 checks, 0 failures"),
                    ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
-                   ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
+                   ("mac appkit | grep -i -e checks -e fail", "93 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
@@ -135,7 +135,7 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 114 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 116 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]

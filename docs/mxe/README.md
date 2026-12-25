@@ -34,7 +34,7 @@ tracked in issue #2224.
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
+| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, TextMate, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
 | `sandbox_init_with_parameters` | enforced for browsers built like Firefox: the kernel closes the network, other processes and all writing, and only the program, its extensions, libraries and fonts can be read. The names and attributes of files stay visible, as on macOS. Rules of other programs are not understood and **not applied** |
