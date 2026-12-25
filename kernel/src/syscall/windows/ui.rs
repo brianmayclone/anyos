@@ -512,6 +512,9 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
             })) == Some(true)) => CUSTOM_CHILD,
+        // Frameworks also put the pages of a tab control inside of it.
+        _ if parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
+            && request(surface, parent, CONTROL_KIND, &[], "") == Some(TAB_CONTROL) => CUSTOM_CHILD,
         _ => return None,
     };
     if class == TOOLTIP {

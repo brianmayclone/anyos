@@ -29,9 +29,11 @@ struct Tool {
 // A Windows tab control includes the document area. anyUI's TabBar
 // draws just the single row of labels, leaving the page to the client.
 const TAB_ROW_HEIGHT: u32 = 28;
+const COMBO_HEIGHT: u32 = 26;
 struct Child {
     tab_height: u32,
-    z_order: u64,
+    page: Option<ui::View>, // holds the windows inside a tab control
+    z_order: i64, // highest first. A new child starts below the others.
     kind: u32,
     parent: u32,
     bands: Vec<Band>,
@@ -513,6 +515,29 @@ impl Controls {
         affected
     }
 
+    // The tab strip of the desktop is one row high. Windows inside the tab
+    // control get an area of its full size, behind the strip and all siblings.
+    fn tab_page(&mut self, win: &ui::Window, hwnd: u32) -> Option<ui::View> {
+        let idx = self.children.iter().position(|c| c.hwnd == hwnd)?;
+        let Child { page, parent, ctrl, tab_height, visible, .. } = &self.children[idx];
+        if let Some(page) = page { return Some(*page); }
+        let page = ui::View::new();
+        let (x, y) = ctrl.get_position();
+        page.set_position(x, y);
+        page.set_size(ctrl.get_size().0, *tab_height);
+        page.set_visible(*visible);
+        let parent = *parent;
+        match self.children.iter().find(|c| c.hwnd == parent) {
+            Some(up) => up.page.unwrap_or(ui::View::from_id(up.ctrl.id())).add(&page),
+            None => win.add(&page),
+        }
+        for sibling in self.children.iter().filter(|c| c.parent == parent) {
+            sibling.ctrl.bring_to_front();
+        }
+        self.children[idx].page = Some(page);
+        Some(page)
+    }
+
     // Custom child windows have explicit positions. Only publish their
     // root-relative rectangles after anyUI has applied the move. A moved
     // parent changes every nested client origin, even without WM_SIZE.
@@ -721,6 +746,8 @@ impl Controls {
                 None
             } else if target == self.parent {
                 None
+            } else if self.children.iter().any(|ch| ch.hwnd == target && ch.kind == TAB_CONTROL) {
+                Some(self.tab_page(win, target)?)
             } else {
                 let parent = self
                     .children
@@ -886,7 +913,7 @@ impl Controls {
             } else {
                 ctrl.set_position(pos(c), pos(d));
                 let height = match kind {
-                    COMBO => 26,
+                    COMBO => COMBO_HEIGHT,
                     TAB_CONTROL => size(f).min(TAB_ROW_HEIGHT),
                     _ => size(f),
                 };
@@ -919,7 +946,7 @@ impl Controls {
                 ctrl.set_enabled(false);
             }
             self.labels_changed = true;
-            let z_order = self.children.iter().map(|ch| ch.z_order).max().unwrap_or(0) + 1;
+            let z_order = self.children.iter().map(|ch| ch.z_order).min().unwrap_or(0) - 1;
             self.children.push(Child {
                 z_order,
                 button_type,
@@ -941,6 +968,7 @@ impl Controls {
                 items: Vec::new(),
                 list_focus,
                 tab_height: size(f),
+                page: None,
                 hwnd,
                 id: b,
                 ctrl,
@@ -1471,12 +1499,16 @@ impl Controls {
                 if e & 0xc0 != 0 {
                     child.visible = e & 0x40 != 0;
                     ctrl.set_visible(child.visible);
+                    if let Some(page) = &child.page { page.set_visible(child.visible); }
                     surface.publish_visibility(target, Some(child.visible));
                 }
                 if e & 1 == 0 {
                     if child.kind == TAB_CONTROL {
                         child.tab_height = size(d);
                         ctrl.set_size(size(c), child.tab_height.min(TAB_ROW_HEIGHT));
+                    } else if child.kind == COMBO {
+                        // The height of a combo box includes its open list.
+                        ctrl.set_size(size(c), COMBO_HEIGHT);
                     } else {
                         ctrl.set_size(size(c), size(d));
                         child.reflow();
@@ -1491,7 +1523,12 @@ impl Controls {
                         links.render(ctrl, target, surface);
                     }
                 }
-                if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
+                if let Some(page) = &child.page {
+                    let (x, y) = ctrl.get_position();
+                    page.set_position(x, y);
+                    page.set_size(ctrl.get_size().0, child.tab_height);
+                    self.publish_geometry(surface, target);
+                } else if child.kind == REBAR && e & 1 == 0 && !child.bands.is_empty() {
                     self.layout_bands(idx, surface);
                 } else if matches!(child.kind, CUSTOM_CHILD | REBAR) && e & 3 != 3 {
                     self.publish_geometry(surface, target);
@@ -1500,11 +1537,13 @@ impl Controls {
             SHOW => {
                 if a != 0 && child.kind == LIST_VIEW { Self::refresh_list(child); }
                 ctrl.set_visible(a != 0);
+                if let Some(page) = &child.page { page.set_visible(a != 0); }
                 surface.publish_visibility(target, Some(a != 0));
                 return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
             }
             DESTROY => {
                 ctrl.remove();
+                if let Some(page) = &child.page { page.remove(); }
                 let base = self.control_base;
                 let removed = self.subtree(target);
                 let gone = |h: u32| removed.get(h.wrapping_sub(base) as usize) == Some(&true);

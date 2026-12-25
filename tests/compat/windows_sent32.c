@@ -217,12 +217,13 @@ static int __stdcall callback(U dialog, U msg, U w, U l) {
         MapWindowPoints(1, label, rect, 2);
         if (rect[0] != -1 || rect[1] != 2 || rect[2] != 19 || rect[3] != 53)
             ExitProcess(13);
-        if (!label || GetWindow(dialog, 5) != bar || GetWindow(bar, 2) != label ||
-            GetWindow(label, 3) != bar || GetWindow(label, 2) || GetWindow(bar, 3) ||
-            GetWindow(label, 0) != bar || GetWindow(bar, 1) != label ||
-            GetWindow(dialog, 0) != dialog || GetWindow(dialog, 2) || GetWindow(label, 5))
+        // The first control of the template comes first.
+        if (!label || GetWindow(dialog, 5) != label || GetWindow(label, 2) != bar ||
+            GetWindow(bar, 3) != label || GetWindow(bar, 2) || GetWindow(label, 3) ||
+            GetWindow(bar, 0) != label || GetWindow(label, 1) != bar ||
+            GetWindow(dialog, 0) != dialog || GetWindow(dialog, 2) || GetWindow(bar, 5))
             ExitProcess(10);
-        if (GetTopWindow(0) != dialog || GetTopWindow(dialog) != bar || GetTopWindow(bar) ||
+        if (GetTopWindow(0) != dialog || GetTopWindow(dialog) != label || GetTopWindow(label) ||
             GetTopWindow(0xdeadbeef))
             ExitProcess(8);
         if (GetCurrentThreadId() != owner || !bar)
