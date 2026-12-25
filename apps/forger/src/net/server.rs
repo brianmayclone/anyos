@@ -392,6 +392,20 @@ impl Server {
                     sim.angling.cast(guest.id, guest.pos, normalize(look));
                 }
             }
+            ToServer::Work(c, deed) => {
+                use crate::lab::Deed;
+                let has = !matches!(deed, Deed::Add(id) if guest.inventory.count(id) == 0);
+                if let Some(given) = (near(c) && has).then(|| sim.labs.work(&sim.world, c, deed)).flatten() {
+                    if let Deed::Add(id) = deed {
+                        guest.inventory.spend(id);
+                    }
+                    for (id, count) in given {
+                        (0..count).for_each(|_| {
+                            guest.inventory.add_block(id);
+                        });
+                    }
+                }
+            }
             ToServer::Draw => {
                 if guest.hand == block::BOW && guest.inventory.count(block::BOW) > 0 && guest.inventory.count(block::ARROW) > 0 && guest.ride.is_none() {
                     sim.archery.draw(guest.id);
@@ -655,6 +669,9 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     let draws = sim.archery.draws.iter().filter(|d| d.0 != guest.id).take(32).map(|d| (d.0, (sim.archery.pull(d.0) * 255.0) as u8)).collect();
     out.extend(ToGuest::Arrows { arrows, draws }.encode());
     let by = |c: &Cell| near(crate::sim::middle(*c), 90.0);
+    let vessels = sim.labs.vessels.iter().filter(|(c, _)| by(c)).take(64).map(|(c, v)| (*c, v.clone())).collect();
+    let acid = sim.uses.acid.iter().map(|a| a.0).filter(|c| by(c)).take(64).collect();
+    out.extend(ToGuest::Labs { vessels, acid }.encode());
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),
         spits: sim.hearths.spits.iter().filter(|(c, _)| by(c)).take(64).map(|(c, (id, done))| (*c, *id, (done.min(1.0) * 255.0) as u8)).collect(),

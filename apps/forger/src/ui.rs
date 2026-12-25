@@ -4,7 +4,10 @@ use alloc::format;
 use crate::block;
 use crate::paint::{Painter, ACCENT};
 use crate::icons::{self, Icons};
-use crate::inventory::{Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
+use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
+
+#[path = "ui/bench.rs"]
+pub mod bench;
 
 pub fn draw_hud(
     canvas: &libanyui_client::Canvas,
@@ -20,7 +23,7 @@ pub fn draw_hud(
     fps: Option<u32>,
     icons: &Icons,
     bench: bool,
-    crafting: bool,
+    page: u8,
     goal: Option<&crate::goals::Goal>,
 ) {
     let cx = canvas_w as i32 / 2;
@@ -41,7 +44,7 @@ pub fn draw_hud(
     }
     draw_hotbar(canvas, canvas_w, canvas_h, inventory, icons);
     if backpack {
-        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons, bench, crafting);
+        draw_backpack(canvas, canvas_w, canvas_h, inventory, icons, bench, page);
     } else {
         if let Some(goal) = goal {
             draw_goal(canvas, canvas_w as i32, goal);
@@ -99,7 +102,7 @@ fn bar(c: &libanyui_client::Canvas, x: i32, y: i32, name: &str, part: f32, color
 
 const COLUMNS: i32 = 11;
 const CELL_W: i32 = 64;
-const CELL_H: i32 = 66;
+const CELL_H: i32 = 62;
 const BAG_W: i32 = COLUMNS * CELL_W + 32;
 const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
 /// First row of either page, below the tabs.
@@ -107,7 +110,7 @@ const PAGE_Y: i32 = 78;
 const RECIPE_COLUMNS: i32 = 4;
 const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
 const RECIPE_H: i32 = 41;
-const RECIPE_ROWS: i32 = (RECIPES.len() as i32 + RECIPE_COLUMNS - 1) / RECIPE_COLUMNS;
+const RECIPE_ROWS: i32 = 10;
 const PAGE_H: i32 = if ROWS * CELL_H > RECIPE_ROWS * RECIPE_H { ROWS * CELL_H } else { RECIPE_ROWS * RECIPE_H };
 const BAG_H: i32 = PAGE_Y + PAGE_H + 12;
 const TAB_W: i32 = 124;
@@ -124,14 +127,14 @@ fn hit(x: i32, y: i32, cw: i32, ch: i32, columns: i32, count: usize) -> Option<u
     (inside && i < count).then_some(i)
 }
 
-pub fn inventory_click(inventory: &mut Inventory, crafting: &mut bool, bench: bool, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
+pub fn inventory_click(inventory: &mut Inventory, page: &mut u8, bench: bool, w: u32, h: u32, x: i32, y: i32) -> Option<usize> {
     let (ox, oy) = bag_origin(w, h);
     let (x, y) = (x - ox - 18, y - oy);
-    if (12..12 + TAB_H).contains(&y) && (0..TAB_W * 2).contains(&x) {
-        *crafting = x >= TAB_W;
+    if (12..12 + TAB_H).contains(&y) && (0..TAB_W * 3).contains(&x) {
+        *page = (x / TAB_W) as u8;
         return None;
     }
-    if !*crafting {
+    if *page == 0 {
         if let Some(i) = hit(x, y - PAGE_Y, CELL_W, CELL_H, COLUMNS, MATERIALS.len()) {
             if MATERIALS[i] != block::PICKAXE {
                 inventory.bind(MATERIALS[i]);
@@ -140,18 +143,19 @@ pub fn inventory_click(inventory: &mut Inventory, crafting: &mut bool, bench: bo
         return None;
     }
     let recipe = hit(x, y - PAGE_Y, RECIPE_W, RECIPE_H, RECIPE_COLUMNS, RECIPES.len())?;
+    let recipe = on_page(*page == 2).nth(recipe)?;
     inventory.craft(recipe, bench).then_some(recipe)
 }
 
-fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool, crafting: bool) {
+fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Inventory, icons: &Icons, bench: bool, page: u8) {
     let (ox, oy) = bag_origin(w, h);
     let p = Painter::new(c);
     p.panel(ox, oy, BAG_W, BAG_H, 14, 0xE8242B32, 0xF0171C21);
     p.frame(ox, oy, BAG_W, BAG_H, 14, 1.0, 0x30FFFFFF);
-    p.fill(ox + 18, oy + 12, TAB_W * 2, TAB_H, 8, 0x40000000);
-    for (i, name) in [t("Supplies"), t("Crafting")].into_iter().enumerate() {
+    p.fill(ox + 18, oy + 12, TAB_W * 3, TAB_H, 8, 0x40000000);
+    for (i, name) in [t("Supplies"), t("Crafting"), t("Technology")].into_iter().enumerate() {
         let x = ox + 18 + i as i32 * TAB_W;
-        let chosen = crafting == (i == 1);
+        let chosen = page as usize == i;
         if chosen {
             p.fill(x + 2, oy + 14, TAB_W - 4, TAB_H - 4, 6, 0x40FFFFFF);
         }
@@ -162,14 +166,14 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     let cw = libanyui_client::measure_text(close, 1, 12).0 as i32;
     c.draw_text(ox + BAG_W - 18 - cw, oy + 19, 0xFFA8B0B8, 1, 12, close);
     let slot = tf("1–9   Choose a slot     Click   Put material on slot {}", &[&format!("{}", inventory.selected_slot() + 1)]);
-    let note = match (crafting, bench) {
+    let note = match (page > 0, bench) {
         (false, _) => slot.as_str(),
         (_, true) => t("At the workbench"),
         _ => t("The quiet ones need a workbench close by"),
     };
     c.draw_text(ox + 18, oy + 52, 0xFFA8B0B8, 1, 12, note);
-    if crafting {
-        draw_recipes(c, &p, (ox + 18, oy + PAGE_Y), inventory, icons, bench);
+    if page > 0 {
+        draw_recipes(c, &p, (ox + 18, oy + PAGE_Y), inventory, icons, bench, page == 2);
         return;
     }
     for (i, &id) in MATERIALS.iter().enumerate() {
@@ -190,8 +194,8 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
     }
 }
 
-fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, (ox, oy): (i32, i32), inventory: &Inventory, icons: &Icons, bench: bool) {
-    for (i, r) in RECIPES.iter().enumerate() {
+fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, (ox, oy): (i32, i32), inventory: &Inventory, icons: &Icons, bench: bool, technology: bool) {
+    for (i, r) in on_page(technology).map(|i| &RECIPES[i]).enumerate() {
         let x = ox + i as i32 % RECIPE_COLUMNS * RECIPE_W;
         let y = oy + i as i32 / RECIPE_COLUMNS * RECIPE_H;
         let ready = inventory.can_craft(r, bench);

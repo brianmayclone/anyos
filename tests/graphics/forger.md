@@ -331,3 +331,13 @@ against or with the wind and in rain, that a deer flees and a boar strikes back,
 arc of an arrow by how far the bow was drawn, that it burns after a flame, sticks and
 is found again, and that it stays in an animal that falls. `forger_net.rs` checks that
 a guest shoots only with bow and arrow and sees the arrow where the host has it.
+
+## Laboratory
+
+`--showcase --lab` shows three flasks in a wooden room, opens the page of the middle
+one after 12 seconds and pours acid into lye, and after 24 seconds uses acid on a gold
+ore and fertilizer on grass outside.
+
+`forger_lab.rs` checks every reaction, its heat, what boils over and what does not,
+that nothing comes from nothing, and what acid and fertilizer do. `forger_net.rs`
+checks that a guest works at the bench of the host with own supplies only.

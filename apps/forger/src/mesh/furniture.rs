@@ -111,6 +111,7 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
         CHAIR => chair(&mut p),
         SHELF => shelf(&mut p),
         CAMPFIRE => campfire(&mut p, block::logs(id).unwrap_or(Logs::Fresh)),
+        LAB => laboratory(&mut p),
         GENERATOR => generator(&mut p, block::fuel(id).unwrap_or(0) > 0),
         FENCE => {
             let joined = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].map(|s| {
@@ -362,6 +363,97 @@ fn campfire(p: &mut Piece, logs: Logs) {
         }
     }
     p.part([0.0, 0.72, 0.488], [1.0, 0.745, 0.512], textures::METAL);
+}
+
+/// A table with a burner under a tripod, tubes in a rack and bottles. The
+/// flask itself is drawn new for every picture.
+fn laboratory(p: &mut Piece) {
+    p.part([0.02, 0.86, 0.06], [0.98, 0.94, 0.94], WOOD_PLANKS);
+    for (x, z) in [(0.05, 0.1), (0.85, 0.1), (0.05, 0.8), (0.85, 0.8)] {
+        p.part([x, 0.0, z], [x + 0.1, 0.86, z + 0.1], WOOD_LOG);
+    }
+    p.part([0.08, 0.3, 0.14], [0.92, 0.35, 0.86], WOOD_PLANKS);
+    // A drawer and its knob.
+    p.part([0.2, 0.7, 0.88], [0.8, 0.86, 0.92], WOOD_PLANKS);
+    p.part([0.47, 0.76, 0.92], [0.53, 0.8, 0.945], textures::METAL);
+    // The burner and a tripod with a grid.
+    p.part([0.33, 0.94, 0.43], [0.47, 0.96, 0.57], textures::DARK);
+    p.part([0.38, 0.96, 0.48], [0.42, 1.03, 0.52], textures::METAL);
+    let base = p.cell.map(|k| k as f32);
+    for k in 0..3 {
+        let (s, c) = sin_cos(k as f32 * 2.094 + 0.4);
+        beam(p.out, add(base, [0.4 + s * 0.19, 0.94, 0.5 + c * 0.19]), add(base, [0.4 + s * 0.12, 1.165, 0.5 + c * 0.12]), 0.009, 0.018, textures::METAL);
+    }
+    for i in 0..5 {
+        let at = 0.28 + i as f32 * 0.055;
+        p.part([at, 1.16, 0.38], [at + 0.01, 1.168, 0.62], textures::METAL);
+        p.part([0.28, 1.16, at + 0.1], [0.52, 1.168, at + 0.11], textures::METAL);
+    }
+    // Tubes in a rack, some with a rest in them.
+    for y in [0.95, 1.06] {
+        p.part([0.62, y, 0.2], [0.92, y + 0.02, 0.3], WOOD_PLANKS);
+    }
+    for x in [0.62, 0.9] {
+        p.part([x, 0.94, 0.22], [x + 0.02, 1.08, 0.28], WOOD_PLANKS);
+    }
+    for (i, tile) in [textures::RED, textures::SHIRT + 4, textures::TROUSERS, textures::SHIRT + 1, textures::SHIRT + 2].into_iter().enumerate() {
+        let x = 0.655 + i as f32 * 0.05;
+        p.part([x, 0.965, 0.236], [x + 0.026, 1.04, 0.262], tile);
+        p.part([x + 0.022, 1.04, 0.236], [x + 0.026, 1.15, 0.24], SNOW);
+        p.part([x, 1.04, 0.258], [x + 0.004, 1.15, 0.262], SNOW);
+    }
+    // Two bottles with corks, and an open book.
+    for (x, z, tall, tile) in [(0.7, 0.42, 0.2, textures::SHIRT + 1), (0.84, 0.46, 0.15, textures::HAIR)] {
+        p.part([x, 0.94, z], [x + 0.09, 0.94 + tall, z + 0.09], tile);
+        p.part([x + 0.03, 0.94 + tall, z + 0.03], [x + 0.06, 0.99 + tall, z + 0.06], tile);
+        p.part([x + 0.034, 0.99 + tall, z + 0.034], [x + 0.056, 1.02 + tall, z + 0.056], WOOD_PLANKS);
+        p.part([x - 0.002, 0.98, z + 0.015], [x + 0.092, 1.04, z + 0.075], textures::WOOL);
+    }
+    p.part([0.6, 0.94, 0.66], [0.94, 0.95, 0.88], textures::HAIR);
+    p.part([0.61, 0.95, 0.67], [0.765, 0.968, 0.87], textures::WOOL);
+    p.part([0.775, 0.95, 0.67], [0.93, 0.968, 0.87], textures::WOOL);
+}
+
+/// Bottles, bars and little heaps of what a laboratory makes.
+fn ware(out: &mut Vec<f32>, id: u8) {
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    match id {
+        ACID | LYE => {
+            let tile = if id == ACID { textures::RED } else { textures::SHIRT + 2 };
+            for (half, low, high, tile) in [(0.27, 0.0, 0.5, tile), (0.2, 0.5, 0.58, tile), (0.09, 0.58, 0.76, textures::WOOL), (0.12, 0.76, 0.8, textures::WOOL), (0.075, 0.8, 0.9, WOOD_PLANKS)] {
+                let thin = half * 0.7;
+                p.part([0.5 - half, low, 0.5 - thin], [0.5 + half, high, 0.5 + thin], tile);
+                p.part([0.5 - thin, low, 0.5 - half], [0.5 + thin, high, 0.5 + half], tile);
+            }
+            p.part([0.31, 0.14, 0.76], [0.69, 0.36, 0.785], textures::WOOL);
+        }
+        IRON | GOLD => {
+            let tile = if id == GOLD { textures::SHIRT + 2 } else { textures::METAL };
+            for (x, y, z) in [(0.06, 0.0, 0.2), (0.06, 0.0, 0.54), (0.06, 0.2, 0.37)] {
+                p.shape([x, y, z], [x + 0.88, y + 0.1, z + 0.3], tile, -0.6, 0.95);
+                p.shape([x + 0.05, y + 0.1, z + 0.04], [x + 0.83, y + 0.19, z + 0.26], tile, -0.6, 0.95);
+            }
+        }
+        SOAP => {
+            p.part([0.12, 0.0, 0.26], [0.88, 0.28, 0.74], textures::WOOL);
+            p.part([0.17, 0.28, 0.31], [0.83, 0.33, 0.69], textures::WOOL);
+            p.part([0.3, 0.33, 0.42], [0.7, 0.34, 0.58], textures::SKIN);
+        }
+        _ => {
+            // A heap in a wooden bowl.
+            let tile = match id {
+                SULFUR => textures::SHIRT + 2,
+                ASH => STONE,
+                FERTILIZER => DIRT,
+                _ => SNOW,
+            };
+            for (half, low, high, tile) in [(0.24, 0.0, 0.08, WOOD_PLANKS), (0.36, 0.08, 0.16, WOOD_PLANKS), (0.43, 0.16, 0.24, WOOD_PLANKS), (0.37, 0.24, 0.32, tile), (0.27, 0.32, 0.41, tile), (0.15, 0.41, 0.49, tile)] {
+                let thin = half * 0.72;
+                p.part([0.5 - half, low, 0.5 - thin], [0.5 + half, high, 0.5 + thin], tile);
+                p.part([0.5 - thin, low, 0.5 - half], [0.5 + thin, high, 0.5 + half], tile);
+            }
+        }
+    }
 }
 
 /// Coal and embers creep over a block that burns, patch by patch.
@@ -621,6 +713,7 @@ pub fn shown(id: u8) -> Vec<f32> {
             beam(&mut out, [0.3, 0.2, 0.5], [0.74, 0.3, 0.5], 0.12, 0.2, COBBLESTONE);
         }
         FISH | GRILLED => fish(&mut out, id),
+        ASH..=SOAP => ware(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
             fence(&mut p, [true, false, false, false]);

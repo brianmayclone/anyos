@@ -10,6 +10,8 @@ pub mod farm;
 pub mod blaze;
 #[path = "demo/fishing.rs"]
 pub mod fishing;
+#[path = "demo/chemistry.rs"]
+pub mod chemistry;
 #[path = "demo/hunt.rs"]
 pub mod hunt;
 #[path = "demo/line.rs"]
@@ -52,6 +54,8 @@ enum Scene {
     Angler,
     /// Somebody with a bow behind a deer.
     Hunter,
+    /// Work at a laboratory.
+    Chemist,
 }
 
 /// Where to stand and what to look at.
@@ -202,7 +206,10 @@ impl Demo {
         s.current_world_name = summary.name;
         crate::save_if_needed(s);
         let (before, trains) = (Self::sums(s), Self::vehicles(s));
+        let flasks = s.sim.labs.vessels.clone();
         crate::menu::open_world(s, &summary.id);
+        let kept = flasks.iter().all(|(at, v)| s.sim.labs.vessels.get(at).is_some_and(|n| n.burner == v.burner && (n.full() - v.full()).abs() < 0.01 && (n.heat - v.heat).abs() < 0.1));
+        anyos_std::println!("[forger/reload] flasks same={} {}", kept && flasks.len() == s.sim.labs.vessels.len(), flasks.len());
         let after = Self::sums(s);
         anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
@@ -261,6 +268,7 @@ impl Demo {
             Scene::Year => return self.show_year(s, second),
             Scene::Angler if second < 2 || self.by_hand => return,
             Scene::Angler => return fishing::angle(s),
+            Scene::Chemist => return chemistry::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),
             Scene::Reload => return,

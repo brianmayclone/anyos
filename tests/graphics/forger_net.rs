@@ -2,6 +2,8 @@
 //! cheating guests.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/lab.rs"]
+mod lab;
 #[path = "../../apps/forger/src/archery.rs"]
 mod archery;
 #[path = "../../apps/forger/src/angling.rs"]
@@ -287,6 +289,10 @@ fn a_hostile_server_cannot_harm_a_guest() {
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
         ToGuest::Supplies([3; block::KINDS]).encode(),
         ToGuest::Flames { fire: vec![([1, 70, -3], 200)], spits: vec![([4, 70, -3], block::FISH, 90)] }.encode(),
+        ToGuest::Labs {
+            vessels: vec![([1, 80, 2], lab::Vessel { stuff: [(lab::Stuff::Acid, 2.0), (lab::Stuff::Water, 5.0)].into(), heat: 60.0, burner: 1, fizz: 0.5 })],
+            acid: vec![[2, 80, 2]],
+        }.encode(),
         ToGuest::Arrows {
             arrows: vec![archery::Arrow::shown(3, [1.0, 90.0, 2.0], [0.0, 1.0, -20.0], archery::Held::Beast(4, [0.1, 0.5, 0.2]), true)],
             draws: vec![(2, 200)],
@@ -659,4 +665,32 @@ fn a_guest_shoots_only_with_bow_and_arrow() {
     // The guest sees it where it is.
     let (host, guest) = (g.sim.archery.arrows[0], g.guests[at].sim.archery.arrows[0]);
     assert!(matches!(host.held, archery::Held::Block(_)) && host.held == guest.held, "{:?} {:?}", host, guest);
+}
+
+#[test]
+fn a_guest_works_at_the_laboratory_of_the_host() {
+    use lab::{Deed, Stuff};
+    let mut g = game(true);
+    let at = g.join("Ada");
+    let [x, y, z] = math::cell(g.guests[at].pos);
+    let bench = [x + 1, y, z - 1];
+    g.sim.world.set_block(bench[0], bench[1], bench[2], block::LAB);
+    g.run(20);
+    let send = |g: &mut Game, deed| {
+        g.guests[at].client.send(ToServer::Work(bench, deed));
+        g.run(6);
+    };
+    // Nothing comes from empty hands.
+    send(&mut g, Deed::Add(block::ACID));
+    assert!(g.sim.labs.vessels.is_empty());
+    for id in [block::ACID, block::LYE] {
+        g.server.guests[at].inventory.add_block(id);
+        send(&mut g, Deed::Add(id));
+        assert_eq!(g.server.guests[at].inventory.count(id), 0);
+    }
+    g.run(60 * 10);
+    let seen = &g.guests[at].sim.labs.vessels[&bench];
+    assert!(seen.amount(Stuff::Salt) > 0.9 && seen.heat > 25.0, "{:?}", seen);
+    send(&mut g, Deed::Take);
+    assert_eq!(g.server.guests[at].inventory.count(block::SALT), 1);
 }

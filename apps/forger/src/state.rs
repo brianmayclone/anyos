@@ -80,8 +80,10 @@ pub struct GameState {
     pub fps_last_ms: u32,
     /// The bed to wake up in.
     pub home: Option<[i32; 3]>,
-    /// The backpack shows the recipes.
-    pub crafting: bool,
+    /// Page of the backpack: supplies, crafting or technology.
+    pub page: u8,
+    /// The laboratory somebody works at, instead of the backpack.
+    pub lab: Option<[i32; 3]>,
     /// The own vehicle is seen from outside.
     pub outside: bool,
     pub fps_display: u32,
@@ -160,6 +162,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         c.farm = old.farm;
     }
     s.sim.life.village.done = snapshot.favours;
+    s.sim.labs.vessels = snapshot.labs;
     s.goals = snapshot.goals;
     show_land(s);
 
@@ -207,6 +210,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.vitals = vitals;
     s.clock = crate::survival::Clock::default();
     s.backpack = false;
+    s.lab = None;
     s.orders = false;
     s.chat = None;
     s.talk.clear();
@@ -267,6 +271,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         weather: Some(crate::save::WeatherSnapshot::of(&s.sim.weather)),
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
+        labs: s.sim.labs.vessels.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),
         helper: helper.map(|c| crate::save::HelperSnapshot { pos: c.pos, order: c.order, load: c.load }),
     })

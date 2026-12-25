@@ -7,6 +7,7 @@ use anyos_std::env;
 use anyos_std::json::Value;
 
 use crate::block;
+use crate::lab::{Stuff, Vessel};
 use crate::weather::Kind;
 use crate::life::village::Address;
 use crate::life::farm::{Farm, Tie};
@@ -56,6 +57,8 @@ pub struct WorldSnapshot {
     pub animals: Vec<Animal>,
     /// Favours done for people of the villages.
     pub favours: BTreeMap<Address, u16>,
+    /// Flasks and what is in them.
+    pub labs: BTreeMap<[i32; 3], Vessel>,
     pub goals: crate::goals::Goals,
     pub weather: Option<WeatherSnapshot>,
 }
@@ -104,6 +107,35 @@ fn animal(v: &Value) -> Option<Animal> {
     let led = v["led"].as_bool().unwrap_or(false).then_some(Tie::Hand(crate::net::server::HOST));
     let farm = Farm { kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
     Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, species.health()), farm })
+}
+
+fn flask(v: &Value) -> Option<([i32; 3], Vessel)> {
+    let mut vessel = Vessel { heat: v["heat"].as_f64()?.clamp(0.0, 1000.0) as f32, burner: v["burner"].as_u64().unwrap_or(0).min(2) as u8, ..Vessel::default() };
+    for item in v["stuff"].as_array().into_iter().flatten() {
+        let kind = item["kind"].as_u64().and_then(|n| Stuff::from_u8(n.min(255) as u8));
+        if let Some(kind) = kind {
+            vessel.stuff.insert(kind, item["amount"].as_f64().unwrap_or(0.0).clamp(0.0, 20.0) as f32);
+        }
+    }
+    Some((["x", "y", "z"].map(|k| v[k].as_i64().unwrap_or(0) as i32), vessel))
+}
+
+fn set_flask(at: [i32; 3], v: &Vessel) -> Value {
+    let mut item = Value::new_object();
+    for (k, n) in ["x", "y", "z"].into_iter().zip(at) {
+        item.set(k, (n as i64).into());
+    }
+    item.set("heat", (v.heat as f64).into());
+    item.set("burner", (v.burner as i64).into());
+    let mut stuff = Value::new_array();
+    for (kind, amount) in &v.stuff {
+        let mut part = Value::new_object();
+        part.set("kind", (*kind as u8 as i64).into());
+        part.set("amount", (*amount as f64).into());
+        stuff.push(part);
+    }
+    item.set("stuff", stuff);
+    item
 }
 
 fn set_animal(a: &Animal) -> Value {
@@ -257,6 +289,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         weather: None,
         helper: None,
         animals: Vec::new(),
+        labs: BTreeMap::new(),
     }
 }
 
@@ -390,6 +423,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     Some(WorldSnapshot {
         guests,
         helper,
+        labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
         animals: root["animals"].as_array().into_iter().flatten().filter_map(animal).take(256).collect(),
         goals: crate::goals::Goals {
             done: root["goals"]["done"].as_u64().unwrap_or(0) as u16,
@@ -503,6 +537,9 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     let mut animals = Value::new_array();
     snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));
     root.set("animals", animals);
+    let mut labs = Value::new_array();
+    snapshot.labs.iter().for_each(|(at, v)| labs.push(set_flask(*at, v)));
+    root.set("labs", labs);
 
     let mut favours = Value::new_array();
     for (&([x, y, z], house), &count) in &snapshot.favours {

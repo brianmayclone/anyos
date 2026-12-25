@@ -20,6 +20,7 @@ mod hearth;
 mod goals;
 mod icons;
 mod inventory;
+mod lab;
 mod land;
 mod angling;
 mod life;
@@ -278,7 +279,8 @@ fn main() {
             fps_log,
             fps_frame_count: 0,
             home: None,
-            crafting: false,
+            page: 0,
+            lab: None,
             outside: false,
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
@@ -342,12 +344,15 @@ fn main() {
             if let Some(arg) = opts.split_whitespace().find(|arg| matches!(*arg, "--hunt" | "--tracks")) {
                 s.demo = Some(demo::hunt::hunt(s, arg == "--tracks"));
             }
+            if opts.split_whitespace().any(|arg| arg == "--lab") {
+                s.demo = Some(demo::chemistry::lab(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--fishing") {
                 s.demo = Some(demo::fishing::fishing(s, opts.split_whitespace().any(|arg| arg == "--dive")));
             }
             if opts.split_whitespace().any(|arg| arg == "--backpack" || arg == "--crafting") {
                 s.backpack = true;
-                s.crafting = opts.split_whitespace().any(|arg| arg == "--crafting");
+                s.page = opts.split_whitespace().any(|arg| arg == "--crafting") as u8;
             }
             if opts.split_whitespace().any(|arg| arg == "--fresh") {
                 // As a new player finds a world made on the start page.
@@ -458,6 +463,7 @@ fn main() {
             if !s.inventory_key_down {
                 s.inventory_key_down = true;
                 s.backpack = !s.backpack;
+                s.lab = None;
                 if s.backpack {
                     release_mouse(s);
                 } else {
@@ -547,8 +553,14 @@ fn main() {
         }
         if s.backpack {
             if button == 1 {
+                if s.lab.is_some() {
+                    if let Some(deed) = ui::bench::click(s.canvas_w, s.canvas_h, x, y) {
+                        session::work(s, deed);
+                    }
+                    return;
+                }
                 let bench = session::bench(s);
-                if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.crafting, bench, s.canvas_w, s.canvas_h, x, y) {
+                if let Some(recipe) = ui::inventory_click(&mut s.inventory, &mut s.page, bench, s.canvas_w, s.canvas_h, x, y) {
                     if let Some(client) = s.session.guest() {
                         client.send(net::protocol::ToServer::Craft(recipe as u8));
                     }

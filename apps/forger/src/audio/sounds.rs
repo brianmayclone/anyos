@@ -158,6 +158,8 @@ pub const CAST: &[Layer] = &[n(700.0, 3200.0, 0.28, 0.7).swell(0.14), n(2500.0, 
 pub const RATCHET: &[Layer] = &[n(2200.0, 8000.0, 0.012, 0.6), t(Triangle, 1300.0, 900.0, 0.014, 0.2)];
 pub const SNAP: &[Layer] = &[n(1500.0, 9000.0, 0.03, 1.4), t(Triangle, 900.0, 180.0, 0.12, 0.5)];
 
+/// Acid on stone.
+pub const FIZZ: &[Layer] = &[n(2600.0, 11000.0, 2.6, 0.45).swell(0.1), n(900.0, 3000.0, 2.2, 0.15).swell(0.2)];
 /// A bow is drawn, and the string goes.
 pub const DRAW: &[Layer] = &[n(400.0, 1800.0, 0.5, 0.18).swell(0.3), t(Triangle, 110.0, 165.0, 0.55, 0.12).swell(0.3).trembling(27.0, 0.2)];
 pub const LOOSE: &[Layer] = &[t(Triangle, 210.0, 140.0, 0.16, 0.7), n(900.0, 5000.0, 0.05, 0.9), n(2200.0, 8000.0, 0.3, 0.25).after(0.03).swell(0.05)];

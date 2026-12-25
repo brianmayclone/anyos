@@ -74,9 +74,11 @@ pub const FISH: u8 = 57;
 pub const GRILLED: u8 = 58;
 /// Logs in a ring of stones.
 pub const CAMPFIRE: u8 = 59;
+/// A table with a flask over a burner.
+pub const LAB: u8 = 60;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 60;
+pub const BLOCK_COUNT: usize = 61;
 /// More things that are only carried. They have numbers beyond the states.
 const GOODS: u8 = 107;
 /// Steel and flint.
@@ -87,7 +89,17 @@ pub const MEAT: u8 = GOODS + 3;
 pub const ROAST: u8 = GOODS + 4;
 pub const HIDE: u8 = GOODS + 5;
 pub const FEATHER: u8 = GOODS + 6;
-const GOODS_END: u8 = FEATHER + 1;
+pub const ASH: u8 = GOODS + 7;
+pub const SALT: u8 = GOODS + 8;
+pub const SULFUR: u8 = GOODS + 9;
+pub const LIME: u8 = GOODS + 10;
+pub const ACID: u8 = GOODS + 11;
+pub const LYE: u8 = GOODS + 12;
+pub const IRON: u8 = GOODS + 13;
+pub const GOLD: u8 = GOODS + 14;
+pub const FERTILIZER: u8 = GOODS + 15;
+pub const SOAP: u8 = GOODS + 16;
+const GOODS_END: u8 = SOAP + 1;
 /// Length of a list with a place for every material.
 pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
@@ -156,7 +168,7 @@ pub fn burning(logs: u8) -> u8 {
 
 /// The name of a material.
 pub fn name(id: u8) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather"];
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
 }
@@ -251,7 +263,7 @@ pub fn yields(id: u8) -> bool {
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: u8) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB)
 }
 
 /// Not a full cube.
@@ -421,6 +433,7 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Fish",
     "Grilled fish",
     "Campfire",
+    "Laboratory",
 ];
 
 pub fn is_solid(id: u8) -> bool {
@@ -466,7 +479,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | POLE | FENCE | PADDOCK => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | LAB | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,

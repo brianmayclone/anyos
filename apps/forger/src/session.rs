@@ -357,6 +357,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
     if tend(s, at, id, hand) {
         return true;
     }
+    if id == block::LAB {
+        crate::release_mouse(s);
+        (s.backpack, s.lab) = (true, Some(at));
+        return true;
+    }
     if block::item(id) == block::BED {
         sleep(s, at);
         return true;
@@ -398,7 +403,8 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
 fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
     let camp = block::logs(id).is_some();
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
-    let sense = if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
+    let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
+    let sense = special || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
     }
@@ -415,9 +421,40 @@ fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
         }
     }
     if let Some(sound) = &mut s.sound {
-        sound.near(if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
+        sound.near(if hand == block::ACID { crate::audio::sounds::FIZZ } else if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
     }
     true
+}
+
+/// Do something with the flask of the open laboratory.
+pub fn work(s: &mut GameState, deed: crate::lab::Deed) {
+    use crate::lab::Deed;
+    let Some(at) = s.lab else { return };
+    if matches!(deed, Deed::Add(id) if s.inventory.count(id) == 0) {
+        return;
+    }
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Work(at, deed));
+    } else if let Some(given) = s.sim.labs.work(&s.sim.world, at, deed) {
+        if let Deed::Add(id) = deed {
+            s.inventory.spend(id);
+        }
+        for (id, count) in given {
+            (0..count).for_each(|_| {
+                s.inventory.add_block(id);
+            });
+        }
+    } else {
+        return;
+    }
+    if let Some(sound) = &mut s.sound {
+        use crate::audio::sounds;
+        sound.near(match deed {
+            Deed::Burner(_) => sounds::CLICK,
+            Deed::Water | Deed::Pour | Deed::Add(block::ACID | block::LYE) => sounds::PLOP,
+            _ => sounds::material(block::GLASS).touch,
+        }, 0.7);
+    }
 }
 
 /// Coal from the supplies into a generator.

@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use crate::angling::{fish, News as Bite, State};
 use crate::archery::{Arrow, Held};
 use crate::block;
+use crate::lab::{Deed, Stuff, Vessel};
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::{Call, Seen, MOST};
@@ -75,6 +76,8 @@ pub enum ToServer {
     /// Draw the bow, and let the arrow go this way or relax.
     Draw,
     Loose(Option<V3>),
+    /// Something at a laboratory.
+    Work(Cell, Deed),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -150,6 +153,8 @@ pub enum ToGuest {
     Lines(Vec<(u32, V3, State, u8)>),
     /// What happened to the own line.
     Angled(Bite),
+    /// Flasks nearby, and cells under acid.
+    Labs { vessels: Vec<(Cell, Vessel)>, acid: Vec<Cell> },
     /// Arrows nearby, and who has drawn a bow how far.
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
@@ -346,6 +351,16 @@ impl ToServer {
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
+            Self::Work(c, deed) => {
+                let (kind, id) = match *deed {
+                    Deed::Burner(n) => (n.min(2), 0),
+                    Deed::Water => (3, 0),
+                    Deed::Take => (4, 0),
+                    Deed::Pour => (5, 0),
+                    Deed::Add(id) => (6, id),
+                };
+                Out::new(28).cell(*c).u8(kind).u8(id).done()
+            }
             Self::Loose(look) => Out::new(27).u8(look.is_some() as u8).v3(look.unwrap_or([0.0; 3])).done(),
         }
     }
@@ -388,6 +403,17 @@ impl ToServer {
             24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             25 => Self::Reel(r.flag()?),
             26 => Self::Draw,
+            28 => {
+                let (c, kind, id) = (r.cell()?, r.u8()?, r.u8()?);
+                Self::Work(c, match kind {
+                    0..=2 => Deed::Burner(kind),
+                    3 => Deed::Water,
+                    4 => Deed::Take,
+                    5 => Deed::Pour,
+                    6 => Deed::Add(id),
+                    _ => return None,
+                })
+            }
             27 => {
                 let (goes, look) = (r.flag()?, r.place()?);
                 Self::Loose(goes.then_some(look).filter(|v| (0.5..1.5).contains(&length(*v))))
@@ -504,6 +530,21 @@ impl ToGuest {
                 for (person, float, state, strain) in list {
                     o.u32(*person).v3(*float).u8(state.to_u8()).u8(*strain);
                 }
+                o.done()
+            }
+            Self::Labs { vessels, acid } => {
+                let mut o = Out::new(27);
+                o.u16(vessels.len() as u16);
+                for (c, v) in vessels {
+                    o.cell(*c).f32(v.heat).u8(v.burner).u8((v.fizz * 255.0) as u8).u8(v.stuff.len() as u8);
+                    v.stuff.iter().for_each(|(s, n)| {
+                        o.u8(*s as u8).f32(*n);
+                    });
+                }
+                o.u16(acid.len() as u16);
+                acid.iter().for_each(|c| {
+                    o.cell(*c);
+                });
                 o.done()
             }
             Self::Arrows { arrows, draws } => {
@@ -636,6 +677,20 @@ impl ToGuest {
                 let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight)];
                 Self::Angled(*all.get(n as usize)?)
             }
+            27 => Self::Labs {
+                vessels: r.list(19, |r| {
+                    let c = r.cell()?;
+                    let heat = r.f32().filter(|h| (0.0..2000.0).contains(h))?;
+                    let burner = r.u8().filter(|b| *b < 3)?;
+                    let mut v = Vessel { heat, burner, fizz: r.u8()? as f32 / 255.0, ..Vessel::default() };
+                    for _ in 0..r.u8()?.min(Stuff::ALL.len() as u8) {
+                        let s = Stuff::from_u8(r.u8()?)?;
+                        v.stuff.insert(s, r.f32().filter(|n| (0.0..100.0).contains(n))?);
+                    }
+                    Some((c, v))
+                }).filter(|l| l.len() <= 64)?,
+                acid: r.list(12, |r| r.cell()).filter(|l| l.len() <= 64)?,
+            },
             26 => Self::Arrows {
                 arrows: r.list(45, |r| {
                     let (id, kind, beast) = (r.u32()?, r.u8()?, r.u32()?);

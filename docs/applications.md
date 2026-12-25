@@ -317,6 +317,12 @@ An endless land with villages, weather and seasons, drawn through libgl
   a boar that was hit strikes back, and hooves leave prints in soft ground. The longer
   a bow is drawn the faster its arrow flies, in an arc. Arrows stick, can be picked up
   again and catch fire in a flame. Animals fall over and leave meat, hide and feathers.
+- Laboratory: a flask over a burner. Substances react by amount and heat: ore parts
+  into iron and sulphur, sulphur and water give acid, ash or quicklime give lye, acid
+  and lye become salt and get hot, too much at once boils over. The liquid shows its
+  acidity by its colour. Products make fertilizer (a tree shoots up), soap, glass, and
+  cheaper batteries, gates and rails. Acid eats stone and ore outside but leaves gold.
+  The rules are simplified for play and are no instructions for a real bench.
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
 - Villagers with favours to do, helpers, wild animals and night walkers

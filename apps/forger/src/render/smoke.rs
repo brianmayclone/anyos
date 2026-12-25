@@ -138,6 +138,14 @@ impl Smoke {
         }
     }
 
+    /// White steam from something that boils or is eaten by acid.
+    pub fn vapour(&mut self, at: V3, strength: f32) {
+        if self.random.unit() < self.passed * strength * 9.0 {
+            let side = self.random.vector(0.05);
+            self.puff(add(at, scale(side, strength)), [side[0], 0.35 + strength * 0.2, side[2]], 1.5, 0.035 + strength * 0.03, 0.16, 0.95, 0.3);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.puffs.clear();
         self.tongues.clear();

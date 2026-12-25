@@ -247,6 +247,10 @@ impl Client {
                     sim.angling.lines.push(line);
                 }
             }
+            ToGuest::Labs { vessels, acid } => {
+                sim.labs.vessels = vessels.into_iter().collect();
+                sim.uses.acid = acid.into_iter().map(|c| (c, 0.0)).collect();
+            }
             ToGuest::Arrows { arrows, draws } => {
                 let own = self.id;
                 sim.archery.arrows = arrows;

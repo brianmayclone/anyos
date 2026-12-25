@@ -12,6 +12,7 @@ use crate::physics::craft::Refusal;
 use crate::weather::Weather;
 use crate::fire::{self, Air, Fire};
 use crate::hearth::{self, Hearths};
+use crate::lab::{self, uses::{self, Uses}, Labs};
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
@@ -32,6 +33,8 @@ pub struct Sim {
     pub fire: Fire,
     pub hearths: Hearths,
     pub archery: Archery,
+    pub labs: Labs,
+    pub uses: Uses,
     /// Seconds until heat hurts again.
     scorch: f32,
 }
@@ -158,7 +161,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), uses: Uses::default(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -256,6 +259,9 @@ impl Sim {
             let id = self.world.get_block(x, y, z);
             self.world.set_block(x, y, z, block::AIR);
             self.bodies.drop_item(id, middle(at));
+            if id == block::ASHES {
+                (0..2).for_each(|_| self.bodies.drop_item(block::ASH, middle(at)));
+            }
         }
     }
 
@@ -310,6 +316,7 @@ impl Sim {
         out.append(&mut hits);
         self.burn(people, dt, &mut out);
         self.shoot(people, dt, &mut out);
+        self.react(people, dt, &mut out);
         for (person, news, _) in self.angling.step(&self.world, people, dt) {
             if let News::Caught(_, weight) = news {
                 out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
@@ -363,6 +370,29 @@ impl Sim {
         }
     }
 
+    /// Flasks that boil over, acid on stone and young trees.
+    fn react(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
+        for sign in self.labs.step(&self.world, dt) {
+            let (lab::Sign::Spills(at, _) | lab::Sign::Lost(at)) = sign;
+            let from = add(middle(at), [0.0, 0.8, 0.0]);
+            self.bodies.chips(block::GLASS, from, 6, 2.0);
+            if matches!(sign, lab::Sign::Spills(_, true)) {
+                out.extend(people.iter().filter(|p| length(sub(add(p.pos, [0.0, 0.8, 0.0]), from)) < 2.4).map(|p| Effect::Strike { person: p.id, damage: 14.0, from }));
+            }
+        }
+        let stands = |[x, y, z]: Cell| people.iter().any(|p| crate::survival::overlaps_player((p.pos[0], p.pos[1], p.pos[2]), 0.6, 1.8, (x, y, z)));
+        for uses::Sign::Eaten(at, left) in self.uses.step(&mut self.world, stands, dt) {
+            let [x, y, z] = at;
+            let id = self.world.get_block(x, y, z);
+            self.world.set_block(x, y, z, block::AIR);
+            self.bodies.chips(id, middle(at), 8, 0.9);
+            if let Some(id) = left {
+                self.bodies.drop_item(id, middle(at));
+            }
+            self.changed(at, add(middle(at), [0.2, 0.0, 0.3]));
+        }
+    }
+
     /// Arrows on their way, and what they do.
     fn shoot(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
         if self.archery.arrows.is_empty() && self.archery.draws.is_empty() {
@@ -397,6 +427,11 @@ impl Sim {
         let [x, y, z] = at;
         if let Some(used) = self.hearths.tend(&mut self.world, at, hand) {
             return Some(used);
+        }
+        match hand {
+            block::ACID => return self.uses.acid(&self.world, at).then_some(true),
+            block::FERTILIZER => return self.uses.fertilize(&self.world, at).then_some(true),
+            _ => {}
         }
         if hand != block::LIGHTER {
             return None;

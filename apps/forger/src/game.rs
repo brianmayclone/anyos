@@ -189,7 +189,7 @@ fn simulate(s: &mut crate::state::GameState) {
 fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
     let steps = s.clock.steps(now);
     // Rummaging in the supplies stops a world without others.
-    if !s.backpack || s.session.online() {
+    if !s.backpack || s.lab.is_some() || s.session.online() {
         for _ in 0..steps {
             simulate(s);
             crate::session::step(s);
@@ -318,6 +318,20 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: f32, now: u3
             s.renderer.fires.push(pos);
         }
     }
+    for (&cell, v) in s.sim.labs.vessels.iter().filter(|v| crate::math::length(crate::math::sub(v.0.map(|k| k as f32), eye)) < 40.0) {
+        use crate::render::glassware::{BURNER, FLASK};
+        let at = |p: [f32; 3], up: f32| [cell[0] as f32 + p[0], cell[1] as f32 + p[1] + up, cell[2] as f32 + p[2]];
+        s.renderer.movers.flask(cell, v, now);
+        if v.burner > 0 {
+            fires.push((at(BURNER, 0.0), 0.02, 0.1 + v.burner as f32 * 0.06));
+            s.renderer.fires.push(at(BURNER, 0.3));
+        }
+        let steam = v.fizz.max(((v.heat - 60.0) / 60.0).clamp(0.0, 0.6) * (v.wet() > 0.0) as u8 as f32);
+        s.renderer.smoke.vapour(at(FLASK, 0.27), steam);
+    }
+    for (cell, _) in &s.sim.uses.acid {
+        s.renderer.smoke.vapour([cell[0] as f32 + 0.5, cell[1] as f32 + 1.05, cell[2] as f32 + 0.5], 2.0);
+    }
     s.renderer.smoke.burn(&fires, eye, wind);
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
@@ -445,16 +459,21 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             &s.inventory,
             s.mining_progress,
             mining_block,
-            s.backpack,
+            s.backpack && s.lab.is_none(),
             &s.vitals,
             s.mouse_captured || s.demo.is_some(),
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
-            s.crafting,
+            s.page,
             s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks),
         );
+        if let Some(at) = s.lab.filter(|_| s.backpack) {
+            let empty = crate::lab::Vessel::default();
+            let vessel = s.sim.labs.vessels.get(&at).unwrap_or(&empty);
+            crate::ui::bench::draw(&s.canvas, s.canvas_w, s.canvas_h, vessel, &s.inventory, &s.icons, anyos_std::sys::uptime_ms());
+        }
     } else {
         crate::menu::draw(s);
     }
