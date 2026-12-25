@@ -135,7 +135,7 @@ pub fn stop() {
         anyui::kill_timer(s.assist.timer);
         s.assist.timer = 0;
     }
-    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::CSharp, Kind::Go, Kind::TypeScript, Kind::Pages, Kind::Extensions] {
+    for kind in [Kind::Clangd, Kind::RustAnalyzer, Kind::Python, Kind::CSharp, Kind::Go, Kind::Java, Kind::TypeScript, Kind::Pages, Kind::Extensions] {
         s.diagnostics.remove_source(kind.name());
     }
     super::extensions::ended();
@@ -171,6 +171,13 @@ pub fn saved(index: usize) {
     synchronize();
     let s = app();
     let path = s.file_mgr.files[index].path.clone();
+    if path::basename(&path) == super::java::MANIFEST {
+        if let Some(server) = s.assist.servers.of(Kind::Java) {
+            server.client.changed(&path);
+            server.flush();
+            start_timer(30);
+        }
+    }
     for server in s.assist.servers.each().filter(|x| x.kind.reads(&path)) {
         server.client.saved(&path);
         server.flush();
@@ -226,6 +233,9 @@ fn tick() {
         if kind == Kind::Extensions {
             super::extensions::ended();
         }
+        if kind == Kind::Java {
+            super::java_debug::server_ended();
+        }
         s.status
             .set_analysis_status(&tf("{} stopped unexpectedly", &[&kind.name()]));
         let active = s.file_mgr.active;
@@ -258,7 +268,27 @@ fn tick() {
 fn handle(kind: Kind, event: Event) {
     let s = app();
     match event {
-        Event::Ready if kind == Kind::Extensions => {}
+        Event::Ready if matches!(kind, Kind::Extensions | Kind::Java) => {}
+        Event::Settled => {
+            let known = s.current_project.as_ref().is_some_and(|p| s.assist.servers.allows(&p.root));
+            let text = tf("{} is ready", &[&kind.name()]);
+            s.status.set_analysis_status(if known { &text } else { t("Build the project for full code assistance") });
+            super::java_debug::settled();
+        }
+        Event::Library(address, position) => {
+            if let Some(server) = s.assist.servers.of(kind) {
+                server.client.library(&address, position);
+                server.flush();
+            }
+        }
+        Event::Answered(context, result) if context.path.starts_with("jdt:") => {
+            let text = result.ok().and_then(|r| r.as_str().map(String::from)).filter(|t| !t.is_empty());
+            match text.and_then(|text| super::java_library::store(&context.path, &text)) {
+                Some(file) => open_at(&file, context.position),
+                None => s.status.set_analysis_status(t("Nothing found")),
+            }
+        }
+        Event::Answered(context, result) => super::java_debug::answered(&context.path, result),
         Event::Ready => s
             .status
             .set_analysis_status(&tf("{} is ready", &[&kind.name()])),

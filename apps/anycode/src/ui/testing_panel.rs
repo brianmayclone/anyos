@@ -441,7 +441,7 @@ impl TestingPanel {
                 let parent = above.last().map_or(root, |a| a.1);
                 let node = self.add(Some(parent), name, Row::Test((g, *c)));
                 // These tests can hold others.
-                if matches!(group.kind, Kind::Extension(_) | Kind::Go { .. }) {
+                if matches!(group.kind, Kind::Extension(_) | Kind::Go { .. } | Kind::Java { .. }) {
                     above.push((name.clone(), node));
                 }
             }

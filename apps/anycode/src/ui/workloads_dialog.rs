@@ -33,6 +33,7 @@ struct Row {
 struct Dialog {
     window: u32,
     intro: ui::Label,
+    list: ui::ScrollView,
     groups: Vec<ui::Expander>,
     rows: Vec<Row>,
     status: ui::Label,
@@ -171,7 +172,7 @@ fn open_with(index: usize) {
         }
     });
 
-    s.dialog = Some(Dialog { window: id, intro, groups, rows, status, progress, cancel, install });
+    s.dialog = Some(Dialog { window: id, intro, list, groups, rows, status, progress, cancel, install });
     if s.phase != Phase::Install {
         s.chosen.clear();
         s.size = None;
@@ -192,6 +193,12 @@ fn unfold(index: usize, alone: bool) {
         if wanted || alone {
             group.set_expanded(wanted);
         }
+    }
+    // The one that is meant may lie below the edge.
+    let place = SCENARIOS.iter().enumerate().find_map(|(g, s)| Some((g, s.members.iter().position(|m| *m == index)?)));
+    if let Some((group, line)) = place.filter(|_| alone) {
+        let end = group as i32 * 40 + 32 + 6 + (line as i32 + 1) * ROW as i32 + 14;
+        d.list.set_scroll_offsets(0, (end - LIST as i32).max(0));
     }
 }
 

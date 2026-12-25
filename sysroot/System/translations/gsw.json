@@ -2861,5 +2861,14 @@
   "This video could not be played.": "Das Video het nid chönne abgspilt wärde.",
   "Play/Pause": "Abspile/Pause",
   "Loop": "Widerhole",
-  "Playback": "Widergab"
+  "Playback": "Widergab",
+  "Loading the project": "S Projekt wird glade",
+  "Java Program": "Java-Programm",
+  "Java Web Service": "Java-Webdienscht",
+  "Start with a small Java program and a test for it.": "Fang mit emene chline Java-Programm und emene Test defür aa.",
+  "Start with a small website in Java and a test for it.": "Fang mit ere chline Website in Java und emene Test defür aa.",
+  "Java is missing. Choose Build > Install Tools.": "Java fählt. Baue > Werkzüüg installiere wähle.",
+  "Compiler, Maven, debugger and code assistance": "Compiler, Maven, Debugger und Codehilf",
+  "The debugger starts as soon as the project is loaded": "De Debugger startet, sobald s Projekt glade isch",
+  "Build the project for full code assistance": "Für di volli Codehilf s Projekt baue"
 }

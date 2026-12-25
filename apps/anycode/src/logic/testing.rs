@@ -12,7 +12,7 @@ use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
 use super::tasks::{Task, TaskCategory};
 use super::test_list::{self, Case, Follower, Group, Kind, Package, Place, State, Tests};
-use super::{assist, commands, debugger, debugging, driver_project, extensions, go_tests, subsystem, workloads, workspace};
+use super::{assist, commands, debugger, debugging, driver_project, extensions, go_tests, java_debug, java_tests, subsystem, workloads, workspace};
 use crate::app;
 use crate::ui::workloads_dialog;
 use crate::util::path;
@@ -39,6 +39,8 @@ enum Step {
     CTest(Vec<String>),
     /// Makes a report of what the test programs of Cargo counted.
     Report,
+    /// Maven wrote what the tests did.
+    Results,
     Read(Kind),
     Debug(Place),
 }
@@ -105,6 +107,10 @@ fn go(project: &Project) -> bool {
     project.project_type == ProjectType::Go && subsystem::managed(project)
 }
 
+fn java(project: &Project) -> bool {
+    project.project_type == ProjectType::Java && subsystem::managed(project)
+}
+
 /// A driver with a program that tests it.
 fn driver(project: &Project) -> bool {
     project.driver_program && driver_project::can_test()
@@ -113,7 +119,7 @@ fn driver(project: &Project) -> bool {
 /// Whether lines can be counted while the tests run.
 pub fn can_cover() -> bool {
     let s = app();
-    s.testing.covers || s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || go(p))
+    s.testing.covers || s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || go(p) || java(p))
 }
 
 /// Looks through the sources again if somebody sees the result.
@@ -132,7 +138,7 @@ pub fn look_again() {
 
 pub fn saved(file: &str) {
     // The host sees by itself when a file with tests of Node.js was saved.
-    if matches!(path::extension(file), Some("rs" | "go" | "toml" | "txt" | "cmake" | "c")) {
+    if matches!(path::extension(file), Some("rs" | "go" | "java" | "toml" | "txt" | "cmake" | "c")) {
         changed();
     }
 }
@@ -177,6 +183,10 @@ pub fn look() {
         groups = go_tests::find(&project.root, &super::go::packages_of(&project.root), &read);
         go_tests::keep_parts(&s.testing.tests, &mut groups);
     }
+    if java(project) {
+        groups = java_tests::find(&super::java::test_sources(&project.root, &super::java::list, &read), &read);
+        java_tests::keep_parts(&s.testing.tests, &mut groups);
+    }
     s.testing.tests.replace(|k| !matches!(k, Kind::Extension(_)), groups);
     extensions::send(vec![("anycode/testLook", lsp::object(&[]))]);
     show();
@@ -205,7 +215,7 @@ fn ctest(project: &Project) -> Option<Group> {
 /// Whether the tests of this project are ours to run.
 pub fn possible() -> bool {
     let s = app();
-    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || driver(p) || go(p))
+    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || driver(p) || go(p) || java(p))
         || s.testing.tests.groups.iter().any(|g| matches!(g.kind, Kind::Extension(_)))
 }
 
@@ -260,6 +270,9 @@ pub fn run(chosen: Vec<Place>, how: How) {
     if everything && go(project) && how != How::Debug {
         go_steps(project, &[String::from("./...")], how, &mut steps);
     }
+    if java(project) && how != How::Debug {
+        java_steps(project, &s.testing.tests, &chosen, everything, how, &mut steps);
+    }
     if cmake(project) && (everything && chosen.is_empty()) {
         // There is no list before the first build.
         ctest_steps(project, Vec::new(), how, &mut steps);
@@ -300,6 +313,8 @@ pub fn run(chosen: Vec<Place>, how: How) {
                 go_steps(project, &options, how, &mut steps);
             }
             Kind::Go { .. } => {}
+            Kind::Java { .. } if how == How::Debug => steps.push(Step::Debug((g, cases[0]))),
+            Kind::Java { .. } => {}
             Kind::Cargo { .. } if !everything => cargo_steps(project, test_list::cargo_arguments(group, &cases), how, &mut steps),
             Kind::Cargo { .. } => {}
             Kind::CTest | Kind::Driver if how == How::Debug => {
@@ -322,6 +337,8 @@ pub fn run(chosen: Vec<Place>, how: How) {
 
     s.testing.follower = Follower::default();
     s.testing.follower.go = go(project).then(Default::default);
+    let reported = java(project);
+    s.testing.follower.reported = reported;
     s.testing.steps = steps;
     s.testing.started = true;
     let tests = &s.testing.tests;
@@ -334,7 +351,8 @@ pub fn run(chosen: Vec<Place>, how: How) {
     }
     for at in &chosen {
         if let Some(case) = s.testing.tests.case_mut(*at) {
-            case.state = State::Waiting;
+            // Maven tells nothing before the end.
+            case.state = if reported { State::Running } else { State::Waiting };
         }
     }
     if s.sidebar_view != VIEW && how != How::Debug {
@@ -398,6 +416,52 @@ fn go_steps(project: &Project, options: &[String], how: How, steps: &mut Vec<Ste
         // The next package writes to the same file.
         steps.push(Step::Read(Kind::Go { package: String::new(), folder: String::new() }));
     }
+}
+
+/// All chosen tests in one run of Maven.
+fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bool, how: How, steps: &mut Vec<Step>) {
+    let task = if how == How::Coverage { "cover" } else { "test" };
+    let mut arguments = String::from(task);
+    if !everything {
+        let groups = tests.groups.iter().enumerate().map(|(g, group)| {
+            (group, chosen.iter().filter(|at| at.0 == g).map(|at| at.1).collect::<Vec<_>>())
+        });
+        let groups: Vec<_> = groups.filter(|(group, cases)| matches!(group.kind, Kind::Java { .. }) && !cases.is_empty()).collect();
+        if groups.is_empty() {
+            return;
+        }
+        let groups: Vec<_> = groups.iter().map(|(group, cases)| (*group, &cases[..])).collect();
+        // A very long choice runs everything.
+        if let Some(option) = java_tests::option(&groups) {
+            arguments = format!("{task} {option}");
+        }
+    }
+    let Some(mut task) = subsystem::linux_task(project, TaskCategory::Test, super::java::TOOL, &arguments) else { return };
+    task.display_label = format!("LXE · mvn {}", arguments.replacen("cover", "test", 1));
+    steps.push(Step::Follow(task));
+    steps.push(Step::Results);
+    if how == How::Coverage {
+        steps.push(Step::Read(Kind::Java { module: String::new(), class: String::new() }));
+    }
+}
+
+/// Reads what Maven wrote about the tests. Tells how many ran.
+fn java_results() -> usize {
+    let s = app();
+    let Some(root) = s.current_project.as_ref().map(|p| p.root.clone()) else { return 0 };
+    let modules = super::java::modules(&root, &read);
+    let place = |class: &str, file: &str| super::java::file_of(&root, &modules, class, file, &path::exists);
+    let mut count = 0;
+    for module in &modules {
+        let folder = path::join(&path::join(&root, module), super::java::REPORTS);
+        for (name, _) in super::java::list(&folder) {
+            if name.starts_with("TEST-") && name.ends_with(".xml") {
+                let text = read(&path::join(&folder, &name)).unwrap_or_default();
+                count += java_tests::report(&mut s.testing.tests, module, &text, &place);
+            }
+        }
+    }
+    count
 }
 
 fn build_steps(steps: &mut Vec<Step>) {
@@ -496,6 +560,7 @@ fn next() {
                 (options.iter().find_map(|o| subsystem::linux_task(project, TaskCategory::Test, "ctest", o)), true)
             }
             Step::Report => (report(project, &s.testing.follower.programs), false),
+            Step::Results => continue,
             Step::Read(kind) => {
                 read_report(&kind);
                 continue;
@@ -534,6 +599,10 @@ pub fn output(text: &str) {
 pub fn step_ended(code: u32) -> bool {
     let testing = &mut app().testing;
     let Some(follow) = testing.current.take() else { return false };
+    if follow && matches!(testing.steps.first(), Some(Step::Results)) {
+        testing.steps.remove(0);
+        testing.follower.results += java_results();
+    }
     if follow {
         testing.follower.end(&mut testing.tests);
     }
@@ -625,6 +694,10 @@ fn debug(at: Place) {
             let choice = go_tests::pattern(group, &[at.1]).unwrap_or_default();
             (path::join(&project.root, super::go::DEBUG_TEST), format!("-test.v -test.run={choice}"), path::join(&project.root, folder))
         }
+        Kind::Java { module, .. } => {
+            let choice = java_tests::choice(group, &[at.1]).unwrap_or_default();
+            return java_debug::launch_test(module, &choice, &case.name());
+        }
         Kind::Driver => {
             let module = driver_project::module(&project.root, project.driver.as_deref().unwrap_or_default());
             let name = case.name();
@@ -664,6 +737,12 @@ fn read_report(kind: &Kind) {
     if *kind == Kind::CTest {
         let text = read(&format!("{root}/{CMAKE_FOLDER}/report.txt")).unwrap_or_default();
         coverage.read_gcov(&text, &|f| if f.starts_with('/') { None } else { own(f) });
+    } else if matches!(kind, Kind::Java { .. }) {
+        for module in super::java::modules(&root, &read) {
+            let folder = path::join(&root, &module);
+            let text = read(&path::join(&folder, super::java::PROFILE)).unwrap_or_default();
+            coverage.read_jacoco(&text, &|f| Some(path::join(&folder, &format!("{}/{f}", super::java::SOURCES))).filter(|f| path::exists(f)));
+        }
     } else if matches!(kind, Kind::Go { .. }) {
         let module = read(&path::join(&root, super::go::MANIFEST)).unwrap_or_default();
         let inside = super::go::module(&module).map(|m| format!("{m}/")).unwrap_or_default();

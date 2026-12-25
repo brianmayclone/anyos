@@ -10,6 +10,7 @@ pub enum LanguageId {
     Cpp,
     CSharp,
     Go,
+    Java,
     Python,
     JavaScript,
     TypeScript,
@@ -38,6 +39,7 @@ impl LanguageId {
             Self::Cpp => "C++",
             Self::CSharp => "C#",
             Self::Go => "Go",
+            Self::Java => "Java",
             Self::Python => "Python",
             Self::JavaScript => "JavaScript",
             Self::TypeScript => "TypeScript",
@@ -65,6 +67,7 @@ impl LanguageId {
             Self::C | Self::Cpp => 0xFF569CD6, // Blue
             Self::CSharp => 0xFFBE96F7,        // Violet
             Self::Go => 0xFF56B6C2,            // Cyan
+            Self::Java => 0xFFE5975F,          // Orange
             Self::Python => 0xFF4EC9B0,        // Teal
             Self::JavaScript => 0xFFDCDCAA,    // Yellow
             Self::TypeScript => 0xFF569CD6,    // Blue
@@ -85,7 +88,7 @@ impl LanguageId {
     /// Whether this language supports comment toggling (line comment prefix).
     pub fn line_comment(&self) -> Option<&'static str> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript => Some("//"),
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::Java | Self::JavaScript | Self::TypeScript => Some("//"),
             Self::Python | Self::Shell => Some("#"),
             Self::Makefile => Some("#"),
             Self::Toml | Self::Yaml | Self::Ini => Some("#"),
@@ -99,7 +102,7 @@ impl LanguageId {
     /// Block comment delimiters.
     pub fn block_comment(&self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript | Self::Css | Self::Sql => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::Java | Self::JavaScript | Self::TypeScript | Self::Css | Self::Sql => {
                 Some(("/*", "*/"))
             }
             Self::Html | Self::Xml => Some(("<!--", "-->")),
@@ -111,7 +114,7 @@ impl LanguageId {
     /// Auto-close bracket pairs for this language.
     pub fn bracket_pairs(&self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::JavaScript | Self::TypeScript | Self::Css => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Go | Self::Java | Self::JavaScript | Self::TypeScript | Self::Css => {
                 &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")]
             }
             Self::Python => &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")],
@@ -620,6 +623,26 @@ static LANG_GO: LanguageInfo = LanguageInfo {
     syntax_file: Some("go.syn"),
 };
 
+static LANG_JAVA: LanguageInfo = LanguageInfo {
+    id: LanguageId::Java,
+    extensions: &["java"],
+    filenames: &[],
+    keywords: &[
+        "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "if", "implements",
+        "import", "instanceof", "int", "interface", "long", "native", "new", "package", "permits", "private", "protected", "public", "record", "return", "sealed", "short", "static", "super", "switch",
+        "synchronized", "this", "throw", "throws", "transient", "try", "var", "void", "volatile", "while", "yield",
+    ],
+    snippets: &[
+        ("main", "public static void main(String[] args) {\n\t${0}\n}"),
+        ("sout", "System.out.println(${0});"),
+        ("fori", "for (int ${1:i} = 0; ${1:i} < ${2:count}; ${1:i}++) {\n\t${0}\n}"),
+        ("foreach", "for (var ${1:value} : ${2:values}) {\n\t${0}\n}"),
+        ("class", "public class ${1:Name} {\n\t${0}\n}"),
+        ("test", "@Test\nvoid ${1:name}() {\n\t${0}\n}"),
+    ],
+    syntax_file: Some("java.syn"),
+};
+
 static LANG_SQL: LanguageInfo = LanguageInfo {
     id: LanguageId::Sql,
     extensions: &["sql"],
@@ -802,6 +825,7 @@ static ALL_LANGUAGES: &[&LanguageInfo] = &[
     &LANG_YAML,
     &LANG_SQL,
     &LANG_GO,
+    &LANG_JAVA,
     &LANG_XML,
     &LANG_HTML,
     &LANG_CSS,

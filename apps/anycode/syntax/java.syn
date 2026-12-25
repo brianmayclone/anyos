@@ -1,0 +1,15 @@
+keywords=abstract,assert,break,case,catch,class,continue,default,do,else,enum,exports,extends,final,finally,for,if,implements,import,instanceof,interface,module,native,new,non-sealed,package,permits,private,protected,public,record,requires,return,sealed,static,strictfp,super,switch,synchronized,this,throw,throws,transient,try,var,volatile,when,while,yield
+types=boolean,byte,char,double,float,int,long,short,void,Boolean,Byte,Character,Class,Collection,Double,Exception,Float,Integer,Iterable,List,Long,Map,Number,Object,Optional,Record,Runnable,Set,Short,Stream,String,StringBuilder,Thread,Throwable
+builtins=false,null,true,Math,System,Override,Test
+line_comment=//
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

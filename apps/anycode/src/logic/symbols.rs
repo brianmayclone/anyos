@@ -87,11 +87,51 @@ pub fn extract_symbols(content: &str, language: LanguageId) -> Vec<Symbol> {
         LanguageId::C | LanguageId::Cpp => extract_c_symbols(content),
         LanguageId::Python => extract_python_symbols(content),
         LanguageId::Go => extract_go_symbols(content),
+        LanguageId::Java => extract_java_symbols(content),
         LanguageId::JavaScript | LanguageId::TypeScript => extract_js_symbols(content),
         LanguageId::Shell => extract_shell_symbols(content),
         LanguageId::Makefile => extract_makefile_symbols(content),
         _ => Vec::new(),
     }
+}
+
+/// Types and methods, whose first line ends with an open bracket.
+fn extract_java_symbols(content: &str) -> Vec<Symbol> {
+    let mut symbols = Vec::new();
+    let mut owner: Option<String> = None;
+    let mut comment = false;
+    for (line, text) in content.split('\n').enumerate() {
+        let text = text.trim();
+        if comment || text.starts_with("/*") {
+            comment = !text.contains("*/");
+            continue;
+        }
+        let Some(head) = text.split_once('{').map(|h| h.0.trim_end()).filter(|h| !h.contains("//") && !h.contains('"')) else { continue };
+        let words: Vec<&str> = head.split(|c: char| c.is_whitespace() || c == '(' || c == '<').filter(|w| !w.is_empty()).collect();
+        let kinds = [("class", SymbolKind::Class), ("record", SymbolKind::Class), ("interface", SymbolKind::Interface), ("@interface", SymbolKind::Interface), ("enum", SymbolKind::Enum)];
+        let before = head.split('(').next().unwrap_or("");
+        let detail = String::from(head);
+        let typed = words.iter().enumerate().find_map(|(i, w)| {
+            let kind = kinds.iter().find(|k| k.0 == *w)?.1;
+            before.split_whitespace().any(|b| b == *w).then_some((kind, *words.get(i + 1)?))
+        });
+        if let Some((kind, name)) = typed {
+            symbols.push(Symbol { name: name.into(), kind, line: line as u32, parent: None, detail });
+            owner = Some(name.into());
+            continue;
+        }
+        let first = words.first().copied().unwrap_or("");
+        let control = matches!(first, "if" | "for" | "while" | "switch" | "catch" | "else" | "try" | "do" | "synchronized" | "return" | "new" | "throw" | "case" | "}");
+        if control || !head.contains('(') || before.contains(['=', '.', ')', '-']) {
+            continue;
+        }
+        let name = before.rsplit(char::is_whitespace).next().unwrap_or("");
+        let whole = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if whole && (before.contains(' ') || owner.as_deref() == Some(name)) {
+            symbols.push(Symbol { name: name.into(), kind: SymbolKind::Method, line: line as u32, parent: owner.clone(), detail });
+        }
+    }
+    symbols
 }
 
 /// Go has all of them at the start of a line.

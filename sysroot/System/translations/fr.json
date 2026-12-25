@@ -2866,5 +2866,14 @@
   "This video could not be played.": "Cette vidéo n’a pas pu être lue.",
   "Play/Pause": "Lecture/Pause",
   "Loop": "Répéter",
-  "Playback": "Lecture"
+  "Playback": "Lecture",
+  "Loading the project": "Chargement du projet",
+  "Java Program": "Programme Java",
+  "Java Web Service": "Service web Java",
+  "Start with a small Java program and a test for it.": "Commencez par un petit programme Java et son test.",
+  "Start with a small website in Java and a test for it.": "Commencez par un petit site web en Java et son test.",
+  "Java is missing. Choose Build > Install Tools.": "Java est absent. Choisissez Compiler > Installer des outils.",
+  "Compiler, Maven, debugger and code assistance": "Compilateur, Maven, débogueur et aide au code",
+  "The debugger starts as soon as the project is loaded": "Le débogueur démarre dès que le projet est chargé",
+  "Build the project for full code assistance": "Compilez le projet pour une aide au code complète"
 }

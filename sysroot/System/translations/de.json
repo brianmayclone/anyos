@@ -6947,5 +6947,14 @@
   "Rotate right": "Nach rechts drehen",
   "This file could not be read.": "Diese Datei konnte nicht gelesen werden.",
   "This picture is damaged.": "Dieses Bild ist beschädigt.",
-  "This video could not be played.": "Dieses Video konnte nicht abgespielt werden."
+  "This video could not be played.": "Dieses Video konnte nicht abgespielt werden.",
+  "Loading the project": "Projekt wird geladen",
+  "Java Program": "Java-Programm",
+  "Java Web Service": "Java-Webdienst",
+  "Start with a small Java program and a test for it.": "Beginne mit einem kleinen Java-Programm und einem Test dafür.",
+  "Start with a small website in Java and a test for it.": "Beginne mit einer kleinen Website in Java und einem Test dafür.",
+  "Java is missing. Choose Build > Install Tools.": "Java fehlt. Bauen > Werkzeuge installieren wählen.",
+  "Compiler, Maven, debugger and code assistance": "Compiler, Maven, Debugger und Code-Unterstützung",
+  "The debugger starts as soon as the project is loaded": "Der Debugger startet, sobald das Projekt geladen ist",
+  "Build the project for full code assistance": "Für die volle Codehilfe das Projekt bauen"
 }

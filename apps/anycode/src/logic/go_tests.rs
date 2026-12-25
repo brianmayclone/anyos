@@ -77,7 +77,7 @@ pub fn keep_parts(old: &Tests, new: &mut [Group]) {
 }
 
 /// Puts a case behind the one it belongs to and the others there.
-fn insert(cases: &mut Vec<Case>, case: Case) -> usize {
+pub(super) fn insert(cases: &mut Vec<Case>, case: Case) -> usize {
     let above = &case.path[..case.path.len() - 1];
     let mut at = cases.len();
     if let Some(top) = cases.iter().position(|c| c.path == above).filter(|_| !above.is_empty()) {

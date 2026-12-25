@@ -116,7 +116,7 @@ impl DotnetTargets {
 pub fn manifest(name: &str) -> bool {
     matches!(
         name,
-        "Cargo.toml" | "CMakeLists.txt" | "Makefile" | "GNUmakefile" | "makefile" | "package.json" | "go.mod"
+        "Cargo.toml" | "CMakeLists.txt" | "Makefile" | "GNUmakefile" | "makefile" | "package.json" | "go.mod" | "pom.xml"
     ) || dotnet(name)
 }
 
@@ -135,6 +135,7 @@ pub fn select_entry<'a>(
         "CMakeLists.txt",
         // Its makefile only calls Go.
         "go.mod",
+        "pom.xml",
         "Makefile",
         "makefile",
         "GNUmakefile",

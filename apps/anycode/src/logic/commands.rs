@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, go, intellisense, kernel_project, program_project, python, window_project, windows_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, go, intellisense, java, kernel_project, program_project, python, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search, web_project,
     storyboard, subsystem, symbols, tasks,
 };
@@ -247,6 +247,21 @@ pub fn create_go_project_named(web: bool, project_name: String, project_root: St
     }
     if open_new_project(root, "main.go") {
         first_build(&[super::workloads::GO]);
+    }
+    true
+}
+
+/// A Java program or web service for the Linux environment.
+pub fn create_java_project_named(web: bool, project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    let files = if web { java::web_files(name) } else { java::program_files(name) };
+    let more = if web { java::WEB_FOLDERS } else { &[] };
+    let folders: Vec<&str> = java::FOLDERS.iter().chain(more).copied().collect();
+    if !new_linux_project(name, root) || !write_project(root, &folders, &files) {
+        return false;
+    }
+    if open_new_project(root, java::MAIN) {
+        first_build(&[super::workloads::JAVA]);
     }
     true
 }
@@ -825,7 +840,7 @@ pub fn run_project() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        let compiled = s.current_project.as_ref().is_some_and(|p| matches!(p.project_type, project::ProjectType::CMake | project::ProjectType::Go));
+        let compiled = s.current_project.as_ref().is_some_and(|p| matches!(p.project_type, project::ProjectType::CMake | project::ProjectType::Go | project::ProjectType::Java));
         if let Some(build) = build.filter(|_| compiled || matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL | subsystem::RUN_KERNEL_PARALLEL)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
@@ -3253,8 +3268,8 @@ pub fn update_action_state() {
     // A Makefile or a script decides by itself, except for those of our templates.
     let profiles = !windows
         && project.is_some_and(|p| {
-            use super::project::ProjectType::{Make, NodeJS, Python};
-            p.dotnet.is_some() || p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS | Python)
+            use super::project::ProjectType::{Java, Make, NodeJS, Python};
+            p.dotnet.is_some() || p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Java | Make | NodeJS | Python)
         });
     s.status.show_target(
         has_project && buildable && !debugging,

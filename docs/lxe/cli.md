@@ -30,7 +30,7 @@ lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe apt remove <package> [package...]
-lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go>
+lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go|java>
 ```
 
 ## Remove packages
@@ -91,6 +91,14 @@ these with the public list of checksums at sum.golang.org. The build takes a
 few minutes. Both have the same BSD licence. Add `/opt/go/bin` to `PATH` to use
 `go` in a shell. LXE has no `ptrace`, so the debugger Delve cannot work. Use
 `dbgserver` with GDB, for which Go brings the script `runtime-gdb.py` along.
+
+`lxe toolchain install java` installs in `/opt/java` the Java 25 of Eclipse
+Temurin in `jdk`, Apache Maven in `maven` and the Eclipse language server in
+`server`, together with the debugger that belongs to it. All come from their
+makers with pinned versions and hashes. Java is under the GPL 2 with the
+Classpath Exception, Maven under Apache 2.0, the other two under the Eclipse
+Public License. Set `JAVA_HOME=/opt/java/jdk` and add `/opt/java/jdk/bin` and
+`/opt/java/maven/bin` to `PATH` to use them in a shell.
 
 ## Inspect a local Snap
 

@@ -2865,5 +2865,14 @@
   "This video could not be played.": "Impossibile riprodurre il video.",
   "Play/Pause": "Riproduci/Pausa",
   "Loop": "Ripeti",
-  "Playback": "Riproduzione"
+  "Playback": "Riproduzione",
+  "Loading the project": "Caricamento del progetto",
+  "Java Program": "Programma Java",
+  "Java Web Service": "Servizio web Java",
+  "Start with a small Java program and a test for it.": "Inizia con un piccolo programma Java e un test.",
+  "Start with a small website in Java and a test for it.": "Inizia con un piccolo sito web in Java e un test.",
+  "Java is missing. Choose Build > Install Tools.": "Manca Java. Scegli Compila > Installa strumenti.",
+  "Compiler, Maven, debugger and code assistance": "Compilatore, Maven, debugger e assistenza al codice",
+  "The debugger starts as soon as the project is loaded": "Il debugger si avvia appena il progetto è caricato",
+  "Build the project for full code assistance": "Compila il progetto per l'assistenza completa al codice"
 }

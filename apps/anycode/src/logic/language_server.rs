@@ -4,7 +4,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::json::Value;
 
 use super::lsp::{self, Client, Event};
-use super::{dotnet, go, language, language::LanguageId, linux_tool::LinuxTool, workspace};
+use super::{dotnet, go, java, java_library, language, language::LanguageId, linux_tool::LinuxTool, workspace};
 use crate::util::path;
 
 /// Where anyOS Studio puts the official Rust toolchain inside LXE.
@@ -22,6 +22,7 @@ pub enum Kind {
     Python,
     CSharp,
     Go,
+    Java,
     /// JavaScript, too.
     TypeScript,
     /// HTML and CSS.
@@ -38,6 +39,7 @@ impl Kind {
             LanguageId::Python => Some(Self::Python),
             LanguageId::CSharp => Some(Self::CSharp),
             LanguageId::Go => Some(Self::Go),
+            LanguageId::Java => (!java_library::holds(file)).then_some(Self::Java),
             LanguageId::JavaScript | LanguageId::TypeScript => Some(Self::TypeScript),
             LanguageId::Html | LanguageId::Css => Some(Self::Pages),
             _ => None,
@@ -51,6 +53,7 @@ impl Kind {
             Self::Python => "pylsp",
             Self::CSharp => "C#",
             Self::Go => "gopls",
+            Self::Java => "Java",
             Self::TypeScript => "TypeScript",
             Self::Pages => "HTML and CSS",
             Self::Extensions => "Extensions",
@@ -78,6 +81,7 @@ impl Kind {
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
             Self::CSharp => [dotnet::HOST, dotnet::SERVER, dotnet::ICU].into_iter().all(exists).then(|| dotnet::server(allowed)),
             Self::Go => go::installed().then(|| go::server(allowed)),
+            Self::Java => java::installed().then(|| super::extensions::script(java::TOOL)).flatten().map(|script| java::server(&script, allowed)),
             // Without npm in reach it cannot load packages by itself.
             Self::TypeScript => exists(&format!("{WEB}/typescript/lib/tsc"))
                 .then(|| format!("PATH={WEB} {WEB}/typescript/lib/tsc --lsp --stdio")),
@@ -112,6 +116,7 @@ fn language_id(file: &str) -> &'static str {
         LanguageId::CSharp => "csharp",
         LanguageId::Go if ending == "mod" => "go.mod",
         LanguageId::Go => "go",
+        LanguageId::Java => "java",
         LanguageId::JavaScript if ending == "jsx" => "javascriptreact",
         LanguageId::JavaScript => "javascript",
         LanguageId::TypeScript if ending == "tsx" => "typescriptreact",
@@ -193,6 +198,9 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     }
     if kind == Kind::RustAnalyzer {
         return rust_options(root, allowed);
+    }
+    if kind == Kind::Java {
+        return java::options(allowed);
     }
     if kind == Kind::Go {
         return lsp::object(&[("telemetryPrompt", Value::Bool(false))]);
@@ -303,6 +311,7 @@ impl Server {
         let client = match kind {
             Kind::Extensions => client.open(),
             Kind::CSharp | Kind::TypeScript => client.asking_for_problems(),
+            Kind::Java => client.telling_its_state(),
             Kind::Python => client.with_settings(python_settings(root, directory, allowed)),
             _ => client,
         };
@@ -378,6 +387,11 @@ impl Servers {
         self.crashes.retain(|c| c.0 != kind);
     }
 
+    /// Whether tools may run what belongs to the project.
+    pub fn allows(&self, root: &str) -> bool {
+        self.allowed.iter().any(|r| r == root)
+    }
+
     /// Starts what the file needs. False when no server can be used for it.
     pub fn ensure(&mut self, root: &str, file: &str) -> bool {
         Kind::for_file(file).is_some_and(|kind| self.start(root, kind))
@@ -419,7 +433,7 @@ impl Servers {
             host.client.tell("anycode/trusted", lsp::object(&[]));
             host.flush();
         }
-        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp | Kind::Python | Kind::Go));
+        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp | Kind::Python | Kind::Go | Kind::Java));
         if let Some(i) = running {
             self.running.remove(i).close();
         }

@@ -165,7 +165,12 @@ pub enum Request {
     Command,
     /// The problems of a file, for servers that do not tell them unasked.
     Problems,
+    /// Something of one server only. The context holds what it was.
+    Answer,
 }
+
+/// What the server of Java says about files without a project.
+const NO_PROJECT: &str = "16";
 
 /// The position a request was made for. Late answers are recognised by it.
 #[derive(Clone, Debug, PartialEq)]
@@ -194,6 +199,11 @@ pub enum Event {
     Apply { id: Value, edits: Vec<FileEdit>, current: bool },
     /// Only from the host of extensions. It waits for `Client::answer`.
     Asked { id: Value, method: String, params: Value },
+    /// The project is loaded, from servers that tell it.
+    Settled,
+    Answered(Context, Result<Value, String>),
+    /// The source of a library, which the server has to be asked for.
+    Library(String, Position),
     Told { method: String, params: Value },
 }
 
@@ -230,6 +240,9 @@ pub struct Client {
     progress: Vec<(String, String)>,
     /// Passes on what is no part of the usual protocol.
     open: bool,
+    /// It tells its state in messages of its own.
+    tells_state: bool,
+    settled: bool,
     focus: Option<(String, Position)>,
     /// Sent as soon as the server is ready.
     settings: Value,
@@ -258,6 +271,8 @@ impl Client {
             documents: Vec::new(),
             progress: Vec::new(),
             open: false,
+            tells_state: false,
+            settled: false,
             focus: None,
             settings: Value::Null,
         };
@@ -304,6 +319,37 @@ impl Client {
     pub fn with_settings(mut self, settings: Value) -> Self {
         self.settings = settings;
         self
+    }
+
+    /// For the server of Java. Its usual messages about progress are of no use
+    /// to anybody else.
+    pub fn telling_its_state(mut self) -> Self {
+        self.tells_state = true;
+        self
+    }
+
+    /// Whether the project is loaded, from servers that tell it.
+    pub fn settled(&self) -> bool {
+        self.settled
+    }
+
+    /// Runs a command of the server. `Event::Answered` brings the result.
+    pub fn run(&mut self, command: &str, arguments: Vec<Value>) {
+        let params = object(&[("command", command.into()), ("arguments", Value::Array(arguments))]);
+        let context = Context { path: String::from(command), ..Context::none() };
+        self.call("workspace/executeCommand", params, Some(Request::Answer), context);
+    }
+
+    /// Asks for the source behind an address of a library.
+    pub fn library(&mut self, address: &str, position: Position) {
+        let context = Context { path: String::from(address), position, version: 0 };
+        self.call("java/classFileContents", object(&[("uri", address.into())]), Some(Request::Answer), context);
+    }
+
+    /// A file that is not open was changed.
+    pub fn changed(&mut self, path: &str) {
+        let change = object(&[("uri", self.uri(path).into()), ("type", 2.into())]);
+        self.notify("workspace/didChangeWatchedFiles", object(&[("changes", array([change]))]));
     }
 
     /// For servers that tell problems only when they are asked.
@@ -621,6 +667,8 @@ impl Client {
 
     fn notified(&mut self, method: &str, params: &Value, events: &mut Vec<Event>) {
         match method {
+            // Before the project is loaded, a file seems to belong to none.
+            "textDocument/publishDiagnostics" if self.tells_state && !self.settled => {}
             "textDocument/publishDiagnostics" => {
                 let Some(path) = params["uri"].as_str().and_then(|u| self.native(u)) else {
                     return;
@@ -628,6 +676,16 @@ impl Client {
                 let problems = self.problems(&path, &params["diagnostics"]);
                 events.push(Event::Problems { path, problems });
             }
+            "language/status" if self.tells_state => match params["type"].as_str() {
+                Some("ServiceReady") => {
+                    self.settled = true;
+                    events.push(Event::Progress(String::new()));
+                    events.push(Event::Settled);
+                }
+                Some("Starting") => events.push(Event::Progress(String::from("Loading the project"))),
+                _ => {}
+            },
+            "$/progress" if self.tells_state => {}
             "$/progress" => {
                 let token = params["token"].to_json_string();
                 let value = &params["value"];
@@ -670,6 +728,8 @@ impl Client {
     fn problems(&self, path: &str, list: &Value) -> Vec<Problem> {
         items(list)
         .iter()
+        // "This file belongs to no project" is no problem of the file.
+        .filter(|d| !self.tells_state || d["code"].as_str() != Some(NO_PROJECT))
         .map(|d| Problem {
             range: self.range(path, &d["range"]),
             severity: d["severity"].as_i64().unwrap_or(1) as u32,
@@ -704,6 +764,11 @@ impl Client {
             self.ask_problems();
             return;
         }
+        if request == Request::Answer {
+            let result = if error.is_null() { Ok(message["result"].clone()) } else { Err(string(&error["message"])) };
+            events.push(Event::Answered(pending.context, result));
+            return;
+        }
         if !error.is_null() {
             events.push(Event::Failed(request, string(&error["message"])));
             return;
@@ -733,6 +798,12 @@ impl Client {
                 Event::Signature(context, text)
             }
             Request::Definition | Request::References => {
+                let first = if result.is_array() { &result[0] } else { result };
+                if let Some(address) = first["uri"].as_str().filter(|a| request == Request::Definition && a.starts_with("jdt:")) {
+                    let at = self.position("", &first["range"]["start"]);
+                    events.push(Event::Library(String::from(address), at));
+                    return;
+                }
                 let list = match result {
                     Value::Array(list) => list.iter().filter_map(|l| self.location(l)).collect(),
                     _ => self.location(result).into_iter().collect(),
@@ -786,7 +857,7 @@ impl Client {
                     })
                     .collect(),
             ),
-            Request::Command | Request::Problems => return,
+            Request::Command | Request::Problems | Request::Answer => return,
         });
     }
 
@@ -1104,7 +1175,26 @@ fn markup(value: &Value) -> String {
         .lines()
         .filter(|l| !l.starts_with("```") && *l != "---")
         .collect();
-    lines.join("\n").trim().to_string()
+    without_links(lines.join("\n").trim())
+}
+
+/// Nobody can follow "[List](jdt://...)" from a hint.
+fn without_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = ["](jdt:", "](file:"].iter().filter_map(|start| rest.find(start)).min() {
+        let Some(end) = rest[at..].find(')') else { break };
+        match rest[..at].rfind('[') {
+            Some(open) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&rest[open + 1..at]);
+            }
+            None => out.push_str(&rest[..at]),
+        }
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn under(path: &str, mount: &str) -> bool {

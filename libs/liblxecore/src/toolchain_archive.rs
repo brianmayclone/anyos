@@ -60,8 +60,8 @@ impl Input<'_> {
 
 /// Calls `entry` for every folder and file to install. It has to consume
 /// exactly the size of the file. Anything else than folders and regular
-/// files, above all links, makes the archive invalid. Only where few files are
-/// wanted, links with other names are passed over.
+/// files, above all links, makes the archive invalid. Links that would not be
+/// installed anyway are passed over.
 pub(crate) fn visit(
     toolchain: &Toolchain,
     archive: &Archive,
@@ -72,6 +72,10 @@ pub(crate) fn visit(
         Packing::Xz => Input::Xz(XzStream::new(&data, DICTIONARY)?),
         Packing::Gzip | Packing::Npm => Input::Gzip(GzipReader::new(&data)?),
         Packing::Nupkg => return visit_package(toolchain, archive, data, entry),
+        Packing::Jar => {
+            let item = Item { folder: false, size: data.len() as u64, mode: 0o644 };
+            return entry(archive.place?.1, &item, &mut Input::File(data, 0));
+        }
     };
     visit_tar(toolchain, archive, input, &mut entry)
 }
@@ -163,7 +167,7 @@ fn visit_tar(
                     None => input.skip(file.size)?,
                 }
             }
-            b'2' if size == 0 && toolchain.passes_links() => {
+            b'2' if size == 0 => {
                 let name = long_name.take().unwrap_or(file.name);
                 if archive.target(toolchain, &name)?.is_some() {
                     return None;

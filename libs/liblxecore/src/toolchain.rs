@@ -266,7 +266,66 @@ pub(crate) const GO: Toolchain = Toolchain {
     builds: &[Build { package: "golang.org/x/tools/gopls@v0.25.0", installed: 32141472, room: 640 << 20 }],
 };
 
-pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO];
+/// The language server needs a newer Java than Debian has, so programs get the
+/// same. Java is under the GPL with the Classpath Exception, the server and the
+/// debugger inside it are under the EPL and Maven is under the Apache license.
+pub(crate) const JAVA: Toolchain = Toolchain {
+    name: "java",
+    title: "Java",
+    version: "25.0.5.1-3.9.16-1.64.0",
+    folder: "/opt/java",
+    source: "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2",
+    archives: &[
+        Archive {
+            name: "OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2",
+            size: 141362230,
+            checksum: "760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0",
+            installed: 315908074,
+            packing: Packing::Gzip,
+            place: Some(("jdk-25.0.5.1+2/", "jdk/")),
+            ..USUAL
+        },
+        Archive {
+            name: "apache-maven-3.9.16-bin",
+            size: 9278065,
+            checksum: "80ffca22aed9e8b9713a232f3394fd81d7f20322df75efdb2b047dbd3e3a23bb",
+            installed: 10869833,
+            packing: Packing::Gzip,
+            source: "https://repo1.maven.org/maven2/org/apache/maven/apache-maven/3.9.16",
+            place: Some(("apache-maven-3.9.16/", "maven/")),
+        },
+        Archive {
+            name: "jdt-language-server-1.64.0-202612071418",
+            size: 50600952,
+            checksum: "3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd",
+            installed: 54179448,
+            packing: Packing::Gzip,
+            source: "https://download.eclipse.org/jdtls/milestones/1.64.0",
+            place: Some(("", "server/")),
+        },
+        Archive {
+            name: "com.microsoft.java.debug.plugin-0.53.1",
+            size: 2960556,
+            checksum: "4f4778d452a6a0665536f43ce4e32403a24be6593336b80dc85a322912859e24",
+            installed: 2960556,
+            packing: Packing::Jar,
+            source: "https://repo1.maven.org/maven2/com/microsoft/java/com.microsoft.java.debug.plugin/0.53.1",
+            place: Some(("", "server/debug.jar")),
+        },
+    ],
+    programs: &["jdk/bin/java", "jdk/bin/javac", "maven/bin/mvn", "server/debug.jar"],
+    only: &[],
+    scripts: &[],
+    // The licenses of most modules are links to those of the first.
+    skips: |rel| {
+        ["man/", "config_mac", "config_win", "config_ss_", "config_unix", "config_linux_arm"].iter().any(|start| rel.starts_with(start))
+            || rel.starts_with("legal/") && !rel.starts_with("legal/java.base/")
+                && ["/LICENSE", "/ADDITIONAL_LICENSE_INFO", "/ASSEMBLY_EXCEPTION", "jdk.localedata/cldr.md"].iter().any(|end| rel.ends_with(end))
+    },
+    builds: &[],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE, &COVERAGE, &DOTNET, &WEB, &GO, &JAVA];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -279,7 +338,7 @@ pub(crate) struct Archive {
     source: &'static str,
     /// What replaces the start of the names. Without one the names are read as
     /// `Toolchain::target` describes.
-    place: Option<(&'static str, &'static str)>,
+    pub place: Option<(&'static str, &'static str)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -290,6 +349,8 @@ pub(crate) enum Packing {
     Npm,
     /// A package of the .NET world, which is a zip archive.
     Nupkg,
+    /// A single file of the Java world, installed as it is.
+    Jar,
 }
 
 impl Packing {
@@ -299,6 +360,7 @@ impl Packing {
             Self::Gzip => "tar.gz",
             Self::Npm => "tgz",
             Self::Nupkg => "nupkg",
+            Self::Jar => "jar",
         }
     }
 }
@@ -378,11 +440,6 @@ impl Toolchain {
     pub fn url(&self, archive: &Archive) -> String {
         let source = if archive.source.is_empty() { self.source } else { archive.source };
         format!("{source}/{}.{}", archive.name, archive.packing.ending())
-    }
-
-    /// Whether links may stand beside the few files that are wanted.
-    pub fn passes_links(&self) -> bool {
-        !self.only.is_empty()
     }
 
     pub fn download_size(&self) -> u64 {
@@ -507,6 +564,21 @@ mod tests {
     }
 
     #[test]
+    fn java_has_a_folder_for_every_part() {
+        let [jdk, maven, server, _] = JAVA.archives else { panic!() };
+        let target = |archive: &Archive, name| archive.target(&JAVA, name);
+        assert_eq!(target(jdk, "jdk-25.0.5.1+2/bin/java"), Some(Some("jdk/bin/java".into())));
+        assert_eq!(target(jdk, "jdk-25.0.5.1+2/legal/java.base/LICENSE"), Some(Some("jdk/legal/java.base/LICENSE".into())));
+        assert_eq!(target(jdk, "jdk-25.0.5.1+2/legal/jdk.jlink/LICENSE"), Some(None));
+        assert_eq!(target(maven, "apache-maven-3.9.16/bin/mvn"), Some(Some("maven/bin/mvn".into())));
+        assert_eq!(target(server, "config_linux/"), Some(Some("server/config_linux".into())));
+        assert_eq!(target(server, "config_mac/config.ini"), Some(None));
+        assert_eq!(target(server, "../x"), None);
+        assert!(JAVA.url(jdk).ends_with("/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"));
+        assert!(JAVA.url(&JAVA.archives[3]).ends_with("/0.53.1/com.microsoft.java.debug.plugin-0.53.1.jar"));
+    }
+
+    #[test]
     fn paths_stay_in_the_folder() {
         let target = |name| RUST.target(name);
         assert_eq!(NODE.target("node/bin/node"), Some(Some("bin/node")));
@@ -553,14 +625,15 @@ mod tests {
             let mut size = 0;
             let half = data[..data.len() / 2].to_vec();
             visit(toolchain, archive, data, |rel, file, input| {
-                programs.retain(|p| rel != *p || !p.ends_with(".dll") && !p.ends_with(".json") && file.mode & 0o111 == 0);
+                programs.retain(|p| rel != *p || !p.ends_with(".dll") && !p.ends_with(".json") && !p.ends_with(".jar") && file.mode & 0o111 == 0);
                 assert!(rel.len() < 170, "{rel}");
                 size += file.size;
                 input.skip(file.size)
             })
             .unwrap();
             assert_eq!(size, archive.installed, "{}", archive.name);
-            assert!(visit(toolchain, archive, half, |_, file, input| input.skip(file.size)).is_none());
+            // Only the checksum tells a single file from a part of it.
+            assert!(archive.packing == Packing::Jar || visit(toolchain, archive, half, |_, file, input| input.skip(file.size)).is_none());
         }
         // What is built later cannot be there.
         programs.retain(|p| !toolchain.builds.iter().any(|b| b.package.contains(p.trim_start_matches("bin/"))));

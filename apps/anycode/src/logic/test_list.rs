@@ -39,6 +39,13 @@ pub enum Kind {
         /// Below the root of the module.
         folder: String,
     },
+    /// A class of a Maven project.
+    Java {
+        /// The folder of its module below the root.
+        module: String,
+        /// With its packages.
+        class: String,
+    },
     /// The number of a test controller of an extension.
     Extension(u32),
 }
@@ -611,6 +618,8 @@ pub struct Follower {
     pub programs: Vec<String>,
     /// Tests that ended.
     pub results: usize,
+    /// Reports tell the results, not the output.
+    pub reported: bool,
     /// Go runs the tests.
     pub go: Option<super::go_tests::Follower>,
 }
@@ -637,6 +646,9 @@ impl Follower {
     }
 
     fn take(&mut self, tests: &mut Tests, line: &str) {
+        if self.reported {
+            return;
+        }
         if let Some(go) = &mut self.go {
             self.results += go.line(tests, line);
             return;

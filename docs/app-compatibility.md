@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**485 app and platform combinations** · 209 Linux · 38 Windows · 215 Android · 23 macOS
+**488 app and platform combinations** · 212 Linux · 38 Windows · 215 Android · 23 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -197,6 +197,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 |---|---|:---:|:---:|---|
 | [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). Intel processors are untested. |
 | [Android Studio Rabbit 3 2026.2.3 Patch 1](lxe/android-studio.md) | Linux · LXE | ? | ✓ | Set up the SDK, created a project, built an APK and ran the app on a virtual device. **Run** needed 16 GiB of memory and failed with 10 GiB. |
+| [Apache Maven 3.9.16](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built Java projects and ran their tests from anyOS Studio. It loaded its parts from the internet. |
 | [Cargo](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Built and ran a Rust project offline. |
 | [clangd 14.0.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions, definitions and mistakes for C and C++ in anyOS Studio. |
 | [Claude Code for VS Code](anycode-extensions.md) | Linux · LXE | ✓ | ? | Installed in anyOS Studio and opened the sign-in page of its maker. Signing in and working with it are untested. |
@@ -208,6 +209,8 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [debugpy 1.6.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Stopped at breakpoints in a Python program, a web request and a test, stepped and showed variables in anyOS Studio. |
 | [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
 | [Eclipse IDE for Java 2026-12](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive and asked for a workspace folder. No project was created. |
+| [Eclipse Java language server 1.64.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions, mistakes, formatting and debugging for Java in anyOS Studio. |
+| [Eclipse Temurin 25.0.5.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Built and ran a program and a web service from anyOS Studio, with tests, coverage and debugging. |
 | [GCC 12.2.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Compiled C and C++ projects of anyOS Studio, and the programs ran. |
 | [GDB 13.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps, variables and call stacks in anyOS Studio, for programs, drivers and the kernel in a test machine. |
 | [Geekbench 7](lxe/cli.md#geekbench-7) | Linux · LXE | ? | ✓ | CPU workloads ran. GPU availability depends on the driver. Online scores require uploading system details. |

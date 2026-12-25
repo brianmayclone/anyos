@@ -1001,6 +1001,8 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
         "C" | "C++" | "TypeScript" => ("code", accent),
         "C#" if name.ends_with(".Designer.cs") && !matches!(name, "Resources.Designer.cs" | "Settings.Designer.cs") => ("layout", mint),
         "C#" => ("code", violet),
+        "Go" => ("code", mint),
+        "Java" => ("coffee", amber),
         "Solution" => ("sitemap", violet),
         "XML" if name.ends_with(".ui") => ("layout", mint),
         "XML" if !name.ends_with(".svg") => ("code", amber),

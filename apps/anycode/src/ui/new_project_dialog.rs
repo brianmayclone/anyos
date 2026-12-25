@@ -208,6 +208,8 @@ fn start(kind: Kind, name: String, location: String) -> bool {
         Kind::Python => commands::create_python_project_named(PythonKind::Program, name, location),
         Kind::Go => commands::create_go_project_named(false, name, location),
         Kind::GoWeb => commands::create_go_project_named(true, name, location),
+        Kind::Java => commands::create_java_project_named(false, name, location),
+        Kind::JavaWeb => commands::create_java_project_named(true, name, location),
         Kind::PythonWeb => commands::create_python_project_named(PythonKind::Web, name, location),
         Kind::PythonTools => commands::create_python_project_named(PythonKind::Tools, name, location),
         Kind::PythonDatabase => commands::create_python_project_named(PythonKind::Database, name, location),

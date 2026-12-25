@@ -11,6 +11,7 @@ const { parse } = require('./settings.js');
 const { NodeDebugger } = require('./node-debug.js');
 const { written } = require('./csharp-names.js');
 const { SYSTEM, interpreter } = require('./python.js');
+const { JAVA, tidy, startTests } = require('./java.js');
 
 // Comes with anyOS Studio. An extension for the same programs goes first.
 const NODE = {
@@ -42,7 +43,7 @@ const PYTHON = {
   configurationAttributes: { launch: { properties: { program: {} } } },
 };
 const BUILTIN = new Map([[NODE.type, NODE], ['node', NODE], ['pwa-node', NODE], [DOTNET.type, DOTNET], ['coreclr', DOTNET],
-  [PYTHON.type, PYTHON], ['python', PYTHON], ['debugpy', PYTHON]]);
+  [PYTHON.type, PYTHON], ['python', PYTHON], ['debugpy', PYTHON], [JAVA.type, JAVA]]);
 
 const MAX_FRAMES = 100;
 const MAX_CHILDREN = 200;
@@ -182,6 +183,7 @@ class Session {
   builtin() {
     const { about } = this;
     if (about === NODE) return new t.DebugAdapterInlineImplementation(new NodeDebugger(this.host.root));
+    if (about === JAVA) return new t.DebugAdapterServer(this.configuration.server);
     return (about === DOTNET || about === PYTHON) && new t.DebugAdapterExecutable(about.program, about.args);
   }
 
@@ -283,6 +285,16 @@ class Session {
       supportsANSIStyling: false,
     });
     const own = this.about === PYTHON && this.host.root ? { python: [interpreter(this.host.root)], cwd: this.host.root } : {};
+    if (this.configuration.tests) {
+      const { port, child } = await startTests(this.configuration.tests, this.configuration.cwd, (text) => this.debug.write(text));
+      const { shut } = this;
+      this.shut = () => {
+        child.kill();
+        shut();
+      };
+      if (this.state === 'ended') return this.shut();
+      Object.assign(own, { hostName: '127.0.0.1', port });
+    }
     const configuration = { ...this.about.usual, ...own, ...this.configuration, ...(this.debug.plain ? { noDebug: true } : {}) };
     if (stopAtStart && request === 'launch') configuration[this.about.stopAtStart ?? 'stopOnEntry'] ??= true;
     // The answer may only come after the breakpoints are set.
@@ -353,7 +365,7 @@ class Session {
   async stop() {
     if (this.state === 'ended') return;
     for (const child of this.children) await child.stop();
-    const attached = this.configuration.request === 'attach';
+    const attached = this.configuration.request === 'attach' && !this.configuration.tests;
     const leave = () => this.request('disconnect', { restart: false, terminateDebuggee: !attached }).catch(() => {});
     if (!attached && this.can.supportsTerminateRequest) {
       await Promise.race([this.request('terminate', { restart: false }).catch(() => {}), wait(1000)]);
@@ -684,7 +696,7 @@ class Debug {
         this.opened.clear();
         this.before.clear();
         this.active = session;
-        this.tell('Began', { name: ready.name, attached: ready.request === 'attach' });
+        this.tell('Began', { name: ready.name, attached: ready.request === 'attach' && !ready.tests });
       }
       this.show();
       await session.begin(stopAtStart);
@@ -937,6 +949,12 @@ class Debug {
   }
 
   async fill(session, v, place, container) {
+    if (v.presentationHint?.lazy && v.variablesReference) {
+      // The real value has to be asked for.
+      const { variables } = await session.request('variables', { variablesReference: v.variablesReference }).catch(() => ({}));
+      if (variables?.length === 1) v = { ...variables[0], name: v.name, evaluateName: v.evaluateName };
+    }
+    if (session.about === JAVA) v = { ...v, value: tidy(String(v.value ?? '')) };
     const reference = v.variablesReference ?? 0;
     const open = this.opened.has(place);
     const known = this.before.get(this.key(place));

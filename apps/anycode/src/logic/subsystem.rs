@@ -5,7 +5,7 @@ use super::{
     driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
-    go, python,
+    go, java, python,
     tasks::{Task, TaskCategory},
     workloads::{self, ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
@@ -350,6 +350,26 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             None
         }
         ProjectType::Go => Some("Go is missing. Choose Build > Install Tools."),
+        ProjectType::Java if java::installed() => {
+            let mut add = |category, label: &str, arguments: &str, program: Option<&java::Source>| {
+                let Some(mut found) = task(category, label, java::TOOL, arguments) else { return };
+                found.display_label = match program {
+                    Some(program) => format!("LXE · java {}", program.class),
+                    None => format!("LXE · mvn {arguments}"),
+                };
+                found.program = program.map(|p| p.file.clone());
+                tasks.push(found);
+            };
+            add(Build, "Build", "build", None);
+            for program in java::programs_of(root).iter().filter(|p| !p.file.contains(' ')).take(MAX_PROGRAMS) {
+                add(Run, program.class.rsplit('.').next().unwrap_or(&program.class), &java::run_arguments(program), Some(program));
+            }
+            add(Test, "Test", "test", None);
+            add(Build, "Package", "package", None);
+            add(Build, "Clean", "clean", None);
+            None
+        }
+        ProjectType::Java => Some("Java is missing. Choose Build > Install Tools."),
         _ => {
             for (file_name, compiler) in [("main.cpp", "g++"), ("main.c", "gcc")] {
                 if file(&path::join(root, file_name)) && linux(compiler) {
@@ -458,6 +478,8 @@ fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &s
         super::workspace::go_command(root, &format!("go {arguments}"))
     } else if program == GO_TOOL {
         super::extensions::script(GO_TOOL).and_then(|script| super::workspace::go_command(root, &format!("sh {script} {arguments}")))
+    } else if program == java::TOOL {
+        super::extensions::script(java::TOOL).and_then(|script| linux_command(root, "env", &format!("sh {script} {arguments}")))
     } else if matches!(program, "cargo" | "sh") && own_rust() {
         rust_command(root, RUST, &format!("{program} {arguments}"))
     } else {
@@ -500,6 +522,7 @@ pub fn workload_for(project: &Project) -> Option<usize> {
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::Python => workloads::PYTHON,
         ProjectType::Go => workloads::GO,
+        ProjectType::Java => workloads::JAVA,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,
         _ => return None,

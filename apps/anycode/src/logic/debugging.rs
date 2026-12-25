@@ -33,6 +33,8 @@ pub struct Debugging {
     runs: u32,
     /// The profile of the last start, in projects without programs of their own.
     profile: String,
+    /// A start that waits for the language server of Java.
+    pub java: Option<super::java_debug::Waiting>,
     /// Start when the build is done. True stops at the first line.
     after_build: Option<Begin>,
     timer: u32,
@@ -190,6 +192,8 @@ pub fn ready() -> bool {
             workloads::DOTNET
         } else if debugger::runs_python(project) {
             workloads::PYTHON
+        } else if debugger::runs_java(project) {
+            workloads::JAVA
         } else if project.driver.is_some() {
             workloads::DRIVERS
         } else if project.app.is_some() {
@@ -350,7 +354,7 @@ pub fn possible() -> bool {
 pub fn configurable() -> bool {
     let s = app();
     s.current_project.as_ref().is_some_and(|p| {
-        debugger::supports(p) || debugger::runs_dotnet(p) || debugger::runs_python(p) || !debugger::hosted(p) && !s.extensions.debuggers.is_empty()
+        debugger::supports(p) || debugger::runs_dotnet(p) || debugger::runs_python(p) || debugger::runs_java(p) || !debugger::hosted(p) && !s.extensions.debuggers.is_empty()
     })
 }
 
@@ -488,6 +492,9 @@ fn run(program: &str, begin: Begin) {
     }
     if debugger::runs_python(project) {
         return launch_python(program, begin);
+    }
+    if debugger::runs_java(project) {
+        return super::java_debug::launch(program, begin);
     }
     let stop_at_main = begin == Begin::StopAtMain;
     let disk = super::kernel_project::disk(&project.root);

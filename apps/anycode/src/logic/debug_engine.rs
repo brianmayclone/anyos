@@ -116,6 +116,8 @@ pub struct Remote {
     placed: Vec<(String, u32, Option<u32>)>,
     stop: u32,
     events: Vec<Event>,
+    /// The host does not know about it yet.
+    pub held: bool,
     /// Messages for the host, name and content.
     pub messages: Vec<(&'static str, Value)>,
     unused: Vec<u8>,
@@ -170,6 +172,7 @@ impl Remote {
             placed: Vec::new(),
             stop: 0,
             events: Vec::new(),
+            held: false,
             messages: Vec::new(),
             unused: Vec::new(),
         }
@@ -354,6 +357,11 @@ impl Engine for Remote {
         self.act("command", &[("text", text.into())]);
     }
     fn finish(&mut self) {
+        if self.held {
+            self.view.state = State::Ended;
+            self.events.push(Event::Ended(None));
+            return;
+        }
         self.act("stop", &[]);
     }
     fn feed(&mut self, _: &[u8]) -> Vec<Event> {

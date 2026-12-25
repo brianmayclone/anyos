@@ -85,6 +85,27 @@ impl Coverage {
 }
 
 impl Coverage {
+    /// The report of JaCoCo. `file` gets "package/Name.java".
+    pub fn read_jacoco(&mut self, text: &str, file: &dyn Fn(&str) -> Option<String>) {
+        // The reader knows no document types.
+        let start = text.find("<report").unwrap_or(text.len());
+        let Ok(document) = anyos_std::xml::Document::parse(&text[start..]) else { return };
+        for package in document.root.children_named("package") {
+            let folder = package.attr("name").unwrap_or("");
+            for source in package.children_named("sourcefile") {
+                let name = source.attr("name").unwrap_or("");
+                let place = if folder.is_empty() { String::from(name) } else { alloc::format!("{folder}/{name}") };
+                let Some(name) = file(&place) else { continue };
+                for line in source.children_named("line") {
+                    let number = |key| line.attr(key).and_then(|n| n.parse::<u32>().ok());
+                    if let (Some(line), Some(reached)) = (number("nr"), number("ci")) {
+                        self.add(&name, line, reached.min(1).into());
+                    }
+                }
+            }
+        }
+    }
+
     /// The profile of `go test`: "package/file.go:3.20,5.2 1 4", from line 3 to
     /// 5. Blocks can meet in a line, which then counts as reached.
     pub fn read_go(&mut self, text: &str, file: &dyn Fn(&str) -> Option<String>) {
@@ -115,6 +136,14 @@ mod tests {
         assert_eq!(c.files.len(), 1);
         assert_eq!(c.files["src/lib.rs"], Lines::from([(1, 2), (3, 1), (4, 0)]));
         assert_eq!((c.share(), c.share().percent()), (Share { reached: 2, all: 3 }, 66));
+    }
+
+    #[test]
+    fn reads_the_report_of_jacoco() {
+        let mut c = Coverage::default();
+        let text = r#"<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="x"><sessioninfo id="a"/><package name="app"><class name="app/Main"/><sourcefile name="Main.java"><line nr="3" mi="0" ci="4" mb="0" cb="0"/><line nr="5" mi="2" ci="0" mb="0" cb="0"/><counter type="LINE" missed="1" covered="1"/></sourcefile></package></report>"#;
+        c.read_jacoco(text, &|f| Some(f.into()));
+        assert_eq!(c.files["app/Main.java"], Lines::from([(3, 1), (5, 0)]));
     }
 
     #[test]

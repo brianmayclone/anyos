@@ -38,6 +38,9 @@ pub fn available(project: &Project) -> bool {
     if runs_python(project) {
         return workloads::ALL[workloads::PYTHON].installed();
     }
+    if runs_java(project) {
+        return workloads::ALL[workloads::JAVA].installed();
+    }
     if runs_node(project) {
         return path::exists(&format!("{}{NODE}", workspace::LINUX));
     }
@@ -75,9 +78,15 @@ pub fn runs_python(project: &Project) -> bool {
     project.project_type == ProjectType::Python && workspace::relative(&project.root, workspace::LINUX).is_some()
 }
 
+/// Java programs in the Linux environment. Their debugger is a part of the
+/// language server.
+pub fn runs_java(project: &Project) -> bool {
+    project.project_type == ProjectType::Java && workspace::relative(&project.root, workspace::LINUX).is_some()
+}
+
 /// Whether the host of the extensions debugs this project without any of them.
 pub fn hosted(project: &Project) -> bool {
-    runs_node(project) || runs_dotnet(project) || runs_python(project)
+    runs_node(project) || runs_dotnet(project) || runs_python(project) || runs_java(project)
 }
 
 /// Built C# programs, as `programs` lists others.
@@ -120,6 +129,9 @@ pub fn programs(project: &Project) -> Vec<String> {
     }
     if runs_python(project) {
         return super::python::programs(root);
+    }
+    if runs_java(project) {
+        return super::java::programs_of(root).into_iter().map(|p| p.file).collect();
     }
     if project.project_type == ProjectType::Go {
         return super::go::programs_of(root).into_iter().filter(|program| is_program(program)).collect();

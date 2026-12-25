@@ -206,6 +206,13 @@ pub const ALL: &[Workload] = &[
         packages: &[("gdb", "/usr/bin/gdb"), ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt")],
         toolchains: &["go"],
     },
+    Workload {
+        title: "Java",
+        detail: "Compiler, Maven, debugger and code assistance",
+        icon: "coffee",
+        packages: &[],
+        toolchains: &["java", "node"],
+    },
 ];
 
 /// Workloads that belong to one purpose, shown together.
@@ -215,7 +222,7 @@ pub struct Scenario {
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, WINDOWS] },
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, DOTNET, PYTHON, GO, JAVA, WINDOWS] },
     Scenario { title: "Web and Services", members: &[NODE_TOOLS] },
     Scenario { title: "Data and Learning", members: &[DATABASE, DATA, LEARNING] },
     Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
@@ -249,6 +256,8 @@ pub const LEARNING: usize = 12;
 pub const DATABASE: usize = 13;
 /// Index of the tools for Go programs.
 pub const GO: usize = 14;
+/// Index of the tools for Java programs.
+pub const JAVA: usize = 15;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -261,6 +270,7 @@ fn toolchain(name: &str) -> bool {
         "dotnet" => super::dotnet::installed(),
         "web" => super::language_server::web(),
         "go" => super::go::installed(),
+        "java" => super::java::installed(),
         // Extensions, the debugger and projects share it.
         _ => super::subsystem::node(),
     }
@@ -454,6 +464,7 @@ mod tests {
         assert_eq!(ALL[PYTHON].title, "Python");
         assert_eq!(ALL[DATA].title, "Data Analysis");
         assert_eq!(ALL[GO].title, "Go");
+        assert_eq!(ALL[JAVA].title, "Java");
         assert_eq!(ALL[LEARNING].title, "Machine Learning");
     }
 

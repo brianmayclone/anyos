@@ -195,6 +195,19 @@ impl DiagnosticSet {
                 continue;
             }
 
+            // "symbol:   method x()" belongs to "cannot find symbol" above.
+            if let Some(symbol) = trimmed.trim_start_matches("[ERROR]").trim_start().strip_prefix("symbol:") {
+                if let Some(known) = self.diagnostics.last_mut().filter(|d| d.source == "javac" && !d.message.contains(": ")) {
+                    known.message = format!("{}: {}", known.message, symbol.trim());
+                }
+                continue;
+            }
+            // Java names its exceptions the same way, with the calls below.
+            if trimmed.starts_with("at ") && trimmed.ends_with(')') {
+                self.diagnostics.pop_if(|d| d.source == "python" && !d.has_location());
+                continue;
+            }
+
             if let Some(diag) = try_parse_rust(trimmed) {
                 self.diagnostics.push(diag);
                 pending_rust = Some(self.diagnostics.len() - 1);
@@ -203,7 +216,7 @@ impl DiagnosticSet {
                 self.diagnostics.push(diag);
                 pending_rust = None;
                 pending_python = None;
-            } else if let Some(diag) = try_parse_msbuild(trimmed).or_else(|| try_parse_go(trimmed)) {
+            } else if let Some(diag) = try_parse_msbuild(trimmed).or_else(|| try_parse_go(trimmed)).or_else(|| try_parse_java(trimmed)) {
                 self.diagnostics.push(diag);
                 pending_rust = None;
                 pending_python = None;
@@ -413,6 +426,21 @@ fn try_parse_rust(line: &str) -> Option<Diagnostic> {
         message: String::from(rest),
         code,
         source: String::from("rust"),
+    })
+}
+
+fn try_parse_java(line: &str) -> Option<Diagnostic> {
+    let (file, line, column, message, warning) = super::java::problem(line)?;
+    Some(Diagnostic {
+        severity: if warning { Severity::Warning } else { Severity::Error },
+        file_path: String::from(file),
+        line,
+        column,
+        end_line: line,
+        end_column: column,
+        message: String::from(message),
+        code: None,
+        source: String::from("javac"),
     })
 }
 
@@ -681,6 +709,16 @@ mod tests {
         assert!(found.diagnostics.is_empty());
         found.parse_output("json.decoder.JSONDecodeError: Expecting value");
         assert_eq!(found.diagnostics.len(), 1);
+        found.parse_output("org.opentest4j.AssertionFailedError: expected: <2.0>\n\tat app.MoreTest.wrong(MoreTest.java:14)\n");
+        assert_eq!(found.diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn java_names_the_missing_symbol() {
+        let mut found = DiagnosticSet::new();
+        found.parse_output("[ERROR] /home/a/src/main/java/app/Main.java:[12,15] cannot find symbol\n[ERROR]   symbol:   method strx()\n[ERROR]   location: variable values\n");
+        assert_eq!(found.diagnostics.len(), 1);
+        assert_eq!((found.diagnostics[0].line, found.diagnostics[0].message.as_str()), (12, "cannot find symbol: method strx()"));
     }
 
     #[test]

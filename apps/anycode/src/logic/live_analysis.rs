@@ -49,7 +49,8 @@ fn check_merge_markers(file_path: &str, text: &str) -> Vec<Diagnostic> {
 fn check_delimiters(file_path: &str, text: &str, language: LanguageId) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     // Their texts may hold any sign.
-    if matches!(language, LanguageId::Html | LanguageId::Markdown) {
+    // Texts over several lines would look like open brackets.
+    if matches!(language, LanguageId::Html | LanguageId::Markdown | LanguageId::Java) {
         return diagnostics;
     }
     let script = matches!(language, LanguageId::JavaScript | LanguageId::TypeScript | LanguageId::Go);
@@ -254,6 +255,7 @@ fn supports_c_comments(language: LanguageId) -> bool {
             | LanguageId::C
             | LanguageId::Cpp
             | LanguageId::Go
+            | LanguageId::Java
             | LanguageId::JavaScript
             | LanguageId::TypeScript
             | LanguageId::Css
