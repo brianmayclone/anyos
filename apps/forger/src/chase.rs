@@ -91,8 +91,9 @@ impl Chase {
         self.last = None;
     }
 
-    /// Where the camera is now. `back` leads away from what it looks at.
-    pub fn follow(&mut self, solid: impl Fn(i32, i32, i32) -> bool, eye: V3, back: V3, most: f32, now: u32) -> V3 {
+    /// Where the camera is now. `back` leads away from what it looks at. It
+    /// stays below `roof`, the surface of the water for somebody who dives.
+    pub fn follow(&mut self, solid: impl Fn(i32, i32, i32) -> bool, eye: V3, back: V3, most: f32, roof: f32, now: u32) -> V3 {
         let up = [0.0, 1.0, 0.0];
         let known = self.last.map(|(at, t)| (sub(eye, at), now.wrapping_sub(t) as f32 * 0.001));
         self.last = Some((eye, now));
@@ -106,6 +107,11 @@ impl Chase {
             self.speed = add(self.speed, scale(sub(scale(by, 1.0 / dt), self.speed), part));
         }
 
+        let rise = |from: V3| way(&solid, from, up, LIFT).min((roof - from[1]).max(0.0));
+        let away = |from: V3| {
+            let far = way(&solid, from, back, most);
+            if back[1] > 0.001 { far.min(((roof - from[1]) / back[1]).max(0.0)) } else { far }
+        };
         // The narrowest place of the next moments counts, for both ways.
         let (mut lift, mut reach) = (LIFT, most);
         let mut present = LIFT;
@@ -114,8 +120,8 @@ impl Chase {
             if i > 0 && !fits(&solid, at) {
                 continue;
             }
-            let high = way(&solid, at, up, LIFT);
-            let far = way(&solid, add(at, scale(up, high.min(self.lift.is.max(0.1)))), back, most);
+            let high = rise(at);
+            let far = away(add(at, scale(up, high.min(self.lift.is.max(0.1)))));
             if i == 0 {
                 present = high;
             }
@@ -123,7 +129,7 @@ impl Chase {
         }
         if fresh {
             self.lift = Ease { is: lift, pace: 0.0 };
-            self.reach = Ease { is: way(&solid, add(eye, scale(up, lift)), back, most), pace: 0.0 };
+            self.reach = Ease { is: away(add(eye, scale(up, lift))), pace: 0.0 };
             self.calm = 0.0;
         } else {
             let tight = lift < self.lift.is - 0.02 || reach < self.reach.is + 0.05 && reach < most;
@@ -140,7 +146,7 @@ impl Chase {
         // Never into the rock, whatever the plan was.
         self.lift.hold(present);
         let from = add(eye, scale(up, self.lift.is));
-        self.reach.hold(way(&solid, from, back, most));
+        self.reach.hold(away(from));
         add(from, scale(back, self.reach.is))
     }
 }

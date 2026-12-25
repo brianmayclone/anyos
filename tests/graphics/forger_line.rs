@@ -157,7 +157,7 @@ fn the_view_from_behind_stays_calm_in_tunnels() {
             // As the player looks who has not moved the mouse: 0.16 down.
             let back = normalize([-(look[0] * c - look[2] * s), 0.16, -(look[2] * c + look[0] * s)]);
             let solid = |x, y, z| w.is_solid(x, y, z);
-            let at = camera.follow(solid, eye, back, 8.0, i * 1000 / 60);
+            let at = camera.follow(solid, eye, back, 8.0, f32::MAX, i * 1000 / 60);
             assert!(!solid(floor(at[0]), floor(at[1]), floor(at[2])), "{seed}: in the rock at {at:?}");
             let from = add(eye, [0.0, 0.9, 0.0]);
             let old = (1..=32).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| !solid(floor(p[0]), floor(p[1]), floor(p[2])) && !solid(floor(p[0]), floor(p[1] - 0.3), floor(p[2]))).last().unwrap_or(from);
