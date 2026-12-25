@@ -7,7 +7,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::places::{Kind, Shape, Site, INSIDE, SQUARE};
+use super::places::{Kind, Site, INSIDE, SQUARE};
 use super::{dice, mix, wild, Column, Origin, Region};
 use crate::block;
 use crate::world::{Chunk, SEA_LEVEL};
@@ -442,25 +442,6 @@ impl Lines {
             }
             stores(along, bed.beside, y, bed.way, &mut put);
         }
-    }
-
-    /// Viaducts and stations as they are seen from afar.
-    pub fn shapes(&self, x0: i32, z0: i32, side: i32) -> Vec<Shape> {
-        let mut out = Vec::new();
-        let Some(leg) = self.leg(x0 + side / 2, z0 + side / 2) else { return out };
-        for s in (0..leg.long()).step_by(4) {
-            let [x, z] = leg.column(s);
-            let (y, way) = leg.beds[s as usize];
-            if way != Way::Bridge || !(x0..x0 + side).contains(&x) || !(z0..z0 + side).contains(&z) {
-                continue;
-            }
-            let half = if leg.ahead(s) == 1 { [2.0, 2.5] } else { [2.5, 2.0] };
-            let y = y as f32;
-            let pillar = s % SPAN == 0;
-            let low = if pillar { y - 40.0 } else { y - 2.0 };
-            out.push(Shape { stuff: block::COBBLESTONE, middle: [x as f32 + 0.5, z as f32 + 0.5], below: half, above: half, height: [low, y + 1.0] });
-        }
-        out
     }
 }
 

@@ -19,7 +19,7 @@ use crate::noise::{fbm2d, noise2d, noise3d};
 use crate::world::{Chunk, SEA_LEVEL};
 use line::Bed;
 pub use line::{Lines, HOP};
-pub use places::{houses, near, shapes, Kind, Shape, Site};
+pub use places::{houses, near, Kind, Site};
 
 /// Number of the way land is made. Kept with a world, so that it stays the
 /// same when newer ways follow. 0 is the land of the first worlds.
@@ -202,7 +202,7 @@ fn beside_a_village(o: Origin) -> (i32, i32) {
 const MARGIN: i32 = 3;
 const WIDE: i32 = 16 + 2 * MARGIN;
 
-pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
+pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     let seed = lines.of.seed;
     let (x0, z0) = (cx * 16, cz * 16);
     // Sites keep away from the borders of their regions, which are borders
@@ -219,7 +219,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
         for lx in 0..16 {
             let around = [at(lx - 1, lz), at(lx + 1, lz), at(lx, lz - 1), at(lx, lz + 1)];
             let steep = around.iter().map(|c| (c.height - at(lx, lz).height).abs()).max().unwrap_or(0);
-            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), chunk, (lx as usize, lz as usize));
+            ground(seed, x0 + lx, z0 + lz, at(lx, lz), steep, site.as_ref(), lines.bed(x0 + lx, z0 + lz), shallow, chunk, (lx as usize, lz as usize));
         }
     }
     plant(seed, x0, z0, &|x, z| *at(x, z), site.as_ref(), chunk);
@@ -231,7 +231,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, chunk: &mut Chunk) {
     lines.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
 }
 
-fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
+fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>, bed: Option<Bed>, shallow: bool, chunk: &mut Chunk, (lx, lz): (usize, usize)) {
     let h = c.height;
     let speck = unit(dice(seed, x, z, 1)) * 5.0;
     let patch = noise2d(x as f32 * 0.06, z as f32 * 0.06);
@@ -262,8 +262,8 @@ fn ground(seed: u32, x: i32, z: i32, c: &Column, steep: i32, site: Option<&Site>
         _ => h - 6,
     };
     let roof = bed.and_then(|b| b.firm()).map_or(roof, |y| roof.min(y));
-    for y in 1..=h {
-        if y > 5 && y <= roof && hollow(seed, x, y, z) {
+    for y in if shallow { (h - 3).max(1) } else { 1 }..=h {
+        if !shallow && y > 5 && y <= roof && hollow(seed, x, y, z) {
             continue;
         }
         let id = if y == h {
@@ -395,22 +395,8 @@ impl Map {
         *self.sites.borrow_mut().entry(places::square(x, z)).or_insert_with(|| near(self.lines.of, x, z))
     }
 
-    /// What is built along the railways in a square.
-    pub fn railways(&self, x0: i32, z0: i32, side: i32) -> alloc::vec::Vec<Shape> {
-        self.lines.shapes(x0, z0, side)
-    }
-
     fn column(&self, x: i32, z: i32) -> Column {
         column(self.lines.of.seed, x, z, self.near(x, z).as_ref(), self.lines.bed(x, z))
-    }
-
-    /// All trees of a square of the land.
-    pub fn trees(&self, x0: i32, z0: i32, side: i32) -> impl Iterator<Item = Tree> + '_ {
-        let n = side / PLOT;
-        (0..n * n).filter_map(move |i| {
-            let spot = spot(self.lines.of.seed, x0 / PLOT + i % n, z0 / PLOT + i / n);
-            tree(self.lines.of.seed, spot, &|x, z| self.column(x, z), self.near(spot.0, spot.1).as_ref())
-        })
     }
 
     pub fn outlook(&self, x: i32, z: i32) -> Outlook {

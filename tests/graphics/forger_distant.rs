@@ -1,0 +1,198 @@
+//! The levels of detail of the distant world.
+#![allow(dead_code)]
+extern crate alloc;
+#[path = "../../apps/forger/src/block.rs"]
+mod block;
+#[path = "../../apps/forger/src/circuit.rs"]
+mod circuit;
+#[path = "../../apps/forger/src/math.rs"]
+mod math;
+#[path = "../../apps/forger/src/machines.rs"]
+mod machines;
+#[path = "../../apps/forger/src/physics.rs"]
+mod physics;
+#[path = "../../apps/forger/src/mesh.rs"]
+mod mesh;
+#[path = "../../apps/forger/src/noise.rs"]
+mod noise;
+#[path = "../../apps/forger/src/render/glow.rs"]
+mod glow;
+#[path = "../../apps/forger/src/render/surface.rs"]
+mod surface;
+#[path = "../../apps/forger/src/textures.rs"]
+mod textures;
+#[path = "../../apps/forger/src/land.rs"]
+mod land;
+#[path = "../../apps/forger/src/relief.rs"]
+mod relief;
+#[path = "../../apps/forger/src/world.rs"]
+mod world;
+
+use mesh::distant::{self, Region, LEAVES, SIDE};
+use mesh::{Kind, FLOATS_PER_VERTEX as F};
+
+const ALL: usize = (SIDE * SIDE) as usize;
+
+/// A world as the thread for the distant land builds it, around a region.
+fn shallow(land: u8, [rx, rz]: [i32; 2], changes: &[([i32; 3], block::Id)]) -> world::World {
+    let mut w = world::World::with_land(42, land);
+    w.shallow = true;
+    for &([x, y, z], id) in changes {
+        w.modifications.insert((x, y, z), id);
+    }
+    for (z, x) in (-1..=SIDE).flat_map(|z| (-1..=SIDE).map(move |x| (z, x))) {
+        w.generate_chunk(rx * SIDE + x, rz * SIDE + z);
+    }
+    w
+}
+
+fn home(land: u8) -> [i32; 2] {
+    let start = world::World::with_land(42, land).start;
+    [start.0.div_euclid(SIDE * 16), start.1.div_euclid(SIDE * 16)]
+}
+
+/// All vertices of a level.
+fn level(r: &Region, k: usize) -> Vec<&[f32]> {
+    let mut out = Vec::new();
+    r.index.runs(&[Some(k as u8); ALL], Some(k), Kind::Terrain, |first, count| {
+        out.extend(r.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F));
+    });
+    out
+}
+
+fn is_ground(v: &[f32]) -> bool {
+    v[3] < 0.0 && (0.0099..0.085).contains(&v[9])
+}
+
+fn is_leaf(v: &[f32]) -> bool {
+    v[3] < 0.0 && v[9] > 0.4
+}
+
+/// How far the shader moves a point of the ground.
+fn fall(v: &[f32]) -> f32 {
+    ((v[4] * textures::ATLAS_ROWS as f32).fract() - 0.5) * 64.0
+}
+
+#[test]
+fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
+    let at = home(3);
+    let w = shallow(3, at, &[]);
+    let r = distant::region(&w, at, true);
+    // Heights of the surface, without the edges that go down at the rims.
+    let tops = |k: usize| {
+        let mut map: std::collections::HashMap<[i32; 2], f32> = Default::default();
+        for v in level(&r, k).into_iter().filter(|v| is_ground(v)) {
+            let high = map.entry([v[0] as i32, v[2] as i32]).or_insert(f32::MIN);
+            *high = high.max(v[1]);
+        }
+        map
+    };
+    let maps = [tops(0), tops(1), tops(2)];
+    let mut compared = 0;
+    for map in &maps {
+        for (&[x, z], &high) in map {
+            // At a cliff the columns around a point end at different heights.
+            let around = [(-0.001, -0.001), (0.001, -0.001), (-0.001, 0.001), (0.001, 0.001)];
+            let exact: Vec<f32> = around.iter().filter_map(|(dx, dz)| relief::height(&w, x as f32 + dx, z as f32 + dz)).collect();
+            if exact.len() == 4 {
+                compared += 1;
+                assert!(exact.iter().any(|e| (high - e).abs() < 0.1), "{x} {z}: {high} {exact:?}");
+            }
+        }
+    }
+    assert!(compared > 2000, "{compared}");
+    let mut moved = 0;
+    for (k, step) in [(0, 4), (1, 8)] {
+        for v in level(&r, k).into_iter().filter(|v| is_ground(v)) {
+            let (x, z) = (v[0] as i32, v[2] as i32);
+            if v[1] < maps[k][&[x, z]] - 0.001 || fall(v).abs() < 0.001 {
+                continue;
+            }
+            let (dx, dz) = (x.rem_euclid(step), z.rem_euclid(step));
+            let ends = [[x - dx, z - dz], [x + dx, z + dz]].map(|p| maps[k + 1].get(&p));
+            if let [Some(a), Some(b)] = ends {
+                assert!((v[1] + fall(v) - (a + b) * 0.5).abs() < 0.02, "level {k} at {x} {z}");
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved > 2000, "{moved}");
+}
+
+#[test]
+fn trees_have_the_same_leaves_in_every_level() {
+    let at = home(3);
+    let w = shallow(3, at, &[]);
+    let r = distant::region(&w, at, true);
+    let snap = |v: f32, size: f32| (v / size + 0.5).floor() * size;
+    let corners = |points: &mut dyn Iterator<Item = [f32; 3]>, size: f32| -> std::collections::BTreeSet<[i32; 3]> { points.map(|p| p.map(|c| snap(c, size) as i32)).collect() };
+    let mut exact = Vec::new();
+    for i in 0..SIDE * SIDE {
+        let m = mesh::build_chunk_mesh(&w, at[0] * SIDE + i % SIDE, at[1] * SIDE + i / SIDE);
+        let (first, count) = m.ranges.all(Kind::Terrain);
+        exact.extend(m.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F).filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]));
+    }
+    assert!(exact.len() > 1000);
+    for k in 0..3 {
+        let coarse: Vec<[f32; 3]> = level(&r, k).into_iter().filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]).collect();
+        assert!(coarse.len() * 2 < exact.len());
+        // Whatever is drawn is where the shader has moved the exact leaves to.
+        // Corners all of whose faces have shrunk to nothing are missing.
+        let (drawn, moved) = (corners(&mut coarse.iter().copied(), 1.0), corners(&mut exact.iter().copied(), LEAVES));
+        assert!(drawn.is_subset(&moved), "level {k}");
+        assert!(drawn.len() * 10 >= moved.len() * 9, "level {k}: {} of {}", drawn.len(), moved.len());
+    }
+}
+
+#[test]
+fn buildings_keep_their_walls_and_what_people_built_is_there() {
+    let at = home(3);
+    let plain = distant::region(&shallow(3, at, &[]), at, false);
+    let bricks = |r: &Region, k| {
+        let (u0, v0, u1, v1) = textures::block_uv(block::BRICK);
+        level(r, k).into_iter().filter(|v| (u0..=u1).contains(&v[3].abs()) && (v0..=v1).contains(&v[4])).count()
+    };
+    let walls = [bricks(&plain, 1), bricks(&plain, 2)];
+    assert!(walls[0] > 100 && walls[0] == walls[1], "a village: {walls:?}");
+    // A tower high in the air, nothing else is there.
+    let (x, z) = (at[0] * SIDE * 16 + 40, at[1] * SIDE * 16 + 40);
+    let changes: Vec<_> = (150..170).map(|y| ([x, y, z], block::BRICK)).collect();
+    let built = distant::region(&shallow(3, at, &changes), at, false);
+    for k in [1, 2] {
+        assert!(bricks(&built, k) >= walls[0] + 24);
+    }
+    assert!(built.index.height[1] >= 170.0);
+}
+
+#[test]
+fn every_chunk_is_drawn_once_or_not_at_all() {
+    let at = home(3);
+    let r = distant::region(&shallow(3, at, &[]), at, true);
+    let count = |levels: &[Option<u8>; ALL]| (0..3).map(|k| { let mut n = 0; r.index.runs(levels, Some(k), Kind::Terrain, |_, c| n += c); n }).sum::<u32>();
+    let whole = count(&[Some(1); ALL]);
+    let one: u32 = (0..ALL).map(|i| { let mut l = [None; ALL]; l[i] = Some(1); count(&l) }).sum();
+    assert_eq!(whole, one);
+    assert_eq!(count(&[None; ALL]), 0);
+    let mut calls = 0;
+    r.index.runs(&[Some(1); ALL], Some(1), Kind::Terrain, |_, _| calls += 1);
+    assert_eq!(calls, 1, "a region of one level is a single call");
+}
+
+#[test]
+fn the_first_land_has_levels_too_and_regions_are_quick() {
+    for land in [0, 3] {
+        let at = home(land);
+        let begin = std::time::Instant::now();
+        let w = shallow(land, at, &[]);
+        let made = begin.elapsed();
+        for fine in [false, true] {
+            let begin = std::time::Instant::now();
+            let r = distant::region(&w, at, fine);
+            println!("land {land}: chunks {made:?}, region {:?}, fine {fine}, {} KiB", begin.elapsed(), r.vertices.len() / 256);
+            let size = |kind: &dyn Fn(&&[f32]) -> bool, k| level(&r, k).into_iter().filter(|v| kind(v)).count() * 40 / 1024;
+            println!("  KiB of ground, leaves, others: {:?}", [0, 1, 2].map(|k| [size(&|v| is_ground(v), k), size(&|v| is_leaf(v), k), size(&|v| !is_ground(v) && !is_leaf(v), k)]));
+            assert!(level(&r, 2).len() > 64 * 24);
+            assert!(r.vertices.iter().all(|v| v.is_finite()));
+        }
+    }
+}

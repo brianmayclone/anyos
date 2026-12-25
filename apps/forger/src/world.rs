@@ -201,6 +201,9 @@ pub struct World {
     pub casts: alloc::collections::BTreeSet<[i32; 3]>,
     /// How far rivers and lakes stand above their usual level.
     pub rise: f32,
+    /// Only what can be seen from afar: no caves, and nothing deep down. Places
+    /// somebody has changed are always complete.
+    pub shallow: bool,
     /// Snow on the roofs.
     pub cover: cover::Cover,
 }
@@ -215,6 +218,7 @@ impl World {
         let lines = land::Lines::new(land::Origin { seed, land });
         World {
             rise: 0.0,
+            shallow: false,
             cover: Default::default(),
             land,
             start: if land == 0 { (0, 0) } else { land::start(&lines) },
@@ -465,7 +469,7 @@ impl World {
     /// A chunk of the new land as nobody has touched it.
     pub fn untouched(&self, cx: i32, cz: i32) -> Chunk {
         let mut chunk = Chunk::new();
-        land::fill(&self.lines, cx, cz, &mut chunk);
+        land::fill(&self.lines, cx, cz, false, &mut chunk);
         chunk
     }
 
@@ -475,7 +479,8 @@ impl World {
         }
         let mut chunk = Chunk::new();
         if self.land > 0 {
-            land::fill(&self.lines, cx, cz, &mut chunk);
+            let shallow = self.shallow && !self.changed([cx * 16, cz * 16], 16);
+            land::fill(&self.lines, cx, cz, shallow, &mut chunk);
             self.chunks.insert((cx, cz), chunk);
             self.resident.clear();
             self.dirty_borders(cx, cz);
@@ -667,6 +672,16 @@ impl World {
     }
 
     /// Put what players changed into a chunk made anew.
+    /// Changes in a square of the land.
+    pub fn changes(&self, [x0, z0]: [i32; 2], side: i32) -> impl Iterator<Item = ([i32; 3], block::Id)> + '_ {
+        let all = self.modifications.range((x0, 0, i32::MIN)..=(x0 + side - 1, CHUNK_Y as i32, i32::MAX));
+        all.filter(move |((_, _, z), _)| (z0..z0 + side).contains(z)).map(|(&(x, y, z), &id)| ([x, y, z], id))
+    }
+
+    fn changed(&self, from: [i32; 2], side: i32) -> bool {
+        self.changes(from, side).next().is_some()
+    }
+
     fn apply_changes(&mut self, cx: i32, cz: i32) {
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
             let x0 = cx * 16;

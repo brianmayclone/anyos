@@ -863,41 +863,87 @@ fn mat3_products_preserve_the_column_layout_in_a_local_matrix() {
 #[path = "../../apps/forger/src/render/gpu_shaders.rs"]
 mod forger_gpu;
 
-/// Where a corner of a distant tree is drawn for a viewer this far away.
-fn tree_corner(p: &ir::Program, away: f32, hole: f32) -> [f32; 4] {
+/// Where the shader of the land puts a point that lies this far away.
+fn seen_at(p: &ir::Program, away: f32, morph: [f32; 4], at: [f32; 3], uv: [f32; 2], stuff: f32) -> [f32; 4] {
     let mut uniforms = Vec::new();
     for u in &p.uniforms {
         match u.name.as_str() {
-            "uMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
-            "uEye" => uniforms.push([100.0 - away, 70.0, 200.0, 0.0]),
-            "uReach" => uniforms.push([hole, 380.0, 0.0, 0.0]),
+            "uMVP" | "uLightMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
+            "uEye" => uniforms.push([at[0] - away, 70.0, at[2], 0.0]),
+            "uMorph" => uniforms.push(morph),
             _ => uniforms.push([0.0; 4]),
         }
     }
     let inputs: Vec<[f32; 4]> = p
         .attributes
         .iter()
-        .map(|a| if a.name == "aRoot" { [2.0, 1.0, 0.0, 0.5] } else { [102.0, 80.0, 201.0, 1.0] })
+        .map(|a| match a.name.as_str() {
+            "aPosition" => [at[0], at[1], at[2], 1.0],
+            "aTexCoord" => [uv[0], uv[1], 0.0, 1.0],
+            "aTranslucency" => [stuff, 0.0, 0.0, 1.0],
+            _ => [1.0, 0.0, 0.0, 1.0],
+        })
         .collect();
     let mut exec = backend_sw::ShaderExec::new(p.num_regs, 0);
     exec.execute(p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
     exec.position
 }
 
-/// Whoever walks through a wood must not see any tree move.
+/// Whoever walks through a wood must not see anything jump.
 #[test]
-fn distant_trees_vanish_without_falling() {
-    let p = compile(forger_gpu::VS_GROVE, GL_VERTEX_SHADER).unwrap();
-    for hole in [24.0, 60.0, 110.0] {
-        let mut moving = 0;
-        for i in 0..4000 {
-            // Two centimetres a step, slower than anybody walks.
-            let y = tree_corner(&p, hole + 40.0 - i as f32 * 0.02, hole)[1];
-            assert!(y <= 80.001);
-            moving += (y < 79.99 && y > -100.0) as i32;
+fn shapes_reach_the_next_level_of_detail_step_by_step() {
+    let p = compile(forger_gpu::VS_TERRAIN, GL_VERTEX_SHADER).unwrap();
+    let morph = [2.0, 70.0, 1.0 / 30.0, 1.0];
+    // A leaf, and a point of the ground that has to sink by six blocks.
+    let leaf = |away| seen_at(&p, away, morph, [103.2, 81.1, -40.7], [-0.3, 0.2], 0.65);
+    let land = |away| seen_at(&p, away, morph, [102.0, 80.0, -41.0], [-0.03, (0.5 - 6.0 / 64.0) * 0.125], 0.0128);
+    assert_eq!(leaf(60.0)[..3], [103.2, 81.1, -40.7]);
+    assert_eq!(leaf(101.0)[..3], [104.0, 82.0, -40.0]);
+    assert!((land(60.0)[1] - 80.0).abs() < 0.001 && (land(101.0)[1] - 74.0).abs() < 0.01, "{:?}", land(101.0));
+    for i in 0..1000 {
+        let away = 60.0 + i as f32 * 0.05;
+        for (a, b) in [(leaf(away), leaf(away + 0.05)), (land(away), land(away + 0.05))] {
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 0.02), "jumps at {away}");
         }
-        assert!(moving <= 1, "seen falling in {moving} places at {hole}");
-        assert!((tree_corner(&p, hole + 1.0, hole)[1] - 80.0).abs() < 0.001);
-        assert!(tree_corner(&p, hole - 1.0, hole)[1] < -300.0);
     }
+    // Stone, wood and tufts of grass stay where they are.
+    for (uv, stuff) in [([0.3, 0.2], 0.0), ([-0.3, 0.2], 0.0), ([-0.3, 0.2], 0.35)] {
+        assert_eq!(seen_at(&p, 200.0, morph, [103.2, 81.1, -40.7], uv, stuff)[..3], [103.2, 81.1, -40.7]);
+    }
+}
+
+/// Foam lies where the water ends, also while a river rises.
+#[test]
+fn foam_follows_high_water_onto_the_land() {
+    let p = compile(forger_gpu::VS_SHORE, GL_VERTEX_SHADER).unwrap();
+    let shore = |rise: f32, uv: [f32; 2]| {
+        let mut uniforms = Vec::new();
+        for u in &p.uniforms {
+            match u.name.as_str() {
+                "uMVP" => uniforms.extend([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]]),
+                _ => uniforms.push([rise, 0.0, 0.0, 0.0]),
+            }
+        }
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aTexCoord" => [uv[0], uv[1], 0.0, 1.0],
+            "aPosition" => [5.0, if uv[0] < 0.0 { 62.95 } else { 63.0 }, 7.0, 1.0],
+            _ => [0.06, 0.0, 0.0, 1.0],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        let slot = p.varyings.iter().position(|v| v.name == "vShore").unwrap();
+        exec.varyings[slot][0]
+    };
+    // The bank of the river has foam as long as the water does not leave it.
+    for rise in [-0.5, 0.0, 0.05] {
+        assert!((shore(rise, [1.0, 0.0]) - 1.0).abs() < 0.001 && shore(rise, [-1.0, 0.5]).abs() < 0.001, "{rise}");
+    }
+    // On level ground it lies where the water gets thin, on a slope where the
+    // slope comes out of it.
+    for rise in [0.1, 0.2, 0.5, 0.9] {
+        assert!(shore(rise, [1.0, 0.0]).abs() < 0.001, "old line at {rise}");
+        assert!((shore(rise, [-1.0, 1.0 - 0.05 / rise]) - 1.0).abs() < 0.01, "level ground at {rise}");
+        assert!((shore(rise, [-1.0 - (rise * 0.7 - 0.05), 0.3]) - 1.0).abs() < 0.01, "slope at {rise}");
+    }
+    assert!(shore(0.5, [-1.0, 0.2]) < 0.0, "open water");
 }

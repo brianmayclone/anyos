@@ -30,12 +30,14 @@ pub(super) struct Plants<'a> {
     /// Highest block that keeps the rain off, per column with a margin of one.
     roofs: Vec<i32>,
     corner: [i32; 2],
+    /// Without what is too small to be seen from afar.
+    far: bool,
     pub trees: Vec<f32>,
     pub detail: Vec<f32>,
 }
 
 impl<'a> Plants<'a> {
-    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground) -> Self {
+    pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
         let corner = [cx * 16 - 1, cz * 16 - 1];
         let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && !block::is_glass(id);
         let roofs = (0..18 * 18)
@@ -44,7 +46,7 @@ impl<'a> Plants<'a> {
                 (0..=world.top(x, z)).rev().find(|&y| shuts(world.get_block(x, y, z))).unwrap_or(0)
             })
             .collect();
-        Self { ground, roofs, corner, trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs, corner, far, trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -54,7 +56,8 @@ impl<'a> Plants<'a> {
         cell.roofed = self.roofs.get(column as usize).is_some_and(|&top| y + ny < top);
         match cell.block_id {
             id if block::is_shaped(id) && id != block::TORCH => {
-                if face == 0 {
+                // Nobody looks into a room from so far away.
+                if face == 0 && !(self.far && cell.roofed) {
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
                 }
                 return None;
@@ -67,7 +70,7 @@ impl<'a> Plants<'a> {
                 if let Some((base, top)) = tree_column(world, x, y, z) {
                     if face == 2 && y == base {
                         let ground = world.get_block(x, base - 1, z);
-                        trunk(&mut self.trees, x, base, z, top, (!self.ground.slopes([x, base - 1, z])).then_some(ground));
+                        trunk(&mut self.trees, x, base, z, top, (!self.ground.slopes([x, base - 1, z])).then_some(ground), self.far);
                     }
                     return None;
                 }
@@ -80,7 +83,7 @@ impl<'a> Plants<'a> {
                     return None;
                 }
             }
-            block::GRASS if face == 0 && world.get_block(x, y + 1, z) == block::AIR => {
+            block::GRASS if face == 0 && !self.far && world.get_block(x, y + 1, z) == block::AIR => {
                 let seed = hash(x, y, z);
                 if seed % 100 < 52 {
                     meadow(&mut self.detail, self.ground, [x, y, z], seed);
@@ -185,9 +188,15 @@ fn tree_column(world: &World, x: i32, y: i32, z: i32) -> Option<(i32, i32)> {
 }
 
 pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32) {
+    limb_of(out, start, end, r0, r1, 8)
+}
+
+/// A limb with four or eight sides.
+fn limb_of(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, r1: f32, sides: usize) {
     let (u0, v0, u1, v1) = textures::block_uv(block::WOOD_LOG);
     let wraps = if r0 > 0.28 { 4 } else { 8 };
-    for i in 0..8 {
+    let step = 8 / sides;
+    for i in 0..sides {
         for (next, upper) in [
             (0, false),
             (0, true),
@@ -196,7 +205,7 @@ pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, 
             (1, true),
             (1, false),
         ] {
-            let [x, z] = RING[(i + next) % 8];
+            let [x, z] = RING[(i + next) * step % 8];
             let (origin, r, v) = if upper {
                 (end, r1, v0)
             } else {
@@ -209,7 +218,7 @@ pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, 
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<block::Id>) {
+fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<block::Id>, far: bool) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -226,6 +235,11 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
         let radius = age * if y == base { 0.49 } else { 0.39 - 0.18 * scale };
         (center, radius)
     };
+    if far {
+        // One piece down into the slope, its branches hide in the crown.
+        let ((a, r0), (b, r1)) = (stem(base), stem(top));
+        return limb_of(out, [a[0], a[1] - 2.0, a[2]], b, r0, r1, 4);
+    }
     for y in base..top {
         let (a, r0) = stem(y);
         let (b, r1) = stem(y + 1);

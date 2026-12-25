@@ -11,6 +11,8 @@ attribute float aTranslucency;
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
 uniform vec3 uWind;
+uniform vec3 uEye;
+uniform vec4 uMorph;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -18,6 +20,16 @@ varying vec3 vSurface;
 varying vec3 vShadow;
 void main() {
     vec3 place = aPosition;
+    // Towards the next level of detail its shapes are taken on step by step,
+    // see mesh::distant. Leaves gather on the corners of larger cubes, the
+    // ground sinks or rises by what stands behind the point of its tile.
+    if (aTexCoord.x < 0.0 && uMorph.z > 0.0) {
+        float turned = clamp((length(place.xz - uEye.xz) - uMorph.y) * uMorph.z, 0.0, 1.0);
+        float leaf = aTranslucency > 0.4 ? turned : 0.0;
+        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.w : 0.0;
+        place = mix(place, floor(place / uMorph.x + 0.5) * uMorph.x, leaf);
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land;
+    }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
@@ -824,166 +836,6 @@ void main() {
 }
 ";
 
-// The land beyond the blocks, see `far.rs`.
-
-/// A tree or a building whose real one is there. It is gone from one picture
-/// to the next: whatever sinks slowly falls through the sight of a walker.
-macro_rules! vanish {
-    ($place:literal) => {
-        concat!("clamp((uReach.x - length(", $place, " - uEye.xz)) * 40.0, 0.0, 1.0) * 500.0")
-    };
-}
-
-pub const VS_FAR: &str = concat!(
-    "attribute vec3 aPosition;
-attribute vec3 aNormal;
-attribute vec4 aTint;
-attribute vec3 aGround;
-uniform mat4 uMVP;
-uniform vec3 uEye;
-uniform vec2 uReach;
-varying vec3 vWorld;
-varying vec3 vNormal;
-varying vec4 vTint;
-varying float vSoil;
-void main() {
-    vec3 place = aPosition;
-    float built = aGround.x < 0.0 ? 1.0 : 0.0;
-    vec2 middle = place.xz - aGround.yz * built;
-    // Where single trees stand the ground is not raised for the wood.
-    float wood = aTint.w > 0.45 && aTint.w < 0.55 ? 1.0 : 0.0;
-    float single = wood * clamp((uReach.y - length(place.xz - uEye.xz)) * 0.02, 0.0, 1.0);
-    place.y -= single * 5.5;
-    float gone = ", vanish!("middle"), ";
-    // The ground goes below the real one step by step.
-    float below = clamp((uReach.x - length(place.xz - uEye.xz)) * 0.1, 0.0, 1.0) * 90.0;
-    place.y -= mix(below, gone, built);
-    gl_Position = uMVP * vec4(place, 1.0);
-    vWorld = place;
-    vNormal = aNormal;
-    vTint = vec4(mix(aTint.rgb, aGround, single), aTint.w * (1.0 - single));
-    vSoil = (1.0 - built) * (1.0 - wood + single);
-}
-"
-);
-
-/// Light and air of everything beyond the blocks.
-macro_rules! far_light {
-    () => {
-        "    vec3 eye = vWorld - uEye;
-    float distance = length(eye);
-    vec3 ray = eye / max(distance, 0.001);
-"
-    };
-}
-
-macro_rules! far_air {
-    () => {
-        "    float low = clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0);
-    float haze = 1.0 - pow(0.36788, distance * distance * uFog.x * low);
-    haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
-    float toward = max(dot(ray, uSunDir), 0.0);
-    vec3 air = uFogColor + uGlow * toward * toward * toward * toward;
-    gl_FragColor = vec4(mix(color, air, haze), 1.0);
-}
-"
-    };
-}
-
-macro_rules! far_uniforms {
-    () => {
-        "uniform sampler2D uVariation;
-uniform vec3 uEye;
-uniform vec3 uSunDir;
-uniform vec3 uSunLight;
-uniform vec3 uSkyLight;
-uniform vec3 uBounce;
-uniform vec3 uFogColor;
-uniform vec3 uGlow;
-uniform vec2 uFog;
-uniform vec4 uMeadow;
-uniform vec4 uFoliage;
-uniform vec2 uGround;
-"
-    };
-}
-
-pub const FS_FAR: &str = concat!(
-    "varying vec3 vWorld;
-varying vec3 vNormal;
-varying vec4 vTint;
-varying float vSoil;
-", far_uniforms!(), "void main() {
-    vec3 n = normalize(vNormal);
-    float wide = texture2D(uVariation, fract(vWorld.xz * 0.0117)).r;
-    float fine = texture2D(uVariation, fract(vWorld.xz * 0.061 + vWorld.y * 0.03)).r;
-", far_light!(), "    vec3 albedo = vTint.rgb * (0.55 + 0.55 * wide + 0.5 * fine);
-    float green = clamp((sqrt(albedo.g) - sqrt(max(albedo.r, albedo.b))) * 7.0, 0.0, 1.0);
-    vec4 tone = vTint.w > 0.25 ? uFoliage : uMeadow;
-    albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb, green * tone.a);
-    float snow = clamp(n.y * 4.0 - 2.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0);
-    albedo = mix(albedo * (1.0 - 0.38 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
-
-    // Soil and snow slip off where it is too steep, as on the blocks.
-    float bare = clamp((0.60 - n.y + (fine - 0.43) * 0.4) * 9.0, 0.0, 1.0) * vSoil * clamp(1.0 - vTint.w * 4.0, 0.0, 1.0);
-    float sand = clamp((vTint.r - vTint.b * 1.5) * 8.0, 0.0, 1.0);
-    albedo = mix(albedo, mix(vec3(0.125, 0.132, 0.148), vec3(0.42, 0.31, 0.17), sand) * (0.7 + 0.3 * wide + 0.4 * fine), bare);
-
-    vec3 light = mix(uBounce, uSkyLight, n.y * 0.5 + 0.5) + uSunLight * max(dot(n, uSunDir), 0.0);
-    vec3 color = albedo * light;
-    // Water mirrors the sky, the more the flatter one looks at it.
-    float slant = clamp(1.0 + ray.y, 0.0, 1.0);
-    float mirror = 0.12 + 0.75 * slant * slant * slant * slant;
-    vec3 water = mix(vec3(0.02, 0.11, 0.14) * light, mix(uSkyLight, uFogColor, slant) * 0.8, mirror);
-    color = mix(color, water, clamp(vTint.w * 4.0 - 3.0, 0.0, 1.0));
-", far_air!()
-);
-
-/// Trees beyond the blocks, see `far.rs`.
-pub const VS_GROVE: &str = concat!(
-    "attribute vec3 aPosition;
-attribute vec4 aRoot;
-uniform mat4 uMVP;
-uniform vec3 uEye;
-uniform vec2 uReach;
-varying vec3 vWorld;
-varying vec3 vNormal;
-varying vec3 vStuff;
-void main() {
-    vec3 place = aPosition;
-    vec2 root = place.xz - aRoot.xy;
-    float distance = length(root - uEye.xz);
-    // They grow out of the ground where the raised wood ends.
-    place.y -= (1.0 - clamp((uReach.y - distance) * 0.02, 0.0, 1.0)) * 11.0;
-    place.y -= ", vanish!("root"), ";
-    gl_Position = uMVP * vec4(place, 1.0);
-    vWorld = place;
-    vNormal = vec3(aRoot.x, 0.25 + aRoot.w * 1.6, aRoot.y);
-    vStuff = vec3(aRoot.z, aRoot.w, fract(sin(dot(root, vec2(12.9898, 78.233))) * 437.585));
-}
-"
-);
-
-pub const FS_GROVE: &str = concat!(
-    "varying vec3 vWorld;
-varying vec3 vNormal;
-varying vec3 vStuff;
-", far_uniforms!(), "void main() {
-    vec3 n = normalize(vNormal);
-    float fine = texture2D(uVariation, fract(vWorld.xz * 0.21 + vWorld.y * vec2(0.17, 0.13))).r;
-", far_light!(), "    vec3 albedo = vStuff.x < 0.5 ? vec3(0.075, 0.18, 0.035) : vec3(0.035, 0.105, 0.065);
-    vec4 tone = vStuff.x < 0.5 ? uFoliage : uMeadow;
-    albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb, vStuff.x < 0.5 ? tone.a : tone.a * 0.3);
-    albedo = vStuff.x > 1.5 ? (vStuff.x > 2.5 ? vec3(0.06, 0.18, 0.05) : vec3(0.15, 0.08, 0.035)) : albedo;
-    albedo = albedo * (0.6 + 0.35 * vStuff.z + 0.6 * fine) * (0.55 + 0.6 * vStuff.y);
-    float snow = clamp(n.y * 3.0 - 1.4, 0.0, 1.0) * clamp((uGround.x * 1.5 - fine) * 4.0, 0.0, 1.0);
-    albedo = mix(albedo * (1.0 - 0.3 * uGround.y), vec3(0.49, 0.53, 0.60), snow);
-    float through = 0.12 * max(dot(ray, uSunDir), 0.0);
-    vec3 light = mix(uBounce, uSkyLight, n.y * 0.5 + 0.5) + uSunLight * (max(dot(n, uSunDir), 0.0) + through);
-    vec3 color = albedo * light;
-", far_air!()
-);
-
 /// Over the finished water, see `shore.rs`. The attributes in the order of
 /// the block pass, the position computed exactly as in the water pass.
 pub const VS_SHORE: &str = "attribute vec3 aPosition;
@@ -997,8 +849,13 @@ void main() {
     vec3 place = vec3(aPosition.x, aPosition.y + uRise * (1.0 - clamp(aTexCoord.y, 0.0, 1.0)), aPosition.z);
     gl_Position = uMVP * vec4(place, 1.0);
     vWorld = place;
-    // High water leaves the old line of the shore behind.
-    vShore = aTexCoord.x * clamp(1.0 - uRise * 3.0, 0.0, 1.0) + aLight * 0.0;
+    // High water takes the foam along to where it meets the ground, see
+    // mesh::flood. Its corners have -1 less the height of the ground there.
+    float over = clamp((uRise - 0.05) * 20.0, 0.0, 1.0);
+    float land = clamp(-aTexCoord.x, 0.0, 1.0);
+    float ground = floor(aPosition.y + 0.5) + max(-aTexCoord.x - 1.0, 0.0);
+    float line = 1.0 - (place.y - ground) * 5.0;
+    vShore = mix(max(aTexCoord.x, 0.0) * (1.0 - over), line * over, land) + aLight * 0.0;
 }
 ";
 

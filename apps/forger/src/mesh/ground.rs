@@ -11,7 +11,7 @@ const MARK: f32 = 0.01;
 const TILE: f32 = 0.0007;
 
 /// What the shader reads: share of the tile that begins beside this one.
-fn mark(tile: block::Id, share: f32) -> f32 {
+pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
     MARK + (textures::slot(tile) as f32 + share * 0.9) * TILE
 }
 /// Columns of a chunk with a margin of one on every side.
@@ -82,6 +82,22 @@ impl Ground {
                 self.top(out, x, z, slope, cell);
             }
         }
+    }
+
+    /// The highest cell of a column of the chunk, if it belongs to the ground.
+    pub fn cell(&self, x: usize, z: usize) -> Option<i32> {
+        self.columns[(z + 1) * WIDE + x + 1].cell()
+    }
+
+    /// Its material from above.
+    pub fn tile(&self, x: usize, z: usize) -> block::Id {
+        self.tiles[(z + 1) * WIDE + x + 1]
+    }
+
+    /// Height of the point at the low end of a column. `None` where the
+    /// columns around it do not run together.
+    pub fn point(&self, x: usize, z: usize) -> Option<Corner> {
+        self.corners[z * 17 + x].0
     }
 
     /// Whether a column slopes at this cell.

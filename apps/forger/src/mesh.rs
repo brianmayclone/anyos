@@ -6,6 +6,8 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/distant.rs"]
+pub mod distant;
 #[path = "mesh/crops.rs"]
 mod crops;
 #[path = "mesh/devices.rs"]
@@ -29,7 +31,7 @@ mod ground;
 mod vegetation;
 #[path = "mesh/visibility.rs"]
 mod visibility;
-pub use visibility::{Kind, Ranges};
+pub use visibility::{in_view, Kind, Ranges};
 
 pub const FLOATS_PER_VERTEX: usize = 10;
 
@@ -84,14 +86,19 @@ pub struct ChunkMesh {
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
-    let surface = world.chunks.get(&(cx, cz)).and_then(surface::build);
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false)
+}
+
+/// `far` leaves out grown ground and everything too small to be seen from
+/// afar, see `distant`.
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) -> ChunkMesh {
+    let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
-    let ground = ground::Ground::new(world, cx, cz);
-    let mut plants = vegetation::Plants::new(world, cx, cz, &ground);
+    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far);
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -120,8 +127,16 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         };
     }
 
+    // Cells up to here belong to the ground, which is drawn apart.
+    let mut own = [0; CHUNK_X * CHUNK_Z];
+    let mut low = 0;
+    if far {
+        own = core::array::from_fn(|i| world.natural(base_x + (i % CHUNK_X) as i32, base_z + (i / CHUNK_X) as i32));
+        low = own.iter().map(|y| *y as usize).min().unwrap_or(0);
+    }
+
     // Top / bottom faces: scan X/Z for each Y layer.
-    for y in 0..max_y {
+    for y in low..max_y {
         let wy = y as i32;
         let mask_len = CHUNK_X * CHUNK_Z;
         prepare_mask(&mut mask_a, &mut used_a, mask_len);
@@ -132,6 +147,9 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
                 let wx = base_x + x as i32;
                 let wz = base_z + z as i32;
                 let idx = z * CHUNK_X + x;
+                if wy <= own[idx] && far {
+                    continue;
+                }
                 mask_a[idx] = plants.scan(world, wx, wy, wz, 0).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
                 if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
@@ -208,11 +226,14 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         prepare_mask(&mut mask_a, &mut used_a, mask_len);
         prepare_mask(&mut mask_b, &mut used_b, mask_len);
 
-        for y in 0..max_y {
+        for y in low..max_y {
             let wy = y as i32;
             for z in 0..CHUNK_Z {
                 let wz = base_z + z as i32;
                 let idx = y * CHUNK_Z + z;
+                if wy <= own[z * CHUNK_X + x] && far {
+                    continue;
+                }
                 mask_a[idx] = plants.scan(world, wx, wy, wz, 2).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 3).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
@@ -261,11 +282,14 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         prepare_mask(&mut mask_a, &mut used_a, mask_len);
         prepare_mask(&mut mask_b, &mut used_b, mask_len);
 
-        for y in 0..max_y {
+        for y in low..max_y {
             let wy = y as i32;
             for x in 0..CHUNK_X {
                 let wx = base_x + x as i32;
                 let idx = y * CHUNK_X + x;
+                if wy <= own[z * CHUNK_X + x] && far {
+                    continue;
+                }
                 mask_a[idx] = plants.scan(world, wx, wy, wz, 4).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
                 mask_b[idx] = plants.scan(world, wx, wy, wz, 5).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
@@ -307,9 +331,11 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
         );
     }
 
-    roofs::build(world, cx, cz, &mut layers);
-    flood::build(world, cx, cz, &mut water_vertices);
-    ground.below_trees(world, &mut plants.trees);
+    if !far {
+        roofs::build(world, cx, cz, &mut layers);
+        flood::build(world, cx, cz, ground, &mut water_vertices);
+        ground.below_trees(world, &mut plants.trees);
+    }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX

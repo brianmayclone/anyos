@@ -21,24 +21,23 @@ struct Batch {
     kind: Kind,
 }
 
-impl Batch {
-    // For each clip plane, test the corner farthest into its positive
-    // half-space. Reject only if every corner lies outside the same plane.
-    fn visible(&self, m: &[f32; 16]) -> bool {
-        for row in 0..3 {
-            for sign in [-1.0, 1.0] {
-                let mut d = m[15] + sign * m[12 + row];
-                for i in 0..3 {
-                    let k = m[i * 4 + 3] + sign * m[i * 4 + row];
-                    d += k * if k > 0.0 { self.max[i] } else { self.min[i] };
-                }
-                if d < -0.001 {
-                    return false;
-                }
+/// Whether a box can be in the picture. For each clip plane, test the corner
+/// farthest into its positive half-space. Reject only if every corner lies
+/// outside the same plane.
+pub fn in_view(m: &[f32; 16], min: [f32; 3], max: [f32; 3]) -> bool {
+    for row in 0..3 {
+        for sign in [-1.0, 1.0] {
+            let mut d = m[15] + sign * m[12 + row];
+            for i in 0..3 {
+                let k = m[i * 4 + 3] + sign * m[i * 4 + row];
+                d += k * if k > 0.0 { max[i] } else { min[i] };
+            }
+            if d < -0.001 {
+                return false;
             }
         }
-        true
     }
+    true
 }
 
 impl Ranges {
@@ -83,7 +82,7 @@ impl Ranges {
             if own != pass || (batch.kind == Kind::Grass && !grass) {
                 continue;
             }
-            if batch.visible(m) {
+            if in_view(m, batch.min, batch.max) {
                 first.get_or_insert(batch.first);
                 end = batch.end;
             }

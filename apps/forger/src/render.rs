@@ -162,6 +162,8 @@ pub struct Renderer {
     shore: Option<shore::Shore>,
     /// The land is visible up to the horizon, not only the chunks.
     wide: bool,
+    /// How far there is land around the camera.
+    horizon: f32,
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     pub block_program: u32,
@@ -638,6 +640,7 @@ impl Renderer {
             far: rich.then(far::Far::new),
             shore: rich.then(shore::Shore::new),
             wide: false,
+            horizon: 0.0,
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
             block_program,
@@ -833,9 +836,11 @@ impl Renderer {
         let fog_speed = 0.02;
         self.fog_distance += (self.target_fog_distance - self.fog_distance) * fog_speed;
 
-        self.wide = self.far.as_ref().is_some_and(far::Far::ready);
+        // The haze moves away while the distant land arrives.
+        self.horizon = self.far.as_ref().map_or(0.0, far::Far::reach);
+        self.wide = self.horizon > self.fog_distance;
         let clear = 1.0 - 0.55 * self.weather.fall;
-        let (fog_start, fog_end) = if self.wide { (90.0 * clear, far::HORIZON * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
+        let (fog_start, fog_end) = if self.wide { (self.horizon * 0.145 * clear, self.horizon * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
         let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
         // Anchor the shadow volume to the player. Keep its origin stable
@@ -1119,17 +1124,18 @@ impl Renderer {
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
+        let morph = gl::get_uniform_location(self.block_program, "uMorph");
+        let near = far::morph(self.fog_distance);
+        gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
-        if let (Some((dir, fog, light)), Some(far), true) = (rich, &self.far, self.wide) {
-            let scene = far::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], ahead: fwd, sun: dir, light, fog, hole: self.loaded(cam_x, cam_z) - 14.0, clouds: self.clouds };
-            far.draw(&self.weather, &scene);
-            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
-                gl::enable_vertex_attrib_array(at as u32);
-            }
-            gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
+        if traced.is_some() {
+            // Rays only know the exact blocks.
+            gl::uniform3f(gl::get_uniform_location(self.block_program, "uTracing"), 0.0, 0.0, 0.0);
         }
+        self.look_beyond([cam_x, cam_y, cam_z], &mvp);
+        self.draw_distant(stride, Kind::Terrain);
         gl::flush();
         self.phases.mark(3);
         // Both the native driver and the CPU JIT run the water pass.
@@ -1158,6 +1164,7 @@ impl Renderer {
         );
         gl::enable(gl::GL_BLEND);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Water);
+        self.draw_distant(stride, Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
             shore.begin(&shore::Scene { mvp: &mvp, eye: [cam_x, cam_y, cam_z], light, fog, now, clouds: self.clouds, rise: self.rise }, &self.lamps);
@@ -1167,7 +1174,7 @@ impl Renderer {
         }
         gl::disable(gl::GL_BLEND);
         self.phases.mark(4);
-        if self.glass_in_view(cam_x, cam_z, &mvp) {
+        if self.glass_in_view([cam_x, cam_y, cam_z], &mvp) {
             gl::flush();
             let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
             // The copy pass uses attributes of its own.
@@ -1192,6 +1199,7 @@ impl Renderer {
                 gl::enable(gl::GL_BLEND);
             }
             self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Glass);
+            self.draw_distant(stride, Kind::Glass);
             gl::disable(gl::GL_BLEND);
         }
         gl::disable_vertex_attrib_array(self.a_position as u32);
@@ -1268,7 +1276,7 @@ impl Renderer {
             gl::uniform3f(*at, v[0], v[1], v[2]);
         }
         let w = &self.weather;
-        let (reach, thick) = if self.wide { (far::HORIZON, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
+        let (reach, thick) = if self.wide { (self.horizon, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
         let (reach, thick) = if self.under { (DIM, 3.0) } else { (reach, thick) };
         let air = [thick / (reach * reach), reach];
         gl::uniform2f(self.u_rich[5], air[0], air[1]);
@@ -1284,21 +1292,11 @@ impl Renderer {
         (dir, air, [light, sky, bounce, fog, glow])
     }
 
-    /// Radius around the camera in which all chunks are there.
-    fn loaded(&self, x: f32, z: f32) -> f32 {
-        let (cx, cz) = (gl::floor(x / 16.0) as i32, gl::floor(z / 16.0) as i32);
-        let r = (self.fog_distance / 16.0) as i32 + 1;
-        let all = (-r..=r).flat_map(|i| (-r..=r).map(move |j| (cx + i, cz + j)));
-        all.filter(|key| !self.chunk_vbos.contains_key(key))
-            .map(|(i, j)| crate::math::length([i as f32 * 16.0 + 8.0 - x, 0.0, j as f32 * 16.0 + 8.0 - z]))
-            .fold(self.fog_distance, f32::min)
-    }
-
     /// Prepare the distant land around the camera.
     pub fn look_far(&mut self, world: &World, x: f32, z: f32) {
         self.air.feel(world, x, z);
         if let Some(far) = &mut self.far {
-            far.follow(world, x, z);
+            far.follow(world, x, z, self.fog_distance);
         }
     }
 
@@ -1452,9 +1450,13 @@ impl Renderer {
         gl::disable_vertex_attrib_array(self.a_shadow_position as u32);
     }
 
-    fn glass_in_view(&self, cam_x: f32, cam_z: f32, mvp: &Mat4) -> bool {
-        self.chunk_vbos.iter().any(|(&(cx, cz), chunk)| {
-            self.visible_chunk_delta(cx, cz, cam_x, cam_z).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false).1 > 0
+    fn glass_in_view(&self, eye: [f32; 3], mvp: &Mat4) -> bool {
+        let mut beyond = false;
+        if let Some(far) = self.far.as_ref().filter(|_| self.wide) {
+            far.draw(Kind::Glass, |_| {}, |_, _, _| beyond = true);
+        }
+        beyond || self.chunk_vbos.iter().any(|(&(cx, cz), chunk)| {
+            self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some() && chunk.ranges.draw(mvp, Kind::Glass, false).1 > 0
         })
     }
 
@@ -1480,6 +1482,23 @@ impl Renderer {
         }
     }
 
+    /// Choose what is drawn of the world beyond the exact blocks.
+    fn look_beyond(&mut self, eye: [f32; 3], mvp: &Mat4) {
+        let Some(mut far) = self.far.take() else { return };
+        if self.wide {
+            let shown = |cx, cz| self.chunk_vbos.contains_key(&(cx, cz)) && self.visible_chunk_delta(cx, cz, eye[0], eye[2]).is_some();
+            far.look(&far::View { mvp, eye, exact: self.fog_distance, shown: &shown });
+        }
+        self.far = Some(far);
+    }
+
+    fn draw_distant(&self, stride: i32, kind: Kind) {
+        let Some(far) = self.far.as_ref().filter(|_| self.wide) else { return };
+        let morph = gl::get_uniform_location(self.block_program, "uMorph");
+        let level = |m: far::Morph| gl::uniform4f(morph, m[0], m[1], m[2], m[3]);
+        far.draw(kind, level, |vbo, first, count| self.draw_triangles(vbo, first as i32, count as i32, stride));
+    }
+
     fn draw_triangles(&self, vbo: u32, first: i32, count: i32, stride: i32) {
         gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
         gl::vertex_attrib_pointer(self.a_position as u32, 3, gl::GL_FLOAT, false, stride, 0);
@@ -1497,7 +1516,7 @@ impl Renderer {
         if self.post.is_some() {
             // A graphics card has room for a wider view.
             let step = if fps < 40.0 { -8.0 } else { 4.0 };
-            self.target_fog_distance = (self.target_fog_distance + step).clamp(38.0, 124.0);
+            self.target_fog_distance = (self.target_fog_distance + step).clamp(64.0, 160.0);
         } else if fps < 33.0 {
             self.target_fog_distance = (self.target_fog_distance - 9.0).max(30.0);
         } else if fps > 42.0 {

@@ -342,7 +342,10 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Snow lies on roofs, grows with every snowfall and slides off sloping roofs when it gets
   warm. Whoever stands below gets hurt a little.
 - Exact view: with a 3D graphics card blocks can be drawn up to 200, 320 or 500 m, "Auto"
-  follows the frame rate up to 124 m. 500 m need up to 1.5 GB of graphics memory.
+  follows the frame rate between 64 and 160 m. 500 m need up to 1.5 GB of graphics memory.
+- Levels of detail: beyond the exact view the land up to about 600 m is made of the same
+  blocks with the same materials, changes of players included. Its shape gets coarser in
+  steps, and every step moves smoothly into the next. A thread of its own prepares it.
 - Depth of field: the distance is a little soft, more so behind something close (with a
   3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that

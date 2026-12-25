@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use super::ground::Ground;
 use super::{push_vertex, CHUNK_X, CHUNK_Z};
 use crate::noise::noise2d;
 use crate::world::flood::{Sheet, REACH};
@@ -12,7 +13,7 @@ use crate::world::{World, SEA_LEVEL};
 const HIDDEN: f32 = 0.05;
 const THIN: f32 = 0.06;
 
-pub fn build(world: &World, cx: i32, cz: i32, out: &mut Vec<f32>) {
+pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32>) {
     let from = [cx * CHUNK_X as i32, cz * CHUNK_Z as i32];
     let sheet = Sheet::new(world, from.map(|v| v - REACH), [CHUNK_X as i32 + REACH * 2, CHUNK_Z as i32 + REACH * 2]);
     for (x, z) in (0..CHUNK_Z as i32).flat_map(|z| (0..CHUNK_X as i32).map(move |x| (from[0] + x, from[1] + z))) {
@@ -22,9 +23,14 @@ pub fn build(world: &World, cx: i32, cz: i32, out: &mut Vec<f32>) {
             let (x, z) = ((x + i as i32 % 2) as f32, (z + i as i32 / 2) as f32);
             dry[i] * (1.0 + noise2d(x * 0.31 + 7.3, z * 0.31 + 2.9) * 0.5)
         });
+        // How far the ground rises above the usual bank at each corner.
+        let bank: [f32; 4] = core::array::from_fn(|i| {
+            let at = ground.point((x - from[0]) as usize + i % 2, (z - from[1]) as usize + i / 2);
+            at.map_or(0.0, |c| (c.height - (SEA_LEVEL + 1) as f32).clamp(0.0, 3.0))
+        });
         for i in [0, 3, 1, 0, 2, 3] {
             let y = (SEA_LEVEL + 1) as f32 - HIDDEN * (dry[i] * 4.0).min(1.0);
-            push_vertex(out, [(x + i as i32 % 2) as f32, y, (z + i as i32 / 2) as f32], (0.0, dry[i].min(1.0)), THIN, [0.0, 1.0, 0.0], 1.0);
+            push_vertex(out, [(x + i as i32 % 2) as f32, y, (z + i as i32 / 2) as f32], (-1.0 - bank[i], dry[i].min(1.0)), THIN, [0.0, 1.0, 0.0], 1.0);
         }
     }
 }
