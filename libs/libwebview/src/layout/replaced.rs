@@ -155,7 +155,7 @@ mod tests {
             ("", "", (300, 150)),
             ("viewBox='0 0 40 20'", "", (400, 200)),
             ("viewBox='0 0 40 20'", "max-width:100px", (100, 50)),
-            ("viewBox='0 0 40 20'", "position:absolute", (300, 150)),
+            ("viewBox='0 0 40 20'", "position:absolute", (400, 200)),
             ("viewBox='0 0 40 20'", "height:1em", (32, 16)),
             ("viewBox='0 0 40 20' width=50", "", (50, 25)),
             ("width=40 height=20", "width:80px;height:auto", (80, 40)),

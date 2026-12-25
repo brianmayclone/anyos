@@ -971,7 +971,7 @@ fn natural_drawing(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> replace
             (_, ratio) => (300, ratio.map_or(150, |(rw, rh)| scaled(300, rh, rw))),
         },
         ratio,
-        fills: own == (None, None) && view_box.is_some() && !matches!(style.position, Position::Absolute | Position::Fixed),
+        fills: own == (None, None) && view_box.is_some(),
     }
 }
 
@@ -2087,6 +2087,28 @@ fn resolve_absolute_alignment_rec(
                         }
                     }
 
+                    // Insets never stretch replaced elements (CSS 2, 10.3.8).
+                    let replaced = child.node_id.filter(|&id| child.image_src.is_some()
+                        && matches!(dom.tag(id), Some(Tag::Img | Tag::Svg | Tag::Video | Tag::Canvas | Tag::Iframe)));
+                    if let Some(id) = replaced {
+                        let start = if left.is_none() && right.is_none() {
+                            (static_start_abs_x - if is_fixed { 0 } else { next_cb_abs_x }).max(0)
+                        } else {
+                            left.unwrap_or(0) + right.unwrap_or(0)
+                        };
+                        let edges = (
+                            child.padding.left + child.padding.right + child.border_left_width + child.border_right_width,
+                            child.padding.top + child.padding.bottom + child.border_top_width + child.border_bottom_width,
+                        );
+                        let natural = natural_size(dom, id, images, style.generated.content_url.as_deref(), style);
+                        let space = if natural.fills && has_auto_width(style) { start } else { 0 };
+                        let around = replaced::Surroundings {
+                            width: Some(horizontal_cb_size - space), height: vertical_cb_size, edges,
+                        };
+                        let (w, h) = replaced::used_size(style, natural, around);
+                        (child.width, child.height) = (w + edges.0, h + edges.1);
+                    }
+
                     let mut width = child.width;
                     let mut ml = child.margin.left;
                     let mut mr = child.margin.right;
@@ -2106,7 +2128,7 @@ fn resolve_absolute_alignment_rec(
                         horizontal_cb_size,
                         static_start_abs_x,
                         static_size_x,
-                        has_auto_width(style),
+                        has_auto_width(style) && replaced.is_none(),
                         true,
                         child.padding.left
                             + child.padding.right
@@ -2150,7 +2172,8 @@ fn resolve_absolute_alignment_rec(
                         style.height.is_none()
                             && style.height_pct.is_none()
                             && style.mixed.height_calc.is_none()
-                            && !style.height_by_content,
+                            && !style.height_by_content
+                            && replaced.is_none(),
                         false,
                         child.padding.top
                             + child.padding.bottom
@@ -2184,7 +2207,7 @@ fn resolve_absolute_alignment_rec(
                     // in-flow parent. Its paint area must follow the final
                     // positioned content box, just like its hit rectangle.
                     if child.image_src.is_some() && child.node_id.is_some_and(|id| {
-                        matches!(dom.tag(id), Some(Tag::Video | Tag::Iframe | Tag::Canvas | Tag::Img))
+                        matches!(dom.tag(id), Some(Tag::Video | Tag::Iframe | Tag::Canvas | Tag::Img | Tag::Svg))
                     }) {
                         let dx = child.padding.left + child.padding.right
                             + child.border_left_width + child.border_right_width;
@@ -4017,6 +4040,20 @@ fn floats_among_inline_content() {
             .filter_map(|id| view.node_bounds(id)).map(|(x, y, _, _)| (x, y)).collect();
         assert_eq!(places, expected, "{html}");
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn positioned_drawings_take_the_width_there_is() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>div{position:relative;width:200px;height:30px}svg{position:absolute}</style>\
+        <div><svg viewBox='0 0 40 20'></svg></div><div><svg viewBox='0 0 40 20' style='inset:0'></svg></div>\
+        <div><svg style='inset:0'></svg></div><div><svg viewBox='0 0 40 20' style='left:20px;margin-right:10px'></svg></div>\
+        <div><svg viewBox='0 0 40 20' style='height:100%'></svg></div>");
+    let dom = page.dom().unwrap();
+    let sizes: Vec<_> = (0..dom.nodes.len()).filter(|&id| dom.tag(id) == Some(Tag::Svg))
+        .filter_map(|id| page.node_bounds(id)).map(|(_, _, w, h)| (w, h)).collect();
+    assert_eq!(sizes, [(200, 100), (200, 100), (300, 150), (170, 85), (60, 30)]);
 }
 
 #[cfg(all(test, feature = "host"))]
