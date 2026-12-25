@@ -37,16 +37,16 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Blender 3.4.1](../tests/compat/blender.py) | Linux · LXE | ✓ | ✓ | Edited a scene and rendered it with Cycles on the CPU. Saved and reopened a scaled cube using [VirGL](https://github.com/brianmayclone/anyos/issues/1995). |
 | [Brasero 3.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Caja 1.26.1-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file in place and preserved the extension. |
-| [calibre 6.13.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [calibre 6.13.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its first-run assistant and ended normally after it was closed. No task was tested. |
 | [Celluloid 0.20](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✗ | Opened its window, then crashed. mpv must draw into the window of another program, and the [display server of LXE](https://github.com/brianmayclone/anyos/issues/1991) cannot do that yet. The same package runs on Debian. |
 | [ChatGPT](https://github.com/brianmayclone/anyos/issues/20) | Linux · LXE | ✓ | ? | Version 26.1212.42035 installed under a standard account and showed its sign-in page. Account access and chat untested. |
 | [CherryTree 0.99.48](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Chromium 150.0.7871.100](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [Chromium 150.0.7871.100](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its start page within ten seconds. No website was tested. |
 | [Claude Code](lxe/vendor-desktops.md#claude-code) | Linux · LXE | ✓ | ✓ | Version 2.1.352 installed from the App Store and opened its sign-in menu, also after a restart. Version 2.1.357 from Anthropic's installer was signed in and answered questions in the Terminal. On a real notebook over Wi-Fi it could not reach Anthropic. Fixes for [large packets](https://github.com/brianmayclone/anyos/issues/2278) and [IPv6 addresses](https://github.com/brianmayclone/anyos/issues/2284) are not confirmed there yet. Work on projects untested. |
 | [Claude Desktop 19.28495.1](lxe/vendor-desktops.md#compatibility) | Linux · LXE | ✓ | ✓ | Installed from the App Store, signed in with an email code and answered a chat question. The sign-in was kept after closing and reopening the app. A question from the app [hid behind its window](https://github.com/brianmayclone/anyos/issues/2257), which has been changed since but not repeated with Claude. The app warns about the [missing keyring](https://github.com/brianmayclone/anyos/issues/2258). Local code sessions, voice and extensions untested. |
 | [Claws Mail 4.1.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Clementine 1.4.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
-| [Code::Blocks 20.03](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [Clementine 1.4.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window. Closing it leaves the player running in the menu bar. No music was played. |
+| [Code::Blocks 20.03](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [CuteCom 0.51.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [darktable 4.2.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [DaVinci Resolve Free 21.2.2](lxe/grid.md#davinci-resolve-free) | Linux · LXE | ✓ | ✗ | Created a persistent timeline in the [editor](../assets/screenshots/anyos-resolve-editor.png) with shared graphics and Grid. [First-frame rendering failed](https://github.com/brianmayclone/anyos/issues/596). Playback and export are open. |
@@ -88,7 +88,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [GNOME Text Editor 43.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened a text file and accepted umlauts from the keyboard. Saving was not tested. It needs `gsettings-desktop-schemas`, which LXE adds for GTK programs. That was not checked on a fresh system. |
 | [GNOME Web 43.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ✓ | Loaded a page with a script and a style sheet inside its own sandbox. The very first start took about a minute until the page appeared. |
 | [GNU Octave 7.3.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [GnuCash 4.13](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [GnuCash 4.13](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its main window within ten seconds and ended normally. In older versions of anyOS it stands at its splash screen. No task was tested. |
 | [Godot 3.2.3](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Installed the Debian package, opened a 3D project and ran a lit cube with F5 over AMD VirGL. A later installation from the App Store on an NVMe disk opened as well. Audio, debugger and text color issues remain. |
 | [Google Chrome 159](../tests/compat/linux_chrome.py) | Linux · LXE | ✓ | ✓ | Local navigation and [WebGL 2 via VirGL](../assets/screenshots/anyos-chrome-webgl2.png) passed. [Linux sandbox support is incomplete](lxe/README.md). |
 | [GPicView 0.2.5-3+b2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
@@ -98,7 +98,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [HandBrake 1.6.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [HexChat 2.16.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [HomeBank 5.6.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Hydrogen 1.2.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [Hydrogen 1.2.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window. A message with two buttons does not close with Alt+F4. No task was tested. |
 | [IDLE 3.11.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Inkscape](lxe/README.md#desktop-applications) | Linux · LXE | ✓ | ✓ | Moved a rectangle, saved SVG and verified exported PNG pixels. |
 | [jEdit 5.5.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened a window with readable text after a [fix for patterned fills](https://github.com/brianmayclone/anyos/issues/1991). Editing was not tested. |
@@ -111,10 +111,10 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Konsole 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Krita 5.1.5](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Drew on a two-layer image, saved a KRA and reopened it. |
 | [LibreOffice Calc](https://github.com/brianmayclone/anyos/issues/931) | Linux · LXE | ✓ | ✓ | Saved and reopened [formulas in ODS and XLSX](../tests/compat/libreoffice.py). Macros remain untested. |
-| [LibreOffice Draw 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
-| [LibreOffice Impress 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [LibreOffice Draw 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended normally. No task was tested. |
+| [LibreOffice Impress 7.4.7](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [LibreOffice Writer](../tests/compat/libreoffice.py) | Linux · LXE | ✓ | ✓ | Saved and reopened an ODT document. |
-| [LMMS 1.2.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [LMMS 1.2.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [LXImage-Qt 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | After a fresh installation the toolbar icons appeared. Switched images by mouse and keyboard. |
 | [LXTerminal 0.4.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [Marble 22.12.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -128,7 +128,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Mousepad 0.5.10-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Saved a text file, then reopened it after editing in Geany. The updated launcher returned success on exit. |
 | [mpv 0.35.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its empty player window and closed cleanly. Playback was not tested. |
 | [MuPDF 1.21.1+ds2-1+deb12u1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Navigated a two-page PDF in both directions. |
-| [MuseScore 3.2.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [MuseScore 3.2.3](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and ended after its dialogs were closed. No task was tested. |
 | [MyPaint 2.0.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [NEdit 1:5.7-3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Edited text, saved and verified the reopened document. |
 | [Neverball 1.6.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
@@ -151,7 +151,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Qt Creator 9.0.2](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [QTerminal 1.2.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` and returned to the prompt. The Dock icon was a placeholder. |
 | [RawTherapee 5.9](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Remmina 1.4.29](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and accepted keys without a crash. It did not end within the time limit after the close command. No remote connection was tested. |
+| [Remmina 1.4.29](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened and accepted keys without a crash. Closing the window leaves the program running without a symbol in the menu bar. No remote connection was tested. |
 | [Rhythmbox 3.4.6](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Ristretto 0.12.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched images in both directions. Installing Tumbler alongside the viewer restored thumbnails and removed both prompts. |
 | [rxvt-unicode 9.30-2+b4](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` in urxvt and returned to the prompt. |
@@ -168,18 +168,18 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Strawberry 1.0.14](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [SuperTuxKart 1.4](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Reached the question about internet access at the first start. No race was driven. |
 | [sxiv 26-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using N and P. |
-| [TeXstudio 4.3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [TeXstudio 4.3.1](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window. A message with two buttons does not close with Alt+F4. No task was tested. |
 | [Thunar 4.18.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed a file with F2 and verified the new name in PCManFM. |
 | [Thunderbird](../assets/screenshots/anyos-thunderbird-lxe.png) | Linux · LXE | ✓ | ? | Account setup opened. Sending and receiving remain untested. |
 | [Totem 43.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
 | [Transmission 3.00](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [Tux Paint 0.9.28](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [Tux Paint 0.9.28](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and asks before it quits. No task was tested. |
 | [Viewnior 1.6-1+b3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between two images and back. The expected colors matched. |
 | [Visual Studio Code 1.151.0](https://github.com/brianmayclone/anyos/issues/700) | Linux · LXE | ✓ | ✓ | Installed from Discover as a standard user, edited and reopened a Python file. [Extensions remain unverified](lxe/vendor-desktops.md). [Startup crashes](https://github.com/brianmayclone/anyos/issues/2194) on computers with 4 GB of memory are fixed. A later installation on an NVMe disk opened as well. |
-| [VLC 3.0.23](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [VLC 3.0.23](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its privacy question over the main window and ended normally. In older versions of anyOS the main window covers this question. No file was played. |
 | [Warzone 2100 4.3.3](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Commanded six tanks in Fast Play with software rendering and [VirGL](https://github.com/brianmayclone/anyos/issues/1993). |
 | [Wireshark 4.0.17](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and closed without a crash. No task was tested. |
-| [wxMaxima 22.12.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window but did not end within the time limit after the close command. No task was tested. |
+| [wxMaxima 22.12.0](lxe/everyday-apps.md#start-check-with-more-applications) | Linux · LXE | ✓ | ? | Opened its window and asks whether to save before it quits. No task was tested. |
 | [Xarchiver 0.5.4.20-2](https://github.com/brianmayclone/anyos/issues/1947) | Linux · LXE | ✓ | ✓ | Opened a TAR file and extracted text via Ctrl+E. The extracted file matched the original and the host reference byte for byte. |
 | [Xfce Terminal 1.0.4-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [Xfe 1.45-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Renamed the only file with F2 and checked the directory from the shell. |

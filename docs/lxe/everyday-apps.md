@@ -114,10 +114,21 @@ therefore leaves **Usable** open for nearly all of them.
 - Celluloid is the only one of these that does not run. It crashes because mpv
   draws into its window over a connection of its own.
 - 15 programs opened, but had not ended when the time limit after the close
-  command was over: calibre, Chromium, Clementine, Code::Blocks, GnuCash,
-  Hydrogen, LibreOffice Draw, LibreOffice Impress, LMMS, MuseScore, Remmina,
-  TeXstudio, Tux Paint, VLC and wxMaxima. Some may ask a question first. The
-  cause is not known.
+  command was over. A second check on 25 December 2026 found the reasons:
+  - calibre, Code::Blocks, LibreOffice Draw and Impress, LMMS and MuseScore
+    end after their first dialogs are closed. Tux Paint and wxMaxima ask a
+    question first.
+  - GnuCash stood at its splash screen, because installed files had the time of
+    the installation instead of the time from their package. This is fixed for
+    packages installed from now on. Reinstall GnuCash's packages if it still
+    hangs.
+  - VLC asked a question behind its main window. This is fixed.
+  - Clementine stays in the menu bar. Remmina also keeps running, but shows no
+    symbol there.
+  - TeXstudio and Hydrogen show a message that does not close with Alt+F4. Use
+    its buttons.
+  - Chromium showed no window within 30 seconds once. In a later run its start
+    page was there after ten seconds.
 
 ## Editors and archives
 
