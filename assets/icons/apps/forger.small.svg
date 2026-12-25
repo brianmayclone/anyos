@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
 <defs>
-<linearGradient id="tilegraphite" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4d5461"/><stop offset="1" stop-color="#20252d"/></linearGradient>
+<linearGradient id="tileforge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232a3c"/><stop offset="0.55" stop-color="#3a2a35"/><stop offset="1" stop-color="#6b2a1b"/></linearGradient>
 </defs>
-<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
-<rect width="16" height="16" rx="3.600" fill="url(#tilegraphite)"/>
-<g clip-path="url(#tile)">
-<g transform="translate(-1.660 -1.510) scale(0.302)">
-<path d="M11.500 21.500h11V19q0-1.500 1.500-1.500h27q1.500 0 1.500 1.500v3q0 7.500-10 8.500-4.500.5-4.500 5v2.500q6 1.500 7 6 .3 2.500-2 2.500H21.500q-2.300 0-2-2.500 1-4.500 6.500-6V35q0-4-4-4.300-9.500-.7-11.500-7.200-.5-2 1-2z" fill="#ffffff"/>
-</g>
-</g>
-<rect x="0.250" y="0.250" width="15.500" height="15.500" rx="3.400" fill="none" stroke="#ffffff" stroke-opacity="0.220" stroke-width="0.500"/>
+<path d="M1 5Q1 1 5 1H11Q15 1 15 5V11Q15 15 11 15H5Q1 15 1 11z" fill="url(#tileforge)"/>
+<path d="M12 4h1v3h-1zM7 7h5V7h1v0h-6zM11 8h1v3h-1zM7 11h4v0h1v0H7zM7 11h1v3h-1z" fill="#2a1a18"/>
+<path d="M4 3h8v1h-8z" fill="#74c044"/>
+<path d="M4 4h8v1h-8z" fill="#b3a5a3"/>
+<path d="M4 5h8v1h-8z" fill="#d8845a"/>
+<path d="M4 6h3v1h-3z" fill="#ec7a34"/>
+<path d="M4 7h7v1h-7z" fill="#74c044"/>
+<path d="M4 8h7v2h-7z" fill="#ff9128"/>
+<path d="M4 10h3v2h-3z" fill="#ffb03c"/>
+<path d="M4 12h3v1h-3z" fill="#ffd35a"/>
 </svg>

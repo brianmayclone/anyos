@@ -29,6 +29,20 @@ trident, a monitor with a prompt, the sign of anyOS, a monitor with a question
 mark. All are own drawings, none is the logo of a vendor or project. A family
 stands for many systems, so the name always stands beside the icon.
 
+The game Forger is the one application with a drawing in depth. Its icon is the
+first letter of the logo in the game: stone blocks that glow towards the foot,
+with grass on their edges, in front of a forge. `tools/forger_icon.py` draws it
+and writes the files for other systems to `assets/platform-icons/forger`:
+
+| File | Use |
+|---|---|
+| `macos-ios-1024.png` | macOS and iOS, without margin and transparency |
+| `windows.ico` | Windows, 16 to 256 px |
+| `linux.svg`, `linux-512.png` | Linux |
+| `android-foreground.png`, `android-background.png` | the two layers of an adaptive icon, 432 px, letter inside the safe zone |
+
+Change the script, not these files. Run `tools/icons.py build` afterwards.
+
 ## Grid
 
 | Drawing | Grid | Used for |

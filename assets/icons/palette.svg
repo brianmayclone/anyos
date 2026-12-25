@@ -30,5 +30,7 @@
 <linearGradient id="board" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#35b981"/><stop offset="1" stop-color="#16825a"/></linearGradient>
 <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86c8ff"/><stop offset="1" stop-color="#3a8df0"/></linearGradient>
 <linearGradient id="box" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3b672"/><stop offset="1" stop-color="#c08a45"/></linearGradient>
+<linearGradient id="tileforge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232a3c"/><stop offset="0.55" stop-color="#3a2a35"/><stop offset="1" stop-color="#6b2a1b"/></linearGradient>
+<radialGradient id="forgeglow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffb04a" stop-opacity="0.95"/><stop offset="0.45" stop-color="#ff6a1f" stop-opacity="0.5"/><stop offset="1" stop-color="#ff4a10" stop-opacity="0"/></radialGradient>
 </defs>
 </svg>
