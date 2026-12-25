@@ -19,7 +19,8 @@ address, neighbours and switch in the network menu.
   Programs use `net::adapters()` and `net::set_adapter_enabled()`.
 
 Limits: IPv6, forwarding and the DNS server come from the preferred adapter
-only. Broadcasts go out there as well. Answers over UDP choose the adapter by
+only. Broadcasts go out there as well. Programs on this computer hear them too,
+even without a network. Answers over UDP choose the adapter by
 the target, not by the address that was asked.
 
 Verified in a VM with VirtIO and an Intel 82576 (Windows driver) in separate

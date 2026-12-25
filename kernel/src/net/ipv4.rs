@@ -138,30 +138,17 @@ pub(super) fn send_ipv4_with_ttl(
         } else {
             src.unwrap_or(dst)
         };
-        let total_len = IPV4_HEADER_LEN + payload.len();
-        if total_len > 65535 {
-            return false;
-        }
-        let mut header = [0u8; IPV4_HEADER_LEN];
-        header[0] = 0x45;
-        header[2] = (total_len >> 8) as u8;
-        header[3] = (total_len & 0xFF) as u8;
-        header[8] = 64; // TTL
-        header[9] = protocol;
-        header[12..16].copy_from_slice(&src_ip.0);
-        header[16..20].copy_from_slice(&dst.0);
-        let cksum = checksum::internet_checksum(&header);
-        header[10] = (cksum >> 8) as u8;
-        header[11] = (cksum & 0xFF) as u8;
-        let mut packet = alloc::vec::Vec::with_capacity(total_len);
-        packet.extend_from_slice(&header);
-        packet.extend_from_slice(payload);
-        handle_ipv4_in(stack, &packet, None);
-        return true;
+        return deliver(stack, src_ip, dst, protocol, payload);
     }
+    let broadcast = is_broadcast(&cfg, dst);
+    // Programs on this computer hear a broadcast as well.
+    let heard = broadcast
+        && protocol == PROTO_UDP
+        && stack.loopback_up()
+        && deliver(stack, if cfg.ip == Ipv4Addr::ZERO { Ipv4Addr([127, 0, 0, 1]) } else { cfg.ip }, dst, protocol, payload);
     let total_len = IPV4_HEADER_LEN + payload.len();
     if total_len > 1500 {
-        return false;
+        return heard;
     }
 
     // Build IPv4 header
@@ -206,8 +193,41 @@ pub(super) fn send_ipv4_with_ttl(
     packet.extend_from_slice(&header);
     packet.extend_from_slice(payload);
 
-    let Some(dst_mac) = neighbor(&cfg, dst, generation) else { return false };
-    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation)
+    let Some(dst_mac) = neighbor(&cfg, dst, generation) else { return heard };
+    ethernet::send_frame_generation(dst_mac, ethernet::ETHERTYPE_IPV4, &packet, generation) || heard
+}
+
+/// Everyone on the local network: 255.255.255.255 or the last address of it.
+fn is_broadcast(cfg: &super::types::NetConfig, dst: Ipv4Addr) -> bool {
+    dst == Ipv4Addr::BROADCAST
+        || cfg.ip != Ipv4Addr::ZERO
+            && cfg.mask.to_u32().count_ones() < 31
+            && cfg.is_local(dst)
+            && dst.is_broadcast_for(cfg.mask)
+}
+
+/// Hand a packet to the sockets of this computer.
+fn deliver(stack: &NetworkNamespace, src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> bool {
+    let total_len = IPV4_HEADER_LEN + payload.len();
+    if total_len > 65535 {
+        return false;
+    }
+    let mut header = [0u8; IPV4_HEADER_LEN];
+    header[0] = 0x45;
+    header[2] = (total_len >> 8) as u8;
+    header[3] = (total_len & 0xFF) as u8;
+    header[8] = 64; // TTL
+    header[9] = protocol;
+    header[12..16].copy_from_slice(&src.0);
+    header[16..20].copy_from_slice(&dst.0);
+    let cksum = checksum::internet_checksum(&header);
+    header[10] = (cksum >> 8) as u8;
+    header[11] = (cksum & 0xFF) as u8;
+    let mut packet = Vec::with_capacity(total_len);
+    packet.extend_from_slice(&header);
+    packet.extend_from_slice(payload);
+    handle_ipv4_in(stack, &packet, None);
+    true
 }
 
 /// Hardware address of the next station on the way to `dst`.
@@ -218,7 +238,7 @@ pub(super) fn neighbor(cfg: &super::types::NetConfig, dst: Ipv4Addr, generation:
         cfg.gateway
     };
 
-    if dst == Ipv4Addr::BROADCAST {
+    if is_broadcast(cfg, dst) {
         return Some(MacAddr::BROADCAST);
     }
     if dst.is_multicast() {

@@ -34,6 +34,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_unsolicited_answers_are_dropped", run: test_trace_unsolicited },
         TestCase { name: "trace_icmp_matches_protocol_and_quoted_target", run: test_trace_icmp_transport },
         TestCase { name: "trace_udp_probe_answers_match", run: test_trace_udp },
+        TestCase { name: "udp_broadcast_is_heard_locally", run: test_local_broadcast },
         TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
         TestCase { name: "tcp_segments_fit_peer_and_path", run: test_tcp_segment_size },
@@ -238,6 +239,28 @@ fn test_trace_udp(ctx: &mut TestContext) {
     trace::remove(id);
     trace::feed(HOP, PROTO_ICMP, &icmp_error(11, 0, PROTO_UDP, &probe));
     ctx.expect_none(trace::take_kind(id, 7), "nothing is stored once the probe is gone");
+}
+
+fn test_local_broadcast(ctx: &mut TestContext) {
+    use crate::net::{types::Ipv4Addr, udp};
+    const FROM: u16 = 47_811;
+    const TO: u16 = 47_812;
+    if !udp::bind(FROM) {
+        udp::init(); // the tests run before the network starts
+        udp::bind(FROM);
+    }
+    ctx.expect_true(udp::bind(TO), "a free port");
+    ctx.expect_false(udp::send(Ipv4Addr::BROADCAST, FROM, TO, b"who is there"), "needs SO_BROADCAST");
+    udp::set_opt(FROM, udp::SO_BROADCAST, 1);
+    ctx.expect_true(udp::send(Ipv4Addr::BROADCAST, FROM, TO, b"who is there"), "a broadcast is sent");
+    let heard = udp::recv(TO);
+    ctx.expect_true(
+        heard.is_some_and(|d| d.src_port == FROM && d.data == b"who is there"),
+        "a program on this computer hears it",
+    );
+    ctx.expect_true(udp::recv(TO).is_none(), "and hears it once");
+    udp::unbind(FROM);
+    udp::unbind(TO);
 }
 
 fn test_trace_tcp(ctx: &mut TestContext) {
