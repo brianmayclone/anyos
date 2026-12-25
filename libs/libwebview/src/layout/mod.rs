@@ -1496,6 +1496,7 @@ pub fn layout_with_budget(
         0
     };
     root.height = (height + top + root.padding.bottom + root.border_bottom_width).max(body_definite_h);
+    let beside = beside_body(dom, styles, pseudo, images, &root, body_id, (html_x, html_width), (viewport_width, viewport_height));
     root.margin.bottom += html_bottom;
 
     resolve_absolute_alignment(
@@ -1507,6 +1508,7 @@ pub fn layout_with_budget(
         viewport_width,
         viewport_height,
     );
+    root.children.extend(beside);
 
     if !dom.modal_dialogs.is_empty() {
         promote_dialogs(&mut root, dom, styles, viewport_width, viewport_height);
@@ -1525,6 +1527,40 @@ pub fn layout_with_budget(
         crate::debug_heap_pos()
     );
     root
+}
+
+/// Scripts hang notices directly below the root element, next to the body.
+/// Their boxes follow the body in a box of their own. As the tree starts at
+/// the body, that box is one of its children.
+fn beside_body(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    images: &ImageCache,
+    body: &LayoutBox,
+    body_id: NodeId,
+    (left, width): (i32, i32),
+    (viewport_width, viewport_height): (i32, i32),
+) -> Option<LayoutBox> {
+    let html = dom.find_html().filter(|&html| html != body_id)?;
+    let nodes: Vec<NodeId> = pseudo.children(dom, html).iter().copied()
+        .filter(|&id| id != body_id && dom.tag(id).is_some() && styles[id].display != Display::None)
+        .collect();
+    if nodes.is_empty() {
+        return None;
+    }
+    let mut group = LayoutBox::new(None, BoxType::Block);
+    group.x = left;
+    group.y = body.y + body.height + body.margin.bottom;
+    group.width = width;
+    let top = group.y;
+    group.height = layout_children(
+        dom, styles, pseudo, &nodes, width, &mut group, html, images, viewport_width, viewport_height, 0, top, None,
+    );
+    resolve_absolute_alignment(dom, &mut group, styles, pseudo, images, viewport_width, viewport_height);
+    group.x -= body.x;
+    group.y -= body.y;
+    Some(group)
 }
 
 /// Content box of the root element: left and top edge, the space below it and
@@ -3017,7 +3053,7 @@ pub(super) fn layout_children_ex_with_budget(
         let abs_style = &styles[abs_id];
         let is_fixed_pos = abs_style.position == Position::Fixed;
         let uses_initial_abs_cb = !is_fixed_pos
-            && parent.node_id == Some(dom.find_body().unwrap_or(0))
+            && (parent.node_id == Some(dom.find_body().unwrap_or(0)) || dom.tag(_parent_node) == Some(Tag::Html))
             && !styles[_parent_node].holds_absolute();
 
         // Containing block size for the absolute element.

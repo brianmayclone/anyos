@@ -3494,3 +3494,27 @@ fn a_video_shows_its_poster_until_it_has_a_frame() {
     assert_eq!(rect(&view, "a"), (0, 0, 240, 100));
     assert_eq!(shown(view.layout_root_ref().unwrap()), Some(crate::video_snapshot_key(id, false)));
 }
+
+#[test]
+fn elements_next_to_the_body_have_boxes() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<body style='margin:0;height:60px;position:relative'>x</body>");
+    page.execute_js(&[alloc::string::String::from(r#"
+        const add = (css, shadow) => {
+            const made = document.createElement('div');
+            made.style.cssText = shadow ? 'position:fixed' : css;
+            document.documentElement.append(made);
+            if (!shadow) return made;
+            made.attachShadow({ mode: 'open' }).innerHTML = `<b style="${css}"></b>`;
+            return made.shadowRoot.firstChild;
+        };
+        const size = ';width:20px;height:10px';
+        window.boxes = [add('height:30px'), add('position:fixed;right:5px;bottom:5px' + size),
+            add('position:absolute;left:7px;top:9px' + size), add('position:fixed;right:50px;bottom:5px' + size, true)];
+    "#)]);
+    page.execute_js(&[alloc::string::String::from(r#"
+        console.log(boxes.map(box => { const r = box.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }).join('|'),
+            document.documentElement.offsetHeight);
+    "#)]);
+    assert_eq!(page.js_console().join(""), "0,60,400,30|375,285,20,10|7,9,20,10|330,285,20,10 90");
+}

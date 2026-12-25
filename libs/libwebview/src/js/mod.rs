@@ -2004,7 +2004,10 @@ impl Geometry {
         // The layout starts from the body. The root element contains it.
         if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {
             let [x, y, width, below] = crate::layout::html_border_box(style, viewport.0);
-            let end = root.y + root.height + root.margin.bottom - below;
+            // What stands next to the body comes last and has no node.
+            let beside = root.children.last().filter(|group| group.node_id.is_none() && group.box_type == crate::layout::BoxType::Block)
+                .map_or(0, |group| root.y + group.y + group.height);
+            let end = (root.y + root.height + root.margin.bottom - below).max(beside);
             let share = |pct: i32| (viewport.1 as i64 * pct as i64 / 10000) as i32;
             let height = style.height.or(style.height_pct.map(share)).unwrap_or(end - y)
                 .max(style.min_height.max(0));
