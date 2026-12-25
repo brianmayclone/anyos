@@ -2870,5 +2870,10 @@
   "Java is missing. Choose Build > Install Tools.": "Java fählt. Baue > Werkzüüg installiere wähle.",
   "Compiler, Maven, debugger and code assistance": "Compiler, Maven, Debugger und Codehilf",
   "The debugger starts as soon as the project is loaded": "De Debugger startet, sobald s Projekt glade isch",
-  "Build the project for full code assistance": "Für di volli Codehilf s Projekt baue"
+  "Build the project for full code assistance": "Für di volli Codehilf s Projekt baue",
+  "Alert": "Achtung",
+  "Warning": "Warnig",
+  "Information": "Information",
+  "Keyboard layout": "Tastaturbelegig",
+  "Local model for System MCP": "Lokals Modäll für System-MCP"
 }

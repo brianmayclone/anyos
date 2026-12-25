@@ -314,7 +314,7 @@ fn build_theme_card(panel: &ui::View) {
     motion_row.add(&motion);
 
     layout::build_separator(&card);
-    let row = layout::build_setting_row(&card, "Glassy", false);
+    let row = layout::build_setting_row(&card, i18n::t("Glassy"), false);
     let mut available = ui::theme::glassy_available();
     let glass = ui::DropDown::new(&glassy_modes(available));
     glass.set_dock(ui::DOCK_FILL);
