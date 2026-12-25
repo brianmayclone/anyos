@@ -255,11 +255,6 @@ pub struct RadialGradient {
 pub enum Def {
     LinearGradient(LinearGradient),
     RadialGradient(RadialGradient),
-    Group(Vec<Element>),
-    Symbol {
-        elements: Vec<Element>,
-        view_box: Option<[f32; 4]>,
-    },
 }
 
 // ── SVG Document elements ────────────────────────────────────────────

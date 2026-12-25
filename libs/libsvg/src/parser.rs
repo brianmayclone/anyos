@@ -60,17 +60,19 @@ struct Parser {
     css_rules: Vec<CssRule>,
     in_style: bool,
     style_text: String,
+    /// Places of the elements with a name, if there are `use` elements.
+    names: BTreeMap<String, usize>,
+    /// `use` elements that are open, and tokens that they may still read.
+    uses: usize,
+    budget: usize,
 }
 
 struct GroupFrame {
     elements: Vec<Element>,
     transform: Transform,
     opacity: f32,
-    id: Option<String>,
-    view_box: Option<[f32; 4]>,
     style: Style,
     is_defs_container: bool,
-    is_symbol: bool,
     /// Of an `<svg>` inside another: size and view box of the outer one.
     outer: Option<(f32, f32, Option<[f32; 4]>)>,
 }
@@ -116,12 +118,29 @@ impl Parser {
             css_rules: Vec::new(),
             in_style: false,
             style_text: String::new(),
+            names: BTreeMap::new(),
+            uses: 0,
+            budget: 200_000,
         }
     }
 
     fn run(&mut self, tokens: &[Token]) {
-        for token in tokens {
+        if tokens.iter().any(|token| matches!(token, Token::Open { tag, .. } if tag == "use")) {
+            for (at, token) in tokens.iter().enumerate() {
+                if let Token::Open { attrs, .. } = token {
+                    if let Some(name) = attr_str(attrs, "id") {
+                        self.names.entry(name).or_insert(at);
+                    }
+                }
+            }
+        }
+        self.read(tokens, 0, tokens.len());
+    }
+
+    fn read(&mut self, tokens: &[Token], start: usize, end: usize) {
+        for token in &tokens[start..end] {
             match token {
+                Token::Open { tag, attrs, .. } if tag == "use" => self.open_use(tokens, attrs),
                 Token::Open { tag, attrs, self_closing } => {
                     self.handle_open(tag, attrs, *self_closing);
                 }
@@ -137,11 +156,61 @@ impl Parser {
         }
     }
 
+    /// The target stands in the place of the `use` element and inherits from
+    /// it, not from what is around the target (SVG 2, 5.6).
+    fn open_use(&mut self, tokens: &[Token], attrs: &[Attr]) {
+        let Some(&start) = attr_href(attrs).and_then(|name| self.names.get(&name)) else { return };
+        let Token::Open { tag, attrs: own, self_closing } = &tokens[start] else { return };
+        let end = if *self_closing { start + 1 } else { end_of(tokens, start) };
+        if self.uses >= 8 || self.budget < end - start || tag == "defs" || tag == "style" {
+            return;
+        }
+        self.budget -= end - start;
+        self.uses += 1;
+        let x = self.length(attrs, "x").unwrap_or(0.0);
+        let y = self.length(attrs, "y").unwrap_or(0.0);
+        let style = self.resolve_style("use", attrs);
+        let depth = self.stack.len();
+        self.stack.push(GroupFrame {
+            elements: Vec::new(),
+            transform: parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y])),
+            opacity: style.opacity,
+            style,
+            is_defs_container: false,
+            outer: None,
+        });
+        if tag == "symbol" || tag == "svg" {
+            // A viewport of the size of its use.
+            let size = |attr: &&Attr| attr.key == "width" || attr.key == "height";
+            let mut merged: Vec<Attr> = attrs.iter().filter(size).cloned().collect();
+            let whole = tag == "svg";
+            merged.extend(own.iter().filter(|attr| !size(attr) || whole && !attrs.iter().any(|own| own.key == attr.key)).cloned());
+            self.open_viewport(tag, &merged);
+            if !self_closing {
+                self.read(tokens, start + 1, end - 1);
+            }
+        } else {
+            self.read(tokens, start, end);
+        }
+        // Markup that is not well-formed may have left groups open.
+        while self.stack.len() > depth + 1 {
+            if self.stack.last().is_some_and(|frame| frame.outer.is_some()) {
+                self.close_nested_svg();
+            } else {
+                self.handle_close("g");
+            }
+        }
+        self.uses -= 1;
+        if self.stack.len() == depth + 1 {
+            self.handle_close("g");
+        }
+    }
+
     fn handle_open(&mut self, tag: &str, attrs: &[Attr], self_closing: bool) {
         match tag {
             "svg" if !self.stack.is_empty() => {
                 if !self_closing {
-                    self.open_nested_svg(attrs);
+                    self.open_viewport(tag, attrs);
                 }
             }
 
@@ -153,11 +222,8 @@ impl Parser {
                         elements: Vec::new(),
                         transform: Transform::identity(),
                         opacity: style.opacity,
-                        id: None,
-                        view_box: self.view_box,
                         style,
                         is_defs_container: false,
-                        is_symbol: false,
                         outer: None,
                     });
                 }
@@ -171,11 +237,8 @@ impl Parser {
                         elements: Vec::new(),
                         transform: Transform::identity(),
                         opacity: style.opacity,
-                        id: attr_str(attrs, "id"),
-                        view_box: None,
                         style,
                         is_defs_container: true,
-                        is_symbol: false,
                         outer: None,
                     });
                 }
@@ -189,11 +252,8 @@ impl Parser {
                         elements: Vec::new(),
                         transform: Transform::identity(),
                         opacity: style.opacity,
-                        id: attr_str(attrs, "id"),
-                        view_box: parse_view_box_attr(attrs),
                         style,
                         is_defs_container: false,
-                        is_symbol: true,
                         outer: None,
                     });
                 }
@@ -208,11 +268,8 @@ impl Parser {
                         elements: Vec::new(),
                         transform: t,
                         opacity: op,
-                        id: attr_str(attrs, "id"),
-                        view_box: None,
                         style,
                         is_defs_container: false,
-                        is_symbol: false,
                         outer: None,
                     });
                 }
@@ -339,12 +396,6 @@ impl Parser {
                 }
             }
 
-            "use" => {
-                if let Some(el) = self.parse_use(attrs) {
-                    self.push_element(el);
-                }
-            }
-
             // Everything else (title, desc, metadata, text, ...) — ignore
             _ => {}
         }
@@ -364,16 +415,8 @@ impl Parser {
 
             "defs" | "symbol" => {
                 self.in_defs = self.in_defs.saturating_sub(1);
-                if let Some(frame) = self.stack.pop() {
-                    if frame.is_symbol {
-                        if let Some(id) = frame.id {
-                            self.defs.insert(id, Def::Symbol {
-                                elements: frame.elements,
-                                view_box: frame.view_box,
-                            });
-                        }
-                    }
-                }
+                // Shapes in it only show where they are used.
+                self.stack.pop();
             }
 
             "g" => {
@@ -382,17 +425,11 @@ impl Parser {
                         return;
                     }
                     if frame.elements.is_empty() { return; }
-                    let group = Element::Group {
-                        elements: frame.elements.clone(),
+                    self.push_element(Element::Group {
+                        elements: frame.elements,
                         transform: frame.transform,
                         opacity: frame.opacity,
-                    };
-                    if self.in_defs > 0 {
-                        if let Some(id) = frame.id {
-                            self.defs.insert(id, Def::Group(frame.elements));
-                        }
-                    }
-                    self.push_element(group);
+                    });
                 }
             }
 
@@ -484,8 +521,8 @@ impl Parser {
     /// An `<svg>` in another one is a viewport of its own (SVG 2, 8.2): it
     /// takes the outer one's size where it names none, and its view box is
     /// fitted into that.
-    fn open_nested_svg(&mut self, attrs: &[Attr]) {
-        let style = self.resolve_style("svg", attrs);
+    fn open_viewport(&mut self, tag: &str, attrs: &[Attr]) {
+        let style = self.resolve_style(tag, attrs);
         let outer = (self.width, self.height, self.view_box);
         let (whole_w, whole_h) = self.viewport_size();
         let x = self.length(attrs, "x").unwrap_or(0.0);
@@ -501,11 +538,8 @@ impl Parser {
             elements: Vec::new(),
             transform,
             opacity: style.opacity,
-            id: attr_str(attrs, "id"),
-            view_box,
             style,
             is_defs_container: false,
-            is_symbol: false,
             outer: Some(outer),
         });
         (self.width, self.height, self.view_box) = (w, h, view_box);
@@ -521,17 +555,11 @@ impl Parser {
         if empty || frame.elements.is_empty() {
             return;
         }
-        let group = Element::Group {
+        self.push_element(Element::Group {
             elements: frame.elements,
             transform: frame.transform,
             opacity: frame.opacity,
-        };
-        if self.in_defs > 0 {
-            if let Some(id) = frame.id {
-                self.defs.insert(id, Def::Group(alloc::vec![group.clone()]));
-            }
-        }
-        self.push_element(group);
+        });
     }
 
     /// Width and height of the nearest viewport in its own units.
@@ -640,39 +668,6 @@ impl Parser {
         }
     }
 
-    fn parse_use(&self, attrs: &[Attr]) -> Option<Element> {
-        let href = attr_href(attrs)?;
-        let (mut elements, view_box) = match self.defs.get(&href) {
-            Some(Def::Group(elements)) => (elements.clone(), None),
-            Some(Def::Symbol { elements, view_box }) => (elements.clone(), *view_box),
-            _ => return None,
-        };
-        let x = self.length(attrs, "x").unwrap_or(0.0);
-        let y = self.length(attrs, "y").unwrap_or(0.0);
-        let mut transform = parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y]));
-        // A symbol is a viewport of the size of its use (SVG 2, 5.6).
-        if let Some([bx, by, bw, bh]) = view_box.filter(|v| v[2] > 0.0 && v[3] > 0.0) {
-            let (whole_w, whole_h) = self.viewport_size();
-            let w = self.length(attrs, "width").filter(|&v| v >= 0.0).unwrap_or(whole_w);
-            let h = self.length(attrs, "height").filter(|&v| v >= 0.0).unwrap_or(whole_h);
-            let scale = (w / bw).min(h / bh);
-            transform = transform.concat(&Transform([
-                scale, 0.0, 0.0, scale,
-                (w - bw * scale) * 0.5 - bx * scale,
-                (h - bh * scale) * 0.5 - by * scale,
-            ]));
-        }
-        let style = self.resolve_style("use", attrs);
-        if has_style_signal(attrs) {
-            apply_style_to_elements(&mut elements, &style);
-        }
-        Some(Element::Group {
-            elements,
-            transform,
-            opacity: style.opacity,
-        })
-    }
-
     fn current_style(&self) -> Style {
         self.stack
             .last()
@@ -682,6 +677,8 @@ impl Parser {
 
     fn resolve_style(&self, tag: &str, attrs: &[Attr]) -> Style {
         let mut style = self.current_style();
+        // Counts for a group as a whole and is not inherited.
+        style.opacity = 1.0;
         self.apply_css_rules(tag, attrs, &mut style);
         apply_presentation_attrs(attrs, &mut style);
         if let Some(style_str) = attr_str(attrs, "style") {
@@ -709,31 +706,23 @@ fn parse_view_box_attr(attrs: &[Attr]) -> Option<[f32; 4]> {
     }
 }
 
-fn has_style_signal(attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| matches!(
-        a.key.as_str(),
-        "style" | "class" | "fill" | "stroke" | "opacity" | "fill-opacity" | "stroke-opacity"
-    ))
-}
-
-fn apply_style_to_elements(elements: &mut [Element], style: &Style) {
-    for el in elements {
-        match el {
-            Element::Path { style: s, .. }
-            | Element::Rect { style: s, .. }
-            | Element::Circle { style: s, .. }
-            | Element::Ellipse { style: s, .. }
-            | Element::Line { style: s, .. }
-            | Element::Polyline { style: s, .. }
-            | Element::Polygon { style: s, .. } => {
-                *s = style.clone();
+/// The place after the end tag that belongs to the start tag at `start`.
+fn end_of(tokens: &[Token], start: usize) -> usize {
+    let Token::Open { tag: name, .. } = &tokens[start] else { return start + 1 };
+    let mut open = 0usize;
+    for (at, token) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::Open { tag, self_closing: false, .. } if tag == name => open += 1,
+            Token::Close { tag } if tag == name => {
+                open -= 1;
+                if open == 0 {
+                    return at + 1;
+                }
             }
-            Element::Group { elements, opacity, .. } => {
-                *opacity *= style.opacity;
-                apply_style_to_elements(elements, style);
-            }
+            _ => {}
         }
     }
+    tokens.len()
 }
 
 fn parse_css_rules(css: &str) -> Vec<CssRule> {
@@ -1184,6 +1173,5 @@ fn inherit_stops(defs: &BTreeMap<String, Def>, href: Option<&str>) -> Vec<Gradie
     href.and_then(|id| defs.get(id)).map(|def| match def {
         Def::LinearGradient(g) => g.stops.clone(),
         Def::RadialGradient(g) => g.stops.clone(),
-        Def::Group(_) | Def::Symbol { .. } => Vec::new(),
     }).unwrap_or_default()
 }

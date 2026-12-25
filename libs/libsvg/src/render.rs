@@ -350,7 +350,6 @@ impl<'a> RenderCtx<'a> {
                 match self.defs.get(id.as_str()) {
                     Some(Def::LinearGradient(g)) => gradient::eval_linear(g, x, y, bounds),
                     Some(Def::RadialGradient(g)) => gradient::eval_radial(g, x, y, bounds),
-                    Some(Def::Group(_)) | Some(Def::Symbol { .. }) => 0xFF808080,
                     None => 0xFF808080,
                 }
             }
@@ -623,6 +622,29 @@ mod tests {
             <rect width='2' height='2'/>";
         assert_eq!(alpha(placed, &[(2, 2), (10, 10), (17, 17), (28, 28)]), [255, 0, 255, 255]);
         assert_eq!(alpha("<svg width='0'><rect width='9' height='9'/></svg>", &[(3, 3)]), [0]);
+    }
+
+    #[test]
+    fn a_used_element_takes_its_look_from_the_place_of_use() {
+        let color = |body: &str| {
+            let text = alloc::format!("<svg viewBox='0 0 10 10'>{body}</svg>");
+            let mut pixels = vec![0u32; 100];
+            render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, 10, 10, 0);
+            [pixels[22], pixels[77]]
+        };
+        let (red, blue) = (0xFFFF0000, 0xFF0000FF);
+        let shape = "<defs><rect id='r' width='5' height='5'/></defs>";
+        assert_eq!(color(&alloc::format!("{shape}<use href='#r' x='5' y='5' fill='blue'/>")), [0, blue]);
+        // Colours of its own stay, and the target may come later.
+        assert_eq!(color("<g fill='blue'><use href='#g'/></g><defs><g id='g' transform='translate(5 5)'>\
+            <rect width='5' height='5'/><rect x='-5' y='-5' width='5' height='5' fill='red'/></g></defs>"), [red, blue]);
+        // Uses in a symbol, which fills the place given.
+        assert_eq!(color("<defs><symbol id='s' viewBox='0 0 1 1'><use href='#p'/></symbol><path id='p' d='M0 0h1v1H0z'/></defs>\
+            <use href='#s' width='5' height='5' style='fill:red'/>"), [red, 0]);
+        // References in a circle end.
+        assert_eq!(color("<g id='a'><use href='#a'/><rect width='5' height='5' fill='red'/></g>"), [red, 0]);
+        // The opacity of a group counts once.
+        assert!((127..=128).contains(&(color("<g opacity='.5'><rect width='5' height='5'/></g>")[0] >> 24)));
     }
 
     #[test]
