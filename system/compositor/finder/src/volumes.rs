@@ -18,7 +18,11 @@ pub struct Volume {
 
 impl Volume {
     pub fn can_eject(&self) -> bool {
-        self.network || self.removable && self.disk_id != 0
+        self.network || self.is_disc() || self.removable && self.disk_id != 0
+    }
+
+    fn is_disc(&self) -> bool {
+        self.fs_type.eq_ignore_ascii_case("iso9660")
     }
 
     #[cfg(not(test))]
@@ -28,7 +32,7 @@ impl Volume {
         if !self.can_eject() || !discover_volumes().contains(self) {
             return false;
         }
-        if self.network {
+        if self.network || self.is_disc() {
             fs::umount(&self.mount_path) == 0
         } else {
             sys::disk_eject(self.disk_id) == 0
@@ -256,5 +260,6 @@ mod tests {
         );
         assert!(!list[0].can_eject());
         assert_eq!(list[1].name, "CD/DVD");
+        assert!(list[1].can_eject());
     }
 }
