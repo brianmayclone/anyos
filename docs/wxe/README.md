@@ -148,6 +148,9 @@ with the shortcut. `wxe apps` does the same on request. Shortcuts to documents
 and web pages, and those in `Startup`, are left out. A `.lnk` file also opens
 from the Finder.
 
+Shortcuts on the Windows desktop appear the same way on the desktop of the
+signed-in user. One that the user deletes there stays away until `wxe apps`.
+
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. With the
 full interface, `msiexec.exe` also runs the actions that a package puts between
