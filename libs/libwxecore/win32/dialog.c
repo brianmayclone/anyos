@@ -571,10 +571,21 @@ int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
         return wxe_call(0x12b, hwnd, msg, w, l);
     return wxe_control_w(hwnd, msg, w, l);
 }
+// A dialog procedure answers with TRUE and leaves the result in DWL_MSGRESULT,
+// except for these messages. The default handling follows FALSE.
+static int dialog_answers(u32 msg) {
+    return msg == 0x2e || msg == 0x2f || msg == 0x37 || msg == 0x39 || msg == 0x110 || (msg >= 0x132 && msg <= 0x138);
+}
+u32 __stdcall SetWindowLongW(u32, int, u32);
 int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
     if ((msg == 0x7f || msg == 0x80) && active && active->hwnd == hwnd)
         return icon_message(hwnd, msg, w, l);
     DialogProc proc = window_proc(hwnd);
+    if (proc == forward && msg < 0x400) {
+        SetWindowLongW(hwnd, 0, 0);
+        int answer = forward(hwnd, msg, w, l);
+        if (answer) return dialog_answers(msg) ? answer : (int)GetWindowLongW(hwnd, 0);
+    }
     if (proc && (proc != forward || msg >= 0x400))
         return (wide ? proc : (DialogProc)PTR(wxe_ansi_proc(U(proc))))(hwnd, msg, w, l);
     return (wide ? wxe_control_w : wxe_control_a)(hwnd, msg, w, l);
@@ -795,6 +806,12 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         Session *page = dialog_for(dest);
         if (page && page->parent) {
             forward(dest, event, w, l);
+            continue;
+        }
+        // Windows inside the dialog have procedures of their own.
+        if (dest != window && window_proc(dest)) {
+            TranslateMessage(msg);
+            DispatchMessageW(msg);
             continue;
         }
         DialogProc current = window_proc(window);

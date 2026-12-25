@@ -1262,7 +1262,10 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
     return 1;
 }
 
+// The font host belongs to a thread's top-level window. A child window and a
+// metric DC have none and use the one of the calling thread.
 static int request_text(u32 surface, const u16 *s, int n, void *request) {
+    if (surface >= 0x40000000) surface = wxe_call(0x118, 0, 0, 0, 0);
     return wxe_call(0x152, surface, U(s), n, U(request));
 }
 #include "../gdi_text.h"

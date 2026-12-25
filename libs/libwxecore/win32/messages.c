@@ -912,6 +912,7 @@ void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
     if (!style) SetLastError(1400);
 }
 
+static int filter_takes(uintptr_t h, uintptr_t target);
 #include "user_timers.h"
 #ifdef _M_X64
 int WIN(PostMessageW,16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -1413,6 +1414,9 @@ static int root_zoom(uintptr_t h, int zoomed) {
 #endif
 
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
+#ifdef _M_IX86
+#include "mouse_target32.h"
+#endif
 static int poll_native(uintptr_t painting) {
     enter();
     if (poll_tracking()) {
@@ -1443,6 +1447,7 @@ static int poll_native(uintptr_t painting) {
     if (status == 1) {
         relative = wxe_relative_mouse(event, motion);
         wxe_confine_mouse(event);
+        target_mouse(event);
     }
 #else
     int status = WxeTryMessage(event);
@@ -1932,6 +1937,23 @@ static int queue_button(int vk) {
     return state ? (state & mask[vk]) != 0 : -1;
 }
 
+// A window filter takes the messages of the window and of its children.
+// The caller holds the lock.
+static int filter_takes(uintptr_t h, uintptr_t target) {
+    if (h == UINTPTR_MAX) return !target;
+    for (unsigned i = 0; target && i < WINDOWS; ++i) {
+        if (target == h) return 1;
+#ifdef _M_X64
+        Window64 *b = binding(target);
+        target = b ? child_parent(b) : 0;
+#else
+        Owner *o = find_window(target);
+        target = o && o->info.style & 0x40000000 ? o->info.parent : 0;
+#endif
+    }
+    return 0;
+}
+
 // COM modal waits can leave input for the outer attached queue while
 // reaching a posted command behind it. Ordinary peeks always pass zero.
 static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 mask,
@@ -1973,7 +1995,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         if ((modal & 4) && (m->category & 0x407)) continue;
         if ((modal & 0x80) && m->data.msg >= 0x241 && m->data.msg <= 0x24f) continue;
         if (m->data.msg != 0x12) {
-            if (h && m->data.h != (h == UINTPTR_MAX ? 0 : h))
+            if (h && !filter_takes(h, m->data.h))
                 continue;
             if ((low || high) && (m->data.msg < low || m->data.msg > high))
                 continue;

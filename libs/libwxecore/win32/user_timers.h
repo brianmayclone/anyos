@@ -107,7 +107,7 @@ static int stage_user_timer(uintptr_t hwnd, u32 low, u32 high, u32 mask) {
     for (unsigned i = 0; i < timer_count; ++i) {
         UserTimer *t = &user_timers[i];
         if (t->tid != tid || (int32_t)(now - t->due) < 0 ||
-            (hwnd && t->hwnd != (hwnd == UINTPTR_MAX ? 0 : hwnd)))
+            (hwnd && !filter_takes(hwnd, t->hwnd)))
             continue;
         unsigned j = 0;
         for (; j < count; ++j)
