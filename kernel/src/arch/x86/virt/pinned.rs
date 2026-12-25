@@ -5,6 +5,9 @@ use super::{svm, virt_type, vmx, VirtType};
 use crate::memory::{address::PhysAddr, virtual_mem};
 use alloc::vec::Vec;
 
+/// Emulators map many small buffers of the graphics card one by one.
+pub(crate) const MAX_SLOTS: u32 = 512;
+
 pub(super) struct Region {
     slot: u32,
     start: u64,
@@ -120,7 +123,7 @@ impl Slots {
 }
 
 pub(crate) fn register_guest_memory(vm: u32, slot: u32, gpa: u64, size: u64, user: u64) -> bool {
-    if slot >= 32
+    if slot >= MAX_SLOTS
         || size == 0
         || size > 4 << 30
         || (user | gpa | size) & 4095 != 0

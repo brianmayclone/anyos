@@ -164,7 +164,7 @@ pub(super) fn open(flags: u64) -> u64 {
 fn extension(cap: u64) -> u64 {
     match cap {
         9 | 66 => MAX_CPUS,
-        10 => 32,
+        10 => u64::from(virt::MAX_SLOTS),
         // Intel still needs EPT invalidation on all CPUs that ran the VM.
         4 | 7 | 8 | 21 | 30 | 39 | 61 if virt::virt_type() == virt::VirtType::Svm => 1,
         3 | 14 | 105 | 136 => 1,
@@ -495,11 +495,34 @@ fn interrupt(id: u32, cpu: u32, arg: u64) -> u64 {
     }
 }
 
+/// Tell the program what an interrupt controller of its own needs to know.
+/// Returns the task priority of the guest.
+fn publish_state(id: u32, cpu: u32, ptr: *mut u8) -> Option<u64> {
+    let (ready, enabled, tpr, base) = virt::svm::kvm_run_state(id, cpu)?;
+    unsafe {
+        ptr.add(12).write_volatile(ready as u8);
+        ptr.add(13).write_volatile(enabled as u8);
+        ptr.add(16).cast::<u64>().write_volatile(tpr);
+        ptr.add(24).cast::<u64>().write_volatile(base);
+    }
+    Some(tpr)
+}
+
 fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
-    use virt::exit_reason as reason;
     let Some(ptr) = crate::memory::physmap::phys_to_virt(page.page.frames()[0]) else {
         return linux_err(EIO);
     };
+    let result = enter(id, cpu, page, ptr);
+    // As on Linux also after a return without entering the guest. QEMU takes
+    // the zero of an untouched page for a local APIC that was switched off.
+    if virt::virt_type() == virt::VirtType::Svm && publish_state(id, cpu, ptr).is_none() {
+        return linux_err(EIO);
+    }
+    result
+}
+
+fn enter(id: u32, cpu: u32, page: &io::RunState, ptr: *mut u8) -> u64 {
+    use virt::exit_reason as reason;
     if let Err(e) = page.complete(id, cpu) {
         return e;
     }
@@ -511,30 +534,45 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
         Some(_) => return linux_err(EAGAIN),
         None => return linux_err(EIO),
     }
-    let result = match virt::virt_type() {
-        virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
-        virt::VirtType::Svm => {
-            let request = unsafe { ptr.read_volatile() } != 0;
-            let cr8 = unsafe { ptr.add(16).cast::<u64>().read_volatile() };
-            if cr8 > 15 {
-                return linux_err(EINVAL);
+    let request = unsafe { ptr.read_volatile() } != 0;
+    let mut cr8 = unsafe { ptr.add(16).cast::<u64>().read_volatile() };
+    if cr8 > 15 {
+        return linux_err(EINVAL);
+    }
+    let exit = loop {
+        let result = match virt::virt_type() {
+            virt::VirtType::Vmx => virt::vmx::vcpu_run(id, cpu),
+            virt::VirtType::Svm => {
+                let exit = virt::svm::kvm_run(id, cpu, request, cr8);
+                let Some((_, _, tpr, _)) = virt::svm::kvm_run_state(id, cpu) else {
+                    return linux_err(EIO);
+                };
+                cr8 = tpr;
+                exit
             }
-            let exit = virt::svm::kvm_run(id, cpu, request, cr8);
-            let Some((ready, enabled, tpr, base)) = virt::svm::kvm_run_state(id, cpu) else {
-                return linux_err(EIO);
-            };
-            unsafe {
-                ptr.add(12).write_volatile(ready as u8);
-                ptr.add(13).write_volatile(enabled as u8);
-                ptr.add(16).cast::<u64>().write_volatile(tpr);
-                ptr.add(24).cast::<u64>().write_volatile(base);
-            }
-            exit
+            virt::VirtType::None => return linux_err(ENODEV),
+        };
+        let Some(exit) = result else {
+            return linux_err(EIO);
+        };
+        // The kernel has dealt with these exits. Like Linux, go on with the
+        // guest instead of returning. A virtual machine monitor takes its
+        // global lock after every return, so its other threads would starve.
+        let handled = matches!(
+            exit.reason,
+            reason::PREEMPTION_TIMER
+                | reason::EXTERNAL_INTERRUPT
+                | reason::CPUID_EMULATED
+                | reason::CR_ACCESS_EMULATED
+                | reason::CACHE_EMULATED
+                | reason::MSR_EMULATED
+        );
+        if !handled {
+            break exit;
         }
-        virt::VirtType::None => return linux_err(ENODEV),
-    };
-    let Some(exit) = result else {
-        return linux_err(EIO);
+        if scheduler::current_signal_interrupts_io() || unsafe { ptr.add(1).read_volatile() } != 0 {
+            return linux_err(EINTR);
+        }
     };
     let code: u32 = match exit.reason {
         reason::IO_INSTRUCTION => return page.io(id, cpu, ptr, &exit),
@@ -544,12 +582,6 @@ fn run(id: u32, cpu: u32, page: &io::RunState) -> u64 {
         reason::HLT_EMULATED => 5,
         reason::IRQ_WINDOW => 7,
         reason::SHUTDOWN | reason::TRIPLE_FAULT => 8,
-        reason::PREEMPTION_TIMER
-        | reason::EXTERNAL_INTERRUPT
-        | reason::CPUID_EMULATED
-        | reason::CR_ACCESS_EMULATED
-        | reason::CACHE_EMULATED
-        | reason::MSR_EMULATED => return linux_err(EINTR),
         _ => {
             crate::serial_verbose_println!(
                 "lxe kvm: unhandled exit={} gpa={:#x}",

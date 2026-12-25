@@ -1794,7 +1794,9 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
     super::vma::edit_maps(pd, |maps| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let Some(m) = maps.regions.get(i) else { return };
-        if addr < m.start || m.prot & 2 == 0 || !m.shared && m.name.is_some() {
+        // The heap has a name as well, yet its pages belong to the program alone.
+        let file = m.name.as_deref().is_some_and(|name| name != "[heap]");
+        if addr < m.start || m.prot & 2 == 0 || !m.shared && file {
             return;
         }
         let saved = lock_page_table_mutation();

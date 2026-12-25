@@ -27,6 +27,7 @@ pub use state::{
 
 const MSR_PATCH_LEVEL: u32 = 0x8b;
 const MSR_MCG_STATUS: u32 = 0x17a;
+const MSR_MCG_CTL: u32 = 0x17b;
 const MSR_MTRR_DEFAULT: u32 = 0x2ff;
 
 fn valid_mtrr_type(t: u8) -> bool {
@@ -71,7 +72,7 @@ const EFER_SVME: u64 = 1 << 12;
 // These are guest VMCB fields. Never pass a user supplied index to RDMSR
 // or WRMSR on the host. EFER is also part of the special register snapshot.
 pub(crate) const GUEST_MSRS: &[u32] = &[
-    MSR_PATCH_LEVEL, MSR_MCG_STATUS, MSR_MTRR_DEFAULT,
+    MSR_PATCH_LEVEL, MSR_MCG_STATUS, MSR_MCG_CTL, MSR_MTRR_DEFAULT,
     0x200, 0x201, 0x202, 0x203, 0x204, 0x205, 0x206, 0x207,
     0x208, 0x209, 0x20a, 0x20b, 0x20c, 0x20d, 0x20e, 0x20f,
     0x250, 0x258, 0x259, 0x268, 0x269, 0x26a, 0x26b, 0x26c, 0x26d, 0x26e, 0x26f,
@@ -117,7 +118,7 @@ pub(crate) fn kvm_clock(id: u32, set: Option<u64>) -> Option<u64> {
 pub(crate) fn access_guest_msr(
     vm: u32, cpu: u32, index: u32, value: Option<u64>,
 ) -> Option<u64> {
-    if !GUEST_MSRS.contains(&index) { return None; }
+    if !GUEST_MSRS.contains(&index) && !(0x400..=0x427).contains(&index) { return None; }
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm)?;
     let vcpu = vm.vcpus[vcpu_index(cpu)?].as_mut()?;
@@ -152,6 +153,14 @@ pub(crate) fn access_guest_msr(
             let slot = inactive_range_index(index, value)?;
             let ranges = vcpu.inactive_mtrrs.get_or_insert_with(|| alloc::boxed::Box::new([0; 27]));
             &mut ranges[slot]
+        }
+        MSR_MCG_CTL | 0x400..=0x427 => {
+            if index == MSR_MCG_CTL && value.is_some_and(|v| v != 0 && v != u64::MAX) {
+                return None;
+            }
+            let slot = if index == MSR_MCG_CTL { 40 } else { (index - 0x400) as usize };
+            let registers = vcpu.machine_check.get_or_insert_with(|| alloc::boxed::Box::new([0; 41]));
+            &mut registers[slot]
         }
         // Reject attempts to activate the restored ranges.
         MSR_MTRR_DEFAULT if value.is_none_or(|v| matches!(v, 0 | 1 | 4..=6)) => {
@@ -372,6 +381,9 @@ struct SvmVcpu {
     mcg_status: u64,
     mtrr_default: u64,
     inactive_mtrrs: Option<alloc::boxed::Box<[u64; 27]>>,
+    /// MCG_CTL and the registers of ten banks. Kept for the monitor, which
+    /// writes them in one batch with others; no machine check is delivered.
+    machine_check: Option<alloc::boxed::Box<[u64; 41]>>,
     system_time: u64,
     last_time_update: u64,
     kvm_apic_base: Option<u64>,
@@ -395,6 +407,8 @@ struct SvmVcpu {
 struct SvmVm {
     wall_clock: u64,
     clock_bias: u64,
+    /// No vCPU enters the guest before this tick, see `with_stopped`.
+    hold_until: u64,
     owner: u64,
     id: u32,
     active: bool,
@@ -486,6 +500,7 @@ pub fn create_vm() -> u32 {
     let vm = SvmVm {
         wall_clock: 0,
         clock_bias: pvclock::now().wrapping_neg(),
+        hold_until: 0,
         owner: super::current_owner(),
         id,
         active: true,
@@ -598,30 +613,45 @@ pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool 
     true
 }
 
+/// Change a VM while none of its vCPUs executes the guest. Like KVM, wait for
+/// them instead of refusing: devices map memory into a running machine. Every
+/// interrupt of the host ends VMRUN, the timer at the latest. The hold expires
+/// by itself, for the case that the waiting thread is ended.
+fn with_stopped<R>(vm_id: u32, change: impl FnOnce(&mut SvmVm) -> R) -> Option<R> {
+    const HOLD_TICKS: u64 = 20;
+    const GIVE_UP_TICKS: u64 = 2000;
+    let ticks = crate::arch::x86::pit::get_ticks64;
+    let start = ticks();
+    let mut attempts = 0;
+    loop {
+        {
+            let mut vms = VMS.lock();
+            let vm = find_vm_mut(&mut vms, vm_id)?;
+            if !vm.vcpus.iter().flatten().any(|cpu| cpu.running) {
+                vm.hold_until = 0;
+                return Some(change(vm));
+            }
+            if ticks().wrapping_sub(start) > GIVE_UP_TICKS {
+                return None;
+            }
+            vm.hold_until = ticks() + HOLD_TICKS;
+        }
+        crate::task::scheduler::contention_backoff(&mut attempts);
+    }
+}
+
 pub(crate) fn reserve_tss(vm_id: u32, start: u64) -> bool {
-    let mut vms = VMS.lock();
-    let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
-    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
-    vm.pinned.reserve_tss(start)
+    with_stopped(vm_id, |vm| vm.pinned.reserve_tss(start)).unwrap_or(false)
 }
 
 /// SVM flushes the ASID on every VMRUN, including on another CPU.
 /// Release potentially many frame pins after dropping the VM table lock.
 pub(crate) fn remove_guest_memory(vm_id: u32, slot: u32) -> bool {
-    let removed = {
-        let mut vms = VMS.lock();
-        let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
-        if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
-        vm.pinned.remove(vm.npt_root, slot)
-    };
-    removed.is_some()
+    with_stopped(vm_id, |vm| vm.pinned.remove(vm.npt_root, slot)).flatten().is_some()
 }
 
 pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
-    let mut vms = VMS.lock();
-    let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
-    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
-    vm.pinned.map(vm.npt_root, region)
+    with_stopped(vm_id, |vm| vm.pinned.map(vm.npt_root, region)).unwrap_or(false)
 }
 
 /// Map one bounded slice of the current PT while holding the VM lock.
@@ -810,6 +840,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             mcg_status: 0,
             mtrr_default: 0,
             inactive_mtrrs: None,
+            machine_check: None,
             system_time: 0,
             last_time_update: 0,
             kvm_apic_base: None,
@@ -876,7 +907,15 @@ pub(crate) fn kvm_run(vm_id: u32, vcpu_id: u32, window: bool, cr8: u64) -> Optio
 
 fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmExitInfo> {
     let kvm = input.is_some();
-    let mut vms = VMS.lock();
+    let mut attempts = 0;
+    let mut vms = loop {
+        let mut vms = VMS.lock();
+        if find_vm_mut(&mut vms, vm_id)?.hold_until <= crate::arch::x86::pit::get_ticks64() {
+            break vms;
+        }
+        drop(vms);
+        crate::task::scheduler::contention_backoff(&mut attempts);
+    };
     let vm = find_vm_mut(&mut vms, vm_id)?;
     let idx = vcpu_index(vcpu_id)?;
     let vcpu = vm.vcpus[idx].as_mut()?;
@@ -963,6 +1002,9 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         let exit_info1 = vmcb.control.exit_info1;
         let exit_info2 = vmcb.control.exit_info2;
         let instr_len = svm_exit_instruction_len(exit_code, vmcb);
+        if let Some(event) = interrupted_event(exit_code, vmcb.control.exit_int_info) {
+            vmcb.control.event_inj = event;
+        }
 
         if exit_code == VMEXIT_INVALID {
             vcpu.mp_state = VcpuMpState::Halted;
@@ -1242,7 +1284,11 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
                 // STI followed by HLT permits interrupts once HLT retires.
                 // Otherwise a halted vCPU would never be woken by an IRQ.
                 vmcb.control.interrupt_shadow &= !1;
-                vcpu.mp_state = VcpuMpState::Halted;
+                // Like KVM without an interrupt controller in the kernel: the
+                // monitor alone knows what ends the halt, a SIPI for example.
+                if !kvm {
+                    vcpu.mp_state = VcpuMpState::Halted;
+                }
                 info.reason = super::exit_reason::HLT_EMULATED;
             }
             VMEXIT_IOIO => {
@@ -1349,6 +1395,26 @@ fn svm_exit_instruction_len(exit_code: u64, vmcb: &Vmcb) -> u32 {
         VMEXIT_HLT => 1,
         VMEXIT_XSETBV | VMEXIT_VMRUN | VMEXIT_VMMCALL => 3,
         _ => 0,
+    }
+}
+
+/// An exit can cut off the delivery of an event. The processor then reports
+/// the event here and forgets it, so it has to be injected again (AMD APM
+/// Vol. 2, 15.7.2). A lost interrupt is never acknowledged by the guest and
+/// blocks every later one. Software events repeat with their instruction.
+fn interrupted_event(exit_code: u64, info: u64) -> Option<u64> {
+    const VALID: u64 = 1 << 31;
+    if info & VALID == 0
+        || matches!(exit_code, VMEXIT_INVALID | VMEXIT_SHUTDOWN)
+        || exception::is_exception_exit(exit_code)
+    {
+        return None;
+    }
+    let (vector, kind) = (info & 0xff, info >> 8 & 7);
+    match kind {
+        0 | 2 => Some(info),
+        3 if vector != 3 && vector != 4 => Some(info),
+        _ => None,
     }
 }
 
