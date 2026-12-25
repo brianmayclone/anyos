@@ -34,6 +34,12 @@ CFTypeRef MXESampleOfSound(NSData *data, const Format *f, long count, Time time)
 CFTypeRef CMSampleBufferGetImageBuffer(CFTypeRef b) { return NULL; } CFTypeRef CMSampleBufferGetFormatDescription(CFTypeRef b) { return sample(b); } CFTypeRef CMSampleBufferGetDataBuffer(CFTypeRef b) { return sample(b); }
 long CMSampleBufferGetNumSamples(CFTypeRef b) { MXESample *s = sample(b); return s ? s->count : 0; } Time CMSampleBufferGetPresentationTimeStamp(CFTypeRef b) { MXESample *s = sample(b); return s ? s->time : kCMTimeInvalid; }
 Time CMSampleBufferGetDuration(CFTypeRef b) { MXESample *s = sample(b); return s ? CMTimeMake(s->count, (int32_t)s->format.rate) : kCMTimeInvalid; } Boolean CMSampleBufferIsValid(CFTypeRef b) { return sample(b) != nil; } Boolean CMSampleBufferDataIsReady(CFTypeRef b) { return sample(b) != nil; }
+// How long one sample lasts, when it is shown and when it is decoded.
+typedef struct { Time length, shown, decoded; } Timing;
+OSStatus CMSampleBufferGetSampleTimingInfo(CFTypeRef b, long i, Timing *out) {
+  MXESample *s = sample(b); if (!s || !out || i < 0 || i >= s->count) return -12731;
+  *out = (Timing){CMTimeMake(1, (int32_t)s->format.rate), s->time, kCMTimeInvalid}; out->shown = CMTimeAdd(s->time, CMTimeMake(i, (int32_t)s->format.rate)); return 0;
+}
 uint32_t CMFormatDescriptionGetMediaType(CFTypeRef b) { return sample(b) ? 'soun' : 0; } uint32_t CMFormatDescriptionGetMediaSubType(CFTypeRef b) { return sample(b) ? 'lpcm' : 0; } const Format *CMAudioFormatDescriptionGetStreamBasicDescription(CFTypeRef b) { MXESample *s = sample(b); return s ? &s->format : NULL; }
 size_t CMBlockBufferGetDataLength(CFTypeRef b) { return sample(b) ? sample(b)->data.length : 0; }
 OSStatus CMBlockBufferCopyDataBytes(CFTypeRef b, size_t at, size_t n, void *out) { MXESample *s = sample(b); if (!s || !out || at > s->data.length || n > s->data.length - at) return -12704; memcpy(out, (const char *)s->data.bytes + at, n); return 0; }

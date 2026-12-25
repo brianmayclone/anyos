@@ -19,7 +19,7 @@ NSFileAttributeKey const NSFileType = @"NSFileType", NSFileSize = @"NSFileSize",
 NSFileAttributeType const NSFileTypeDirectory = @"NSFileTypeDirectory", NSFileTypeRegular = @"NSFileTypeRegular", NSFileTypeSymbolicLink = @"NSFileTypeSymbolicLink", NSFileTypeSocket = @"NSFileTypeSocket", NSFileTypeCharacterSpecial = @"NSFileTypeCharacterSpecial",
     NSFileTypeBlockSpecial = @"NSFileTypeBlockSpecial", NSFileTypeUnknown = @"NSFileTypeUnknown";
 #define KEY(name) NSURLResourceKey const NSURL##name = @"NSURL" #name;
-KEY(NameKey) KEY(LocalizedNameKey) KEY(IsRegularFileKey) KEY(IsDirectoryKey) KEY(IsSymbolicLinkKey) KEY(IsVolumeKey) KEY(IsPackageKey) KEY(IsApplicationKey) KEY(IsHiddenKey) KEY(IsReadableKey) KEY(IsWritableKey) KEY(IsExecutableKey) KEY(CreationDateKey) KEY(ContentAccessDateKey)
+KEY(NameKey) KEY(LocalizedNameKey) KEY(IsRegularFileKey) KEY(IsDirectoryKey) KEY(IsSymbolicLinkKey) KEY(IsAliasFileKey) KEY(IsVolumeKey) KEY(IsPackageKey) KEY(IsApplicationKey) KEY(IsHiddenKey) KEY(IsReadableKey) KEY(IsWritableKey) KEY(IsExecutableKey) KEY(CreationDateKey) KEY(ContentAccessDateKey)
 KEY(ContentModificationDateKey) KEY(AttributeModificationDateKey) KEY(LinkCountKey) KEY(TypeIdentifierKey) KEY(FileSizeKey) KEY(TotalFileSizeKey) KEY(FileAllocatedSizeKey) KEY(TotalFileAllocatedSizeKey) KEY(FileResourceTypeKey) KEY(IsExcludedFromBackupKey)
 KEY(QuarantinePropertiesKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeNameKey) KEY(VolumeIsReadOnlyKey)
 NSURLResourceKey const NSURLParentDirectoryURLKey = @"NSURLParentDirectoryURLKey", NSURLVolumeURLKey = @"NSURLVolumeURLKey", NSURLPathKey = @"_NSURLPathKey";
@@ -279,6 +279,8 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
   if (IS(LocalizedNameKey)) return [[NSFileManager defaultManager] displayNameAtPath:p];
   if (IS(IsRegularFileKey)) return flag(S_ISREG(m));
   if (IS(IsDirectoryKey)) return flag(S_ISDIR(m));
+  // A link of the Finder would be a file with bookmark data. Those are not made here.
+  if (IS(IsAliasFileKey)) return flag(S_ISLNK(m));
   if (IS(IsSymbolicLinkKey)) return flag(S_ISLNK(m));
   if (IS(IsPackageKey)) return flag(S_ISDIR(m) && is_package(n));
   if (IS(IsApplicationKey)) return flag(S_ISDIR(m) && [[n pathExtension] isEqualToString:@"app"]);

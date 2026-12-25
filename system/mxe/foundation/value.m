@@ -500,3 +500,6 @@ CF_OBJECT
 - (NSInteger)code { return CFErrorGetCode((CFErrorRef)self); }
 - (NSDictionary *)userInfo { return [(id)CFErrorCopyUserInfo((CFErrorRef)self) autorelease]; }
 @end
+
+// The version of macOS 14.
+double kCFCoreFoundationVersionNumber = 2048;

@@ -29,7 +29,7 @@ static void *beat(void *x) {
 #define L(x) ((MXEDisplayLink *)(x))
 enum { WRONG = -6661, RUNS = -6671, STOPPED = -6672 };
 int32_t CVDisplayLinkCreateWithCGDisplay(uint32_t d, CFTypeRef *out) { if (!out) return WRONG; *out = (CFTypeRef)[[MXEDisplayLink alloc] init]; return 0; } int32_t CVDisplayLinkCreateWithActiveCGDisplays(CFTypeRef *out) { return CVDisplayLinkCreateWithCGDisplay(1, out); }
-int32_t CVDisplayLinkSetCurrentCGDisplay(CFTypeRef l, uint32_t d) { return 0; } uint32_t CVDisplayLinkGetCurrentCGDisplay(CFTypeRef l) { return 1; }
+int32_t CVDisplayLinkSetCurrentCGDisplay(CFTypeRef l, uint32_t d) { return 0; } int32_t CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext(CFTypeRef l, void *context, void *format) { return 0; } uint32_t CVDisplayLinkGetCurrentCGDisplay(CFTypeRef l) { return 1; }
 int32_t CVDisplayLinkSetOutputCallback(CFTypeRef l, void *f, void *info) { if (!l) return WRONG; L(l)->_info = info; L(l)->_call = f; return 0; } int32_t CVDisplayLinkSetOutputHandler(CFTypeRef l, id b) { if (!l) return WRONG; id old = L(l)->_block; L(l)->_block = [b copy]; [old release]; return 0; }
 int32_t CVDisplayLinkStart(CFTypeRef l) { if (!l) return WRONG; if (L(l)->_running) return RUNS; [L(l) _run:YES]; return 0; } int32_t CVDisplayLinkStop(CFTypeRef l) { if (!l) return WRONG; if (!L(l)->_running) return STOPPED; [L(l) _run:NO]; return 0; } Boolean CVDisplayLinkIsRunning(CFTypeRef l) { return l && L(l)->_running; }
 Time CVDisplayLinkGetNominalOutputVideoRefreshPeriod(CFTypeRef l) { return (Time){1000, 60000, 0}; } double CVDisplayLinkGetActualOutputVideoRefreshPeriod(CFTypeRef l) { return 1 / 60.; }

@@ -57,4 +57,17 @@ static void calls(void) {
   int add = 1000; ffi_cif k; ffi_type *q[] = {&ffi_type_sint32, &point, &ffi_type_double}; CHECK(ffi_prep_cif(&k, FFI_DEFAULT_ABI, 3, &ffi_type_double, q) == FFI_OK); int good = 0;
   for (int i = 0; i < 300; i++) { double (*code)(int, Point, double) = NULL; ffi_closure *m = ffi_closure_alloc(sizeof *m, (void **)&code); if (!m) break; if (ffi_prep_closure_loc(m, &k, handler, &add, (void *)code) == FFI_OK && code(i, p, .5) == i + 1004.5) good++; if (i % 3) ffi_closure_free(m); } CHECK(good == 300);
 }
-int main(void) { xml(); base(); calls(); printf("libs: %d checks, %d failures\n", checks, failures); return failures != 0; }
+// expat: names with their namespace, text in pieces, and an entity that grows without end.
+#include <expat.h>
+static char seen[128];
+static void XMLCALL opened(void *x, const XML_Char *name, const XML_Char **more) { strlcat(seen, name, sizeof seen); strlcat(seen, more[0] ? "+" : ";", sizeof seen); }
+static void XMLCALL letters(void *x, const XML_Char *t, int n) { strncat(seen, t, (size_t)n); }
+static void events(void) {
+  const char *text = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a:r xmlns:a=\"urn:a\" n=\"1\"><b>\xfc</b></a:r>"; const int half = 60, all = (int)strlen(text);
+  XML_Parser p = XML_ParserCreateNS(NULL, '!'); CHECK(p); XML_SetElementHandler(p, opened, NULL); XML_SetCharacterDataHandler(p, letters);
+  CHECK(XML_Parse(p, text, half, 0) == XML_STATUS_OK && XML_Parse(p, text + half, all - half, 1) == XML_STATUS_OK); CHECK(!strcmp(seen, "urn:a!r+b;\xc3\xbc")); XML_ParserFree(p);
+  p = XML_ParserCreate(NULL); CHECK(XML_Parse(p, "<a><b></a>", 10, 1) == XML_STATUS_ERROR && XML_GetErrorCode(p) == XML_ERROR_TAG_MISMATCH); XML_ParserFree(p);
+  char many[4096] = "<!DOCTYPE a [<!ENTITY x0 \"yyyyyyyyyyyyyyyyyyyy\">"; for (int i = 1; i < 12; i++) { char one[128]; snprintf(one, sizeof one, "<!ENTITY x%d \"&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;&x%d;\">", i, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1, i - 1); strlcat(many, one, sizeof many); }
+  strlcat(many, "]><a>&x11;</a>", sizeof many); p = XML_ParserCreate(NULL); CHECK(XML_Parse(p, many, (int)strlen(many), 1) == XML_STATUS_ERROR && XML_GetErrorCode(p) == XML_ERROR_AMPLIFICATION_LIMIT_BREACH); XML_ParserFree(p);
+}
+int main(void) { xml(); events(); base(); calls(); printf("libs: %d checks, %d failures\n", checks, failures); return failures != 0; }

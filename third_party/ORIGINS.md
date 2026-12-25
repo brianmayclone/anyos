@@ -172,7 +172,7 @@ without the parts for other TLS libraries, under the [curl license](curl/COPYING
 (SHA-256 `9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23`),
 under the [zlib license](zlib/LICENSE). MXE builds both for macOS programs.
 
-## libxml2, libxslt, libffi and SQLite
+## libxml2, libxslt, expat, libffi and SQLite
 
 MXE builds these for macOS programs, which expect them in the system. All files are
 unmodified; the settings are in `system/mxe/xml` and `system/mxe/ffi`.
@@ -181,6 +181,7 @@ unmodified; the settings are in `system/mxe/xml` and `system/mxe/ffi`.
 |-----------|--------|---------|---------|
 | `libxml2` | [libxml2 2.13.9](https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.9.tar.xz), the library without FTP, HTTP and LZMA | `a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a` | [MIT](libxml2/Copyright) |
 | `libxslt` | [libxslt 1.1.43](https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz) with libexslt | `5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a` | [MIT](libxslt/Copyright) |
+| `expat` | [expat 2.11.0](https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.gz), the library | `b3e3fcbb629e4d357a9cc0af5b146b85959bcf1cefe87e529d2c0a9234be737f` | [MIT](expat/COPYING) |
 | `libffi` | [libffi 3.5.2](https://github.com/libffi/libffi/releases/download/v3.5.2/libffi-3.5.2.tar.gz), the parts for x86-64 and ARM64 | `f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc` | [MIT](libffi/LICENSE) |
 | `sqlite` | [SQLite 3.55.0](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip) | `c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782` | public domain |
 

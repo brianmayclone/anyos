@@ -273,6 +273,7 @@ class Builder:
         xml = [HERE / "xml", party / "libxml2/include", party / "libxslt"]
         flags = ["-DHAVE_CONFIG_H", *(a for i in xml for a in ("-I", i)), "-I", party / "zlib", *self.system]
         xslt = self.objects("xslt", sorted((party / "libxslt/libxslt").glob("*.c")), flags)
+        expat = self.objects("expat", [party / f"expat/lib/{n}.c" for n in ("xmlparse", "xmlrole", "xmltok", "xcs", "random_arc4random_buf")], ["-I", HERE / "xml", *flags])
         exslt = self.objects("exslt", sorted((party / "libxslt/libexslt").glob("*.c")), flags)
         xml = self.objects("xml", sorted((party / "libxml2").glob("*.c")), ["-I", party / "libxml2", *flags])
         ffi, cpu = party / "libffi", "aarch64" if ARCH == "arm64" else "x86"
@@ -296,7 +297,7 @@ class Builder:
                              "codec/dec32le", "codec/enc32le")], ["-I", bear / "inc", "-I", bear / "src", "-fvisibility=hidden", *self.system])
         self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
-                                + [o for parts in single.values() for o in parts] + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
+                                + [o for parts in single.values() for o in parts] + zlib + bzip2 + ssl + curl + terminal + xml + xslt + exslt + expat + ffi + sqlite + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libbz2.1.0.dylib", bzip2, system)
@@ -307,6 +308,7 @@ class Builder:
         xml = self.link("/usr/lib/libxml2.2.dylib", xml, zlib, system)
         xslt = self.link("/usr/lib/libxslt.1.dylib", xslt, xml, system)
         self.link("/usr/lib/libexslt.0.dylib", exslt, xslt, xml, system)
+        self.link("/usr/lib/libexpat.1.dylib", expat, system)
         self.link("/usr/lib/libsqlite3.dylib", sqlite, system)
         self.link("/usr/lib/libffi.dylib", ffi, system)
         roots = self.root / "private/etc/ssl/cert.pem"
@@ -451,8 +453,8 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "sqlite3", "ffi")]
-        parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
+        libs = [self.root / f"usr/lib/lib{n}.dylib" for n in ("xml2.2", "xslt.1", "exslt.0", "expat.1", "sqlite3", "ffi")]
+        parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
         for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones"):

@@ -28,6 +28,12 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID d, CFDictionaryRef o) 
 static int part(CGDisplayModeRef m, int i) { return m ? ((const int *)CFDataGetBytePtr((CFDataRef)m))[i] : 0; }
 size_t CGDisplayModeGetWidth(CGDisplayModeRef m) { return (size_t)part(m, 0); } size_t CGDisplayModeGetHeight(CGDisplayModeRef m) { return (size_t)part(m, 1); } size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef m) { return (size_t)part(m, 0) * (size_t)part(m, 2) / 100; } size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef m) { return (size_t)part(m, 1) * (size_t)part(m, 2) / 100; }
 double CGDisplayModeGetRefreshRate(CGDisplayModeRef m) { return m ? 60 : 0; } bool CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef m) { return m != NULL; } CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef m) { return m ? CFRetain(m) : NULL; } void CGDisplayModeRelease(CGDisplayModeRef m) { if (m) CFRelease(m); }
+const CFStringRef kCGDisplayShowDuplicateLowResolutionModes = CFSTR("kCGDisplayResolution");
+uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef m) { return m ? 7 : 0; } // valid, safe and the default
+CFStringRef CGDisplayModeCopyPixelEncoding(CGDisplayModeRef m) { return m ? CFRetain(CFSTR("--------RRRRRRRRGGGGGGGGBBBBBBBB")) : NULL; }
+// The settings of anyOS change the resolution, not a program: only the current mode is taken.
+CGError CGDisplaySetDisplayMode(CGDirectDisplayID d, CGDisplayModeRef m, CFDictionaryRef o) { CGDisplayModeRef own = CGDisplayCopyDisplayMode(d); const bool same = own && m && CFEqual(own, m); if (own) CFRelease(own); return same ? 0 : WRONG; }
+uint32_t CGDisplayIOServicePort(CGDirectDisplayID d) { return 0; }
 
 // Programs do not see or control the windows and input of others.
 const CFStringRef kCGWindowNumber = CFSTR("kCGWindowNumber"), kCGWindowLayer = CFSTR("kCGWindowLayer"), kCGWindowName = CFSTR("kCGWindowName"), kCGWindowOwnerName = CFSTR("kCGWindowOwnerName"), kCGWindowOwnerPID = CFSTR("kCGWindowOwnerPID"), kCGWindowBounds = CFSTR("kCGWindowBounds"), kCGWindowIsOnscreen = CFSTR("kCGWindowIsOnscreen"), kCGWindowAlpha = CFSTR("kCGWindowAlpha");
