@@ -476,21 +476,14 @@ pub(super) fn current_identity() -> Option<(u32, Arc<Life>)> {
 }
 
 fn process_access(request: u32) -> Option<u32> {
-    if base() == BASE64 {
-        // Each operation checks its own bit, as in Windows.
-        let mut mask = request & 0x0fff_ffff;
-        if request & 0x1000_0000 != 0 { mask |= PROCESS_ALL; }
-        if request & 0x8000_0000 != 0 { mask |= 0x2_0410; } // QUERY_INFORMATION | VM_READ
-        if request & 0x4000_0000 != 0 { mask |= 0x2_0bea; }
-        if request & 0x2000_0000 != 0 { mask |= 0x12_1001; }
-        if mask & QUERY != 0 { mask |= LIMITED_QUERY; }
-        return (mask & !PROCESS_ALL == 0).then_some(mask);
-    }
-    // READ_CONTROL: the runtime describes the owner and the access list.
-    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE | PROCESS_DUP_HANDLE | 0x2_0000) != 0 {
-        return None;
-    }
-    Some(if request & QUERY != 0 { request | LIMITED_QUERY } else { request })
+    // Each operation checks its own bit, as in Windows.
+    let mut mask = request & 0x0fff_ffff;
+    if request & 0x1000_0000 != 0 { mask |= PROCESS_ALL; }
+    if request & 0x8000_0000 != 0 { mask |= 0x2_0410; } // QUERY_INFORMATION | VM_READ
+    if request & 0x4000_0000 != 0 { mask |= 0x2_0bea; }
+    if request & 0x2000_0000 != 0 { mask |= 0x12_1001; }
+    if mask & QUERY != 0 { mask |= LIMITED_QUERY; }
+    (mask & !PROCESS_ALL == 0).then_some(mask)
 }
 
 /// The process with this id, if the caller may open it.
@@ -536,11 +529,8 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         Ok(status) => status,
         Err(code) => return fail(code),
     };
-    if inherit && base() == BASE32 {
-        return fail(50);
-    }
     let Some(access) = process_access(rights) else { return fail(5) };
-    let handle = open_slot(Object::Process { access, pid, status }, (base() == BASE64).then_some(inherit));
+    let handle = open_slot(Object::Process { access, pid, status }, Some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }
 
@@ -760,7 +750,14 @@ fn restrict(object: &mut Object, desired: u32) -> Result<(), u32> {
     Ok(())
 }
 
-/// DuplicateHandle with another PE32+ process as the source or target.
+/// Tag of the handles in the table of a process, see `base`.
+#[cfg(target_arch = "x86_64")]
+fn tag_of(process: &WxeProcessState) -> u64 {
+    if process.pe32_imports.is_some() { BASE32 } else { BASE64 }
+}
+
+/// DuplicateHandle with another process as the source or target. Each of the
+/// two can be a PE32 or a PE32+ process.
 #[cfg(target_arch = "x86_64")]
 fn duplicate_between(
     src: u64, handle: u64, dst: u64, out: u64, desired: u32, inherit: bool, flags: u32,
@@ -772,14 +769,14 @@ fn duplicate_between(
     // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
     let to = if dst == 0 && flags & 1 != 0 { None } else { Some(duplicating(dst)?) };
     let find = |table: &[WxeProcessState], status: &Arc<Life>| {
-        table.iter().position(|p| Arc::ptr_eq(&p.handles.status, status) && p.pe32_imports.is_none())
+        table.iter().position(|p| Arc::ptr_eq(&p.handles.status, status))
     };
     let resources = |(pid, status): &(u32, Arc<Life>)| {
         let pd = {
             let table = WXE_PROCESSES.lock();
             find(&table, status).map(|i| table[i].pd)
         }.ok_or(5u32)?;
-        let (files, caps) = crate::task::scheduler::windows64_resources(*pid, pd).ok_or(5u32)?;
+        let (files, caps) = crate::task::scheduler::windows_resources(*pid, pd).ok_or(5u32)?;
         Ok::<_, u32>((pd, files, caps))
     };
     let descriptor = u32::try_from(handle).ok()
@@ -822,7 +819,11 @@ fn duplicate_between(
         NT_CURRENT_THREAD => return Err(50),
         _ => None,
     };
-    let index = slot_index(BASE64, handle);
+    let tag = {
+        let table = WXE_PROCESSES.lock();
+        find(&table, &from.1).map(|i| tag_of(&table[i])).ok_or(5u32)?
+    };
+    let index = slot_index(tag, handle);
     if object.is_none() && index.is_none() {
         return Err(6);
     }
@@ -863,7 +864,7 @@ fn duplicate_between(
                 else if flags & 2 == 0 { restrict(&mut copy, desired) } else { Ok(()) };
             if result.is_ok() {
                 match insert(&mut table[target].handles.slots, Slot { object: copy, inherit: Some(inherit) }, MAX_SLOTS) {
-                    Some(i) => id = slot_handle(BASE64, i),
+                    Some(i) => id = slot_handle(tag_of(&table[target]), i),
                     None => result = Err(4),
                 }
             }
@@ -900,13 +901,14 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     };
     if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
         #[cfg(target_arch = "x86_64")]
-        if base() == BASE64 {
+        {
             let (Some(desired), Some(inherit)) = (stack_arg(regs, 5), stack_arg(regs, 6)) else { return fail(87) };
             return match duplicate_between(src, obj, dst, out, desired as u32, inherit as u32 != 0, flags) {
                 Ok(()) => 1,
                 Err(error) => fail(error),
             };
         }
+        #[cfg(not(target_arch = "x86_64"))]
         return fail(duplicating(src).and_then(|_| duplicating(dst)).err().unwrap_or(50));
     }
     if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::duplicable(*fd)) {
@@ -941,7 +943,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         },
         NT_CURRENT_PROCESS => {
             let Some((pid, status)) = current_identity() else { return fail(6) };
-            let access = if base() == BASE64 { PROCESS_ALL } else { QUERY | LIMITED_QUERY | SYNCHRONIZE };
+            let access = PROCESS_ALL;
             Object::Process { access, pid, status }
         }
         _ => match lookup(obj) {

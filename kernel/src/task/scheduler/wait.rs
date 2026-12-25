@@ -633,18 +633,18 @@ pub(super) fn owned_windows_child(sched: &super::Scheduler, tid: u32) -> Option<
     Some(index)
 }
 
-/// Descriptors and rights of a PE32+ process at the point of a handle
+/// Descriptors and rights of a Windows process at the point of a handle
 /// transfer. The caller verified its user and pins the WXE process identity
 /// across this check, so a recycled address space cannot receive a handle.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn windows64_resources(
+pub(crate) fn windows_resources(
     tid: u32, pd: u64,
 ) -> Option<(super::Arc<super::Spinlock<super::FdTable>>, crate::task::capabilities::CapSet)> {
-    use crate::task::abi::AbiPersonality::WindowsX86_64;
+    use crate::task::abi::AbiPersonality::{WindowsI386, WindowsX86_64};
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     let child = &sched.threads[sched.find_idx(tid)?];
-    (child.abi == WindowsX86_64 && child.state != ThreadState::Terminated
+    (matches!(child.abi, WindowsI386 | WindowsX86_64) && child.state != ThreadState::Terminated
         && !child.fd_table_released
         && child.page_directory.is_some_and(|p| p.as_u64() == pd))
         .then(|| (child.fd_table.clone(), child.capabilities))

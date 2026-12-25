@@ -40,6 +40,16 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
     rva_to_file_offset(data, info, rva, len).ok_or(BAD)
 }
 
+/// Only programs with the DYNAMIC_BASE flag may be moved. Others can contain
+/// addresses that their relocations do not list, as code of a launcher that was
+/// added later. A program also moves when its address is not free in WXE.
+fn keeps_base(info: &PeImageInfo) -> bool {
+    let end = info.image_base + info.size_of_image as u64;
+    !info.dynamic_base
+        && (end <= crate::memory::user_vmap::DLIB_REGION_START
+            || info.image_base >= PROGRAM_LOAD_ADDR && end <= RUNTIME)
+}
+
 fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &'static str> {
     // WXE starts in a fresh page directory without a low identity map.
     // inspect_pe already enforces a 64 KiB null guard and image alignment.
@@ -489,8 +499,20 @@ fn link(
                     55 => exports.get("getservbyname"),
                     56 => exports.get("getservbyport"),
                     57 => exports.get("gethostname"),
+                    101 => exports.get("WSAAsyncSelect"),
+                    102 => exports.get("WSAAsyncGetHostByAddr"),
+                    103 => exports.get("WSAAsyncGetHostByName"),
+                    104 => exports.get("WSAAsyncGetProtoByNumber"),
+                    105 => exports.get("WSAAsyncGetProtoByName"),
+                    106 => exports.get("WSAAsyncGetServByPort"),
+                    107 => exports.get("WSAAsyncGetServByName"),
+                    108 => exports.get("WSACancelAsyncRequest"),
+                    109 => exports.get("WSASetBlockingHook"),
+                    110 => exports.get("WSAUnhookBlockingHook"),
                     111 => exports.get("WSAGetLastError"),
                     112 => exports.get("WSASetLastError"),
+                    113 => exports.get("WSACancelBlockingCall"),
+                    114 => exports.get("WSAIsBlocking"),
                     115 => exports.get("WSAStartup"),
                     116 => exports.get("WSACleanup"),
                     151 => exports.get("__WSAFDIsSet"),
@@ -682,8 +704,10 @@ pub(super) fn load(
     {
         return Err(INVALID_ENTRY);
     }
-    let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
-    rebase_at(&mut data, &mut info, base)?;
+    if !keeps_base(&info) {
+        let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
+        rebase_at(&mut data, &mut info, base)?;
+    }
     let mut pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     pages += map_pe_module_into_pd(&mut runtime, pd, &mut rt)?;
     let stack = 0x6fff_0000 - random_page_offset(256) as u64 * PAGE_SIZE;
