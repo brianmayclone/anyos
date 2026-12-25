@@ -3,7 +3,7 @@
 
 use libgl_client as gl;
 
-pub const NAMES: [&str; 8] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present"];
+pub const NAMES: [&str; 11] = ["world", "shadow", "sky", "terrain", "water", "glass", "weather", "present", "wait", "rules", "chunks"];
 
 #[derive(Default)]
 pub struct Phases {

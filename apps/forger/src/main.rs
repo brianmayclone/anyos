@@ -562,9 +562,8 @@ fn main() {
     }
 
     anyos_std::println!("forger: entering event loop");
-    // Match the existing 60 Hz simulation step on accelerated devices.
-    let period_ms = if gl::get_hw_backend() { 16 } else { 33 };
-    libanyui_client::set_timer(period_ms, || {
+    // The step of the simulation. A slower machine simply takes longer.
+    libanyui_client::set_timer(16, || {
         game::game_tick();
     });
     libanyui_client::run();

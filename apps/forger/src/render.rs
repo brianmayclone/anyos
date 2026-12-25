@@ -1241,9 +1241,9 @@ impl Renderer {
             // A graphics card has room for a wider view.
             let step = if fps < 40.0 { -8.0 } else { 4.0 };
             self.target_fog_distance = (self.target_fog_distance + step).clamp(38.0, 124.0);
-        } else if fps < 29.0 {
-            self.target_fog_distance = (self.target_fog_distance - 3.0).max(30.0);
-        } else if fps > 34.0 {
+        } else if fps < 33.0 {
+            self.target_fog_distance = (self.target_fog_distance - 9.0).max(30.0);
+        } else if fps > 42.0 {
             self.target_fog_distance = (self.target_fog_distance + 3.0).min(72.0);
         }
     }

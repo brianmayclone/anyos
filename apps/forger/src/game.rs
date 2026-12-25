@@ -242,9 +242,12 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     if !s.in_world {
         return;
     }
+    s.renderer.phases.mark(8);
     let steps = advance(s, now);
+    s.renderer.phases.mark(9);
     crate::session::forget_old_talk(s, now);
     stream(s);
+    s.renderer.phases.mark(10);
 
     let (ex, ey, ez) = s.player.eye_position();
     let ray_hit = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch);
