@@ -70,6 +70,8 @@ struct AppState {
     bluetooth_watch: Option<page_bluetooth::Watch>,
     media_watch: Option<page_devices::MediaWatch>,
     mixer_watch: Option<page_sound::MixerWatch>,
+    /// A certificate that Finder opened, until its page shows it.
+    certificate: Option<alloc::string::String>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
 }
 
@@ -108,7 +110,12 @@ fn main() {
         page_update::new_devices::run();
         return;
     }
+    // Finder passes the path of the file as it is, also with spaces.
+    let mut file = [0u8; anyos_std::process::ARGS_MAX];
+    let file = anyos_std::process::args(&mut file).trim();
+    let certificate = page_certificates::is_certificate(file).then(|| alloc::string::String::from(file));
     let start_page = match mode {
+        _ if certificate.is_some() => BuiltinId::Certificates,
         "--profile" => BuiltinId::Profile,
         "--update" => BuiltinId::Update,
         "--sound" => BuiltinId::Sound,
@@ -264,6 +271,7 @@ fn main() {
             bluetooth_watch: None,
             media_watch: None,
             mixer_watch: None,
+            certificate,
             rdp_watch: None,
         });
     }
@@ -460,7 +468,7 @@ fn build_page(idx: usize) {
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Bluetooth => page_bluetooth::build(scroll, &mut s.bluetooth_watch),
         BuiltinId::Network => page_network::build(scroll),
-        BuiltinId::Certificates => page_certificates::build(scroll),
+        BuiltinId::Certificates => page_certificates::build(scroll, s.certificate.take().as_deref()),
         BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
     };

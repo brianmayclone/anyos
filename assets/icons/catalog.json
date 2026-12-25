@@ -119,6 +119,9 @@
   "files/document": [
     "sysroot/System/media/icons/document.ico"
   ],
+  "files/certificate": [
+    "sysroot/System/media/icons/certificate.ico"
+  ],
   "files/archive": [
     "sysroot/System/media/icons/archive.ico"
   ],

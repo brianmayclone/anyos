@@ -85,6 +85,10 @@ msi|/System/bin/wxe|/System/media/icons/package.ico\n\
 msix|/System/bin/wxe|/System/media/icons/package.ico\n\
 appx|/System/bin/wxe|/System/media/icons/package.ico\n\
 lnk|/System/bin/wxe|/System/media/icons/program.ico\n\
+crt|/Applications/Settings.app|/System/media/icons/certificate.ico\n\
+cer|/Applications/Settings.app|/System/media/icons/certificate.ico\n\
+pem|/Applications/Settings.app|/System/media/icons/certificate.ico\n\
+der|/Applications/Settings.app|/System/media/icons/certificate.ico\n\
 dlib||/System/media/icons/dll.ico\n\
 ttf||/System/media/icons/font.ico\n\
 otf||/System/media/icons/font.ico\n\

@@ -9,7 +9,11 @@ use ui::Widget;
 
 use crate::layout;
 
-pub fn build(parent: &ui::ScrollView) -> u32 {
+mod authorities;
+pub use authorities::is_certificate;
+
+/// `file` is a certificate that was opened in Finder.
+pub fn build(parent: &ui::ScrollView, file: Option<&str>) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -34,6 +38,8 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         true,
     );
     note(&panel, t("The list is updated automatically every day."));
+
+    authorities::build(&panel, file);
 
     layout::section_title(&panel, t("Trusted servers"));
     let list = ui::View::new();
@@ -127,25 +133,6 @@ fn fill(list: ui::View) {
         if !first {
             layout::build_separator(card);
         }
-        let row = ui::View::new();
-        row.set_dock(ui::DOCK_TOP);
-        row.set_size(552, 50);
-        row.set_margin(20, 4, 20, 4);
-        let remove = ui::Button::new(t("Remove"));
-        remove.set_dock(ui::DOCK_RIGHT);
-        remove.set_size(110, 30);
-        remove.set_margin(8, 10, 0, 10);
-        let host = entry.host.clone();
-        remove.on_click(move |_| {
-            let done = Keyring::connect().and_then(|mut keyring| keyring.forget_certificate(&host));
-            if done.is_ok() {
-                // Not within the click: this removes the button itself.
-                once(1, move || fill(list));
-            } else {
-                ui::show_notification(t("Settings"), t("Could not save your preference."), None, 3500);
-            }
-        });
-        row.add(&remove);
         let end = if until == 0 {
             String::from(t("Always trusted"))
         } else {
@@ -153,22 +140,46 @@ fn fill(list: ui::View) {
         };
         let print = entry.sha256.get(..16).unwrap_or(&entry.sha256).to_ascii_uppercase();
         let detail = if group.len() == 1 { format!("{}  ·  {}…", end, print) } else { end };
-        for (text, y, size, color) in [
-            (entry.host.as_str(), 6, 13, layout::text()),
-            (detail.as_str(), 27, 11, layout::text_dim()),
-        ] {
-            let label = ui::Label::new(text);
-            label.set_position(0, y);
-            label.set_size(400, 18);
-            label.set_font_size(size);
-            label.set_text_color(color);
-            row.add(&label);
-        }
-        card.add(&row);
+        let host = entry.host.clone();
+        removable_row(card, &entry.host, &detail, move || {
+            let done = Keyring::connect().and_then(|mut keyring| keyring.forget_certificate(&host)).is_ok();
+            if done {
+                once(1, move || fill(list));
+            }
+            done
+        });
     }
     if card.is_none() {
         note(&list, t("There are no exceptions."));
     }
+}
+
+/// Name, a quiet second line and "Remove". `remove` tells whether it worked.
+/// It must not clear the list itself, because that removes the button.
+fn removable_row(card: &ui::Card, name: &str, detail: &str, remove: impl Fn() -> bool + 'static) {
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 50);
+    row.set_margin(20, 4, 20, 4);
+    let button = ui::Button::new(t("Remove"));
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size(110, 30);
+    button.set_margin(8, 10, 0, 10);
+    button.on_click(move |_| {
+        if !remove() {
+            ui::show_notification(t("Settings"), t("Could not save your preference."), None, 3500);
+        }
+    });
+    row.add(&button);
+    for (text, y, size, color) in [(name, 6, 13, layout::text()), (detail, 27, 11, layout::text_dim())] {
+        let label = ui::Label::new(text);
+        label.set_position(0, y);
+        label.set_size(400, 18);
+        label.set_font_size(size);
+        label.set_text_color(color);
+        row.add(&label);
+    }
+    card.add(&row);
 }
 
 fn once(ms: u32, work: impl FnOnce() + 'static) {
@@ -210,6 +221,7 @@ const VALID: u32 = 3;
 const TRUSTED: u32 = 4;
 const DECLINED: u32 = 5;
 const UNUSABLE: u32 = 6;
+const REVOKED: u32 = 7;
 /// 0 while nothing is being checked.
 static STATE: AtomicU32 = AtomicU32::new(0);
 /// Written while `STATE` is 0, read by the thread only.
@@ -247,6 +259,7 @@ fn wait(view: View) {
             TRUSTED => "The server is trusted now.",
             DECLINED => "Nothing was changed.",
             UNUSABLE => "The certificate of this server is unusable or does not belong to it. There is no exception for this.",
+            REVOKED => "The certificate of this server was revoked. There is no exception for this.",
             _ => "Could not reach the server.",
         }));
         if state == TRUSTED {
@@ -280,6 +293,7 @@ fn ask(host: &str, port: u16) -> u32 {
     match result {
         1.. => VALID,
         -9 | -10 => UNUSABLE,
+        -21 => REVOKED,
         code if libtls::may_be_trusted(code) => {
             if libtls::ask(host) { TRUSTED } else { DECLINED }
         }
