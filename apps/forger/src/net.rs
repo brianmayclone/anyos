@@ -8,12 +8,12 @@ pub mod client;
 pub mod protocol;
 #[path = "net/server.rs"]
 pub mod server;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/alone.rs"]
 pub mod alone;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/lan.rs"]
 pub mod lan;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", feature = "native"))]
 #[path = "net/link.rs"]
 pub mod link;

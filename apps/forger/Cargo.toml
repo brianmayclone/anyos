@@ -3,6 +3,10 @@ name = "forger"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+# For the versions outside anyOS, https://github.com/brianmayclone/forger
+native = []
+
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
 dynlink = { path = "../../libs/dynlink" }
