@@ -94,6 +94,12 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **permdialog** | `/System/permdialog` | Permission dialog (spawned when an app needs elevated capabilities) |
 | **certdialog** | `/System/certdialog` | Asks whether a server may be trusted whose certificate was refused. Opened by `libtls::ask`, and by Settings for an own certificate authority; the decision is stored in the keyring of the user and listed under Settings → Certificates |
 
+**Kernel-spawned** — launched on demand by the kernel:
+
+| Daemon | Binary | Description |
+|--------|--------|-------------|
+| **graphics-service** | `/System/bin/graphics-service` | Vulkan on the processor for programs without a card that offers it. Starts with the first program that asks and ends after two minutes without one, see [Graphics interface](graphics-api.md#start-and-end) |
+
 **Manually started** — not auto-started at boot:
 
 | Daemon | Binary | Description |

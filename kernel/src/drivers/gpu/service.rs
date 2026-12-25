@@ -305,6 +305,25 @@ pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
     true
 }
 
+pub fn in_use() -> bool {
+    SERVICE.lock().as_ref().is_some_and(|s| !s.clients.is_empty())
+}
+
+/// Give up the service if no program uses it. The caller ends its process.
+pub fn retire() -> bool {
+    let unused = {
+        let mut guard = SERVICE.lock();
+        if guard.as_ref().is_some_and(|s| !s.clients.is_empty()) {
+            return false;
+        }
+        guard.take()
+    };
+    if let Some(service) = unused {
+        end(service.workers.iter().map(|w| w.tid));
+    }
+    true
+}
+
 /// The calling process is one more worker from now on.
 pub fn join() -> bool {
     let Some(owner) = space() else { return false };

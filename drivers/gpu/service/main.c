@@ -13,13 +13,13 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
+#include <math.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
@@ -88,39 +88,49 @@ static bool work(struct job *job, int *fd)
    return false;
 }
 
-/* dlsym hands out functions as data pointers. */
-#pragma GCC diagnostic ignored "-Wpedantic"
-
-/* The driver itself, without the Vulkan loader, which would look for files
+/* The drivers are part of this program. A Vulkan loader would look for files
  * whenever a program opens Vulkan. */
-static PFN_vkGetInstanceProcAddr driver;
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
+static const struct driver {
+   const char *name;
+   PFN_vkGetInstanceProcAddr get;
+} drivers[] = {
+   { "processor", vk_icdGetInstanceProcAddr },
+};
+static const struct driver *driver;
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name)
 {
-   return driver(instance, name);
+   return driver->get(instance, name);
+}
+
+/* Compiled shaders call these. LLVM cannot look them up in a static program. */
+void LLVMAddSymbol(const char *name, void *value);
+static void name_functions(void)
+{
+#define NAME(function) LLVMAddSymbol(#function, (void *)(uintptr_t)function);
+#define BOTH(function) NAME(function) NAME(function##f)
+   NAME(memcpy) NAME(memmove) NAME(memset)
+   BOTH(sin) BOTH(cos) BOTH(tan) BOTH(asin) BOTH(acos) BOTH(atan) BOTH(atan2) BOTH(sinh) BOTH(cosh) BOTH(tanh)
+   BOTH(exp) BOTH(exp2) BOTH(log) BOTH(log2) BOTH(log10) BOTH(pow) BOTH(fmod) BOTH(sqrt) BOTH(cbrt)
+   BOTH(floor) BOTH(ceil) BOTH(trunc) BOTH(round) BOTH(rint) BOTH(nearbyint) BOTH(fma) BOTH(fmin) BOTH(fmax)
+   BOTH(ldexp) BOTH(frexp)
 }
 
 /* Opens the driver and a device of it, so that it has read all its files. */
-static bool load(const char *path)
+static bool load(const struct driver *wanted)
 {
-   void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-   if (!library) {
-      fprintf(stderr, "graphics service: %s\n", dlerror());
-      return false;
-   }
-   VkResult (*agree)(uint32_t *) = (void *)dlsym(library, "vk_icdNegotiateLoaderICDInterfaceVersion");
-   driver = (void *)dlsym(library, "vk_icdGetInstanceProcAddr");
-   uint32_t version = 5, count = 1;
-   if (!driver || (agree && agree(&version)))
-      return false;
-   PFN_vkCreateInstance create = (PFN_vkCreateInstance)driver(NULL, "vkCreateInstance");
+   uint32_t count = 1;
+   driver = wanted;
+   name_functions();
+   PFN_vkCreateInstance create = (PFN_vkCreateInstance)driver->get(NULL, "vkCreateInstance");
    const VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .apiVersion = VK_API_VERSION_1_1 };
    const VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app };
    VkInstance instance;
    VkPhysicalDevice device;
    if (!create || create(&info, NULL, &instance))
       return false;
-   PFN_vkEnumeratePhysicalDevices list = (PFN_vkEnumeratePhysicalDevices)driver(instance, "vkEnumeratePhysicalDevices");
+   PFN_vkEnumeratePhysicalDevices list = (PFN_vkEnumeratePhysicalDevices)driver->get(instance, "vkEnumeratePhysicalDevices");
    VkResult result = list(instance, &count, &device);
    return (result == VK_SUCCESS || result == VK_INCOMPLETE) && count == 1;
 }
@@ -144,7 +154,7 @@ static bool seal(void)
       ALLOW(SYS_mmap), ALLOW(SYS_munmap), ALLOW(SYS_mprotect), ALLOW(SYS_mremap),
       ALLOW(SYS_madvise), ALLOW(SYS_brk), ALLOW(SYS_memfd_create), ALLOW(SYS_ftruncate),
       /* Descriptors that are open already */
-      ALLOW(SYS_read), ALLOW(SYS_write), ALLOW(SYS_close), ALLOW(SYS_fstat),
+      ALLOW(SYS_read), ALLOW(SYS_readv), ALLOW(SYS_write), ALLOW(SYS_writev), ALLOW(SYS_close), ALLOW(SYS_fstat),
       ALLOW(SYS_lseek), ALLOW(SYS_fcntl), ALLOW(SYS_eventfd2), ALLOW(SYS_poll),
       /* Its own threads and signals */
       ALLOW(SYS_rt_sigaction), ALLOW(SYS_rt_sigprocmask), ALLOW(SYS_rt_sigreturn),
@@ -172,7 +182,7 @@ static bool seal(void)
 }
 
 /* Serves one instance of a program. `taken` tells the service about it. */
-static int worker(const char *path, int taken)
+static int worker(const struct driver *wanted, int taken)
 {
    static const struct vkr_renderer_callbacks callbacks = { message, retired };
    if (door(NULL, 0, 0, JOIN)) {
@@ -180,7 +190,7 @@ static int worker(const char *path, int taken)
       return 1;
    }
    prctl(PR_SET_NAME, "vulkan-spare", 0, 0, 0);
-   if (!load(path) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks))
+   if (!load(wanted) || !vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks))
       return 1;
    if (!seal()) {
       fprintf(stderr, "graphics service: cannot lock a worker in\n");
@@ -216,14 +226,14 @@ union caps {
 };
 
 /* Asks the driver in a process of its own, so that the service stays small. */
-static bool ask(const char *path, union caps *caps)
+static bool ask(const struct driver *wanted, union caps *caps)
 {
    int ends[2];
    if (pipe2(ends, O_CLOEXEC))
       return false;
    const pid_t child = fork();
    if (child == 0) {
-      const bool good = load(path) && vkr_get_capset(caps, 0) && write(ends[1], caps, sizeof *caps) == sizeof *caps;
+      const bool good = load(wanted) && vkr_get_capset(caps, 0) && write(ends[1], caps, sizeof *caps) == sizeof *caps;
       _exit(!good);
    }
    close(ends[1]);
@@ -239,18 +249,18 @@ static void ended(int signal)
    (void)signal; /* only interrupts the read below */
 }
 
-/* graphics_service DRIVER...: uses the first driver that has a device. */
-int main(int count, char **drivers)
+/* Uses the first driver that has a device. */
+int main(void)
 {
    union caps caps = { 0 };
-   const char *path = NULL;
+   const struct driver *found = NULL;
 
    signal(SIGPIPE, SIG_IGN);
    setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
-   for (int i = 1; i < count && !path; i++)
-      if (ask(drivers[i], &caps))
-         path = drivers[i];
-   if (!path) {
+   for (size_t i = 0; i < sizeof drivers / sizeof *drivers && !found; i++)
+      if (ask(&drivers[i], &caps))
+         found = &drivers[i];
+   if (!found) {
       fprintf(stderr, "graphics service: no Vulkan driver\n");
       return 1;
    }
@@ -275,7 +285,7 @@ int main(int count, char **drivers)
          if (pid == 0) {
             signal(SIGCHLD, SIG_DFL);
             close(taken[0]);
-            _exit(worker(path, taken[1]));
+            _exit(worker(found, taken[1]));
          }
          spare[i] = pid > 0 ? pid : 0;
       }

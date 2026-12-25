@@ -15,6 +15,7 @@ pub(crate) mod firmware;
 pub(crate) mod native;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod service;
+pub(crate) mod service_start;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod video;
 pub mod amd_fb;

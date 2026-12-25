@@ -5,8 +5,8 @@ anyOS decides which card does the work. A program and the runtime layers for
 Linux (LXE), Windows (WXE), Android (AXE) and macOS (MXE) never load a driver
 for a particular card and never ask who made it.
 
-Status: the shared calls exist and serve VMs. The graphics service computes on
-the processor in tests, but is not in the image yet. Real cards are planned.
+Status: the shared calls exist and serve VMs. Without a card with Vulkan, the
+graphics service in the image computes on the processor. Real cards are planned.
 The tables below say which is which.
 
 ## What programs use
@@ -38,7 +38,7 @@ program → Vulkan library → shared memory → renderer → driver of the card
 | Renderer | Where | State |
 | --- | --- | --- |
 | virglrenderer on the host | VMs with VirtIO graphics | In use |
-| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | Works in tests, not in the image |
+| [Graphics service](../drivers/gpu/service/main.c) in anyOS, driver on the processor | everywhere | In the image, starts on demand. No layer uses it by default yet |
 | Graphics service in anyOS, open drivers for AMD and Intel | real cards | Planned, on the [kernel modules](gpu-initialisierung.md) |
 | NVIDIA | real cards | Open. The [module](gpu-initialisierung.md#nvidia) has no interface for 3D yet |
 
@@ -69,6 +69,29 @@ as much memory and processor time as its program could use itself. anyOS has no
 such limit for programs, and one only for workers would not protect anything. A
 driver for a
 real card also needs calls to that card, which the list does not allow yet.
+
+### Start and end
+
+The service is `/System/bin/graphics-service`, one static Linux program of
+50 MB. It contains Venus from virglrenderer, lavapipe and LLVM, and needs no
+Linux installation. [One script](../scripts/build_graphics_service.py) builds it.
+
+* The [kernel starts it](../kernel/src/drivers/gpu/service_start.rs) when the
+  first program asks for Vulkan and no virtual card offers it. That took half a
+  second in a VM, the next program was ready after 50 ms.
+* The kernel starts it with the rights of the system, whoever asks.
+* If it ends, programs in it lose the graphics, and the next one that asks
+  starts it again. If it could not start at all, programs hear at once for ten
+  seconds that there is no Vulkan.
+* After two minutes without a program it ends. It occupies about 60 MB, which
+  its workers share until they compute.
+
+`-DANYOS_GRAPHICS_SERVICE=OFF` leaves it out of the image. The build also leaves
+it out, with a message, if clang, lld, git, ninja or Rust's target
+`x86_64-unknown-linux-musl` is missing.
+
+Linux programs in LXE keep the driver of their distribution, which computes in
+the program itself, until a card offers more.
 
 ## Kernel calls
 
@@ -141,14 +164,12 @@ compute shader and draws a triangle, and checks every number and every pixel.
 1000 rounds passed on 2026-12-25. It says nothing about real cards.
 
 The same program without a virtual card, computed by the graphics service in
-the guest, needs a Linux root directory with the service, Mesa's lavapipe and
-their libraries. The service gets the drivers to try as arguments. `drivers/gpu/service/build.sh` builds the
-service. Then:
+the guest. The program is the one that the build puts into the image:
 
 ```sh
-python3 tests/drivers/module_boot.py --no-module --root DIR --memory 4096 \
-    --run '& /bin/graphics_service /lib/x86_64-linux-gnu/libvulkan_lvp.so' \
-    --run '/bin/vulkan_probe 200' --log guest.log
+python3 tests/drivers/module_boot.py --no-module --root build/vulkan-probe/root \
+    --file build/graphics-service/graphics-service=System/bin/graphics-service \
+    --run '/bin/vulkan_probe 200' --memory 4096 --log guest.log
 ```
 
 Measured on 2026-12-25 in one VM on a busy computer, four alternating runs of
@@ -171,6 +192,13 @@ times that load, six runs of 300 rounds each: 1.92 ms before and 1.79 ms after
 per round, 0.64 and 0.71 ms for empty work, which is within the scatter. The
 driver inside the program took 0.13 ms for empty work then. So on an overloaded
 computer the way to another process costs much more than on a quiet one.
+
+The program in the image was measured in the same way on a computer with much
+other load, median of four alternating runs of 500 rounds: 1.0 ms with the
+driver inside the program and 1.6 ms through the service per round, 0.07 and
+0.29 ms for empty work. The driver inside the program was a newer Mesa this time,
+so the numbers include that difference. This has to get better before a layer whose programs
+bring their own driver for the processor uses the service by default.
 
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a

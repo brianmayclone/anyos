@@ -24,6 +24,8 @@ mod linux {
 thread_local! {
     /// Whether a virtual card brings its own renderer.
     static CARD: Cell<bool> = const { Cell::new(true) };
+    /// Whether the graphics service can be started.
+    static STARTS: Cell<bool> = const { Cell::new(true) };
     static GRANT: Cell<bool> = const { Cell::new(true) };
     static ABI: Cell<task::abi::AbiPersonality> = const { Cell::new(task::abi::AbiPersonality::LinuxX86_64) };
     static OWNER: Cell<u64> = const { Cell::new(0x1000) };
@@ -81,6 +83,13 @@ mod drivers {
         /// Answers are cheap and must not count as use of the card.
         pub fn probe_renderer<T>(f: impl FnOnce(&mut Renderer) -> T) -> Option<T> {
             Some(f(&mut Renderer))
+        }
+        pub mod service_start {
+            /// The service must never be started if a card does the work.
+            pub fn ready() -> bool {
+                assert!(!crate::CARD.get());
+                crate::STARTS.get()
+            }
         }
         pub mod service {
             pub const MARK: u32 = 1 << 31;
@@ -237,6 +246,9 @@ fn service_instead_of_a_card() {
     assert_eq!(dispatch([189, 16, 0, OURS, 3, 0]), 1);
     assert_eq!(dispatch([189, 16, 0, OURS + 1, 3, 0]), 0);
     assert_eq!(CALLS.get(), 0);
+    STARTS.set(false);
+    assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 0);
+    assert_eq!(dispatch([0; 6]), 0);
     // An instance stays with its renderer, even if a card appears.
     CARD.set(true);
     assert_eq!(dispatch([0, 0, 0, OURS, 1, 0]), 1);
