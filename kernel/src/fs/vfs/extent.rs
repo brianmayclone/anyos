@@ -4,15 +4,47 @@
 //! of the file. Otherwise a writer takes data of another one for a gap, or an
 //! older size replaces a newer one.
 //!
-//! Order of the locks: name, slot, file, VFS. Never wait for a slot with the
-//! gate of a file held.
+//! Overwriting whole sectors changes neither of them, so it gives the gate up
+//! and only keeps a place beside it. It already knows its clusters, though.
+//! Who replaces parts of clusters, releases them, or takes the file to another
+//! gate has to wait until these places are empty.
+//!
+//! Order of the locks: name, slot, file, place, VFS. Never wait for a slot with
+//! the gate of a file held, nor for the gate of a file with a place. Waiting for
+//! the places needs the VFS and the volumes to be free, writers finish there.
 use super::*;
 
 pub(super) static GATES: [SlotGate; 128] = [const { SlotGate::new() }; 128];
 
+/// Those who overwrite without the gate, by the gate they came through. Like
+/// the gate itself, a place does not stay taken when its thread ends.
+static OVERWRITERS: [[SlotGate; 8]; GATES.len()] =
+    [const { [const { SlotGate::new() }; 8] }; GATES.len()];
+
 pub(super) struct FileGate {
     _first: SlotWriter,
     _second: Option<SlotWriter>,
+    places: [usize; 2],
+}
+
+impl FileGate {
+    fn new(at: usize, first: SlotWriter) -> Self {
+        Self { _first: first, _second: None, places: [at; 2] }
+    }
+
+    /// A place for somebody who overwrites sectors and gives the gate up. None
+    /// if too many do so already, then keep the gate instead.
+    pub(super) fn overwrite(&self) -> Option<SlotWriter> {
+        OVERWRITERS[self.places[0]].iter().find_map(SlotGate::try_lock)
+    }
+
+    /// Wait for all who still overwrite. New ones need the gate first.
+    pub(super) fn settle_overwriters(&self) {
+        let [a, b] = self.places;
+        for place in OVERWRITERS[a].iter().chain(OVERWRITERS[b].iter().filter(|_| a != b)) {
+            drop(place.lock());
+        }
+    }
 }
 
 /// Only the last part of a path counts: it stays when a folder is renamed.
@@ -24,18 +56,30 @@ fn index(path: &str) -> usize {
     (hash >> 32) as usize % GATES.len()
 }
 
+/// For everybody who changes the clusters or the path of a file.
 pub(super) fn gate(path: &str) -> FileGate {
-    FileGate { _first: GATES[index(path)].lock(), _second: None }
+    let gate = gate_beside_overwriters(path);
+    gate.settle_overwriters();
+    gate
+}
+
+/// For somebody who only needs the size and the first cluster.
+pub(super) fn gate_beside_overwriters(path: &str) -> FileGate {
+    let at = index(path);
+    FileGate::new(at, GATES[at].lock())
 }
 
 /// For a rename, which moves descriptions from one gate to the other.
 pub(super) fn gates(old: &str, new: &str) -> FileGate {
     let (a, b) = (index(old), index(new));
     let first = GATES[a.min(b)].lock();
-    FileGate { _first: first, _second: (a != b).then(|| GATES[a.max(b)].lock()) }
+    let gate = FileGate { _first: first, _second: (a != b).then(|| GATES[a.max(b)].lock()), places: [a, b] };
+    gate.settle_overwriters();
+    gate
 }
 
-/// The gate of an open file, None for other file systems.
+/// The gate of an open file, None for other file systems. It does not wait for
+/// those who overwrite.
 pub(super) fn gate_of(slot: FileDescriptor) -> Result<Option<FileGate>, FsError> {
     let current = || {
         let vfs = vfs_lock();
@@ -48,7 +92,7 @@ pub(super) fn gate_of(slot: FileDescriptor) -> Result<Option<FileGate>, FsError>
         let first = GATES[at].lock();
         // A rename may have finished while this waited.
         if current()? == Some(at) {
-            return Ok(Some(FileGate { _first: first, _second: None }));
+            return Ok(Some(FileGate::new(at, first)));
         }
     }
 }

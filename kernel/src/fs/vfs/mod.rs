@@ -2841,7 +2841,7 @@ fn open_backing(
     sync_open_exfat_path(path, false)?;
     if let Some(plan) = prepare_detached_open(path, flags)? {
         let _name = name_gate(path);
-        let _file = extent::gate(path);
+        let _file = if flags.truncate { extent::gate(path) } else { extent::gate_beside_overwriters(path) };
         let result = execute_detached_open(plan, mode, required)?;
         #[cfg(feature = "kunit")]
         extent_test::pause();
@@ -4422,14 +4422,24 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
         DetachedWritePrep::Peer(peer) => return Ok(DetachedWritten::Peer(peer)),
         DetachedWritePrep::Ready(plan) => plan,
     };
-    if plan.overwrites() {
+    let mut place = None;
+    if let Some(held) = &gate {
+        if plan.overwrites() {
+            place = held.overwrite();
+        } else {
+            held.settle_overwriters();
+        }
+    }
+    if place.is_some() {
         gate = None;
     }
     #[cfg(feature = "kunit")]
     extent_test::pause();
     let result = execute_detached_write(&plan, buf);
-    let written = finish_detached_write(slot, &plan, result)?;
-    drop(gate);
+    let written = finish_detached_write(slot, &plan, result);
+    // Bringing the directory entry up to date takes the gate again.
+    drop((place, gate));
+    let written = written?;
     if matches!(plan.backend, DetachedWriteBackend::ExFat(_)) {
         if plan.sync_write {
             sync_exfat_commit(slot)?;
@@ -4461,6 +4471,8 @@ fn execute_detached_write(
                 let write_plan = driver.lock_inner().get_file_read_plan_range(
                     plan.old_inode, plan.old_size, plan.position, buf.len(), plan.seek_hint,
                 );
+                #[cfg(feature = "kunit")]
+                extent_test::planned();
                 let result = write_plan.execute_write_range(plan.position, buf);
                 driver.lock_inner().invalidate_overwrite(&write_plan);
                 result?;
@@ -4731,7 +4743,8 @@ fn flush_exfat_append_locked(
     // without holding the global metadata mutex.
     let mut data = Vec::new();
     data.try_reserve_exact(bytes).map_err(|_| FsError::NoSpace)?;
-    let _gate = extent::gate_of(slot_id)?;
+    let gate = extent::gate_of(slot_id)?;
+    if let Some(gate) = &gate { gate.settle_overwriters(); }
     let pending = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;

@@ -250,9 +250,164 @@ pub(super) fn on_test_volume<T>(run: impl FnOnce() -> T) -> Option<T> {
     result
 }
 
+/// Steps of an overwriter and of somebody who changes the same file.
+static STEP: AtomicU32 = AtomicU32::new(IDLE);
+const IDLE: u32 = 0;
+const START: u32 = 1;
+const PLANNED: u32 = 2;
+const CHANGED: u32 = 3;
+
+/// The thread that runs the tests cannot sleep, so look at the clock.
+fn until(limit: u32, done: impl Fn() -> bool) -> bool {
+    let now = crate::arch::hal::timer_current_ticks;
+    let start = now();
+    while !done() {
+        if now().wrapping_sub(start) >= limit { return false; }
+        scheduler::sleep_until(now().wrapping_add(1));
+        core::hint::spin_loop();
+    }
+    true
+}
+
+/// An overwriter knows its clusters. Give the other one time to change them.
+/// It has to wait for this one, so the time runs out.
+pub(super) fn planned() {
+    if STEP.compare_exchange(START, PLANNED, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        until(30, || STEP.load(Ordering::Acquire) == CHANGED);
+    }
+}
+
+/// Somebody has read a cluster and is about to write it back.
+pub(crate) fn half_done() {
+    if STEP.compare_exchange(PLANNED, CHANGED, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
+        until(10, || JOB.lock().busy == 0);
+    }
+}
+
+extern "C" fn overwriter() {
+    let path = JOB.lock().path.clone();
+    let result = open(&path, FileFlags { write: true, ..FileFlags::READ_ONLY }).and_then(|fd| {
+        STEP.store(START, Ordering::Release);
+        let written = write_back_at(fd, 0, &[1; 512]);
+        close(fd).and(written)
+    });
+    let mut job = JOB.lock();
+    if let Err(e) = result { job.failed = Some(format!("overwriting: {e:?}")); }
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+/// Take all clusters that are left, some of them were in use before.
+fn fill(path: &str) -> Result<usize, FsError> {
+    let fd = open(path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?;
+    let mut size = 0;
+    loop {
+        // Not through the buffer, which would keep what does not fit.
+        match write_back_at(fd, size as u64, &[9; 4096]) {
+            Ok(_) => size += 4096,
+            Err(FsError::NoSpace) => break,
+            Err(e) => return Err(e),
+        }
+    }
+    close(fd)?;
+    Ok(size)
+}
+
+/// One case with an overwriter, which leaves nothing behind.
+fn beside(what: &str, seed: u64, change: impl FnOnce(&str, &str) -> Result<(), FsError>, expected: Option<&dyn Fn(usize, u8) -> bool>) -> Result<(), String> {
+    let result = beside_overwriter(what, seed, change, expected);
+    for name in [format!("{MOUNT}/pair{seed}"), format!("{MOUNT}/new{seed}"), format!("{MOUNT}/rest")] {
+        match delete(&name) {
+            Ok(()) | Err(FsError::NotFound) => {}
+            Err(e) => return result.and(Err(format!("{what}, removing {name}: {e:?}"))),
+        }
+    }
+    result
+}
+
+/// Overwrite the first sector while `change` does something with the file.
+/// What others have written stays, in this file and in a new one.
+fn beside_overwriter(what: &str, seed: u64, change: impl FnOnce(&str, &str) -> Result<(), FsError>, expected: Option<&dyn Fn(usize, u8) -> bool>) -> Result<(), String> {
+    let fail = |e: FsError| format!("{what}: {e:?}");
+    let (path, other) = (format!("{MOUNT}/pair{seed}"), format!("{MOUNT}/new{seed}"));
+    let fd = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 1024]).map_err(fail)?;
+    close(fd).map_err(fail)?;
+    *JOB.lock() = Job { append: false, path: path.clone(), order: Vec::new(), next: 0, busy: 1, failed: None, seed: 0 };
+    scheduler::spawn_worker(overwriter, 100, "kunit/extent");
+    if !until(3000, || STEP.load(Ordering::Acquire) == PLANNED) { return Err(format!("{what}: nobody overwrites")); }
+    let changed = change(&path, &other);
+    let filled = if expected.is_none() { fill(&format!("{MOUNT}/rest")).map_err(fail)? } else { 0 };
+    STEP.store(CHANGED, Ordering::Release);
+    let ended = until(3000, || JOB.lock().busy == 0);
+    STEP.store(IDLE, Ordering::Release);
+    if !ended { return Err(format!("{what}: the overwriter hangs")); }
+    changed.map_err(fail)?;
+    let failed = JOB.lock().failed.take();
+    let wrong = match expected {
+        Some(right) => {
+            let data = content(&path).map_err(fail)?;
+            data.iter().enumerate().filter(|&(at, &byte)| !right(at, byte)).count()
+        }
+        None => {
+            // Not from the cache, which may not know about it.
+            crate::fs::blockcache::writeback_flush(DISK);
+            let data = content(&format!("{MOUNT}/rest")).map_err(fail)?;
+            if data.len() != filled || filled < 4096 { return Err(format!("{what}: {} of {filled} bytes", data.len())); }
+            data.iter().filter(|&&byte| byte != 9).count()
+        }
+    };
+    if wrong != 0 { return Err(format!("{what}: {wrong} bytes of somebody else are wrong")); }
+    failed.map_or(Ok(()), |e| Err(format!("{what}: {e}")))
+}
+
+fn write_some(path: &str, at: u64) -> Result<(), FsError> {
+    let fd = open(path, FileFlags { write: true, ..FileFlags::READ_ONLY })?;
+    let written = write_back_at(fd, at, &[3; 100]);
+    close(fd).and(written.map(|_| ()))
+}
+
+/// Returns the number of cases that went wrong.
+fn overwriting(seed: u64) -> usize {
+    let mut wrong = 0;
+    let mut look = |result: Result<(), String>| if let Err(e) = result {
+        crate::serial_println!("    overwriting, round {}: {}", seed, e);
+        wrong += 1;
+    };
+    let around = |at: usize, i: usize, byte: u8| match i {
+        // Both wrote here, either one can be the last.
+        _ if (at..at + 100).contains(&i) => byte == 3 || i < 512 && byte == 1,
+        _ => byte == if i < 512 { 1 } else { 2 },
+    };
+    look(beside("longer", seed * 10 + 1, |path, _| write_some(path, 1024), Some(&|i, byte| around(1024, i, byte))));
+    look(beside("next sector", seed * 10 + 2, |path, _| write_some(path, 700), Some(&|i, byte| around(700, i, byte))));
+    look(beside("same sector", seed * 10 + 3, |path, _| write_some(path, 300), Some(&|i, byte| around(300, i, byte))));
+    look(beside("shorter", seed * 10 + 4, |path, _| truncate_to(path, 0), None));
+    look(beside("opened empty", seed * 10 + 5, |path, _| {
+        close(open(path, FileFlags { write: true, truncate: true, ..FileFlags::READ_ONLY })?)
+    }, None));
+    look(beside("moved and shorter", seed * 10 + 6, |path, other| {
+        rename(path, other)?;
+        truncate_to(other, 0)
+    }, None));
+    look(beside("linked and shorter", seed * 10 + 9, |path, other| {
+        links::create(path, other)?;
+        truncate_to(other, 0)
+    }, None));
+    look(beside("replaced", seed * 10 + 7, |path, other| {
+        close(open(other, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY })?)?;
+        rename(other, path)
+    }, None));
+    #[cfg(target_arch = "x86_64")]
+    look(beside("removed", seed * 10 + 8, |path, _| shm::unlink(path), None));
+    wrong
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
     let wrong = on_test_volume(|| {
-        let mut wrong = 0;
+        let mut wrong: usize = (1..=4).map(overwriting).sum();
+        if wrong != 0 { return wrong; }
         for seed in 1..=60 {
             if let Err(e) = round(seed).and_then(|_| append_round(seed)) {
                 crate::serial_println!("    several writers, round {}: {}", seed, e);
