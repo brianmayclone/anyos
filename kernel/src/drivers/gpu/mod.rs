@@ -1077,6 +1077,11 @@ pub fn is_gpu_locked_by(tid: u32) -> bool {
     GPU.is_owned_by_thread(tid)
 }
 
+/// The thread that draws, for messages.
+pub(crate) fn lock_owner() -> Option<u32> {
+    GPU.owner()
+}
+
 /// Force-release the GPU mutex from a crash/fault handler.
 ///
 /// Poisons the GPU: all subsequent `with_gpu()` calls return `None` until

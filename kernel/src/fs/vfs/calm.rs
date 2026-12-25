@@ -1,9 +1,10 @@
-//! A moment in which no thread changes a file system.
+//! A moment in which no thread changes a file system or draws.
 //!
 //! A native thread ends where it stands. If it is inside a system call and
 //! holds the lock of the system disk, that lock stays taken, and every later
-//! access to a file waits forever. Whoever ends threads therefore takes these
-//! locks first.
+//! access to a file waits forever. The same goes for the graphics card: a
+//! window that ends while it draws would stop the desktop. Whoever ends
+//! threads therefore takes these locks first.
 
 use super::{cache, extent, fat_drive, file_pages, mapped, smb, ExFatFsDriver, SlotGate, SlotWriter, VfsState, NAME_GATES, SLOT_WRITERS, VFS};
 use crate::fs::blockcache::{self, WritebackGuard};
@@ -25,8 +26,10 @@ const LIMIT_MS: u64 = 120_000;
 const STEP_MS: u64 = 300;
 const LONGEST_STEP_MS: u64 = 5000;
 
-/// The locks between a system call and a disk, released on drop
+/// The locks between a system call and a disk or the graphics card, released
+/// on drop
 pub(crate) struct Calm {
+    _graphics: Option<MutexGuard<'static, crate::drivers::gpu::adapters::Devices>>,
     _disk: crate::drivers::storage::DiskQuiet,
     _writeback: Vec<WritebackGuard>,
     // Released before the drivers that they point into.
@@ -41,11 +44,11 @@ pub(crate) struct Calm {
     _gates: Vec<SlotWriter>,
 }
 
-/// Wait until no thread is inside a file system. `None` if the caller itself
-/// is, or if that takes too long.
+/// Wait until no thread is inside a file system or draws. `None` if the caller
+/// itself is inside a file system, or if that takes too long.
 ///
-/// Take it before the scheduler lock. Nothing may access a file while it is
-/// held. Keep it until the ended threads have left their processors: they
+/// Take it before the scheduler lock. Nothing may access a file or draw while
+/// it is held. Keep it until the ended threads have left their processors: they
 /// often wait for one of these locks, and would still get it.
 pub(crate) fn calm() -> Option<Calm> {
     if VFS.is_owned_by_thread(crate::task::scheduler::current_tid()) {
@@ -55,8 +58,10 @@ pub(crate) fn calm() -> Option<Calm> {
     let mut requests = crate::drivers::storage::requests();
     let mut moved = start;
     let mut step_ms = STEP_MS;
+    // A card that no longer answers must not take the care for files away.
+    let mut graphics = !crate::drivers::gpu::is_gpu_locked_by(crate::task::scheduler::current_tid());
     loop {
-        let stuck = match in_order(step_ms) {
+        let stuck = match in_order(step_ms, graphics) {
             Ok(calm) => return Some(calm),
             Err(stuck) => stuck,
         };
@@ -70,7 +75,10 @@ pub(crate) fn calm() -> Option<Calm> {
             crate::serial_println!("vfs: a file access does not end: {}, held by {:?}, T{} waits",
                 stuck.0, stuck.1.map(|tid| (tid, crate::task::scheduler::thread_exists(tid))),
                 crate::task::scheduler::current_tid());
-            return None;
+            if stuck.0 != GRAPHICS {
+                return None;
+            }
+            graphics = false;
         }
     }
 }
@@ -103,8 +111,10 @@ fn step<T>(ms: u64, mut take: impl FnMut() -> Option<T>) -> Option<T> {
     }
 }
 
+const GRAPHICS: &str = "graphics";
+
 /// The order in which a system call takes them
-fn in_order(ms: u64) -> Result<Calm, Stuck> {
+fn in_order(ms: u64, graphics: bool) -> Result<Calm, Stuck> {
     let mut gates = Vec::with_capacity(NAME_GATES.len() + SLOT_WRITERS.len() + extent::GATES.len());
     for name in &NAME_GATES {
         gates.push(gate("name", name, ms)?);
@@ -150,7 +160,13 @@ fn in_order(ms: u64) -> Result<Calm, Stuck> {
     }
     let disk = step(ms, crate::drivers::storage::try_quiet)
         .ok_or_else(|| ("disk", Some(crate::drivers::storage::io_lock_owner())))?;
+    // Drawing never waits for a disk, but reading a picture may.
+    let graphics = match graphics && !crate::drivers::gpu::is_gpu_poisoned() {
+        true => Some(step(ms, crate::drivers::gpu::try_lock_gpu).ok_or_else(|| (GRAPHICS, crate::drivers::gpu::lock_owner()))?),
+        false => None,
+    };
     Ok(Calm {
+        _graphics: graphics,
         _disk: disk,
         _writeback: writeback,
         _volumes: volumes,
