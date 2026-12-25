@@ -70,11 +70,14 @@ jobs:
             libs/libcab
             libs/libinf
             libs/libtls
+            libs/libsyscall
+            libs/libgpu_abi
             drivers/nt
             bin/sysupdate
             apps/installer
             assets/icons
             sysroot/System/fonts
+            sysroot/System/etc/ssl
       - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked --target $env:T
       - run: cargo test --release --locked --target $env:T -- --include-ignored
