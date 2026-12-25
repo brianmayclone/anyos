@@ -1,10 +1,12 @@
 use crate::config::LxeConfig;
 
 /// Settings of anyOS that can change after lxed prepared the root: the name
-/// server when DHCP completes or renews, and the time zone.
+/// server when DHCP completes or renews, and the time zone. Packages can bring
+/// or remove the Vulkan drivers.
 pub fn refresh_settings(config: &LxeConfig) {
     crate::rootfs::resolver::refresh(&config.rootfs);
     crate::rootfs::timezone::refresh(&config.rootfs);
+    crate::rootfs::graphics::refresh(&config.rootfs);
 }
 
 pub fn prepare_rootfs(config: &LxeConfig) {

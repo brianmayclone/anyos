@@ -1,0 +1,14 @@
+--- a/src/virtio/vulkan/vn_physical_device.c
++++ b/src/virtio/vulkan/vn_physical_device.c
+@@ -427,6 +427,11 @@
+       device_name_len = VK_MAX_PHYSICAL_DEVICE_NAME_SIZE - 1;
+    }
+    memcpy(props->deviceName, device_name, device_name_len + 1);
++   /* Of equal devices, the Vulkan loader puts the one first whose device
++    * and vendor give the smaller number with XOR. The same driver inside
++    * the program has device 0 and would tie. */
++   if (props->vendorID == VK_VENDOR_ID_MESA && !props->deviceID)
++      props->deviceID = 1;
+ 
+    /* store renderer VkDriverId for implementation specific workarounds */
+    physical_dev->renderer_driver_id = props->driverID;

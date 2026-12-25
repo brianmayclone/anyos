@@ -30,14 +30,29 @@ directories and remove runtime sockets on exit.
 
 ## What runs where
 
-The [Mesa package](https://packages.debian.org/bookworm/amd64/mesa-vulkan-drivers/filelist)
-includes the Lavapipe software driver. A device named `llvmpipe` with
-`deviceType = PHYSICAL_DEVICE_TYPE_CPU` executes shaders on the CPU.
-Its results cannot measure GPU performance. The same software path is
-available when running anyOS directly on a PC. It does not depend on
-host Vulkan libraries or a hypervisor.
+Programs see two devices as soon as Debian's
+[Mesa package](https://packages.debian.org/bookworm/amd64/mesa-vulkan-drivers/filelist)
+is installed.
 
-On the standard VGA anyOS test VM, the loader reported version
+| Device | Who computes |
+|---|---|
+| `Virtio-GPU Venus (...)` | The [graphics interface of anyOS](../graphics-api.md): a virtual card, or the graphics service on the processor. The name in brackets says which. |
+| `llvmpipe (...)` | Debian's Lavapipe, on the processor in the program itself |
+
+The device of anyOS comes first, so programs that take the first one use it.
+Nothing has to be set. At each program start LXE
+[puts the library in place](../../libs/liblxecore/src/rootfs/graphics.rs) if it
+is missing or older than the one of the system. Its files are
+`/usr/local/lib/anyos/libvulkan_anyos.so` and
+`/usr/local/share/vulkan/icd.d/anyos.x86_64.json`, where no Debian package
+writes. A program with `VK_DRIVER_FILES` keeps its own choice.
+
+A device with `deviceType = PHYSICAL_DEVICE_TYPE_CPU` executes shaders on the
+processor. Its results cannot measure GPU performance. Both work when anyOS
+runs directly on a PC. They do not depend on host Vulkan libraries or a
+hypervisor.
+
+Before the library was part of the system, the loader on the standard VGA test VM reported version
 `1.3.239` and a single CPU device with API version `1.3.230` and Mesa
 `22.3.6` (LLVM `15.0.6`). The compute test read back all 4,096 expected
 values. The cube test saw changing frames on the desktop and a clean
@@ -56,11 +71,9 @@ Mesa uses to track swapchain damage.
 
 ## Hardware Vulkan in an LXE test VM
 
-The [LXE Venus provider](../../scripts/lxe-mesa/README.md) connects
-Mesa to the anyOS graphics driver. The standard Debian packages by
-themselves only exposed llvmpipe in the test VM. Build and install the
-provider in a private guest as described in its guide. Use a host with
-a working Vulkan driver and a Venus-capable QEMU and virglrenderer.
+The [Vulkan library of anyOS](../../scripts/lxe-mesa/README.md) also reaches a
+virtual card. Use a host with a working Vulkan driver and a Venus-capable QEMU
+and virglrenderer.
 
 The test used the [compatibility VM](../compat-vms.md) with KVM, four
 virtual CPUs and 6 GiB of shared RAM. Select the host render node for
@@ -85,8 +98,7 @@ on a filesystem with room for the guest RAM.
 
 The headless display requires a separate viewing channel, as used by
 the VM preview. Check the kernel log for the Venus protocol capset and
-instance version. Then run `vulkaninfo --summary` with the provider
-selected and check the application's device log independently. In the
+instance version. Then run `vulkaninfo --summary` and check the application's device log independently. In the
 hardware run with Mesa 25.0.7, UE selected an NVIDIA GeForce RTX 5090
 as device 0. Device indices can change between configurations.
 
@@ -113,12 +125,11 @@ the AirSim API.
 lxe gui --user /home/lxe-0/ue/Blocks/Binaries/Linux/Blocks Blocks -windowed -ResX=800 -ResY=600 -stdout -NoSplash
 ```
 
-For the hardware test, use the [provider installation](../../scripts/lxe-mesa/README.md)
-and select its manifest only for this process. Disable audio to isolate
-the rendering path.
+For the hardware test, start a VM [with a virtual card](#hardware-vulkan-in-an-lxe-test-vm).
+Disable audio to isolate the rendering path.
 
 ```sh
-lxe gui --user /usr/bin/env VK_DRIVER_FILES=/opt/venus/lxe.json VK_ICD_FILENAMES=/opt/venus/lxe.json /home/lxe-0/ue/Blocks/Binaries/Linux/Blocks Blocks -windowed -ResX=800 -ResY=600 -stdout -NoSplash -nosound
+lxe gui --user /home/lxe-0/ue/Blocks/Binaries/Linux/Blocks Blocks -windowed -ResX=800 -ResY=600 -stdout -NoSplash -nosound
 ```
 
 In the output, check `LogVulkanRHI` for the device number, driver name

@@ -91,8 +91,9 @@ Linux installation. [One script](../scripts/build_graphics_service.py) builds it
 it out, with a message, if clang, lld, git, ninja or Rust's target
 `x86_64-unknown-linux-musl` is missing.
 
-Linux programs in LXE keep the driver of their distribution, which computes in
-the program itself, until a card offers more.
+Linux programs in LXE find it [without any setting](lxe/vulkan.md#what-runs-where).
+The driver of their distribution, which computes in the program itself, stays
+behind it as a replacement.
 
 ## Kernel calls
 
@@ -233,8 +234,9 @@ has gone to sleep, the next jobs often stay at 100 to 200 us instead of 30 to
 40 us, because each side then waits for the other to wake. Two attempts did not
 show a gain and were left out: looking for 200 us instead of 50 us before
 sleeping, and reading the state of the fence in shared memory before asking the
-renderer. Real cards are not measured yet. No layer that can bring its own
-driver for the processor uses the service by default.
+renderer. Real cards are not measured yet. Linux programs use the service by
+default, the other layers that can bring their own driver for the processor do
+not.
 
 ### Programs with windows
 

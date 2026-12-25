@@ -42,3 +42,28 @@ add_custom_command(
   VERBATIM
   COMMENT "Building the graphics service")
 list(APPEND DLL_BINS "${_graphics_program}")
+
+# Linux programs reach it through this Vulkan library, see docs/lxe/vulkan.md.
+foreach(_tool pkg-config dpkg-deb patch)
+  find_program(GRAPHICS_TOOL_${_tool} ${_tool})
+  if(NOT GRAPHICS_TOOL_${_tool})
+    message(STATUS "Linux programs will not use the graphics service, missing: ${_tool}")
+    return()
+  endif()
+endforeach()
+set(_lxe_vulkan_out "${CMAKE_BINARY_DIR}/lxe-vulkan")
+set(_lxe_vulkan "${SYSROOT_DIR}/System/share/lxe/vulkan/libvulkan_anyos.so")
+file(GLOB _lxe_vulkan_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/lxe-mesa/*")
+add_custom_command(
+  OUTPUT "${_lxe_vulkan}"
+  COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${GRAPHICS_TOOL_clang}" "PYTHONDONTWRITEBYTECODE=1"
+          "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_lxe_vulkan.py" "${_lxe_vulkan_out}" --jobs ${ANYOS_HEAVY_JOBS}
+  COMMAND ${CMAKE_COMMAND} -E copy "${_lxe_vulkan_out}/anyos.x86_64.json" "${SYSROOT_DIR}/System/share/lxe/vulkan/anyos.x86_64.json"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory "${_lxe_vulkan_out}/licenses" "${SYSROOT_DIR}/System/share/licenses/lxe-vulkan"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_lxe_vulkan_out}/libvulkan_anyos.so" "${_lxe_vulkan}"
+  COMMAND ${CMAKE_COMMAND} -E touch "${_lxe_vulkan}"
+  DEPENDS ${_lxe_vulkan_files} "${CMAKE_SOURCE_DIR}/scripts/build_lxe_vulkan.py" "${CMAKE_SOURCE_DIR}/scripts/build_axe_lavapipe.py"
+  JOB_POOL heavy
+  VERBATIM
+  COMMENT "Building the Vulkan library of Linux programs")
+list(APPEND DLL_BINS "${_lxe_vulkan}")

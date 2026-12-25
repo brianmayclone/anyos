@@ -1,49 +1,42 @@
-# Optional LXE Vulkan driver for Venus
+# Vulkan library of Linux programs
 
-This Linux x86-64 ICD uses the anyOS Venus syscall introduced in
-c07569891. It requires a display-capable LXE process and the
-[Venus VM configuration](../../docs/lxe/vulkan.md#hardware-vulkan-in-an-lxe-test-vm).
-The host runs Vulkan commands. Mesa sends the resulting images to LXEGUI
-over X11 using a CPU copy. This does not enable physical notebook GPUs
-when booting anyOS directly.
+Linux programs reach the [graphics interface of anyOS](../../docs/graphics-api.md)
+through Mesa's Venus library. It uses the anyOS syscall and needs a
+display-capable LXE process. The virtual card or the graphics service computes.
+Mesa sends the finished pictures to LXEGUI over X11 with a copy.
 
-## Build and stage
+The build of anyOS makes the library and puts it into the image together with
+the graphics service. How programs find it is described in
+[Vulkan on LXE](../../docs/lxe/vulkan.md#what-runs-where).
 
-Build in a Linux environment compatible with the guest glibc. The test
-used Debian bookworm headers and libraries. Install a recent Meson,
-Ninja, GCC and G++, pkg-config, Python Mako, PyYAML, packaging, bison,
-flex, curl, patch, xz-utils and the development packages for Vulkan,
-libdrm, zlib, zstd, X11-XCB, xshmfence and XCB (DRI3, Present, RandR,
-Sync, XFixes, SHM and Keysyms).
+## Build
 
 ```sh
-scripts/lxe-mesa/build-venus.sh build/lxe-venus
+scripts/build_lxe_vulkan.py build/lxe-vulkan
 ```
 
-The script verifies the Mesa 25.0.7 archive and builds from a fresh
-temporary tree. Copy both lxe.json and libvulkan_lxe.so from the output
-directory to /opt/venus inside the Linux rootfs of a private overlay.
-Keep both files together and install the matching runtime dependencies.
-The test needed libxcb-keysyms1 in addition to the desktop runtime.
-Run these commands from the anyOS terminal after setting up LXE.
+[The script](../build_lxe_vulkan.py) needs clang, ninja, pkg-config, dpkg-deb,
+patch and curl. It builds Mesa 25.0.7 with these changes:
 
-```sh
-lxe vulkan --setup
-lxe apt install -y libxcb-keysyms1
-lxe run --user /usr/bin/env VK_DRIVER_FILES=/opt/venus/lxe.json VK_ICD_FILENAMES=/opt/venus/lxe.json /usr/bin/vulkaninfo --summary
-lxe gui --user /usr/bin/env VK_DRIVER_FILES=/opt/venus/lxe.json VK_ICD_FILENAMES=/opt/venus/lxe.json /usr/bin/vkcube
-```
+| File | Purpose |
+|---|---|
+| `venus.patch`, `vn_renderer_lxe.c` | Talk to the anyOS kernel instead of a DRM device |
+| `wake.patch` | Wake the other side directly instead of polling |
+| `lost.patch` | Report a lost device when the renderer ends |
+| `device.patch` | Come before the driver of the distribution |
 
-Set the variables only for the process under test. Check both the driver
-name and the physical device selected by the application. Venus can
-enumerate host software devices alongside physical GPUs.
+It builds against the Debian 12 packages in `packages.json`. Each one is
+checked against its SHA-256. They come from Debian's archive of old packages,
+so they stay available after updates. The library needs only packages that
+Debian's own Vulkan drivers need too. xcb-util-keysyms is linked in, because
+those drivers do not bring it.
 
 ## Limits
 
-Only coherent host-visible mappings up to 256 MiB are supported.
-Command buffers use mappings of at most 4 MiB. The
+Only coherent host-visible mappings up to 256 MiB are supported. Command
+buffers use mappings of at most 4 MiB. The
 [graphics service](../../docs/graphics-api.md#kernel-calls) and virtual cards
-take memory back while the program runs.
-External memory handles, direct scanout and renderer sync objects are
-unavailable. The render server reported live objects on exit in the
-AirSim test. This is an experimental provider, disabled by default.
+take memory back while the program runs. External memory handles, direct scanout
+and renderer sync objects are unavailable. The render server reported live
+objects on exit in the AirSim test. Programs of 32 bits have no such library
+yet and use the driver of their distribution.

@@ -1,5 +1,6 @@
 pub(crate) mod certificates;
 pub(crate) mod containers;
+pub(crate) mod graphics;
 mod machine_id;
 pub(crate) mod resolver;
 pub(crate) mod timezone;
