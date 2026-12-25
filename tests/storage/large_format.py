@@ -40,6 +40,7 @@ def exercise(args, folder):
         guest.check("fdisk mount sda1 --apply", b"VOLUME OK", "remount")
         guest.enter("cat /Volumes/sda1/probe")
         guest.wait(rb"storagecheck\r?\n", 30)
+        time.sleep(1)  # until the shell reads keys again
         guest.check("fdisk unmount sda1 --apply", b"VOLUME OK", "final-unmount")
     command(args.output / "sfdisk-verify.log", "sfdisk", "--verify", disk)
     table = json.loads(subprocess.check_output(["sfdisk", "--json", disk]))["partitiontable"]

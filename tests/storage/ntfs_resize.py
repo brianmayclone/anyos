@@ -102,6 +102,7 @@ class Setup:
         while time.monotonic() < end:
             if self.vm.poll() is not None:
                 raise RuntimeError(f"Guest terminated: {self.serial}")
+            self.wake()
             data = self.serial.read_bytes()
             if b"KERNEL PANIC" in data or b"Thread Crash Report" in data:
                 raise AssertionError(f"Guest crashed: {self.serial}")
@@ -111,6 +112,15 @@ class Setup:
                 return match
             time.sleep(.1)
         raise TimeoutError(f"{pattern!r}: {self.serial}")
+
+    def wake(self):
+        """See wake() in tests/compat/installer_boot.py."""
+        if hasattr(self, "monitor"):
+            self.monitor.sendall(b"info name\n")
+            try:
+                self.monitor.recv(65536)
+            except TimeoutError:
+                pass
 
     def key(self, key):
         self.monitor.sendall(f"sendkey {key}\n".encode())
@@ -137,9 +147,11 @@ class Setup:
                "-monitor", f"unix:{folder / 'mon'},server=on,wait=off",
                "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={args.firmware}/OVMF_CODE_4M.fd",
                "-drive", "if=pflash,format=raw,unit=1,file=vars.fd",
-               "-drive", f"if=none,id=target,format=raw,cache=none,file={self.disk}",
+               "-drive", f"if=none,id=target,format=raw,cache=unsafe,file={self.disk}",
                "-device", "nvme,drive=target,serial=ntfs-resize,mdts=1",
-               "-cdrom", str(args.iso), "-boot", "d"]
+               # QEMU's IDE drive often stops while the firmware loads the kernel (#2306).
+               "-drive", f"if=none,id=cd,media=cdrom,readonly=on,file={args.iso}",
+               "-device", "ahci,id=sata", "-device", "ide-cd,drive=cd,bus=sata.0,bootindex=1"]
         with (args.output / "qemu.log").open("wb") as log:
             self.vm = subprocess.Popen(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -192,6 +204,7 @@ def exercise(args, folder):
         assert digest(disk) == original_hash
         guest.enter("fdisk -l")
         row = guest.wait(rb"sda1\s+2048\s+196608[^\r\n]*NTFS[^\r\n]*#(\d+)")
+        time.sleep(1)  # until the shell reads keys again
         identity = f"{int(row[1])}-0-0-{START}-{ORIGINAL}"
         guest.check(f"fdisk resize sda1 48m --expect {identity}",
                     b"VOLUME PLAN Resize sda1", "preview")

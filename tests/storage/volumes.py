@@ -66,10 +66,10 @@ def exercise(args, folder):
             guest.wait(rb"580x64|spawn: '/System/Runner.app'")
             time.sleep(.7)
             guest.enter("disk utility")
-            out = guest.wait(rb"first_present tid=\d+ win=\d+ size=(?:380x290|808x548)")
-            if b"380x290" in out:
+            out = guest.wait(rb"\[permdialog\] entering event loop|first_present tid=\d+ win=\d+ size=808x548")
+            if b"permdialog" in out:
                 time.sleep(.8)
-                mouse.drag(581, 526)
+                guest.key("ret")
                 guest.wait(rb"first_present tid=\d+ win=\d+ size=808x548")
             guest.screenshot("manager")
             mouse.drag(679, 571)
