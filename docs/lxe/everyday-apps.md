@@ -102,6 +102,23 @@ installed LibreOffice Calc through App Store, then saved, reopened and
 recalculated a sheet. Not covered: 3D acceleration, sound and
 applications outside this list.
 
+## Start check with more applications
+
+On 23 and 24 December 2026 [`linux_apps.py`](../../tests/compat/linux_apps.py)
+installed and opened 83 more Debian applications in KVM guests without 3D.
+The test installs the package through LXE APT, waits for a window, looks for
+crashes and closes the program. It does not open documents, play media or
+connect to servers. The [compatibility page](../app-compatibility.md#linux-apps)
+therefore leaves **Usable** open for nearly all of them.
+
+- Celluloid is the only one of these that does not run. It crashes because mpv
+  draws into its window over a connection of its own.
+- 15 programs opened, but had not ended when the time limit after the close
+  command was over: calibre, Chromium, Clementine, Code::Blocks, GnuCash,
+  Hydrogen, LibreOffice Draw, LibreOffice Impress, LMMS, MuseScore, Remmina,
+  TeXstudio, Tux Paint, VLC and wxMaxima. Some may ask a question first. The
+  cause is not known.
+
 ## Editors and archives
 
 Install the three packages together. APT reported 117 new packages including
