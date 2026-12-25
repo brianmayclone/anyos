@@ -1775,7 +1775,6 @@ fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> Strin
                 | "height"
                 | "viewBox"
                 | "viewbox"
-                | "xmlns"
                 | "version"
                 | "fill"
                 | "stroke"
@@ -1791,9 +1790,8 @@ fn reconstruct_inline_svg(attrs: &[libwebview::dom::Attr], inner: &str) -> Strin
             svg.push('"');
         }
     }
-    if !attrs.iter().any(|a| a.name == "xmlns") {
-        svg.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-    }
+    // Whatever the page wrote there, an element of the document has its namespace.
+    svg.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
     svg.push('>');
     svg.push_str(inner);
     svg.push_str("</svg>");

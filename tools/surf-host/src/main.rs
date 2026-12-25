@@ -4500,24 +4500,22 @@ fn frame_svg_markup(dom: &Dom, id: usize, color: Option<u32>) -> Option<String> 
 fn reconstruct_inline_svg(attrs: &[(String,String)], inner: &str) -> String {
     // Reconstruct full SVG markup from the stored inner content and attributes.
     let mut svg_markup = String::from("<svg");
-    for (name, value) in attrs {
+    for (name, value) in attrs.iter().filter(|(name, _)| name != "xmlns") {
         svg_markup.push(' ');
         svg_markup.push_str(libwebview::inline_svg::attribute_name(name));
         svg_markup.push_str("=\"");
-        // Escape attribute value quotes.
         for ch in value.chars() {
-            if ch == '"' {
-                svg_markup.push_str("&quot;");
-            } else {
-                svg_markup.push(ch);
+            match ch {
+                '"' => svg_markup.push_str("&quot;"),
+                '&' => svg_markup.push_str("&amp;"),
+                '<' => svg_markup.push_str("&lt;"),
+                ch => svg_markup.push(ch),
             }
         }
         svg_markup.push('"');
     }
-    // Ensure SVG namespace is present so resvg parses it correctly.
-    if !attrs.iter().any(|(n, _)| n == "xmlns") {
-        svg_markup.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-    }
+    // Whatever the page wrote there, an element of the document has its namespace.
+    svg_markup.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
     svg_markup.push('>');
     svg_markup.push_str(inner);
     svg_markup.push_str("</svg>");

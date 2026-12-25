@@ -152,7 +152,7 @@ fn write_xml(dom: &crate::dom::Dom, id: usize, out: &mut String, depth: usize, n
             };
             out.push('<');
             out.push_str(name);
-            for attr in attrs.iter().filter(|attr| !attr.name.starts_with('\0')) {
+            for attr in attrs.iter().filter(|attr| !attr.name.starts_with('\0') && attr.name != "xmlns") {
                 out.push(' ');
                 out.push_str(attribute_name(&attr.name));
                 out.push_str("=\"");
@@ -1150,6 +1150,15 @@ mod tests {
             apply_svg_inherited_color(input.into(), Some(0xff0080cc)),
             input.replace("currentColor", "#0080cc")
         );
+    }
+
+    #[test]
+    fn a_page_cannot_move_a_drawing_to_another_namespace() {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(r#"<svg><g xmlns="x" fill="red"><path d="M0 0"/></g></svg>"#);
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg)).unwrap();
+        assert_eq!(inner_markup(dom, id).unwrap(), r#"<g fill="red"><path d="M0 0"/></g>"#);
     }
 
     #[test]
