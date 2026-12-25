@@ -46,6 +46,18 @@ impl<'a> Query<'a> {
         }
     }
 
+    /// All committed nodes that can match, or None if any may.
+    fn candidates(&self, dom: &Dom) -> Option<Vec<usize>> {
+        match self {
+            Self::Id(id) => Some(dom.nodes_with_id(id)),
+            Self::Name(name) => Some(dom.nodes_with_name(name)),
+            Self::Classes(classes) => Some(classes.split_ascii_whitespace().next()
+                .map_or(Vec::new(), |class| dom.nodes_with_class(class))),
+            Self::Css(css) => css.candidates(dom),
+            Self::Tag(_) => None,
+        }
+    }
+
     fn matches_value(&self, value: &str) -> bool {
         match self {
             Self::Id(id) => !id.is_empty() && *id == value,
@@ -229,12 +241,26 @@ impl<'a> Query<'a> {
         let pending = &scratch.pending;
         let (parents, cleared) = (&pending.parents, &pending.cleared);
         let attr = self.attribute();
-        if roots.is_none() && pending.is_empty() {
-            for node in selector::document_order(dom) {
-                if self.matches(dom, node, scratch) && !emit(node as i64) {
-                    break;
+        if roots.is_none() && pending.is_in_place() {
+            let matches = |&node: &usize| match attr {
+                Some(name) => dom.tag(node).is_some()
+                    && pending.attr(dom, node, name).is_some_and(|value| self.matches_value(value)),
+                None => self.matches(dom, node, scratch),
+            };
+            let branches = self.candidates(dom)
+                .map(|nodes| selector::Branches::new(dom, 0, nodes.into_iter().chain(pending.changed())));
+            let found = selector::tree_order_along(dom, 0, false, branches).filter(matches);
+            #[cfg(test)]
+            let mut everywhere = selector::document_order(dom).filter(matches);
+            for node in found {
+                #[cfg(test)]
+                assert_eq!(everywhere.next(), Some(node));
+                if !emit(node as i64) {
+                    return;
                 }
             }
+            #[cfg(test)]
+            assert_eq!(everywhere.next(), None);
             return;
         }
         let mut stack = roots.unwrap_or_else(|| alloc::vec![(0, None)]);

@@ -37,8 +37,8 @@ pub struct Dom {
     ids: core::cell::RefCell<Ids>,
 }
 
-/// Nodes by the hash of their ID and their name, sorted. An entry may be out
-/// of date, but each node with an ID or a name has one.
+/// Nodes by the hash of their ID, their name and each of their classes, sorted.
+/// An entry may be out of date, but nothing that a node is called is missing.
 #[derive(Default)]
 struct Ids {
     /// Nodes behind these have not been looked at.
@@ -49,6 +49,23 @@ struct Ids {
 impl Ids {
     fn hash(id: &str) -> u32 {
         id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
+    /// The words of an attribute that nodes are looked up by.
+    fn words<'a>(name: &str, value: &'a str) -> impl Iterator<Item = &'a str> {
+        let class = name.eq_ignore_ascii_case("class");
+        let whole = !class && (name.eq_ignore_ascii_case("id") || name.eq_ignore_ascii_case("name"));
+        whole.then_some(value).into_iter()
+            .chain(class.then(|| value.split_ascii_whitespace()).into_iter().flatten())
+    }
+
+    /// Nodes that nobody has asked for yet follow later, all at once.
+    fn note(&mut self, name: &str, value: &str, node: NodeId) {
+        if node < self.known {
+            for word in Self::words(name, value) {
+                self.insert(word, node);
+            }
+        }
     }
 
     fn insert(&mut self, id: &str, node: NodeId) {
@@ -679,18 +696,30 @@ impl Dom {
         self.nodes_called(name, |node| self.attr(node, "id") == Some(name) || self.attr(node, "name") == Some(name))
     }
 
+    /// The same for elements with this class.
+    pub(crate) fn nodes_with_class(&self, class: &str) -> Vec<NodeId> {
+        self.nodes_called(class, |node| {
+            self.attr(node, "class").is_some_and(|classes| classes.split_ascii_whitespace().any(|own| own == class))
+        })
+    }
+
     fn nodes_called(&self, id: &str, test: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
         let mut ids = self.ids.borrow_mut();
         let count = self.nodes.len();
-        if ids.known > count {
+        // Scripts may invent new classes all the time.
+        if ids.known > count || ids.entries.len() > 8 * count + 4096 {
             *ids = Ids::default();
         }
         let new = (ids.known..count).flat_map(|node| {
-            ["id", "name"].into_iter().filter_map(move |attribute| Some((self.attr(node, attribute)?, node)))
+            ["id", "name", "class"].into_iter()
+                .filter_map(move |attribute| Some((attribute, self.attr(node, attribute)?)))
+                .flat_map(|(attribute, value)| Ids::words(attribute, value))
+                .map(move |word| (word, node))
         });
-        if ids.known == 0 {
-            ids.entries = new.map(|(id, node)| (Ids::hash(id), node as u32)).collect();
-            ids.entries.sort_unstable();
+        if count - ids.known > 16 {
+            ids.entries.extend(new.map(|(id, node)| (Ids::hash(id), node as u32)));
+            // Keeps the part that is in order already.
+            ids.entries.sort();
             ids.entries.dedup();
         } else {
             for (id, node) in new {
@@ -710,8 +739,10 @@ impl Dom {
     /// Replace what a node is.
     pub(crate) fn set_node_type(&mut self, id: NodeId, node_type: NodeType) {
         self.nodes[id].node_type = node_type;
-        for name in ["id", "name"].into_iter().filter_map(|attribute| self.attr(id, attribute)) {
-            self.ids.borrow_mut().insert(name, id);
+        for attribute in ["id", "name", "class"] {
+            if let Some(value) = self.attr(id, attribute) {
+                self.ids.borrow_mut().note(attribute, value, id);
+            }
         }
     }
 
@@ -987,9 +1018,7 @@ impl Dom {
             return;
         }
         if let NodeType::Element { attrs, .. } = &mut self.nodes[id].node_type {
-            if name.eq_ignore_ascii_case("id") || name.eq_ignore_ascii_case("name") {
-                self.ids.get_mut().insert(value, id);
-            }
+            self.ids.get_mut().note(name, value, id);
             if name == POPOVER && !self.modal_dialogs.contains(&id) {
                 self.modal_dialogs.push(id);
             }

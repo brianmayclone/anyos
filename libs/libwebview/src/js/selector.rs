@@ -47,10 +47,48 @@ pub(super) fn document_order(dom: &Dom) -> impl Iterator<Item = usize> + '_ {
     tree_order(dom, 0, false)
 }
 
+/// The nodes between the root and the candidates. A walk that keeps to them
+/// finds the candidates in tree order without looking at the other elements.
+pub(super) struct Branches(Vec<u64>);
+
+impl Branches {
+    pub(super) fn new(dom: &Dom, root: usize, candidates: impl IntoIterator<Item = usize>) -> Self {
+        let mut marks = alloc::vec![0u64; dom.nodes.len() / 64 + 1];
+        // Whether this is the first time.
+        let mut mark = |id: usize| {
+            let (group, bit) = (&mut marks[id / 64], 1 << (id % 64));
+            let new = *group & bit == 0;
+            *group |= bit;
+            new
+        };
+        mark(root);
+        for id in candidates {
+            let mut at = Some(id);
+            while let Some(id) = at.filter(|&id| mark(id)) {
+                at = dom.get(id).parent;
+            }
+        }
+        Self(marks)
+    }
+
+    fn contains(&self, id: usize) -> bool {
+        self.0[id / 64] >> (id % 64) & 1 != 0
+    }
+}
+
 pub(super) fn tree_order(
     dom: &Dom,
     root: usize,
     include_shadow: bool,
+) -> impl Iterator<Item = usize> + '_ {
+    tree_order_along(dom, root, include_shadow, None)
+}
+
+pub(super) fn tree_order_along(
+    dom: &Dom,
+    root: usize,
+    include_shadow: bool,
+    branches: Option<Branches>,
 ) -> impl Iterator<Item = usize> + '_ {
     // Keep only iterators along the active branch. A querySelector hit near
     // the front of a long list must not touch the rest of the siblings.
@@ -65,6 +103,9 @@ pub(super) fn tree_order(
             stack.pop();
             continue;
         };
+        if branches.as_ref().is_some_and(|branches| !branches.contains(id)) {
+            continue;
+        }
         if id != root
             && !include_shadow
             && dom.is_shadow_root(id)
@@ -144,8 +185,9 @@ impl Pending {
         self.attributes.keys().copied()
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.attributes.is_empty() && self.parents.is_empty() && self.cleared.is_empty()
+    /// All committed nodes are still where they were.
+    pub(super) fn is_in_place(&self) -> bool {
+        !self.moved && self.parents.is_empty() && self.cleared.is_empty()
     }
 
     // Edits apply in script order. Only changed, committed nodes need an
@@ -795,6 +837,24 @@ impl<'a> Selector<'a> {
         !self.0.is_empty()
     }
 
+    /// All committed nodes that can match, if each group ends with an ID or
+    /// a class. Changes that wait for a commit are not among them.
+    pub(super) fn candidates(&self, dom: &Dom) -> Option<Vec<usize>> {
+        let mut found = Vec::new();
+        for group in &self.0 {
+            let own = &group.last()?.compound;
+            let id = own.iter().find_map(|part| match part {
+                CompoundPart::Id(id) => Some(dom.nodes_with_id(id)),
+                _ => None,
+            });
+            found.extend(id.or_else(|| own.iter().find_map(|part| match part {
+                CompoundPart::Class(class) => Some(dom.nodes_with_class(class)),
+                _ => None,
+            }))?);
+        }
+        Some(found)
+    }
+
     fn compile(selector: &'a str, depth: u8, relative: bool) -> Option<Self> {
         let mut groups = Vec::new();
         for group in split_groups(selector) {
@@ -840,7 +900,13 @@ pub(super) fn query_nodes(
     }
     let limit = if all { usize::MAX } else { 1 };
     let query = Query { scope: root.unwrap_or(0) as i64, ..Query::default() };
-    tree_order(dom, root.unwrap_or(0), false)
+    let start = root.unwrap_or(0);
+    let candidates = match &selector {
+        Some(selector) => selector.candidates(dom),
+        None => Some(dom.nodes_with_id(sel)),
+    };
+    let branches = candidates.filter(|_| start < dom.nodes.len()).map(|nodes| Branches::new(dom, start, nodes));
+    tree_order_along(dom, start, false, branches)
         .skip(usize::from(root.is_some()))
         .filter(|&id| match &selector {
             Some(selector) => selector.matches(dom, id, &query),
@@ -1469,5 +1535,46 @@ mod tests {
         assert!(matches_selector(&dom, grandchild, "div span.leaf"));
         assert!(matches_selector(&dom, sibling, "section + p.after"));
         assert!(matches_selector(&dom, sibling, "section ~ p.after"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_index_finds_what_a_walk_finds() {
+    let mut seed = 7u32;
+    let mut random = move |below: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) as usize % below
+    };
+    let names = ["a", "b", "c", "a b", "c  a", "b\tc", ""];
+    let selectors = [".a", "#b", ".a.b", ".a .b", ".c > .a, #a", "div.c", ".a:not(.b)", ".b, span", ":is(.a, .b)", "#c.a"];
+    let mut dom = Dom::new();
+    for _ in 0..4 {
+        dom.add_node(NodeType::Element { tag: Tag::Div, attrs: Vec::new() }, None);
+    }
+    for round in 0..3000 {
+        let node = random(dom.nodes.len());
+        match random(5) {
+            0 => {
+                let tag = [Tag::Div, Tag::Span, Tag::Template][random(3)];
+                let attrs = alloc::vec![crate::dom::Attr { name: "class".into(), value: names[random(7)].into() }];
+                dom.add_node(NodeType::Element { tag, attrs }, Some(node));
+            }
+            1 => dom.set_attr(node, "class", names[random(7)]),
+            2 => dom.set_attr(node, "id", names[random(3)]),
+            3 => dom.remove_attr(node, ["id", "class"][random(2)]),
+            _ => {}
+        }
+        if round % 3 != 0 {
+            continue;
+        }
+        let text = selectors[random(selectors.len())];
+        let root = (random(2) == 0).then(|| random(dom.nodes.len()));
+        let (selector, query) = (Selector::new(text), Query { scope: root.unwrap_or(0) as i64, ..Query::default() });
+        let expected: Vec<usize> = tree_order(&dom, root.unwrap_or(0), false)
+            .skip(usize::from(root.is_some()))
+            .filter(|&id| selector.matches(&dom, id, &query)).collect();
+        assert_eq!(query_nodes(&dom, root, text, true, false), expected, "{text} below {root:?}");
+        assert_eq!(query_nodes(&dom, root, text, false, false), expected[..expected.len().min(1)]);
     }
 }
