@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**435 app and platform combinations** · 178 Linux · 36 Windows · 210 Android · 11 macOS
+**457 app and platform combinations** · 200 Linux · 36 Windows · 210 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -198,16 +198,38 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Android Emulator 37.3.10](lxe/android-studio.md#build-and-run) | Linux · LXE | ✓ | ✓ | Installed by Android Studio. Android 17 started on an AMD processor, and an app was installed and opened. The start is slow, one start ended with an [unexplained kernel panic of the device](https://github.com/brianmayclone/anyos/issues/1968). Intel processors are untested. |
 | [Android Studio Rabbit 3 2026.2.3 Patch 1](lxe/android-studio.md) | Linux · LXE | ? | ✓ | Set up the SDK, created a project, built an APK and ran the app on a virtual device. **Run** needed 16 GiB of memory and failed with 10 GiB. |
 | [Cargo](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Built and ran a Rust project offline. |
+| [clangd 14.0.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions, definitions and mistakes for C and C++ in anyOS Studio. |
+| [Claude Code for VS Code](anycode-extensions.md) | Linux · LXE | ✓ | ? | Installed in anyOS Studio and opened the sign-in page of its maker. Signing in and working with it are untested. |
+| [CMake (Debian 12)](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Configured and built C and C++ projects of anyOS Studio and ran their tests. |
+| [Code Spell Checker 4.11.2](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Marked words in anyOS Studio, offered corrections and filled its view in the side bar. |
+| [Codex for VS Code 26.51218.51550](anycode-extensions.md) | Linux · LXE | ✓ | ? | Installed in anyOS Studio and opened the sign-in page of its maker. Signing in and working with it are untested. |
+| [curl (Debian 12)](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Loaded pages over HTTPS and HTTP/2. |
 | [DBeaver 26.3.1](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive and showed its setup assistant. No database was opened. |
+| [debugpy 1.6.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Stopped at breakpoints in a Python program, a web request and a test, stepped and showed variables in anyOS Studio. |
 | [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
 | [Eclipse IDE for Java 2026-12](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive and asked for a workspace folder. No project was created. |
+| [GCC 12.2.0](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Compiled C and C++ projects of anyOS Studio, and the programs ran. |
+| [GDB 13.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps, variables and call stacks in anyOS Studio, for programs, drivers and the kernel in a test machine. |
 | [Geekbench 7](lxe/cli.md#geekbench-7) | Linux · LXE | ? | ✓ | CPU workloads ran. GPU availability depends on the driver. Online scores require uploading system details. |
+| [Git Graph 1.30.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened its page with the history of a project in anyOS Studio. |
 | [GitHub CLI](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Opened local help. Authenticated operations remain untested. |
+| [Hex Editor 1.12.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Opened, changed and saved a binary file in anyOS Studio. Undo works. |
 | [IntelliJ IDEA 2026.3.2](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive in about 15 seconds up to the license agreement. The open-source build reached the same page. No project was opened. |
+| [JavaScript Debugger 1.151.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Debugged a Node.js program in anyOS Studio. |
+| [Markdown Preview Enhanced 0.8.44](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | The preview follows the text while typing in anyOS Studio. Formulas are set wrongly and Mermaid diagrams fail. |
+| [.NET SDK 10.0.405](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Installed by anyOS Studio. Created, built and ran a C# program. Its language server showed suggestions and mistakes while typing. Large solutions are untested. |
+| [netcoredbg 3.1.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Breakpoints, steps and variables of a C# program in anyOS Studio. |
 | [Node.js](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Ran JavaScript timers and local file operations. |
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ? | ? | Java runtime smoke test only. |
 | [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
-| [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. |
+| [Prettier 12.4.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Formatted a file in anyOS Studio. |
+| [Pyrefly 1.5.9005](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Checked Python files in anyOS Studio. |
+| [pytest 7.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran tests one by one and together from anyOS Studio, also in the debugger. |
+| [Python 3.11.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran programs, a Flask web service and an MCP server. pip installed packages over HTTPS. The fix for HTTPS came on 25 December 2026. |
+| [Python Debugger 2026.6.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Debugged a program in anyOS Studio that ran in the terminal and took input. |
+| [python-lsp-server 1.7.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions and mistakes for Python in anyOS Studio. |
+| [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
+| [VS Code Pets 1.37.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Showed its animated page in anyOS Studio. |
 | [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. |
 
 ## Windows apps
