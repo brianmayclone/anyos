@@ -337,7 +337,10 @@ An endless land with villages, weather and seasons, drawn through libgl
   spread by themselves
 - Diving: a breath lasts twelve seconds, home-made gear with a bottle four
   minutes, both can be seen, and without air the senses fade
-- Villagers with favours to do, wild animals and night walkers
+- Villagers with trades: every village makes, uses up and lacks different goods,
+  prices follow what is scarce, people tell what the next village needs, friends
+  get better offers and broken houses are not forgotten at once
+- Wild animals and night walkers
 - Helpers that learn: they watch a player build and build the same elsewhere
   with the player's material, bring what the player digs for, get faster by
   practice and avoid places that hurt them

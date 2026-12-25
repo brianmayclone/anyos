@@ -237,12 +237,19 @@ impl Demo {
         let (before, trains) = (Self::sums(s), Self::vehicles(s));
         let flasks = s.sim.labs.vessels.clone();
         let lore = s.sim.life.lore.clone();
+        let markets = s.sim.life.village.markets.clone();
         crate::menu::open_world(s, &summary.id);
         let kept = flasks.iter().all(|(at, v)| s.sim.labs.vessels.get(at).is_some_and(|n| n.burner == v.burner && (n.full() - v.full()).abs() < 0.01 && (n.heat - v.heat).abs() < 0.1));
         anyos_std::println!("[forger/reload] flasks same={} {}", kept && flasks.len() == s.sim.labs.vessels.len(), flasks.len());
         let (old, new) = (lore.helpers.get(&crate::net::server::HOST), s.sim.life.lore.helpers.get(&crate::net::server::HOST));
         let same = lore.tactics == s.sim.life.lore.tactics && old.map(|h| (&h.works, h.skills, &h.taste)) == new.map(|h| (&h.works, h.skills, &h.taste));
         anyos_std::println!("[forger/reload] learnt same={} parts={}", same, new.map_or(0, |h| h.works.now.parts.len()));
+        let now = &s.sim.life.village.markets;
+        let near = |a: &crate::life::market::Market, b: &crate::life::market::Market| {
+            a.trades == b.trades && a.seen == b.seen && (a.grudge - b.grudge).abs() < 0.01 && a.stock.iter().all(|(id, n)| b.stock.get(id).is_some_and(|m| (m - n).abs() < 0.01))
+        };
+        let same = now.now == markets.now && now.all.len() == markets.all.len() && markets.all.iter().all(|(at, m)| now.all.get(at).is_some_and(|n| near(m, n)));
+        anyos_std::println!("[forger/reload] markets same={} {}", same, now.all.len());
         let after = Self::sums(s);
         anyos_std::println!("[forger/reload] trains same={} {}", trains == Self::vehicles(s), trains);
         anyos_std::println!("[forger/reload] same={} {} | {}", before == after, before, after);
@@ -396,11 +403,23 @@ pub fn visitor() {
     anyos_std::process::spawn_here("/Applications/Forger.app/Forger", "Forger --join=127.0.0.1 --aboard --fps-log");
 }
 
+/// The village next to where players begin: around it, or at the first
+/// railway station.
+fn nearest_village(s: &GameState) -> Option<crate::land::Site> {
+    let world = &s.sim.world;
+    let (x0, z0) = world.start;
+    let around = (0..49).filter_map(|i| world.village(x0 + (i % 7 - 3) * 192, z0 + (i / 7 - 3) * 192));
+    let near = around.min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs());
+    near.or_else(|| {
+        let [x, _, z] = world.lines.home()?;
+        (0..5).find_map(|i| world.village(x, z - i * 15))
+    })
+}
+
 /// The well of the nearest village, and a house with a hole in it.
 pub fn village(s: &mut GameState) -> Demo {
     let (x0, z0) = s.sim.world.start;
-    let sites = (0..49).filter_map(|i| s.sim.world.village(x0 + (i % 7 - 3) * 192, z0 + (i / 7 - 3) * 192));
-    let site = sites.min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs());
+    let site = nearest_village(s);
     let [x, h, z] = site.map_or([x0, 70, z0], |p| p.pos);
     s.sim.world.ensure_chunks_around(x, z, 3);
     if let Some(house) = site.and_then(|p| crate::land::houses(&p).next()) {
@@ -421,8 +440,7 @@ pub fn village(s: &mut GameState) -> Demo {
 /// A talk with somebody in the nearest village, with goods to swap.
 pub fn talk(s: &mut GameState) -> Demo {
     village(s);
-    let (x0, z0) = s.sim.world.start;
-    let site = (0..49).filter_map(|i| s.sim.world.village(x0 + (i % 7 - 3) * 192, z0 + (i / 7 - 3) * 192)).min_by_key(|p| (p.pos[0] - x0).abs() + (p.pos[2] - z0).abs());
+    let site = nearest_village(s);
     if let Some([x, h, z]) = site.map(|p| p.pos) {
         s.player.move_to(x as f32 + 3.5, h as f32 + 1.0, z as f32 + 3.5);
     }

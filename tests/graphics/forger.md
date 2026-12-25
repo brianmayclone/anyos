@@ -245,6 +245,13 @@ somebody every five seconds, first the question, then the swap, with the tasks
 of a new game in the corner. `forger_life` covers the day of the people, mending
 and swapping, `forger_net` the same for guests of a server.
 
+`forger_market` checks the rules of `life/market.rs`: stocks settle, what is
+brought gets cheap and dear again, nobody gets rich by swapping in one village,
+friends get more, rumours name a village where the goods are worth more, and
+broken houses make people refuse for a while. In the guest,
+`--showcase --land=2 --seed=42 --talk --tasks --reload-at=28` swaps at a station
+village and compares the markets after loading (`[forger/reload] markets same=true`).
+
 `--showcase --land=1 --seed=42 --craft` builds a raft on the nearest open water,
 sails it in bends for twenty seconds and gets off. `forger_craft` covers rafts
 and carts: floating, steering, climbing a block, mooring and what is refused.

@@ -36,7 +36,7 @@ impl Movers {
             Species::Husk => self.husk(c, now),
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + (n % 5) as u8, Some([WOOL, FUR, HAIR][n as usize % 3]), c.hurt < 0.25, Pose::Walks);
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as u8, Some(apron(n >> 8)), c.hurt < 0.25, Pose::Walks);
             }
             _ => self.helper(c, now),
         }
@@ -136,6 +136,20 @@ impl Movers {
             // The hat has a wide brim that hangs a little.
             self.tube(&on, &[(head(0.0, 0.265, 0.0), 0.29, 0.31), (head(0.0, 0.285, 0.0), 0.27, 0.29), (head(0.0, 0.3, 0.0), 0.135, 0.15), (head(0.0, 0.37, 0.0), 0.125, 0.14), (head(0.0, 0.415, 0.0), 0.07, 0.08)], STRAW, 0.0);
         }
+    }
+}
+
+/// Trades are known by their aprons.
+fn apron(trade: u32) -> u8 {
+    use crate::life::market::Trade::*;
+    match crate::life::market::Trade::from_u8(trade as u8) {
+        Some(Baker | Glazier) => WOOL,
+        Some(Miner | Smith) => DARK,
+        Some(Woodcutter | Herder) => HAIR,
+        Some(Mason) => block::CLAY,
+        Some(Carpenter) => STRAW,
+        Some(Electrician) => TROUSERS,
+        _ => FUR,
     }
 }
 

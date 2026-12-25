@@ -11,7 +11,7 @@ use crate::block;
 use crate::physics::craft::{self, Refusal};
 use crate::physics::train::{Call, Seen, Use};
 use crate::life::farm::Care;
-use crate::life::village::{Favour, Speech, NAMES};
+use crate::life::village::{Speech, NAMES};
 use crate::life::learn::Word;
 use crate::life::{Order, Person, Species};
 use crate::math::*;
@@ -898,6 +898,7 @@ pub fn reel(s: &mut GameState, on: bool) -> bool {
 /// The own helper has something to say.
 fn told(s: &mut GameState, word: Word) {
     let line = match word {
+        Word::Wronged(name) => return say(s, NAMES[name as usize], t("Hey! Leave our house alone!")),
         Word::Watched => String::from(t("I have watched you. I can build that as well.")),
         Word::Nothing => String::from(t("Show me first: build something while I watch.")),
         Word::Lacks(id, count) => tf("I still need {} × {}", &[&alloc::format!("{}", count), &t(block::name(id))]),
@@ -949,21 +950,11 @@ fn rattle(s: &mut GameState) {
 
 /// What somebody of a village says, in the language of this player.
 fn answer(s: &mut GameState, speech: Speech) {
-    let goods = |(id, count): (u8, u16)| alloc::format!("{} × {}", count, t(block::name(id)));
-    let Favour { want, give } = speech.favour;
-    let text = if speech.thanks {
-        tf("Thank you! This is for you: {}.", &[&goods(give)])
-    } else if s.inventory.count(want.0) >= want.1 {
-        tf("I need {}. You have them! I would give you {}. Shall we swap?", &[&goods(want), &goods(give)])
-    } else {
-        tf("Could you bring me {}? I would give you {}.", &[&goods(want), &goods(give)])
-    };
     s.goals.favours = s.goals.favours.saturating_add(speech.thanks as u16);
     if let Some(sound) = &mut s.sound {
         sound.near(if speech.thanks { crate::audio::sounds::PICK_UP } else { crate::audio::sounds::VILLAGER }, 0.9);
     }
-    s.talk.retain(|(line, _)| !line.starts_with(NAMES[speech.name as usize]));
-    say(s, NAMES[speech.name as usize], &text);
+    s.deal = Some((speech, anyos_std::sys::uptime_ms()));
 }
 
 /// Whether the player can use a workbench.

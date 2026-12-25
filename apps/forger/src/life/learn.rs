@@ -33,6 +33,8 @@ pub enum Word {
     Lacks(u8, u16),
     Done,
     Better(skill::Skill, u8),
+    /// Somebody of a village, by the number of the name, saw a house break.
+    Wronged(u8),
 }
 
 /// What one helper knows. It stays when the helper dies and a new one comes.

@@ -34,6 +34,7 @@ pub fn run(options: &str) {
         weather.restore(&mut sim.weather);
     }
     sim.life.village.done = core::mem::take(&mut snapshot.favours);
+    sim.life.village.markets = core::mem::take(&mut snapshot.markets);
     sim.life.lore = core::mem::take(&mut snapshot.lore);
     sim.rails.trains = core::mem::take(&mut snapshot.trains);
     let Some(mut door) = Door::open(&summary.name) else {
@@ -75,6 +76,7 @@ pub fn run(options: &str) {
             snapshot.guests = everybody(&server);
             snapshot.trains = sim.rails.trains.clone();
             snapshot.favours = sim.life.village.done.clone();
+            snapshot.markets = sim.life.village.markets.clone();
             snapshot.lore = sim.life.lore.clone();
             snapshot.weather = Some(save::WeatherSnapshot::of(&sim.weather));
             save::save_world_snapshot(&snapshot);

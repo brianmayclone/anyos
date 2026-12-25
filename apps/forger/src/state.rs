@@ -54,6 +54,8 @@ pub struct GameState {
     pub day_seconds: u32,
     /// Lines of the talk and when they came.
     pub talk: Vec<(String, u32)>,
+    /// What somebody of a village has offered, and when.
+    pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
@@ -162,6 +164,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
         c.farm = old.farm;
     }
     s.sim.life.village.done = snapshot.favours;
+    s.sim.life.village.markets = snapshot.markets;
     s.sim.life.lore = snapshot.lore;
     s.sim.labs.vessels = snapshot.labs;
     s.sim.plants.trees.shoots = snapshot.shoots;
@@ -214,6 +217,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.backpack = false;
     s.lab = None;
     s.orders = false;
+    s.deal = None;
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;
@@ -274,6 +278,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         goals: s.goals,
         favours: s.sim.life.village.done.clone(),
         lore: s.sim.life.lore.clone(),
+        markets: s.sim.life.village.markets.clone(),
         labs: s.sim.labs.vessels.clone(),
         shoots: s.sim.plants.trees.shoots.clone(),
         animals: s.sim.life.creatures.iter().filter(|c| c.farm.kept && !c.is_down()).map(|c| crate::save::Animal { species: c.species, pos: c.pos, health: c.health, farm: c.farm }).collect(),

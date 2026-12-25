@@ -331,10 +331,24 @@ impl Sim {
     /// A player digs. The own helper watches.
     pub fn dig_as(&mut self, person: u32, at: Cell, by: V3) {
         let id = self.world.get_block(at[0], at[1], at[2]);
+        let house = self.house_of(at, id);
         self.dig(at, by);
         if self.world.get_block(at[0], at[1], at[2]) != id {
             self.life.saw(person, at, Act::Dug(id));
+            let name = house.and_then(|site| self.life.wronged(site, at));
+            self.words.extend(name.map(|name| Effect::Word { person, word: Word::Wronged(name) }));
         }
+    }
+
+    /// The village whose house a block belongs to.
+    fn house_of(&self, at: Cell, id: u8) -> Option<Cell> {
+        let [x, y, z] = at;
+        let wall = matches!(id, block::WOOD_PLANKS | block::BRICK | block::GLASS | block::CLAY | block::COBBLESTONE | block::TORCH);
+        if !wall || self.world.modifications.contains_key(&(x, y, z)) {
+            return None;
+        }
+        let site = self.world.village(x, z)?.pos;
+        ((x - site[0]).abs() < 28 && (z - site[2]).abs() < 28 && y > site[1]).then_some(site)
     }
 
     /// A player who looks towards `ahead` puts something down.

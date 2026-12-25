@@ -277,6 +277,7 @@ fn main() {
             search: None,
             day_seconds: 600,
             talk: Vec::new(),
+            deal: None,
             goals: goals::Goals::default(),
             goals_in: 0,
             chat: None,

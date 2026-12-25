@@ -23,6 +23,8 @@ use crate::inventory::{Inventory, HOTBAR_SLOTS};
 
 #[path = "save/lore.rs"]
 mod lore;
+#[path = "save/market.rs"]
+mod market;
 
 #[derive(Clone)]
 pub struct WorldSummary {
@@ -62,6 +64,7 @@ pub struct WorldSnapshot {
     pub animals: Vec<Animal>,
     /// Favours done for people of the villages.
     pub favours: BTreeMap<Address, u16>,
+    pub markets: crate::life::market::Markets,
     /// What helpers and night walkers have learnt.
     pub lore: crate::life::learn::Lore,
     /// Flasks and what is in them.
@@ -292,6 +295,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
     }
     WorldSnapshot {
         favours: BTreeMap::new(),
+        markets: Default::default(),
         goals: crate::goals::Goals::default(),
         summary: WorldSummary {
             id: String::new(),
@@ -458,6 +462,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
 
     Some(WorldSnapshot {
         lore: lore::read(&root["lore"]),
+        markets: market::read(&root["markets"]),
         guests,
         helper,
         labs: root["labs"].as_array().into_iter().flatten().filter_map(flask).take(256).collect(),
@@ -575,6 +580,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     }
 
     root.set("lore", lore::write(&snapshot.lore));
+    root.set("markets", market::write(&snapshot.markets));
     let mut animals = Value::new_array();
     snapshot.animals.iter().for_each(|a| animals.push(set_animal(a)));
     root.set("animals", animals);

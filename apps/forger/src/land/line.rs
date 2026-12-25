@@ -365,6 +365,26 @@ impl Lines {
         Some((name(dice(self.of.seed, k, b, 33)), left))
     }
 
+    /// The villages at the next stops both ways.
+    pub fn neighbours(&self, [x, _, z]: [i32; 3]) -> Vec<[i32; 3]> {
+        let Some(b) = band(z.div_euclid(SQUARE)).filter(|_| self.of.land >= SINCE) else { return Vec::new() };
+        let k = (x - SQUARE / 2).div_euclid(HOP);
+        // Lonely stops are passed.
+        let first = |way: i32| (1..6).find_map(|i| stop(self.of, b, k + i * way).village).map(|v| v.pos);
+        [1, -1].into_iter().filter_map(first).collect()
+    }
+
+    /// Name of the village at a stop.
+    pub fn called(&self, [x, z]: [i32; 2]) -> Option<alloc::string::String> {
+        let b = band(z.div_euclid(SQUARE)).filter(|_| self.of.land >= SINCE)?;
+        Some(name(dice(self.of.seed, (x - SQUARE / 2).div_euclid(HOP), b, 33)))
+    }
+
+    /// What the land around a village is like.
+    pub fn region(&self, [x, _, z]: [i32; 3]) -> Region {
+        wild(self.of.seed, x, z).region
+    }
+
     /// Everything of a line in a chunk.
     pub(super) fn build(&self, x0: i32, z0: i32, ground: &dyn Fn(i32, i32) -> i32, chunk: &mut Chunk) {
         for (lx, lz) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {

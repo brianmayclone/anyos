@@ -9,11 +9,11 @@ use crate::life::learn::lesson::{Lesson, Part, MOST};
 use crate::life::learn::{Apprentice, Lore};
 use crate::net::server::HOST;
 
-fn numbers(v: &Value) -> Vec<f64> {
+pub(super) fn numbers(v: &Value) -> Vec<f64> {
     v.as_array().into_iter().flatten().map(|n| n.as_f64().unwrap_or(0.0)).collect()
 }
 
-fn list(numbers: impl Iterator<Item = f64>) -> Value {
+pub(super) fn list(numbers: impl Iterator<Item = f64>) -> Value {
     let mut out = Value::new_array();
     numbers.for_each(|n| out.push(n.into()));
     out

@@ -17,6 +17,8 @@ mod copy;
 mod collect;
 #[path = "life/prowl.rs"]
 mod prowl;
+#[path = "life/market.rs"]
+pub mod market;
 #[path = "life/village.rs"]
 pub mod village;
 #[path = "life/wild.rs"]

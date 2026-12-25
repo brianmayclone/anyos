@@ -12,6 +12,7 @@ use crate::lab::{Deed, Stuff, Vessel};
 use crate::weather::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::{Call, Seen, MOST};
+use crate::life::market::Trade;
 use crate::life::village::{Favour, Speech, NAMES};
 use crate::life::family::Genes;
 use crate::life::farm::{Farm, Tie, YOUNG};
@@ -21,7 +22,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 15;
+pub const VERSION: u16 = 16;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -607,12 +608,16 @@ impl ToGuest {
                     Word::Lacks(id, count) => (2, id, count),
                     Word::Done => (3, 0, 0),
                     Word::Better(skill, level) => (4, skill as u8, level as u16),
+                    Word::Wronged(name) => (5, name, 0),
                 };
                 Out::new(28).u8(kind).u8(a).u16(b).done()
             }
             Self::Speech(s) => {
                 let Favour { want, give } = s.favour;
-                Out::new(18).u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1).done()
+                let mut o = Out::new(18);
+                o.u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1);
+                let (good, [x, z]) = s.rumour.unwrap_or((0, [0; 2]));
+                o.u8(s.trade as u8).u8(s.friend).u8(s.sulks as u8).u8(good).cell([x, 0, z]).done()
             }
         }
     }
@@ -740,6 +745,7 @@ impl ToGuest {
                     2 => Word::Lacks(Some(a).filter(|&id| block::is_collectible(id))?, b),
                     3 => Word::Done,
                     4 => Word::Better(Skill::from_u8(a)?, b.min(5) as u8),
+                    5 => Word::Wronged(Some(a).filter(|n| (*n as usize) < NAMES.len())?),
                     _ => return None,
                 })
             }
@@ -748,7 +754,11 @@ impl ToGuest {
                 let thanks = r.flag()?;
                 // Goods have names, states of a circuit do not.
                 let mut goods = || Some((r.u8().filter(|&id| block::is_collectible(id))?, r.u16()?));
-                Self::Speech(Speech { name, thanks, favour: Favour { want: goods()?, give: goods()? } })
+                let favour = Favour { want: goods()?, give: goods()? };
+                let (trade, friend, sulks, good) = (Trade::from_u8(r.u8()?)?, r.u8()?, r.flag()?, r.u8()?);
+                let [x, _, z] = r.cell()?;
+                let rumour = block::is_collectible(good).then_some((good, [x, z]));
+                Self::Speech(Speech { name, thanks, favour, trade, friend, sulks, rumour })
             }
             _ => return None,
         };

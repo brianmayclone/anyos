@@ -7,7 +7,9 @@ use alloc::vec::Vec;
 use super::mind::{go, nearest, Others};
 use super::{Creature, Deed, Life, Person, Species, Wish};
 use crate::block;
-use crate::land::{self, dice, mix};
+use crate::land::{self, dice, Region};
+use super::market::{Markets, Trade, ANGRY};
+pub use super::market::Favour;
 use crate::math::*;
 use crate::physics::Cell;
 use crate::world::{Chunk, World};
@@ -37,19 +39,19 @@ pub struct Home {
     pub bed: Cell,
 }
 
-/// What somebody would like to have, and gives for it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Favour {
-    pub want: (u8, u16),
-    pub give: (u8, u16),
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Speech {
     /// Number of the speaker's name.
     pub name: u8,
     pub thanks: bool,
     pub favour: Favour,
+    pub trade: Trade,
+    /// Favours done so far.
+    pub friend: u8,
+    /// Does not deal after what was done to the houses.
+    pub sulks: bool,
+    /// Something another village lacks, and where that is.
+    pub rumour: Option<(u8, [i32; 2])>,
 }
 
 /// What the villages know and remember.
@@ -58,7 +60,12 @@ pub struct Village {
     /// How many favours somebody has been done.
     pub done: BTreeMap<Address, u16>,
     /// Who asked whom, so nothing is handed over unasked.
-    asked: Vec<(u32, Address, u16)>,
+    asked: Vec<(u32, Address, Favour)>,
+    pub markets: Markets,
+    /// Villages next to one along the railway.
+    next: BTreeMap<Cell, Vec<Cell>>,
+    /// Seconds until somebody complains again.
+    calm: f32,
     /// Houses whose people died, and since when.
     vacant: BTreeMap<Address, f32>,
     /// Cells to fill again, the next one last.
@@ -67,44 +74,6 @@ pub struct Village {
     tries: BTreeMap<Cell, u8>,
     /// Chunks as they were once, only where something has changed.
     once: BTreeMap<(i32, i32), Chunk>,
-}
-
-const WANTS: [(u8, u16); 14] = [
-    (block::WOOD_LOG, 6),
-    (block::WOOD_PLANKS, 16),
-    (block::STONE, 12),
-    (block::SAND, 10),
-    (block::CLAY, 6),
-    (block::GLASS, 4),
-    (block::TORCH, 5),
-    (block::COAL_ORE, 3),
-    (block::BRICK, 8),
-    (block::SNOW, 8),
-    (block::GRAVEL, 8),
-    (block::CACTUS, 3),
-    (block::SANDSTONE, 8),
-    (block::LEAVES, 12),
-];
-const GIFTS: [(u8, u16); 9] = [
-    (block::IRON_ORE, 3),
-    (block::GOLD_ORE, 1),
-    (block::DIAMOND_ORE, 1),
-    (block::LAMP, 2),
-    (block::CABLE, 8),
-    (block::BATTERY, 1),
-    (block::CHARGE, 2),
-    (block::SWITCH, 2),
-    (block::COAL_ORE, 6),
-];
-
-/// Every wish follows from the house and how many came before it.
-pub fn favour(address: Address, done: u16) -> Favour {
-    let ([x, y, z], house) = address;
-    let n = dice(y as u32 ^ (house as u32) << 8 ^ (done as u32) << 16, x, z, 40);
-    let want = WANTS[n as usize % WANTS.len()];
-    let gifts = GIFTS.iter().filter(|g| g.0 != want.0);
-    let pick = mix(n) as usize % gifts.clone().count();
-    Favour { want, give: *gifts.clone().nth(pick).unwrap_or(&GIFTS[0]) }
 }
 
 pub fn name(address: Address) -> u8 {
@@ -121,26 +90,49 @@ impl Life {
         // Stay a moment and listen.
         c.mind.rest = 5.0;
         let done = self.village.done.get(&address).copied().unwrap_or(0);
-        let favour = favour(address, done);
-        let asked = (person, address, done);
-        let thanks = self.village.asked.contains(&asked) && has(favour.want.0) >= favour.want.1;
+        let (at, house) = address;
+        let market = self.village.markets.at(at, Region::Meadow);
+        let (trade, sulks) = (market.trade_of(house), market.grudge > ANGRY);
+        // What was offered holds until it is answered.
+        let open = self.village.asked.iter().find(|a| (a.0, a.1) == (person, address)).map(|a| a.2);
+        let favour = open.unwrap_or_else(|| market.offer(house, done));
+        let thanks = !sulks && open.is_some() && has(favour.want.0) >= favour.want.1;
+        if thanks {
+            market.swap(&favour);
+        }
+        // Only a second question in a row is an answer.
         self.village.asked.retain(|a| (a.0, a.1) != (person, address));
         if thanks {
             self.village.done.insert(address, done.saturating_add(1));
-        } else {
-            self.village.asked.push(asked);
+        } else if !sulks {
+            self.village.asked.push((person, address, favour));
         }
-        Some(Speech { name: name(address), thanks, favour })
+        let rumour = self.village.rumour(at, house);
+        Some(Speech { name: name(address), thanks, favour, trade, friend: (done + thanks as u16).min(255) as u8, sulks, rumour })
+    }
+
+    /// Somebody breaks a house of the village at `site`. Whoever sees it is
+    /// angry. The name of one who says so comes back.
+    pub fn wronged(&mut self, site: Cell, at: Cell) -> Option<u8> {
+        let middle = crate::physics::centre(at);
+        let witness = self.creatures.iter().find(|c| c.mind.home.is_some_and(|h| h.address.0 == site) && length(sub(c.pos, middle)) < 14.0)?;
+        let name = witness.master as u8;
+        let market = self.village.markets.at(site, Region::Meadow);
+        market.grudge = (market.grudge + 0.12).min(1.0);
+        (core::mem::replace(&mut self.village.calm, 12.0) <= 0.0).then_some(name)
     }
 
     /// People come out where players are, and look at what is broken.
     pub(super) fn tend_villages(&mut self, world: &World, people: &[Person], dt: f32) {
+        self.village.markets.pass(dt);
+        self.village.calm = (self.village.calm - dt).max(0.0);
         for age in self.village.vacant.values_mut() {
             *age += dt;
         }
         self.village.vacant.retain(|_, age| *age < VACANT);
         for p in people {
             let Some(site) = world.village(floor(p.pos[0]), floor(p.pos[2])) else { continue };
+            self.village.trade_routes(world, &site);
             for house in land::houses(&site) {
                 let home = Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() };
                 let [x, y, z] = home.bed;
@@ -149,9 +141,10 @@ impl Life {
                 if lives || self.village.vacant.contains_key(&home.address) || length(sub(at, p.pos)) > AWAKE || !super::path::stands(world, home.bed, 2) {
                     continue;
                 }
+                let trade = self.village.markets.at(site.pos, Region::Meadow).trade_of(house.number);
                 let c = self.add(Species::Villager, at);
                 c.mind.home = Some(home);
-                c.master = name(home.address) as u32;
+                c.master = name(home.address) as u32 | (trade as u32) << 8;
             }
             self.village.survey(world, &site);
         }
@@ -165,6 +158,25 @@ impl Life {
 }
 
 impl Village {
+    /// The markets here and at both ends of the railway from here.
+    fn trade_routes(&mut self, world: &World, site: &land::Site) {
+        self.markets.at(site.pos, world.lines.region(site.pos));
+        if !self.next.contains_key(&site.pos) {
+            let all = world.lines.neighbours(site.pos);
+            all.iter().for_each(|at| {
+                self.markets.at(*at, world.lines.region(*at));
+            });
+            self.next.insert(site.pos, all);
+        }
+    }
+
+    /// What people have heard from the next villages, half of them each.
+    fn rumour(&self, at: Cell, house: u8) -> Option<(u8, [i32; 2])> {
+        let all = self.next.get(&at).filter(|n| !n.is_empty())?;
+        let there = all[house as usize % all.len()];
+        self.markets.gap(at, there).map(|g| (g.0, [there[0], there[2]]))
+    }
+
     /// Compare the village with what it was. A chunk is built once more for
     /// it, at most one each time.
     fn survey(&mut self, world: &World, site: &land::Site) {

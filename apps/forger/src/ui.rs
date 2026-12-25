@@ -8,6 +8,8 @@ use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
 #[path = "ui/breath.rs"]
 mod breath;
+#[path = "ui/deal.rs"]
+mod deal;
 #[path = "ui/bench.rs"]
 pub mod bench;
 
@@ -381,7 +383,7 @@ pub fn draw_company(s: &crate::state::GameState) {
     let up = cross(right, ahead);
     let here = [ex, ey, ez];
     let villagers = s.sim.life.creatures.iter().filter(|c| c.species == crate::life::Species::Villager && length(sub(c.pos, here)) < 7.0);
-    let villagers = villagers.filter_map(|c| Some((alloc::string::String::from(*crate::life::village::NAMES.get(c.master as usize)?), c.pos)));
+    let villagers = villagers.filter_map(|c| Some((alloc::string::String::from(*crate::life::village::NAMES.get(c.master as usize & 255)?), c.pos)));
     for (name, pos) in s.session.others().into_iter().map(|o| (o.name, o.pos)).chain(villagers) {
         let to = sub(add(pos, [0.0, 2.1, 0.0]), here);
         let far = dot(to, ahead);
@@ -403,6 +405,7 @@ pub fn draw_company(s: &crate::state::GameState) {
         draw_engine(s, engine);
     }
     draw_line(s);
+    deal::draw(s);
     let mut y = h - 120 - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {
         shaded(c, 14, y, line);
