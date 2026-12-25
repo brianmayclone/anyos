@@ -218,8 +218,23 @@ has gone to sleep, the next jobs often stay at 100 to 200 us instead of 30 to
 40 us, because each side then waits for the other to wake. Two attempts did not
 show a gain and were left out: looking for 200 us instead of 50 us before
 sleeping, and reading the state of the fence in shared memory before asking the
-renderer. Real applications and real cards are not measured yet. No layer that
-can bring its own driver for the processor uses the service by default.
+renderer. Real cards are not measured yet. No layer that can bring its own
+driver for the processor uses the service by default.
+
+### Programs with windows
+
+Debian's unmodified `vulkaninfo` and `vkcube` ran over the service in LXE on
+2026-12-25, with the library from [scripts/lxe-mesa](../scripts/lxe-mesa/README.md).
+The cube turned in its window on the desktop. It showed 1500 pictures of
+500 x 500 at 451 and 480 per second. In turn with that, Debian's own driver for
+the processor reached 292 and 359. That driver is older (Mesa 22.3.6 with LLVM
+15.0.6), so the numbers do not compare the two ways alone.
+
+To show pictures in windows and to offer Vulkan 1.3, Mesa's Venus library needs
+semaphores that are signaled from outside. The driver for the processor cannot
+import them. The service then signals them on a queue of the device itself, see
+`signal_semaphores` in [its patch](../drivers/gpu/service/virglrenderer.patch).
+Before that, programs saw Vulkan 1.2 and no `VK_KHR_swapchain`.
 
 Three programs ran at once in a VM on 2026-12-25. One worker was killed. Its
 program noticed it after about a second, the others finished correctly, and a

@@ -236,7 +236,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [scikit-learn 1.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Trained a model that reads digits, saved it and used it in a program from anyOS Studio. |
 | [TypeScript 7.1.2](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Found mistakes and gave suggestions in a JavaScript file in anyOS Studio. |
 | [VS Code Pets 1.37.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Showed its animated page in anyOS Studio. |
-| [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. |
+| [Vulkan Tools](lxe/vulkan.md) | Linux · LXE | ✓ | ✓ | Queried the Vulkan device. Check its type to distinguish hardware from software rendering. `vulkaninfo` and `vkcube` also ran over the [graphics service](graphics-api.md#programs-with-windows) of anyOS, without a graphics card. |
 
 ## Windows apps
 

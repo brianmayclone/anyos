@@ -1,17 +1,33 @@
 diff --git a/src/venus/vkr_device.c b/src/venus/vkr_device.c
-index 9144180..7b0b56d 100644
+index 9144180..da7b681 100644
 --- a/src/venus/vkr_device.c
 +++ b/src/venus/vkr_device.c
-@@ -132,6 +132,7 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
+@@ -132,19 +132,27 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
     uint32_t ext_count = args->pCreateInfo->enabledExtensionCount;
     ext_count += physical_dev->KHR_external_memory_fd;
     ext_count += physical_dev->EXT_external_memory_dma_buf;
 +   ext_count += physical_dev->use_host_pointer;
     ext_count += physical_dev->KHR_external_fence_fd;
-    if (ext_count > args->pCreateInfo->enabledExtensionCount) {
-       exts = malloc(sizeof(*exts) * ext_count);
-@@ -145,6 +146,8 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
-       ext_count = args->pCreateInfo->enabledExtensionCount;
+-   if (ext_count > args->pCreateInfo->enabledExtensionCount) {
+-      exts = malloc(sizeof(*exts) * ext_count);
++   /* anyOS: the driver does not know this one */
++   const bool leave_out = !physical_dev->KHR_external_semaphore_fd;
++   if (leave_out || ext_count > args->pCreateInfo->enabledExtensionCount) {
++      exts = malloc(sizeof(*exts) * MAX2(ext_count, 1));
+       if (!exts) {
+          args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
+          return;
+       }
+-      for (uint32_t i = 0; i < args->pCreateInfo->enabledExtensionCount; i++)
+-         exts[i] = args->pCreateInfo->ppEnabledExtensionNames[i];
++      ext_count = 0;
++      for (uint32_t i = 0; i < args->pCreateInfo->enabledExtensionCount; i++) {
++         const char *name = args->pCreateInfo->ppEnabledExtensionNames[i];
++         if (!leave_out || strcmp(name, "VK_KHR_external_semaphore_fd"))
++            exts[ext_count++] = name;
++      }
+ 
+-      ext_count = args->pCreateInfo->enabledExtensionCount;
        if (physical_dev->KHR_external_memory_fd)
           exts[ext_count++] = "VK_KHR_external_memory_fd";
 +      if (physical_dev->use_host_pointer)
@@ -128,7 +144,7 @@ index 6e4e12e..01fb4c3 100644
     uint64_t allocation_size;
     uint32_t memory_type_index;
 diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
-index ea72d7b..e965b9b 100644
+index ea72d7b..e88ae35 100644
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
 @@ -227,8 +227,13 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
@@ -146,7 +162,7 @@ index ea72d7b..e965b9b 100644
         !physical_dev->is_opaque_fd_export_supported &&
         physical_dev->EXT_external_memory_dma_buf)
        physical_dev->gbm_device = vkr_physical_device_get_gbm_device();
-@@ -273,6 +278,8 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -273,8 +278,12 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
           physical_dev->KHR_external_memory_fd = true;
        else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
           physical_dev->EXT_external_memory_dma_buf = true;
@@ -154,12 +170,62 @@ index ea72d7b..e965b9b 100644
 +         physical_dev->EXT_external_memory_host = true;
        else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
           physical_dev->KHR_external_fence_fd = true;
++      else if (!strcmp(props->extensionName, "VK_KHR_external_semaphore_fd"))
++         physical_dev->KHR_external_semaphore_fd = true;
  
+       const uint32_t spec_ver = vkr_extension_get_spec_version(props->extensionName);
+       if (spec_ver) {
+@@ -298,6 +307,33 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+          physical_dev->KHR_external_fence_fd = false;
+    }
+ 
++   /* anyOS: Programs need semaphores that are signaled from outside to show
++    * pictures in windows, and for Vulkan 1.3. They use them only that way.
++    */
++   VkExternalSemaphoreProperties semaphore_props = {
++      .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES,
++   };
++   if (physical_dev->KHR_external_semaphore_fd) {
++      const VkPhysicalDeviceExternalSemaphoreInfo semaphore_info = {
++         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
++         .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
++      };
++      vk->GetPhysicalDeviceExternalSemaphoreProperties(handle, &semaphore_info,
++                                                       &semaphore_props);
++   }
++   physical_dev->signal_semaphores = !(semaphore_props.externalSemaphoreFeatures &
++                                       VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT);
++   if (!physical_dev->KHR_external_semaphore_fd) {
++      VkExtensionProperties *more = realloc(exts, sizeof(*exts) * (advertised_count + 1));
++      if (more) {
++         exts = more;
++         exts[advertised_count++] = (VkExtensionProperties){
++            .extensionName = "VK_KHR_external_semaphore_fd",
++            .specVersion = 1,
++         };
++      }
++   }
++
+    physical_dev->extensions = realloc(exts, sizeof(*exts) * advertised_count);
+    physical_dev->extension_count = advertised_count;
+ }
+@@ -758,6 +794,11 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
+    vk->GetPhysicalDeviceExternalSemaphoreProperties(args->physicalDevice,
+                                                     args->pExternalSemaphoreInfo,
+                                                     args->pExternalSemaphoreProperties);
++   if (physical_dev->signal_semaphores &&
++       args->pExternalSemaphoreInfo->handleType ==
++          VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT)
++      args->pExternalSemaphoreProperties->externalSemaphoreFeatures |=
++         VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+ }
+ 
+ static void
 diff --git a/src/venus/vkr_physical_device.h b/src/venus/vkr_physical_device.h
-index b0b6691..9696250 100644
+index b0b6691..a8da229 100644
 --- a/src/venus/vkr_physical_device.h
 +++ b/src/venus/vkr_physical_device.h
-@@ -23,6 +23,8 @@ struct vkr_physical_device {
+@@ -23,9 +23,13 @@ struct vkr_physical_device {
  
     bool KHR_external_memory_fd;
     bool EXT_external_memory_dma_buf;
@@ -168,6 +234,45 @@ index b0b6691..9696250 100644
  
     bool KHR_external_fence_fd;
     bool KHR_external_semaphore_fd;
++   /* anyOS: a queue signals the semaphores that the driver cannot import */
++   bool signal_semaphores;
+ 
+    VkPhysicalDeviceMemoryProperties memory_properties;
+    VkPhysicalDeviceIDProperties id_properties;
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index 61b94be..b479d6e 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -586,6 +586,29 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
+    /* resourceId 0 is for importing a signaled payload to sync_fd fence */
+    assert(!res_info->resourceId);
+ 
++   if (dev->physical_device->signal_semaphores) {
++      /* anyOS: The program waits for it on a queue after this. */
++      if (list_is_empty(&dev->queues)) {
++         vkr_context_set_fatal(ctx);
++         return;
++      }
++      struct vkr_queue *queue =
++         list_first_entry(&dev->queues, struct vkr_queue, base.track_head);
++      const VkSubmitInfo submit = {
++         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++         .signalSemaphoreCount = 1,
++         .pSignalSemaphores = &res_info->semaphore,
++      };
++      mtx_lock(&queue->vk_mutex);
++      const VkResult result =
++         vk->QueueSubmit(queue->base.handle.queue, 1, &submit, VK_NULL_HANDLE);
++      mtx_unlock(&queue->vk_mutex);
++      /* The program learns about a lost device from its own work. */
++      if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
++         vkr_context_set_fatal(ctx);
++      return;
++   }
++
+    const VkImportSemaphoreFdInfoKHR import_info = {
+       .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+       .semaphore = res_info->semaphore,
 diff --git a/src/venus/vkr_ring.c b/src/venus/vkr_ring.c
 index c4944e6..b12738c 100644
 --- a/src/venus/vkr_ring.c
