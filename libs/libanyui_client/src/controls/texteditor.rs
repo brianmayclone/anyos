@@ -335,6 +335,13 @@ impl TextEditor {
         lib().texteditor_add_carets.map_or(0, |f| f(self.ctrl.id, command as u32))
     }
 
+    /// Takes over the text of another view of the same document as one
+    /// undoable step. The caret and the visible lines stay at their text.
+    /// Returns whether it differed. `on_text_changed` is not called.
+    pub fn follow_text(&self, text: &[u8]) -> bool {
+        lib().texteditor_follow_text.is_some_and(|f| f(self.ctrl.id, text.as_ptr(), text.len() as u32) != 0)
+    }
+
     pub fn selected_text(&self) -> alloc::string::String {
         let Some(get) = lib().texteditor_get_selected_text else { return Default::default() };
         let len = get(self.ctrl.id, core::ptr::null_mut(), 0);

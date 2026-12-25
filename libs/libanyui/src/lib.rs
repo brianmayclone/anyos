@@ -3457,6 +3457,18 @@ pub extern "C" fn anyui_texteditor_add_carets(id: ControlId, command: u32) -> u3
     editor.zip(command).map_or(0, |(te, command)| te.add_carets(command) as u32)
 }
 
+/// Take over the text of another view of the same document as one undoable
+/// step. Caret and visible lines stay at their text. Returns 1 if it differed.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_follow_text(id: ControlId, data: *const u8, len: u32) -> u32 {
+    if data.is_null() && len > 0 {
+        return 0;
+    }
+    let text = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.is_some_and(|te| te.follow_text(text)) as u32
+}
+
 /// Copy the selected text into `buf`. Returns its whole length.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {

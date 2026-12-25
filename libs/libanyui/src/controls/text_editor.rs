@@ -821,7 +821,7 @@ impl TextEditor {
     }
 
     /// Moves the folds after all lines were replaced.
-    fn move_folds_from(&mut self, old: &[Vec<u8>]) {
+    pub(super) fn move_folds_from(&mut self, old: &[Vec<u8>]) {
         if self.folded_ranges.is_empty() {
             return;
         }
@@ -1196,7 +1196,7 @@ impl TextEditor {
             .max(1)
     }
 
-    fn row_for_visible_index(&self, visible_index: usize) -> usize {
+    pub(super) fn row_for_visible_index(&self, visible_index: usize) -> usize {
         let mut visible = 0usize;
         for row in 0..self.lines.len() {
             if self.is_line_hidden(row) {
