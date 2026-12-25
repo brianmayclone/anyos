@@ -13,11 +13,17 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-/// Longest wait. A disk that no longer answers must not keep programs alive.
-const LIMIT_MS: u64 = 3000;
+/// Longest wait without a new request to a disk. A disk that no longer
+/// answers must not keep programs alive, but a busy one can take many seconds
+/// to empty its cache. Whoever gives up too early leaves a lock behind.
+const SILENCE_MS: u64 = 30_000;
+/// Longest wait in total
+const LIMIT_MS: u64 = 120_000;
 /// Longest wait for one lock while others are held. Then all start again, in
-/// case somebody takes them in another order.
+/// case somebody takes them in another order. Each round waits twice as long,
+/// or a disk that needs more time would never let anybody pass.
 const STEP_MS: u64 = 300;
+const LONGEST_STEP_MS: u64 = 5000;
 
 /// The locks between a system call and a disk, released on drop
 pub(crate) struct Calm {
@@ -45,12 +51,21 @@ pub(crate) fn calm() -> Option<Calm> {
         return None;
     }
     let start = crate::arch::hal::timer_current_ticks();
+    let mut requests = crate::drivers::storage::requests();
+    let mut moved = start;
+    let mut step_ms = STEP_MS;
     loop {
-        let stuck = match in_order() {
+        let stuck = match in_order(step_ms) {
             Ok(calm) => return Some(calm),
             Err(stuck) => stuck,
         };
-        if passed(start, LIMIT_MS) {
+        step_ms = (step_ms * 2).min(LONGEST_STEP_MS);
+        let now = crate::drivers::storage::requests();
+        if now != requests {
+            requests = now;
+            moved = crate::arch::hal::timer_current_ticks();
+        }
+        if passed(moved, SILENCE_MS) || passed(start, LIMIT_MS) {
             crate::serial_println!("vfs: a file access does not end: {}, held by {:?}, T{} waits",
                 stuck.0, stuck.1.map(|tid| (tid, crate::task::scheduler::thread_exists(tid))),
                 crate::task::scheduler::current_tid());
@@ -67,20 +82,20 @@ fn passed(start: u32, ms: u64) -> bool {
 /// Name of a lock and the thread that holds it, if that is known
 type Stuck = (&'static str, Option<u32>);
 
-fn gate(name: &'static str, gate: &'static SlotGate) -> Result<SlotWriter, Stuck> {
-    step(|| gate.try_lock())
+fn gate(name: &'static str, gate: &'static SlotGate, ms: u64) -> Result<SlotWriter, Stuck> {
+    step(ms, || gate.try_lock())
         .or_else(|| gate.inherit())
         .ok_or_else(|| (name, gate.owner.load(core::sync::atomic::Ordering::Relaxed).checked_sub(1)))
 }
 
-fn step<T>(mut take: impl FnMut() -> Option<T>) -> Option<T> {
+fn step<T>(ms: u64, mut take: impl FnMut() -> Option<T>) -> Option<T> {
     let start = crate::arch::hal::timer_current_ticks();
     let mut attempts = 0;
     loop {
         if let Some(lock) = take() {
             return Some(lock);
         }
-        if passed(start, STEP_MS) {
+        if passed(start, ms) {
             return None;
         }
         crate::task::scheduler::contention_backoff(&mut attempts);
@@ -88,22 +103,22 @@ fn step<T>(mut take: impl FnMut() -> Option<T>) -> Option<T> {
 }
 
 /// The order in which a system call takes them
-fn in_order() -> Result<Calm, Stuck> {
+fn in_order(ms: u64) -> Result<Calm, Stuck> {
     let mut gates = Vec::with_capacity(NAME_GATES.len() + SLOT_WRITERS.len() + extent::GATES.len());
     for name in &NAME_GATES {
-        gates.push(gate("name", name)?);
+        gates.push(gate("name", name, ms)?);
     }
     for slot in &SLOT_WRITERS {
-        gates.push(gate("open file", slot)?);
+        gates.push(gate("open file", slot, ms)?);
     }
     for file in &extent::GATES {
-        gates.push(gate("file", file)?);
+        gates.push(gate("file", file, ms)?);
     }
-    let vfs = step(|| VFS.try_lock()).ok_or_else(|| ("VFS", VFS.owner()))?;
+    let vfs = step(ms, || VFS.try_lock()).ok_or_else(|| ("VFS", VFS.owner()))?;
     let lists: [Box<dyn Drop>; 3] = [
-        Box::new(step(mapped::try_files).ok_or(("mapped files", None))?),
-        Box::new(step(file_pages::try_files).ok_or(("file pages", None))?),
-        Box::new(step(cache::try_directories).ok_or(("directory cache", None))?),
+        Box::new(step(ms, mapped::try_files).ok_or(("mapped files", None))?),
+        Box::new(step(ms, file_pages::try_files).ok_or(("file pages", None))?),
+        Box::new(step(ms, cache::try_directories).ok_or(("directory cache", None))?),
     ];
     let drivers: Vec<Arc<ExFatFsDriver>> = vfs.as_ref().map_or(Vec::new(), |state| {
         state.exfat_fs.iter().chain(state.mounted_exfat.iter().map(|(_, driver)| driver)).cloned().collect()
@@ -112,7 +127,7 @@ fn in_order() -> Result<Calm, Stuck> {
     for driver in &drivers {
         // SAFETY: the driver lives in its Arc, which `Calm` drops after the guard.
         let driver: &'static ExFatFsDriver = unsafe { &*Arc::as_ptr(driver) };
-        volumes.push(step(|| driver.try_lock_inner()).ok_or_else(|| ("volume", driver.inner_owner()))?);
+        volumes.push(step(ms, || driver.try_lock_inner()).ok_or_else(|| ("volume", driver.inner_owner()))?);
     }
     let drives: Vec<fat_drive::Drive> = vfs.as_ref().map_or(Vec::new(), |state| {
         state.fat_drives.iter().map(|(_, drive)| drive.clone()).collect()
@@ -121,13 +136,13 @@ fn in_order() -> Result<Calm, Stuck> {
     for drive in &drives {
         // SAFETY: as above, the drive outlives its guard.
         let drive = unsafe { fat_drive::outlived(drive) };
-        sticks.push(step(|| drive.try_lock()).ok_or_else(|| ("USB stick", drive.owner()))?);
+        sticks.push(step(ms, || drive.try_lock()).ok_or_else(|| ("USB stick", drive.owner()))?);
     }
     let mut writeback = Vec::with_capacity(blockcache::MAX_DISKS);
     for disk in 0..blockcache::MAX_DISKS {
-        writeback.push(step(|| blockcache::try_enter_writeback(disk)).ok_or(("writeback", None))?);
+        writeback.push(step(ms, || blockcache::try_enter_writeback(disk)).ok_or(("writeback", None))?);
     }
-    let disk = step(crate::drivers::storage::try_quiet)
+    let disk = step(ms, crate::drivers::storage::try_quiet)
         .ok_or_else(|| ("disk", Some(crate::drivers::storage::io_lock_owner())))?;
     Ok(Calm {
         _disk: disk,

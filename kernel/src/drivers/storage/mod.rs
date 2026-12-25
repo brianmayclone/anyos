@@ -249,6 +249,11 @@ fn io_op_name(kind: u32) -> &'static str {
 /// Counter for I/O operations in progress (for statistics).
 static IO_OPS_TOTAL: AtomicU32 = AtomicU32::new(0);
 
+/// Requests to all disks so far. A change shows that they still answer.
+pub(crate) fn requests() -> u32 {
+    IO_OPS_TOTAL.load(Ordering::Relaxed)
+}
+
 /// Keep the prediction per physical disk. The low 32 bits hold the
 /// exclusive end of the last fetch, the high bits the window in sectors.
 static READ_AHEAD: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
