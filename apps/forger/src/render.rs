@@ -95,6 +95,8 @@ mod glow;
 mod shore;
 #[path = "render/lamps.rs"]
 mod lamps;
+#[path = "render/air.rs"]
+mod air;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;
@@ -192,6 +194,7 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    air: air::Air,
     pub target_fog_distance: f32,
     pub shadow_strength: f32,
     pub shadow_softness_scale: f32,
@@ -608,6 +611,7 @@ impl Renderer {
             pitch: 0.0,
             fog_distance: 32.0,
             under: false,
+            air: air::Air::default(),
             target_fog_distance: 32.0,
             shadow_strength: 0.72,
             shadow_softness_scale: 1.5,
@@ -1079,7 +1083,21 @@ impl Renderer {
         self.phases.mark(6);
         if let Some(post) = &self.post {
             let lens = post::Lens { tan: tan_half_fov, aspect, right, up, forward: fwd };
-            post.end(&lens, &sun, self.sky_vbo);
+            let eye = [cam_x, cam_y, cam_z];
+            let mist = air::mist(day_progress, &self.weather);
+            let (dir, _, light) = rich.unwrap_or(([0.0, 1.0, 0.0], [0.0; 2], [[0.0; 3]; 5]));
+            let haze = post::Haze {
+                eye: air::near_origin(eye),
+                dir,
+                color: light[3].map(|c| c * 0.95 + 0.004),
+                glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness) } else { light[0].map(|c| c * 0.55) },
+                mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05, self.air.low() + 2.0, 110.0] },
+                under: self.under,
+                heats: air::heats(&self.fires, eye, &lens),
+                pattern: self.clouds,
+                now,
+            };
+            post.end(&lens, &sun, &haze, self.sky_vbo);
         }
     }
 
@@ -1141,6 +1159,7 @@ impl Renderer {
 
     /// Prepare the distant land around the camera.
     pub fn look_far(&mut self, world: &World, x: f32, z: f32) {
+        self.air.feel(world, x, z);
         if let Some(far) = &mut self.far {
             far.follow(world, x, z);
         }

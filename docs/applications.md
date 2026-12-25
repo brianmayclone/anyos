@@ -317,6 +317,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   a boar that was hit strikes back, and hooves leave prints in soft ground. The longer
   a bow is drawn the faster its arrow flies, in an arc. Arrows stick, can be picked up
   again and catch fire in a flame. Animals fall over and leave meat, hide and feathers.
+- Air: mist over low ground on cool mornings, light that waves gather into shafts under
+  water, and heat that shimmers over flames (with a 3D graphics card).
 - Laboratory: a flask over a burner. Substances react by amount and heat: ore parts
   into iron and sulphur, sulphur and water give acid, ash or quicklime give lye, acid
   and lye become salt and get hot, too much at once boils over. The liquid shows its

@@ -389,7 +389,7 @@ impl Server {
             }
             ToServer::Cast(look) => {
                 if guest.hand == block::ROD && guest.inventory.count(block::ROD) > 0 && guest.ride.is_none() {
-                    sim.angling.cast(guest.id, guest.pos, normalize(look));
+                    sim.angling.cast(&sim.world, guest.id, guest.pos, normalize(look));
                 }
             }
             ToServer::Work(c, deed) => {

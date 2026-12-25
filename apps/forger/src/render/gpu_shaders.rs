@@ -380,8 +380,131 @@ void main() {
 "
 );
 
+macro_rules! mist_tap {
+    ($t:literal) => {
+        concat!(
+            "    t = (", $t, " + jitter) * stride;
+    spot = uEye + ray * t;
+    cloud = texture2D(uVariation, fract(spot.xz * 0.0078125 + vec2(uTime, uTime * 0.5))).r;
+    cloud += texture2D(uVariation, fract(spot.zx * 0.03125 + spot.y * 0.011 - vec2(uTime * 2.0, uTime))).r * 0.6;
+    thick = clamp((uMist.y - spot.y + cloud * 5.0) * 0.16, 0.0, 1.0) * clamp(cloud * 2.0 - 0.65, 0.2, 1.2);
+    left = left * (1.0 - min(thick * stride * uMist.x, 0.9));
+"
+        )
+    };
+}
+
+/// Mist over low ground, half the size. Alpha says how much it hides.
+pub const FS_MIST: &str = concat!(
+    "varying vec2 vUv;
+uniform sampler2D uDepth;
+uniform sampler2D uVariation;
+uniform vec4 uLens;
+uniform vec2 uTexel;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uColor;
+uniform vec3 uGlow;
+uniform vec3 uMist;
+uniform float uTime;
+void main() {
+    vec3 ray = uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y);
+    float z = uLens.z / (uLens.w - texture2D(uDepth, vUv).r);
+    float stride = min(z, uMist.z) * 0.1;
+    float jitter = fract(sin(dot(floor(vUv / uTexel), vec2(12.9898, 78.233))) * 43758.5);
+    float left = 1.0;
+    float t;
+    float cloud;
+    float thick;
+    vec3 spot;
+",
+    mist_tap!("0.0"), mist_tap!("1.0"), mist_tap!("2.0"), mist_tap!("3.0"), mist_tap!("4.0"),
+    mist_tap!("5.0"), mist_tap!("6.0"), mist_tap!("7.0"), mist_tap!("8.0"), mist_tap!("9.0"),
+    "    float toward = max(dot(normalize(ray), uSunDir), 0.0);
+    toward = toward * toward;
+    float hides = (1.0 - left) * 0.94;
+    gl_FragColor = vec4((uColor + uGlow * (0.12 + toward * toward)) * hides, hides);
+}
+"
+);
+
+macro_rules! beam_tap {
+    ($t:literal) => {
+        concat!(
+            "    t = (", $t, " + jitter) * stride;
+    spot = uEye + ray * t;
+    deep = max(uMist.y - spot.y, 0.0);
+    place = spot.xz + slope * deep;
+    wave = texture2D(uVariation, fract(place * 0.015625 + vec2(uTime, 0.0))).r;
+    wave += texture2D(uVariation, fract(place.yx * 0.0234375 - vec2(0.0, uTime))).r;
+    sum += clamp(wave * 4.0 - 3.6, 0.0, 1.0) * clamp(deep * 2.0, 0.0, 1.0) * clamp(1.0 - deep * 0.05, 0.0, 1.0) * clamp(1.15 - t * 0.05, 0.0, 1.0);
+"
+        )
+    };
+}
+
+/// Light that waves gather into shafts below the surface.
+pub const FS_BEAMS: &str = concat!(
+    "varying vec2 vUv;
+uniform sampler2D uDepth;
+uniform sampler2D uVariation;
+uniform vec4 uLens;
+uniform vec2 uTexel;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform vec3 uForward;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uGlow;
+uniform vec3 uMist;
+uniform float uTime;
+void main() {
+    vec3 ray = uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y);
+    float z = uLens.z / (uLens.w - texture2D(uDepth, vUv).r);
+    float stride = min(z, uMist.z) * 0.1;
+    float jitter = fract(sin(dot(floor(vUv / uTexel), vec2(12.9898, 78.233))) * 43758.5);
+    // Water bends the light towards the ground.
+    vec2 slope = uSunDir.xz * 0.75 / max(uSunDir.y, 0.35);
+    float sum = 0.0;
+    float t;
+    float deep;
+    float wave;
+    vec2 place;
+    vec3 spot;
+",
+    beam_tap!("0.0"), beam_tap!("1.0"), beam_tap!("2.0"), beam_tap!("3.0"), beam_tap!("4.0"),
+    beam_tap!("5.0"), beam_tap!("6.0"), beam_tap!("7.0"), beam_tap!("8.0"), beam_tap!("9.0"),
+    "    float toward = max(dot(normalize(ray), uSunDir), 0.0);
+    // A net of light wanders over the ground.
+    spot = uEye + ray * z;
+    deep = max(uMist.y - spot.y, 0.0);
+    place = spot.xz + slope * deep;
+    wave = texture2D(uVariation, fract(place * 0.0625 + vec2(uTime * 4.0, uTime * 3.0))).r;
+    wave = abs(wave - texture2D(uVariation, fract(place.yx * 0.09375 - vec2(uTime * 3.0, uTime * 5.0))).r);
+    wave = clamp(1.0 - wave * 11.0, 0.0, 1.0);
+    float net = wave * wave * clamp(deep * 0.7, 0.0, 1.0) * clamp(1.1 - z * 0.045, 0.0, 1.0);
+    gl_FragColor = vec4(uGlow * (sum * stride * uMist.x * (0.55 + toward) + net * 0.38), 0.0);
+}
+"
+);
+
+macro_rules! heat {
+    ($name:literal) => {
+        concat!(
+            "    off = (vUv - ", $name, ".xy) / max(", $name, ".z, 0.0001) * vec2(uTexel.y / uTexel.x, 1.0);
+    rise = clamp(1.0 - abs(off.x) * (1.0 + max(off.y, 0.0)), 0.0, 1.0) * clamp(1.4 - abs(off.y + 1.2) * 0.62, 0.0, 1.0);
+    bend += rise * ", $name, ".z * clamp((behind - ", $name, ".w) * 4000.0, 0.0, 1.0);
+"
+        )
+    };
+}
+
 /// Bring everything together and fit it into the range of the screen.
-pub const FS_PICTURE: &str = "varying vec2 vUv;
+pub const FS_PICTURE: &str = concat!(
+    "varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uOcclusion;
 uniform sampler2D uBloom;
@@ -390,12 +513,35 @@ uniform sampler2D uRays;
 uniform vec2 uTexel;
 uniform vec3 uRayColor;
 uniform float uExposure;
+uniform sampler2D uAir;
+uniform sampler2D uDepth;
+uniform vec4 uHeat0;
+uniform vec4 uHeat1;
+uniform vec4 uHeat2;
+uniform vec4 uHeat3;
+uniform float uClock;
+uniform float uSway;
+uniform float uHazy;
 void main() {
+    float behind = texture2D(uDepth, vUv).r;
+    float bend = 0.0;
+    float rise;
+    vec2 off;
+",
+    heat!("uHeat0"), heat!("uHeat1"), heat!("uHeat2"), heat!("uHeat3"),
+    "    vec2 swing = vec2(sin(vUv.y * 95.0 + uClock * 9.0) + sin(vUv.y * 173.0 + vUv.x * 60.0 + uClock * 14.0), 0.5 * sin(vUv.x * 120.0 + vUv.y * 80.0 + uClock * 11.0));
+    vec2 look = vUv + swing * min(bend, 0.25) * 0.022;
+    look += vec2(sin(vUv.y * 13.0 + uClock * 1.0), sin(vUv.x * 11.0 + uClock * 2.0)) * uSway;
     float open = texture2D(uOcclusion, vUv + vec2(-1.5, -0.5) * uTexel).r;
     open += texture2D(uOcclusion, vUv + vec2(0.5, -1.5) * uTexel).r;
     open += texture2D(uOcclusion, vUv + vec2(1.5, 0.5) * uTexel).r;
     open += texture2D(uOcclusion, vUv + vec2(-0.5, 1.5) * uTexel).r;
-    vec3 color = texture2D(uScene, vUv).rgb * open * 0.25;
+    vec3 color = texture2D(uScene, look).rgb * open * 0.25;
+    // Sixteen neighbours hide the pattern of the samples.
+    vec4 air = texture2D(uAir, look + vec2(-1.0, -1.0) * uTexel) + texture2D(uAir, look + vec2(1.0, -1.0) * uTexel);
+    air += texture2D(uAir, look + vec2(-1.0, 1.0) * uTexel) + texture2D(uAir, look + vec2(1.0, 1.0) * uTexel);
+    air = air * 0.25;
+    color = color * (1.0 - air.a * uHazy) + air.rgb * uHazy;
     color += texture2D(uBloom, vUv).rgb * 0.35 + texture2D(uWide, vUv).rgb * 0.45;
     color += uRayColor * texture2D(uRays, vUv).r;
     color = color * uExposure;
@@ -408,7 +554,8 @@ void main() {
     color = color * (1.0 - dot(edge, edge) * 0.32);
     gl_FragColor = vec4(color, dot(color, vec3(0.299, 0.587, 0.114)));
 }
-";
+"
+);
 
 /// Smooth jagged edges along their direction. Alpha carries the brightness.
 pub const FS_SMOOTH: &str = "varying vec2 vUv;

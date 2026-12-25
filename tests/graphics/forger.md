@@ -341,3 +341,16 @@ ore and fertilizer on grass outside.
 `forger_lab.rs` checks every reaction, its heat, what boils over and what does not,
 that nothing comes from nothing, and what acid and fertilizer do. `forger_net.rs`
 checks that a guest works at the bench of the host with own supplies only.
+
+## Mist, light under water and heat
+
+`render/air.rs` decides what hangs in the air, `FS_MIST`, `FS_BEAMS` and `FS_PICTURE`
+draw it on graphics cards:
+
+- `--fishing --hour=6:40 --season=2`: mist over low ground and water at sunrise. It is
+  thickest in autumn and gone by half past nine.
+- `--fishing --dive --hour=11`: shafts of light below the surface, the view sways.
+- `--blaze --hour=10`: air over flames bends what is behind it.
+
+`shader_execution` checks that `dot`, `length` and `normalize` of two components never
+read the rest of a register. One undefined component had made whole pictures black.

@@ -769,10 +769,10 @@ pub fn eat(s: &mut GameState) -> bool {
 
 /// Throw out the line of the rod in the hand. False without one.
 pub fn cast(s: &mut GameState) -> bool {
-    if s.inventory.selected_block() != Some(block::ROD) || s.player.seat.is_some() {
+    let (me, pos) = (own(s), place(s));
+    if s.inventory.selected_block() != Some(block::ROD) || s.player.seat.is_some() || crate::angling::dives(&s.sim.world, pos) {
         return false;
     }
-    let (me, pos) = (own(s), place(s));
     let (sy, cy) = sin_cos(s.player.yaw);
     let (sp, cp) = sin_cos(s.player.pitch);
     let look = [sy * cp, -sp, -cy * cp];
@@ -780,7 +780,7 @@ pub fn cast(s: &mut GameState) -> bool {
         Session::Guest { client, .. } if s.sim.angling.line(me).is_none() => client.send(ToServer::Cast(look)),
         Session::Guest { .. } => {}
         _ => {
-            s.sim.angling.cast(me, pos, look);
+            s.sim.angling.cast(&s.sim.world, me, pos, look);
         }
     }
     if let Some(sound) = &mut s.sound {

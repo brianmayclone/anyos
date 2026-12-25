@@ -101,6 +101,8 @@ struct Targets {
     behind: Target,
     occlusion: Target,
     rays: Target,
+    /// Mist or light under water.
+    air: Target,
     /// Two of a quarter and two of a sixteenth of the size, for blurring.
     bloom: [Target; 4],
     picture: Target,
@@ -114,14 +116,15 @@ impl Targets {
             behind: part(1, true),
             occlusion: part(2, false),
             rays: part(4, false),
+            air: part(2, true),
             bloom: [part(4, true), part(4, true), part(16, true), part(16, true)],
             picture: part(1, false),
         }
     }
 
-    fn all(&self) -> [&Target; 9] {
+    fn all(&self) -> [&Target; 10] {
         let [a, b, c, d] = &self.bloom;
-        [&self.scene, &self.behind, &self.occlusion, &self.rays, a, b, c, d, &self.picture]
+        [&self.scene, &self.behind, &self.occlusion, &self.rays, &self.air, a, b, c, d, &self.picture]
     }
 }
 
@@ -130,6 +133,8 @@ pub struct Post {
     bright: Pass,
     blur: Pass,
     rays: Pass,
+    mist: Pass,
+    beams: Pass,
     picture: Pass,
     smooth: Pass,
     copy: Pass,
@@ -143,6 +148,21 @@ pub struct Lens {
     pub right: [f32; 3],
     pub up: [f32; 3],
     pub forward: [f32; 3],
+}
+
+/// What is in the air of this picture.
+pub struct Haze {
+    pub eye: [f32; 3],
+    /// Towards the sun or the moon.
+    pub dir: [f32; 3],
+    pub color: [f32; 3],
+    pub glow: [f32; 3],
+    /// Strength, height of its top or of the water, and reach.
+    pub mist: [f32; 3],
+    pub under: bool,
+    pub heats: [[f32; 4]; super::air::HEATS],
+    pub pattern: u32,
+    pub now: u32,
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -168,12 +188,14 @@ impl Post {
             bright: Pass::new(FS_BRIGHT),
             blur: Pass::new(FS_BLUR),
             rays: Pass::new(FS_RAYS),
+            mist: Pass::new(FS_MIST),
+            beams: Pass::new(FS_BEAMS),
             picture: Pass::new(FS_PICTURE),
             smooth: Pass::new(FS_SMOOTH),
             copy: Pass::new(FS_COPY),
             targets: None,
         };
-        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.picture, &post.smooth, &post.copy]
+        let linked = [&post.occlusion, &post.bright, &post.blur, &post.rays, &post.mist, &post.beams, &post.picture, &post.smooth, &post.copy]
             .iter()
             .all(|p| gl::get_program_link_status(p.program));
         anyos_std::println!("forger: high quality picture on the graphics card, ready={}", linked);
@@ -208,7 +230,7 @@ impl Post {
     }
 
     /// Finish the picture and leave it in the window.
-    pub(super) fn end(&self, lens: &Lens, sun: &SunState, quad: u32) {
+    pub(super) fn end(&self, lens: &Lens, sun: &SunState, haze: &Haze, quad: u32) {
         let Some(t) = &self.targets else { return };
         gl::disable(gl::GL_DEPTH_TEST);
         gl::disable(gl::GL_BLEND);
@@ -244,7 +266,25 @@ impl Post {
             );
             texel(p, &t.rays);
         });
+        let hazy = haze.mist[0] > 0.0005;
+        if hazy {
+            let pass = if haze.under { &self.beams } else { &self.mist };
+            pass.draw(&t.air, &[("uDepth", t.scene.depth), ("uVariation", haze.pattern)], |p| {
+                let k = 1.0 / (FAR - NEAR);
+                gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
+                texel(p, &t.air);
+                let all = [("uRight", lens.right), ("uUp", lens.up), ("uForward", lens.forward), ("uEye", haze.eye), ("uSunDir", haze.dir), ("uColor", haze.color), ("uGlow", haze.glow), ("uMist", haze.mist)];
+                for (name, v) in all {
+                    gl::uniform3f(p.at(name), v[0], v[1], v[2]);
+                }
+                // A whole number of rounds, so nothing jumps when it wraps.
+                gl::uniform1f(p.at("uTime"), (haze.now % 262_144) as f32 / 262_144.0 * if haze.under { 2.0 } else { 4.0 });
+            });
+        }
         let inputs = [
+            // Never read what nothing has been drawn into.
+            ("uAir", if hazy { t.air.color } else { t.rays.color }),
+            ("uDepth", t.scene.depth),
             ("uScene", t.scene.color),
             ("uOcclusion", t.occlusion.color),
             ("uBloom", t.bloom[0].color),
@@ -255,6 +295,12 @@ impl Post {
             texel(p, &t.occlusion);
             let c = sun.color.map(|c| c * c * 0.16);
             gl::uniform3f(p.at("uRayColor"), c[0], c[1], c[2]);
+            for (name, h) in ["uHeat0", "uHeat1", "uHeat2", "uHeat3"].into_iter().zip(haze.heats) {
+                gl::uniform4f(p.at(name), h[0], h[1], h[2], h[3]);
+            }
+            gl::uniform1f(p.at("uClock"), (haze.now % 6283) as f32 * 0.001);
+            gl::uniform1f(p.at("uSway"), if haze.under { 0.0025 } else { 0.0 });
+            gl::uniform1f(p.at("uHazy"), if hazy { 1.0 } else { 0.0 });
             // Eyes adapt to the night, though not completely.
             gl::uniform1f(p.at("uExposure"), 1.7 - 0.95 * sun.brightness);
         });

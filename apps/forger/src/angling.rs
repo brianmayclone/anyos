@@ -100,6 +100,12 @@ pub fn rod(pos: V3, ahead: V3) -> [V3; 2] {
     [grip, add(grip, add(scale(ahead, 1.5), [0.0, 1.05, 0.0]))]
 }
 
+/// Whether the head of somebody is under water, where nobody can fish.
+pub fn dives(world: &World, pos: V3) -> bool {
+    let [x, y, z] = cell(add(pos, [0.0, 1.5, 0.0]));
+    world.get_block(x, y, z) == block::WATER
+}
+
 /// Top of the water over a place.
 pub fn surface(world: &World, p: V3) -> Option<f32> {
     let [x, y, z] = cell(p);
@@ -121,8 +127,8 @@ impl Angling {
     }
 
     /// Throw the float. `look` is where the angler looks to.
-    pub fn cast(&mut self, person: u32, pos: V3, look: V3) -> bool {
-        if self.line(person).is_some() {
+    pub fn cast(&mut self, world: &World, person: u32, pos: V3, look: V3) -> bool {
+        if self.line(person).is_some() || dives(world, pos) {
             return false;
         }
         let level = normalize([look[0], 0.0, look[2] + 0.0001]);
@@ -157,7 +163,7 @@ impl Angling {
         self.shoal.step(world, &places, &baits, dt);
         let mut lines = core::mem::take(&mut self.lines);
         lines.retain_mut(|l| {
-            let angler = people.iter().find(|p| p.id == l.person && p.hand == block::ROD);
+            let angler = people.iter().find(|p| p.id == l.person && p.hand == block::ROD && !dives(world, p.pos));
             let stays = angler.is_some_and(|p| self.move_line(world, l, p, &mut news, dt));
             if !stays {
                 if let Some(f) = l.fish.and_then(|id| self.shoal.get(id)) {

@@ -68,7 +68,7 @@ fn until(w: &World, a: &mut Angling, who: &Person, seconds: f32, mut act: impl F
 
 fn hooked(w: &World, seed: u32, kind: Kind, weight: f32) -> Angling {
     let mut a = Angling::new(seed);
-    assert!(a.cast(ME, angler().pos, LOOK));
+    assert!(a.cast(w, ME, angler().pos, LOOK));
     assert_eq!(until(w, &mut a, &angler(), 5.0, |_| {}, |n| *n == News::Splash), Some(News::Splash));
     let float = a.line(ME).unwrap().float;
     a.shoal.fish.clear();
@@ -152,14 +152,14 @@ fn a_shoal_keeps_together_and_flees() {
 fn the_float_flies_and_floats() {
     let w = lake();
     let mut a = Angling::new(1);
-    assert!(a.cast(ME, angler().pos, LOOK));
-    assert!(!a.cast(ME, angler().pos, LOOK), "one line only");
+    assert!(a.cast(&w, ME, angler().pos, LOOK));
+    assert!(!a.cast(&w, ME, angler().pos, LOOK), "one line only");
     until(&w, &mut a, &angler(), 5.0, |_| {}, |n| *n == News::Splash).expect("no splash");
     let l = a.line(ME).unwrap();
     assert!((-24.0..-5.0).contains(&l.float[2]) && (l.float[1] - 151.0).abs() < 0.05, "{:?}", l.float);
     // Onto the land: it lies there and comes back.
     let mut a = Angling::new(1);
-    a.cast(ME, angler().pos, [0.0, 0.0, 1.0]);
+    a.cast(&w, ME, angler().pos, [0.0, 0.0, 1.0]);
     let back = Person { ahead: [0.0, 0.0, 1.0], ..angler() };
     let mut ashore = false;
     for _ in 0..60 * 8 {
@@ -169,7 +169,7 @@ fn the_float_flies_and_floats() {
     assert!(ashore && a.lines.is_empty());
     // Another thing in the hand ends it.
     let mut a = Angling::new(1);
-    a.cast(ME, angler().pos, LOOK);
+    a.cast(&w, ME, angler().pos, LOOK);
     a.step(&w, &[Person { hand: block::AIR, ..angler() }], DT);
     assert!(a.lines.is_empty());
 }
@@ -178,7 +178,7 @@ fn the_float_flies_and_floats() {
 fn who_sleeps_loses_the_fish() {
     let w = lake();
     let mut a = Angling::new(9);
-    a.cast(ME, angler().pos, LOOK);
+    a.cast(&w, ME, angler().pos, LOOK);
     until(&w, &mut a, &angler(), 5.0, |_| {}, |n| *n == News::Splash).unwrap();
     a.shoal.fish.clear();
     let float = a.line(ME).unwrap().float;
@@ -210,4 +210,19 @@ fn patience_lands_fish_and_greed_tears_the_line() {
         }
     }
     assert_eq!([0.4, 2.0, 7.0].map(portions), [1, 2, 3]);
+}
+
+#[test]
+fn nobody_fishes_under_water() {
+    let w = lake();
+    let wading = Person { pos: [0.5, 149.6, -3.0], ..angler() };
+    let diving = Person { pos: [0.5, 147.0, -3.0], ..angler() };
+    let mut a = Angling::new(1);
+    assert!(!a.cast(&w, ME, diving.pos, LOOK) && a.line(ME).is_none());
+    // Up to the chest in the water it works, a dive takes the line in.
+    assert!(a.cast(&w, ME, wading.pos, LOOK));
+    a.step(&w, core::slice::from_ref(&wading), DT);
+    assert!(a.line(ME).is_some());
+    a.step(&w, core::slice::from_ref(&diving), DT);
+    assert!(a.line(ME).is_none());
 }

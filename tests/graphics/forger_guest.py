@@ -22,7 +22,8 @@ import linux_gui
 from qmp_mouse import pointer
 from run import check
 
-DISPLAY = ":87"
+# A display of its own: other test runs use some of them at the same time.
+DISPLAY = next(f":{n}" for n in range(187, 287) if not Path(f"/tmp/.X{n}-lock").exists())
 FPS = re.compile(rb"\[forger/fps\][^\r\n]*?fps=(\d+) hw=(\d) game=(\d) size=(\d+x\d+)[^\r\n]*")
 
 

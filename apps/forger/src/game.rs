@@ -260,7 +260,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
     let mut rods: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.angling.line(o.id).is_some()).map(|o| (o.id, o.pos, crate::net::server::turned(o.yaw))).collect();
-    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() {
+    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
         rods.push(me);
     }
     // Bows of everybody who aims, and the own one in the hand.

@@ -395,9 +395,14 @@ fn main() {
         }
         state::apply_settings(s);
         // --hour=18 --day=60: begin at six in the evening, a day per minute.
-        let (hour, day) = (number("--hour="), number("--day="));
+        // --hour=6:40 is possible too.
+        let clock = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--hour=")).and_then(|v| {
+            let (h, m) = v.split_once(':').unwrap_or((v, "0"));
+            Some(h.parse::<u32>().ok()?.min(23) as f32 + m.parse::<u32>().ok()?.min(59) as f32 / 60.0)
+        });
+        let (hour, day) = (clock, number("--day="));
         if hour.is_some() || day.is_some() {
-            render::set_day(day.unwrap_or(s.settings.day_seconds()), hour.unwrap_or(9).min(23) as f32);
+            render::set_day(day.unwrap_or(s.settings.day_seconds()), hour.unwrap_or(9.0));
         }
         menu::refresh_menu_state(s);
         // --host opens the showcase to others, --join=ADDRESS visits a game.
