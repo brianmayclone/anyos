@@ -63,7 +63,7 @@ pub(super) struct WindowState {
 // A process shares class registration and DPI policy. Every top-level HWND
 // owns a host, a surface and a disjoint range of child controls. Only the
 // creating thread may consume the events or use a synchronous command slot.
-const MAX_THREAD_ROOTS: usize = 32;
+const MAX_THREAD_ROOTS: usize = 256;
 #[derive(Default)]
 pub(super) struct Desktop {
     pub(super) session: u32,
@@ -1497,7 +1497,7 @@ impl WindowState {
 // Message-only and hidden helper windows have a WNDPROC and an HWND but no backing pixels.
 // Keep these independent of the visible window and its compositor host.
 const HELPER_BASE: u64 = 0x7ffe0000;
-const HELPER_LIMIT: usize = 64;
+const HELPER_LIMIT: usize = 1024;
 
 #[derive(Clone, Copy)]
 pub(super) struct HelperWindow {
@@ -1809,7 +1809,7 @@ fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
     let (count, start) = desktop(pd, |d| {
         let mut count = 0;
         let mut start = 0;
-        for w in d.windows.iter().filter(|w| w.owner == s.owner && !w.close_sent) {
+        for w in d.windows.iter().filter(|w| w.owner == s.owner && !w.close_sent).take(MAX_THREAD_ROOTS) {
             handles[count] = w.shm;
             count += 1;
             if w.last_polled { start = count; }
