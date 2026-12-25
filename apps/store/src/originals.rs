@@ -2,6 +2,7 @@
 //! The AXE index names the ones of Android apps. `vendor-icons.tsv` lists those
 //! that vendors publish. Nothing of them is part of the system.
 use crate::android::{self, Icon};
+use crate::vendor::vendor;
 use alloc::{
     collections::{BTreeMap, BTreeSet},
     format,
@@ -10,8 +11,6 @@ use alloc::{
 };
 use anyos_std::{fs, process};
 
-const VENDORS: &str = include_str!("../vendor-icons.tsv");
-
 /// One picture: where it comes from, where it is kept and what it must be.
 #[derive(Clone)]
 struct Remote {
@@ -19,15 +18,6 @@ struct Remote {
     dest: String,
     digest: String,
     size: u32,
-}
-
-/// ID, size, SHA-256 and address of the icon of a vendor.
-fn vendor(id: &str) -> Option<(u32, &'static str, &'static str)> {
-    VENDORS.lines().find_map(|line| {
-        let mut fields = line.split('\t');
-        (fields.next()? == id).then_some(())?;
-        Some((fields.next()?.parse().ok()?, fields.next()?, fields.next()?))
-    })
 }
 
 struct Pending {
@@ -210,26 +200,5 @@ impl Originals {
                 self.show(&id, view, size);
             }
         }
-    }
-}
-
-#[test]
-fn vendor_icons_are_complete() {
-    let rows = VENDORS.lines().filter(|line| !line.starts_with('#'));
-    let mut ids = BTreeSet::new();
-    for row in rows {
-        let id = row.split('\t').next().unwrap();
-        assert!(ids.insert(id), "{id} is listed twice");
-        let (size, digest, url) = vendor(id).unwrap();
-        assert!((1..=1024 * 1024).contains(&size), "{id}");
-        assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
-        assert!(url.starts_with("https://") && url.len() <= 170, "{id}");
-        assert!(url.bytes().all(|b| b.is_ascii_graphic()), "{id}");
-    }
-    assert!(ids.len() >= 20);
-    // Every macOS program on offer has one.
-    let offers = include_str!("../../../libs/libmxecore/catalog.tsv");
-    for id in offers.lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split('\t').next()) {
-        assert!(vendor(&format!("mac/{id}")).is_some(), "{id}");
     }
 }

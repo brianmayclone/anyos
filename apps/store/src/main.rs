@@ -19,6 +19,7 @@ mod progress;
 mod reason;
 mod source;
 mod ui;
+mod vendor;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},

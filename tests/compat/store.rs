@@ -9,6 +9,8 @@ pub use axe_source::{shared_icon, source, UPSTREAM};
 mod catalog;
 #[path = "../../apps/store/src/reason.rs"]
 mod reason;
+#[path = "../../apps/store/src/vendor.rs"]
+mod vendor;
 #[path = "../../apps/store/src/source.rs"]
 mod source;
 
