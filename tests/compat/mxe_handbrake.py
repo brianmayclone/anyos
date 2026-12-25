@@ -11,9 +11,28 @@ import tempfile
 
 from ftp_files import Server
 
-STEPS = os.environ.get("STEPS") and Path(os.environ["STEPS"]).read_text() or r"""
-wait 60
-shot open
+# The preset is the first one, "Fast 1080p30". The first start translates the program.
+STEPS = r"""
+wait 42
+click 450 262
+wait 1
+shot source
+click 840 634
+wait 9
+shot summary
+click 244 89
+wait 30
+shot converted
+key ctrl-q
+wait 4
+click 500 400
+type "ftp 10.0.2.100"
+wait 3
+type "put /Users/brian/Movies/clip.mp4 /made.mp4"
+wait 8
+type "bye"
+wait 2
+shot sent
 """
 
 
@@ -30,10 +49,11 @@ with tempfile.TemporaryDirectory() as folder:
            "-t", "20", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", clip)
     server = Server(files)
     done = subprocess.run([sys.executable, Path(__file__).parent / "mxe_app.py", *sys.argv[1:], "--file", f"{clip}=/Users/Shared/clip.mp4",
+                           "--run", "cp /Users/Shared/clip.mp4 $HOME/Desktop/clip.mp4 && mxe run /Applications/HandBrake.app/Contents/MacOS/HandBrake",
                            "--netdev", server.netdev(), folder / "steps"], env={**os.environ, "ANYOS_VM_PREVIEW_LABEL": "MXE/HandBrake"})
     if done.returncode:
         raise SystemExit(done.returncode)
-    made = files / "made.m4v"
+    made = files / "made.mp4"
     if not made.exists():
         raise SystemExit("no video arrived")
     ffmpeg("-xerror", "-i", made, "-f", "null", "-")
