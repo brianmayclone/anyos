@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**470 app and platform combinations** · 207 Linux · 38 Windows · 214 Android · 11 macOS
+**471 app and platform combinations** · 207 Linux · 38 Windows · 215 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -296,6 +296,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 |---|---|:---:|:---:|---|
 | [2FAS Auth 6.1.0](../tests/compat/store_twofas.py) | Android · AXE | ✓ | ✓ | Completed onboarding and manual pairing with a synthetic account. [Persistence is limited](axe/2fas.md). Camera pairing and backup remain unverified. |
 | [3DMark 2.5.4969](axe/graphics.md#3dmark) | Android · AXE | ? | ✓ | Wild Life, Wild Life Extreme, Solar Bay with ray tracing, Sling Shot and Sling Shot Extreme with OpenGL and with Vulkan ran to their result, at 0.5 to 4 frames per second without a graphics processor. Their Unlimited variants and the stress tests of Wild Life, Wild Life Extreme and Solar Bay did as well. Steel Nomad Light, its Unlimited variant and its stress test did as ARM64 with 16 GB of memory. Its x86-64 code ends with an error. |
+| [Chubby Click 2.7.1](https://github.com/brianmayclone/anyos/issues/2322) | Android · AXE | ✓ | ? | Installed from the App Store. Started the metronome, and its beat display ran. Sound was not checked. |
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
 | [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
