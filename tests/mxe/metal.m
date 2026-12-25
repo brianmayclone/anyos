@@ -4,12 +4,12 @@ typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y,
 extern id MTLCreateSystemDefaultDevice(void);
 @protocol Metal
 - (id)name; - (BOOL)supportsFamily:(NSInteger)f; - (id)newCommandQueue; - (id)commandBuffer; - (void)commit; - (void)waitUntilCompleted; - (void)addCompletedHandler:(void (^)(id))h; - (id)error; - (NSUInteger)status;
-- (id)newLibraryWithURL:(NSURL *)u error:(NSError **)e; - (id)newLibraryWithData:(id)d error:(NSError **)e; - (id)newFunctionWithName:(NSString *)n; - (id)functionNames; - (NSUInteger)functionType;
+- (id)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e; - (id)newLibraryWithURL:(NSURL *)u error:(NSError **)e; - (id)newLibraryWithData:(id)d error:(NSError **)e; - (id)newFunctionWithName:(NSString *)n; - (id)functionNames; - (NSUInteger)functionType;
 - (id)newRenderPipelineStateWithDescriptor:(id)d error:(NSError **)e; - (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o; - (id)newBufferWithBytes:(const void *)p length:(NSUInteger)n options:(NSUInteger)o; - (void *)contents; - (NSUInteger)length;
 - (id)newTextureWithDescriptor:(id)d; - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l; - (void)replaceRegion:(Box)g mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)r; - (id)newSamplerStateWithDescriptor:(id)d;
 - (id)renderCommandEncoderWithDescriptor:(id)d; - (id)computeCommandEncoder; - (id)blitCommandEncoder; - (void)endEncoding; - (void)setRenderPipelineState:(id)p; - (void)setComputePipelineState:(id)p;
-- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
+- (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
 - (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
 @end
 @interface MTLTextureDescriptor : NSObject
@@ -30,6 +30,23 @@ extern id MTLCreateSystemDefaultDevice(void);
 @interface MTLSamplerDescriptor : NSObject
 @property NSUInteger magFilter;
 @end
+// Many programs bring their shaders as text and have them compiled when they run.
+static NSString *const text = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Uniforms { float4x4 turn; float4 tint; };
+struct Out { float4 at [[position]]; float2 uv; };
+constant float2 corners[4] = {{-1, -1}, {-1, 1}, {1, -1}, {1, 1}};
+vertex Out corner(uint n [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
+  Out o; o.at = u.turn * float4(corners[n], 0, 1); o.uv = corners[n] * .5 + .5; return o;
+}
+fragment half4 tinted(Out in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
+  return half4(in.uv.x < .5 ? u.tint : float4(1) - u.tint);
+}
+kernel void squares(device uint *out [[buffer(0)]], constant uint &more [[buffer(1)]], uint i [[thread_position_in_grid]]) {
+  out[i] = i * i + more;
+}
+)";
 static int bad, all; static void check(bool y, const char *what) { all++; if (!y) { bad++; printf("FAIL %s\n", what); } }
 int main(int argc, char **argv) {
   @autoreleasepool {
@@ -47,6 +64,14 @@ int main(int argc, char **argv) {
     id<Metal> k = [d newComputePipelineStateWithFunction:[l newFunctionWithName:@"group_sum"] error:&e], out = [d newBufferWithLength:64 options:0], copy = [d newBufferWithLength:64 options:0]; check(k && out, "kernel"); c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setThreadgroupMemoryLength:32 atIndex:2]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){8, 1, 1}]; [x endEncoding];
     x = [c blitCommandEncoder]; [x copyFromBuffer:out sourceOffset:0 toBuffer:copy destinationOffset:16 size:16]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; const uint32_t *n = [copy contents]; check(n[4] == 28 && n[5] == 92 && n[6] == 156 && n[7] == 220 && !n[0], "sums, copied");
     for (int i = 0; i < 200; i++) @autoreleasepool { id<Metal> b = [queue commandBuffer], y = [b renderCommandEncoderWithDescriptor:r]; [y setRenderPipelineState:state]; [y setVertexBytes:at length:sizeof at atIndex:0]; [y drawPrimitives:4 vertexStart:0 vertexCount:4]; [y endEncoding]; [b commit]; if (i % 50 == 49) [b waitUntilCompleted]; }
+    // Text
+    NSDate *from = [NSDate date]; e = nil; id<Metal> w = [d newLibraryWithSource:text options:nil error:&e]; check(w && [[w functionNames] count] == 3, "library from text"); if (!w) printf("%s\n", [[e description] UTF8String]); printf("text compiled in %d ms\n", (int)(-[from timeIntervalSinceNow] * 1000));
+    k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"squares"] error:&e]; check(k != nil, "kernel from text"); c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; uint32_t five = 5; id more = [d newBufferWithBytes:&five length:4 options:0]; [x setBuffer:more offset:0 atIndex:1]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+    n = [out contents]; bool right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == i * i + 5; check(right, "squares");
+    MTLRenderPipelineDescriptor *v = [MTLRenderPipelineDescriptor new]; v.vertexFunction = [w newFunctionWithName:@"corner"]; v.fragmentFunction = [w newFunctionWithName:@"tinted"]; ((MTLRenderPipelineColorAttachmentDescriptor *)v.colorAttachments[0]).pixelFormat = 80; id painted = [d newRenderPipelineStateWithDescriptor:v error:&e]; check(painted != nil, "pipeline from text"); if (!painted) printf("%s\n", [[e description] UTF8String]);
+    float u[20] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1}; c = [queue commandBuffer]; x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:painted]; id tint = [d newBufferWithBytes:u length:sizeof u options:0]; [x setVertexBuffer:tint offset:0 atIndex:0]; [x setFragmentBuffer:tint offset:0 atIndex:0]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; [tex getBytes:px bytesPerRow:256 fromRegion:(Box){0, 0, 0, {64, 48, 1}} mipmapLevel:0];
+    check(px[64 * 20 + 5] == 0xffff0000, "tint"); check((px[64 * 20 + 60] & 0xffffff) == 0x00ffff, "other half"); if (bad) printf("%08x %08x\n", px[64 * 20 + 5], px[64 * 20 + 60]);
+    e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
 }

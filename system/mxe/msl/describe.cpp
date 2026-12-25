@@ -62,9 +62,10 @@ std::string text(ASTContext &c, QualType t) {
 }  // namespace
 
 void spelled(ASTContext &c, const FunctionDecl &f, std::vector<std::string> &types, std::string &result) {
-  // Pointers go through as they are, everything else by its address.
-  for (const ParmVarDecl *p : f.parameters()) { QualType t = p->getType(); types.push_back(text(c, t->isPointerType() ? t : c.getPointerType(t.getNonReferenceType()))); }
-  result = f.getReturnType()->isVoidType() ? "" : text(c, c.getPointerType(f.getReturnType().getUnqualifiedType()));
+  // Pointers go through as they are, everything else by its address. These are the types behind
+  // the pointers: "half __attribute__((ext_vector_type(4))) *" would be a vector of pointers.
+  for (const ParmVarDecl *p : f.parameters()) { QualType t = p->getType(); types.push_back(text(c, t->isPointerType() ? t->getPointeeType() : t.getNonReferenceType())); }
+  result = f.getReturnType()->isVoidType() ? "" : text(c, f.getReturnType().getUnqualifiedType());
 }
 
 bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error) {
@@ -97,8 +98,8 @@ bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error
 
 std::string inner(const Entry &e, const std::vector<std::string> &types, const std::string &result) {
   std::string own = e.inner.substr(10), s = "extern \"C\" __attribute__((used)) void " + e.inner + "(", call;
-  for (size_t i = 0; i < types.size(); i++) { std::string n = "a" + std::to_string(i); s += (i ? ", " : "") + ("__typeof__(" + types[i] + ") " + n); call += std::string(i ? ", " : "") + (e.parameters[i].pointer ? "" : "*") + n; }
-  if (!result.empty()) s += (types.empty() ? "" : ", ") + ("__typeof__(" + result + ") r");
+  for (size_t i = 0; i < types.size(); i++) { std::string n = "a" + std::to_string(i); s += (i ? ", " : "") + ("__typeof__(" + types[i] + ") *" + n); call += std::string(i ? ", " : "") + (e.parameters[i].pointer ? "" : "*") + n; }
+  if (!result.empty()) s += (types.empty() ? "" : ", ") + ("__typeof__(" + result + ") *r");
   return s + ") { " + (result.empty() ? "" : "*r = ") + "::" + own + "(" + call + "); }\n";
 }
 }  // namespace msl
