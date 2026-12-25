@@ -2719,6 +2719,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if nr == DIALOG_ERROR {
         return s.dialog_error as u64;
     }
+    // Contexts are small negative numbers, 32 bits wide in a 32-bit program.
+    let arg = match nr {
+        SET_DPI_CONTEXT | SET_THREAD_DPI_CONTEXT
+            if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 => arg as i32 as i64 as u64,
+        _ => arg,
+    };
     if matches!(nr, SET_DPI_AWARE | SET_DPI_CONTEXT) {
         let scale = match (nr, arg as i64) {
             (SET_DPI_CONTEXT, -1) => 0, // DPI_AWARENESS_CONTEXT_UNAWARE

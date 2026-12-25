@@ -20,7 +20,7 @@ library user32 GetSystemMetrics GetSystemMetricsForDpi GetDpiForSystem GetDpiFor
     SetProcessDPIAware SetProcessDpiAwarenessContext IsProcessDPIAware \
     SetThreadDpiAwarenessContext SetThreadDpiHostingBehavior \
     GetThreadDpiAwarenessContext GetThreadDpiHostingBehavior GetWindowDpiAwarenessContext \
-    GetAwarenessFromDpiAwarenessContext AreDpiAwarenessContextsEqual GetDesktopWindow GetDC ReleaseDC \
+    GetAwarenessFromDpiAwarenessContext AreDpiAwarenessContextsEqual IsValidDpiAwarenessContext GetDesktopWindow GetDC ReleaseDC \
     RegisterClassExA CreateWindowExA GetClientRect PostQuitMessage
 library gdi32 GetDeviceCaps SetDIBitsToDevice
 cat > "$tmp/app.manifest" <<'XML'

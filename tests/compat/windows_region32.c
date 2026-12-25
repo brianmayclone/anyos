@@ -36,6 +36,8 @@ API unsigned RtlFindClearBitsAndSet(Bits *, unsigned, unsigned);
 API unsigned short RtlCaptureStackBackTrace(unsigned, unsigned, void **, unsigned *);
 API int AreDpiAwarenessContextsEqual(int, int);
 API int GetThreadDpiAwarenessContext(void);
+API int SetThreadDpiAwarenessContext(int);
+API int IsValidDpiAwarenessContext(int);
 API int PropVariantCopy(void *, const void *);
 API int PropVariantClear(void *);
 
@@ -86,6 +88,12 @@ static int runtime(void) {
     if (!back || (H)at[0] - (H)trace > 200) return 3;
     if (!AreDpiAwarenessContextsEqual(-2, -2) || AreDpiAwarenessContextsEqual(-2, -1) ||
         AreDpiAwarenessContextsEqual(-9, -9) || !GetThreadDpiAwarenessContext()) return 4;
+    // A program may switch to every context that is said to be valid.
+    for (int kind = 0; kind >= -6; --kind) {
+        int before = GetThreadDpiAwarenessContext(), last = SetThreadDpiAwarenessContext(kind);
+        if (IsValidDpiAwarenessContext(kind) != (last != 0) || GetThreadDpiAwarenessContext() != (last ? kind : before) ||
+            (last && SetThreadDpiAwarenessContext(before) != kind)) return 6;
+    }
     unsigned text[4] = {31, 0, (H)L"copy", 0}, copy[4];
     if (PropVariantCopy(copy, text) || copy[0] != 31 || copy[2] == text[2] ||
         ((uint16_t *)copy[2])[3] != 'y' || ((uint16_t *)copy[2])[4] || PropVariantClear(copy) || copy[0]) return 5;

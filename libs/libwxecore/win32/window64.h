@@ -510,8 +510,10 @@ int WIN(GetAwarenessFromDpiAwarenessContext, 4) GetAwarenessFromDpiAwarenessCont
     }
 }
 
+// Valid means that the system supports it: a thread can select it. Programs
+// switch to every valid context in turn and expect it to be in effect.
 int WIN(IsValidDpiAwarenessContext, 4) IsValidDpiAwarenessContext(intptr_t context) {
-    return GetAwarenessFromDpiAwarenessContext(context) != -1;
+    return context == -1 || context == -2;
 }
 int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(intptr_t a, intptr_t b) {
     return a == b && GetAwarenessFromDpiAwarenessContext(a) != -1;

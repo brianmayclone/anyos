@@ -12,7 +12,7 @@ def() {
 }
 def kernel32 ExitProcess@4
 def user32 RegisterClassExA@4 CreateWindowExA@48 DestroyWindow@4 SetWindowRgn@12 GetWindowRgn@8 GetDC@4 ReleaseDC@8 WindowFromDC@4 \
-    AreDpiAwarenessContextsEqual@8 GetThreadDpiAwarenessContext@0
+    AreDpiAwarenessContextsEqual@8 GetThreadDpiAwarenessContext@0 SetThreadDpiAwarenessContext@4 IsValidDpiAwarenessContext@4
 def gdi32 CreateRectRgn@16 SetRectRgn@20 GetRgnBox@8 DeleteObject@4 CreateRectRgnIndirect@4 CombineRgn@16 \
     OffsetRgn@12 RectInRegion@8 PtInRegion@12 GetRegionData@12 GetRandomRgn@12 CreateICW@16 DeleteDC@4 SetLayout@8
 def ntdll RtlInitializeBitMap@12 RtlSetBits@12 RtlClearBits@12 RtlFindClearBitsAndSet@12 RtlCaptureStackBackTrace@16

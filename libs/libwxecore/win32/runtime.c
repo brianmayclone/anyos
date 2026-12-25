@@ -1866,6 +1866,10 @@ int WIN(GetAwarenessFromDpiAwarenessContext, 4) GetAwarenessFromDpiAwarenessCont
     static const signed char awareness[] = {0, 1, 2, 2, 0}; // -1 to -5
     return context <= -1 && context >= -5 ? awareness[-1 - context] : -1;
 }
+// Valid means supported: only what SetThreadDpiAwarenessContext accepts.
+int WIN(IsValidDpiAwarenessContext, 4) IsValidDpiAwarenessContext(int context) {
+    return context == -1 || context == -2;
+}
 int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(int a, int b) {
     return a == b && GetAwarenessFromDpiAwarenessContext(a) != -1;
 }

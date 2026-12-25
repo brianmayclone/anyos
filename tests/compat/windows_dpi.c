@@ -25,6 +25,7 @@ IMPORT Handle CreateThread(void *, Handle, UINT (*)(void *), void *, UINT, UINT 
 IMPORT UINT WaitForSingleObject(Handle, UINT);
 IMPORT int GetExitCodeThread(Handle, UINT *);
 IMPORT Handle SetThreadDpiAwarenessContext(Handle);
+IMPORT int IsValidDpiAwarenessContext(Handle);
 IMPORT int SetThreadDpiHostingBehavior(int);
 IMPORT Handle GetThreadDpiAwarenessContext(void);
 IMPORT int GetThreadDpiHostingBehavior(void);
@@ -176,6 +177,15 @@ void mainCRTStartup(void) {
       SetThreadDpiHostingBehavior(0) != 1 || GetThreadDpiHostingBehavior() ||
       SetThreadDpiAwarenessContext(0) || SetThreadDpiAwarenessContext((Handle)-4))
     ExitProcess(26);
+  // A program may switch to every context that is said to be valid.
+  for (long long i = 0; i >= -6; --i) {
+    Handle before = GetThreadDpiAwarenessContext(), kind = (Handle)i;
+    Handle last = SetThreadDpiAwarenessContext(kind);
+    if (IsValidDpiAwarenessContext(kind) != (last != 0) ||
+        GetThreadDpiAwarenessContext() != (last ? kind : before) ||
+        (last && SetThreadDpiAwarenessContext(before) != kind))
+      ExitProcess(36);
+  }
   Handle old = SetThreadDpiAwarenessContext((Handle)-1);
   if (old != (Handle)-2 || GetThreadDpiAwarenessContext() != (Handle)-1 ||
       GetDpiForSystem() != 96 || GetSystemMetrics(11) != 32 ||
