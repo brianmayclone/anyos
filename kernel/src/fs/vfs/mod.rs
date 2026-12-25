@@ -235,6 +235,8 @@ fn snapshot_open_exfat_commit(
         .get(slot_id)
         .and_then(|e| e.as_ref())
         .ok_or(FsError::BadFd)?;
+    // The entry is gone, or belongs to a new file with the same name.
+    if file.path_retired { return Ok(None); }
 
     let driver = match file.fs_id {
         3 => state.exfat_fs.as_ref().map(Arc::clone),
@@ -1096,6 +1098,8 @@ enum DetachedWritePrep {
     Empty,
     /// The buffer of this description has to be written first.
     Peer(FileDescriptor),
+    /// The file was removed, its clusters can belong to another one.
+    Removed,
     Ready(DetachedWrite),
 }
 
@@ -4295,6 +4299,9 @@ fn prepare_detached_write(
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    if extent::removed(state, slot_id) {
+        return Ok(DetachedWritePrep::Removed);
+    }
     if offset.is_none() {
         if let Some(peer) = extent::to_end(state, slot_id) {
             return Ok(DetachedWritePrep::Peer(peer));
@@ -4413,6 +4420,19 @@ impl DetachedWrite {
     }
 }
 
+/// Write to a file that was removed after the write began. Its content goes on
+/// in memory if a Linux program removed it. This needs the VFS, but no gate and
+/// no slot, so it is safe to wait for that here.
+fn write_removed(slot: FileDescriptor, buf: &[u8], offset: Option<u64>) -> Result<usize, FsError> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        shm::leaving(slot);
+        if let Some(result) = shm::io(slot, offset, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
+    }
+    let _ = (slot, buf, offset);
+    Err(FsError::BadFd)
+}
+
 /// Everything from reading the size to publishing the new one is one step.
 fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend: bool) -> Result<DetachedWritten, FsError> {
     let mut gate = extent::gate_of(slot)?;
@@ -4420,6 +4440,10 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
         DetachedWritePrep::Empty => return Ok(DetachedWritten::Bytes(0)),
         DetachedWritePrep::Unsupported => return Ok(DetachedWritten::Unsupported),
         DetachedWritePrep::Peer(peer) => return Ok(DetachedWritten::Peer(peer)),
+        DetachedWritePrep::Removed => {
+            drop(gate);
+            return write_removed(slot, buf, offset).map(DetachedWritten::Bytes);
+        }
         DetachedWritePrep::Ready(plan) => plan,
     };
     let mut place = None;
@@ -4746,8 +4770,13 @@ fn flush_exfat_append_locked(
     let gate = extent::gate_of(slot_id)?;
     if let Some(gate) = &gate { gate.settle_overwriters(); }
     let pending = {
-        let vfs = vfs_lock();
-        let state = vfs.as_ref().ok_or(FsError::IoError)?;
+        let mut vfs = vfs_lock();
+        let state = vfs.as_mut().ok_or(FsError::IoError)?;
+        if extent::removed(state, slot_id) {
+            // There is no place for this data any more.
+            if let Some(Some(file)) = state.open_files.get_mut(slot_id as usize) { file.append_buffer.clear(); }
+            return Ok(());
+        }
         snapshot_exfat_append_flush(state, slot_id as usize, data)?
     };
     let Some(pending) = pending else {
@@ -4789,7 +4818,7 @@ fn prepare_exfat_append_buffer_write(
     let flush_after = loop {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        if gate.is_some() && !extent::may_buffer(state, slot_id) {
+        if gate.is_some() && !extent::may_buffer(state, slot_id) || extent::removed(state, slot_id) {
             return Ok(ExFatAppendBufferWrite::NotApplicable);
         }
         let file = state

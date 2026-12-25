@@ -256,6 +256,8 @@ const IDLE: u32 = 0;
 const START: u32 = 1;
 const PLANNED: u32 = 2;
 const CHANGED: u32 = 3;
+const REMOVE: u32 = 4;
+const REMOVED: u32 = 5;
 
 /// The thread that runs the tests cannot sleep, so look at the clock.
 fn until(limit: u32, done: impl Fn() -> bool) -> bool {
@@ -368,6 +370,90 @@ fn write_some(path: &str, at: u64) -> Result<(), FsError> {
     close(fd).and(written.map(|_| ()))
 }
 
+/// The clusters are free, but the descriptions do not know it yet. Give them
+/// to another file before somebody writes.
+pub(super) fn removed() {
+    if STEP.load(Ordering::Acquire) != REMOVE { return; }
+    if let Err(e) = fill(&format!("{MOUNT}/rest")) { crate::serial_println!("    filling: {:?}", e); }
+    STEP.store(REMOVED, Ordering::Release);
+    until(30, || JOB.lock().busy == 0);
+}
+
+extern "C" fn late_writer() {
+    until(3000, || STEP.load(Ordering::Acquire) == REMOVED);
+    let fd = JOB.lock().next as FileDescriptor;
+    let result = write_back_at(fd, 0, &[1; 512]);
+    let mut job = JOB.lock();
+    if let Err(e) = result { job.failed = Some(format!("{e:?}")); }
+    job.busy -= 1;
+    drop(job);
+    scheduler::exit_current(0);
+}
+
+/// The other file got all clusters and still has its own content.
+fn rest_is_whole() -> Result<(), String> {
+    crate::fs::blockcache::writeback_flush(DISK);
+    let data = content(&format!("{MOUNT}/rest")).map_err(|e| format!("rest: {e:?}"))?;
+    match data.iter().filter(|&&byte| byte != 9).count() {
+        0 if data.len() >= 4096 => Ok(()),
+        wrong => Err(format!("{wrong} of {} bytes of another file are wrong", data.len())),
+    }
+}
+
+/// Write through a description whose file is being removed.
+#[cfg(target_arch = "x86_64")]
+fn write_while_removed() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/gone");
+    let fd = open(&path, FileFlags { read: true, write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 1024]).map_err(fail)?;
+    fdatasync(fd).map_err(fail)?;
+    *JOB.lock() = Job { append: false, path: path.clone(), order: Vec::new(), next: fd as usize, busy: 1, failed: None, seed: 0 };
+    STEP.store(REMOVE, Ordering::Release);
+    scheduler::spawn_worker(late_writer, 100, "kunit/extent");
+    let result = shm::unlink(&path);
+    let ended = until(3000, || JOB.lock().busy == 0);
+    STEP.store(IDLE, Ordering::Release);
+    let failed = JOB.lock().failed.take();
+    let mut data = [0; 1024];
+    let size = read_at(fd, 0, &mut data);
+    let closed = close(fd);
+    result.map_err(fail)?;
+    if !ended { return Err(String::from("the writer hangs")); }
+    rest_is_whole()?;
+    if let Some(e) = failed { return Err(format!("writing: {e}")); }
+    closed.map_err(fail)?;
+    if !matches!(size, Ok(1024)) || data[..512] != [1; 512] || data[512..] != [2; 512] {
+        return Err(String::from("the removed file lacks the data"));
+    }
+    Ok(())
+}
+
+/// Use a description after its file was removed and a new one has the name.
+fn write_after_removal() -> Result<(), String> {
+    let fail = |e: FsError| format!("{e:?}");
+    let path = format!("{MOUNT}/again");
+    let fd = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(fd, &[2; 1024]).map_err(fail)?;
+    delete(&path).map_err(fail)?;
+    let new = open(&path, FileFlags { write: true, create: true, ..FileFlags::READ_ONLY }).map_err(fail)?;
+    write_back(new, &[4; 5000]).map_err(fail)?;
+    close(new).map_err(fail)?;
+    fill(&format!("{MOUNT}/rest")).map_err(fail)?;
+    let over = write_back_at(fd, 0, &[1; 512]);
+    let append = write_back(fd, &[1; 100]);
+    if let Some(Some(file)) = vfs_lock().as_mut().and_then(|state| state.open_files.get_mut(fd as usize)) {
+        file.entry_dirty = true;
+    }
+    let _ = close(fd);
+    rest_is_whole()?;
+    if content(&path).map_err(fail)? != [4; 5000] { return Err(String::from("the new file has other content")); }
+    if !matches!((&over, &append), (Err(FsError::BadFd), Err(FsError::BadFd))) {
+        return Err(format!("writing to nothing: {over:?} {append:?}"));
+    }
+    Ok(())
+}
+
 /// Returns the number of cases that went wrong.
 fn overwriting(seed: u64) -> usize {
     let mut wrong = 0;
@@ -401,6 +487,14 @@ fn overwriting(seed: u64) -> usize {
     }, None));
     #[cfg(target_arch = "x86_64")]
     look(beside("removed", seed * 10 + 8, |path, _| shm::unlink(path), None));
+    for (case, name) in [
+        #[cfg(target_arch = "x86_64")]
+        (write_while_removed as fn() -> Result<(), String>, "gone"),
+        (write_after_removal, "again"),
+    ] {
+        look(case().map_err(|e| format!("{name}: {e}")));
+        for name in [name, "rest"] { let _ = delete(&format!("{MOUNT}/{name}")); }
+    }
     wrong
 }
 
