@@ -114,7 +114,7 @@ pub enum ConnError {
 
 /// Log a failed handshake. Asks the user if the certificate is the reason.
 fn refused(host: &str, port: u16, code: i32) -> ConnError {
-    if matches!(code, -9 | -10) || libtls::may_be_trusted(code) {
+    if matches!(code, -9 | -10 | -21) || libtls::may_be_trusted(code) {
         crate::applog::error("", &alloc::format!("Certificate of {}:{} refused (error {})", host, port, code));
         if libtls::may_be_trusted(code) && crate::trust::offer(host) {
             return ConnError::Trusted { host: String::from(host), port };

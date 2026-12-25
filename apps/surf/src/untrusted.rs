@@ -50,6 +50,7 @@ fn reason(code: i32) -> &'static str {
         -18 => "The certificate of this server belongs to a different server name.",
         -19 => "anyOS does not know who issued the certificate of this server.",
         -20 => "This server issued its certificate itself. Nobody else has confirmed it.",
+        -21 => "The certificate of this server was revoked. There is no exception for this.",
         _ => "The certificate of this server is unusable or does not belong to it. There is no exception for this.",
     })
 }

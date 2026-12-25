@@ -80,7 +80,7 @@ pub fn connect(fd: u32, host: &str) -> i32 {
 
 /// Whether `connect` failed because of the certificate, not the connection.
 pub fn refused(code: i32) -> bool {
-    matches!(code, -9 | -10) || libtls::may_be_trusted(code)
+    matches!(code, -9 | -10 | -21) || libtls::may_be_trusted(code)
 }
 
 /// Send data over the TLS connection.
