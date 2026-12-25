@@ -61,8 +61,6 @@ pub struct Queue {
     pub items: Vec<Item>,
     /// Code of the last problem
     pub error: Option<String>,
-    /// Latest published release, if this system has it
-    pub release: Option<String>,
     pub progress: Option<u32>,
     todo: Vec<Task>,
     job: Option<Job>,
@@ -81,7 +79,6 @@ pub fn open(changed: fn()) {
         QUEUE = Some(Queue {
             items: Vec::new(),
             error: (timer == 0).then(|| "unavailable".into()),
-            release: None,
             progress: None,
             todo: Vec::new(),
             job: None,
@@ -128,7 +125,6 @@ impl Queue {
         }
         self.items.clear();
         self.error = None;
-        self.release = None;
         if everything {
             self.todo.extend([Task::Release, Task::Drivers]);
         } else {
@@ -263,7 +259,7 @@ impl Queue {
                 (Reply::Available(plan), _) => {
                     self.items.push(Item::new(Kind::System(plan)))
                 }
-                (Reply::Current(version), _) => self.release = Some(version),
+                (Reply::Current(_), _) => {}
                 (Reply::NoRelease, _) => {}
                 (Reply::Done(_), Task::Install(i)) => self.items[i].state = State::Restart,
                 (Reply::Done(_), _) => self.fail(task, "protocol".into()),

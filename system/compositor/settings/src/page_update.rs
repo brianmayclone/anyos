@@ -228,11 +228,7 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
     if let Some(code) = &q.error {
         return line(t("Update unavailable"), message(code).into());
     }
-    let note = match &q.release {
-        Some(version) => format!("{}  ·  anyOS {}", t("Latest release"), version),
-        None => t("There are no updates for anyOS and your drivers.").into(),
-    };
-    line(t("Your system is up to date"), note)
+    line(t("Your system is up to date"), t("There are no updates for anyOS and your drivers.").into())
 }
 
 /// PCI has no class for the radios that sit on USB.

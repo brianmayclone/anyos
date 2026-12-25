@@ -393,10 +393,6 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let icon = state.artwork.icon(pkg, 48);
     icon.set_position(x, y + 9);
     view.add(&icon);
-    let hit = text("", x, y + 5, 50, 12, tc.text, false);
-    hit.set_size(50, 56);
-    hit.on_click(move |_| crate::action(index));
-    view.add(&hit);
     let label_width = width - 156;
     let mut name = String::from(pkg.title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
@@ -405,16 +401,19 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
         }
         name.push('…');
     }
-    let title = text(&name, x + 60, y + 1, label_width, 14, tc.text, true);
-    title.on_click(move |_| {
+    view.add(&text(&name, x + 60, y + 1, label_width, 14, tc.text, true));
+    let subtitle = fit(summary(pkg), label_width, 12);
+    view.add(&text(&subtitle, x + 60, y + 23, label_width, 12, tc.text_secondary, false));
+    badge(view, pkg, x + 60, y + 46, width - 65);
+    // Icon, name and description all lead to the details.
+    let hit = text("", x, y, width - 92, 12, tc.text, false);
+    hit.set_size(width - 92, 64);
+    hit.on_click(move |_| {
         let s = crate::app();
         s.detail = Some(index);
         s.render();
     });
-    view.add(&title);
-    let subtitle = fit(summary(pkg), label_width, 12);
-    view.add(&text(&subtitle, x + 60, y + 23, label_width, 12, tc.text_secondary, false));
-    badge(view, pkg, x + 60, y + 46, width - 65);
+    view.add(&hit);
     let action = if pkg.android.as_ref().is_some_and(|app| !app.runnable) {
         t("Details")
     } else if pkg.present && (pkg.bundle.is_some() || pkg.android.is_some()) && status != PkgStatus::Updatable {
@@ -653,7 +652,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         let source = libaxe::source(app.source).map_or_else(|| t("Official release"), |s| s.name);
         format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
     } else if let Some(app) = &pkg.linux {
-        app.id.clone()
+        format!("{}  ·  {}", category_name(pkg), app.id)
     } else {
         format!("{}  ·  {}", pkg.version, category_name(pkg))
     };
