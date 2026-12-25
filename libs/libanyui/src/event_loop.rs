@@ -128,6 +128,11 @@ pub fn run_once() -> u32 {
     crate::theme::refresh_scale_cache();
 
     let st = crate::state();
+    // The user signed out or the desktop crashed. Nobody can see or close
+    // the windows any more, so the program ends as if they had been closed.
+    if st.desktop != 0 && anyos_std::process::desktop() != st.desktop {
+        return 0;
+    }
     if st.quit_requested || (st.windows.is_empty() && st.tray_callbacks.is_empty()) {
         return 0;
     }

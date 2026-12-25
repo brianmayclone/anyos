@@ -421,6 +421,8 @@ pub(crate) struct AnyuiState {
     pub comp_windows: Vec<CompWindow>,
     /// Scale applied to window surfaces, independent of temporary size queries.
     pub applied_scale: u32,
+    /// Desktop that shows the windows, 0 if none ran at the start
+    pub desktop: u32,
     /// Set to true when anyui_quit() is called.
     pub quit_requested: bool,
 
@@ -655,6 +657,7 @@ pub extern "C" fn anyui_init() -> u32 {
             comp_windows: Vec::new(),
             applied_scale: theme::scale_factor(),
             quit_requested: false,
+            desktop: anyos_std::process::desktop(),
             channel_id,
             reply_channel_id,
             sub_id,

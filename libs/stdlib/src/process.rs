@@ -713,6 +713,12 @@ pub fn desktop_session() -> Option<u32> {
     (id != u32::MAX && id >> 16 != 0).then_some(id)
 }
 
+/// The running desktop, or 0 between two of them. It changes when a standard
+/// user signs out and after a crash. The windows of the old one are gone then.
+pub fn desktop() -> u32 {
+    syscall1(SYS_DESKTOP_SESSION, 8) as u32
+}
+
 /// Elapsed input idle time for the system scheduler. Other callers receive zero.
 pub fn desktop_idle_ms() -> u32 {
     syscall1(SYS_DESKTOP_SESSION, 5) as u32

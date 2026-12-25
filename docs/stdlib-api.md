@@ -165,6 +165,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `set_priority` | `fn set_priority(tid: u32, priority: u8) -> u32` | Set thread priority (0=highest, 255=lowest). |
 | `get_capabilities` | `fn get_capabilities() -> u32` | Get capability flags for current process. |
 | `getuid` | `fn getuid() -> u16` | Get current user ID. |
+| `desktop` | `fn desktop() -> u32` | The running desktop, or 0. Changes when a standard user signs out and after a crash. |
 | `getgid` | `fn getgid() -> u16` | Get current group ID. |
 | `authenticate` | `fn authenticate(username: &str, password: &str) -> bool` | Authenticate credentials. |
 | `getusername` | `fn getusername(uid: u16, buf: &mut [u8]) -> u32` | Resolve UID to username. |
