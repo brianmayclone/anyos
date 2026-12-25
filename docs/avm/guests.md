@@ -14,6 +14,7 @@ Each row is one installation from the official medium of the vendor. A mark coun
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|---|
 | Alpine Linux 3.25.1 (virt) | 25 December 2026, anyOS 0.5 | ✓ | ✓ | ✓ | ? | ? | ✓ | ✓ | `setup-disk` took less than 40 seconds. The kernel of this edition has no sound driver. |
 | Debian 13.8 (netinst, text console) | 25 December 2026, anyOS 0.5 | ✓ | ✓ | ✓ | ? | ✓ | ? | ✓ | Installed in about 20 minutes. German keyboard with AltGr. Downloads at 4 MB/s, see [networking](network.md#validation). |
+| Windows Server 2022 Evaluation (German, desktop experience) | 25 December 2026, anyOS 0.5 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | Two processors, 3 and 6 GB of memory. The network card, the speakers and the pointer work without additional drivers. A restart takes about 100 seconds until the lock screen. *Shut down* in AVM turns Windows off properly. The audio service of a server has to be started first. |
 | FreeDOS 1.4 (LiveCD, plain DOS system) | 25 December 2026, anyOS 0.5 | ✓ | ✓ | ? | ? | ? | ✓ | ✓ | The restart after partitioning returned to the installer. Turned off with `fdapm poweroff`. |
 
-Earlier runs of Windows Server 2022 and Ubuntu Desktop used the USB network adapter that has since been replaced. They are described in the [control center](../avm-control-center.md) and will be repeated.
+An earlier run of Ubuntu Desktop used the USB network adapter that has since been replaced. It is described in the [control center](../avm-control-center.md) and will be repeated.

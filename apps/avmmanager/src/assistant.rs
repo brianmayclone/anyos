@@ -171,7 +171,7 @@ impl Assistant {
         self.system.id == "linux-kernel"
     }
 
-    fn fill(&mut self, system: &'static System, existing: &[Machine]) {
+    fn fill(&mut self, system: &'static System, existing: &[Machine], computer: u32) {
         self.system = system;
         system_picture(self.picture, system, 48);
         self.title.set_text(t(system.name));
@@ -195,7 +195,7 @@ impl Assistant {
                 .1
                 .set_text(&format!("{}  ·  {}", file_name(medium.path), size_text(medium.size)));
         }
-        self.memory.fill(&RAM, system.memory, memory_text);
+        self.memory.fill(ram_choices(computer), system.memory, memory_text);
         self.cpus.fill(&CPUS, system.cpus, cpu_text);
         let mut sizes = anyos_std::Vec::from(DISKS);
         if direct {
@@ -230,6 +230,7 @@ impl Assistant {
             system: String::from(self.system.id),
             name: value(self.name),
             iso_first: source != Source::Kernel && !medium.is_empty(),
+            uefi: self.system.uefi,
             medium,
             ram: self.memory.get(),
             cpus: self.cpus.get(),
@@ -255,7 +256,7 @@ impl App {
     }
 
     fn choose_system(&mut self, system: &'static System) {
-        self.assistant.fill(system, &self.vms);
+        self.assistant.fill(system, &self.vms, self.computer);
         self.show(Page::Create);
     }
 

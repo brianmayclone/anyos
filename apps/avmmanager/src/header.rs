@@ -17,6 +17,8 @@ const REMOVE: u32 = 10;
 const IMPORT: u32 = 12;
 const FULL: u32 = 13;
 const GAMEPAD: u32 = 14;
+const POWER: u32 = 15;
+const SHUT_DOWN: u32 = 16;
 
 pub fn menu(win: &ui::Window) {
     let mut menu = ui::MenuBarBuilder::new()
@@ -25,6 +27,7 @@ pub fn menu(win: &ui::Window) {
         .separator()
         .item(START, t("Start or open"), 0)
         .item(SETTINGS, t("Settings…"), 0)
+        .item(SHUT_DOWN, t("Shut down"), 0)
         .item(STOP, t("Turn off…"), 0)
         .item(REMOVE, t("Remove…"), 0)
         .separator()
@@ -72,7 +75,7 @@ impl App {
                 actions.push(Action::new(SCREEN, "device-desktop", t("Screen")));
             }
         }
-        let stop = Action::new(STOP, "power", t("Turn off…"));
+        let stop = Action::new(POWER, "power", t("Shut down or turn off"));
         actions.push(stop.enabled(!session.stopping));
         self.win.set_title_actions(&actions);
     }
@@ -91,6 +94,22 @@ impl App {
             );
         } else if close {
             self.end(true);
+        }
+    }
+
+    /// Choice in the menu below the power symbol.
+    pub fn power(&mut self, index: u32) {
+        match index {
+            0 => self.shut_down(),
+            _ => self.request_stop(false),
+        }
+    }
+
+    /// Presses the power button of the machine. Its system decides when it
+    /// turns off, and may ask the user before.
+    fn shut_down(&mut self) {
+        if let Some(session) = self.session.as_ref() {
+            let _ = session.send(&[libavm::POWER_BUTTON]);
         }
     }
 
@@ -164,6 +183,11 @@ impl App {
             SETTINGS => self.edit(),
             REMOVE => self.confirm_remove(),
             STOP => self.request_stop(false),
+            SHUT_DOWN => self.shut_down(),
+            POWER if guest => {
+                self.release_input();
+                self.console.power_menu.open_popup();
+            }
             SERIAL if guest => self.console_mode(Mode::Text),
             SCREEN if guest && self.display_ready() => self.console_mode(Mode::Screen),
             GAMEPAD if guest => self.gamepad_menu(),

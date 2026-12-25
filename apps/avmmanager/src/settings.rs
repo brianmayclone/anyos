@@ -16,6 +16,7 @@ pub struct Settings {
     eject: ui::Button,
     medium_caption: ui::Label,
     order: (ui::View, ui::Toggle),
+    uefi: (ui::View, ui::Toggle, ui::Label),
     network: (ui::Label, ui::Card),
     nics: [ui::DropDown; 2],
     kernel: (ui::Label, ui::Card),
@@ -92,15 +93,20 @@ impl Settings {
             );
         });
         medium.on_text_changed(|_| app().settings.show_buttons());
-        let row = form::line(&card, "", true);
-        let toggle = ui::Toggle::new(false);
-        toggle.set_dock(ui::DOCK_RIGHT);
-        toggle.set_size(40, 24);
-        toggle.set_margin(8, 10, 0, 11);
-        label(&row, 0, 14, 340, t("Start from the installation medium"), 13, colors().text)
-            .set_size(340, 20);
-        row.add(&toggle);
-        let order = (row, toggle);
+        let switch = |text: &str, last: bool| {
+            let row = form::line(&card, "", last);
+            let toggle = ui::Toggle::new(false);
+            toggle.set_dock(ui::DOCK_RIGHT);
+            toggle.set_size(40, 24);
+            toggle.set_margin(8, 10, 0, 11);
+            label(&row, 0, 14, 340, text, 13, colors().text).set_size(340, 20);
+            row.add(&toggle);
+            (row, toggle)
+        };
+        let order = switch(t("Start from the installation medium"), false);
+        let (row, toggle) = switch(t("Start with UEFI"), true);
+        let note = form::note(&body, t("Choose UEFI before the installation. An installed system does not start after a change."));
+        let uefi = (row, toggle, note);
 
         let network = form::section(&body, t("Network"));
         let nics = core::array::from_fn(|i| {
@@ -139,6 +145,7 @@ impl Settings {
             eject: eject.unwrap(),
             medium_caption,
             order,
+            uefi,
             network,
             nics,
             kernel,
@@ -164,10 +171,10 @@ impl Settings {
         }
     }
 
-    fn fill(&mut self, vm: &Machine) {
+    fn fill(&mut self, vm: &Machine, computer: u32) {
         fit_text(self.title, &format!("{}  ·  {}", vm.name, t("Settings")), 1, 20);
         self.name.set_text(&vm.name);
-        self.memory.fill(&RAM, vm.ram, memory_text);
+        self.memory.fill(ram_choices(computer), vm.ram, memory_text);
         self.cpus.fill(&CPUS, vm.cpus, cpu_text);
         for (field, path) in self.disks.iter().zip([&vm.disk, &vm.disk2, &vm.disk3]) {
             field.set_text(path);
@@ -178,6 +185,9 @@ impl Settings {
             .set_text(t(if direct { "Linux kernel" } else { "Installation medium" }));
         self.order.0.set_visible(!direct);
         self.order.1.set_state(vm.iso_first as u32);
+        self.uefi.0.set_visible(!direct);
+        self.uefi.2.set_visible(!direct);
+        self.uefi.1.set_state(vm.uefi as u32);
         self.show_buttons();
         self.network.0.set_visible(!direct);
         self.network.1.set_visible(!direct);
@@ -206,6 +216,7 @@ impl Settings {
             ram: self.memory.get(),
             cpus: self.cpus.get(),
             iso_first: old.source != Source::Kernel && self.order.1.get_state() != 0,
+            uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
         }
     }
 }
@@ -252,7 +263,7 @@ impl App {
         if self.running.as_deref() == Some(vm.name.as_str()) {
             return;
         }
-        self.settings.fill(vm);
+        self.settings.fill(vm, self.computer);
         self.show(Page::Settings);
     }
 

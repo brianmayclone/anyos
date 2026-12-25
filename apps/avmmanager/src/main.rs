@@ -27,6 +27,7 @@ mod welcome;
 use anyos_std::{format, i18n::{t, tf}, String, Vec};
 use console::Mode;
 use io::{Session, Task};
+use libavm::systems;
 use libanyui_client::{self as ui, Mark, Widget};
 use model::{Machine, Source};
 
@@ -68,6 +69,8 @@ struct App {
     available: bool,
     /// The processor can run machines.
     online: bool,
+    /// Memory of this computer in MiB
+    computer: u32,
     problem: Option<&'static str>,
     timer: u32,
     session: Option<Session>,
@@ -121,6 +124,7 @@ fn main() {
         log_of: None,
         notice: None,
         online: false,
+        computer: 4096,
         timer: 0,
         session: None,
     };
@@ -490,6 +494,10 @@ impl App {
             Task::Probe => {
                 self.online =
                     code == 0 && (s.log.contains("AMD-V") || s.log.contains("Intel VT-x"));
+                let memory = s.log.split_whitespace().find_map(|word| word.strip_prefix("memory="));
+                if let Some(mib) = memory.and_then(|mib| mib.parse().ok()) {
+                    self.computer = mib;
+                }
                 if !self.online && self.problem.is_none() {
                     self.problem = Some("This processor cannot run virtual machines.");
                 }

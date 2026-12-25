@@ -28,7 +28,7 @@ runs a short check.
 4. Click **Start** and install the system. Shut it down afterwards, click
    **Eject** and start again from the disk.
 
-A machine can have 128 to 3072 MB of memory and 1 to 16 processors. anyOS
+A machine can have 128 MB to 32 GB of memory and 1 to 16 processors. anyOS
 needs additional memory for itself. **Settings…** changes a machine while it
 is off: three disks, the installation medium and two network adapters.
 
@@ -98,7 +98,8 @@ the list.
   physical display size. PS/2 mouse input is relative. The guest may
   apply its own pointer acceleration.
 * Shut down the guest through its own operating system whenever possible.
-  The power icon and the close button both ask before they turn off a
+  "Shut down" below the power icon asks the guest to do so. "Turn off"
+  and the close button both ask before they turn off a
   running machine. This stops the worker and
   can interrupt disk writes. Escape dismisses the menu.
 

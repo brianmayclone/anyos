@@ -1,6 +1,6 @@
 //! The running machine: its screen, or its text output for developers.
 use crate::{app, look::*};
-use anyos_std::{i18n::t, String, Vec};
+use anyos_std::{format, i18n::t, String, Vec};
 use libanyui_client::{self as ui, theme::colors, Widget};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct Console {
     pub pad_anchor: ui::View,
     pub pad_menu: ui::ContextMenu,
     pub pad_choices: Vec<u32>,
+    pub power_menu: ui::View,
     pub mode: Mode,
     pub viewing: bool,
     pub wheel_pending: bool,
@@ -106,6 +107,11 @@ impl Console {
         let pad_menu = ui::ContextMenu::new("");
         pad_menu.on_item_click(|e| app().select_pad(e.index));
         pad_anchor.set_context_menu(&pad_menu);
+        let power_menu = ui::View::new();
+        attach(&root, &power_menu, 0, 0, 1, 1);
+        let menu = ui::ContextMenu::new(&format!("{}|{}", t("Shut down"), t("Turn off…")));
+        menu.on_item_click(|e| app().power(e.index));
+        power_menu.set_context_menu(&menu);
         Self {
             import: crate::import::Import::new(&root, screen),
             root,
@@ -122,6 +128,7 @@ impl Console {
             pad_anchor,
             pad_menu,
             pad_choices: Vec::new(),
+            power_menu,
             mode: Mode::Text,
             viewing: false,
             wheel_pending: false,
@@ -155,6 +162,7 @@ impl Console {
         self.hint.set_position((w - 420) / 2, 12);
         self.key_menu.set_position(w - 200, 0);
         self.pad_anchor.set_position(w - 320, 0);
+        self.power_menu.set_position(w - 170, 0);
         self.import.center((w, h));
     }
 

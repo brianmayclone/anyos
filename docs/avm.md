@@ -54,7 +54,8 @@ disk2=/VMs/Data.avmdisk
 
 | Key | Meaning |
 | --- | --- |
-| `memory` | 128 to 3072 MiB of guest RAM, default 256. Allow additional memory for the desktop, hypervisor and video. |
+| `memory` | 128 to 32768 MiB of guest RAM, default 256. A Linux kernel without firmware gets at most 3072 MiB. Allow additional memory for the desktop, hypervisor and video. |
+| `uefi` | File with the settings of the UEFI firmware. The machine then starts with UEFI instead of a BIOS. AVM creates the file at the first start. |
 | `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
@@ -64,6 +65,7 @@ disk2=/VMs/Data.avmdisk
 | `display_shm` | Optional video buffer allocated by the graphical front end. |
 | `debug` | Where GDB connects: a network port, or the path of a socket in the Linux environment. |
 | `debug_wait` | `yes` keeps the machine stopped until GDB is there. |
+| `clock` | `local` sets the clock of the machine to the time of day, which Windows expects. The default `utc` suits all other systems. |
 | `driver` | A driver module that an anyOS guest starts with the system, see below. |
 
 The virtual PC has SeaBIOS, a VGA option ROM, a PIIX IDE controller, two
@@ -84,12 +86,20 @@ controller test this reduces data interrupts from 256 to 16. The test
 counts interrupts only. Guest flush requests synchronize the backing
 file, and a reset discards only the unfinished transfer block.
 
+New parts of an AVMDISK1 image collect in memory and reach the file in
+pieces of 1 MiB. The table that refers to them follows after the data, when
+the guest asks for a flush or after 64 MiB. If AVM or the computer stops
+before that, the guest finds its disk as after its last flush. The image
+still opens, and the unused parts are used again.
+
 Installer resets through the chipset, fast reset port or i8042 close the
 disks, tear down the current VM and start a fresh one. When a system disk
 exists, the next boot prefers that disk while the ISO stays attached. Set
 `boot=disk` and remove the `iso` line for future launches from disk alone.
 A reset only changes the current session. A guest ACPI power-off ends the
-session and releases the VM.
+session and releases the VM. The byte `0xfb` on the standard input presses the
+power button of the machine. The guest receives it as an ACPI event and
+decides itself what to do. Most systems shut down, some ask the user first.
 
 The virtual I/O APIC uses the guest's physical or logical destination for
 each device interrupt. An edge can be queued in a parked CPU's local APIC

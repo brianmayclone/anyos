@@ -4,11 +4,16 @@ use core::fmt::Write;
 
 pub const MAX_MACHINES: usize = 32;
 /// Guest memory in MiB that the machine supports.
-pub const MIN_RAM: u32 = 128;
-pub const MAX_RAM: u32 = 3072;
+pub const MIN_RAM: u32 = *crate::systems::MEMORY_MIB.start();
+pub const MAX_RAM: u32 = *crate::systems::MEMORY_MIB.end();
 pub const MAX_CPUS: u32 = 16;
 /// Memory and processors offered in the settings.
-pub const RAM: [u32; 7] = [256, 512, 1024, 1536, 2048, 2560, 3072];
+pub const RAM: [u32; 12] = [256, 512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 32768];
+/// The choices that leave at least a quarter of this computer's memory to anyOS.
+pub fn ram_choices(computer_mib: u32) -> &'static [u32] {
+    let fitting = RAM.iter().take_while(|ram| **ram <= computer_mib / 4 * 3).count();
+    &RAM[..fitting.max(1)]
+}
 pub const CPUS: [u32; 7] = [1, 2, 3, 4, 6, 8, 16];
 /// Capacities of new disks in GiB.
 pub const DISKS: [u32; 6] = [8, 16, 32, 64, 96, 128];
@@ -58,6 +63,9 @@ pub struct Machine {
     pub ram: u32,
     pub cpus: u32,
     pub iso_first: bool,
+    /// Starts with UEFI instead of a BIOS. An installed system needs what it was
+    /// installed with.
+    pub uefi: bool,
 }
 
 impl Machine {
@@ -88,7 +96,14 @@ impl Machine {
             ram: 256,
             cpus: 1,
             iso_first: false,
+            uefi: false,
         }
+    }
+
+    /// The file for the settings of the UEFI firmware lies next to the disk.
+    fn uefi_file(&self) -> String {
+        let end = self.disk.rfind('.').unwrap_or(self.disk.len());
+        format!("{}.nvram", &self.disk[..end])
     }
 
     pub fn paths(&self) -> [&str; 5] {
@@ -124,6 +139,12 @@ impl Machine {
             || !(1..=MAX_CPUS).contains(&self.cpus)
         {
             return Err("Choose memory and 1 to 16 processors.");
+        }
+        if self.uefi && (self.source == Source::Kernel || self.disk.is_empty()) {
+            return Err("UEFI needs a disk.");
+        }
+        if self.source == Source::Kernel && self.ram > crate::systems::DIRECT_MIB {
+            return Err("A kernel without installation can use at most 3 GB.");
         }
         if self.append.len() > 192 || !clean(&self.append) {
             return Err("Check the kernel arguments.");
@@ -223,6 +244,12 @@ impl Machine {
             if !self.medium.is_empty() {
                 let _ = writeln!(out, "iso={}", self.medium);
             }
+            if self.uefi {
+                let _ = writeln!(out, "uefi={}", self.uefi_file());
+            }
+            if crate::systems::by_id(&self.system).family.local_clock() {
+                out.push_str("clock=local\n");
+            }
         }
         Ok(out)
     }
@@ -259,6 +286,9 @@ pub fn encode(vms: &[Machine]) -> String {
                 let _ = write!(s, "{:02x}", byte);
             }
         }
+        if vm.uefi {
+            s.push_str(":u");
+        }
         if !vm.system.is_empty() {
             let _ = write!(s, ":s{}", vm.system);
         }
@@ -293,9 +323,14 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             Some((rest, system)) => (rest, String::from(system)),
             None => (line, String::new()),
         };
+        let (line, uefi) = match line.strip_suffix(":u") {
+            Some(rest) => (rest, true),
+            None => (line, false),
+        };
         let mut f = line.split(':');
         let vm = Machine {
             system,
+            uefi,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

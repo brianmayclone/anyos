@@ -3,6 +3,10 @@ extern crate alloc;
 
 #[path = "../apps/avmmanager/src/model.rs"]
 mod model;
+#[path = "../libs/libavm/src/media.rs"]
+mod media;
+#[path = "../libs/libavm/src/systems.rs"]
+mod systems;
 use model::*;
 
 fn from_iso() -> Machine {
@@ -15,6 +19,7 @@ fn from_iso() -> Machine {
         ram: 2048,
         cpus: 2,
         iso_first: true,
+        uefi: false,
         ..Machine::new()
     }
 }
@@ -30,6 +35,16 @@ fn free_names_ignore_case_and_count_up() {
     let mut all = vec![vm.clone(), from_iso()];
     all[1].name = "Ubuntu Desktop".into();
     assert_eq!(Machine::free_name("Ubuntu Desktop", &all), "Ubuntu Desktop 3");
+}
+
+#[test]
+fn only_windows_gets_the_time_of_day() {
+    let mut vm = from_iso();
+    for system in systems::SYSTEMS {
+        vm.system = system.id.into();
+        let local = vm.boot_config().unwrap().contains("\nclock=local\n");
+        assert_eq!(local, system.id.starts_with("windows"));
+    }
 }
 
 #[test]
@@ -78,6 +93,7 @@ fn installer() -> Machine {
         name: "Windows".into(),
         medium: "/Volumes/disk1/Installer.iso".into(),
         iso_first: true,
+        uefi: false,
         disk: "/Lab/System.avm/Disk.avmdisk".into(),
         disk2: "/Lab/Data.img".into(),
         ram: 2048,
@@ -93,6 +109,32 @@ fn saved_settings_round_trip_utf8() {
     assert!(data.is_ascii() && !data.contains(' '));
     assert_eq!(decode(&data), Some(machines));
     assert_eq!(decode("avm1"), Some(vec![]));
+}
+
+#[test]
+fn uefi_is_saved_and_keeps_its_settings_beside_the_disk() {
+    let vm = Machine { uefi: true, disk: "/v.1/Win.avm/Disk.avmdisk".into(), ..installer() };
+    assert!(vm.boot_config().unwrap().contains("\nuefi=/v.1/Win.avm/Disk.nvram\n"));
+    for vm in [vm.clone(), Machine { system: String::new(), ..vm.clone() }] {
+        assert_eq!(decode(&encode(&[vm.clone()])), Some(vec![vm]));
+    }
+    assert!(!installer().boot_config().unwrap().contains("uefi"));
+    assert!(Machine { uefi: true, ..direct() }.validate().is_err());
+}
+
+#[test]
+fn anyos_keeps_a_quarter_of_the_memory() {
+    assert_eq!(ram_choices(4096).last(), Some(&3072));
+    assert_eq!(ram_choices(16384).last(), Some(&12288));
+    assert_eq!(ram_choices(100), [256]);
+    assert_eq!(ram_choices(1 << 20), RAM);
+}
+
+#[test]
+fn a_direct_kernel_stays_below_the_devices() {
+    let vm = Machine { ram: 3072, ..direct() };
+    assert!(vm.boot_config().is_ok());
+    assert!(Machine { ram: 4096, ..vm }.boot_config().is_err());
 }
 
 #[test]
@@ -169,6 +211,7 @@ fn installer_ejection_persists_a_disk_only_cold_boot() {
                 Machine {
                     medium: String::new(),
                     iso_first: false,
+                    uefi: false,
                     ..original
                 }
             );
@@ -249,6 +292,7 @@ fn invalid_options_never_launch() {
     .is_err());
     assert!(Machine {
         iso_first: true,
+        uefi: false,
         ..direct()
     }
     .boot_config()
