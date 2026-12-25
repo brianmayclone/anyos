@@ -195,8 +195,27 @@ static void expressions(void) {
   CHECK(regcomp(&r, "(", REG_EXTENDED) == REG_EPAREN);
 }
 
+#include <complex.h>
+#include <math.h>
+static int near(double complex a, double complex b) { return cabs(a - b) < 1e-12 * (1 + cabs(b)); }
+static void numbers(void) {
+  const double complex z = 1.5 - 0.75 * I;
+  CHECK(near(csqrt(z) * csqrt(z), z) && near(csqrt(-4), 2 * I) && near(clog(cexp(z)), z) && near(cpow(z, 2), z * z));
+  CHECK(near(ccos(z) * ccos(z) + csin(z) * csin(z), 1) && near(ctan(z) * ccos(z), csin(z)) && near(ctanh(z) * ccosh(z), csinh(z)) && near(cexp(3.14159265358979323846 * I), -1));
+  CHECK(cabsf(3 - 4 * I) == 5 && fabs(cargf(-1 + 0 * I) - 3.1415927) < 1e-6 && cabsf(cexpf(z) * cexpf(-z) - 1) < 1e-5 && cabs(cexp(710 + I)) > 1e308);
+}
+// Room for what may never be used, as the Haskell runtime asks for.
+#include <sys/mman.h>
+extern int __ulock_wait2(unsigned operation, void *address, unsigned long long value, unsigned long long nanoseconds, unsigned long long second);
+static void large(void) {
+  const size_t size = (size_t)1 << 40; char *p = mmap((void *)0x4200000000, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK(p != MAP_FAILED); if (p == MAP_FAILED) return;
+  p[size / 2] = 1; CHECK(p[size / 2] == 1 && p[size - 1] == 0 && !munmap(p, size));
+  unsigned word = 1; CHECK(__ulock_wait2(1, &word, 2, 0, 0) == 0 && __ulock_wait2(1, &word, 1, 2000000, 0) == -1 && errno == ETIMEDOUT);
+}
+
 int main(void) {
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));

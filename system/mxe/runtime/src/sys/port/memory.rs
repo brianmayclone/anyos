@@ -107,7 +107,7 @@ pub unsafe extern "C" fn mach_vm_map(
     };
     let (fd, offset) = memory.as_ref().map_or((-1, 0), |m| (m.file.as_raw_fd(), m.offset + offset));
     let kind = match &memory {
-        None => libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+        None => libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
         Some(_) if copy != 0 => libc::MAP_PRIVATE,
         Some(_) => libc::MAP_SHARED,
     };

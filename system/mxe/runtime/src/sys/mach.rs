@@ -19,7 +19,7 @@ pub unsafe extern "C" fn vm_allocate(_task: u32, address: *mut usize, size: usiz
     const ANYWHERE: c_int = 1;
     let (hint, fixed) = if flags & ANYWHERE != 0 { (0, 0) } else { (*address, libc::MAP_FIXED_NOREPLACE) };
     let p = libc::mmap(hint as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE,
-        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | fixed, -1, 0);
+        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | fixed, -1, 0);
     if p == libc::MAP_FAILED {
         return 3; // KERN_NO_SPACE
     }

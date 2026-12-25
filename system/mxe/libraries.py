@@ -289,7 +289,7 @@ class Builder:
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c")], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "systemlog.c")], [*self.system, "-fno-builtin"])
         bear = party / "bearssl"
         more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
         more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",

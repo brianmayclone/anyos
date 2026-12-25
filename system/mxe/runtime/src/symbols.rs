@@ -10,7 +10,7 @@ pub fn is_host_library(path: &str) -> bool {
         path,
         "/usr/lib/libSystem.B.dylib" | "/usr/lib/libSystem.dylib" | "/usr/lib/libc.dylib"
             | "/usr/lib/libm.dylib" | "/usr/lib/libpthread.dylib" | "/usr/lib/libdl.dylib"
-            | "/usr/lib/libiconv.2.dylib" | "/usr/lib/libresolv.9.dylib"
+            | "/usr/lib/libiconv.2.dylib" | "/usr/lib/libcharset.1.dylib" | "/usr/lib/libresolv.9.dylib"
     )
 }
 
@@ -198,7 +198,7 @@ fn own(t: &mut Table) {
 
         "os_unfair_lock_lock" => sync::os_unfair_lock_lock, "os_unfair_lock_lock_with_options" => sync::os_unfair_lock_lock, "os_unfair_lock_trylock" => sync::os_unfair_lock_trylock,
         "os_unfair_lock_unlock" => sync::os_unfair_lock_unlock,
-        "__ulock_wait" => sync::ulock_wait, "__ulock_wake" => sync::ulock_wake,
+        "__ulock_wait" => sync::ulock_wait, "__ulock_wait2" => sync::ulock_wait2, "__ulock_wake" => sync::ulock_wake,
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
         "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,
         "dispatch_once" => sync::dispatch_once, "dispatch_once_f" => sync::dispatch_once_f,

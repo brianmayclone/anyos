@@ -465,3 +465,12 @@ imaxdiv_t imaxdiv(intmax_t a, intmax_t b) { return (imaxdiv_t){a / b, a % b}; }
 // Threads have no classes of urgency.
 void *pthread_override_qos_class_start_np(pthread_t t, unsigned c, int p) { static char one; return &one; } int pthread_override_qos_class_end_np(void *o) { return 0; }
 void sandbox_free_error(char *error) { free(error); }
+
+// The character set of the locale, from the companion library of iconv.
+const char *locale_charset(void) { return "UTF-8"; }
+// The protection of the system is on, as on every Mac by default.
+int csr_get_active_config(unsigned *flags) { *flags = 0; return 0; }
+// Messages carry no vouchers: 0 says that none was set.
+int voucher_mach_msg_set(mach_msg_header_t *m) { return 0; }
+// How often a process may wake the processor: no limit is kept.
+int proc_get_wakemon_params(pid_t p, int *rate, int *flags) { *rate = 0; *flags = 0; return 0; }

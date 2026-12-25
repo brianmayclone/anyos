@@ -57,8 +57,8 @@ def heard(path):
 
 
 def whole(text):
-    """Messages of the kernel can cut a line of the program in two."""
-    return re.sub(r"(?<=[^\n\r])(\[\d{4,}\] [^\n]*\n)+", "", text)
+    """Messages of the kernel and the compositor can cut a line of the program in two."""
+    return re.sub(r"(?<=[^\n\r])((\[\d{4,}\]|compositor:) [^\n]*\n)+", "", text)
 
 
 def main():
@@ -130,12 +130,12 @@ def main():
                    ("mac undo | grep -i -e checks -e fail", "undo: 133 checks, 0 failures"),
                    ("mac libs | grep -i -e checks -e fail", "libs: 37 checks, 0 failures"),
                    ("mac xpc | grep -i -e checks -e fail", "xpc: 32 checks, 0 failures"),
-                   ("mac sound | grep -i -e checks -e fail", "sound: 196 checks, 0 failures"),
+                   ("mac sound | grep -i -e checks -e fail", "sound: 202 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 9 checks, 0 failures"),
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 116 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 122 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]

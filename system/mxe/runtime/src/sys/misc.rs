@@ -39,7 +39,9 @@ pub unsafe extern "C" fn assert_rtn(function: *const c_char, file: *const c_char
 const ANON: c_int = 0x1000;
 fn map_flags(mac: c_int) -> c_int {
     super::bits(mac as u32, &[
-        (0x1, libc::MAP_SHARED as u32), (0x2, libc::MAP_PRIVATE as u32), (0x10, libc::MAP_FIXED as u32),
+        (0x1, libc::MAP_SHARED as u32), (0x10, libc::MAP_FIXED as u32),
+        // macOS promises memory that may never be used. Haskell takes a terabyte.
+        (0x2, (libc::MAP_PRIVATE | libc::MAP_NORESERVE) as u32),
         (0x40, libc::MAP_NORESERVE as u32), (ANON as u32, libc::MAP_ANONYMOUS as u32),
     ]) as c_int
 }

@@ -124,6 +124,11 @@ pub unsafe extern "C" fn ulock_wait(operation: u32, address: *const c_void, valu
         e => ulock_result(operation, e),
     }
 }
+/// The same with nanoseconds. The second value is for the kernel of macOS.
+pub unsafe extern "C" fn ulock_wait2(operation: u32, address: *const c_void, value: u64, nanoseconds: u64, _second: u64) -> c_int {
+    let time = nanoseconds.div_ceil(1000).min(u32::MAX as u64) as u32;
+    ulock_wait(operation, address, value, time)
+}
 pub unsafe extern "C" fn ulock_wake(operation: u32, address: *const c_void, _value: u64) -> c_int {
     const ALL: u32 = 0x100;
     futex_wake(&*(address as *const AtomicU32), if operation & ALL != 0 { c_int::MAX } else { 1 });

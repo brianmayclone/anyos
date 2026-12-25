@@ -352,7 +352,7 @@ impl Dyld {
                 None => None,
             },
         };
-        let system = |n: usize| self.images[index].image.dylibs.get(n).is_some_and(|l| l.path.starts_with("/usr/lib/libSystem") || l.path.starts_with("/usr/lib/system/"));
+        let system = |n: usize| self.images[index].image.dylibs.get(n).is_some_and(|l| symbols::is_host_library(&unversioned(&l.path)) || l.path.starts_with("/usr/lib/system/"));
         let found = match bind.ordinal {
             Ordinal::Library(n) if found.is_none() && system(n) => self.more(bind.name),
             _ => found,
