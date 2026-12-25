@@ -280,6 +280,9 @@ static void test_shell_paths(void) {
         search_iid(object,table,unknown,&iface) || iface != object+1 || qi_ref != iface ||
         search_iid(object,table,other,&iface) != 0x80004002 || iface)
         ExitProcess(3521);
+    unsigned (*hints)(int *) = GetProcAddress(LoadLibraryA("shell32.dll"), "SHQueryUserNotificationState");
+    int state = 0;
+    if (!hints || hints(NULL) != 0x80070057 || hints(&state) || state != 5) ExitProcess(3522);
     Unit wide[260];
     unsigned record[148];
     const Unit *kernel = L"C:\\Windows\\System32\\kernel32.dll";

@@ -2601,6 +2601,7 @@ shcore.dll!IStream_Write=forward:wxegdi.dll!IStream_Write
 shell32.dll!SHCreateShellItem=forward:wxegdi.dll!SHCreateShellItem
 shell32.dll!SHOpenFolderAndSelectItems=forward:wxegdi.dll!SHOpenFolderAndSelectItems
 shell32.dll!DuplicateIcon=forward:wxegdi.dll!DuplicateIcon
+shell32.dll!SHQueryUserNotificationState=forward:wxegdi.dll!SHQueryUserNotificationState
 shell32.dll!ExtractAssociatedIconW=forward:wxegdi.dll!ExtractAssociatedIconW
 shell32.dll!SHAssocEnumHandlersForProtocolByApplication=forward:wxegdi.dll!SHAssocEnumHandlersForProtocolByApplication
 ole32.dll!OleDuplicateData=forward:wxegdi.dll!OleDuplicateData

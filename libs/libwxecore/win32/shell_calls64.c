@@ -11,6 +11,9 @@ u32 ExtractIconExW(const u16 *, int, Handle *, Handle *, u32);
 Handle ShellExecuteW(Handle, const u16 *, const u16 *, const u16 *, const u16 *, int);
 Handle CopyIcon(Handle);
 Handle LoadIconW(Handle, const u16 *);
+DISPATCH_IMPORT Handle GetForegroundWindow(void);
+DISPATCH_IMPORT int GetSystemMetrics(int);
+int GetWindowRect(Handle, Rect *);
 static const u8 shell_item[16] = {0x1e, 0x6d, 0x82, 0x43, 0x18, 0xe7, 0xee, 0x42, 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe};
 
 EXPORT int PathIsLFNFileSpecW(const u16 *name) {
@@ -95,4 +98,15 @@ EXPORT u32 SHAssocEnumHandlersForProtocolByApplication(const u16 *protocol, cons
     if (!out) return 0x80004003;
     *out = NULL;
     return protocol && iid ? 0x80070490 : 0x80070057; // No application is registered for the protocol.
+}
+// Programs ask before they show a hint. Only a foreground window that covers
+// the whole screen, such as a running presentation, keeps hints away.
+EXPORT u32 SHQueryUserNotificationState(int *state) {
+    if (!state) return 0x80070057;
+    Handle front = GetForegroundWindow();
+    Rect r;
+    int covers = front && GetWindowRect(front, &r) && r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(0) &&
+                 r.bottom >= GetSystemMetrics(1);
+    *state = covers ? 2 : 5; // QUNS_BUSY or QUNS_ACCEPTS_NOTIFICATIONS
+    return 0;
 }
