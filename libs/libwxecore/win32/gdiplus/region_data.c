@@ -97,7 +97,7 @@ static int load_node(Input *in, Region *out, int depth) {
 int gp_load_region(const u8 *data, u32 bytes, Region *out) {
     Input in = {data, bytes};
     u32 head[2];
-    if (!take(&in, head, 8) || head[0] >> 12 != PLUS_VERSION >> 12) return GP_INVALID;
+    if (!take(&in, head, 8) || head[0] >> 12 != (u32)PLUS_VERSION >> 12) return GP_INVALID;
     int status = load_node(&in, out, 0);
     if (status) gp_region_free(out);
     return status;

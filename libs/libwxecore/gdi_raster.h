@@ -44,6 +44,18 @@ static void fill_clipped(Image *im, Rect clip, int l, int t, int r, int b, Color
   fill(im, max_i(l, clip.left), max_i(t, clip.top),
        min_i(r, clip.right), min_i(b, clip.bottom), color);
 }
+// Each bit of the mode less one is the result for one pair of pen and surface.
+static Color raster_mix(Color pen, Color old, int rop) {
+  if (rop == 13)
+    return pen;
+  const unsigned m = (unsigned)rop - 1;
+  Color out = 0;
+  if (m & 1) out |= ~pen & ~old;
+  if (m & 2) out |= ~pen & old;
+  if (m & 4) out |= pen & ~old;
+  if (m & 8) out |= pen & old;
+  return (old & 0xff000000u) | (out & 0xffffff);
+}
 // Clip the coverage, never the geometry. This keeps dash phases, stroke
 // endpoints and the four rectangle edges in their original positions.
 static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int width, Color color, int rop) {
@@ -59,14 +71,8 @@ static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int
       int l = a.x - width / 2, t = a.y - width / 2;
       for (int y = max_i(t, clip.top); y < min_i(t + width, clip.bottom); y++) {
         Color *line = row(im, y);
-        for (int x = max_i(l, clip.left); x < min_i(l + width, clip.right); x++) {
-          if (rop == 6)
-            line[x] ^= 0xffffff;
-          else if (rop == 7)
-            line[x] ^= color;
-          else
-            line[x] = color;
-        }
+        for (int x = max_i(l, clip.left); x < min_i(l + width, clip.right); x++)
+          line[x] = raster_mix(color, line[x], rop);
       }
     }
     int e = 2 * error;

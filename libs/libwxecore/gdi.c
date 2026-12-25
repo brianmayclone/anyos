@@ -1629,7 +1629,7 @@ EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
 }
 EXPORT int SetROP2(Handle id, int mode) {
   Context *d = context(id);
-  if (!d || mode < 1 || mode > 16 || (!d->recorder && mode != 13 && mode != 6 && mode != 7))
+  if (!d || mode < 1 || mode > 16)
     return 0;
   RECORD_STATE(d, 20, mode);
   int old = d->rop;

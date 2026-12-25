@@ -131,14 +131,18 @@ EXPORT Handle ExtCreateRegion(const float *matrix, u32 bytes, const u32 *data) {
     const Rect *r = (const Rect *)(const void *)(data + 8);
     if (!data || bytes < 32 || data[0] != 32 || data[1] != 1 || data[2] > (bytes - 32) / 16) return fail_with(87), (Handle)0;
     for (int i = 0; matrix && i < 6; ++i)
-        if (i < 4 && matrix[i] != same[i]) return fail_with(50), (Handle)0; // only moved
+        if ((i == 1 || i == 2) && matrix[i] != same[i]) return fail_with(50), (Handle)0; // moved and scaled, not turned
     Handle all = CreateRectRgn(0, 0, 0, 0);
     for (u32 i = 0; i < data[2] && all; ++i) {
-        Handle one = CreateRectRgn(r[i].left, r[i].top, r[i].right, r[i].bottom);
+        Rect at = r[i];
+        if (matrix) {
+            at.left = rounded(at.left * (double)matrix[0] + matrix[4]), at.right = rounded(at.right * (double)matrix[0] + matrix[4]);
+            at.top = rounded(at.top * (double)matrix[3] + matrix[5]), at.bottom = rounded(at.bottom * (double)matrix[3] + matrix[5]);
+        }
+        Handle one = CreateRectRgn(at.left, at.top, at.right, at.bottom);
         int ok = one && CombineRgn(all, all, one, 2); // RGN_OR
         if (one) DeleteObject(one);
         if (!ok) DeleteObject(all), all = 0;
     }
-    if (all && matrix) OffsetRgn(all, rounded(matrix[4]), rounded(matrix[5]));
     return all;
 }
