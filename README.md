@@ -4,13 +4,13 @@
 
 # anyOS - your choice - your freedom!
 
-**[Explore anyOS at get-anyos.com](https://get-anyos.com/)** · [Download](https://github.com/brianmayclone/anyos/releases/latest) · [App compatibility](docs/app-compatibility.md) · [Roadmap](docs/roadmaps/anyos-roadmap.md) · [Documentation](docs/README.md)
+**[Explore anyOS at get-anyos.com](https://get-anyos.com/)** · [Download](https://github.com/brianmayclone/anyos/releases/latest) · [Changelog](CHANGELOG.md) · [App compatibility](docs/app-compatibility.md) · [Roadmap](docs/roadmaps/anyos-roadmap.md) · [Documentation](docs/README.md)
 
 </div>
 
 anyOS is an open-source x86-64 operating system with its own kernel, drivers
 and window compositor. Native apps share the desktop with selected Linux,
-Windows and Android apps. You can edit code in Visual Studio Code for Linux
+Windows, Android and macOS apps. You can edit code in Visual Studio Code for Linux
 and open a PDF in SumatraPDF for Windows from the same Dock.
 
 <p align="center">
@@ -41,10 +41,10 @@ covers Windows Server installation and startup from a virtual disk.
 | [Desktop and anyUI](docs/libanyui/anyui-api.md) | Windows, controls and event handling for [native applications](docs/applications.md). |
 | [System MCP](docs/mcp-registry.md) | Connects [local assistant tasks](docs/runner-tasks.md) to tools registered by apps. |
 | [LXE](docs/lxe/README.md) · Beta | A Debian environment for Linux ELF applications. |
-| [WXE](docs/wxe/README.md) · Alpha | A Windows PE loader and Win32 APIs. |
+| [WXE](docs/wxe/README.md) · Beta | A Windows PE loader and Win32 APIs. |
 | [AVM](docs/avm-control-center.md) | Runs a guest operating system in a window with its own virtual disk. |
-| [AXE](docs/axe/README.md) · Experimental | Desktop windows and runtime profiles for selected Android APKs. |
-| [MXE](docs/mxe/README.md) · In development | Runs selected macOS applications for Apple silicon and Intel Macs. |
+| [AXE](docs/axe/README.md) · Alpha | Desktop windows and runtime profiles for selected Android APKs. |
+| [MXE](docs/mxe/README.md) · Alpha | Runs selected macOS applications for Apple silicon and Intel Macs. |
 
 ## Build and contribute
 

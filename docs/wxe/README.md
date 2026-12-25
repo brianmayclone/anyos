@@ -1,6 +1,6 @@
 # WXE Documentation
 
-**Alpha testing**
+**Beta testing**
 
 `wxe` is the Windows Experience Extension for anyOS. It is the direct
 Windows PE/COFF compatibility path and runs selected Windows x86_64
@@ -354,7 +354,7 @@ selected GUI programs to the anyOS desktop. See the [editor example](../../examp
 for a small reproducible workload. Exact support depends on the imports,
 messages and drawing operations used by each program.
 
-[PE32 support](pe32.md) is experimental and covers a smaller set of APIs.
+[PE32 support](pe32.md) covers a smaller set of APIs.
 Windows kernel drivers and full COM desktop integration remain out of scope. Check the serial log for loader, import, NT and
 handle errors when testing a new program. The design documents below also
 cover planned components.

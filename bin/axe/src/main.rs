@@ -196,7 +196,7 @@ fn main() {
             }
         }
         ["doctor"] => {
-            println!("AXE experimental. Runtime ELF and ZIP headers only.");
+            println!("AXE alpha. Runtime ELF and ZIP headers only.");
             if !check_runtime(true, "") {
                 process::exit(1)
             }

@@ -20,7 +20,7 @@ impl Coverage {
         match self {
             Self::Tested => "Tested",
             Self::Limited => "Tested, limited",
-            Self::Experimental => "Experimental",
+            Self::Experimental => "Not tested",
         }
     }
 }

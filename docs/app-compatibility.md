@@ -248,7 +248,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 
 ## Windows apps
 
-**WXE · Alpha** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
+**WXE · Beta** · [Start an EXE or MSI](wxe/README.md) · [Portable app tests](wxe/portable-apps.md)
 
 The Office marks refer to the **German x64 offline deployment** with the original installer. [Click-to-Run](wxe/office.md) installs the programs and reports that everything is ready. All Office results come from a system without a signed-in account, so activation is untested. Without a license the programs lock editing by hand. Teams uses a separate MSIX package.
 
@@ -296,7 +296,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 
 ## Android apps
 
-**AXE · Experimental** · [APK installation and launch profiles](axe/README.md)
+**AXE · Alpha** · [APK installation and launch profiles](axe/README.md)
 
 AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Of the Google Play services only [a part](axe/README.md#compatibility) is there, through microG. **Use synthetic data only for authenticator tests.** Tests used software graphics. Apps play sound, and record it after you agree. The [test record](axe/apps.md) also names apps that were only started on a Linux host.
 
@@ -520,7 +520,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 
 ## macOS apps
 
-**MXE · In development** · [State and limits](mxe/README.md)
+**MXE · Alpha** · [State and limits](mxe/README.md)
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|

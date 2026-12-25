@@ -220,9 +220,9 @@ fn window_profile(
     let win = ui::Window::new(
         match sample {
             None if package == TWO_FAS => "2FAS · AXE (test accounts only)",
-            None => game.map_or("Aegis · AXE (experimental)", |g| g.window),
-            Some(libaxe::Sample::Orbit) => "Orbit · AXE (experimental) — Tap the planet",
-            Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE (experimental)",
+            None => game.map_or("Aegis · AXE", |g| g.window),
+            Some(libaxe::Sample::Orbit) => "Orbit · AXE — Tap the planet",
+            Some(libaxe::Sample::Colors) => "NDK Native Activity · AXE",
         },
         -1,
         -1,

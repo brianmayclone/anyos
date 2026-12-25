@@ -1,4 +1,101 @@
-# Release Notes
+# Changelog
+
+Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
+
+## 0.5.5768 (2026-12-25)
+
+LXE (Linux) and WXE (Windows) are beta. AXE (Android) and MXE (macOS) are alpha.
+
+anyOS no longer supports CoreFS. A system that is installed on CoreFS has to be installed again; save your files with the old version first. Do not repair or write to a drive of an older anyOS installation under Windows or Linux before you have used it once with this version.
+
+### New
+
+- **Windows apps:** Word, Excel and PowerPoint from Microsoft 365 start on anyOS. A script created, saved and reopened documents, also with ordinary accounts. Outlook opens the setup of a mail account and Teams the sign-in page. Everything was tested without a signed-in account.
+- **Windows setups and games:** the demo of Battlefield 2 can be installed from Finder and played against bots. In a virtual machine with a GeForce RTX 5090 it ran at 42 to 54 frames per second in Full HD. Steam can sign in, open the library and install games, but so far only with an extra OpenGL library that is not part of anyOS. No game from Steam was playable yet.
+- **Mac apps:** the App Store installs, updates and removes 15 macOS programs. We completed a task with 20 programs, among them LibreOffice, GIMP, Firefox, VLC, Audacity and Cyberduck, many of them made for Apple silicon. Firefox needs at least 4 GB of memory, 8 GB is better.
+- **Android apps** come from several free stores and stay up to date. They can draw through the graphics driver, and microG is included in a first version without accounts and push messages.
+- **3D for Linux apps:** programs with Vulkan 1.3 draw through anyOS without any setting. Without a supported graphics card the processor does the work, which is slow for games.
+- **Linux apps:** windows can be resized and maximized. A note tells you if a program keeps running after its window was closed.
+- **anyOS Studio:** C#, Java with Gradle, Go and Python with templates, suggestions, tests and a debugger. It can also develop drivers and the kernel of anyOS, and build and test Android apps in Java. Google's tools for that are only downloaded after you accept their license.
+- **Forger**, a building game with physics: rivers drive water wheels, conveyor belts and lifts carry things and people, villagers trade, and helpers learn by watching. Ships sail with a wind that turns and gusts. A short introduction shows new players how to play. It can be played in a network if all players have the same version. Without 3D graphics it is slower.
+- **AVM**, the virtual machines of anyOS, can start with UEFI and use up to 32 GB of memory. Windows Server 2022 can be installed and used with network, sound and mouse. Debian, Alpine and FreeDOS were tested too.
+- **Discs and ISO files:** discs appear when you put them in, Eject opens the tray, and a double click opens an ISO file. DVDs and Windows media with UDF can be read too.
+- **Surf:** downloads ask where to save and show their progress, words without an address start a search, background tabs give memory back.
+- **Image Viewer and Video Player** have a new toolbar and clear messages. The App Store shows the original icons of the programs.
+- **USB drives and memory cards with FAT** appear in Finder, read-only for now.
+- **AMD graphics, for testing:** a driver for Radeon cards and Ryzen graphics since 2016. It has only been checked on a simulated card and runs only if you choose **AMD 3D driver test** in the start menu. If the screen stays black for more than a minute, hold the power button and start normally.
+
+### Faster
+
+anyOS uses these features where the processor or adapter has them, and works as before where it does not:
+
+- **Encrypted connections** use the AES, SHA and AVX2 instructions.
+- **NVMe drives** use several queues.
+- **Memory** comes in 2 MB pages where that fits.
+- **Processors** share work between whole cores first and rest longer when idle. Programs can use AVX-512.
+- **Network:** selective acknowledgements, and large segments on supported adapters. The web and FTP servers send files in larger pieces.
+
+### Fixed
+
+- **Data loss:** when several threads or programs changed the same file at once, writes could get lost or end up in the wrong place. This also affects 0.4.4850, so please update. A file that is deleted while a program still writes to it no longer damages others.
+- **Data loss:** a folder disappeared when only the case of its name was changed. This also affects 0.4.4850.
+- **Data loss:** files on network folders (SMB) could be written into the wrong file. This also affects 0.4.4850: do not write to network folders with older versions, and compare files you copied there with the originals. Overwriting, renaming and creating folders work now, and a full or unreachable server is reported.
+- Large Linux programs no longer freeze when they start another program.
+- What a Linux program changed in a mapped file is kept, even if the program is ended by force.
+- Switching off from the sign-in screen works after a change of the resolution.
+- Pictures and icons are sharp at 125, 150 and 175 percent.
+- Bluetooth drivers from an update are kept, and prepared drivers can be updated and removed.
+- App starts are no longer lost while another app asks for permissions.
+- A program that crashes while it writes no longer blocks the file system or the restart, also on a busy disk.
+- USB drives with FAT that are plugged in at startup appear in Finder.
+- `fsck.exfat` checks large drives within seconds. It does not repair them.
+- Setups in MSI packages start much faster when large programs are installed.
+- Word centers lines with a euro sign correctly.
+- Many short programs in quick succession no longer use up the memory.
+- Python programs for Linux can use encrypted connections, so pip installs packages.
+- The installer lists every destination once and in plain words.
+- Search finds apps by their English and German names, and desktop shortcuts of Windows programs work.
+- Status messages use symbols and plain text instead of colored text.
+
+### Security
+
+- **Certificates of servers are now checked.** Earlier versions, including 0.4.4850, encrypted connections but accepted any certificate, so somebody in the same network could have pretended to be a server. This affected Surf, anyMail, the App Store and other anyOS programs. Updates of anyOS itself were protected by their own signature. Please update.
+- If something is wrong with a certificate, a dialog explains it and you decide. **Settings → Certificates** lists the servers you trust. Trusted authorities come from Mozilla's list, which is part of the system and updates itself.
+- Certificates that their authority has revoked are refused. If a server leaves out part of its chain, anyOS gets the missing part itself. You can add the authority of your company in Settings.
+- Only the program that asked can read an answer of the keyring.
+- Protection against Spectre attacks between users and sandboxes, and UMIP.
+- Intel processors before 2019 are not yet protected against Meltdown and MDS.
+
+### Known issues
+
+- PowerPoint does not show the slide and its preview yet. Word cannot create PDF files, and Excel is slow when a program fills many single cells.
+- In Office, a dialog can slip behind the main window when you click that window, and the program then seems frozen.
+- Automatic saving in Word and Excel is untested. Save your documents yourself.
+- AVM has no 3D graphics for guests, no Secure Boot and no TPM, so Windows 11 cannot be installed. Sound has short gaps. It has only been tested on AMD processors.
+- Visual Studio 2026 is not usable yet. Its installer copies all packages, but we have not seen it finish.
+- Surf cannot continue an interrupted download or print. Google Search, Deutsche Bahn and Stack Overflow turn it away.
+- Linux support downloads its base from the internet before the first Linux app is installed.
+- Finder shows files larger than 4 GB with a size of 4 GB. Their content is complete.
+- The first start of an Android app after booting can take a minute on a slow or busy drive. Android 3D graphics have only been tested on a virtual graphics card.
+- The Android emulator in Android Studio needs 16 GB of memory.
+- Mac apps do not show Chinese, Japanese and Korean characters yet, windows with web content stay empty, and programs made with Swift do not start. DaVinci Resolve does not run.
+- YouTube plays with picture and sound, but without signing in playback stopped after a little less than a minute in our tests.
+- On some notebooks the graphics processor is not accelerated yet.
+- Windows drivers, such as those for Intel Wi-Fi, are not part of this download. With a wired connection, Settings → Update finds them, or use Install-Preparation.
+
+### How this was tested
+
+All tests ran in virtual machines on an AMD processor.
+
+- The kernel tests passed. A full run with Linux and Windows programs, repeated after a restart, passed on version 0.5.5767. The only change since then is the introduction in Forger.
+- This ISO was installed on an empty NVMe drive and on an empty SATA drive. Claude Code was then installed from the App Store and started, and Surf opened GitHub.
+- An installation of 0.4.4850 was updated with the signed files of this release. It restarted, and Claude Code still worked.
+- Version 0.5.5767 also builds from a fresh copy of the source on an empty Ubuntu 26.04.
+- Not tested with this version: real computers. The areas above were tested by their own runs during development, some of them on slightly older versions.
+
+## Between 0.4.38 and 0.5
+
+See the [releases page](https://github.com/brianmayclone/anyos/releases) for these versions.
 
 ## v0.4.38 — 2026-03-13
 

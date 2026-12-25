@@ -1,7 +1,6 @@
 # Updating an x86-64 test installation
 
-Use a virtual machine and take a snapshot with the VM powered off. The first
-release is experimental. Keep a copy of the previous disk until the upgraded
+Use a virtual machine and take a snapshot with the VM powered off. Keep a copy of the previous disk until the upgraded
 system has booted. Do not interrupt installation or power off during file
 replacement. Recovery after a power loss is not automatic.
 

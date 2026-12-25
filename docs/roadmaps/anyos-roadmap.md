@@ -38,8 +38,8 @@ virtual GPU tells us little about an external display on a physical laptop.
 | Platform | Focus | How we'll check |
 | --- | --- | --- |
 | [Linux · LXE](../lxe/README.md) · Beta | Editors, browsers and desktop productivity | Install from the Store, open a project, edit and save a file, then reopen it after reboot. Test window movement, maximize and clean exit under load. |
-| [Windows · WXE](../wxe/README.md) · Alpha | Document handling, text and graphics in desktop apps | Open an existing document, change it and verify the saved copy in another reader. Track missing icons, broken text and time to the first responsive window. |
-| [Android · AXE](../axe/README.md) · Experimental | More apps and games that work without Google Play services | Install a package, use mouse and keyboard, close the window and recover the same app state after restart. Check that separate apps keep their data apart. |
+| [Windows · WXE](../wxe/README.md) · Beta | Document handling, text and graphics in desktop apps | Open an existing document, change it and verify the saved copy in another reader. Track missing icons, broken text and time to the first responsive window. |
+| [Android · AXE](../axe/README.md) · Alpha | More apps and games that work without Google Play services | Install a package, use mouse and keyboard, close the window and recover the same app state after restart. Check that separate apps keep their data apart. |
 
 We'll expand the test set across all three platforms. Each result should name
 the tested version, the completed task and any remaining limits. A regression

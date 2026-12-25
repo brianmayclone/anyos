@@ -1,6 +1,6 @@
 # AXE · Android Extension Experience
 
-**Experimental · x86-64**
+**Alpha testing · x86-64**
 
 ## Play Orbit
 

@@ -508,7 +508,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
             return Ok(crate::play::store_game(g.profile)?);
         }
         if id == TWO_FAS && runtime_ready(crate::play::TWO_FAS) {
-            println!("AXE: experimental encrypted local profile. Use synthetic accounts only.");
+            println!("AXE: encrypted local profile. Use synthetic accounts only.");
             let package = original();
             repo::verify_apk(read(&path(&dir, id), package.size)?, &package)?;
             let profile = profile::Profile::open(&dir)?;

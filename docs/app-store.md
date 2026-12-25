@@ -21,7 +21,7 @@ Linux apps show a status based on checks performed under LXE.
 |---|---|
 | Tested | The workflow in the description has been exercised on anyOS. |
 | Tested, limited | A partial check succeeded or a known limitation remains. See details before installation. |
-| Experimental | No anyOS compatibility test has been recorded. The package may fail to install or run. |
+| Not tested | No anyOS compatibility test has been recorded. The package may fail to install or run. |
 
 1. Select **Get** or open the app details. Review the status and requirements.
 2. If the Linux environment is missing, choose **Install LXE and app** or
