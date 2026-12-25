@@ -159,6 +159,10 @@ static u32 API factory_create(Object *o, void *outer, const Guid *iid, void **ou
 static u32 API factory_lock(Object *o, int lock) { return (void)o, (void)lock, 0; }
 int wxe_audio_class(const void *id) { return same(id, &enumerator_class); }
 u32 wxe_audio_factory(const void *iid, void **out) {
+#ifdef _M_IX86
+    // waveOut has no output here yet. Without this class programs take DirectSound.
+    if (!wave_ready()) return 0x80040154u; // REGDB_E_CLASSNOTREG
+#endif
     Object *f = make(FACTORY);
     if (!f) return OOM;
     u32 hr = query(f, iid, out);

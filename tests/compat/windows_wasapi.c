@@ -2,7 +2,8 @@
 // Plays four seconds of a 480 Hz tone through WASAPI the way games do: shared
 // mode, mix format, events and the shortest buffer. The recording of the guest
 // must not have holes. Also checks fibers and CRT calls of the same programs.
-// Exits with 0, or 20 without a sound device.
+// Exits with 0, or 20 without a sound device. PE32 has no waveOut output yet
+// and exits with 3, the class is not registered.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef unsigned U;
