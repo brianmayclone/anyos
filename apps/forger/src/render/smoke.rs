@@ -152,47 +152,64 @@ impl Smoke {
     }
 
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
-        if self.puffs.is_empty() && self.tongues.is_empty() {
-            return;
-        }
-        let mut order: Vec<(f32, &Puff)> = self.puffs.iter().chain(&self.tongues).map(|p| (length(sub(p.pos, eye)), p)).collect();
-        order.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut points: Vec<f32> = Vec::with_capacity(order.len() * 6 * FLOATS);
-        for (far, p) in order {
+        let list = self.puffs.iter().chain(&self.tongues).map(|p| {
             // Quick at first, then slower.
             let radius = p.size + p.grows * sqrt(p.age);
             let left = 1.0 - p.age / p.life;
             // It must not cover the whole view of a driver.
-            let near = ((far - 0.5) / 2.0).clamp(0.0, 1.0);
+            let near = ((length(sub(p.pos, eye)) - 0.5) / 2.0).clamp(0.0, 1.0);
             let dense = p.dense * left * near * (p.age * 14.0).min(1.0);
             // Tongues get thin and red towards their tips.
             let hot = p.light >= HOT;
             let (wide, high) = if hot { (radius * (0.35 + 0.65 * left), radius * (2.1 - left * 0.8)) } else { (radius, radius) };
-            let light = if hot { HOT + left } else { p.light };
-            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let at = add(p.pos, add(scale(right, x * wide), scale(up, y * high)));
-                points.extend([at[0], at[1], at[2], x, y, light, dense]);
-            }
-        }
-        gl::use_program(self.program);
-        let at = |name| gl::get_uniform_location(self.program, name);
-        gl::uniform_matrix4fv(at("uMVP"), false, mvp);
-        gl::uniform3f(at("uColor"), color[0], color[1], color[2]);
-        gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.vbo);
-        gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &points, gl::GL_STATIC_DRAW);
-        let (point, corner) = (gl::get_attrib_location(self.program, "aPosition") as u32, gl::get_attrib_location(self.program, "aPuff") as u32);
-        gl::enable_vertex_attrib_array(point);
-        gl::enable_vertex_attrib_array(corner);
-        gl::vertex_attrib_pointer(point, 3, gl::GL_FLOAT, false, FLOATS as i32 * 4, 0);
-        gl::vertex_attrib_pointer(corner, 4, gl::GL_FLOAT, false, FLOATS as i32 * 4, 12);
-        gl::enable(gl::GL_BLEND);
-        gl::disable(gl::GL_CULL_FACE);
-        gl::depth_mask(false);
-        gl::draw_arrays(gl::GL_TRIANGLES, 0, (points.len() / FLOATS) as i32);
-        gl::depth_mask(true);
-        gl::enable(gl::GL_CULL_FACE);
-        gl::disable(gl::GL_BLEND);
-        gl::disable_vertex_attrib_array(point);
-        gl::disable_vertex_attrib_array(corner);
+            Disc { pos: p.pos, wide, high, light: if hot { HOT + left } else { p.light }, dense }
+        });
+        discs(self.program, self.vbo, list.collect(), mvp, eye, right, up, color);
     }
+}
+
+/// Something round that always faces the eye.
+pub(super) struct Disc {
+    pub pos: V3,
+    pub wide: f32,
+    pub high: f32,
+    pub light: f32,
+    pub dense: f32,
+}
+
+/// Draw translucent discs, the farthest first.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn discs(program: u32, vbo: u32, mut list: Vec<Disc>, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
+    if list.is_empty() {
+        return;
+    }
+    let far = |d: &Disc| length(sub(d.pos, eye));
+    list.sort_by(|a, b| far(b).total_cmp(&far(a)));
+    let mut points: Vec<f32> = Vec::with_capacity(list.len() * 6 * FLOATS);
+    for d in &list {
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let at = add(d.pos, add(scale(right, x * d.wide), scale(up, y * d.high)));
+            points.extend([at[0], at[1], at[2], x, y, d.light, d.dense]);
+        }
+    }
+    gl::use_program(program);
+    let at = |name| gl::get_uniform_location(program, name);
+    gl::uniform_matrix4fv(at("uMVP"), false, mvp);
+    gl::uniform3f(at("uColor"), color[0], color[1], color[2]);
+    gl::bind_buffer(gl::GL_ARRAY_BUFFER, vbo);
+    gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &points, gl::GL_STATIC_DRAW);
+    let (point, corner) = (gl::get_attrib_location(program, "aPosition") as u32, gl::get_attrib_location(program, "aPuff") as u32);
+    gl::enable_vertex_attrib_array(point);
+    gl::enable_vertex_attrib_array(corner);
+    gl::vertex_attrib_pointer(point, 3, gl::GL_FLOAT, false, FLOATS as i32 * 4, 0);
+    gl::vertex_attrib_pointer(corner, 4, gl::GL_FLOAT, false, FLOATS as i32 * 4, 12);
+    gl::enable(gl::GL_BLEND);
+    gl::disable(gl::GL_CULL_FACE);
+    gl::depth_mask(false);
+    gl::draw_arrays(gl::GL_TRIANGLES, 0, (points.len() / FLOATS) as i32);
+    gl::depth_mask(true);
+    gl::enable(gl::GL_CULL_FACE);
+    gl::disable(gl::GL_BLEND);
+    gl::disable_vertex_attrib_array(point);
+    gl::disable_vertex_attrib_array(corner);
 }

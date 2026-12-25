@@ -156,6 +156,9 @@ fn simulate(s: &mut crate::state::GameState) {
         && !rides;
     let ladder = |y: f32| block::item(s.sim.world.get_block(player::floor(x), player::floor(y), player::floor(z))) == block::LADDER;
     let climbs = !rides && !wet && (ladder(y + 0.1) || ladder(y + 1.0));
+    // Whoever gives the gear away does not wear it any more.
+    s.vitals.breath.worn &= s.inventory.count(block::GEAR) > 0;
+    s.player.fins = s.vitals.breath.worn;
     s.player.update(STEP, wet, climbs);
     let (x, y, z) = s.player.eye_position();
     let submerged = s
@@ -233,7 +236,7 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
     }
 }
 
-/// A place behind the own vehicle, before any wall.
+/// A place behind the own vehicle or the swimmer, before any wall.
 fn look_from_outside(s: &crate::state::GameState) -> [f32; 3] {
     use crate::math::{add, scale, sin_cos};
     let (x, y, z) = s.player.eye_position();
@@ -241,7 +244,7 @@ fn look_from_outside(s: &crate::state::GameState) -> [f32; 3] {
     let (side, ahead) = sin_cos(s.player.yaw);
     let back = scale([side * level, up, -ahead * level], -1.0);
     let from = [x, y + 0.9, z];
-    let free = (1..=32).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| {
+    let free = (1..=if s.player.seat.is_some() { 32 } else { 13 }).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| {
         let [x, y, z] = p.map(player::floor);
         !s.sim.world.is_solid(x, y, z) && !s.sim.world.is_solid(x, player::floor(p[1] - 0.3), z)
     });
@@ -255,7 +258,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     others.retain(|o| crate::math::length(crate::math::sub(o.pos, [x, y, z])) > 0.7);
     if s.outside {
         let (id, name) = (crate::session::own(s), alloc::string::String::new());
-        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0 });
+        others.push(crate::session::Shown { id, name, pos: [x, y, z], yaw: s.player.yaw, pitch: 0.0, stride: 0.0, gear: s.vitals.breath.worn });
     }
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
@@ -277,6 +280,33 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);
+    show_breath(s, &others, now);
+}
+
+/// Bubbles of all who dive, and what a diver sees.
+fn show_breath(s: &mut crate::state::GameState, others: &[crate::session::Shown], now: u32) {
+    use crate::render::bubbles::Diver;
+    let me = crate::session::own(s);
+    let world = &s.sim.world;
+    let ahead = crate::net::server::turned;
+    let mut divers: alloc::vec::Vec<_> = others
+        .iter()
+        .filter(|o| crate::angling::dives(world, o.pos))
+        .map(|o| Diver { id: o.id, mouth: crate::render::figures::mouth(o.pos, ahead(o.yaw)), bottle: o.gear })
+        .collect();
+    let breath = s.vitals.breath;
+    let (x, y, z) = s.player.position();
+    let dives = crate::angling::dives(world, [x, y, z]);
+    if dives && !s.outside {
+        let mouth = crate::math::add([x, y + player::EYE_HEIGHT - 0.32, z], crate::math::scale(ahead(s.player.yaw), 0.42));
+        divers.push(Diver { id: me, mouth, bottle: breath.worn && breath.bottle > 0.0 });
+    }
+    let out = s.renderer.bubbles.step(world, &divers, now);
+    s.renderer.mask = breath.worn && dives && !s.outside;
+    s.renderer.faint = if s.vitals.survival { breath.faint() } else { 0.0 };
+    if let Some(sound) = s.sound.as_mut().filter(|_| out.contains(&me)) {
+        sound.near(crate::audio::sounds::BUBBLES, 0.5);
+    }
 }
 
 /// Flames, their light, and food over a campfire.
@@ -353,7 +383,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
     s.renderer.phases.mark(10);
 
     let (ex, ey, ez) = s.player.eye_position();
-    s.outside &= s.player.seat.is_some();
+    s.outside &= s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn;
     let ray_hit = player::raycast(&s.sim.world, ex, ey, ez, s.player.yaw, s.player.pitch);
     update_mining(s, ray_hit.as_ref(), STEP * steps as f32);
     sync_selected_block(&s.inventory, &mut s.player);
@@ -461,6 +491,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             mining_block,
             s.backpack && s.lab.is_none(),
             &s.vitals,
+            s.renderer.under,
             s.mouse_captured || s.demo.is_some(),
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),

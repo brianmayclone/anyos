@@ -19,7 +19,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 10;
+pub const VERSION: u16 = 11;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -78,6 +78,8 @@ pub enum ToServer {
     Loose(Option<V3>),
     /// Something at a laboratory.
     Work(Cell, Deed),
+    /// Puts diving gear on or off.
+    Gear(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +88,8 @@ pub struct Look {
     pub pos: V3,
     pub yaw: f32,
     pub pitch: f32,
+    /// Wears diving gear.
+    pub gear: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -351,6 +355,7 @@ impl ToServer {
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
+            Self::Gear(on) => Out::new(29).u8(*on as u8).done(),
             Self::Work(c, deed) => {
                 let (kind, id) = match *deed {
                     Deed::Burner(n) => (n.min(2), 0),
@@ -403,6 +408,7 @@ impl ToServer {
             24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             25 => Self::Reel(r.flag()?),
             26 => Self::Draw,
+            29 => Self::Gear(r.flag()?),
             28 => {
                 let (c, kind, id) = (r.cell()?, r.u8()?, r.u8()?);
                 Self::Work(c, match kind {
@@ -445,7 +451,7 @@ impl ToGuest {
                 let mut o = Out::new(6);
                 o.u16(list.len() as u16);
                 for p in list {
-                    o.u32(p.id).v3(p.pos).f32(p.yaw).f32(p.pitch);
+                    o.u32(p.id).v3(p.pos).f32(p.yaw).f32(p.pitch).u8(p.gear as u8);
                 }
                 o.done()
             }
@@ -615,8 +621,8 @@ impl ToGuest {
             3 => Self::Edits(r.list(11, |r| Some((r.cell()?, r.block()?)))?),
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
-            6 => Self::People(r.list(24, |r| {
-                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()? })
+            6 => Self::People(r.list(25, |r| {
+                Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: r.flag()? })
             })?),
             7 => Self::Beasts(r.list(38, |r| {
                 Some(Beast {

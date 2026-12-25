@@ -414,6 +414,25 @@ fn laboratory(p: &mut Piece) {
     p.part([0.775, 0.95, 0.67], [0.93, 0.968, 0.87], textures::WOOL);
 }
 
+/// A bottle with straps and a mask in front of it.
+fn diving_gear(out: &mut Vec<f32>) {
+    let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
+    let yellow = textures::SHIRT + 2;
+    for (half, low, high, tile) in [(0.13, 0.0, 0.06, yellow), (0.2, 0.06, 0.68, yellow), (0.12, 0.68, 0.78, yellow), (0.05, 0.78, 0.92, textures::METAL)] {
+        let thin = half * 0.7;
+        p.part([0.62 - half, low, 0.4 - thin], [0.62 + half, high, 0.4 + thin], tile);
+        p.part([0.62 - thin, low, 0.4 - half], [0.62 + thin, high, 0.4 + half], tile);
+    }
+    p.part([0.5, 0.84, 0.36], [0.74, 0.9, 0.44], textures::DARK);
+    for y in [0.18, 0.5] {
+        p.part([0.41, y, 0.24], [0.83, y + 0.05, 0.56], textures::DARK);
+        p.part([0.46, y, 0.19], [0.78, y + 0.05, 0.61], textures::DARK);
+    }
+    p.part([0.06, 0.06, 0.7], [0.62, 0.36, 0.82], textures::DARK);
+    p.part([0.1, 0.1, 0.8], [0.58, 0.32, 0.835], textures::SHIRT);
+    p.part([0.15, 0.25, 0.835], [0.26, 0.28, 0.838], textures::WOOL);
+}
+
 /// Bottles, bars and little heaps of what a laboratory makes.
 fn ware(out: &mut Vec<f32>, id: u8) {
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };
@@ -713,6 +732,7 @@ pub fn shown(id: u8) -> Vec<f32> {
             beam(&mut out, [0.3, 0.2, 0.5], [0.74, 0.3, 0.5], 0.12, 0.2, COBBLESTONE);
         }
         FISH | GRILLED => fish(&mut out, id),
+        GEAR => diving_gear(&mut out),
         ASH..=SOAP => ware(&mut out, id),
         FENCE => {
             let mut p = Piece { out: &mut out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5 };

@@ -1,6 +1,8 @@
 //! Doors, ladders, furniture, generators and masts, without a window.
 #![allow(dead_code)]
 extern crate alloc;
+#[path = "../../apps/forger/src/diving.rs"]
+mod diving;
 #[path = "../../apps/forger/src/survival.rs"]
 mod survival;
 #[path = "../../apps/forger/src/lab.rs"]

@@ -29,6 +29,7 @@ mod session;
 mod sim;
 mod menu;
 mod demo;
+mod diving;
 mod logo;
 mod math;
 mod mesh;
@@ -89,15 +90,15 @@ fn place_targeted_block(s: &mut GameState) {
         if session::touch(s, [hit.x, hit.y, hit.z]) {
             return;
         }
-        if session::cast(s) || session::eat(s) {
+        if session::cast(s) || session::eat(s) || session::wear(s) {
             return;
         }
         let vehicle = s.inventory.selected_block().is_some_and(block::is_vehicle);
         let rail = block::item(s.sim.world.get_block(hit.x, hit.y, hit.z)) == block::RAIL;
         session::put(s, if vehicle && rail { [hit.x, hit.y, hit.z] } else { [hit.prev_x, hit.prev_y, hit.prev_z] });
         game::sync_selected_block(&s.inventory, &mut s.player);
-    } else if !session::cast(s) {
-        session::eat(s);
+    } else if !session::cast(s) && !session::eat(s) {
+        session::wear(s);
     }
 }
 
@@ -150,7 +151,7 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
             s.chat = Some(String::new());
         }
         Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
-        Some('v' | 'V') if s.player.seat.is_some() => s.outside = !s.outside,
+        Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn => s.outside = !s.outside,
         Some('x' | 'X') if session::engine(s).is_some() => session::call(s, physics::train::Call::Uncouple),
         Some('h' | 'H') => match session::helper(s) {
             Some(_) => s.orders = true,
@@ -347,8 +348,10 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));
             }
-            if opts.split_whitespace().any(|arg| arg == "--fishing") {
-                s.demo = Some(demo::fishing::fishing(s, opts.split_whitespace().any(|arg| arg == "--dive")));
+            if opts.split_whitespace().any(|arg| arg == "--dive") {
+                s.demo = Some(demo::diving::dive(s));
+            } else if opts.split_whitespace().any(|arg| arg == "--fishing") {
+                s.demo = Some(demo::fishing::fishing(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--backpack" || arg == "--crafting") {
                 s.backpack = true;

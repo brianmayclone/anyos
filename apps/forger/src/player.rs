@@ -34,6 +34,8 @@ pub struct Player {
     pub jump: bool,
     pub descend: bool,
     pub ascend: bool,
+    /// Fins on the feet.
+    pub fins: bool,
     pub look_left: bool,
     pub look_right: bool,
     pub look_up: bool,
@@ -59,6 +61,7 @@ impl Player {
             jump: false,
             descend: false,
             ascend: false,
+            fins: false,
             look_left: false,
             look_right: false,
             look_up: false,
@@ -82,6 +85,7 @@ impl Player {
             jump: false,
             descend: false,
             ascend: false,
+            fins: false,
             look_left: false,
             look_right: false,
             look_up: false,
@@ -159,6 +163,8 @@ impl Player {
         let flying = physics::is_flying(self.body_id);
         let speed = if flying {
             FLY_SPEED
+        } else if swimming && self.fins {
+            WALK_SPEED * 1.05
         } else if swimming || climbing {
             WALK_SPEED * 0.68
         } else if self.descend {

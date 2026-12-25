@@ -7,6 +7,8 @@ mod block;
 mod inventory;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/diving.rs"]
+mod diving;
 #[path = "../../apps/forger/src/survival.rs"]
 mod survival;
 #[path = "../../apps/forger/src/math.rs"]
@@ -103,7 +105,7 @@ fn ground_fall_water_and_rescue() {
     v.rescue();
     assert_eq!(v.rescues, 1);
     assert_eq!(v.health, 100.0);
-    assert_eq!(v.air, survival::MAX_AIR);
+    assert_eq!(v.breath.air, diving::LUNGS);
     let mut free = Vitals::new(false);
     for _ in 0..1200 {
         assert!(!free.step(0.0, false, true, true));

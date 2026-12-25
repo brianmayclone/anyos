@@ -282,8 +282,14 @@ feed, lead and shear.
 
 `--showcase --land=2 --seed=42 --fishing` stands at a lake and fishes with the
 calls a player makes: throw, wait for the bite, strike, reel in and let go in
-time. `--dive` looks at the fish under water, `--by-hand` leaves the rod to the
-mouse.
+time. `--by-hand` leaves the rod to the mouse.
+
+## Diving
+
+`--showcase --land=2 --seed=42 --dive` goes below with gear, looks at the diver
+from outside and then takes the gear away until the senses fade. The rules are
+in `forger_diving.rs`. Checked in anyOS over VirGL: 39 to 60 frames a second at
+800x600. Not checked: another player who dives, and the sound by ear.
 
 `forger_angling` checks the rules: fish never leave the water, keep together and
 flee, the float flies onto the water or comes back from the land, who misses the

@@ -153,6 +153,8 @@ pub const ROPE: &[Layer] = &[n(500.0, 2400.0, 0.12, 0.7).swell(0.03), t(Triangle
 /// A float hits the water, is pulled below, a line in the air, on the reel
 /// and torn.
 pub const PLOP: &[Layer] = &[t(Sine, 240.0, 620.0, 0.09, 0.5), n(600.0, 5000.0, 0.16, 0.5).swell(0.02), t(Sine, 380.0, 820.0, 0.06, 0.2).after(0.13)];
+/// Breath that rises through water.
+pub const BUBBLES: &[Layer] = &[t(Sine, 210.0, 520.0, 0.08, 0.35), t(Sine, 260.0, 640.0, 0.07, 0.3).after(0.11), t(Sine, 190.0, 480.0, 0.09, 0.35).after(0.2), t(Sine, 300.0, 760.0, 0.06, 0.25).after(0.33), t(Sine, 230.0, 600.0, 0.08, 0.28).after(0.42), n(250.0, 1200.0, 0.6, 0.12).swell(0.1)];
 pub const BITE: &[Layer] = &[t(Sine, 520.0, 210.0, 0.1, 0.6), n(500.0, 3600.0, 0.2, 0.7).swell(0.03), t(Sine, 480.0, 190.0, 0.1, 0.6).after(0.24), n(500.0, 3600.0, 0.2, 0.6).after(0.24).swell(0.03)];
 pub const CAST: &[Layer] = &[n(700.0, 3200.0, 0.28, 0.7).swell(0.14), n(2500.0, 8000.0, 0.5, 0.22).after(0.2).swell(0.05)];
 pub const RATCHET: &[Layer] = &[n(2200.0, 8000.0, 0.012, 0.6), t(Triangle, 1300.0, 900.0, 0.014, 0.2)];

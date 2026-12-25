@@ -99,7 +99,9 @@ pub const IRON: u8 = GOODS + 13;
 pub const GOLD: u8 = GOODS + 14;
 pub const FERTILIZER: u8 = GOODS + 15;
 pub const SOAP: u8 = GOODS + 16;
-const GOODS_END: u8 = SOAP + 1;
+/// Worn on the back, with a bottle of air. See `diving.rs`.
+pub const GEAR: u8 = GOODS + 17;
+const GOODS_END: u8 = GEAR + 1;
 /// Length of a list with a place for every material.
 pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
@@ -168,7 +170,7 @@ pub fn burning(logs: u8) -> u8 {
 
 /// The name of a material.
 pub fn name(id: u8) -> &'static str {
-    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap"];
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel", "Bow", "Arrow", "Raw meat", "Roast meat", "Animal hide", "Feather", "Wood ash", "Salt", "Sulphur", "Quicklime", "Acid", "Lye", "Pure iron", "Pure gold", "Fertilizer", "Soap", "Diving gear"];
     let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
     BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
 }

@@ -1,7 +1,8 @@
 //! Gameplay state is advanced at a fixed simulation frequency. A long menu
 //! pause or slow frame cannot cause arbitrarily large collision steps.
 pub const STEP: f32 = 1.0 / 60.0;
-pub const MAX_AIR: f32 = 12.0;
+
+use crate::diving::Breath;
 
 #[derive(Default)]
 pub struct Clock {
@@ -23,7 +24,7 @@ impl Clock {
 pub struct Vitals {
     pub survival: bool,
     pub health: f32,
-    pub air: f32,
+    pub breath: Breath,
     pub rescues: u32,
     pub recovering: f32,
     fall_start: Option<f32>,
@@ -34,7 +35,7 @@ impl Vitals {
         Self {
             survival,
             health: 100.0,
-            air: MAX_AIR,
+            breath: Breath::default(),
             rescues: 0,
             recovering: 0.0,
             fall_start: None,
@@ -46,13 +47,8 @@ impl Vitals {
             return false;
         }
         self.recovering = (self.recovering - STEP).max(0.0);
-        if submerged {
-            self.air = (self.air - STEP).max(0.0);
-            if self.air == 0.0 {
-                self.health -= 12.0 * STEP;
-            }
-        } else {
-            self.air = (self.air + STEP * 4.0).min(MAX_AIR);
+        if self.breath.step(submerged, STEP) {
+            self.health -= 12.0 * STEP;
         }
         if wet {
             self.fall_start = None;

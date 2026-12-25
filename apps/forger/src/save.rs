@@ -339,8 +339,12 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     let mut vitals =
         crate::survival::Vitals::new(root["player"]["survival"].as_bool().unwrap_or(false));
     vitals.health = (root["player"]["health"].as_f64().unwrap_or(100.0) as f32).clamp(1.0, 100.0);
-    vitals.air = (root["player"]["air"].as_f64().unwrap_or(12.0) as f32)
-        .clamp(0.0, crate::survival::MAX_AIR);
+    let (lungs, bottle) = (crate::diving::LUNGS, crate::diving::BOTTLE);
+    vitals.breath = crate::diving::Breath {
+        air: (root["player"]["air"].as_f64().unwrap_or(lungs as f64) as f32).clamp(0.0, lungs),
+        bottle: (root["player"]["bottle"].as_f64().unwrap_or(bottle as f64) as f32).clamp(0.0, bottle),
+        worn: root["player"]["gear"].as_bool().unwrap_or(false),
+    };
     vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
     let player = PlayerSnapshot {
         new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
@@ -470,7 +474,9 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("new_spawn", snapshot.player.new_spawn.into());
     player.set("survival", snapshot.player.vitals.survival.into());
     player.set("health", (snapshot.player.vitals.health as f64).into());
-    player.set("air", (snapshot.player.vitals.air as f64).into());
+    player.set("air", (snapshot.player.vitals.breath.air as f64).into());
+    player.set("bottle", (snapshot.player.vitals.breath.bottle as f64).into());
+    player.set("gear", snapshot.player.vitals.breath.worn.into());
     player.set("rescues", snapshot.player.vitals.rescues.into());
     root.set("player", player);
     if let Some(w) = snapshot.weather {

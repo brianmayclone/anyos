@@ -110,7 +110,7 @@ impl Movers {
         }
         for p in people {
             let pull = archery.pull(p.id);
-            self.person(p, pull);
+            self.person(p, pull, crate::angling::dives(world, p.pos), now);
         }
         let mut hands = alloc::vec![me];
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));

@@ -42,6 +42,7 @@ pub struct Shown {
     pub yaw: f32,
     pub pitch: f32,
     pub stride: f32,
+    pub gear: bool,
 }
 
 impl Session {
@@ -64,12 +65,12 @@ impl Session {
                 .iter()
                 .filter_map(|g| {
                     let name = g.name.clone()?;
-                    Some(Shown { id: g.id, name, pos: g.shown, yaw: g.yaw, pitch: g.pitch, stride: g.stride })
+                    Some(Shown { id: g.id, name, pos: g.shown, yaw: g.yaw, pitch: g.pitch, stride: g.stride, gear: g.gear })
                 })
                 .collect(),
             Self::Guest { client, .. } => client
                 .seen()
-                .map(|o| Shown { id: o.id, name: o.name.clone(), pos: o.pos, yaw: o.yaw, pitch: o.pitch, stride: o.stride })
+                .map(|o| Shown { id: o.id, name: o.name.clone(), pos: o.pos, yaw: o.yaw, pitch: o.pitch, stride: o.stride, gear: o.gear })
                 .collect(),
         }
     }
@@ -584,7 +585,7 @@ pub fn step(s: &mut GameState) {
         }
     }
     if let Session::Host { server, .. } = &mut session {
-        let me = Look { id: HOST, pos, yaw, pitch };
+        let me = Look { id: HOST, pos, yaw, pitch, gear: s.vitals.breath.worn };
         server.step(&mut s.sim, &effects, Some(me), hour, STEP);
         for (name, notice) in core::mem::take(&mut server.news) {
             match notice {
@@ -746,6 +747,23 @@ fn moor(s: &mut GameState, at: Cell) -> bool {
     if let Some(sound) = s.sound.as_mut().filter(|_| tied) {
         sound.near(crate::audio::sounds::ROPE, 0.8);
     }
+    true
+}
+
+/// Put the diving gear in the hand on or take it off. False if it is none.
+pub fn wear(s: &mut GameState) -> bool {
+    if s.inventory.selected_block() != Some(block::GEAR) {
+        return false;
+    }
+    let on = !s.vitals.breath.worn;
+    s.vitals.breath.worn = on;
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Gear(on));
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::CLICK, 0.8);
+    }
+    say(s, "", t(if on { "Diving gear on. The bottle lasts four minutes." } else { "Diving gear off." }));
     true
 }
 

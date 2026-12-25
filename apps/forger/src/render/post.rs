@@ -160,6 +160,8 @@ pub struct Haze {
     /// Strength, height of its top or of the water, and reach.
     pub mist: [f32; 3],
     pub under: bool,
+    pub mask: bool,
+    pub faint: f32,
     pub heats: [[f32; 4]; super::air::HEATS],
     pub pattern: u32,
     pub now: u32,
@@ -300,6 +302,7 @@ impl Post {
             }
             gl::uniform1f(p.at("uClock"), (haze.now % 6283) as f32 * 0.001);
             gl::uniform1f(p.at("uSway"), if haze.under { 0.0025 } else { 0.0 });
+            gl::uniform2f(p.at("uSenses"), if haze.mask { 1.0 } else { 0.0 }, haze.faint);
             gl::uniform1f(p.at("uHazy"), if hazy { 1.0 } else { 0.0 });
             // Eyes adapt to the night, though not completely.
             gl::uniform1f(p.at("uExposure"), 1.7 - 0.95 * sun.brightness);

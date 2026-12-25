@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 75] = [
+pub const MATERIALS: [u8; 76] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -77,6 +77,7 @@ pub const MATERIALS: [u8; 75] = [
     block::GOLD,
     block::FERTILIZER,
     block::SOAP,
+    block::GEAR,
 ];
 
 pub struct Recipe {
@@ -95,7 +96,7 @@ const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) ->
     Recipe { needs, product, yield_count, bench: true }
 }
 
-pub const RECIPES: [Recipe; 51] = [
+pub const RECIPES: [Recipe; 52] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -141,6 +142,7 @@ pub const RECIPES: [Recipe; 51] = [
     by_hand(&[(block::WOOD_PLANKS, 1), (block::STONE, 1), (block::FEATHER, 1)], block::ARROW, 4),
     at_bench(&[(block::WOOD_PLANKS, 4), (block::HIDE, 2)], block::BED, 1),
     at_bench(&[(block::WOOD_PLANKS, 4), (block::GLASS, 3), (block::IRON_ORE, 1)], block::LAB, 1),
+    at_bench(&[(block::IRON, 3), (block::HIDE, 3), (block::GLASS, 1)], block::GEAR, 1),
     // Better ways with what a laboratory makes.
     at_bench(&[(block::IRON, 1), (block::ACID, 2)], block::BATTERY, 4),
     at_bench(&[(block::GOLD, 1), (block::CLAY, 2)], block::GATE_AND, 4),
@@ -152,7 +154,7 @@ pub const RECIPES: [Recipe; 51] = [
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: u8| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB);
+    let of = |id: u8| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 

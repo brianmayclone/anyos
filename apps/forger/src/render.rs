@@ -70,19 +70,23 @@ mod shaders;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
 #[path = "render/smoke.rs"]
-mod smoke;
+pub mod smoke;
 #[path = "render/trains.rs"]
 mod trains;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/figures.rs"]
-mod figures;
+pub mod figures;
 #[path = "render/flesh.rs"]
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
 #[path = "render/wildlife.rs"]
 mod wildlife;
+#[path = "render/bubbles.rs"]
+pub mod bubbles;
+#[path = "render/diver.rs"]
+mod diver;
 #[path = "render/glassware.rs"]
 pub mod glassware;
 #[path = "render/bowmen.rs"]
@@ -194,6 +198,10 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// Behind a mask, and how far the senses fade.
+    pub mask: bool,
+    pub faint: f32,
+    pub bubbles: bubbles::Bubbles,
     air: air::Air,
     pub target_fog_distance: f32,
     pub shadow_strength: f32,
@@ -611,6 +619,9 @@ impl Renderer {
             pitch: 0.0,
             fog_distance: 32.0,
             under: false,
+            mask: false,
+            faint: 0.0,
+            bubbles: bubbles::Bubbles::new(),
             air: air::Air::default(),
             target_fog_distance: 32.0,
             shadow_strength: 0.72,
@@ -1074,6 +1085,7 @@ impl Renderer {
         let grey = (air[0] + air[1] + air[2]) / 3.0;
         let air = air.map(|c| c * 0.4 + grey * 0.6);
         self.smoke.draw(&mvp, [cam_x, cam_y, cam_z], right, up, air);
+        self.bubbles.draw(&mvp, [cam_x, cam_y, cam_z], right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.
             let color = if self.post.is_some() { sun.sky_horizon.map(|c| c * c * 1.2 + 0.012) } else { sun.sky_horizon };
@@ -1093,6 +1105,8 @@ impl Renderer {
                 glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness) } else { light[0].map(|c| c * 0.55) },
                 mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05, self.air.low() + 2.0, 110.0] },
                 under: self.under,
+                mask: self.mask,
+                faint: self.faint,
                 heats: air::heats(&self.fires, eye, &lens),
                 pattern: self.clouds,
                 now,

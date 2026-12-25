@@ -461,6 +461,23 @@ void main() {
 }
 ";
 
+/// A bubble: nearly nothing in the middle, light on its rim, the bright
+/// surface mirrored above and a small gleam. `vPuff.z` is unused.
+pub const FS_BUBBLE: &str = "uniform vec3 uColor;
+varying vec4 vPuff;
+void main() {
+    float far = dot(vPuff.xy, vPuff.xy);
+    float disc = clamp((1.0 - far) * 9.0, 0.0, 1.0);
+    float rim = far * far * far;
+    float above = clamp(vPuff.y * 1.6 - 0.35, 0.0, 1.0) * far;
+    vec2 to = vPuff.xy - vec2(-0.36, 0.42);
+    float gleam = clamp(1.0 - dot(to, to) * 26.0, 0.0, 1.0);
+    vec3 lit = uColor * (0.75 + above * 1.5 + rim * 0.5) + vec3(1.0, 1.0, 0.95) * gleam * 1.2;
+    float dense = clamp(0.07 + rim * 0.62 + above * 0.4 + gleam, 0.0, 1.0);
+    gl_FragColor = vec4(lit, dense * disc * vPuff.w);
+}
+";
+
 pub const FS_SMOKE: &str = "uniform vec3 uColor;
 varying vec4 vPuff;
 void main() {

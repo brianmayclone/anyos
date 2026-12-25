@@ -30,6 +30,8 @@ mod noise;
 mod physics;
 #[path = "../../apps/forger/src/sim.rs"]
 mod sim;
+#[path = "../../apps/forger/src/diving.rs"]
+mod diving;
 #[path = "../../apps/forger/src/survival.rs"]
 mod survival;
 #[path = "../../apps/forger/src/weather.rs"]
@@ -319,7 +321,7 @@ fn every_message_survives_the_way() {
     let all = [
         ToGuest::Refused("full".into()),
         ToGuest::Joined { id: 3, name: "Zoë".into() },
-        ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1 }]),
+        ToGuest::People(vec![Look { id: 1, pos: [1.0, 2.0, 3.0], yaw: 0.5, pitch: 0.1, gear: true }]),
         ToGuest::Beasts(vec![Beast { id: 1, species: Species::Husk, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: true, master: 1, order: Order::Guard, farm: Farm::default() }]),
         ToGuest::Beasts(vec![Beast { id: 2, species: Species::Shaggy, pos: [1.0; 3], ahead: [1.0, 0.0, 0.0], stride: 2.0, health: 9, hurt: false, master: 0, order: Order::Follow, farm: Farm { kept: true, wares: 1.0, young: life::farm::YOUNG, lying: true, tie: Tie::Post([-4, 90, 7]), ..Farm::default() } }]),
         ToGuest::Things(vec![Thing { key: 8, item: true, id: 3, pos: [-5.0; 3], turn: [1, -2, 3, -4, 5, -6] }]),

@@ -75,7 +75,7 @@ pub fn slot(id: u8) -> usize {
             block::ROAST | block::HIDE => HAIR,
             block::FEATHER | block::SALT | block::LIME | block::SOAP => WOOL,
             block::ASH => block::STONE,
-            block::SULFUR | block::GOLD => SHIRT + 2,
+            block::SULFUR | block::GOLD | block::GEAR => SHIRT + 2,
             block::ACID | block::LYE | block::IRON => METAL,
             block::FERTILIZER => block::DIRT,
             block::LAB => block::WOOD_PLANKS,

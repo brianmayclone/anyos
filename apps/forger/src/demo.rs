@@ -10,6 +10,8 @@ pub mod farm;
 pub mod blaze;
 #[path = "demo/fishing.rs"]
 pub mod fishing;
+#[path = "demo/diving.rs"]
+pub mod diving;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
 #[path = "demo/hunt.rs"]
@@ -54,6 +56,8 @@ enum Scene {
     Angler,
     /// Somebody with a bow behind a deer.
     Hunter,
+    /// Under water.
+    Diver([f32; 3]),
     /// Work at a laboratory.
     Chemist,
 }
@@ -268,6 +272,7 @@ impl Demo {
             Scene::Year => return self.show_year(s, second),
             Scene::Angler if second < 2 || self.by_hand => return,
             Scene::Angler => return fishing::angle(s),
+            Scene::Diver(deep) => return diving::act(s, second, deep),
             Scene::Chemist => return chemistry::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

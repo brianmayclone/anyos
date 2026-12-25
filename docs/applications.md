@@ -327,6 +327,8 @@ An endless land with villages, weather and seasons, drawn through libgl
   The rules are simplified for play and are no instructions for a real bench.
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
+- Diving: a breath lasts twelve seconds, home-made gear with a bottle four
+  minutes, both can be seen, and without air the senses fade
 - Villagers with favours to do, helpers, wild animals and night walkers
 - Games over the network: one hosts, others join
 - Worlds are saved with everything that stands and moves in them

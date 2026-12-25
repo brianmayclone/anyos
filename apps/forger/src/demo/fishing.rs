@@ -9,7 +9,7 @@ use crate::math::*;
 use crate::state::GameState;
 
 /// A bank with wide, deep water ahead: place to stand and direction.
-fn bank(s: &mut GameState) -> Option<(V3, V3)> {
+pub(super) fn bank(s: &mut GameState) -> Option<(V3, V3)> {
     let (x0, z0) = s.sim.world.start;
     let sea = crate::world::SEA_LEVEL;
     let height = |s: &GameState, x: i32, z: i32| s.sim.world.height(x, z);
@@ -34,7 +34,7 @@ fn bank(s: &mut GameState) -> Option<(V3, V3)> {
     None
 }
 
-pub fn fishing(s: &mut GameState, dive: bool) -> Demo {
+pub fn fishing(s: &mut GameState) -> Demo {
     let Some((pos, ahead)) = bank(s) else {
         anyos_std::println!("[forger/fishing] no lake found");
         return Demo::of(Scene::Angler);
@@ -56,14 +56,6 @@ pub fn fishing(s: &mut GameState, dive: bool) -> Demo {
         if crate::angling::fish::wet(&s.sim.world, at) {
             s.sim.angling.shoal.add(kind, 0.7 + (i % 4) as f32 * 0.4, at);
         }
-    }
-    if dive {
-        // Among them, only to look.
-        let at = add(pos, scale(ahead, 3.0));
-        s.player.set_flying(true);
-        s.player.move_to(at[0], sea - 0.9, at[2]);
-        s.player.pitch = 0.22;
-        return Demo { by_hand: true, ..Demo::of(Scene::Angler) };
     }
     Demo::of(Scene::Angler)
 }

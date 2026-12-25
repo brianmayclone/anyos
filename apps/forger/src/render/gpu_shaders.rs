@@ -522,6 +522,7 @@ uniform vec4 uHeat3;
 uniform float uClock;
 uniform float uSway;
 uniform float uHazy;
+uniform vec2 uSenses;
 void main() {
     float behind = texture2D(uDepth, vUv).r;
     float bend = 0.0;
@@ -552,6 +553,14 @@ void main() {
     color = mix(vec3(grey), color, 1.08);
     vec2 edge = vUv - 0.5;
     color = color * (1.0 - dot(edge, edge) * 0.32);
+    // Who runs out of air sees less and less, with the beat of the heart.
+    float fade = uSenses.y * clamp(dot(edge, edge) * 3.2 + uSenses.y * 0.35 + 0.12 * sin(uClock * 7.0), 0.0, 0.92);
+    color = mix(color, vec3(grey * 0.12), fade);
+    // The rubber of a mask around the view.
+    vec2 rim = edge * vec2(1.92, 1.98);
+    rim = rim * rim * rim * rim;
+    float rubber = clamp((rim.x + rim.y - 0.80) * 9.0, 0.0, 1.0) * uSenses.x;
+    color = mix(color, vec3(0.012, 0.016, 0.018), rubber);
     gl_FragColor = vec4(color, dot(color, vec3(0.299, 0.587, 0.114)));
 }
 "

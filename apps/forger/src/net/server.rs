@@ -48,6 +48,8 @@ pub struct Guest {
     pub inventory: Inventory,
     /// The material in the hand.
     hand: u8,
+    /// Wears diving gear.
+    pub gear: bool,
     frames: Frames,
     pub out: Vec<u8>,
     /// Bytes the connection has not sent yet.
@@ -135,6 +137,7 @@ impl Server {
             pitch: 0.0,
             inventory: Inventory::new(),
             hand: block::AIR,
+            gear: false,
             frames: Frames::default(),
             out: Vec::new(),
             waiting: 0,
@@ -360,6 +363,7 @@ impl Server {
                     Use::Boarded | Use::Nothing => {}
                 }
             }
+            ToServer::Gear(on) => guest.gear = on && guest.inventory.count(block::GEAR) > 0,
             ToServer::Hand(id) => guest.hand = id,
             ToServer::Care { animal, with } => {
                 let close = sim.life.creatures.iter().any(|c| c.id == animal && length(sub(c.pos, guest.pos)) < REACH);
@@ -620,7 +624,7 @@ impl Server {
         self.beat = BEAT;
         let everybody: Vec<Look> = host
             .into_iter()
-            .chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| Look { id: g.id, pos: g.pos, yaw: g.yaw, pitch: g.pitch }))
+            .chain(self.guests.iter().filter(|g| g.name.is_some()).map(|g| Look { id: g.id, pos: g.pos, yaw: g.yaw, pitch: g.pitch, gear: g.gear }))
             .collect();
         for guest in &mut self.guests {
             if guest.name.is_some() && guest.out.len() + guest.waiting < SLOW {
