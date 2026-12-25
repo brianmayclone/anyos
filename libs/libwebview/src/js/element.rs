@@ -1551,6 +1551,9 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: String) -> 
     vm.current_this
         .set_hidden_property(reflected_storage_name(&name), value.clone());
 
+    if name == "text" {
+        prepare_filled_script(vm, &vm.current_this.clone());
+    }
     if name == "innerHTML" {
         let tag = read_tag_name(vm, nid);
         if tag.eq_ignore_ascii_case("template") {
@@ -5554,7 +5557,18 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
             return;
         }
     }
+    prepare_filled_script(vm, parent);
     start_waiting_scripts(vm);
+}
+
+/// An empty script in the document starts when it gets its text.
+fn prepare_filled_script(vm: &mut Vm, script: &JsValue) {
+    if matches!(script, JsValue::Object(object) if object.borrow().properties.contains_key("__freshScript")) {
+        let parent = live_parent(vm, script);
+        if parent.is_object() {
+            prepare_script(vm, &parent, script);
+        }
+    }
 }
 
 /// Let a script start as soon as it is in the document.
@@ -6173,6 +6187,27 @@ mod external_script_tests {
         "#)]);
         assert_eq!(rt.eval_with_dom("states.join(',')", &dom).to_js_string(),
                    "true,false,true,false,true,true,false,true,false,false,false");
+    }
+
+    #[test]
+    fn scripts_start_when_an_empty_one_gets_its_text() {
+        let mut page = crate::WebView::new_headless(300, 200);
+        page.set_html_no_js("<body><p>x</p></body>");
+        page.execute_js(&[String::from(r#"
+            window.seen = [];
+            const empty = () => document.body.appendChild(document.createElement('script'));
+            empty().textContent = 'seen.push("text")';
+            empty().append('seen.push("child")');
+            empty().text = 'seen.push("attribute")';
+            const once = empty(); once.textContent = 'seen.push("once")'; once.textContent = 'seen.push("twice")';
+            document.createElement('script').textContent = 'seen.push("detached")';
+            const spaced = document.createElementNS('http://www.w3.org/1999/xhtml', 'script');
+            spaced.textContent = 'seen.push("namespace")'; document.body.append(spaced);
+            const other = document.createElementNS('urn:x', 'script');
+            other.textContent = 'seen.push("foreign")'; document.body.append(other);
+            console.log(seen.join(), spaced instanceof HTMLScriptElement, spaced.namespaceURI, other.namespaceURI);
+        "#)]);
+        assert_eq!(page.js_console().join(" "), "text,child,attribute,once,namespace true http://www.w3.org/1999/xhtml urn:x");
     }
 
     #[test]

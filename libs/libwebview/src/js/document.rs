@@ -877,10 +877,12 @@ pub(super) fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `document.createElementNS(namespaceURI, qualifiedName)` — W3C DOM §4.5.
-/// Creates an element with the given namespace.  We treat all namespaces
-/// identically (HTML) but set `namespaceURI` on the resulting element.
+/// Elements of other namespaces than HTML only differ in `namespaceURI`.
 pub(super) fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ns = arg_string(vm, args, 0);
+    if ns == "http://www.w3.org/1999/xhtml" {
+        return doc_create_element(vm, args.get(1..).unwrap_or_default());
+    }
     let tag = arg_string(vm, args, 1).to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
