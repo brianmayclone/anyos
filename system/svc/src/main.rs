@@ -255,6 +255,12 @@ fn retired_name(name: &str) -> bool {
     matches!(name, "asld" | "aslconsoled" | "aslfsd" | "aslnetd" | "aslobsd")
 }
 
+/// Some programs, for example LXE, keep only their settings below `services/`.
+/// Without a program to start they are no service of `svc`.
+fn has_program(client: &mut ConfClient, name: &str) -> bool {
+    client.get(RegistryScope::System, &service_path(name, "exec")).is_ok()
+}
+
 fn read_config_with_client(client: &mut ConfClient, name: &str) -> Option<ServiceConfig> {
     let config_path = format!("{}/{}/config", SVC_NAMESPACE, name);
     let items = match client.list(RegistryScope::System, &config_path) {
@@ -358,6 +364,9 @@ fn list_service_names(client: &mut ConfClient) -> Vec<String> {
                 continue;
             }
             if retired_name(name) && read_config_with_client(client, name).is_none() {
+                continue;
+            }
+            if !SERVICE_NAMES.contains(&name) && !has_program(client, name) {
                 continue;
             }
             emitted.push(String::from(name));
