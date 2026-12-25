@@ -4255,6 +4255,9 @@ impl Filesystem for ExFatFsDriver {
         let mut fs = self.inner.lock();
         let op_cluster = fs.checked_parent(old_parent, old_name, false)?;
         let np_cluster = fs.checked_parent(new_parent, new_name, true)?;
+        if crate::fs::path::below_any_case(new_path, old_path) {
+            return Err(VfsFsError::InvalidPath);
+        }
         fs.rename_entry(op_cluster, old_name, np_cluster, new_name)
     }
 

@@ -1083,6 +1083,12 @@ pub(super) fn linux_renameat2(
     linux_renameat_impl(old_dirfd, old_ptr, new_dirfd, new_ptr, flags)
 }
 
+/// "Ab" and "ab" of one file, on a volume that folds case. The new name is
+/// free then: `mv Ab ab` would otherwise take it for a folder to move into.
+fn only_case_differs(old: &str, new: &str) -> bool {
+    old != new && old.eq_ignore_ascii_case(new) && crate::fs::vfs::folds_case(old)
+}
+
 fn linux_renameat_impl(
     old_dirfd: i32,
     old_ptr: u64,
@@ -1110,6 +1116,7 @@ fn linux_renameat_impl(
     };
     if (flags & RENAME_NOREPLACE) != 0
         && (crate::fs::vfs::stat(&new_path).is_ok() || crate::fs::vfs::lstat(&new_path).is_ok())
+        && !only_case_differs(&old_path, &new_path)
     {
         return exists_already(&new_path);
     }

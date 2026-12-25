@@ -59,6 +59,13 @@ pub(crate) fn normalize_borrowed(path: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether `path` lies below `folder` on a volume that folds case. A folder
+/// moved below itself would be cut off with everything in it.
+pub(crate) fn below_any_case(path: &str, folder: &str) -> bool {
+    let (path, folder) = (path.as_bytes(), folder.trim_end_matches('/').as_bytes());
+    path.get(folder.len()) == Some(&b'/') && path[..folder.len()].eq_ignore_ascii_case(folder)
+}
+
 /// Get the parent directory of a path
 pub fn parent(path: &str) -> &str {
     match path.rfind('/') {

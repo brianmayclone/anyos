@@ -168,6 +168,17 @@ fn on_volume_any_case(path: &str, folder: &str) -> bool {
         && path.as_bytes()[..folder.len()].eq_ignore_ascii_case(folder.as_bytes())
 }
 
+/// Whether names on the volume of `path` that differ only in case are one.
+pub(crate) fn folds_case(path: &str) -> bool {
+    if super::tmpfs::volume(path).is_some() {
+        return false;
+    }
+    vfs_lock().as_ref().is_some_and(|state| {
+        super::path::find_submount(path, &state.mount_points)
+            .is_none_or(|(_, _, kind)| matches!(kind, FsType::ExFat | FsType::Fat))
+    })
+}
+
 /// A folder with a volume in it keeps its name, or the volume would stay
 /// behind under the old one.
 pub(super) fn may_move(path: &str) -> Result<(), FsError> {

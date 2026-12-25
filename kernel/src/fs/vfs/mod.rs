@@ -32,6 +32,7 @@ pub(crate) mod file_pages;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod mapped;
 pub(crate) mod path;
+pub(crate) use mounts::folds_case;
 mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;

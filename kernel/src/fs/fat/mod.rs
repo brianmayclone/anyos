@@ -393,6 +393,9 @@ impl Filesystem for FatFsDriver {
         let mut fs = self.inner.lock();
         let (op_cluster, _, _) = fs.lookup(op)?;
         let (np_cluster, _, _) = fs.lookup(np)?;
+        if crate::fs::path::below_any_case(new_path, old_path) {
+            return Err(FsError::InvalidPath);
+        }
         fs.rename_entry(op_cluster, on, np_cluster, nn)
     }
 

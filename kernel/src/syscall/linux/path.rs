@@ -270,12 +270,8 @@ pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
 }
 
 fn linux_cache_path_affected(cached: &str, changed: &str) -> bool {
-    cached == changed
-        || (cached.starts_with(changed)
-            && cached
-                .as_bytes()
-                .get(changed.len())
-                .map_or(false, |b| *b == b'/'))
+    // The volume folds case: a new "Ab" also answers for "ab".
+    cached.eq_ignore_ascii_case(changed) || crate::fs::path::below_any_case(cached, changed)
 }
 
 fn linux_resolve_cache_get(
@@ -602,8 +598,10 @@ fn named_identity(path: &str) -> (u64, u64) {
 
 pub(super) fn linux_path_inode(path: &str) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    // "Ab" and "ab" are one file on the volume. Programs have to see that:
+    // `cp Ab ab` would empty the file before reading it.
     for &b in path.as_bytes() {
-        hash ^= b as u64;
+        hash ^= b.to_ascii_lowercase() as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     // Both directory enumeration and stat* use these synthetic identities.

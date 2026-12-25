@@ -287,6 +287,20 @@ fn change_case() -> Result<(), String> {
     if now.len() != count || !now.iter().any(|name| name == "G") {
         return Err(format!("f1 to G: {now:?}"));
     }
+    // A folder does not go into itself, however its name is written.
+    let driver = ExFatFsDriver::new(fs);
+    for (from, to) in [("/FULL", "/FULL/x"), ("/FULL", "/full/x"), ("/full", "/FULL/Full")] {
+        match Filesystem::rename(&driver, from, to) {
+            Err(FsError::InvalidPath) => {}
+            other => return Err(format!("{from} to {to}: {other:?}")),
+        }
+    }
+    Filesystem::rename(&driver, "/full", "/Fuller").map_err(|e| format!("full to Fuller: {e:?}"))?;
+    let fs = driver.lock_inner();
+    same(&fs, full, "inside", 4)?;
+    if !names(&fs, root)?.iter().any(|name| name == "Fuller") {
+        return Err(String::from("the folder is gone"));
+    }
     Ok(())
 }
 
