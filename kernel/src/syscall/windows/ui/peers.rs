@@ -240,8 +240,9 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
         .ok_or(1400u32)?;
     if let Some(child) = child {
         // All children share the native host of their top-level window. While
-        // that window is hidden, its host can show one child elsewhere.
-        if shown || (window.embedded != 0 && window.lent != hwnd) || (parent == 0 && target != pd) {
+        // that window is hidden, its host can show one child elsewhere. The
+        // child may come back at any time, also after the window was shown.
+        if (shown && parent != 0) || (window.embedded != 0 && window.lent != hwnd) || (parent == 0 && target != pd) {
             return Err(50);
         }
         let before = if window.lent == 0 { child.creation[3] } else { window.embedded };

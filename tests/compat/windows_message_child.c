@@ -94,5 +94,22 @@ void mainCRTStartup(void) {
     destroyed = 0;
     CHECK(27, DestroyWindow(hidden) && destroyed == 2 && !IsWindow(child));
     CHECK(28, DestroyWindow(top));
+    // A child may stay with another window while its own one is shown, and
+    // comes back into a child of that window.
+    hidden = CreateWindowExW(0, c.name, L"Own", 0x82000000, 80, 90, 300, 200, 0, 0, instance, 0);
+    u64 middle = CreateWindowExW(0, c.name, 0, 0x56000000, 10, 20, 200, 150, hidden, 0, instance, 0);
+    child = CreateWindowExW(0, c.name, 0, 0x56000000, 3, 4, 90, 60, middle, 0, instance, 0);
+    top = CreateWindowExW(0, c.name, 0, 0x80000000, 0, 0, 40, 40, 0, 0, instance, 0);
+    CHECK(29, hidden && middle && child && top && SetParent(child, top) == middle);
+    CHECK(30, SetWindowPos(hidden, 0, 0, 0, 0, 0, 0x53) && IsWindowVisible(hidden) && !IsWindowVisible(child));
+    CHECK(31, SetParent(child, middle) == top && GetParent(child) == middle && GetAncestor(child, 2) == hidden);
+    painted = 0;
+    CHECK(32, SetWindowPos(child, 0, 3, 4, 100, 70, 0x14));
+    pump();
+    CHECK(33, IsWindowVisible(child) && painted);
+    a[0] = a[1] = b[0] = b[1] = 0;
+    CHECK(34, ClientToScreen(hidden, a) && ClientToScreen(child, b) && b[0] - a[0] == 13 && b[1] - a[1] == 24);
+    CHECK(35, GetClientRect(hidden, r) && r[2] == 300 && r[3] == 200);
+    CHECK(36, DestroyWindow(top) && DestroyWindow(hidden));
     ExitProcess(0);
 }
