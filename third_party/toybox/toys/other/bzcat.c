@@ -606,7 +606,7 @@ dataus_interruptus:
 
 // Allocate the structure, read file header. If !len, src_fd contains
 // filehandle to read from. Else inbuf contains data.
-static int start_bunzip(struct bunzip_data **bdp, int src_fd, char *inbuf,
+static int start_bunzip(struct bunzip_data *volatile *bdp, int src_fd, char *inbuf,
   int len)
 {
   struct bunzip_data *bd;
@@ -667,7 +667,8 @@ static int next_bunzip_stream(struct bunzip_data *bd)
 // not end of file.)
 static char *bunzipStream(int src_fd, int dst_fd)
 {
-  struct bunzip_data *bd;
+  // anyOS: volatile and tested below, or an early end of the file goes unseen.
+  struct bunzip_data *volatile bd = 0;
   char *bunzip_errors[] = {0, "not bzip", "bad data", "old format", "in EOF",
     "out EOF"};
   int i, j;
@@ -692,7 +693,7 @@ static char *bunzipStream(int src_fd, int dst_fd)
     if (!i) i = flush_bunzip_outbuf(bd, dst_fd);
   }
 
-  for (j=0; j<THREADS; j++) free(bd->bwdata[j].dbuf);
+  if (bd) for (j=0; j<THREADS; j++) free(bd->bwdata[j].dbuf);
   free(bd);
 
   return bunzip_errors[-i];
