@@ -22,15 +22,15 @@ wait 1.2
 click 583 594
 wait 3
 key ctrl-n
-wait 6
+wait 10
 click 390 12
-wait 1
+wait 2
 click 440 44
 wait 2
 click 457 12
-wait 1
+wait 2
 click 463 184
-wait 4
+wait 5
 click 677 231
 wait 2
 shot popup
