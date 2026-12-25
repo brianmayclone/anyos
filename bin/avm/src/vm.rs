@@ -1163,6 +1163,11 @@ fn inject_pending_device_irqs(
 ) -> Result<bool, VmError> {
     // Latch routed edges before considering the running CPU's IF and
     // priority. Linux may assign the two IDE channels to different CPUs.
+    if instance.processors[instance.vcpu_id as usize].take_nmi() {
+        vcpu.inject_nmi()
+            .map_err(|_| VmError::BackendUnavailable("cannot interrupt the processor"))?;
+        return Ok(true);
+    }
     let now = anyos_std::sys::uptime_ms();
     run_training(instance, now);
     let networks = run_networks(instance, now);

@@ -11,6 +11,9 @@ pub(super) struct Processor {
     msrs: MsrState,
     waiting_for_sipi: bool,
     pub(super) halted: bool,
+    /// Another CPU sent an interrupt that cannot be disabled. Windows stops the
+    /// other processors this way before it restarts.
+    nmi: bool,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -32,6 +35,7 @@ pub(super) fn create(vm: AvmVm, bsp: AvmVcpu, count: u32) -> Result<Vec<Processo
             lapic,
             msrs: MsrState::default(),
             waiting_for_sipi: id != 0,
+            nmi: false,
         });
     }
     Ok(processors)
@@ -141,8 +145,10 @@ pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
                     break;
                 }
             }
+            4 => cpu.interrupt_always(),
             5 if id != 0 && id != vm.vcpu_id && (icr & 0xc000) != 0x8000 => {
                 cpu.waiting_for_sipi = true;
+                cpu.nmi = false;
                 cpu.lapic = LocalApicState::default();
                 cpu.lapic.id = id;
                 cpu.msrs = MsrState::default();
@@ -175,6 +181,16 @@ pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
 impl Processor {
     pub(super) fn vcpu(&self) -> AvmVcpu {
         AvmVcpu::from_raw_handle(self.handle)
+    }
+
+    fn interrupt_always(&mut self) {
+        // A processor that waits for its start ignores it.
+        self.nmi = !self.waiting_for_sipi;
+    }
+
+    /// Takes the pending interrupt that cannot be disabled.
+    pub(super) fn take_nmi(&mut self) -> bool {
+        core::mem::take(&mut self.nmi)
     }
 
     /// False until the guest has started it.
@@ -258,6 +274,7 @@ fn ioapic_edges_follow_parked_and_active_cpus() {
             msrs: MsrState::default(),
             waiting_for_sipi: false,
             halted: true,
+            nmi: false,
         }
     });
     let mut write = |address, value| {
@@ -290,6 +307,13 @@ fn ioapic_edges_follow_parked_and_active_cpus() {
     assert!(route_device(1, &mut apic.lapic, &mut cpus, route));
     assert_eq!(apic.lapic.pending_ipi(), Some(0x23));
     assert_eq!(cpus[1].lapic.pending_ipi(), None);
+    // Two of them before the CPU runs count as one.
+    cpus[1].interrupt_always();
+    cpus[1].interrupt_always();
+    assert!(cpus[1].take_nmi() && !cpus[1].take_nmi());
+    cpus[1].waiting_for_sipi = true;
+    cpus[1].interrupt_always();
+    assert!(!cpus[1].take_nmi());
 }
 
 #[test]
