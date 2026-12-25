@@ -1,0 +1,26 @@
+--- a/libs/d3d12core/main.c
++++ b/libs/d3d12core/main.c
+@@ -332,12 +332,10 @@ static void load_modules_once(void)
+     if (!vulkan_module)
+     {
+ #ifdef _WIN32
+-        /* If possible, load winevulkan directly in order to bypass
+-         * issues with third-party overlays hooking the Vulkan loader */
++        /* anyOS: the Vulkan driver of the system, loaded without a loader. */
+         static const char *vulkan_dllnames[] =
+         {
+-            "winevulkan.dll",
+-            "vulkan-1.dll",
++            "wxe-vulkan.dll",
+         };
+ 
+         unsigned int i;
+@@ -348,7 +346,7 @@ static void load_modules_once(void)
+ 
+             if (vulkan_module)
+             {
+-                vulkan_vkGetInstanceProcAddr = (void*)GetProcAddress(vulkan_module, "vkGetInstanceProcAddr");
++                vulkan_vkGetInstanceProcAddr = (void*)GetProcAddress(vulkan_module, "vk_icdGetInstanceProcAddr");
+ 
+                 if (vulkan_vkGetInstanceProcAddr)
+                     break;

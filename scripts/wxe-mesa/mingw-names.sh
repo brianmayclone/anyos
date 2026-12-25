@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Sourced by stage-nine.sh and stage-d3d11.sh.
+# Sourced by the stage-*.sh scripts.
 # Debian and Ubuntu call the MinGW compiler with POSIX threads NAME-posix.
 # Fedora and Arch have only this kind and call it NAME.
 

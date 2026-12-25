@@ -88,6 +88,7 @@ full|llvm:ld64.lld|lld-20|lld|lld|-
 full|llvm:llvm-nm|llvm-20|llvm|llvm|-
 full|i686-w64-mingw32-g++|g++-mingw-w64-i686-posix|mingw32-gcc-c++|mingw-w64-gcc|-
 full|x86_64-w64-mingw32-g++|g++-mingw-w64-x86-64-posix|mingw64-gcc-c++|mingw-w64-gcc|-
+full|x86_64-w64-mingw32-widl|mingw-w64-tools|mingw64-tools|mingw-w64-tools|-
 full|dpkg-deb|dpkg|dpkg|dpkg|-
 full|meson|meson|meson|meson|-
 full|bison|bison|bison|bison|-

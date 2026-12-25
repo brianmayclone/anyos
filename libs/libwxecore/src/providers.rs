@@ -13,7 +13,7 @@ struct Provider {
     id: &'static str,
     files: &'static [(&'static str, &'static str)],
 }
-const PROVIDERS: [Provider; 3] = [
+const PROVIDERS: [Provider; 4] = [
     Provider {
         name: "Direct3D 9",
         id: "/System/share/wxe/d3d9.id",
@@ -27,8 +27,16 @@ const PROVIDERS: [Provider; 3] = [
             ("/System/share/wxe/vulkan.dll", "Windows/System32/wxe-vulkan.dll"),
         ],
     },
-    // Programs import OpenGL themselves, so it has its usual name. A library in
-    // the folder of a program comes first.
+    // Programs import Direct3D 12 and OpenGL themselves, so these have their usual
+    // names. A library in the folder of a program comes first.
+    Provider {
+        name: "Direct3D 12",
+        id: "/System/share/wxe/d3d12.id",
+        files: &[
+            ("/System/share/wxe/d3d12.dll", "Windows/System32/d3d12.dll"),
+            ("/System/share/wxe/d3d12core.dll", "Windows/System32/d3d12core.dll"),
+        ],
+    },
     Provider {
         name: "OpenGL",
         id: "/System/share/wxe/opengl.id",
