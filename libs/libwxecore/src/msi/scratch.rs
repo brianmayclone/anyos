@@ -105,6 +105,60 @@ impl Trash {
     }
 }
 
+/// A cached package that is only looked at. It stays where it is and is locked
+/// while it is open, so a removal cannot take it away in between.
+pub(crate) struct View {
+    fd: u32,
+    size: usize,
+    position: Cell<usize>,
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        fs::close(self.fd);
+    }
+}
+
+impl View {
+    pub(crate) fn open(path: &str) -> Option<Self> {
+        let size = check(path, 0)?;
+        let fd = fs::open(path, fs::O_EXLOCK | CLOEXEC);
+        if fd == BAD_FD {
+            return None;
+        }
+        let view = Self { fd, size, position: Cell::new(0) };
+        (check(path, 0)? == size).then_some(view)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.size
+    }
+
+    pub(crate) fn read_at(&self, at: usize, buf: &mut [u8]) -> bool {
+        read_part(self.fd, self.size, &self.position, at, buf)
+    }
+}
+
+/// Reads all of `buf` from a file of `len` bytes that stands at `position`.
+fn read_part(fd: u32, len: usize, position: &Cell<usize>, at: usize, mut buf: &mut [u8]) -> bool {
+    if at > len
+        || buf.len() > len - at
+        || (at != position.get() && fs::lseek64(fd, at as i64, 0) != Some(at as u64))
+    {
+        return false;
+    }
+    position.set(at);
+    while !buf.is_empty() {
+        let n = fs::read(fd, buf) as usize;
+        if n == 0 || n > buf.len() {
+            return false;
+        }
+        position.set(position.get() + n);
+        buf = &mut buf[n..];
+    }
+    true
+}
+
 impl Scratch {
     pub(crate) fn new(drive: &str) -> Option<Self> {
         let windows = format!("{drive}/Windows");
@@ -175,27 +229,10 @@ impl Scratch {
         Some(())
     }
 
-    pub(crate) fn read_at(&self, at: usize, mut buf: &mut [u8]) -> bool {
-        let Some(len) = self.size.get() else {
-            return false;
-        };
-        let fd = self.fd.get();
-        if at > len
-            || buf.len() > len - at
-            || (at != self.position.get() && fs::lseek64(fd, at as i64, 0) != Some(at as u64))
-        {
-            return false;
-        }
-        self.position.set(at);
-        while !buf.is_empty() {
-            let n = fs::read(fd, buf) as usize;
-            if n == 0 || n > buf.len() {
-                return false;
-            }
-            self.position.set(self.position.get() + n);
-            buf = &mut buf[n..];
-        }
-        true
+    pub(crate) fn read_at(&self, at: usize, buf: &mut [u8]) -> bool {
+        self.size
+            .get()
+            .is_some_and(|len| read_part(self.fd.get(), len, &self.position, at, buf))
     }
 
     pub(crate) fn len(&self) -> Option<usize> {

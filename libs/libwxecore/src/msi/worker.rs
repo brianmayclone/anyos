@@ -1,6 +1,6 @@
 //! Single request, caller-owned pipes. The caller supplies MSI bytes or a product
 //! code, never a native path, executable, command line or installation directory.
-use super::scratch::{Scratch, PULL};
+use super::scratch::{Scratch, View, PULL};
 use super::staged::cache_name;
 use super::transaction::{check, read, Input, Mode, RECEIPT};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -969,8 +969,8 @@ fn each_product(
             }
             let path = format!("{dir}/{}", file.name);
             let db = if check(&path, 0).ok_or(FAILED)? > MAX_PACKAGE {
-                let source = Scratch::reopen(drive, &path).ok_or(FAILED)?;
-                super::compound::decode_metadata(source.len().ok_or(FAILED)?, |at, out| {
+                let source = View::open(&path).ok_or(FAILED)?;
+                super::compound::decode_metadata(source.len(), |at, out| {
                     source.read_at(at, out).then_some(())
                 })
             } else {
