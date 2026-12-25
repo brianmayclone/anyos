@@ -5,6 +5,8 @@
 //! Both support 4KB pages and 2MB large pages.
 
 use super::{alloc_page_zeroed, free_page, phys_to_virt};
+use crate::arch::x86::smp::MAX_CPUS;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const PAGE_SIZE_4K: u64 = 0x1000;
 const PAGE_SIZE_2M: u64 = 0x20_0000;
@@ -228,13 +230,38 @@ pub fn npt_translate(root: u64, gpa: u64) -> Option<u64> {
     }
 }
 
+// INVEPT works on the calling processor only, while others may still hold
+// translations of a VM. They catch up before their next entry.
+static CHANGES: AtomicU64 = AtomicU64::new(1);
+static SEEN: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
+
+/// Call after clearing entries or destroying a table, with the VM lock held
+/// and before the frames behind it are released. AMD flushes on every entry.
+pub(super) fn forget_translations() {
+    CHANGES.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Call before entering a guest on Intel, with the VM lock held.
+pub(super) unsafe fn flush_forgotten() {
+    let changes = CHANGES.load(Ordering::SeqCst);
+    let seen = &SEEN[crate::arch::x86::smp::current_cpu_id() as usize];
+    if seen.load(Ordering::Relaxed) != changes {
+        invept_all_context();
+        seen.store(changes, Ordering::Relaxed);
+    }
+}
+
+/// The processor lost its state, for example in a sleep.
+pub(super) fn restart_cpu(cpu: usize) {
+    SEEN[cpu].store(0, Ordering::Relaxed);
+}
+
 /// Perform an INVEPT (all-context, type 2) to flush EPT-derived TLB entries.
 ///
-/// Must be called after any EPT mapping change to avoid stale translations.
 /// Safe to call even if the CPU doesn't advertise INVEPT support — the
 /// secondary-controls bit for EPT implies it.
 #[inline]
-pub unsafe fn invept_all_context() {
+unsafe fn invept_all_context() {
     // INVEPT descriptor: 16 bytes, both fields zero for all-context flush.
     let descriptor: [u64; 2] = [0, 0];
     core::arch::asm!(
@@ -356,18 +383,6 @@ fn npt_map_large_page(root: u64, gpa: u64, hpa: u64, writable: bool) {
         // 2MB-aligned physical address.
         *entry = (hpa & 0x000F_FFFF_FFE0_0000) | flags;
     }
-}
-
-/// Register a short run of individually translated user frames. Both
-/// architectures use 512 entries per PT and 0x07 for non-leaf entries.
-/// Holding the per-VM lock is required across the complete operation.
-pub(super) fn map_user_pages(
-    root: u64,
-    gpa: u64,
-    frames: &[u64],
-    backend: super::VirtType,
-) -> bool {
-    map_run(root, gpa, frames, backend, false)
 }
 
 /// Pre-allocate all leaf tables and reject overlap before publishing the first

@@ -27,6 +27,15 @@ pub(crate) fn edit_maps(pd: PhysAddr, edit: impl FnOnce(&mut linux_maps::Maps)) 
     }
 }
 
+/// Like `edit_maps`, for a program whose own allocations have no entry in the
+/// Linux table. `reserved` tells whether the page belongs to one of them.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn with_area(pd: PhysAddr, addr: u64, f: impl FnOnce(&linux_maps::Maps, bool)) {
+    if let Some(proc) = VMA_REGISTRY.lock().iter().find(|p| p.pd == pd) {
+        f(&proc.maps, proc.vmas.contains(addr));
+    }
+}
+
 /// Best-effort crash annotation. Never wait for a lock, allocate, follow
 /// user pointers, or log a full file path from a fault handler.
 #[cfg(target_arch = "x86_64")]

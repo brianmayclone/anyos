@@ -536,9 +536,11 @@ pub(super) fn release_process(pd: u64) {
 }
 
 fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
+    // Giving back gigabytes takes time. Do it after the lock, at the end.
+    let mut pins = [const { None }; MAX_VMS];
     let mut vms = VMS.lock();
     let mut released = false;
-    for slot in vms.iter_mut() {
+    for (slot, pins) in vms.iter_mut().zip(&mut pins) {
         if let Some(vm) = slot {
             if vm.owner == owner && id.is_none_or(|id| id == vm.id) {
                 if id.is_some() && vm.vcpus.iter().flatten().any(|c| c.running) {
@@ -557,6 +559,7 @@ fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
                     }
                 }
                 super::ept::destroy_npt(vm.npt_root);
+                *pins = Some(core::mem::take(&mut vm.pinned));
                 *slot = None;
                 released = true;
             }
@@ -586,30 +589,6 @@ pub fn register_memory_region(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u
         size,
         host_phys: hpa,
     });
-    true
-}
-
-pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool {
-    let mut vms = VMS.lock();
-    let vm = match find_vm_mut(&mut vms, vm_id) {
-        Some(vm) => vm,
-        None => return false,
-    };
-
-    let slot_idx = slot as usize;
-    if slot_idx >= vm.memory_regions.len() {
-        return false;
-    }
-
-    vm.memory_regions[slot_idx] = Some(MemoryRegion {
-        slot,
-        guest_phys: gpa,
-        size,
-        host_phys: hpa,
-    });
-
-    super::ept::npt_map_range(vm.npt_root, gpa, hpa, size, true, true);
-
     true
 }
 
@@ -652,19 +631,6 @@ pub(crate) fn remove_guest_memory(vm_id: u32, slot: u32) -> bool {
 
 pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
     with_stopped(vm_id, |vm| vm.pinned.map(vm.npt_root, region)).unwrap_or(false)
-}
-
-/// Map one bounded slice of the current PT while holding the VM lock.
-pub(super) fn map_user_pages(vm_id: u32, gpa: u64, frames: &[u64]) -> bool {
-    let mut vms = VMS.lock();
-    let Some(vm) = find_vm_mut(&mut vms, vm_id) else {
-        return false;
-    };
-    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) {
-        return false;
-    }
-    let mapped = super::ept::map_user_pages(vm.npt_root, gpa, frames, super::VirtType::Svm);
-    mapped
 }
 
 pub fn set_cpuid(vm_id: u32, entries: &[CpuidEntry]) -> bool {

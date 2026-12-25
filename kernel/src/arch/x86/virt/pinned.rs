@@ -97,6 +97,7 @@ impl Slots {
         if !super::ept::remove_guest_pages(root, region.start, &region.frames) {
             return None;
         }
+        super::ept::forget_translations();
         Some(self.ram.swap_remove(i))
     }
 

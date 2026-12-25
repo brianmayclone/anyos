@@ -363,6 +363,7 @@ pub(super) fn per_cpu_restart() {
                 wrmsr(IA32_FEATURE_CONTROL, control | 1 | 1 << 2);
             }
             VMXON_ACTIVE[cpu] = control & 5 != 1 && vmxon(VMXON_REGIONS[cpu]);
+            super::ept::restart_cpu(cpu);
         }
     }
 }
@@ -421,9 +422,11 @@ pub(super) fn release_process(pd: u64) {
 }
 
 fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
+    // Giving back gigabytes takes time. Do it after the lock, at the end.
+    let mut pins = [const { None }; MAX_VMS];
     let mut vms = VMS.lock();
     let mut released = false;
-    for slot in vms.iter_mut() {
+    for (slot, pins) in vms.iter_mut().zip(&mut pins) {
         if let Some(vm) = slot {
             if vm.owner == owner && id.is_none_or(|id| id == vm.id) {
                 if id.is_some() && vm.vcpus.iter().flatten().any(|c| c.running) {
@@ -443,6 +446,8 @@ fn destroy_owned(owner: u64, id: Option<u32>) -> bool {
                 }
                 // Free EPT
                 super::ept::destroy_ept(vm.ept_root);
+                super::ept::forget_translations();
+                *pins = Some(core::mem::take(&mut vm.pinned));
                 *slot = None;
                 released = true;
             }
@@ -475,63 +480,11 @@ pub fn register_memory_region(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u
     true
 }
 
-/// Set a memory region mapping guest physical addresses to host physical addresses.
-pub fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, hpa: u64) -> bool {
-    let mut vms = VMS.lock();
-    let vm = match find_vm_mut(&mut vms, vm_id) {
-        Some(vm) => vm,
-        None => return false,
-    };
-
-    let region = MemoryRegion {
-        slot,
-        guest_phys: gpa,
-        size,
-        host_phys: hpa,
-    };
-
-    // Store region
-    let slot_idx = slot as usize;
-    if slot_idx >= vm.memory_regions.len() {
-        return false;
-    }
-    vm.memory_regions[slot_idx] = Some(region);
-
-    // Map in EPT
-    super::ept::ept_map_range(vm.ept_root, gpa, hpa, size, true, true);
-
-    // Flush stale EPT-derived TLB entries.  Must be done after any EPT
-    // mapping change so all CPUs see the new translation.
-    unsafe {
-        super::ept::invept_all_context();
-    }
-
-    true
-}
-
 pub(super) fn map_shared_region(vm_id: u32, region: super::pinned::Region) -> bool {
     let mut vms = VMS.lock();
     let Some(vm) = find_vm_mut(&mut vms, vm_id) else { return false };
     if vm.vcpus.iter().flatten().any(|cpu| cpu.running) { return false; }
     vm.pinned.map(vm.ept_root, region)
-}
-
-/// Map one bounded slice of the current PT while holding the VM lock.
-pub(super) fn map_user_pages(vm_id: u32, gpa: u64, frames: &[u64]) -> bool {
-    let mut vms = VMS.lock();
-    let Some(vm) = find_vm_mut(&mut vms, vm_id) else {
-        return false;
-    };
-    if vm.vcpus.iter().flatten().any(|cpu| cpu.running) {
-        return false;
-    }
-    let mapped = super::ept::map_user_pages(vm.ept_root, gpa, frames, super::VirtType::Vmx);
-    if mapped {
-        unsafe {
-            super::ept::invept_all_context();
-        }
-    }
-    mapped
 }
 
 /// Set CPUID table for a VM.
@@ -983,11 +936,28 @@ extern "C" {
     fn vmx_vmexit_stub();
 }
 
+struct InterruptsOff(u64);
+
+impl InterruptsOff {
+    fn new() -> Self {
+        Self(crate::arch::hal::save_and_disable_interrupts())
+    }
+}
+
+impl Drop for InterruptsOff {
+    fn drop(&mut self) {
+        crate::arch::hal::restore_interrupt_state(self.0);
+    }
+}
+
 /// Run a vCPU. Returns exit info to the caller.
 pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
     // We need to grab the VM data, extract what we need, drop the lock,
     // then do the actual VM-entry (which is blocking).
 
+    // The current VMCS and the flush below belong to this processor. Stay on
+    // it until the entry. A pending interrupt ends the guest anyway.
+    let _interrupts = InterruptsOff::new();
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm_id)?;
     let idx = vcpu_index(vcpu_id)?;
@@ -1001,6 +971,9 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
     unsafe {
         // Make this VMCS current
         vmptrld(vcpu.vmcs_phys);
+        // Under the lock: nobody changes or destroys tables meanwhile, and
+        // later changes wait until this vCPU has left the guest.
+        super::ept::flush_forgotten();
 
         // HOST_RSP is set inside vmx_vcpu_run assembly, after all pushes,
         // via VMWRITE with the exact RSP value at that point.

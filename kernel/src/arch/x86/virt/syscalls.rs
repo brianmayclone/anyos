@@ -107,8 +107,7 @@ pub fn sys_vm_destroy(vm_id: u32) -> u32 {
 /// arg1=vm_id, arg2=slot, arg3=ptr to {gpa: u64, size: u64, uva: u64} struct.
 ///
 /// The `host_phys` field in the descriptor is actually a user virtual address.
-/// We translate it page-by-page to real physical addresses using the current
-/// process's page tables before programming the NPT/EPT entries.
+/// Every page behind it is pinned before it enters the NPT/EPT.
 pub fn sys_vm_set_memory(vm_id: u32, slot: u32, desc_ptr: u64) -> u32 {
     if !user_object::<MemRegionDesc>(desc_ptr) {
         return u32::MAX;
@@ -116,6 +115,9 @@ pub fn sys_vm_set_memory(vm_id: u32, slot: u32, desc_ptr: u64) -> u32 {
     let d = unsafe { (desc_ptr as *const MemRegionDesc).read() };
     set_memory(vm_id, slot, d.guest_phys, d.size, d.host_phys)
 }
+
+/// Slots whose changes are recorded, see `memory_regions` of the backends.
+const NATIVE_SLOTS: u32 = 32;
 
 pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -> u32 {
     let backend = backend_name();
@@ -159,67 +161,36 @@ pub(super) fn set_memory(vm_id: u32, slot: u32, gpa: u64, size: u64, uva: u64) -
         return u32::MAX;
     }
 
-    let registered = match super::virt_type() {
-        super::VirtType::Vmx => super::vmx::register_memory_region(vm_id, slot, gpa, size, 0),
-        super::VirtType::Svm => super::svm::register_memory_region(vm_id, slot, gpa, size, 0),
-        super::VirtType::None => false,
+    // The VM holds the frames. The program may unmap its addresses at any time
+    // without the guest reaching memory that belongs to somebody else.
+    let failed = if slot >= NATIVE_SLOTS {
+        "slot"
+    } else if !super::register_guest_memory(vm_id, slot, gpa, size, uva) {
+        "pin"
+    } else if !match super::virt_type() {
+        VirtType::Vmx => super::vmx::register_memory_region(vm_id, slot, gpa, size, 0),
+        VirtType::Svm => super::svm::register_memory_region(vm_id, slot, gpa, size, 0),
+        VirtType::None => false,
+    } {
+        "register"
+    } else {
+        ""
     };
-    if !registered {
-        crate::serial_verbose_println!(
-            "[avm] set_memory failed backend={} vm={} slot={} reason=register gpa={:#x} size={:#x}",
-            backend,
-            vm_id,
-            slot,
-            gpa,
-            size
-        );
-        return u32::MAX;
-    }
-
-    // mmap_large() can scatter host pages. Translate each one but walk
-    // the nested page table and acquire the VM lock only once per batch.
-    // The fixed 512-byte scratch array bounds stack use and IRQ latency.
-    let pages = size / PAGE_SIZE;
-    let mut frames = [0u64; 64];
-    let mut i = 0;
-    while i < pages {
-        let page_gpa = gpa + i * PAGE_SIZE;
-        let remaining_in_pt = 512 - ((page_gpa >> 12) & 511);
-        let count = (pages - i).min(frames.len() as u64).min(remaining_in_pt) as usize;
-        let batch = &mut frames[..count];
-        for (offset, frame) in batch.iter_mut().enumerate() {
-            let page_uva = uva + (i + offset as u64) * PAGE_SIZE;
-            let Some(physical) = crate::memory::virtual_mem::virt_to_phys(
-                crate::memory::address::VirtAddr::new(page_uva),
-            ) else {
-                crate::serial_verbose_println!("[avm] set_memory failed backend={} vm={} slot={} reason=uva-unmapped uva={:#x}",backend,vm_id,slot,page_uva);
-                return u32::MAX;
-            };
-            *frame = physical & !0xfff;
-        }
-        let mapped = match super::virt_type() {
-            VirtType::Svm => super::svm::map_user_pages(vm_id, page_gpa, batch),
-            VirtType::Vmx => super::vmx::map_user_pages(vm_id, page_gpa, batch),
-            VirtType::None => false,
-        };
-        if !mapped {
-            crate::serial_verbose_println!("[avm] set_memory failed backend={} vm={} slot={} reason=map-pages gpa={:#x} pages={}",backend,vm_id,slot,page_gpa,count);
-            return u32::MAX;
-        }
-        i += count as u64;
-    }
-
     crate::serial_verbose_println!(
-        "[avm] set_memory backend={} vm={} slot={} gpa={:#x} size={:#x} uva={:#x} pages={}",
+        "[avm] set_memory backend={} vm={} slot={} gpa={:#x} size={:#x} uva={:#x} result={}",
         backend,
         vm_id,
         slot,
         gpa,
         size,
         uva,
-        pages
+        if failed.is_empty() { "ok" } else { failed }
     );
-    0
+    if failed.is_empty() {
+        0
+    } else {
+        u32::MAX
+    }
 }
 
 /// Create a vCPU within a VM.

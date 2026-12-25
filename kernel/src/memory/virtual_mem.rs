@@ -1863,14 +1863,21 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         return None;
     }
     let mut result = None;
-    super::vma::edit_maps(pd, |maps| {
+    super::vma::with_area(pd, addr, |maps, reserved| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
-        let Some(m) = maps.regions.get(i) else { return };
-        // The heap has a name as well, yet its pages belong to the program alone.
-        let file = m.name.as_deref().is_some_and(|name| name != "[heap]");
-        if addr < m.start || m.prot & 2 == 0 || !m.shared && file {
-            return;
-        }
+        let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
+            Some(m) => {
+                // The heap has a name as well, yet its pages belong to the program alone.
+                let file = m.name.as_deref().is_some_and(|name| name != "[heap]");
+                if m.prot & 2 == 0 || !m.shared && file {
+                    return;
+                }
+                m.shared
+            }
+            // Native programs: the entry itself tells what kind of page it is.
+            None if reserved && maps.regions.is_empty() => false,
+            None => return,
+        };
         let saved = lock_page_table_mutation();
         blocks::split(virt);
         let required = PAGE_PRESENT | PAGE_USER | PAGE_WRITABLE;
@@ -1879,7 +1886,7 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         // read-only until its first write. Resolve that write under the same
         // VMA and PTE locks as the pin, before granting guest write access.
         // Old references are retired by the normal deferred CoW shootdown.
-        if !m.shared && leaf.is_some()
+        if !shared && leaf.is_some()
             && pte & (PTE_COW | PTE_COW_READONLY | PTE_BORROWED | PTE_FILE_COW | PTE_SHARED)
                 == PTE_COW
             && handle_cow_fault_locked(virt, true).is_some()
@@ -1889,10 +1896,10 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         let frame = PhysAddr::new(pte & ADDR_MASK);
         let forbidden = PTE_BORROWED | PTE_COW | PTE_SHARED_READONLY | PTE_FILE_COW;
         if let Some(slot) = leaf {
-            if pte & (required | forbidden) == required && m.shared == (pte & PTE_SHARED != 0)
+            if pte & (required | forbidden) == required && shared == (pte & PTE_SHARED != 0)
                 && retain_shared_frame(frame)
             {
-                if !m.shared {
+                if !shared {
                     // Software-only marker. Do not lose hardware A/D updates.
                     unsafe { (*slot.cast::<core::sync::atomic::AtomicU64>())
                         .fetch_or(PTE_GUEST_RAM, Ordering::Relaxed); }
