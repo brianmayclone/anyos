@@ -380,3 +380,22 @@ fn node_accessors_and_token_lists_live_on_the_prototypes() {
         return got==='P,1,p,b,1'?'ok':got;
     "#);
 }
+
+#[test]
+fn borrowed_document_getters_use_the_receiving_document() {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<body><p></p></body>");
+    page.execute_js(&[String::from(r#"
+        const of = name => Object.getOwnPropertyDescriptor(Document.prototype, name);
+        const root = document.documentElement, doc = document.implementation.createHTMLDocument('T');
+        const xml = document.implementation.createDocument(null, 'a', null);
+        console.log(of('documentElement').get.call(doc) === doc.documentElement, of('body').get.call(doc) === doc.body,
+            of('firstElementChild').get.call(xml) === xml.documentElement, of('title').get.call(doc),
+            of('documentElement').get.call(document) === root, of('body').get.call(document) === document.body,
+            of('children').get.call(document).length, of('childNodes').get.call(document).length);
+        of('title').set.call(doc, 'U');
+        Node.prototype.removeChild.call(xml, of('documentElement').get.call(xml));
+        console.log(doc.title, document.title, xml.documentElement, root.isConnected);
+    "#)]);
+    assert_eq!(page.js_console().join("|"), "true true true T true true 1 1|U  null true");
+}

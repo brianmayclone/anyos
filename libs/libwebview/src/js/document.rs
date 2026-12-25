@@ -214,7 +214,14 @@ pub(super) fn expose_on_prototype(object: &JsValue, proto: &JsValue) {
             continue;
         }
         let member = if property.is_accessor() {
-            property.clone()
+            let accessors = property.accessors.as_ref();
+            let of = |access: Option<JsValue>, native: fn(&mut Vm, &[JsValue]) -> JsValue| {
+                access.map(|access| Vm::make_bound_native_callback(name, native, alloc::vec![JsValue::String(name.clone()), access]))
+            };
+            Property::accessor(
+                of(accessors.and_then(|a| a.getter.clone()), document_value),
+                of(accessors.and_then(|a| a.setter.clone()), set_document_value),
+            )
         } else if matches!(property.value, JsValue::Function(_)) {
             Property::data(property.value.clone())
         } else {
@@ -223,6 +230,31 @@ pub(super) fn expose_on_prototype(object: &JsValue, proto: &JsValue) {
         target.borrow_mut().properties.insert(String::from(&**name), member);
     }
     target.borrow_mut().invalidate_shape();
+}
+
+/// The accessors of the page only know the page. Documents without a window,
+/// such as those of createHTMLDocument, bring their own.
+fn document_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let (Some(JsValue::String(name)), Some(getter)) = (args.first(), args.get(1)) else { return JsValue::Undefined };
+    let document = vm.current_this.clone();
+    if element::parsed::receiver(vm) {
+        let own = matches!(&document, JsValue::Object(own) if own.borrow().has_own(name));
+        return if own { vm.get_property_invoking_getter(&document, name) } else { JsValue::Undefined };
+    }
+    vm.current_property_name = String::from(name.as_str()).into();
+    vm.call_value(getter, &[], document)
+}
+
+fn set_document_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let [JsValue::String(name), setter, value, ..] = args else { return JsValue::Undefined };
+    let document = vm.current_this.clone();
+    if element::parsed::receiver(vm) {
+        vm.set_property_or_throw(&document, name, value.clone());
+    } else {
+        vm.current_property_name = String::from(name.as_str()).into();
+        vm.call_value(setter, &[value.clone()], document);
+    }
+    JsValue::Undefined
 }
 
 fn own_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
