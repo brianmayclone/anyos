@@ -1785,6 +1785,42 @@ impl GpuDriver for VirtioGpu {
         self.transfer_color(sid, width, height, ColorDma::Upload(data))
     }
 
+    fn surface_shape(&mut self, sid: u32) -> Option<libgpu_abi::texture::Shape> {
+        self.contexts.find(Self::current_owner())?.resources.iter()
+            .find(|r| r.id == sid)?.shape
+    }
+
+    fn write_surface(&mut self, write: &libgpu_abi::SurfaceWrite, data: &[u8]) -> bool {
+        // Look the surface up again: another thread may have released it.
+        if data.len() > self.staging_pages * 4096
+            || self.surface_shape(write.resource).and_then(|s| write.bytes(&s)) != Some(data.len())
+        {
+            return false;
+        }
+        let Some(ctx) = self.contexts.find(Self::current_owner()).map(|c| c.id) else {
+            return false;
+        };
+        unsafe {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), self.cmd_3d_buf_ptr(), data.len());
+        }
+        if !self.cmd_attach_backing(write.resource, self.cmd_3d_buf, data.len().div_ceil(4096)) {
+            return false;
+        }
+        let ok = self.cmd_transfer_to_host_3d(
+            write.resource, write.x, write.y, write.z, write.w, write.h, 1, 0, write.level,
+            write.stride, 0, ctx,
+        );
+        self.cmd_detach_backing(write.resource);
+        if ok {
+            self.transferred = self.transferred.wrapping_add(data.len() as u64);
+        }
+        ok
+    }
+
+    fn surface_piece_bytes(&self) -> usize {
+        (self.staging_pages * 4096).min(super::surface::PIECE_BYTES)
+    }
+
     fn dma_surface_download(&mut self, sid: u32, buf: &mut [u8], width: u32, height: u32) -> bool {
         self.transfer_color(sid, width, height, ColorDma::Download(buf))
     }
@@ -1836,6 +1872,12 @@ impl GpuDriver for VirtioGpu {
         self.contexts.find(owner)?.resources.push(super::contexts::Resource {
             id: resource_id, width, height,
             texel: libgpu_abi::virgl_texel_bytes(target, format).unwrap_or(4) as usize,
+            // Samples have no byte layout a program could write.
+            shape: libgpu_abi::texture::block(target, format).filter(|_| nr_samples <= 1).map(|block| {
+                libgpu_abi::texture::Shape {
+                    width, height, depth, layers: array_size, last_level, block, volume: target == 3,
+                }
+            }),
         });
         Some(resource_id)
     }

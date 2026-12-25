@@ -728,7 +728,7 @@ pub extern "C" fn glBindTexture(target: GLenum, texture: GLuint) {
 /// Upload texture image data.
 #[no_mangle]
 pub extern "C" fn glTexImage2D(
-    target: GLenum, _level: GLint, internal_format: GLint,
+    target: GLenum, level: GLint, internal_format: GLint,
     width: GLsizei, height: GLsizei, _border: GLint,
     format: GLenum, typ: GLenum, data: *const GLvoid,
 ) {
@@ -762,8 +762,18 @@ pub extern "C" fn glTexImage2D(
         Some(unsafe { core::slice::from_raw_parts(data as *const u8, len) })
     };
 
+    if !(0..texture::MAX_MIP_LEVELS as GLint).contains(&level) {
+        c.set_error(GL_INVALID_VALUE);
+        return;
+    }
     if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
         release(tex_id);
+    }
+    if level > 0 {
+        if let Some(t) = c.textures.get_mut(tex_id) {
+            t.define_level(level as usize, width as u32, height as u32, format, data_slice);
+        }
+        return;
     }
     c.textures.tex_image_2d(tex_id, width as u32, height as u32, format, data_slice);
     if let Some(t) = c.textures.get_mut(tex_id) { t.half_float = half_float; }
@@ -804,6 +814,12 @@ pub extern "C" fn glTexSubImage2D(
     if tex.rendered {
         let rect = [xoffset, yoffset, width, height].map(|v| v as u32);
         if drv.is_some_and(|d| targets::replace(d, id, tex, rect)) { return; }
+    } else if drv.is_some_and(|d| {
+        // A texture on the device only gets the new part.
+        let rect = [xoffset, yoffset, width, height].map(|v| v as u32);
+        targets::write_level(d, id, tex, level as usize, rect)
+    }) {
+        return;
     }
     if let Some(release) = drv.and_then(|d| d.drv_release_texture) {
         release(id);
@@ -855,8 +871,15 @@ pub extern "C" fn glGenerateMipmap(target: GLenum) {
     let tex_id = c.bound_textures[unit];
     if tex_id != 0 {
         c.textures.generate_mipmaps(tex_id);
-        // The next draw uploads the texture again, with its levels.
-        if c.textures.get(tex_id).is_some_and(|t| !t.rendered) {
+        // Refresh the smaller levels on the device. If it has none yet, the
+        // next draw uploads the texture again, with its levels.
+        let texture = c.textures.get(tex_id).filter(|t| !t.rendered);
+        let written = texture.zip(drv_loader::drv()).is_some_and(|(t, d)| {
+            t.mip_count > 1 && t.mip_count <= t.max_level + 1 && (1..t.mip_count).all(|level| {
+                t.level(level).is_some_and(|(_, w, h)| targets::write_level(d, tex_id, t, level, [0, 0, w, h]))
+            })
+        });
+        if texture.is_some() && !written {
             if let Some(release) = drv_loader::drv().and_then(|d| d.drv_release_texture) {
                 release(tex_id);
             }

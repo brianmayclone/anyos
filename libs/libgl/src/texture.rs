@@ -49,16 +49,19 @@ impl GlTexture {
             GL_LUMINANCE | GL_ALPHA => 1,
             _ => { return Err(GL_INVALID_ENUM); }
         };
-        if level != 0 || xoffset < 0 || yoffset < 0 || width < 0 || height < 0 {
+        if !(0..MAX_MIP_LEVELS as GLint).contains(&level) || xoffset < 0 || yoffset < 0 || width < 0 || height < 0 {
             return Err(GL_INVALID_VALUE);
         }
-        if self.mip_count == 0 || format != self.internal_format {
+        if format != self.internal_format {
             return Err(GL_INVALID_OPERATION);
         }
+        let Some((level_w, level_h)) = self.level_dims(level as usize) else {
+            return Err(GL_INVALID_OPERATION);
+        };
         let (x, y) = (xoffset as usize, yoffset as usize);
         let (w, h) = (width as usize, height as usize);
-        let pitch = self.width as usize;
-        if x + w > pitch || y + h > self.height as usize {
+        let pitch = level_w as usize;
+        if x + w > pitch || y + h > level_h as usize {
             return Err(GL_INVALID_VALUE);
         }
         if w == 0 || h == 0 { return Ok(false); }
@@ -72,25 +75,63 @@ impl GlTexture {
         if len.is_none_or(|n| n > isize::MAX as usize) {
             return Err(GL_INVALID_VALUE);
         }
+        let texels = match level {
+            0 => &mut self.data,
+            n => &mut self.mip_data[n as usize - 1],
+        };
         for row in 0..h {
             let start = (y + row) * pitch + x;
-            let dst = &mut self.data[start..start + w];
+            let dst = &mut texels[start..start + w];
             let src = unsafe {
                 core::slice::from_raw_parts((data as *const u8).add(row * stride), row_bytes)
             };
             for (pixel, bytes) in dst.iter_mut().zip(src.chunks_exact(bpp)) {
-                let v = bytes[0];
-                *pixel = u32::from_be_bytes(match format {
-                    GL_RGBA => [bytes[3], v, bytes[1], bytes[2]],
-                    GL_RGB => [255, v, bytes[1], bytes[2]],
-                    GL_LUMINANCE_ALPHA => [bytes[1], v, v, v],
-                    GL_LUMINANCE => [255, v, v, v],
-                    _ => [v, 0, 0, 0],
-                });
+                *pixel = pack(format, bytes);
             }
         }
-        self.mip_count = 1;
+        // The other levels stay as they are until the program replaces them
+        // or asks for new ones.
         Ok(true)
+    }
+
+    /// Define one of the smaller levels. It takes part in sampling as soon as
+    /// all levels before it have their proper size.
+    pub fn define_level(&mut self, level: usize, width: u32, height: u32, format: GLenum, data: Option<&[u8]>) {
+        let bpp = match format {
+            GL_RGBA => 4,
+            GL_RGB => 3,
+            GL_LUMINANCE_ALPHA => 2,
+            _ => 1,
+        };
+        let count = width as usize * height as usize;
+        let mut texels = vec![0u32; count];
+        for (pixel, bytes) in texels.iter_mut().zip(data.unwrap_or(&[]).chunks_exact(bpp)) {
+            *pixel = pack(format, bytes);
+        }
+        self.mip_data[level - 1] = texels;
+        self.mip_widths[level - 1] = width;
+        self.mip_heights[level - 1] = height;
+        self.count_levels();
+    }
+
+    fn count_levels(&mut self) {
+        self.mip_count = (self.width > 0 && self.height > 0) as usize;
+        while self.mip_count > 0 && self.mip_count < MAX_MIP_LEVELS {
+            let i = self.mip_count;
+            let last = (self.width >> (i - 1)).max(self.height >> (i - 1)) <= 1;
+            let size = ((self.width >> i).max(1), (self.height >> i).max(1));
+            if last || (self.mip_widths[i - 1], self.mip_heights[i - 1]) != size {
+                break;
+            }
+            self.mip_count += 1;
+        }
+    }
+
+    /// All texels of a level.
+    pub fn level(&self, level: usize) -> Option<(&[u32], u32, u32)> {
+        let (w, h) = self.level_dims(level)?;
+        let texels = if level == 0 { &self.data } else { &self.mip_data[level - 1] };
+        (texels.len() == w as usize * h as usize).then_some((texels, w, h))
     }
 
     fn new() -> Self {
@@ -284,58 +325,55 @@ impl GlTexture {
             return;
         }
 
-        let mut src_w = self.width;
-        let mut src_h = self.height;
-        let mut src_rgba = self.data.clone();
-        let mut src_depth = self.depth.clone();
-
         for level in 1..MAX_MIP_LEVELS {
+            let (src_w, src_h) = ((self.width >> (level - 1)).max(1), (self.height >> (level - 1)).max(1));
             if src_w == 1 && src_h == 1 {
                 break;
             }
-            let dst_w = (src_w / 2).max(1);
-            let dst_h = (src_h / 2).max(1);
-            let mut dst_rgba = vec![0u32; (dst_w * dst_h) as usize];
-            let mut dst_depth = vec![1.0f32; (dst_w * dst_h) as usize];
-
-            for y in 0..dst_h {
-                for x in 0..dst_w {
-                    let sx0 = (x * 2).min(src_w - 1);
-                    let sy0 = (y * 2).min(src_h - 1);
-                    let sx1 = (sx0 + 1).min(src_w - 1);
-                    let sy1 = (sy0 + 1).min(src_h - 1);
-                    let samples = [
-                        src_rgba[(sy0 * src_w + sx0) as usize],
-                        src_rgba[(sy0 * src_w + sx1) as usize],
-                        src_rgba[(sy1 * src_w + sx0) as usize],
-                        src_rgba[(sy1 * src_w + sx1) as usize],
-                    ];
-                    dst_rgba[(y * dst_w + x) as usize] = average_rgba(samples);
-
-                    let depths = [
-                        src_depth[(sy0 * src_w + sx0) as usize],
-                        src_depth[(sy0 * src_w + sx1) as usize],
-                        src_depth[(sy1 * src_w + sx0) as usize],
-                        src_depth[(sy1 * src_w + sx1) as usize],
-                    ];
-                    dst_depth[(y * dst_w + x) as usize] =
-                        0.25 * (depths[0] + depths[1] + depths[2] + depths[3]);
-                }
-            }
-
-            let idx = level - 1;
-            self.mip_widths[idx] = dst_w;
-            self.mip_heights[idx] = dst_h;
-            self.mip_data[idx] = dst_rgba.clone();
-            self.mip_depth[idx] = dst_depth.clone();
+            let (w, h) = ((src_w / 2).max(1), (src_h / 2).max(1));
+            let (rgba, depth) = if level == 1 {
+                (&self.data, &self.depth)
+            } else {
+                (&self.mip_data[level - 2], &self.mip_depth[level - 2])
+            };
+            let rgba = halve(rgba, src_w, src_h, average_rgba);
+            let depth = if depth.is_empty() { Vec::new() } else {
+                halve(depth, src_w, src_h, |d: [f32; 4]| 0.25 * (d[0] + d[1] + d[2] + d[3]))
+            };
+            self.mip_widths[level - 1] = w;
+            self.mip_heights[level - 1] = h;
+            self.mip_data[level - 1] = rgba;
+            self.mip_depth[level - 1] = depth;
             self.mip_count = level + 1;
-
-            src_w = dst_w;
-            src_h = dst_h;
-            src_rgba = dst_rgba;
-            src_depth = dst_depth;
         }
     }
+}
+
+/// Half the size in both directions. The last row or column counts twice.
+fn halve<T: Copy>(src: &[T], src_w: u32, src_h: u32, mean: impl Fn([T; 4]) -> T) -> Vec<T> {
+    let (pitch, w, h) = (src_w as usize, (src_w / 2).max(1) as usize, (src_h / 2).max(1) as usize);
+    let step = (src_w > 1) as usize;
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let top = &src[y * 2 * pitch..][..pitch];
+        let bottom = if src_h > 1 { &src[(y * 2 + 1) * pitch..][..pitch] } else { top };
+        out.extend((0..w).map(|x| {
+            mean([top[x * 2], top[x * 2 + step], bottom[x * 2], bottom[x * 2 + step]])
+        }));
+    }
+    out
+}
+
+/// Bytes in GL order as one ARGB word.
+fn pack(format: GLenum, bytes: &[u8]) -> u32 {
+    let v = bytes[0];
+    u32::from_be_bytes(match format {
+        GL_RGBA => [bytes[3], v, bytes[1], bytes[2]],
+        GL_RGB => [255, v, bytes[1], bytes[2]],
+        GL_LUMINANCE_ALPHA => [bytes[1], v, v, v],
+        GL_LUMINANCE => [255, v, v, v],
+        _ => [v, 0, 0, 0],
+    })
 }
 
 /// Storage for all texture objects.
@@ -404,7 +442,9 @@ impl TextureStore {
             tex.mip_count = if width > 0 && height > 0 { 1 } else { 0 };
             let npixels = (width * height) as usize;
             tex.data = vec![0u32; npixels];
-            tex.depth = vec![1.0f32; npixels];
+            // Only depth textures need a second value per texel.
+            let has_depth = matches!(format, GL_DEPTH_COMPONENT | 0x81A5 | 0x81A6 | 0x81A7);
+            tex.depth = if has_depth { vec![1.0f32; npixels] } else { Vec::new() };
             for level in 0..(MAX_MIP_LEVELS - 1) {
                 tex.mip_data[level].clear();
                 tex.mip_depth[level].clear();
@@ -414,33 +454,15 @@ impl TextureStore {
 
             if let Some(src) = data {
                 match format {
-                    GL_RGBA => {
-                        for i in 0..npixels.min(src.len() / 4) {
-                            let r = src[i * 4] as u32;
-                            let g = src[i * 4 + 1] as u32;
-                            let b = src[i * 4 + 2] as u32;
-                            let a = src[i * 4 + 3] as u32;
-                            tex.data[i] = (a << 24) | (r << 16) | (g << 8) | b;
-                        }
-                    }
-                    GL_RGB => {
-                        for i in 0..npixels.min(src.len() / 3) {
-                            let r = src[i * 3] as u32;
-                            let g = src[i * 3 + 1] as u32;
-                            let b = src[i * 3 + 2] as u32;
-                            tex.data[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                        }
-                    }
-                    GL_LUMINANCE => {
-                        for i in 0..npixels.min(src.len()) {
-                            let l = src[i] as u32;
-                            tex.data[i] = 0xFF000000 | (l << 16) | (l << 8) | l;
-                        }
-                    }
-                    GL_ALPHA => {
-                        for i in 0..npixels.min(src.len()) {
-                            let a = src[i] as u32;
-                            tex.data[i] = a << 24;
+                    GL_RGBA | GL_RGB | GL_LUMINANCE | GL_ALPHA | GL_LUMINANCE_ALPHA => {
+                        let bpp = match format {
+                            GL_RGBA => 4,
+                            GL_RGB => 3,
+                            GL_LUMINANCE_ALPHA => 2,
+                            _ => 1,
+                        };
+                        for (pixel, bytes) in tex.data.iter_mut().zip(src.chunks_exact(bpp)) {
+                            *pixel = pack(format, bytes);
                         }
                     }
                     // GL_DEPTH_COMPONENT: depth texture (GL_OES_depth_texture).

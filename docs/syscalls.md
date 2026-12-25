@@ -769,6 +769,7 @@ Hardware-accelerated 3D graphics via VMware SVGA3D or virgl. Requires `gpu_has_a
 | 514 | `gpu_3d_sync` | — | 0 or error | Synchronize GPU: wait for all submitted 3D commands to complete |
 | 515 | `gpu_3d_surface_dma` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA upload from system memory to GPU surface |
 | 516 | `gpu_3d_surface_dma_read` | sid, buf_ptr, buf_len, width, height | 0 or error | DMA transfer from GPU surface to system memory (readback) |
+| 524 | `gpu_3d_surface_write` | write_ptr, 32, data_ptr, data_len | 0 or error | Write a rectangle of one level or layer (`libgpu_abi::SurfaceWrite`). The kernel passes it on in pieces of at most 1 MB and releases the card in between. There is no limit per texture. Fails if the driver only knows whole surfaces |
 | 517 | `gpu_query_type` | buf_ptr, buf_len | name_length | Get GPU driver type name string (e.g. "svga3d", "virgl", "none"). Writes null-terminated string to buffer |
 | 518 | `gpu_3d_resource_create` | target, format, bind, width, height | resource_id or error | Create a VirGL resource attached to the caller’s context. Defaults are depth=1, array_size=1, last_level=0, nr_samples=0, flags=0 |
 | 519 | `gpu_3d_resource_destroy` | resource_id | 0 or error | Destroy a VirGL resource owned by this address space. The kernel retires remaining resources with the context before page-directory reuse |

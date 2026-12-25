@@ -46,7 +46,10 @@ pub extern "C" fn drv_target_create_v1(
     }
     if kind == RGBA8 && !pixels.is_null() {
         let bytes = unsafe { slice::from_raw_parts(pixels.cast(), width as usize * height as usize * 4) };
-        if libsyscall::gpu_3d_surface_dma(resource, bytes, width, height) != 0 {
+        let pixels = unsafe { slice::from_raw_parts(pixels, bytes.len() / 4) };
+        if !write_rect(resource, 0, pixels, &whole(width, height))
+            && libsyscall::gpu_3d_surface_dma(resource, bytes, width, height) != 0
+        {
             libsyscall::gpu_3d_resource_destroy(resource);
             return 0;
         }
@@ -120,6 +123,56 @@ pub(super) fn bind_main(s: &mut VirglState) {
     s.target = (0, 0);
 }
 
+fn whole(width: u32, height: u32) -> abi::Update2d {
+    abi::Update2d { width, height, x: 0, y: 0, w: width, h: height }
+}
+
+/// Write a rectangle of one level right away. `pixels` is the whole level.
+fn write_rect(resource: u32, level: u32, pixels: &[u32], r: &abi::Update2d) -> bool {
+    if !r.valid(pixels.len()) {
+        return false;
+    }
+    let rows = &pixels[(r.y * r.width + r.x) as usize..];
+    // SAFETY: the same memory as bytes.
+    let bytes = unsafe { slice::from_raw_parts(rows.as_ptr().cast(), rows.len() * 4) };
+    let write = libsyscall::SurfaceWrite {
+        resource, level, x: r.x, y: r.y, z: 0, w: r.w, h: r.h, stride: r.width * 4,
+    };
+    libsyscall::gpu_3d_surface_write(&write, bytes)
+}
+
+/// Replace a rectangle of one level of a texture that is already on the
+/// device. `pixels` is the whole level. 0 if the texture is not there or has
+/// another shape, then the caller uploads it again.
+///
+/// # Safety
+/// `pixels` holds `len` texels and `rect` is valid for reads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn drv_write_level_v1(
+    id: u32, level: u32, pixels: *const u32, len: u32, rect: *const abi::Update2d,
+) -> u32 {
+    if id == 0 || pixels.is_null() || rect.is_null() {
+        return 0;
+    }
+    let (r, pixels) = unsafe { (&*rect, slice::from_raw_parts(pixels, len as usize)) };
+    let s = state();
+    let Some(t) = s.tex_cache.iter().find(|t| t.id == id) else { return 0 };
+    if t.target || t.format != PIPE_FORMAT_B8G8R8A8_UNORM || level >= t.levels || !r.valid(pixels.len())
+        || (r.width, r.height) != ((t.width >> level).max(1), (t.height >> level).max(1))
+    {
+        return 0;
+    }
+    let resource = t.resource;
+    // A small piece travels with the draws. A large one overtakes the
+    // command buffer, so earlier draws have to be on their way first.
+    if r.w * r.h <= SMALL_TEXELS {
+        return commands::inline_rect(&mut s.cmd, resource, level, pixels, r) as u32;
+    }
+    (s.cmd.submit() == 0 && write_rect(resource, level, pixels, r)) as u32
+}
+
+const SMALL_TEXELS: u32 = 8 * 1024;
+
 /// Upload a texture with all its levels. `levels` points to `count` packed
 /// BGRA images, each half the size of the one before and at least one texel.
 #[unsafe(no_mangle)]
@@ -148,11 +201,13 @@ pub extern "C" fn drv_upload_mips_v1(
     for (level, &data) in levels.iter().enumerate() {
         let (w, h) = ((width >> level).max(1), (height >> level).max(1));
         let pixels = unsafe { slice::from_raw_parts(data, w as usize * h as usize) };
-        ok = ok && if level == 0 {
+        ok = ok && if write_rect(resource, level as u32, pixels, &whole(w, h)) {
+            true
+        } else if level == 0 {
             let bytes = unsafe { slice::from_raw_parts(data.cast(), pixels.len() * 4) };
             libsyscall::gpu_3d_surface_dma(resource, bytes, w, h) == 0
         } else {
-            // The DMA call only reaches the first level.
+            // The older DMA call only reaches the first level.
             commands::inline_level(&mut s.cmd, resource, level as u32, pixels, w)
         };
     }

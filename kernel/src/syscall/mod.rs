@@ -502,6 +502,7 @@ pub(crate) fn dispatch_inner(
             arg4 as u32,
             arg5 as u32,
         ),
+        SYS_GPU_3D_SURFACE_WRITE => handlers::sys_gpu_3d_surface_write(arg1, arg2, arg3, arg4),
         SYS_GPU_3D_SURFACE_DMA_READ => handlers::sys_gpu_3d_surface_dma_read(
             arg1 as u32,
             arg2,

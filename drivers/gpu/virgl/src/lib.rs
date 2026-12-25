@@ -1350,7 +1350,13 @@ fn upload_texture(
 
     // The caller supplies packed texels in wire order.
     let src = unsafe { slice::from_raw_parts(data, len as usize) };
-    let r = libsyscall::gpu_3d_surface_dma(res, src, width, height);
+    let whole = libsyscall::SurfaceWrite {
+        resource: res, w: width, h: height, stride: len / height, ..Default::default()
+    };
+    // An older kernel takes the whole surface in one call.
+    let r = if libsyscall::gpu_3d_surface_write(&whole, src) { 0 } else {
+        libsyscall::gpu_3d_surface_dma(res, src, width, height)
+    };
     if r != 0 {
         graphics_log!(s.color_format, "[virgl] drv_upload_texture: DMA failed: {}", r);
         libsyscall::gpu_3d_resource_destroy(res);

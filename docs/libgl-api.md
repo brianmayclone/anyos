@@ -512,6 +512,8 @@ pub fn tex_image_2d(target: GLenum, level: i32, internal_format: i32,
                     width: i32, height: i32, border: i32,
                     format: GLenum, type_: GLenum, data: &[u8]);
 pub fn active_texture(texture: GLenum);
+// Levels 0 to 11. A part of a texture that is already on the graphics card
+// is written directly, without sending the rest again.
 ```
 
 ### Shader & Program Objects

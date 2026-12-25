@@ -2007,6 +2007,60 @@ pub fn sys_gpu_3d_surface_dma(
     u32::MAX
 }
 
+/// SYS_GPU_3D_SURFACE_WRITE (524): write a rectangle of one texture level.
+/// arg1/arg2: `SurfaceWrite` and its size, arg3/arg4: rows and their bytes.
+/// Unlike the DMA call there is no limit per texture.
+#[cfg(target_arch = "x86_64")]
+pub fn sys_gpu_3d_surface_write(ptr: u64, size: u64, data: u64, len: u64) -> u32 {
+    surface_write(ptr, size, data, len).map_or(u32::MAX, |()| 0)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn surface_write(ptr: u64, size: u64, data: u64, len: u64) -> Option<()> {
+    use crate::drivers::gpu::with_renderer;
+    if size != 32 || data == 0 {
+        return None;
+    }
+    let bytes = copy_user_bytes(ptr, 32, 32)?;
+    let write = libgpu_abi::SurfaceWrite::from_words(core::array::from_fn(|i| {
+        u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+    }));
+    let (shape, limit) = with_renderer(|g| {
+        Some((g.surface_shape(write.resource)?, g.surface_piece_bytes()))
+    }).flatten()?;
+    if write.bytes(&shape)? as u64 > len {
+        return None;
+    }
+    let (row, rows) = write.rows(shape.block);
+    let stride = write.stride as usize;
+    let count = limit / row;
+    if count == 0 {
+        return None;
+    }
+    let mut packed = alloc::vec::Vec::new();
+    packed.try_reserve_exact(count.min(rows) * row).ok()?;
+    for first in (0..rows).step_by(count) {
+        let part = count.min(rows - first);
+        let start = data.checked_add((first * stride) as u64)?;
+        if !is_user_range_accessible(start, ((part - 1) * stride + row) as u64) {
+            return None;
+        }
+        packed.clear();
+        for i in 0..part {
+            // SAFETY: the range from the first to the last row is mapped.
+            packed.extend_from_slice(unsafe {
+                core::slice::from_raw_parts((start as usize + i * stride) as *const u8, row)
+            });
+        }
+        let piece = write.piece(shape.block, first, part);
+        with_renderer(|g| g.write_surface(&piece, &packed)).filter(|&ok| ok)?;
+    }
+    Some(())
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn sys_gpu_3d_surface_write(_ptr: u64, _size: u64, _data: u64, _len: u64) -> u32 { u32::MAX }
+
 #[cfg(target_arch = "x86_64")]
 pub fn sys_gpu_3d_surface_dma_read(
     sid: u32,

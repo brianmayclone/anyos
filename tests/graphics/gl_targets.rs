@@ -16,11 +16,13 @@ mod drv_loader {
         pub drv_target_create: Option<extern "C" fn(u32, u32, u32, u32, *const u32) -> u32>,
         pub drv_target_bind: Option<extern "C" fn(u32, u32) -> u32>,
         pub drv_replace_rect: Option<crate::abi::UpdateRect2d>,
+        pub drv_write_level: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, *const crate::Update2d) -> u32>,
     }
     pub static DRIVER: GpuDrv = GpuDrv {
         drv_target_create: Some(crate::create),
         drv_target_bind: Some(crate::bind),
         drv_replace_rect: Some(crate::replace),
+        drv_write_level: Some(crate::write_level),
     };
     pub fn drv() -> Option<&'static GpuDrv> {
         Some(&DRIVER)
@@ -34,6 +36,16 @@ mod texture {
         pub width: u32,
         pub height: u32,
         pub data: Vec<u32>,
+    }
+    impl GlTexture {
+        /// Every level but the first is one row of two texels.
+        pub fn level(&self, level: usize) -> Option<(&[u32], u32, u32)> {
+            match level {
+                0 => Some((&self.data, self.width, self.height)),
+                1 => Some((&self.data[..2], 2, 1)),
+                _ => None,
+            }
+        }
     }
 }
 mod state {
@@ -74,6 +86,21 @@ extern "C" fn bind(_: u32, _: u32) -> u32 {
 unsafe extern "C" fn replace(handle: u32, _: *const u32, len: u32, rect: *const Update2d) -> u32 {
     assert_eq!(handle, 101);
     unsafe { &*rect }.valid(len as usize) as u32
+}
+
+unsafe extern "C" fn write_level(id: u32, level: u32, _: *const u32, len: u32, rect: *const Update2d) -> u32 {
+    assert_eq!((id, len), (1, if level == 0 { 16 } else { 2 }));
+    unsafe { &*rect }.valid(len as usize) as u32
+}
+
+#[test]
+fn levels_are_written_with_their_own_size() {
+    let t = picture(4, 4);
+    let drv = drv_loader::drv().unwrap();
+    assert!(targets::write_level(drv, 1, &t, 0, [1, 1, 3, 3]));
+    assert!(targets::write_level(drv, 1, &t, 1, [0, 0, 2, 1]));
+    assert!(!targets::write_level(drv, 1, &t, 1, [0, 0, 2, 2]), "outside");
+    assert!(!targets::write_level(drv, 1, &t, 2, [0, 0, 1, 1]), "no such level");
 }
 
 fn picture(width: u32, height: u32) -> GlTexture {

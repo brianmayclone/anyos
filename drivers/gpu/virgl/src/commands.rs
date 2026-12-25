@@ -211,6 +211,13 @@ pub(super) fn inline_pixels(
     pixels: &[u32],
     rect: &super::abi::Update2d,
 ) -> bool {
+    inline_rect(cmd, resource, 0, pixels, rect)
+}
+
+/// The same for any level. `pixels` is the whole level.
+pub(super) fn inline_rect(
+    cmd: &mut CmdBuf, resource: u32, level: u32, pixels: &[u32], rect: &super::abi::Update2d,
+) -> bool {
     if resource == 0 || !rect.valid(pixels.len()) || rect.w > PIXELS_PER_PACKET {
         return false;
     }
@@ -224,7 +231,7 @@ pub(super) fn inline_pixels(
         }
         cmd.words.extend_from_slice(&[
             resource,
-            0,
+            level,
             0,
             rect.w * 4,
             rect.w * rows * 4,

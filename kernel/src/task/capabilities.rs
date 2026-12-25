@@ -197,6 +197,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_GPU_3D_QUERY
         | syscall::SYS_GPU_3D_SYNC
         | syscall::SYS_GPU_3D_SURFACE_DMA
+        | syscall::SYS_GPU_3D_SURFACE_WRITE
         | syscall::SYS_GPU_3D_SURFACE_DMA_READ => 0,
 
         // Filesystem — requires CAP_FILESYSTEM (included in CAP_DEFAULT for CLI programs)

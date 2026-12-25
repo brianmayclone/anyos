@@ -476,3 +476,11 @@ Die Tests prüfen vollständige DMA-Zeilen, Größen- und Überlaufgrenzen,
 Freigabe und Wiederverwendung von GL-Puffern, skalare Shader-Komponenten,
 erneutes Lesen der Clip-Position und wiederholte Texturzugriffe auf Einheit 0.
 Die Formatwerte richten sich nach [virgl_hw.h](https://android.googlesource.com/platform/external/virglrenderer/%2B/68429e8e1106d0861d9f9f180583bd8381b8bf96/src/virgl_hw.h).
+
+## Texturen in Teilen schreiben
+
+`tests/graphics/texture_upload` wird wie `samplerprobe` gebaut (Programm
+`textureupload`) und unter denselben Bedingungen gestartet. Es schreibt eine
+Textur mit 4096 x 4096 Punkten (64 MB), große und kleine Ausschnitte sowie
+einzelne Stufen und vergleicht jeden Punkt der Bilder, auch neben den
+Ausschnitten. Die Sollausgabe lautet `[texture] passed=true`.

@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "textureupload"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../../libs/stdlib" }
+libgl_client = { path = "../../../libs/libgl_client" }
+
+[profile.release]
+panic = "abort"

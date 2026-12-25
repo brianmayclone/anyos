@@ -44,6 +44,16 @@ pub fn replace(drv: &GpuDrv, id: u32, t: &GlTexture, [x, y, w, h]: [u32; 4]) -> 
     handle != 0 && unsafe { update(handle, t.data.as_ptr(), t.data.len() as u32, &rect) != 0 }
 }
 
+/// Write a rectangle `[x, y, w, h]` of one level to a texture the device
+/// already holds. `false` if it has to be uploaded as a whole.
+pub fn write_level(drv: &GpuDrv, id: u32, t: &GlTexture, level: usize, [x, y, w, h]: [u32; 4]) -> bool {
+    let Some(write) = drv.drv_write_level else { return false };
+    let Some((texels, width, height)) = t.level(level) else { return false };
+    let rect = libgpu::Update2d { width, height, x, y, w, h };
+    // SAFETY: both borrows outlive the call, the driver checks the rectangle.
+    unsafe { write(id, level as u32, texels.as_ptr(), texels.len() as u32, &rect) != 0 }
+}
+
 /// The size of a texture has changed. Framebuffers it belongs to follow, a
 /// second attachment has to get the same size before the next use.
 pub fn resized(ctx: &mut GlContext, id: u32, width: u32, height: u32) {

@@ -926,6 +926,19 @@ pub fn gpu_3d_surface_dma_read(sid: u32, buf: &mut [u8], width: u32, height: u32
     ) as u32
 }
 
+/// Write a rectangle of one texture level. The kernel passes it on in pieces,
+/// so the desktop keeps moving. False if the driver only knows whole surfaces.
+pub fn gpu_3d_surface_write(write: &SurfaceWrite, data: &[u8]) -> bool {
+    let words = write.words();
+    syscall4(
+        SYS_GPU_3D_SURFACE_WRITE,
+        words.as_ptr() as u64,
+        32,
+        data.as_ptr() as u64,
+        data.len() as u64,
+    ) as u32 == 0
+}
+
 /// Create a virgl 3D resource via the control plane.
 /// Returns the allocated resource ID, or u32::MAX on failure.
 pub fn gpu_3d_resource_create(target: u32, format: u32, bind: u32, width: u32, height: u32) -> u32 {

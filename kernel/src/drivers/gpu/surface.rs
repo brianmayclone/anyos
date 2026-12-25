@@ -3,6 +3,10 @@
 
 pub const MAX_SURFACE_BYTES: usize = 4096 * 2160 * 4;
 
+/// A texture arrives in pieces of this size. The device is free for the
+/// desktop in between, and the kernel never holds the whole texture.
+pub const PIECE_BYTES: usize = 1 << 20;
+
 pub fn staging_candidates(free_pages: usize) -> &'static [usize] {
     if free_pages >= 1 << 18 {
         &[2048, 1024, 512, 128, 16]

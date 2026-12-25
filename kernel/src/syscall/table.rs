@@ -169,6 +169,7 @@ pub const SYSCALL_TABLE: &[(u32, &str)] = &[
     (SYS_GPU_3D_SYNC, "gpu_3d_sync"),
     (SYS_GPU_3D_SURFACE_DMA, "gpu_3d_surface_dma"),
     (SYS_GPU_3D_SURFACE_DMA_READ, "gpu_3d_surface_dma_read"),
+    (SYS_GPU_3D_SURFACE_WRITE, "gpu_3d_surface_write"),
     (SYS_GPU_QUERY_TYPE, "gpu_query_type"),
     (SYS_GPU_3D_RESOURCE_CREATE, "gpu_3d_resource_create"),
     (SYS_GPU_3D_RESOURCE_CREATE_EXT, "gpu_3d_resource_create_ext"),

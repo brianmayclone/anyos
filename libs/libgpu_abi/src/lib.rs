@@ -8,6 +8,8 @@ pub mod glass;
 pub const GPU_COMPUTE_GLASS: u32 = 32;
 pub mod video;
 pub mod encode;
+pub mod texture;
+pub use texture::{SurfaceWrite, SYS_GPU_3D_SURFACE_WRITE};
 pub const SYS_GPU_VIDEO: u32 = 522;
 /// Operation 0 opens an isolated Venus context for the caller.
 pub const SYS_GPU_VENUS: u32 = 523;

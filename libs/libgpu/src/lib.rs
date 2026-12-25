@@ -299,6 +299,9 @@ pub struct GpuDrv {
     pub drv_target_bind: Option<extern "C" fn(u32, u32) -> u32>,
     /// upload(texture, level pointers, levels, width, height) -> resource
     pub drv_upload_mips: Option<extern "C" fn(u32, *const *const u32, u32, u32, u32) -> u32>,
+    /// write(texture, level, whole level, texels, rectangle) -> 1, 0 if the
+    /// texture has to be uploaded again
+    pub drv_write_level: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, *const Update2d) -> u32>,
     /// bind(slot, resource, min, mag, wrap s, wrap t) -> 1, with GL enums
     pub drv_bind_sampler_v2: Option<extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32>,
 }
@@ -512,6 +515,7 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_replace_rect: resolve(&handle, "drv_replace_rect_2d"),
             drv_target_bind: resolve(&handle, "drv_target_bind_v1"),
             drv_upload_mips: resolve(&handle, "drv_upload_mips_v1"),
+            drv_write_level: resolve(&handle, "drv_write_level_v1"),
             drv_bind_sampler_v2: resolve(&handle, "drv_bind_sampler_v2"),
             _handle: handle,
         };

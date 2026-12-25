@@ -8,6 +8,8 @@ pub(super) struct Resource {
     pub texel: usize,
     pub width: u32,
     pub height: u32,
+    /// `None` for formats that only the 3D commands can write.
+    pub shape: Option<libgpu_abi::texture::Shape>,
 }
 
 pub(super) struct Context {

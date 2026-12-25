@@ -508,6 +508,23 @@ pub trait GpuDriver: Send {
         false
     }
 
+    /// Shape of a surface of the calling program, if this driver can write
+    /// rectangles of it. Programs use `dma_surface_upload` otherwise.
+    fn surface_shape(&mut self, _sid: u32) -> Option<libgpu_abi::texture::Shape> {
+        None
+    }
+
+    /// Largest piece `write_surface` accepts.
+    fn surface_piece_bytes(&self) -> usize {
+        surface::PIECE_BYTES
+    }
+
+    /// Write one packed piece of a surface. The caller releases the device
+    /// between pieces, so nothing may be kept from one call to the next.
+    fn write_surface(&mut self, _write: &libgpu_abi::SurfaceWrite, _data: &[u8]) -> bool {
+        false
+    }
+
     /// Download data from a GPU surface to a kernel buffer via DMA (GMR).
     /// `sid`: source surface ID. `buf`: destination buffer for pixel data.
     /// `width`, `height`: surface dimensions (for DMA copy box).
