@@ -153,13 +153,8 @@ implemented step by step without losing context.
   Surf/libwebview often falls back to coarse full-page relayouts and tightly
   coupled DOM/CSS/JS/render scheduling.
 - The old global BearSSL singleton is no longer the main TLS path.
-- Shared per-connection TLS state now lives in:
-  - `libs/libhttp/anyos_tls.c`
-  - `libs/libhttp/src/tls.rs`
-- `apps/surf` and `apps/anymail` are wired to that shared handle-based wrapper.
-- `third_party/bearssl/build_x64/libbearssl_x64.a` is now expected to be rebuilt
-  from `scripts/build_bearssl_x64.sh`, which compiles `libs/libhttp/anyos_tls.c`
-  into the x64 BearSSL archive as the single TLS C wrapper source.
+- TLS is `libs/libtls`. It checks the certificate of every server, see
+  `docs/certificates.md`. `libs/libhttp/src/tls.rs` is the wrapper for HTTP.
 - Remaining TLS work is now about broader adoption and cleanup, not basic
   correctness of parallel HTTPS in Surf.
 
@@ -224,18 +219,9 @@ implemented step by step without losing context.
 - Heavy pages such as Heise no longer freeze the whole browser as easily while
   the user resizes the window.
 
-9. Shared per-connection TLS wrapper
-- Implemented in:
-  - `libs/libhttp/anyos_tls.c`
-  - `libs/libhttp/src/tls.rs`
-  - `scripts/build_bearssl_x64.sh`
-  - `apps/surf/build.rs`
-  - `apps/anymail/build.rs`
-  - `apps/anymail/src/protocol/tcp_stream.rs`
-- Surf and anyMail now link against the x64 BearSSL archive, and that archive
-  now embeds the shared handle-based TLS wrapper from `libs/libhttp/anyos_tls.c`
-  instead of carrying app-local singleton-style wrappers.
-- This is the prerequisite for real parallel HTTPS without global TLS races.
+9. TLS per connection
+- Implemented in `libs/libtls`, used by Surf, anyMail and everything on
+  `libs/libhttp`. Connections share no state, so HTTPS runs in parallel.
 
 ### Partially implemented
 

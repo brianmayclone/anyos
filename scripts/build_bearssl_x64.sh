@@ -9,7 +9,6 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BEARSSL_DIR="$ROOT/third_party/bearssl"
 LIBC64_INC="$ROOT/libs/libc64/include"
-TLS_WRAPPER_SRC="$ROOT/libs/libhttp/anyos_tls.c"
 CC="clang"
 AR="${AR:-}"
 if [ -z "$AR" ]; then
@@ -31,7 +30,7 @@ CFLAGS="--target=x86_64-unknown-none-elf -ffreestanding -nostdlib -fno-builtin -
   -DBR_64=1 -DBR_LE_UNALIGNED=1 \
   -DBR_USE_URANDOM=0 -DBR_USE_UNIX_TIME=0 -DBR_USE_GETENTROPY=0"
 
-if [ -f "$OUTPUT" ] && [ "$OUTPUT" -nt "$TLS_WRAPPER_SRC" ] && [ "$OUTPUT" -nt "$0" ]; then
+if [ -f "$OUTPUT" ] && [ "$OUTPUT" -nt "$0" ]; then
     echo "=== BearSSL x64 already built: $OUTPUT ==="
     exit 0
 fi
@@ -47,9 +46,6 @@ find "$BEARSSL_DIR/src" -name '*.c' | while read src; do
     obj="$OBJDIR/${name}.o"
     $CC $CFLAGS -c "$src" -o "$obj"
 done
-
-# Compile the shared anyOS TLS wrapper once for all BearSSL users.
-$CC $CFLAGS -fno-stack-protector -c "$TLS_WRAPPER_SRC" -o "$OBJDIR/anyos_tls.o"
 
 echo "  AR  libbearssl_x64.a"
 rm -f "$OUTPUT"
