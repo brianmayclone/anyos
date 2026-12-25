@@ -1,36 +1,5 @@
 // SPDX-License-Identifier: MIT
-// No input method editor is installed: contexts exist, compositions do not.
-u32 WIN(ImmGetDefaultIMEWnd, 4) ImmGetDefaultIMEWnd(u32 hwnd) { return (void)hwnd, 0; }
-int WIN(ImmNotifyIME, 16) ImmNotifyIME(u32 h, u32 action, u32 index, u32 value) {
-    (void)action; (void)index; (void)value;
-    return h == thread_imc(me()) ? 0 : fail(6);
-}
-int WIN(ImmSetConversionStatus, 12) ImmSetConversionStatus(u32 h, u32 conversion, u32 sentence) {
-    if (h != thread_imc(me())) return fail(6);
-    return !conversion && !sentence;
-}
-u32 WIN(ImmGetCompositionStringW, 16) ImmGetCompositionStringW(u32 h, u32 kind, void *out, u32 bytes) {
-    (void)h; (void)kind; (void)out; (void)bytes;
-    return 0;
-}
-u32 WIN(ImmGetCompositionStringA, 16) ImmGetCompositionStringA(u32 h, u32 kind, void *out, u32 bytes) {
-    return ImmGetCompositionStringW(h, kind, out, bytes);
-}
-u32 WIN(ImmGetCandidateListW, 16) ImmGetCandidateListW(u32 h, u32 index, void *out, u32 bytes) {
-    (void)h; (void)index; (void)out; (void)bytes;
-    return 0;
-}
-u32 WIN(ImmGetCandidateListA, 16) ImmGetCandidateListA(u32 h, u32 index, void *out, u32 bytes) {
-    return ImmGetCandidateListW(h, index, out, bytes);
-}
-u32 WIN(ImmGetIMEFileNameA, 12) ImmGetIMEFileNameA(u32 layout, char *out, u32 cap) {
-    (void)layout;
-    if (out && cap) *out = 0;
-    return 0;
-}
-u32 WIN(ImmGetVirtualKey, 4) ImmGetVirtualKey(u32 hwnd) { return (void)hwnd, 0xe5; } // VK_PROCESSKEY
-int WIN(ImmDisableTextFrameService, 4) ImmDisableTextFrameService(u32 thread) { return (void)thread, 1; }
-
+// Mouse capture and the menu of a window. PE32 only, included by messages.c.
 // One window receives all mouse messages of a thread's surface, so capture
 // only needs its owner and the change notification.
 static u32 capture_window, capture_thread;

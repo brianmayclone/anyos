@@ -4,9 +4,11 @@
 // the kernel boundary when another thread posts a message.
 #include "desktop_window.h"
 #include "dispatcher.h"
+#include "pointer.h"
+#include "window_table.h"
 int wxe_pump_activation(void);
 
-enum { THREADS = 128, WINDOWS = 256, LIMIT = 512, POSTED = 10000 };
+enum { LIMIT = 512, POSTED = 10000 };
 typedef struct {
     uintptr_t h;
     u32 msg;
@@ -41,10 +43,6 @@ static unsigned char queue_keys[THREADS][256];
 #endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
-typedef struct {
-    int min, max, pos;
-    u32 page;
-} ScrollState;
 static unsigned char attached[THREADS][THREADS];
 #ifdef _M_IX86
 #include "accprop.h"
@@ -87,6 +85,8 @@ static void enter(void) {
         Sleep(0);
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
+void wxe_window_lock(void) { enter(); }
+void wxe_window_unlock(void) { leave(); }
 static int fail(u32 e) {
     SetLastError(e);
     return 0;
@@ -111,22 +111,6 @@ int WIN(SetUserObjectInformationA, 16)
     return SetUserObjectInformationW(object, index, data, bytes);
 }
 
-// The WXE desktop has no active input method contexts. Disabling
-// composition is idempotent. Scope a request to this process, the
-// calling thread, or a live UI queue in our own process.
-int WIN(ImmDisableIME, 4) ImmDisableIME(u32 thread) {
-    if (!thread || thread == UINT32_MAX || thread == me())
-        return 1;
-    enter();
-    int found = 0;
-    for (int i = 0; i < THREADS; ++i)
-        if (threads[i] == thread) {
-            found = 1;
-            break;
-        }
-    leave();
-    return found || fail(87);
-}
 static u32 input_device(u32 replacement) {
     u32 device = 0, tid = me();
     enter();
@@ -196,53 +180,6 @@ static Owner *find_window(u32 h) {
         if (owners[i].h == h)
             return &owners[i];
     return NULL;
-}
-
-// The current keyboard layout has no composition engine. A thread still
-// has a default input context, which a window can detach and reattach.
-static u32 thread_imc(u32 tid) { return 0x49000000u | (tid & 0xffffff); }
-
-u32 WIN(ImmGetContext, 4) ImmGetContext(u32 hwnd) {
-    enter();
-    Owner *o = find_window(hwnd);
-    u32 h = o && !o->imc_detached ? thread_imc(o->tid) : 0;
-    leave();
-    if (!o) SetLastError(1400);
-    return h;
-}
-
-u32 WIN(ImmAssociateContext, 8) ImmAssociateContext(u32 hwnd, u32 h) {
-    enter();
-    Owner *o = find_window(hwnd);
-    if (!o || o->tid != me() || (h && h != thread_imc(o->tid))) {
-        leave();
-        return fail(o ? 6 : 1400);
-    }
-    u32 previous = o->imc_detached ? 0 : thread_imc(o->tid);
-    o->imc_detached = !h;
-    leave();
-    SetLastError(0);
-    return previous;
-}
-
-int WIN(ImmReleaseContext, 8) ImmReleaseContext(u32 hwnd, u32 h) {
-    enter();
-    Owner *o = find_window(hwnd);
-    int valid = o && h == thread_imc(o->tid);
-    leave();
-    return valid;
-}
-
-int WIN(ImmGetOpenStatus, 4) ImmGetOpenStatus(u32 h) {
-    if (h != thread_imc(me())) SetLastError(6);
-    return 0;
-}
-
-int WIN(ImmGetConversionStatus, 12) ImmGetConversionStatus(u32 h, u32 *conversion, u32 *sentence) {
-    if (h != thread_imc(me())) return fail(6);
-    if (conversion) *conversion = 0;
-    if (sentence) *sentence = 0;
-    return 1;
 }
 
 // STM_SETIMAGE returns the old handle. Only bitmaps loaded by the dialog
@@ -759,91 +696,34 @@ u32 WIN(SetWindowLongA, 12) SetWindowLongA(u32 h, int index, u32 value) {
     return window_long(h, index, 1, value, 0);
 }
 #endif
-// Scroll state is owned by the HWND. Keep updates atomic across range,
-// page and position changes, then invalidate outside the window lock.
-typedef struct {
-    u32 size, mask;
-    int min, max;
-    u32 page;
-    int pos, track;
-} ScrollInfo;
-enum { SC_RANGE = 1, SC_PAGE = 2, SC_POS = 4, SC_TRACK = 16 };
-
-static int scroll_info(uintptr_t h, u32 bar, ScrollInfo *info, int set, int redraw, int *old) {
-    if (bar > 2 || !info || (info->size != sizeof(*info) && info->size != 24) ||
-        (info->mask & ~31u) || (info->size == 24 && (info->mask & SC_TRACK)))
-        return fail(87);
-    u32 mask = info->mask;
-    if (set && (mask & SC_RANGE) &&
-        (info->min > info->max || (int64_t)info->max - info->min > INT32_MAX))
-        return fail(87);
-    enter();
+// The views of window_table.h.
+unsigned wxe_queue_slot(u32 tid) { return queue_slot(tid); }
 #ifdef _M_IX86
-    Owner *b = find_window(h);
+u32 wxe_window_thread(uintptr_t h) {
+    const Owner *o = find_window(h);
+    return o ? o->tid : 0;
+}
+ScrollState *wxe_window_scroll(uintptr_t h, u32 bar) {
+    Owner *o = find_window(h);
+    return o ? &o->scroll[bar] : NULL;
+}
+int *wxe_window_imc_detached(u32 h) {
+    Owner *o = find_window(h);
+    return o ? &o->imc_detached : NULL;
+}
 #else
+u32 wxe_window_thread(uintptr_t h) {
+    const Window64 *b = h ? binding(h) : NULL;
+    return b ? b->tid : 0;
+}
+ScrollState *wxe_window_scroll(uintptr_t h, u32 bar) {
     Window64 *b = h ? binding(h) : NULL;
+    return b ? &b->scroll[bar] : NULL;
+}
+int wxe_window_captured(void) {
+    return capture_window && wxe_window_thread(capture_window) == me();
+}
 #endif
-    if (!b) {
-        leave();
-        return fail(1400);
-    }
-    ScrollState *s = &b->scroll[bar];
-    if (old) *old = s->pos;
-    if (set) {
-        if (mask & SC_RANGE) {
-            s->min = info->min;
-            s->max = info->max;
-        }
-        if (mask & SC_PAGE) s->page = info->page;
-        if (mask & SC_POS) s->pos = info->pos;
-        u32 count = (u32)(s->max - s->min) + 1;
-        if (s->page > count) s->page = count;
-        int last = s->max - (s->page ? (int)(s->page - 1) : 0);
-        if (s->pos < s->min) s->pos = s->min;
-        if (s->pos > last) s->pos = last;
-    } else {
-        if (mask & SC_RANGE) {
-            info->min = s->min;
-            info->max = s->max;
-        }
-        if (mask & SC_PAGE) info->page = s->page;
-        if (mask & SC_TRACK) info->track = s->pos;
-    }
-    if (set || (mask & SC_POS)) info->pos = s->pos;
-    leave();
-    if (set && redraw) InvalidateRect(h, NULL, 0);
-    return 1;
-}
-int WIN(GetScrollInfo, 12) GetScrollInfo(uintptr_t h, u32 bar, ScrollInfo *info) {
-    return scroll_info(h, bar, info, 0, 0, NULL);
-}
-int WIN(SetScrollInfo, 16) SetScrollInfo(uintptr_t h, u32 bar, const ScrollInfo *info, int redraw) {
-    if (!info || (info->size != 24 && info->size != sizeof(*info))) return fail(87);
-    ScrollInfo copy = {.size = info->size, .mask = info->mask, .min = info->min,
-                       .max = info->max, .page = info->page, .pos = info->pos};
-    return scroll_info(h, bar, &copy, 1, redraw, NULL) ? copy.pos : 0;
-}
-int WIN(GetScrollRange, 16) GetScrollRange(uintptr_t h, u32 bar, int *min, int *max) {
-    ScrollInfo info = {.size = sizeof(info), .mask = SC_RANGE};
-    if (!min || !max) return fail(87);
-    if (!GetScrollInfo(h, bar, &info)) return 0;
-    *min = info.min;
-    *max = info.max;
-    return 1;
-}
-int WIN(SetScrollRange, 20) SetScrollRange(uintptr_t h, u32 bar, int min, int max, int redraw) {
-    ScrollInfo info = {.size = sizeof(info), .mask = SC_RANGE, .min = min, .max = max};
-    return scroll_info(h, bar, &info, 1, redraw, NULL);
-}
-int WIN(GetScrollPos, 8) GetScrollPos(uintptr_t h, u32 bar) {
-    ScrollInfo info = {.size = sizeof(info), .mask = SC_POS};
-    return GetScrollInfo(h, bar, &info) ? info.pos : 0;
-}
-int WIN(SetScrollPos, 16) SetScrollPos(uintptr_t h, u32 bar, int pos, int redraw) {
-    ScrollInfo info = {.size = sizeof(info), .mask = SC_POS, .pos = pos};
-    int old;
-    return scroll_info(h, bar, &info, 1, redraw, &old) ? old : 0;
-}
 
 #include "window_props.h"
 #include "rectangles.h"
@@ -954,7 +834,7 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback
     return enumerate_windows(0, tid ? tid : me(), callback, data);
 }
 #include "keynames32.h"
-#include "ime32.h"
+#include "window_state32.h"
 #include "clipboard64.h"
 #endif
 
@@ -1031,224 +911,6 @@ void WIN(DragAcceptFiles, 8) DragAcceptFiles(uintptr_t hwnd, int accept) {
     if (!style) SetLastError(1400);
 }
 
-// A process may confine its virtual pointer. The compositor's shared
-// desktop pointer and other processes' input are never moved or captured.
-DISPATCH_IMPORT int __stdcall GetSystemMetrics(int);
-#ifndef _M_IX86
-DISPATCH_IMPORT int WxeNativeCursorPos(int *);
-#endif
-static int cursor_limited, cursor_area[4];
-
-// A program that hides, clips and recenters its pointer steers with it and
-// must be able to turn without end. The native pointer then reports relative
-// motion, which moves this virtual one inside the clip.
-int wxe_capture_pointer(int);
-uintptr_t WIN(GetFocus, 0) GetFocus(void);
-static int pointer_relative, pointer_exclusive, pointer_virtual[2];
-
-static int cursor_bounds(int *rect) {
-    enter();
-    int limited = cursor_limited;
-    if (limited)
-        for (unsigned i = 0; i < 4; ++i) rect[i] = cursor_area[i];
-    leave();
-    return limited;
-}
-
-int WIN(GetClipCursor, 4) GetClipCursor(int *rect) {
-    if (!rect) return fail(87);
-    int area[4];
-    if (!cursor_bounds(area)) {
-        area[0] = area[1] = 0;
-        area[2] = GetSystemMetrics(0);
-        area[3] = GetSystemMetrics(1);
-        if (area[2] <= 0 || area[3] <= 0) return fail(5);
-    }
-    for (unsigned i = 0; i < 4; ++i) rect[i] = area[i];
-    return 1;
-}
-
-int WIN(ClipCursor, 4) ClipCursor(const int *rect) {
-    int area[4];
-    if (rect) {
-        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
-        if (w <= 0 || h <= 0) return fail(5);
-        area[0] = rect[0] < 0 ? 0 : rect[0];
-        area[1] = rect[1] < 0 ? 0 : rect[1];
-        area[2] = rect[2] > w ? w : rect[2];
-        area[3] = rect[3] > h ? h : rect[3];
-        if (area[0] >= area[2] || area[1] >= area[3]) return fail(87);
-    }
-    enter();
-    int exclusive = pointer_exclusive;
-    leave();
-    if (!rect && !exclusive) wxe_capture_pointer(0);
-    enter();
-    cursor_limited = rect != NULL;
-    if (!rect && !exclusive) pointer_relative = 0;
-#ifndef _M_IX86
-    cursor_offset[0] = cursor_offset[1] = 0;
-#endif
-    if (rect)
-        for (unsigned i = 0; i < 4; ++i) cursor_area[i] = area[i];
-    leave();
-    return 1;
-}
-
-static void confine_point(int *point, const int *area) {
-    for (unsigned i = 0; i < 2; ++i) {
-        if (point[i] < area[i]) point[i] = area[i];
-        if (point[i] >= area[i + 2]) point[i] = area[i + 2] - 1;
-    }
-}
-
-#ifdef _M_IX86
-int WIN(GetCursorPos, 4) GetCursorPos(int *pt) {
-#else
-DISPATCH_IMPORT int GetCursorPos(int *);
-int WIN(WxeCursorPos, 4) WxeCursorPos(int *pt) {
-#endif
-    if (!pt) return fail(87);
-    int area[4];
-    int limited = cursor_bounds(area);
-    enter();
-    int relative = (limited || pointer_exclusive) && pointer_relative;
-    if (relative) {
-        pt[0] = pointer_virtual[0];
-        pt[1] = pointer_virtual[1];
-    }
-    leave();
-    if (relative) return 1;
-#ifdef _M_IX86
-    int available = wxe_call(0x13c, U(pt), 0, 0, 0);
-#else
-    int available = WxeNativeCursorPos(pt);
-#endif
-    // A one-pixel clip fixes the position even before the first event.
-    if (!available) {
-        if (!limited || area[2] - area[0] != 1 || area[3] - area[1] != 1) return 0;
-        pt[0] = area[0]; pt[1] = area[1];
-    }
-#ifndef _M_IX86
-    if (available && limited) {
-        enter();
-        Window64 *b = capture_window ? binding(capture_window) : NULL;
-        if (b && b->tid == me()) {
-            pt[0] += cursor_offset[0];
-            pt[1] += cursor_offset[1];
-        }
-        leave();
-    }
-#endif
-    if (limited) confine_point(pt, area);
-    return 1;
-}
-
-int WIN(SetCursorPos, 8) SetCursorPos(int x, int y) {
-    int pos[2], target[] = {x, y}, area[4];
-    if (cursor_bounds(area)) {
-        confine_point(target, area);
-        enter();
-        int relative = pointer_relative;
-        leave();
-        if (relative || (GetFocus() && wxe_capture_pointer(1))) {
-            enter();
-            pointer_relative = cursor_limited || pointer_exclusive;
-            pointer_virtual[0] = target[0];
-            pointer_virtual[1] = target[1];
-            leave();
-            return 1;
-        }
-    }
-#ifndef _M_IX86
-    // Recenter only this thread's captured, clipped pointer. Keep the
-    // physical pointer intact so subsequent motion produces a fresh delta.
-    if (WxeNativeCursorPos(pos)) {
-        enter();
-        Window64 *b = capture_window ? binding(capture_window) : NULL;
-        if (cursor_limited && b && b->tid == me()) {
-            confine_point(target, cursor_area);
-            cursor_offset[0] = target[0] - pos[0];
-            cursor_offset[1] = target[1] - pos[1];
-            leave();
-            return 1;
-        }
-        leave();
-    }
-#endif
-    if (GetCursorPos(pos) && pos[0] == target[0] && pos[1] == target[1]) return 1;
-    return fail(5);
-}
-
-#ifdef _M_IX86
-// DirectInput acquired the mouse for itself, or gave it back. Its programs
-// want motion without an end at the edge of the screen. Returns whether the
-// pointer is captured. Only the thread of the window can change that, so
-// DirectInput asks again with the next event.
-u32 __stdcall GetForegroundWindow(void);
-int wxe_exclusive_pointer(int on) {
-    int pos[2] = {0, 0};
-    enter();
-    int owned = pointer_exclusive, limited = cursor_limited;
-    leave();
-    if (!on == !owned) return owned;
-    if (on) {
-        GetCursorPos(pos);
-        if (!GetForegroundWindow() || !wxe_capture_pointer(2)) return 0;
-    } else if (!wxe_capture_pointer(limited))
-        return 1;
-    enter();
-    pointer_exclusive = on;
-    pointer_relative = on || limited;
-    if (on) {
-        pointer_virtual[0] = pos[0];
-        pointer_virtual[1] = pos[1];
-    }
-    leave();
-    return on;
-}
-#endif
-
-// Native mouse coordinates are client relative except for wheel messages.
-// Apply the screen-space clip before capture and child hit testing.
-static void confine_mouse(uint64_t *event) {
-    int area[4];
-    if (event[1] < 0x200 || event[1] > 0x20e || !cursor_bounds(area)) return;
-    int wheel = event[1] == 0x20a || event[1] == 0x20e;
-    int point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
-    if (!wheel) MapWindowPoints(event[0], 0, (u32 *)point, 1);
-    confine_point(point, area);
-    if (!wheel) MapWindowPoints(0, event[0], (u32 *)point, 1);
-    event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
-}
-
-// Turn relative motion into the position that the program expects. Returns
-// whether the event belongs to a captured pointer.
-static int relative_mouse(uint64_t *event, int *motion) {
-    if (event[1] < 0x200 || event[1] > 0x209) return 0;
-    enter();
-    if (event[1] == 0x200) {
-        u32 packed = (u32)event[2] >> 16;
-        event[2] &= 0xffff;
-        pointer_relative = packed && (cursor_limited || pointer_exclusive);
-        motion[0] = (signed char)packed;
-        motion[1] = (signed char)(packed >> 8);
-        // The cursor rests while DirectInput owns the mouse.
-        if (pointer_relative && !pointer_exclusive) {
-            pointer_virtual[0] += motion[0];
-            pointer_virtual[1] += motion[1];
-            confine_point(pointer_virtual, cursor_area);
-        }
-    }
-    int relative = pointer_relative, point[] = {pointer_virtual[0], pointer_virtual[1]};
-    leave();
-    if (relative) {
-        MapWindowPoints(0, event[0], (u32 *)point, 1);
-        event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
-    }
-    return relative;
-}
-
 #include "user_timers.h"
 #ifdef _M_X64
 int WIN(PostMessageW,16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -1257,6 +919,7 @@ int __stdcall PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
 int __stdcall GetClientRect(uintptr_t, void *);
 #endif
+DISPATCH_IMPORT int __stdcall GetCursorPos(int *);
 #include "mouse_tracking.h"
 static void discard(u32 tid, uintptr_t h) {
     discard_tracking(tid,h);
@@ -1506,124 +1169,6 @@ void WIN(PostQuitMessage, 4) PostQuitMessage(int code) {
 // Stage one native event. Peek without removal and filtered waits must
 // preserve the event until it matches an actual dequeue.
 #ifdef _M_X64
-// The guest has no Windows sound scheme. Use the default beep fallback:
-// a short 750 Hz triangle with a soft attack and decay. The native mixer
-// copies PCM before returning and continues playback asynchronously.
-DISPATCH_IMPORT u32 WxePlayback(u32, const void *, u32);
-int WIN(MessageBeep, 4) MessageBeep(u32 type) {
-    (void)type;
-    enum { FRAMES = 3072 };
-    static u8 playing;
-    static int16_t pcm[FRAMES * 2];
-    if (WxePlayback(4, NULL, 0) != 1) {
-        SetLastError(1167);
-        return 0;
-    }
-    // Do not block or interrupt PCM already queued by the application.
-    if (WxePlayback(5, NULL, 0) || __atomic_test_and_set(&playing, __ATOMIC_ACQUIRE)) {
-        SetLastError(170);
-        return 0;
-    }
-    for (int i = 0; i < FRAMES; ++i) {
-        int phase = i % 64;
-        int sample = phase < 32 ? phase - 16 : 48 - phase;
-        int envelope = i < 192 ? i : (FRAMES - i) / 15;
-        pcm[i * 2] = pcm[i * 2 + 1] = (int16_t)(sample * envelope);
-    }
-    u32 accepted = WxePlayback(1, pcm, sizeof pcm);
-    if (accepted != sizeof pcm) SetLastError(29);
-    __atomic_clear(&playing, __ATOMIC_RELEASE);
-    return accepted == sizeof pcm;
-}
-
-int wxe_draw_caret(uintptr_t, int, int, int, int, int);
-const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
-static int render_caret(Caret c) {
-    return wxe_draw_caret(c.h, c.x, c.y, c.hidden || c.blank ? 0 : c.width, c.height, c.gray);
-}
-static Caret *current_caret(void) {
-    unsigned i = queue_slot(me());
-    return i < THREADS && carets[i].h ? &carets[i] : NULL;
-}
-int WIN(DestroyCaret, 0) DestroyCaret(void) {
-    enter();
-    Caret *c = current_caret();
-    Caret old = c ? *c : (Caret){0};
-    if (c) *c = (Caret){0};
-    leave();
-    if (!old.h) return 0;
-    if (!old.hidden) wxe_draw_caret(old.h, 0, 0, 0, 0, 0);
-    return 1;
-}
-int WIN(CreateCaret, 16) CreateCaret(uintptr_t h, uintptr_t bitmap, int width, int height) {
-    // A bitmap brings its own size. The caret inverts what its set pixels
-    // cover, so that a black bitmap stays invisible, and programs use one to
-    // report a position only. Other patterns are drawn as a solid block.
-    int blank = 0;
-    if (bitmap > 1) {
-        int pitch;
-        const u32 *pixels = wxe_bitmap_pixels(bitmap, &width, &height, &pitch);
-        if (!pixels) return fail(6);
-        blank = 1;
-        for (int y = 0; blank && y < height; ++y)
-            for (int x = 0; blank && x < width; ++x)
-                blank = !(pixels[y * pitch + x] & 0xffffff);
-    }
-    if (width < 0 || height < 0) return fail(87);
-    enter();
-    Window64 *b = h ? binding(h) : NULL;
-    unsigned q = queue_slot(me());
-    if (!b || b->tid != me() || q == THREADS) {
-        leave();
-        return fail(1400);
-    }
-    Caret old = carets[q];
-    carets[q] = (Caret){.h = h, .width = width ? width : 1, .height = height ? height : 1,
-                        .gray = bitmap == 1, .blank = blank, .hidden = 1};
-    leave();
-    if (old.h && !old.hidden) wxe_draw_caret(old.h, 0, 0, 0, 0, 0);
-    return 1;
-}
-int WIN(GetCaretPos, 4) GetCaretPos(int *point) {
-    if (!point) return fail(87);
-    enter();
-    Caret *c = current_caret();
-    int x = c ? c->x : 0, y = c ? c->y : 0;
-    leave();
-    point[0] = x;
-    point[1] = y;
-    return c != NULL;
-}
-int WIN(SetCaretPos, 8) SetCaretPos(int x, int y) {
-    enter();
-    Caret *c = current_caret();
-    if (!c) {
-        leave();
-        return 0;
-    }
-    c->x = x;
-    c->y = y;
-    Caret copy = *c;
-    leave();
-    return copy.hidden || render_caret(copy);
-}
-static int show_caret(uintptr_t h, int show) {
-    enter();
-    Caret *c = current_caret();
-    if (!c || (h && h != c->h)) {
-        leave();
-        return 0;
-    }
-    u32 before = c->hidden;
-    if (show && before) --c->hidden;
-    if (!show && before != UINT32_MAX) ++c->hidden;
-    Caret copy = *c;
-    leave();
-    return !!before == !!copy.hidden || render_caret(copy);
-}
-int WIN(ShowCaret, 4) ShowCaret(uintptr_t h) { return show_caret(h, 1); }
-int WIN(HideCaret, 4) HideCaret(uintptr_t h) { return show_caret(h, 0); }
-
 uintptr_t WIN(GetCapture, 0) GetCapture(void) {
     enter();
     Window64 *b = capture_window ? binding(capture_window) : NULL;
@@ -1640,7 +1185,7 @@ uintptr_t WIN(SetCapture, 4) SetCapture(uintptr_t h) {
         return fail(1400);
     }
     uintptr_t previous = capture_window;
-    if (previous != h) cursor_offset[0] = cursor_offset[1] = 0;
+    if (previous != h) wxe_pointer_recenter();
     capture_window = h;
     leave();
     if (previous && previous != h)
@@ -1654,7 +1199,7 @@ int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
     uintptr_t h = b && b->tid == me() ? capture_window : 0;
     if (h) {
         capture_window = 0;
-        cursor_offset[0] = cursor_offset[1] = 0;
+        wxe_pointer_recenter();
     }
     leave();
     if (h) SendMessageW(h, 0x215, 0, 0);
@@ -1895,8 +1440,8 @@ static int poll_native(uintptr_t painting) {
         leave();
     }
     if (status == 1) {
-        relative = relative_mouse(event, motion);
-        confine_mouse(event);
+        relative = wxe_relative_mouse(event, motion);
+        wxe_confine_mouse(event);
     }
 #else
     int status = WxeTryMessage(event);
@@ -1908,7 +1453,7 @@ static int poll_native(uintptr_t painting) {
             MouseTrack *t = i < THREADS ? &tracking[i] : NULL;
             // A clipped pointer cannot leave its window. The native one gets
             // out for the moment that the desktop needs to capture it.
-            if (!t || !t->tid || (t->request.flags & M_NC) || cursor_limited) {
+            if (!t || !t->tid || (t->request.flags & M_NC) || wxe_pointer_limited()) {
                 --reserved;
                 leave();
                 return POLL_STAGED;
@@ -1944,8 +1489,8 @@ static int poll_native(uintptr_t painting) {
             leave();
         }
         lent_mouse(event);
-        relative = relative_mouse(event, motion);
-        confine_mouse(event);
+        relative = wxe_relative_mouse(event, motion);
+        wxe_confine_mouse(event);
         capture_mouse(event);
     }
 #endif

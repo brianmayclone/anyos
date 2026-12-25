@@ -2,6 +2,8 @@
 // Win64 class dispatch and window data live in the PE process. The kernel
 // continues to route messages to the same entry point after subclassing.
 #include "accprop.h"
+#include "caret64.h"
+#include "pointer.h"
 typedef uintptr_t (*WindowProc64)(uintptr_t, u32, uintptr_t, uintptr_t);
 extern uintptr_t wxe_class_info(uintptr_t, u32 *, uintptr_t *);
 extern void wxe_bind_icon(uintptr_t, uintptr_t);
@@ -169,15 +171,8 @@ __declspec(dllexport) uintptr_t GetSystemMenu(uintptr_t h, int revert) {
 
 #include "clipboard64.h"
 
-typedef struct {
-    uintptr_t h;
-    int x, y, width, height, gray, blank;
-    u32 hidden;
-} Caret;
-static Caret carets[THREADS];
 static unsigned queue_slot(u32 tid);
 static uintptr_t capture_window;
-static int cursor_offset[2];
 static void power_release_window(uintptr_t h);
 static void device_release_window(uintptr_t h);
 unsigned wxe_release_window_store(struct WindowStore *store);
@@ -196,11 +191,10 @@ static void class_menu(uintptr_t h);
 static void release_binding(Window64 *b) {
     power_release_window(b->h);
     device_release_window(b->h);
-    unsigned q = queue_slot(b->tid);
-    if (q < THREADS && carets[q].h == b->h) carets[q] = (Caret){0};
+    wxe_caret_release(queue_slot(b->tid), b->h);
     if (capture_window == b->h) {
         capture_window = 0;
-        cursor_offset[0] = cursor_offset[1] = 0;
+        wxe_pointer_recenter();
     }
     if (clipboard_window == b->h) clipboard_window = 0;
     if (clipboard_owner == b->h) clipboard_owner = 0;
