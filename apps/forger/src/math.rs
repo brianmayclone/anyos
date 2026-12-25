@@ -18,6 +18,13 @@ pub fn dot(a: V3, b: V3) -> f32 {
 pub fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
+#[cfg(target_arch = "aarch64")]
+pub fn sqrt(x: f32) -> f32 {
+    use core::arch::aarch64::{vdup_n_f32, vget_lane_f32, vsqrt_f32};
+    // NEON belongs to every 64-bit ARM processor this runs on.
+    unsafe { vget_lane_f32::<0>(vsqrt_f32(vdup_n_f32(x.max(0.0)))) }
+}
+#[cfg(target_arch = "x86_64")]
 pub fn sqrt(x: f32) -> f32 {
     use core::arch::x86_64::{_mm_cvtss_f32, _mm_set_ss, _mm_sqrt_ss};
     // SSE belongs to every x86-64 processor.

@@ -12,6 +12,15 @@ pub struct Phases {
     spent: [u64; NAMES.len()],
 }
 
+#[cfg(target_arch = "aarch64")]
+fn ticks() -> u64 {
+    let now: u64;
+    // SAFETY: programs may read the counter of the system.
+    unsafe { core::arch::asm!("mrs {}, cntvct_el0", out(reg) now, options(nomem, nostack)) };
+    now
+}
+
+#[cfg(target_arch = "x86_64")]
 fn ticks() -> u64 {
     // SAFETY: the counter belongs to every x86-64 processor.
     unsafe { core::arch::x86_64::_rdtsc() }
