@@ -57,6 +57,12 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @property (copy) NSString *label; @property (retain) id vertexFunction, fragmentFunction; @property (copy) MTLVertexDescriptor *vertexDescriptor; @property (readonly) id colorAttachments, vertexBuffers, fragmentBuffers; @property NSUInteger sampleCount, rasterSampleCount, depthAttachmentPixelFormat, stencilAttachmentPixelFormat, inputPrimitiveTopology, maxVertexAmplificationCount, maxTessellationFactor, tessellationPartitionMode, tessellationFactorFormat, tessellationControlPointIndexType, tessellationFactorStepFunction, tessellationOutputWindingOrder;
 @property (getter=isAlphaToCoverageEnabled) BOOL alphaToCoverageEnabled; @property (getter=isAlphaToOneEnabled) BOOL alphaToOneEnabled; @property (getter=isRasterizationEnabled) BOOL rasterizationEnabled; @property (getter=isTessellationFactorScaleEnabled) BOOL tessellationFactorScaleEnabled; @property BOOL supportIndirectCommandBuffers; @property (copy) NSArray *binaryArchives;
 @end
+@interface MTLTileRenderPipelineColorAttachmentDescriptor : NSObject <NSCopying>
+@property NSUInteger pixelFormat;
+@end
+@interface MTLTileRenderPipelineDescriptor : NSObject <NSCopying>
+@property (copy) NSString *label; @property (retain) id tileFunction; @property NSUInteger rasterSampleCount, maxTotalThreadsPerThreadgroup, maxCallStackDepth; @property BOOL threadgroupSizeMatchesTileSize, supportAddingBinaryFunctions; @property (readonly) id colorAttachments, tileBuffers; @property (copy) NSArray *binaryArchives, *preloadedLibraries; @property (copy) id linkedFunctions;
+@end
 @interface MTLStageInputOutputDescriptor : NSObject <NSCopying>
 @property (readonly) id attributes, layouts; @property NSUInteger indexType, indexBufferIndex;
 @end
@@ -83,7 +89,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; NSDictionary *_constants; }
 @end
-@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; }
+@interface MXEPipelineState : MXEMetalObject { @public MXEMetalPipeline made; NSUInteger tiles; }  // tiles: 0 not for them, 2 with a thread for each pixel
 @end
 @interface MXEDepthState : MXEMetalObject { @public uint32_t compare, write, tested; MXEMetalStencil front, back; }
 @end
@@ -97,7 +103,7 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEBlitEncoder : MXEEncoder
 @end
-@interface MXEStateEncoder : MXEEncoder { @public MXEMetalState _state; }
+@interface MXEStateEncoder : MXEEncoder { @public MXEMetalState _state; MXEMetalStage _tiles; }  // what the functions for tiles get
 @end
 @interface MXERenderEncoder : MXEStateEncoder
 - (id)initWithCommands:(MXECommandBuffer *)c pass:(MTLRenderPassDescriptor *)p;

@@ -58,7 +58,7 @@ static uint64_t number(const uint8_t *p, int n) { uint64_t v = 0; memcpy(&v, p, 
 }
 @end
 @implementation MXEPipelineState
-- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; } - (NSUInteger)threadExecutionWidth { return 32; } - (NSUInteger)staticThreadgroupMemoryLength { return 0; } - (BOOL)supportIndirectCommandBuffers { return NO; } - (NSUInteger)maxTotalThreadsPerThreadgroupForTile { return 0; } - (BOOL)threadgroupSizeMatchesTileSize { return NO; } - (NSUInteger)imageblockSampleLength { return 0; }
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; } - (NSUInteger)threadExecutionWidth { return 32; } - (NSUInteger)staticThreadgroupMemoryLength { return 0; } - (BOOL)supportIndirectCommandBuffers { return NO; } - (NSUInteger)maxTotalThreadsPerThreadgroupForTile { return 1024; } - (BOOL)threadgroupSizeMatchesTileSize { return tiles == 2; } - (NSUInteger)imageblockSampleLength { return 0; }
 @end
 @implementation MXEDepthState
 @end

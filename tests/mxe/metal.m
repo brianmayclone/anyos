@@ -175,6 +175,34 @@ static void targets(id<Metal> d, id<Metal> queue) {
   id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:s]; for (int i = 0; i < 3; i++) [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   static float a[32 * 32 * 4], b[32 * 32]; [t[0] getBytes:a bytesPerRow:512 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; [t[1] getBytes:b bytesPerRow:128 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; bool right = true; for (int i = 0; i < 1024; i++) right &= a[i * 4] == 1 && a[i * 4 + 1] == .5 && a[i * 4 + 2] == .75 && b[i] == 4.75; check(right, "colours go on"); if (!right) printf("%g %g %g, %g\n", a[0], a[1], a[2], b[0]);
 }
+// A kernel for the tiles of a pass, between drawing: it sees what was drawn, and what comes later sees its pixels.
+static NSString *const turning = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Two { half4 a [[color(0)]]; float b [[color(1)]]; };
+kernel void turn(imageblock<Two> tile, constant float &more [[buffer(0)]], device atomic_uint &count [[buffer(1)]], ushort2 at [[thread_position_in_threadgroup]], uint2 all [[thread_position_in_grid]]) {
+  Two p = tile.read(at); p.a.r = p.a.r * 4 - 1 + all.x + more; tile.write(p, at); threadgroup_barrier(mem_flags::mem_threadgroup_imageblock);
+  float other = tile.read(ushort2(tile.get_width() - 1 - at.x, at.y)).a.r; threadgroup_barrier(mem_flags::mem_threadgroup_imageblock); p.b = other; tile.write(p, at); atomic_fetch_add_explicit(&count, 1, memory_order_relaxed);
+}
+)";
+@interface MTLTileRenderPipelineDescriptor : NSObject
+@property (strong) id tileFunction; @property BOOL threadgroupSizeMatchesTileSize; @property (readonly) NSArray *colorAttachments;
+@end
+@protocol Tiles
+- (id)newRenderPipelineStateWithTileDescriptor:(id)d options:(NSUInteger)o reflection:(id *)r error:(NSError **)e; - (NSUInteger)tileWidth; - (NSUInteger)tileHeight; - (void)dispatchThreadsPerTile:(Extent)t; - (void)setTileBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setTileBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i;
+@end
+static void passes(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:going options:nil error:&e], k = [d newLibraryWithSource:turning options:nil error:&e]; check(l && k, "text for tiles"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = [l newFunctionWithName:@"all"]; p.fragmentFunction = [l newFunctionWithName:@"onward"]; NSUInteger kinds[] = {125, 55}; id<Metal> t[2]; MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor]; MTLTileRenderPipelineDescriptor *q = [MTLTileRenderPipelineDescriptor new]; q.tileFunction = [k newFunctionWithName:@"turn"]; q.threadgroupSizeMatchesTileSize = YES;
+  for (int i = 0; i < 2; i++) { ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[i]).pixelFormat = kinds[i]; ((MTLRenderPipelineColorAttachmentDescriptor *)q.colorAttachments[i]).pixelFormat = kinds[i]; MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:kinds[i] width:100 height:50 mipmapped:NO]; x.usage = 5; t[i] = [d newTextureWithDescriptor:x]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[i]; a.texture = t[i]; a.loadAction = 2; a.storeAction = 1; a.clearColor = (Clear){0, .5, .75, 1}; }
+  id s = [d newRenderPipelineStateWithDescriptor:p error:&e], z = [(id<Tiles>)d newRenderPipelineStateWithTileDescriptor:q options:0 reflection:NULL error:&e]; check(s && z, "pipeline for tiles"); if (!z) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:r], count = [d newBufferWithLength:4 options:0]; id<Tiles> y = (id)x; float more = 7; NSUInteger w = [y tileWidth], h = [y tileHeight]; check(w == 32 && h == 32, "size of a tile");
+  [x setRenderPipelineState:s]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x setRenderPipelineState:z]; [y setTileBytes:&more length:4 atIndex:0]; [y setTileBuffer:count offset:0 atIndex:1]; [y dispatchThreadsPerTile:(Extent){w, h, 1}]; [x setRenderPipelineState:s]; [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check([c status] == 4, "commands with tiles");
+  static float a[100 * 50 * 4], b[100 * 50]; [t[0] getBytes:a bytesPerRow:1600 fromRegion:(Box){0, 0, 0, {100, 50, 1}} mipmapLevel:0]; [t[1] getBytes:b bytesPerRow:400 fromRegion:(Box){0, 0, 0, {100, 50, 1}} mipmapLevel:0]; bool right = true; int bad = -1;
+  // Pixels beyond the right edge read as 0 before the kernel adds to them.
+  for (int i = 0; i < 5000; i++) { int at = i % 100, other = at / 32 * 32 + 31 - at % 32; float far = other + 7 - (other > 99); bool same = a[i * 4] == at + 7.25f && a[i * 4 + 1] == .5f && a[i * 4 + 2] == .75f && b[i] == far * 2 + at + 7; if (!same && bad < 0) bad = i; right &= same; }
+  check(right, "a kernel changes what was drawn"); if (!right) printf("at %d: %g %g %g, %g\n", bad, a[bad * 4], a[bad * 4 + 1], a[bad * 4 + 2], b[bad]); check(*(uint32_t *)[count contents] == 4 * 2 * 1024, "threads of all tiles");
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); check([d supportsFamily:1001], "family"); NSError *e = nil;
@@ -231,7 +259,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

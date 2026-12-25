@@ -309,7 +309,7 @@ template <class T, access A = access::read> struct texture2d_ms_array { _tex _t;
 // The pixels of a thread group. Only kernels get one, see describe.cpp.
 struct imageblock_layout_implicit {}; struct imageblock_layout_explicit {}; template <class T> struct imageblock_layout_imageblock_data {}; enum class imageblock_data_rate { color, sample };
 template <class E, class L = imageblock_layout_implicit> struct imageblock {
-  E *_at; ushort2 _size;
+  E *_at; ushort2 _size; uint _targets, _own; ushort2 _threads, _group; _tex _target[8];
   _IN ushort get_width() const { return _size.x; } _IN ushort get_height() const { return _size.y; } _IN ushort get_num_samples() const { return 1; } _IN ushort get_num_colors(ushort2) const { return 1; } _IN ushort get_color_coverage_mask(ushort2, ushort) const { return 1; }
   _IN E *data(ushort2 c) const { return _at + (uint(c.y) * uint(_size.x) + uint(c.x)); } _IN E *data(ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { return data(c); }
   _IN E read(ushort2 c) const { return *data(c); } _IN E read(ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { return *data(c); } _IN void write(E e, ushort2 c) const { *data(c) = e; } _IN void write(E e, ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { *data(c) = e; }

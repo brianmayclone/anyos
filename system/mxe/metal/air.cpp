@@ -280,8 +280,8 @@ private:
     Id part = p.kind == 'f' ? real(32) : s.type(sv::TypeInt, {32, 0});
     p.type = s.type(sv::TypeImage, {part, dim, uint32_t(p.depth), uint32_t(p.array), uint32_t(p.many), p.storage ? 2u : 1u, 0});
     if (p.storage) { s.capability(ReadAny); s.capability(WriteAny); }
-    p.variable = s.variable(pointer(sv::UniformConstant, p.type), sv::UniformConstant); s.decorate(p.variable, sv::DescriptorSet, {stage == Fragment}); s.decorate(p.variable, sv::Binding, {p.index + (p.storage ? MXE_IMAGES : MXE_TEXTURES)}); interface.push_back(p.variable);
-    pictures[&a] = p; layout += ("texture " + Twine(p.index) + " " + p.shape + " " + Twine(p.kind) + (p.storage ? n.has("air.read_write") ? " read_write" : " write" : " sample") + "\n").str();
+    p.variable = s.variable(pointer(sv::UniformConstant, p.type), sv::UniformConstant); s.decorate(p.variable, sv::DescriptorSet, {stage == Fragment}); s.decorate(p.variable, sv::Binding, {p.index > 127 ? p.index - 128 + MXE_TILES : p.index + (p.storage ? MXE_IMAGES : MXE_TEXTURES)}); interface.push_back(p.variable);
+    pictures[&a] = p; layout += ((p.index > 127 ? "tile " : "texture ") + Twine(p.index & 127) + " " + p.shape + " " + Twine(p.kind) + (p.storage ? n.has("air.read_write") ? " read_write" : " write" : " sample") + "\n").str();
   }
   Id sampler(uint32_t binding) { Id v = s.variable(pointer(sv::UniformConstant, s.type(sv::TypeSampler)), sv::UniformConstant); s.decorate(v, sv::DescriptorSet, {stage == Fragment}); s.decorate(v, sv::Binding, {binding}); interface.push_back(v); return v; }
 
@@ -318,10 +318,11 @@ private:
       else if (is("air.base_vertex")) { s.capability(DrawParameters); v = fit(input(4424, u32), 1, t); }
       else if (is("air.base_instance")) { s.capability(DrawParameters); v = fit(input(4425, u32), 1, t); }
       else if (is("air.thread_position_in_grid")) v = fit(input(28, u3), 3, t);
-      else if (is("air.thread_position_in_threadgroup")) v = fit(input(27, u3), 3, t);
+      else if (is("air.thread_position_in_threadgroup") || is("air.pixel_position_in_tile")) v = fit(input(27, u3), 3, t);
       else if (is("air.threadgroup_position_in_grid")) v = fit(input(26, u3), 3, t);
       else if (is("air.thread_index_in_threadgroup")) v = fit(input(29, u32), 1, t);
-      else if (is("air.imageblock_size")) { Id both = s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}); v = fit(s.value(sv::CompositeConstruct, vector(u32, 2), {s.value(sv::BitwiseAnd, u32, {both, number(65535)}), s.value(sv::ShiftRightLogical, u32, {both, number(16)})}), 2, t); }
+      else if (is("air.imageblock_size") || is("air.pixels_per_tile")) { Id both = s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}); v = fit(s.value(sv::CompositeConstruct, vector(u32, 2), {s.value(sv::BitwiseAnd, u32, {both, number(65535)}), s.value(sv::BitwiseAnd, u32, {s.value(sv::ShiftRightLogical, u32, {both, number(16)}), number(32767)})}), 2, t); }
+      else if (is("air.imageblock_targets")) v = fit(s.value(sv::ShiftRightLogical, u32, {s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}), number(31)}), 1, t);
       else if (is("air.threads_per_threadgroup") || is("air.dispatch_threads_per_threadgroup")) v = fit(threads(), 3, t);
       else if (is("air.threads_per_grid")) v = fit(grid(), 3, t);
       else if (is("air.threadgroups_per_grid")) v = fit(input(24, u3), 3, t);

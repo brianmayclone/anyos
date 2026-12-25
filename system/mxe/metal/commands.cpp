@@ -8,7 +8,7 @@
 namespace metal {
 struct Commands : Object {
   Commands() : Object(Kind::Commands) {}
-  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{};
+  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false;  // the open pass; a kernel gets its targets
 };
 static const uint64_t CHUNK = 1 << 20;
 
@@ -32,7 +32,8 @@ static VkDescriptorSet describe(Commands *c, Stage &s, const MXEMetalStage &give
   std::vector<VkDescriptorImageInfo> what(s.places.size()); std::vector<VkWriteDescriptorSet> w; for (size_t i = 0; i < s.places.size(); i++) {
     Place &p = s.places[i]; VkDescriptorImageInfo &o = what[i]; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL; if (p.what == 's' || p.what == 'f') { auto *x = p.what == 'f' ? fixed_sampler(p.fixed) : p.index < 16 ? of<Sampler>(given.samplers[p.index], Kind::Sampler) : nullptr; if (!x) x = plain_sampler(); if (!x) return 0; o.sampler = x->sampler; }
     else if (p.what == 'c') { o.imageView = c->targets[p.index & 7]; if (!o.imageView) return 0; }
-    else { auto *t = p.index < 128 ? of<Texture>(given.textures[p.index], Kind::Texture) : nullptr; if (!t || (p.what == 'i' && !t->stored)) t = nothing(p.shape.c_str(), p.kind); if (!t) return 0; o.imageView = p.what == 'i' ? t->stored : t->sampled; }
+    else if (p.what == 'b' && c->tiles && c->targets[p.index & 7]) o.imageView = c->targets[p.index & 7];
+    else { auto *t = p.what == 'b' ? nullptr : p.index < 128 ? of<Texture>(given.textures[p.index], Kind::Texture) : nullptr; if (!t || (p.what == 'i' && !t->stored)) t = nothing(p.shape.c_str(), p.kind); if (!t) return 0; o.imageView = p.what != 't' ? t->stored : t->sampled; }
     VkWriteDescriptorSet x{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; x.dstSet = set; x.dstBinding = p.binding; x.descriptorCount = 1; x.descriptorType = descriptor(p); x.pImageInfo = &o; w.push_back(x);
   }
   d->UpdateDescriptorSets(d->device, uint32_t(w.size()), w.data(), 0, nullptr); return set;
@@ -49,7 +50,7 @@ static void tell(Stage &s, const MXEMetalStage &g, const MXEMetalState &m, const
 static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const uint32_t *grid, const uint32_t *group, uint32_t *words) {
   Device *d = device(); Stage &s = p->stages[n]; const MXEMetalStage &g = m.stages[n]; MXEMetalSlot at; if (!take(c, sizeof(MXEArguments), at)) return false; auto *a = reinterpret_cast<MXEArguments *>(contents(at)); memset(a, 0, sizeof *a); for (int i = 0; i < 31; i++) a->buffers[i] = address(g.buffers[i]);
   for (int i = 0; i < 31; i++) if (!a->buffers[i] && (s.buffers & ~s.told) >> i & 1) { s.told |= 1u << i; auto *b = of<Buffer>(g.buffers[i].object, Kind::Buffer); fprintf(stderr, "MXE: the Metal function %s takes the buffer %d, but %s\n", s.name.c_str(), i, b ? "its offset is past the end" : "none is set"); }
-  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (s.block) { uint64_t w = m.block[0] ? m.block[0] : group[0], h = m.block[1] ? m.block[1] : group[1]; if (w > 1024 || h > 1024) return false; a->block = uint32_t(w | h << 16); a->group[31] = used; used += (w * h * s.block + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
+  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (s.block) { uint64_t w = m.block[0] ? m.block[0] : group[0], h = m.block[1] ? m.block[1] : group[1]; if (w > 1024 || h > 1024) return false; a->block = uint32_t(w | h << 16) | (c->tiles ? 1u << 31 : 0); a->group[31] = used; used += (w * h * s.block + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
   tell(s, g, m, grid); if (s.constants) a->constants = s.constants->address; for (int i = 0; i < 128; i++) if (g.textures[i]) a->textures[i / 64] |= 1ull << i % 64; if (grid) memcpy(a->grid, grid, 12);
   VkDescriptorSet set = describe(c, s, g); if (!set) return false; auto point = p->kernel ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS; d->CmdBindDescriptorSets(c->buffer, point, p->layout, uint32_t(n), 1, &set, 0, nullptr); uint64_t where = address(at); d->CmdPushConstants(c->buffer, p->layout, p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : n ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, n ? 8 : 0, 8, &where); return true;
 }
@@ -63,11 +64,20 @@ static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch
 static bool pass(Commands *c, const MXEMetalPass &m) {
   Device *d = device(); if (c->drawing) return false; VkRenderingAttachmentInfo color[8], depth, stencil; uint32_t n = 0, w = m.width, h = m.height; auto fill = [&](const MXEMetalAttachment &a, VkRenderingAttachmentInfo &o) {
     o = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; auto *t = of<Texture>(a.texture, Kind::Texture); if (!t) return true; VkImageView v = target(t, a.mipmap, a.layer, m.layers); if (!v) return false; o.imageView = v; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    o.loadOp = a.load == 2 ? VK_ATTACHMENT_LOAD_OP_CLEAR : a.load == 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE; o.storeOp = a.store == 1 || a.store >= 3 ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE; uint32_t tw = std::max(1u, t->made.width >> a.mipmap), th = std::max(1u, t->made.height >> a.mipmap); w = w ? std::min(w, tw) : tw; h = h ? std::min(h, th) : th;
+    o.loadOp = a.load == 2 ? VK_ATTACHMENT_LOAD_OP_CLEAR : a.load == 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE; o.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // the pass may be interrupted
+    uint32_t tw = std::max(1u, t->made.width >> a.mipmap), th = std::max(1u, t->made.height >> a.mipmap); w = w ? std::min(w, tw) : tw; h = h ? std::min(h, th) : th;
     if (auto *r = of<Texture>(a.resolve, Kind::Texture); r && (a.store == 2 || a.store == 3)) { o.resolveImageView = target(r, a.resolve_mipmap, a.resolve_layer, m.layers); if (!o.resolveImageView) return false; o.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL; o.resolveMode = t->format.aspect == VK_IMAGE_ASPECT_COLOR_BIT && !whole_numbers(t->format.format) ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; } return true; };
   for (uint32_t i = 0; i < 8; i++) { if (!fill(m.targets[i], color[i])) return false; c->targets[i] = color[i].imageView; auto *t = of<Texture>(m.targets[i].texture, Kind::Texture); if (!t) continue; n = i + 1; const double *k = m.targets[i].clear; int whole = whole_numbers(t->format.format); for (int j = 0; j < 4; j++) if (whole == 2) color[i].clearValue.color.int32[j] = int32_t(k[j]); else if (whole) color[i].clearValue.color.uint32[j] = uint32_t(k[j]); else color[i].clearValue.color.float32[j] = float(k[j]); }
   if (!fill(m.depth, depth) || !fill(m.stencil, stencil)) return false; depth.clearValue.depthStencil.depth = float(m.depth.clear[0]); stencil.clearValue.depthStencil.stencil = uint32_t(m.stencil.clear[0]); if (!w || !h) return false;
-  VkRenderingInfo r{VK_STRUCTURE_TYPE_RENDERING_INFO}; r.renderArea.extent = {w, h}; r.layerCount = m.layers ? m.layers : 1; r.colorAttachmentCount = n; r.pColorAttachments = color; if (depth.imageView) r.pDepthAttachment = &depth; if (stencil.imageView) r.pStencilAttachment = &stencil; d->CmdBeginRendering(c->buffer, &r); c->drawing = true; c->width = w; c->height = h; return true;
+  VkRenderingInfo r{VK_STRUCTURE_TYPE_RENDERING_INFO}; r.renderArea.extent = {w, h}; r.layerCount = m.layers ? m.layers : 1; r.colorAttachmentCount = n; r.pColorAttachments = color; if (depth.imageView) r.pDepthAttachment = &depth; if (stencil.imageView) r.pStencilAttachment = &stencil; d->CmdBeginRendering(c->buffer, &r); c->drawing = true; c->width = w; c->height = h; c->pass = m; return true;
+}
+static void pass_end(Commands *c);
+/// Kernels cannot run inside of a pass. It ends, the kernel changes its targets as images, and the pass goes on with them.
+static bool tiles(Commands *c, const MXEMetalState &m, const uint32_t *threads) {
+  if (!c->drawing || !m.block[0] || !m.block[1] || !threads[0] || !threads[1]) return false;
+  MXEMetalPass p = c->pass; for (auto &a : p.targets) if (auto *t = of<Texture>(a.texture, Kind::Texture); t && (t->made.samples > 1 || !storable(t->format, t->tiling))) { fprintf(stderr, "MXE: a Metal function for tiles cannot change a target of format %u with %u samples\n", t->made.format, t->made.samples); return false; }
+  uint32_t across = (c->width - 1) / m.block[0] + 1, down = (c->height - 1) / m.block[1] + 1; MXEMetalDispatch k{{across * threads[0], down * threads[1], 1}, {threads[0], threads[1], 1}, {}};
+  pass_end(c); c->tiles = true; bool ok = dispatch(c, m, k); c->tiles = false; for (auto &a : p.targets) a.load = 1; p.depth.load = p.stencil.load = 1; return pass(c, p) && ok;
 }
 static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRendering(c->buffer); c->drawing = false; barrier(c->buffer); }
 
@@ -124,6 +134,7 @@ uint64_t metal_commands(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint6
     case MXE_METAL_DRAW: ok = draw(x, *reinterpret_cast<const MXEMetalState *>(b), *reinterpret_cast<const MXEMetalDraw *>(c)); break;
     case MXE_METAL_PASS_END: pass_end(x); ok = true; break;
     case MXE_METAL_DISPATCH: ok = dispatch(x, *reinterpret_cast<const MXEMetalState *>(b), *reinterpret_cast<const MXEMetalDispatch *>(c)); break;
+    case MXE_METAL_TILES: ok = tiles(x, *reinterpret_cast<const MXEMetalState *>(b), reinterpret_cast<const uint32_t *>(c)); break;
     case MXE_METAL_COPY: ok = copy(x, *reinterpret_cast<const MXEMetalCopy *>(b)); break;
     case MXE_METAL_COMMIT: ok = commit(x); break;
   }

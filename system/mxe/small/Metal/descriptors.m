@@ -19,7 +19,7 @@ static id copy_of(id from) {
 - (void)take:(MXEList *)l { for (NSNumber *k in l->_all) [self setObject:[l->_all objectForKey:k] atIndexedSubscript:[k unsignedIntegerValue]]; } - (void)reset { [_all removeAllObjects]; }
 @end
 #define LIST(c) @interface c : MXEList @end @implementation c @end
-LIST(MTLRenderPassColorAttachmentDescriptorArray) LIST(MTLRenderPipelineColorAttachmentDescriptorArray) LIST(MTLVertexAttributeDescriptorArray) LIST(MTLVertexBufferLayoutDescriptorArray) LIST(MTLPipelineBufferDescriptorArray)
+LIST(MTLRenderPassColorAttachmentDescriptorArray) LIST(MTLRenderPipelineColorAttachmentDescriptorArray) LIST(MTLVertexAttributeDescriptorArray) LIST(MTLVertexBufferLayoutDescriptorArray) LIST(MTLPipelineBufferDescriptorArray) LIST(MTLTileRenderPipelineColorAttachmentDescriptorArray)
 
 @implementation MTLTextureDescriptor
 COPIES
@@ -81,6 +81,16 @@ COPIES
 - (id)init { if ((self = [super init])) { _colors = [[MTLRenderPipelineColorAttachmentDescriptorArray alloc] initOf:[MTLRenderPipelineColorAttachmentDescriptor class]]; _first = [[MTLPipelineBufferDescriptorArray alloc] initOf:[MTLPipelineBufferDescriptor class]]; _second = [[MTLPipelineBufferDescriptorArray alloc] initOf:[MTLPipelineBufferDescriptor class]]; _rasterSampleCount = _sampleCount = 1; _rasterizationEnabled = YES; } return self; }
 - (void)dealloc { [_colors release]; [_first release]; [_second release]; [_label release]; [_vertexFunction release]; [_fragmentFunction release]; [_vertexDescriptor release]; [_binaryArchives release]; [super dealloc]; } - (void)setSampleCount:(NSUInteger)n { _sampleCount = _rasterSampleCount = n; } - (void)setRasterSampleCount:(NSUInteger)n { _sampleCount = _rasterSampleCount = n; }
 - (id)colorAttachments { return _colors; } - (id)vertexBuffers { return _first; } - (id)fragmentBuffers { return _second; } - (id)copyWithZone:(NSZone *)z { MTLRenderPipelineDescriptor *d = copy_of(self); [d->_colors take:_colors]; return d; } - (void)reset { MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new]; for (NSString *k in @[@"label", @"vertexFunction", @"fragmentFunction", @"vertexDescriptor", @"sampleCount", @"depthAttachmentPixelFormat", @"stencilAttachmentPixelFormat", @"inputPrimitiveTopology", @"alphaToCoverageEnabled", @"alphaToOneEnabled", @"rasterizationEnabled"]) [self setValue:[d valueForKey:k] forKey:k]; [d release]; [_colors reset]; }
+@end
+@implementation MTLTileRenderPipelineColorAttachmentDescriptor
+COPIES
+@end
+@implementation MTLTileRenderPipelineDescriptor { MXEList *_colors, *_buffers; }
+- (id)init { if ((self = [super init])) { _colors = [[MTLTileRenderPipelineColorAttachmentDescriptorArray alloc] initOf:[MTLTileRenderPipelineColorAttachmentDescriptor class]]; _buffers = [[MTLPipelineBufferDescriptorArray alloc] initOf:[MTLPipelineBufferDescriptor class]]; _rasterSampleCount = 1; } return self; }
+- (void)dealloc { [_colors release]; [_buffers release]; [_label release]; [_tileFunction release]; [_binaryArchives release]; [_preloadedLibraries release]; [_linkedFunctions release]; [super dealloc]; }
+- (id)colorAttachments { return _colors; } - (id)tileBuffers { return _buffers; }
+- (id)copyWithZone:(NSZone *)z { MTLTileRenderPipelineDescriptor *d = copy_of(self); [d->_colors take:_colors]; return d; }
+- (void)reset { [_colors reset]; [_buffers reset]; [self setTileFunction:nil]; [self setLabel:nil]; _rasterSampleCount = 1; _maxTotalThreadsPerThreadgroup = 0; _threadgroupSizeMatchesTileSize = NO; }
 @end
 @implementation MTLStageInputOutputDescriptor { MXEList *_attributes, *_layouts; }
 - (id)init { if ((self = [super init])) { _attributes = [[MTLVertexAttributeDescriptorArray alloc] initOf:[MTLVertexAttributeDescriptor class]]; _layouts = [[MTLVertexBufferLayoutDescriptorArray alloc] initOf:[MTLVertexBufferLayoutDescriptor class]]; } return self; } - (void)dealloc { [_attributes release]; [_layouts release]; [super dealloc]; }

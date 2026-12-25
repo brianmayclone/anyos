@@ -12,11 +12,12 @@ static bool stage(const MXEMetalFunction &f, const char *varyings, Stage &s, std
   std::istringstream lines(layout); std::string line; while (std::getline(lines, line)) {
     std::istringstream w(line); std::string what, shape, kind, how; uint64_t n = 0, value = 0; w >> what >> n; Place p{}; p.index = uint32_t(n);
     if (what == "texture") { w >> shape >> kind >> how; p.what = how == "sample" ? 't' : 'i'; p.binding = p.index + (p.what == 't' ? MXE_TEXTURES : MXE_IMAGES); p.shape = shape; p.kind = kind[0]; }
+    else if (what == "tile") { w >> shape >> kind; p.what = 'b'; p.binding = p.index + MXE_TILES; p.shape = shape; p.kind = kind[0]; }
     else if (what == "sampler") { p.what = 's'; p.binding = p.index + MXE_SAMPLERS; } else if (what == "fixed") { w >> value; p.what = 'f'; p.binding = p.index + MXE_FIXED_SAMPLERS; p.fixed = value; } else if (what == "fetch") { p.what = 'c'; p.binding = p.index + MXE_TARGETS; } else { if (what == "block") s.block = p.index; if (what == "group") s.group.push_back(p.index); if (what == "buffer" && p.index < 31) s.buffers |= 1u << p.index; continue; } s.places.push_back(p);
   }
   return true;
 }
-VkDescriptorType descriptor(const Place &p) { return p.what == 't' ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : p.what == 'i' ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : p.what == 'c' ? VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT : VK_DESCRIPTOR_TYPE_SAMPLER; }
+VkDescriptorType descriptor(const Place &p) { return p.what == 't' ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : p.what == 'i' || p.what == 'b' ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : p.what == 'c' ? VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT : VK_DESCRIPTOR_TYPE_SAMPLER; }
 static bool set(Stage &s, VkShaderStageFlags who) {
   Device *d = device(); std::vector<VkDescriptorSetLayoutBinding> b; for (Place &p : s.places) b.push_back({p.binding, descriptor(p), 1, who, nullptr});
   VkDescriptorSetLayoutCreateInfo i{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; i.bindingCount = uint32_t(b.size()); i.pBindings = b.data(); return d->good(d->CreateDescriptorSetLayout(d->device, &i, nullptr, &s.set));

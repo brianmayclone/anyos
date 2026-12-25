@@ -95,9 +95,17 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     return true;
   }
   else if (own && own->getName() == "imageblock" && places.kernel) {
-    // Memory of the group with its width and height, in the order of the members in metal_stdlib.h.
-    QualType pixel = cast<ClassTemplateSpecializationDecl>(own)->getTemplateArgs()[0].getAsType(); Parameter at, size; at.form = Form::Group; at.place = 31; at.type = pixel.getAsString(); at.bytes = uint64_t(c.getTypeSizeInChars(pixel).getQuantity()); at.pieces = {w}; at.pieces[0].words.clear();
-    Piece s; s.what = "imageblock_size"; s.name = w.name + ".size"; s.type = "ushort2"; s.element = 'u'; s.bits = 16; s.count = 2; size.pieces = {s}; size.offset = 8; a.form = Form::Bundle; a.members = {at, size}; return true;
+    // The members in metal_stdlib.h: memory of the group, how it is divided, and in a pass the targets.
+    auto *s = cast<ClassTemplateSpecializationDecl>(own); QualType pixel = s->getTemplateArgs()[0].getAsType(); const CXXRecordDecl *kind = metal(s->getTemplateArgs()[1].getAsType()); a.form = Form::Bundle;
+    Parameter at; at.form = Form::Group; at.place = 31; at.type = pixel.getAsString(); at.bytes = uint64_t(c.getTypeSizeInChars(pixel).getQuantity()); at.pieces = {w}; at.pieces[0].words.clear(); a.members.push_back(at);
+    auto value = [&](const char *what, const char *type, unsigned bits, unsigned count, uint64_t offset) { Parameter v; Piece p; p.what = what; p.name = w.name + "." + what; p.type = type; p.element = 'u'; p.bits = bits; p.count = count; v.pieces = {p}; v.offset = offset; a.members.push_back(v); };
+    value("imageblock_size", "ushort2", 16, 2, 8); value("imageblock_targets", "uint", 32, 1, 12); value("thread_index_in_threadgroup", "uint", 32, 1, 16); value("threads_per_threadgroup", "ushort2", 16, 2, 20); value("threadgroup_position_in_grid", "ushort2", 16, 2, 24);
+    if (auto *r = pixel->getAsCXXRecordDecl(); r && !(kind && kind->getName() == "imageblock_layout_explicit")) for (const FieldDecl *f : r->fields()) for (const Note &n : notes(c, *f)) {
+      Piece p; unsigned to = 0; if (n.name != "color" || n.words.empty() || StringRef(n.words[0]).getAsInteger(10, to) || to > 7) continue; if (!number(c, f->getType(), p)) { error = "the member " + f->getNameAsString() + " of an imageblock has a type that MXE cannot provide yet"; return false; }
+      p.name = f->getNameAsString(); p.words = n.words; a.pixel.push_back(p); static const char *const sorts[] = {"half", "float", "int", "uint", "short", "ushort"};
+      Parameter t; t.form = Form::Texture; t.place = 128 + int(to); t.offset = 32 + 8 * to; t.type = std::string("texture2d<") + sorts[p.element == 'f' ? p.bits == 32 : (p.bits == 32 ? 2 : 4) + (p.element == 'u')] + ", read_write>"; Piece q; q.what = "read_write"; q.name = p.name; t.pieces = {q}; a.members.push_back(t);
+    }
+    return true;
   }
   else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
@@ -138,6 +146,16 @@ std::string inner(const Entry &e, const std::vector<std::string> &types, const s
   std::string s = "extern \"C\" __attribute__((used)) void " + e.inner + "(", call;
   for (size_t i = 0; i < types.size(); i++) { std::string n = "a" + std::to_string(i); s += (i ? ", " : "") + ("__typeof__(" + types[i] + ") *" + n); call += std::string(i ? ", " : "") + (e.parameters[i].pointer ? "" : "*") + n; }
   if (!result.empty()) s += (types.empty() ? "" : ", ") + ("__typeof__(" + result + ") *r");
-  return s + ") { " + (result.empty() ? "" : "*r = ") + e.call + "(" + call + "); }\n";
+  std::string before, after; for (size_t i = 0; i < e.parameters.size(); i++) if (!e.parameters[i].pixel.empty()) {
+    // The threads share the work of getting the pixels of a tile and of bringing them back.
+    const std::string b = "a" + std::to_string(i) + "->", each = "if (" + b + "_targets) for (unsigned n = unsigned(" + b + "_size.x) * " + b + "_size.y, step = unsigned(" + b + "_threads.x) * " + b + "_threads.y, i = " + b + "_own; i < n; i += step) { const uint2 at = uint2(" + b + "_group) * uint2(" + b + "_size) + uint2(i % " + b + "_size.x, i / " + b + "_size.x); "; before += each; after += each;
+    for (const Piece &p : e.parameters[i].pixel) {
+      std::string sort = p.element == 'f' ? p.bits == 16 ? "half" : "float" : std::string(p.element == 'u' ? "unsigned " : "") + (p.bits == 16 ? "short" : "int"), it = b + "_at[i]." + p.name, image = "metal::texture2d<" + sort + ", metal::access::read_write>{" + b + "_target[" + p.words[0] + "]}";
+      static const char *const parts[] = {"x", "xy", "xyz", "xyzw"}, *const rest[] = {", 0, 0, 1", ", 0, 1", ", 1", ""}; before += it + " = " + image + ".read(at)." + parts[p.count - 1] + "; "; after += image + ".write(metal::vec<" + sort + ", 4>(" + it + rest[p.count - 1] + "), at); ";
+    }
+    before += "} "; after += "} ";
+  }
+  const std::string wait = "metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup); "; if (!before.empty()) { before += wait; after = wait + after; }
+  return s + ") { " + before + (result.empty() ? "" : "*r = ") + e.call + "(" + call + "); " + after + "}\n";
 }
 }  // namespace msl

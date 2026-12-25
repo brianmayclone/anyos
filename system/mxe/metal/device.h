@@ -50,9 +50,11 @@ struct Texture : Object {
   Texture() : Object(Kind::Texture) {}
   VkImage image = 0; VkDeviceMemory memory = 0; Texture *parent = nullptr; Format format{}; MXEMetalTexture made{};
   VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
-  std::map<uint64_t, VkImageView> targets; std::mutex lock;
+  std::map<uint64_t, VkImageView> targets; std::mutex lock; VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
   std::atomic<uint32_t> uses{1};
 };
+/// Whether kernels can write to images of this kind.
+bool storable(const Format &f, VkImageTiling tiling);
 struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler = 0; };
 
 /// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.

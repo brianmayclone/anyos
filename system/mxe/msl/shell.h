@@ -24,6 +24,7 @@ struct Piece {
 enum class Form { Value, Pieces, Buffer, Group, Texture, Sampler, Table, Bundle };
 struct Parameter {
   Form form = Form::Value; std::vector<Piece> pieces; uint64_t bytes = 0, align = 1; bool writes = false, pointer = false; int place = -1; std::string type;
+  std::vector<Piece> pixel;  ///< members of an imageblock that are colours of the targets
   uint64_t offset = 0; std::vector<Parameter> members;  ///< of a structure or an array with textures, samplers and buffers in it
   template <class F> void leaves(F &&f, uint64_t at = 0) const { if (form != Form::Bundle) f(*this, at + offset); else for (const Parameter &m : members) m.leaves(f, at + offset); }
 };

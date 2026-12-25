@@ -31,6 +31,10 @@ Format format(uint32_t m) {
   return {VK_FORMAT_UNDEFINED, 0, 1, 0, false};
 }
 
+bool storable(const Format &f, VkImageTiling tiling) {
+  Device *d = device(); auto known = reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(vk_icdGetInstanceProcAddr(d->instance, "vkGetPhysicalDeviceFormatProperties")); VkFormatProperties can; known(d->physical, f.format, &can);
+  return (tiling == VK_IMAGE_TILING_OPTIMAL ? can.optimalTilingFeatures : can.linearTilingFeatures) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+}
 static bool views(Texture *t) {
   Device *d = device(); const MXEMetalTexture &m = t->made; static const VkImageViewType types[] = {VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, VK_IMAGE_VIEW_TYPE_3D, VK_IMAGE_VIEW_TYPE_2D_ARRAY};
   // Metal: zero 0, one 1, red 2, green 3, blue 4, alpha 5. Vulkan: identity 0, zero 1, one 2, red 3, ...
@@ -52,7 +56,7 @@ static Texture *texture(const MXEMetalTexture &m) {
   if (!(can.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && !(can.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) return nullptr;
   auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; bool cube = m.type == Cube || m.type == CubeArray, color = f.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = (cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) | (color ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0); i.imageType = m.type <= D1Array ? VK_IMAGE_TYPE_1D : m.type == D3 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {m.width, m.height, m.depth}; i.mipLevels = m.mipmaps; i.arrayLayers = m.layers * (cube ? 6 : 1);
-  i.samples = VkSampleCountFlagBits(m.samples ? m.samples : 1); i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target || !color ? color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
+  i.samples = VkSampleCountFlagBits(m.samples ? m.samples : 1); i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write || (m.usage & Target && color && m.samples <= 1 && storable(f, VK_IMAGE_TILING_OPTIMAL)) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target || !color ? color ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
   if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; } VkMemoryRequirements r; d->GetImageMemoryRequirements(d->device, t->image, &r); int k = d->kind(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, 0);
   VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, r.size, uint32_t(k)}; if (k < 0 || !d->good(d->AllocateMemory(d->device, &a, nullptr, &t->memory)) || !d->good(d->BindImageMemory(d->device, t->image, t->memory, 0)) || !views(t)) { release(t); return nullptr; }
   if (!arrange(t, VK_IMAGE_LAYOUT_UNDEFINED)) { release(t); return nullptr; } return t;
@@ -61,13 +65,13 @@ static Texture *texture(const MXEMetalTexture &m) {
 // ---- Textures in the memory of a buffer. Both see the same pixels, nothing is copied.
 static VkImageCreateInfo row_by_row(const MXEMetalTexture &m, const Format &f, uint32_t width) {
   VkImageCreateInfo i{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; i.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT; i.imageType = VK_IMAGE_TYPE_2D; i.format = f.format; i.extent = {width, m.height, 1}; i.mipLevels = i.arrayLayers = 1; i.samples = VK_SAMPLE_COUNT_1_BIT; i.tiling = VK_IMAGE_TILING_LINEAR; i.initialLayout = VK_IMAGE_LAYOUT_PREINITIALIZED;
-  i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0); return i;
+  i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | (m.usage & Write || (m.usage & Target && storable(f, VK_IMAGE_TILING_LINEAR)) ? VK_IMAGE_USAGE_STORAGE_BIT : 0) | (m.usage & Target ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0); return i;
 }
 static uint64_t row_of(VkImage i) { Device *d = device(); VkImageSubresource s{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0}; VkSubresourceLayout l{}; d->GetImageSubresourceLayout(d->device, i, &s, &l); return l.rowPitch; }
 static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uint64_t row) {
   Device *d = device(); Format f = format(m.format); if (!d || d->lost || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1 || m.type != D2 || !m.width || !m.height || m.width > 16384 || m.height > 16384 || m.mipmaps != 1 || m.layers != 1 || m.samples > 1) return nullptr;
   uint64_t least = uint64_t(m.width) * f.block; if (row < least || row % f.block || offset > b->bytes || row * (m.height - 1) + least > b->bytes - offset) return nullptr;
-  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0;
+  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; t->tiling = VK_IMAGE_TILING_LINEAR;
   VkImageCreateInfo i = row_by_row(m, f, m.width); if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; }
   if (row_of(t->image) != row) {
     // The rows are longer than this device makes them itself. If it cannot be told so, the picture gets the unused end of its rows as well.
@@ -83,7 +87,7 @@ static uint64_t rows(uint32_t metal) {
 }
 static Texture *view(Texture *p, const MXEMetalTexture &m) {
   Format f = format(m.format); uint32_t faces = m.type == Cube || m.type == CubeArray ? 6 : 1, of = p->made.type == Cube || p->made.type == CubeArray ? 6 : 1; if (!f.format || f.block != p->format.block || m.type > D2SamplesArray || !m.mipmaps || !m.layers || m.first_mipmap + m.mipmaps > p->made.mipmaps || m.first_layer + m.layers * faces > p->made.layers * of) return nullptr;
-  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->image = p->image; t->parent = p; p->uses++; t->format = f; t->made = m; t->made.usage = p->made.usage; t->made.first_mipmap += p->made.first_mipmap; t->made.first_layer += p->made.first_layer; if (!views(t)) { release(t); return nullptr; } return t;
+  auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->image = p->image; t->parent = p; t->tiling = p->tiling; p->uses++; t->format = f; t->made = m; t->made.usage = p->made.usage; t->made.first_mipmap += p->made.first_mipmap; t->made.first_layer += p->made.first_layer; if (!views(t)) { release(t); return nullptr; } return t;
 }
 int whole_numbers(VkFormat f) {
   switch (f) {
