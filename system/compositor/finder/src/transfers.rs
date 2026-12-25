@@ -29,6 +29,12 @@ pub fn protected(path: &str) -> bool {
             && is(&["Applications", "Desktop", "Libraries", "Users", "Volumes", "media", "mnt", "swap", "tmp"])
 }
 
+/// An app for every account, or something in it. Only administrators change them.
+pub fn for_all_users(path: &str) -> bool {
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    parts.next().is_some_and(|top| top.eq_ignore_ascii_case("Applications")) && parts.next().is_some()
+}
+
 fn allowed(src: &str, dst: &str) -> bool {
     valid_path(src)
         && valid_path(dst)

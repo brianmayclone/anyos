@@ -45,7 +45,7 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 
 The Store lists an application under **Updates** when anyOS knows another reviewed version than the installed one. **Update** installs it and deletes files that only the old version had.
 
-**Remove** on the page of an application, or `lxe desktop-remove claude-code` in Terminal, deletes the files of the package and its entry in **Applications**. An administrator has to approve it, and all Linux programs must be closed. These stay on the disk:
+**Remove** on the page of an application, or `lxe desktop-remove claude-code` in Terminal, deletes the files of the package and its entry in **Applications**. An administrator has to approve it. Close the application first. A program that is still open keeps running until you close it. These stay on the disk:
 
 - settings, sign-ins and documents in the home folders
 - Debian packages that were installed with it, because other programs can use them

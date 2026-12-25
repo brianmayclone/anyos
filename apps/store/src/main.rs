@@ -660,10 +660,14 @@ fn poll() {
             }
         }
         if let Some(PackageKey::Linux(id)) = active {
-            if result.is_err() && !state.removing {
-                state.incomplete.insert(id);
-            } else {
+            // A failed or refused update leaves the app installed, and still
+            // offers the update.
+            let key = PackageKey::Linux(id.clone());
+            let present = state.packages.iter().any(|pkg| pkg.present && pkg.key() == key);
+            if result.is_ok() || state.removing {
                 state.incomplete.remove(&id);
+            } else if !present {
+                state.incomplete.insert(id);
             }
         }
         let reason = result.is_err().then(lxe::failure_reason).flatten();

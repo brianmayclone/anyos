@@ -285,6 +285,8 @@ fn worker() {
     RESULT.store(Box::into_raw(Box::new(result)), Ordering::Release);
 }
 
+const NOT_APPROVED: &str = "Administrator approval was not granted. Installation stopped.";
+
 pub fn finish() -> Result {
     take(&RESULT)
         .map(|result| *result)
@@ -383,7 +385,7 @@ fn run_subsystem(command: &str, android: bool) -> Result {
         return Err("AXE could not complete the request. See Details.");
     }
     if code == liblxecore::daemon::APPROVAL_FAILED {
-        return Err("Administrator approval was not granted. Installation stopped.");
+        return Err(NOT_APPROVED);
     }
     if code != 0 {
         log_line(&format!("lxe exited with code {code}"));
@@ -429,7 +431,10 @@ fn install(request: &Install) -> Result {
 fn remove(app: &Entry) -> Result {
     let command = app.remove_command().ok_or("Failed to remove")?;
     // The messages of an installation do not fit here.
-    run(&command).map_err(|_| "Failed to remove")?;
+    run(&command).map_err(|error| match error {
+        NOT_APPROVED => "Administrator approval was not granted.",
+        _ => "Failed to remove",
+    })?;
     if installed(&LxeConfig::load(), &app.id) {
         return Err("Failed to remove");
     }

@@ -1517,8 +1517,7 @@ fn confirm_delete() {
     if paths.is_empty() {
         return;
     }
-    if paths.iter().any(|path| transfers::protected(path)) {
-        show_protected();
+    if paths.iter().any(|path| refused(path)) {
         return;
     }
     if refuse_read_only(&paths[0]) {
@@ -1578,12 +1577,17 @@ fn confirm_permanent_delete(paths: Vec<String>, detail: &str) {
     );
 }
 
-fn show_protected() {
-    ui::MessageBox::show(
-        ui::MessageBoxType::Info,
-        i18n::t("anyOS needs this item. It cannot be deleted, moved or renamed."),
-        None,
-    );
+/// Says why an item has to stay as it is, before anything is asked about it.
+fn refused(path: &str) -> bool {
+    let reason = if transfers::protected(path) {
+        i18n::t("anyOS needs this item. It cannot be deleted, moved or renamed.")
+    } else if transfers::for_all_users(path) && !anyos_std::authorization::Action::Applications.allowed() {
+        i18n::t("This app is there for all users. Only an administrator can change it. You can remove it in Settings or in the App Store.")
+    } else {
+        return false;
+    };
+    ui::MessageBox::show(ui::MessageBoxType::Info, reason, None);
+    true
 }
 
 fn start_rename(idx: usize) {
@@ -1591,8 +1595,7 @@ fn start_rename(idx: usize) {
     if idx >= s.entries.len() {
         return;
     }
-    if transfers::protected(&build_full_path(&s.cwd, s.entries[idx].name_str())) {
-        show_protected();
+    if refused(&build_full_path(&s.cwd, s.entries[idx].name_str())) {
         return;
     }
     let name = s.entries[idx].name_str();
