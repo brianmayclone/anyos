@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**468 app and platform combinations** · 207 Linux · 36 Windows · 214 Android · 11 macOS
+**470 app and platform combinations** · 207 Linux · 38 Windows · 214 Android · 11 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -261,6 +261,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
+| [Microsoft .NET Framework 4.8](wxe/managed.md#net-framework-48) | Windows · WXE | ✓ | ✓ | The unmodified offline setup ran to its end without errors. Its C# compiler built small console programs, which ran as 32-bit and 64-bit processes. 64-bit WPF windows and HTTPS work too. One source file was refused with error CS1504, the cause is open. Windows Forms is untested. |
 | [Microsoft Excel 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a workbook with formulas and saved it. Opening a template from the start page [crashed Excel](https://github.com/brianmayclone/anyos/issues/2325); the fix is not tested with Excel yet. With Internet access one run crashed when it created the first workbook. Typing needs a license. |
 | [Microsoft Outlook 16.0.18025.20030](https://github.com/brianmayclone/anyos/issues/1020) | Windows · WXE | ✓ | ? | No account signed in. The account setup stayed open for 3 minutes, and the folders of a profile without an account were shown earlier. Mail accounts and writing are untested. |
 | [Microsoft PowerPoint 16.0.18025.20030](wxe/office.md) | Windows · WXE | ✓ | ? | No account signed in. A script created a presentation, kept it open for 3 minutes with Internet access and saved it. In the window the [slide area stayed empty](https://github.com/brianmayclone/anyos/issues/2326). Editing by hand needs a license. |
@@ -271,6 +272,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
 | Notepad++ 8.8.5 (setup, x64) | Windows · WXE | ✓ | ? | The unmodified setup ran to its end: license, component tree with opened groups and changed check marks, installation. Its last page started the program. Menu and toolbar of the program were missing. |
 | [OpenTTD 16.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Generated a 256×256 map and built track with OpenGFX using both default and sprite fonts. |
+| [PowerShell 7.6.11](wxe/microsoft-payloads.md#powershell) | Windows · WXE | ✓ | ✓ | `wxe install-powershell` downloaded, checked and unpacked the original archive. Ran the script of a setup package and returned its exit code. An interactive session is untested. |
 | [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ? | The host label persisted after switching from Session to Bell and back. Remote login remains untested. |
 | [SQLite CLI 3.55.0](https://github.com/brianmayclone/anyos/issues/1948) | Windows · WXE | ? | ✓ | Stored three rows. Queries returned the expected count of 3 and sum of 92. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
@@ -278,7 +280,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
 | [TrackMania Nations Forever](https://github.com/brianmayclone/anyos/issues/2265) | Windows · WXE | ? | ✓ | Showed its menus and drove a race with the keyboard in a virtual machine without a graphics card, at about 10 FPS. Needs `d3dx9_30.dll` from Microsoft's DirectX runtime. The complete setup and sound remain to be checked. |
 | [Veloren, weekly build of August 2024](https://github.com/brianmayclone/anyos/issues/2271) | Windows · WXE | ? | ✓ | Open-world game with OpenGL (`WGPU_BACKEND=opengl`). Created a world and a character, walked and looked around with sound, all in a virtual machine without a graphics card. There the sound of the world has short gaps, as the processor also draws the picture. Not measured on a graphics card yet. Online play was not tried. |
-| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | With .NET Framework 4.8 installed, the bootstrapper downloads and starts the Visual Studio Installer, which loads the product catalog. The installation itself does not begin yet. |
+| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✓ | ✗ | The official installer put the .NET desktop workload in place on an NVMe disk, after .NET Framework 4.8. One package, the Visual C++ runtime, was reported as installed but had not run. The IDE opens without an account, creates a C# console project (.NET 10) with colored source text and builds it without errors. Starting the program from the IDE fails: only an empty window appears. Debugging and C++ are untested. |
 | [VLC 3.0.24](https://github.com/brianmayclone/anyos/issues/1956) | Windows · WXE | ? | ✗ | The Windows player stopped during startup before a local clip could be opened. |
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |
 | [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✓ | ✓ | Reached the SR22 cockpit and opened settings. Ten readings averaged 11 FPS at 1600 × 900 on a guest with [additional Vulkan drivers](https://github.com/brianmayclone/anyos/issues/1514) and an RTX 5090 host. Audio failed to initialize. A full flight remains unverified. |
