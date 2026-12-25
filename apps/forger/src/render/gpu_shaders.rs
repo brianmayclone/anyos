@@ -335,7 +335,8 @@ macro_rules! occlusion_tap {
     ($x:literal, $y:literal) => {
         concat!(
             "    tap = vec2(", $x, ", ", $y, ");
-    tap = vUv + vec2(tap.x * turn.x - tap.y * turn.y, tap.x * turn.y + tap.y * turn.x) * reach;
+    tap = at + vec2(tap.x * turn.x - tap.y * turn.y, tap.x * turn.y + tap.y * turn.x) * reach;
+    tap = (floor(tap / uPoint) + 0.5) * uPoint;
     other = uLens.z / (uLens.w - texture2D(uDepth, tap).r);
     delta = vec3((tap - 0.5) * uLens.xy, 1.0) * other - here;
     far = dot(delta, delta);
@@ -359,21 +360,25 @@ pub const FS_OCCLUSION: &str = concat!(
 uniform sampler2D uDepth;
 uniform vec4 uLens;
 uniform vec2 uTexel;
+uniform vec2 uPoint;
 void main() {
-    float raw = texture2D(uDepth, vUv).r;
+    // This has half the size, so its points lie on the borders between those
+    // of the depth. Without choosing one, lines stand on slanted walls.
+    vec2 at = (floor(vUv / uPoint + 0.25) + 0.5) * uPoint;
+    float raw = texture2D(uDepth, at).r;
     float z = uLens.z / (uLens.w - raw);
-    vec3 here = vec3((vUv - 0.5) * uLens.xy, 1.0) * z;
-    vec2 dx = vec2(uTexel.x, 0.0);
-    vec2 dy = vec2(0.0, uTexel.y);
+    vec3 here = vec3((at - 0.5) * uLens.xy, 1.0) * z;
+    vec2 dx = vec2(uPoint.x * 2.0, 0.0);
+    vec2 dy = vec2(0.0, uPoint.y * 2.0);
     // Take the neighbour on the same surface on both axes.
-    float za = uLens.z / (uLens.w - texture2D(uDepth, vUv - dx).r);
-    float zb = uLens.z / (uLens.w - texture2D(uDepth, vUv + dx).r);
-    float zc = uLens.z / (uLens.w - texture2D(uDepth, vUv - dy).r);
-    float zd = uLens.z / (uLens.w - texture2D(uDepth, vUv + dy).r);
-    vec3 a = here - vec3((vUv - dx - 0.5) * uLens.xy, 1.0) * za;
-    vec3 b = vec3((vUv + dx - 0.5) * uLens.xy, 1.0) * zb - here;
-    vec3 c = here - vec3((vUv - dy - 0.5) * uLens.xy, 1.0) * zc;
-    vec3 d = vec3((vUv + dy - 0.5) * uLens.xy, 1.0) * zd - here;
+    float za = uLens.z / (uLens.w - texture2D(uDepth, at - dx).r);
+    float zb = uLens.z / (uLens.w - texture2D(uDepth, at + dx).r);
+    float zc = uLens.z / (uLens.w - texture2D(uDepth, at - dy).r);
+    float zd = uLens.z / (uLens.w - texture2D(uDepth, at + dy).r);
+    vec3 a = here - vec3((at - dx - 0.5) * uLens.xy, 1.0) * za;
+    vec3 b = vec3((at + dx - 0.5) * uLens.xy, 1.0) * zb - here;
+    vec3 c = here - vec3((at - dy - 0.5) * uLens.xy, 1.0) * zc;
+    vec3 d = vec3((at + dy - 0.5) * uLens.xy, 1.0) * zd - here;
     vec3 along = abs(a.z) < abs(b.z) ? a : b;
     vec3 below = abs(c.z) < abs(d.z) ? c : d;
     vec3 normal = normalize(cross(below, along));

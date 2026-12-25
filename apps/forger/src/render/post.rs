@@ -245,6 +245,7 @@ impl Post {
             let k = 1.0 / (FAR - NEAR);
             gl::uniform4f(p.at("uLens"), sx, sy, FAR * NEAR * k, FAR * k);
             texel(p, &t.occlusion);
+            gl::uniform2f(p.at("uPoint"), 1.0 / t.scene.width as f32, 1.0 / t.scene.height as f32);
         });
         self.bright.draw(&t.bloom[0], &[("uScene", t.scene.color)], |p| texel(p, &t.scene));
         for pair in [0, 2] {
