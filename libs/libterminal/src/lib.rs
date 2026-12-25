@@ -198,6 +198,8 @@ pub struct TerminalBuffer {
     pub app_cursor: bool,
     /// What the program asked for, to be written to its input.
     pub replies: Vec<u8>,
+    /// Columns and rows that the program asked for (CSI 8 t).
+    pub wanted_size: Option<(usize, usize)>,
 }
 
 /// ESC 7: where the cursor is on the screen, and how text looks there.
@@ -264,6 +266,7 @@ impl TerminalBuffer {
             palette,
             app_cursor: false,
             replies: Vec::new(),
+            wanted_size: None,
         }
     }
 
@@ -1249,6 +1252,12 @@ impl TerminalBuffer {
             'c' => {
                 // Device Attributes: a VT100 with advanced video.
                 self.replies.extend_from_slice(b"\x1b[?1;2c");
+            }
+            't' => {
+                // Window operation 8: resize the text area to rows and columns.
+                if let [8, rows @ 1..=200, cols @ 1..=400] = nums[..num_count] {
+                    self.wanted_size = Some((cols as usize, rows as usize));
+                }
             }
             's' => self.save_cursor(),
             'u' => self.restore_cursor(),

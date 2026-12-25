@@ -18,6 +18,8 @@ use libshellcommon;
 
 use libterminal::*;
 
+mod console;
+
 anyos_std::entry!(main);
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -1922,6 +1924,8 @@ struct TerminalApp {
     /// forward keyboard events here instead.  Pagers open this by reading TERM_KBD_PIPE env.
     term_kbd_pipe: u32,
     focused: bool,
+    /// Set in the console window of a single program.
+    console: Option<console::Request>,
 }
 
 impl TerminalApp {
@@ -2054,6 +2058,9 @@ impl TerminalApp {
     }
 
     fn new_tab(&mut self) {
+        if self.console.is_some() {
+            return; // no command line in here
+        }
         let (cols, rows) = self.content_cols_rows();
         let pane_id = self.alloc_pane_id();
         let mut session = self.new_session(cols, rows);
@@ -2089,6 +2096,9 @@ impl TerminalApp {
 
     /// Split the active pane horizontally (side by side).
     fn split_horizontal(&mut self) {
+        if self.console.is_some() {
+            return; // no command line in here
+        }
         let pane_id = self.tabs[self.active_tab].active_pane_id;
         let (cols, rows) = self.content_cols_rows();
         let new_id = self.alloc_pane_id();
@@ -2103,6 +2113,9 @@ impl TerminalApp {
 
     /// Split the active pane vertically (side by side).
     fn split_vertical(&mut self) {
+        if self.console.is_some() {
+            return; // no command line in here
+        }
         let pane_id = self.tabs[self.active_tab].active_pane_id;
         let (cols, rows) = self.content_cols_rows();
         let new_id = self.alloc_pane_id();
@@ -4778,7 +4791,15 @@ fn poll_fg_processes(app: &mut TerminalApp) {
                 // Ctrl+C and Ctrl+Z remove the foreground process in the key handler.
                 sess.buf.finish_child(false, now);
             }
-            poll_session(sess, app.focused, now);
+            match &app.console {
+                Some(console) => {
+                    if !console.poll(sess) {
+                        anyui::quit();
+                        return;
+                    }
+                }
+                None => poll_session(sess, app.focused, now),
+            }
             if let Some(fp) = &sess.fg_proc {
                 sess.buf.activity.start(fp.tid, &fp.command);
             }
@@ -4809,6 +4830,21 @@ fn poll_fg_processes(app: &mut TerminalApp) {
     }
     if changed {
         set_tab_labels(app);
+    }
+    resize_for_program(app);
+}
+
+/// A program may set the number of columns and rows if the window shows
+/// nothing else (CSI 8 t).
+fn resize_for_program(app: &mut TerminalApp) {
+    let alone = app.tabs.len() == 1 && matches!(app.tabs[0].root, PaneNode::Leaf { .. });
+    let Some(sess) = app.active_session_mut() else { return };
+    let Some((cols, rows)) = sess.buf.wanted_size.take().filter(|_| alone) else { return };
+    let pad = TEXT_PAD as u32 * 2;
+    let width = cols as u32 * sess.cell_w as u32 + pad + SCROLLBAR_WIDTH;
+    let height = rows as u32 * sess.cell_h as u32 + pad + TAB_STRIP_HEIGHT;
+    if let Some(window) = unsafe { &*core::ptr::addr_of!(WINDOW) } {
+        window.resize(width, height);
     }
 }
 
@@ -5454,6 +5490,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
 
 anyos_std::global_app_state!(TerminalApp);
 static mut CANVAS: Option<anyui::Canvas> = None;
+static mut WINDOW: Option<anyui::Window> = None;
 const TAB_STRIP_HEIGHT: u32 = 36;
 static mut TAB_BAR: Option<anyui::TabBar> = None;
 
@@ -6571,6 +6608,24 @@ fn open_settings_dialog(win_id: u32) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 
+/// Fits the text into the current size of the window.
+fn apply_window_size() {
+    let a = app();
+    let canvas = get_canvas();
+    let (w, h) = canvas.get_size();
+    if w > 0 && h > 0 {
+        a.canvas_w = w;
+        a.canvas_h = h;
+        a.active_profile.win_w = w;
+        a.active_profile.win_h = h + TAB_STRIP_HEIGHT;
+    }
+    a.update_pane_sizes();
+    let (new_cols, new_rows) = a.content_cols_rows();
+    anyos_std::env::set("COLUMNS", &format!("{}", new_cols));
+    anyos_std::env::set("LINES", &format!("{}", new_rows));
+    render_to_canvas(a, &canvas);
+}
+
 fn main() {
     if !anyui::init() {
         anyos_std::println!("terminal: failed to init anyui");
@@ -6616,6 +6671,7 @@ fn main() {
     // Store widgets for global access
     unsafe {
         CANVAS = Some(canvas);
+        WINDOW = Some(win);
         TAB_BAR = Some(tab_bar);
     }
 
@@ -6654,6 +6710,7 @@ fn main() {
         autosave_counter: 0,
         term_kbd_pipe,
         focused: true,
+        console: console::Request::from_args(),
     };
 
     // Apply profile theme/opacity settings (font_size is per-session, applied via Session::new)
@@ -6667,12 +6724,14 @@ fn main() {
 
     // Try recovery file first (crash recovery with scrollback per pane),
     // then profile saved tabs, then create fresh session.
-    let recovery_tabs = load_recovery();
-    let has_saved_tabs = recovery_tabs.is_some() || !term_app.active_profile.saved_tabs.is_empty();
+    let own_console = term_app.console.is_some();
+    let recovery_tabs = if own_console { None } else { load_recovery() };
+    let has_saved_tabs =
+        !own_console && (recovery_tabs.is_some() || !term_app.active_profile.saved_tabs.is_empty());
 
     let restore_tabs = if let Some(ref tabs) = recovery_tabs {
         tabs
-    } else if !term_app.active_profile.saved_tabs.is_empty() {
+    } else if has_saved_tabs {
         &term_app.active_profile.saved_tabs
     } else {
         &[] as &[SavedTab]
@@ -6733,7 +6792,12 @@ fn main() {
         let a = app();
         let color_title = a.active_profile.color_title;
         let color_dim = a.active_profile.color_dim;
-        if !has_saved_tabs {
+        if own_console {
+            let tab = &mut a.tabs[0];
+            if let (Some(console), Some(sess)) = (&a.console, tab.root.find_session_mut(tab.active_pane_id)) {
+                console.attach(sess);
+            }
+        } else if !has_saved_tabs {
             if let Some(sess) = a.active_session_mut() {
                 sess.buf.current_fg = color_title;
                 sess.buf.write_str(".anyOS Terminal v");
@@ -6900,6 +6964,7 @@ fn main() {
         redraw();
         get_canvas().focus();
     });
+    tab_bar.show_plus(!own_console);
 
     // ── Canvas mouse events ──
     canvas.on_mouse_down(|x, y, button| {
@@ -7589,25 +7654,15 @@ fn main() {
     });
 
     // ── Window events ──
-    win.on_resize(|_| {
-        let a = app();
-        let canvas = get_canvas();
-        let (w, h) = canvas.get_size();
-        if w > 0 && h > 0 {
-            a.canvas_w = w;
-            a.canvas_h = h;
-            a.active_profile.win_w = w;
-            a.active_profile.win_h = h + TAB_STRIP_HEIGHT;
-        }
-        a.update_pane_sizes();
-        let (new_cols, new_rows) = a.content_cols_rows();
-        anyos_std::env::set("COLUMNS", &format!("{}", new_cols));
-        anyos_std::env::set("LINES", &format!("{}", new_rows));
-        render_to_canvas(a, &canvas);
-    });
+    win.on_resize(|_| apply_window_size());
 
     win.on_close(|_| {
         let a = app();
+        if let Some(console) = &a.console {
+            console.end();
+            anyui::quit();
+            return;
+        }
         save_recovery(a);
         // Persist active profile (window size, etc.) back to profiles list
         for p in a.profiles.iter_mut() {
@@ -7631,6 +7686,11 @@ fn main() {
     // ── Timer for polling subprocess pipes + cursor blink ──
     anyui::set_timer(50, || {
         let a = app();
+
+        // A size set for a program arrives without an event.
+        if get_canvas().get_size() != (a.canvas_w, a.canvas_h) {
+            apply_window_size();
+        }
 
         // Poll foreground processes
         poll_fg_processes(a);
@@ -7683,7 +7743,7 @@ fn main() {
         // Auto-save scrollback every 30 seconds (600 ticks * 50ms)
         let a = app();
         a.autosave_counter += 1;
-        if a.autosave_counter >= 600 {
+        if a.autosave_counter >= 600 && a.console.is_none() {
             a.autosave_counter = 0;
             save_recovery(a);
         }

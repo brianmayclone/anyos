@@ -19,6 +19,7 @@ mod access32;
 pub(crate) mod faults;
 mod atoms;
 mod codepage;
+mod console;
 mod trace;
 mod crt;
 mod files;
@@ -125,6 +126,9 @@ const WXE_PRIV_GET_CONSOLE_SCREEN_INFO: u32 = 0x0213;
 const WXE_PRIV_CONSOLE_GET_MODE: u32 = 0x0214;
 const WXE_PRIV_CONSOLE_SET_MODE: u32 = 0x0215;
 const WXE_PRIV_CONSOLE_INPUT_EVENTS: u32 = 0x0216;
+const WXE_PRIV_CONSOLE_OPEN: u32 = 0x0217;
+const WXE_PRIV_CONSOLE_CLOSE: u32 = 0x0218;
+const WXE_PRIV_CONSOLE_KEYS: u32 = 0x0219;
 const WXE_PRIV_GET_STARTUP_INFO_W: u32 = 0x0220;
 const WXE_PRIV_GET_ENV_VAR_W: u32 = 0x0221;
 const WXE_PRIV_SET_ENV_VAR_W: u32 = 0x0222;
@@ -419,6 +423,7 @@ pub fn cleanup_process(pd: u64) {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        console::cleanup(pd);
         crate::task::jobs::cleanup(pd);
         handles::record_times(pd);
     }
@@ -1132,6 +1137,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         WXE_PRIV_CONSOLE_GET_MODE => return crt::console_get_mode(a1, a2),
         WXE_PRIV_CONSOLE_SET_MODE => return crt::console_set_mode(a1, a2),
         WXE_PRIV_CONSOLE_INPUT_EVENTS => return crt::console_input_events(a1, a2),
+        WXE_PRIV_CONSOLE_OPEN => return console::open(),
+        WXE_PRIV_CONSOLE_CLOSE => return console::close(),
+        WXE_PRIV_CONSOLE_KEYS => return console::keys(a1 as u32 != 0),
         WXE_PRIV_GET_STARTUP_INFO_W => return crt::wxe_get_startup_info_w(a1),
         WXE_PRIV_GET_ENV_VAR_W => return crt::wxe_get_env_var_w(a1, a2, a3),
         WXE_PRIV_SET_ENV_VAR_W => return crt::wxe_set_env_var_w(a1, a2),

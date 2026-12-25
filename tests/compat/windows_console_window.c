@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// A program with windows opens a console of its own: size, title, text in
+// cells and, with the argument "keys", one key typed by the test.
+#include <stdint.h>
+typedef uintptr_t H;
+typedef unsigned U;
+#define API __declspec(dllimport) __stdcall
+API __declspec(noreturn) void ExitProcess(U);
+API const char *GetCommandLineA(void);
+API int AllocConsole(void);
+API int FreeConsole(void);
+API H GetStdHandle(U);
+API U GetLastError(void);
+API int SetConsoleMode(H, U);
+API int SetConsoleTitleA(const char *);
+API int WriteFile(H, const void *, U, U *, void *);
+API void Sleep(U);
+typedef struct { short x, y; } Coord;
+typedef struct { short left, top, right, bottom; } Rect;
+typedef struct { Coord size, cursor; unsigned short attributes; Rect window; Coord maximum; } Screen;
+API int GetConsoleScreenBufferInfo(H, Screen *);
+API int SetConsoleScreenBufferSize(H, Coord);
+API int SetConsoleWindowInfo(H, int, const Rect *);
+API int SetConsoleCursorPosition(H, Coord);
+#ifdef _M_IX86
+typedef struct { unsigned short type, pad; int down; unsigned short repeat, key, scan; char c, pad2; U control; } Input;
+API int WriteConsoleOutputCharacterA(H, const char *, U, Coord, U *);
+API int ReadConsoleInputA(H, Input *, U, U *);
+API int GetNumberOfConsoleInputEvents(H, U *);
+API U WaitForSingleObject(H, U);
+#endif
+#define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
+
+void mainCRTStartup(void) {
+    U n;
+    Screen s;
+    CHECK(1, AllocConsole());
+    CHECK(2, !AllocConsole() && GetLastError() == 5);
+    H in = GetStdHandle((U)-10), out = GetStdHandle((U)-11);
+    CHECK(3, GetConsoleScreenBufferInfo(out, &s) && s.size.x > 0 && s.size.y > 0);
+    Rect part = {0, 0, 9, 4};
+    CHECK(4, SetConsoleWindowInfo(out, 1, &part));
+    CHECK(5, SetConsoleScreenBufferSize(out, (Coord){80, 35}));
+    CHECK(6, GetConsoleScreenBufferInfo(out, &s) && s.size.x == 80 && s.size.y == 35);
+    CHECK(7, s.window.right == 79 && s.window.bottom == 34 && s.maximum.x >= 80 && s.maximum.y >= 35);
+    Rect whole = {0, 0, 79, 34}, beyond = {0, 0, 80, 34};
+    CHECK(8, SetConsoleWindowInfo(out, 1, &whole) && !SetConsoleWindowInfo(out, 1, &beyond));
+    CHECK(9, SetConsoleTitleA("Console test") && SetConsoleMode(in, 0));
+    CHECK(10, WriteFile(out, "first line\r\n", 12, &n, 0) && n == 12);
+#ifdef _M_IX86
+    // The text goes on in the next row, the rest behind the last cell is cut.
+    CHECK(11, WriteConsoleOutputCharacterA(out, "0123456789", 10, (Coord){75, 3}, &n) && n == 10);
+    CHECK(12, WriteConsoleOutputCharacterA(out, "corner", 6, (Coord){76, 34}, &n) && n == 4);
+    CHECK(13, SetConsoleCursorPosition(out, (Coord){0, 5}));
+    CHECK(14, GetNumberOfConsoleInputEvents(in, &n) && !n && WaitForSingleObject(in, 50) == 258);
+    const char *args = GetCommandLineA();
+    while (*args) ++args;
+    if (args[-1] == 's') { // "keys"
+        Input e;
+        CHECK(15, WaitForSingleObject(in, 20000) == 0);
+        CHECK(16, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && e.type == 1 && e.down && e.key == 'B' && e.c == 'b');
+        CHECK(17, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && !e.down && e.key == 'B');
+        CHECK(18, ReadConsoleInputA(in, &e, 1, &n) && n == 1 && e.down && e.key == 0x26 && !e.c);
+    }
+#endif
+    Sleep(3000);
+    CHECK(20, FreeConsole());
+    CHECK(21, !FreeConsole() && GetLastError() == 87);
+    CHECK(22, AllocConsole() && GetConsoleScreenBufferInfo(GetStdHandle((U)-11), &s));
+    ExitProcess(0);
+}

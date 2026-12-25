@@ -44,7 +44,6 @@ EXPORT int FindNLSString(u32 lcid, u32 flags, const u16 *s, int n, const u16 *v,
     if (!LCIDToLocaleName(lcid, name, 85, 0)) return fail_with(87) - 1;
     return FindNLSStringEx(name, flags, s, n, v, m, found, NULL, NULL, 0);
 }
-EXPORT int AllocConsole(void) { return fail_with(50); }
 EXPORT int no_console_input(Handle h, void *out, u32 n, u32 *done) {
     (void)h, (void)out, (void)n;
     if (done) *done = 0;

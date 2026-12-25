@@ -226,7 +226,9 @@ fn console_error(code: u32) -> u64 {
 // in the console API. A null handle must not alias native descriptor zero.
 fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
     use crate::fs::fd_table::FdKind;
-    let slot = match handle {
+    // PE32 programs pass the numbers in 32 bits.
+    let slot = match handle as u32 as i32 as u64 {
+        _ if handle >> 32 != 0 && handle >> 31 != 0x1_FFFF_FFFF => return None,
         STD_INPUT_HANDLE => 0,
         STD_OUTPUT_HANDLE => 1,
         STD_ERROR_HANDLE => 2,

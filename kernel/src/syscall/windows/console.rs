@@ -1,0 +1,113 @@
+//! AllocConsole: a Terminal window for a program that has none.
+//!
+//! Terminal gets the two pipes of a new PTY. The other side becomes the
+//! standard input and output of the program. The window ends with it.
+use alloc::{format, vec::Vec};
+
+use super::current_process_pd;
+use crate::ipc::{pipe, pty};
+use crate::sync::spinlock::Spinlock;
+use crate::task::scheduler;
+
+const TERMINAL: &str = "/Applications/Terminal.app/Terminal";
+/// Terminal reports its size once it shows the window.
+const PATIENCE_MS: u32 = 10_000;
+
+const ACCESS_DENIED: u32 = 5;
+const NOT_ENOUGH_MEMORY: u32 = 8;
+const GEN_FAILURE: u32 = 31;
+
+struct Console {
+    pd: u64,
+    input: u32,
+    output: u32,
+}
+
+impl Console {
+    /// Terminal sees the end of its pipe and closes the window.
+    fn close(self) {
+        pipe::close(self.output);
+        pipe::close(self.input);
+    }
+}
+
+static CONSOLES: Spinlock<Vec<Console>> = Spinlock::new(Vec::new());
+
+fn take(pd: u64) -> Option<Console> {
+    let mut consoles = CONSOLES.lock();
+    consoles.iter().position(|c| c.pd == pd).map(|i| consoles.swap_remove(i))
+}
+
+fn leader() -> u32 {
+    let tid = scheduler::current_tid();
+    scheduler::process_of(tid).map_or(tid, |process| process.leader)
+}
+
+/// Returns 0 or the error for GetLastError.
+pub(super) fn open() -> u64 {
+    let Some(pd) = current_process_pd() else { return GEN_FAILURE as u64 };
+    let owner = leader();
+    {
+        let mut consoles = CONSOLES.lock();
+        if consoles.iter().any(|c| c.pd == pd) {
+            return ACCESS_DENIED as u64;
+        }
+        // Reserves the place, so that a second thread does not open another.
+        consoles.push(Console { pd, input: 0, output: 0 });
+    }
+    let input = pipe::create(&format!("wxe:console:{owner}:in"));
+    let output = pipe::create(&format!("wxe:console:{owner}:out"));
+    let id = pty::create(input, output);
+    if id == 0 {
+        cleanup(pd);
+        pipe::close(input);
+        pipe::close(output);
+        return NOT_ENOUGH_MEMORY as u64;
+    }
+    if let Some(console) = CONSOLES.lock().iter_mut().find(|c| c.pd == pd) {
+        (console.input, console.output) = (input, output);
+    }
+    pty::set_winsize(id, 0, 0);
+    let args = format!("Terminal --console {output} {input} {owner}");
+    let Ok(window) = crate::task::loader::load_and_run_with_args(TERMINAL, "Terminal", &args) else {
+        cleanup(pd);
+        pty::destroy(id);
+        return GEN_FAILURE as u64;
+    };
+    let mut waited = 0;
+    while pty::get_winsize(id).is_some_and(|(rows, _)| rows == 0) {
+        if waited >= PATIENCE_MS || !scheduler::thread_exists(window) {
+            cleanup(pd);
+            pty::destroy(id);
+            return GEN_FAILURE as u64;
+        }
+        crate::syscall::handlers::sys_sleep(10);
+        waited += 10;
+    }
+    // The window outlives the thread that asked for it.
+    scheduler::detach_child(scheduler::current_tid(), window);
+    let current = scheduler::current_tid();
+    scheduler::attach_thread_pty(owner, id);
+    if current != owner {
+        scheduler::attach_thread_pty(current, id);
+    }
+    0
+}
+
+/// FreeConsole. Whether the program had a console of its own.
+pub(super) fn close() -> u64 {
+    current_process_pd().is_some_and(cleanup) as u64
+}
+
+pub(super) fn cleanup(pd: u64) -> bool {
+    take(pd).map(Console::close).is_some()
+}
+
+/// Input events arrive for single keys and without echo.
+pub(super) fn keys(on: bool) -> u64 {
+    use crate::fs::fd_table::FdKind;
+    match scheduler::current_fd_get(0).map(|entry| entry.kind) {
+        Some(FdKind::PtySlave { pty_id }) => pty::set_keys(pty_id, leader(), on) as u64,
+        _ => 0,
+    }
+}

@@ -244,14 +244,6 @@ int WIN(Beep, 8) Beep(u32 frequency, u32 ms) {
     (void)ms;
     return fail(frequency < 37 || frequency > 32767 ? 87 : 31);
 }
-static u8 console_left;
-int WIN(FreeConsole, 0) FreeConsole(void) {
-    return __atomic_exchange_n(&console_left, 1, __ATOMIC_RELAXED) ? fail(87) : 1;
-}
-int WIN(AttachConsole, 4) AttachConsole(u32 process) {
-    if (process != UINT32_MAX) return fail(6);
-    return __atomic_exchange_n(&console_left, 0, __ATOMIC_RELAXED) ? 1 : fail(5);
-}
 u32 WIN(WNetGetConnectionW, 12) WNetGetConnectionW(const u16 *local, u16 *remote, u32 *length) {
     (void)remote;
     if (!local || !length) return 487;

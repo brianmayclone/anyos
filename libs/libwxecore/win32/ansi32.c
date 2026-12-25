@@ -67,25 +67,11 @@ int WIN(StartServiceA, 12) StartServiceA(u32 service, u32 count, const char **ar
     return StartServiceW(service, count, count ? list : NULL);
 }
 
-// Output goes to the native terminal as a stream. There is no screen buffer,
-// so these calls answer as they do for redirected handles.
-int WIN(AllocConsole, 0) AllocConsole(void) { return fail(50); }
+// The terminal does not give back its cells, and there is only one screen.
 #define NO_SCREEN(name, bytes, ...) int WIN(name, bytes) name(__VA_ARGS__) { return fail(6); }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
-NO_SCREEN(GetConsoleScreenBufferInfo, 8, u32 h, void *info)
-NO_SCREEN(SetConsoleScreenBufferSize, 8, u32 h, u32 size)
 NO_SCREEN(SetConsoleActiveScreenBuffer, 4, u32 h)
-NO_SCREEN(SetConsoleWindowInfo, 12, u32 h, int absolute, const void *rect)
-NO_SCREEN(GetLargestConsoleWindowSize, 4, u32 h)
-NO_SCREEN(GetConsoleCursorInfo, 8, u32 h, void *info)
-NO_SCREEN(SetConsoleCursorInfo, 8, u32 h, const void *info)
-NO_SCREEN(SetConsoleCursorPosition, 8, u32 h, u32 at)
-NO_SCREEN(GetNumberOfConsoleInputEvents, 8, u32 h, u32 *count)
-NO_SCREEN(PeekConsoleInputA, 16, u32 h, void *out, u32 n, u32 *done)
-NO_SCREEN(PeekConsoleInputW, 16, u32 h, void *out, u32 n, u32 *done)
-NO_SCREEN(ReadConsoleInputA, 16, u32 h, void *out, u32 n, u32 *done)
-NO_SCREEN(ReadConsoleInputW, 16, u32 h, void *out, u32 n, u32 *done)
 NO_SCREEN(ReadConsoleOutputA, 20, u32 h, void *out, u32 size, u32 at, void *rect)
 NO_SCREEN(WriteConsoleOutputA, 20, u32 h, const void *in, u32 size, u32 at, void *rect)
 #pragma clang diagnostic pop

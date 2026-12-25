@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Process, thread and pipe ownership live in children.c and pipes.c.
 #include "dispatcher.h"
+#ifdef _M_IX86
+#include "console.h"
+#endif
 
 u32 WIN(CreateToolhelp32Snapshot, 8) CreateToolhelp32Snapshot(u32 flags, u32 pid) {
     // TH32CS_SNAPPROCESS ignores the target process ID.
@@ -23,6 +26,8 @@ u32 WIN(WaitForSingleObject, 8) WaitForSingleObject(u32 h, u32 ms) {
         return wait_timer(h, ms);
     if ((h >> 24) == 0x52)
         return wxe_call(0x274, h, ms, 0, 0);
+    if (wxe_console_input(h))
+        return wxe_wait_console(ms);
     return wait_child(h, ms);
 }
 int WIN(CloseHandle, 4) CloseHandle(u32 h) {

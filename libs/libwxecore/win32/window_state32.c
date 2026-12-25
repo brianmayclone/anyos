@@ -43,14 +43,6 @@ u32 WIN(SendInput, 12) SendInput(u32 count, const void *events, int size) {
     return (u32)(!count || !events || size != 28 ? fail(87) : fail(5));
 }
 
-// PE32 programs have no console of their own, see AllocConsole.
-int WIN(SetConsoleTitleA, 4) SetConsoleTitleA(const char *title) { return fail(title ? 6 : 87); }
-int WIN(WriteConsoleOutputCharacterA, 20)
-WriteConsoleOutputCharacterA(u32 console, const char *text, u32 count, u32 position, u32 *written) {
-    (void)console, (void)text, (void)count, (void)position;
-    if (written) *written = 0;
-    return fail(6);
-}
 int WIN(ReadConsoleA, 20) ReadConsoleA(u32 console, char *out, u32 count, u32 *done, const void *control) {
     (void)console, (void)out, (void)count, (void)control;
     if (done) *done = 0;
