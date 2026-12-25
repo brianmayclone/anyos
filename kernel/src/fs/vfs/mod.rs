@@ -17,6 +17,8 @@ mod smb;
 mod extent;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod mapped_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod readable_test;
 #[cfg(feature = "kunit")]
@@ -6726,7 +6728,7 @@ pub extern "C" fn writeback_daemon() {
             file_pages::settle(false);
             sync_all_inner(flush_hardware);
             #[cfg(target_arch = "x86_64")]
-            mapped::sweep();
+            mapped::age();
         }
         WRITEBACK_BUSY.store(false, Ordering::SeqCst);
     }
@@ -6860,7 +6862,6 @@ pub(crate) fn disc_mounts() -> Vec<String> {
 /// The disc is no longer in its drive: its files are gone, also open ones.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bool {
-    mapped::sweep();
     if tmpfs::iso::release(drive) {
         MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
         return true;
@@ -6898,7 +6899,7 @@ pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     protected::mount(mount_path)?;
     mounts::may_unmount(mount_path)?;
     #[cfg(target_arch = "x86_64")]
-    mapped::sweep();
+    mapped::forget_volume(mount_path);
     umount_fs_inner(mount_path)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
     Ok(())

@@ -216,7 +216,7 @@ fn acquire(
 /// Pages that a file keeps for all its private mappings. Each has one
 /// reference from there, so a write through a mapping always makes a copy.
 #[derive(Default)]
-pub(crate) struct Kept(Vec<u32>);
+pub(crate) struct Kept(Vec<u32>, usize);
 
 impl Kept {
     /// Room for all pages of a file, allocated on first use.
@@ -231,6 +231,10 @@ impl Kept {
 
     pub fn has(&self, page: u64) -> bool {
         self.0.get(page as usize).is_some_and(|&frame| frame != 0)
+    }
+
+    pub fn pages(&self) -> usize {
+        self.0.iter().filter(|&&frame| frame != 0).count()
     }
 
     /// Keep a whole page that has just been read.
@@ -260,13 +264,20 @@ impl Kept {
         release_user_frame((frame as u64) << 12 | PAGE_USER | PTE_COW | PTE_FILE_COW | PAGE_PRESENT);
     }
 
-    /// Give up the pages that no process has mapped at the moment.
-    pub fn trim(&mut self) {
-        for slot in self.0.iter_mut().filter(|slot| **slot != 0) {
-            if cow_slot((*slot as u64) << 12).is_some_and(|refs| refs.load(Ordering::Acquire) == 1) {
+    /// Give up pages that no process has mapped at the moment, `most` or a few
+    /// more. Goes on where the last call ended. Neither waits nor allocates.
+    pub fn trim(&mut self, most: usize) -> usize {
+        let (count, mut given) = (self.0.len(), 0);
+        for _ in 0..count {
+            self.1 = (self.1 + 1) % count;
+            let slot = &mut self.0[self.1];
+            if *slot != 0 && cow_slot((*slot as u64) << 12).is_some_and(|refs| refs.load(Ordering::Acquire) == 1) {
                 Self::release(core::mem::take(slot));
+                given += 1;
+                if given >= most { break; }
             }
         }
+        given
     }
 }
 

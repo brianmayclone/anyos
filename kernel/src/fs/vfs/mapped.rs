@@ -2,14 +2,16 @@
 //!
 //! All mappings of a file, in any process, share one description here, as
 //! there is only room for a few thousand.
-//! Entries without mappings are closed by `sweep`, never by the last mapping:
-//! that one ends under a spinlock.
+//! Entries without mappings stay for a while for the next program. `age` and
+//! `sweep` close them, never the last mapping: that one ends under a spinlock.
 use super::*;
 use crate::memory::virtual_mem::file_cow::Kept;
-use core::sync::atomic::{AtomicU64, AtomicUsize};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 
 /// Leave most of the table of open files to the programs.
 const MOST: usize = MAX_OPEN_FILES / 4;
+/// Seconds until a file that nobody maps is closed.
+const UNUSED: u32 = 300;
 
 static FILES: Mutex<Vec<Arc<MappedFile>>> = Mutex::new(Vec::new());
 
@@ -33,6 +35,8 @@ pub(crate) struct MappedFile {
     pub tag: u32,
     /// The pages that were read so far, None once the content has changed.
     pub kept: Mutex<Option<Kept>>,
+    /// For how many calls of `age` nobody has mapped it.
+    unused: AtomicU32,
 }
 
 impl MappedFile {
@@ -59,6 +63,9 @@ impl MappedFile {
 /// None if its pages have to be loaded at once: other file systems, files
 /// that somebody may write, or too many files.
 pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
+    if LIVE.load(Ordering::Acquire) >= MOST {
+        sweep();
+    }
     let mut files = FILES.lock();
     let mut vfs = vfs_lock();
     let state = vfs.as_mut()?;
@@ -75,6 +82,7 @@ pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
     if let Some(known) = files.iter().find(|known| {
         state.open_files[known.slot as usize].as_ref().is_some_and(|other| same(other)) && known.kept.lock().is_some()
     }) {
+        known.unused.store(0, Ordering::Relaxed);
         return (file.size >= known.size).then(|| known.clone());
     }
     if files.len() >= MOST || files.try_reserve(1).is_err() {
@@ -119,36 +127,94 @@ pub(crate) fn of(slot: FileDescriptor) -> Option<Arc<MappedFile>> {
     word.fetch_or(bit, Ordering::AcqRel);
     own.fd = slot;
     state.open_files[slot as usize] = Some(own);
-    let entry = Arc::new(MappedFile { slot, size, tag, kept: Mutex::new(Some(Kept::default())) });
+    let entry = Arc::new(MappedFile { slot, size, tag, kept: Mutex::new(Some(Kept::default())), unused: AtomicU32::new(0) });
     files.push(entry.clone());
     LIVE.store(files.len(), Ordering::Release);
     Some(entry)
 }
 
-/// Close the files that nobody maps any more.
+/// Close all files that nobody maps any more.
 pub(crate) fn sweep() {
+    close_unused(|_, _| false);
+}
+
+/// Close this file if nobody maps it any more. Its name is about to go.
+pub(super) fn forget(path: &str) {
+    close_unused(|_, own| !own.path.eq_ignore_ascii_case(path) && !own.name().eq_ignore_ascii_case(path));
+}
+
+/// Close the files on this volume that nobody maps any more.
+pub(super) fn forget_volume(mount: &str) {
+    close_unused(|_, own| !on_volume(&own.path, mount));
+}
+
+/// Once a second: programs that start again find the pages of their libraries
+/// for a while, as long as memory is plentiful. The longest unused go first.
+pub(super) fn age() {
     if LIVE.load(Ordering::Acquire) == 0 {
         return;
     }
-    let low = crate::memory::physical::free_frame_count() < crate::memory::physical::total_frames() / 8;
-    let mut unused = Vec::new();
+    let (free, total) = (crate::memory::physical::free_frame_count(), crate::memory::physical::total_frames());
+    let mut files = FILES.lock();
+    if free < total / 8 {
+        files.iter().for_each(|file| { file.kept.lock().as_mut().map(|kept| kept.trim(usize::MAX)); });
+    }
+    // Only the order of the unused ones changes anything.
+    files.sort_by_key(|file| file.unused.load(Ordering::Relaxed));
+    drop(files);
+    // Programs come first, also when it is about places for open files.
+    let places = vfs_lock().as_ref().map_or(0, |state| MAX_OPEN_FILES - state.open_files.len() + state.free_slots.len());
+    let plenty = free > total / 4 && places > MAX_OPEN_FILES / 4;
+    let (mut room, mut count) = (if plenty { total / 16 } else { 0 }, 0);
+    close_unused(|file, own| {
+        let pages = file.kept.lock().as_ref().map(Kept::pages);
+        count += 1;
+        match pages {
+            Some(pages) if plenty && pages <= room && count <= MOST / 4 && !own.path_retired && !own.name_gone()
+                && file.unused.fetch_add(1, Ordering::Relaxed) < UNUSED => { room -= pages; true }
+            _ => false,
+        }
+    });
+}
+
+/// Memory is short: give back some pages that no process has mapped. Called by
+/// the allocator, so this neither waits nor touches the kernel heap.
+pub(crate) fn reclaim() -> bool {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let Some(files) = FILES.try_lock() else { return false };
+    files.iter().any(|file| file.kept.try_lock().is_some_and(|mut kept| {
+        kept.as_mut().is_some_and(|kept| kept.trim(64) != 0)
+    }))
+}
+
+/// Close the files that nobody maps, except those that `stays` picks.
+fn close_unused(mut stays: impl FnMut(&MappedFile, &OpenFile) -> bool) {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let mut closed = Vec::new();
     {
         // `of` hands out entries only under this lock, so a sole owner stays one.
         let mut files = FILES.lock();
-        files.retain(|file| {
-            let used = Arc::strong_count(file) > 1;
-            if !used {
-                *file.kept.lock() = None;
-                unused.push(file.slot);
-            } else if low {
-                file.kept.lock().iter_mut().for_each(Kept::trim);
+        let vfs = vfs_lock();
+        let Some(state) = vfs.as_ref() else { return };
+        let mut at = 0;
+        while at < files.len() {
+            let file = &files[at];
+            let own = state.open_files[file.slot as usize].as_ref();
+            if Arc::strong_count(file) > 1 || own.is_some_and(|own| stays(file, own)) {
+                at += 1;
+            } else {
+                closed.push(files.remove(at));
             }
-            used
-        });
+        }
         LIVE.store(files.len(), Ordering::Release);
     }
-    for slot in unused {
-        let _ = close_deferred(slot);
+    for file in closed {
+        *file.kept.lock() = None;
+        let _ = close_deferred(file.slot);
     }
 }
 

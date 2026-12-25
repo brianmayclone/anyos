@@ -360,7 +360,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
         return remove();
     }
     let backing = route.writable(path)?;
-    super::mapped::sweep();
+    super::mapped::forget(backing);
     let _gate = super::name_gate(backing);
     let (source, cookies, slots) = {
         let mut vfs = vfs_lock();

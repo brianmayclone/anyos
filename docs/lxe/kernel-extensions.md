@@ -56,6 +56,13 @@ gets its own buffer, and a program should use `msync` before a forced exit.
 Moving a mapping through the copying `mremap` path does not preserve shared
 backing.
 
+When the last program with a library ends, its pages stay for up to five
+minutes, so the next program does not read them from the disk again. They use
+at most a sixteenth of the memory, only while a quarter of it is free, and the
+allocator takes them back first when memory gets short. Changing, replacing or
+removing the file and unmounting its volume end this at once.
+`tests/compat/linux_kept_file.c` checks it.
+
 Open LXE `/dev/shm` objects survive unlink. An application can create
 an empty object, unlink its name, size it once with `ftruncate` and map
 the resulting zero-filled frames. A new file at the old path has a

@@ -621,6 +621,7 @@ mod backend {
             for _ in 0..count.div_ceil(16).min(8) {
                 if !crate::fs::blockcache::large_reads::reclaim()
                     && !crate::task::loader::reclaim_images()
+                    && !crate::fs::vfs::mapped::reclaim()
                 {
                     break;
                 }

@@ -29,6 +29,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "files_kept_after_last_program",
+            run: crate::fs::vfs::mapped_test::test,
+        },
         TestCase {
             name: "links_have_rights_of_target",
             run: crate::fs::vfs::readable_test::test,
