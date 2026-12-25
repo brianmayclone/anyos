@@ -52,6 +52,7 @@ macro_rules! surf_log {
 }
 
 mod address;
+mod address_field;
 mod bookmarks;
 mod downloads;
 mod plain_document;
@@ -3826,23 +3827,7 @@ fn main() {
         }
     });
 
-    // The click that enters the address bar selects the address, so that typing
-    // replaces it. A selection made with the mouse stays.
-    static ENTERED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    extern "C" fn entered(_: u32, _: u32, _: u64) {
-        ENTERED.store(anyos_std::sys::uptime_ms().max(1), core::sync::atomic::Ordering::Relaxed);
-    }
-    extern "C" fn released(_: u32, _: u32, _: u64) {
-        let at = ENTERED.swap(0, core::sync::atomic::Ordering::Relaxed);
-        let field = &state().url_field;
-        if at != 0 && anyos_std::sys::uptime_ms().wrapping_sub(at) < 1000
-            && field.selection().is_none_or(|(start, end)| start == end)
-        {
-            field.select_all();
-        }
-    }
-    st.url_field.on_focus_raw(entered, 0);
-    st.url_field.on_mouse_up_raw(released, 0);
+    address_field::select_on_first_click(&st.url_field);
 
     // URL field: navigate on Enter.
     st.url_field.on_submit(|e| {

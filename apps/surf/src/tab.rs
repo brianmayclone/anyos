@@ -782,6 +782,9 @@ pub(crate) fn open_typed(text: &str) {
     st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
     navigate(&url);
     st.tabs[st.active_tab].search_instead = instead;
+    // The keys now belong to the page, and the next click into the address
+    // field selects the address again.
+    st.tabs[st.active_tab].webview.scroll_view().focus();
 }
 
 /// The response was a file. The page that was there simply goes on.
