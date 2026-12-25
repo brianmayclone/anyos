@@ -18,6 +18,10 @@ mod linux {
             assert_eq!((pages, bytes), ("pages", 4096));
             Some(0x2_0000_0000)
         }
+        pub fn hide_window(at: u64, phys: u64, bytes: u64) -> bool {
+            assert_eq!((at, phys, bytes), (4096, 0xe000_0000, 8192));
+            crate::GONE.get()
+        }
         pub fn hide(at: u64, bytes: u64) -> bool { (at, bytes) == (0x2_0000_0000, 4096) }
     }
 }
@@ -33,6 +37,9 @@ thread_local! {
     static CALLS: Cell<u32> = const { Cell::new(0) };
     /// How often the service was asked for.
     static READY: Cell<u32> = const { Cell::new(0) };
+    /// Whether all pages of returned memory were found.
+    static GONE: Cell<bool> = const { Cell::new(true) };
+    static DROPPED: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
 }
 mod task {
     pub mod abi {
@@ -137,6 +144,13 @@ mod drivers {
                 ));
                 (slot == 42).then_some((0x1_0000_0000, 0x1234))
             }
+            pub fn venus_leave(&mut self, slot: u32, id: u32, at: u64) -> Option<(u64, u64)> {
+                ((slot, id, at) == (42, 0x1234, 4096)).then_some((0xe000_0000, 8192))
+            }
+            pub fn venus_drop(&mut self, id: u32, gone: bool) -> bool {
+                crate::DROPPED.set(Some((id, gone)));
+                gone
+            }
             pub fn venus_control(&mut self, slot: u32, w: &[u32]) -> bool {
                 assert!(matches!(w.len(), 4 | 6 | 35));
                 slot == 42 && w[0] == 189 && w.len() == 4
@@ -220,7 +234,10 @@ fn deny_before_renderer_access() {
         [1, 4096, 0, 42, 4, 0],
         [1, 4096, 2, 42, 5, 0],
         [1, 4096, 2, 42, 6, 0],
-        [4096, 0x1234, 0, 42, 8, 0],
+        [4097, 0x1234, 0, 42, 8, 0],
+        [0, 0x1234, 0, 42, 8, 0],
+        [4096, 0x1234, 1, 42, 8, 0],
+        [4096, 1 << 32 | 0x1234, 0, 42, 8, 0],
         [4096, 0x1234, 0, 0, 8, 0],
         [4096, 255, 0, 0, 7, 0],
         [4096, 256, 2, 0, 7, 0],
@@ -242,6 +259,21 @@ fn asking_for_a_card_starts_no_service() {
     assert_eq!(READY.get(), 0);
     assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 256);
     assert_eq!(READY.get(), 1);
+}
+
+#[test]
+fn memory_of_a_card_goes_back_in_two_halves() {
+    assert_eq!(dispatch([4096, 0x1234, 0, 42, 8, 0]), 1);
+    assert_eq!(DROPPED.get(), Some((0x1234, true)));
+    // The driver knows no such memory: nothing is unmapped or dropped.
+    DROPPED.set(None);
+    assert_eq!(dispatch([8192, 0x1234, 0, 42, 8, 0]), 0);
+    assert_eq!(dispatch([4096, 0x1235, 0, 42, 8, 0]), 0);
+    assert_eq!(DROPPED.get(), None);
+    // Pages elsewhere: the driver hears of it and keeps the place.
+    GONE.set(false);
+    assert_eq!(dispatch([4096, 0x1234, 0, 42, 8, 0]), 0);
+    assert_eq!(DROPPED.get(), Some((0x1234, false)));
 }
 
 #[test]

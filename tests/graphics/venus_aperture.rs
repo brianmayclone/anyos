@@ -135,3 +135,54 @@ fn multi_gib_windows_keep_tails_and_ownership_disjoint() {
         assert_eq!(busy, 0);
     }
 }
+
+#[test]
+fn returned_runs_are_merged_and_whole_slots_go_to_others() {
+    let (mut a, mut b, mut busy) = (Aperture::default(), Aperture::default(), 0);
+    let runs: Vec<u64> = (0..4).map(|_| a.reserve(&mut busy, WINDOW, 4 * MIB).unwrap()).collect();
+    assert_eq!(runs, [16 * MIB, 20 * MIB, 24 * MIB, 28 * MIB]);
+    for i in [0, 2, 3] {
+        a.give_back(&mut busy, WINDOW, runs[i], 4 * MIB);
+        assert_eq!(busy, 2, "one part is in use");
+    }
+    assert_eq!(a.reserve(&mut busy, WINDOW, 8 * MIB), Some(24 * MIB));
+    a.give_back(&mut busy, WINDOW, 24 * MIB, 8 * MIB);
+    a.give_back(&mut busy, WINDOW, runs[1], 4 * MIB);
+    assert_eq!(busy, 0);
+    assert_eq!(b.reserve(&mut busy, WINDOW, 16 * MIB), Some(16 * MIB));
+    assert_eq!(a.reserve(&mut busy, WINDOW, 4096), Some(32 * MIB));
+}
+
+/// Two programs at random against a list of everything that is in use.
+#[test]
+fn random_use_never_overlaps_and_ends_empty() {
+    for (window, seed) in [(WINDOW, 1u64), (2048 * MIB, 2), (4096 * MIB, 3), (8192 * MIB, 4)] {
+        let mut state = seed;
+        let mut random = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let (mut clients, mut busy) = ([Aperture::default(), Aperture::default()], 0u128);
+        let mut used: Vec<(usize, u64, u64)> = Vec::new();
+        for _ in 0..20_000 {
+            if random(9) < 5 {
+                let who = random(2) as usize;
+                let most = [1, 16, 1024, 9000][random(4) as usize];
+                let size = (1 + random(most)) * 4096;
+                let Some(at) = clients[who].reserve(&mut busy, window, size) else { continue };
+                assert!(at >= 16 * MIB && at % 4096 == 0 && at + size <= window);
+                assert!(used.iter().all(|&(_, from, n)| at + size <= from || from + n <= at));
+                used.push((who, at, size));
+            } else if !used.is_empty() {
+                let (who, at, size) = used.swap_remove(random(used.len() as u64) as usize);
+                clients[who].give_back(&mut busy, window, at, size);
+            }
+        }
+        for (who, at, size) in used.drain(..) {
+            clients[who].give_back(&mut busy, window, at, size);
+        }
+        assert_eq!(busy, 0);
+    }
+}

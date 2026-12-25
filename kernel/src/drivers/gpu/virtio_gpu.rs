@@ -1698,6 +1698,12 @@ impl GpuDriver for VirtioGpu {
     fn venus_map(&mut self, instance: u32, bytes: u32, memory: u64, export: Option<bool>) -> Option<(u64, u32)> {
         self.venus_allocate(instance, bytes, memory, export)
     }
+    fn venus_leave(&mut self, instance: u32, id: u32, address: u64) -> Option<(u64, u64)> {
+        VirtioGpu::venus_leave(self, instance, id, address)
+    }
+    fn venus_drop(&mut self, id: u32, gone: bool) -> bool {
+        VirtioGpu::venus_drop(self, id, gone)
+    }
     fn venus_control(&mut self, instance: u32, words: &[u32]) -> bool {
         self.venus_submit(instance, words)
     }

@@ -271,8 +271,9 @@ On 2026-12-25 the same package also ran with `--gfxbackend=vulkan` over the
 [graphics service](../graphics-api.md) in a VM without a graphics card. The
 driver library of the service was selected by hand. Fast Play showed terrain,
 buildings and combat for about two minutes, and six tanks followed their
-orders. Leaving the match and quitting the game returned to the terminal. The
-frame rate was not measured, and longer sessions were not tested.
+orders. Leaving the match and quitting the game returned to the terminal. A
+second match ran for ten minutes with a clean picture and steady memory use.
+The frame rate was not measured, and there was no sound.
 
 ### Blender 3.4.1
 

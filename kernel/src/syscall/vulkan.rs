@@ -9,7 +9,7 @@
 //! Zero means unavailable or rejected. Instances and mappings belong to one
 //! address space and are not inherited. Closing an instance retires its rings.
 //! Memory goes back when the program frees it, at the latest once its last
-//! thread has ended. Cards of virtual machines only do the latter so far.
+//! thread has ended.
 use super::{handlers::{self, helpers}, linux::vulkan_service};
 use crate::drivers::gpu::{self, service, service_start};
 use crate::task::{capabilities::CAP_DISPLAY, scheduler};
@@ -72,7 +72,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         }
         (MAP, 1..) if c == 0 && a <= MAP_LIMIT => map(instance, a as u32, 0, b),
         (MEMORY, 1..) if c != 0 && a <= MEMORY_LIMIT => map(instance, a as u32, c, b),
-        (FREE, 1..) if in_service && c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
+        (FREE, 1..) if c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
         (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
         _ => 0,
     }
@@ -96,10 +96,19 @@ fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
     }
 }
 
-/// An address of something else only harms the program itself, which could
-/// just as well unmap that.
 fn free(instance: u32, at: u64, resource: u64) -> u64 {
     let Ok(resource) = u32::try_from(resource) else { return 0 };
+    if instance & service::MARK == 0 {
+        // The place in the card's window goes to other programs next. The
+        // driver compares the address, and only a complete removal counts.
+        let Some((phys, bytes)) = gpu::with_renderer(|g| g.venus_leave(instance, resource, at)).flatten() else {
+            return 0;
+        };
+        let gone = vulkan_service::hide_window(at, phys, bytes);
+        return (gpu::with_renderer(|g| g.venus_drop(resource, gone)) == Some(true)) as u64;
+    }
+    // An address of something else only harms the program itself, which could
+    // just as well unmap that.
     service::free(instance, resource).is_some_and(|bytes| vulkan_service::hide(at, bytes)) as u64
 }
 

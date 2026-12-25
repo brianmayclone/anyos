@@ -24,7 +24,22 @@ struct Blob {
     attached: Vec<u32>,
     ring_capacity: u32,
     mapped: bool,
+    offset: u64,
+    size: u64,
+    /// Where the program sees it, 0 before that.
+    address: u64,
+    state: State,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Used,
+    /// The program is giving it back. Some of its pages may be gone already.
+    Leaving,
+    /// No page shows it any more, the host still has it.
+    Gone,
+}
+/// Resources of one program.
+const BLOBS: usize = 256;
 fn bytes(words: &[u64]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(words.as_ptr().cast(), core::mem::size_of_val(words)) }
 }
@@ -75,6 +90,9 @@ impl VirtioGpu {
             c.rings.retain(|r| r.2 != destroy);
             for b in &mut c.blobs {
                 b.attached.retain(|&id| id != destroy);
+                if b.context == destroy {
+                    b.context = 0;
+                }
             }
             return Some(1);
         }
@@ -94,7 +112,7 @@ impl VirtioGpu {
         let owner = Self::current_owner();
         let ctx = self.venus_context(owner, instance)?;
         let blobs = &self.venus_client(owner)?.blobs;
-        let i = blobs.iter().position(|b| b.id == id && b.shareable)?;
+        let i = blobs.iter().position(|b| b.id == id && b.shareable && b.state == State::Used)?;
         if blobs[i].context == ctx || blobs[i].attached.contains(&ctx) {
             return Some(());
         }
@@ -121,12 +139,26 @@ impl VirtioGpu {
         let ctx = self.venus_context(owner, instance)?;
         self.venus_client(owner)?;
         let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
-        let pool = &mut self.venus_transport;
-        let client = pool.clients.iter_mut().find(|c| c.owner == owner)?;
-        if client.blobs.len() >= 256 {
+        if size > Aperture::longest(self.venus_transport.bytes) {
             return None;
         }
-        let offset = client.aperture.reserve(&mut pool.busy, pool.bytes, size)?;
+        while self.venus_client(owner)?.blobs.len() >= BLOBS {
+            if !self.venus_client(owner)?.blobs.iter().any(|b| b.state == State::Gone) {
+                return None;
+            }
+            // The number is free even if the place in the window is not.
+            self.venus_reap(owner);
+        }
+        let offset = loop {
+            let pool = &mut self.venus_transport;
+            let client = pool.clients.iter_mut().find(|c| c.owner == owner)?;
+            if let Some(offset) = client.aperture.reserve(&mut pool.busy, pool.bytes, size) {
+                break offset;
+            }
+            if !self.venus_reap(owner) {
+                return None;
+            }
+        };
         let phys = start.checked_add(offset)?;
         phys.checked_add(size)?;
         let id = self.next_resource_id;
@@ -160,7 +192,7 @@ impl VirtioGpu {
             }
             return None;
         }
-        // Keep all published resources reserved until the last thread exits.
+        // Published resources stay until the program gives them back or ends.
         let client = self
             .venus_transport
             .clients
@@ -173,6 +205,10 @@ impl VirtioGpu {
             attached: Vec::new(),
             ring_capacity: 0,
             mapped,
+            offset,
+            size,
+            address: 0,
+            state: State::Used,
         });
         if !self.cmd_ctx_attach_resource(ctx, id) {
             return None;
@@ -203,10 +239,78 @@ impl VirtioGpu {
             .clients
             .iter_mut()
             .find(|c| c.owner == owner)?;
+        let blob = client.blobs.last_mut()?;
+        blob.address = addr;
         if memory == 0 {
-            client.blobs.last_mut()?.ring_capacity = size as u32;
+            blob.ring_capacity = size as u32;
         }
         Some((addr, id))
+    }
+
+    /// First half of giving memory back. Returns its place in the window and
+    /// its size. The caller then takes the pages out of the program, without
+    /// the GPU lock, and calls `venus_drop`. If the program ends in between,
+    /// `venus_retire` cleans up.
+    pub(in super::super) fn venus_leave(&mut self, instance: u32, id: u32, address: u64) -> Option<(u64, u64)> {
+        let owner = Self::current_owner();
+        let ctx = self.venus_context(owner, instance)?;
+        let start = virtual_mem::virt_to_phys(VirtAddr::new(self.venus_aperture))?;
+        let client = self.venus_client(owner)?;
+        if client.rings.iter().any(|r| r.1 == id) {
+            return None;
+        }
+        let blob = client.blobs.iter_mut().find(|b| {
+            b.id == id && b.context == ctx && b.mapped && b.state == State::Used && address != 0 && b.address == address
+        })?;
+        blob.state = State::Leaving;
+        Some((start + blob.offset, blob.size))
+    }
+
+    /// Second half. `gone`: no page of the program shows this memory any more.
+    pub(in super::super) fn venus_drop(&mut self, id: u32, gone: bool) -> bool {
+        let owner = Self::current_owner();
+        let Some(client) = self.venus_client(owner) else { return false };
+        let Some(blob) = client.blobs.iter_mut().find(|b| b.id == id && b.state == State::Leaving) else {
+            return false;
+        };
+        if !gone {
+            // Something else lies there or the program has moved parts. Host
+            // memory and place stay until the program ends.
+            return false;
+        }
+        blob.state = State::Gone;
+        true
+    }
+
+    /// Let the host drop memory that a program has given back, that of `owner`
+    /// first. Returns whether a place in the window became free. QEMU takes
+    /// milliseconds to take a mapping out, because it waits until none of its
+    /// threads uses it, and answers nobody meanwhile. So this only happens
+    /// when a place or a number is needed.
+    fn venus_reap(&mut self, owner: u64) -> bool {
+        // Every round takes one resource off a list.
+        loop {
+            let clients = &mut self.venus_transport.clients;
+            let gone = |c: &Client| c.blobs.iter().position(|b| b.state == State::Gone);
+            let own = clients.iter().position(|c| c.owner == owner && gone(c).is_some());
+            let Some(at) = own.or_else(|| clients.iter().position(|c| gone(c).is_some())) else { return false };
+            let Some(i) = gone(&clients[at]) else { return false };
+            let blob = clients[at].blobs.remove(i);
+            let mut ok = true;
+            for ctx in blob.attached.into_iter().chain([blob.context]).filter(|&ctx| ctx != 0) {
+                ok &= self.cmd_ctx_detach_resource(ctx, blob.id);
+            }
+            ok &= self.send_ctrl_cmd(bytes(&[UNMAP_BLOB, 0, 0, blob.id as u64])) == VIRTIO_GPU_RESP_OK_NODATA;
+            ok &= self.cmd_resource_unref(blob.id);
+            let pool = &mut self.venus_transport;
+            let client = &mut pool.clients[at];
+            if ok {
+                client.aperture.give_back(&mut pool.busy, pool.bytes, blob.offset, blob.size);
+                return true;
+            }
+            // The host may still show the old memory there. Try the next one.
+            client.quarantine = true;
+        }
     }
     pub(in super::super) fn venus_retire(&mut self, owner: u64, mut ok: bool) {
         let Some(i) = self
@@ -260,7 +364,7 @@ impl VirtioGpu {
                     || !c
                         .blobs
                         .iter()
-                        .any(|b| b.context == ctx && b.id == w[14] && b.ring_capacity >= n + 196)
+                        .any(|b| b.context == ctx && b.id == w[14] && b.state == State::Used && b.ring_capacity >= n + 196)
                     || c.rings.iter().any(|v| v.1 == w[14])
                     || w[15..]
                         != [

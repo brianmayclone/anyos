@@ -115,9 +115,17 @@ service would do the work, and it is not started.
 
 Free takes the pages out of the program and tells the worker to let go of them.
 The graphics service supports it, and a program may hold 4096 pieces of memory
-there. The renderer of a virtual card returns zero, and memory stays until the
-program ends. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
+there. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
 other in a VM with 4 GiB, and then 1000 pieces at the same time.
+
+A virtual card supports it too, with 256 pieces per program. The pages leave
+the program at once. The host drops the memory only when a place or a number is
+needed, or when the program ends. Taking a mapping out costs QEMU milliseconds,
+and the card answers nobody meanwhile. A piece of 4 MiB took 5 ms with the
+library while there was room, and 10 ms on average over 1500 pieces. If the program has
+moved or removed a part of the memory itself, free returns zero and the place
+stays reserved until the program ends. The kernel hands no address in such a
+window to a disk or to a guest.
 
 An instance belongs to one address space. A child after `fork` opens its own.
 

@@ -1428,7 +1428,9 @@ pub fn pte_is_dirty(virt: VirtAddr) -> Option<bool> {
 pub fn virt_to_phys(virt: VirtAddr) -> Option<u64> {
     if let Some((entry, shift, _)) = user_walk(virt) {
         let inside = (1u64 << shift) - 1;
-        return (entry & PAGE_PRESENT != 0).then_some(entry & ADDR_MASK & !inside | virt.as_u64() & inside);
+        // A card's window may hold another program's memory later. Nobody
+        // who notes addresses, such as a disk or a guest, may keep its own.
+        return (entry & (PAGE_PRESENT | PTE_PRIVATE_DEVICE) == PAGE_PRESENT).then_some(entry & ADDR_MASK & !inside | virt.as_u64() & inside);
     }
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
@@ -1781,6 +1783,7 @@ pub const PTE_COW: u64 = 1 << 10;
 /// A CoW reference whose immutable frame may be listed in the weak
 /// private-file index. Never transfer this bit onto a writable copy.
 const PTE_FILE_COW: u64 = 1 << 55;
+pub(crate) mod device_pages;
 pub(crate) mod file_cow;
 mod forking;
 pub use forking::{ForkGate, LayoutChange};

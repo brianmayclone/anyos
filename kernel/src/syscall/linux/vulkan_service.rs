@@ -94,6 +94,19 @@ pub(in crate::syscall) fn show(memory: Memory, bytes: u64) -> Option<u64> {
     (!linux_is_err(base)).then_some(base)
 }
 
+/// Take a part of a card's window out of the calling program. True if no
+/// translation is left, so that the window may show something else there.
+pub(in crate::syscall) fn hide_window(at: u64, phys: u64, bytes: u64) -> bool {
+    let (gone, pieces) = crate::memory::virtual_mem::device_pages::take_window(at, phys, bytes);
+    // A thread that still used the memory may have got empty pages there in
+    // the meantime. They leave together with the reservation. Where the
+    // program has put something else, that stays.
+    for (start, length) in pieces {
+        memory::linux_munmap(start, length);
+    }
+    gone
+}
+
 /// Take pages that `show` has mapped out of the calling program.
 pub(in crate::syscall) fn hide(base: u64, bytes: u64) -> bool {
     memory::linux_munmap(base, bytes) == 0

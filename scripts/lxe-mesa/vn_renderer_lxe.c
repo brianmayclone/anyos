@@ -44,7 +44,7 @@ static struct vn_renderer_shmem *lxe_create(struct vn_renderer *r, size_t size) 
     m->refcount = VN_REFCOUNT_INIT(1);
     return m;
 }
-// Renderers of virtual cards refuse this. The mapping then stays until the end.
+// If the kernel refuses this, the mapping stays until the program ends.
 static void lxe_give_back(struct vn_renderer *r, void *at, unsigned resource) {
     lxe_call((uintptr_t)at, resource, 0, ((struct lxe_renderer *)r)->context, LXE_VN_FREE);
 }

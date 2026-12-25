@@ -42,9 +42,8 @@ enumerate host software devices alongside physical GPUs.
 
 Only coherent host-visible mappings up to 256 MiB are supported.
 Command buffers use mappings of at most 4 MiB. The
-[graphics service](../../docs/graphics-api.md#kernel-calls) takes memory back at
-once. With a virtual card, resources are retained until process teardown, so
-long sessions can exhaust the mapping slots.
+[graphics service](../../docs/graphics-api.md#kernel-calls) and virtual cards
+take memory back while the program runs.
 External memory handles, direct scanout and renderer sync objects are
 unavailable. The render server reported live objects on exit in the
 AirSim test. This is an experimental provider, disabled by default.

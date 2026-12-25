@@ -472,6 +472,17 @@ pub trait GpuDriver: Send {
         None
     }
 
+    /// Start to give storage back: its physical address and size. The caller
+    /// removes the pages without the GPU lock and calls `venus_drop`.
+    fn venus_leave(&mut self, _instance: u32, _id: u32, _address: u64) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// Finish it. `gone`: the program has no page of it left.
+    fn venus_drop(&mut self, _id: u32, _gone: bool) -> bool {
+        false
+    }
+
     /// Submit validated ring management packets for the current process.
     fn venus_control(&mut self, _instance: u32, _words: &[u32]) -> bool {
         false

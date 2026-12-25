@@ -117,7 +117,8 @@ static int close_to(uint32_t have, double want) { return abs((int)have - (int)(w
 
 /* Many pieces of memory after each other, which only fit if they go back at
  * once, and then more at the same time than programs could once have. */
-static void pieces(int count) {
+static void pieces(int count, int most) {
+  if (most > 1000) most = 1000;
   enum { BIG = 4 << 20, SMALL = 64 << 10, HELD = 1000, PAGE = 4096 };
   const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   static VkDeviceMemory held[HELD];
@@ -134,16 +135,16 @@ static void pieces(int count) {
     vkFreeMemory(device, m, 0);
   }
   printf("PROBE %d pieces of 4 MiB after each other, %.2f ms each\n", count, (now() - from) / count);
-  for (int i = 0; i < HELD; i++) {
+  for (int i = 0; i < most; i++) {
     held[i] = memory((VkMemoryRequirements){SMALL, PAGE, ~0u}, wanted);
     DO(vkMapMemory(device, held[i], 0, VK_WHOLE_SIZE, 0, (void **)&at[i]));
     at[i][0] = at[i][SMALL / 4 - 1] = i;
   }
-  for (int i = 0; i < HELD; i++) {
+  for (int i = 0; i < most; i++) {
     if (at[i][0] != (uint32_t)i || at[i][SMALL / 4 - 1] != (uint32_t)i) fail("pieces are mixed up", i);
     vkFreeMemory(device, held[i], 0);
   }
-  printf("PROBE %d pieces at once\n", HELD);
+  printf("PROBE %d pieces at once\n", most);
 }
 
 int main(int argc, char **argv) {
@@ -291,7 +292,7 @@ int main(int argc, char **argv) {
     DO(vkResetFences(device, 1, &done));
   }
   printf("PROBE empty work and back %.1f us\n", (now() - from) / 2);
-  if (argc > 2) pieces(atoi(argv[2]));
+  if (argc > 2) pieces(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 1000);
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);

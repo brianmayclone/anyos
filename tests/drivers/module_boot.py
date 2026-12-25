@@ -166,6 +166,7 @@ def main():
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
     parser.add_argument("--memory", type=int, default=2048, help="MiB")
+    parser.add_argument("--nvme", action="store_true", help="start from an NVMe disk instead of SATA")
     parser.add_argument("--shared-memory", action="store_true", help="for devices served over vfio-user")
     parser.add_argument("--brightness", type=int, help="Percent that a program in the guest asks for")
     parser.add_argument("--sleep", type=int, metavar="SECONDS",
@@ -219,7 +220,7 @@ def main():
                    "-nic", "none", "-no-reboot", "-serial", f"file:{args.log.resolve()}",
                    "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                    "-drive", f"if=none,id=os,format=raw,file={image}",
-                   "-device", "ide-hd,drive=os,bus=ide.0"]
+                   "-device", "nvme,drive=os,serial=anyos" if args.nvme else "ide-hd,drive=os,bus=ide.0"]
         if args.shared_memory:
             command[command.index("q35")] = "q35,memory-backend=ram"
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
