@@ -1764,7 +1764,8 @@ pub fn sys_exec(path_ptr: u64, args_ptr: u64) -> u32 {
     };
 
     // exec_current_process only returns on error (on success it jumps to user mode)
-    let err = crate::task::loader::exec_current_process(&data, args);
+    drop(path);
+    let err = crate::task::loader::exec_current_process(data, args);
     crate::serial_verbose_println!("sys_exec: FAILED: {}", err);
     u32::MAX
 }

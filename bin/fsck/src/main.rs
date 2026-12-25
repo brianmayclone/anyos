@@ -31,7 +31,9 @@ fn main() -> u32 {
         }
     };
 
-    let forwarded = forward_args(&argv);
+    let mut forwarded = String::from(target);
+    forwarded.push(' ');
+    forwarded.push_str(&forward_args(&argv));
     let rc = process::exec(target, &forwarded);
     if rc == u32::MAX {
         println!("fsck: failed to exec {}", target);
@@ -45,7 +47,7 @@ fn usage() {
     println!("Usage: fsck -t TYPE [checker options]");
     println!("Types: exfat, corefs");
     println!("Examples:");
-    println!("  fsck -t exfat --device /dev/sda2");
+    println!("  fsck -t exfat sda2");
     println!("  fsck -t corefs --device 2 --capacity 1073741824");
 }
 

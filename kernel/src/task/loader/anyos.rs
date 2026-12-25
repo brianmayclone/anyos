@@ -137,7 +137,7 @@ pub fn load_binary_into_pd(
 /// Replace the current process with a new binary loaded from `data`.
 /// On success, never returns (jumps to user mode in new address space).
 /// On failure, returns an error string and the old process continues.
-pub fn exec_current_process(data: &[u8], args: &str) -> &'static str {
+pub fn exec_current_process(data: alloc::vec::Vec<u8>, args: &str) -> &'static str {
     let tid = crate::task::scheduler::current_tid();
 
     // Get old PD before we replace it
@@ -153,13 +153,19 @@ pub fn exec_current_process(data: &[u8], args: &str) -> &'static str {
     };
 
     // Load binary into new PD
-    let result = match load_binary_into_pd(data, new_pd) {
+    let result = match load_binary_into_pd(&data, new_pd) {
         Ok(r) => r,
         Err(e) => {
             virtual_mem::destroy_user_page_directory(new_pd);
             return e;
         }
     };
+    // This function does not return, so nothing would free it later.
+    drop(data);
+
+    // Without its own table the new program could not allocate any memory.
+    crate::memory::vma::init_process(new_pd, crate::memory::user_vmap::MMAP_BASE
+        + random_page_offset(ASLR_MMAP_MAX_PAGES) as u64 * PAGE_SIZE);
 
     // Map DLLs into new address space
     crate::task::dll::map_all_dlls_into(new_pd);
@@ -192,8 +198,9 @@ pub fn exec_current_process(data: &[u8], args: &str) -> &'static str {
         }
     }
 
-    // Destroy old PD (safe: we're now running on new PD, kernel pages are shared)
-    virtual_mem::destroy_user_page_directory(old_pd);
+    // Also retires its memory table. A later address space can get the same
+    // page and would otherwise take over the ranges of this one.
+    crate::task::scheduler::retire_exec_pd(old_pd);
 
     // Re-enable interrupts and jump to user mode (never returns).
     // stack_top already includes ABI alignment (-8) and ASLR offset.

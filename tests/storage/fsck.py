@@ -69,7 +69,8 @@ def exercise(args, folder):
 
         def run(command, code, *expected):
             guest.enter(command)
-            out = guest.wait(guest.done.replace(b"code=0 ", rb"code=\d+ "), 90)
+            # Only children of the terminal, not other programs that end.
+            out = guest.wait(rb"lxe exit: tid=\d+ parent=[1-9]\d* code=\d+ ", 90)
             text = out.decode(errors="replace").replace("\r", "")
             print(f"== {command}")
             print("\n".join(re.findall(r"^(?:sd|error|warning|note|fsck|\{).*", text, re.M)), flush=True)
@@ -77,12 +78,18 @@ def exercise(args, folder):
             for part in expected:
                 assert part in text, (part, text[-1500:])
             time.sleep(.5)
+            return text
 
-        run("fdisk mount sdb1 --apply", 0)
-        run("cp -r /System/fonts /Volumes/sdb1/fonts", 0)
-        run("fdisk unmount sdb1 --apply", 0)
+        # anyOS mounts the volumes of a data disk on its own.
+        listing = run("fdisk -l", 0)
+        mounts = dict(re.findall(r"^\s*(sdb\d)\b.*?(/Volumes/[^#\n]*?)\s*(?:#.*)?$", listing, re.M))
+        if "sdb1" not in mounts:
+            run("fdisk mount sdb1 --apply", 0)
+        run(f"cp -r /System/fonts '{mounts.get('sdb1', '/Volumes/sdb1')}/fonts'", 0)
+        for name in mounts.keys() | {"sdb1"}:
+            run(f"fdisk unmount {name} --apply", 0)
         run("fsck.exfat sdb1", 0, "sdb1: no errors")
-        run("fsck -t exfat --device /dev/sdb2", 4, "/two: uses a cluster that is already in use", "sdb2: 1 error")
+        run("fsck -t exfat sdb2", 4, "/two: uses a cluster that is already in use", "sdb2: 1 error")
         run("fsck.exfat --json sdb2", 4, '"clean":false', '"errors":1')
         run("fsck.exfat sdz9", 1, "no volume sdz9")
         run("fsck.exfat sda2", 0, "sda2: no errors", "is mounted at /")
