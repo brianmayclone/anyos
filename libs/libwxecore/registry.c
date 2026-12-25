@@ -739,6 +739,42 @@ static int from_classes(int err, const Handle *out) {
     if (slot) slot->key.classes = 1; // Nobody else knows the handle yet.
     return err;
 }
+// A key that only a package brings along cannot be written. Those who want to
+// write give `package`: the key is put aside there and a stored one looked for.
+static int open_stored(Handle h, const Unit *name, unsigned access, Handle *out, Handle *package) {
+    int err = open_nt(h, name, access, 0, out, NULL);
+    KeySlot *slot = err ? NULL : handle_slot(*out);
+    if (!package || !slot || !slot->key.package) return err;
+    if (*package) RegCloseKey(*out);
+    else *package = *out;
+    *out = 0;
+    return MISSING;
+}
+// Without a stored key the package's one is opened, creating makes a real one.
+static int or_package(int err, int create, Handle *out, Handle package) {
+    if (!package) return err;
+    if (create || !missing_key(err)) RegCloseKey(package);
+    else *out = package, err = 0;
+    return err;
+}
+static int open_classes(const Unit *name, unsigned access, Handle *out, Handle *package) {
+    static const Unit classes[] = L"Software\\Classes\\";
+    Unit path[MAX_PATH_UNITS];
+    unsigned n = sizeof classes / sizeof(Unit) - 1;
+    copy(path, classes, sizeof classes);
+    for (unsigned i = 0; name[i]; ++i) {
+        if (n + 1 >= MAX_PATH_UNITS)
+            return open_stored(0x80000000u, name, access, out, package);
+        path[n++] = name[i];
+    }
+    path[n] = 0;
+    int err = open_stored(USER, path, access, out, package);
+    if (missing_key(err))
+        err = open_stored(0x80000000u, name, access, out, package);
+    if (missing_key(err))
+        err = open_stored(MACHINE, path, access, out, package);
+    return err;
+}
 // A name below HKCR stands for the classes of the user, then for those of the
 // machine, whatever the access. Creating a key opens the one that is there.
 // Return a handle in the actual backing hive to preserve relative opens,
@@ -750,36 +786,30 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         return open_nt(h, name, access, create, out, disp);
     Unit path[MAX_PATH_UNITS + 64];
     unsigned n, view;
+    // Set value, create key, all that is allowed, or a generic right to write
+    Handle package = 0, *aside = create || (access & 0x52000006u) ? &package : NULL;
     if ((n = classes_name(h, path, &view))) {
-        int err = open_nt(h, name, access, 0, out, NULL);
+        int err = open_stored(h, name, access, out, aside);
         if (missing_key(err)) {
             path[n++] = '\\';
             for (unsigned i = 0; n < MAX_PATH_UNITS && (path[n] = name[i]); ++i) ++n;
             if (n < MAX_PATH_UNITS)
-                err = open_key(0x80000000u, path, access & (VIEW_64 | VIEW_32) ? access : access | view, 0, out, NULL);
+                err = open_classes(path, access & (VIEW_64 | VIEW_32) ? access : access | view, out, aside);
         }
-        if (create && missing_key(err))
-            return open_nt(h, name, access, create, out, disp);
+        err = or_package(err, create, out, package);
+        if (create && missing_key(err)) {
+            const KeySlot *slot = handle_slot(h);
+            int brought = slot && slot->key.package && n < MAX_PATH_UNITS;
+            return from_classes(open_nt(brought ? 0x80000000u : h, brought ? path : name, access, create, out, disp), out);
+        }
         if (create && !err && disp)
             *disp = 2; // REG_OPENED_EXISTING_KEY
-        return err;
+        return from_classes(err, out);
     }
     if (root_id(h) != 0x80000000u)
         return open_nt(h, name, access, create, out, disp);
-    static const Unit classes[] = L"Software\\Classes\\";
-    n = sizeof classes / sizeof(Unit) - 1;
-    copy(path, classes, sizeof classes);
-    for (unsigned i = 0; name[i]; ++i) {
-        if (n + 1 >= MAX_PATH_UNITS)
-            return from_classes(open_nt(h, name, access, create, out, disp), out);
-        path[n++] = name[i];
-    }
-    path[n] = 0;
-    int err = open_nt(USER, path, access, 0, out, NULL);
-    if (missing_key(err))
-        err = open_nt(h, name, access, 0, out, NULL);
-    if (missing_key(err))
-        err = open_nt(MACHINE, path, access, 0, out, NULL);
+    int err = open_classes(name, access, out, aside);
+    err = or_package(err, create, out, package);
     if (create && missing_key(err))
         return from_classes(open_nt(h, name, access, create, out, disp), out);
     if (create && !err && disp)
@@ -1473,8 +1503,10 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
     }
     if (!CloseHandle(file)) err = 29;
     if (!key.temporary) spell(key.path + marker + 1, name ? name : L"");
-    if (!err && !MoveFileExW(temp, key.path, 1))
-        err = DENIED;
+    if (!err && !MoveFileExW(temp, key.path, 1)) {
+        unsigned reason = GetLastError();
+        err = reason ? (int)reason : DENIED;
+    }
     unspell(key.path + marker + 1);
     if (err)
         DeleteFileW(temp);
