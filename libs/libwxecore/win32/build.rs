@@ -192,6 +192,7 @@ pub fn build() {
         "gdiplus_font",
         "gdiplus_format",
         "gdiplus_text",
+        "gdiplus/codecs",
         "crypt_text",
         "png",
         "icons",
@@ -312,7 +313,7 @@ pub fn build() {
                     },
                 )
                 .arg("-o")
-                .arg(dir.join(format!("{unit}32.obj"))),
+                .arg(dir.join(format!("{}32.obj", unit.replace('/', "_")))),
         );
     }
     jobs.finish();
@@ -430,6 +431,7 @@ pub fn build() {
                 "gdiplus_font32.obj",
                 "gdiplus_format32.obj",
                 "gdiplus_text32.obj",
+                "gdiplus_codecs32.obj",
                 "crypt_text32.obj",
                 "png32.obj",
                 "icons32.obj",

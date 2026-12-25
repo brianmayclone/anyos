@@ -211,9 +211,12 @@ void mainCRTStartup(void) {
     if (GdipDeleteBrush(brush) || GdipDeleteGraphics(graphics) || GdipDisposeImage(image))
         ExitProcess(3);
     unsigned count, size;
-    uintptr_t codec[64];
-    if (GdipGetImageEncodersSize(&count, &size) || count != 1 || size < 104 || size > sizeof codec ||
-        GdipGetImageEncoders(count, size - 1, codec) != 2 || GdipGetImageEncoders(count, size, codec) ||
+    uintptr_t codecs[128], *codec = codecs;
+    if (GdipGetImageEncodersSize(&count, &size) || !count || size < 104 * count || size > sizeof codecs ||
+        GdipGetImageEncoders(count, size - 1, codecs) != 2 || GdipGetImageEncoders(count, size, codecs))
+        ExitProcess(23);
+    for (unsigned i = 0; i < count && (uint32_t)*codec != 0x557cf406; ++i) codec += 13; // PNG
+    if (codec == codecs + 13 * count ||
         (uint32_t)codec[0] != 0x557cf406 || !codec[8] || ((uint16_t *)codec[8])[6] != 'p')
         ExitProcess(23);
     uint32_t values[] = {0x12345678, 0x80abcdef, 0xff012345, 0xff707070};

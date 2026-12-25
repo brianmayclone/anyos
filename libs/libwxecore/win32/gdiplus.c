@@ -863,92 +863,9 @@ int WIN(GdipFillEllipseI, 24) GdipFillEllipseI(Graphics *g, const Brush *b, int 
     return b ? draw(g, NULL, b->argb, x, y, w, h, 1, NULL) : INVALID;
 }
 
-// ImageCodecInfo has native-sized string and signature pointers. Keep all
-// variable data in the caller's allocation on both PE architectures.
-typedef struct {
-    u8 clsid[16], format[16];
-    const u16 *name, *dll, *description, *extensions, *mime;
-    u32 flags, version, count, size;
-    const u8 *signature, *mask;
-} Codec;
-_Static_assert(sizeof(Codec) == (sizeof(void *) == 4 ? 76 : 104), "ImageCodecInfo ABI");
-typedef struct {
-    Codec info;
-    u16 name[16], description[4], extensions[6], mime[10];
-    u8 signature[8], mask[8];
-} PngCodec;
-static const PngCodec png_codec = {
-    .info = {
-        .clsid = {6, 0xf4, 0x7c, 0x55, 4, 0x1a, 0xd3, 0x11, 0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e},
-        .format = {0xaf, 0x3c, 0x6b, 0xb9, 0x28, 7, 0xd3, 0x11, 0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e},
-        .flags = 0x10007, // built-in bitmap encoder and decoder
-        .version = 1, .count = 1, .size = 8,
-    },
-    .name = L"Built-in PNG", .description = L"PNG", .extensions = L"*.PNG", .mime = L"image/png",
-    .signature = {137, 80, 78, 71, 13, 10, 26, 10},
-    .mask = {255, 255, 255, 255, 255, 255, 255, 255},
-};
-int WIN(GdipGetImageEncodersSize, 8) GdipGetImageEncodersSize(u32 *count, u32 *size) {
-    if (!active())
-        return UNINITIALIZED;
-    if (!count || !size)
-        return INVALID;
-    *count = 1;
-    *size = sizeof(PngCodec);
-    return OK;
-}
-int WIN(GdipGetImageEncoders, 12) GdipGetImageEncoders(u32 count, u32 size, PngCodec *out) {
-    if (!active())
-        return UNINITIALIZED;
-    if (!out || count != 1 || size < sizeof *out)
-        return INVALID;
-    *out = png_codec;
-    out->info.name = out->name;
-    out->info.description = out->description;
-    out->info.extensions = out->extensions;
-    out->info.mime = out->mime;
-    out->info.signature = out->signature;
-    out->info.mask = out->mask;
-    return OK;
-}
-int wxe_save_png(void *, const u32 *, int, int, int, int);
-static int validate_encoder(const Bitmap *image, const u8 *clsid, const u32 *parameters) {
-    if (!active())
-        return UNINITIALIZED;
-    if (!image || !clsid)
-        return INVALID;
-    for (unsigned i = 0; i < 16; ++i)
-        if (clsid[i] != png_codec.info.clsid[i])
-            return 13; // UnknownImageFormat
-    return parameters && *parameters ? UNSUPPORTED : OK;
-}
-int WIN(GdipSaveImageToStream, 16)
-    GdipSaveImageToStream(const Bitmap *image, void *stream, const u8 *clsid, const u32 *parameters) {
-    if (!stream)
-        return INVALID;
-    int status = validate_encoder(image, clsid, parameters);
-    if (status)
-        return status;
-    return wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
-}
 typedef struct Stream Stream;
 u32 __stdcall SHCreateStreamOnFileEx(const u16 *, u32, u32, int, Stream *, Stream **);
 int wxe_finish_image_file(Stream *, int);
-int WIN(GdipSaveImageToFile, 16)
-    GdipSaveImageToFile(const Bitmap *image, const u16 *name, const u8 *clsid, const u32 *parameters) {
-    if (!name || !*name)
-        return INVALID;
-    int status = validate_encoder(image, clsid, parameters);
-    if (status)
-        return status;
-    Stream *stream;
-    if (SHCreateStreamOnFileEx(name, 0x1011, 0x80, 1, NULL, &stream))
-        return FAILURE;
-    status = wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
-    if (wxe_finish_image_file(stream, !status))
-        return FAILURE;
-    return status;
-}
 int WIN(GdipLoadImageFromFile, 8) GdipLoadImageFromFile(const u16 *name, Bitmap **out) {
     if (!name || !*name || !out)
         return INVALID;
