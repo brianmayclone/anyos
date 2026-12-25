@@ -53,10 +53,14 @@ def whole(out, work):
     run("ar", "rs", out / "libmesa.a", folder / "vulkan_whole.o", stderr=subprocess.DEVNULL)
 
 
+CLANG_PATCH = Path(__file__).resolve().parents[1] / "system/mxe/msl/clang.patch"
+
+
 def llvm(cache, jobs, work, out):
-    """The libraries of LLVM that compile shaders, and an llvm-config that finds them."""
+    """The libraries of LLVM that compile shaders, those of Clang that read Metal, and an llvm-config that finds LLVM."""
     source, build = work / "llvm", work / "llvm-build"
-    unpack(acquire(cache, LLVM), source, "llvm", "cmake", "third-party")
+    unpack(acquire(cache, LLVM), source, "llvm", "cmake", "third-party", "clang")
+    run("patch", "-s", "-p1", "-d", source / "clang", "-i", CLANG_PATCH)
     # A static program cannot open itself as a library. gl.rs names the functions that shaders call.
     engine = source / "llvm/lib/ExecutionEngine/ExecutionEngine.cpp"
     opens = "if (sys::DynamicLibrary::LoadLibraryPermanently(nullptr, ErrorStr))\n    return nullptr;"
@@ -77,13 +81,14 @@ def llvm(cache, jobs, work, out):
            "INCLUDE_TESTS", "INCLUDE_EXAMPLES", "INCLUDE_BENCHMARKS", "INCLUDE_DOCS", "BUILD_TOOLS", "BUILD_UTILS", "TOOL_LTO_BUILD")
     run("cmake", "-S", source / "llvm", "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
         f"-DCMAKE_INSTALL_PREFIX={out}", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DLLVM_TARGETS_TO_BUILD=X86", "-DLLVM_TARGET_ARCH=X86_64",
+        "-DLLVM_ENABLE_PROJECTS=clang", *(f"-DCLANG_{name}=OFF" for name in ("BUILD_TOOLS", "INCLUDE_TESTS", "INCLUDE_DOCS", "ENABLE_ARCMT", "ENABLE_STATIC_ANALYZER", "PLUGIN_SUPPORT")),
         f"-DLLVM_HOST_TRIPLE={TRIPLE}", f"-DLLVM_DEFAULT_TARGET_TRIPLE={TRIPLE}",
         # Fedora's headers let CMake find a backtrace() that musl does not have.
         "-DCMAKE_DISABLE_FIND_PACKAGE_Backtrace=ON",
         "-DCROSS_TOOLCHAIN_FLAGS_NATIVE=-DCMAKE_C_COMPILER=cc;-DCMAKE_CXX_COMPILER=c++",
         *(f"-DLLVM_{name}=OFF" for name in off), stdout=subprocess.DEVNULL)
-    run("ninja", "-C", build, f"-j{jobs}", "llvm-libraries", stdout=subprocess.DEVNULL)
-    run("ninja", "-C", build, "install-llvm-libraries", "install-llvm-headers", stdout=subprocess.DEVNULL)
+    run("ninja", "-C", build, f"-j{jobs}", "llvm-libraries", "clang-libraries", stdout=subprocess.DEVNULL)
+    run("ninja", "-C", build, "install-llvm-libraries", "install-llvm-headers", "install-clang-libraries", "install-clang-headers", stdout=subprocess.DEVNULL)
     # llvm-config of the target cannot run here. Mesa asks it only for this.
     (out / "bin").mkdir(exist_ok=True)
     config = out / "bin/llvm-config"
@@ -111,7 +116,7 @@ def library(cache, jobs, work, out):
         raise RuntimeError("offline cache has no Mesa build for MXE")
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
-    compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
+    compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), CLANG_PATCH, LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
     unpack(acquire(cache, DRM), work / "drm")
     for name in ("osmesa", "lavapipe"):
         stay_apart(work / f"mesa/src/gallium/targets/{name}/meson.build")
@@ -159,8 +164,12 @@ skip_sanity_check = true
     script = [f"CREATE {out}/libmesa.a", *(f"ADDMOD {o}" for o in objects), *(f"ADDLIB {a}" for a in archives), "SAVE", "END"]
     run("ar", "-M", input="\n".join(script) + "\n", text=True)
     whole(out, work)
-    for name, folder in (("vulkan", work / "mesa/include"), ("vk_video", work / "mesa/include"), ("llvm", compiler / "include"), ("llvm-c", compiler / "include")):
+    for name, folder in (("vulkan", work / "mesa/include"), ("vk_video", work / "mesa/include"), ("llvm", compiler / "include"), ("llvm-c", compiler / "include"), ("clang", compiler / "include")):
         shutil.copytree(folder / name, out / "include" / name)
+    # Only Metal needs these, so they stay apart.
+    (out / "clang").mkdir()
+    for part in sorted(compiler.glob("lib/libclang*.a")):
+        shutil.copyfile(part, out / "clang" / part.name)
     licenses = out / "licenses"
     licenses.mkdir()
     shutil.copyfile(work / "mesa/docs/license.rst", licenses / "mesa.txt")
@@ -172,7 +181,7 @@ skip_sanity_check = true
 def name():
     """Of the cache entry: everything that decides about its content."""
     version = subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
-    return "mesa-musl-" + key(Path(__file__), version, *sorted(p for p in RUNTIMES.rglob("*") if p.is_file()))
+    return "mesa-musl-" + key(Path(__file__), version, CLANG_PATCH, *sorted(p for p in RUNTIMES.rglob("*") if p.is_file()))
 
 
 def main():

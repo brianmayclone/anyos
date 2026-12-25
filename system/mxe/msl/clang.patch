@@ -1,0 +1,167 @@
+diff --git a/include/clang/Basic/LangOptions.def b/include/clang/Basic/LangOptions.def
+index 834a6f6..8cd18ad 100644
+--- a/include/clang/Basic/LangOptions.def
++++ b/include/clang/Basic/LangOptions.def
+@@ -280,6 +280,7 @@ LANGOPT(NoGPULib  , 1, 0, "Indicate a build without the standard GPU libraries."
+ LANGOPT(RenderScript      , 1, 0, "RenderScript")
+ 
+ LANGOPT(HLSL, 1, 0, "HLSL")
++LANGOPT(Metal, 1, 0, "Metal shading language")
+ ENUM_LANGOPT(HLSLVersion, HLSLLangStd, 16, HLSL_Unset, "HLSL Version")
+ LANGOPT(HLSLStrictAvailability, 1, 0,
+         "Strict availability diagnostic mode for HLSL built-in functions.")
+diff --git a/lib/Parse/ParseDeclCXX.cpp b/lib/Parse/ParseDeclCXX.cpp
+index ce827c6..8fa16f4 100644
+--- a/lib/Parse/ParseDeclCXX.cpp
++++ b/lib/Parse/ParseDeclCXX.cpp
+@@ -4913,6 +4913,46 @@ void Parser::ParseCXX11AttributeSpecifierInternal(ParsedAttributes &Attrs,
+       }
+     }
+ 
++    // Metal: [[buffer(0)]] and the like are kept as annotations, with their name first.
++    if (getLangOpts().Metal && !ScopeName &&
++        !hasAttribute(AttributeCommonInfo::Syntax::AS_CXX11, ScopeName,
++                      AttrName, getTargetInfo(), getLangOpts())) {
++      auto Text = [&](StringRef S, SourceLocation L) -> Expr * {
++        QualType T = Actions.Context.getStringLiteralArrayType(
++            Actions.Context.CharTy, S.size());
++        return StringLiteral::Create(Actions.Context, S,
++                                     StringLiteralKind::Ordinary, false, T, L);
++      };
++      ArgsVector Args;
++      Args.push_back(Text(AttrName->getName(), AttrLoc));
++      if (Tok.is(tok::l_paren)) {
++        BalancedDelimiterTracker Parens(*this, tok::l_paren);
++        Parens.consumeOpen();
++        // These are followed by a word, all others by a value.
++        bool Word = AttrName->isStr("user") || AttrName->isStr("depth") ||
++                    AttrName->isStr("patch");
++        while (!Tok.isOneOf(tok::r_paren, tok::eof, tok::semi)) {
++          if (Word && Tok.getIdentifierInfo()) {
++            Args.push_back(Text(Tok.getIdentifierInfo()->getName(), Tok.getLocation()));
++            ConsumeToken();
++          } else {
++            ExprResult E = Actions.CorrectDelayedTyposInExpr(ParseAssignmentExpression());
++            if (E.isInvalid())
++              break;
++            Args.push_back(E.get());
++          }
++          if (!TryConsumeToken(tok::comma))
++            break;
++        }
++        Parens.consumeClose();
++      }
++      Attrs.addNew(PP.getIdentifierInfo("annotate"), SourceRange(AttrLoc),
++                   PP.getIdentifierInfo("clang"), AttrLoc, Args.data(),
++                   Args.size(), ParsedAttr::Form::CXX11());
++      AttrParsed = true;
++      continue;
++    }
++
+     // Parse attribute arguments
+     if (Tok.is(tok::l_paren))
+       AttrParsed = ParseCXX11AttributeArgs(AttrName, AttrLoc, Attrs, EndLoc,
+diff --git a/lib/Sema/SemaExpr.cpp b/lib/Sema/SemaExpr.cpp
+index 687b1be..bb2683b 100644
+--- a/lib/Sema/SemaExpr.cpp
++++ b/lib/Sema/SemaExpr.cpp
+@@ -10091,7 +10091,7 @@ QualType Sema::CheckVectorOperands(ExprResult &LHS, ExprResult &RHS,
+     return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
+ 
+   // This operation may not be performed on boolean vectors.
+-  if (!AllowBoolOperation &&
++  if (!AllowBoolOperation && !getLangOpts().Metal &&
+       (LHSType->isExtVectorBoolType() || RHSType->isExtVectorBoolType()))
+     return ReportInvalid ? InvalidOperands(Loc, LHS, RHS) : QualType();
+ 
+@@ -12529,7 +12529,7 @@ QualType Sema::GetSignedVectorType(QualType V) {
+   unsigned TypeSize = Context.getTypeSize(VTy->getElementType());
+ 
+   if (isa<ExtVectorType>(VTy)) {
+-    if (VTy->isExtVectorBoolType())
++    if (VTy->isExtVectorBoolType() || getLangOpts().Metal)
+       return Context.getExtVectorType(Context.BoolTy, VTy->getNumElements());
+     if (TypeSize == Context.getTypeSize(Context.CharTy))
+       return Context.getExtVectorType(Context.CharTy, VTy->getNumElements());
+diff --git a/lib/Sema/SemaExprCXX.cpp b/lib/Sema/SemaExprCXX.cpp
+index de50786..a1f891c 100644
+--- a/lib/Sema/SemaExprCXX.cpp
++++ b/lib/Sema/SemaExprCXX.cpp
+@@ -1618,6 +1618,54 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
+         Context, Ty.getNonReferenceType(), TInfo, LParenOrBraceLoc, Exprs,
+         RParenOrBraceLoc, ListInitialization);
+ 
++  // Metal: a vector is made of scalars and vectors, of any element type.
++  if (const auto *Vec = Ty->getAs<ExtVectorType>();
++      Vec && getLangOpts().Metal && !Exprs.empty()) {
++    SmallVector<Expr *, 4> Parts;
++    ArrayRef<Expr *> Given = Exprs;
++    if (ListInitialization)
++      Given = cast<InitListExpr>(Exprs[0])->inits();
++    unsigned Count = 0;
++    bool Known = Given.size() > 1 || (Given.size() == 1 && Given[0]->getType()->isVectorType());
++    for (Expr *Arg : Given) {
++      if (!Known)
++        break;
++      ExprResult R = DefaultFunctionArrayLvalueConversion(Arg);
++      if (R.isInvalid())
++        return ExprError();
++      const auto *Of = R.get()->getType()->getAs<VectorType>();
++      Count += Of ? Of->getNumElements() : 1;
++      if (Of && !Context.hasSameUnqualifiedType(Of->getElementType(), Vec->getElementType())) {
++        QualType To = Context.getExtVectorType(Vec->getElementType(), Of->getNumElements());
++        R = ConvertVectorExpr(R.get(), Context.getTrivialTypeSourceInfo(To, Arg->getBeginLoc()),
++                              Arg->getBeginLoc(), Arg->getEndLoc());
++      } else if (!Of) {
++        R = PerformImplicitConversion(R.get(), Vec->getElementType(), AA_Converting);
++      }
++      if (R.isInvalid())
++        return ExprError();
++      Parts.push_back(R.get());
++    }
++    if (Known) {
++      if (Count != Vec->getNumElements())
++        return ExprError(Diag(TyBeginLoc, Count > Vec->getNumElements()
++                                              ? diag::err_excess_initializers
++                                              : diag::err_vector_incorrect_num_initializers)
++                         << (Count > Vec->getNumElements() ? 0 : 1) << Vec->getNumElements() << Count
++                         << FullRange);
++      if (Parts.size() == 1)
++        return Parts[0];
++      // Inside of a template it is made again for every instance.
++      if (CurContext->isDependentContext())
++        return CXXUnresolvedConstructExpr::Create(
++            Context, Ty.getNonReferenceType(), TInfo, LParenOrBraceLoc, Exprs,
++            RParenOrBraceLoc, ListInitialization);
++      auto *List = new (Context) InitListExpr(Context, LParenOrBraceLoc, Parts, RParenOrBraceLoc);
++      List->setType(Ty.getUnqualifiedType());
++      return List;
++    }
++  }
++
+   // C++ [expr.type.conv]p1:
+   // If the expression list is a parenthesized single expression, the type
+   // conversion expression is equivalent (in definedness, and if defined in
+@@ -6723,7 +6771,8 @@ QualType Sema::CheckVectorConditionalTypes(ExprResult &Cond, ExprResult &LHS,
+     return {};
+   }
+ 
+-  if (Context.getTypeSize(ResultElementTy) !=
++  if (!getLangOpts().Metal &&
++      Context.getTypeSize(ResultElementTy) !=
+       Context.getTypeSize(CondElementTy)) {
+     Diag(QuestionLoc, diag::err_conditional_vector_element_size) << CondType
+                                                                  << ResultType;
+diff --git a/lib/Sema/TreeTransform.h b/lib/Sema/TreeTransform.h
+index 0ae3935..77fcd2b 100644
+--- a/lib/Sema/TreeTransform.h
++++ b/lib/Sema/TreeTransform.h
+@@ -14776,7 +14776,7 @@ TreeTransform<Derived>::TransformCXXUnresolvedConstructExpr(
+ 
+   if (!getDerived().AlwaysRebuild() &&
+       T == E->getTypeSourceInfo() &&
+-      !ArgumentChanged)
++      !ArgumentChanged && !getSema().getLangOpts().Metal)
+     return E;
+ 
+   // FIXME: we're faking the locations of the commas

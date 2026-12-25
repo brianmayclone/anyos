@@ -69,14 +69,14 @@ if(MXE_READY)
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}" --jobs ${ANYOS_HEAVY_JOBS}
       COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
-      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/msl/clang.patch"
       COMMENT "Building OpenGL and Vulkan for macOS programs"
       JOB_POOL heavy
       VERBATIM
     )
     set(MXE_METAL "${CMAKE_BINARY_DIR}/mxe-metal")
     set(MXE_METAL_FILE "${MXE_METAL}/libmetal.a")
-    file(GLOB MXE_METAL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/metal/*")
+    file(GLOB MXE_METAL_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/metal/*" "${CMAKE_SOURCE_DIR}/system/mxe/msl/*")
     add_custom_command(
       OUTPUT "${MXE_METAL_FILE}"
       COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"

@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../msl/msl.h"
 
 enum MXEMetalCall {
   MXE_METAL_OPEN,          /* () -> 1 if there is a device */
@@ -24,6 +25,8 @@ enum MXEMetalCall {
   MXE_METAL_COPY,          /* (commands, const MXEMetalCopy *) -> 1 */
   MXE_METAL_COMMIT,        /* (commands) -> 1 */
   MXE_METAL_WAIT,          /* (commands, nanoseconds) -> 1 finished, 0 not yet, 2 failed */
+  MXE_METAL_COMPILE,       /* (const MXESource *, MXECompiled *) */
+  MXE_METAL_COMPILED_FREE, /* (MXECompiled *) */
 };
 
 typedef struct { uint64_t bytes; void *contents; uint64_t address; } MXEMetalBuffer; /* the last two are answers */

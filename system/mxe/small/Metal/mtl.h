@@ -74,7 +74,7 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @interface MXETexture : MXEMetalObject { @public MXEMetalTexture made; MXETexture *_parent; MXEBuffer *_buffer; NSUInteger _options, _offset, _row, _level, _slice; }
 @end
 @interface MXELibrary : MXEMetalObject { @public NSMutableDictionary *_functions; }
-- (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e;
+- (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e; - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e;
 @end
 @interface MXEFunction : MXEMetalObject { @public NSData *_code; NSString *_name; NSUInteger _type; }
 @end

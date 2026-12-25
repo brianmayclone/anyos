@@ -402,7 +402,9 @@ private:
     case Instruction::Trunc: if (logic) { Constant *n = ConstantInt::get(from, 1); return set(i, sv::INotEqual, {s.value(sv::BitwiseAnd, type(from), {a(0), constant(n)}), constant(Constant::getNullValue(from))}); } return set(i, sv::UConvert, {a(0)});
     case Instruction::FPTrunc: case Instruction::FPExt: return set(i, sv::FConvert, {a(0)});
     case Instruction::FPToUI: return set(i, sv::ConvertFToU, {a(0)}); case Instruction::FPToSI: return set(i, sv::ConvertFToS, {a(0)});
-    case Instruction::PtrToInt: case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
+    case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return; if (type(t) != type(from)) { fail("a pointer that may lead to different kinds of memory"); return; } return same(i, a(0));
+    case Instruction::PtrToInt: if (samplers.count(i.getOperand(0)->stripPointerCasts())) return; [[fallthrough]];
+    case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
     case Instruction::BitCast: if (type(t) == type(from)) return same(i, a(0)); if (from->isIntOrIntVectorTy(1) || logic) { fail("bits of truth values"); return; } return set(i, sv::Bitcast, {a(0)});
     case Instruction::Freeze: return same(i, a(0));
     case Instruction::ExtractElement: if (auto *c = dyn_cast<ConstantInt>(i.getOperand(1))) return set(i, sv::CompositeExtract, {a(0), uint32_t(c->getZExtValue())}); return set(i, sv::VectorExtractDynamic, {a(0), a(1)});
@@ -493,9 +495,9 @@ private:
 
   void atomic(CallInst &i, ArrayRef<StringRef> parts) {
     // air.atomic.global.add.u.i32(address, value, order, scope, volatile)
-    if (parts.size() < 5) { fail("an atomic function"); return; } StringRef what = parts[3]; bool sign = parts[4] == "s"; Value *p = i.getArgOperand(0); unsigned space = p->getType()->getPointerAddressSpace(); auto a = [&](unsigned n) { return id(i.getArgOperand(n)); };
+    if (parts.size() < 5) { fail("an atomic function"); return; } StringRef what = parts[3]; bool sign = parts[4] == "s"; Value *p = i.getArgOperand(0)->stripPointerCasts(); unsigned space = p->getType()->getPointerAddressSpace(); auto a = [&](unsigned n) { return id(i.getArgOperand(n)); };
     Type *t = what == "store" ? i.getArgOperand(1)->getType() : i.getType(); if (!t->isIntegerTy(32) && what != "load" && what != "store" && what != "xchg") { fail("the function " + i.getCalledFunction()->getName()); return; }
-    Id at = space == Group ? word(Group, a(0)) : s.value(sv::ConvertUToPtr, pointer(sv::Address, u32), {a(0)}), scope = number(space == Group ? 2 : 1), order = number(0);
+    Id at = space == Group ? word(Group, id(p)) : s.value(sv::ConvertUToPtr, pointer(sv::Address, u32), {id(p)}), scope = number(space == Group ? 2 : 1), order = number(0);
     auto raw = [&](Id v) { return type(t) == u32 ? v : s.value(sv::Bitcast, u32, {v}); }; auto back = [&](Id v) { return type(t) == u32 ? v : s.value(sv::Bitcast, type(t), {v}); };
     if (what == "load") return same(i, back(s.value(sv::AtomicLoad, u32, {at, scope, order}))); if (what == "store") { s.stmt(sv::AtomicStore, {at, scope, order, raw(a(1))}); return; }
     if (what == "xchg") return same(i, back(s.value(sv::AtomicExchange, u32, {at, scope, order, raw(a(1))})));
@@ -503,10 +505,12 @@ private:
     if (!op) { fail("the function " + i.getCalledFunction()->getName()); return; } return same(i, s.value(op, u32, {at, scope, order, a(1)}));
   }
 
-  const Picture *find(Value *v) { auto p = pictures.find(v); if (p == pictures.end()) { fail("a texture that is not an argument"); return nullptr; } return &p->second; }
+  const Picture *find(Value *v) { v = v->stripPointerCasts(); auto p = pictures.find(v); if (p == pictures.end()) { fail("a texture that is not an argument"); return nullptr; } return &p->second; }
+  /// A constant sampler is a number, in a variable or as it is.
+  static const ConstantInt *fixed(const Value *v) { auto *g = dyn_cast<GlobalVariable>(v); return dyn_cast_or_null<ConstantInt>(g && g->hasInitializer() ? g->getInitializer() : v); }
   Id sampler(Value *v) {
-    auto p = samplers.find(v); if (p != samplers.end()) return p->second; auto *g = dyn_cast<GlobalVariable>(v); auto *c = g && g->hasInitializer() ? dyn_cast<ConstantInt>(g->getInitializer()) : nullptr;
-    if (!c) return fail("a sampler that is not an argument"); unsigned n = 0; for (auto &x : samplers) n += isa<GlobalVariable>(x.first); layout += ("fixed " + Twine(n) + " " + Twine(c->getZExtValue()) + "\n").str(); return samplers[v] = sampler(n + MXE_FIXED_SAMPLERS);
+    if (auto *n = dyn_cast<PtrToIntOperator>(v)) v = n->getOperand(0); v = v->stripPointerCasts(); auto p = samplers.find(v); if (p != samplers.end()) return p->second; auto *c = fixed(v);
+    if (!c) return fail("a sampler that is not an argument"); unsigned n = 0; for (auto &x : samplers) n += fixed(x.first) != nullptr; layout += ("fixed " + Twine(n) + " " + Twine(c->getZExtValue()) + "\n").str(); return samplers[v] = sampler(n + MXE_FIXED_SAMPLERS);
   }
   Id real_vector(Id v, Type *t) { return grow(v, t, false); }
 

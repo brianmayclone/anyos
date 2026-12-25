@@ -87,10 +87,20 @@ The translator, `libs/liba64`, is shared with AXE
 
 ## Metal
 
-In progress, no program can use it yet. The translator for compiled shaders
-([source](../../system/mxe/metal/air.cpp)) works on the development computer, the
-framework is missing. Metal is mapped to Vulkan, so the graphics driver of anyOS does the
-work. MXE never runs shaders as processor code by itself.
+In progress, so programs see no Metal device yet. For tests, `MXE_METAL=1` shows it to one program.
+Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
+runs shaders as processor code by itself.
+
+| Part | Source |
+|---|---|
+| Framework for programs | [`small/Metal`](../../system/mxe/small/Metal) |
+| Layer that shows finished pictures in a window | [`quartz/metal.m`](../../system/mxe/quartz/metal.m) |
+| Devices, memory, pipelines and commands on Vulkan | [`metal`](../../system/mxe/metal) |
+| Compiled shaders to SPIR-V | [`metal/air.cpp`](../../system/mxe/metal/air.cpp) |
+| Shaders as text to compiled ones | [`msl`](../../system/mxe/msl) |
+
+Missing: depth, cube and multisample textures, function constants, tessellation,
+heaps, argument encoders and `MTKView`.
 
 MXE knows Vulkan only, no card and no maker. Which card does the work is decided
 by anyOS behind that interface.
@@ -102,8 +112,10 @@ by anyOS behind that interface.
 
 - Compiled shaders (`.metallib`) hold LLVM bitcode. The LLVM in `mxe-host` reads
   it, and a translator of MXE writes SPIR-V for Vulkan.
-- Programs may also pass shaders as source text. This needs a compiler for the
-  Metal language and comes after the compiled ones.
+- Programs may also bring shaders as text. Metal is a kind of C++, so Clang reads
+  it, with a [small patch](../../system/mxe/msl/clang.patch) and a
+  [standard library](../../system/mxe/msl/metal_stdlib.h) written for MXE from the
+  public description of the language. The result takes the same way as a compiled shader.
 - Command buffers, textures, samplers and pipelines become the objects of Vulkan.
 - `MTLDevice` reports what the Vulkan driver can do, and the name of the real card.
 - What a program may use is asked through Vulkan when it starts, and Lavapipe always remains. A card that fails is reported to the
