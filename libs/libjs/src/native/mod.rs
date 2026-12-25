@@ -405,6 +405,9 @@ unsafe extern "sysv64" fn call_script(
     if let Some(begin) = leaf::enter(&mut *context, count, method, next, at, room) {
         return begin;
     }
+    if let Some(begin) = enter(&mut *context, count, method, next, at, room) {
+        return begin;
+    }
     let first = (*context).sp.sub(count);
     let callee = first.sub(1);
     let receiver = if method != 0 { &*callee.sub(1) } else { &JsValue::Undefined };
@@ -430,6 +433,49 @@ unsafe extern "sysv64" fn call_script(
         return call_script(context, count - 1, method, next, at, room);
     }
     call_with_frame(context, count, method, next, at, room)
+}
+
+/// Begin a script function whose machine code is ready in a frame of its own.
+/// None if nothing was done.
+///
+/// # Safety
+/// As for `call_script`.
+#[inline(always)]
+unsafe fn enter(
+    context: &mut Context, count: usize, method: u32, next: usize, at: usize, room: usize,
+) -> Option<usize> {
+    let vm = &mut *context.vm;
+    let JsValue::Function(function) = &*context.sp.sub(count + 1) else { return None };
+    let begin = {
+        let function = function.borrow();
+        let crate::value::FnKind::Bytecode(chunk) = &function.kind else { return None };
+        let begin = chunk.native.begin.get();
+        if begin.at == 0 || chunk.call_entry == 0 || chunk.is_generator || chunk.is_class_constructor
+            || !function.bound_args.is_empty() || !function.with_scopes.is_empty()
+            || vm.frames.len() >= Vm::MAX_CALL_DEPTH
+        {
+            return None;
+        }
+        begin
+    };
+    vm.stack.set_len(context.sp.offset_from(vm.stack.as_ptr()) as usize);
+    let caller = vm.frames.last_mut()?;
+    caller.ip = next;
+    caller.after = After { at, ip: next, depth: room };
+    vm.push_script_frame(vm.stack.len() - count - 1, method != 0, None);
+    vm.stack.reserve(begin.depth + SPACE);
+    let frame = vm.frames.last_mut()?;
+    // The operands of the new function begin where the stack ends now.
+    let start = vm.stack.as_mut_ptr();
+    context.sp = start.add(vm.stack.len());
+    context.base = context.sp;
+    context.limit = start.add(vm.stack.capacity() - begin.depth);
+    context.locals = frame.locals.as_mut_ptr();
+    context.cells = frame.upvalue_cells.as_ptr();
+    context.this = if frame.uses_global_this() { core::ptr::null() } else { &frame.this_val };
+    context.window = address(&vm.window);
+    context.switched = Switched::Yes;
+    Some(begin.at)
 }
 
 /// The value takes the place of the call that began at `bottom`.

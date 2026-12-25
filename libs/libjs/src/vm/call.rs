@@ -519,7 +519,7 @@ impl Vm {
     /// Begin the script function at this place of the operand stack with the
     /// arguments behind it. `made` is the new object of a constructor.
     #[inline(always)]
-    fn push_script_frame(&mut self, callee_index: usize, method: bool, made: Option<JsValue>) {
+    pub(crate) fn push_script_frame(&mut self, callee_index: usize, method: bool, made: Option<JsValue>) {
         let JsValue::Function(callee) = &self.stack[callee_index] else { unreachable!() };
         let function = callee.borrow();
         let FnKind::Bytecode(chunk) = &function.kind else { unreachable!() };
@@ -791,7 +791,7 @@ impl Vm {
     /// Component renderers schedule several callbacks per nesting level.
     /// These frames live on the heap. Keep native re-entry independently
     /// bounded in call_value to protect the much smaller Rust stack.
-    pub(super) const MAX_CALL_DEPTH: usize = 768;
+    pub(crate) const MAX_CALL_DEPTH: usize = 768;
 
     pub(super) fn invoke_native(
         &mut self,
