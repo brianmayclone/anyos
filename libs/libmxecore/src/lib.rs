@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod catalog;
 pub mod icon;
 pub mod signature;
 
@@ -13,8 +14,10 @@ use libdmg::{Error, Kind, Result, Volume};
 
 /// Longest path that the anyOS file functions accept.
 const PATH: usize = 255;
-/// Room for the folder in which a bundle is prepared.
-const PREFIX: usize = 64;
+/// Length of `/Applications/.mxe-NUMBER-old/`, where a bundle is prepared.
+const STAGE: usize = 34;
+/// Length of `/Applications/NAME.app/` without the name.
+const PLACE: usize = 19;
 
 #[derive(Clone)]
 pub struct App {
@@ -181,7 +184,7 @@ pub fn plan(volume: &Volume, app: &App) -> Result<Vec<Entry>> {
     let (mut list, mut links) = (Vec::new(), Vec::new());
     let mut seen = BTreeSet::new();
     walk(volume, app.node, &mut |n, path| {
-        if path.len() + PREFIX + app.name.len() > PATH {
+        if path.len() + STAGE.max(PLACE + app.name.len()) > PATH {
             return Err(Error::Unsupported("a path in the bundle is too long"));
         }
         if path.bytes().any(|b| b < 32 || b"\\:*?\"<>|".contains(&b)) {

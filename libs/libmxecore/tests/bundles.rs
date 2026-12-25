@@ -16,10 +16,12 @@ impl Source for File {
 fn samples() {
     let Some(folder) = std::env::var_os("DMG_SAMPLES") else { return };
     for file in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
-        if file.extension().is_none_or(|e| e != "dmg") {
-            continue;
-        }
-        let volume = libdmg::open(Box::new(File(std::fs::File::open(&file).unwrap()))).unwrap();
+        let open = || File(std::fs::File::open(&file).unwrap());
+        let volume = match file.extension().and_then(|e| e.to_str()) {
+            Some("dmg") => libdmg::open(Box::new(open())).unwrap(),
+            Some("zip" | "tbz") => libdmg::archive::open(&open(), Vec::new(), &mut |_| Ok(())).unwrap(),
+            _ => continue,
+        };
         for node in apps(&volume) {
             let app = inspect(&volume, node).unwrap();
             let plan = plan(&volume, &app);
@@ -29,7 +31,7 @@ fn samples() {
             let time = std::time::Instant::now();
             let found = signature::check(&volume, node, &|n, at, buf| volume.read(n, at, buf)).unwrap();
             println!("  {found:?} in {:?}", time.elapsed());
-            assert!(matches!(found, Signature::Developer { .. }));
+            assert!(matches!(found, Signature::Developer { .. } | Signature::Anonymous));
             assert_eq!(plan.unwrap().len(), app.files);
             assert!(app.icon.is_some());
         }

@@ -10,6 +10,7 @@ use anyos_std::{env, format, fs, println, process, String, Vec};
 
 mod desktop;
 mod dock;
+mod get;
 mod install;
 mod keys;
 mod microphone;
@@ -20,8 +21,10 @@ anyos_std::entry!(main);
 const USAGE: &str = "Usage: mxe COMMAND
   run PROGRAM [ARGUMENT...]    start a macOS program in this terminal
   open APPLICATION [FILE...]   start an installed application
-  install FILE                 install the applications of a .dmg or .pkg file
-  info FILE                    show what a .dmg or .pkg file contains
+  install FILE                 install the applications of a .dmg, .pkg, .zip or .tbz file
+  info FILE                    show what such a file contains
+  catalog                      show the programs that anyOS can download
+  get NAME                     download and install a program of the catalog
   uninstall APPLICATION        remove an installed application
   list                         show installed applications";
 const HOST: &str = "/System/mxe/bin/mxe-host";
@@ -180,6 +183,9 @@ fn main() {
         }
         ["launch", app, ..] => start(app, &words[2..]).map(|status| process::exit(status)),
         ["install", image] => install::install(image),
+        ["catalog"] => get::list(),
+        ["get", id] => get::get(id, false),
+        ["get", "--progress", id] => get::get(id, true),
         ["info", image] => install::info(image),
         ["uninstall", app] => install::uninstall(app),
         ["list"] => install::list(),

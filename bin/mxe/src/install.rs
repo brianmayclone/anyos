@@ -1,4 +1,4 @@
-//! Applications from disk images and installer packages.
+//! Applications from disk images, installer packages and archives.
 //!
 //! Of a package only its applications are taken. Its scripts would run with the
 //! rights of the system, so they never run.
@@ -9,7 +9,7 @@
 //! and appears under its name only when it is complete.
 use anyos_std::{authorization::Action, format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use libdmg::{pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
+use libdmg::{archive, pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
 use libmxecore::{signature::{self, Signature}, App, Entry};
 
 const APPLICATIONS: &str = "/Applications";
@@ -19,11 +19,16 @@ pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
     stop: AtomicBool,
+    /// Hears the percentage while files are copied.
+    report: Option<fn(u32)>,
 }
 
 impl Progress {
     pub const fn new() -> Self {
-        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), stop: AtomicBool::new(false) }
+        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), stop: AtomicBool::new(false), report: None }
+    }
+    pub const fn reporting(report: fn(u32)) -> Self {
+        Progress { report: Some(report), ..Self::new() }
     }
     pub fn begin(&self, total: u64) {
         self.done.store(0, Relaxed);
@@ -37,6 +42,9 @@ impl Progress {
     }
     fn step(&self, bytes: u64) -> Result<()> {
         self.done.fetch_add(bytes, Relaxed);
+        if let Some(report) = self.report {
+            report(self.percent());
+        }
         self.check()
     }
     pub fn check(&self) -> Result<()> {
@@ -179,6 +187,11 @@ fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest
     let file = Image::open(path)?;
     if Archive::is(&*file) {
         return package(file, progress);
+    }
+    if archive::is(&*file) {
+        let volume = archive::open(&*file, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
+        let apps = libmxecore::apps(&volume);
+        return if apps.is_empty() { Err("the archive contains no application".into()) } else { Ok((volume, apps, Rest::default())) };
     }
     if let udif::Opened::Image(image) = udif::Image::open(file).map_err(text)? {
         image.verify().map_err(text)?;
