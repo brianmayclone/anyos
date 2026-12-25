@@ -13,8 +13,8 @@ struct MXEArguments {
   uint64_t constants;     ///< address of the constants that `MXEShader` returns
   uint64_t textures[2];   ///< a bit for each texture that is set
   uint32_t grid[3];       ///< threads of a kernel in all directions
-  uint32_t spare;
-  uint64_t group[31];     ///< where each threadgroup memory starts; it has numbers of its own
+  uint32_t block;         ///< size of the imageblock, width in the lower half
+  uint64_t group[32];     ///< where each threadgroup memory starts; it has numbers of its own, 31 is the imageblock
 };
 
 /// Set 0 belongs to kernels and vertex functions, set 1 to fragment functions.

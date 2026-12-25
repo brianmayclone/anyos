@@ -292,8 +292,8 @@ private:
       if (is("air.texture")) { picture(a, n); continue; }
       if (is("air.sampler")) { samplers[&a] = sampler(place + MXE_SAMPLERS); layout += ("sampler " + Twine(place) + "\n").str(); continue; }
       if (is("air.buffer") || is("air.indirect_buffer")) {
-        if (place > 30) { fail("a buffer with the number " + Twine(place)); return; }
-        bool near = offsets(t); v = slot(near ? 36 + place : place); if (near) v = s.value(sv::IAdd, u32, {s.value(sv::UConvert, u32, {v}), number(group_bytes)}); layout += ((near ? "group " : "buffer ") + Twine(place) + "\n").str();
+        bool block = n.has("air.imageblock_bytes"); if (place > 30 && !block) { fail("a buffer with the number " + Twine(place)); return; }
+        bool near = offsets(t); v = slot(near ? 36 + place : place); if (near) v = s.value(sv::IAdd, u32, {s.value(sv::UConvert, u32, {v}), number(group_bytes)}); layout += ((block ? "block " : near ? "group " : "buffer ") + Twine(block ? unsigned(n.after("air.imageblock_bytes")) : place) + "\n").str();
       } else if (is("air.vertex_input") || is("air.fragment_input")) {
         bool vertex = is("air.vertex_input"); Type *p = plain(t); Id x = s.variable(pointer(sv::Input, type(p)), sv::Input); interface.push_back(x);
         StringRef name; if (!vertex) name = n.text("air.fragment_input"); unsigned at = vertex ? place : varying(name); s.decorate(x, sv::Location, {at});
@@ -321,6 +321,7 @@ private:
       else if (is("air.thread_position_in_threadgroup")) v = fit(input(27, u3), 3, t);
       else if (is("air.threadgroup_position_in_grid")) v = fit(input(26, u3), 3, t);
       else if (is("air.thread_index_in_threadgroup")) v = fit(input(29, u32), 1, t);
+      else if (is("air.imageblock_size")) { Id both = s.value(sv::CompositeExtract, u32, {s.value(sv::Bitcast, vector(u32, 2), {slot(35)}), 1}); v = fit(s.value(sv::CompositeConstruct, vector(u32, 2), {s.value(sv::BitwiseAnd, u32, {both, number(65535)}), s.value(sv::ShiftRightLogical, u32, {both, number(16)})}), 2, t); }
       else if (is("air.threads_per_threadgroup") || is("air.dispatch_threads_per_threadgroup")) v = fit(threads(), 3, t);
       else if (is("air.threads_per_grid")) v = fit(grid(), 3, t);
       else if (is("air.threadgroups_per_grid")) v = fit(input(24, u3), 3, t);

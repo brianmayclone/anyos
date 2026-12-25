@@ -54,6 +54,7 @@ typedef struct {
   uint64_t pipeline; MXEMetalStage stages[2];  /* kernel or vertex, fragment */
   double viewport[6]; uint32_t scissor[4], cull, winding, lines, clamps, depth_compare, depth_write, stencil_on; MXEMetalStencil front, back; float bias, slope, bias_clamp, blend[4];
   uint32_t group_memory[31];
+  uint32_t block[2];           ///< width and height of the imageblock, 0 as the thread group
 } MXEMetalState;
 typedef struct { uint32_t primitive, index_type, first, count, instances, base_instance; int32_t base_vertex; uint32_t indexed; MXEMetalSlot indices, indirect; } MXEMetalDraw;
 typedef struct { uint32_t threads[3], group[3]; MXEMetalSlot indirect; } MXEMetalDispatch;  /* threads of the whole grid */

@@ -12,7 +12,7 @@ static bool stage(const MXEMetalFunction &f, const char *varyings, Stage &s, std
   std::istringstream lines(layout); std::string line; while (std::getline(lines, line)) {
     std::istringstream w(line); std::string what, shape, kind, how; uint64_t n = 0, value = 0; w >> what >> n; Place p{}; p.index = uint32_t(n);
     if (what == "texture") { w >> shape >> kind >> how; p.what = how == "sample" ? 't' : 'i'; p.binding = p.index + (p.what == 't' ? MXE_TEXTURES : MXE_IMAGES); p.shape = shape; p.kind = kind[0]; }
-    else if (what == "sampler") { p.what = 's'; p.binding = p.index + MXE_SAMPLERS; } else if (what == "fixed") { w >> value; p.what = 'f'; p.binding = p.index + MXE_FIXED_SAMPLERS; p.fixed = value; } else if (what == "fetch") { p.what = 'c'; p.binding = p.index + MXE_TARGETS; } else { if (what == "group") s.group.push_back(p.index); if (what == "buffer" && p.index < 31) s.buffers |= 1u << p.index; continue; } s.places.push_back(p);
+    else if (what == "sampler") { p.what = 's'; p.binding = p.index + MXE_SAMPLERS; } else if (what == "fixed") { w >> value; p.what = 'f'; p.binding = p.index + MXE_FIXED_SAMPLERS; p.fixed = value; } else if (what == "fetch") { p.what = 'c'; p.binding = p.index + MXE_TARGETS; } else { if (what == "block") s.block = p.index; if (what == "group") s.group.push_back(p.index); if (what == "buffer" && p.index < 31) s.buffers |= 1u << p.index; continue; } s.places.push_back(p);
   }
   return true;
 }

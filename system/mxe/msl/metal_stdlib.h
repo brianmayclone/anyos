@@ -306,11 +306,13 @@ template <class T, access A = access::sample> struct texturecube { _tex _t; type
 // Several samples for each pixel
 template <class T, access A = access::read> struct texture2d_ms { _tex _t; typedef vec<T, 4> V; _IN V read(uint2 c, uint n) const { return _air<T>::read_2d_ms(_t, c, n, 0); } _IN V read(ushort2 c, ushort n) const { return _air<T>::read_2d_ms(_t, uint2(c), n, 0); } _H _IN uint get_num_samples() const { return _samples(_t); } };
 template <class T, access A = access::read> struct texture2d_ms_array { _tex _t; typedef vec<T, 4> V; _IN V read(uint2 c, uint i, uint n) const { return _air<T>::read_2d_ms_array(_t, c, i, n, 0); } _IN V read(ushort2 c, ushort i, ushort n) const { return _air<T>::read_2d_ms_array(_t, uint2(c), i, n, 0); } _H _IN uint get_array_size() const { return _layers(_t); } _IN uint get_num_samples() const { return _samples(_t); } };
-// The pixels of a tile. Functions that take one are left out, see describe.cpp.
+// The pixels of a thread group. Only kernels get one, see describe.cpp.
 struct imageblock_layout_implicit {}; struct imageblock_layout_explicit {}; template <class T> struct imageblock_layout_imageblock_data {}; enum class imageblock_data_rate { color, sample };
 template <class E, class L = imageblock_layout_implicit> struct imageblock {
-  ushort get_width() const; ushort get_height() const; ushort get_num_samples() const; ushort get_num_colors(ushort2 c) const; ushort get_color_coverage_mask(ushort2 c, ushort n) const;
-  E read(ushort2 c) const; E read(ushort2 c, ushort n, imageblock_data_rate r = imageblock_data_rate::color) const; void write(E e, ushort2 c) const; void write(E e, ushort2 c, ushort n, imageblock_data_rate r = imageblock_data_rate::color) const; E *data(ushort2 c) const; E *data(ushort2 c, ushort n, imageblock_data_rate r = imageblock_data_rate::color) const;
+  E *_at; ushort2 _size;
+  _IN ushort get_width() const { return _size.x; } _IN ushort get_height() const { return _size.y; } _IN ushort get_num_samples() const { return 1; } _IN ushort get_num_colors(ushort2) const { return 1; } _IN ushort get_color_coverage_mask(ushort2, ushort) const { return 1; }
+  _IN E *data(ushort2 c) const { return _at + (uint(c.y) * uint(_size.x) + uint(c.x)); } _IN E *data(ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { return data(c); }
+  _IN E read(ushort2 c) const { return *data(c); } _IN E read(ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { return *data(c); } _IN void write(E e, ushort2 c) const { *data(c) = e; } _IN void write(E e, ushort2 c, ushort, imageblock_data_rate = imageblock_data_rate::color) const { *data(c) = e; }
 };
 template <class T> _IN bool is_null_texture(T t) { return _none(t._t); }
 #undef _W

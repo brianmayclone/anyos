@@ -69,6 +69,7 @@ bool resource(QualType t) { auto *r = metal(t); return r && (r->getName() == "sa
 
 /// Which places of buffers, textures and samplers are taken. What has no number gets the next free one.
 struct Places {
+  bool kernel = false;
   std::vector<bool> buffers = std::vector<bool>(31), textures = std::vector<bool>(128), samplers = std::vector<bool>(16);
   static int next(std::vector<bool> &v, uint64_t n) { for (size_t i = 0; i + n <= v.size(); i++) { bool free = true; for (size_t k = i; k < i + n; k++) free &= !v[k]; if (free) { for (size_t k = i; k < i + n; k++) v[k] = true; return int(i); } } return -1; }
   void known(ASTContext &c, const Decl &d, QualType t) {
@@ -93,6 +94,11 @@ bool argument(ASTContext &c, const ValueDecl &d, QualType t, const std::string &
     for (uint64_t i = 0; i < many; i++) { Parameter m; if (!argument(c, d, in, where, places, m, error)) return false; m.place = first + int(i); m.offset = i * step; m.pieces[0].name += "." + std::to_string(i); if (m.place > 127) { error = "the argument " + w.name + " has a place that does not exist"; return false; } a.members.push_back(std::move(m)); }
     return true;
   }
+  else if (own && own->getName() == "imageblock" && places.kernel) {
+    // Memory of the group with its width and height, in the order of the members in metal_stdlib.h.
+    QualType pixel = cast<ClassTemplateSpecializationDecl>(own)->getTemplateArgs()[0].getAsType(); Parameter at, size; at.form = Form::Group; at.place = 31; at.type = pixel.getAsString(); at.bytes = uint64_t(c.getTypeSizeInChars(pixel).getQuantity()); at.pieces = {w}; at.pieces[0].words.clear();
+    Piece s; s.what = "imageblock_size"; s.name = w.name + ".size"; s.type = "ushort2"; s.element = 'u'; s.bits = 16; s.count = 2; size.pieces = {s}; size.offset = 8; a.form = Form::Bundle; a.members = {at, size}; return true;
+  }
   else if (direct) { a.form = Form::Buffer; a.place = given >= 0 ? given : places.next(places.buffers, 1); a.writes = !to.isConstQualified(); }
   else if (w.what == "stage_in") { a.form = Form::Pieces; return pieces(c, to, 0, a.pieces, error); }
   else if (number(c, t, w)) { if (w.what.empty()) { error = "nothing says where the argument " + w.name + " of " + where + " comes from"; return false; } a.form = Form::Value; }
@@ -116,7 +122,7 @@ bool describe(ASTContext &c, const FunctionDecl &f, Entry &e, std::string &error
   e.name = f.getQualifiedNameAsString(); e.inner = "mxe_inner_" + e.name; std::replace(e.inner.begin(), e.inner.end(), ':', '_'); e.call = "::" + e.name; bool head = false;
   for (const Note &n : notes(c, f)) { if (n.name == "vertex" || n.name == "fragment" || n.name == "kernel") { e.stage = n.name; head = true; } if (n.name == "early_fragment_tests") e.early = true; if (n.name == "host_name" && !n.words.empty()) e.name = n.words[0]; }
   if (!head) return false;
-  Places places; for (const ParmVarDecl *p : f.parameters()) places.known(c, *p, p->getType());
+  Places places; places.kernel = e.stage == "kernel"; for (const ParmVarDecl *p : f.parameters()) places.known(c, *p, p->getType());
   for (const ParmVarDecl *p : f.parameters()) { Parameter a; if (!argument(c, *p, p->getType(), e.name, places, a, error)) return false; e.parameters.push_back(std::move(a)); }
   QualType r = f.getReturnType(); e.returns = !r->isVoidType(); if (!e.returns) return true; e.result_bytes = uint64_t(c.getTypeSizeInChars(r).getQuantity()); Piece one;
   if (number(c, r, one)) { for (const Note &n : notes(c, f)) if (n.name == "color" || n.name == "position" || n.name == "depth") { one.what = n.name; one.words = n.words; } if (one.what.empty()) { one.what = e.stage == "vertex" ? "position" : "color"; if (e.stage != "vertex") one.words = {"0"}; } e.results = {one}; return true; }

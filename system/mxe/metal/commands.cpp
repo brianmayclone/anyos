@@ -46,17 +46,17 @@ static void tell(Stage &s, const MXEMetalStage &g, const MXEMetalState &m, const
   fprintf(stderr, "MXE: Metal function %s gets%s\n", s.name.c_str(), all.c_str());
 }
 /// Binds what a stage receives. `words` counts the memory of a thread group.
-static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const uint32_t *grid, uint32_t *words) {
+static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const uint32_t *grid, const uint32_t *group, uint32_t *words) {
   Device *d = device(); Stage &s = p->stages[n]; const MXEMetalStage &g = m.stages[n]; MXEMetalSlot at; if (!take(c, sizeof(MXEArguments), at)) return false; auto *a = reinterpret_cast<MXEArguments *>(contents(at)); memset(a, 0, sizeof *a); for (int i = 0; i < 31; i++) a->buffers[i] = address(g.buffers[i]);
   for (int i = 0; i < 31; i++) if (!a->buffers[i] && (s.buffers & ~s.told) >> i & 1) { s.told |= 1u << i; auto *b = of<Buffer>(g.buffers[i].object, Kind::Buffer); fprintf(stderr, "MXE: the Metal function %s takes the buffer %d, but %s\n", s.name.c_str(), i, b ? "its offset is past the end" : "none is set"); }
-  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
+  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (s.block) { uint64_t w = m.block[0] ? m.block[0] : group[0], h = m.block[1] ? m.block[1] : group[1]; if (w > 1024 || h > 1024) return false; a->block = uint32_t(w | h << 16); a->group[31] = used; used += (w * h * s.block + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
   tell(s, g, m, grid); if (s.constants) a->constants = s.constants->address; for (int i = 0; i < 128; i++) if (g.textures[i]) a->textures[i / 64] |= 1ull << i % 64; if (grid) memcpy(a->grid, grid, 12);
   VkDescriptorSet set = describe(c, s, g); if (!set) return false; auto point = p->kernel ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS; d->CmdBindDescriptorSets(c->buffer, point, p->layout, uint32_t(n), 1, &set, 0, nullptr); uint64_t where = address(at); d->CmdPushConstants(c->buffer, p->layout, p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : n ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, n ? 8 : 0, 8, &where); return true;
 }
 
 static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || !p->kernel || c->drawing || !k.group[0] || !k.group[1] || !k.group[2] || uint64_t(k.group[0]) * k.group[1] * k.group[2] > 1024) return false; auto *in = of<Buffer>(k.indirect.object, Kind::Buffer);
-  uint32_t grid[3], words = 0; for (int i = 0; i < 3; i++) { grid[i] = in ? ~0u : k.threads[i]; if (!grid[i]) return true; } if (!give(c, p, 0, m, grid, &words)) return false; VkPipeline v = for_group(p, k.group, words); if (!v) return false; d->CmdBindPipeline(c->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, v);
+  uint32_t grid[3], words = 0; for (int i = 0; i < 3; i++) { grid[i] = in ? ~0u : k.threads[i]; if (!grid[i]) return true; } if (!give(c, p, 0, m, grid, k.group, &words)) return false; VkPipeline v = for_group(p, k.group, words); if (!v) return false; d->CmdBindPipeline(c->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, v);
   if (in) d->CmdDispatchIndirect(c->buffer, in->buffer, k.indirect.offset); else d->CmdDispatch(c->buffer, (grid[0] - 1) / k.group[0] + 1, (grid[1] - 1) / k.group[1] + 1, (grid[2] - 1) / k.group[2] + 1); barrier(c->buffer); return true;
 }
 
@@ -73,7 +73,7 @@ static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRen
 
 static bool draw(Commands *c, const MXEMetalState &m, const MXEMetalDraw &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || p->kernel || !c->drawing) return false; static const VkPrimitiveTopology kinds[] = {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP}; if (k.primitive > 4) return false; VkCommandBuffer b = c->buffer;
-  VkPipeline v = for_primitive(p, kinds[k.primitive], m.lines != 0, m.clamps != 0); if (!v || !give(c, p, 0, m, nullptr, nullptr) || !give(c, p, 1, m, nullptr, nullptr)) return false; d->CmdBindPipeline(b, VK_PIPELINE_BIND_POINT_GRAPHICS, v);
+  VkPipeline v = for_primitive(p, kinds[k.primitive], m.lines != 0, m.clamps != 0); if (!v || !give(c, p, 0, m, nullptr, nullptr, nullptr) || !give(c, p, 1, m, nullptr, nullptr, nullptr)) return false; d->CmdBindPipeline(b, VK_PIPELINE_BIND_POINT_GRAPHICS, v);
   if (p->fetches && !d->ordered) { VkMemoryBarrier w{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_INPUT_ATTACHMENT_READ_BIT}; d->CmdPipelineBarrier(b, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &w, 0, nullptr, 0, nullptr); }
   for (uint32_t i = 0; i < 31; i++) if (p->vertex_buffers >> i & 1) { auto *x = of<Buffer>(m.stages[0].buffers[i].object, Kind::Buffer); if (!x) return false; VkDeviceSize at = m.stages[0].buffers[i].offset; d->CmdBindVertexBuffers(b, i, 1, &x->buffer, &at); }
   // Metal counts upwards, Vulkan downwards: a viewport of negative height turns the picture.

@@ -59,7 +59,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
     List l{c}; l.number(uint32_t(takes.size())); Type *t = type(c, x);
     switch (p.form) {
     case Form::Buffer: t = near; l.word("air.buffer"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word(p.writes ? "air.read_write" : "air.read"); l.type(p.type, x.name); break;
-    case Form::Group: t = group; l.word("air.buffer"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word("air.read_write"); l.type(p.type, x.name); break;
+    case Form::Group: t = group; l.word("air.buffer"); if (p.place == 31) { l.word("air.imageblock_bytes"); l.number(uint32_t(p.bytes)); } l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word("air.read_write"); l.type(p.type, x.name); break;
     case Form::Texture: t = near; l.word("air.texture"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.word("air." + x.what); l.type(p.type, x.name); break;
     case Form::Sampler: t = fixed; l.word("air.sampler"); l.word("air.location_index"); l.number(uint32_t(p.place)); l.number(1); l.type("sampler", x.name); break;
     default:

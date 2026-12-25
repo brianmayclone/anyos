@@ -132,6 +132,20 @@ static void groups(id<Metal> d, id<Metal> queue) {
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; uint32_t more = 1000; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setBytes:&more length:4 atIndex:1]; [x setThreadgroupMemoryLength:32 atIndex:0]; [x setThreadgroupMemoryLength:32 atIndex:1]; [x dispatchThreadgroups:(Extent){2, 1, 1} threadsPerThreadgroup:(Extent){8, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const uint32_t *n = [out contents]; check(n[0] == 1077 && n[7] == 1000 && n[8] == 1165, "buffers and memory of the group with the same numbers");
 }
+// The pixels of a group: every thread writes one and reads that of its neighbour.
+static NSString *const blocks = @R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Pixel { half4 color [[color(0)]]; float more; };
+kernel void block(imageblock<Pixel, imageblock_layout_explicit> pixels, threadgroup uint *sum [[threadgroup(0)]], device float4 *out [[buffer(0)]], ushort2 at [[thread_position_in_threadgroup]], uint2 all [[thread_position_in_grid]]) {
+  Pixel p; p.color = half4(at.x, at.y, all.x, 1); p.more = all.y; pixels.write(p, at); threadgroup_barrier(mem_flags::mem_threadgroup_imageblock);
+  ushort2 to = ushort2(pixels.get_width() - 1 - at.x, pixels.get_height() - 1 - at.y); threadgroup_imageblock Pixel *q = pixels.data(to); out[all.y * 8 + all.x] = float4(q->color.xyz.x, q->color.y, q->color.z, pixels.read(to).more); }
+)";
+static void tiles(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:blocks options:nil error:&e] newFunctionWithName:@"block"] error:&e], out = [d newBufferWithLength:8 * 4 * 16 options:0]; check(k != nil, "kernel with an imageblock"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setThreadgroupMemoryLength:48 atIndex:0]; [x dispatchThreadgroups:(Extent){2, 2, 1} threadsPerThreadgroup:(Extent){4, 2, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const float *v = [out contents]; BOOL y = YES; for (int j = 0; j < 4; j++) for (int i = 0; i < 8; i++) { const float *p = v + (j * 8 + i) * 4; int a = 3 - i % 4, b = 1 - j % 2; y = y && p[0] == a && p[1] == b && p[2] == i / 4 * 4 + a && p[3] == j / 2 * 2 + b; } check(y, "threads see the pixels of the others");
+}
 static void pictures(id<Metal> d, id<Metal> queue) {
   NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:unpacks options:nil error:&e] newFunctionWithName:@"unpack"] error:&e]; check(k != nil, "kernel for a picture"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   CFTypeRef cache = NULL; check(!CVMetalTextureCacheCreate(NULL, NULL, d, NULL, &cache) && cache, "texture cache");
@@ -217,7 +231,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); tiles(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
