@@ -9,8 +9,16 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Signing out:** after a standard user has signed out, any other user can sign in, also an administrator. Before, this needed a restart. Every sign-in now starts its own desktop, and programs left behind lose access to the screen.
 - **Large downloads:** the desktop no longer freezes while something downloads for a long time or many programs are busy. `wget` counts correctly beyond 4 GB and notices if such a download was cut off.
 - **Terminal:** `program > file &` now writes the output to the file.
+- **Large files:** files above 4 GB show their real size everywhere, and Finder no longer discards a finished copy of them. Finder copies and moves in the background, shows the progress and can be stopped.
+- **Quick search** opens at once, keeps what you type meanwhile and finds files and their content again. Every user has a private index.
 - **Linux apps:** a right click on the icon of a Linux app in the menu bar shows its menu. An app that keeps running after its window was closed, such as Claude, can be ended there.
 - **Java:** `jstack` and `jcmd` can read the state of a running Java program.
+- **Windows apps:** dialogs stay above the window they belong to. PowerPoint shows the slide, its text, notes and preview, but its window sometimes stays dark at the start. Word can write PDF files. All of this was tested with scripts and without a signed-in account.
+- **Android apps:** an app no longer freezes when a surface closes while a picture arrives. Compressed textures load faster without a graphics card.
+- **AVM:** sound without gaps, drives that work in the background, and Secure Boot with a security chip (TPM 2.0) for guests. This was tested on AMD processors only.
+- **anyOS Studio:** Git branches, who changed a line, back and forward, several text cursors, parameters while typing and breakpoints that count or write a message.
+- **Surf** draws more vector graphics correctly, and the first click into the address field selects the address.
+- **Settings and language:** a new language applies to the menu bar, Dock and desktop at once. The light design is easier to read, and the first setup fits on low screens.
 
 ## 0.5.5768 (2026-12-25)
 
