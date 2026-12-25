@@ -1459,27 +1459,32 @@ impl Desktop {
             }
 
             // Ctrl+F1..F12: Focus window assigned to that shortcut slot.
-            // With Shift the keys belong to the program.
+            // With Shift the keys belong to the program, and so does a key
+            // that would not lead to another window.
             if ctrl && !alt && mods & 1 == 0 {
                 let fkey_table: [u32; 12] = [
                     KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9,
                     KEY_F10, KEY_F11, KEY_F12,
                 ];
-                for (slot, &fk) in fkey_table.iter().enumerate() {
-                    if key_code == fk {
-                        if self.shortcut_overlay_visible {
-                            self.close_shortcut_overlay();
-                        }
-                        let win_id = self.fkey_slots[slot];
-                        if win_id != 0 {
-                            // Un-minimize if needed
-                            if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
-                                self.restore_window(idx);
-                            }
-                            self.focus_window(win_id);
-                        }
+                let slot = fkey_table.iter().position(|&fk| key_code == fk);
+                let target = slot.map(|slot| self.fkey_slots[slot]).filter(|&id| {
+                    id != 0
+                        && (self.focused_window != Some(id)
+                            || self.windows.iter().any(|w| w.id == id && w.minimized_at.is_some()))
+                });
+                if slot.is_some() && self.shortcut_overlay_visible {
+                    self.close_shortcut_overlay();
+                    if target.is_none() {
                         return;
                     }
+                }
+                if let Some(win_id) = target {
+                    // Un-minimize if needed
+                    if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
+                        self.restore_window(idx);
+                    }
+                    self.focus_window(win_id);
+                    return;
                 }
             }
 

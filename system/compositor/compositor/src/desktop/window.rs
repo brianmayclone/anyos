@@ -855,7 +855,7 @@ impl Desktop {
     // ── F-Key Shortcut Slot Management ──────────────────────────────
 
     /// Assign the next free F-key shortcut slot (F1..F12) to a window.
-    /// Only non-borderless IPC windows (owner_tid != 0) get a slot.
+    /// Only non-borderless IPC windows that the Dock lists get a slot.
     pub(crate) fn assign_fkey_slot(&mut self, win_id: u32) {
         let idx = match self.windows.iter().position(|w| w.id == win_id) {
             Some(i) => i,
@@ -867,6 +867,11 @@ impl Desktop {
             return;
         }
         if self.windows[idx].modal_owner != 0 {
+            return;
+        }
+        // A window that the Dock does not list is a tool or a hidden helper.
+        // A key must not bring the latter to the screen.
+        if !self.windows[idx].listed_in_dock() {
             return;
         }
         // Skip dialog-like windows (not resizable + no minimize + no maximize)
@@ -910,7 +915,7 @@ impl Desktop {
                 .windows
                 .iter()
                 .find(|w| {
-                    w.id != win_id && w.shortcut_slot == 0 && !w.is_borderless() && w.owner_tid != 0
+                    w.id != win_id && w.shortcut_slot == 0 && !w.is_borderless() && w.listed_in_dock()
                         && w.modal_owner == 0
                 })
                 .map(|w| w.id);

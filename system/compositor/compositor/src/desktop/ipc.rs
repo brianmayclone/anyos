@@ -541,8 +541,15 @@ impl Desktop {
                 } else {
                     win.flags |= WIN_FLAG_SKIP_TASKBAR;
                 }
+                let id = win.id;
+                if cmd[2] != 0 {
+                    self.assign_fkey_slot(id);
+                } else {
+                    self.release_fkey_slot(id);
+                }
+                self.render_titlebar(id);
                 // Defer publishing until the render lock is released.
-                Some((None, [proto::CMD_SET_TASK_VISIBILITY, tid, win.id, 0, 0]))
+                Some((None, [proto::CMD_SET_TASK_VISIBILITY, tid, id, 0, 0]))
             }
             proto::CMD_FOCUS_BY_TID => {
                 let owner_tid = cmd[1];
