@@ -1,9 +1,13 @@
 //! Exercise the device-side owner and lifetime rules without a real GPU.
 extern crate alloc;
+extern crate self as libgpu_abi;
+#[path = "../../libs/libgpu_abi/src/lib.rs"]
+mod abi;
+pub use abi::texture;
 #[path = "../../kernel/src/drivers/gpu/contexts.rs"]
 mod contexts;
 use contexts::{Contexts, Resource};
-fn surface(id:u32) -> Resource { Resource { id, width: 10, height: 5, texel: 4 } }
+fn surface(id:u32) -> Resource { Resource { id, width: 10, height: 5, texel: 4, shape: None } }
 
 #[test]
 fn process_exit_retires_only_its_surfaces() {

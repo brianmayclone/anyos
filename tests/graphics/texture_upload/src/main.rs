@@ -141,7 +141,93 @@ fn check() -> bool {
     let made = shows("made level 1", area, part_of(1), 0xff28323c)
         && shows("made level 2", area, part_of(2), 0xff28323c);
     delete_textures(&texture);
-    large && corner && parts && levels && level && made
+    let mut blocks = true;
+    for (name, extension, format) in [
+        ("BC1", "GL_EXT_texture_compression_s3tc", GL_COMPRESSED_RGB_S3TC_DXT1_EXT),
+        ("BC1 with alpha", "GL_EXT_texture_compression_s3tc", GL_COMPRESSED_RGBA_S3TC_DXT1_EXT),
+        ("BC3", "GL_EXT_texture_compression_s3tc", GL_COMPRESSED_RGBA_S3TC_DXT5_EXT),
+        ("BC5", "GL_EXT_texture_compression_rgtc", GL_COMPRESSED_RED_GREEN_RGTC2_EXT),
+        ("BC7", "GL_EXT_texture_compression_bptc", GL_COMPRESSED_RGBA_BPTC_UNORM_EXT),
+    ] {
+        if has_extension(extension) {
+            blocks &= compressed(name, format, area);
+        } else {
+            println!("[texture] {} is not offered by this card", name);
+        }
+    }
+    blocks && large && corner && parts && levels && level && made
+}
+
+/// One block of a single color, and what the card makes of it.
+fn block(format: u32, shade: u8) -> (Vec<u8>, u32) {
+    let c = shade as u16 & 31;
+    let red = c << 11 | 0x001f;
+    let wide = |v: u32| v << 3 | v >> 2;
+    let color = 0xff0000ff | wide(c as u32) << 16;
+    let bc1 = [red as u8, (red >> 8) as u8, red as u8, (red >> 8) as u8, 0, 0, 0, 0];
+    let flat = |v: u8| [v, v, 0, 0, 0, 0, 0, 0];
+    match format {
+        GL_COMPRESSED_RGBA_S3TC_DXT5_EXT => ([flat(255), bc1].concat(), color),
+        GL_COMPRESSED_RED_GREEN_RGTC2_EXT => {
+            ([flat(shade), flat(200)].concat(), 0xff00c800 | (shade as u32) << 16)
+        }
+        GL_COMPRESSED_RGBA_BPTC_UNORM_EXT => {
+            // Mode 6: seven bits per endpoint and channel, then a shared bit.
+            let mut bits: u128 = 1 << 6;
+            for (i, v) in [shade, 100, 50, 254].into_iter().enumerate() {
+                let v = (v >> 1) as u128;
+                bits |= (v | v << 7) << (7 + 14 * i);
+            }
+            (bits.to_le_bytes().to_vec(), 0xff006432 | ((shade & !1) as u32) << 16)
+        }
+        _ => (bc1.to_vec(), color),
+    }
+}
+
+/// Levels, parts and errors of one compressed format.
+fn compressed(name: &str, format: u32, area: i32) -> bool {
+    let mut texture = [0];
+    gen_textures(1, &mut texture);
+    bind_texture(GL_TEXTURE_2D, texture[0]);
+    tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST as i32);
+    tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
+    let blocks = |w: usize, h: usize, shade: u8| block(format, shade).0.repeat(w.div_ceil(4) * h.div_ceil(4));
+    let color = |shade: u8| block(format, shade).1;
+    const SIDE: usize = 2048;
+    let ok = timed(name, || {
+        compressed_tex_image_2d(0, format, [SIDE as i32; 2], &blocks(SIDE, SIDE, 2));
+        shows(name, area, [0.0, 0.0, 1.0 / 32.0, 1.0 / 32.0], color(2))
+    });
+    for level in 1..12 {
+        let side = SIDE >> level;
+        compressed_tex_image_2d(level, format, [side as i32; 2], &blocks(side, side, 2 + level as u8));
+    }
+    let level = |l: i32| { let s = (1 << l) as f32 / 32.0; [0.0, 0.0, s, s] };
+    let levels = shows("compressed level 0", area, level(0), color(2))
+        && shows("compressed level 1", area, level(1), color(3))
+        && shows("compressed level 5", area, level(5), color(7));
+    let [x, y] = [256, 512];
+    compressed_tex_sub_image_2d(0, [x, y], [128, 64], format, &blocks(128, 64, 20));
+    let at = |x: i32, y: i32| [x as f32 / SIDE as f32, y as f32 / SIDE as f32, 1.0 / 32.0, 1.0 / 32.0];
+    let part = shows("compressed part", area, at(x + 64, y), color(20))
+        && shows("compressed left", area, at(x - 64, y), color(2))
+        && shows("compressed below", area, at(x, y + 64), color(2));
+    // A cut block and a wrong length are refused and change nothing.
+    compressed_tex_sub_image_2d(0, [2, 0], [4, 4], format, &blocks(4, 4, 9));
+    let cut = get_error() != GL_NO_ERROR;
+    compressed_tex_sub_image_2d(0, [0, 0], [8, 8], format, &blocks(4, 4, 9));
+    let short = get_error() != GL_NO_ERROR;
+    generate_mipmap(GL_TEXTURE_2D);
+    let made = get_error() != GL_NO_ERROR;
+    let same = shows("compressed after errors", area, level(0), color(2));
+    // The same name can hold a plain texture again.
+    image(0, 64, [1, 2, 3, 255]);
+    tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
+    let plain = shows("plain again", area, [0.0, 0.0, 1.0, 1.0], 0xff010203);
+    delete_textures(&texture);
+    println!("[texture] {} {}", name, [ok, levels, part, cut, short, made, same, plain].map(|b| b as u8)
+        .iter().fold(0u32, |n, b| n * 10 + *b as u32));
+    ok && levels && part && cut && short && made && same && plain
 }
 
 fn main() {

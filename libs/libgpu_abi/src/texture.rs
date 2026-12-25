@@ -24,6 +24,22 @@ pub fn block(target: u32, format: u32) -> Option<Block> {
     Some(Block { side: 4, bytes })
 }
 
+/// Compressed formats programs can use, as bits of a set.
+pub const BC1_RGB: u32 = 1 << 0;
+pub const BC1: u32 = 1 << 1;
+pub const BC3: u32 = 1 << 2;
+pub const BC5: u32 = 1 << 3;
+pub const BC7: u32 = 1 << 4;
+
+/// Bytes of a block of 4 x 4 texels, `None` if this is not one format.
+pub fn compressed_bytes(kind: u32) -> Option<u32> {
+    match kind {
+        BC1_RGB | BC1 => Some(8),
+        BC3 | BC5 | BC7 => Some(16),
+        _ => None,
+    }
+}
+
 /// What a resource was created with.
 #[derive(Clone, Copy, Debug)]
 pub struct Shape {

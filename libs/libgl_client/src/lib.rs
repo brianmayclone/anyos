@@ -91,6 +91,15 @@ pub const GL_FRAMEBUFFER_COMPLETE: GLenum = 0x8CD5;
 pub const GL_COLOR_ATTACHMENT0: GLenum = 0x8CE0;
 pub const GL_DEPTH_ATTACHMENT: GLenum = 0x8D00;
 pub const GL_DEPTH_COMPONENT: GLenum = 0x1902;
+/// BC1, `GL_EXT_texture_compression_s3tc`
+pub const GL_COMPRESSED_RGB_S3TC_DXT1_EXT: GLenum = 0x83F0;
+pub const GL_COMPRESSED_RGBA_S3TC_DXT1_EXT: GLenum = 0x83F1;
+/// BC3
+pub const GL_COMPRESSED_RGBA_S3TC_DXT5_EXT: GLenum = 0x83F3;
+/// BC5 with two channels, `GL_EXT_texture_compression_rgtc`
+pub const GL_COMPRESSED_RED_GREEN_RGTC2_EXT: GLenum = 0x8DBD;
+/// BC7, `GL_EXT_texture_compression_bptc`
+pub const GL_COMPRESSED_RGBA_BPTC_UNORM_EXT: GLenum = 0x8E8C;
 /// Only for textures to draw into. Without driver support it has 8 bits.
 pub const GL_RGBA16F: GLenum = 0x881A;
 pub const GL_LINEAR_MIPMAP_LINEAR: GLenum = 0x2703;
@@ -154,6 +163,10 @@ struct LibGl {
         extern "C" fn(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, *const u8),
     tex_sub_image_2d:
         extern "C" fn(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, *const u8),
+    compressed_tex_image_2d:
+        extern "C" fn(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, *const u8),
+    compressed_tex_sub_image_2d:
+        extern "C" fn(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLsizei, *const u8),
     tex_parameteri: extern "C" fn(GLenum, GLenum, GLint),
     active_texture: extern "C" fn(GLenum),
     generate_mipmap: extern "C" fn(GLenum),
@@ -317,6 +330,8 @@ pub fn init() -> bool {
             bind_texture: resolve(&handle, "glBindTexture"),
             tex_image_2d: resolve(&handle, "glTexImage2D"),
             tex_sub_image_2d: resolve(&handle, "glTexSubImage2D"),
+            compressed_tex_image_2d: resolve(&handle, "glCompressedTexImage2D"),
+            compressed_tex_sub_image_2d: resolve(&handle, "glCompressedTexSubImage2D"),
             tex_parameteri: resolve(&handle, "glTexParameteri"),
             active_texture: resolve(&handle, "glActiveTexture"),
             generate_mipmap: resolve(&handle, "glGenerateMipmap"),
@@ -593,6 +608,30 @@ pub fn tex_parameteri(target: GLenum, pname: GLenum, param: i32) {
 /// Replace a part of the bound texture.
 pub fn tex_sub_image_2d(target: GLenum, level: i32, [x, y]: [i32; 2], [width, height]: [i32; 2], format: GLenum, type_: GLenum, data: &[u8]) {
     (lib().tex_sub_image_2d)(target, level, x, y, width, height, format, type_, data.as_ptr());
+}
+
+/// Whether the graphics card and its driver offer an extension.
+pub fn has_extension(name: &str) -> bool {
+    let list = (lib().get_string)(0x1F03);
+    if list.is_null() {
+        return false;
+    }
+    // SAFETY: libgl returns a constant string that ends with a zero.
+    let list = unsafe { core::ffi::CStr::from_ptr(list.cast()) };
+    list.to_str().is_ok_and(|list| list.split(' ').any(|n| n == name))
+}
+
+/// Define a level of the bound texture from blocks of 4 x 4 texels. Level
+/// zero comes first. Check `has_extension` for the format before.
+pub fn compressed_tex_image_2d(level: i32, format: GLenum, [width, height]: [i32; 2], blocks: &[u8]) {
+    (lib().compressed_tex_image_2d)(
+        GL_TEXTURE_2D, level, format, width, height, 0, blocks.len() as i32, blocks.as_ptr());
+}
+
+/// Replace whole blocks of a level of the bound texture.
+pub fn compressed_tex_sub_image_2d(level: i32, [x, y]: [i32; 2], [width, height]: [i32; 2], format: GLenum, blocks: &[u8]) {
+    (lib().compressed_tex_sub_image_2d)(
+        GL_TEXTURE_2D, level, x, y, width, height, format, blocks.len() as i32, blocks.as_ptr());
 }
 
 /// Upload texture image data.

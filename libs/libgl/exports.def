@@ -28,6 +28,8 @@ EXPORTS
     glBindTexture
     glTexImage2D
     glTexSubImage2D
+    glCompressedTexImage2D
+    glCompressedTexSubImage2D
     glTexParameteri
     glActiveTexture
     glGenerateMipmap

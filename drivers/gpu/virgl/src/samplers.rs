@@ -73,6 +73,8 @@ pub(super) struct Texture {
     /// Created for drawing. The surface exists after the first bind.
     pub(super) target: bool,
     pub(super) surface: u32,
+    /// Levels a compressed texture has received, as bits.
+    pub(super) filled: u32,
 }
 
 impl Texture {
@@ -88,6 +90,7 @@ impl Texture {
             swizzle: VIEW_RGBA,
             target: false,
             surface: 0,
+            filled: 0,
         }
     }
 
@@ -100,6 +103,17 @@ impl Texture {
                 .extend_from_slice(&[self.view, self.resource, self.format, 0, (self.levels - 1) << 8, self.swizzle]);
         }
         self.view
+    }
+
+    /// The number of usable levels has changed, so the view has to follow.
+    pub(super) fn set_levels(&mut self, levels: u32, cmd: &mut CmdBuf, bindings: &mut Bindings) {
+        if self.view != 0 && self.levels != levels {
+            bindings.detach(cmd, self.view);
+            cmd.push_cmd(VIRGL_CCMD_DESTROY_OBJECT, VIRGL_OBJECT_SAMPLER_VIEW, 1);
+            cmd.push(self.view);
+            self.view = 0;
+        }
+        self.levels = levels;
     }
 
     pub(super) fn current_view(&self) -> u32 {

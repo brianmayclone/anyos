@@ -574,6 +574,19 @@ pub fn finish();
 
 Row zero of a rendered texture is its top row, so a full screen pass samples at `v = 0.5 - 0.5 * y`. A texture cannot be an input of the pass that fills it. `glReadPixels` always reads the main target. There are no renderbuffers, depth is a texture as well. `generate_mipmap` on a texture that was drawn into makes no levels for the graphics card.
 
+### Compressed textures
+
+`compressed_tex_image_2d` and `compressed_tex_sub_image_2d` take blocks of 4 x 4 texels. Only the graphics card holds them, there is no copy in memory. Ask `has_extension` first: the software renderer offers none, and a card may lack some.
+
+| Format | Extension | Bytes per block |
+|--------|-----------|-----------------|
+| `GL_COMPRESSED_RGB_S3TC_DXT1_EXT`, `GL_COMPRESSED_RGBA_S3TC_DXT1_EXT` (BC1) | `GL_EXT_texture_compression_s3tc` | 8 |
+| `GL_COMPRESSED_RGBA_S3TC_DXT5_EXT` (BC3) | `GL_EXT_texture_compression_s3tc` | 16 |
+| `GL_COMPRESSED_RED_GREEN_RGTC2_EXT` (BC5, for normals) | `GL_EXT_texture_compression_rgtc` | 16 |
+| `GL_COMPRESSED_RGBA_BPTC_UNORM_EXT` (BC7) | `GL_EXT_texture_compression_bptc` | 16 |
+
+Level zero comes first and sets the size. Bring the smaller levels along, `generate_mipmap` refuses compressed textures. A level is used once all larger ones are there. Parts start on a block and cover whole blocks, except at the right and lower edge.
+
 On drivers with `drv_upload_mips_v1`, `generate_mipmap` also provides the smaller levels to the graphics card. `GL_TEXTURE_MAX_LEVEL` limits them, for example in an atlas whose tiles must not run together.
 
 ### FXAA & Backend Selection
@@ -738,7 +751,7 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | Export | Signature | Description |
 |--------|-----------|-------------|
 | `glGetError` | `() -> GLenum` | Get and clear error code |
-| `glGetString` | `(GLenum name) -> *const u8` | Get implementation string (VENDOR, RENDERER, VERSION) |
+| `glGetString` | `(GLenum name) -> *const u8` | Get implementation string (VENDOR, RENDERER, VERSION, EXTENSIONS) |
 | `glEnable` | `(GLenum cap)` | Enable capability (DEPTH_TEST, BLEND, CULL_FACE, SCISSOR_TEST) |
 | `glDisable` | `(GLenum cap)` | Disable capability |
 | `glBlendFunc` | `(GLenum sfactor, GLenum dfactor)` | Set blend function |
@@ -798,6 +811,8 @@ The [exported functions](../libs/libgl/exports.def) use `extern "C"` with `#[no_
 | `glBindTexture` | `(GLenum target, GLuint texture)` | Bind texture to active unit |
 | `glTexImage2D` | `(GLenum target, GLint level, GLint internalformat, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void *data)` | Upload texture image |
 | `glTexSubImage2D` | `(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void *data)` | Update texture sub-region |
+| `glCompressedTexImage2D` | `(GLenum target, GLint level, GLenum internalformat, GLsizei w, GLsizei h, GLint border, GLsizei size, const void *data)` | Define a level from compressed blocks |
+| `glCompressedTexSubImage2D` | `(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLsizei size, const void *data)` | Replace blocks of a level |
 | `glTexParameteri` | `(GLenum target, GLenum pname, GLint param)` | Set texture parameter (filter, wrap mode) |
 | `glActiveTexture` | `(GLenum texture)` | Set active texture unit (GL_TEXTURE0 + n) |
 | `glGenerateMipmap` | `(GLenum target)` | Generate mipmaps (no-op in Phase 1) |

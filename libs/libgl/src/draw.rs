@@ -92,9 +92,11 @@ fn bind_textures_hw(ctx: &GlContext, drv: &GpuDrv) -> Result<(), GLenum> {
 
         let mut wrap = None;
         let texture = ctx.textures.get(tex_id)
-            .filter(|t| !shadow && !t.data.is_empty() && t.width > 0 && t.height > 0);
+            .filter(|t| !shadow && (t.compressed != 0 || !t.data.is_empty()) && t.width > 0 && t.height > 0);
         let (res_id, min, mag) = if let Some(t) = texture {
-            let id = if t.rendered && drv.drv_target_create.is_some() {
+            let id = if t.compressed != 0 {
+                t.compressed
+            } else if t.rendered && drv.drv_target_create.is_some() {
                 crate::targets::resource(drv, tex_id, t)
             } else {
                 upload_levels(drv, tex_id, t).unwrap_or_else(|| {

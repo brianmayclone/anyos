@@ -22,6 +22,7 @@ pub mod types;
 pub mod state;
 pub mod buffer;
 pub mod texture;
+mod compressed;
 pub mod shader;
 pub mod framebuffer;
 pub mod draw;
@@ -440,7 +441,7 @@ pub extern "C" fn glGetError() -> GLenum {
 #[no_mangle]
 pub extern "C" fn glGetString(name: GLenum) -> *const u8 {
     match name {
-        0x1f03 => b"\0".as_ptr(),
+        0x1f03 => compressed::extensions(),
         GL_VENDOR => b"anyOS\0".as_ptr(),
         GL_RENDERER => {
             if unsafe { USE_HW_BACKEND } {
@@ -869,6 +870,10 @@ pub extern "C" fn glGenerateMipmap(target: GLenum) {
         return;
     }
     let tex_id = c.bound_textures[unit];
+    if c.textures.get(tex_id).is_some_and(|t| t.compressed != 0) {
+        c.set_error(GL_INVALID_OPERATION);
+        return;
+    }
     if tex_id != 0 {
         c.textures.generate_mipmaps(tex_id);
         // Refresh the smaller levels on the device. If it has none yet, the

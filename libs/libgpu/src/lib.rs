@@ -302,6 +302,11 @@ pub struct GpuDrv {
     /// write(texture, level, whole level, texels, rectangle) -> 1, 0 if the
     /// texture has to be uploaded again
     pub drv_write_level: Option<unsafe extern "C" fn(u32, u32, *const u32, u32, *const Update2d) -> u32>,
+    /// The set of compressed formats, see `libsyscall::texture`
+    pub drv_compressed_formats: Option<extern "C" fn() -> u32>,
+    /// write(texture, format, size, level, rectangle, blocks, bytes) -> resource
+    pub drv_write_blocks: Option<unsafe extern "C" fn(
+        u32, u32, *const [u32; 2], u32, *const [u32; 4], *const u8, u32) -> u32>,
     /// bind(slot, resource, min, mag, wrap s, wrap t) -> 1, with GL enums
     pub drv_bind_sampler_v2: Option<extern "C" fn(u32, u32, u32, u32, u32, u32) -> u32>,
 }
@@ -516,6 +521,8 @@ fn resolve_graphics(handle: DlHandle) -> Option<GpuDrv> {
             drv_target_bind: resolve(&handle, "drv_target_bind_v1"),
             drv_upload_mips: resolve(&handle, "drv_upload_mips_v1"),
             drv_write_level: resolve(&handle, "drv_write_level_v1"),
+            drv_compressed_formats: resolve(&handle, "drv_compressed_formats_v1"),
+            drv_write_blocks: resolve(&handle, "drv_write_blocks_v1"),
             drv_bind_sampler_v2: resolve(&handle, "drv_bind_sampler_v2"),
             _handle: handle,
         };
