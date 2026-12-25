@@ -50,3 +50,8 @@ the chip protects.
 `cargo test -p libtpm --lib` for the target of the host. The tests in
 `src/tests.rs` play the part of a guest: they calculate the proofs of sessions
 themselves and send thousands of damaged commands.
+
+Debian 13 in AVM recognized the chip as `2.0 TPM`. With `tpm2-tools`, the self-test,
+the event log against the registers, a signed quote, sealing to registers,
+RSA and ECC signatures (checked by OpenSSL), storage and a persistent key
+worked on 25 December 2026. Storage and key survived a restart.
