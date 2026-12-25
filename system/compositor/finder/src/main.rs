@@ -100,6 +100,7 @@ struct Location {
     path: String,
 }
 
+mod disc_image;
 mod volumes;
 #[path = "../../../daemons/desktopd/src/label.rs"]
 #[allow(dead_code)]
@@ -791,7 +792,12 @@ fn open_entry(idx: usize) {
                 return;
             }
         }
-        if is_program(&full_path) {
+        if disc_image::is_image(&name) {
+            match disc_image::open(&full_path) {
+                Ok(folder) => navigate(&folder),
+                Err(reason) => ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None),
+            }
+        } else if is_program(&full_path) {
             process::spawn(&full_path, &full_path);
         } else {
             show_open_with(idx);
@@ -875,8 +881,7 @@ fn open_volume(idx: usize) {
 
 fn eject_volume(idx: usize) {
     if app().volumes.get(idx).is_some_and(Volume::eject) {
-        navigate("/");
-        rebuild_sidebar();
+        update_volumes();
     } else {
         ui::show_notification(i18n::t("Finder"), i18n::t("Could not eject this volume."), None, 3500);
     }

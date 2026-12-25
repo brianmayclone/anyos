@@ -16,6 +16,10 @@ pub struct Volume {
     pub device_id: Option<u8>,
 }
 
+/// In place of a disk number, as `sys::DISC`: the disc in the drive. An ISO
+/// file is a disc without this number.
+const DISC: u32 = 255;
+
 impl Volume {
     pub fn can_eject(&self) -> bool {
         self.network || self.is_disc() || self.removable && self.disk_id != 0
@@ -32,7 +36,7 @@ impl Volume {
         if !self.can_eject() || !discover_volumes().contains(self) {
             return false;
         }
-        if self.network || self.is_disc() {
+        if self.network || self.is_disc() && self.disk_id != DISC {
             fs::umount(&self.mount_path) == 0
         } else {
             sys::disk_eject(self.disk_id) == 0
@@ -63,7 +67,8 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
         let Some(fs_type) = fields.next() else {
             continue;
         };
-        let device_id = fields.next().and_then(|s| s.parse::<u8>().ok());
+        let device = fields.next().and_then(|s| s.parse::<u32>().ok());
+        let device_id = device.and_then(|id| u8::try_from(id).ok());
         let Some(name) = path.rsplit('/').next().filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -73,11 +78,12 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
             continue;
         }
         let record = devices.chunks_exact(64).find(|r| Some(r[0]) == device_id);
-        let disk_id = record.map_or(0, |r| r[1] as u32);
+        let disk_id = if cd && device == Some(u32::MAX) { DISC } else { record.map_or(0, |r| r[1] as u32) };
         let removable = !network && record.is_some_and(|r| r[3] & 1 != 0);
         let mut label = String::from(name);
         if cd {
-            label = String::from("CD/DVD");
+            // An ISO file is a drive with the name of the file.
+            label = String::from(path.strip_prefix("/Volumes/").unwrap_or("CD/DVD"));
         } else if let Some(record) = record.filter(|_| path.starts_with("/Volumes/disk")) {
             let model = &record[24..64];
             let end = model.iter().position(|&b| b == 0).unwrap_or(model.len());
@@ -255,11 +261,14 @@ mod tests {
     #[test]
     fn never_infer_ejectable_from_name() {
         let list = parse_mounts(
-            "/Volumes/disk99p2\texfat\t87\n/mnt/cdrom0\tiso9660\t0\n",
+            "/Volumes/disk99p2\texfat\t87\n/mnt/cdrom0\tiso9660\t4294967295\n/Volumes/My Disc\tiso9660\t16385\n",
             &[],
         );
         assert!(!list[0].can_eject());
         assert_eq!(list[1].name, "CD/DVD");
         assert!(list[1].can_eject());
+        assert_eq!((list[1].disk_id, list[2].disk_id), (DISC, 0));
+        assert_eq!(list[2].name, "My Disc");
+        assert!(list[2].can_eject() && !list[2].network);
     }
 }

@@ -6,6 +6,8 @@ mod grid;
 mod label;
 #[path = "../system/compositor/finder/src/transfers.rs"]
 mod transfers;
+#[path = "../system/compositor/finder/src/disc_image.rs"]
+mod disc_image;
 #[path = "../system/compositor/finder/src/volumes.rs"]
 mod volumes;
 #[path = "../system/daemons/desktopd/src/drives.rs"]

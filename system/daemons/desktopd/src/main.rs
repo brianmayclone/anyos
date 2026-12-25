@@ -22,6 +22,8 @@ mod jobs;
 mod paint;
 #[path = "../../../compositor/finder/src/transfers.rs"]
 mod transfers;
+#[path = "../../../compositor/finder/src/disc_image.rs"]
+mod disc_image;
 #[path = "../../../compositor/finder/src/volumes.rs"]
 mod volumes;
 use grid::{Grid, Positions, Slot, HEIGHT, WIDTH};
@@ -326,6 +328,11 @@ impl Desktop {
             }
         } else if let Some(app) = self.mime.app_for_ext(item.ext()) {
             process::launch_app(app, &format!("\"{}\" {}", app, item.path));
+        } else if disc_image::is_image(&item.name) {
+            match disc_image::open(&item.path) {
+                Ok(folder) => finder(&folder),
+                Err(reason) => message(reason),
+            }
         } else {
             message("No application for this file.");
         }
