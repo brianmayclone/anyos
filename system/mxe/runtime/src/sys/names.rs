@@ -82,7 +82,29 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
 
 /// The same for an argument of a C function, which may be null.
 pub unsafe fn with<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -> T {
-    if path.is_null() { f(path) } else { f(find(CStr::from_ptr(path)).as_ptr()) }
+    match () {
+        () if path.is_null() => f(path),
+        () if crate::debug() => told(find(CStr::from_ptr(path)).as_ref(), f),
+        () => f(find(CStr::from_ptr(path)).as_ptr()),
+    }
+}
+
+/// With `MXE_DEBUG=1`, names the files that a program may not use as it wants.
+unsafe fn told<T>(path: &CStr, f: impl FnOnce(*const c_char) -> T) -> T {
+    let error = libc::__errno_location();
+    let before = std::mem::replace(&mut *error, 0);
+    let result = f(path.as_ptr());
+    match *error {
+        0 => *error = before,
+        libc::ENOENT => {}
+        e => {
+            let mut s: libc::stat = std::mem::zeroed();
+            let _ = libc::lstat(path.as_ptr(), &mut s);
+            crate::debug!("{}: {} (mode {:o})", path.to_string_lossy(), std::io::Error::from_raw_os_error(e), s.st_mode);
+            *error = e;
+        }
+    }
+    result
 }
 
 macro_rules! plain {

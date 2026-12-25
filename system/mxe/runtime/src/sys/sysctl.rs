@@ -31,6 +31,13 @@ fn boot_time() -> Vec<u8> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     [(now - up.tv_sec).to_le_bytes(), 0i64.to_le_bytes()].concat()
 }
+/// `struct xsw_usage`: all, free and used bytes, the size of a page, encrypted.
+fn swap() -> Vec<u8> {
+    let mut info = unsafe { std::mem::zeroed::<libc::sysinfo>() };
+    unsafe { libc::sysinfo(&mut info) };
+    let (all, free) = (info.totalswap * info.mem_unit as u64, info.freeswap * info.mem_unit as u64);
+    [all.to_le_bytes(), free.to_le_bytes(), (all - free).to_le_bytes(), 4096u64.to_le_bytes()].concat()
+}
 /// Vendor and brand come from the processor itself.
 fn cpuid(leaves: std::ops::RangeInclusive<u32>) -> String {
     use std::arch::x86_64::__cpuid;
@@ -52,6 +59,7 @@ fn by_name(name: &str) -> Option<Value> {
             "hw.machine" => return Some(Text("arm64".into())),
             "hw.cputype" => return Some(Int(libmacho::CPU_ARM64 as i32)),
             "hw.cpusubtype" => return Some(Int(2)),
+            "hw.cpufamily" => return Some(Int(0x1b588bb3)), // the first processor of Apple for desktops
             "hw.optional.arm64" | "hw.optional.floatingpoint" | "hw.optional.neon" | "hw.optional.AdvSIMD"
             | "hw.optional.armv8_crc32" | "hw.optional.armv8_1_atomics" | "hw.optional.arm.FEAT_LSE" | "hw.optional.arm.FEAT_CRC32" => return Some(Int(1)),
             // The translator has these instructions, and does not have the others.
@@ -89,6 +97,7 @@ fn by_name(name: &str) -> Option<Value> {
         "hw.nperflevels" | "hw.packages" => Int(1),
         "hw.memsize" | "hw.memsize_usable" => Long(memory()),
         "hw.pagesize" => Long(4096),
+        "vm.swapusage" => Bytes(swap()),
         "hw.byteorder" => Int(1234),
         "hw.cputype" => Int(7),
         "hw.cpu64bit_capable" => Int(1),
@@ -169,11 +178,12 @@ pub unsafe extern "C" fn sysctlbyname(name: *const c_char, out: *mut u8, len: *m
     answer(value, out, len)
 }
 
-const NUMBERS: [(c_int, c_int, &str); 17] = [
+const NUMBERS: [(c_int, c_int, &str); 22] = [
     (1, 1, "kern.ostype"), (1, 2, "kern.osrelease"), (1, 4, "kern.version"), (1, 6, "kern.maxproc"),
     (1, 7, "kern.maxfiles"), (1, 8, "kern.argmax"), (1, 10, "kern.hostname"), (1, 21, "kern.boottime"),
     (1, 29, "kern.maxfilesperproc"), (1, 65, "kern.osversion"), (6, 1, "hw.machine"), (6, 2, "hw.model"),
     (6, 3, "hw.ncpu"), (6, 4, "hw.byteorder"), (6, 7, "hw.pagesize"), (6, 24, "hw.memsize"), (6, 25, "hw.activecpu"),
+    (6, 16, "hw.cachelinesize"), (6, 17, "hw.l1icachesize"), (6, 18, "hw.l1dcachesize"), (6, 20, "hw.l2cachesize"), (2, 5, "vm.swapusage"),
 ];
 /// The numbers for `sysctl` that stand for a name.
 pub unsafe extern "C" fn sysctlnametomib(name: *const c_char, out: *mut c_int, len: *mut usize) -> c_int {

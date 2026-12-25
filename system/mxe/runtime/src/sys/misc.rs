@@ -331,6 +331,10 @@ pub unsafe extern "C" fn getprogname() -> *const c_char {
 
 /// Runs the thread-local destructors of the main thread first.
 pub unsafe extern "C" fn exit(code: c_int) -> ! {
+    if crate::debug() {
+        eprintln!("mxe: the program ends itself with {code}");
+        crate::arm64::report();
+    }
     super::pthread::finish_thread();
     libc::exit(code)
 }

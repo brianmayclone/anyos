@@ -8,7 +8,7 @@ use super::errno;
 use std::arch::asm;
 use std::cell::RefCell;
 use std::ffi::{c_char, c_int, c_void, CStr};
-use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::Mutex;
 
 const SLOTS: usize = 768;
@@ -25,6 +25,9 @@ pub struct Thread {
     id: u64,
     stack: (usize, usize),
     name: [u8; 64],
+    /// The number that Mach calls know the thread by; 0 until it runs.
+    port: AtomicU32,
+    held: AtomicU32,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0x1000);
@@ -48,6 +51,17 @@ unsafe fn enter(t: *mut Thread) {
         crate::fail(format_args!("this kernel does not provide a second thread pointer"));
     }
     (*t).native = libc::pthread_self();
+    (*t).port.store(libc::gettid() as u32, Release);
+    wake(&(*t).port);
+}
+
+unsafe fn wait(word: &AtomicU32, while_it_is: u32) {
+    while word.load(Acquire) == while_it_is {
+        libc::syscall(libc::SYS_futex, word.as_ptr(), libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG, while_it_is, 0usize);
+    }
+}
+unsafe fn wake(word: &AtomicU32) {
+    libc::syscall(libc::SYS_futex, word.as_ptr(), libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG, c_int::MAX);
 }
 
 unsafe fn find_stack(t: *mut Thread) {
@@ -156,6 +170,7 @@ extern "C" fn run(t: *mut c_void) -> *mut c_void {
         let t = t as *mut Thread;
         enter(t);
         find_stack(t);
+        wait(&(*t).held, 1);
         let result = (*t).start.unwrap()((*t).argument);
         finish_thread();
         crate::arm64::leave();
@@ -174,13 +189,41 @@ unsafe fn inner<T>(object: *mut u64) -> *mut T {
     object.add(1) as *mut T
 }
 
-pub unsafe extern "C" fn pthread_create(
-    out: *mut *mut Thread,
-    attr: *const u64,
-    start: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    argument: *mut c_void,
-) -> c_int {
+type Start = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+
+pub unsafe extern "C" fn pthread_create(out: *mut *mut Thread, attr: *const u64, start: Start, argument: *mut c_void) -> c_int {
+    create(out, attr, start, argument, false)
+}
+
+/// Threads that wait for their `thread_resume`.
+static HELD: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+pub unsafe extern "C" fn pthread_create_suspended_np(out: *mut *mut Thread, attr: *const u64, start: Start, argument: *mut c_void) -> c_int {
+    let r = create(out, attr, start, argument, true);
+    if r == 0 {
+        HELD.lock().unwrap().push((pthread_mach_thread_np(*out), *out as usize));
+    }
+    r
+}
+pub unsafe extern "C" fn thread_resume(port: u32) -> c_int {
+    let mut held = HELD.lock().unwrap();
+    let Some(i) = held.iter().position(|h| h.0 == port) else { return super::share::no_task() };
+    let t = held.swap_remove(i).1 as *mut Thread;
+    (*t).held.store(0, Release);
+    wake(&(*t).held);
+    0
+}
+pub unsafe extern "C" fn pthread_mach_thread_np(t: *mut Thread) -> u32 {
+    if t.is_null() {
+        return 0;
+    }
+    wait(&(*t).port, 0);
+    (*t).port.load(Acquire)
+}
+
+unsafe fn create(out: *mut *mut Thread, attr: *const u64, start: Start, argument: *mut c_void, held: bool) -> c_int {
     let t = new_thread();
+    (*t).held.store(held as u32, Relaxed);
     (*t).start = Some(start);
     (*t).argument = argument;
     let mut own = std::mem::zeroed::<libc::pthread_attr_t>();

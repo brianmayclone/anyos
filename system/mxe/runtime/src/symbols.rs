@@ -89,7 +89,7 @@ extern "C" fn asl_log() -> i32 {
 fn own(t: &mut Table) {
     functions! { t:
         // The compiler knows the signatures of these and checks them.
-        "bcmp" => misc::bcmp, "close" => libc::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
+        "bcmp" => misc::bcmp, "close" => libc::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "malloc_type_malloc" => zones::malloc, "malloc_type_calloc" => zones::calloc, "malloc_type_realloc" => zones::realloc, "malloc_type_valloc" => zones::valloc, "malloc_type_posix_memalign" => zones::posix_memalign, "malloc_type_free" => libc::free, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
         "memcmp" => libc::memcmp, "memcpy" => libc::memcpy, "memmove" => libc::memmove,
         "memset" => libc::memset, "read" => libc::read, "realloc" => zones::realloc, "strlen" => libc::strlen,
         "write" => libc::write,
@@ -221,7 +221,7 @@ fn own(t: &mut Table) {
         "uname" => sysctl::uname, "confstr" => sysctl::confstr,
 
         "mach_host_self" => mach::host_self, "mach_thread_self" => mach::thread_self,
-        "pthread_mach_thread_np" => mach::thread_self,
+        "pthread_mach_thread_np" => pthread::pthread_mach_thread_np, "pthread_create_suspended_np" => pthread::pthread_create_suspended_np,
         "vm_allocate" => mach::vm_allocate, "mach_vm_allocate" => mach::vm_allocate,
         "vm_deallocate" => mach::vm_deallocate, "mach_vm_deallocate" => mach::vm_deallocate,
         "vm_protect" => mach::vm_protect, "mach_vm_protect" => mach::vm_protect,
@@ -368,7 +368,7 @@ fn own(t: &mut Table) {
         "OSMemoryBarrier" => extra::barrier, "srandomdev" => extra::srandomdev, "mxe_sound" => extra::sound, "vm_map" => port::mach_vm_map, "mach_vm_map" => port::mach_vm_map, "fsctl" => misc::unsupported,
         "wcstod_l" => extra::wcstod_l, "wcstol_l" => extra::wcstol_l, "wcstoul_l" => extra::wcstoul_l, "__mulsc3" => extra::mulsc3,
         "malloc_create_zone" => zones::malloc_create_zone, "malloc_set_zone_name" => share::nothing, "malloc_destroy_zone" => share::nothing,
-        "task_threads" => share::no_task, "task_suspend" => share::no_task, "thread_suspend" => share::no_task, "thread_resume" => share::no_task, "thread_get_state" => exception::thread_get_state, "thread_set_state" => exception::thread_set_state,
+        "task_threads" => share::no_task, "task_suspend" => share::no_task, "thread_suspend" => share::no_task, "thread_resume" => pthread::thread_resume, "thread_get_state" => exception::thread_get_state, "thread_set_state" => exception::thread_set_state,
         "thread_policy_get" => share::no_task, "task_resume" => share::no_task,
         "semget" => libc::semget, "semop" => libc::semop, "semctl" => share::semctl, "shmget" => libc::shmget,
         "shmat" => libc::shmat, "shmdt" => libc::shmdt, "shmctl" => share::shmctl, "shm_open" => share::shm_open,
@@ -426,7 +426,8 @@ extern "C" {
 
 /// Parts of libSystem that are libraries of their own in MXE.
 pub fn part_of_system(name: &str) -> Option<&'static str> {
-    const PARTS: [(&str, &[&str]); 3] = [
+    const PARTS: [(&str, &[&str]); 4] = [
+        ("/System/Library/Frameworks/Foundation.framework/Foundation", &["_xpc_", "__xpc_", "_os_workgroup_"]),
         ("/usr/lib/system/libunwind.dylib", &["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"]),
         ("/usr/lib/system/libsystem_blocks.dylib", &["__Block_", "__NSConcrete", "_Block_size", "_atexit_b"]),
         ("/usr/lib/system/libdispatch.dylib", &["_dispatch_", "__dispatch_", "_os_retain", "_os_release", "_os_log", "__os_log",

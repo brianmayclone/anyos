@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <wchar.h>
 
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -214,7 +215,15 @@ static void large(void) {
   unsigned word = 1; CHECK(__ulock_wait2(1, &word, 2, 0, 0) == 0 && __ulock_wait2(1, &word, 1, 2000000, 0) == -1 && errno == ETIMEDOUT);
 }
 
+/* Unnamed arguments of the functions for wide text. */
+static void wide(void) {
+    int number = 0; float part = 0; wchar_t word[16] = {0}, all[64];
+    CHECK(swscanf(L"17 2.5 track", L"%d %f %15ls", &number, &part, word) == 3 && number == 17 && part == 2.5f && word[0] == 't' && word[4] == 'k' && !word[5]);
+    CHECK(swprintf(all, 64, L"%d %ls %.1f", 4, word, 1.5) == 11 && all[2] == 't' && all[10] == '5');
+}
+
 int main(void) {
+    wide();
   CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);

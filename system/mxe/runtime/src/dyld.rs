@@ -479,11 +479,12 @@ impl Dyld {
             (page, used)
         };
         let mut code = Vec::with_capacity(SIZE);
+        code.extend([0x48, 0x83, 0xec, 0x08]); // sub rsp, 8
         code.extend([0x48, 0xbf]); // mov rdi, message
         code.extend((message.into_raw() as usize).to_le_bytes());
         code.extend([0x48, 0xb8]); // mov rax, missing
-        code.extend((missing as extern "C" fn(*const c_char) -> ! as usize).to_le_bytes());
-        code.extend([0x48, 0x83, 0xe4, 0xf0, 0xff, 0xd0]); // and rsp, -16; call rax
+        code.extend((missing as extern "C" fn(*const c_char) -> usize as usize).to_le_bytes());
+        code.extend([0xff, 0xd0, 0x48, 0x83, 0xc4, 0x08, 0xc3]); // call rax; add rsp, 8; ret
         let address = page + used;
         unsafe {
             std::ptr::copy_nonoverlapping(code.as_ptr(), address as *mut u8, code.len());
@@ -511,10 +512,22 @@ pub fn describe(address: usize) -> Option<String> {
     Some(nearest.map_or(format!("{file}+{offset:#x}"), |s| format!("{file} {}+{:#x}", s.name, offset - s.value)))
 }
 
-extern "C" fn missing(name: *const c_char) -> ! {
-    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
-    eprintln!("mxe: this program needs a function that is not available yet: {name}");
-    unsafe { libc::abort() }
+/// Ends the program. With `MXE_TOLERANT=1` it goes on with 0, to find out in
+/// one run what else is missing.
+extern "C" fn missing(name: *const c_char) -> usize {
+    static NAMED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    let tolerant = std::env::var_os("MXE_TOLERANT").is_some();
+    if let Ok(mut named) = NAMED.lock() {
+        if !named.contains(&(name as usize)) {
+            named.push(name as usize);
+            let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
+            eprintln!("mxe: this program needs a function that is not available yet: {name}");
+        }
+    }
+    if !tolerant {
+        unsafe { libc::abort() }
+    }
+    0
 }
 
 /// Reserves the address range, then places each segment. Returns the slide.

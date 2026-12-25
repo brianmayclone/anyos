@@ -89,6 +89,9 @@ pub unsafe extern "C" fn tmpfile() -> *mut FILE {
     made(libc::tmpfile(), c"w".as_ptr())
 }
 pub unsafe extern "C" fn freopen(path: *const c_char, mode: *const c_char, stream: *mut FILE) -> *mut FILE {
+    if crate::debug() && libc::fileno(stream) == 2 {
+        return stream; // the messages stay visible
+    }
     let new = if path.is_null() { libc::freopen(path, mode, stream) } else { place::with(path, |path| libc::freopen(path, mode, stream)) };
     if new.is_null() {
         release(stream);
