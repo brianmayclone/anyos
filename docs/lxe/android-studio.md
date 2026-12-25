@@ -22,7 +22,7 @@ packages from the anyOS Terminal.
 
 ~~~sh
 lxe apt install -y base-files libc-bin coreutils bash sed grep findutils debianutils unzip libstdc++6 zlib1g libasound2 ca-certificates fonts-dejavu-core fontconfig
-lxe apt install -y libgtk-3-0 libxrender1 libxtst6 libxi6 libxss1 libxt6 libnss3 libgl1 libxkbcommon0 dbus-daemon libatk-bridge2.0-0
+lxe apt install -y libgtk-3-0 libxrender1 libxtst6 libxi6 libxss1 libxt6 libnss3 libgl1 libxkbcommon0 dbus-daemon libatk-bridge2.0-0 libxkbfile1 libpulse0
 lxe ldconfig
 lxe run --user /opt/android-studio/jbr/bin/java -version
 lxe gui --user /opt/android-studio/bin/studio
@@ -116,12 +116,27 @@ A later memory registration at 0xfeb80000 failed after a helper fork.
 Resolving copy-on-write pages before pinning let the same BIOS reach
 `WBINVD` at 0xec75e. The subsequent run with `-show-kernel` printed the
 Android Linux 6.12.81 kernel banner and enumerated the APIC and HPET ACPI
-tables. After interrupt delivery was added, Android reported its timer
-vector at 8 ms of guest time but could not calibrate its clock. Enabling
-KVM clock discovery exposed a missing `KVM_GET_CLOCK` at startup. The
-execution test now covers that ioctl and `KVM_SET_CLOCK`. The full AVD
-still needs a retest with these changes. Android boot and app execution
-remain open.
+tables. After interrupt delivery and the KVM clock had been added, the following
+faults in the anyOS kernel kept Android from starting. All are fixed.
+
+| What happened | Cause |
+| --- | --- |
+| The emulator ended before the guest started | `SO_REUSEADDR` of a TCP socket was read back as 0, so gRPC refused its port. |
+| The emulator hung | `KVM_RUN` returned for exits the kernel had dealt with. Other threads never got QEMU's global lock. |
+| Android waited for a timer forever | After an early return `KVM_RUN` left the APIC base in the run page at 0. QEMU then switched its local APIC off. |
+| `/data` was damaged and Android restarted | `pwrite` moved the file position that all threads share, so parallel writes landed in wrong places. |
+| The emulator ended when Android began to draw | Memory from the heap, and memory for a machine whose processors run, could not be mapped into the guest. |
+| Android had one processor instead of two | A halted processor refused `KVM_RUN` until it got an interrupt. QEMU starts the second one without. |
+
+In December 2026 Android 17 (API 37.0, kernel 6.12.81) started completely
+in a guest with four virtual CPUs and 16 GiB of RAM on AMD-V, with
+software graphics and without a window. `sys.boot_completed` was 1 after
+1.5 to 3 minutes. `adb install -t` installed the APK built by Studio,
+and the app ran and showed its text. With two processors the emulated
+device is slow on a busy host, and Android can report that an app does not
+respond. One start had a pause of 29 seconds without timer interrupts;
+its cause is not known yet. Starting the app with **Run** in Studio and
+the window of the emulator still need a test.
 See [#1968](https://github.com/brianmayclone/anyos/issues/1968).
 
 ## Runtime checks
