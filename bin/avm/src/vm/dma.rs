@@ -107,8 +107,11 @@ impl IdeController {
         }
     }
 
+    /// Guest memory is needed, or work in the background may be done.
     pub(in crate::vm) fn dma_ready(&self) -> bool {
         self.dma_write.is_some() && self.bm[0].status & ACTIVE != 0
+            || self.background.busy()
+            || self.cd.busy()
             || self.secondary.as_ref().is_some_and(|s| s.dma_ready())
     }
 
@@ -116,30 +119,52 @@ impl IdeController {
         if let Some(slave) = &mut self.secondary {
             slave.run_dma(ram);
         }
+        self.cd.poll();
+        if self.background.busy() {
+            if let Some(job) = self.background.take() {
+                self.background_done(job, ram);
+            }
+            return;
+        }
         if self.dma_write.is_none() || self.bm[0].status & ACTIVE == 0 {
             return;
         }
-        let write = self.dma_write.take().unwrap();
+        let write = self.dma_write.unwrap();
         let size = self.selected_sector_count() as usize * SECTOR_SIZE;
         let bm = &mut self.bm[0];
         let ranges = (write == (bm.command & TO_RAM == 0))
             .then(|| bm.ranges(ram, size))
             .flatten();
-        bm.status &= !ACTIVE;
-        bm.latch_interrupt();
-        self.irq = true;
         let Some(ranges) = ranges else {
-            bm.status |= ERROR;
             self.set_error(ERROR_ABRT);
+            self.end_dma();
             return;
         };
+        let (lba, storage) = (self.selected_lba(), self.selected_storage());
+        let inside = lba.checked_add(self.selected_sector_count()).is_some_and(|end| end <= storage.sectors());
+        if storage.slow() && inside && (!write || storage.writable()) {
+            let mut data = Vec::with_capacity(size);
+            let offset = lba as usize * SECTOR_SIZE;
+            if write {
+                for range in ranges {
+                    data.extend_from_slice(&ram[range]);
+                }
+                let flush = !self.write_cache[self.selected_slave() as usize];
+                self.submit(Work::Write(offset), data, flush);
+            } else {
+                data.resize(size, 0);
+                self.dma_ranges = ranges;
+                self.submit(Work::Read(offset), data, false);
+            }
+            return;
+        }
 
         // Reuse ordinary ATA address, write protection and cache checks.
         // One DMA command submits the whole buffer, not a sector per exit.
         self.block_sectors = 256;
         self.start_transfer(write);
         if self.status & STATUS_ERR != 0 {
-            self.bm[0].status |= ERROR;
+            self.end_dma();
             return;
         }
         let mut pos = 0;
@@ -154,14 +179,52 @@ impl IdeController {
         }
         if write {
             self.commit_write_block();
-            if self.status & STATUS_ERR != 0 {
-                self.bm[0].status |= ERROR;
-            }
         } else {
             self.set_position(self.selected_lba() + self.selected_sector_count(), 0);
             self.data.clear();
             self.status = STATUS_DRDY;
         }
+        self.end_dma();
+    }
+
+    fn end_dma(&mut self) {
+        self.dma_write = None;
+        self.irq = true;
+        let bm = &mut self.bm[0];
+        bm.status &= !ACTIVE;
+        bm.latch_interrupt();
+        if self.status & STATUS_ERR != 0 {
+            bm.status |= ERROR;
+        }
+    }
+
+    fn background_done(&mut self, job: Job, ram: &mut [u8]) {
+        *self.storage_mut() = job.storage;
+        let ranges = core::mem::take(&mut self.dma_ranges);
+        if job.work == Work::Flush {
+            self.irq = true;
+            self.status = STATUS_DRDY;
+            if !job.ok {
+                self.set_error(ERROR_ABRT);
+            }
+            return;
+        }
+        // The guest may have stopped the transfer or taken the memory away.
+        let wanted = self.bm[0].status & ACTIVE != 0 && ranges.iter().all(|r| r.end <= ram.len());
+        if !job.ok || !wanted {
+            let read = matches!(job.work, Work::Read(_));
+            self.set_error(if read && !job.ok { ERROR_UNC } else { ERROR_ABRT });
+        } else {
+            let mut data = &job.data[..];
+            for range in ranges {
+                let (part, rest) = data.split_at(range.len());
+                ram[range].copy_from_slice(part);
+                data = rest;
+            }
+            self.set_position(self.selected_lba() + self.selected_sector_count(), 0);
+            self.status = STATUS_DRDY;
+        }
+        self.end_dma();
     }
 }
 

@@ -1,11 +1,14 @@
 use alloc::{boxed::Box, vec::Vec};
 #[path = "atapi.rs"]
 mod atapi;
+#[path = "background.rs"]
+mod background;
 #[path = "dma.rs"]
 mod dma;
 #[path = "sparse.rs"]
 mod sparse;
 use atapi::Atapi;
+use background::{Background, Job, Work};
 use sparse::Backing;
 
 #[cfg(any(test, not(target_os = "linux")))]
@@ -30,6 +33,7 @@ const ERROR_UNC: u8 = 0x40;
 const STATUS_ERR: u8 = 0x01;
 const STATUS_DRQ: u8 = 0x08;
 const STATUS_DRDY: u8 = 0x40;
+const STATUS_BSY: u8 = 0x80;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum IdeStorage {
@@ -45,6 +49,11 @@ enum IdeStorage {
         sectors: u32,
         writable: bool,
         sparse: Option<sparse::Sparse>,
+    },
+    /// Away with a job in the background.
+    Lent {
+        sectors: u32,
+        writable: bool,
     },
 }
 
@@ -72,6 +81,9 @@ pub(super) struct IdeController {
     data_offset: usize,
     block_sectors: u16,
     dma_write: Option<bool>,
+    /// Guest memory of the DMA transfer that runs in the background.
+    dma_ranges: Vec<core::ops::Range<usize>>,
+    background: Background,
     dma_modes: [u8; 2],
     bm: [dma::BusMaster; 2],
     write_target: Option<WriteTarget>,
@@ -113,6 +125,8 @@ impl IdeController {
             data_offset: 0,
             block_sectors: 0,
             dma_write: None,
+            dma_ranges: Vec::new(),
+            background: Background::PRIMARY,
             dma_modes: [0; 2],
             bm: Default::default(),
             write_target: None,
@@ -156,6 +170,7 @@ impl IdeController {
             if !third.is_empty() {
                 let mut slave = Self::disabled();
                 slave.secondary_channel = true;
+                slave.background = Background::SECONDARY;
                 slave.slave_storage = open_file_disk(third, true)?;
                 controller.secondary = Some(Box::new(slave));
             }
@@ -195,7 +210,20 @@ impl IdeController {
 
 impl IdeStorage {
     fn writable(&self) -> bool {
-        matches!(self, Self::Memory(_) | Self::File { writable: true, .. })
+        matches!(
+            self,
+            Self::Memory(_) | Self::File { writable: true, .. } | Self::Lent { writable: true, .. }
+        )
+    }
+
+    /// Access may take long, so it belongs into the background.
+    fn slow(&self) -> bool {
+        !matches!(self, Self::None | Self::Memory(_))
+    }
+
+    fn lend(&mut self) -> Self {
+        let lent = Self::Lent { sectors: self.sectors(), writable: self.writable() };
+        core::mem::replace(self, lent)
     }
 
     fn flush(&mut self) -> bool {
@@ -219,7 +247,7 @@ impl IdeStorage {
     fn sectors(&self) -> u32 {
         match self {
             Self::Memory(bytes) => (bytes.len() / SECTOR_SIZE) as u32,
-            Self::File { sectors, .. } => *sectors,
+            Self::File { sectors, .. } | Self::Lent { sectors, .. } => *sectors,
             #[cfg(not(target_os = "linux"))]
             Self::OpticalBlock { sectors, .. } => *sectors,
             Self::None => 0,
@@ -355,6 +383,8 @@ impl IdeController {
         if let Some(secondary) = &mut self.secondary {
             secondary.close();
         }
+        self.settle();
+        self.cd.settle();
         for storage in [&mut self.storage, &mut self.slave_storage, &mut self.cd.media] {
             if matches!(storage, IdeStorage::File { .. }) {
                 if !storage.flush() {
@@ -367,6 +397,7 @@ impl IdeController {
                 }
             }
         }
+        background::rest();
     }
 
     pub(super) fn dvd_ejected(&self) -> bool {
@@ -427,7 +458,7 @@ impl IdeController {
                         PRIMARY_DATA + (exit.io_port - atapi::DATA)
                     };
                     let result = slave.io_action(&translated);
-                    if !broadcast || slave.dma_write.is_some() {
+                    if !broadcast || slave.dma_write.is_some() || slave.background.busy() {
                         return result;
                     }
                 }
@@ -470,7 +501,7 @@ impl IdeController {
         }
 
         // A pending DMA command owns the task file until completion or SRST.
-        if self.dma_write.is_some() && exit.io_port != PRIMARY_ALT_STATUS_CONTROL {
+        if (self.dma_write.is_some() || self.background.busy()) && exit.io_port != PRIMARY_ALT_STATUS_CONTROL {
             return Some(IdeIoAction { read_value: None });
         }
         if exit.io_port == PRIMARY_DATA {
@@ -501,11 +532,14 @@ impl IdeController {
                 self.data.clear();
                 self.data_offset = 0;
                 self.execute_command(value);
-                self.irq =
-                    self.has_disk() && self.write_target.is_none() && self.dma_write.is_none();
+                self.irq = self.has_disk()
+                    && self.write_target.is_none()
+                    && self.dma_write.is_none()
+                    && !self.background.busy();
             }
             PRIMARY_ALT_STATUS_CONTROL => {
                 if value & 4 != 0 || self.control & 4 != 0 {
+                    self.settle();
                     self.dma_write = None;
                     self.dma_modes = [0; 2];
                     self.bm[0] = Default::default();
@@ -653,6 +687,28 @@ impl IdeController {
             self.slave_storage.flush()
         } else {
             self.storage.flush()
+        }
+    }
+
+    fn storage_mut(&mut self) -> &mut IdeStorage {
+        if self.selected_slave() {
+            &mut self.slave_storage
+        } else {
+            &mut self.storage
+        }
+    }
+
+    /// Give the selected drive to the background.
+    fn submit(&mut self, work: Work, data: Vec<u8>, flush: bool) {
+        let storage = self.storage_mut().lend();
+        self.background.submit(Job { storage, work, data, flush, ok: false });
+    }
+
+    /// Wait for the background and forget its result.
+    fn settle(&mut self) {
+        if let Some(job) = self.background.settle() {
+            *self.storage_mut() = job.storage;
+            self.dma_ranges.clear();
         }
     }
 
@@ -867,25 +923,7 @@ impl IdeController {
             &mut self.storage
         };
         let data = self.data.as_slice();
-        let ok = match storage {
-            IdeStorage::Memory(bytes) => {
-                bytes[offset..offset + data.len()].copy_from_slice(data);
-                true
-            }
-            IdeStorage::File {
-                fd,
-                writable: true,
-                sparse,
-                ..
-            } => {
-                if let Some(map) = sparse {
-                    map.write(&mut ImageFile(*fd), offset, data)
-                } else {
-                    write_disk_file(*fd, offset, data)
-                }
-            }
-            _ => false,
-        };
+        let ok = write_storage(storage, offset, data);
         // Do not advance the task file or acknowledge the next block until the
         // backing accepted this one. SRST may discard only an unfinished block.
         self.irq = true;
@@ -930,6 +968,11 @@ impl IdeController {
                     return self.set_error(ERROR_ABRT);
                 }
                 self.multiple[device] = count;
+            }
+            0xe7 if self.selected_storage().slow() => {
+                self.submit(Work::Flush, Vec::new(), true);
+                self.status = STATUS_BSY;
+                return;
             }
             0xe7 => {
                 if !self.flush_selected() {
@@ -1003,7 +1046,26 @@ fn read_storage(storage: &mut IdeStorage, offset: usize, end: usize, data: &mut 
             data.copy_from_slice(&buf[offset % 512..offset % 512 + data.len()]);
             true
         }
-        IdeStorage::None => false,
+        IdeStorage::None | IdeStorage::Lent { .. } => false,
+    }
+}
+
+fn write_storage(storage: &mut IdeStorage, offset: usize, data: &[u8]) -> bool {
+    match storage {
+        IdeStorage::Memory(bytes) => {
+            bytes[offset..offset + data.len()].copy_from_slice(data);
+            true
+        }
+        IdeStorage::File {
+            fd,
+            writable: true,
+            sparse,
+            ..
+        } => match sparse {
+            Some(map) => map.write(&mut ImageFile(*fd), offset, data),
+            None => write_disk_file(*fd, offset, data),
+        },
+        _ => false,
     }
 }
 
@@ -1084,7 +1146,7 @@ mod tests {
     use super::{
         IdeController, IdeStorage, PRIMARY_ALT_STATUS_CONTROL, PRIMARY_DATA, PRIMARY_DRIVE_HEAD,
         PRIMARY_ERROR_FEATURES, PRIMARY_LBA_LOW, PRIMARY_SECTOR_COUNT, PRIMARY_STATUS_COMMAND,
-        SECTOR_SIZE, STATUS_DRDY, STATUS_DRQ, STATUS_ERR,
+        SECTOR_SIZE, STATUS_DRDY, STATUS_DRQ, STATUS_ERR, PRIMARY_LBA_HIGH, PRIMARY_LBA_MID, STATUS_BSY,
     };
     use crate::vm::{exit_reason, VmExitInfo};
 
@@ -1135,6 +1197,121 @@ mod tests {
             Some(SECTOR_SIZE)
         );
         u16::from_le_bytes([data[word * 2], data[word * 2 + 1]])
+    }
+
+    #[cfg(target_os = "linux")]
+    fn image(name: &str, bytes: &[u8]) -> String {
+        let path = std::env::temp_dir().join(format!("avm-{name}-{}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().into()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dma_and_flush_run_in_the_background() {
+        let path = image("background", &[7; 4096]);
+        let mut d = IdeController::open_drives(&path, "", "", "").unwrap();
+        let mut ram = alloc::vec![0; 8192];
+        // One descriptor: 512 bytes at 0x1000.
+        ram[..8].copy_from_slice(&[0, 0x10, 0, 0, 0, 2, 0, 0x80]);
+        let bm = |d: &mut IdeController, value: u64| {
+            d.bus_master_io(0, &VmExitInfo { access_size: 1, io_data: value, ..Default::default() });
+        };
+        let start = |d: &mut IdeController, command: u8, direction: u64| {
+            bm(d, 0);
+            out(d, PRIMARY_DRIVE_HEAD, 0xe0);
+            out(d, PRIMARY_LBA_LOW, 2);
+            out(d, PRIMARY_LBA_MID, 0);
+            out(d, PRIMARY_LBA_HIGH, 0);
+            out(d, PRIMARY_SECTOR_COUNT, 1);
+            out(d, PRIMARY_STATUS_COMMAND, command);
+            bm(d, direction);
+        };
+        start(&mut d, 0xc8, 9);
+        d.run_dma(&mut ram);
+        // On its way: no interrupt, no data, and the registers are locked.
+        assert_eq!((d.pending_irq(), ram[0x1000], d.sector_count()), (None, 0, 8));
+        out(&mut d, PRIMARY_LBA_LOW, 5);
+        d.run_dma(&mut ram);
+        assert_eq!((d.pending_irq(), &ram[0x1000..0x1201]), (Some(14), &[&[7; 512][..], &[0]].concat()[..]));
+        assert_eq!((d.selected_lba(), status(&mut d)), (3, STATUS_DRDY));
+
+        ram[0x1000..0x1200].fill(9);
+        start(&mut d, 0xca, 1);
+        d.run_dma(&mut ram);
+        ram[0x1000] = 1;
+        d.run_dma(&mut ram);
+        assert_eq!(status(&mut d), STATUS_DRDY);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        assert_eq!((status(&mut d), d.pending_irq()), (STATUS_BSY, None));
+        d.run_dma(&mut []);
+        assert_eq!((d.pending_irq(), status(&mut d)), (Some(14), STATUS_DRDY));
+
+        // A reset while the drive works, and memory that is gone.
+        start(&mut d, 0xc8, 9);
+        d.run_dma(&mut ram);
+        out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 4);
+        out(&mut d, PRIMARY_ALT_STATUS_CONTROL, 0);
+        assert!(!d.dma_ready() && matches!(d.storage, IdeStorage::File { .. }));
+        start(&mut d, 0xc8, 9);
+        d.run_dma(&mut ram);
+        d.run_dma(&mut []);
+        assert_eq!(status(&mut d), STATUS_DRDY | STATUS_ERR);
+        // Closing brings the file back first.
+        start(&mut d, 0xc8, 9);
+        d.run_dma(&mut ram);
+        d.close();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes[1024..1536].iter().all(|b| *b == 9) && bytes[1536] == 7);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dvd_is_busy_while_it_reads() {
+        let mut bytes = alloc::vec![0; 40 * 2048];
+        bytes[34 * 2048..].fill(5);
+        let path = image("dvd", &bytes);
+        let base = super::atapi::DATA;
+        let mut d = IdeController::open_drives("", "", "", &path).unwrap();
+        let read = |d: &mut IdeController, lba: u8, blocks: u8| {
+            out(d, base + 4, 0);
+            out(d, base + 5, 8);
+            out(d, base + 7, 0xa0);
+            for b in [0x28, 0, 0, 0, 0, lba, 0, 0, blocks, 0, 0, 0] {
+                out(d, base, b);
+            }
+        };
+        let step = |d: &mut IdeController| {
+            let state = read_register(d, super::atapi::CONTROL);
+            d.run_dma(&mut []);
+            state
+        };
+        // Two phases, of which only the first has to wait for the file.
+        read(&mut d, 33, 2);
+        assert_eq!((d.pending_irq(), step(&mut d)), (None, STATUS_BSY));
+        for value in [0, 5] {
+            assert_eq!((d.pending_irq(), step(&mut d)), (Some(15), STATUS_DRDY | STATUS_DRQ));
+            let mut data = [1; 2048];
+            d.cd.read_data(&mut data);
+            assert_eq!(data, [value; 2048]);
+        }
+        assert_eq!(step(&mut d), STATUS_DRDY);
+        // A reset brings the medium back, the next command works.
+        read(&mut d, 0, 1);
+        out(&mut d, base + 7, 8);
+        assert!(!d.dma_ready());
+        // The file became shorter: one more attempt, then an error.
+        std::fs::File::options().write(true).open(&path).unwrap().set_len(2048).unwrap();
+        read(&mut d, 0, 1);
+        assert_eq!([step(&mut d), step(&mut d)], [STATUS_BSY; 2]);
+        assert_eq!(step(&mut d), STATUS_DRDY | STATUS_DRQ);
+        d.cd.read_data(&mut [0; 2048]);
+        read(&mut d, 20, 1);
+        assert_eq!([step(&mut d), step(&mut d)], [STATUS_BSY; 2]);
+        assert_ne!(step(&mut d) & STATUS_ERR, 0);
+        d.close();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -1271,6 +1448,7 @@ mod tests {
         d.write_data_bytes(&[0xa6; SECTOR_SIZE]);
         assert_eq!(status(&mut d), STATUS_DRDY);
         out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        d.run_dma(&mut []);
         assert_eq!(status(&mut d), STATUS_DRDY);
         d.close();
 
@@ -1482,6 +1660,7 @@ mod tests {
         out(&mut d, PRIMARY_STATUS_COMMAND, 0x20);
         assert_eq!((status(&mut d), d.error), (STATUS_DRDY | STATUS_ERR, 0x40));
         out(&mut d, PRIMARY_STATUS_COMMAND, 0xe7);
+        d.run_dma(&mut []);
         assert_eq!(status(&mut d), STATUS_DRDY | STATUS_ERR);
         out(&mut d, PRIMARY_ERROR_FEATURES, 0x82);
         out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);

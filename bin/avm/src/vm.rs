@@ -853,21 +853,7 @@ fn handle_ide_io_exit(
         } else {
             return Ok(false);
         };
-    if instance.ide.dma_ready() {
-        // All virtual CPUs run serially and are stopped during exit handling.
-        // Never map MMIO, display storage or any bytes beyond guest RAM.
-        let ram = if matches!(bus, Some((_, true))) && instance.guest_memory_addr != 0 {
-            unsafe {
-                core::slice::from_raw_parts_mut(
-                    instance.guest_memory_addr as *mut u8,
-                    instance.guest_memory_size,
-                )
-            }
-        } else {
-            &mut []
-        };
-        instance.ide.run_dma(ram);
-    }
+    run_ide(instance);
 
     if let Some(value) = action.read_value {
         write_io_read_value(vcpu, exit.access_size, value)?;
@@ -1247,6 +1233,28 @@ fn run_training(instance: &mut VmInstance, now: u32) {
     }
 }
 
+/// Start transfers and take over what the background has finished.
+#[cfg(not(target_os = "linux"))]
+fn run_ide(instance: &mut VmInstance) {
+    if !instance.ide.dma_ready() {
+        return;
+    }
+    // All virtual CPUs run serially and are stopped at this point.
+    // Never map MMIO, display storage or any bytes beyond guest RAM.
+    let allowed = matches!(instance.pci.ide_bus_master(), Some((_, true)));
+    let ram = if allowed && instance.guest_memory_addr != 0 {
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                instance.guest_memory_addr as *mut u8,
+                instance.guest_memory_size,
+            )
+        }
+    } else {
+        &mut []
+    };
+    instance.ide.run_dma(ram);
+}
+
 #[cfg(not(target_os = "linux"))]
 fn inject_pending_device_irqs(
     instance: &mut VmInstance,
@@ -1285,6 +1293,7 @@ fn inject_pending_device_irqs(
             }
         }
     }
+    run_ide(instance);
     let [ata, cd] = instance.ide.pending_irqs();
     let serial = instance.serial.pending_irq().then_some(SERIAL_IRQ);
     let mut pic = None;

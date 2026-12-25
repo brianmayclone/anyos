@@ -1,7 +1,8 @@
 //! Secondary IDE channel. The master is a read-only ATAPI CD/DVD-ROM.
 //! PACKET requests are 12 bytes. A READ may span many bounded PIO phases.
 use super::{
-    read_storage, write_ide_ascii, write_ide_word, IdeStorage, STATUS_DRDY, STATUS_DRQ, STATUS_ERR,
+    read_storage, write_ide_ascii, write_ide_word, Background, IdeStorage, Job, Work, STATUS_BSY,
+    STATUS_DRDY, STATUS_DRQ, STATUS_ERR,
 };
 use alloc::vec::Vec;
 
@@ -20,6 +21,9 @@ pub(super) struct Atapi {
     phase: Vec<u8>,
     cached: Vec<u8>,
     cache_start: usize,
+    reader: Background,
+    /// The last read failed. Try again without the blocks ahead.
+    exact: bool,
     index: usize,
     offset: usize,
     remaining: usize,
@@ -44,6 +48,8 @@ impl Atapi {
             phase: Vec::new(),
             cached: Vec::new(),
             cache_start: 0,
+            reader: Background::DVD,
+            exact: false,
             index: 0,
             offset: 0,
             remaining: 0,
@@ -59,6 +65,7 @@ impl Atapi {
         cd
     }
     fn reset(&mut self) {
+        self.settle();
         self.identify = false;
         self.locked = false;
         self.cached.clear();
@@ -69,6 +76,36 @@ impl Atapi {
         self.index = 0;
         self.registers = [0, 1, 1, 1, 0x14, 0xeb, 0xa0, STATUS_DRDY];
     }
+
+    pub(super) fn busy(&self) -> bool {
+        self.reader.busy()
+    }
+
+    /// Wait for the background and forget its result.
+    pub(super) fn settle(&mut self) {
+        if let Some(job) = self.reader.settle() {
+            self.media = job.storage;
+            self.exact = false;
+        }
+    }
+
+    /// Continue the command once its data is there.
+    pub(super) fn poll(&mut self) {
+        let Some(job) = self.reader.take() else { return };
+        self.media = job.storage;
+        if let (Work::Read(at), true) = (job.work, job.ok) {
+            self.cached = job.data;
+            self.cache_start = at;
+        } else if self.exact {
+            self.exact = false;
+            self.fail(3, 0x11);
+            return;
+        } else {
+            self.exact = true;
+        }
+        self.next_phase();
+    }
+
     fn blocks(&self) -> usize {
         self.media.sectors() as usize / 4
     }
@@ -95,6 +132,7 @@ impl Atapi {
         self.event = if data.is_empty() { 3 } else { 2 };
         if let IdeStorage::File { fd, .. } = self.media {
             anyos_std::fs::close(fd);
+            super::background::rest();
         }
         self.media = IdeStorage::Memory(data);
         self.cached.clear();
@@ -173,6 +211,10 @@ impl Atapi {
             return;
         }
         if !self.selected() {
+            return;
+        }
+        // Only a reset interrupts a drive that is reading.
+        if self.reader.busy() && (port != DATA + 7 || byte != 8) {
             return;
         }
         if port == DATA {
@@ -256,26 +298,33 @@ impl Atapi {
     // Both ISO files and read-only block media benefit from coalescing
     // sequential firmware reads. Never fail a sector solely because a
     // speculatively fetched neighbour could not be read.
-    fn fill_phase(&mut self, count: usize) -> bool {
+    // None while the background reads.
+    fn fill_phase(&mut self, count: usize) -> Option<bool> {
         let start = self.offset;
         let end = start + count;
         self.phase.resize(count, 0);
         if start < self.cache_start || end > self.cache_start + self.cached.len() {
             let aligned = start / BLOCK * BLOCK;
             let limit = self.blocks() * BLOCK;
-            let ahead = (aligned + READ_AHEAD)
-                .max(end.next_multiple_of(BLOCK))
-                .min(limit);
+            let last = end.next_multiple_of(BLOCK);
+            let ahead = if self.exact { last } else { last.max(aligned + READ_AHEAD) }.min(limit);
+            if self.media.slow() {
+                let (storage, mut data) = (self.media.lend(), core::mem::take(&mut self.cached));
+                data.resize(ahead - aligned, 0);
+                self.reader.submit(Job { storage, work: Work::Read(aligned), data, flush: false, ok: false });
+                return None;
+            }
             self.cached.resize(ahead - aligned, 0);
             if !read_storage(&mut self.media, aligned, ahead, &mut self.cached) {
                 self.cached.clear();
-                return read_storage(&mut self.media, start, end, &mut self.phase);
+                return Some(read_storage(&mut self.media, start, end, &mut self.phase));
             }
             self.cache_start = aligned;
         }
         self.phase
             .copy_from_slice(&self.cached[start - self.cache_start..end - self.cache_start]);
-        true
+        self.exact = false;
+        Some(true)
     }
 
     fn next_phase(&mut self) {
@@ -284,9 +333,13 @@ impl Atapi {
             return;
         }
         let count = self.remaining.min(self.limit);
-        if !self.fill_phase(count) {
-            self.fail(3, 0x11);
-            return;
+        match self.fill_phase(count) {
+            Some(true) => {}
+            Some(false) => return self.fail(3, 0x11),
+            None => {
+                self.registers[7] = STATUS_BSY;
+                return;
+            }
         }
         self.offset += count;
         self.remaining -= count;

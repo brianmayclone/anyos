@@ -1,0 +1,216 @@
+//! Slow work on disk images, outside the thread that runs the processors.
+//! A job takes the storage along and brings it back. So nobody else can use
+//! the file in the meantime, and the guest sees a busy drive.
+use super::{read_storage, write_storage, IdeStorage};
+use alloc::vec::Vec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    Read(usize),
+    Write(usize),
+    Flush,
+}
+
+pub(super) struct Job {
+    pub storage: IdeStorage,
+    pub work: Work,
+    pub data: Vec<u8>,
+    /// Written data has to be safe before the guest hears of it.
+    pub flush: bool,
+    pub ok: bool,
+}
+
+impl Job {
+    fn run(&mut self) {
+        let done = match self.work {
+            Work::Read(at) => read_storage(&mut self.storage, at, at + self.data.len(), &mut self.data),
+            Work::Write(at) => write_storage(&mut self.storage, at, &self.data),
+            Work::Flush => true,
+        };
+        self.ok = done && (!self.flush || self.storage.flush());
+    }
+}
+
+/// One drive or channel. It has at most one job at a time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Background {
+    slot: usize,
+    busy: bool,
+}
+
+impl Background {
+    pub(super) const PRIMARY: Self = Self { slot: 0, busy: false };
+    pub(super) const DVD: Self = Self { slot: 1, busy: false };
+    pub(super) const SECONDARY: Self = Self { slot: 2, busy: false };
+
+    pub(super) fn busy(&self) -> bool {
+        self.busy
+    }
+
+    pub(super) fn submit(&mut self, job: Job) {
+        debug_assert!(!self.busy);
+        self.busy = true;
+        worker::submit(self.slot, job);
+    }
+
+    /// The finished job.
+    pub(super) fn take(&mut self) -> Option<Job> {
+        let job = self.busy.then(|| worker::take(self.slot)).flatten()?;
+        self.busy = false;
+        Some(job)
+    }
+
+    /// Wait for the job, for example before the file is closed.
+    pub(super) fn settle(&mut self) -> Option<Job> {
+        while self.busy {
+            if let Some(job) = self.take() {
+                return Some(job);
+            }
+            anyos_std::process::sleep(1);
+        }
+        None
+    }
+}
+
+/// End the threads that have nothing to do. A thread owns a copy of every
+/// file that was open when it started, so a closed disk stays locked and a
+/// file opened later is unknown to it. The next job starts a new one.
+pub(super) fn rest() {
+    worker::rest();
+}
+
+#[cfg(not(target_os = "linux"))]
+mod worker {
+    use super::Job;
+    use anyos_std::{ipc, process};
+    use core::{
+        cell::UnsafeCell,
+        sync::atomic::{AtomicU32, Ordering},
+    };
+
+    const IDLE: u32 = 0;
+    const READY: u32 = 1;
+    const DONE: u32 = 2;
+    const STOP: u32 = 3;
+
+    struct Slot {
+        state: AtomicU32,
+        /// Wakes the thread. 0 as long as there is none.
+        channel: AtomicU32,
+        job: UnsafeCell<Option<Job>>,
+        /// Only the thread of the processors uses the handle.
+        thread: UnsafeCell<Option<process::Thread>>,
+    }
+    // READY hands the job to the thread of the slot, DONE hands it back.
+    unsafe impl Sync for Slot {}
+
+    static SLOTS: [Slot; 3] = [const {
+        Slot {
+            state: AtomicU32::new(IDLE),
+            channel: AtomicU32::new(0),
+            job: UnsafeCell::new(None),
+            thread: UnsafeCell::new(None),
+        }
+    }; 3];
+    const THREADS: [fn(); 3] = [|| serve(&SLOTS[0]), || serve(&SLOTS[1]), || serve(&SLOTS[2])];
+
+    fn start(index: usize) -> bool {
+        let slot = &SLOTS[index];
+        if slot.channel.load(Ordering::Acquire) != 0 {
+            return true;
+        }
+        let channel = ipc::evt_chan_create(&alloc::format!("avm-disk-{}-{index}", process::getpid()));
+        if channel == 0 || channel == u32::MAX {
+            return false;
+        }
+        slot.channel.store(channel, Ordering::Release);
+        match process::Thread::spawn(THREADS[index], "avm-disk") {
+            Ok(thread) => {
+                unsafe { *slot.thread.get() = Some(thread) };
+                true
+            }
+            Err(_) => {
+                slot.channel.store(0, Ordering::Release);
+                ipc::evt_chan_destroy(channel);
+                false
+            }
+        }
+    }
+
+    pub(super) fn submit(index: usize, mut job: Job) {
+        let slot = &SLOTS[index];
+        let started = start(index);
+        if !started {
+            job.run();
+        }
+        unsafe { *slot.job.get() = Some(job) };
+        slot.state.store(if started { READY } else { DONE }, Ordering::Release);
+        if started {
+            ipc::evt_chan_emit(slot.channel.load(Ordering::Acquire), &[1, 0, 0, 0, 0]);
+        }
+    }
+
+    pub(super) fn take(index: usize) -> Option<Job> {
+        let slot = &SLOTS[index];
+        if slot.state.load(Ordering::Acquire) != DONE {
+            return None;
+        }
+        let job = unsafe { (*slot.job.get()).take() };
+        slot.state.store(IDLE, Ordering::Release);
+        job
+    }
+
+    pub(super) fn rest() {
+        for slot in &SLOTS {
+            let channel = slot.channel.load(Ordering::Acquire);
+            if channel == 0 || slot.state.load(Ordering::Acquire) != IDLE {
+                continue;
+            }
+            slot.state.store(STOP, Ordering::Release);
+            ipc::evt_chan_emit(channel, &[1, 0, 0, 0, 0]);
+            if let Some(thread) = unsafe { (*slot.thread.get()).take() } {
+                thread.join();
+            }
+            ipc::evt_chan_destroy(channel);
+            slot.channel.store(0, Ordering::Release);
+            slot.state.store(IDLE, Ordering::Release);
+        }
+    }
+
+    fn serve(slot: &Slot) {
+        let channel = slot.channel.load(Ordering::Acquire);
+        let events = ipc::evt_chan_subscribe(channel, 0);
+        while slot.state.load(Ordering::Acquire) != STOP {
+            if slot.state.load(Ordering::Acquire) == READY {
+                if let Some(job) = unsafe { (*slot.job.get()).as_mut() } {
+                    job.run();
+                }
+                slot.state.store(DONE, Ordering::Release);
+            }
+            // An event sent before the subscription is missed, hence the limit.
+            ipc::evt_chan_wait(channel, events, 100);
+            while ipc::evt_chan_poll(channel, events, &mut [0; 5]) {}
+        }
+        ipc::evt_chan_unsubscribe(channel, events);
+    }
+}
+
+/// Host tests carry out the job when they ask for it.
+#[cfg(target_os = "linux")]
+mod worker {
+    use super::Job;
+    use std::cell::RefCell;
+    std::thread_local!(static JOBS: RefCell<[Option<Job>; 3]> = const { RefCell::new([None, None, None]) });
+
+    pub(super) fn rest() {}
+
+    pub(super) fn submit(index: usize, job: Job) {
+        JOBS.with(|jobs| jobs.borrow_mut()[index] = Some(job));
+    }
+
+    pub(super) fn take(index: usize) -> Option<Job> {
+        let mut job = JOBS.with(|jobs| jobs.borrow_mut()[index].take())?;
+        job.run();
+        Some(job)
+    }
+}
