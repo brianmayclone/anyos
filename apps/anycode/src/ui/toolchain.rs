@@ -85,6 +85,7 @@ fn fill(list: &ui::ScrollView) {
         ("Node.js", "node"),
         ("npm", "npm"),
         (".NET", "dotnet"),
+        ("Python", "python3"),
     ] {
         let available = match binary {
             "rustc" | "cargo" => subsystem::rust(),

@@ -148,8 +148,8 @@ pub fn look() {
         return show();
     }
     let Some(project) = s.current_project.as_ref() else { return show() };
-    if debugger::runs_node(project) {
-        // The host has the tests of Node.js too.
+    if debugger::runs_node(project) || debugger::runs_python(project) {
+        // The host has the tests of Node.js and Python too.
         extensions::prepare_debugger();
     }
     let mut groups = Vec::new();
@@ -226,6 +226,15 @@ pub fn run(chosen: Vec<Place>, how: How) {
     }
     if how == How::Coverage && !can_cover() {
         return;
+    }
+    if debugger::runs_python(project) {
+        if !workloads::ALL[workloads::PYTHON].installed() {
+            return workloads_dialog::offer(workloads::PYTHON);
+        }
+        let again = chosen.clone();
+        if commands::packages_first(move || run(again.clone(), how)) {
+            return;
+        }
     }
     let everything = chosen.len() == s.testing.tests.places().count();
     if how == How::Coverage && cargo(project) && !workloads::ALL[workloads::COVERAGE].installed() {

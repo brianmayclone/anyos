@@ -128,6 +128,23 @@ fn rust_options(root: &str, allowed: bool) -> Value {
     ])
 }
 
+/// Only real mistakes are problems, no matters of style. Looking into the
+/// packages of a project starts its own Python, which needs a permission.
+fn python_settings(root: &str, directory: &str, allowed: bool) -> Value {
+    let enabled = |yes: bool| lsp::object(&[("enabled", Value::Bool(yes))]);
+    let mut plugins = Value::new_object();
+    for name in ["pycodestyle", "pydocstyle", "pylint", "flake8", "mccabe", "yapf", "rope_autoimport", "rope_completion"] {
+        plugins.set(name, enabled(false));
+    }
+    for name in ["pyflakes", "autopep8"] {
+        plugins.set(name, enabled(true));
+    }
+    if allowed && super::python::has_environment(root) {
+        plugins.set("jedi", lsp::object(&[("environment", format!("{directory}/.venv").as_str().into())]));
+    }
+    lsp::object(&[("pylsp", lsp::object(&[("plugins", plugins)]))])
+}
+
 /// Without a compilation database clangd only knows open files. Renaming
 /// would then miss the others. The sources are listed for it. This runs
 /// nothing from the project.
@@ -241,6 +258,7 @@ impl Server {
         let client = match kind {
             Kind::Extensions => client.open(),
             Kind::CSharp => client.asking_for_problems(),
+            Kind::Python => client.with_settings(python_settings(root, directory, allowed)),
             _ => client,
         };
         Some(Self { kind, client, tool })
@@ -356,7 +374,7 @@ impl Servers {
             host.client.tell("anycode/trusted", lsp::object(&[]));
             host.flush();
         }
-        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp));
+        let running = self.running.iter().position(|s| matches!(s.kind, Kind::RustAnalyzer | Kind::CSharp | Kind::Python));
         if let Some(i) = running {
             self.running.remove(i).close();
         }

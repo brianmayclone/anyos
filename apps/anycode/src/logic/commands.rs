@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
-    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, intellisense, kernel_project, program_project, window_project, windows_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, intellisense, kernel_project, program_project, python, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -184,6 +184,22 @@ pub fn create_dotnet_project_named(project_name: String, project_root: String) -
     }
     if open_new_project(root, dotnet::MAIN) {
         first_build(&[super::workloads::DOTNET]);
+    }
+    true
+}
+
+/// A Python program or web service for the Linux environment.
+pub fn create_python_project_named(web: bool, project_name: String, project_root: String) -> bool {
+    let (name, root) = (project_name.trim(), project_root.trim());
+    let (files, folders, main): (_, &[&str], _) = match web {
+        true => (python::web_files(name), &["templates"], "app.py"),
+        false => (python::program_files(), &[], "main.py"),
+    };
+    if !new_linux_project(name, root) || !write_project(root, folders, &files) {
+        return false;
+    }
+    if open_new_project(root, main) && (app().task_mgr.hint.is_some() || python::needs_packages(root)) {
+        first_build(&[super::workloads::PYTHON]);
     }
     true
 }
@@ -540,6 +556,10 @@ pub fn build() {
         execute_task_direct(&task_clone);
         return;
     }
+    if s.current_project.as_ref().is_some_and(super::debugger::runs_python) {
+        s.status.set_analysis_status(anyos_std::i18n::t("This project needs no packages"));
+        return;
+    }
     if !can_use_legacy_build_fallback(s) {
         s.status
             .set_analysis_status("This project has nothing to build");
@@ -593,6 +613,39 @@ fn with_arguments(mut task: tasks::Task) -> tasks::Task {
     task
 }
 
+/// Asks before the packages of a Python project are downloaded, then goes on.
+/// False if there is nothing to wait for.
+pub fn packages_first(go_on: impl Fn() + 'static) -> bool {
+    let t = anyos_std::i18n::t;
+    let project = app().current_project.as_ref().filter(|p| super::debugger::runs_python(p));
+    if !project.is_some_and(|p| python::needs_packages(&p.root)) {
+        return false;
+    }
+    let go_on = alloc::rc::Rc::new(go_on);
+    crate::ui::confirm_dialog::ask(
+        t("Install Packages"),
+        t("Install the packages of this project first?"),
+        t("They are downloaded from the Python Package Index and stay in the folder of the project."),
+        t("Install"),
+        move || {
+            // A new list of packages may have come since the project was opened.
+            refresh_project_metadata();
+            build();
+            let go_on = go_on.clone();
+            let runs = app().build_process.is_some();
+            app().after_packages = runs.then(|| -> alloc::boxed::Box<dyn Fn()> { alloc::boxed::Box::new(move || go_on()) });
+        },
+    );
+    true
+}
+
+/// The environment of the project has changed.
+fn packages_installed(root: &str) {
+    python::packages_installed(root);
+    refresh_project_metadata();
+    super::assist::restart();
+}
+
 pub fn run() {
     let s = app();
     if s.current_project.is_none() {
@@ -602,6 +655,9 @@ pub fn run() {
         return;
     }
     if offer_missing_tools() {
+        return;
+    }
+    if packages_first(run) {
         return;
     }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {
@@ -619,6 +675,10 @@ pub fn run() {
     }
     let script = s.current_project.as_ref().and_then(|p| {
         let script = super::debugger::open_script(p).filter(|f| !f.contains(' '))?;
+        if super::debugger::runs_python(p) {
+            let words = format!("{} -u {script}", python::interpreter(&p.root));
+            return subsystem::linux_task(p, super::tasks::TaskCategory::Run, "env", &words);
+        }
         subsystem::linux_task(p, super::tasks::TaskCategory::Run, "node", &script)
     });
     if let Some(task) = script {
@@ -2706,6 +2766,15 @@ pub fn build_finished(mut good: bool) {
         }
         good = false;
     }
+    let go_on = app().after_packages.take();
+    if app().installs_packages && good {
+        if let Some(root) = app().current_project.as_ref().map(|p| p.root.clone()) {
+            packages_installed(&root);
+        }
+        if let Some(go_on) = go_on {
+            go_on();
+        }
+    }
     if let Some(task) = app().run_after_build.take().filter(|_| good) {
         execute(&task, true);
     }
@@ -2751,6 +2820,7 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
     s.run_after_build = None;
     s.next_step = None;
+    s.installs_packages = task.name == "Install Packages" && s.current_project.as_ref().is_some_and(super::debugger::runs_python);
     if s.build_process.is_some() || !save_project_files() {
         return;
     }
@@ -2874,7 +2944,7 @@ pub fn update_action_state() {
     let has_run = has_project
         && (s.task_mgr.selected_run().is_some()
             || !s.extensions.debuggers.is_empty()
-            || s.current_project.as_ref().is_some_and(super::debugger::runs_node)
+            || s.current_project.as_ref().is_some_and(|p| super::debugger::runs_node(p) || super::debugger::runs_python(p))
             || (s.task_mgr.tasks.is_empty() && can_use_legacy_build_fallback(s)));
     let has_tests = has_project
         && (super::testing::possible() || s.task_mgr
@@ -2895,8 +2965,8 @@ pub fn update_action_state() {
     // A Makefile or a script decides by itself, except for those of our templates.
     let profiles = !windows
         && project.is_some_and(|p| {
-            use super::project::ProjectType::{Make, NodeJS};
-            p.dotnet.is_some() || p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS)
+            use super::project::ProjectType::{Make, NodeJS, Python};
+            p.dotnet.is_some() || p.kernel || p.app.is_some() || p.driver.is_some() || !matches!(p.project_type, Make | NodeJS | Python)
         });
     s.status.show_target(
         has_project && buildable && !debugging,

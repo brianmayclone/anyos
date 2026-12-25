@@ -10,6 +10,7 @@ const t = require('./types.js');
 const { parse } = require('./settings.js');
 const { NodeDebugger } = require('./node-debug.js');
 const { written } = require('./csharp-names.js');
+const { SYSTEM, interpreter } = require('./python.js');
 
 // Comes with anyOS Studio. An extension for the same programs goes first.
 const NODE = {
@@ -29,7 +30,19 @@ const DOTNET = {
   exceptions: ['user-unhandled'],
   stopAtStart: 'stopAtEntry',
 };
-const BUILTIN = new Map([[NODE.type, NODE], ['node', NODE], ['pwa-node', NODE], [DOTNET.type, DOTNET], ['coreclr', DOTNET]]);
+// Also free. It starts the program with the Python of the project.
+const PYTHON = {
+  type: 'anycode-python',
+  label: 'Python',
+  languages: ['python'],
+  program: SYSTEM,
+  args: ['-m', 'debugpy.adapter'],
+  // Names between underscores and those of functions hide what matters.
+  usual: { console: 'internalConsole', justMyCode: true, subProcess: false, variablePresentation: { special: 'hide', function: 'hide', class: 'hide', protected: 'inline' } },
+  configurationAttributes: { launch: { properties: { program: {} } } },
+};
+const BUILTIN = new Map([[NODE.type, NODE], ['node', NODE], ['pwa-node', NODE], [DOTNET.type, DOTNET], ['coreclr', DOTNET],
+  [PYTHON.type, PYTHON], ['python', PYTHON], ['debugpy', PYTHON]]);
 
 const MAX_FRAMES = 100;
 const MAX_CHILDREN = 200;
@@ -169,7 +182,7 @@ class Session {
   builtin() {
     const { about } = this;
     if (about === NODE) return new t.DebugAdapterInlineImplementation(new NodeDebugger(this.host.root));
-    return about === DOTNET && new t.DebugAdapterExecutable(about.program, about.args);
+    return (about === DOTNET || about === PYTHON) && new t.DebugAdapterExecutable(about.program, about.args);
   }
 
   get about() {
@@ -269,7 +282,8 @@ class Session {
       supportsStartDebuggingRequest: true,
       supportsANSIStyling: false,
     });
-    const configuration = { ...this.configuration, ...(this.debug.plain ? { noDebug: true } : {}) };
+    const own = this.about === PYTHON && this.host.root ? { python: [interpreter(this.host.root)], cwd: this.host.root } : {};
+    const configuration = { ...this.about.usual, ...own, ...this.configuration, ...(this.debug.plain ? { noDebug: true } : {}) };
     if (stopAtStart && request === 'launch') configuration[this.about.stopAtStart ?? 'stopOnEntry'] ??= true;
     // The answer may only come after the breakpoints are set.
     await this.request(request === 'attach' ? 'attach' : 'launch', configuration);
@@ -478,7 +492,7 @@ class Debug {
         if (language && d.languages?.includes(language) && !/deprecated/i.test(d.deprecated ?? '')) found.push(d);
       }
     }
-    if (NODE.languages.includes(language)) found.push(NODE);
+    found.push(...[NODE, PYTHON].filter((d) => d.languages.includes(language)));
     return found;
   }
 

@@ -2557,5 +2557,16 @@
   "1 file": "1 Datei",
   "{} files": "{} Dateie",
   "1 folder": "1 Ordner",
-  "{} folders": "{} Ordner"
+  "{} folders": "{} Ordner",
+  "Python, debugger, test tools and code assistance": "Python, Debugger, Teschtwärkzüüg und Programmierhilfe",
+  "Python is missing. Choose Build > Install Tools.": "Python fählt. Baue > Werkzüüg installiere wähle.",
+  "Python Program": "Programm in Python",
+  "Python Web Service": "Webdienscht in Python",
+  "Web Service": "Webdienscht",
+  "Start with a small Python program and a test for it.": "Fang mit eme chliine Python-Programm und eme Tescht defür aa.",
+  "Start with a small website in Python and a test for it.": "Fang mit ere chliine Website in Python und eme Tescht defür aa.",
+  "Install Packages": "Päckli installiere",
+  "Install the packages of this project first?": "Zerscht d’Päckli vo dem Projäkt installiere?",
+  "They are downloaded from the Python Package Index and stay in the folder of the project.": "Si wärde vom Python Package Index glade und bliibe im Projäktordner.",
+  "This project needs no packages": "Das Projäkt bruucht kei Päckli"
 }

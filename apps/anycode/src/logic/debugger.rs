@@ -35,6 +35,9 @@ pub fn available(project: &Project) -> bool {
     if runs_dotnet(project) {
         return workloads::ALL[workloads::DOTNET].installed();
     }
+    if runs_python(project) {
+        return workloads::ALL[workloads::PYTHON].installed();
+    }
     if runs_node(project) {
         return path::exists(&format!("{}{NODE}", workspace::LINUX));
     }
@@ -67,9 +70,14 @@ pub fn runs_dotnet(project: &Project) -> bool {
     project.dotnet.is_some() && workspace::relative(&project.root, workspace::LINUX).is_some()
 }
 
+/// Python programs in the Linux environment, also debugged through the host.
+pub fn runs_python(project: &Project) -> bool {
+    project.project_type == ProjectType::Python && workspace::relative(&project.root, workspace::LINUX).is_some()
+}
+
 /// Whether the host of the extensions debugs this project without any of them.
 pub fn hosted(project: &Project) -> bool {
-    runs_node(project) || runs_dotnet(project)
+    runs_node(project) || runs_dotnet(project) || runs_python(project)
 }
 
 /// Built C# programs, as `programs` lists others.
@@ -88,13 +96,18 @@ fn dotnet_programs(project: &Project) -> Vec<String> {
     found
 }
 
-/// The open file as the Linux environment names it, if Node.js can run it.
+/// The open file as the Linux environment names it, if Node.js or Python can
+/// run it.
 pub fn open_script(project: &Project) -> Option<String> {
-    if !runs_node(project) {
+    let endings: &[&str] = if runs_node(project) {
+        &["js", "mjs", "cjs"]
+    } else if runs_python(project) {
+        &["py"]
+    } else {
         return None;
-    }
+    };
     let file = &crate::app().file_mgr.active_file()?.path;
-    let script = matches!(path::extension(file), Some("js" | "mjs" | "cjs"));
+    let script = path::extension(file).is_some_and(|e| endings.contains(&e));
     let own = workspace::relative(file, &project.root).is_some();
     workspace::relative(file, workspace::LINUX).filter(|_| script && own).map(String::from)
 }
@@ -104,6 +117,9 @@ pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();
     if project.dotnet.is_some() {
         return dotnet_programs(project);
+    }
+    if runs_python(project) {
+        return super::python::programs(root);
     }
     if project.kernel {
         let program = kernel_project::program(root, project.active_configuration == BuildConfiguration::Release);

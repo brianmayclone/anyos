@@ -5,6 +5,7 @@ use super::{
     driver_project, kernel_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
+    python,
     tasks::{Task, TaskCategory},
     workloads::{self, ALL, APPS, C_TOOLS, DRIVERS, KERNEL, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
@@ -301,6 +302,28 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             Some("Check npm in LXE and package.json scripts.")
         }
         ProjectType::NodeJS => Some("Node.js is missing. Choose Build > Install Tools."),
+        ProjectType::Python if linux("python3") => {
+            for program in python::programs(root) {
+                let name = path::basename(&program);
+                let mut run = task(Run, name, "env", &format!("{} -u {name}", python::interpreter(root)));
+                if let Some(run) = &mut run {
+                    run.display_label = format!("LXE · python {name}");
+                    run.program = Some(program.clone());
+                }
+                tasks.extend(run);
+            }
+            if let Some((make, fill)) = python::install_commands(root) {
+                let mut install = task(Build, "Install Packages", "env", &fill);
+                if let Some(install) = &mut install {
+                    install.display_label = format!("LXE · {}", fill.replace(" --disable-pip-version-check --no-input", ""));
+                    install.before = task(Build, "Environment", "env", &make).filter(|_| !python::has_environment(root)).map(Box::new);
+                }
+                tasks.extend(install);
+            }
+            // The open file can be run, too.
+            return None;
+        }
+        ProjectType::Python => Some("Python is missing. Choose Build > Install Tools."),
         _ => {
             for (file_name, compiler) in [("main.cpp", "g++"), ("main.c", "gcc")] {
                 if file(&path::join(root, file_name)) && linux(compiler) {
@@ -440,6 +463,7 @@ pub fn workload_for(project: &Project) -> Option<usize> {
         ProjectType::Cargo => RUST_TOOLS,
         ProjectType::NodeJS if project.node_app.is_some() => return None,
         ProjectType::NodeJS => NODE_TOOLS,
+        ProjectType::Python => workloads::PYTHON,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,
         _ => return None,

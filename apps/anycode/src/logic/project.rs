@@ -833,6 +833,8 @@ pub fn detect_project_type(root: &str) -> ProjectType {
         ProjectType::Python
     } else if path::exists(&format!("{}/package.json", root)) {
         ProjectType::NodeJS
+    } else if ["main.py", "app.py"].iter().any(|name| path::exists(&path::join(root, name))) {
+        ProjectType::Python
     } else {
         ProjectType::Generic
     }
@@ -1281,7 +1283,7 @@ fn collect_cargo_project_roots(
 fn should_skip_project_dir(name: &str) -> bool {
     matches!(
         name,
-        "." | ".." | ".git" | "target" | "build" | "node_modules" | ".cache"
+        "." | ".." | ".git" | "target" | "build" | "node_modules" | ".cache" | ".venv" | "__pycache__"
     )
 }
 

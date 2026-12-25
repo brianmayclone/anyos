@@ -2562,5 +2562,16 @@
   "1 file": "1 fichier",
   "{} files": "{} fichiers",
   "1 folder": "1 dossier",
-  "{} folders": "{} dossiers"
+  "{} folders": "{} dossiers",
+  "Python, debugger, test tools and code assistance": "Python, débogueur, outils de test et aide à la saisie",
+  "Python is missing. Choose Build > Install Tools.": "Python est absent. Choisissez Compiler > Installer des outils.",
+  "Python Program": "Programme en Python",
+  "Python Web Service": "Service web en Python",
+  "Web Service": "Service web",
+  "Start with a small Python program and a test for it.": "Commencez par un petit programme Python et un test.",
+  "Start with a small website in Python and a test for it.": "Commencez par un petit site web en Python et un test.",
+  "Install Packages": "Installer les paquets",
+  "Install the packages of this project first?": "Installer d’abord les paquets de ce projet ?",
+  "They are downloaded from the Python Package Index and stay in the folder of the project.": "Ils sont téléchargés depuis le Python Package Index et restent dans le dossier du projet.",
+  "This project needs no packages": "Ce projet n’a besoin d’aucun paquet"
 }
