@@ -18,6 +18,8 @@ mod http;
 #[cfg(not(feature = "host"))]
 pub mod bootstrap;
 #[cfg(not(feature = "host"))]
+mod powershell;
+#[cfg(not(feature = "host"))]
 pub mod cli;
 #[cfg(not(feature = "host"))]
 pub mod cmdroutes;

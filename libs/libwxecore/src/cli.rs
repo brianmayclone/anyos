@@ -85,6 +85,15 @@ pub fn run_cli(raw: &str) {
             log_ok!("wxe: ready at {}", config.drive_c);
         }
         Some("repair") => repair(&config),
+        Some("install-powershell") => {
+            if !ensure_runtime(&config) {
+                process::exit(1);
+            }
+            if let Err(message) = crate::powershell::install(&config) {
+                log_error!("{}", message);
+                process::exit(1);
+            }
+        }
         Some("bootstrap-ms") => bootstrap_ms(&config, &argv[1..]),
         Some("msi") => {
             let Some((action, path)) = raw
@@ -233,6 +242,7 @@ fn usage() {
     println!("  wxe init [--bootstrap-ms --accept-microsoft-licenses]");
     println!("  wxe repair");
     println!("  wxe bootstrap-ms --accept-microsoft-licenses");
+    println!("  wxe install-powershell    (PowerShell 7 from its project, for scripts of setup programs)");
     println!("  wxe apps     (show start menu programs in Applications again)");
     println!("  wxe msi /i|/x|/inspect|/verify <native-package-path>");
     println!("  wxe package info|add <native-package-path> | remove <full-name>    (MSIX)");

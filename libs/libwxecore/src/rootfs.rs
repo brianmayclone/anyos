@@ -6099,6 +6099,10 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         join(&config.drive_c, "Users/Default/Documents"),
         join(&config.drive_c, "Windows/System32/WinMetadata"),
         join(&config.drive_c, "Windows/SysWOW64/WinMetadata"),
+        join(&config.drive_c, "Windows/System32/WindowsPowerShell"),
+        join(&config.drive_c, "Windows/System32/WindowsPowerShell/v1.0"),
+        join(&config.drive_c, "Windows/SysWOW64/WindowsPowerShell"),
+        join(&config.drive_c, "Windows/SysWOW64/WindowsPowerShell/v1.0"),
         join(&config.drive_c, "Windows/System32/drivers"),
         join(&config.drive_c, "Windows/System32/drivers/etc"),
         join(&config.drive_c, "Windows/WXERegistry"),
@@ -6210,12 +6214,15 @@ const MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
 /// System programs for each width.
-const PROGRAMS: [(&str, &[u8]); 7] = [
+const PROGRAMS: [(&str, &[u8]); 9] = [
     ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
     ("Windows/SysWOW64/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer32.exe"))),
     ("Windows/System32/appxdeploy.exe", include_bytes!(concat!(env!("OUT_DIR"), "/appxdeploy.exe"))),
     ("Windows/System32/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3264.exe"))),
     ("Windows/SysWOW64/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3232.exe"))),
+    // 32-bit setups find the same program through their own system directory.
+    ("Windows/System32/WindowsPowerShell/v1.0/powershell.exe", include_bytes!(concat!(env!("OUT_DIR"), "/powershell.exe"))),
+    ("Windows/SysWOW64/WindowsPowerShell/v1.0/powershell.exe", include_bytes!(concat!(env!("OUT_DIR"), "/powershell.exe"))),
     ("Windows/System32/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec64.exe"))),
     ("Windows/SysWOW64/msiexec.exe", include_bytes!(concat!(env!("OUT_DIR"), "/msiexec32.exe"))),
 ];

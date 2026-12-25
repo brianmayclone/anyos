@@ -797,6 +797,7 @@ fn build_graphics() {
     build_service_starter(&dir);
     build_package_installer(&dir);
     build_dism(&dir);
+    build_powershell(&dir);
     build_mscoree(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
     // socket table when an application mixes both generations of Winsock.
@@ -1063,6 +1064,34 @@ fn build_dism(dir: &std::path::Path) {
                "/timestamp:0", "/out:dism.exe"])
         .args(&args)
         .status().expect("linking package installer").success());
+}
+
+fn build_powershell(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/powershell.c");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    let mut args = vec![String::from("powershell.obj")];
+    for (dll, names) in [
+        ("kernel32", "GetCommandLineW GetStdHandle WriteFile GetFileAttributesW GetEnvironmentVariableW SetEnvironmentVariableW GetStartupInfoW CreateProcessW WaitForSingleObject GetExitCodeProcess CloseHandle ExitProcess"),
+        ("user32", "MessageBoxW"),
+    ] {
+        let def = format!("powershell-{dll}.def");
+        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
+        assert!(Command::new(&linker).current_dir(dir)
+            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:powershell-{dll}.lib")])
+            .status().expect("linking the PowerShell starter imports").success());
+        args.push(format!("powershell-{dll}.lib"));
+    }
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
+               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/powershell.c", "-o"])
+        .arg(dir.join("powershell.obj"))
+        .status().expect("compiling the PowerShell starter").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
+               "/timestamp:0", "/out:powershell.exe"])
+        .args(&args)
+        .status().expect("linking the PowerShell starter").success());
 }
 
 fn build_service_starter(dir: &std::path::Path) {

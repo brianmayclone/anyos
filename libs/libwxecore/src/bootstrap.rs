@@ -266,15 +266,15 @@ fn extract_nested_msix(
     }
 }
 
-struct InstallReport {
-    ok: bool,
+pub(crate) struct InstallReport {
+    pub ok: bool,
     files: u32,
     dirs: u32,
     exes: u32,
     skipped: u32,
 }
 
-fn install_zip_payload(zip_path: &str, dest_root: &str) -> InstallReport {
+pub(crate) fn install_zip_payload(zip_path: &str, dest_root: &str) -> InstallReport {
     let mut report = InstallReport {
         ok: true,
         files: 0,
@@ -372,7 +372,7 @@ extern "C" fn progress_callback(received: u32, total: u32, _userdata: u64) {
     print!("   ");
 }
 
-fn download_payload(name: &str, url: &str, path: &str) -> bool {
+pub(crate) fn download_payload(name: &str, url: &str, path: &str) -> bool {
     println!("wxe bootstrap: downloading {}", name);
     println!("  url: {}", url);
     println!("  out: {}", path);
@@ -467,7 +467,7 @@ fn manifest_file(manifest: &mut String, key: &str, path: &str) {
     }
 }
 
-fn file_sha256(path: &str) -> Option<(u64, [u8; 32])> {
+pub(crate) fn file_sha256(path: &str) -> Option<(u64, [u8; 32])> {
     let fd = fs::open(path, 0);
     if fd == u32::MAX {
         return None;
@@ -493,7 +493,7 @@ fn file_sha256(path: &str) -> Option<(u64, [u8; 32])> {
     Some((total, ctx.finalize()))
 }
 
-fn hex_digest(digest: &[u8; 32]) -> String {
+pub(crate) fn hex_digest(digest: &[u8; 32]) -> String {
     let mut out = String::with_capacity(64);
     for byte in digest {
         out.push(hex_nibble(byte >> 4));
@@ -560,7 +560,7 @@ fn safe_archive_path(name: &str) -> Option<String> {
     Some(out)
 }
 
-fn ensure_dir_recursive(path: &str) {
+pub(crate) fn ensure_dir_recursive(path: &str) {
     let mut cur = String::new();
     for part in path.split('/') {
         if part.is_empty() {

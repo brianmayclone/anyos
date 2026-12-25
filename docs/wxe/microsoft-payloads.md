@@ -40,6 +40,28 @@ licensed Windows installation is user-specific and cannot be assumed.
 DOS/Windows 9x/NTVDM-era command interpreter, not the native 64-bit NT console
 shell.
 
+## PowerShell
+
+`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, and the same file
+under `SysWOW64`, belongs to WXE. It passes its command line on to PowerShell 7,
+which is free software (MIT licence), and returns its exit code. Differences
+between both are taken into account:
+
+- `-Version` with its value is left out, because it selects an engine in Windows
+  PowerShell and prints the version in PowerShell 7.
+- A command line without a switch is a command, not a file.
+- `-PSConsoleFile` is refused, PowerShell 7 has no console files.
+- PowerShell 7 sends no usage data to Microsoft, unless
+  `POWERSHELL_TELEMETRY_OPTOUT` is already set to something else.
+
+If PowerShell 7 is missing, the program asks the user before it downloads the
+original archive from the project page. `wxe install-powershell` does the same
+in advance. WXE compares the archive with a fixed hash and never ships it. After
+a refusal or a failed download the exit code is 1.
+
+Scripts see PowerShell 7 instead of 5.1 in `$PSVersionTable`. Commands that
+only Windows PowerShell has, for example `Get-WmiObject`, are missing.
+
 ## Built-Ins vs Executables
 
 Not every Windows command is a standalone executable:

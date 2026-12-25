@@ -580,6 +580,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             0
         }),
         0x0301 => return scheduled_task_command(a1),
+        0x0324 => return run_tool("wxe install-powershell"),
         #[cfg(target_arch = "x86_64")]
         0x0304 | 0x0305 => {
             let process = nr == 0x0304;
@@ -2982,23 +2983,28 @@ pub(crate) fn normalize_module_name(name: &str) -> String {
 // schtasks.exe supplies only its UTF-16 argument tail. Keep task storage,
 // scheduling and command parsing in the calling user's WXE process.
 fn scheduled_task_command(tail: u64) -> u64 {
+    let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
+    let args = alloc::format!("wxe schtasks {}", line);
+    if args.len() > 255 || line.contains(['\r', '\n']) {
+        return 87;
+    }
+    run_tool(&args)
+}
+
+/// Run a command of wxe with the output of the caller and wait for its status.
+fn run_tool(args: &str) -> u64 {
     use crate::task::{loader, scheduler};
     if !super::syscall_capability_allowed(super::SYS_SPAWN)
         || !super::syscall_capability_allowed(super::SYS_PIPE2)
     {
         return 5;
     }
-    let Some(line) = read_user_utf16_z(tail, 256) else { return 87 };
-    let args = alloc::format!("wxe schtasks {}", line);
-    if args.len() > 255 || line.contains(['\r', '\n']) {
-        return 87;
-    }
     let streams = loader::SpawnStdio {
         stdout_pipe: scheduler::current_thread_stdout_pipe(),
         stdin_pipe: 0,
         pty_id: scheduler::current_thread_pty_id(),
     };
-    match loader::load_and_run_with_args_stdio("/System/bin/wxe", "wxe", &args, streams) {
+    match loader::load_and_run_with_args_stdio("/System/bin/wxe", "wxe", args, streams) {
         Ok(tid) => scheduler::waitpid(tid) as u64,
         Err(_) => 1,
     }
