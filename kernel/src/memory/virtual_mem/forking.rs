@@ -26,6 +26,13 @@ fn changes(directory: u64) -> &'static AtomicU32 {
     &CHANGES[(directory >> 12) as usize % CHANGES.len()]
 }
 
+/// Let the other side finish. A mere yield is not enough: the thread stays
+/// ready, and with a higher priority it would keep the processor from the
+/// thread for which it waits.
+fn pause() {
+    crate::task::scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+}
+
 /// Is another thread copying this address space?
 fn running(directory: u64) -> bool {
     RUNNING.load(Ordering::SeqCst) != 0
@@ -47,7 +54,7 @@ impl ForkGate {
         while changes(parent.as_u64()).load(Ordering::SeqCst) != 0
             && crate::arch::hal::timer_current_ticks().wrapping_sub(start) < 200
         {
-            crate::task::scheduler::schedule();
+            pause();
         }
         Self(parent)
     }
@@ -80,7 +87,7 @@ impl LayoutChange {
             if crate::task::scheduler::user_retirement_requested() {
                 return None;
             }
-            crate::task::scheduler::schedule();
+            pause();
         }
     }
 
@@ -94,7 +101,7 @@ impl LayoutChange {
         crate::arch::hal::enable_interrupts();
         while running(directory) {
             crate::task::scheduler::stop_retired_user_thread();
-            crate::task::scheduler::schedule();
+            pause();
         }
         crate::arch::hal::disable_interrupts();
         None
@@ -136,7 +143,7 @@ fn begin(parent: PhysAddr, child: PhysAddr) {
             return;
         }
         unlock_page_table_mutation(saved);
-        crate::task::scheduler::schedule();
+        pause();
     }
 }
 
