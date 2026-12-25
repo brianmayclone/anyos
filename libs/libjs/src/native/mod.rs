@@ -12,6 +12,7 @@
 
 mod asm;
 mod compile;
+mod leaf;
 mod memory;
 mod site;
 
@@ -56,6 +57,7 @@ pub struct Slot {
     /// Where `+` met a text before the translation. Machine code expects
     /// numbers everywhere else.
     texts: RefCell<Vec<u32>>,
+    leaf: leaf::Leaf,
 }
 
 impl Clone for Slot {
@@ -148,11 +150,12 @@ pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena, enough: u32) {
     let slot = &chunk.native;
     let code = slot.code.get_or_init(|| {
         let layout = Layout::probe()?;
-        compile::compile(chunk, &layout, arena).map(Box::new)
+        compile::compile(chunk, &layout, arena, false).map(Box::new)
     });
-    slot.state.set(match code {
+    let patience = enough.saturating_mul(6).min(PATIENCE);
+    let state = match code {
         None => State::Never,
-        Some(native) => match arena.request(&native.code, enough.saturating_mul(6).min(PATIENCE)) {
+        Some(native) => match arena.request(&native.code, patience) {
             Some(true) => {
                 if let Some(&offset) = native.resume.get(chunk.call_entry).filter(|&&at| at != 0) {
                     let at = native.code.start as usize + offset as usize;
@@ -163,7 +166,9 @@ pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena, enough: u32) {
             Some(false) => State::Waiting,
             None => State::Never,
         },
-    });
+    };
+    let settled = state == State::Waiting || slot.prepare_leaf(chunk, arena, patience);
+    slot.state.set(if settled { state } else { State::Waiting });
 }
 
 /// What the machine code reads from its caller and leaves there.
@@ -190,7 +195,11 @@ pub(crate) struct Context<'a> {
     /// Owns everything above.
     pub vm: *mut Vm,
     pub switched: Switched,
+    /// Who called the function that runs without a frame.
+    pub caller: leaf::Caller,
 }
+
+pub(crate) const NO_CALLER: leaf::Caller = leaf::Caller::NONE;
 
 /// Whether the context still describes the frame it was made for.
 #[derive(Clone, Copy, PartialEq)]
@@ -324,6 +333,10 @@ impl Layout {
     }
 }
 
+/// Values that fit on the stack besides those of the function itself. Calls
+/// without a frame live there.
+pub(crate) const SPACE: usize = 256;
+
 /// Answers of `call_script` and `return_script` in place of an address.
 const REFUSED: usize = 0;
 const STOPPED: usize = 1;
@@ -357,7 +370,7 @@ unsafe fn resume(context: *mut Context) -> usize {
         let Some(&offset) = native.resume.get(frame.ip).filter(|&&at| at != 0) else { return stop(context, vm) };
         After { at: native.code.start as usize + offset as usize, ip: frame.ip, depth: native.depth }
     };
-    vm.stack.reserve(depth + 64);
+    vm.stack.reserve(depth + SPACE);
     let start = vm.stack.as_mut_ptr();
     if vm.stack.len() < frame.stack_base {
         return stop(context, vm);
@@ -376,6 +389,15 @@ unsafe fn resume(context: *mut Context) -> usize {
 /// that a receiver lies below it, `next` where the caller continues, `at`
 /// the machine code for that.
 unsafe extern "sysv64" fn call_script(
+    context: *mut Context, count: usize, method: u32, next: usize, at: usize, room: usize,
+) -> usize {
+    if let Some(begin) = leaf::enter(&mut *context, count, method, next, at, room) {
+        return begin;
+    }
+    call_with_frame(context, count, method, next, at, room)
+}
+
+unsafe fn call_with_frame(
     context: *mut Context, count: usize, method: u32, next: usize, at: usize, room: usize,
 ) -> usize {
     {
@@ -711,7 +733,7 @@ mod tests {
         for _ in 0..3 {
             chunk.code.extend([crate::bytecode::Op::LoadConst(0), crate::bytecode::Op::LoadConst(0), crate::bytecode::Op::Mul, crate::bytecode::Op::Pop]);
         }
-        assert!(compile::compile(&chunk, &layout, &mut Arena::default()).is_some());
+        assert!(compile::compile(&chunk, &layout, &mut Arena::default(), false).is_some());
     }
 
     #[test]

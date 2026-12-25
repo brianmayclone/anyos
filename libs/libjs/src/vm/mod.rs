@@ -321,6 +321,8 @@ pub struct Vm {
     /// The function whose machine code gave control away last. It may still
     /// have to run its last instructions after its frame is gone.
     pub(crate) left_code: Option<Rc<Chunk>>,
+    /// The same for a function that ran without a frame.
+    pub(crate) left_leaf: Option<Rc<Chunk>>,
     /// Shared by all functions without captured variables.
     no_captures: Captures,
     type_names: TypeNames,
@@ -519,6 +521,7 @@ impl Vm {
             getter: None,
             species_getter: None,
             left_code: None,
+            left_leaf: None,
             names: Default::default(),
             library: None,
             templates: Default::default(),

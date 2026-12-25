@@ -106,6 +106,8 @@ struct Compiler<'a> {
     block: usize,
     pc: usize,
     exit: Option<Label>,
+    /// Without a frame, see `leaf`.
+    leaf: bool,
 }
 
 enum Flow {
@@ -124,7 +126,7 @@ fn is_transfer(op: Op) -> bool {
 }
 
 /// Whether the instruction is translated. All others end a block.
-fn is_supported(chunk: &Chunk, op: Op) -> bool {
+pub(super) fn is_supported(chunk: &Chunk, op: Op) -> bool {
     use Op::*;
     let text = |index: u16| match chunk.constants.get(index as usize) {
         Some(Constant::String(text)) => Some(text),
@@ -158,7 +160,7 @@ fn is_supported(chunk: &Chunk, op: Op) -> bool {
     )
 }
 
-pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Option<Native> {
+pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena, leaf: bool) -> Option<Native> {
     let code = &chunk.code;
     if code.len() > LONGEST || chunk.is_generator || chunk.is_async {
         return None;
@@ -190,7 +192,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
             *starts.get_mut(jump_target(pc, catch))? = true;
         }
     }
-    if useful < SHORTEST_ENTRY {
+    if useful < SHORTEST_ENTRY && !leaf {
         return None;
     }
     let mut asm = Asm::default();
@@ -219,6 +221,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
         block: 0,
         pc: 0,
         exit: None,
+        leaf,
     };
     let entries = compiler.run();
     let Compiler { asm, sites, resume, depth, .. } = compiler;
@@ -254,9 +257,13 @@ impl Compiler<'_> {
                     entries[pc] = self.asm.code.len() as u32;
                 }
                 if length > 0 {
-                    let exit = self.exit();
-                    self.asm.cmp32_imm(R14, 0);
-                    self.asm.jump_if(Cond::LessEqual, exit);
+                    // Calls without a frame are short and may have
+                    // stored something already.
+                    if !self.leaf {
+                        let exit = self.exit();
+                        self.asm.cmp32_imm(R14, 0);
+                        self.asm.jump_if(Cond::LessEqual, exit);
+                    }
                     self.asm.sub32_imm(R14, length as i32);
                     self.paid = length;
                     self.exit = None;
@@ -363,6 +370,13 @@ impl Compiler<'_> {
     }
 
     fn leave_at(&mut self, pc: usize) {
+        if self.leaf {
+            self.asm.store(RBX, CONTEXT_SP, R12);
+            self.asm.mov(RDI, RBX);
+            self.asm.call(leaf::failed as *const () as usize);
+            self.asm.jump(self.switch);
+            return;
+        }
         self.asm.imm(RAX, pc as u64);
         self.asm.jump(self.leave);
     }
@@ -1545,6 +1559,8 @@ impl Compiler<'_> {
             }
             self.asm.imm(R9, self.depth as u64);
             self.asm.call(call_script as *const () as usize);
+        } else if self.leaf {
+            self.asm.call(leaf::done as *const () as usize);
         } else {
             self.asm.call(return_script as *const () as usize);
             let exit = self.exit();

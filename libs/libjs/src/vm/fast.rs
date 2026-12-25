@@ -319,7 +319,7 @@ impl Vm {
             #[cfg(target_arch = "x86_64")]
             if let Some(native) = machine_code {
                 if let Some(entry) = native.entry(pc) {
-                    stack.reserve(native.depth + 64);
+                    stack.reserve(native.depth + crate::native::SPACE);
                     // SAFETY: The context describes this frame. The stack
                     // has room for one pass above the limit.
                     unsafe {
@@ -339,6 +339,7 @@ impl Vm {
                             realm: &mut self.realm_allocations,
                             vm,
                             switched: crate::native::Switched::No,
+                            caller: crate::native::NO_CALLER,
                         };
                         pc = native.run(entry, &mut context);
                         // A block may finish although the steps ran out.
