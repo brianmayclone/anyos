@@ -3613,3 +3613,21 @@ fn relative_addresses_start_from_the_base_element() {
     let seen = view.js_runtime.eval_with_dom("seen", view.dom_val.as_ref().unwrap()).to_js_string();
     assert_eq!(seen, "https://cdn.test/x/y|https://cdn.test/x/y");
 }
+
+#[test]
+fn generated_pictures_floats_and_indents_count_in_a_shrunken_box() {
+    let mut view = WebView::new_headless(600, 300);
+    view.add_image("icon.png", vec![0xffff0000; 144], 12, 12);
+    view.set_html_no_js(
+        "<style>body{margin:0;font:16px/20px Ahem}a{float:left;clear:left}
+        #b::before{content:url(icon.png);margin-right:4px;padding-left:3px}
+        #c::before{content:'';float:left;width:30px;height:9px}
+        #d{text-indent:22px}#e::after{content:'';float:right;width:10px;height:50px}#e{float:none;display:block;clear:both}</style>
+        <a id=a>xx</a><a id=b>xx</a><a id=c>xx</a><a id=d>xx</a><p id=e>xx</p>",
+    );
+    let width = |id: &str| rect(&view, id).2;
+    let text = width("a");
+    assert_eq!((width("b"), width("c"), width("d")), (text + 19, text + 30, text + 22));
+    // A float stands beside the text and adds no line.
+    assert_eq!(rect(&view, "e").3, 20);
+}

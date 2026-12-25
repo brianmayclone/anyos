@@ -2539,6 +2539,7 @@ pub(super) fn layout_children_ex_with_budget(
             *cursor_y += line.height;
             parent.children.push(line);
         }
+        parent.children.append(&mut space.placed);
         any
     };
     let in_flow_block = |id: NodeId| {
@@ -3748,6 +3749,17 @@ pub(super) fn content_min_width(
 /// containers (CSS 2, section 10.3.1, and CSS Display 3, section 2.7).
 fn takes_width(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
     let style = &styles[node_id];
+    is_block_container(dom, styles, pseudo, node_id)
+        || style.generated.content_url.is_some()
+        || matches!(dom.tag(node_id), Some(
+            Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input
+                | Tag::Textarea | Tag::Select | Tag::Button
+        ))
+}
+
+/// Whether an element stands for itself instead of being a part of a line.
+fn is_block_container(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    let style = &styles[node_id];
     let is_item = || {
         pseudo.flat.slots.box_parent(dom, styles, node_id).and_then(|id| styles.get(id)).is_some_and(|style| matches!(
             style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid))
@@ -3755,11 +3767,6 @@ fn takes_width(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_
     style.display != Display::Inline
         || style.float != crate::style::FloatVal::None
         || matches!(style.position, Position::Absolute | Position::Fixed)
-        || style.generated.content_url.is_some()
-        || matches!(dom.tag(node_id), Some(
-            Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input
-                | Tag::Textarea | Tag::Select | Tag::Button
-        ))
         || is_item()
 }
 
@@ -3872,7 +3879,8 @@ fn min_content_width(
     // Without line breaks, neighbours on a line count together.
     let unbroken = matches!(st.white_space, crate::style::WhiteSpace::Nowrap | crate::style::WhiteSpace::Pre)
         && !matches!(st.display, Display::Flex | Display::InlineFlex);
-    let mut line = 0i32;
+    // The first line starts with the indent. More than one word may break.
+    let mut line = if unbroken && st.text_indent != 0 && is_block_container(dom, styles, pseudo, node_id) { st.text_indent } else { 0 };
     width = width.max(markers::inside_width(dom, pseudo, node_id, st));
     for made in [&pseudo.before, &pseudo.after] {
         let least = made.get(node_id).and_then(|made| made.as_deref())

@@ -1285,12 +1285,17 @@ pub(super) fn is_positioned_pseudo(ps: &ComputedStyle) -> bool {
     matches!(ps.position, Position::Absolute | Position::Fixed)
 }
 
-/// A sized in-flow icon is an atomic part of the surrounding line.
+/// A sized in-flow icon or a picture is an atomic part of the surrounding
+/// line. A floated box stands beside it.
 pub(super) fn is_inline_decoration(ps: &ComputedStyle) -> bool {
-    matches!(ps.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
-        && !is_positioned_pseudo(ps)
-        && ps.generated.content.is_some()
-        && ps.generated.content_url.is_none()
+    generates_box(ps)
+        && (matches!(ps.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
+            || ps.display == Display::Inline && ps.generated.content_url.is_some()
+            || ps.float != crate::style::FloatVal::None)
+}
+
+pub(super) fn is_floated(ps: &ComputedStyle) -> bool {
+    generates_box(ps) && ps.float != crate::style::FloatVal::None
 }
 
 /// True if the style generates a box in the flow of its element.
@@ -1333,7 +1338,7 @@ pub(super) fn generated_outer_width(
     viewport_w: i32,
 ) -> i32 {
     if ps.generated.content_url.is_some() {
-        return build_pseudo_element_box(ps, available_w, images, viewport_w).map_or(0, |bx| bx.width);
+        return build_pseudo_element_box(ps, available_w, images, viewport_w).map_or(0, |bx| bx.width) + super::inline_edges(ps);
     }
     let padding = resolve_box_padding(ps, available_w.max(0));
     let edges = padding.left + padding.right + ps.border_left.width + ps.border_right.width;
@@ -1436,6 +1441,14 @@ pub(super) fn build_generated_item(
     }
     let (top, right, bottom, left) = resolve_margins(ps, available_w);
     bx.margin = super::edges_from(top, right, bottom, left);
+    if bx.image_src.is_some() {
+        // The box is only as large as its picture.
+        let padding = resolve_box_padding(ps, available_w.max(0));
+        bx.margin.left += padding.left + ps.border_left.width;
+        bx.margin.right += padding.right + ps.border_right.width;
+        bx.margin.top += padding.top + ps.border_top.width;
+        bx.margin.bottom += padding.bottom + ps.border_bottom.width;
+    }
     super::apply_transform_rotation(&mut bx, ps);
     finish_position(&mut bx, ps, available_w, 0);
     bx

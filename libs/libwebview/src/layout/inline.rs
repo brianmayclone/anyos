@@ -65,6 +65,36 @@ fn forced_break(style: &ComputedStyle) -> InlineFragment {
     InlineFragment { width: 0, height: style.line_height.max(0), drift: 0, layout_box, breaks_after: true }
 }
 
+/// `::before` and `::after` of an element inside the lines, or of the block
+/// itself, which has no number here.
+#[derive(Clone, Copy)]
+enum Made {
+    Before,
+    After,
+}
+
+fn push_made(
+    ps: &ComputedStyle,
+    made: Made,
+    owner: Option<NodeId>,
+    available: i32,
+    images: &ImageCache,
+    viewport_w: i32,
+    cache: &mut TextMeasureCache,
+    out: &mut Vec<InlineFragment>,
+) {
+    if !super::block::is_floated(ps) {
+        return push_generated_fragment(ps, available, images, viewport_w, cache, out);
+    }
+    let width = super::block::generated_outer_width(ps, available, images, viewport_w);
+    let mut float = super::block::build_generated_item(ps, width, None, available, images, viewport_w);
+    // See `floating`. Nothing in a float needs the shift.
+    float.is_out_of_flow = true;
+    float.text_node = owner;
+    float.baseline_shift = made as i32;
+    out.push(InlineFragment { width: 0, height: 0, drift: 0, layout_box: float, breaks_after: false });
+}
+
 fn push_generated_fragment(
     ps: &ComputedStyle,
     available: i32,
@@ -670,7 +700,7 @@ pub fn layout_inline_content_with_pseudo(
         fragments.push(InlineFragment { width: marker.width, height: marker.height, drift: 0, layout_box: marker, breaks_after: false });
     }
     if let Some(ps) = before_ps {
-        push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
+        push_made(ps, Made::Before, None, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
     }
 
     for &cid in child_ids {
@@ -694,7 +724,7 @@ pub fn layout_inline_content_with_pseudo(
     }
 
     if let Some(ps) = after_ps {
-        push_generated_fragment(ps, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
+        push_made(ps, Made::After, None, available_width, images, viewport_w, &mut text_measure_cache, &mut fragments);
     }
 
     // 2. Break fragments into lines.
@@ -760,10 +790,17 @@ pub fn layout_inline_content_with_pseudo(
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let (mut fw, mut fh) = (frag.width, frag.height);
         let mut frag = frag;
-        if let Some(style) = floating(&frag.layout_box, styles, pseudo) {
+        let bx = &frag.layout_box;
+        let style = if bx.is_out_of_flow && bx.node_id.is_none() && bx.text_node.is_none() {
+            if bx.baseline_shift == Made::After as i32 { after_ps } else { before_ps }
+        } else {
+            floating(bx, styles, pseudo)
+        };
+        if let Some(style) = style {
             let float = &mut frag.layout_box;
             if float.node_id.is_none() {
                 float.text_node = None;
+                float.baseline_shift = 0;
             }
             float.is_out_of_flow = false;
             fw = float.width + float.margin.left + float.margin.right;
@@ -1150,6 +1187,14 @@ fn place_below_text(lines: &mut [LayoutBox], styles: &[ComputedStyle]) {
     }
 }
 
+/// Pictures and boxes of generated content belong to the element they are in.
+fn has_decoration(pseudo: &PseudoStyles, id: NodeId) -> bool {
+    [&pseudo.before, &pseudo.after].iter().any(|made| {
+        made.get(id).and_then(|made| made.as_deref())
+            .is_some_and(|ps| super::block::is_inline_decoration(ps) && !super::block::is_floated(ps))
+    })
+}
+
 fn has_positioned_pseudo(pseudo: &PseudoStyles, node_id: NodeId) -> bool {
     [&pseudo.before, &pseudo.after].iter().any(|styles| {
         styles.get(node_id).and_then(Option::as_deref).is_some_and(super::block::is_positioned_pseudo)
@@ -1174,7 +1219,7 @@ fn anchor_positioned(
             && child.node_id.is_some() && range.contains(index);
         let holds = positioned && lines.iter().zip(origins)
             .any(|(line, origin)| line.children.iter().zip(origin).any(|(child, index)| held(child, index)));
-        if !holds && !has_positioned_pseudo(pseudo, inline_box.node_id) {
+        if !holds && !has_positioned_pseudo(pseudo, inline_box.node_id) && !has_decoration(pseudo, inline_box.node_id) {
             continue;
         }
         let mut anchor: Option<(usize, LayoutBox)> = None;
@@ -1475,7 +1520,10 @@ fn annotate_text_clip_gradient_runs(lines: &mut [LayoutBox]) {
 /// The style of a float that waits for its place.
 fn floating<'a>(bx: &LayoutBox, styles: &'a [ComputedStyle], pseudo: &'a PseudoStyles) -> Option<&'a ComputedStyle> {
     if bx.is_out_of_flow && bx.node_id.is_none() {
-        return pseudo.letters.floating(bx.text_node?);
+        let id = bx.text_node?;
+        let made = if bx.baseline_shift == Made::After as i32 { &pseudo.after } else { &pseudo.before };
+        return pseudo.letters.floating(id)
+            .or_else(|| made.get(id)?.as_deref().filter(|ps| super::block::is_floated(ps)));
     }
     let style = styles.get(bx.node_id.filter(|_| bx.is_out_of_flow)?)?;
     (style.float != FloatVal::None && !matches!(style.position, Position::Absolute | Position::Fixed)).then_some(style)
@@ -1926,7 +1974,7 @@ fn collect_inline_fragments(
                 }
             };
             let own_box = (has_inline_box(style) || style.position != Position::Static
-                || has_positioned_pseudo(pseudo, node_id)).then(|| text_measure_cache.boxes.len());
+                || has_positioned_pseudo(pseudo, node_id) || has_decoration(pseudo, node_id)).then(|| text_measure_cache.boxes.len());
             edge(ml, true, out, text_measure_cache);
             if own_box.is_some() {
                 let start = out.len();
@@ -1935,7 +1983,7 @@ fn collect_inline_fragments(
             edge(style.border_left.width.max(0) + pl, true, out, text_measure_cache);
 
             if let Some(ps) = pseudo.before.get(node_id).and_then(|p| p.as_deref()) {
-                push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
+                push_made(ps, Made::Before, Some(node_id), available_width, images, viewport_w, text_measure_cache, out);
             }
 
             let children = pseudo.children(dom, node_id);
@@ -2031,7 +2079,7 @@ fn collect_inline_fragments(
             }
 
             if let Some(ps) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
-                push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
+                push_made(ps, Made::After, Some(node_id), available_width, images, viewport_w, text_measure_cache, out);
             }
 
             // Right padding + margin → insert spacer.

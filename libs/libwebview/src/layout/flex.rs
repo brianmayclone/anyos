@@ -656,14 +656,19 @@ fn content_width_fine(
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
         let generated = |ps: &ComputedStyle| fine(super::inline::generated_text_width(ps, viewport_w, images, viewport_w));
-        let mut total = pseudo.before.get(node_id).and_then(|p| p.as_deref())
-            .map_or(0, generated) + fine(super::markers::inside_width(dom, pseudo, node_id, st));
+        let made = |made: &'_ [Option<alloc::sync::Arc<ComputedStyle>>]| made.get(node_id).and_then(|made| made.clone());
+        let (before, after) = (made(&pseudo.before), made(&pseudo.after));
+        let width_if = |made: &Option<alloc::sync::Arc<ComputedStyle>>, floats: bool| made.as_deref()
+            .filter(|ps| super::block::is_floated(ps) == floats).map_or(0, generated);
+        let mut total = width_if(&before, false) + fine(super::markers::inside_width(dom, pseudo, node_id, st));
+        // Belongs to the first line.
+        let mut indent = if super::is_block_container(dom, styles, pseudo, node_id) { fine(st.text_indent) } else { 0 };
         // The text measurement drops the spaces at either end of a
         // text node. One such space survives between inline siblings.
         // Hold it until the next in-flow contribution is known.
         let mut pending_space = None;
         // Floats stand beside the line.
-        let mut floats = 0i32;
+        let mut floats = width_if(&before, true) + width_if(&after, true);
         for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
@@ -697,13 +702,16 @@ fn content_width_fine(
                 continue;
             }
             if dom.tag(cid) == Some(Tag::Br) {
-                widest = widest.max(total.saturating_add(floats));
+                widest = widest.max(total.saturating_add(floats).saturating_add(core::mem::take(&mut indent)));
                 (total, floats, pending_space) = (0, 0, None);
                 continue;
             }
             if matches!(dom.get(cid).node_type, NodeType::Element { .. })
                 && !inline_fragment(cst.display)
             {
+                if total > 0 {
+                    total = total.saturating_add(core::mem::take(&mut indent));
+                }
                 widest = widest.max(total.saturating_add(floats)).max(contribution);
                 pending_space = None;
                 floats = 0;
@@ -718,13 +726,16 @@ fn content_width_fine(
                 pending_space = trailing.then_some(cid);
             }
         }
-        if let Some(after) = pseudo.after.get(node_id).and_then(|p| p.as_deref()) {
+        if let Some(after) = after.as_deref().filter(|ps| !super::block::is_floated(ps)) {
             let width = generated(after);
             // Its own first space takes the place of the one before it.
             if width > 0 && total > 0 && !after.generated.content.as_deref().is_some_and(|text| text.starts_with(' ')) {
                 total += pending_space.map_or(0, |id| space_width(&styles[id]));
             }
             total += width;
+        }
+        if total > 0 {
+            total = total.saturating_add(indent);
         }
         return widest.max(total.saturating_add(floats)).saturating_add(fine(pad_border));
     }
