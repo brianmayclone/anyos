@@ -38,6 +38,10 @@ impl Item {
     fn drive(&self) -> bool {
         self.path == "/" || self.volume.is_some()
     }
+    /// Applications show their name, not the ending of their bundle.
+    fn label(&self) -> &str {
+        self.name.strip_suffix(".app").filter(|name| self.directory && !name.is_empty()).unwrap_or(&self.name)
+    }
     fn ext(&self) -> &str {
         self.name.rsplit_once('.').map_or("", |(_, ext)| ext)
     }
@@ -208,7 +212,7 @@ impl Desktop {
         let icon = item.image(&self.mime, ui::dpi::scale_size(50, self.scale));
         paint::draw(
             &self.cells[cell],
-            &item.name,
+            item.label(),
             icon.as_ref(),
             self.selected == Some(index),
             self.scale,
