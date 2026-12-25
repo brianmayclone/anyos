@@ -346,6 +346,11 @@ impl LinuxIdentity {
         }
     }
 
+    /// Equal for all tasks that share umask and working directory.
+    pub fn fs_sharers(&self) -> Option<*const AtomicU16> {
+        self.umask.as_ref().map(Arc::as_ptr)
+    }
+
     pub fn umask(&self) -> u16 {
         self.umask.as_ref().map_or(0o022, |mask| mask.load(Ordering::Relaxed))
     }

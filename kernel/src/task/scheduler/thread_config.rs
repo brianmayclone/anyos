@@ -807,7 +807,8 @@ pub fn current_thread_args() -> Option<alloc::sync::Arc<str>> {
     sched.threads[sched.current_idx(get_cpu_id())?].args.clone()
 }
 
-/// Set the current working directory for a thread.
+/// Set the current working directory for a thread. Linux tasks made with
+/// CLONE_FS, such as all threads of a program, have one folder together.
 pub fn set_thread_cwd(tid: u32, cwd: &str) {
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_CWD);
     let mut guard = SCHEDULER.lock();
@@ -815,11 +816,15 @@ pub fn set_thread_cwd(tid: u32, cwd: &str) {
         Some(s) => s,
         None => return,
     };
-    if let Some(thread) = sched.threads.iter_mut().find(|t| t.tid == tid) {
-        let bytes = cwd.as_bytes();
-        let len = bytes.len().min(511);
-        thread.cwd[..len].copy_from_slice(&bytes[..len]);
-        thread.cwd[len] = 0;
+    let Some(changed) = sched.threads.iter().position(|t| t.tid == tid) else { return };
+    let bytes = cwd.as_bytes();
+    let len = bytes.len().min(511);
+    let shared = sched.threads[changed].linux_identity.fs_sharers();
+    for (i, thread) in sched.threads.iter_mut().enumerate() {
+        if i == changed || (shared.is_some() && thread.linux_identity.fs_sharers() == shared) {
+            thread.cwd[..len].copy_from_slice(&bytes[..len]);
+            thread.cwd[len] = 0;
+        }
     }
 }
 

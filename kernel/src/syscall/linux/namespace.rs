@@ -34,8 +34,8 @@ pub(super) fn unshare(flags: u64) -> u64 {
         return 0;
     }
     // A worker can unshare its filesystem without changing the user
-    // namespace of its peers. Cwd is per task and forked() detaches
-    // the shared umask and root state before installing a copied table.
+    // namespace of its peers. forked() detaches the shared umask, root state
+    // and working directory before installing a copied table.
     const CLONE_FS: u64 = 0x200;
     if flags & !(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_FS | netns::CLONE_NEWNET | objects::FLAGS) != 0
         || (flags & (CLONE_NEWUSER | CLONE_NEWPID) != 0 && scheduler::has_live_pd_siblings())
