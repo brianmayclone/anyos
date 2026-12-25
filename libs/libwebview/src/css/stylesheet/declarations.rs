@@ -22,7 +22,8 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
     };
     if name.eq_ignore_ascii_case("all") {
         if wide {
-            for property in [Property::FontSize, Property::WritingMode, Property::All] {
+            // What other values refer to is settled before the rest.
+            for property in [Property::FontSize, Property::FontFamily, Property::WritingMode, Property::ColorScheme, Property::All] {
                 push(property, &lower);
             }
         }

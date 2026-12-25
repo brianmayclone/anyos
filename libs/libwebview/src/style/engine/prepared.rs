@@ -1384,7 +1384,7 @@ fn apply_wide_keyword(
         // `default_style` starts most elements as a block.
         _ => (ComputedStyle { display: Display::Inline, ..default_style() }, 0),
     };
-    let early = SET_FONT_SIZE | SET_WRITING_MODE | SET_DIRECTION;
+    let early = SET_FONT_SIZE | SET_FONT_FAMILY | SET_WRITING_MODE | SET_DIRECTION | decl_set_flag(&Property::ColorScheme);
     if *property == Property::All {
         reset_all(style, keyword, parent, &origin);
         let set = if keyword == WideKeyword::Initial { !0 } else { origin_flags | SET_TEXT_DECO };

@@ -695,9 +695,8 @@ fn resolve_styles_prepared_impl(
             set_flags |= SET_COLOR;
         }
 
-        // A button is never split into lines like text, whatever the page says.
-        if style.display == Display::Inline && matches!(node.node_type, NodeType::Element { tag: Tag::Button, .. }) {
-            style.display = Display::InlineBlock;
+        if let Some(tag) = dom.tag(id) {
+            settle_control_display(&mut style, tag);
         }
 
         // Controls with the look of the browser follow the colour scheme.
@@ -1210,6 +1209,21 @@ fn apply_author_rules(
         }
     }
     (set_flags, mixed)
+}
+
+/// Controls are never split into lines or taken apart as tables, whatever the
+/// page says. https://drafts.csswg.org/css-tables-3/#fixup-algorithm
+fn settle_control_display(style: &mut ComputedStyle, tag: Tag) {
+    let part = style.table_part;
+    match tag {
+        Tag::Button if style.display == Display::Inline => style.display = Display::InlineBlock,
+        Tag::Input | Tag::Select | Tag::Textarea | Tag::Button if !matches!(part, TablePart::None | TablePart::Table) => {
+            (style.display, style.table_part) = (Display::InlineBlock, TablePart::None);
+        }
+        // A fieldset lays out its legend itself.
+        Tag::Fieldset if part == TablePart::Table => style.table_part = TablePart::None,
+        _ => {}
+    }
 }
 
 /// The font family `monospace` alone has a default size of 13 pixels instead

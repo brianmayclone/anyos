@@ -3531,3 +3531,30 @@ fn elements_next_to_the_body_have_boxes() {
     "#)]);
     assert_eq!(page.js_console().join(""), "0,60,400,30|375,285,20,10|7,9,20,10|330,285,20,10 90");
 }
+
+#[test]
+fn controls_and_fieldsets_are_no_parts_of_tables() {
+    let mut view = WebView::new_headless(600, 300);
+    view.set_html_no_js(
+        "<style>body{margin:0}.t{border-collapse:collapse}fieldset{display:table;border:0;margin:0;padding:0 20px;width:200px;box-sizing:border-box}
+        input{display:table-cell;width:100%;border:0;padding:0;box-sizing:border-box}</style>
+        <div class=t><fieldset id=f><input id=i></fieldset></div>",
+    );
+    assert_eq!(rect(&view, "f").2, 200);
+    assert_eq!((rect(&view, "i").0, rect(&view, "i").2), (20, 160));
+}
+
+#[test]
+fn a_font_survives_a_reset_of_everything_before_it() {
+    let mut view = WebView::new_headless(600, 300);
+    view.set_html_no_js(
+        "<style>body{font-family:Page}#r>*{all:initial}#a{font-family:Own}</style><div id=r><p id=a>x</p><p id=b>x</p></div>",
+    );
+    let family = |id: &str| {
+        let dom = view.dom().unwrap();
+        let node = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some(id)).unwrap();
+        view.resolved_style_ref(node).unwrap().font_family.as_deref().map(alloc::string::String::from)
+    };
+    assert_eq!(family("a").as_deref(), Some("Own"));
+    assert_eq!(family("b"), None);
+}

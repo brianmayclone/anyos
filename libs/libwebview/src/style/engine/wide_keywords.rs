@@ -31,6 +31,7 @@ fn is_inherited(property: &Property) -> bool {
 /// `all` except the properties that the cascade resolves first.
 fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&ComputedStyle>, initial: &ComputedStyle) {
     let (font_size, writing_mode, direction) = (style.font_size, style.writing_mode, style.direction);
+    let (font_family, color_scheme) = (style.font_family.take(), style.color_scheme);
     match (keyword, parent) {
         (WideKeyword::Inherit, Some(parent)) => style.clone_from(parent),
         (WideKeyword::Initial, _) | (_, None) => style.clone_from(initial),
@@ -46,6 +47,7 @@ fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&Co
         }
     }
     (style.font_size, style.writing_mode, style.direction) = (font_size, writing_mode, direction);
+    (style.font_family, style.color_scheme) = (font_family, color_scheme);
     resolve_line_height(style);
 }
 
