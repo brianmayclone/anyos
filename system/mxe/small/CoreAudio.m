@@ -75,3 +75,5 @@ OSStatus AudioDeviceStop(UInt32 d, void *p) { WORK(p) if (!atomic_load(mic ? &w-
 static uint64_t scaled(uint64_t v, bool back) { static mach_timebase_info_data_t t; if (!t.denom) mach_timebase_info(&t); return back ? (uint64_t)((__uint128_t)v * t.denom / t.numer) : (uint64_t)((__uint128_t)v * t.numer / t.denom); }
 UInt64 AudioGetCurrentHostTime(void) { return mach_absolute_time(); } UInt64 AudioConvertHostTimeToNanos(UInt64 t) { return scaled(t, false); } UInt64 AudioConvertNanosToHostTime(UInt64 t) { return scaled(t, true); } double AudioGetHostClockFrequency(void) { return scaled(1000000000, true); }
 OSStatus AudioDeviceDuck(UInt32 d, float level, const void *from, float seconds) { return 0; } // others stay as loud as they are
+// The older calls for listeners. The devices of anyOS stay the same while a program runs.
+OSStatus AudioDeviceAddPropertyListener(UInt32 d, UInt32 channel, Boolean input, UInt32 what, void *f, void *x) { return 0; } OSStatus AudioDeviceRemovePropertyListener(UInt32 d, UInt32 channel, Boolean input, UInt32 what, void *f) { return 0; }

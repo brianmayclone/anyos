@@ -18,6 +18,10 @@ Time CMTimeConvertScale(Time t, int32_t scale, uint32_t method) {
 int32_t CMTimeCompare(Time a, Time b) { if (number(a) && number(b)) { __int128 x = (__int128)a.value * b.scale, y = (__int128)b.value * a.scale; return x < y ? -1 : x > y; } double x = CMTimeGetSeconds(a), y = CMTimeGetSeconds(b); return x < y ? -1 : x > y; }
 static Time sum(Time a, Time b, int sign) { if (!number(a)) return a; if (!number(b)) return b; int32_t s = a.scale == b.scale ? a.scale : a.scale > b.scale ? a.scale : b.scale; Time x = CMTimeConvertScale(a, s, 1), y = CMTimeConvertScale(b, s, 1); x.value += sign * y.value; x.flags |= y.flags; return x; }
 Time CMTimeAdd(Time a, Time b) { return sum(a, b, 1); } Time CMTimeSubtract(Time a, Time b) { return sum(a, b, -1); }
+Time CMTimeMultiply(Time t, int32_t n) { if (number(t)) t.value *= n; return t; }
+Time CMTimeMultiplyByFloat64(Time t, double n) { return number(t) ? CMTimeMakeWithSeconds((double)t.value * n / t.scale, t.scale < 600 ? 600 * t.scale : t.scale) : t; }
+typedef struct { Time start, length; } Range;
+Range CMTimeRangeMake(Time start, Time length) { return (Range){start, length}; } Time CMTimeRangeGetEnd(Range r) { return CMTimeAdd(r.start, r.length); }
 OSStatus CMVideoFormatDescriptionCreate(CFAllocatorRef a, uint32_t codec, int32_t w, int32_t h, CFDictionaryRef x, CFTypeRef *out) { if (out) *out = NULL; return NONE; }
 int64_t CMVideoFormatDescriptionGetDimensions(CFTypeRef f) { return 0; }
 OSStatus CMBlockBufferCreateWithMemoryBlock(CFAllocatorRef a, void *p, size_t n, CFAllocatorRef b, const void *c, size_t o, size_t l, uint32_t f, CFTypeRef *out) { if (out) *out = NULL; return NONE; }
@@ -40,6 +44,7 @@ OSStatus CMSampleBufferGetSampleTimingInfo(CFTypeRef b, long i, Timing *out) {
   MXESample *s = sample(b); if (!s || !out || i < 0 || i >= s->count) return -12731;
   *out = (Timing){CMTimeMake(1, (int32_t)s->format.rate), s->time, kCMTimeInvalid}; out->shown = CMTimeAdd(s->time, CMTimeMake(i, (int32_t)s->format.rate)); return 0;
 }
+Time CMSampleBufferGetOutputPresentationTimeStamp(CFTypeRef b) { return CMSampleBufferGetPresentationTimeStamp(b); } Time CMSampleBufferGetOutputDecodeTimeStamp(CFTypeRef b) { return kCMTimeInvalid; }
 uint32_t CMFormatDescriptionGetMediaType(CFTypeRef b) { return sample(b) ? 'soun' : 0; } uint32_t CMFormatDescriptionGetMediaSubType(CFTypeRef b) { return sample(b) ? 'lpcm' : 0; } const Format *CMAudioFormatDescriptionGetStreamBasicDescription(CFTypeRef b) { MXESample *s = sample(b); return s ? &s->format : NULL; }
 size_t CMBlockBufferGetDataLength(CFTypeRef b) { return sample(b) ? sample(b)->data.length : 0; }
 OSStatus CMBlockBufferCopyDataBytes(CFTypeRef b, size_t at, size_t n, void *out) { MXESample *s = sample(b); if (!s || !out || at > s->data.length || n > s->data.length - at) return -12704; memcpy(out, (const char *)s->data.bytes + at, n); return 0; }

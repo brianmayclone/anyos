@@ -1,0 +1,21 @@
+// Names of what cameras write into a picture.
+#include <CoreFoundation/CoreFoundation.h>
+#define NAME(k, v) const CFStringRef k = CFSTR(v);
+NAME(kCGImageDestinationImageMaxPixelSize, "kCGImageDestinationImageMaxPixelSize") NAME(kCGImagePropertyColorModelRGB, "RGB") NAME(kCGImagePropertyExifApertureValue, "ApertureValue")
+NAME(kCGImagePropertyExifAuxDictionary, "{ExifAux}") NAME(kCGImagePropertyExifAuxLensInfo, "LensInfo") NAME(kCGImagePropertyExifAuxLensModel, "LensModel")
+NAME(kCGImagePropertyExifAuxLensSerialNumber, "LensSerialNumber") NAME(kCGImagePropertyExifAuxSerialNumber, "SerialNumber") NAME(kCGImagePropertyExifBodySerialNumber, "BodySerialNumber")
+NAME(kCGImagePropertyExifDateTimeDigitized, "DateTimeDigitized") NAME(kCGImagePropertyExifDateTimeOriginal, "DateTimeOriginal") NAME(kCGImagePropertyExifDictionary, "{Exif}")
+NAME(kCGImagePropertyExifExposureBiasValue, "ExposureBiasValue") NAME(kCGImagePropertyExifExposureMode, "ExposureMode") NAME(kCGImagePropertyExifExposureProgram, "ExposureProgram")
+NAME(kCGImagePropertyExifExposureTime, "ExposureTime") NAME(kCGImagePropertyExifFNumber, "FNumber") NAME(kCGImagePropertyExifFileSource, "FileSource")
+NAME(kCGImagePropertyExifFocalLength, "FocalLength") NAME(kCGImagePropertyExifISOSpeed, "ISOSpeed") NAME(kCGImagePropertyExifISOSpeedRatings, "ISOSpeedRatings")
+NAME(kCGImagePropertyExifLensMake, "LensMake") NAME(kCGImagePropertyExifLensModel, "LensModel") NAME(kCGImagePropertyExifLensSerialNumber, "LensSerialNumber")
+NAME(kCGImagePropertyExifMakerNote, "MakerNote") NAME(kCGImagePropertyExifMeteringMode, "MeteringMode") NAME(kCGImagePropertyExifUserComment, "UserComment")
+NAME(kCGImagePropertyGPSAltitude, "Altitude") NAME(kCGImagePropertyGPSAltitudeRef, "AltitudeRef") NAME(kCGImagePropertyGPSDictionary, "{GPS}") NAME(kCGImagePropertyGPSLatitude, "Latitude")
+NAME(kCGImagePropertyGPSLatitudeRef, "LatitudeRef") NAME(kCGImagePropertyGPSLongitude, "Longitude") NAME(kCGImagePropertyGPSLongitudeRef, "LongitudeRef")
+NAME(kCGImagePropertyGroupImageDisparityAdjustment, "ImageDisparityAdjustment") NAME(kCGImagePropertyGroupImageIndexLeft, "ImageIndexLeft")
+NAME(kCGImagePropertyGroupImageIndexRight, "ImageIndexRight") NAME(kCGImagePropertyGroups, "{Groups}") NAME(kCGImagePropertyHEIFDictionary, "{HEIF}") NAME(kCGImagePropertyProfileName, "ProfileName")
+NAME(kCGImagePropertyTIFFDateTime, "DateTime") NAME(kCGImagePropertyTIFFDictionary, "{TIFF}") NAME(kCGImagePropertyTIFFImageDescription, "ImageDescription") NAME(kCGImagePropertyTIFFMake, "Make")
+NAME(kCGImagePropertyTIFFModel, "Model") NAME(kCGImagePropertyTIFFResolutionUnit, "ResolutionUnit") NAME(kCGImagePropertyTIFFSoftware, "Software") NAME(kCGImagePropertyTIFFXResolution, "XResolution")
+NAME(kCGImagePropertyTIFFYResolution, "YResolution") NAME(kCGImageSourceDecodeRequest, "kCGImageSourceDecodeRequest") NAME(kCGImageSourceDecodeToHDR, "kCGImageSourceDecodeToHDR")
+NAME(kCGImageSourceDecodeToSDR, "kCGImageSourceDecodeToSDR") NAME(kCGImageSourceSubsampleFactor, "kCGImageSourceSubsampleFactor") NAME(kIIOCameraExtrinsics_Position, "Position")
+NAME(kIIOCameraModel_Intrinsics, "Intrinsics") NAME(kIIOMetadata_CameraExtrinsicsKey, "CameraExtrinsics") NAME(kIIOMetadata_CameraModelKey, "CameraModel")

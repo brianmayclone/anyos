@@ -1,5 +1,6 @@
 // The one display that programs see. AppKit knows its size from the desktop.
 #include <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
 typedef uint32_t CGDirectDisplayID; typedef int32_t CGError;
 enum { MAIN = 1, WRONG = 1001 };
 static struct { int width, height, scale; } now = {1024, 768, 100};
@@ -33,6 +34,9 @@ uint32_t CGDisplayModeGetIOFlags(CGDisplayModeRef m) { return m ? 7 : 0; } // va
 CFStringRef CGDisplayModeCopyPixelEncoding(CGDisplayModeRef m) { return m ? CFRetain(CFSTR("--------RRRRRRRRGGGGGGGGBBBBBBBB")) : NULL; }
 // The settings of anyOS change the resolution, not a program: only the current mode is taken.
 CGError CGDisplaySetDisplayMode(CGDirectDisplayID d, CGDisplayModeRef m, CFDictionaryRef o) { CGDisplayModeRef own = CGDisplayCopyDisplayMode(d); const bool same = own && m && CFEqual(own, m); if (own) CFRelease(own); return same ? 0 : WRONG; }
+CFTypeID CGDisplayModeGetTypeID(void) { return CFDataGetTypeID(); } uint32_t CGDisplayIsStereo(CGDirectDisplayID d) { return 0; } void CGGetLastMouseDelta(int32_t *x, int32_t *y) { if (x) *x = 0; if (y) *y = 0; }
+// Every display is drawn by the one graphics device.
+CFTypeRef CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID d) { if (d != MAIN) return NULL; void *m = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY); CFTypeRef (*device)(void) = m ? (CFTypeRef (*)(void))dlsym(m, "MTLCreateSystemDefaultDevice") : NULL; return device ? device() : NULL; }
 uint32_t CGDisplayIOServicePort(CGDirectDisplayID d) { return 0; }
 
 // Programs do not see or control the windows and input of others.

@@ -77,7 +77,7 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource messageport orderedset references filedescriptor".split()
 # On macOS the files are below `Versions`, with links to them. Here they have the
 # places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"
@@ -230,7 +230,7 @@ class Builder:
                            ["-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
                             "-D_LIBCPP_DISABLE_EXTERN_TEMPLATE", "-fstrict-aliasing", "-I", llvm / "libcxx/src",
                             *self.cxx, "-I", llvm / "libunwind/include"])
-        cxx = self.objects("cxx", [llvm / f"libcxx/src/{s}.cpp" for s in CXX],
+        cxx = self.objects("cxx", [*(llvm / f"libcxx/src/{s}.cpp" for s in CXX), HERE / "cxx/typed.cpp"],
                            ["-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI",
                             "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES", "-I", llvm / "libcxx/src", "-I", llvm / "libc",
                             "-DLIBC_NAMESPACE=__llvm_libc_common_utils", "-faligned-allocation", *self.cxx])
@@ -292,7 +292,7 @@ class Builder:
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "systemlog.c")], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "systemlog.c")], [*self.system, "-fno-builtin"])
         bear = party / "bearssl"
         more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
         more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
@@ -440,6 +440,9 @@ class Builder:
         parts = self.objects("test", [source / "metalview.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / "metalview")
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
+        accelerate = self.root / f"{FRAMEWORKS}/Accelerate.framework/Accelerate".lstrip("/")
+        parts = self.objects("test", [source / "arrays.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, accelerate, core, objc, self.libsystem(parts, [cxx, abi, objc, core, accelerate]), "-o", out / "arrays")
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
         parts = self.objects("test", [source / "record.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])

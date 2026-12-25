@@ -163,3 +163,4 @@ void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates
 // Before and after the views of a tree come into sight or leave it (viewcontroller.m).
 void controllers_will_show(NSView *v, BOOL y);
 void controllers_did_show(NSView *v, BOOL y);
+@interface NSWindow (MXEGestures) - (void)_gestures:(NSEvent *)e; @end

@@ -56,6 +56,7 @@ SHARED(currentApplication, NSRunningApplication)
 - (pid_t)processIdentifier { return getpid(); } - (BOOL)isTerminated { return NO; } - (BOOL)isActive { return [NSApp isActive]; } - (NSImage *)icon { return [NSApp applicationIconImage]; } - (BOOL)activateWithOptions:(NSUInteger)o { return YES; } - (BOOL)terminate { [NSApp terminate:nil]; return YES; }
 @end
 
+NAMED(NSWorkspaceActiveSpaceDidChangeNotification, "NSWorkspaceActiveSpaceDidChangeNotification") NAMED(NSWorkspaceWillUnmountNotification, "NSWorkspaceWillUnmountNotification") NAMED(NSTextContentTypeUsername, "NSTextContentTypeUsername") NAMED(NSTextContentTypePassword, "NSTextContentTypePassword")
 NAMED(NSWorkspaceWillSleepNotification, "NSWorkspaceWillSleepNotification") NAMED(NSWorkspaceDidWakeNotification, "NSWorkspaceDidWakeNotification") NAMED(NSWorkspaceDidLaunchApplicationNotification, "NSWorkspaceDidLaunchApplicationNotification") NAMED(NSWorkspaceDidTerminateApplicationNotification, "NSWorkspaceDidTerminateApplicationNotification") NAMED(NSWorkspaceDidMountNotification, "NSWorkspaceDidMountNotification") NAMED(NSWorkspaceDidUnmountNotification, "NSWorkspaceDidUnmountNotification")
 @interface NSObject (MXETypes)
 - (NSString *)preferredFilenameExtension;
@@ -204,3 +205,4 @@ VALUE(NSLevelIndicatorStyle, levelIndicatorStyle, setLevelIndicatorStyle, _style
 - (void)_show { NSDateComponents *c = [[self _gregorian] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute fromDate:_date]; control_set(self, SET_STATE, (uint32_t)([c minute] | [c hour] << 6 | [c day] << 11 | [c month] << 16 | ([c year] & 0xfff) << 20)); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t v = (uint32_t)e->v[1]; NSDateComponents *c = [[[NSDateComponents alloc] init] autorelease]; [c setMinute:v & 63]; [c setHour:v >> 6 & 31]; [c setDay:v >> 11 & 31]; [c setMonth:v >> 16 & 15]; [c setYear:v >> 20]; NSDate *d = [[self _gregorian] dateFromComponents:c]; if (!d) return; [self setDateValue:d]; [self _store]; [self sendAction:_action to:_target]; }
 @end
+BOOL NSPerformService(NSString *name, NSPasteboard *p) { return NO; } // no program offers services

@@ -3,7 +3,8 @@
 #include "cg.h"
 
 #define NAME(n) const CFStringRef n = CFSTR(#n)
-NAME(kCGColorSpaceGenericGray); NAME(kCGColorSpaceGenericRGB); NAME(kCGColorSpaceGenericCMYK); NAME(kCGColorSpaceGenericRGBLinear); NAME(kCGColorSpaceAdobeRGB1998); NAME(kCGColorSpaceSRGB); NAME(kCGColorSpaceGenericGrayGamma2_2); NAME(kCGColorSpaceDisplayP3); NAME(kCGColorSpaceLinearSRGB); NAME(kCGColorSpaceExtendedSRGB); NAME(kCGColorSpaceExtendedLinearSRGB); NAME(kCGColorSpaceExtendedDisplayP3); NAME(kCGColorSpaceExtendedLinearDisplayP3); NAME(kCGColorSpaceLinearGray); NAME(kCGColorSpaceExtendedGray); NAME(kCGColorSpaceITUR_709); NAME(kCGColorSpaceITUR_2100_PQ); NAME(kCGColorSpaceITUR_2100_HLG); NAME(kCGColorSpaceITUR_2020); NAME(kCGColorSpaceExtendedLinearITUR_2020);
+NAME(kCGColorSpaceDCIP3); NAME(kCGColorSpaceDisplayP3_HLG); NAME(kCGColorSpaceDisplayP3_PQ); NAME(kCGColorSpaceGenericXYZ); NAME(kCGColorSpaceITUR_2020_HLG); NAME(kCGColorSpaceITUR_2020_PQ); NAME(kCGColorSpaceGenericGray); NAME(kCGColorSpaceGenericRGB); NAME(kCGColorSpaceGenericCMYK); NAME(kCGColorSpaceGenericRGBLinear); NAME(kCGColorSpaceAdobeRGB1998); NAME(kCGColorSpaceSRGB); NAME(kCGColorSpaceGenericGrayGamma2_2); NAME(kCGColorSpaceDisplayP3); NAME(kCGColorSpaceLinearSRGB); NAME(kCGColorSpaceExtendedSRGB); NAME(kCGColorSpaceExtendedLinearSRGB); NAME(kCGColorSpaceExtendedDisplayP3); NAME(kCGColorSpaceExtendedLinearDisplayP3); NAME(kCGColorSpaceLinearGray); NAME(kCGColorSpaceExtendedGray); NAME(kCGColorSpaceITUR_709); NAME(kCGColorSpaceITUR_2100_PQ); NAME(kCGColorSpaceITUR_2100_HLG); NAME(kCGColorSpaceITUR_2020); NAME(kCGColorSpaceExtendedLinearITUR_2020);
+NAME(kCGColorSpaceACESCGLinear); NAME(kCGColorSpaceDisplayP3_PQ_EOTF); NAME(kCGColorSpaceExtendedITUR_2020); NAME(kCGColorSpaceITUR_2020_PQ_EOTF); NAME(kCGColorSpaceITUR_2020_sRGBGamma); NAME(kCGColorSpaceLinearDisplayP3); NAME(kCGColorSpaceLinearITUR_2020);
 NAME(kCGColorWhite); NAME(kCGColorBlack); NAME(kCGColorClear);
 
 static void space_free(CFTypeRef cf) { CGColorSpaceRef s = (CGColorSpaceRef)cf; if (s->name) CFRelease(s->name); if (s->icc) CFRelease(s->icc); if (s->under) CFRelease(s->under); free(s->table); }
@@ -25,7 +26,7 @@ CGColorSpaceRef CGColorSpaceCreateDeviceCMYK(void) { return CGColorSpaceRetain(s
 static bool has(CFStringRef s, CFStringRef part) { return CFStringFind(s, part, 0).location != kCFNotFound; }
 CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef n) {
   if (!n || CFGetTypeID(n) != CFStringGetTypeID() || !CFStringHasPrefix(n, CFSTR("kCGColorSpace"))) return NULL;
-  CGColorSpaceModel m = has(n, CFSTR("Gray")) ? kCGColorSpaceModelMonochrome : has(n, CFSTR("CMYK")) ? kCGColorSpaceModelCMYK : has(n, CFSTR("RGB")) || has(n, CFSTR("P3")) || has(n, CFSTR("ITUR")) ? kCGColorSpaceModelRGB : kCGColorSpaceModelUnknown; if (m < 0) return NULL;
+  CGColorSpaceModel m = has(n, CFSTR("Gray")) ? kCGColorSpaceModelMonochrome : has(n, CFSTR("CMYK")) ? kCGColorSpaceModelCMYK : has(n, CFSTR("RGB")) || has(n, CFSTR("ACESCG")) || has(n, CFSTR("P3")) || has(n, CFSTR("ITUR")) ? kCGColorSpaceModelRGB : kCGColorSpaceModelUnknown; if (m < 0) return NULL;
   CGColorSpaceRef s = space_new(m, n); s->linear = has(n, CFSTR("Linear")); s->wide = has(n, CFSTR("P3")); return s;
 }
 // The header of a profile names its model.
@@ -48,6 +49,7 @@ CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef s) { return s ? s->model 
 CFStringRef CGColorSpaceGetName(CGColorSpaceRef s) { return s ? s->name : NULL; }
 CFStringRef CGColorSpaceCopyName(CGColorSpaceRef s) { return s && s->name ? CFRetain(s->name) : NULL; }
 bool CGColorSpaceSupportsOutput(CGColorSpaceRef s) { return s && s->model <= kCGColorSpaceModelCMYK && s->model >= 0; }
+static bool ends(CGColorSpaceRef s, CFStringRef with) { return s && s->name && CFStringHasSuffix(s->name, with); } bool CGColorSpaceIsPQBased(CGColorSpaceRef s) { return ends(s, CFSTR("_PQ")); } bool CGColorSpaceIsHLGBased(CGColorSpaceRef s) { return ends(s, CFSTR("_HLG")); }
 bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef s) { return s && s->wide; }
 
 static double curve(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055; }

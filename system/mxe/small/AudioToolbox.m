@@ -57,3 +57,4 @@ OSStatus AudioQueueAddPropertyListener(Queue *q, UInt32 p, QueueChanged f, void 
 OSStatus AudioQueueGetCurrentTime(Queue *q, void *line, Stamp *t, Boolean *gap) { if (!queue(q)) return BAD_QUEUE; if (gap) *gap = false; if (!t) return 0; int late = q->records ? 0 : mxe_sound(2, NULL, 0); double at = q->played - (late > 0 ? late * q->format.rate / RATE : 0); *t = (Stamp){fmax(at, 0), mach_absolute_time(), 1, 0, {0}, 7, 0}; return 0; }
 // What could be asked about formats is not known.
 OSStatus AudioFormatGetPropertyInfo(UInt32 k, UInt32 n, const void *s, UInt32 *size) { if (size) *size = 0; return 'prop'; } OSStatus AudioFormatGetProperty(UInt32 k, UInt32 n, const void *s, UInt32 *size, void *out) { if (size) *size = 0; return 'prop'; }
+CFTypeRef AudioWorkIntervalCreate(const char *name, UInt32 clock, void *attributes) { return (CFTypeRef)[[NSObject alloc] init]; } // for os_workgroup_join

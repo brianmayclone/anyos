@@ -52,3 +52,5 @@ int CVMetalTextureCacheCreate(CFAllocatorRef a, CFDictionaryRef c, id device, CF
 }
 int CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef a) { return NO_METAL; }
 id CVMetalTextureGetTexture(CFTypeRef t) { return nil; }
+void CVMetalTextureCacheFlush(CFTypeRef cache, uint64_t options) { }
+Boolean CVIsCompressedPixelFormatAvailable(OSType f) { return false; }

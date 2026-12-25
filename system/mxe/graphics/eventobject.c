@@ -87,3 +87,5 @@ CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, uint32_t unit,
     return CGEventCreateScrollWheelEvent2(source, unit, count, a, b, c);
 }
 uint32_t CGEventSourceCounterForEventType(int32_t state, CGEventType type) { return 0; }
+// All events have the same source.
+CGEventSourceRef CGEventSourceCreate(int32_t state) { return (CGEventSourceRef)CFDataCreate(NULL, (const UInt8 *)&state, sizeof state); }
