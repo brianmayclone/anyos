@@ -84,6 +84,7 @@ pub(super) struct IdeController {
     /// Guest memory of the DMA transfer that runs in the background.
     dma_ranges: Vec<core::ops::Range<usize>>,
     background: Background,
+    /// The chosen mode as a bit, multiword in 0 to 2 and Ultra DMA in 4 to 6
     dma_modes: [u8; 2],
     bm: [dma::BusMaster; 2],
     write_target: Option<WriteTarget>,
@@ -543,12 +544,8 @@ impl IdeController {
                     self.dma_write = None;
                     self.dma_modes = [0; 2];
                     self.bm[0] = Default::default();
-                    self.sector_count = 1;
-                    self.lba_low = 1;
-                    self.lba_mid = 0;
-                    self.lba_high = 0;
+                    self.sign();
                     self.drive_head = 0xa0;
-                    self.error = 1;
                     self.features = 0;
                     self.write_target = None;
                     self.data.clear();
@@ -784,9 +781,15 @@ impl IdeController {
         write_ide_word(
             &mut self.data,
             63,
-            7 | (u16::from(self.dma_modes[device]) << 8),
+            7 | (u16::from(self.dma_modes[device] & 7) << 8),
         );
-        write_ide_word(&mut self.data, 53, 1);
+        // UEFI firmware reads word by word unless a disk offers Ultra DMA.
+        write_ide_word(
+            &mut self.data,
+            88,
+            7 | (u16::from(self.dma_modes[device] >> 4) << 8),
+        );
+        write_ide_word(&mut self.data, 53, 1 | 1 << 2);
         write_ide_word(
             &mut self.data,
             59,
@@ -960,7 +963,12 @@ impl IdeController {
                 self.error = 0;
                 return;
             }
-            0x90 | 0x91 => {}
+            0x90 => {
+                self.sign();
+                self.status = STATUS_DRDY;
+                return;
+            }
+            0x91 => {}
             0xc6 => {
                 let count = self.sector_count;
                 if count > MAX_MULTIPLE || (count != 0 && !count.is_power_of_two()) {
@@ -988,6 +996,9 @@ impl IdeController {
                 0x03 if matches!(self.sector_count, 0x20..=0x22) => {
                     self.dma_modes[device] = 1 << (self.sector_count - 0x20)
                 }
+                0x03 if matches!(self.sector_count, 0x40..=0x42) => {
+                    self.dma_modes[device] = 0x10 << (self.sector_count - 0x40)
+                }
                 0x02 | 0x82 if self.selected_storage().writable() => {
                     let enable = self.features == 0x02;
                     if !enable && !self.flush_selected() {
@@ -1001,6 +1012,16 @@ impl IdeController {
         }
         self.error = 0;
         self.status = STATUS_DRDY;
+    }
+
+    /// What a disk shows after a reset or its diagnosis: no fault, and that it
+    /// is a disk. UEFI firmware recognizes it by this.
+    fn sign(&mut self) {
+        self.error = 1;
+        self.sector_count = 1;
+        self.lba_low = 1;
+        self.lba_mid = 0;
+        self.lba_high = 0;
     }
 
     fn set_error(&mut self, error: u8) {
@@ -1680,6 +1701,36 @@ mod tests {
             out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);
             assert_eq!(status(&mut d), STATUS_DRDY);
             assert_eq!(identify_word(&mut d, 85) & (1 << 5) != 0, feature == 0x02);
+        }
+    }
+
+    #[test]
+    fn one_way_of_dma_is_active_at_a_time() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; SECTOR_SIZE]);
+        for (mode, words) in [(0x22, [0x407, 7]), (0x42, [7, 0x407]), (0x08, [7, 7])] {
+            out(&mut d, PRIMARY_ERROR_FEATURES, 3);
+            out(&mut d, PRIMARY_SECTOR_COUNT, mode);
+            out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);
+            assert_eq!([63, 88].map(|word| identify_word(&mut d, word)), words);
+        }
+        out(&mut d, PRIMARY_SECTOR_COUNT, 0x43);
+        out(&mut d, PRIMARY_STATUS_COMMAND, 0xef);
+        assert_ne!(status(&mut d) & STATUS_ERR, 0);
+    }
+
+    #[test]
+    fn firmware_finds_a_disk_by_its_diagnosis() {
+        let mut d = IdeController::with_memory_disk(alloc::vec![0; SECTOR_SIZE]);
+        for (head, found) in [(0xe0, [1, 1, 0, 0]), (0xf0, [0; 4])] {
+            out(&mut d, PRIMARY_DRIVE_HEAD, head);
+            for port in [PRIMARY_SECTOR_COUNT, PRIMARY_LBA_LOW, PRIMARY_LBA_MID, PRIMARY_LBA_HIGH] {
+                out(&mut d, port, 0x77);
+            }
+            out(&mut d, PRIMARY_STATUS_COMMAND, 0x90);
+            out(&mut d, PRIMARY_DRIVE_HEAD, head);
+            let signature = [PRIMARY_SECTOR_COUNT, PRIMARY_LBA_LOW, PRIMARY_LBA_MID, PRIMARY_LBA_HIGH]
+                .map(|port| read_register(&mut d, port));
+            assert_eq!(signature, found);
         }
     }
 
