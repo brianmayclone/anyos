@@ -3,14 +3,11 @@
 #include "calls64.h"
 
 enum { STEPS = 16 }; // lines for one curve
-int SaveDC(Handle);
-int RestoreDC(Handle, int);
-int ExtSelectClipRgn(Handle, Handle, int);
 int SelectClipRgn(Handle, Handle);
 int GetClipRgn(Handle, Handle);
 int OffsetRgn(Handle, int, int);
 int CombineRgn(Handle, Handle, Handle, int);
-int GetRgnBox(Handle, Rect *);
+u32 GetRegionData(Handle, u32, void *);
 Handle CreateRectRgn(int, int, int, int);
 int DeleteObject(Handle);
 int FillRect(Handle, const Rect *, Handle);
@@ -62,13 +59,16 @@ EXPORT int PolylineTo(Handle dc, const Point *p, u32 count) {
     free(line);
     return ok;
 }
+// The clip of a device context is one rectangle, so a region is filled piece by piece.
 EXPORT int FillRgn(Handle dc, Handle region, Handle brush) {
-    Rect box;
-    if (!brush || !GetRgnBox(region, &box)) return fail_with(6);
-    if (!SaveDC(dc)) return 0;
-    ExtSelectClipRgn(dc, region, 1);
-    int ok = FillRect(dc, &box, brush) != 0;
-    RestoreDC(dc, -1);
+    u32 bytes = GetRegionData(region, 0, 0);
+    if (!brush || !bytes) return fail_with(6);
+    u32 *data = malloc(bytes);
+    if (!data) return fail_with(8);
+    int ok = GetRegionData(region, bytes, data) == bytes;
+    const Rect *r = (const Rect *)(const void *)(data + 8); // after the header
+    for (u32 i = 0; ok && i < data[2]; ++i) ok = FillRect(dc, &r[i], brush) != 0;
+    free(data);
     return ok;
 }
 EXPORT int PaintRgn(Handle dc, Handle region) { return FillRgn(dc, region, GetCurrentObject(dc, 2)); }
