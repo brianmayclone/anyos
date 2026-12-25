@@ -22,6 +22,7 @@ atl.dll
 oleacc.dll
 uiautomationcore.dll
 netapi32.dll
+activeds.dll
 bcrypt.dll
 bcryptprimitives.dll
 msdelta.dll
@@ -4268,6 +4269,27 @@ wintrust.dll!WTHelperProvDataFromStateData=forward:wxegdi.dll!WTHelperProvDataFr
 wintrust.dll!WTHelperGetProvSignerFromChain=forward:wxegdi.dll!WTHelperGetProvSignerFromChain
 wintrust.dll!WTHelperGetProvCertFromChain=forward:wxegdi.dll!WTHelperGetProvCertFromChain
 netapi32.dll!NetGetAadJoinInformation=forward:wxegdi.dll!NetGetAadJoinInformation
+netapi32.dll!NetUserAdd=forward:wxegdi.dll!NetUserAdd
+netapi32.dll!NetUserDel=forward:wxegdi.dll!NetUserDel
+netapi32.dll!NetUserSetInfo=forward:wxegdi.dll!NetUserSetInfo
+netapi32.dll!NetUserGetGroups=forward:wxegdi.dll!NetUserGetGroups
+netapi32.dll!NetUserGetLocalGroups=forward:wxegdi.dll!NetUserGetLocalGroups
+netapi32.dll!NetGroupAddUser=forward:wxegdi.dll!NetGroupAddUser
+netapi32.dll!NetGroupDelUser=forward:wxegdi.dll!NetGroupDelUser
+netapi32.dll!NetLocalGroupAdd=forward:wxegdi.dll!NetLocalGroupAdd
+netapi32.dll!NetLocalGroupDel=forward:wxegdi.dll!NetLocalGroupDel
+netapi32.dll!NetLocalGroupGetInfo=forward:wxegdi.dll!NetLocalGroupGetInfo
+netapi32.dll!NetLocalGroupSetInfo=forward:wxegdi.dll!NetLocalGroupSetInfo
+netapi32.dll!NetLocalGroupAddMembers=forward:wxegdi.dll!NetLocalGroupAddMembers
+netapi32.dll!NetLocalGroupDelMembers=forward:wxegdi.dll!NetLocalGroupDelMembers
+netapi32.dll!NetShareAdd=forward:wxegdi.dll!NetShareAdd
+netapi32.dll!NetShareDel=forward:wxegdi.dll!NetShareDel
+netapi32.dll!NetShareGetInfo=forward:wxegdi.dll!NetShareGetInfo
+netapi32.dll!NetShareSetInfo=forward:wxegdi.dll!NetShareSetInfo
+netapi32.dll!DsGetDcNameW=forward:wxegdi.dll!DsGetDcNameW
+advapi32.dll!LsaAddAccountRights=forward:wxegdi.dll!LsaAddAccountRights
+advapi32.dll!LsaRemoveAccountRights=forward:wxegdi.dll!LsaRemoveAccountRights
+advapi32.dll!LsaEnumerateAccountsWithUserRight=forward:wxegdi.dll!LsaEnumerateAccountsWithUserRight
 netapi32.dll!NetFreeAadJoinInformation=forward:wxegdi.dll!NetFreeAadJoinInformation
 netapi32.dll!NetGetJoinInformation=forward:wxegdi.dll!NetGetJoinInformation
 netapi32.dll!NetApiBufferFree=forward:wxegdi.dll!NetApiBufferFree
@@ -5775,6 +5797,7 @@ const BASE_DLLS: &[&str] = &[
     "oleacc.dll",
     "uiautomationcore.dll",
     "netapi32.dll",
+    "activeds.dll",
     "bcrypt.dll",
     "bcryptprimitives.dll",
     "msdelta.dll",
@@ -6248,6 +6271,8 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
         } else if *dll == "cabinet.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/cabinet.dll")).to_vec()
         } else if *dll == "wsock32.dll" {
+        } else if *dll == "activeds.dll" {
+            include_bytes!(concat!(env!("OUT_DIR"), "/activeds.dll")).to_vec()
             include_bytes!(concat!(env!("OUT_DIR"), "/wsock32.dll")).to_vec()
         } else if *dll == "ws2_32.dll" {
             include_bytes!(concat!(env!("OUT_DIR"), "/ws2_32.dll")).to_vec()

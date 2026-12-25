@@ -1,0 +1,4 @@
+LIBRARY activeds.dll
+EXPORTS
+    ADsGetObject=wxegdi.ADsGetObject @3
+    ADsOpenObject=wxegdi.ADsOpenObject @9

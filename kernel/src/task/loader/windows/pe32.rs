@@ -170,6 +170,7 @@ fn system(dll: &str) -> bool {
             | "wintrust.dll"
             | "setupapi.dll"
             | "netapi32.dll"
+            | "activeds.dll"
             | "cabinet.dll"
             | "msi.dll"
             | "gdi32.dll"
@@ -422,6 +423,13 @@ fn link(
                     20 => exports.get("FDICreate"),
                     22 => exports.get("FDICopy"),
                     23 => exports.get("FDIDestroy"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll == "activeds.dll" {
+                match raw & 0x7fff_ffff {
+                    3 => exports.get("ADsGetObject"),
+                    9 => exports.get("ADsOpenObject"),
                     _ => None,
                 }
                 .copied()
