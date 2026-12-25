@@ -32,7 +32,13 @@ define %corner @corner_from_attributes(<2 x float> %a, <4 x float> %c) {
   %3 = insertvalue %corner %2, <4 x float> %c, 2
   ret %corner %3
 }
-define <4 x float> @plain(<4 x float> %c) { ret <4 x float> %c }
+; Opaque colours stay as they are. The conversion to a truth value is what compilers make of (uint)x & 1.
+define <4 x float> @plain(<4 x float> %c) {
+  %w = extractelement <4 x float> %c, i32 3
+  %on = fptoui float %w to i1
+  %k = select i1 %on, <4 x float> %c, <4 x float> zeroinitializer
+  ret <4 x float> %k
+}
 declare { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1), ptr addrspace(2), <2 x float>, i1, <2 x i32>, i1, float, float, i32)
 define <4 x float> @pictured(<2 x float> %t, <4 x float> %c, ptr addrspace(1) %p, ptr addrspace(2) %s) {
   %1 = call { <4 x float>, i8 } @air.sample_texture_2d.v4f32(ptr addrspace(1) %p, ptr addrspace(2) %s, <2 x float> %t, i1 true, <2 x i32> zeroinitializer, i1 false, float 0.0, float 0.0, i32 0)

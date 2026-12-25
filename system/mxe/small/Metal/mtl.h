@@ -76,6 +76,7 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @end
 @interface MTLFunctionConstantValues : NSObject <NSCopying> { @public NSMutableDictionary *_values; } // an expression for a name or for "#INDEX"
 @end
+extern MXEMetalTexture MXETextureOf(MTLTextureDescriptor *d);
 extern id MXEFunctionConstant(NSString *line);
 @interface MXELibrary : MXEMetalObject { @public NSMutableDictionary *_functions; NSDictionary *_constants; NSString *_source; id _options; }
 - (id)initWithBytes:(NSData *)d device:(id)v error:(NSError **)e; - (id)initWithSource:(NSString *)s options:(id)o device:(id)v error:(NSError **)e;

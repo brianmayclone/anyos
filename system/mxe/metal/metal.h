@@ -10,6 +10,8 @@ enum MXEMetalCall {
   MXE_METAL_NAME,          /* (text, bytes) */
   MXE_METAL_BUFFER,        /* (MXEMetalBuffer *) -> object */
   MXE_METAL_TEXTURE,       /* (const MXEMetalTexture *) -> object */
+  MXE_METAL_INSIDE,        /* (buffer, const MXEMetalTexture *, offset, bytes per row) -> texture that lies in the buffer */
+  MXE_METAL_ROWS,          /* (format) -> what the bytes per row of such a texture are a multiple of */
   MXE_METAL_VIEW,          /* (texture, const MXEMetalTexture *) -> object */
   MXE_METAL_SAMPLER,       /* (const MXEMetalSampler *) -> object */
   MXE_METAL_FREE,          /* (object), once no command uses it any more */
@@ -29,7 +31,7 @@ enum MXEMetalCall {
   MXE_METAL_COMPILED_FREE, /* (MXECompiled *) */
 };
 
-typedef struct { uint64_t bytes; void *contents; uint64_t address; } MXEMetalBuffer; /* the last two are answers */
+typedef struct { uint64_t bytes; void *contents; uint64_t address; } MXEMetalBuffer; /* the last two are answers; `contents` may bring memory of the program to share */
 typedef struct { uint32_t type, format, width, height, depth, mipmaps, samples, layers, usage, first_mipmap, first_layer; uint8_t swizzle[4]; } MXEMetalTexture; /* numbers as in Metal */
 typedef struct { uint32_t min, mag, mip, s, t, r, border, compare, anisotropy, unnormalized; float least, most; } MXEMetalSampler;
 typedef struct { uint32_t x, y, z, width, height, depth, mipmap, layer; void *bytes; uint64_t row, image; } MXEMetalRegion;

@@ -106,6 +106,51 @@
      // Parse attribute arguments
      if (Tok.is(tok::l_paren))
        AttrParsed = ParseCXX11AttributeArgs(AttrName, AttrLoc, Attrs, EndLoc,
+--- a/lib/Sema/SemaDecl.cpp
++++ b/lib/Sema/SemaDecl.cpp
+@@ -3939,6 +3939,9 @@
+         //   [...] A member shall not be declared twice in the
+         //   member-specification, except that a nested class or member
+         //   class template can be declared and then later defined.
++        // Metal: one for each kind of memory, which all look alike here.
++        if (getLangOpts().Metal)
++          return true;
+         if (!inTemplateInstantiation()) {
+           unsigned NewDiag;
+           if (isa<CXXConstructorDecl>(OldMethod))
+@@ -15325,6 +15328,13 @@
+   if (canRedefineFunction(Definition, getLangOpts()))
+     return;
+ 
++  // Metal: the same for another kind of memory. The first one is enough.
++  if (getLangOpts().Metal && SkipBody && !FD->hasAttr<AnnotateAttr>()) {
++    SkipBody->ShouldSkip = true;
++    SkipBody->Previous = const_cast<FunctionDecl*>(Definition);
++    return;
++  }
++
+   // Don't emit an error when this is redefinition of a typo-corrected
+   // definition.
+   if (TypoCorrectedFunctionDefinitions.count(Definition))
+--- a/lib/Sema/SemaDeclCXX.cpp
++++ b/lib/Sema/SemaDeclCXX.cpp
+@@ -10445,6 +10445,16 @@
+ 
+   AdjustDeclIfTemplate(TagDecl);
+ 
++  // Metal: methods for other kinds of memory were marked, nobody needs to find them.
++  if (auto *Record = dyn_cast<CXXRecordDecl>(TagDecl); Record && getLangOpts().Metal) {
++    SmallVector<Decl *, 8> Repeated;
++    for (Decl *D : Record->decls())
++      if (isa<CXXMethodDecl, FunctionTemplateDecl>(D) && D->isInvalidDecl())
++        Repeated.push_back(D);
++    for (Decl *D : Repeated)
++      Record->removeDecl(D);
++  }
++
+   for (const ParsedAttr &AL : AttrList) {
+     if (AL.getKind() != ParsedAttr::AT_Visibility)
+       continue;
 --- a/lib/Sema/SemaExpr.cpp
 +++ b/lib/Sema/SemaExpr.cpp
 @@ -3819,7 +3819,7 @@

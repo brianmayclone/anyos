@@ -12,7 +12,7 @@ extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *
 namespace metal {
 #define MXE_VULKAN(F) \
   F(CreateBuffer) F(DestroyBuffer) F(GetBufferMemoryRequirements) F(AllocateMemory) F(FreeMemory) F(BindBufferMemory) F(MapMemory) F(GetBufferDeviceAddress) \
-  F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(BindImageMemory) F(CreateImageView) F(DestroyImageView) F(CreateSampler) F(DestroySampler) \
+  F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(GetImageSubresourceLayout) F(BindImageMemory) F(CreateImageView) F(DestroyImageView) F(CreateSampler) F(DestroySampler) \
   F(CreateCommandPool) F(DestroyCommandPool) F(AllocateCommandBuffers) F(BeginCommandBuffer) F(EndCommandBuffer) F(QueueSubmit) F(CreateFence) F(DestroyFence) F(WaitForFences) \
   F(CmdPipelineBarrier) F(CmdCopyBufferToImage) F(CmdCopyImageToBuffer) F(CmdCopyBuffer) F(CmdCopyImage) F(CmdFillBuffer) F(CmdBlitImage) \
   F(CreateShaderModule) F(DestroyShaderModule) F(CreateDescriptorSetLayout) F(DestroyDescriptorSetLayout) F(CreatePipelineLayout) F(DestroyPipelineLayout) F(CreateComputePipelines) F(CreateGraphicsPipelines) F(DestroyPipeline) \
@@ -24,6 +24,9 @@ namespace metal {
 struct Device {
   VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
   VkPhysicalDeviceMemoryProperties memory;
+  bool explicit_rows;  // VK_EXT_image_drm_format_modifier: pictures with any number of bytes per row
+  /// Makes memory of the program usable for the device. NULL if the driver cannot do that.
+  PFN_vkGetMemoryHostPointerPropertiesEXT GetMemoryHostPointerPropertiesEXT;
   std::mutex submitting;          // a queue takes one caller at a time
   std::atomic<bool> lost{false};  // after VK_ERROR_DEVICE_LOST nothing more is asked of it
 #define F(n) PFN_vk##n n;
@@ -38,7 +41,7 @@ Device *device();
 
 enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
 struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
-struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0; };
+struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0; };  // `room`: with the unused end of its memory
 /// How the pixels of a format lie in memory: compressed ones come in blocks.
 struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
 Format format(uint32_t metal);
@@ -51,7 +54,8 @@ struct Texture : Object {
 };
 struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler = 0; };
 
-Buffer *buffer(uint64_t bytes);
+/// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.
+Buffer *buffer(uint64_t bytes, void *theirs = nullptr);
 void release(Buffer *b);
 void release(Texture *t);
 void release(Sampler *s);

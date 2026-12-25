@@ -1,17 +1,20 @@
 // Metal as a program uses it: metal LIBRARY. The shaders are in metal/shaders.ll.
 #import <Foundation/Foundation.h>
+#include <sys/mman.h>
+#include <unistd.h>
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
 extern id MTLCreateSystemDefaultDevice(void);
 @protocol Metal
 - (id)newHeapWithDescriptor:(id)d; - (NSUInteger)usedSize; - (id)heap; - (id)newSharedEvent; - (uint64_t)signaledValue; - (void)setSignaledValue:(uint64_t)v; - (void)encodeWaitForEvent:(id)e value:(uint64_t)v; - (void)encodeSignalEvent:(id)e value:(uint64_t)v; - (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)t; - (void)notifyListener:(id)l atValue:(uint64_t)v block:(void (^)(id, uint64_t))b;
-- (id)name; - (NSUInteger)index; - (NSUInteger)type; - (BOOL)supportsFamily:(NSInteger)f; - (id)newCommandQueue; - (id)commandBuffer; - (void)commit; - (void)waitUntilCompleted; - (void)addCompletedHandler:(void (^)(id))h; - (id)error; - (NSUInteger)status;
+- (id)newBufferWithBytesNoCopy:(void *)p length:(NSUInteger)n options:(NSUInteger)o deallocator:(void (^)(void *, NSUInteger))f; - (id)name; - (NSUInteger)index; - (NSUInteger)type; - (BOOL)supportsFamily:(NSInteger)f; - (id)newCommandQueue; - (id)commandBuffer; - (void)commit; - (void)waitUntilCompleted; - (void)addCompletedHandler:(void (^)(id))h; - (id)error; - (NSUInteger)status;
 - (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e; - (NSDictionary *)functionConstantsDictionary; - (id)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e; - (id)newLibraryWithURL:(NSURL *)u error:(NSError **)e; - (id)newLibraryWithData:(id)d error:(NSError **)e; - (id)newFunctionWithName:(NSString *)n; - (id)functionNames; - (NSUInteger)functionType;
 - (id)newRenderPipelineStateWithDescriptor:(id)d error:(NSError **)e; - (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e;
 - (id)newBufferWithLength:(NSUInteger)n options:(NSUInteger)o; - (id)newBufferWithBytes:(const void *)p length:(NSUInteger)n options:(NSUInteger)o; - (void *)contents; - (NSUInteger)length;
+- (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(NSUInteger)f; - (id)newTextureWithDescriptor:(id)d offset:(NSUInteger)o bytesPerRow:(NSUInteger)r; - (NSUInteger)bufferOffset; - (NSUInteger)bufferBytesPerRow; - (id)buffer;
 - (id)newTextureWithDescriptor:(id)d; - (void)getBytes:(void *)p bytesPerRow:(NSUInteger)r fromRegion:(Box)g mipmapLevel:(NSUInteger)l; - (void)replaceRegion:(Box)g mipmapLevel:(NSUInteger)l withBytes:(const void *)p bytesPerRow:(NSUInteger)r; - (id)newSamplerStateWithDescriptor:(id)d;
 - (id)renderCommandEncoderWithDescriptor:(id)d; - (id)computeCommandEncoder; - (id)blitCommandEncoder; - (void)endEncoding; - (void)setRenderPipelineState:(id)p; - (void)setComputePipelineState:(id)p;
 - (void)setVertexBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setVertexBytes:(const void *)p length:(NSUInteger)n atIndex:(NSUInteger)i; - (void)setFragmentBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setFragmentTexture:(id)t atIndex:(NSUInteger)i; - (void)setFragmentSamplerState:(id)s atIndex:(NSUInteger)i; - (void)drawPrimitives:(NSUInteger)p vertexStart:(NSUInteger)s vertexCount:(NSUInteger)n;
-- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
+- (void)setBuffer:(id)b offset:(NSUInteger)o atIndex:(NSUInteger)i; - (void)setTexture:(id)t atIndex:(NSUInteger)i; - (void)setThreadgroupMemoryLength:(NSUInteger)n atIndex:(NSUInteger)i; - (void)dispatchThreadgroups:(Extent)n threadsPerThreadgroup:(Extent)g; - (void)copyFromBuffer:(id)a sourceOffset:(NSUInteger)o toBuffer:(id)b destinationOffset:(NSUInteger)p size:(NSUInteger)n;
 @end
 @interface MTLFunctionConstantValues : NSObject
 - (void)setConstantValue:(const void *)p type:(NSUInteger)t atIndex:(NSUInteger)i; - (void)setConstantValue:(const void *)p type:(NSUInteger)t withName:(NSString *)n;
@@ -22,7 +25,7 @@ extern id MTLCreateSystemDefaultDevice(void);
 @interface MTLSharedEventListener : NSObject
 @end
 @interface MTLTextureDescriptor : NSObject
-+ (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m; @property NSUInteger usage, mipmapLevelCount;
++ (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m; @property NSUInteger usage, mipmapLevelCount, textureType, sampleCount, storageMode;
 @end
 @interface MTLRenderPassAttachmentDescriptor : NSObject
 @property (strong) id texture; @property NSUInteger loadAction, storeAction; @property Clear clearColor;
@@ -93,11 +96,32 @@ int main(int argc, char **argv) {
       f = [w newFunctionWithName:@"chosen" constantValues:v error:&e]; k = [d newComputePipelineStateWithFunction:f error:&e]; check(k != nil, "kernel with constants"); c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; if (twice) [x setBuffer:more offset:0 atIndex:1];
       [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == (mode == 1 ? 2 * i + 5 : i + (mode ? 42 : 1)); check(right, mode == 0 ? "not given" : mode == 1 ? "with a buffer" : "by name");
     }
+    // Memory of the program
+    __block int freed = 0; @autoreleasepool { uint32_t *own = mmap(NULL, 16384, 3, MAP_ANON | MAP_PRIVATE, -1, 0); id<Metal> b1 = [d newBufferWithBytesNoCopy:own length:16384 options:0 deallocator:^(void *p, NSUInteger l) { freed = p == own && l == 16384; munmap(p, l); }]; own[1] = 77; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:b1 sourceOffset:4 toBuffer:b1 destinationOffset:8192 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(b1 && [b1 contents] == own && own[2048] == 77, "shared memory"); c = nil; x = nil; }
+    for (int i = 0; i < 100 && !freed; i++) usleep(10000); check(freed, "shared memory given back");
+    // Textures in the memory of a buffer: rows as short as the device likes them, and longer ones
+    for (int longer = 0; longer < 2; longer++) @autoreleasepool {
+      NSUInteger step = [d minimumLinearTextureAlignmentForPixelFormat:70], row = (100 * 4 + step - 1) / step * step + (longer ? step : 0), at = 2 * step; check(step >= 16 && !(step & (step - 1)), "alignment of rows"); id<Metal> b1 = [d newBufferWithLength:at + row * 8 options:0]; uint32_t *w = [b1 contents]; w[at / 4 + row / 4 * 3 + 5] = 0xff112233;
+      MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:100 height:8 mipmapped:NO]; td.usage = 7; id<Metal> in1 = [b1 newTextureWithDescriptor:td offset:at bytesPerRow:row]; check(in1 != nil && [in1 bufferOffset] == at && [in1 bufferBytesPerRow] == row && [in1 buffer] == b1, "texture in a buffer"); uint32_t got = 0;
+      [in1 getBytes:&got bytesPerRow:4 fromRegion:(Box){5, 3, 0, {1, 1, 1}} mipmapLevel:0]; check(got == 0xff112233, "sees the buffer"); got = 0xff445566; [in1 replaceRegion:(Box){99, 7, 0, {1, 1, 1}} mipmapLevel:0 withBytes:&got bytesPerRow:4]; check(w[at / 4 + row / 4 * 7 + 99] == 0xff445566, "writes into the buffer");
+      check(![b1 newTextureWithDescriptor:td offset:at + row bytesPerRow:row], "too large for the buffer");
+    }
     // Two queues that wait for each other and for the program
     id<Metal, NSObject> ev = [d newSharedEvent], q2 = [d newCommandQueue], one = [queue commandBuffer], two = [q2 commandBuffer]; __block uint64_t heard = 0; dispatch_semaphore_t s2 = dispatch_semaphore_create(0); [ev notifyListener:[MTLSharedEventListener new] atValue:3 block:^(id x, uint64_t v) { heard = v; dispatch_semaphore_signal(s2); }];
     [two encodeWaitForEvent:ev value:2]; [two encodeSignalEvent:ev value:3]; [two commit]; [one encodeWaitForEvent:ev value:1]; [one encodeSignalEvent:ev value:2]; [one commit]; check(![ev waitUntilSignaledValue:2 timeoutMS:50] && [ev signaledValue] == 0, "still waiting");
-    [ev setSignaledValue:1]; [two waitUntilCompleted]; check([ev signaledValue] == 3 && [one status] == 4, "one after the other"); check(!dispatch_semaphore_wait(s2, dispatch_time(0, 2000000000)) && heard == 3, "told of the event");
+    [ev setSignaledValue:1]; [two waitUntilCompleted]; [one waitUntilCompleted]; check([ev signaledValue] == 3 && [one status] == 4, "one after the other"); check(!dispatch_semaphore_wait(s2, dispatch_time(0, 2000000000)) && heard == 3, "told of the event");
     @autoreleasepool { MTLHeapDescriptor *hd = [MTLHeapDescriptor new]; hd.size = 1 << 20; id<Metal, NSObject> h = [d newHeapWithDescriptor:hd]; @autoreleasepool { id<Metal> b1 = [h newBufferWithLength:100 options:0]; check(b1 && [b1 heap] == h && [h usedSize] && ![h newBufferWithLength:2 << 20 options:0], "heap"); } check([h usedSize] == 0, "heap empty again"); }
+    // One function for each kind of memory, as translators write them, and a picture with several samples
+    w = [d newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\ntemplate <typename T, size_t N> struct Row { T e[N ? N : 1];\n"
+      "thread T &operator[](size_t i) thread { return e[i]; } constexpr const thread T &operator[](size_t i) const thread { return e[i]; } device T &operator[](size_t i) device { return e[i]; } constexpr const constant T &operator[](size_t i) const constant { return e[i]; } };\n"
+      "uint first(device uint *p) { return p[0]; } uint first(thread uint *p) { return p[0]; } void turn(thread Row<uint, 4> &r) { Row<uint, 4> t = r; t[1] = 7; r = t; }\n"
+      "kernel void many(device uint *b [[buffer(0)]], texture2d_ms<float> m [[texture(0)]], uint i [[thread_position_in_grid]]) { Row<uint, 4> r; for (uint k = 0; k < 4; k++) r[k] = i; turn(r); b[i] = first(&r[1]) * 1000 + r[2] * 100 + m.get_num_samples() * 10 + uint(m.read(uint2(i, 0), i & 3).x * 3 + 0.5f); }" options:nil error:&e];
+    check(w != nil, "functions for each kind of memory"); if (!w) printf("%s\n", [[e description] UTF8String]);
+    MTLTextureDescriptor *sharp = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:70 width:16 height:4 mipmapped:NO]; sharp.textureType = 4; sharp.sampleCount = 4; sharp.usage = 5; sharp.storageMode = 2; id several = [d newTextureWithDescriptor:sharp]; check(several != nil, "several samples");
+    MTLRenderPassDescriptor *fill = [MTLRenderPassDescriptor renderPassDescriptor]; MTLRenderPassAttachmentDescriptor *into = (id)fill.colorAttachments[0]; into.texture = several; into.loadAction = 2; into.storeAction = 1; into.clearColor = (Clear){1, 0, 0, 1};
+    c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
+    x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+    right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

@@ -403,7 +403,9 @@ private:
     }
     case Instruction::Trunc: if (logic) { Constant *n = ConstantInt::get(from, 1); return set(i, sv::INotEqual, {s.value(sv::BitwiseAnd, type(from), {a(0), constant(n)}), constant(Constant::getNullValue(from))}); } return set(i, sv::UConvert, {a(0)});
     case Instruction::FPTrunc: case Instruction::FPExt: return set(i, sv::FConvert, {a(0)});
-    case Instruction::FPToUI: return set(i, sv::ConvertFToU, {a(0)}); case Instruction::FPToSI: return set(i, sv::ConvertFToS, {a(0)});
+    case Instruction::FPToUI: case Instruction::FPToSI:
+      if (logic) return set(i, sv::FUnordNotEqual, {a(0), constant(Constant::getNullValue(from))});  // No conversion goes to a truth value.
+      return set(i, i.getOpcode() == Instruction::FPToUI ? sv::ConvertFToU : sv::ConvertFToS, {a(0)});
     case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return; if (type(t) != type(from)) { fail("a pointer that may lead to different kinds of memory"); return; } return same(i, a(0));
     case Instruction::PtrToInt: if (samplers.count(i.getOperand(0)->stripPointerCasts())) return; [[fallthrough]];
     case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
@@ -518,9 +520,9 @@ private:
 
   void texture(CallInst &i, StringRef what) {
     // air.sample_texture_2d(texture, sampler, position, [layer], has offset, offset, explicit level, bias or level, least level, access)
-    // air.read_texture_2d(texture, position, [layer], level, access), air.write_texture_2d(texture, position, [layer], color, level, access)
+    // air.read_texture_2d(texture, position, [layer], level, access), the same with _ms and a sample in place of the level, air.write_texture_2d(texture, position, [layer], color, level, access)
     const Picture *p = find(i.getArgOperand(0)); if (!p) return; Type *t = i.getType(); auto a = [&](unsigned n) { return id(i.getArgOperand(n)); }; Id f32 = real(32), part = p->kind == 'f' ? f32 : u32, four = vector(part, 4);
-    if (p->depth || p->many || p->shape.contains("cube")) { fail("the function " + i.getCalledFunction()->getName()); return; }
+    if (p->depth || p->shape.contains("cube") || (p->many && !what.starts_with("read_texture") && !what.starts_with("get_"))) { fail("the function " + i.getCalledFunction()->getName()); return; }
     unsigned d = p->dimensions; Id image = s.value(sv::Load, p->type, {p->variable});
     auto result = [&](Id color) {
       auto *x = dyn_cast<StructType>(t); Type *v = x ? x->getElementType(0) : t; Type *e = v->getScalarType(); Id c = color;
@@ -537,10 +539,11 @@ private:
       if (moved) more.push_back(constant(shift)); Words w{both, c}; if (mask) { w.push_back(mask); w.insert(w.end(), more.begin(), more.end()); }
       return result(s.value(mask & 2 ? sv::ImageSampleExplicitLod : sv::ImageSampleImplicitLod, four, w));
     }
-    if (what.starts_with("read_texture")) { Id c = whole(1); if (p->storage) return result(s.value(sv::ImageRead, four, {image, c})); Value *l = i.getArgOperand(p->array ? 3 : 2); Id level = id(l); if (type(l->getType()) != u32) level = s.value(sv::UConvert, u32, {level}); return result(s.value(sv::ImageFetch, four, {image, c, 2, level})); }
+    if (what.starts_with("read_texture")) { Id c = whole(1); if (p->storage) return result(s.value(sv::ImageRead, four, {image, c})); Value *l = i.getArgOperand(p->array ? 3 : 2); Id level = id(l); if (type(l->getType()) != u32) level = s.value(sv::UConvert, u32, {level}); return result(s.value(sv::ImageFetch, four, {image, c, p->many ? 64u : 2u, level})); }
     if (what.starts_with("write_texture")) { Id c = whole(1); Value *v = i.getArgOperand(p->array ? 3 : 2); Id color = id(v); if (type(v->getType()) != four) color = s.value(p->kind == 'f' ? sv::FConvert : p->kind == 'i' ? sv::SConvert : sv::UConvert, four, {color}); s.stmt(sv::ImageWrite, {image, c, color}); return; }
     int side = what.starts_with("get_width") ? 0 : what.starts_with("get_height") ? 1 : what.starts_with("get_depth") ? 2 : what.starts_with("get_array_size") ? int(d) : -1;
-    if (side >= 0) { s.capability(ImageQuery); Id v = vector(u32, d + p->array), sizes = p->storage ? s.value(sv::ImageQuerySize, v, {image}) : s.value(sv::ImageQuerySizeLod, v, {image, i.arg_size() > 1 ? a(1) : number(0)}); return d + p->array == 1 ? same(i, sizes) : set(i, sv::CompositeExtract, {sizes, uint32_t(side)}); }
+    if (side >= 0) { s.capability(ImageQuery); Id v = vector(u32, d + p->array), sizes = p->storage || p->many ? s.value(sv::ImageQuerySize, v, {image}) : s.value(sv::ImageQuerySizeLod, v, {image, i.arg_size() > 1 ? a(1) : number(0)}); return d + p->array == 1 ? same(i, sizes) : set(i, sv::CompositeExtract, {sizes, uint32_t(side)}); }
+    if (what.starts_with("get_num_samples")) { s.capability(ImageQuery); return set(i, sv::ImageQuerySamples, {image}); }
     if (what.starts_with("get_num_mip")) { s.capability(ImageQuery); return set(i, sv::ImageQueryLevels, {image}); }
     fail("the function " + i.getCalledFunction()->getName());
   }

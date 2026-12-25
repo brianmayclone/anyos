@@ -236,7 +236,7 @@ struct _picture; typedef const _picture *_tex;
 #define _SAMPLED(n, C, O) static V sample_##n(_tex, ulong, C, bool, O, bool, float, float, int) _DO("air.sample_texture_" #n S); static V sample_##n##_array(_tex, ulong, C, uint, bool, O, bool, float, float, int) _DO("air.sample_texture_" #n "_array" S);
 #define _REACHED(n, C) static V read_##n(_tex, C, uint, int) _DO("air.read_texture_" #n S); static V read_##n##_array(_tex, C, uint, uint, int) _DO("air.read_texture_" #n "_array" S); static void write_##n(_tex, C, V, uint, int) _DO("air.write_texture_" #n S); static void write_##n##_array(_tex, C, uint, V, uint, int) _DO("air.write_texture_" #n "_array" S);
 template <class T> struct _air;
-#define _KIND(t) template <> struct _air<t> { typedef vec<t, 4> V; _SAMPLED(1d, float, int) _SAMPLED(2d, float2, int2) _SAMPLED(3d, float3, int3) _REACHED(1d, uint) _REACHED(2d, uint2) _REACHED(3d, uint3) static V sample_cube(_tex, ulong, float3, bool, float, float, int) _DO("air.sample_texture_cube" S); };
+#define _KIND(t) template <> struct _air<t> { typedef vec<t, 4> V; _SAMPLED(1d, float, int) _SAMPLED(2d, float2, int2) _SAMPLED(3d, float3, int3) _REACHED(1d, uint) _REACHED(2d, uint2) _REACHED(3d, uint3) static V read_2d_ms(_tex, uint2, uint, int) _DO("air.read_texture_2d_ms" S); static V read_2d_ms_array(_tex, uint2, uint, uint, int) _DO("air.read_texture_2d_ms_array" S); static V sample_cube(_tex, ulong, float3, bool, float, float, int) _DO("air.sample_texture_cube" S); };
 #define S ".v4f32"
 _KIND(float)
 #undef S
@@ -256,7 +256,7 @@ _KIND(short)
 _KIND(ushort)
 #undef S
 #define _SIZE(n) uint _##n(_tex, uint) _AIR("air.get_" #n "_texture_2d"); _IN uint n(uint l = 0) const { return _##n(_t, l); }
-uint _width(_tex, uint) _AIR("air.get_width_texture_2d"); uint _height(_tex, uint) _AIR("air.get_height_texture_2d"); uint _depth(_tex, uint) _AIR("air.get_depth_texture_2d"); uint _layers(_tex) _AIR("air.get_array_size_texture_2d"); uint _levels(_tex) _AIR("air.get_num_mip_levels_texture_2d"); bool _none(_tex) _AIR("air.is_null_texture");
+uint _width(_tex, uint) _AIR("air.get_width_texture_2d"); uint _height(_tex, uint) _AIR("air.get_height_texture_2d"); uint _depth(_tex, uint) _AIR("air.get_depth_texture_2d"); uint _layers(_tex) _AIR("air.get_array_size_texture_2d"); uint _levels(_tex) _AIR("air.get_num_mip_levels_texture_2d"); uint _samples(_tex) _AIR("air.get_num_samples_texture_2d_ms"); bool _none(_tex) _AIR("air.is_null_texture");
 // Shape, its coordinates for sampling and reading, the type of an offset, and what it can tell about its size.
 #define _TEXTURE(n, C, U, U16, O, SIZES) \
   template <class T, access A = access::sample> struct texture##n { _tex _t; typedef vec<T, 4> V; typedef _air<T> _a; \
@@ -270,6 +270,9 @@ uint _width(_tex, uint) _AIR("air.get_width_texture_2d"); uint _height(_tex, uin
 #define _D _H _IN uint get_depth(uint l = 0) const { return _depth(_t, l); }
 _TEXTURE(1d, float, uint, ushort, int, _W) _TEXTURE(2d, float2, uint2, ushort2, int2, _H) _TEXTURE(3d, float3, uint3, ushort3, int3, _D)
 template <class T, access A = access::sample> struct texturecube { _tex _t; typedef vec<T, 4> V; _IN V sample(sampler s, float3 c) const { return _air<T>::sample_cube(_t, s._b, c, false, 0, 0, 0); } _IN V sample(sampler s, float3 c, bias b) const { return _air<T>::sample_cube(_t, s._b, c, false, b.v, 0, 0); } _IN V sample(sampler s, float3 c, level l) const { return _air<T>::sample_cube(_t, s._b, c, true, l.v, 0, 0); } _H _IN uint get_num_mip_levels() const { return _levels(_t); } };
+// Several samples for each pixel
+template <class T, access A = access::read> struct texture2d_ms { _tex _t; typedef vec<T, 4> V; _IN V read(uint2 c, uint n) const { return _air<T>::read_2d_ms(_t, c, n, 0); } _IN V read(ushort2 c, ushort n) const { return _air<T>::read_2d_ms(_t, uint2(c), n, 0); } _H _IN uint get_num_samples() const { return _samples(_t); } };
+template <class T, access A = access::read> struct texture2d_ms_array { _tex _t; typedef vec<T, 4> V; _IN V read(uint2 c, uint i, uint n) const { return _air<T>::read_2d_ms_array(_t, c, i, n, 0); } _IN V read(ushort2 c, ushort i, ushort n) const { return _air<T>::read_2d_ms_array(_t, uint2(c), i, n, 0); } _H _IN uint get_array_size() const { return _layers(_t); } _IN uint get_num_samples() const { return _samples(_t); } };
 template <class T> _IN bool is_null_texture(T t) { return _none(t._t); }
 #undef _W
 #undef _H

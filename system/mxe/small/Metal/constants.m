@@ -34,3 +34,13 @@ id MXEFunctionConstant(NSString *line) {
   NSString *t = [w objectAtIndex:1]; for (int i = 0; i < 9; i++) for (NSUInteger n = 1; n <= 4; n++) if ([t isEqual:n == 1 ? @(kinds[i].name) : [NSString stringWithFormat:@"%s%lu", kinds[i].name, (unsigned long)n]]) c->_type = kinds[i].first + n - 1;
   return c;
 }
+NSString *const MTLCommandBufferEncoderInfoErrorKey = @"MTLCommandBufferEncoderInfoErrorKey";
+// Names of what a device could count. This one counts nothing.
+NSString *const MTLCounterErrorDomain = @"MTLCounterErrorDomain";
+#define COUNTER(n) NSString *const MTLCommonCounter##n = @#n;
+COUNTER(Timestamp) COUNTER(TessellationInputPatches) COUNTER(VertexInvocations) COUNTER(PostTessellationVertexInvocations) COUNTER(ClipperInvocations) COUNTER(ClipperPrimitivesOut) COUNTER(FragmentInvocations) COUNTER(FragmentsPassed) COUNTER(ComputeKernelInvocations) COUNTER(TotalCycles) COUNTER(VertexCycles) COUNTER(TessellationCycles) COUNTER(PostTessellationVertexCycles) COUNTER(FragmentCycles) COUNTER(RenderTargetWriteCycles) COUNTER(SetTimestamp) COUNTER(SetStageUtilization) COUNTER(SetStatistic)
+@interface MTLCommandBufferDescriptor : NSObject <NSCopying> @property BOOL retainedReferences; @property NSUInteger errorOptions; @property (retain) id logState; @end
+@implementation MTLCommandBufferDescriptor
+- (id)init { if ((self = [super init])) _retainedReferences = YES; return self; } - (void)dealloc { [_logState release]; [super dealloc]; }
+- (id)copyWithZone:(NSZone *)z { MTLCommandBufferDescriptor *d = [[[self class] alloc] init]; d.retainedReferences = _retainedReferences; d.errorOptions = _errorOptions; d.logState = _logState; return d; }
+@end
