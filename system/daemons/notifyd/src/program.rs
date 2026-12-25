@@ -1,0 +1,56 @@
+//! The icon of the program that sent a notification or of the device it is about.
+use alloc::{string::String, vec::Vec};
+use anyos_std::{icons, sys};
+use libanyui_client::Icon;
+
+pub const SIZE: u32 = 32;
+
+/// Name of the process a task belongs to. A notification may come from one of
+/// its threads.
+fn process_name(records: &[u8], mut tid: u32) -> Option<String> {
+    let number = |row: &[u8], at: usize| u32::from_le_bytes([row[at], row[at + 1], row[at + 2], row[at + 3]]);
+    for _ in 0..8 {
+        let row = records.chunks_exact(sys::THREAD_RECORD).find(|row| number(row, 0) == tid)?;
+        if row[7] & 1 != 0 {
+            tid = number(row, 60);
+            continue;
+        }
+        let name = &row[8..32];
+        let end = name.iter().position(|b| *b == 0).unwrap_or(name.len());
+        return core::str::from_utf8(&name[..end]).ok().filter(|name| !name.is_empty()).map(String::from);
+    }
+    None
+}
+
+fn load(path: &str) -> Option<Vec<u32>> {
+    Icon::load_scaled(path, SIZE).map(|icon| icon.pixels)
+}
+
+pub fn device(name: &str) -> Option<Vec<u32>> {
+    load(&alloc::format!("/System/media/icons/devices/{name}.ico"))
+}
+
+/// Icons that were already loaded, by process name.
+#[derive(Default)]
+pub struct Icons(Vec<(String, Vec<u32>)>);
+
+impl Icons {
+    /// `None` if the program has no icon of its own or has already ended.
+    pub fn of(&mut self, tid: u32) -> Option<Vec<u32>> {
+        let name = process_name(&sys::threads()?, tid)?;
+        if let Some((_, pixels)) = self.0.iter().find(|(known, _)| *known == name) {
+            return Some(pixels.clone());
+        }
+        let program = icons::find_app_bundle_by_name(&name).unwrap_or_else(|| alloc::format!("/System/bin/{name}"));
+        let path = icons::app_icon_path(&program);
+        if path == icons::DEFAULT_APP_ICON {
+            return None;
+        }
+        let pixels = load(&path)?;
+        if self.0.len() == 16 {
+            self.0.remove(0);
+        }
+        self.0.push((name, pixels.clone()));
+        Some(pixels)
+    }
+}

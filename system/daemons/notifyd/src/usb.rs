@@ -10,6 +10,8 @@ struct Device {
 pub struct Monitor {
     previous: Option<Snapshot>,
     settled: Option<Snapshot>,
+    /// Name of the device icon that belongs to the last message.
+    pub icon: &'static str,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -80,7 +82,16 @@ impl Monitor {
         let kind = added.next().map(|d| d.kind);
         let multiple = added.next().is_some();
         self.settled = Some(current);
-        let (en, de) = match kind? {
+        let kind = kind?;
+        self.icon = match kind {
+            1 if !multiple => "keyboard",
+            2 if !multiple => "mouse",
+            3 if !multiple => "storage",
+            4 if !multiple => "network",
+            5 if !multiple => "audio",
+            _ => "usb",
+        };
+        let (en, de) = match kind {
             _ if multiple => ("USB devices connected", "USB-Geräte verbunden"),
             1 => ("Keyboard connected", "Tastatur verbunden"),
             2 => ("Mouse connected", "Maus verbunden"),

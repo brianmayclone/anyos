@@ -19,6 +19,7 @@ anyos_std::entry!(main);
 mod framebuffer;
 #[path = "../../../compositor/shared/src/panel.rs"]
 mod panel;
+mod program;
 mod render;
 mod drivers;
 mod usb;
@@ -157,6 +158,8 @@ pub struct Notification {
     pub msg_len: usize,
     /// Optional 16×16 ARGB icon.
     pub icon: Option<[u32; 256]>,
+    /// Icon of the sending program or of the device, used if none was sent.
+    pub program: Option<Vec<u32>>,
     /// Auto-dismiss timeout in ticks (from sys::uptime).
     pub dismiss_at: u32,
     /// Current X offset in the canvas (animated, 0 = fully visible, BANNER_W = off-screen right).
@@ -231,6 +234,7 @@ struct NotifyApp {
     banners: Vec<Banner>,
     fb: Framebuffer,
     notifications: Vec<Notification>,
+    icons: program::Icons,
     next_id: u32,
     /// Compositor event channel and subscription.
     comp_chan: u32,
@@ -271,6 +275,7 @@ fn main() {
             banners,
             fb,
             notifications: Vec::with_capacity(8),
+            icons: program::Icons::default(),
             next_id: 1,
             comp_chan,
             comp_sub,
@@ -304,7 +309,7 @@ fn main() {
                 }
                 msg[..n].copy_from_slice(&text.as_bytes()[..n]);
                 let own = anyos_std::process::getpid();
-                enqueue(own, 5000, title, head.len(), msg, n, None);
+                enqueue(own, 5000, title, head.len(), msg, n, None, program::device("other"));
             }
             // On older kernels poll the small inventory directly. Otherwise
             // read it only after a change and once more to settle the group.
@@ -324,7 +329,7 @@ fn main() {
                 if let Some(text) = text {
                     let mut title = [0; 64];
                     title[..text.len()].copy_from_slice(text.as_bytes());
-                    enqueue(anyos_std::process::getpid(), 4000, title, text.len(), [0; 128], 0, None);
+                    enqueue(anyos_std::process::getpid(), 4000, title, text.len(), [0; 128], 0, None, program::device(usb.icon));
                 }
             }
         }
@@ -479,11 +484,12 @@ fn handle_show_notification(sender_tid: u32, shm_id: u32, timeout_ms: u32, reply
         return;
     }
 
-    enqueue(sender_tid, timeout_ms, title, tlen, msg, mlen, icon);
+    let program = if icon.is_none() { app().icons.of(sender_tid) } else { None };
+    enqueue(sender_tid, timeout_ms, title, tlen, msg, mlen, icon, program);
 }
 
 fn enqueue(sender_tid: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
-           msg: [u8; 128], mlen: usize, icon: Option<[u32; 256]>) {
+           msg: [u8; 128], mlen: usize, icon: Option<[u32; 256]>, program: Option<Vec<u32>>) {
     let a = app();
     let id = a.next_id;
     a.next_id = a.next_id.wrapping_add(1);
@@ -508,6 +514,7 @@ fn enqueue(sender_tid: u32, timeout_ms: u32, title: [u8; 64], tlen: usize,
         msg,
         msg_len: mlen,
         icon,
+        program,
         dismiss_at: now.wrapping_add(timeout_ticks),
         x_offset: (BANNER_W + MARGIN_RIGHT) as i32, // start off-screen right
         target_x: 0,                                // slide to visible position

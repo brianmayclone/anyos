@@ -51,7 +51,7 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
         base | tint,
         border,
     );
-    // Give iconless clients an initial rather than an empty column.
+    // Without any icon the initial stands there rather than an empty column.
     let x = 58;
     let width = BANNER_W - x as u32 - 18;
     let heading = core::str::from_utf8(&n.title[..n.title_len]).unwrap_or("");
@@ -59,9 +59,13 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
         .unwrap_or("")
         .trim();
     let mut tile = [0; 32 * 32];
-    let color = if light { 0xff256acc } else { 0xff396fd2 };
-    let fill = if n.icon.is_some() { border } else { color };
-    crate::panel::paint(&mut tile, 32, 32, 10, fill, fill);
+    if let Some(program) = &n.program {
+        tile.copy_from_slice(program);
+    } else {
+        let color = if light { 0xff256acc } else { 0xff396fd2 };
+        let fill = if n.icon.is_some() { border } else { color };
+        crate::panel::paint(&mut tile, 32, 32, 10, fill, fill);
+    }
     for (dy, row) in tile.chunks_exact(32).enumerate() {
         let start = (dy + 27) * BANNER_W as usize + 14;
         for (dst, src) in fb.pixels[start..start + 32].iter_mut().zip(row) {
@@ -72,7 +76,7 @@ pub fn render_banner(fb: &mut Framebuffer, n: &Notification, light: bool, glass:
     }
     if let Some(icon) = &n.icon {
         fb.blit_icon_16(icon, 22, 35);
-    } else {
+    } else if n.program.is_none() {
         let initial: String = heading
             .trim()
             .chars()
