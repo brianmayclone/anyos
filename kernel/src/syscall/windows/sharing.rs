@@ -480,7 +480,7 @@ pub(super) fn close(fd: u32) -> u32 {
     let result = crate::syscall::handlers::sys_close_deferred(fd);
     if let Some(path) = doomed {
         // CloseHandle has no way to report a failed deletion.
-        let _ = crate::fs::vfs::delete(&path);
+        let _ = crate::fs::vfs::shm::unlink(&path);
     }
     result
 }

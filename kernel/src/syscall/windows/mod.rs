@@ -431,7 +431,7 @@ pub fn cleanup_process(pd: u64) {
     let names = removed.as_ref().map_or(Vec::new(), |process| sharing::names_to_delete(&process.open_files));
     drop(removed);
     for name in names {
-        let _ = crate::fs::vfs::delete(&name);
+        let _ = crate::fs::vfs::shm::unlink(&name);
     }
     // After the removal nobody can address the windows of this process.
     ui::peers::finish_process(pd);

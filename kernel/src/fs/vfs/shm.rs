@@ -347,6 +347,12 @@ impl Drop for Leaving {
     }
 }
 
+/// Whether a file was opened by this name. exFAT finds every spelling of a
+/// name, CoreFS only the one it has.
+fn has_name(file: &crate::fs::file::OpenFile, path: &str) -> bool {
+    if matches!(file.fs_id, 3 | 6) { file.path.eq_ignore_ascii_case(path) } else { file.path == path }
+}
+
 fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if matches!(route, tmpfs::Route::Ram(..)) {
@@ -363,7 +369,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
         let mut slots = Vec::new();
         let mut source = None;
         for f in state.open_files.iter_mut().flatten() {
-            if f.path != backing || f.path_retired || f.shm.is_some() || f.tmpfs.is_some()
+            if !has_name(f, backing) || f.path_retired || f.shm.is_some() || f.tmpfs.is_some()
                 || f.refcount == 0 || f.file_type != FileType::Regular
                 || !matches!(f.fs_id, 3 | 6 | 8)
             {
@@ -404,7 +410,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {
-            if f.path != backing || !cookies.contains(&f.lock_cookie) { continue; }
+            if !has_name(f, backing) || !cookies.contains(&f.lock_cookie) { continue; }
             f.shm = Some(object.clone());
             f.fs_id = u32::MAX;
             f.path_retired = true;
