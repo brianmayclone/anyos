@@ -17,6 +17,8 @@ API int GetOverlappedResult(H, void *, U *, int);
 API U SetFilePointer(H, int, int *, U);
 API int LockFile(H, U, U, U, U);
 API int UnlockFile(H, U, U, U, U);
+API int LockFileEx(H, U, U, U, U, void *);
+API int UnlockFileEx(H, U, U, U, void *);
 API int CloseHandle(H);
 API H CreateThread(void *, size_t, U(__stdcall *)(void *), void *, U, U *);
 API U WaitForSingleObject(H, U);
@@ -106,6 +108,16 @@ void mainCRTStartup(void) {
     if (h == UINTPTR_MAX || other == UINTPTR_MAX || !LockFile(h, 0, 0, 4, 0)) ExitProcess(30);
     if (put(other, "no", 2, 2, &n) != 0xc0000054u) ExitProcess(31);
     if (put(other, "ok", 2, 4, &n) || n != 2 || !UnlockFile(h, 0, 0, 4, 0)) ExitProcess(32);
+    // LockFileEx takes the start from OVERLAPPED, also above 4 GB.
+    Overlapped place = {.internal = 7, .high = 7, .offset = 4, .offset_high = 0};
+    Overlapped far = {.offset = 4, .offset_high = 1};
+    if (!LockFileEx(h, 3, 0, 4, 0, &place) || place.internal || place.high) ExitProcess(33);
+    if (LockFileEx(other, 3, 0, 1, 0, &place) || GetLastError() != 33) ExitProcess(34);
+    if (!LockFileEx(other, 3, 0, 1, 0, &far) || !UnlockFileEx(other, 0, 1, 0, &far)) ExitProcess(35);
+    if (put(other, "ok", 2, 2, &n) || put(other, "no", 2, 4, &n) != 0xc0000054u) ExitProcess(36);
+    if (UnlockFileEx(h, 0, 3, 0, &place) || GetLastError() != 158) ExitProcess(37);
+    if (!UnlockFileEx(h, 0, 4, 0, &place) || !LockFileEx(other, 1, 0, 1, 0, &place)) ExitProcess(38);
+    if (LockFileEx(h, 1, 0, 1, 0, 0) || GetLastError() != 87) ExitProcess(39);
     CloseHandle(other);
     CloseHandle(h);
     shared = CreateFileW(path, 0xc0000000u, 0, 0, 2, 0x44000000, 0); // OVERLAPPED

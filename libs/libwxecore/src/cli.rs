@@ -344,14 +344,29 @@ fn bootstrap_ms(config: &WxeConfig, args: &[&str]) {
         crate::bootstrap::bootstrap_microsoft(config, has_arg(args, "--accept-microsoft-licenses"));
 }
 
+/// The file a command names: relative to the current folder as for every other
+/// command, or else to the default folder of drive C:.
+fn program_path(config: &WxeConfig, name: &str) -> String {
+    if !name.starts_with(['/', '\\']) && drive_from_path(name).is_none() {
+        let mut buf = [0u8; 1024];
+        let n = fs::getcwd(&mut buf) as usize;
+        if let Some(Ok(folder)) = buf.get(..n).map(core::str::from_utf8) {
+            let path = join_native(folder.trim_end_matches('\0'), &name.replace('\\', "/"));
+            if crate::rootfs::path_exists(&path) {
+                return path;
+            }
+        }
+    }
+    resolve_windows_path(config, &config.default_drive, &config.default_cwd, name)
+        .unwrap_or_else(|| String::from(name))
+}
+
 fn inspect(config: &WxeConfig, args: &[&str]) {
     let Some(path) = args.first() else {
         log_error!("wxe inspect: missing PE path");
         return;
     };
-    let native_path =
-        resolve_windows_path(config, &config.default_drive, &config.default_cwd, path)
-            .unwrap_or_else(|| String::from(*path));
+    let native_path = program_path(config, path);
     print!("{}", crate::pe::describe(inspect_file(&native_path)));
 }
 
@@ -666,9 +681,7 @@ fn run(config: &WxeConfig, build: &str, args: &[&str]) -> bool {
         log_error!("wxe run: missing PE path");
         return false;
     };
-    let native_path =
-        resolve_windows_path(config, &config.default_drive, &config.default_cwd, path)
-            .unwrap_or_else(|| String::from(*path));
+    let native_path = program_path(config, path);
     // Report launcher failures to the shell. A started PE reports its own
     // exit code separately, including for nonzero application-specific results.
     // The launcher is short-lived. Keep this selector out of the Windows

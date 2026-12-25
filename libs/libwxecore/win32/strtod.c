@@ -244,6 +244,9 @@ CRT double wcstod(const u16 *text, u16 **end) {
         *end = text ? (u16 *)text + used : NULL;
     return result.number;
 }
+#ifdef _M_IX86
+CRT double _wtof(const u16 *text) { return wcstod(text, NULL); }
+#endif
 
 CRT float wcstof(const u16 *text, u16 **end) {
     size_t used;

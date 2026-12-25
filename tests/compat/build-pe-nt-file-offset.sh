@@ -12,7 +12,7 @@ build() { # machine target arch out
         llvm-dlltool -m "$3" -k -d "$work/$dll.def" -l "$work/$dll.lib"
         libs+=("$work/$dll.lib")
     done <<'L'
-kernel32 ExitProcess@4 GetLastError@0 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 ReadFile@20 WriteFile@20 GetOverlappedResult@16 SetFilePointer@16 LockFile@20 UnlockFile@20 CloseHandle@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CreateEventW@16
+kernel32 ExitProcess@4 GetLastError@0 GetTempPathW@8 GetTempFileNameW@16 CreateFileW@28 ReadFile@20 WriteFile@20 GetOverlappedResult@16 SetFilePointer@16 LockFile@20 UnlockFile@20 LockFileEx@24 UnlockFileEx@20 CloseHandle@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CreateEventW@16
 ntdll NtWriteFile@36 NtReadFile@36
 L
     clang --target="$2-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector -mno-stack-arg-probe \
