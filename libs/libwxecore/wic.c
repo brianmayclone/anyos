@@ -409,13 +409,26 @@ static Hr from_hbitmap(Object *factory, uintptr_t handle, uintptr_t palette_hand
     *out = copy;
     return 0;
 }
+// The colour plane of an icon already has its transparency in the alpha channel.
+int __stdcall GetIconInfo(uintptr_t, void *);
+int __stdcall DeleteObject(uintptr_t);
+static Hr from_hicon(Object *factory, uintptr_t icon, Bitmap **out) {
+    if (!out) return POINTER;
+    *out = NULL;
+    GFX_COUNT(GS_WIC_HICON);
+    struct { unsigned icon, x, y; uintptr_t mask, color; } info;
+    if (!icon || !GetIconInfo(icon, &info)) return 0x8007057au; // ERROR_INVALID_CURSOR_HANDLE
+    Hr hr = from_hbitmap(factory, info.color, 0, 0, out);
+    DeleteObject(info.mask);
+    DeleteObject(info.color);
+    return hr;
+}
 #include "wic_stream.h"
 #ifdef WXE_GRAPHICS_STATS
 #define UNSUPPORTED_WIC(method, counter) \
     static Hr method(void) { GFX_COUNT(counter); return unsupported(); }
 UNSUPPORTED_WIC(no_palette, GS_WIC_PALETTE)
 UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
-UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 #undef UNSUPPORTED_WIC
 #define MISSING(method, n) method
 #else
@@ -426,7 +439,7 @@ static const void *const factory_methods[] = {
     NO(6), decoder_from_stream, NO(5), component_info, NO(4), NO(4), MISSING(no_palette, 2), converter,
     scaler, clipper, NO(2), stream_create,
     MISSING(no_color, 2), MISSING(no_color, 2),
-    bitmap, from_source, NO(7), from_memory, from_hbitmap, MISSING(no_hicon, 3), NO(4), NO(3), NO(3), NO(4), NO(4)
+    bitmap, from_source, NO(7), from_memory, from_hbitmap, from_hicon, NO(4), NO(3), NO(3), NO(4), NO(4)
 };
 #undef MISSING
 WIC_EXPORT(WICCreateImagingFactory_Proxy, 8) Hr WICCreateImagingFactory_Proxy(unsigned version, Object **out) {
