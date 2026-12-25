@@ -1,165 +1,97 @@
-//! Commands belong to the page that published them. The compositor keeps
-//! all icon geometry, scaling and pointer capture outside the guest canvas.
-use crate::{model::MAX_MACHINES, App, Task};
-use anyos_std::{format, i18n::t, Vec};
+//! Commands in the menu of the window and, for a running machine, as symbols
+//! in its title bar. The compositor draws both outside of the guest screen.
+use crate::{app, console::Mode, App, Page, Task};
+use anyos_std::{format, i18n::{t, tf}, String, Vec};
 use libanyui_client::{self as ui, TitleAction as Action, Widget};
 
 const ADD: u32 = 1;
-const BACK: u32 = 2;
+const START: u32 = 2;
 const TEST: u32 = 3;
-const PREV: u32 = 4;
-const NEXT: u32 = 5;
+const SETTINGS: u32 = 4;
+const LIST: u32 = 5;
 const SERIAL: u32 = 6;
 const SCREEN: u32 = 7;
 const KEYS: u32 = 8;
 const STOP: u32 = 9;
-const DONE: u32 = 10;
-const EJECT: u32 = 11;
+const REMOVE: u32 = 10;
 const IMPORT: u32 = 12;
-const ZOOM: u32 = 13;
+const FULL: u32 = 13;
 const GAMEPAD: u32 = 14;
 
+pub fn menu(win: &ui::Window) {
+    let mut menu = ui::MenuBarBuilder::new()
+        .menu(t("Machine"))
+        .item(ADD, t("New machine…"), 0)
+        .separator()
+        .item(START, t("Start or open"), 0)
+        .item(SETTINGS, t("Settings…"), 0)
+        .item(STOP, t("Turn off…"), 0)
+        .item(REMOVE, t("Remove…"), 0)
+        .separator()
+        .item(TEST, t("Test hardware"), 0)
+        .end_menu()
+        .menu(t("View"))
+        .item(FULL, t("Full screen"), 0)
+        .item(SCREEN, t("Screen"), 0)
+        .item(SERIAL, t("Text output"), 0)
+        .item(LIST, t("Machines"), 0)
+        .end_menu();
+    ui::MenuBar::set(win.id(), menu.build()).on_item(|e| app().command(e.item_id));
+}
+
 impl App {
-    // Older AnyUI builds and clients out of SHM can still operate through
-    // the desktop menu. Keep the same actions and enabled states in both.
-    pub fn set_commands(&self, actions: &[Action]) {
-        if self.menu_fallback.get().is_none() && self.win.set_title_actions(actions) {
+    /// Title and symbols of the current page.
+    pub fn title(&self) {
+        let mut actions = Vec::new();
+        if self.page.get() != Page::Console {
+            self.win.set_title("Anywhere Virtual Machine");
+            self.win.set_title_actions(&actions);
             return;
         }
-        let mut menu = ui::MenuBarBuilder::new().menu("AVM");
-        let mut enabled = 0;
-        for action in actions {
-            let flags = if action.is_enabled() {
-                enabled |= 1 << action.id;
-                0
-            } else {
-                ui::MENU_FLAG_DISABLED
-            };
-            menu = menu.item(action.id, action.hint(), flags);
-        }
-        let menu = ui::MenuBar::set(self.win.id(), menu.end_menu().build());
-        if self.menu_fallback.replace(Some(enabled)).is_none() {
-            menu.on_item(|event| {
-                let s = crate::app();
-                if event.item_id < 32
-                    && s.menu_fallback.get().unwrap_or(0) & (1 << event.item_id) != 0
-                {
-                    s.command(event.item_id);
+        let name = self.log_of.as_deref().unwrap_or(t("Hardware test"));
+        actions.push(Action::new(LIST, "layout-sidebar", t("Show machines")));
+        let guest = self.session.as_ref().filter(|s| s.task == Task::Guest);
+        let Some(session) = guest else {
+            self.win.set_title(&format!("{}  ·  {}", name, t("Text output")));
+            self.win.set_title_actions(&actions);
+            return;
+        };
+        self.win.set_title(name);
+        if !session.stopping && session.display.as_ref().is_some_and(|d| d.ready()) {
+            if self.console.viewing {
+                if self.console.import.enabled {
+                    actions.push(Action::new(IMPORT, "file-import", t("Pass on files")));
                 }
-            });
+                if self.console.prefer_screen {
+                    actions.push(Action::new(GAMEPAD, "device-gamepad-2", t("USB gamepad")));
+                }
+                actions.push(Action::new(SERIAL, "terminal", t("Text output")));
+                actions.push(Action::new(KEYS, "keyboard", t("Send keys")));
+                actions.push(Action::new(FULL, "arrows-maximize", t("Full screen")));
+            } else {
+                actions.push(Action::new(SCREEN, "device-desktop", t("Screen")));
+            }
         }
+        let stop = Action::new(STOP, "power", t("Turn off…"));
+        actions.push(stop.enabled(!session.stopping));
+        self.win.set_title_actions(&actions);
     }
 
+    /// Asks before a running machine loses its power.
     pub fn request_stop(&mut self, close: bool) {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.task == Task::Guest && !s.stopping)
-        {
+        let running = self.session.as_ref().filter(|s| s.task == Task::Guest);
+        if running.is_some_and(|s| !s.stopping) {
             self.release_input();
-            self.console.close_after_stop = close;
-            self.console.power_menu.open_popup();
+            let name = self.running.as_deref().unwrap_or("");
+            ui::MessageBox::confirm(
+                &tf("Turn off \"{}\"?", &[&name]),
+                t("Unsaved work in the machine is lost."),
+                t("Turn off"),
+                move || app().end(close),
+            );
         } else if close {
             self.end(true);
         }
-    }
-
-    pub fn library_bar(&self) {
-        let pages = self.vms.len().div_ceil(crate::PAGE_SIZE);
-        let mut actions = Vec::new();
-        let name = t(if self.choosing {
-            "Create a virtual machine"
-        } else {
-            "Virtual machines"
-        });
-        let caption = if !self.choosing && pages > 1 {
-            actions.push(Action::new(PREV, "chevron-left", t("Previous")).enabled(self.offset > 0));
-            actions.push(
-                Action::new(NEXT, "chevron-right", t("Next"))
-                    .enabled(self.offset + crate::PAGE_SIZE < self.vms.len()),
-            );
-            format!(
-                "AVM  ·  {}  ·  {} / {}",
-                name,
-                self.offset / crate::PAGE_SIZE + 1,
-                pages
-            )
-        } else {
-            format!("AVM  ·  {}", name)
-        };
-        self.win.set_title(&caption);
-        let test = if self.online {
-            format!("{}  ·  {}", t("Test hardware"), self.backend)
-        } else {
-            t(self.backend).into()
-        };
-        actions
-            .push(Action::new(TEST, "cpu", &test).enabled(self.online && self.session.is_none()));
-        if !self.choosing {
-            actions.push(
-                Action::new(ADD, "plus", t("New machine"))
-                    .enabled(self.available && self.vms.len() < MAX_MACHINES),
-            );
-        } else if !self.vms.is_empty() {
-            actions.push(Action::new(BACK, "arrow-left", t("Cancel")));
-        }
-        self.set_commands(&actions);
-    }
-
-    pub fn console_bar(&self) {
-        let Some(session) = self.session.as_ref() else {
-            let done = Action::new(DONE, "arrow-left", t("Done"));
-            if self.console.ejectable.is_some() {
-                self.set_commands(&[
-                    Action::new(EJECT, "player-eject", t("Eject ISO and start from disk")),
-                    done,
-                ]);
-            } else {
-                self.set_commands(&[done]);
-            }
-            return;
-        };
-        let mut actions = Vec::new();
-        if session.task == Task::Guest {
-            if !session.stopping && session.display.as_ref().is_some_and(|d| d.ready()) {
-                if self.console.viewing {
-                    if self.console.prefer_screen {
-                        actions.push(Action::new(GAMEPAD, "device-gamepad-2", t("USB gamepad")));
-                    }
-                    actions.push(
-                        if self.console.area == (crate::CONSOLE_W, crate::CONSOLE_H) {
-                            Action::new(ZOOM, "arrows-maximize", t("Expand guest display"))
-                        } else {
-                            Action::new(ZOOM, "arrows-minimize", t("Restore guest display"))
-                        },
-                    );
-                    if self.console.import.enabled {
-                        actions.push(Action::new(
-                            IMPORT,
-                            "file-import",
-                            t("Import as a data DVD"),
-                        ));
-                    }
-                    actions.push(Action::new(SERIAL, "terminal", t("Serial console")));
-                    actions.push(Action::new(KEYS, "keyboard", t("Keyboard Shortcuts")));
-                } else {
-                    actions.push(Action::new(SCREEN, "device-desktop", t("Screen")));
-                }
-            }
-            actions.push(
-                Action::new(
-                    STOP,
-                    "power",
-                    t(if session.stopping {
-                        "Stopping…"
-                    } else {
-                        "Turn off virtual machine"
-                    }),
-                )
-                .enabled(!session.stopping),
-            );
-        }
-        self.set_commands(&actions);
     }
 
     fn gamepad_menu(&mut self) {
@@ -170,7 +102,7 @@ impl App {
         let active = display.gamepad();
         let options = &mut self.console.pad_choices;
         options.clear();
-        let mut labels = anyos_std::String::new();
+        let mut labels = String::new();
         if active != 0 && active != u32::MAX {
             options.push(0);
             labels.push_str(t("Disconnect USB gamepad"));
@@ -204,6 +136,7 @@ impl App {
         self.console.pad_menu.set_text(&labels);
         self.console.pad_anchor.open_popup();
     }
+
     pub fn select_pad(&mut self, index: u32) {
         let Some(token) = self.console.pad_choices.get(index as usize).copied() else {
             return;
@@ -220,24 +153,29 @@ impl App {
     }
 
     pub fn command(&mut self, id: u32) {
+        let guest = self.running.is_some() && self.page.get() == Page::Console;
         match id {
-            ADD => self.library(true),
-            BACK | DONE => self.library(false),
+            // A download keeps its page until it ends or is cancelled.
+            _ if self.fetching() => {}
+            ADD => self.new_machine(),
             TEST => self.launch(Task::Test, None),
-            PREV | NEXT => self.page(id == NEXT),
-            SERIAL | SCREEN => self.console_tab(id == SCREEN),
-            GAMEPAD => self.gamepad_menu(),
-            KEYS => {
+            LIST => self.library(),
+            START => self.start_or_open(),
+            SETTINGS => self.edit(),
+            REMOVE => self.confirm_remove(),
+            STOP => self.request_stop(false),
+            SERIAL if guest => self.console_mode(Mode::Text),
+            SCREEN if guest && self.display_ready() => self.console_mode(Mode::Screen),
+            GAMEPAD if guest => self.gamepad_menu(),
+            KEYS if guest => {
                 self.release_input();
                 self.console.key_menu.open_popup();
             }
-            STOP => self.request_stop(false),
-            EJECT => self.console.eject_menu.open_popup(),
-            ZOOM if self.console.viewing && !self.console.import.visible => {
-                self.size_console(self.console.area == (crate::CONSOLE_W, crate::CONSOLE_H));
-                self.console_bar();
+            FULL if guest && self.console.viewing && !self.console.import.visible => {
+                self.release_input();
+                self.win.enter_fullscreen_with_escape();
             }
-            IMPORT => {
+            IMPORT if guest => {
                 self.release_input();
                 if let Some(path) = ui::FileDialog::open_file() {
                     self.offer_import(alloc::vec![path]);
@@ -247,30 +185,27 @@ impl App {
         }
     }
 
-    pub fn header_key(&mut self, key: &ui::KeyEvent) {
-        if self.active.get() == self.console.root.id()
-            && self.session.is_none()
-            && matches!(key.keycode, ui::KEY_ENTER | ui::KEY_ESCAPE)
-        {
-            return self.command(DONE);
-        }
-        if self.active.get() != self.lib.root.id() {
-            return;
-        }
+    /// Keys of all pages without a running machine.
+    pub fn page_key(&mut self, key: &ui::KeyEvent) {
+        let page = self.page.get();
         match key.keycode {
-            ui::KEY_ESCAPE if self.choosing && !self.vms.is_empty() => self.command(BACK),
-            ui::KEY_PAGE_UP if !self.choosing && self.offset > 0 => self.command(PREV),
-            ui::KEY_PAGE_DOWN
-                if !self.choosing && self.offset + crate::PAGE_SIZE < self.vms.len() =>
-            {
-                self.command(NEXT)
-            }
-            0x31 if key.ctrl()
-                && !self.choosing
-                && self.available
-                && self.vms.len() < MAX_MACHINES =>
-            {
-                self.command(ADD)
+            ui::KEY_ESCAPE => match page {
+                Page::Create => self.show(Page::Choose),
+                Page::NewDisk => self.show(Page::Settings),
+                Page::Download => self.cancel_download(false),
+                _ => self.library(),
+            },
+            // The compositor reports printable keys by their position.
+            0x31 if key.ctrl() => self.command(ADD),
+            ui::KEY_ENTER if page == Page::Machine => self.start_or_open(),
+            ui::KEY_UP | ui::KEY_DOWN if page == Page::Machine => {
+                let Some(i) = self.selected else { return };
+                let next = if key.keycode == ui::KEY_UP {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(self.vms.len() - 1)
+                };
+                self.select(next);
             }
             _ => {}
         }

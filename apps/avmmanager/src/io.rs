@@ -55,6 +55,34 @@ pub fn home() -> String {
     )
 }
 
+/// Where new disks go unless the user chooses another folder.
+pub fn machine_folder() -> String {
+    format!("{}/Virtual Machines", home().trim_end_matches('/'))
+}
+
+/// Capacity of a disk image and the space its file needs.
+pub fn disk_size(path: &str) -> Option<(u64, u64)> {
+    if path.is_empty() {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    // Stat has a 32-bit length. Seek also covers images above 4 GiB.
+    let used = fs::lseek64(file.fd(), 0, fs::SEEK_END)?;
+    let mut head = [0; 16];
+    if fs::lseek64(file.fd(), 0, fs::SEEK_SET) == Some(0)
+        && fs::read(file.fd(), &mut head) == 16
+        && &head[..8] == b"AVMDISK1"
+    {
+        return Some((u64::from_le_bytes(head[8..].try_into().ok()?), used));
+    }
+    Some((used, used))
+}
+
+/// A new disk image that no guest has written to yet.
+pub fn disk_is_empty(path: &str) -> bool {
+    disk_size(path).is_some_and(|(capacity, used)| used <= 512 && capacity > used)
+}
+
 fn make_private(dir: &str, name: &str) -> Result<String, &'static str> {
     let path = format!("{}/{}", dir.trim_end_matches('/'), name);
     if !dir.starts_with('/') || path.len() > 230 || fs::mkdir(&path) != 0 {

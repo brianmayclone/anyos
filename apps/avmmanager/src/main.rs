@@ -4,6 +4,8 @@
 //! Native AVM Control Center. All guest execution lives in the avm worker.
 anyos_std::entry!(main);
 
+mod assistant;
+mod console;
 mod disc;
 mod display;
 mod download;
@@ -11,50 +13,62 @@ mod header;
 mod import;
 mod input;
 mod io;
+mod look;
 mod model;
+mod overview;
+mod settings;
 mod shortcuts;
+mod sidebar;
 #[path = "../../../bin/avm/src/transfer.rs"]
 mod transfer;
 mod viewport;
-mod views;
+mod welcome;
 
-use anyos_std::{format, i18n::t, Vec};
+use anyos_std::{format, i18n::{t, tf}, String, Vec};
+use console::Mode;
 use io::{Session, Task};
-use libanyui_client::{self as ui, theme::colors, Widget};
+use libanyui_client::{self as ui, Mark, Widget};
 use model::{Machine, Source};
-use views::*;
 
-const CHOICES: [Source; 4] = [
-    Source::Linux,
-    Source::Windows,
-    Source::Kernel,
-    Source::CustomIso,
-];
-const PAGE_SIZE: usize = 3;
+const WIDTH: u32 = 940;
+const HEIGHT: u32 = 600;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Welcome,
+    Machine,
+    Choose,
+    Create,
+    Settings,
+    NewDisk,
+    Download,
+    Console,
+}
 
 struct App {
     win: ui::Window,
-    geometry: core::cell::Cell<Geometry>,
-    lib: Library,
-    media: SourcePage,
-    hw: Hardware,
-    disk: Disk,
-    console: Console,
+    sidebar: sidebar::Sidebar,
+    welcome: welcome::Welcome,
+    overview: overview::Overview,
+    assistant: assistant::Assistant,
+    settings: settings::Settings,
+    new_disk: settings::NewDisk,
     fetch: download::Download,
-    confirm: ui::View,
-    confirm_name: ui::Label,
-    error_label: ui::Label,
+    console: console::Console,
+    page: core::cell::Cell<Page>,
     vms: Vec<Machine>,
-    choosing: bool,
-    kind: Source,
-    index: Option<usize>,
-    offset: usize,
-    drive: usize,
-    online: bool,
-    active: core::cell::Cell<u32>,
-    menu_fallback: core::cell::Cell<Option<u32>>,
-    backend: &'static str,
+    selected: Option<usize>,
+    /// Name of the machine that is running. Names are unique.
+    running: Option<String>,
+    /// Machine whose text output is kept, or none after the hardware test.
+    log_of: Option<String>,
+    /// Result of the last start and the machine it belongs to.
+    notice: Option<(String, Mark, &'static str)>,
+    /// The saved list could be read and may be changed.
     available: bool,
+    /// The processor can run machines.
+    online: bool,
+    problem: Option<&'static str>,
     timer: u32,
     session: Option<Session>,
 }
@@ -71,428 +85,272 @@ fn main() {
     }
     anyos_std::i18n::init();
     let list = io::load();
-    let height = list_height(list.as_ref().map_or(0, Vec::len));
-    let win = ui::Window::new_with_flags(
+    let (_, _, sw, sh) = ui::work_area();
+    let win = ui::Window::new(
         "Anywhere Virtual Machine",
         -1,
         -1,
-        LIST_W,
-        height,
-        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+        WIDTH.min(sw.saturating_sub(24)).max(640),
+        HEIGHT.min(sh.saturating_sub(48)).max(420),
     );
-    let (confirm, confirm_name) = removal(&win);
+    win.set_min_size(760, 460);
+    let sidebar = sidebar::Sidebar::new(&win);
+    let content = ui::View::new();
+    content.set_dock(ui::DOCK_FILL);
+    win.add(&content);
     let state = App {
         win,
-        geometry: core::cell::Cell::new(Geometry::new(win)),
-        lib: Library::new(&win),
-        media: SourcePage::new(&win),
-        hw: Hardware::new(&win),
-        disk: Disk::new(&win),
-        console: Console::new(&win),
-        fetch: download::Download::new(&win),
-        confirm,
-        confirm_name,
-        error_label: label(&win, 20, 356, W - 40, "", 13, colors().destructive),
+        sidebar,
+        welcome: welcome::Welcome::new(&content),
+        overview: overview::Overview::new(&content),
+        assistant: assistant::Assistant::new(&content),
+        settings: settings::Settings::new(&content),
+        new_disk: settings::NewDisk::new(&content),
+        fetch: download::Download::new(&content),
+        console: console::Console::new(&win, &content),
+        page: core::cell::Cell::new(Page::Welcome),
+        problem: if list.is_none() {
+            Some("The list of machines could not be read. Open AVM again.")
+        } else {
+            None
+        },
         available: list.is_some(),
         vms: list.unwrap_or_default(),
-        choosing: false,
-        kind: Source::Kernel,
-        index: None,
-        offset: 0,
-        drive: 0,
+        selected: None,
+        running: None,
+        log_of: None,
+        notice: None,
         online: false,
-        active: core::cell::Cell::new(0),
-        menu_fallback: core::cell::Cell::new(None),
-        backend: "Checking hardware…",
         timer: 0,
         session: None,
     };
     unsafe {
         STATE = Some(state);
     }
-    bind_theme(&win);
+    header::menu(&win);
     win.on_title_action(|id| app().command(id));
     win.on_close_request(|_| app().request_stop(true));
-    app().library(false);
+    win.on_resize(|_| app().resized());
+    win.on_fullscreen_enter(|_| {
+        app().console.set_fullscreen(true);
+        app().resized();
+    });
+    win.on_fullscreen_exit(|_| {
+        app().console.set_fullscreen(false);
+        app().resized();
+    });
+    app().library();
+    app().resized();
     if anyos_std::process::get_capabilities() & (1 << 15) != 0 {
         app().launch(Task::Probe, None);
     } else {
-        app().backend = "Virtualization permission denied";
-        app().library(false);
+        app().problem = Some("Allow AVM to use virtualization in Settings.");
+        app().library();
     }
     anyos_std::println!("avmmanager: ui ready, {} saved", app().vms.len());
     ui::run();
 }
 
 impl App {
-    fn fit_window(&self, target: ui::View, w: u32, h: u32) {
-        let mut geometry = self.geometry.get();
-        geometry.resize(self.win, w, h);
-        self.geometry.set(geometry);
-        target.set_size(w, h);
+    fn resized(&self) {
+        let (w, h) = self.win.get_size();
+        self.console.resize((w, h));
+        self.welcome.center((w.saturating_sub(sidebar::WIDTH), h));
     }
 
-    fn library_height(&self) -> u32 {
-        list_height(if self.choosing { 0 } else { self.vms.len() })
-    }
-
-    fn show(&self, target: ui::View) {
-        self.active.set(target.id());
-        let (w, h) = if target.id() == self.lib.root.id() {
-            (LIST_W, self.library_height())
-        } else if target.id() == self.hw.root.id() {
-            (W, H + 106)
-        } else if target.id() == self.console.root.id() {
-            (CONSOLE_W, CONSOLE_H)
-        } else if target.id() == self.confirm.id() {
-            (CONFIRM_W, CONFIRM_H)
-        } else {
-            (W, H)
-        };
-        if target.id() == self.lib.root.id() {
-            self.library_bar();
-        } else if target.id() != self.console.root.id() {
-            self.set_commands(&[]);
-            let title = if target.id() == self.media.root.id() || target.id() == self.hw.root.id() {
-                let name = t(if self.index.is_some() {
-                    "Machine settings"
-                } else {
-                    "New machine"
-                });
-                let step = t(if target.id() == self.media.root.id() {
-                    "1 of 2  ·  Boot media"
-                } else {
-                    "2 of 2  ·  Resources"
-                });
-                format!("{}   ·   {}", name, step)
-            } else if target.id() == self.disk.root.id() {
-                t("New virtual disk").into()
-            } else if target.id() == self.fetch.root.id() {
-                t("Download installation media").into()
-            } else {
-                t("Remove…").into()
-            };
-            self.win.set_title(&title);
-        }
-        self.fit_window(target, w, h);
-        for p in [
-            self.lib.root,
-            self.media.root,
-            self.hw.root,
-            self.disk.root,
-            self.console.root,
-            self.confirm,
-            self.fetch.root,
+    fn show(&self, page: Page) {
+        self.page.set(page);
+        // A running machine gets the whole window.
+        self.sidebar.root.set_visible(page != Page::Console);
+        for (p, root) in [
+            (Page::Welcome, self.welcome.root),
+            (Page::Machine, self.overview.root),
+            (Page::Choose, self.assistant.choose),
+            (Page::Create, self.assistant.root),
+            (Page::Settings, self.settings.root),
+            (Page::NewDisk, self.new_disk.root),
+            (Page::Download, self.fetch.root),
+            (Page::Console, self.console.root),
         ] {
-            p.set_visible(p.id() == target.id());
+            root.set_visible(p == page);
         }
-        // The panel is a neutral focus target. Hidden actions must not
-        // receive another Enter after a successful save or removal.
-        target.focus();
-        self.error_label.set_position(20, h as i32 - 90);
-        self.error_label.set_size(w - 40, 25);
-        self.error_label.set_text("");
-        self.error_label.set_visible(false);
+        // Hidden buttons must not get another Enter.
+        match page {
+            Page::Welcome => self.welcome.start.focus(),
+            Page::Machine => self.overview.start.focus(),
+            Page::Choose => self.assistant.first.focus(),
+            Page::Create => self.assistant.name.focus(),
+            Page::Settings => self.settings.name.focus(),
+            Page::NewDisk => self.new_disk.name.focus(),
+            Page::Download => self.fetch.name.focus(),
+            Page::Console => {}
+        }
+        for status in [
+            self.assistant.status,
+            self.settings.status,
+            self.new_disk.status,
+        ] {
+            status.set_mark(Mark::None);
+            status.set_text("");
+        }
+        self.title();
     }
 
-    fn error(&self, msg: &'static str) {
-        if self.active.get() == self.console.root.id() {
-            self.console.status.set_text(t(msg));
+    /// Shows a problem where the person is working.
+    fn error(&mut self, msg: &'static str) {
+        let status = match self.page.get() {
+            Page::Create => self.assistant.status,
+            Page::Settings => self.settings.status,
+            Page::NewDisk => self.new_disk.status,
+            Page::Download => self.fetch.status,
+            _ => {
+                return ui::MessageBox::show(ui::MessageBoxType::Warning, t(msg), None);
+            }
+        };
+        status.set_mark(Mark::Error);
+        status.set_text(t(msg));
+    }
+
+    /// The selected machine, or the introduction if there is none.
+    fn library(&mut self) {
+        self.release_input();
+        self.console.viewing = false;
+        self.selected = match self.vms.len() {
+            0 => None,
+            n => Some(self.selected.unwrap_or(0).min(n - 1)),
+        };
+        self.refresh();
+        self.show(if self.selected.is_some() {
+            Page::Machine
+        } else {
+            Page::Welcome
+        });
+    }
+
+    /// Brings list and overview up to date without changing the page.
+    fn refresh(&mut self) {
+        let running = self.running.as_deref();
+        self.sidebar.update(&self.vms, self.selected, running);
+        self.sidebar.add.set_enabled(self.available);
+        self.welcome.update(self.available, self.problem);
+        let Some(vm) = self.selected.and_then(|i| self.vms.get(i)) else {
             return;
-        }
-        if self.win.get_size().0 == LIST_W {
-            let h = self.library_height() + 32;
-            self.fit_window(self.lib.root, LIST_W, h);
-            self.error_label.set_position(20, h as i32 - 30);
-        }
-        self.error_label.set_text(t(msg));
-        self.error_label.set_visible(true);
-    }
-
-    fn library(&mut self, choose: bool) {
-        self.index = None;
-        self.console.ejectable = None;
-        self.choose_page(choose);
-        self.show(self.lib.root);
-        if !self.available {
-            self.error("Could not load your library. Reopen AVM to try again.");
-        } else if !self.online && self.backend != "Checking hardware…" {
-            self.error(self.backend);
-        }
-    }
-
-    fn choose_page(&mut self, choose: bool) {
-        self.choosing = choose || self.vms.is_empty();
-        let last = self.vms.len().saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
-        self.offset = self.offset.min(last);
-        self.lib.update(
-            &self.vms,
-            self.choosing,
-            self.offset,
-            self.available,
-            self.online && self.session.is_none(),
+        };
+        let notice = self
+            .notice
+            .as_ref()
+            .filter(|(name, _, _)| *name == vm.name)
+            .map(|(_, mark, text)| (*mark, *text))
+            .or(self.problem.map(|text| (Mark::Warning, text)));
+        let session = self.session.as_ref().filter(|s| s.task != Task::Probe);
+        let mine = running == Some(vm.name.as_str());
+        self.overview.update(
+            vm,
+            &overview::State {
+                running: mine,
+                stopping: mine && session.is_some_and(|s| s.stopping),
+                busy: !mine && session.is_some(),
+                usable: self.online,
+                notice,
+                has_log: self.log_of.as_deref() == Some(vm.name.as_str()),
+            },
         );
     }
 
-    fn page(&mut self, next: bool) {
-        self.offset = if next {
-            self.offset + PAGE_SIZE
-        } else {
-            self.offset.saturating_sub(PAGE_SIZE)
+    fn select(&mut self, index: usize) {
+        if self.fetching() {
+            return self.error("Cancel the download first.");
+        }
+        self.selected = Some(index);
+        self.library();
+    }
+
+    fn start_or_open(&mut self) {
+        let Some(vm) = self.selected.and_then(|i| self.vms.get(i)) else {
+            return;
         };
-        self.library(false);
+        if self.running.as_deref() == Some(vm.name.as_str()) {
+            let ready = self.display_ready();
+            self.show(Page::Console);
+            return self.console_mode(match (ready, self.console.prefer_screen) {
+                (true, true) => Mode::Screen,
+                (false, true) => Mode::Waiting,
+                _ => Mode::Text,
+            });
+        }
+        if !self.online {
+            return;
+        }
+        if vm.source != Source::Kernel && vm.medium.is_empty() && io::disk_is_empty(&vm.disk) {
+            self.notice = Some((
+                vm.name.clone(),
+                Mark::Info,
+                "No system installed. Choose an installation medium in Settings.",
+            ));
+            return self.refresh();
+        }
+        self.launch(Task::Guest, self.selected);
     }
 
-    fn select(&mut self, i: usize) {
-        if self.choosing {
-            let kind = CHOICES[i];
-            let title = if kind == Source::CustomIso {
-                "Custom ISO"
-            } else {
-                "Linux kernel"
-            };
-            let vm = Machine::preset(kind, t(title), &self.vms);
-            self.edit_form(None, &vm);
-        } else {
-            self.launch(Task::Guest, Some(self.offset + i));
-        }
-    }
-
-    fn edit(&mut self, i: usize) {
-        let index = self.offset + i;
-        if let Some(vm) = self.vms.get(index).cloned() {
-            self.edit_form(Some(index), &vm);
-        }
-    }
-
-    fn edit_form(&mut self, index: Option<usize>, vm: &Machine) {
-        self.index = index;
-        self.kind = vm.source;
-        let direct = self.kind == Source::Kernel;
-        let media = &self.media;
-        artwork(&media.art, self.kind);
-        media.platform.set_text(t(vm.source.label()));
-        media.note.set_text(t(if direct {
-            "Direct boot · x86-64"
-        } else {
-            "Experimental boot"
-        }));
-        media.name.set_text(&vm.name);
-        media.media_label.set_text(t(if direct {
-            "Linux kernel"
-        } else {
-            "Installation ISO"
-        }));
-        media.medium.set_placeholder(if direct {
-            "vmlinuz"
-        } else if self.kind == Source::CustomIso {
-            t("Choose a local ISO")
-        } else {
-            t("Choose a local ISO or download one")
-        });
-        self.set_medium(&vm.medium);
-        media.initrd.set_text(&vm.initrd);
-        media.initrd.set_visible(direct);
-        media.initrd_label.set_visible(direct);
-        media.initrd_button.set_visible(direct);
-        media.append.set_text(&vm.append);
-        media.append.set_visible(direct);
-        media.append_label.set_visible(direct);
-        media
-            .download
-            .set_visible(matches!(self.kind, Source::Linux | Source::Windows));
-        media.download.set_text(t(if self.kind == Source::Windows {
-            "Download Windows…"
-        } else {
-            "Download Ubuntu Desktop…"
-        }));
-        media.hint.set_visible(!direct);
-        media.remove.set_visible(index.is_some());
-        let h = &self.hw;
-        artwork(&h.art, self.kind);
-        h.ram
-            .set_state(model::RAM.iter().position(|v| *v == vm.ram).unwrap_or(1) as u32);
-        h.cpus.set_text(&format!("{}", vm.cpus));
-        h.disks[0].set_text(&vm.disk);
-        h.disks[1].set_text(&vm.disk2);
-        h.disks[2].set_text(&vm.disk3);
-        for i in 0..2 {
-            h.nics[i].set_state(vm.nics[i] as u32);
-            h.nics[i].set_visible(!direct);
-            h.nic_labels[i].set_visible(!direct);
-        }
-        h.order.set_visible(!direct);
-        h.order_label.set_visible(!direct);
-        h.order.set_state(if vm.iso_first { 0 } else { 1 });
-        h.direct.set_visible(direct);
-        h.save
-            .set_text(t(if index.is_some() { "Save" } else { "Create" }));
-        self.source_page();
-    }
-
-    // Setting a text field from code does not emit a text-change event.
-    fn set_medium(&self, path: &str) {
-        self.media.medium.set_text(path);
-        self.media
-            .eject
-            .set_visible(self.kind != Source::Kernel && !path.is_empty());
-    }
-
-    fn source_page(&self) {
-        self.show(self.media.root);
-        self.media.name.focus();
-    }
-
-    fn hardware(&mut self) {
-        let name = value(self.media.name);
-        if name.is_empty() || name.len() > 64 {
-            return self.error("Enter a name for your machine.");
-        }
-        if self
-            .vms
-            .iter()
-            .enumerate()
-            .any(|(i, m)| Some(i) != self.index && name.eq_ignore_ascii_case(&m.name))
-        {
-            return self.error("A machine already has this name.");
-        }
-        let attached = !value(self.media.medium).is_empty();
-        if self.kind == Source::CustomIso
-            && attached
-            && !value(self.media.medium)
-                .to_ascii_lowercase()
-                .ends_with(".iso")
-        {
-            return self.error("Choose an installation ISO.");
-        }
-        if !attached && self.kind == Source::Kernel {
-            return self.error("Choose a Linux kernel.");
-        }
-        self.hw.order.set_enabled(attached);
-        if !attached {
-            self.hw.order.set_state(1);
-        } else if self.kind != Source::Kernel && value(self.hw.disks[0]).is_empty() {
-            // Going back to attach an ISO to a diskless machine restores
-            // live boot. With both drives present keep the user's choice.
-            self.hw.order.set_state(0);
-        }
-        self.show(self.hw.root);
-        title_text(self.hw.platform, &name, 16);
-        self.hw.note.set_text(t("Guests can write to disk images."));
-    }
-
-    fn disk(&mut self, index: usize) {
-        self.drive = index;
-        self.show(self.disk.root);
-        self.disk.folder.set_text(&io::home());
-        self.disk
-            .name
-            .set_text(&format!("{}-{}", value(self.media.name), index + 1));
-        self.disk
-            .size
-            .set_state(if self.kind == Source::Windows { 4 } else { 3 });
-    }
-
-    fn new_disk(&mut self) {
-        let capacity = 4u32.checked_shl(self.disk.size.get_state()).unwrap_or(0);
-        match io::create_disk(&value(self.disk.folder), &value(self.disk.name), capacity) {
-            Ok(path) => {
-                self.hw.disks[self.drive].set_text(&path);
-                self.hardware();
-            }
-            Err(e) => self.error(e),
-        }
-    }
-
-    fn save(&mut self) {
-        let vm = Machine {
-            source: self.kind,
-            name: value(self.media.name),
-            medium: value(self.media.medium),
-            initrd: value(self.media.initrd),
-            append: value(self.media.append),
-            disk: value(self.hw.disks[0]),
-            disk2: value(self.hw.disks[1]),
-            disk3: value(self.hw.disks[2]),
-            nics: core::array::from_fn(|i| self.hw.nics[i].get_state() as u8),
-            cpus: value(self.hw.cpus).parse().unwrap_or(0),
-            ram: model::RAM
-                .get(self.hw.ram.get_state() as usize)
-                .copied()
-                .unwrap_or(0),
-            iso_first: self.kind != Source::Kernel && self.hw.order.get_state() == 0,
-        };
-        // Open the existing disk assistant instead of creating a file silently.
-        if vm.source == Source::CustomIso && vm.disk.is_empty() && !vm.medium.is_empty() {
-            return self.disk(0);
-        }
-        if let Err(e) = vm.validate() {
-            return self.error(e);
-        }
-        let mut changed = self.vms.clone();
-        let idx = self.index.unwrap_or(changed.len());
-        if idx == changed.len() {
-            changed.push(vm);
-        } else {
-            changed[idx] = vm;
-        }
-        self.store(changed, idx);
-    }
-
-    fn store(&mut self, changed: Vec<Machine>, idx: usize) {
-        if self.persist(changed, idx) {
-            self.library(false);
-        }
-    }
-
-    fn persist(&mut self, changed: Vec<Machine>, idx: usize) -> bool {
+    fn persist(&mut self, changed: Vec<Machine>) -> bool {
         if !self.available || changed.len() > model::MAX_MACHINES || !io::save(&self.vms, &changed)
         {
-            self.error("Library changed or unavailable. Reopen AVM to retry.");
+            self.error("The list of machines could not be saved. Open AVM again.");
             return false;
         }
         self.vms = changed;
-        self.offset = idx / PAGE_SIZE * PAGE_SIZE;
         anyos_std::println!("avmmanager: library saved, {} machines", self.vms.len());
         true
     }
 
-    // Guest serial output shares a pipe with worker messages. Only a
-    // confirmed user action may change the saved boot medium.
-    fn eject_and_start(&mut self) {
-        if self.session.is_some() || self.active.get() != self.console.root.id() {
+    // Guest output shares a pipe with messages of the worker. Only a click
+    // of the user may change the saved boot medium.
+    fn eject(&mut self) {
+        let Some(index) = self.selected else { return };
+        if self.running.as_deref() == self.vms.get(index).map(|vm| vm.name.as_str()) {
             return;
         }
-        let Some(idx) = self.console.ejectable else {
+        let mut changed = self.vms.clone();
+        if changed.get_mut(index).is_some_and(Machine::eject_and_boot) && self.persist(changed) {
+            self.notice = None;
+            self.library();
+        }
+    }
+
+    fn confirm_remove(&mut self) {
+        let Some(vm) = self.selected.and_then(|i| self.vms.get(i)) else {
             return;
         };
-        let mut changed = self.vms.clone();
-        if !changed.get_mut(idx).is_some_and(Machine::eject_and_boot) {
+        if self.running.as_deref() == Some(vm.name.as_str()) {
             return;
         }
-        if let Err(e) = io::check_media(&changed[idx]) {
-            return self.error(e);
+        let name = vm.name.clone();
+        ui::MessageBox::confirm(
+            &tf("Remove \"{}\"?", &[&name]),
+            t("Disks and installation files are kept."),
+            t("Remove"),
+            move || app().remove(&name),
+        );
+    }
+
+    fn remove(&mut self, name: &str) {
+        if self.running.as_deref() == Some(name) {
+            return;
         }
-        if self.persist(changed, idx) {
-            self.console.ejectable = None;
-            self.console_bar();
-            self.launch(Task::Guest, Some(idx));
+        let mut changed = self.vms.clone();
+        changed.retain(|vm| vm.name != name);
+        if changed.len() != self.vms.len() && self.persist(changed) {
+            self.library();
         }
     }
 
-    fn confirm_remove(&self) {
-        if let Some(i) = self.index {
-            title_text(self.confirm_name, &self.vms[i].name, 18);
-            self.show(self.confirm);
-        }
+    fn fetching(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.task == Task::Fetch)
     }
 
-    fn remove(&mut self) {
-        if let Some(i) = self.index {
-            let mut changed = self.vms.clone();
-            changed.remove(i);
-            self.store(changed, i);
-        }
+    fn display_ready(&self) -> bool {
+        let display = self.session.as_ref().and_then(|s| s.display.as_ref());
+        display.is_some_and(|d| d.ready())
     }
 
     fn launch(&mut self, task: Task, index: Option<usize>) {
@@ -500,43 +358,40 @@ impl App {
             return;
         }
         let vm = index.and_then(|i| self.vms.get(i));
-        match Session::spawn(task, vm) {
-            Ok(session) => {
-                if task != Task::Probe {
-                    self.console.pad_choices.clear();
-                    self.console.ejectable = if vm.is_some_and(Machine::can_eject_and_boot) {
-                        index
-                    } else {
-                        None
-                    };
-                    self.show(self.console.root);
-                    let title = vm.map_or(t("Hardware test"), |v| &v.name);
-                    self.win.set_title(title);
-                    self.console.status.set_text(t(if vm.is_some() {
-                        "Starting virtual machine…"
-                    } else {
-                        "Testing the processor…"
-                    }));
-                    self.console.output.set_text("");
-                    self.console.input.set_text("");
-                    self.console.import.enabled =
-                        vm.is_some_and(|v| v.source != Source::Kernel && v.medium.is_empty());
-                    self.console.prefer_screen = vm.is_some_and(|v| v.source != Source::Kernel);
-                    self.console.view(false, vm.is_some());
-                }
-                self.watch(session);
-                if task != Task::Probe {
-                    self.console_bar();
-                }
-            }
+        let session = match Session::spawn(task, vm) {
+            Ok(session) => session,
             Err(e) => {
-                if task == Task::Probe {
-                    self.backend = e;
-                    self.library(false);
+                if let Some(vm) = vm {
+                    self.notice = Some((vm.name.clone(), Mark::Error, e));
                 } else {
-                    self.error(e);
+                    self.problem = Some(e);
                 }
+                return self.refresh();
             }
+        };
+        if task != Task::Probe {
+            self.console.pad_choices.clear();
+            self.console.output.set_text("");
+            self.console.input.set_text("");
+            self.log_of = vm.map(|v| v.name.clone());
+        }
+        if let Some(vm) = vm {
+            self.notice = None;
+            self.running = Some(vm.name.clone());
+            self.console.import.enabled = vm.source != Source::Kernel && vm.medium.is_empty();
+            self.console.prefer_screen = vm.source != Source::Kernel;
+            let starting = format!("{}  ·  {}", vm.name, t("Starting…"));
+            self.console.wait_for(&starting);
+        }
+        self.watch(session);
+        self.refresh();
+        if task == Task::Guest {
+            self.show(Page::Console);
+            self.console_mode(if self.console.prefer_screen {
+                Mode::Waiting
+            } else {
+                Mode::Text
+            });
         }
     }
 
@@ -546,37 +401,19 @@ impl App {
         self.timer = ui::set_timer(interval, || app().poll());
     }
 
-    fn size_console(&mut self, expanded: bool) {
-        let area = if expanded {
-            let (_, _, w, h) = self.geometry.get().area(self.win);
-            (
-                w.clamp(CONSOLE_W, viewport::MAX_WIDTH),
-                h.saturating_sub(28).clamp(CONSOLE_H, viewport::MAX_HEIGHT),
-            )
-        } else {
-            (CONSOLE_W, CONSOLE_H)
-        };
-        if area == self.console.area {
-            return;
-        }
+    fn console_mode(&mut self, mode: Mode) {
         self.release_input();
-        self.console.area = area;
-        let (w, h) = area;
-        self.fit_window(self.console.root, w, h);
-        self.console.backdrop.set_size(w, h);
-        self.console.key_menu.set_position(w as i32 - 200, 0);
-        self.console.pad_anchor.set_position(w as i32 - 320, 0);
-        self.console.power_menu.set_position(w as i32 - 222, 0);
-        self.console.screen.focus();
+        if mode != Mode::Screen && self.console.fullscreen {
+            self.win.exit_fullscreen();
+        }
+        self.console.show(mode, self.running.is_some());
+        self.title();
     }
 
-    fn console_tab(&mut self, screen: bool) {
-        if !screen {
-            self.size_console(false);
-        }
-        self.release_input();
-        self.console.view(screen, self.session.is_some());
-        self.console_bar();
+    /// Text output of a machine that is off.
+    fn show_log(&mut self) {
+        self.show(Page::Console);
+        self.console_mode(Mode::Text);
     }
 
     fn poll(&mut self) {
@@ -584,20 +421,14 @@ impl App {
             return;
         };
         let (changed, exit) = s.poll();
-        let mut refresh_bar = false;
+        let mut appeared = false;
         if let Some(display) = s.display.as_mut() {
             self.console.import.poll(&display.tray);
             let first = !display.ready();
             if first || self.console.viewing {
-                display.refresh(self.console.screen, self.console.area);
+                display.refresh(self.console.screen, self.console.backdrop.get_size());
             }
-            if first && display.ready() {
-                anyos_std::println!("avmmanager: guest display ready");
-                refresh_bar = true;
-                if self.console.prefer_screen {
-                    self.console.view(true, true);
-                }
-            }
+            appeared = first && display.ready();
         }
         if s.task == Task::Fetch {
             if changed {
@@ -606,21 +437,26 @@ impl App {
         } else if s.task != Task::Probe && changed {
             self.console.output.set_text(&s.log);
             self.console.output.set_cursor(s.log.len() as u32);
-            if s.task == Task::Guest && s.log.contains("AVM START") && !s.stopping {
-                self.console.status.set_text(t("Serial console"));
+        }
+        if let Some(code) = exit {
+            return self.finished(code);
+        }
+        if appeared {
+            anyos_std::println!("avmmanager: guest display ready");
+            if self.page.get() == Page::Console && self.console.mode == Mode::Waiting {
+                self.console_mode(Mode::Screen);
+            } else {
+                self.title();
             }
         }
-        let Some(code) = exit else {
-            if refresh_bar {
-                self.console_bar();
-            }
-            return;
-        };
+    }
+
+    fn finished(&mut self, code: u32) {
         self.console.import.hide();
         ui::kill_timer(self.timer);
         let s = self.session.take().unwrap();
-        // The worker writes to a private pipe. Mirror the fixed self-test
-        // result for diagnostics without exposing arbitrary guest output.
+        // The worker writes to a private pipe. Repeat the fixed result of the
+        // self-test for diagnostics without exposing arbitrary guest output.
         let test_passed = s.task == Task::Test && code == 0 && s.log.contains("AVM TEST PASS");
         if test_passed {
             anyos_std::println!("avmmanager: AVM TEST PASS");
@@ -631,47 +467,42 @@ impl App {
             ui::quit();
             return;
         }
-        if s.task == Task::Fetch {
-            return self.download_done(&s, code);
-        }
-        if s.task == Task::Probe {
-            let backend = if s.log.contains("AMD-V") {
-                Some("AMD-V")
-            } else if s.log.contains("Intel VT-x") {
-                Some("Intel VT-x")
-            } else {
-                None
-            };
-            self.online = code == 0 && backend.is_some();
-            self.backend = if self.online {
-                backend.unwrap()
-            } else {
-                "Hardware unavailable"
-            };
-            if self.active.get() == self.lib.root.id() {
-                self.library(self.choosing);
+        match s.task {
+            Task::Fetch => return self.download_done(&s, code),
+            Task::Probe => {
+                self.online =
+                    code == 0 && (s.log.contains("AMD-V") || s.log.contains("Intel VT-x"));
+                if !self.online && self.problem.is_none() {
+                    self.problem = Some("This processor cannot run virtual machines.");
+                }
+                return self.refresh();
             }
-            return;
+            Task::Test => {
+                self.refresh();
+                if test_passed {
+                    let text = t("Hardware test passed.");
+                    return ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+                }
+                return self.show_log();
+            }
+            Task::Guest => {}
         }
+        if self.console.fullscreen {
+            self.win.exit_fullscreen();
+        }
+        let name = self.running.take().unwrap_or_default();
         if code != 0 {
-            self.console.ejectable = None;
+            self.notice = Some((name, Mark::Error, "The machine stopped with an error."));
         }
-        self.size_console(false);
-        self.console.view(false, false);
-        self.console_bar();
-        self.console.status.set_text(t(if code != 0 {
-            "The machine stopped with an error."
-        } else if test_passed {
-            "Hardware test passed."
-        } else if self.console.ejectable.is_some() {
-            "Stopped. Eject the ISO to start from disk. The ISO file is kept."
+        if self.page.get() == Page::Console {
+            self.library();
         } else {
-            "Stopped"
-        }));
+            self.refresh();
+        }
     }
 
     fn send(&self) {
-        let text = value(self.console.input);
+        let text = look::value(self.console.input);
         if let Some(s) = self.session.as_ref() {
             if s.send(format!("{}\r", text).as_bytes()) {
                 self.console.input.set_text("");
@@ -680,19 +511,20 @@ impl App {
     }
 
     fn end(&mut self, close: bool) {
-        if self.session.as_ref().is_some_and(|s| s.task == Task::Fetch) {
+        if self.fetching() {
             return self.cancel_download(close);
         }
         if let Some(s) = self.session.as_mut() {
             s.close_after = close;
             if s.task == Task::Guest && s.stop() {
-                self.console_bar();
-                self.console.status.set_text(t("Stopping…"));
+                self.console.wait_for(t("Turning off…"));
+                if self.page.get() == Page::Console {
+                    self.console_mode(Mode::Waiting);
+                }
+                self.refresh();
             }
         } else if close {
             ui::quit();
-        } else {
-            self.library(false);
         }
     }
 }

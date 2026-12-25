@@ -1,13 +1,13 @@
 //! Settings-like forms: titled cards with one line per value, and a footer
 //! with the actions. Everything follows the width of the window.
 
-use crate::{theme, Button, Card, Divider, Label, ScrollView, TextField, Toggle, View, Widget, Window};
+use crate::{theme, Button, Card, Container, Divider, Label, ScrollView, TextField, Toggle, View, Widget};
 use crate::{DOCK_BOTTOM, DOCK_FILL, DOCK_RIGHT, DOCK_TOP};
 
 const CAPTION_W: i32 = 170;
 
-/// The scrolling body. Add docked bars to the window before.
-pub fn page(win: &Window) -> View {
+/// The scrolling body of a window or a part of it. Add docked bars before.
+pub fn page(win: &Container) -> View {
     let tc = theme::colors();
     let scroll = ScrollView::new();
     scroll.set_dock(DOCK_FILL);
@@ -96,8 +96,8 @@ pub fn toggle(card: &Card, title: &str, on: bool, last: bool) -> Toggle {
     toggle
 }
 
-/// Bar for the actions at the lower edge of the window.
-pub fn footer(win: &Window) -> View {
+/// Bar for the actions at the lower edge of a window or a part of it.
+pub fn footer(win: &Container) -> View {
     let bar = View::new();
     bar.set_dock(DOCK_BOTTOM);
     bar.set_size(400, 56);

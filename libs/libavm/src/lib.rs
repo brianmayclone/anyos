@@ -7,6 +7,7 @@
 #![no_std]
 
 pub mod media;
+pub mod systems;
 #[cfg(not(target_os = "linux"))]
 pub mod lan;
 #[cfg(not(target_os = "linux"))]

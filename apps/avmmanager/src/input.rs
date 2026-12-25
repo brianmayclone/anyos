@@ -41,7 +41,13 @@ pub fn register(win: &ui::Window, screen: ui::Canvas) {
             }
             return;
         }
-        app().header_key(e);
+        if !app().console.viewing {
+            // Text output of a running machine keeps its keys.
+            if app().page.get() != crate::Page::Console || app().session.is_none() {
+                app().page_key(e);
+            }
+            return;
+        }
         if let Some(sc) = scan(e.keycode) {
             app().key(sc, true);
         }

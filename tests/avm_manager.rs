@@ -5,45 +5,62 @@ extern crate alloc;
 mod model;
 use model::*;
 
-#[test]
-fn ubuntu_is_the_default_linux_installer_and_accepts_local_media() {
-    let mut vm = Machine::preset(Source::Linux, "Linux kernel", &[]);
-    assert_eq!(vm.name, "Ubuntu Desktop");
-    assert_eq!((vm.cpus, vm.ram, vm.iso_first), (2, 2048, true));
-    assert!(vm.medium.is_empty());
-    vm.medium = "/Volumes/disk1/other.iso".into();
-    assert!(vm
-        .boot_config()
-        .unwrap()
-        .contains("iso=/Volumes/disk1/other.iso\n"));
-    vm.name = "ubuntu desktop".into();
-    let next = Machine::preset(Source::Linux, "Linux kernel", &[vm.clone()]);
-    assert_eq!(next.name, "Ubuntu Desktop 2");
-    assert_eq!(Machine::preset(Source::Windows, "", &[]).cpus, 1);
-    let direct = Machine::preset(Source::Kernel, "Linux-Kernel", &[]);
-    assert_eq!(direct.name, "Linux-Kernel");
-    assert!(!direct.iso_first);
+fn from_iso() -> Machine {
+    Machine {
+        source: Source::CustomIso,
+        system: "debian".into(),
+        name: "Debian".into(),
+        medium: "/Images/Alpine Linux.ISO".into(),
+        disk: "/Machines/Alpine.avm/Disk.avmdisk".into(),
+        ram: 2048,
+        cpus: 2,
+        iso_first: true,
+        ..Machine::new()
+    }
 }
 
 #[test]
-fn own_iso_has_a_distinct_persistent_installer_profile() {
-    let mut vm = Machine::preset(Source::CustomIso, "Eigene ISO", &[]);
-    assert_eq!(vm.name, "Eigene ISO");
-    assert_eq!(vm.source.label(), "Custom ISO");
-    assert_eq!((vm.cpus, vm.ram, vm.iso_first), (2, 2048, true));
-    vm.medium = "/Images/Alpine Linux.ISO".into();
-    assert!(vm.validate().is_err(), "installer needs persistent storage");
-    vm.disk = "/Machines/Alpine.avm/Disk.avmdisk".into();
+fn free_names_ignore_case_and_count_up() {
+    let mut vm = from_iso();
+    vm.name = "ubuntu desktop".into();
+    assert_eq!(Machine::free_name("Ubuntu Desktop", &[]), "Ubuntu Desktop");
+    let second = Machine::free_name("Ubuntu Desktop", &[vm.clone()]);
+    assert_eq!(second, "Ubuntu Desktop 2");
+    vm.name = second;
+    let mut all = vec![vm.clone(), from_iso()];
+    all[1].name = "Ubuntu Desktop".into();
+    assert_eq!(Machine::free_name("Ubuntu Desktop", &all), "Ubuntu Desktop 3");
+}
+
+#[test]
+fn installers_need_an_iso_and_a_disk() {
+    let mut vm = from_iso();
     let config = vm.boot_config().unwrap();
     assert!(config.contains("boot=iso\niso=/Images/Alpine Linux.ISO\n"));
-    let encoded = encode(&[vm.clone()]);
-    assert!(encoded.starts_with("avm1/3:"));
-    assert_eq!(decode(&encoded), Some(vec![vm.clone()]));
     vm.medium = "/Images/not-a-dvd.img".into();
     assert!(vm.validate().is_err());
+    let mut vm = from_iso();
+    vm.disk.clear();
+    assert!(vm.validate().is_err());
     assert_eq!(Source::from_index(0), Some(Source::Kernel));
-    assert_eq!(Source::from_index(1), Some(Source::Linux));
-    assert_eq!(Source::from_index(2), Some(Source::Windows));
+    assert_eq!(Source::from_index(3), Some(Source::CustomIso));
+}
+
+#[test]
+fn the_system_is_saved_and_older_profiles_still_open() {
+    let vm = from_iso();
+    let encoded = encode(&[vm.clone(), direct()]);
+    assert!(encoded.starts_with("avm1/3:"));
+    assert_eq!(decode(&encoded), Some(vec![vm.clone(), direct()]));
+    let old = encoded.replace(":sdebian", "");
+    assert_eq!(decode(&old).unwrap()[0].system, "");
+    assert!(decode(&encoded.replace(":sdebian", ":s")).is_none());
+    assert!(decode(&encoded.replace(":sdebian", ":sDeb ian")).is_none());
+    let mut full = vm;
+    full.disk2 = "/b.img".into();
+    full.disk3 = "/c.img".into();
+    full.nics = [2, 3];
+    assert_eq!(decode(&encode(&[full.clone()])), Some(vec![full]));
 }
 
 fn direct() -> Machine {
@@ -80,8 +97,7 @@ fn saved_settings_round_trip_utf8() {
 
 #[test]
 fn memory_choices_round_trip_through_saved_profiles() {
-    assert_eq!(ram_choices(), "128|256|512|1024|2048|3072");
-    for ram in RAM {
+    for ram in RAM.into_iter().chain([MIN_RAM, MAX_RAM]) {
         let vm = Machine { ram, ..installer() };
         assert!(vm
             .boot_config()
@@ -277,7 +293,9 @@ mod viewport;
 
 #[test]
 fn guest_pixels_use_the_visible_area() {
-    use viewport::{Viewport, HEIGHT, WIDTH};
+    use viewport::Viewport;
+    const WIDTH: u32 = 822;
+    const HEIGHT: u32 = 451;
     // The logical canvas fits the image. anyUI scales to physical pixels.
     for (w, h) in [
         (640, 400),

@@ -3,18 +3,15 @@ use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
 pub const MAX_MACHINES: usize = 32;
-pub const RAM: [u32; 6] = [128, 256, 512, 1024, 2048, 3072];
-
-pub fn ram_choices() -> String {
-    let mut choices = String::new();
-    for size in RAM {
-        if !choices.is_empty() {
-            choices.push('|');
-        }
-        let _ = write!(choices, "{size}");
-    }
-    choices
-}
+/// Guest memory in MiB that the machine supports.
+pub const MIN_RAM: u32 = 128;
+pub const MAX_RAM: u32 = 3072;
+pub const MAX_CPUS: u32 = 16;
+/// Memory and processors offered in the settings.
+pub const RAM: [u32; 7] = [256, 512, 1024, 1536, 2048, 2560, 3072];
+pub const CPUS: [u32; 7] = [1, 2, 3, 4, 6, 8, 16];
+/// Capacities of new disks in GiB.
+pub const DISKS: [u32; 6] = [8, 16, 32, 64, 96, 128];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
@@ -48,6 +45,8 @@ impl Source {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Machine {
     pub source: Source,
+    /// Identifier from `libavm::systems`, or empty in older profiles.
+    pub system: String,
     pub name: String,
     pub medium: String,
     pub initrd: String,
@@ -62,37 +61,22 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// Defaults for a new profile only. Existing ConfD records keep their settings.
-    pub fn preset(source: Source, local_name: &str, existing: &[Self]) -> Self {
-        let base = match source {
-            Source::Linux => "Ubuntu Desktop",
-            Source::Windows => "Windows",
-            Source::Kernel | Source::CustomIso => local_name,
-        };
-        let mut vm = Self::new();
-        vm.source = source;
-        vm.name = String::from(base);
+    /// `base`, or with a number if another machine has this name.
+    pub fn free_name(base: &str, existing: &[Self]) -> String {
+        let taken = |name: &str| existing.iter().any(|m| m.name.eq_ignore_ascii_case(name));
+        let mut name = String::from(base);
         let mut n = 2;
-        while existing
-            .iter()
-            .any(|m| m.name.eq_ignore_ascii_case(&vm.name))
-        {
-            vm.name = format!("{} {}", base, n);
+        while taken(&name) {
+            name = format!("{} {}", base, n);
             n += 1;
         }
-        vm.iso_first = source != Source::Kernel;
-        if vm.iso_first {
-            vm.ram = 2048;
-        }
-        if matches!(source, Source::Linux | Source::CustomIso) {
-            vm.cpus = 2;
-        }
-        vm
+        name
     }
 
     pub fn new() -> Self {
         Self {
             source: Source::Kernel,
+            system: String::new(),
             name: String::from("Linux"),
             medium: String::new(),
             initrd: String::new(),
@@ -135,7 +119,10 @@ impl Machine {
         if self.name.trim().is_empty() || self.name.len() > 64 || !clean(&self.name) {
             return Err("Choose a shorter machine name.");
         }
-        if !RAM.contains(&self.ram) || !(1..=16).contains(&self.cpus) {
+        if !(MIN_RAM..=MAX_RAM).contains(&self.ram)
+            || self.ram % 128 != 0
+            || !(1..=MAX_CPUS).contains(&self.cpus)
+        {
             return Err("Choose memory and 1 to 16 processors.");
         }
         if self.append.len() > 192 || !clean(&self.append) {
@@ -143,6 +130,11 @@ impl Machine {
         }
         if self.nics.iter().any(|&v| v > 3) || self.nics[0] != 0 && self.nics[0] == self.nics[1] {
             return Err("Choose a different network for each adapter.");
+        }
+        if self.system.len() > 32
+            || !self.system.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err("Choose a system.");
         }
         let paths = self.paths();
         for (i, p) in paths.iter().enumerate() {
@@ -267,6 +259,9 @@ pub fn encode(vms: &[Machine]) -> String {
                 let _ = write!(s, "{:02x}", byte);
             }
         }
+        if !vm.system.is_empty() {
+            let _ = write!(s, ":s{}", vm.system);
+        }
     }
     s
 }
@@ -292,8 +287,15 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
         if vms.len() >= MAX_MACHINES {
             return None;
         }
+        // The system comes last and is missing in older profiles.
+        let (line, system) = match line.rsplit_once(":s") {
+            Some((_, "")) => return None,
+            Some((rest, system)) => (rest, String::from(system)),
+            None => (line, String::new()),
+        };
         let mut f = line.split(':');
         let vm = Machine {
+            system,
             source: Source::from_index(f.next()?.parse().ok()?)?,
             ram: f.next()?.parse().ok()?,
             cpus: f.next()?.parse().ok()?,

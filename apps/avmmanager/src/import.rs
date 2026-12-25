@@ -1,9 +1,9 @@
 //! An explicit host decision creates a private, read-only snapshot for the
 //! running guest. No guest request can select or open a host file.
-use crate::{app, disc, transfer::*, views::*, App};
+use crate::{app, console::Mode, disc, look::*, transfer::*, App};
 use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{fs, i18n::t};
-use libanyui_client::{self as ui, theme::colors, Widget};
+use libanyui_client::{self as ui, form, theme::colors, Widget};
 
 const INVALID: &str =
     "Select up to 10 regular files with distinct DVD names and at most 128 MiB in total.";
@@ -95,12 +95,15 @@ impl Job {
     }
 }
 
+const WIDTH: u32 = 664;
+const HEIGHT: u32 = 390;
+
 pub struct Import {
     root: ui::View,
     files: ui::TextArea,
     status: ui::Label,
     confirm: ui::Button,
-    cancel: ui::PlainButton,
+    cancel: ui::Button,
     bar: ui::ProgressBar,
     paths: Vec<String>,
     job: Option<Job>,
@@ -111,14 +114,14 @@ pub struct Import {
 impl Import {
     pub fn new(parent: &ui::View, screen: ui::Canvas) -> Self {
         let p = ui::View::new();
-        attach(parent, &p, 78, 32, 664, 390);
-        label(&p, 0, 0, 650, t("Import as a data DVD"), 21, colors().text);
+        attach(parent, &p, 0, 0, WIDTH, HEIGHT);
+        label(&p, 0, 0, 650, t("Pass on files"), 20, colors().text);
         label(
             &p,
             0,
             38,
             650,
-            t("The guest can read copies of these files until it restarts or ejects the disc."),
+            t("The machine gets copies of these files on a DVD."),
             13,
             colors().text_secondary,
         );
@@ -128,10 +131,13 @@ impl Import {
         let bar = ui::ProgressBar::new(0);
         attach(&p, &bar, 0, 262, 664, 10);
         let status = label(&p, 0, 280, 664, "", 13, colors().text);
-        let cancel = plain(&p, 342, 334, 142, t("Cancel"), || app().dismiss_import());
-        let confirm = btn(&p, 490, 334, 174, t("Insert DVD"), true, || {
-            app().start_import()
-        });
+        let cancel = ui::Button::new(t("Cancel"));
+        attach(&p, &cancel, 342, 334, 142, 30);
+        cancel.on_click(|_| app().dismiss_import());
+        let confirm = ui::Button::new(t("Insert DVD"));
+        attach(&p, &confirm, 490, 334, 174, 30);
+        form::primary(&confirm);
+        confirm.on_click(|_| app().start_import());
         p.set_visible(false);
         screen.set_drop_target(true);
         screen.set_drop_formats(ui::dnd_format_mask(ui::DND_FORMAT_FILES));
@@ -155,6 +161,11 @@ impl Import {
             visible: false,
             enabled: false,
         }
+    }
+
+    pub fn center(&self, (w, h): (i32, i32)) {
+        self.root
+            .set_position((w - WIDTH as i32) / 2, (h - HEIGHT as i32) / 2);
     }
 
     pub fn hide(&mut self) {
@@ -214,9 +225,6 @@ impl App {
         self.release_input();
         self.console.backdrop.set_visible(false);
         let i = &mut self.console.import;
-        let (width, height) = self.console.area;
-        i.root
-            .set_position((width as i32 - 664) / 2, (height as i32 - 390) / 2);
         i.visible = true;
         i.root.set_visible(true);
         i.root.focus();
@@ -226,7 +234,6 @@ impl App {
         i.cancel.set_visible(true);
         i.cancel.set_text(t("Cancel"));
         i.status.set_text("");
-        self.set_commands(&[]);
         let i = &mut self.console.import;
         if paths.len() > disc::MAX_FILES
             || paths.iter().any(|path| {
@@ -289,7 +296,6 @@ impl App {
             }
         }
         self.console.import.hide();
-        self.console.view(true, true);
-        self.console_bar();
+        self.console_mode(Mode::Screen);
     }
 }

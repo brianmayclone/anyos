@@ -1,9 +1,9 @@
 //! Video is in guest pixels. Layout and mouse callbacks are in logical
 //! desktop coordinates. anyUI applies the desktop scale exactly once.
-pub const WIDTH: u32 = 822;
-pub const HEIGHT: u32 = 451;
 pub const MAX_WIDTH: u32 = 1920;
 pub const MAX_HEIGHT: u32 = 1080;
+/// Largest area of the desktop that shows a guest, in logical pixels.
+const MAX_AREA: (u32, u32) = (7680, 4320);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Viewport {
@@ -20,7 +20,7 @@ impl Viewport {
             return None;
         }
         let (aw, ah) = area;
-        if !(1..=MAX_WIDTH).contains(&aw) || !(1..=MAX_HEIGHT).contains(&ah) {
+        if !(1..=MAX_AREA.0).contains(&aw) || !(1..=MAX_AREA.1).contains(&ah) {
             return None;
         }
         let width = aw.min((w * ah + h / 2) / h).max(1);

@@ -1,28 +1,14 @@
-//! Installation media runs as a separate avmfetch process. A successful
-//! process exit alone is insufficient to attach an unverified partial file.
+//! Installation media is loaded by a separate avmfetch process. That it ended
+//! well is not enough: only a checked and published file is used.
 use crate::{
     app,
     io::{Session, Task},
-    model::Source,
-    views::*,
-    App,
+    look::*,
+    App, Page,
 };
 use anyos_std::{format, fs, i18n::t, String};
-use libanyui_client::{self as ui, theme::colors};
-use libavm::media::{Medium, UBUNTU, WINDOWS};
-
-fn release(kind: Source) -> &'static Medium {
-    if kind == Source::Windows {
-        &WINDOWS
-    } else {
-        &UBUNTU
-    }
-}
-
-fn gib(n: u64) -> String {
-    let hundredths = n.saturating_mul(100) / (1 << 30);
-    format!("{}.{:02} GiB", hundredths / 100, hundredths % 100)
-}
+use libanyui_client::{self as ui, form, theme::colors, Mark, Widget};
+use libavm::media::Medium;
 
 // Stat has a 32-bit length. Use seek for multi-gigabyte partial images.
 fn partial_size(target: &str, media: &Medium) -> Option<u64> {
@@ -73,58 +59,62 @@ fn free_bytes(dir: &str) -> Option<u64> {
 
 pub struct Download {
     pub root: ui::View,
-    art: ui::ImageView,
     title: ui::Label,
     folder: ui::TextField,
-    name: ui::TextField,
-    choose: ui::PlainButton,
+    pub name: ui::TextField,
+    choose: ui::Button,
     space: ui::Label,
     bar: ui::ProgressBar,
-    status: ui::Label,
-    cancel: ui::PlainButton,
+    pub status: ui::Label,
+    cancel: ui::Button,
     start: ui::Button,
     path: String,
     resume: bool,
 }
 
 impl Download {
-    pub fn new(win: &ui::Window) -> Self {
-        let p = panel(win);
-        let art = image(&p, 20, 30);
-        let title = label(&p, L, 20, 475, "", 16, colors().text);
-        let space = label(&p, L, 51, 475, "", 13, colors().text_secondary);
-        label(&p, L, 86, 475, t("Save in"), 14, colors().text);
-        let folder = field(&p, L, 113, 375, "/Volumes/disk1", 225);
+    pub fn new(parent: &ui::Container) -> Self {
+        let root = page(parent);
+        let (title, _) = heading(&root, "", t("The file comes directly from the manufacturer."));
+        let footer = form::footer(&root);
+        let start = form::action(&footer, t("Download"), 128, ui::DOCK_RIGHT);
+        form::primary(&start);
+        start.on_click(|_| app().start_download());
+        let cancel = form::action(&footer, t("Back"), 112, ui::DOCK_RIGHT);
+        cancel.on_click(|_| app().cancel_download(false));
+
+        let body = form::page(&root);
+        let (_, card) = form::section(&body, t("File"));
+        let mut choose = None;
+        let (_, folder) = path_line(&card, t("Save in"), "", false, |row, field| {
+            choose = Some(line_button(
+                row,
+                t("Choose…"),
+                104,
+                choose_folder(field, || app().check_destination()),
+            ));
+        });
         folder.on_text_changed(|_| app().check_destination());
-        let choose = plain(&p, R - 94, 113, 94, t("Browse…"), || {
-            if let Some(path) = ui::FileDialog::open_folder() {
-                if path.len() > 225 {
-                    return app().error("This path is too long.");
-                }
-                app().fetch.folder.set_text(&path);
-                app().check_destination();
-            }
-        });
-        label(&p, L, 156, 475, t("File name"), 14, colors().text);
-        let name = field(&p, L, 183, 475, "", 230);
+        let name = form::field(&card, t("File name"), "", false);
+        name.set_max_length(230);
         name.on_text_changed(|_| app().check_destination());
+        let (_, space) = value_line(&card, t("Space"), true);
         let bar = ui::ProgressBar::new(0);
-        attach(&p, &bar, L, 237, 475, 8);
-        let status = label(&p, L, 260, 475, "", 13, colors().text_secondary);
-        line(&p, 0, 341, W);
-        let cancel = plain(&p, 422, 354, 106, t("Back"), || {
-            app().cancel_download(false)
-        });
-        let start = btn(&p, 536, 354, 140, t("Download"), true, || {
-            app().start_download()
-        });
+        bar.set_dock(ui::DOCK_TOP);
+        bar.set_size(400, 8);
+        bar.set_margin(38, 18, 38, 0);
+        body.add(&bar);
+        let status = form::note(&body, "");
+        status.set_size(400, 20);
+        status.set_margin(38, 10, 24, 10);
+        status.set_font_size(13);
+        status.set_text_color(colors().text);
         Self {
-            root: p,
-            art,
+            root,
             title,
             folder,
             name,
-            choose,
+            choose: choose.unwrap(),
             bar,
             status,
             space,
@@ -135,10 +125,15 @@ impl Download {
         }
     }
 
+    fn say(&self, mark: Mark, text: &str) {
+        self.status.set_mark(mark);
+        self.status.set_text(text);
+    }
+
     pub fn progress(&self, log: &str) {
         for line in log.lines().rev() {
             if line.starts_with("AVMFETCH VERIFY ") {
-                self.status.set_text(t("Checking saved download…"));
+                self.say(Mark::None, t("Checking saved download…"));
                 break;
             }
             if let Some(rest) = line.strip_prefix("AVMFETCH PROGRESS ") {
@@ -151,13 +146,14 @@ impl Download {
                     let percent = (loaded.saturating_mul(100) / total) as u32;
                     self.bar
                         .set_state(if loaded == 0 { 0 } else { percent.max(1) });
-                    let completed = if loaded < (1 << 30) {
-                        format!("{} MiB", loaded >> 20)
-                    } else {
-                        gib(loaded)
-                    };
-                    self.status
-                        .set_text(&format!("{} / {}", completed, gib(total)));
+                    let text = format!(
+                        "{} {} {}  ·  {} %",
+                        size_text(loaded),
+                        t("of"),
+                        size_text(total),
+                        percent
+                    );
+                    self.say(Mark::None, &text);
                     break;
                 }
             }
@@ -177,90 +173,73 @@ impl Download {
 
 impl App {
     pub fn download_page(&mut self) {
-        self.show(self.fetch.root);
+        let Some(medium) = self.chosen_system().medium else {
+            return;
+        };
+        self.show(Page::Download);
         self.fetch.busy(false);
-        artwork(&self.fetch.art, self.kind);
-        self.fetch.title.set_text(release(self.kind).label);
+        self.fetch.title.set_text(medium.label);
         let home = crate::io::home();
         let downloads = format!("{}/Downloads", home.trim_end_matches('/'));
         let mut st = [0; 7];
-        self.fetch
-            .folder
-            .set_text(if fs::stat(&downloads, &mut st) == 0 && st[0] == 1 {
-                &downloads
-            } else {
-                &home
-            });
-        self.fetch.name.set_text(release(self.kind).path);
+        let exists = fs::stat(&downloads, &mut st) == 0 && st[0] == 1;
+        self.fetch.folder.set_text(if exists { &downloads } else { &home });
+        self.fetch.name.set_text(medium.path);
         self.check_destination();
     }
 
     fn check_destination(&mut self) {
-        if self.session.as_ref().is_some_and(|s| s.task == Task::Fetch) {
+        let Some(medium) = self.chosen_system().medium else {
+            return;
+        };
+        if self.fetching() {
             return;
         }
         let fetch = &mut self.fetch;
         fetch.start.set_enabled(false);
-        fetch.status.set_text("");
+        fetch.start.set_text(t("Download"));
         fetch.path.clear();
         fetch.resume = false;
-        fetch.start.set_text(t("Download"));
         fetch.bar.set_state(0);
-        let rel = release(self.kind);
+        fetch.space.set_text("");
+        fetch.say(Mark::None, "");
         let dir = value(fetch.folder);
         let target = match crate::model::installer_destination(&dir, &value(fetch.name)) {
             Ok(target) => target,
-            Err(e) => {
-                fetch.space.set_text(t(e));
-                return;
-            }
+            Err(e) => return fetch.say(Mark::Info, t(e)),
         };
         let mut st = [0; 7];
         if dir != "/" && (fs::stat(&dir, &mut st) != 0 || st[0] != 1) {
-            fetch.space.set_text(t("Choose an existing folder."));
-            return;
+            return fetch.say(Mark::Info, t("Choose an existing folder."));
         }
         let Some(free) = free_bytes(&dir) else {
-            fetch.space.set_text(t("Could not check free space."));
-            return;
+            return fetch.say(Mark::Info, t("Could not check free space."));
         };
-        let partial = partial_size(&target, rel);
-        let required = rel.size - partial.unwrap_or(0) + (16 << 20);
+        let partial = partial_size(&target, medium);
+        let required = medium.size - partial.unwrap_or(0) + (16 << 20);
         fetch.space.set_text(&format!(
-            "{} {}   ·   {} {}",
-            gib(required),
+            "{} {}  ·  {} {}",
+            size_text(required),
             t("required"),
-            gib(free),
+            size_text(free),
             t("free")
         ));
+        let taken = |suffix: &str| fs::lstat(&format!("{}{}", target, suffix), &mut [0; 7]) == 0;
         if anyos_std::process::get_capabilities() & (1 << 1) == 0 {
-            fetch
-                .status
-                .set_text(t("Enable network access for AVM in Settings."));
+            fetch.say(Mark::Warning, t("Enable network access for AVM in Settings."));
         } else if free < required {
-            fetch
-                .status
-                .set_text(t("Choose a volume with more free space."));
-        } else if (partial.is_none()
-            && fs::lstat(&format!("{}.download", target), &mut [0; 7]) == 0)
-            || ["", ".cancel"]
-                .iter()
-                .any(|suffix| fs::lstat(&format!("{}{}", target, suffix), &mut [0; 7]) == 0)
-        {
-            fetch
-                .status
-                .set_text(t("A file already exists. Use Browse to attach it."));
+            fetch.say(Mark::Warning, t("Choose a volume with more free space."));
+        } else if taken("") || taken(".cancel") || partial.is_none() && taken(".download") {
+            fetch.say(
+                Mark::Info,
+                t("This file already exists. Go back and choose it, or use another name."),
+            );
         } else {
             if let Some(size) = partial {
                 fetch.resume = true;
                 fetch.start.set_text(t("Resume"));
-                fetch
-                    .status
-                    .set_text(&format!("{} {}", gib(size), t("already downloaded")));
-            } else {
-                fetch
-                    .status
-                    .set_text(t("Includes 16 MiB of free space for the download."));
+                let text = format!("{} {}", size_text(size), t("already downloaded"));
+                fetch.say(Mark::None, &text);
             }
             fetch.start.set_enabled(true);
             fetch.path = target;
@@ -275,16 +254,19 @@ impl App {
         if self.fetch.path.is_empty() {
             return;
         }
+        let Some(medium) = self.chosen_system().medium else {
+            return;
+        };
         let args = format!(
             "avmfetch {} {}\"{}\"",
-            release(self.kind).argument,
+            medium.argument,
             if self.fetch.resume { "-r " } else { "" },
             self.fetch.path
         );
         match Session::fetch(&args) {
             Ok(worker) => {
                 self.fetch.busy(true);
-                self.fetch.status.set_text(t("Connecting…"));
+                self.fetch.say(Mark::None, t("Connecting…"));
                 self.watch(worker);
             }
             Err(err) => self.error(err),
@@ -303,9 +285,9 @@ impl App {
             session.stopping = true;
             session.close_after = close;
             self.fetch.cancel.set_enabled(false);
-            self.fetch.status.set_text(t("Stopping…"));
+            self.fetch.say(Mark::None, t("Stopping…"));
         } else {
-            self.source_page();
+            self.show(Page::Create);
         }
     }
 
@@ -315,21 +297,19 @@ impl App {
             && s.log.lines().any(|l| l.starts_with("AVMFETCH DONE"))
             && fs::stat(&self.fetch.path, &mut [0; 7]) == 0
         {
-            self.set_medium(&self.fetch.path);
-            self.hw.order.set_state(0);
-            self.source_page();
+            self.assistant.medium.set_text(&self.fetch.path);
+            self.show(Page::Create);
         } else if s.stopping {
-            self.source_page();
+            self.show(Page::Create);
         } else {
             self.check_destination();
-            self.fetch.status.set_text(
-                s.log
-                    .lines()
-                    .rev()
-                    .find_map(|l| l.strip_prefix("AVMFETCH ERROR "))
-                    .map(t)
-                    .unwrap_or(t("Could not download the installer.")),
-            );
+            let reason = s
+                .log
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix("AVMFETCH ERROR "));
+            let text = t(reason.unwrap_or("Could not download the installer."));
+            self.fetch.say(Mark::Error, text);
         }
     }
 }
