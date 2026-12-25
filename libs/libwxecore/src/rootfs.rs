@@ -6148,7 +6148,9 @@ const MSCOREE: [(&str, &[u8]); 2] = [
     ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
 ];
 /// System programs for each width.
-const PROGRAMS: [(&str, &[u8]); 5] = [
+const PROGRAMS: [(&str, &[u8]); 7] = [
+    ("Windows/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer64.exe"))),
+    ("Windows/SysWOW64/explorer.exe", include_bytes!(concat!(env!("OUT_DIR"), "/explorer32.exe"))),
     ("Windows/System32/appxdeploy.exe", include_bytes!(concat!(env!("OUT_DIR"), "/appxdeploy.exe"))),
     ("Windows/System32/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3264.exe"))),
     ("Windows/SysWOW64/regsvr32.exe", include_bytes!(concat!(env!("OUT_DIR"), "/regsvr3232.exe"))),

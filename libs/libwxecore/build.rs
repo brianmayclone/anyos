@@ -874,6 +874,11 @@ fn build_programs(dir: &std::path::Path) {
         ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
         ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
     ]);
+    build_program(dir, "explorer", &[
+        ("kernel32", "GetCommandLineW ExitProcess"),
+        ("shell32", "ShellExecuteW"),
+        ("user32", "MessageBoxW"),
+    ]);
     build_program(dir, "regsvr32", &[
         ("kernel32", "GetCommandLineW ExitProcess LoadLibraryExW GetProcAddress GetLastError CloseHandle CreateProcessW WaitForSingleObject GetExitCodeProcess"),
         ("ole32", "OleInitialize OleUninitialize"),
