@@ -46,7 +46,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         157 if matches!(a1, 3 | 4 | 15 | 16) => 0, // prctl: dumpable, name
         200 | 234 => 0, // tkill and tgkill, limited to own threads below
         2 | 4 | 6 | 21 | 76 | 80..=94 | 137 | 191..=196 | 217 | 235 | 253..=255 | 257 | 258 | 260..=269 | 280
-        | 294 | 439 => {
+        | 294 | 316 | 439 => {
             CAP_FILESYSTEM
         }
         133 if a2 & 0o170000 == 0o010000 => CAP_FILESYSTEM, // named pipe

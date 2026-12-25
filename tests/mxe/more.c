@@ -205,6 +205,12 @@ static void numbers(void) {
   CHECK(near(ccos(z) * ccos(z) + csin(z) * csin(z), 1) && near(ctan(z) * ccos(z), csin(z)) && near(ctanh(z) * ccosh(z), csinh(z)) && near(cexp(3.14159265358979323846 * I), -1));
   CHECK(cabsf(3 - 4 * I) == 5 && fabs(cargf(-1 + 0 * I) - 3.1415927) < 1e-6 && cabsf(cexpf(z) * cexpf(-z) - 1) < 1e-5 && cabs(cexp(710 + I)) > 1e308);
 }
+// A new name only if nothing has it yet, as Qt renames files.
+static void renaming(void) {
+  extern int renamex_np(const char *, const char *, unsigned); char a[80], b[80]; snprintf(a, sizeof a, "%s/one", folder); snprintf(b, sizeof b, "%s/two", folder);
+  close(open(a, O_CREAT | O_RDWR, 0600)); close(open(b, O_CREAT | O_RDWR, 0600));
+  CHECK(renamex_np(a, b, 4) == -1 && errno == EEXIST && !access(a, F_OK)); CHECK(!unlink(b) && !renamex_np(a, b, 4) && access(a, F_OK) && !access(b, F_OK));
+}
 // Room for what may never be used, as the Haskell runtime asks for.
 #include <sys/mman.h>
 extern int __ulock_wait2(unsigned operation, void *address, unsigned long long value, unsigned long long nanoseconds, unsigned long long second);
@@ -223,8 +229,7 @@ static void wide(void) {
 }
 
 int main(void) {
-    wide();
-  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large();
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others(); ciphers(); machine(); java(); files(); expressions(); numbers(); large(); renaming(); wide();
   char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
   while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
   fts_close(t); CHECK(access(folder, F_OK));
