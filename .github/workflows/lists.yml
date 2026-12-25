@@ -1,0 +1,30 @@
+name: Compatibility lists
+# The website reads these lists. Any change can break them, because the driver
+# list names source and test files, so there is no path filter.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lists-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # If this fails, run the same script with --write and commit the result.
+      - name: App counts
+        run: python3 tests/compat/app_counts.py
+      - name: Driver list
+        if: ${{ !cancelled() }}
+        run: python3 tests/compat/driver_catalog.py --check
