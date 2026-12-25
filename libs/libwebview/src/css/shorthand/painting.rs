@@ -53,7 +53,7 @@ fn expand_layer_shorthand(value: &str, mask: bool) -> Vec<Declaration> {
             let lower = to_ascii_lower(token);
             let name = lower.split('(').next().unwrap_or("");
             let math = lower.contains('(') && is_math_function(name);
-            let length = math || matches!(try_parse_dimension(&lower), Some(CssValue::Length(..) | CssValue::Percentage(_) | CssValue::Number(0)));
+            let length = math || matches!(try_parse_dimension(&lower), Some(CssValue::Length(..) | CssValue::ViewportMath(_) | CssValue::Percentage(_) | CssValue::Number(0)));
             if token == "/" {
                 after_slash = true;
             } else if after_slash && size.len() < 2 && (length || matches!(lower.as_str(), "auto" | "cover" | "contain")) {

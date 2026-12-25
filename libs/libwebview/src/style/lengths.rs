@@ -14,6 +14,26 @@ pub(crate) fn viewport() -> (i32, i32) {
     VIEWPORT.with_borrow(|size| size.unwrap_or((800, 600)))
 }
 
+/// What units refer to besides the font size. Zero stands for unknown.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FontBasis {
+    /// Line heights of the element being styled and of the root.
+    pub(crate) line: i32,
+    pub(crate) root_line: i32,
+    /// Width of the digit 0 in 1/256 of a pixel.
+    pub(crate) zero: i32,
+}
+
+thread_slot!(static FONT: FontBasis);
+
+pub(super) fn set_font_basis(basis: FontBasis) {
+    FONT.replace(Some(basis));
+}
+
+pub(crate) fn font_basis() -> FontBasis {
+    FONT.with_borrow(|basis| basis.unwrap_or_default())
+}
+
 /// Length in whole pixels, to the nearest one. Authors write sixteenths of
 /// a rem for exact pixels, which two decimals only come close to.
 pub(super) fn resolve_length(val: &CssValue, font_size: FontSize, root_fs: FontSize) -> Option<i32> {

@@ -86,6 +86,12 @@ fn try_parse_dimension(s: &str) -> Option<CssValue> {
         "vh" => Some(CssValue::Length(val, Unit::Vh)),
         "vmin" => Some(CssValue::Length(val, Unit::Vmin)),
         "vmax" => Some(CssValue::Length(val, Unit::Vmax)),
+        // Rarer units are computed like the ones in calc().
+        "ch" | "ex" | "cap" | "ic" | "lh" | "rch" | "rex" | "rcap" | "ric" | "rlh" | "vi" | "vb"
+        | "svw" | "svh" | "svi" | "svb" | "svmin" | "svmax" | "lvw" | "lvh" | "lvi" | "lvb" | "lvmin" | "lvmax"
+        | "dvw" | "dvh" | "dvi" | "dvb" | "dvmin" | "dvmax" | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax" => {
+            Some(CssValue::ViewportMath(to_ascii_lower(s)))
+        }
         _ => Option::None,
     }
 }

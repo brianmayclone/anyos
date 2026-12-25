@@ -65,3 +65,32 @@ fn text_in_a_slot_has_the_lines_of_the_box_around_the_slot() {
     let host = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some("a")).unwrap();
     assert_eq!(page.node_bounds(host).unwrap().3, 10);
 }
+
+#[test]
+fn lengths_in_line_heights_and_letters() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>html{line-height:20px}body{margin:0}div{min-height:1lh}#b{line-height:2;font-size:15px}\
+        #c{min-height:2lh;line-height:10px}#e{height:.5rlh}#f{height:calc(1lh + 1px)}#g{height:4ch;min-height:0;font-size:10px}</style>\
+        <body><div id=a></div><div id=b></div><div id=c></div><div id=d style='height:3lh;line-height:7px'></div>\
+        <div id=e style='min-height:0'></div><div id=f></div><div id=g></div><div id=h style='min-height:0;height:50dvh'></div></body>");
+    let dom = page.dom().unwrap();
+    let height = |name: &str| {
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+        page.node_bounds(id).map_or(0, |bounds| bounds.3)
+    };
+    assert_eq!(["a", "b", "c", "d", "e", "f", "g", "h"].map(height), [20, 30, 20, 21, 10, 21, 20, 150]);
+}
+
+#[test]
+fn an_empty_inline_block_makes_a_line() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html_no_js("<style>body{margin:0;line-height:20px}.a::before{content:'';display:inline-block}.b::before{content:''}\
+        i{display:inline-block}</style><body><div class=a id=a></div><div class=b id=b></div><div id=c><i></i></div>\
+        <div id=d><span></span></div></body>");
+    let dom = page.dom().unwrap();
+    let height = |name: &str| {
+        let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+        page.node_bounds(id).map_or(0, |bounds| bounds.3)
+    };
+    assert_eq!(["a", "b", "c", "d"].map(height), [20, 0, 20, 0]);
+}

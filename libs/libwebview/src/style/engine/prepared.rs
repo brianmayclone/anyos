@@ -11,6 +11,8 @@ const CUSTOM_IMPORTANT: u8 = 8;
 /// Values that other declarations of the same element refer to.
 const BASIS_NORMAL: u8 = 16;
 const BASIS_IMPORTANT: u8 = 32;
+/// Values in line heights or widths of letters.
+const LINES: u8 = 64;
 
 /// Relative lengths need the final font size, logical sizes the final axes
 /// and light-dark() the final color scheme.
@@ -1036,6 +1038,9 @@ impl RuleIndex {
             if matches!(decl.property, Property::CustomProperty(_)) {
                 phases |= if decl.important { CUSTOM_IMPORTANT } else { CUSTOM_NORMAL };
             }
+            if in_lines(decl) {
+                phases |= LINES;
+            }
             if is_basis(&decl.property) {
                 phases |= if decl.important { BASIS_IMPORTANT } else { BASIS_NORMAL };
             }
@@ -1441,6 +1446,52 @@ fn apply_custom_props_from_decls(
             }
         }
     }
+}
+
+/// Whether the value has the unit `lh`, `rlh` or `ch`.
+fn in_lines(decl: &Declaration) -> bool {
+    let (CssValue::ViewportMath(text) | CssValue::Keyword(text)) = &decl.value else { return false };
+    text.match_indices("lh").chain(text.match_indices("ch")).any(|(at, _)| {
+        text[..at].trim_end_matches('r').ends_with(|c: char| c.is_ascii_digit() || c == '.')
+            && !text[at + 2..].starts_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// What `lh` and `ch` are going to be for an element. The
+/// declarations are in the order of the cascade, those of a font already done.
+fn coming_font_basis<'a>(
+    style: &ComputedStyle,
+    declarations: impl Iterator<Item = (&'a Declaration, bool)>,
+    parent_style: Option<&ComputedStyle>,
+    dom: &Dom,
+    node_id: usize,
+    node_cp: &[(String, String)],
+    ancestors_cp: &[Variables],
+    root_fs: FontSize,
+) -> super::lengths::FontBasis {
+    let mut trial = style.clone();
+    let mut flags = 0;
+    for (decl, important) in declarations {
+        if decl.important == important && matches!(decl.property, Property::LineHeight | Property::FontDetails) {
+            // Its own `lh` refers to the lines of the parent.
+            apply_decl_with_vars(
+                &mut trial, decl, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags,
+            );
+        }
+    }
+    if flags & SET_LINE_HEIGHT == 0 {
+        if let Some(parent) = parent_style {
+            trial.line_height_factor = parent.line_height_factor;
+            trial.line_height = parent.line_height;
+        }
+    }
+    resolve_line_height(&mut trial);
+    let (bold, italic) = (trial.font_weight.is_bold(), trial.font_style == FontStyleVal::Italic);
+    let font = trial.font_family.as_deref()
+        .and_then(|family| crate::lookup_web_font_variant(family, trial.font_weight.0, italic))
+        .unwrap_or(0);
+    let zero = crate::layout::measure_text_fine("0", trial.font_size, font, bold, italic).0;
+    super::lengths::FontBasis { line: trial.line_height, zero, ..super::lengths::font_basis() }
 }
 
 /// Apply the declarations of one importance: first those that determine the

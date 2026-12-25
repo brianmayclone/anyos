@@ -746,7 +746,7 @@ pub(super) fn whole_pixels(fine: i32) -> i32 {
 }
 
 /// Like `measure_text`, with the width in 1/256 of a pixel.
-pub(super) fn measure_text_fine(
+pub(crate) fn measure_text_fine(
     text: &str,
     font_size: FontSize,
     custom_font_id: u32,

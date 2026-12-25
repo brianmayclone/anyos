@@ -281,6 +281,7 @@ fn resolve_styles_prepared_impl(
             if !plan.restyle[id] {
                 if Some(id) == root {
                     root_font_size = styles[id].font_size;
+                    super::lengths::set_font_basis(super::lengths::FontBasis { root_line: styles[id].line_height, ..Default::default() });
                 }
                 push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height);
                 continue;
@@ -671,6 +672,7 @@ fn resolve_styles_prepared_impl(
 
         if Some(id) == root {
             root_font_size = style.font_size;
+            super::lengths::set_font_basis(super::lengths::FontBasis { root_line: style.line_height, ..Default::default() });
         }
         push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
         if let Some(plan) = plan.as_mut() {
@@ -1045,12 +1047,13 @@ fn apply_author_rules(
     let mixed = !inline.is_empty()
         && (phases & (IMPORTANT | CUSTOM_IMPORTANT) != 0
             || inline.iter().any(|decl| {
-                is_basis(&decl.property) || matches!(decl.property, Property::CustomProperty(_))
+                is_basis(&decl.property) || in_lines(decl) || matches!(decl.property, Property::CustomProperty(_))
             }));
     let inline = if mixed { inline } else { &[] };
     if matches.is_empty() || mixed || !selector_state.scopes.is_empty() {
         shared = None;
     }
+    let lines = phases & LINES != 0 || inline.iter().any(in_lines);
     let environment = custom_property_environment(dom, node.parent, ancestors_cp);
     let mut key = 0;
     if let Some((known, styles)) = &shared {
@@ -1121,6 +1124,24 @@ fn apply_author_rules(
     ] {
         if phase == NORMAL {
             fit_monospace_size(style, parent_style, &mut set_flags);
+            if lines {
+                super::lengths::set_font_basis(super::lengths::FontBasis {
+                    line: parent_style.map_or(0, |parent| parent.line_height),
+                    ..super::lengths::font_basis()
+                });
+                let mut order = Vec::with_capacity(matches.len() * 2 + 2);
+                for important in [false, true] {
+                    sort(matches, important);
+                    order.extend(matches.iter().map(|&(_, rule)| (&all_rules[rule].0.declarations[..], important)));
+                    order.push((inline, important));
+                }
+                let basis = coming_font_basis(
+                    style,
+                    order.iter().flat_map(|&(list, important)| list.iter().map(move |decl| (decl, important))),
+                    parent_style, dom, node_id, own, ancestors_cp, root_fs,
+                );
+                super::lengths::set_font_basis(basis);
+            }
         }
         if phases & phase == 0 && !mixed {
             continue;
@@ -1143,6 +1164,9 @@ fn apply_author_rules(
                 &mut set_flags,
             );
         }
+    }
+    if lines {
+        super::lengths::set_font_basis(super::lengths::FontBasis { line: 0, zero: 0, ..super::lengths::font_basis() });
     }
     // Generated content can read attributes of this very element.
     if let (Some((known, _)), Some((matches, before))) = (shared, before) {

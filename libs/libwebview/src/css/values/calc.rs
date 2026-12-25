@@ -265,10 +265,20 @@ impl MathParser<'_> {
                 match unit {
                     "em" => basis.font_size.in_pixels(),
                     "rem" => basis.root_font_size.in_pixels(),
+                    "ch" if crate::style::font_basis().zero > 0 => crate::style::font_basis().zero as f64 / 256.0,
                     "ch" | "ex" => basis.font_size.in_pixels() / 2.0,
-                    "lh" => basis.font_size.in_pixels() * 1.2,
-                    "vw" | "svw" | "lvw" | "dvw" | "vi" | "cqw" | "cqi" => width,
-                    "vh" | "svh" | "lvh" | "dvh" | "vb" | "cqh" | "cqb" => height,
+                    "rch" | "rex" => basis.root_font_size.in_pixels() / 2.0,
+                    "cap" => basis.font_size.in_pixels() * 0.7,
+                    "rcap" => basis.root_font_size.in_pixels() * 0.7,
+                    "ic" => basis.font_size.in_pixels(),
+                    "ric" => basis.root_font_size.in_pixels(),
+                    "lh" | "rlh" => {
+                        let font = crate::style::font_basis();
+                        let (height, size) = if unit == "lh" { (font.line, basis.font_size) } else { (font.root_line, basis.root_font_size) };
+                        if height > 0 { height as f64 } else { size.in_pixels() * 1.2 }
+                    }
+                    "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" | "cqw" | "cqi" => width,
+                    "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" | "cqh" | "cqb" => height,
                     "vmin" | "svmin" | "lvmin" | "dvmin" | "cqmin" => width.min(height),
                     "vmax" | "svmax" | "lvmax" | "dvmax" | "cqmax" => width.max(height),
                     _ => return None,

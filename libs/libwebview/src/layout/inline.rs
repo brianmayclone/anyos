@@ -498,7 +498,12 @@ fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut
     trim_trailing_collapsible_spaces(line);
     // Lines consisting entirely of zero-height content, such as collapsed
     // overflow:hidden blocks, stay empty.
-    if line_h <= 0 {
+    // An inline block makes a line of the usual height, whatever its own size
+    // (CSS 2, section 9.4.2).
+    let atomic = |child: &LayoutBox| !child.is_out_of_flow && matches!(child.box_type, BoxType::InlineBlock)
+        && child.node_id.and_then(|id| styles.get(id)).is_none_or(|style|
+            matches!(style.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid));
+    if line_h <= 0 && !line.children.iter().any(atomic) {
         for child in &mut line.children {
             child.y -= inline_baseline_height(child);
         }
