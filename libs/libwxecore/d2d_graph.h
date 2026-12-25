@@ -17,6 +17,7 @@ typedef struct {
 #define FX_STR(x) {L##x, sizeof(L##x)/2 - 1}
 #define FX_IDENTITY { .v = {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1} }
 #define FX_INFINITE { .v = {0,0,__builtin_inff(),__builtin_inff()} }
+#define FX_UNLIMITED { .v = {-__FLT_MAX__,-__FLT_MAX__,__FLT_MAX__,__FLT_MAX__} }
 static const FxClass builtin[FX_BUILTINS] = {
     [FX_TRANSFORM] = {
         {0xe8467b04,0xec61,0x4b8a,{0xb5,0xde,0xd4,0xd7,0x3d,0xeb,0xea,0x5a}},
@@ -28,7 +29,7 @@ static const FxClass builtin[FX_BUILTINS] = {
     [FX_ATLAS] = {
         {0x913e2be4,0xfdcf,0x4fe2,{0xa5,0xf0,0x24,0x54,0xf1,0x4f,0xf4,8}},
         FX_STR("Atlas"), 1, 2, {
-            {FX_STR("InputRect"),8,FX_INFINITE}, {FX_STR("InputPaddingRect"),8,FX_INFINITE}
+            {FX_STR("InputRect"),8,FX_UNLIMITED}, {FX_STR("InputPaddingRect"),8,FX_UNLIMITED}
         }
     },
     [FX_MATRIX] = {
@@ -77,6 +78,7 @@ static const FxClass builtin[FX_BUILTINS] = {
     }
 };
 #undef FX_INFINITE
+#undef FX_UNLIMITED
 #undef FX_IDENTITY
 static const XmlSlice system_names[] = {
     FX_STR("CLSID"), FX_STR("DisplayName"), FX_STR("Author"), FX_STR("Category"),
@@ -118,7 +120,7 @@ typedef struct {
     Surface *impl;
     Graph *graph;
     Surface *inputs[FX_MAX_INPUTS];
-    unsigned count, input_count, cached, precision;
+    unsigned count, input_count, cached, precision, changed;
     FxValue values[];
 } Effect;
 
@@ -209,7 +211,10 @@ static Hr fx_set(Effect *e, unsigned i, unsigned type, const uint8_t *data, unsi
     if (!data || !size || size != fx_size(e,i) || (type && type != actual)) return BAD_ARG;
     if (i < e->count && e->reg) {
         PropertySetter set = e->reg->property[i].set;
-        return set && e->impl ? set(e->impl,data,size) : UNSUPPORTED;
+        if (!set || !e->impl) return UNSUPPORTED;
+        Hr hr = set(e->impl,data,size);
+        if (!hr) __atomic_store_n(&e->changed,1,__ATOMIC_RELEASE);
+        return hr;
     }
     LOCK(e->base.owner);
     if (i == FX_SYSTEM + 6) __builtin_memcpy(&e->cached,data,4);
@@ -313,6 +318,7 @@ static Hr make_effect(Factory *f, Device *device, Point dpi, const Guid *id, Eff
     } else if (device) {
         Hr hr = initialize_effect(e,dpi);
         if (hr) { GFX_COUNT(GS_EFFECT_INIT_FAILED); fx_release(e); return hr; }
+        e->changed = 1;
     }
     *out = e;
     return 0;

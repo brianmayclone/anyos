@@ -179,7 +179,7 @@ static int test_context_target(D2Object *device, D2Object *d, D2Object *other) {
     draw_image(ctx,output,top_right,cell,0,6); // source atop transparent
     draw_image(ctx,output,NULL,cell,0,12); // mask invert over blue
     static const unsigned atlas_id[] = {0x913e2be4,0x4fe2fdcf,0x5424f0a5,0x08f44ff1};
-    const float crop[] = {1,1,1,1}; // x, y, width, height
+    const float crop[] = {1,1,2,2}; // left, top, right, bottom
     D2Object *slice, *tile;
     if (D2_FN(ctx,63,unsigned,const void *,D2Object **)(ctx,atlas_id,&slice) ||
         D2_FN(slice,9,unsigned,unsigned,unsigned,const void *,unsigned)(slice,0,8,crop,sizeof crop))

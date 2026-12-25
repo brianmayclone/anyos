@@ -334,6 +334,7 @@ static int effect_plane(const Effect *fx, float *m, unsigned *linear, int *hard)
 }
 enum { MAX_EFFECT_DEPTH = 8 }; // of blurs inside blurs, also in a cyclic graph
 static Hr resolve_blur(Target *, Effect *, int, unsigned, ResolvedImage *);
+static Hr resolve_blend(Target *, Effect *, const BlendNode *, int, unsigned, ResolvedImage *);
 
 // Bounds queries share the drawing path's effect coordinates. They may also
 // inspect a bitmap that is bound as a target, without entering BeginDraw.
@@ -365,6 +366,15 @@ static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned li
             GFX_COUNT(GS_ATLAS_INPUT);
         } else if (depth < MAX_EFFECT_DEPTH && (fx->type == &builtin[FX_SHADOW] || fx->type == &builtin[FX_BLUR])) {
             Hr hr = resolve_blur(t, fx, draw, depth, result);
+            if (hr) return hr;
+            found = 1;
+            break;
+        } else if (!fx->type && fx->graph && fx->graph->passthrough < fx->input_count) {
+            image = (Target *)fx->inputs[fx->graph->passthrough];
+            continue;
+        } else if (depth < MAX_EFFECT_DEPTH && !fx->type && fx->graph && fx->graph->node &&
+                   fx->graph->node->methods == blend_node_methods) {
+            Hr hr = resolve_blend(t, fx, (const BlendNode *)fx->graph->node, draw, depth, result);
             if (hr) return hr;
             found = 1;
             break;
@@ -412,12 +422,14 @@ static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned li
     Hr hr = 0;
     if (draw && linear > 1) { GFX_COUNT(GS_FILTER); hr = UNSUPPORTED; }
     if (atlas) {
-        // InputRect stores origin and extent, not the opposite corner.
+        // InputRect is left, top, right, bottom. Its corner becomes the origin.
+        // Without a limit, as by default, the edge of the image counts.
         Box b = result->base;
-        result->crop = (Point){atlas[0], atlas[1]};
-        result->width = result->flood ? atlas[2] : lower(b.r - atlas[0], atlas[2]);
-        result->height = result->flood ? atlas[3] : lower(b.b - atlas[1], atlas[3]);
-        if (!__builtin_isfinite(atlas[0] + atlas[1] + result->width + result->height)) hr = BAD_NUMBER;
+        if (result->flood) b = (Box){atlas[0], atlas[1], atlas[2], atlas[3]};
+        result->crop = (Point){atlas[0] > -1e30f ? atlas[0] : b.l, atlas[1] > -1e30f ? atlas[1] : b.t};
+        result->width = lower(b.r, atlas[2]) - result->crop.x;
+        result->height = lower(b.b, atlas[3]) - result->crop.y;
+        if (!__builtin_isfinite(result->crop.x + result->crop.y + result->width + result->height)) hr = BAD_NUMBER;
         result->output = (Box){0, 0, result->width, result->height};
     }
     if (!hr && projected && !project_plane(plane, result->output, &result->output, &result->inverse)) hr = UNSUPPORTED;
@@ -426,9 +438,12 @@ static Hr resolve_image(Target *t, Target *image, const Box *source, unsigned li
 }
 
 #include "d2d_blur.h"
+#include "d2d_combine.h"
 
 static Hr local_image_bounds(Target *t, Target *image, Box *box) {
     if (!box || !image) return BAD_ARG;
+    Hr ready = prepare_effects(t, image);
+    if (ready) return ready;
     LOCK(t->base.owner);
     ResolvedImage info;
     Hr hr = resolve_image(t, image, NULL, 0, 0, 0, &info);
@@ -438,6 +453,8 @@ static Hr local_image_bounds(Target *t, Target *image, Box *box) {
 
 static Hr world_image_bounds(Target *t, Target *image, Box *box) {
     if (!box || !image) return BAD_ARG;
+    Hr ready = prepare_effects(t, image);
+    if (ready) return ready;
     LOCK(t->base.owner);
     ResolvedImage info;
     Hr hr = resolve_image(t, image, NULL, 0, 0, 0, &info);
@@ -548,6 +565,12 @@ static void context_draw_image(Target *t, Target *image, const Point *offset,
                   fx == &builtin[FX_SCALE] ? GS_D2D_DRAW_SCALE : GS_D2D_DRAW_OTHER_EFFECT);
     }
 #endif
+    Hr hr = prepare_effects(t, image);
+    if (hr) {
+        LOCK(t->base.owner);
+        fail(t, hr);
+        return;
+    }
     render_bitmap(t, image, NULL, 1, mode, source, offset, composite);
 }
 

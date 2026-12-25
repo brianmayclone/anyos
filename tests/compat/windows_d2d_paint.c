@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Primitive blends, stroke styles, layers, and the blur, shadow and affine transform
+// Primitive blends, stroke styles, layers, and built-in and application
 // effects of Direct2D, checked by the pixels that they leave in a texture.
 #include <stdint.h>
 #define IMPORT __declspec(dllimport)
@@ -294,6 +294,21 @@ static int effects(void) {
     CHECK(81, near(pixels[12][12], 0x80008000) && !pixels[11][12] && row_is(15, 12, 20));
     DROP(out);
     DROP(fx);
+    // An atlas passes only its rectangle, moved to the origin.
+    static const unsigned atlas[] = {0x913e2be4,0x4fe2fdcf,0x5424f0a5,0x08f44ff1};
+    static const float tile[] = {4, 2, 7, 4};
+    fx = effect(atlas, image);
+    out = output(fx);
+    CHECK(85, fx && !FN(context, 70, unsigned, Object *, float *)(context, out, box) &&
+              !box[0] && !box[1] && box[2] == 8 && box[3] == 8);
+    CHECK(86, set(fx, 0, tile, 16) && !FN(context, 70, unsigned, Object *, float *)(context, out, box) &&
+              !box[0] && !box[1] && box[2] == 3 && box[3] == 2);
+    begin(0, 0, 0, 0);
+    draw(out, 10, 10);
+    CHECK(87, !end());
+    CHECK(88, pixels[10][10] == 0xffff0000 && pixels[11][12] == 0xffff0000 && !pixels[12][10] && !pixels[10][13] && !pixels[9][10]);
+    DROP(out);
+    DROP(fx);
     // A hard border keeps both the size and a uniform color.
     unsigned hard = 1;
     fx = effect(blur, image);
@@ -399,11 +414,90 @@ static int layers(void) {
     return 0;
 }
 
+// An effect of the application with two inputs. Its graph is a blend transform,
+// and after a change of its property the plain second input.
+static struct { Object base; Object *graph; unsigned pass, prepared; } custom;
+static unsigned custom_keep(Object *o) { (void)o; return 1; }
+static unsigned custom_start(Object *o, Object *author, Object *graph) {
+    // The second input, limited to the alpha of the first.
+    static const unsigned desc[10] = {7, 1, 1, 7, 1, 1};
+    Object *node;
+    (void)o;
+    unsigned hr = FN(author, 7, unsigned, unsigned, const void *, Object **)(author, 2, desc, &node);
+    if (hr) return hr;
+    hr = FN(graph, 4, unsigned, Object *)(graph, node);
+    DROP(node);
+    custom.graph = graph;
+    return hr;
+}
+static unsigned custom_prepare(Object *o, unsigned change) {
+    (void)o; (void)change;
+    ++custom.prepared;
+    return custom.pass ? FN(custom.graph, 11, unsigned, unsigned)(custom.graph, 1) : 0;
+}
+static unsigned custom_create(Object **out) {
+    static void *methods[] = {0, custom_keep, custom_keep, custom_start, custom_prepare, 0};
+    custom.base.v = methods;
+    *out = &custom.base;
+    return 0;
+}
+static unsigned custom_set(Object *o, const unsigned *value, unsigned size) {
+    (void)o; (void)size;
+    custom.pass = *value;
+    return 0;
+}
+static int customs(void) {
+    static const unsigned id[] = {0x5b0c71d2,0x4c1d7a35,0x9a3e4f8b,0x17c2d604};
+    static const uint16_t schema[] = L"<?xml version='1.0'?><Effect>"
+        L"<Property name='DisplayName' type='string' value='Inside'/><Property name='Author' type='string' value='Example'/>"
+        L"<Property name='Category' type='string' value='Test'/><Property name='Description' type='string' value='Blend'/>"
+        L"<Inputs><Input name='Below'/><Input name='Above'/></Inputs>"
+        L"<Property name='Pass' type='uint32'><Property name='Default' type='uint32' value='0'/></Property></Effect>";
+    static const unsigned props[8] = {87, 1, 0x42c00000, 0x42c00000, 0, 0, 0, 0};
+    static unsigned below[64], above[64];
+    for (unsigned i = 0; i < 64; ++i) {
+        below[i] = i % 8 < 4 ? 0xffff0000 : 0x80800000;
+        above[i] = i < 32 ? 0xff00ff00 : 0;
+    }
+    const void *binding[] = {L"Pass", (const void *)custom_set, 0};
+    CHECK(110, !FN(factory, 23, unsigned, const void *, const void *, const void *, unsigned, void *)
+                   (factory, id, schema, binding, 1, (void *)custom_create));
+    union { unsigned v[2]; uint64_t bits; } size = {{8, 8}};
+    unsigned (*bitmap)(Object *, uint64_t, const void *, unsigned, const void *, Object **) =
+        FN(context, 57, unsigned, uint64_t, const void *, unsigned, const void *, Object **);
+    Object *first, *second;
+    CHECK(111, !bitmap(context, size.bits, below, 32, props, &first) && !bitmap(context, size.bits, above, 32, props, &second));
+    Object *fx = effect(id, first);
+    CHECK(112, fx != 0);
+    FN(fx, 14, void, unsigned, Object *, int)(fx, 1, second, 1);
+    Object *out = output(fx);
+    float box[4];
+    CHECK(113, !FN(context, 70, unsigned, Object *, float *)(context, out, box) &&
+               !box[0] && !box[1] && box[2] == 8 && box[3] == 8);
+    begin(0, 0, 0, 0);
+    draw(out, 4, 4);
+    CHECK(114, !end());
+    CHECK(115, pixels[5][5] == 0xff00ff00 && near(pixels[5][9], 0x80008000) && !pixels[9][5] && !pixels[5][12]);
+    CHECK(116, custom.prepared == 1);
+    unsigned pass = 1;
+    CHECK(117, set(fx, 0, &pass, 4));
+    begin(0, 0, 1, 1);
+    draw(out, 4, 4);
+    CHECK(118, !end() && custom.prepared == 2);
+    CHECK(119, pixels[5][9] == 0xff00ff00 && pixels[9][5] == 0xff0000ff);
+    DROP(out);
+    DROP(fx);
+    DROP(first);
+    DROP(second);
+    return 0;
+}
+
 void mainCRTStartup(void) {
     int code = setup();
     if (!code) code = blends();
     if (!code) code = strokes();
     if (!code) code = effects();
     if (!code) code = layers();
+    if (!code) code = customs();
     ExitProcess((unsigned)code);
 }
