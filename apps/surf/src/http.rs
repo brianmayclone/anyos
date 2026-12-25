@@ -1077,6 +1077,9 @@ fn script_response(status: u16, raw: &str, body: Vec<u8>) -> libwebview::js::Scr
 
 /// How long a failed attempt may have taken to be worth a second one.
 const RETRY_WITHIN_MS: u32 = 3_000;
+/// The same if the server took the request and stayed silent until
+/// `HEADER_RECV_TIMEOUT_MS`. A new connection often works at once.
+const RETRY_SILENT_WITHIN_MS: u32 = 8_000;
 
 /// Fetch, once more if the connection failed before there was an answer. A
 /// page never asks again for a script or a style sheet it did not get.
@@ -1101,7 +1104,8 @@ fn fetch_inner(
         Err(FetchError::DnsFailure | FetchError::ConnectFailure | FetchError::SendFailure | FetchError::NoResponse)
     );
     let safe = script.is_none_or(|script| matches!(script.method.as_str(), "GET" | "HEAD" | "OPTIONS"));
-    if !lost || !safe || answered || anyos_std::sys::uptime_ms().wrapping_sub(start) > RETRY_WITHIN_MS {
+    let limit = if matches!(first, Err(FetchError::NoResponse)) { RETRY_SILENT_WITHIN_MS } else { RETRY_WITHIN_MS };
+    if !lost || !safe || answered || anyos_std::sys::uptime_ms().wrapping_sub(start) > limit {
         return first;
     }
     anyos_std::process::sleep(250);

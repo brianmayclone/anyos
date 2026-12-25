@@ -87,7 +87,13 @@ mod net {
         SOCKET.lock().unwrap().as_mut().unwrap().read(buf).unwrap() as u32
     }
     pub fn tcp_recv_available(_: u32) -> u32 {
-        8192
+        let socket = SOCKET.lock().unwrap();
+        let socket = socket.as_ref().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let waiting = socket.peek(&mut [0]);
+        socket.set_nonblocking(false).unwrap();
+        // Reading from a closed connection tells about its end.
+        if waiting.is_ok() { 8192 } else { 0 }
     }
     pub fn tcp_close(_: u32) {
         SOCKET.lock().unwrap().take();
@@ -598,4 +604,28 @@ fn files_are_handed_over_with_their_connection() {
     assert!(load("/a%20b.zip", Read).body == zip);
     // One request each, the redirect counts twice.
     assert_eq!(asked_rx.try_iter().count(), 9);
+}
+
+#[test]
+fn a_silent_connection_gets_a_second_chance() {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut silent = Vec::new();
+        for (number, socket) in server.incoming().enumerate() {
+            let mut socket = socket.unwrap();
+            if number == 0 {
+                // Keep it open without an answer.
+                silent.push(socket);
+                continue;
+            }
+            let mut line = String::new();
+            BufReader::new(socket.try_clone().unwrap()).read_line(&mut line).unwrap();
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfont").unwrap();
+        }
+    });
+    let url = http::parse_url(&format!("{base}/a.woff2")).ok().unwrap();
+    let response = http::fetch(&url, &mut http::CookieJar::new(), &mut http::ConnPool::new());
+    assert!(response.is_ok_and(|response| response.body == b"font"));
 }
