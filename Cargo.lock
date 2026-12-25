@@ -3472,6 +3472,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "storekeeper"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf_schema",
+]
+
+[[package]]
 name = "strings"
 version = "0.1.0"
 dependencies = [

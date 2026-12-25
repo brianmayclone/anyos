@@ -68,6 +68,8 @@ pub fn autostart() -> Vec<Program> {
         .unwrap_or_else(|| String::from(super::file::DEFAULT_AUTOSTART_PROGRAMS));
     let mut programs: Vec<Program> =
         collect_program_lines(&text, "[autostart]").into_iter().map(|line| Program::new(line, "")).collect();
+    // Not part of the stored list, so that updated systems have it, too.
+    programs.push(Program::new("/System/storekeeper", ""));
     // This is a one-shot login check. Skip it before setup, including
     // sessions with no stored profile. Use the bundle so grants still apply.
     let mut name = [0u8; 64];

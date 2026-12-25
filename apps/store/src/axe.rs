@@ -6,8 +6,18 @@ use crate::apkg::PackageInfo;
 use alloc::vec::Vec;
 use anyos_std::fs::{self, Read};
 
+/// The list that came with the system, until the first own one is there. An
+/// installation always uses the signed catalog.
+pub const BUNDLED: &str = "/System/share/store/android.tsv";
+
 pub fn catalog() -> Option<Vec<PackageInfo>> {
-    let path = &format!("{}/catalog.tsv", libaxe::store_dir()?);
+    stored(&format!("{}/catalog.tsv", libaxe::store_dir()?)).or_else(|| {
+        let ready = libaxe::RUNTIME.iter().all(|path| fs::stat(path, &mut [0; 7]) == 0);
+        if ready { stored(BUNDLED) } else { None }
+    })
+}
+
+fn stored(path: &str) -> Option<Vec<PackageInfo>> {
     let mut stat = [0; 7];
     if fs::lstat(path, &mut stat) != 0
         || stat[0] != 0

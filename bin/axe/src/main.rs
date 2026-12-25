@@ -144,7 +144,7 @@ fn main() {
                 process::exit(1)
             }
         }
-        [action @ ("catalog" | "catalog-cache")] => store_command(action, "", None),
+        [action @ ("catalog" | "catalog-cache" | "refresh" | "update")] => store_command(action, "", None),
         [action @ ("install" | "open" | "remove"), package] => store_command(action, package, None),
         ["inspect", path] => match libaxe::inspect_file(path) {
             Ok(report) => println!(
@@ -262,7 +262,7 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | install ID | open ID | open-with ID /PATH | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
+                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | refresh | update | install ID | open ID | open-with ID /PATH | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
             );
             process::exit(2)
         }

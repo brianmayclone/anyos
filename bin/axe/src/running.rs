@@ -15,6 +15,18 @@ pub struct Running {
 }
 
 impl Running {
+    /// Keep a closed app from starting while its package is replaced.
+    /// None if it runs. The start of the app waits for the end of this.
+    pub fn closed(package: &str) -> Option<fs::File> {
+        let dir = format!("{}/running", libaxe::store_dir()?);
+        fs::mkdir(&dir);
+        let path = format!("{dir}/{package}");
+        if fs::stat(&path, &mut [0; 7]) != 0 {
+            fs::write_bytes(&path, b"").ok()?;
+        }
+        fs::File::open_with(&path, fs::O_EXLOCK).ok()
+    }
+
     /// Become the running app. None if another process is and took `file`,
     /// which is a path, `--share ` and paths, or nothing to show the window.
     pub fn enter(package: &str, file: &str) -> Result<Option<Self>, String> {

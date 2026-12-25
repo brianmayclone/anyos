@@ -75,6 +75,7 @@ These daemons are started directly by the compositor, sessionhost, or init — n
 | **netmon** | `/System/netmon` | Network monitoring |
 | **btmon** | `/System/btmon` | Bluetooth menu with adapter status and user-initiated classic discovery |
 | **audiomon** | `/System/audiomon` | Audio monitoring service |
+| **storekeeper** | `/System/storekeeper` | Keeps the catalogs of the App Store and installed Android apps current, see [App Store](app-store.md#android-apps-stay-current). Each source is one entry in `system/compositor/storekeeper/src/source.rs` |
 
 **Compositor-spawned** — launched directly by the compositor:
 

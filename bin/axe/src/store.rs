@@ -414,7 +414,8 @@ fn catalog(dir: &str) -> Result<Vec<Package>> {
     Ok(packages)
 }
 /// A source that cannot be reached keeps its last verified catalog.
-fn refresh_all(dir: &str) -> Result<()> {
+/// Returns how many could not be brought up to date.
+fn refresh_all(dir: &str) -> Result<usize> {
     // One refresh at a time. The next one finds its work done.
     let path = format!("{dir}/refresh.lock");
     if info(&path).is_none() {
@@ -426,12 +427,55 @@ fn refresh_all(dir: &str) -> Result<()> {
             Err(_) => anyos_std::process::sleep(200),
         }
     };
+    let mut missed = 0;
     for source in &SOURCES {
-        if let Err(message) = refresh(dir, source) {
-            println!("axe: {}: {}", source.name, message);
+        match refresh(dir, source) {
+            Ok(()) => (),
+            Err(message) => {
+                println!("axe: {}: {}", source.name, message);
+                missed += 1;
+            }
+        }
+    }
+    Ok(missed)
+}
+/// Bring installed apps to the version of the catalog. Only the publisher of
+/// an app can update it, and an app that runs is left for the next time.
+fn update_apps(dir: &str) -> Result<()> {
+    let packages = catalog(dir)?;
+    for (id, app) in crate::apps::installed() {
+        let Some(p) = packages.iter().find(|p| p.id == id && p.code > app.code && p.signer == app.signer) else {
+            continue;
+        };
+        if !general(dir, &id) || crate::running::Running::closed(&id).is_none() {
+            continue;
+        }
+        match update_app(dir, &packages, p) {
+            Ok(true) => println!("AXE_UPDATED {} {}", id, p.version),
+            Ok(false) => println!("AXE_UPDATE_LATER {}", id),
+            Err(message) => println!("axe: {}: {}", id, message),
         }
     }
     Ok(())
+}
+/// False if the app was opened meanwhile.
+fn update_app(dir: &str, packages: &[Package], p: &Package) -> core::result::Result<bool, String> {
+    let bytes = match cache::lookup(dir, p) {
+        Some(bytes) => bytes,
+        None => {
+            // Not the file of an installation that the user starts meanwhile.
+            let download = fetch(&p.url(), &format!("{}.update", path(dir, &p.id)), p.size)?;
+            repo::verify_apk(read(&download.0, p.size)?, p)?
+        }
+    };
+    let _guard = lock()?;
+    cache::remember(dir, packages, p, &bytes);
+    let prepared = crate::apps::prepare(crate::apps::Checked::from_bytes(bytes)?)?;
+    let Some(_closed) = crate::running::Running::closed(&p.id) else {
+        return Ok(false);
+    };
+    crate::apps::finish(prepared)?;
+    Ok(true)
 }
 fn transaction_list(dir: &str) -> Result<()> {
     render(dir, &catalog(dir)?)
@@ -445,8 +489,14 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         directory("/System/axe")?;
     }
     directory(&dir)?;
-    if action == "catalog" {
-        refresh_all(&dir)?;
+    let mut missed = 0;
+    // The list of the App Store may come from the system, so the first
+    // installation can be what needs the catalog.
+    if matches!(action, "catalog" | "refresh" | "update") || (action == "install" && !SOURCES.iter().any(|s| stored_catalog(&dir, s).is_ok())) {
+        missed = refresh_all(&dir)?;
+        if action == "update" {
+            update_apps(&dir)?;
+        }
     }
     let _guard = lock()?;
     if action == "open" {
@@ -487,7 +537,10 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
         cache::prune(&dir, &packages, None);
-        return Ok(render(&dir, &packages)?);
+        render(&dir, &packages)?;
+        // The background service tries again soon. A source that is
+        // just publishing has a signature for another list for some minutes.
+        return if action != "catalog" && missed > 0 { Err("Some app catalogs are not up to date.".into()) } else { Ok(()) };
     }
     let Some(p) = packages.iter().find(|p| p.id == id) else {
         return Err("Package absent from signed index".into());

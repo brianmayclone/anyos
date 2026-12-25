@@ -98,6 +98,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     actions.add(&check);
 
     let list = layout::build_auto_card(&panel);
+    build_apps(&panel);
     parent.add(&panel);
     let id = panel.id();
     unsafe { PAGE = Some(Page { panel: id, title, description, progress, check, install, list }) };
@@ -109,6 +110,27 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     }
     render();
     id
+}
+
+/// The programs of the App Store. /System/storekeeper reads the switch.
+fn build_apps(panel: &ui::View) {
+    let profile = || libconf_schema::profile("settings");
+    let card = layout::build_auto_card(panel);
+    let row = ui::View::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_size(552, 44);
+    row.set_margin(20, 4, 20, 4);
+    let label = ui::Label::new(t("Update Android apps automatically"));
+    label.set_position(0, 12);
+    label.set_size(400, 20);
+    row.add(&label);
+    card.add(&row);
+    let toggle = layout::add_toggle_to_row(&row, profile().read_bool("store/update_apps").unwrap_or(true));
+    toggle.on_checked_changed(move |e| {
+        if profile().write_bool("store/update_apps", e.checked).is_err() {
+            ui::show_notification(t("Settings"), t("Could not save your preference."), None, 3500);
+        }
+    });
 }
 
 pub fn shutdown() {

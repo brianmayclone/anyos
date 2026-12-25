@@ -49,6 +49,9 @@ fn verified(path: &str, expected: &Icon) -> Option<Vec<u8>> {
     Some(data)
 }
 
+/// Comes with the list in `axe::BUNDLED`.
+const BUNDLED: &str = "/System/share/store/android-icons.tsv";
+
 impl Icons {
     pub fn reload(&mut self) {
         self.attempted.clear();
@@ -59,8 +62,8 @@ impl Icons {
             return;
         };
         self.dir = dir;
-        if let Some(data) =
-            crate::feed::read(&format!("{}/icons.tsv", self.dir), android::MAX_BYTES)
+        if let Some(data) = crate::feed::read(&format!("{}/icons.tsv", self.dir), android::MAX_BYTES)
+            .or_else(|| crate::feed::read(BUNDLED, android::MAX_BYTES))
         {
             for (id, icon) in data.lines().filter_map(android::icon).take(20000) {
                 self.index.insert(id.into(), icon);

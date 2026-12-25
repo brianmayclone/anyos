@@ -114,3 +114,18 @@ fn remove_what_was_installed() {
     let vlc = vlc.iter().find(|app| app.id == "vlc").unwrap();
     assert_eq!(vlc.remove_command().unwrap(), "lxe apt remove -y vlc");
 }
+
+#[path = "../../apps/store/src/android.rs"]
+mod bundled_android;
+
+/// One damaged row would hide the whole list that comes with the system.
+#[test]
+fn the_bundled_android_list_is_complete() {
+    let list = include_str!("../../apps/store/android.tsv");
+    let apps = bundled_android::parse(list).expect("every row is valid");
+    assert_eq!(apps.len(), list.lines().count());
+    assert!(apps.len() > 5000 && apps.iter().all(|app| !app.4));
+    let icons = include_str!("../../apps/store/android-icons.tsv");
+    let known = icons.lines().filter_map(bundled_android::icon).count();
+    assert!(known * 100 > icons.lines().count() * 95, "{known} usable icons");
+}

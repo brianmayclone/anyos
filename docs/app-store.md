@@ -43,6 +43,27 @@ dependencies for APT. If the cached list is incomplete, the Store and LXE
 Manager automatically refresh it and retry. If setup still fails, check
 network access to the Debian mirror before retrying.
 
+## Android apps stay current
+
+anyOS comes with a list of about 6,000 Android apps, so the **Android** page is
+never empty. In the background, `/System/storekeeper` loads the signed catalogs
+about a minute after you sign in and then every six hours. If a source cannot be
+reached, it tries again after two minutes, then after longer and longer pauses.
+
+F-Droid's catalog has 80 MB. After the first time only the changes are loaded,
+about 2 MB for three days. Catalogs that offer no changes are loaded whole.
+
+Installed Android apps are updated in the background, too:
+
+- An update has to come from the same publisher as the installed app.
+- An app that is open is not touched. It is updated the next time.
+- To update apps yourself, turn off **Update Android apps automatically** in
+  Settings, **Update**. The list still stays current.
+
+`axe update` does the same in the Terminal. Before a release,
+`apps/store/generate_android.sh` renews the list that comes with anyOS. An
+installation never relies on that list, but on the signed catalog.
+
 ## Finding Debian software
 
 The local Debian index covers desktop packages from Bookworm main on amd64.

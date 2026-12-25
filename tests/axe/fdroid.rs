@@ -12,6 +12,9 @@ fn main() {
     if args.first().is_some_and(|mode| mode == "--changes") {
         return changes(&args[1..]);
     }
+    if args.first().is_some_and(|mode| mode == "--rows") {
+        return rows(&args[1..]);
+    }
     if let [mode, path] = args.as_slice() {
         if mode == "--upstream" {
             let p = repo::original();
@@ -131,4 +134,28 @@ fn changes(args: &[String]) {
         assert_eq!(new.get(id), merged.get(id), "{id}");
     }
     println!("PASS {}: {} packages, the same with changes", source.name, merged.len());
+}
+
+/// OUTPUT-FOLDER SOURCE entry.jar index-v2.json ...: the lists of the App
+/// Store for a system that has not loaded a catalog yet.
+fn rows(args: &[String]) {
+    use std::{collections::BTreeSet, fs};
+    let (mut apps, mut icons, mut known) = (String::new(), String::new(), BTreeSet::new());
+    for part in args[1..].chunks(3) {
+        let source = libaxe::source(&part[0]).expect("known source");
+        let entry = repo::base(fs::read(&part[1]).unwrap(), source).expect("signed entry.jar");
+        let whole = repo::Snapshot::whole(&entry, fs::read(&part[2]).unwrap()).expect("signed catalog");
+        repo::catalog(&whole, source, |p| {
+            if p.id == repo::TWO_FAS || !known.insert(p.id.clone()) {
+                return;
+            }
+            let name = if p.title.trim().is_empty() { &p.id } else { &p.title };
+            apps += &format!("{}\t{}\t{}\t{}\t0\t1\t{}\n", p.id, name, p.version, p.summary, p.source);
+            icons += p.icon.as_deref().unwrap_or("");
+        })
+        .expect("catalog");
+    }
+    fs::write(format!("{}/android.tsv", args[0]), apps).unwrap();
+    fs::write(format!("{}/android-icons.tsv", args[0]), icons).unwrap();
+    println!("PASS {} apps", known.len());
 }

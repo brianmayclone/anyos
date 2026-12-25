@@ -29,6 +29,7 @@ members = [
   "system/daemons/vncd",
   "system/compositor/anybout",
   "system/compositor/audiomon",
+  "system/compositor/storekeeper",
   "system/compositor/btmon",
   "system/compositor/finder",
   "system/compositor/inputmon",
