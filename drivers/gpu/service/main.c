@@ -43,7 +43,7 @@
 enum { VENUS = 4 }; /* the number of this command format in virtio */
 enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, JOIN = 3, CAPS_BYTES = 256 };
 enum { SPARE = 2, NOBODY = 65534, JOB_SECONDS = 10 };
-enum { OPEN = 1, MEMORY = 3, CONTROL = 4 };
+enum { OPEN = 1, MEMORY = 3, CONTROL = 4, FREE = 5 };
 struct job {
    uint32_t id, op, instance, resource;
    uint64_t bytes, memory;
@@ -77,6 +77,9 @@ static bool work(struct job *job, int *fd)
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
+   case FREE:
+      vkr_renderer_destroy_resource(job->instance, job->resource);
+      return true;
    case MEMORY: {
       enum virgl_resource_fd_type type;
       uint32_t caching;

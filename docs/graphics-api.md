@@ -108,9 +108,16 @@ capability get access. A result of zero means unavailable or rejected.
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
+| 8 free | address | resource number | 0 | instance | 1 |
 
 Programs with a driver of their own for the processor ask with 1. They get 0 if the graphics
 service would do the work, and it is not started.
+
+Free takes the pages out of the program and tells the worker to let go of them.
+The graphics service supports it, and a program may hold 4096 pieces of memory
+there. The renderer of a virtual card returns zero, and memory stays until the
+program ends. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
+other in a VM with 4 GiB, and then 1000 pieces at the same time.
 
 An instance belongs to one address space. A child after `fork` opens its own.
 

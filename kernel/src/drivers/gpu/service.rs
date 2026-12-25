@@ -27,7 +27,8 @@ use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
 pub const MARK: u32 = 1 << 31;
 pub const CAPS_BYTES: usize = 256;
 const INSTANCES: usize = 4;
-const RESOURCES: usize = 256;
+/// Pieces of memory of one program. Vulkan promises at least as many.
+const RESOURCES: usize = 4096;
 const CLIENTS: usize = 64;
 /// Workers without an instance.
 const SPARE: usize = 4;
@@ -42,6 +43,8 @@ pub enum Op {
     /// `bytes` of memory, for the Vulkan object `memory` or, if zero, for commands.
     Memory = 3,
     Control = 4,
+    /// The program has given back `resource`. Nobody waits for an answer.
+    Free = 5,
 }
 
 /// As the service reads it.
@@ -83,10 +86,15 @@ struct Waiting {
     instance: u32,
     answer: Option<Answer>,
 }
+struct Resource {
+    id: u32,
+    instance: u32,
+    bytes: u64,
+}
 struct Client {
     owner: u64,
     instances: Vec<u32>,
-    resources: usize,
+    resources: Vec<Resource>,
 }
 struct Worker {
     owner: u64,
@@ -216,7 +224,7 @@ pub fn open() -> Option<u32> {
             if service.clients.len() >= CLIENTS {
                 return None;
             }
-            service.clients.push(Client { owner, instances: Vec::new(), resources: 0 });
+            service.clients.push(Client { owner, instances: Vec::new(), resources: Vec::new() });
         }
         let client = service.client(owner)?;
         if client.instances.len() >= INSTANCES {
@@ -254,6 +262,7 @@ pub fn close(instance: u32) -> bool {
 /// The pages, which the caller maps, and the number of the resource.
 pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(Memory, u32)> {
     let owner = space()?;
+    let resource = number();
     {
         let mut guard = SERVICE.lock();
         let service = guard.as_mut()?;
@@ -261,14 +270,37 @@ pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(Memory, u32)> {
             return None;
         }
         let client = service.client(owner)?;
-        if client.resources >= RESOURCES {
+        if client.resources.len() >= RESOURCES {
             return None;
         }
-        client.resources += 1;
+        client.resources.push(Resource { id: resource, instance, bytes });
     }
-    let resource = number();
-    let answer = ask(Job { resource, bytes, memory: object, ..job(Op::Memory, instance) })?;
-    Some((answer.memory.filter(|_| answer.ok)?, resource))
+    let answer = ask(Job { resource, bytes, memory: object, ..job(Op::Memory, instance) });
+    let pages = answer.filter(|a| a.ok).and_then(|a| a.memory);
+    if pages.is_none() {
+        free(instance, resource);
+    }
+    Some((pages?, resource))
+}
+
+/// The worker lets go of this memory. Returns its size, for the caller to take
+/// it out of the program's address space.
+pub fn free(instance: u32, resource: u32) -> Option<u64> {
+    let owner = space()?;
+    let (bytes, idle) = {
+        let mut guard = SERVICE.lock();
+        let service = guard.as_mut()?;
+        if !service.owns(owner, instance) {
+            return None;
+        }
+        let resources = &mut service.client(owner)?.resources;
+        let i = resources.iter().position(|r| r.id == resource && r.instance == instance)?;
+        let bytes = resources.swap_remove(i).bytes;
+        let job = Job { resource, ..job(Op::Free, instance) };
+        (bytes, if service.works(instance) { service.add(job) } else { None })
+    };
+    wake(idle);
+    Some(bytes)
 }
 
 pub fn control(instance: u32, words: &[u32]) -> bool {

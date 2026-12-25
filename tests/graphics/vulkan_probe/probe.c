@@ -24,7 +24,7 @@ PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *);
 #define FUNCTIONS(F) \
   F(EnumeratePhysicalDevices) F(GetPhysicalDeviceProperties) F(GetPhysicalDeviceQueueFamilyProperties) \
   F(GetPhysicalDeviceMemoryProperties) F(CreateDevice) F(GetDeviceQueue) F(CreateBuffer) F(GetBufferMemoryRequirements) \
-  F(AllocateMemory) F(BindBufferMemory) F(MapMemory) F(CreateImage) F(GetImageMemoryRequirements) F(BindImageMemory) \
+  F(AllocateMemory) F(FreeMemory) F(BindBufferMemory) F(MapMemory) F(CreateImage) F(GetImageMemoryRequirements) F(BindImageMemory) \
   F(CreateImageView) F(CreateRenderPass) F(CreateFramebuffer) F(CreateShaderModule) F(CreateDescriptorSetLayout) \
   F(CreatePipelineLayout) F(CreateComputePipelines) F(CreateGraphicsPipelines) F(CreateDescriptorPool) \
   F(AllocateDescriptorSets) F(UpdateDescriptorSets) F(CreateCommandPool) F(AllocateCommandBuffers) \
@@ -114,6 +114,37 @@ static VkPipeline triangle(VkPipelineLayout layout, VkRenderPass pass) {
 }
 
 static int close_to(uint32_t have, double want) { return abs((int)have - (int)(want * 255 + .5)) <= 1; }
+
+/* Many pieces of memory after each other, which only fit if they go back at
+ * once, and then more at the same time than programs could once have. */
+static void pieces(int count) {
+  enum { BIG = 4 << 20, SMALL = 64 << 10, HELD = 1000, PAGE = 4096 };
+  const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  static VkDeviceMemory held[HELD];
+  static uint32_t *at[HELD];
+  double from = now();
+  for (int i = 0; i < count; i++) {
+    uint32_t *words;
+    VkDeviceMemory m = memory((VkMemoryRequirements){BIG, PAGE, ~0u}, wanted);
+    DO(vkMapMemory(device, m, 0, VK_WHOLE_SIZE, 0, (void **)&words));
+    for (int p = 0; p < BIG / 4; p += PAGE / 4) {
+      if (words[p]) fail("memory of somebody else", i);
+      words[p] = i + 1;
+    }
+    vkFreeMemory(device, m, 0);
+  }
+  printf("PROBE %d pieces of 4 MiB after each other, %.2f ms each\n", count, (now() - from) / count);
+  for (int i = 0; i < HELD; i++) {
+    held[i] = memory((VkMemoryRequirements){SMALL, PAGE, ~0u}, wanted);
+    DO(vkMapMemory(device, held[i], 0, VK_WHOLE_SIZE, 0, (void **)&at[i]));
+    at[i][0] = at[i][SMALL / 4 - 1] = i;
+  }
+  for (int i = 0; i < HELD; i++) {
+    if (at[i][0] != (uint32_t)i || at[i][SMALL / 4 - 1] != (uint32_t)i) fail("pieces are mixed up", i);
+    vkFreeMemory(device, held[i], 0);
+  }
+  printf("PROBE %d pieces at once\n", HELD);
+}
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IOLBF, 0);
@@ -260,6 +291,7 @@ int main(int argc, char **argv) {
     DO(vkResetFences(device, 1, &done));
   }
   printf("PROBE empty work and back %.1f us\n", (now() - from) / 2);
+  if (argc > 2) pieces(atoi(argv[2]));
   DO(vkDeviceWaitIdle(device));
   vkDestroyDevice(device, 0);
   vkDestroyInstance(instance, 0);

@@ -242,3 +242,26 @@ fn limits_and_a_lost_service() {
     assert!(!as_process(11, service::is_worker));
     assert_eq!(*KILLED.lock().unwrap(), [10, 11, 12, 13]);
 }
+
+#[test]
+fn memory_goes_back_at_once() {
+    let _turn = turn();
+    let (thread, seen) = worker(10);
+    let a = as_process(100, service::open).unwrap();
+    let new = |bytes| as_process(100, || service::memory(a, bytes, 0)).map(|(_, id)| id);
+    let pieces: Vec<u32> = (0..4096).map(|_| new(8192).unwrap()).collect();
+    assert!(new(4096).is_none(), "the limit");
+    let free = |space, instance, id| as_process(space, || service::free(instance, id));
+    assert_eq!(free(101, a, pieces[0]), None, "of another program");
+    assert_eq!(free(100, a ^ 1, pieces[0]), None, "of another instance");
+    assert_eq!(free(100, a, pieces[0]), Some(8192));
+    assert_eq!(free(100, a, pieces[0]), None, "only once");
+    assert!(new(4096).is_some(), "room again");
+    assert!(new(4096).is_none());
+    // The worker has heard of it, in the right order.
+    assert!(as_process(100, || service::control(a, &[190])));
+    let jobs: Vec<u32> = seen.try_iter().map(|(op, _)| op).collect();
+    assert_eq!(jobs[4097..], [Op::Free as u32, Op::Memory as u32, Op::Control as u32]);
+    assert!(as_process(100, || service::close(a)));
+    thread.join().unwrap();
+}

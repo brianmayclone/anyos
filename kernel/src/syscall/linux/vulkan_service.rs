@@ -93,3 +93,8 @@ pub(in crate::syscall) fn show(memory: Memory, bytes: u64) -> Option<u64> {
     };
     (!linux_is_err(base)).then_some(base)
 }
+
+/// Take pages that `show` has mapped out of the calling program.
+pub(in crate::syscall) fn hide(base: u64, bytes: u64) -> bool {
+    memory::linux_munmap(base, bytes) == 0
+}

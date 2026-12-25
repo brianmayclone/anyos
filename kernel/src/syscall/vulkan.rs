@@ -8,7 +8,8 @@
 //!
 //! Zero means unavailable or rejected. Instances and mappings belong to one
 //! address space and are not inherited. Closing an instance retires its rings.
-//! The memory goes back once the last thread of the program has ended.
+//! Memory goes back when the program frees it, at the latest once its last
+//! thread has ended. Cards of virtual machines only do the latter so far.
 use super::{handlers::{self, helpers}, linux::vulkan_service};
 use crate::drivers::gpu::{self, service, service_start};
 use crate::task::{capabilities::CAP_DISPLAY, scheduler};
@@ -22,6 +23,8 @@ const CONTROL: u64 = 3;
 const MEMORY: u64 = 4;
 /// What the renderer can do, 256 bytes.
 const CAPS: u64 = 7;
+/// Give memory back: its address and the number of its resource.
+const FREE: u64 = 8;
 /// For CAPS: only if a card does the work. Does not start the service. For
 /// programs that bring a driver of their own for the processor.
 const ONLY_A_CARD: u64 = 1;
@@ -69,6 +72,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
         }
         (MAP, 1..) if c == 0 && a <= MAP_LIMIT => map(instance, a as u32, 0, b),
         (MEMORY, 1..) if c != 0 && a <= MEMORY_LIMIT => map(instance, a as u32, c, b),
+        (FREE, 1..) if in_service && c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
         (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
         _ => 0,
     }
@@ -90,6 +94,13 @@ fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
         Some((addr, id)) if helpers::copy_to_user_bytes(id_at, &id.to_le_bytes(), 4) => addr,
         _ => 0,
     }
+}
+
+/// An address of something else only harms the program itself, which could
+/// just as well unmap that.
+fn free(instance: u32, at: u64, resource: u64) -> u64 {
+    let Ok(resource) = u32::try_from(resource) else { return 0 };
+    service::free(instance, resource).is_some_and(|bytes| vulkan_service::hide(at, bytes)) as u64
 }
 
 fn control(instance: u32, at: u64, bytes: usize) -> u64 {

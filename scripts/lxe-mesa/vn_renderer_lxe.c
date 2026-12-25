@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include <stdatomic.h>
 
-enum { LXE_VN_OPEN, LXE_VN_CLOSE, LXE_VN_MAP, LXE_VN_CONTROL, LXE_VN_MEMORY, LXE_VN_CAPS = 7 };
+enum { LXE_VN_OPEN, LXE_VN_CLOSE, LXE_VN_MAP, LXE_VN_CONTROL, LXE_VN_MEMORY, LXE_VN_CAPS = 7, LXE_VN_FREE };
 static uintptr_t lxe_call(uintptr_t a, uintptr_t b, uintptr_t c, unsigned context, unsigned op) {
     long result = syscall(0x4159564eL, a, b, c, (unsigned long)context, (unsigned long)op, 0UL);
     return result == -1 ? 0 : (uintptr_t)result;
@@ -20,7 +20,7 @@ struct lxe_renderer {
     unsigned context;
 };
 
-// Mapping lifetime is tied to the owning process. Reuse command and reply
+// Reuse command and reply
 // storage only after the last in-flight Venus reference has been dropped.
 // Device-memory objects and shared handles never enter this renderer cache.
 static struct vn_renderer_shmem *lxe_create(struct vn_renderer *r, size_t size) {
@@ -44,7 +44,14 @@ static struct vn_renderer_shmem *lxe_create(struct vn_renderer *r, size_t size) 
     m->refcount = VN_REFCOUNT_INIT(1);
     return m;
 }
-static void lxe_discard(struct vn_renderer *r, struct vn_renderer_shmem *m) { free(m); }
+// Renderers of virtual cards refuse this. The mapping then stays until the end.
+static void lxe_give_back(struct vn_renderer *r, void *at, unsigned resource) {
+    lxe_call((uintptr_t)at, resource, 0, ((struct lxe_renderer *)r)->context, LXE_VN_FREE);
+}
+static void lxe_discard(struct vn_renderer *r, struct vn_renderer_shmem *m) {
+    lxe_give_back(r, m->mmap_ptr, m->res_id);
+    free(m);
+}
 static void lxe_free(struct vn_renderer *r, struct vn_renderer_shmem *m) {
     if (!vn_renderer_shmem_cache_add(&((struct lxe_renderer *)r)->cache, m))
         lxe_discard(r, m);
@@ -72,6 +79,7 @@ static VkResult lxe_bo_create(struct vn_renderer *r, VkDeviceSize size, vn_objec
     return VK_SUCCESS;
 }
 static bool lxe_bo_destroy(struct vn_renderer *r, struct vn_renderer_bo *bo) {
+    lxe_give_back(r, bo->mmap_ptr, bo->res_id);
     free(bo);
     return true;
 }

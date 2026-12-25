@@ -18,6 +18,7 @@ mod linux {
             assert_eq!((pages, bytes), ("pages", 4096));
             Some(0x2_0000_0000)
         }
+        pub fn hide(at: u64, bytes: u64) -> bool { (at, bytes) == (0x2_0000_0000, 4096) }
     }
 }
 
@@ -103,6 +104,9 @@ mod drivers {
             pub fn memory(instance: u32, bytes: u64, object: u64) -> Option<(&'static str, u32)> {
                 assert!(matches!((bytes, object), (4096, 0 | 9)));
                 (instance == MARK | 5).then_some(("pages", 0x1234))
+            }
+            pub fn free(instance: u32, resource: u32) -> Option<u64> {
+                ((instance, resource) == (MARK | 5, 0x1234)).then_some(4096)
             }
             pub fn control(instance: u32, words: &[u32]) -> bool {
                 instance == MARK | 5 && words[0] == 189 && words.len() == 4
@@ -216,6 +220,8 @@ fn deny_before_renderer_access() {
         [1, 4096, 0, 42, 4, 0],
         [1, 4096, 2, 42, 5, 0],
         [1, 4096, 2, 42, 6, 0],
+        [4096, 0x1234, 0, 42, 8, 0],
+        [4096, 0x1234, 0, 0, 8, 0],
         [4096, 255, 0, 0, 7, 0],
         [4096, 256, 2, 0, 7, 0],
         [189, 15, 0, 42, 3, 0],
@@ -259,6 +265,10 @@ fn service_instead_of_a_card() {
     assert_eq!(dispatch([4096, 4096, 9, OURS, 4, 0]), 2 << 32);
     assert_eq!(dispatch([189, 16, 0, OURS, 3, 0]), 1);
     assert_eq!(dispatch([189, 16, 0, OURS + 1, 3, 0]), 0);
+    assert_eq!(dispatch([2 << 32, 0x1234, 0, OURS, 8, 0]), 1);
+    for bad in [[0, 0x1234, 0], [2 << 32 | 1, 0x1234, 0], [2 << 32, 0x1235, 0], [2 << 32, 1 << 32 | 0x1234, 0], [2 << 32, 0x1234, 1]] {
+        assert_eq!(dispatch([bad[0], bad[1], bad[2], OURS, 8, 0]), 0, "{bad:?}");
+    }
     assert_eq!(CALLS.get(), 0);
     STARTS.set(false);
     assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 0);
