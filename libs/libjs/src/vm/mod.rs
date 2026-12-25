@@ -880,6 +880,7 @@ impl Vm {
         mut args: impl Iterator<Item = JsValue>,
     ) {
         debug_assert!(locals.is_empty());
+        Self::reserve_locals(locals, chunk.local_count as usize);
         locals.extend((0..chunk.local_count as usize).map(|i| {
             let argument = if i < chunk.parameter_slots as usize {
                 args.next()
@@ -899,6 +900,19 @@ impl Vm {
                 LocalSlot::Direct(initial)
             }
         }));
+    }
+
+    /// Lists of locals kept for further calls. Components call each other
+    /// some dozen levels deep.
+    const SPARE_LOCALS: usize = 64;
+
+    /// Make room in a list that later calls will use again, so not for this
+    /// function alone.
+    #[inline]
+    fn reserve_locals(locals: &mut Vec<LocalSlot>, count: usize) {
+        if locals.capacity() < count {
+            locals.reserve_exact(count.next_multiple_of(16));
+        }
     }
 
     /// Give a captured local its cell and mark one that is not initialized
@@ -2735,7 +2749,7 @@ impl Vm {
                     // A chain of callbacks used to discard the child's
                     // spare allocation when the parent returned. Keep only
                     // small frames and release every cell before pooling.
-                    if self.spare_locals.len() < 16 && (1..=128).contains(&frame.locals.capacity()) {
+                    if self.spare_locals.len() < Self::SPARE_LOCALS && (1..=128).contains(&frame.locals.capacity()) {
                         let mut locals = frame.locals;
                         locals.clear();
                         self.spare_locals.push(locals);

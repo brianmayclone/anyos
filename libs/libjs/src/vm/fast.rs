@@ -155,6 +155,9 @@ impl Vm {
             return false;
         }
         if frame.is_constructor {
+            if let JsValue::Object(made) = &frame.this_val {
+                frame.chunk.made.set(made.borrow().properties.len().min(64) as u8);
+            }
             match self.stack[frame.stack_base] {
                 JsValue::Undefined => {
                     self.stack[frame.stack_base] = core::mem::replace(&mut frame.this_val, JsValue::Undefined);
@@ -170,7 +173,7 @@ impl Vm {
         // Its machine code may be what called this.
         self.left_code = Some(chunk);
         let mut locals = locals;
-        if self.spare_locals.len() < 16 && (1..=128).contains(&locals.capacity()) {
+        if self.spare_locals.len() < Self::SPARE_LOCALS && (1..=128).contains(&locals.capacity()) {
             Self::clear_locals(&mut locals);
             self.spare_locals.push(locals);
         }

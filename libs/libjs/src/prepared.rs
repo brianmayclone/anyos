@@ -179,6 +179,7 @@ impl Chunk {
             parameter_slots: self.parameter_slots,
             call_entry: self.call_entry,
             special_locals: self.special_locals.clone(),
+            made: Default::default(),
             name: self.name.as_ref().map(|name| JsStr::new(name.as_str().into())),
             upvalues: self.upvalues.clone(),
             strict: self.strict,

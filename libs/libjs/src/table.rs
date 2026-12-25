@@ -207,6 +207,15 @@ impl<V> Table<V> {
         }
     }
 
+    /// Prepare an empty table for about so many names.
+    pub(crate) fn expect(&mut self, count: usize) {
+        debug_assert!(self.entries.is_empty());
+        self.entries.reserve_exact(count);
+        if count > SMALL {
+            self.index = alloc::vec![0; (count * 4).next_power_of_two()].into_boxed_slice();
+        }
+    }
+
     fn link(&mut self, at: usize) {
         let mask = self.index.len() - 1;
         let mut slot = self.entries[at].hash as usize & mask;
@@ -485,6 +494,25 @@ mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
     use alloc::format;
+
+    #[test]
+    fn a_prepared_table_works_like_any_other() {
+        for expected in [0, 3, 8, 9, 40] {
+            let mut table = Table::new();
+            table.expect(expected);
+            assert!(table.get("n0").is_none());
+            for at in 0..30 {
+                assert!(table.insert(format!("n{at}"), at).is_none());
+                assert_eq!(table.insert(format!("n{at}"), at), Some(at));
+            }
+            for at in (0..30).step_by(3) {
+                assert_eq!(table.remove(&format!("n{at}")), Some(at));
+            }
+            for at in 0..30 {
+                assert_eq!(table.get(&format!("n{at}")).copied(), (at % 3 != 0).then_some(at));
+            }
+        }
+    }
 
     #[test]
     fn names_differ_in_any_place() {

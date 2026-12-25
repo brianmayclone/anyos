@@ -493,6 +493,8 @@ pub struct Chunk {
     /// as the argument or undefined. Set together with `call_entry` once the
     /// function is complete, `None` before.
     pub special_locals: Option<Box<[u16]>>,
+    /// Names that the last object made by this constructor got.
+    pub(crate) made: core::cell::Cell<u8>,
     /// Function name (for debugging).
     pub name: Option<JsStr>,
     /// Upvalue capture descriptors — one entry per upvalue the function closes over.
@@ -590,6 +592,7 @@ impl Chunk {
             parameter_slots: 0,
             call_entry: 0,
             special_locals: None,
+            made: Default::default(),
             name: None,
             upvalues: Vec::new(),
             strict: false,

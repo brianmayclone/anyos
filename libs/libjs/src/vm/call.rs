@@ -354,6 +354,11 @@ impl Vm {
                         JsValue::Object(existing.clone())
                     } else {
                         let instance = JsObject::allocate(ctor_proto);
+                        if let FnKind::Bytecode(chunk) = &kind {
+                            if chunk.made.get() > 0 {
+                                instance.borrow_mut().properties.expect(chunk.made.get() as usize);
+                            }
+                        }
                         if let Some(realm) = &mut self.realm_allocations {
                             realm.objects.remember(&instance);
                         }
@@ -479,7 +484,7 @@ impl Vm {
             let given = self.stack.len() - callee_index - 1;
             let count = chunk.local_count as usize;
             let taken = given.min(chunk.parameter_slots as usize).min(count);
-            locals.reserve(count);
+            Self::reserve_locals(&mut locals, count);
             self.stack.truncate(callee_index + 1 + taken);
             // SAFETY: The arguments leave the stack by shortening it, and the
             // reserved slots become their only owner.

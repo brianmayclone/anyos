@@ -7,6 +7,16 @@ use crate::value::{JsObject, JsStr, JsValue};
 use alloc::rc::Rc;
 use core::cell::RefCell;
 
+/// Whether an inherited descriptor or exotic prototype may intercept a write.
+fn may_intercept(proto: &RefCell<JsObject>, key: &JsStr, hash: u32, depth: u32) -> bool {
+    let proto = proto.borrow();
+    depth == 0
+        || proto.internal_tag.is_some()
+        || proto.set_hook.is_some()
+        || proto.properties.get_hashed(key, hash).is_some()
+        || proto.prototype.as_ref().is_some_and(|next| may_intercept(next, key, hash, depth - 1))
+}
+
 /// See `Vm::store_discarded`. Leaves the value in place if it returns false.
 pub(crate) fn store(
     receiver: &Rc<RefCell<JsObject>>,
@@ -27,21 +37,8 @@ pub(crate) fn store(
     if obj.properties.contains_key("__non_extensible__") {
         return false;
 }
-    // An inherited descriptor or exotic prototype may intercept the write.
-    let hash = key.key_hash();
-    let mut next = obj.prototype.clone();
-    let mut depth = 0;
-    while let Some(proto) = next {
-        let proto = proto.borrow();
-        if depth == 16
-            || proto.internal_tag.is_some()
-            || proto.set_hook.is_some()
-            || proto.properties.get_hashed(key, hash).is_some()
-        {
-            return false;
-        }
-        depth += 1;
-        next = proto.prototype.clone();
+    if obj.prototype.as_ref().is_some_and(|proto| may_intercept(proto, key, key.key_hash(), 16)) {
+        return false;
     }
     obj.add_key(key.clone(), core::mem::replace(value, JsValue::Undefined));
     true
