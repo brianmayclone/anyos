@@ -9,6 +9,10 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+/// Terminal of a program that has none. It takes all output and its input has
+/// ended. No real terminal ever gets this number.
+pub const HIDDEN: u32 = 0;
+
 const ICRNL: u32 = 0x0100;
 const OPOST: u32 = 0x0001;
 const ONLCR: u32 = 0x0004;
@@ -404,6 +408,9 @@ pub fn readable(id: u32) -> bool {
 pub fn write_slave(id: u32, data: &[u8]) -> u32 {
     if data.is_empty() {
         return 0;
+    }
+    if id == HIDDEN {
+        return data.len() as u32;
     }
 
     let output_pipe = {

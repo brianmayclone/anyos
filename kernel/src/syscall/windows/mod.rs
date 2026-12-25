@@ -275,6 +275,8 @@ struct WxeProcessState {
     rules: u32,
     console_modes: [u32; 2],
     created_filetime: u64,
+    /// Descriptors opened as CONIN$, see crt::open_console.
+    console_inputs: Vec<u32>,
     pd: u64,
     peb_base: u64,
     teb_base: u64,
@@ -367,6 +369,7 @@ pub fn register_process(init: WxeProcessInit) {
         rules: 0,
         console_modes: [0x1f7, 3],
         created_filetime,
+        console_inputs: Vec::new(),
         pd: init.pd,
         peb_base: init.peb_base,
         teb_base: init.teb_base,
@@ -2545,10 +2548,10 @@ fn open_wxe_file_handle(
     path: &str, desired_access: u64, creation: u64, share: u32, overlapped: bool,
 ) -> Result<(u64, u64), u32> {
     if is_console_input_name(path) {
-        return Ok((STD_INPUT_HANDLE, FILE_OPENED));
+        return crt::open_console(true).map(|h| (h, FILE_OPENED)).ok_or(STATUS_NO_MEMORY);
     }
     if is_console_output_name(path) {
-        return Ok((STD_OUTPUT_HANDLE, FILE_OPENED));
+        return crt::open_console(false).map(|h| (h, FILE_OPENED)).ok_or(STATUS_NO_MEMORY);
     }
     if is_null_device(path) {
         use crate::fs::{fd_table::FdKind, file::FileFlags, vfs};

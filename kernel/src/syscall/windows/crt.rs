@@ -232,7 +232,7 @@ fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
         STD_INPUT_HANDLE => 0,
         STD_OUTPUT_HANDLE => 1,
         STD_ERROR_HANDLE => 2,
-        _ => return None,
+        _ => return opened_console(handle),
     };
     let pty = match crate::task::scheduler::current_fd_get(slot)?.kind {
         FdKind::Tty if crate::task::scheduler::current_thread_pty_id() != 0 => return None, // redirected
@@ -241,6 +241,38 @@ fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
         _ => return None,
     };
     Some((usize::from(slot != 0), pty))
+}
+
+/// A handle that open_console() returned.
+fn opened_console(handle: u64) -> Option<(usize, Option<u32>)> {
+    use crate::fs::fd_table::FdKind;
+    let fd = u32::try_from(handle).ok().filter(|fd| *fd > 2)?;
+    let FdKind::PtySlave { pty_id } = crate::task::scheduler::current_fd_get(fd)?.kind else { return None };
+    let pd = current_process_pd()?;
+    let input = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.console_inputs.contains(&fd);
+    Some((usize::from(!input), Some(pty_id)))
+}
+
+/// CONIN$ and CONOUT$ lead to the console even if the standard streams are
+/// redirected. Without a terminal it is a hidden one, as for a program that
+/// was started without a window.
+pub(super) fn open_console(input: bool) -> Option<u64> {
+    let standard = if input { STD_INPUT_HANDLE } else { STD_OUTPUT_HANDLE };
+    if console_stream(standard).is_some() {
+        return Some(standard);
+    }
+    let pd = current_process_pd()?;
+    let pty_id = crate::task::scheduler::current_thread_pty_id();
+    let fd = crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::PtySlave { pty_id })?;
+    let mut processes = WXE_PROCESSES.lock();
+    if let Some(process) = processes.iter_mut().find(|p| p.pd == pd) {
+        // The number may have belonged to a console handle before.
+        process.console_inputs.retain(|&other| other != fd);
+        if input {
+            process.console_inputs.push(fd);
+        }
+    }
+    Some(fd as u64)
 }
 
 fn console_result(ptr: u64, value: u32) -> u64 {
