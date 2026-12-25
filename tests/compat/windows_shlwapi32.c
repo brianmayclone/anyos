@@ -33,6 +33,9 @@ void mainCRTStartup(void) {
     if (!resource || resource != FindResourceW(0, (const W *)101, (const W *)10) ||
         SizeofResource(0, resource) != 4) ExitProcess(12);
     if (FindResourceWrapW(0, (const W *)100, (const W *)10)) ExitProcess(13);
+    char *(__stdcall *extension)(const char *) = GetProcAddress(sh, "PathFindExtensionA");
+    const char *file = "C:\\a.b\\setup.v2.exe", *folder = "C:\\a.b\\setup";
+    if (!extension || extension(file) != file + 15 || extension(folder) != folder + 12 || extension(0)) ExitProcess(16);
     W name[] = {'A', 'b', 0};
     if (CharLowerWrapW(name) != name || name[0] != 'a') ExitProcess(14);
     if (CompareStringWrapW(0x409, 0, name, -1, L"ab", -1) != 2) ExitProcess(15);

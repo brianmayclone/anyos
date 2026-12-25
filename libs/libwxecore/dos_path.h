@@ -332,6 +332,17 @@ DOS_PATH(PathFindExtensionW, 4) uint16_t *PathFindExtensionW(const uint16_t *pat
     }
     return (uint16_t *)(dot ? dot : path);
 }
+DOS_PATH(PathFindExtensionA, 4) char *PathFindExtensionA(const char *path) {
+    if (!path)
+        return NULL;
+    const char *dot = NULL;
+    for (; *path; ++path)
+        if (*path == '\\' || *path == ' ')
+            dot = NULL;
+        else if (*path == '.')
+            dot = path;
+    return (char *)(dot ? dot : path);
+}
 void DOS_PATH(PathRemoveExtensionW, 4) PathRemoveExtensionW(uint16_t *path) {
     uint16_t *dot = PathFindExtensionW(path);
     if (dot && *dot)
