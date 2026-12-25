@@ -153,6 +153,29 @@ pub(crate) fn dependencies<'a>(xml: &'a str, arch: &str) -> Option<Vec<Identity<
     Some(found)
 }
 
+/// The DLL a file element names.
+fn library(args: &str) -> Option<Option<&str>> {
+    let name = get(&attributes(args)?, "name");
+    Some((component(name) && name.to_ascii_lowercase().ends_with(".dll")).then_some(name))
+}
+
+/// DLLs a program's own manifest names. They belong to the program's folder.
+pub(crate) fn own_files(xml: &str) -> Option<Vec<&str>> {
+    let mut found = Vec::new();
+    walk(xml, |parents, key, args| {
+        if parents == ["assembly"] && key == "file" {
+            if let Some(name) = library(args)? {
+                if found.len() == MAX_FILES {
+                    return None;
+                }
+                found.push(name);
+            }
+        }
+        Some(())
+    })?;
+    Some(found)
+}
+
 /// DLLs of an assembly manifest, only if it declares exactly this identity.
 pub(crate) fn files<'a>(xml: &'a str, wanted: &Identity, arch: &str) -> Option<Vec<&'a str>> {
     let mut found = Vec::new();
@@ -172,9 +195,7 @@ pub(crate) fn files<'a>(xml: &'a str, wanted: &Identity, arch: &str) -> Option<V
             }
             matched = true;
         } else if key == "file" {
-            let list = attributes(args)?;
-            let name = get(&list, "name");
-            if component(name) && name.to_ascii_lowercase().ends_with(".dll") {
+            if let Some(name) = library(args)? {
                 if found.len() == MAX_FILES {
                     return None;
                 }
@@ -243,6 +264,15 @@ mod tests {
         assert!(files(xml, &id, "x86").is_none());
         id = Identity { token: "", version: Some([8, 0, 1, 2]), ..id };
         assert!(files(xml, &id, "x86").is_none());
+    }
+
+    #[test]
+    fn files_of_the_program() {
+        let xml = "<assembly><assemblyIdentity type='win32' name='App' version='16.0.0.0'/>\
+            <asmv3:application><file name='inner.dll'/></asmv3:application><file name=\"Stream.dll\" />\
+            <file name='com.dll'><comClass clsid='{0}'/></file><file name='sub\\x.dll'/><file name='a.exe'/></assembly>";
+        assert_eq!(own_files(xml).unwrap(), ["Stream.dll", "com.dll"]);
+        assert!(own_files("<assembly><file name='a.dll'></assembly>").is_none());
     }
 
     #[test]

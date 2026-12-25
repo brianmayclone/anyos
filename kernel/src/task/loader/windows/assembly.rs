@@ -1,6 +1,7 @@
 //! DLL redirection for the side-by-side assemblies an image's manifest names:
 //! shared ones in C:\Windows\WinSxS, with publisher policy, and private ones
-//! beside the executable. Nothing else is probed.
+//! beside the executable. DLLs a program's manifest names itself come from
+//! the program's folder, whatever the search flags say. Nothing else is probed.
 use super::*;
 use crate::fs::file::FileType;
 
@@ -126,13 +127,20 @@ fn private(id: &Identity, arch: &str, app: &str) -> Option<(String, Vec<String>)
 }
 
 /// DLL name (lower case) and native path of every file the image's own
-/// manifest binds to an assembly.
+/// manifest binds to an assembly or to the program's folder.
 pub(crate) fn imports(app: &str, data: &[u8], info: &PeImageInfo) -> Vec<(String, String)> {
     let mut result: Vec<(String, String)> = Vec::new();
     let arch = if info.i386 { "x86" } else { "amd64" };
-    let Some(deps) = embedded(data, info).and_then(|s| manifest::dependencies(s, arch)) else {
-        return result;
-    };
+    let Some(xml) = embedded(data, info) else { return result };
+    if !info.is_dll && !app.is_empty() {
+        for file in manifest::own_files(xml).unwrap_or_default() {
+            let path = alloc::format!("{app}/{file}");
+            if crate::fs::vfs::stat(&path).is_ok() {
+                result.push((file.to_ascii_lowercase(), path));
+            }
+        }
+    }
+    let Some(deps) = manifest::dependencies(xml, arch) else { return result };
     let mut dirs = None;
     for id in deps {
         let mut found = None;
@@ -145,7 +153,7 @@ pub(crate) fn imports(app: &str, data: &[u8], info: &PeImageInfo) -> Vec<(String
         }
         let Some((dir, files)) = found else { continue };
         for file in files {
-            if result.len() == 256 {
+            if result.len() >= 512 {
                 return result;
             }
             result.push((file.to_ascii_lowercase(), alloc::format!("{dir}/{file}")));
