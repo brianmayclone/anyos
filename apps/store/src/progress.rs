@@ -133,7 +133,8 @@ impl Decoder {
 }
 
 fn parse(line: &[u8]) -> Option<(Phase, u32, u32)> {
-    if let Some(payload) = line.strip_prefix(b"AXE-PROGRESS ") {
+    // AXE and MXE tell the percentage of the whole installation.
+    if let Some(payload) = line.strip_prefix(b"AXE-PROGRESS ").or_else(|| line.strip_prefix(b"MXE-PROGRESS ")) {
         let n = core::str::from_utf8(payload)
             .ok()?
             .split_ascii_whitespace()
@@ -187,7 +188,7 @@ mod tests {
         assert_eq!(read(), None);
         decoder.feed(b"AXE-PROGRESS 101 invalid\nAXE-PROG");
         assert_eq!(read(), None);
-        decoder.feed(b"RESS 74 checking\nAXE-PROGRESS 15 late\n");
+        decoder.feed(b"RESS 73 checking\nMXE-PROGRESS 74 checking\nAXE-PROGRESS 15 late\n");
         assert_eq!(read(), Some(74));
         decoder.feed(b"AXE-PROGRESS 100 done\n");
         assert_eq!(read(), Some(99));

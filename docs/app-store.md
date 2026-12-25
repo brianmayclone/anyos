@@ -1,8 +1,8 @@
 # App Store
 
 Open **App Store** in Applications. Discover shows two featured apps and a
-selection of editorial recommendations. Search covers both anyOS and LXE.
-To browse one source, choose **anyOS** or **Debian** in the sidebar. Use the
+selection of editorial recommendations. Search covers programs for anyOS, Linux and macOS.
+To browse one source, choose **anyOS**, **Debian**, **Android** or **macOS** in the sidebar. Use the
 arrows next to the page number to see more entries.
 
 ![Discover featuring Blender and Visual Studio Code](../assets/screenshots/anyos-store-vscode.png)
@@ -12,7 +12,8 @@ arrows next to the page number to see more entries.
 Native apps can be opened from their installed bundles. The Store uses
 `apkg` to install, upgrade and remove packages it manages. **Refresh**
 updates the native index and checks the configured source for LXE metadata. The
-**Updates** view currently covers native packages.
+**Updates** view covers native packages, Android apps and the macOS programs
+of the list.
 
 Linux apps show a status based on checks performed under LXE.
 
@@ -89,6 +90,39 @@ example. [Visual Studio Code, ChatGPT and Claude](lxe/vendor-desktops.md) use th
 the pinned Linux x64 archive and verifies its SHA-256 before extraction.
 Installation runs no benchmarks. Running a benchmark separately can upload
 results and system information to the vendor.
+
+## macOS programs
+
+The page **macOS** offers free programs that were used by hand in anyOS. They
+run through [MXE](mxe/README.md) and carry its name. [What was tried](app-compatibility.md#macos-apps)
+lists what works in each of them and what does not.
+
+**Get** and then **Install** download the program from its maker, not from
+anyOS. The size and the SHA-256 checksum have to match the list in the system,
+and the signature is checked. A file that differs is deleted, and nothing is
+installed. The program then appears in **Applications** and shows **Open**.
+**Remove** deletes it, but keeps the documents and settings in the home folder.
+
+Mac programs that you installed yourself from a disk image are shown under
+**macOS** and **Installed** too. The Store can open and remove them, not update them.
+
+The same works in the Terminal:
+
+```sh
+mxe catalog
+mxe get vlc
+```
+
+The list is [catalog.tsv](../libs/libmxecore/catalog.tsv) of MXE and a fixed part of
+the system. Nothing from the network can add a program to it, so a new version
+arrives with an update of anyOS. If the maker removes a file before that, its
+download fails.
+
+To change the list, edit the file: name for `mxe get`, language (empty, or the one
+for which the maker has a file of its own), title, identifier and version of the
+bundle, category, `tested` or `limited`, size, SHA-256, address and description,
+separated by tabs. Add only programs that were tried in a guest. Descriptions
+need a German translation in `sysroot/System/translations/de.json`.
 
 ## Container tools
 
@@ -295,6 +329,8 @@ and SHA-256 in both `stage_icons.py` and `src/art.rs`. The Blender feature uses 
 rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
 rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test
 /tmp/store-test
+cargo +stable test --release --features host --target x86_64-unknown-linux-gnu --manifest-path libs/libmxecore/Cargo.toml --lib
+python3 tests/compat/store_mxe.py --output build/store-mxe
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code
 python3 tests/compat/store_lxe.py build/common-base/clean/anyos-uefi.img --package claude-progress
@@ -304,6 +340,9 @@ The online tests use a fresh desktop in a disposable snapshot. The default
 test covers denial and retry,
 opening and reopening package details, both administrator approvals and the
 first XZoom window. [Desktop magnification remains open](https://github.com/brianmayclone/anyos/issues/486).
+
+`store_mxe.py` installs a small Mac program from the macOS page, opens it, and
+removes it again. It downloads the program from its maker.
 
 The Claude progress check uses a fresh image without a preinstalled LXE
 runtime. It checks for a visible progress bar, launches Terminal from the

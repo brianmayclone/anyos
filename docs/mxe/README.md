@@ -34,6 +34,8 @@ tracked in issue #2224.
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
+| Archives (`.zip`, `.tar.gz`, `.tbz`) with an application | installed in a terminal with `mxe install` |
+| [App Store](../app-store.md#macos-programs) and `mxe get` | 15 free programs, downloaded from their makers and checked |
 | Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, DB Browser for SQLite, TextMate, HandBrake, darktable, MuseScore, pandoc, Audacity, GIMP, LibreOffice Writer, Transmission, Cyberduck and Firefox pass in the guest; the code is translated, see below |
 | Services of an application in a process of their own (`NSXPCConnection` to `Contents/XPCServices`) | the test passes on the host; replies, progress, objects of the program and new starts after a crash work; no services of other programs or of the system, no C interface |
 | Mach ports, memory entries, `CFMessagePort`, `IOSurface` between processes | the tests pass on the host and in the guest for the ports, on the host for the others; ports go by name between programs of the same user, not to services of macOS |
@@ -165,7 +167,7 @@ again. They differ from Linux programs in three points:
 ## Parts
 
 - `libs/libmacho`: bounds-checked reader for Mach-O files, without unsafe code.
-- `libs/libdmg`: read-only disk images, installer packages and property lists, without unsafe code.
+- `libs/libdmg`: read-only disk images, installer packages, archives and property lists, without unsafe code.
 - `libs/libmxecore`: checks a bundle in an image and its signature, lists what
   to create, converts the icon.
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the

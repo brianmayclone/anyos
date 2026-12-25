@@ -2549,9 +2549,11 @@ dependencies = [
  "anyos_std",
  "libanyui_client",
  "libdmg",
+ "libhttp_client",
  "libmxecore",
  "libprint",
  "libsyscall",
+ "libtls",
 ]
 
 [[package]]
@@ -3355,6 +3357,7 @@ dependencies = [
  "libhttp_client",
  "libimage_client",
  "liblxecore",
+ "libmxecore",
  "libtls",
  "libzip_client",
 ]

@@ -13,6 +13,7 @@ mod axe;
 mod catalog;
 mod feed;
 mod lxe;
+mod mac;
 mod originals;
 mod progress;
 mod reason;
@@ -36,8 +37,9 @@ const DISCOVER: usize = 0;
 const NATIVE: usize = 1;
 const DEBIAN: usize = 2;
 const ANDROID: usize = 3;
-const INSTALLED: usize = 4;
-const UPDATES: usize = 5;
+const MACOS: usize = 4;
+const INSTALLED: usize = 5;
+const UPDATES: usize = 6;
 const PICKS: &[&str] = &[
     "Visual Studio Code",
     "GIMP",
@@ -120,6 +122,9 @@ impl PackageInfo {
         if let Some(app) = &self.android {
             return PackageKey::Android(app.id.clone());
         }
+        if let Some(mac) = &self.mac {
+            return PackageKey::Mac(mac.bundle.clone());
+        }
         match &self.linux {
             Some(entry) => PackageKey::Linux(entry.id.clone()),
             None => PackageKey::Native(self.name.clone()),
@@ -178,6 +183,7 @@ impl AppState {
             package.outdated = package.present && liblxecore::runtime::update_available(&config, &entry.id);
             self.packages.push(package);
         }
+        self.packages.extend(mac::offers());
         self.bundles.clear();
         apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
         if let Some(rows) = axe::catalog() {
@@ -262,7 +268,7 @@ impl AppState {
                 .filter_map(|name| {
                     self.packages
                         .iter()
-                        .position(|p| p.android.is_none() && p.name.eq_ignore_ascii_case(name))
+                        .position(|p| p.android.is_none() && p.mac.is_none() && p.name.eq_ignore_ascii_case(name))
                 })
                 .collect();
             return rows;
@@ -276,7 +282,8 @@ impl AppState {
                     ANDROID if !pkg.android.as_ref().is_some_and(|app| {
                         app.visible(self.hide_unsupported)
                     }) => return None,
-                    NATIVE if pkg.android.is_some() || pkg.linux.is_some() => return None,
+                    NATIVE if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() => return None,
+                    MACOS if pkg.mac.is_none() => return None,
                     DEBIAN if pkg.linux.is_none() => return None,
                     INSTALLED if apkg::get_status(pkg, &self.installed) == PkgStatus::Available => {
                         return None
@@ -357,6 +364,17 @@ impl AppState {
     }
 }
 
+fn open_bundle(path: &str) {
+    if matches!(process::launch_app(path, ""), 0 | u32::MAX) {
+        app().reload();
+        anyui::MessageBox::show(
+            anyui::MessageBoxType::Alert,
+            t("Could not open the app."),
+            None,
+        );
+    }
+}
+
 fn action(index: usize) {
     let state = app();
     let pkg = &state.packages[index];
@@ -388,14 +406,7 @@ fn action(index: usize) {
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
-            if matches!(process::launch_app(path, ""), 0 | u32::MAX) {
-                state.reload();
-                anyui::MessageBox::show(
-                    anyui::MessageBoxType::Alert,
-                    t("Could not open the app."),
-                    None,
-                );
-            }
+            open_bundle(&path.clone());
             return;
         }
     }
@@ -475,7 +486,7 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
-    if remove && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
+    if remove && pkg.mac.is_none() && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
         return;
     }
     if !remove && status == PkgStatus::Installed {
@@ -492,6 +503,11 @@ fn install_package(index: usize, remove: bool) {
             id: android.id.clone(),
             remove,
         }
+    } else if pkg.mac.is_some() {
+        let Some(command) = mac::command(pkg, remove) else {
+            return;
+        };
+        lxe::Job::Mac { name: pkg.name.clone(), command, remove }
     } else {
         lxe::Job::Native {
             package: pkg.clone(),
@@ -722,8 +738,14 @@ fn poll() {
             }
             anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
         }
+        let page = state.page;
         state.reload();
-        state.show(detail);
+        state.page = page;
+        if detail.is_some() {
+            state.show(detail);
+        } else {
+            state.render();
+        }
         return;
     }
     state.artwork.originals.get_mut().poll();

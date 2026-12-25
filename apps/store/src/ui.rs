@@ -67,6 +67,7 @@ const NAV: &[(&str, &str, &[&str])] = &[
     ("anyOS", "apps", &[]),
     ("Debian", "package", &[]),
     ("Android", "brand-android", &[]),
+    ("macOS", "device-laptop", &[]),
     ("Installed", "circle-check", &[]),
     ("Updates", "refresh", &[]),
     (
@@ -360,6 +361,7 @@ fn category_name(pkg: &apkg::PackageInfo) -> &'static str {
         "education" => "Education",
         "dev" => "Development",
         "system" => "System",
+        "macos" => "macOS",
         _ => "Utilities",
     })
 }
@@ -370,6 +372,9 @@ fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u3
         ("AXE", if app.runnable { "Experimental" } else { "Not supported yet" })
     } else if let Some(entry) = &pkg.linux {
         ("LXE", entry.coverage.label())
+    } else if let Some(mac) = &pkg.mac {
+        let coverage = if mac.tested { Coverage::Tested } else { Coverage::Limited };
+        ("MXE", if mac.offered.is_some() { coverage.label() } else { "" })
     } else {
         ("anyOS", "")
     };
@@ -656,6 +661,9 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
     } else if let Some(app) = &pkg.linux {
         format!("{}  ·  {}", category_name(pkg), app.id)
+    } else if let Some(mac) = &pkg.mac {
+        let parts = [mac.source, pkg.version.as_str(), mac.bundle.as_str()];
+        parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  ·  ")
     } else {
         format!("{}  ·  {}", pkg.version, category_name(pkg))
     };
@@ -815,6 +823,8 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             s.detail = None;
             s.render();
         });
+    } else if pkg.mac.is_some() {
+        mac_detail(state, index, x, &line);
     } else {
         let status = apkg::get_status(pkg, &state.installed);
         if pkg.size != 0 {
@@ -869,6 +879,31 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             let first = status == PkgStatus::Installed && pkg.bundle.is_none();
             let x = if first { x } else { x + 140 };
             remove_pill(view, x, 398, move |_| crate::install_package(index, true));
+        }
+    }
+}
+
+fn mac_detail(state: &AppState, index: usize, x: i32, line: &dyn Fn(&str, i32, u32, u32) -> ui::Label) {
+    let view = &state.content;
+    let pkg = &state.packages[index];
+    let tc = ui::theme::colors();
+    let offered = pkg.mac.as_ref().is_some_and(|mac| mac.offered.is_some());
+    if offered {
+        line(t("anyOS downloads this app from its maker and checks it before installation. The first start takes longer."), 262, 13, tc.text_secondary);
+        line(&format!("{}: {}", t("Download"), format_size(pkg.size)), 316, 13, tc.text_secondary);
+    }
+    let first = if pkg.present { "Open" } else { "Install" };
+    pill(view, x, 398, 122, t(first), tc.accent, 0xffffffff, move |_| {
+        let pkg = &crate::app().packages[index];
+        match &pkg.bundle {
+            Some(path) if pkg.present => crate::open_bundle(&path.clone()),
+            _ => crate::install_package(index, false),
+        }
+    });
+    if pkg.present {
+        remove_pill(view, x + 140, 398, move |_| crate::install_package(index, true));
+        if offered && pkg.outdated {
+            pill(view, x + 288, 398, 130, t("Update"), tc.control_hover, link(), move |_| crate::install_package(index, false));
         }
     }
 }

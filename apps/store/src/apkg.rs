@@ -20,6 +20,7 @@ const CACHE_DIR: &str = "/System/etc/apkg/cache";
 pub struct PackageInfo {
     pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
+    pub mac: Option<crate::mac::Mac>,
     pub present: bool,
     /// Linux only: the store knows another version than the installed one.
     pub outdated: bool,
@@ -49,6 +50,7 @@ impl PackageInfo {
             filename: String::new(),
             android: None,
             linux: Some(app),
+            mac: None,
             present,
             outdated: false,
             bundle: None,
@@ -62,7 +64,7 @@ impl PackageInfo {
     pub fn title(&self) -> &str {
         if self.name == "surf" {
             "Surf"
-        } else if self.linux.is_none() && self.android.is_none() && self.bundle.is_some() {
+        } else if self.linux.is_none() && self.android.is_none() && self.mac.is_none() && self.bundle.is_some() {
             anyos_std::i18n::t(&self.name)
         } else {
             &self.name
@@ -139,6 +141,7 @@ pub fn load_index() -> Vec<PackageInfo> {
         out.push(PackageInfo {
             android: None,
             linux: None,
+            mac: None,
             present: false,
             outdated: false,
             bundle: None,
@@ -188,7 +191,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
-    if pkg.android.is_some() || pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
     {
         return if pkg.present && (pkg.outdated || pkg.android.as_ref().is_some_and(|app| app.update)) {
             PkgStatus::Updatable
@@ -413,11 +416,15 @@ pub fn discover(
             }
             continue;
         }
+        if let Some(id) = prop("mxe_id=") {
+            crate::mac::installed(entries, id, name, prop("version=").unwrap_or(""), path);
+            continue;
+        }
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let version = prop("version=").unwrap_or("");
         if let Some(pkg) = entries
             .iter_mut()
-            .find(|e| e.linux.is_none() && e.name.eq_ignore_ascii_case(name))
+            .find(|e| e.linux.is_none() && e.mac.is_none() && e.name.eq_ignore_ascii_case(name))
         {
             if !description.is_empty() { pkg.description = description.into(); }
             pkg.bundle = Some(path);
@@ -446,6 +453,7 @@ pub fn discover(
             filename: String::new(),
             android: None,
             linux: None,
+            mac: None,
             present: true,
             outdated: false,
             bundle: Some(path),

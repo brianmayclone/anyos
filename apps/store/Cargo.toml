@@ -11,6 +11,7 @@ libanyui_client = { path = "../../libs/libanyui_client" }
 libhttp_client = { path = "../../libs/libhttp_client" }
 libimage_client = { path = "../../libs/libimage_client" }
 liblxecore = { path = "../../libs/liblxecore" }
+libmxecore = { path = "../../libs/libmxecore" }
 libtls = { path = "../../libs/libtls" }
 libzip_client = { path = "../../libs/libzip_client" }
 

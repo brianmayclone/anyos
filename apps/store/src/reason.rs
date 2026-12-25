@@ -12,6 +12,7 @@ fn diagnostic(log: &str) -> Option<&str> {
         let reason = text
             .strip_prefix("[ERROR]")
             .or_else(|| text.strip_prefix("axe:"))
+            .or_else(|| text.strip_prefix("mxe:"))
             .or_else(|| text.strip_prefix("[FATAL]"))?
             .trim();
         let reason = reason

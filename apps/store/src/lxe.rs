@@ -71,6 +71,11 @@ pub enum Job {
         id: String,
         remove: bool,
     },
+    Mac {
+        name: String,
+        command: String,
+        remove: bool,
+    },
     Native {
         package: apkg::PackageInfo,
         remove: bool,
@@ -183,6 +188,7 @@ impl LineLog {
         if !self.0.is_empty()
             && !self.0.starts_with(b"LXE-PROGRESS ")
             && !self.0.starts_with(b"AXE-PROGRESS ")
+            && !self.0.starts_with(b"MXE-PROGRESS ")
         {
             log_line(&String::from_utf8_lossy(&self.0));
         }
@@ -197,6 +203,11 @@ pub fn start(request: Job) -> Option<process::Thread> {
             "{} {}",
             if *remove { "Removing" } else { "Installing" },
             id
+        )),
+        Job::Mac { name, remove, .. } => log_line(&format!(
+            "{} {}",
+            if *remove { "Removing" } else { "Installing" },
+            name
         )),
         Job::Linux(r) => log_line(&format!("Installing {}", r.app.name)),
         Job::LinuxRemove(app) => log_line(&format!("Removing {}", app.name)),
@@ -216,7 +227,7 @@ pub fn start(request: Job) -> Option<process::Thread> {
             };
             commands + u32::from(r.setup)
         }
-        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. } => 1,
+        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. } | Job::Mac { .. } => 1,
     };
     progress::begin(stages);
     SETUP.store(
@@ -227,8 +238,9 @@ pub fn start(request: Job) -> Option<process::Thread> {
         Job::Linux(r) if r.setup => Phase::Setup,
         Job::LinuxRemove(_)
         | Job::Native { remove: true, .. }
-        | Job::Android { remove: true, .. } => Phase::Remove,
-        Job::Native { .. } => Phase::Download,
+        | Job::Android { remove: true, .. }
+        | Job::Mac { remove: true, .. } => Phase::Remove,
+        Job::Native { .. } | Job::Mac { .. } => Phase::Download,
         _ => Phase::Install,
     });
     REQUEST.store(Box::into_raw(Box::new(request)), Ordering::Release);
@@ -252,10 +264,11 @@ fn worker() {
             } else {
                 run_subsystem(
                     &format!("axe {} {id}", if remove { "remove" } else { "install" }),
-                    true,
+                    &AXE,
                 )
             }
         }
+        Job::Mac { command, .. } => run_subsystem(&command, &MXE),
         Job::Native {
             package,
             remove,
@@ -307,15 +320,43 @@ fn native(package: &apkg::PackageInfo, remove: bool, upgrade: bool) -> Result {
 }
 
 fn run(command: &str) -> Result {
-    run_subsystem(command, false)
+    run_subsystem(command, &LXE)
 }
 
-fn run_subsystem(command: &str, android: bool) -> Result {
-    let (path, error) = if android {
-        ("/System/bin/axe", "Could not start AXE.")
-    } else {
-        ("/System/bin/lxe", "Could not start LXE.")
-    };
+/// A program that installs the software of one platform.
+struct Subsystem {
+    name: &'static str,
+    path: &'static str,
+    /// It reports its progress only when asked.
+    ask: bool,
+    start: &'static str,
+    failed: &'static str,
+}
+
+const LXE: Subsystem = Subsystem {
+    name: "lxe",
+    path: "/System/bin/lxe",
+    ask: true,
+    start: "Could not start LXE.",
+    failed: "LXE could not complete installation. Check the network and available space.",
+};
+const AXE: Subsystem = Subsystem {
+    name: "axe",
+    path: "/System/bin/axe",
+    ask: false,
+    start: "Could not start AXE.",
+    failed: "AXE could not complete the request. See Details.",
+};
+const MXE: Subsystem = Subsystem {
+    name: "mxe",
+    path: "/System/bin/mxe",
+    ask: false,
+    start: "Could not start MXE.",
+    failed: "MXE could not complete the request. See Details.",
+};
+
+fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
+    let (path, error) = (tool.path, tool.start);
     if command.len() > 255 {
         return Err("The file path is too long.");
     }
@@ -333,10 +374,10 @@ fn run_subsystem(command: &str, android: bool) -> Result {
         }
         process::waitpid(tid)
     } else {
-        let args = if android {
-            String::from(command)
-        } else {
+        let args = if tool.ask {
             command.replacen("lxe ", "lxe --progress ", 1)
+        } else {
+            String::from(command)
         };
         let tid = process::spawn_piped(path, &args, pipe);
         if matches!(tid, 0 | u32::MAX) {
@@ -364,16 +405,12 @@ fn run_subsystem(command: &str, android: bool) -> Result {
         ipc::pipe_close(pipe);
         status
     };
-    if android && code != 0 {
-        log_line(&format!("axe exited with code {code}"));
-        return Err("AXE could not complete the request. See Details.");
-    }
-    if code == liblxecore::daemon::APPROVAL_FAILED {
+    if tool.ask && code == liblxecore::daemon::APPROVAL_FAILED {
         return Err(NOT_APPROVED);
     }
     if code != 0 {
-        log_line(&format!("lxe exited with code {code}"));
-        return Err("LXE could not complete installation. Check the network and available space.");
+        log_line(&format!("{} exited with code {code}", tool.name));
+        return Err(tool.failed);
     }
     Ok(())
 }

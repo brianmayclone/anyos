@@ -168,18 +168,23 @@ impl Artwork {
             }
             return icon;
         }
-        if let Some(entry) = &pkg.linux {
-            if self.originals.borrow().knows(&entry.id) {
-                if !self.originals.borrow_mut().show(&entry.id, icon, size) {
+        let known = match (&pkg.linux, &pkg.mac) {
+            (Some(entry), _) => Some(entry.id.as_str()),
+            (_, Some(mac)) => Some(crate::mac::picture(mac)),
+            _ => None,
+        };
+        if let Some(id) = known {
+            if self.originals.borrow().knows(id) {
+                if !self.originals.borrow_mut().show(id, icon, size) {
                     placeholder(&icon, size);
                 }
                 return icon;
             }
-            if let Some(data) = self.debian(&entry.id) {
+            if let Some(data) = self.debian(id) {
                 icon.load_from_bytes(&data);
                 return icon;
             }
-            if self.archives.iter().any(Option::is_none) && !PLAIN.contains(&entry.id.as_str()) {
+            if self.archives.iter().any(Option::is_none) && !PLAIN.contains(&id) {
                 placeholder(&icon, size);
                 return icon;
             }

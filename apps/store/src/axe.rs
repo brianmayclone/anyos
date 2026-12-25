@@ -49,6 +49,7 @@ fn stored(path: &str) -> Option<Vec<PackageInfo>> {
                 description: description.into(),
                 android: Some(app),
                 linux: None,
+                mac: None,
                 bundle: None,
                 present,
                 outdated: false,

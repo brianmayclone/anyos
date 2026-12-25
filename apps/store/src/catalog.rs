@@ -40,6 +40,7 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackageKey {
     Android(String),
+    Mac(String),
     Native(String),
     Linux(String),
 }
