@@ -1669,6 +1669,9 @@ pub fn layout_flex(
                                 (child_box.x, child_box.margin) = (x, margin);
                             }
                             child_box.height = stretched_h;
+                            if !is_generated {
+                                super::block::center_stretched_button(dom, item_node, item_style, child_box);
+                            }
                         }
                         0
                     }

@@ -1236,6 +1236,17 @@ pub(super) fn append_out_of_flow_children(
     }
 }
 
+/// Stretching a button moves its contents to the middle of the new height.
+pub(super) fn center_stretched_button(dom: &Dom, node_id: NodeId, style: &ComputedStyle, bx: &mut LayoutBox) {
+    if dom.tag(node_id) == Some(Tag::Button)
+        && style.align_content_is_normal
+        && !matches!(style.display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+    {
+        let border = bx.border_top_width + bx.border_bottom_width;
+        apply_block_align_content(bx, style, border);
+    }
+}
+
 fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical_border: i32) {
     let mut group_top = i32::MAX;
     let mut group_bottom = i32::MIN;

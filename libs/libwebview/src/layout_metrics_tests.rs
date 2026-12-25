@@ -3585,3 +3585,15 @@ fn clip_paths_are_read_back() {
     assert_eq!(seen, "circle(40% at 50% 50%)|circle(20px at 0% 10px)|circle(at 0px 0px)|ellipse(10px 20% at 50% 100%)|\
         polygon(50% 0px, 100% 100%, 0px calc(100% - 5px))|polygon(evenodd, 0px 0px, 1px 1px)|inset(5px 10% round 4px)|none|none");
 }
+
+#[test]
+fn stretched_buttons_keep_their_text_in_the_middle() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js("<style>button{border:0;padding:0;font:10px/10px a}</style>\
+        <div style='display:flex'><button><span>a</span></button><p style='margin:0;height:50px'>b</p></div>\
+        <div style='display:grid;height:50px;grid-template-columns:50px'><button><span>c</span></button></div>");
+    view.execute_js(&["window.seen=[...document.querySelectorAll('button')].map(b=>b.offsetHeight+' '+\
+        (b.firstChild.getBoundingClientRect().top-b.getBoundingClientRect().top)).join('|')".into()]);
+    let seen = view.js_runtime.eval_with_dom("seen", view.dom_val.as_ref().unwrap()).to_js_string();
+    assert_eq!(seen, "50 20|50 20");
+}

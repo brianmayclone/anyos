@@ -789,6 +789,9 @@ pub(super) fn layout_grid(
                     }
                 }
                 bx.height = target;
+                if let (Source::Element(id), Some(own)) = (&item.source, own) {
+                    super::block::center_stretched_button(dom, *id, own, &mut bx);
+                }
             }
         }
         let (auto_top, auto_right, auto_bottom, auto_left) = own.map_or((false, false, false, false), |own| {
