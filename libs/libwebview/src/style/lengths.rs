@@ -37,6 +37,17 @@ pub(crate) fn container() -> Option<(i32, i32)> {
 }
 
 thread_slot!(static FONT: FontBasis);
+thread_slot!(static MEASURED: bool);
+
+/// A length was about to refer to the font itself.
+pub(super) fn note_measured() {
+    MEASURED.replace(Some(true));
+}
+
+/// Whether that happened since the last question.
+pub(super) fn take_measured() -> bool {
+    MEASURED.replace(None).is_some()
+}
 
 pub(super) fn set_font_basis(basis: FontBasis) {
     FONT.replace(Some(basis));

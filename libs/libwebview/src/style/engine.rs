@@ -54,6 +54,8 @@ const SET_FONT_VARIANT: u32 = 1 << 22;
 const SET_CAPTION_SIDE: u32 = 1 << 23;
 const SET_TEXT_WRAP_STYLE: u32 = 1 << 24;
 const SET_FONT_STRETCH: u32 = 1 << 25;
+/// Lengths in `ch` or `lh`, which other fonts change.
+const USES_FONT: u32 = 1 << 31;
 
 mod containing;
 include!("engine/ua.rs");

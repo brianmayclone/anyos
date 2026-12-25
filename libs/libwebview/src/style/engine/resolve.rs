@@ -287,6 +287,7 @@ fn resolve_styles_prepared_impl(
                 || below_root && unit_width != old.unit_width;
             plan.variables[id] = parent.map_or(0, |parent| plan.variables[parent]);
             plan.restyle[id] |= plan.subtree[id]
+                || !same_fonts && (set_flags_by_node[id] & USES_FONT != 0 || old.measured.contains(&id))
                 || parent.is_some_and(|parent| plan.changed[parent])
                 || plan.variables[id] & uses[id] != 0;
             if !plan.restyle[id] {
@@ -740,6 +741,10 @@ fn resolve_styles_prepared_impl(
     let mut letter_matches: Vec<RuleMatch> = Vec::new();
     let mut letter_slots = vec![usize::MAX; all_rules.len()];
     let mut part_matches: Vec<RuleMatch> = Vec::new();
+    // Of generated content only.
+    let mut measured = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable))
+        .map(|old| core::mem::take(&mut old.measured)).unwrap_or_default();
+    super::lengths::take_measured();
     let mut part_slots = vec![usize::MAX; all_rules.len()];
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     around = (0, 0);
@@ -921,6 +926,13 @@ fn resolve_styles_prepared_impl(
                 }
             }
         }
+        let made = pseudo.before[id].is_some() || pseudo.after[id].is_some()
+            || pseudo.parts.contains_key(&id) || pseudo.letters.styles.contains_key(&id);
+        if made && super::lengths::take_measured() {
+            measured.insert(id);
+        } else if !measured.is_empty() {
+            measured.remove(&id);
+        }
         push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height, id, &mut containers);
     }
 
@@ -949,6 +961,7 @@ fn resolve_styles_prepared_impl(
         old.root_font = root_font_size;
         old.containers = containers;
         old.unit_width = unit_width;
+        old.measured = measured;
     }
     (styles, pseudo)
 }
@@ -1158,6 +1171,7 @@ fn apply_author_rules(
                     parent_style, dom, node_id, own, ancestors_cp, root_fs,
                 );
                 super::lengths::set_font_basis(basis);
+                set_flags |= USES_FONT;
             }
         }
         if phases & phase == 0 && !mixed {

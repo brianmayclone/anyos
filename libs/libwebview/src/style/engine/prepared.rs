@@ -1419,6 +1419,7 @@ fn coming_font_basis<'a>(
     let font = trial.font_family.as_deref()
         .and_then(|family| crate::lookup_web_font_variant(family, trial.font_cut(), italic))
         .unwrap_or(0);
+    super::lengths::note_measured();
     let zero = crate::layout::measure_text_fine("0", trial.font_size, font, bold, italic).0;
     super::lengths::FontBasis { line: trial.line_height, zero, ..super::lengths::font_basis() }
 }

@@ -39,6 +39,8 @@ pub struct StyleReuse {
     containers: Containers,
     /// The width of 100vw.
     unit_width: i32,
+    /// Elements whose generated content has lengths in `ch` or `lh`.
+    measured: BTreeSet<NodeId>,
     /// Which fonts the line heights come from.
     fonts: u64,
     /// Number of the last pass, never zero after one.
