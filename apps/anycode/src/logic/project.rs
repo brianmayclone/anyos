@@ -833,7 +833,7 @@ pub fn detect_project_type(root: &str) -> ProjectType {
         ProjectType::Python
     } else if path::exists(&format!("{}/package.json", root)) {
         ProjectType::NodeJS
-    } else if ["main.py", "app.py"].iter().any(|name| path::exists(&path::join(root, name))) {
+    } else if ["main.py", "app.py", "server.py"].iter().any(|name| path::exists(&path::join(root, name))) {
         ProjectType::Python
     } else {
         ProjectType::Generic
