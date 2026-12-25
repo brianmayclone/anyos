@@ -78,8 +78,9 @@ static int32_t make(size_t w, size_t h, uint32_t name, NSDictionary *d, MXEPixel
   if (!out) return WRONG; *out = NULL; if (!w || !h || w > 1 << 16 || h > 1 << 16) return BAD_SIZE;
   const Format *f = NULL; for (size_t i = 0; i < sizeof formats / sizeof *formats; i++) if (formats[i].name == name) f = formats + i; if (!f) return BAD_FORMAT;
   size_t align = (size_t)[[d objectForKey:(id)kCVPixelBufferBytesPerRowAlignmentKey] integerValue]; if (align < 64 || align > 4096 || align & (align - 1)) align = 64;
+  if (align < 256 && [[d objectForKey:(id)kCVPixelBufferMetalCompatibilityKey] boolValue]) align = 256; // rows and parts that graphics cards can use in place
   MXEPixelBuffer *b = [[MXEPixelBuffer alloc] init]; b->_format = name; b->_parts = f->parts; b->_width = w; b->_height = h;
-  for (int i = 0; i < f->parts; i++) { Part *p = b->_part + i; p->width = (w + f->part[i].across - 1) / f->part[i].across; p->height = (h + f->part[i].down - 1) / f->part[i].down; p->row = (p->width * f->part[i].bits / 8 + align - 1) & ~(align - 1); p->at = b->_size; b->_size += p->row * p->height; }
+  for (int i = 0; i < f->parts; i++) { Part *p = b->_part + i; p->width = (w + f->part[i].across - 1) / f->part[i].across; p->height = (h + f->part[i].down - 1) / f->part[i].down; p->row = (p->width * f->part[i].bits / 8 + align - 1) & ~(align - 1); if (align >= 256) b->_size = (b->_size + 4095) & ~(size_t)4095; p->at = b->_size; b->_size += p->row * p->height; }
   // Such a buffer can be the contents of a layer. Its memory belongs to the surface then.
   BOOL shared = [d objectForKey:(id)kCVPixelBufferIOSurfacePropertiesKey] || [[d objectForKey:(id)kCVPixelBufferIOSurfaceCoreAnimationCompatibilityKey] boolValue] || [[d objectForKey:(id)kCVPixelBufferIOSurfaceOpenGLTextureCompatibilityKey] boolValue];
   if (shared && f->parts == 1) {

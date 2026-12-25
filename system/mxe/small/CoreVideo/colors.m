@@ -45,12 +45,4 @@ typedef struct CGColorSpace *CGColorSpaceRef;
 // Pictures carry no colour space of their own here.
 CGColorSpaceRef CVImageBufferCreateColorSpaceFromAttachments(CFDictionaryRef notes) { return NULL; }
 
-enum { NO_METAL = -6684 };
-int CVMetalTextureCacheCreate(CFAllocatorRef a, CFDictionaryRef c, id device, CFDictionaryRef t, CFTypeRef *out) {
-  if (out) *out = NULL;
-  return NO_METAL;
-}
-int CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef a) { return NO_METAL; }
-id CVMetalTextureGetTexture(CFTypeRef t) { return nil; }
-void CVMetalTextureCacheFlush(CFTypeRef cache, uint64_t options) { }
 Boolean CVIsCompressedPixelFormatAvailable(OSType f) { return false; }

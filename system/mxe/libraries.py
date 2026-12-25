@@ -435,7 +435,8 @@ class Builder:
             run("ld64.lld", *common, *parts, appkit, *extra, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit, *extra]), "-o", out / name)
         metal = self.root / f"{FRAMEWORKS}/Metal.framework/Metal".lstrip("/")
         parts = self.objects("test", [source / "metal.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, metal, core, objc, self.libsystem(parts, [cxx, abi, objc, core, metal]), "-o", out / "metal")
+        video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
+        run("ld64.lld", *common, *parts, metal, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, metal, video]), "-o", out / "metal")
         shown = [metal, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "Foundation", "CoreFoundation", "CoreGraphics"))]
         parts = self.objects("test", [source / "drawable.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / "drawable")
