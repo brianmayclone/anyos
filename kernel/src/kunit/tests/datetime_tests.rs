@@ -39,6 +39,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "guest_registers_without_exit",
+            run: crate::arch::x86::virt::svm::test_permitted_msrs,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "ticks_and_short_waits",
             run: crate::arch::x86::local_timer::test_plan,
         },

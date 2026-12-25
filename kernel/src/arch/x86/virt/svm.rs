@@ -98,6 +98,34 @@ fn guest_msr(state: &mut VmcbStateSave, index: u32) -> Option<&mut u64> {
     }
 }
 
+/// Registers that VMLOAD and VMSAVE switch between host and guest. The guest
+/// reads and writes its own without an exit: Windows writes the last one at
+/// many returns to a program. EFER and PAT are not among them.
+const SWITCHED_MSRS: [u32; 10] = [
+    0x174, 0x175, 0x176, 0xc000_0081, 0xc000_0082, 0xc000_0083, 0xc000_0084,
+    0xc000_0100, 0xc000_0101, 0xc000_0102,
+];
+
+/// Permit reads and writes of `msr`. AMD APM Vol. 2 §15.11: two bits for each
+/// register, the ranges from 0 and from 0xc000_0000 have 2 KiB each.
+fn permit_msr(map: &mut [u8], msr: u32) {
+    let index = (msr & 0x1fff) as usize;
+    let range = if msr >= 0xc000_0000 { 0x800 } else { 0 };
+    map[range + index / 4] &= !(3 << (index % 4 * 2));
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_permitted_msrs(ctx: &mut crate::kunit::TestContext) {
+    let mut map = alloc::vec![0xffu8; 8192];
+    SWITCHED_MSRS.iter().for_each(|msr| permit_msr(&mut map, *msr));
+    // Two bits for each register: 0x174 starts at bit 0x2e8, 0xc000_0102 at
+    // bit 0x4204.
+    ctx.expect_true(map[0x5d] == 0xc0, "SYSENTER registers");
+    ctx.expect_true(map[0x840] == 0xc0, "FS and GS base, TSC_AUX stays intercepted");
+    let open: u32 = map.iter().map(|byte| byte.count_zeros()).sum();
+    ctx.expect_true(open == 2 * SWITCHED_MSRS.len() as u32, "nothing else is open");
+}
+
 // KVM_GET_CLOCK and the vCPU time pages share one epoch. Rebase at a
 // stopped-vCPU boundary so a restore never reads an active VMCB.
 pub(crate) fn kvm_clock(id: u32, set: Option<u64>) -> Option<u64> {
@@ -701,6 +729,9 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
                 return false;
             }
         };
+
+        let map = core::slice::from_raw_parts_mut(super::phys_to_virt(msrpm_phys) as *mut u8, 8192);
+        SWITCHED_MSRS.iter().for_each(|msr| permit_msr(map, *msr));
 
         let Some(host_vmcb_phys) = alloc_page_zeroed() else {
             free_page(vmcb_phys);
