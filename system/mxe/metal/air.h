@@ -18,7 +18,7 @@ struct MXEArguments {
 
 /// Set 0 belongs to kernels and vertex functions, set 1 to fragment functions.
 /// The binding is the index in Metal plus one of these.
-enum { MXE_TEXTURES = 0, MXE_IMAGES = 128, MXE_SAMPLERS = 256, MXE_FIXED_SAMPLERS = 272 };
+enum { MXE_TEXTURES = 0, MXE_IMAGES = 128, MXE_SAMPLERS = 256, MXE_FIXED_SAMPLERS = 272, MXE_TARGETS = 384 };
 
 typedef struct MXEShader {
   uint32_t *words; size_t count;          ///< SPIR-V, entry point "main"

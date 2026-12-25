@@ -66,6 +66,7 @@ bool wrap(Module &m, const Entry &e, std::string &error) {
       if (e.stage == "vertex" && x.what == "attribute") { l.word("air.vertex_input"); l.word("air.location_index"); l.number(first(x)); l.number(1); }
       else if (e.stage == "fragment" && (x.what.empty() || x.what == "user")) { l.word("air.fragment_input"); l.word(link(x)); ways(l, x); }
       else if (x.what.empty()) { error = "nothing says where " + x.name + " comes from"; return; }
+      else if (e.stage == "fragment" && x.what == "color") { l.word("air.render_target"); l.number(first(x)); l.number(0); }
       else l.word("air." + x.what);
       l.type(x.type, x.name);
     }

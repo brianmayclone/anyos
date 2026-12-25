@@ -37,7 +37,7 @@ enum Op : uint16_t {
 enum Storage { UniformConstant = 0, Input = 1, Output = 3, Workgroup = 4, Private = 6, InFunction = 7, PushConstant = 9, Address = 5349 };
 enum Decoration {
   SpecId = 1, Block = 2, ArrayStride = 6, BuiltIn = 11, NoPerspective = 13, Flat = 14, Centroid = 16, Sample = 17, Location = 30, Index = 32,
-  Binding = 33, DescriptorSet = 34, Offset = 35,
+  Binding = 33, DescriptorSet = 34, Offset = 35, InputAttachmentIndex = 43,
 };
 
 class Module {

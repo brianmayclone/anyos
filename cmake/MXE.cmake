@@ -93,8 +93,9 @@ if(MXE_READY)
     OUTPUT "${MXE_VIDEO_FILE}"
     COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
             "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_video.py" "${MXE_VIDEO}" --jobs ${ANYOS_HEAVY_JOBS}
-    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_video.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" ${MXE_VIDEO_SOURCES}
-    COMMENT "Building the decoders for films of macOS programs"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_video.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
+            "${CMAKE_SOURCE_DIR}/third_party/openh264/openh264-2.6.0-encoder.tar.xz" ${MXE_VIDEO_SOURCES}
+    COMMENT "Building the decoders and encoders for films of macOS programs"
     JOB_POOL heavy
     VERBATIM
   )

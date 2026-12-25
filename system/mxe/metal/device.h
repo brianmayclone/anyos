@@ -24,6 +24,7 @@ namespace metal {
 struct Device {
   VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
   VkPhysicalDeviceMemoryProperties memory;
+  bool fetch, ordered;  // VK_KHR_dynamic_rendering_local_read: functions read the target they write to; VK_EXT_rasterization_order_attachment_access: one after the other without a barrier
   bool explicit_rows;  // VK_EXT_image_drm_format_modifier: pictures with any number of bytes per row
   /// Makes memory of the program usable for the device. NULL if the driver cannot do that.
   PFN_vkGetMemoryHostPointerPropertiesEXT GetMemoryHostPointerPropertiesEXT;

@@ -112,6 +112,22 @@ static void bundles(id<Metal> d, id<Metal> queue) {
     float out[16] = {0}; [x[3] getBytes:out bytesPerRow:32 fromRegion:(Box){0, 0, 0, {2, 2, 1}} mipmapLevel:0]; if (out[0] != want[n][0] || out[15] != want[n][1]) printf("%g %g, not %g %g\n", out[0], out[15], want[n][0], want[n][1]); check(out[0] == want[n][0] && out[15] == want[n][1], "value from a bundle");
   }
 }
+// A function that goes on from the colour that a target has.
+static NSString *const going = @R"(
+#include <metal_stdlib>
+using namespace metal;
+vertex float4 all(uint i [[vertex_id]]) { return float4(i & 1 ? 1 : -1, i & 2 ? 1 : -1, 0, 1); }
+struct Two { half4 a [[color(0)]]; float b [[color(1)]]; };
+fragment Two onward(half4 before [[color(0)]], float other [[color(1)]]) { Two o; o.a = before + half4(.25h, 0, 0, 0); o.b = other * 2 + float(before.r); return o; }
+)";
+static void targets(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> l = [d newLibraryWithSource:going options:nil error:&e]; check(l != nil, "text that reads a target"); if (!l) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new]; p.vertexFunction = [l newFunctionWithName:@"all"]; p.fragmentFunction = [l newFunctionWithName:@"onward"]; NSUInteger kinds[] = {125, 55}; id<Metal> t[2]; MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor];
+  for (int i = 0; i < 2; i++) { ((MTLRenderPipelineColorAttachmentDescriptor *)p.colorAttachments[i]).pixelFormat = kinds[i]; MTLTextureDescriptor *x = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:kinds[i] width:32 height:32 mipmapped:NO]; x.usage = 5; t[i] = [d newTextureWithDescriptor:x]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[i]; a.texture = t[i]; a.loadAction = 2; a.storeAction = 1; a.clearColor = (Clear){.25, .5, .75, 1}; }
+  id s = [d newRenderPipelineStateWithDescriptor:p error:&e]; check(s != nil, "pipeline that reads a target"); if (!s) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c renderCommandEncoderWithDescriptor:r]; [x setRenderPipelineState:s]; for (int i = 0; i < 3; i++) [x drawPrimitives:4 vertexStart:0 vertexCount:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  static float a[32 * 32 * 4], b[32 * 32]; [t[0] getBytes:a bytesPerRow:512 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; [t[1] getBytes:b bytesPerRow:128 fromRegion:(Box){0, 0, 0, {32, 32, 1}} mipmapLevel:0]; bool right = true; for (int i = 0; i < 1024; i++) right &= a[i * 4] == 1 && a[i * 4 + 1] == .5 && a[i * 4 + 2] == .75 && b[i] == 4.75; check(right, "colours go on"); if (!right) printf("%g %g %g, %g\n", a[0], a[1], a[2], b[0]);
+}
 int main(int argc, char **argv) {
   @autoreleasepool {
     id<Metal, NSObject> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 2; } printf("%s\n", [[d name] UTF8String]); check([d supportsFamily:1001], "family"); NSError *e = nil;
@@ -168,7 +184,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

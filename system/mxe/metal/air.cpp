@@ -34,7 +34,7 @@ using sv::Words;
 namespace {
 enum Stage { Vertex = 0, Fragment = 4, Kernel = 5 };
 enum Space { Private = 0, Device = 1, Constants = 2, Group = 3 };
-enum Capabilities { Shader = 1, Float16 = 9, Float64 = 10, Int64 = 11, Int16 = 22, Int8 = 39, ImageQuery = 50, ReadAny = 55, WriteAny = 56, Demote = 5379, Addresses = 5347, Sampled1D = 43, Image1D = 44, SampledBuffer = 46, DrawParameters = 4427, MultiViewport = 57, LayerIndex = 69, ViewportIndex = 70, Geometry = 2, SampleRate = 35, ClipDistance = 32 };
+enum Capabilities { InputAttachment = 40, Shader = 1, Float16 = 9, Float64 = 10, Int64 = 11, Int16 = 22, Int8 = 39, ImageQuery = 50, ReadAny = 55, WriteAny = 56, Demote = 5379, Addresses = 5347, Sampled1D = 43, Image1D = 44, SampledBuffer = 46, DrawParameters = 4427, MultiViewport = 57, LayerIndex = 69, ViewportIndex = 70, Geometry = 2, SampleRate = 35, ClipDistance = 32 };
 
 /// The parts of a description in the metadata: a list of names, each perhaps with values.
 struct Note {
@@ -298,6 +298,13 @@ private:
         if (!vertex) { if (is("air.flat") || !p->getScalarType()->isFloatingPointTy()) s.decorate(x, sv::Flat); else if (is("air.no_perspective")) s.decorate(x, sv::NoPerspective); if (is("air.centroid")) s.decorate(x, sv::Centroid); if (is("air.sample")) { s.capability(SampleRate); s.decorate(x, sv::Sample); } }
         else { auto *w = dyn_cast<FixedVectorType>(t); layout += ("attribute " + Twine(at) + " " + Twine(kind(n.text("air.arg_type_name"))) + " " + Twine(w ? w->getNumElements() : 1) + "\n").str(); }
         v = shrink(s.value(sv::Load, type(p), {x}), t);
+      }
+      else if (is("air.render_target")) {
+        // The colour that the picture has at this place so far.
+        unsigned at = unsigned(n.after("air.render_target")); char k = kind(n.text("air.arg_type_name")); Type *p = plain(t); auto *w = dyn_cast<FixedVectorType>(p); Id part = type(p->getScalarType()); if (at > 7) { fail("a target with the number " + Twine(at)); return; }
+        s.capability(InputAttachment); Id image = s.type(sv::TypeImage, {part, 6, 0, 0, 0, 2, 0}), x = s.variable(pointer(sv::UniformConstant, image), sv::UniformConstant); s.decorate(x, sv::DescriptorSet, {1}); s.decorate(x, sv::Binding, {at + MXE_TARGETS}); s.decorate(x, sv::InputAttachmentIndex, {at}); interface.push_back(x);
+        Id all = s.value(sv::ImageRead, vector(part, 4), {s.value(sv::Load, image, {x}), s.constant(sv::ConstantNull, vector(u32, 2))}); if (!w) all = s.value(sv::CompositeExtract, part, {all, 0}); else if (w->getNumElements() < 4) { Words pick{all, all}; for (unsigned i = 0; i < w->getNumElements(); i++) pick.push_back(i); all = s.value(sv::VectorShuffle, type(p), pick); }
+        v = shrink(all, t); layout += ("fetch " + Twine(at) + " " + Twine(k) + "\n").str();
       }
       else if (is("air.position")) v = input(15, vector(real(32), 4));
       else if (is("air.point_coord")) v = input(16, vector(real(32), 2));

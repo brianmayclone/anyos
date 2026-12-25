@@ -117,6 +117,15 @@ encoder and decoder for macOS programs, see
 [`build.sh`](../system/mxe/codec/build.sh), and decoders for films, see
 [`build_mxe_video.py`](../scripts/build_mxe_video.py).
 
+## OpenH264
+
+`openh264/openh264-2.6.0-encoder.tar.xz` holds the folders `codec/api`,
+`codec/common`, `codec/encoder` and `codec/processing` of
+[OpenH264 2.6.0](https://github.com/cisco/openh264/releases/tag/v2.6.0),
+unchanged. Decoder, tests and their films are left out. macOS programs encode
+H.264 with it, see [`build_mxe_video.py`](../scripts/build_mxe_video.py). The
+[license text](openh264/LICENSE) accompanies the program that contains it.
+
 ## LLVM runtimes
 
 `llvm-runtimes` holds unmodified parts of the official
