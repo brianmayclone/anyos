@@ -119,6 +119,25 @@ u32 WIN(GetOutlineTextMetricsA, 12) GetOutlineTextMetricsA(u32 dc, u32 bytes, vo
 u32 WIN(GetOutlineTextMetricsW, 12) GetOutlineTextMetricsW(u32 dc, u32 bytes, void *out) {
     return GetOutlineTextMetricsA(dc, bytes, out);
 }
+// Every logical font maps to the one family of the font service.
+int WIN(GetTextFaceW, 12) GetTextFaceW(u32 dc, int count, u16 *out) {
+    static const u16 family[] = L"Inter";
+    const int all = sizeof family / sizeof *family;
+    if (!context(dc) || (out && count <= 0)) {
+        SetLastError(87);
+        return 0;
+    }
+    if (!out) return all;
+    const int n = count < all ? count : all;
+    for (int i = 0; i < n; ++i) out[i] = i == n - 1 ? 0 : family[i];
+    return n;
+}
+int WIN(GetTextFaceA, 12) GetTextFaceA(u32 dc, int count, char *out) {
+    u16 wide[32];
+    const int n = GetTextFaceW(dc, out && count < 32 ? count : 32, out ? wide : NULL);
+    for (int i = 0; out && i < n; ++i) out[i] = (char)wide[i];
+    return n ? n - 1 : 0;
+}
 int WIN(GetTextExtentPointW, 16) GetTextExtentPointW(u32 dc, const u16 *s, int n, int *out) {
     return GetTextExtentPoint32W(dc, s, n, out);
 }

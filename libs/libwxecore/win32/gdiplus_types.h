@@ -2,7 +2,7 @@
 // Objects of the GDI+ flat API, shared by its source files.
 #ifndef WXE_GDIPLUS_TYPES_H
 #define WXE_GDIPLUS_TYPES_H
-enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, VERSION = 17, UNINITIALIZED };
+enum { OK, FAILURE, INVALID, NO_MEMORY, BUSY, UNSUPPORTED = 6, NO_FAMILY = 14, NO_STYLE, NOT_TRUETYPE, VERSION, UNINITIALIZED };
 enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 typedef struct {
     int width, height, pitch;
@@ -24,6 +24,10 @@ typedef struct {
     int private_target;
     uintptr_t window, window_dc; // from GdipCreateFromHWND, released at the end
 } Graphics;
+typedef struct {
+    u32 argb;
+} Brush;
+int gdip_active(void); // whether GdiplusStartup holds
 int __stdcall GdipCreateFromHDC(uintptr_t dc, Graphics **out);
 // Called for every graphics object that goes away.
 void gdip_release_window(const Graphics *g);

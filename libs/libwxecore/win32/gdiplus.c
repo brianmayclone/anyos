@@ -99,9 +99,8 @@ void WIN(GdipFree, 4) GdipFree(void *p) {
         free(p);
 }
 
-typedef struct {
-    u32 argb;
-} Brush;
+int gdip_active(void) { return active(); }
+
 int WIN(GdipCreateSolidFill, 8) GdipCreateSolidFill(u32 color, Brush **out) {
     if (!active())
         return UNINITIALIZED;
