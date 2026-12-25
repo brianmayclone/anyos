@@ -23,17 +23,48 @@ fn user(drive: &str) -> String {
     format!("{drive}/Windows/WXERegistry/80000001-{uid:08X}/KEnvironment")
 }
 
+/// What Windows keeps for the machine: name, whether references in the value
+/// are expanded, and the value.
+const MACHINE: [(&str, bool, &str); 8] = [
+    ("Path", true, PATH),
+    ("windir", true, "%SystemRoot%"),
+    ("ComSpec", true, r"%SystemRoot%\system32\cmd.exe"),
+    ("OS", false, "Windows_NT"),
+    ("PATHEXT", false, ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"),
+    ("PROCESSOR_ARCHITECTURE", false, "AMD64"),
+    ("TEMP", true, r"%SystemRoot%\TEMP"),
+    ("TMP", true, r"%SystemRoot%\TEMP"),
+];
+const USER: [(&str, bool, &str); 2] = [
+    ("TEMP", true, r"%USERPROFILE%\AppData\Local\Temp"),
+    ("TMP", true, r"%USERPROFILE%\AppData\Local\Temp"),
+];
+
+/// The kernel gives every process its own version of these, for example the
+/// processor of a 32-bit program. Only a changed value replaces that.
+fn given_by_kernel(name: &str, value: &str) -> bool {
+    MACHINE[1..].iter().chain(&USER).any(|(n, _, v)| n.eq_ignore_ascii_case(name) && *v == value)
+}
+
+fn seed_key(drive: &str, key: &str, values: &[(&str, bool, &str)]) -> bool {
+    let missing = |name: &str| !path_exists(&format!("{key}/V{name}"));
+    if !values.iter().any(|v| missing(v.0)) {
+        return true;
+    }
+    create(drive, key) && values.iter().filter(|v| missing(v.0)).all(|(name, expandable, value)| {
+        let mut record = (1 + *expandable as u32).to_le_bytes().to_vec();
+        record.extend(value.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        fs::write_bytes(&format!("{key}/V{name}"), &record).is_ok()
+    })
+}
+
 pub(crate) fn present(drive: &str) -> bool {
-    path_exists(&format!("{}/VPath", machine(drive)))
+    let key = machine(drive);
+    MACHINE.iter().all(|v| path_exists(&format!("{key}/V{}", v.0)))
 }
 
 pub(crate) fn seed(drive: &str) -> bool {
-    let key = machine(drive);
-    present(drive) || create(drive, &key) && {
-        let mut record = 2u32.to_le_bytes().to_vec();
-        record.extend(PATH.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
-        fs::write_bytes(&format!("{key}/VPath"), &record).is_ok()
-    }
+    seed_key(drive, &machine(drive), &MACHINE)
 }
 
 /// A registry file name without its mark, see component() in registry.c.
@@ -112,7 +143,7 @@ fn read(key: &str) -> Vec<(String, bool, String)> {
         .filter_map(|e| {
             let name = name(&e.name)?;
             let (expandable, value) = text(&fs::read_to_vec(&format!("{key}/{}", e.name)).ok()?)?;
-            Some((name, expandable, value))
+            (!given_by_kernel(&name, &value)).then_some((name, expandable, value))
         })
         .collect()
 }
@@ -120,6 +151,7 @@ fn read(key: &str) -> Vec<(String, bool, String)> {
 /// Hand the variables over, see `default_environment_entries` in the kernel.
 /// What the command line sets has priority.
 pub(crate) fn publish(drive: &str) {
+    seed_key(drive, &user(drive), &USER);
     let mut all = Vec::new();
     merge(&mut all, read(&machine(drive)));
     merge(&mut all, read(&user(drive)));
@@ -151,6 +183,8 @@ mod tests {
         assert_eq!(text(&record), Some((true, "%x%".into())));
         assert_eq!(text(&[4, 0, 0, 0, 1, 0, 0, 0]), None);
 
+        assert!(given_by_kernel("temp", r"%SystemRoot%\TEMP") && !given_by_kernel("TEMP", r"D:\t"));
+        assert!(!given_by_kernel("Path", PATH));
         let row = |n: &str, e, v: &str| (String::from(n), e, String::from(v));
         let mut all = Vec::new();
         merge(&mut all, vec![row("Path", true, r"%SystemRoot%;%ROOT%\bin;%none%;"), row("Root", false, r"D:\r")]);
