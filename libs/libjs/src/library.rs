@@ -211,6 +211,13 @@ mod tests {
     use super::*;
     use crate::{JsEngine, JsValue};
 
+    /// A library is not handed over while another thread looks for one, so
+    /// tests that expect it must not run side by side.
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(|failed| failed.into_inner())
+    }
+
     /// A page that runs the scripts and answers with the value of the last.
     fn page(origin: &str, scripts: &[&str]) -> (String, Vec<usize>) {
         let shelf = Shelf::default();
@@ -232,6 +239,7 @@ mod tests {
 
     #[test]
     fn code_moves_on_to_the_next_page_of_the_origin() {
+        let _alone = alone();
         let first = long("var n = (globalThis.n || 0) + 1; function f(a) { var o = { n: a }; return o.n + n }
             var s = 0; for (var i = 0; i < 2000; i++) s += f(i); s + ':' + n");
         let second = long("globalThis.m = n + 1; m");
@@ -252,6 +260,7 @@ mod tests {
 
     #[test]
     fn a_script_that_runs_twice_has_its_own_functions_and_templates() {
+        let _alone = alone();
         let script = long("var seen = globalThis.seen || []; seen.push((t => t)`a${1}\\n`, (t => t)`a${1}\\n`);
             [seen.length, new Set(seen).size, seen.every(t => t.raw[1] === '\\\\n' && Object.isFrozen(t)), seen[0] instanceof Array].join()");
         assert_eq!(page("https://twice.test", &[&script, &script]).0, "4,4,true,true");
@@ -263,6 +272,7 @@ mod tests {
 
     #[test]
     fn errors_stay_errors_and_too_many_scripts_are_dropped() {
+        let _alone = alone();
         let wrong = long("var = 1");
         for _ in 0..2 {
             let shelf = Shelf::default();
@@ -285,6 +295,7 @@ mod tests {
 
     #[test]
     fn pages_on_several_threads_take_turns() {
+        let _alone = alone();
         let script = long("function f(a) { return { a, b: [a] }.b[0] + 1 } var s = 0; for (var i = 0; i < 900; i++) s = f(s); s");
         let threads: Vec<_> = (0..6).map(|_| {
             let script = script.clone();
