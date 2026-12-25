@@ -1,0 +1,81 @@
+//! Vulkan for programs of every kind, see docs/graphics-api.md.
+//!
+//! A program's Vulkan library writes its commands into shared memory. The
+//! kernel hands out that memory, keeps programs apart and passes on control
+//! packets. It never sees a shader and never tells a program which card works.
+//! Each personality keeps its own way in and decides who may use it; what
+//! happens after that is the same for all and lives here.
+//!
+//! Zero means unavailable or rejected. Instances and mappings belong to one
+//! address space and are not inherited. Closing an instance retires its rings.
+//! The memory goes back once the last thread of the program has ended.
+use super::handlers::{self, helpers};
+use crate::drivers::gpu;
+use crate::task::{capabilities::CAP_DISPLAY, scheduler};
+
+const OPEN: u64 = 0;
+const CLOSE: u64 = 1;
+/// Memory for commands and answers.
+const MAP: u64 = 2;
+const CONTROL: u64 = 3;
+/// Memory that a Vulkan object of the caller's own instance describes.
+const MEMORY: u64 = 4;
+/// What the renderer can do, 256 bytes.
+const CAPS: u64 = 7;
+
+const MAP_LIMIT: u64 = 4 << 20;
+const MEMORY_LIMIT: u64 = 256 << 20;
+/// The longest control packet: a new ring.
+const PACKET: usize = 140;
+
+/// Only programs that may show windows reach the graphics card.
+fn permitted() -> bool {
+    scheduler::current_thread_capabilities() & CAP_DISPLAY != 0
+        && scheduler::current_thread_page_directory().is_some_and(|pd| {
+            pd.as_u64() != 0
+                && pd.as_u64() == crate::memory::virtual_mem::current_cr3() & !0xfff
+        })
+}
+
+pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
+    if reserved != 0 || !permitted() {
+        return 0;
+    }
+    let Ok(instance) = u32::try_from(instance) else {
+        return 0;
+    };
+    match (op, instance) {
+        (CAPS, 0) if b == 256 && c == 0 => handlers::sys_gpu_3d_query(6, a, b) as u64,
+        (OPEN, 0) | (CLOSE, 1..) if [a, b, c] == [0; 3] => {
+            gpu::with_renderer(|g| g.venus_instance(instance)).unwrap_or(0) as u64
+        }
+        (MAP, 1..) if c == 0 && a <= MAP_LIMIT => map(instance, a as u32, 0, b),
+        (MEMORY, 1..) if c != 0 && a <= MEMORY_LIMIT => map(instance, a as u32, c, b),
+        (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
+        _ => 0,
+    }
+}
+
+/// Returns the address and writes the number of the resource to `id_at`.
+fn map(instance: u32, bytes: u32, memory: u64, id_at: u64) -> u64 {
+    if bytes == 0 || !helpers::is_user_range_writable(id_at, 4) {
+        return 0;
+    }
+    match gpu::with_renderer(|g| g.venus_map(instance, bytes, memory, None)).flatten() {
+        Some((addr, id)) if helpers::copy_to_user_bytes(id_at, &id.to_le_bytes(), 4) => addr,
+        _ => 0,
+    }
+}
+
+fn control(instance: u32, at: u64, bytes: usize) -> u64 {
+    // Snapshot before taking the GPU lock. The transport checks opcode,
+    // layout, ring, resource and context ownership.
+    let Some(data) = helpers::copy_user_bytes(at, bytes, PACKET) else {
+        return 0;
+    };
+    let mut words = [0u32; PACKET / 4];
+    for (word, data) in words.iter_mut().zip(data.chunks_exact(4)) {
+        *word = u32::from_le_bytes(data.try_into().unwrap());
+    }
+    (gpu::with_renderer(|g| g.venus_control(instance, &words[..bytes / 4])) == Some(true)) as u64
+}

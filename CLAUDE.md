@@ -133,6 +133,7 @@ Affected files:
 - `docs/libsvg-api.md` -- SVG rasterizer API
 - `docs/libjs-api.md` -- JavaScript engine API
 - `docs/libwebview-api.md` -- HTML/CSS/JS rendering engine API
+- `docs/graphics-api.md` -- One interface for 3D, 2D and compute, kernel calls and renderers
 - `docs/libgl-api.md` -- OpenGL ES 2.0 3D engine API
 - `docs/libm-api.md` -- Hardware-accelerated math API
 - `docs/corevm-api.md` -- CoreVM x86 virtual machine API

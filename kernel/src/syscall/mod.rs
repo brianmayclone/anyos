@@ -12,6 +12,8 @@ mod defs;
 pub mod handlers;
 pub(crate) mod linux;
 pub mod table;
+#[cfg(target_arch = "x86_64")]
+mod vulkan;
 pub(crate) mod windows;
 pub use defs::*;
 

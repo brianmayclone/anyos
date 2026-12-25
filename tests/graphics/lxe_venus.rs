@@ -1,8 +1,16 @@
-//! Exercise the real LXE syscall dispatcher with a recording renderer.
+//! Exercise the real Vulkan calls of Linux programs with a recording renderer.
 //! rustc --edition 2021 --test tests/graphics/lxe_venus.rs -o /tmp/lxe-venus
 use std::cell::Cell;
 #[path = "../../kernel/src/syscall/linux/venus.rs"]
-mod venus;
+mod entry;
+#[path = "../../kernel/src/syscall/vulkan.rs"]
+mod calls;
+// Both are visible to their parent only, like in the kernel.
+mod syscall {
+    pub mod vulkan {
+        pub fn call(args: [u64; 6]) -> u64 { crate::calls::call(args) }
+    }
+}
 
 thread_local! {
     static GRANT: Cell<bool> = const { Cell::new(true) };
@@ -17,6 +25,7 @@ mod task {
             LinuxX86_64,
             LinuxI386,
             AndroidX86_64,
+            MacX86_64,
         }
     }
     pub mod capabilities {
@@ -111,7 +120,7 @@ mod handlers {
         }
     }
 }
-use venus::dispatch;
+use entry::dispatch;
 
 #[test]
 fn allowed_api() {
@@ -134,6 +143,7 @@ fn deny_before_renderer_access() {
     for abi in [
         task::abi::AbiPersonality::LinuxI386,
         task::abi::AbiPersonality::AndroidX86_64,
+        task::abi::AbiPersonality::MacX86_64,
     ] {
         ABI.set(abi);
         assert_eq!(dispatch([0; 6]), 0);
