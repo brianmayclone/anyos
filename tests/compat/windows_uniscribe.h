@@ -22,8 +22,10 @@ static int test_uniscribe(uintptr_t dc) {
     int count, n;
     const void **list;
     unsigned char attr[4];
+    const unsigned merged = 0x01000009; // fMergeNeutralItems, as Word asks for a centered line
     if (scripts(&list,&n) || !list || n < 3 ||
         itemize(L"A B\u03a9",4,2,NULL,NULL,items,tags,&count) != 0x8007000e ||
+        itemize(L"A B\u03a9",4,3,&merged,NULL,items,tags,&count) || count != 2 ||
         itemize(L"A B\u03a9",4,3,NULL,NULL,items,tags,&count) || count != 2 ||
         items[0].pos || items[1].pos != 3 || items[2].pos != 4 ||
         tags[0] != 0x6e74616c || tags[1] != 0x6b657267 ||

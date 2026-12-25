@@ -133,7 +133,9 @@ USP_EXPORT ScriptItemizeOpenType(const uint16_t *text, int n, int capacity,
                                  const unsigned *control, const uint16_t *state,
                                  UspItem *items, unsigned *tags, int *count) {
     if (!text || !items || n < 1 || capacity < 2) return BAD_ARG;
-    if ((state && (*state & 1)) || (control && (*control & 0x7fff0000))) return dw_unsupported();
+    // The controls choose digits, links, bidi rules and merged neutrals. None
+    // of them changes left-to-right runs of these scripts.
+    if ((state && (*state & 1)) || (control && (*control & 0xfc000000))) return dw_unsupported();
     int used = 0;
     unsigned current = 0;
     for (int i = 0; i < n; ++i) {
