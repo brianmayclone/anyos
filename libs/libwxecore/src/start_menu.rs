@@ -1,9 +1,12 @@
-//! Shows the start menu of Windows programs in the applications of anyOS.
+//! Shows the start menu and the desktop of Windows programs in anyOS.
 //!
 //! Setup programs leave shortcuts below `Start Menu\Programs`. Each one that
 //! starts a program becomes a small bundle in `/Applications`, with the icon
 //! of the shortcut. The bundle only names the shortcut, which is read again
 //! for every start.
+//!
+//! Shortcuts on the Windows desktop become the same bundles on the desktop of
+//! the signed-in user. Each user has an own list of them.
 use crate::{config::WxeConfig, shell_link};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, process};
@@ -15,6 +18,7 @@ const MENUS: [&str; 2] = [
     "ProgramData/Microsoft/Windows/Start Menu/Programs",
     "Users/Default/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
 ];
+const DESKTOPS: [&str; 2] = ["Users/Public/Desktop", "Users/Default/Desktop"];
 const MAX_LINK: u32 = 64 * 1024;
 const MAX_DEPTH: usize = 4;
 
@@ -116,8 +120,8 @@ fn remove(bundle: &str) -> bool {
     fs::unlink(bundle) == 0
 }
 
-fn publish(config: &WxeConfig, item: &Item, link: &shell_link::Link, program: &str) -> bool {
-    let mut dir = String::from(APPLICATIONS);
+fn publish(root: &str, config: &WxeConfig, item: &Item, link: &shell_link::Link, program: &str) -> bool {
+    let mut dir = String::from(root);
     for part in item.folder.split('/').filter(|part| !part.is_empty()) {
         dir = format!("{dir}/{part}");
         if !taken(&dir) && fs::mkdir(&dir) != 0 {
@@ -132,7 +136,7 @@ fn publish(config: &WxeConfig, item: &Item, link: &shell_link::Link, program: &s
         return false;
     };
     // Prepared out of sight, the application appears when it is complete.
-    let stage = format!("{APPLICATIONS}/.wxe-{}", process::getpid());
+    let stage = format!("{root}/.wxe-{}", process::getpid());
     if path.len() > 220 || taken(&stage) || fs::mkdir(&stage) != 0 {
         return false;
     }
@@ -178,15 +182,33 @@ fn published(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
     }
 }
 
-/// Brings the applications in line with the start menu. Programs a user took
-/// out of `/Applications` stay away until `restore` asks for them.
+/// The desktop folder of the signed-in user, if there is one.
+fn user_desktop() -> Option<String> {
+    let mut buf = [0; 256];
+    let len = process::gethomedir(process::getuid(), &mut buf);
+    let home = core::str::from_utf8(buf.get(..len as usize)?).ok()?;
+    let dir = format!("{}/Desktop", home.trim_end_matches('/'));
+    (home.starts_with('/') && fs::read_dir(&dir).is_ok()).then_some(dir)
+}
+
+/// Brings the applications in line with the start menu, and the desktop of the
+/// user with the one of Windows. Programs a user took out of `/Applications`
+/// or off the desktop stay away until `restore` asks for them.
 pub fn sync(config: &WxeConfig, restore: bool) -> bool {
+    let menu = mirror(config, &MENUS, 0, APPLICATIONS, &format!("{}/start-menu", config.db), restore);
+    let Some(desktop) = user_desktop() else { return menu };
+    let registry = format!("{}/desktop-{}", config.db, process::getuid());
+    // Only what lies on the desktop itself, not in its folders.
+    mirror(config, &DESKTOPS, MAX_DEPTH, &desktop, &registry, restore) && menu
+}
+
+/// Keeps the bundles below `root` in line with the shortcuts in `sources`.
+fn mirror(config: &WxeConfig, sources: &[&str], depth: usize, root: &str, registry: &str, restore: bool) -> bool {
     let mut items = Vec::new();
-    for menu in MENUS {
-        collect(&config.drive_c, menu, "", 0, &mut items);
+    for source in sources {
+        collect(&config.drive_c, source, "", depth, &mut items);
     }
-    let registry = format!("{}/start-menu", config.db);
-    let known = fs::read_to_string(&registry).unwrap_or_default();
+    let known = fs::read_to_string(registry).unwrap_or_default();
     let mut names: Vec<String> = known.lines().map(String::from).collect();
     let unchanged = names.iter().all(|link| items.iter().any(|item| item.link == *link))
         && items.iter().all(|item| names.contains(&item.link));
@@ -194,12 +216,14 @@ pub fn sync(config: &WxeConfig, restore: bool) -> bool {
         return true;
     }
     let mut present = Vec::new();
-    published(APPLICATIONS, 0, &mut present);
+    published(root, 0, &mut present);
+    // The user may have put a bundle of the other kind here.
+    present.retain(|(link, _)| sources.iter().any(|source| link.starts_with(source)));
     let mut ok = true;
     for (link, bundle) in present.iter().filter(|(link, _)| !items.iter().any(|item| item.link == *link)) {
         if remove(bundle) {
             // The folder of a removed program goes with its last entry.
-            if let Some((folder, _)) = bundle.rsplit_once('/').filter(|(folder, _)| *folder != APPLICATIONS) {
+            if let Some((folder, _)) = bundle.rsplit_once('/').filter(|(folder, _)| root == APPLICATIONS && *folder != root) {
                 if fs::read_dir(folder).is_ok_and(|mut left| left.next().is_none()) {
                     let _ = fs::unlink(folder);
                 }
@@ -218,7 +242,7 @@ pub fn sync(config: &WxeConfig, restore: bool) -> bool {
             let found = read(&format!("{}/{}", config.drive_c, item.link))
                 .and_then(|link| program(config, &link).map(|program| (link, program)));
             if let Some((link, program)) = found {
-                if !publish(config, item, &link, &program) {
+                if !publish(root, config, item, &link, &program) {
                     anyos_std::println!("wxe: cannot create an application for {}", item.name);
                     ok = false;
                     continue;
@@ -230,5 +254,5 @@ pub fn sync(config: &WxeConfig, restore: bool) -> bool {
         }
     }
     let current = names.join("\n");
-    (current == known || fs::write_bytes(&registry, current.as_bytes()).is_ok()) && ok
+    (current == known || fs::write_bytes(registry, current.as_bytes()).is_ok()) && ok
 }
