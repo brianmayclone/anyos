@@ -2337,56 +2337,22 @@ pub fn array_is_array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 }
 
+/// The values of an iterable source, or `None` if it can only be array-like.
 fn collect_iterable_for_array_from(vm: &mut Vm, source: &JsValue) -> Option<Vec<JsValue>> {
-    let iter_fn = vm.get_property_invoking_getter(source, native_symbol::WELL_KNOWN_ITERATOR);
-    if matches!(iter_fn, JsValue::Empty) {
+    let method = vm.get_property_invoking_getter(source, native_symbol::WELL_KNOWN_ITERATOR);
+    if let Some(error) = vm.last_exception.take() {
+        vm.pending_exception = Some(error);
+    }
+    if vm.pending_exception.is_some() || matches!(method, JsValue::Empty) {
         return Some(Vec::new());
     }
-    if vm.pending_exception.is_some() {
-        return Some(Vec::new());
-    }
-    if let Some(exc) = vm.last_exception.take() {
-        vm.pending_exception = Some(exc);
-        return Some(Vec::new());
-    }
-    if !iter_fn.is_function() {
+    if matches!(method, JsValue::Undefined | JsValue::Null) {
         return None;
     }
-
-    let iter = vm.call_value(&iter_fn, &[], source.clone());
-    if matches!(iter, JsValue::Empty) {
-        return Some(Vec::new());
-    }
-    if vm.pending_exception.is_some() {
-        return Some(Vec::new());
-    }
-    if let Some(exc) = vm.last_exception.take() {
-        vm.pending_exception = Some(exc);
-        return Some(Vec::new());
-    }
-
-    let mut items = Vec::new();
-    for _ in 0..100_000 {
-        let (value, has_more) = vm.iter_next_for(&iter);
-        if matches!(value, JsValue::Empty) {
-            return Some(Vec::new());
-        }
-        if vm.pending_exception.is_some() {
-            return Some(Vec::new());
-        }
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-            return Some(Vec::new());
-        }
-        if !has_more {
-            return Some(items);
-        }
-        items.push(value);
-    }
-
-    vm.pending_exception =
-        Some(vm.make_range_error("Array.from iterable produced too many values"));
-    Some(Vec::new())
+    Some(vm.values_of(source).unwrap_or_else(|error| {
+        vm.pending_exception = Some(error);
+        Vec::new()
+    }))
 }
 
 pub fn array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -2448,6 +2414,10 @@ pub(super) fn list_from(vm: &mut Vm, args: &[JsValue]) -> Option<Vec<JsValue>> {
                     }
                 }
             }
+        }
+        JsValue::Undefined | JsValue::Null => {
+            vm.throw_native(vm.make_type_error(&alloc::format!("{} is not iterable", source.to_js_string())));
+            return None;
         }
         _ => Vec::new(),
     };

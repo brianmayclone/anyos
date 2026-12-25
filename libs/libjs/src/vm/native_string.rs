@@ -1138,6 +1138,15 @@ pub(crate) fn symbol_display_name(s: &str) -> String {
     String::from("Symbol()")
 }
 
+/// The name of a property as messages show it: symbols by their description.
+pub(crate) fn shown_key(key: &str) -> alloc::borrow::Cow<'_, str> {
+    if key.starts_with("__symbol__") || key.starts_with("__symbol_global__") {
+        symbol_display_name(key).into()
+    } else {
+        key.into()
+    }
+}
+
 // ═══════════════════════════════════════════════════════════
 // String static methods
 // ═══════════════════════════════════════════════════════════

@@ -669,41 +669,10 @@ fn attach_then(vm: &mut Vm, promise_like: &JsValue, on_fulfilled: JsValue, on_re
     }
 }
 
-fn collect_iterable_values(vm: &mut Vm, iterable: &JsValue) -> Result<Vec<JsValue>, JsValue> {
-    if let JsValue::Array(arr) = iterable {
-        return Ok(arr.borrow().to_dense_vec());
-    }
-
-    let iter = vm.create_iterator(iterable);
-    if let Some(exc) = vm.pending_exception.take() {
-        return Err(exc);
-    }
-    if let Some(exc) = vm.last_exception.take() {
-        return Err(exc);
-    }
-
-    let mut values = Vec::new();
-    for _ in 0..100_000 {
-        let (value, has_more) = vm.iter_next_for(&iter);
-        if let Some(exc) = vm.pending_exception.take() {
-            return Err(exc);
-        }
-        if let Some(exc) = vm.last_exception.take() {
-            return Err(exc);
-        }
-        if !has_more {
-            return Ok(values);
-        }
-        values.push(value);
-    }
-
-    Err(vm.make_range_error("Promise iterable produced too many values"))
-}
-
 fn combine(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     let ctor = static_constructor(vm);
     let iterable = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let inputs = match collect_iterable_values(vm, &iterable) {
+    let inputs = match vm.values_of(&iterable) {
         Ok(inputs) => inputs,
         Err(exc) => return make_rejected_promise(vm, exc),
     };

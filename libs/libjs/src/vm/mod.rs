@@ -141,6 +141,7 @@ pub mod native_timer;
 pub mod native_typed_array;
 pub mod native_weakref;
 mod shape;
+mod spread;
 pub mod uca;
 mod uca_latin_table;
 
@@ -751,21 +752,6 @@ impl Vm {
 
     fn is_private_name(name: &str) -> bool {
         name.starts_with('#') && name.len() > 1
-    }
-
-    fn is_nullish_safe_probe_key(name: &str) -> bool {
-        name.starts_with("__symbol__")
-            || matches!(
-                name,
-                "valueOf"
-                    | "toString"
-                    | "addEventListener"
-                    | "removeEventListener"
-                    | "attachEvent"
-                    | "detachEvent"
-                    | "addListener"
-                    | "removeListener"
-            )
     }
 
     fn close_iterator_on_abrupt(&mut self, iter: &JsValue, original_exc: JsValue) -> JsValue {
@@ -2829,7 +2815,7 @@ impl Vm {
                     let stored = self.set_for_receiver(&base, &key, &value, &this);
                     let error = self.pending_exception.take().or_else(|| self.last_exception.take()).or_else(|| {
                         (stored == Some(false) && self.frames[frame_idx].chunk.strict)
-                            .then(|| self.make_type_error(&alloc::format!("Cannot assign to read only property '{key}'")))
+                            .then(|| self.make_type_error(&alloc::format!("Cannot assign to read only property '{}'", native_string::shown_key(&key))))
                     });
                     self.stack.push(value);
                     if let Some(error) = error {
@@ -2853,10 +2839,6 @@ impl Vm {
                     }
                     if matches!(obj, JsValue::Null | JsValue::Undefined) {
                         let key_str = Self::property_key_error_hint(&key);
-                        if Self::is_nullish_safe_probe_key(&key_str) {
-                            JsValue::Undefined.push_to(&mut self.stack);
-                            continue;
-                        }
                         let msg = alloc::format!(
                             "Cannot read properties of {} (reading '{}')",
                             if matches!(obj, JsValue::Null) {
@@ -2864,7 +2846,7 @@ impl Vm {
                             } else {
                                 "undefined"
                             },
-                            key_str
+                            native_string::shown_key(&key_str)
                         );
                         let exc = self.make_type_error(&msg);
                         if !self.handle_exception(exc) {
@@ -2979,7 +2961,7 @@ impl Vm {
                                 } else {
                                     "undefined"
                                 },
-                                key_str
+                                native_string::shown_key(&key_str)
                             );
                             let exc = self.make_type_error(&msg);
                             val.push_to(&mut self.stack);
@@ -2999,7 +2981,7 @@ impl Vm {
                             if is_non_writable {
                                 let msg = alloc::format!(
                                     "Cannot assign to read only property '{}'",
-                                    key_str
+                                    native_string::shown_key(&key_str)
                                 );
                                 let exc = self.make_type_error(&msg);
                                 val.push_to(&mut self.stack);
@@ -3089,7 +3071,7 @@ impl Vm {
                     } else if self.assignment_target_rejects_set(&obj, &key_str) {
                         if self.frames[frame_idx].chunk.strict {
                             let msg =
-                                alloc::format!("Cannot assign to read only property '{}'", key_str);
+                                alloc::format!("Cannot assign to read only property '{}'", native_string::shown_key(&key_str));
                             let exc = self.make_type_error(&msg);
                             val.push_to(&mut self.stack);
                             if !self.handle_exception(exc) {
@@ -3141,10 +3123,6 @@ impl Vm {
 
                     let name = self.get_const_string(frame_idx, name_idx);
                     if matches!(obj, JsValue::Null | JsValue::Undefined) {
-                        if Self::is_nullish_safe_probe_key(&name) {
-                            JsValue::Undefined.push_to(&mut self.stack);
-                            continue;
-                        }
                         #[cfg(feature = "host")]
                         if (name == "prototype"
                             && std::env::var_os("LIBJS_DEBUG_PROTOTYPE").is_some())
@@ -3282,7 +3260,7 @@ impl Vm {
                             } else {
                                 "undefined"
                             },
-                            name
+                            native_string::shown_key(&name)
                         );
                         let exc = self.make_type_error(&msg);
                         if !self.handle_exception(exc) {
@@ -3429,7 +3407,7 @@ impl Vm {
                             } else {
                                 "undefined"
                             },
-                            name
+                            native_string::shown_key(&name)
                         );
                         let exc = self.make_type_error(&msg);
                         val.push_to(&mut self.stack);
@@ -3618,7 +3596,7 @@ impl Vm {
                             if self.frames[frame_idx].chunk.strict {
                                 let msg = alloc::format!(
                                     "Cannot assign to read only property '{}'",
-                                    name
+                                    native_string::shown_key(&name)
                                 );
                                 let exc = self.make_type_error(&msg);
                                 val.push_to(&mut self.stack);
@@ -3794,7 +3772,7 @@ impl Vm {
                     if !success && self.frames[frame_idx].chunk.strict {
                         let msg = alloc::format!(
                             "Cannot delete property '{}' of {}",
-                            key_str,
+                            native_string::shown_key(&key_str),
                             if matches!(obj, JsValue::Object(_)) {
                                 "#<Object>"
                             } else {
@@ -4077,128 +4055,19 @@ impl Vm {
                 // ── Spread / ArrayPush ──
                 Op::Spread => {
                     // Stack: [..., target_array, value_to_spread]
-                    // Pop both, extend target with elements of value, push target back.
                     let src = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let tgt = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    if let JsValue::Array(tgt_rc) = &tgt {
-                        match &src {
-                            JsValue::Array(src_rc) => {
-                                let src_a = src_rc.borrow();
-                                let mut tgt_a = tgt_rc.borrow_mut();
-                                tgt_a.extend_from(&src_a);
+                    if let JsValue::Array(target) = &tgt {
+                        let depth = self.frames.len();
+                        let spread = self.spread_into(target, &src);
+                        if self.frames.len() < depth {
+                            continue;
+                        }
+                        if let Err(error) = spread {
+                            if !self.handle_exception(error) {
+                                return JsValue::Undefined;
                             }
-                            JsValue::String(s) => {
-                                for ch in s.chars() {
-                                    let mut cs = String::new();
-                                    cs.push(ch);
-                                    tgt_rc.borrow_mut().push(JsValue::String(cs.into()));
-                                }
-                            }
-                            JsValue::Object(src_rc) => {
-                                if src_rc.borrow().internal_tag.as_deref() == Some("__arguments__")
-                                {
-                                    let len =
-                                        src.get_property("length").to_number().max(0.0) as usize;
-                                    let mut tgt_a = tgt_rc.borrow_mut();
-                                    for idx in 0..len {
-                                        let name = self.index_name(idx);
-                                        tgt_a.push(src.get_property(&name));
-                                    }
-                                    drop(tgt_a);
-                                    tgt.push_to(&mut self.stack);
-                                    continue;
-                                }
-                                // Use Symbol.iterator protocol
-                                let depth_before = self.frames.len();
-                                let sym_iter_key = native_symbol::WELL_KNOWN_ITERATOR;
-                                let iter_fn = self.get_property_invoking_getter(&src, sym_iter_key);
-                                if let Some(exc) = self.pending_exception.take().or_else(|| self.last_exception.take()) {
-                                    if !self.handle_exception(exc) {
-                                        return JsValue::Undefined;
-                                    }
-                                    continue;
-                                }
-                                let mut spread_exc_handled = false;
-                                if iter_fn.is_function() {
-                                    let iterator = self.call_value(&iter_fn, &[], src.clone());
-                                    if self.frames.len() < depth_before {
-                                        tgt.push_to(&mut self.stack);
-                                        continue;
-                                    }
-                                    // Propagate unhandled exceptions from call_value
-                                    if let Some(exc) = self.last_exception.take() {
-                                        self.pending_exception = Some(exc);
-                                    }
-                                    if let Some(exc) = self.pending_exception.take() {
-                                        if !self.handle_exception(exc) {
-                                            return JsValue::Undefined;
-                                        }
-                                        // handle_exception already set up the stack for the catch block
-                                        continue;
-                                    }
-                                    // ES spec 7.4.1: if iterator is not an object, throw TypeError
-                                    if !matches!(iterator, JsValue::Object(_) | JsValue::Array(_)) {
-                                        let err = self.make_type_error(
-                                            "Result of the Symbol.iterator method is not an object",
-                                        );
-                                        if !self.handle_exception(err) {
-                                            return JsValue::Undefined;
-                                        }
-                                        continue;
-                                    }
-                                    // Call next() repeatedly
-                                    loop {
-                                        let next_fn =
-                                            self.get_property_with_proto(&iterator, "next");
-                                        if !next_fn.is_function() {
-                                            break;
-                                        }
-                                        let next_result =
-                                            self.call_value(&next_fn, &[], iterator.clone());
-                                        if self.frames.len() < depth_before {
-                                            break;
-                                        }
-                                        // Propagate unhandled exceptions from call_value
-                                        if let Some(exc) = self.last_exception.take() {
-                                            self.pending_exception = Some(exc);
-                                        }
-                                        if let Some(exc) = self.pending_exception.take() {
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            // handle_exception already set up the stack for the catch block
-                                            spread_exc_handled = true;
-                                            break;
-                                        }
-                                        let done =
-                                            self.get_property_invoking_getter(&next_result, "done");
-                                        if let Some(exc) = self.pending_exception.take() {
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            spread_exc_handled = true;
-                                            break;
-                                        }
-                                        if done.to_boolean() {
-                                            break;
-                                        }
-                                        let value = self
-                                            .get_property_invoking_getter(&next_result, "value");
-                                        if let Some(exc) = self.pending_exception.take() {
-                                            if !self.handle_exception(exc) {
-                                                return JsValue::Undefined;
-                                            }
-                                            spread_exc_handled = true;
-                                            break;
-                                        }
-                                        tgt_rc.borrow_mut().push(value);
-                                    }
-                                }
-                                if spread_exc_handled {
-                                    continue;
-                                }
-                            }
-                            _ => {}
+                            continue;
                         }
                     }
                     tgt.push_to(&mut self.stack);

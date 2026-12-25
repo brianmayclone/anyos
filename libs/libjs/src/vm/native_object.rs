@@ -895,7 +895,7 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
                             && (writable == Some(true) || value.as_ref().is_some_and(|new| !same_value(new, &old.value)))
                 };
             if refused {
-                return Some(Err(alloc::format!("Cannot redefine property: {key}")));
+                return Some(Err(alloc::format!("Cannot redefine property: {}", super::native_string::shown_key(&key))));
             }
         }
         _ => {}
