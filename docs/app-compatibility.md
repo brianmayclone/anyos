@@ -152,7 +152,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Minetest 5.5.1](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | A C++ exception during startup stops the game. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Windows · WXE | ? | ✓ | Edited and saved the same scene as the Linux sample using software rendering. |
 | [Notepad++ 8.9.9.1](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved and reopened two lines with the complete portable distribution. All 15 bytes matched. Menu and toolbar were missing. |
-| Notepad++ 8.8.5 (setup, x64) | Windows · WXE | ✓ | ? | The unmodified setup ran to its end and the installed program opened its window. Menu, toolbar and the component tree of the setup were missing. |
+| Notepad++ 8.8.5 (setup, x64) | Windows · WXE | ✓ | ? | The unmodified setup ran to its end: license, component tree with opened groups and changed check marks, installation. Its last page started the program. Menu and toolbar of the program were missing. |
 | [OpenTTD 16.0](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Generated a 256×256 map and built track with OpenGFX using both default and sprite fonts. |
 | [PuTTY 0.85](https://github.com/brianmayclone/anyos/issues/1955) | Windows · WXE | ? | ? | The host label persisted after switching from Session to Bell and back. Remote login remains untested. |
 | [SQLite CLI 3.55.0](https://github.com/brianmayclone/anyos/issues/1948) | Windows · WXE | ? | ✓ | Stored three rows. Queries returned the expected count of 3 and sum of 92. |

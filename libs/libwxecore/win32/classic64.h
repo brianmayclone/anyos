@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
-// Legacy common controls. Register real child classes in the process. All item handles, labels and AVI frames stay here.
+// Legacy common controls. Register real child classes in the process. All labels and AVI frames stay here.
 #pragma once
+#include "tree_view.h"
 #ifdef _M_X64
 #include "resource.h"
 uintptr_t WIN(SetTimer, 16) SetTimer(uintptr_t, uintptr_t, u32, uintptr_t);
 int WIN(KillTimer, 8) KillTimer(uintptr_t, uintptr_t);
 #endif
 
-enum LegacyClass { HEADER_CTL, TREE_CTL, TRACK_CTL, SPIN_CTL, HOTKEY_CTL, ANIMATE_CTL };
+enum LegacyClass { HEADER_CTL, TRACK_CTL, SPIN_CTL, HOTKEY_CTL, ANIMATE_CTL };
 typedef struct {
-    uintptr_t id, parent, data;
-    int width, expanded;
+    int width;
     u16 label[128];
 } LegacyItem;
 typedef struct {
@@ -20,8 +20,8 @@ typedef struct {
     const unsigned char *frames[256];
 } LegacyClip;
 typedef struct {
-    int low, high, position, count, notify_format;
-    uintptr_t selected, sequence, buddy;
+    int low, high, position, count;
+    uintptr_t buddy;
     LegacyItem *items;
     LegacyClip *clip;
 } LegacyControl;
@@ -38,19 +38,6 @@ static void legacy_box(uintptr_t dc, int x, int y, int w, int h, u32 color) {
     int rect[] = {x, y, x + w, y + h};
     SetBkColor(dc, color);
     ExtTextOutW(dc, 0, 0, 2, rect, NULL, 0, NULL);
-}
-static int legacy_find(LegacyControl *c, uintptr_t id) {
-    for (int i = 0; i < c->count; i++)
-        if (c->items[i].id == id) return i;
-    return -1;
-}
-static int legacy_depth(LegacyControl *c, int index) {
-    int depth = 0;
-    while ((index = legacy_find(c, c->items[index].parent)) >= 0) {
-        if (!c->items[index].expanded) return -1;
-        depth++;
-    }
-    return depth;
 }
 #ifdef _M_IX86
 static void legacy_draw(uintptr_t h, uintptr_t target, LegacyControl *c, enum LegacyClass kind) {
@@ -69,7 +56,7 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
     if (old) {
         SetBkMode(dc, 1);
         SetTextColor(dc, GetSysColor(8));
-        legacy_box(dc, 0, 0, width, height, GetSysColor(kind == TREE_CTL ? 5 : 15));
+        legacy_box(dc, 0, 0, width, height, GetSysColor(15));
         if (kind == TRACK_CTL) {
             int x = c->high == c->low ? 0 :
                 legacy_scale(c->position, c->low, c->high, width - 8);
@@ -88,26 +75,15 @@ static void legacy_paint(uintptr_t h, LegacyControl *c, enum LegacyClass kind) {
                     for (int j = 0; labels[i][j]; j++) text[n++] = labels[i][j];
             if (c->position & 255) text[n++] = c->position & 255;
             DrawTextW(dc, text, n, rect, 0x824);
-        } else if (kind == TREE_CTL || kind == HEADER_CTL) {
-            int x = 0, y = 0;
+        } else if (kind == HEADER_CTL) {
+            int x = 0;
             for (int i = 0; i < c->count; ++i) {
                 LegacyItem *item = c->items + i;
-                if (kind == TREE_CTL) {
-                    int depth = legacy_depth(c, i);
-                    if (depth < 0) continue;
-                    x = depth * 14;
-                    if (item->id == c->selected)
-                        legacy_box(dc, 0, y, width, 18, 0xf9dcbe);
-                }
-                int right = kind == TREE_CTL ? width : x + item->width;
-                int bottom = kind == TREE_CTL ? y + 18 : height;
-                int bounds[] = {x + 3, y, right, bottom};
+                int right = x + item->width;
+                int bounds[] = {x + 3, 0, right, height};
                 DrawTextW(dc, item->label, -1, bounds, 0x824);
-                if (kind == TREE_CTL) y = bottom;
-                else {
-                    legacy_box(dc, right - 1, 0, 1, height, GetSysColor(16));
-                    x = right;
-                }
+                legacy_box(dc, right - 1, 0, 1, height, GetSysColor(16));
+                x = right;
             }
         }
 #ifdef _M_IX86
@@ -151,154 +127,11 @@ static int legacy_insert(LegacyControl *c, int index, LegacyItem *item) {
     return 1;
 }
 static void legacy_remove(LegacyControl *c, int index) {
-    if (c->selected == c->items[index].id) c->selected = 0;
     for (int i = index; i+1 < c->count; ++i) c->items[i] = c->items[i+1];
     --c->count;
 }
 
-typedef struct {
-    u32 mask;
-    uintptr_t item;
-    u32 state, state_mask;
-    u16 *text;
-    int capacity, image, selected_image, children;
-    uintptr_t data;
-} LegacyTreeItem;
-
-#ifdef _M_X64
-DISPATCH_IMPORT int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-#endif
-
-// NMTREEVIEW uses native-width item and data fields. Copy both items
-// before calling the parent, which may delete the tree while handling it.
-static void legacy_selected(uintptr_t h, LegacyControl *c, uintptr_t previous, u32 action) {
-    if (previous == c->selected) return;
-    struct {
-        uintptr_t hwnd, id;
-        u32 code;
-#ifdef _M_X64
-        u32 padding;
-#endif
-        u32 action;
-        LegacyTreeItem old, current;
-        int x, y;
-    } n = {.hwnd = h, .id = GetWindowLongPtrW(h, -12),
-           .code = c->notify_format == 1 ? -402u : -451u, .action = action};
-    int i = legacy_find(c, previous), j = legacy_find(c, c->selected);
-    if (i >= 0) n.old = (LegacyTreeItem){.mask = 28, .item = previous, .data = c->items[i].data};
-    if (j >= 0) n.current = (LegacyTreeItem){.mask = 28, .item = c->selected,
-                                            .state = 2, .data = c->items[j].data};
-    SendMessageW(GetWindowLongPtrW(h, -8), 0x4e, n.id, (uintptr_t)&n);
-}
-
-static uintptr_t legacy_tree(LegacyControl *c, u32 m, uintptr_t w, uintptr_t l) {
-    switch (m) {
-    case 0x2005: { // CCM_SETUNICODEFORMAT
-        int old = c->notify_format != 1;
-        c->notify_format = w ? 2 : 1;
-        return old;
-    }
-    case 0x2006: return c->notify_format != 1;
-    case 0x1100: // TVM_INSERTITEMA
-    case 0x1132: { // TVM_INSERTITEMW
-        if (!l) return 0;
-        uintptr_t parent = *(uintptr_t *)l;
-        if (parent == (uintptr_t)-65536) parent = 0;
-        if (parent && legacy_find(c, parent) < 0) return 0;
-        LegacyTreeItem *src = (LegacyTreeItem *)(l + 2 * sizeof(uintptr_t));
-        LegacyItem item = {.id = ++c->sequence, .parent = parent};
-        if (!c->notify_format) c->notify_format = m == 0x1100 ? 1 : 2;
-        if (src->mask & 1) {
-            if (m == 0x1132) legacy_label(&item, src->text);
-            else if (src->text && (uintptr_t)src->text != UINTPTR_MAX) {
-                const char *label = (const char *)src->text;
-                int len = 0;
-                while (len < 127 && label[len]) ++len;
-                if (len) MultiByteToWideChar(0, 0, label, len, item.label, 127);
-            }
-        }
-        if (src->mask & 4) item.data = src->data;
-        if (src->mask & 8) item.expanded = !!(src->state & 32);
-        int index = parent ? legacy_find(c, parent) + 1 : 0;
-        uintptr_t after = ((uintptr_t *)l)[1];
-        if (after != (uintptr_t)-65535) { // TVI_FIRST
-            if (after && after != (uintptr_t)-65534) {
-                int prev = legacy_find(c, after);
-                if (prev < 0 || c->items[prev].parent != parent) return 0;
-                parent = after;
-                index = prev + 1;
-            }
-            int root = index;
-            while (index < c->count && (c->items[index].parent == parent ||
-                   legacy_find(c, c->items[index].parent) >= root)) ++index;
-        }
-        return legacy_insert(c, index, &item) ? item.id : 0;
-    }
-    case 0x1101: { // TVM_DELETEITEM
-        if (!l || l == (uintptr_t)-65536) {
-            c->count = 0;
-            c->selected = 0;
-            return 1;
-        }
-        int i = legacy_find(c, l);
-        if (i < 0) return 0;
-        int end = i + 1;
-        while (end < c->count && legacy_find(c, c->items[end].parent) >= i) end++;
-        while (end > i) legacy_remove(c, --end);
-        return 1;
-    }
-    case 0x1102: {
-        int i = legacy_find(c, l);
-        if (i < 0) return 0;
-        c->items[i].expanded = (w & 3) == 3 ? !c->items[i].expanded : (w & 3) == 2;
-        return 1;
-    }
-    case 0x1105: return c->count;
-    case 0x110a: { // TVM_GETNEXTITEM
-        if (!w) return c->count ? c->items[0].id : 0;
-        if (w == 9) return c->selected;
-        int i = legacy_find(c, l);
-        if (i < 0) return 0;
-        if (w == 3) return c->items[i].parent;
-        if (w != 1 && w != 2 && w != 4) return 0;
-        int step = w == 2 ? -1 : 1;
-        uintptr_t parent = w == 4 ? l : c->items[i].parent;
-        for (i += step; i >= 0 && i < c->count; i += step)
-            if (c->items[i].parent == parent) return c->items[i].id;
-        return 0;
-    }
-    case 0x110b:
-        if (w != 9 || (l && legacy_find(c, l) < 0)) return 0;
-        c->selected = l;
-        return 1;
-    case 0x110c: // TVM_GETITEMA
-    case 0x113e: { // TVM_GETITEMW
-        LegacyTreeItem *dst = (LegacyTreeItem *)l;
-        int i = dst ? legacy_find(c, dst->item) : -1;
-        if (i < 0) return 0;
-        LegacyItem *item = c->items + i;
-        if (dst->mask & 4) dst->data = item->data;
-        if ((dst->mask & 1) && dst->text && dst->capacity > 0) {
-            if (m == 0x110c) {
-                char text[512];
-                int n = WideCharToMultiByte(0, 0, item->label, -1, text, sizeof text, NULL, NULL);
-                if (n <= 0) return 0;
-                int len = (n < dst->capacity ? n : dst->capacity) - 1;
-                __builtin_memcpy(dst->text, text, len);
-                ((char *)dst->text)[len] = 0;
-                return 1;
-            }
-            int j = 0;
-            while (j+1 < dst->capacity && item->label[j]) { dst->text[j] = item->label[j]; j++; }
-            dst->text[j] = 0;
-        }
-        return 1;
-    }
-    }
-    return 0;
-}
 static uintptr_t legacy_change(LegacyControl *c, enum LegacyClass k, u32 m, uintptr_t w, uintptr_t l) {
-    if (k == TREE_CTL) return legacy_tree(c, m, w, l);
     if (k == HEADER_CTL) {
         if (m == 0x1200) return c->count;
         if (m == 0x120a && l) { // HDM_INSERTITEMW
@@ -381,7 +214,6 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
     if (kind == ANIMATE_CTL && (m == 0x113 || (m >= 0x464 && m <= 0x468)))
         return legacy_animate(h, c, m, w, l);
 #endif
-    uintptr_t previous = c->selected;
     if (m == 0x201) {
         int r[4], x = (int16_t)l, y = (int16_t)(l >> 16);
         if (!GetClientRect(h, r) || r[2] <= 0 || x < 0 || y < 0 || x >= r[2] || y >= r[3]) return 0;
@@ -389,23 +221,13 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
             c->position = c->low + legacy_scale(x, 0, r[2] > 1 ? r[2]-1 : 1, (double)c->high - c->low);
         } else if (kind == SPIN_CTL) {
             legacy_change(c, kind, 0x100, y < r[3]/2 ? 38 : 40, 0);
-        } else if (kind == TREE_CTL) {
-            int row = y/18;
-            for (int i = 0; i < c->count; i++)
-                if (legacy_depth(c, i) >= 0 && !row--) {
-                    c->selected = c->items[i].id;
-                    c->items[i].expanded ^= 1;
-                    break;
-                }
         }
         InvalidateRect(h, NULL, 0);
-        if (kind == TREE_CTL) legacy_selected(h, c, previous, 1);
         return 0;
     }
     if (kind != ANIMATE_CTL && (m >= 0x400 || m == 0x100)) {
         uintptr_t result = legacy_change(c, kind, m, w, l);
         InvalidateRect(h, NULL, 0);
-        if (kind == TREE_CTL && m == 0x110b) legacy_selected(h, c, previous, 0);
         return result;
     }
     return DefWindowProcW(h, m, w, l);
@@ -420,7 +242,6 @@ static uintptr_t legacy_proc(enum LegacyClass kind, uintptr_t h, u32 m, uintptr_
         return legacy_proc(kind, h, m, w, l); \
     }
 LEGACY_PROC(HEADER_CTL)
-LEGACY_PROC(TREE_CTL)
 LEGACY_PROC(TRACK_CTL)
 LEGACY_PROC(SPIN_CTL)
 LEGACY_PROC(HOTKEY_CTL)
@@ -440,7 +261,7 @@ static int legacy_register(u32 groups) {
         uintptr_t(LEGACY_CALL *proc)(uintptr_t, u32, uintptr_t, uintptr_t);
     } classes[] = {
         {1, L"SysHeader32", proc_HEADER_CTL},
-        {2, L"SysTreeView32", proc_TREE_CTL},
+        {2, L"SysTreeView32", wxe_tree_proc},
         {4, L"msctls_trackbar32", proc_TRACK_CTL},
         {16, L"msctls_updown32", proc_SPIN_CTL},
         {64, L"msctls_hotkey32", proc_HOTKEY_CTL},
@@ -451,18 +272,17 @@ static int legacy_register(u32 groups) {
         {128, L"SysAnimate32", proc_ANIMATE_CTL},
 #endif
     };
-#ifdef _M_IX86
-    enum { DOUBLE_CLICKS = 8 };
-#endif
+    enum { TREE_GROUP = 2, DOUBLE_CLICKS = 8 };
     static u32 guard, registered;
     while (__atomic_exchange_n(&guard, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int ok = 1;
     for (unsigned i = 0; i < sizeof classes / sizeof classes[0]; i++) {
         if (!(classes[i].group & groups & ~registered)) continue;
 #ifdef _M_IX86
-        u32 wc[12] = {48, 0x4000 | (classes[i].group == LIST_GROUP ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
+        u32 wc[12] = {48, 0x4000 | (classes[i].group & (LIST_GROUP | TREE_GROUP) ? DOUBLE_CLICKS : 0), (u32)classes[i].proc, 0, 8, 0, 0, 0, 16, 0, (u32)classes[i].name, 0};
 #else
-        uintptr_t wc[10] = {80 | (0x4000ull << 32), (uintptr_t)classes[i].proc, 8ull << 32, 0, 0, 0, 16, 0,
+        u32 style = 0x4000 | (classes[i].group == TREE_GROUP ? DOUBLE_CLICKS : 0);
+        uintptr_t wc[10] = {80 | ((uintptr_t)style << 32), (uintptr_t)classes[i].proc, 8ull << 32, 0, 0, 0, 16, 0,
                             (uintptr_t)classes[i].name, 0};
 #endif
         if (!RegisterClassExW(wc)) { ok = 0; break; }

@@ -69,6 +69,13 @@ LLVM and runs both programs from the guest terminal.
   `WM_WINDOWPOSCHANGING` and `WM_WINDOWPOSCHANGED` before it returns. The
   [probe for setup programs and games](../../tests/compat/windows_setup_game32.c)
   checks this.
+* `SysTreeView32` (both widths) has groups that open and close, check boxes,
+  image lists for items and states, keyboard control, scrolling and the
+  notifications for clicks, selection and expansion. Sorting by a callback,
+  editing labels, dragging, text callbacks and connecting lines are missing, and
+  the mouse wheel does not reach a child window yet. Run the
+  [setup tree probe](../../tests/compat/build-pe-setup-tree.sh) for the tree on
+  a page inside a modal dialog.
 * Combo boxes keep up to 128 entries with their program data, sort them with
   `CBS_SORT`, and find, select, delete and return them (`CB_SELECTSTRING`,
   `CB_GETITEMDATA`, `CB_GETLBTEXT` and related messages) in both text widths.
