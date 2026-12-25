@@ -194,7 +194,10 @@ jobs:
         run: |
           mkdir pictures; open "out/anyOS Install-Preparation.app"; sleep 8
           # Only where the runner allows it: what VoiceOver would get
-          osascript -e 'tell application "System Events" to tell process "anyos-prep" to get {role, title, description} of UI elements of window 1' || true
+          for i in 1 2 3; do
+            osascript -e 'tell application "System Events" to tell process "anyos-prep" to get {role, title, description, value} of UI elements of UI element 1 of window 1' || true
+            sleep 1
+          done | tee voiceover.txt
           pgrep -x anyos-prep; screencapture -x pictures/macos-1.png || true; pkill -x anyos-prep
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
