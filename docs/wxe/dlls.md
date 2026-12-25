@@ -183,6 +183,14 @@ has not been verified. The native Win64 text mask handles up to 4096
 UTF-16 units on a thread with an active window. ANSI text and windowless
 DCs still use bitmap fallback.
 
+### Large GDI fonts
+
+64-bit programs may create fonts up to 65535 pixels high. Office measures with
+fonts of 2048 units and more. The window system draws text up to 256 pixels.
+Larger text is measured and drawn in the process from the outlines of the
+installed font (`gdi_large_text.h`). `DrawTextW` applies mapping modes and
+world transforms to the drawn size, and measured sizes stay logical.
+
 ### DirectWrite font files
 
 Programs may hand DirectWrite their own font through a registered file loader.
