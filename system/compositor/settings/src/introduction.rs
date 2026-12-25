@@ -23,8 +23,11 @@ const ROWS: usize = usize::MAX;
 
 const W: u32 = 560;
 const H: u32 = 580;
-/// Everything above the buttons
-const PAGE: u32 = H - 66;
+/// The buttons below the page
+const FOOT: u32 = 66;
+const PAGE: u32 = H - FOOT;
+/// Room for the scroll bar on a low screen
+const BAR: u32 = 14;
 const HERO: u32 = 200;
 const BODY: u32 = HERO + 96;
 
@@ -40,6 +43,10 @@ enum Page {
 struct Intro {
     win: ui::Window,
     page: ui::View,
+    /// Shows the page. It scrolls if the screen is too low for all of it.
+    scroll: ui::ScrollView,
+    /// Where the buttons start
+    foot: i32,
     back: ui::LinkLabel,
     skip: ui::LinkLabel,
     next: ui::Button,
@@ -81,11 +88,19 @@ pub fn run() {
         | ui::WIN_FLAG_NOT_RESIZABLE
         | ui::WIN_FLAG_SKIP_TASKBAR
         | ui::WIN_FLAG_SHADOW;
-    let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, W, H, flags);
+    // With a large scale the buttons stay in view and the page scrolls.
+    let height = H.min(ui::work_area().3).max(FOOT + 200);
+    let foot = (height - FOOT) as i32;
+    let width = if height < H { W + BAR } else { W };
+    let win = ui::Window::new_with_flags(t("Welcome to anyOS"), -1, -1, width, height, flags);
+    let scroll = ui::ScrollView::new();
+    scroll.set_position(0, 0);
+    scroll.set_size(width, foot as u32);
+    win.add(&scroll);
     let page = ui::View::new();
     page.set_position(0, 0);
     page.set_size(W, PAGE);
-    win.add(&page);
+    scroll.add(&page);
     let link = || {
         let link = ui::LinkLabel::new("");
         link.set_font_size(14);
@@ -97,7 +112,7 @@ pub fn run() {
     back.on_click(|_| go_back());
     skip.on_click(|_| go_on());
     let next = ui::Button::new("");
-    next.set_position((W as i32 - 220) / 2, PAGE as i32 + 14);
+    next.set_position((width as i32 - 220) / 2, foot + 14);
     next.set_size(220, 34);
     next.on_click(|_| primary());
     win.add(&next);
@@ -112,7 +127,7 @@ pub fn run() {
     let wifi = Wireless::new();
     unsafe {
         INTRO = Some(Intro {
-            win, page, back, skip, next, wifi,
+            win, page, scroll, foot, back, skip, next, wifi,
             current: Page::Welcome,
             seen: alloc::vec![Page::Welcome],
             list: None, note: None, ring: None, password: None, joining: None, clock: None, settled: None,
@@ -168,7 +183,8 @@ fn primary() {
 
 fn show(kind: Transition) {
     if let Some(i) = intro() {
-        i.page.begin_transition(kind);
+        i.scroll.set_scroll_offsets(0, 0);
+        i.scroll.begin_transition(kind);
     }
     build();
 }
@@ -193,7 +209,7 @@ fn heading(page: &ui::View, picture: &[u8], height: u32, title: &str, note: &str
     if let Some(picture) = ui::Icon::from_bytes(picture) {
         picture.apply_to(&hero);
     }
-    hero.set_scale_mode(ui::SCALE_STRETCH);
+    hero.set_scale_mode(ui::SCALE_FILL);
     page.add(&hero);
     label(page, title, height + 20, 34, 24, tc.text).set_font(1);
     label(page, note, height + 58, 22, 14, tc.text_secondary)
@@ -216,10 +232,11 @@ fn build() {
     let mut next = "Continue";
     match i.current {
         Page::Welcome => {
-            let height = 372;
+            // The texts below the picture fit on a low screen too.
+            let height = (i.foot as u32 - 96).min(372);
             heading(&i.page, include_bytes!("introduction/welcome.png"), height,
                 t("Welcome to anyOS"), t("Just a few steps and your computer is ready."));
-            let hello = label(&i.page, t("Hello"), 132, 96, 72, 0xFFFF_FFFF);
+            let hello = label(&i.page, t("Hello"), height / 2 - 54, 96, 72, 0xFFFF_FFFF);
             hello.set_font(2);
             next = "Get started";
         }
@@ -285,7 +302,7 @@ fn build() {
         let width = ui::measure_text(text, 0, 14).0 + 4;
         link.set_text(text);
         link.set_size(width, 22);
-        link.set_position(if right { (W - 24 - width) as i32 } else { 24 }, PAGE as i32 + 21);
+        link.set_position(if right { (W - 24 - width) as i32 } else { 24 }, i.foot + 21);
     }
     i.skip.set_visible(skip);
     i.back.set_visible(back);
