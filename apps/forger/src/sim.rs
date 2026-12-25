@@ -9,6 +9,8 @@ use crate::circuit::{Circuit, AHEAD};
 use crate::physics::{blast, cave, rail, train::Rails};
 use crate::physics::craft::Refusal;
 use crate::weather::Weather;
+use crate::fire::{self, Air, Fire};
+use crate::hearth::{self, Hearths};
 use crate::life::{Deed, Life, Person};
 use crate::math::*;
 use crate::physics::bodies::{Bodies, Impact};
@@ -26,6 +28,10 @@ pub struct Sim {
     pub weather: Weather,
     pub roofs: cave::Roofs,
     pub angling: Angling,
+    pub fire: Fire,
+    pub hearths: Hearths,
+    /// Seconds until heat hurts again.
+    scorch: f32,
 }
 
 /// What a step does to players.
@@ -88,7 +94,7 @@ pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>
         _ => {}
     }
     // Small parts lie on the ground, furniture stands on it.
-    if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE)) && !floor(at) {
+    if (block::is_slim(id) || matches!(id, block::DOOR | block::BED | block::CHAIR | block::POLE | block::CAMPFIRE)) && !floor(at) {
         return None;
     }
     out.insert(0, (at, one));
@@ -148,7 +154,9 @@ impl Sim {
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
         let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
         known.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), rails: Rails::default(), weather: Weather::new(seed) }
+        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some()).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        camps.into_iter().for_each(|part| world.note(part));
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), angling: Angling::new(seed), fire: Fire::new(seed), hearths: Hearths::new(seed), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -229,7 +237,7 @@ impl Sim {
                 }
                 block::DOOR | block::BED if whole(&self.world, cell).len() < 2 => true,
                 block::POLE => whole(&self.world, cell).len() < MAST as usize,
-                block::CHAIR | block::BED => !self.world.is_solid(x, y - 1, z),
+                block::CHAIR | block::BED | block::CAMPFIRE => !self.world.is_solid(x, y - 1, z),
                 _ => false,
             };
             if falls {
@@ -298,6 +306,7 @@ impl Sim {
         let mut out: Vec<Effect> = self.bodies.impacts.drain(..).map(Effect::Impact).collect();
         out.extend(blasts);
         out.append(&mut hits);
+        self.burn(people, dt, &mut out);
         for (person, news, _) in self.angling.step(&self.world, people, dt) {
             if let News::Caught(_, weight) = news {
                 out.push(Effect::Give { person, id: block::FISH, count: fish::portions(weight) as u16 });
@@ -308,6 +317,63 @@ impl Sim {
             self.carry_out(deed, &mut out);
         }
         out
+    }
+
+    /// Fires of every kind, and whom they hurt.
+    fn burn(&mut self, people: &[Person], dt: f32, out: &mut Vec<Effect>) {
+        // The clouds move the same way.
+        let air = Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], wet: self.weather.wet.max(self.weather.snow), fall: self.weather.fall };
+        for sign in self.hearths.step(&mut self.world, air, dt) {
+            match sign {
+                hearth::Sign::Done(cell, id) => self.bodies.drop_item(id, add(middle(cell), [0.0, 0.5, 0.0])),
+                hearth::Sign::Out(cell) => self.bodies.chips(block::COBBLESTONE, middle(cell), 4, 0.8),
+                hearth::Sign::Catches(cell) => {
+                    self.fire.light(&self.world, cell);
+                }
+            }
+        }
+        for sign in self.fire.step(&self.world, air, dt) {
+            match sign {
+                fire::Sign::Burnt([x, y, z], id) => {
+                    self.world.set_block(x, y, z, id);
+                    // What rested on it comes down.
+                    if id == block::AIR {
+                        self.changed([x, y, z], add(middle([x, y, z]), [0.3, 0.0, 0.2]));
+                    }
+                }
+                fire::Sign::Out(_) => {}
+                fire::Sign::Charge(cell) => self.circuit.light(&mut self.world, cell, 0.4),
+            }
+        }
+        self.scorch -= dt;
+        if self.scorch > 0.0 || self.fire.flames.is_empty() && self.world.hearths.is_empty() {
+            return;
+        }
+        self.scorch = 0.5;
+        let camps = |pos: V3| self.world.hearths.iter().any(|c| length(sub(pos, add(middle(*c), [0.0, -0.5, 0.0]))) < 0.55);
+        let heat = |pos: V3| self.fire.heat(pos).max(camps(pos) as u8 as f32 * 0.6);
+        out.extend(people.iter().filter(|p| heat(p.pos) > 0.3).map(|p| Effect::Strike { person: p.id, damage: heat(p.pos) * 7.0, from: add(p.pos, [0.0, -0.5, 0.0]) }));
+        let hurt: Vec<(u32, f32, V3)> = self.life.creatures.iter().map(|c| (c.id, heat(c.pos), c.pos)).filter(|c| c.1 > 0.3).collect();
+        for (id, heat, pos) in hurt {
+            out.extend(self.hit(id, heat * 7.0, add(pos, [0.4, -0.3, 0.1])));
+        }
+    }
+
+    /// Use what is in a hand on a cell: light it, or look after a campfire.
+    /// `None` if that does nothing, else whether it is used up.
+    pub fn tend(&mut self, at: Cell, hand: u8) -> Option<bool> {
+        let [x, y, z] = at;
+        if let Some(used) = self.hearths.tend(&mut self.world, at, hand) {
+            return Some(used);
+        }
+        if hand != block::LIGHTER {
+            return None;
+        }
+        if self.world.get_block(x, y, z) == block::CHARGE {
+            self.circuit.touch(&mut self.world, at);
+            return Some(false);
+        }
+        self.fire.light(&self.world, at).then_some(false)
     }
 
     /// Take the wheel of what is built around a helm.

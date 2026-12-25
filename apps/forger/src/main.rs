@@ -13,7 +13,9 @@ use libgl_client as gl;
 mod audio;
 mod block;
 mod circuit;
+mod fire;
 mod game;
+mod hearth;
 mod goals;
 mod icons;
 mod inventory;
@@ -332,6 +334,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--farm") {
                 s.demo = Some(demo::farm::farm(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--blaze" || arg == "--camp") {
+                s.demo = Some(demo::blaze::blaze(s, opts.split_whitespace().any(|arg| arg == "--camp")));
             }
             if opts.split_whitespace().any(|arg| arg == "--fishing") {
                 s.demo = Some(demo::fishing::fishing(s, opts.split_whitespace().any(|arg| arg == "--dive")));

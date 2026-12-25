@@ -17,7 +17,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 8;
+pub const VERSION: u16 = 9;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -127,7 +127,7 @@ pub enum ToGuest {
     Body { id: u32, pivot: V3, tips: Option<V3>, parts: Vec<(Cell, u8)> },
     Poses(Vec<Pose>),
     Burst { id: u8, pos: V3, count: u8 },
-    Supplies([u16; block::BLOCK_COUNT]),
+    Supplies([u16; block::KINDS]),
     Strike { damage: f32, from: V3 },
     Teleport(V3),
     Chat { from: String, text: String },
@@ -146,6 +146,8 @@ pub enum ToGuest {
     Lines(Vec<(u32, V3, State, u8)>),
     /// What happened to the own line.
     Angled(Bite),
+    /// Cells on fire with the size of the flames, and food on the spits.
+    Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, u8, u8)> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -487,6 +489,18 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Flames { fire, spits } => {
+                let mut o = Out::new(25);
+                o.u16(fire.len() as u16);
+                fire.iter().for_each(|(c, size)| {
+                    o.cell(*c).u8(*size);
+                });
+                o.u16(spits.len() as u16);
+                spits.iter().for_each(|(c, id, done)| {
+                    o.cell(*c).u8(*id).u8(*done);
+                });
+                o.done()
+            }
             Self::Angled(news) => {
                 let (n, kind, weight) = match *news {
                     Bite::Splash => (0, 0, 0.0),
@@ -554,7 +568,7 @@ impl ToGuest {
             10 => Self::Poses(r.list(22, |r| Some(Pose { id: r.u32()?, moved: r.place()?, turn: r.turn()? }))?),
             11 => Self::Burst { id: r.block()?, pos: r.place()?, count: r.u8()? },
             12 => {
-                let mut counts = [0; block::BLOCK_COUNT];
+                let mut counts = [0; block::KINDS];
                 for n in &mut counts {
                     *n = r.u16()?;
                 }
@@ -588,6 +602,10 @@ impl ToGuest {
                 let all = [Bite::Splash, Bite::Bites, Bite::Hooked, Bite::Snapped, Bite::Escaped, Bite::Caught(kind, weight)];
                 Self::Angled(*all.get(n as usize)?)
             }
+            25 => Self::Flames {
+                fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
+                spits: r.list(12, |r| Some((r.cell()?, r.u8().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,
+            },
             18 => {
                 let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
                 let thanks = r.flag()?;

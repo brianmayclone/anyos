@@ -121,6 +121,8 @@ pub struct Renderer {
     pub weather: Weather,
     fall: fall::Fall,
     pub smoke: smoke::Smoke,
+    /// Fires that light the land besides the torches.
+    pub fires: Vec<[f32; 3]>,
     /// Only with the high quality picture.
     far: Option<far::Far>,
     shore: Option<shore::Shore>,
@@ -544,6 +546,7 @@ impl Renderer {
             weather: Weather::new(1),
             fall: fall::Fall::new(rich),
             smoke: smoke::Smoke::new(),
+            fires: Vec::new(),
             far: rich.then(far::Far::new),
             shore: rich.then(shore::Shore::new),
             wide: false,
@@ -1116,7 +1119,7 @@ impl Renderer {
         let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
         let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
         gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
-        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches), eye, turn);
+        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn);
         (dir, air, [light, sky, bounce, fog, glow])
     }
 
@@ -1139,7 +1142,7 @@ impl Renderer {
 
     /// Let the light of the torches spread around the camera.
     pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
-        self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches), eye, now);
+        self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
     }
 
     /// Build all programs and textures again and keep the world.

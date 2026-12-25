@@ -42,7 +42,7 @@ pub struct PlayerSnapshot {
 pub struct WorldSnapshot {
     pub summary: WorldSummary,
     pub player: PlayerSnapshot,
-    pub inventory_counts: [u16; block::BLOCK_COUNT],
+    pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [u8; HOTBAR_SLOTS],
     pub inventory_selected_slot: usize,
     pub modifications: BTreeMap<(i32, i32, i32), u8>,
@@ -320,9 +320,9 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         flying: root["player"]["flying"].as_bool().unwrap_or(false),
     };
 
-    let mut inventory_counts = [0u16; block::BLOCK_COUNT];
+    let mut inventory_counts = [0u16; block::KINDS];
     if let Some(arr) = root["inventory"]["counts"].as_array() {
-        for (i, value) in arr.iter().enumerate().take(block::BLOCK_COUNT) {
+        for (i, value) in arr.iter().enumerate().take(block::KINDS) {
             inventory_counts[i] = value.as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
         }
     }
@@ -332,7 +332,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         for (i, value) in arr.iter().enumerate().take(HOTBAR_SLOTS) {
             inventory_hotbar[i] = value
                 .as_u64()
-                .filter(|&v| v < block::BLOCK_COUNT as u64)
+                .filter(|&v| block::is_collectible(v.min(255) as u8))
                 .unwrap_or(0) as u8;
         }
     }
@@ -358,7 +358,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
 
     let mut guests = Vec::new();
     for item in root["guests"].as_array().into_iter().flatten() {
-        let mut counts = [0u16; block::BLOCK_COUNT];
+        let mut counts = [0u16; block::KINDS];
         for (n, value) in counts.iter_mut().zip(item["counts"].as_array().into_iter().flatten()) {
             *n = value.as_u64().unwrap_or(0).min(u16::MAX as u64) as u16;
         }

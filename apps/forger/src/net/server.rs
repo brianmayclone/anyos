@@ -62,7 +62,7 @@ pub struct Guest {
     bodies: Vec<u32>,
     /// Body and seat of a craft, as the guest knows it.
     ride: Option<(u32, V3)>,
-    supplies: Option<[u16; block::BLOCK_COUNT]>,
+    supplies: Option<[u16; block::KINDS]>,
 }
 
 /// What the host reads about guests.
@@ -77,7 +77,7 @@ pub enum Notice {
 pub struct Absent {
     pub name: String,
     pub pos: V3,
-    pub counts: [u16; block::BLOCK_COUNT],
+    pub counts: [u16; block::KINDS],
 }
 
 pub struct Server {
@@ -317,7 +317,12 @@ impl Server {
                 guest.out.extend(ToGuest::Teleport(guest.pos).encode());
             }
             ToServer::Touch(c) => {
-                if near(c) {
+                let hand = guest.hand;
+                let used = (near(c) && guest.inventory.count(hand) > 0).then(|| sim.tend(c, hand)).flatten();
+                if used == Some(true) {
+                    guest.inventory.spend(hand);
+                }
+                if near(c) && used.is_none() {
                     let coal = sim.stoke(c, guest.inventory.count(block::COAL_ORE));
                     (0..coal).for_each(|_| {
                         guest.inventory.spend(block::COAL_ORE);
@@ -467,7 +472,7 @@ impl Server {
                 guest.inventory.receive(&old.counts);
             }
             None if !self.survival => {
-                let mut full = [0; block::BLOCK_COUNT];
+                let mut full = [0; block::KINDS];
                 for id in crate::inventory::MATERIALS {
                     full[id as usize] = 64;
                 }
@@ -634,6 +639,12 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
     out.extend(ToGuest::Fishes(fishes.take(crate::physics::train::MOST).collect()).encode());
     let lines = sim.angling.lines.iter().filter(|l| near(l.float, 90.0));
     out.extend(ToGuest::Lines(lines.map(|l| (l.person, l.float, l.state, (l.strain * 255.0).clamp(0.0, 255.0) as u8)).collect()).encode());
+    let by = |c: &Cell| near(crate::sim::middle(*c), 90.0);
+    let flames = ToGuest::Flames {
+        fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),
+        spits: sim.hearths.spits.iter().filter(|(c, _)| by(c)).take(64).map(|(c, (id, done))| (*c, *id, (done.min(1.0) * 255.0) as u8)).collect(),
+    };
+    out.extend(flames.encode());
     let things = sim.bodies.cubes.iter().filter(|c| c.kind != Kind::Chip && near(c.pos, 64.0)).map(|c| Thing {
         key: c.key,
         item: c.kind == Kind::Item,

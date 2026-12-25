@@ -169,8 +169,11 @@ fn model(atlas: &[u8], points: &[f32]) -> [u32; SIZE * SIZE] {
 
 impl Icons {
     pub fn new(atlas: &[u8]) -> Self {
-        let pixels = (0..BLOCK_COUNT as u8)
+        let pixels = (0..KINDS as u8)
             .map(|id| {
+                if id >= PICKAXE && !is_collectible(id) {
+                    return [0; SIZE * SIZE];
+                }
                 if id >= PICKAXE {
                     return model(atlas, &crate::mesh::furniture::shown(id));
                 }

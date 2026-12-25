@@ -74,7 +74,7 @@ fn crafting_is_atomic_and_round_trips() {
 fn stale_and_malformed_snapshot_is_sanitized() {
     let mut inv = Inventory::new();
     inv.restore_snapshot(
-        [65535; block::BLOCK_COUNT],
+        [65535; block::KINDS],
         [255, 0, 6, 18, 1, 1, 1, 1, 1],
         99,
     );

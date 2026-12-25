@@ -4,6 +4,10 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/angling.rs"]
 mod angling;
+#[path = "../../apps/forger/src/fire.rs"]
+mod fire;
+#[path = "../../apps/forger/src/hearth.rs"]
+mod hearth;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
 #[path = "../../apps/forger/src/circuit.rs"]
@@ -202,7 +206,7 @@ fn cheating_changes_nothing() {
     }
     g.run(5);
     assert_eq!(g.sim.world.modifications, before);
-    assert_eq!(g.server.guests[0].inventory.counts_snapshot(), [0; block::BLOCK_COUNT]);
+    assert_eq!(g.server.guests[0].inventory.counts_snapshot(), [0; block::KINDS]);
     // Faster than any hand: only the first few come through.
     for d in 0..6 {
         for e in 0..4 {
@@ -279,7 +283,8 @@ fn a_hostile_server_cannot_harm_a_guest() {
         ToGuest::Welcome { id: 2, seed: 1, land: 0, survival: true, spawn: [0.0; 3], day_seconds: 600, hour: 9.0 }.encode(),
         ToGuest::Edits(vec![([1, 2, 3], 4); 50]).encode(),
         ToGuest::Body { id: 1, pivot: [0.0; 3], tips: Some([1.0, 0.0, 0.0]), parts: vec![([0, 80, 0], 9); 20] }.encode(),
-        ToGuest::Supplies([3; block::BLOCK_COUNT]).encode(),
+        ToGuest::Supplies([3; block::KINDS]).encode(),
+        ToGuest::Flames { fire: vec![([1, 70, -3], 200)], spits: vec![([4, 70, -3], block::FISH, 90)] }.encode(),
         ToGuest::Chat { from: "a".into(), text: "b".into() }.encode(),
     ];
     for _ in 0..3000 {

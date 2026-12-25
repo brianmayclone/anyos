@@ -37,7 +37,7 @@ pub enum News {
     Angled(crate::angling::News),
     /// The world is known, begin to play here.
     Begin { survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
-    Supplies([u16; block::BLOCK_COUNT]),
+    Supplies([u16; block::KINDS]),
     Strike { damage: f32, from: V3 },
     Teleport(V3),
     Hour(f32),
@@ -246,6 +246,10 @@ impl Client {
                     }
                     sim.angling.lines.push(line);
                 }
+            }
+            ToGuest::Flames { fire, spits } => {
+                sim.fire.flames = fire.into_iter().map(|(c, size)| (c, crate::fire::Flame::shown(size as f32 / 255.0))).collect();
+                sim.hearths.spits = spits.into_iter().map(|(c, id, done)| (c, (id, done as f32 / 255.0))).collect();
             }
             ToGuest::Angled(what) => news.push(News::Angled(what)),
             ToGuest::Cannot(why) => news.push(News::Cannot(why)),

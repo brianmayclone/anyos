@@ -127,6 +127,8 @@ pub struct World {
     pub loosened: alloc::vec::Vec<[i32; 3]>,
     /// Heads of masts, and generators.
     pub poles: alloc::collections::BTreeSet<[i32; 3]>,
+    /// Campfires in flames.
+    pub hearths: alloc::collections::BTreeSet<[i32; 3]>,
     pub engines: alloc::collections::BTreeSet<[i32; 3]>,
 }
 
@@ -154,6 +156,7 @@ impl World {
             loosened: alloc::vec::Vec::new(),
             poles: Default::default(),
             engines: Default::default(),
+            hearths: Default::default(),
         }
     }
 
@@ -302,6 +305,7 @@ impl World {
             if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
+        if matches!(block::logs(id), Some(block::Logs::Burning(_))) { self.hearths.insert(cell) } else { self.hearths.remove(&cell) };
     }
 
     fn mark_neighbor_chunks_dirty(&mut self, x: i32, z: i32) {

@@ -467,6 +467,9 @@ void main() {
     float far = dot(vPuff.xy, vPuff.xy);
     float soft = clamp(1.0 - far, 0.0, 1.0);
     vec3 lit = uColor * vPuff.z * (1.0 + vPuff.y * 0.22);
+    float heat = clamp((vPuff.z - 4.0) * 0.7 + soft * 0.45 - 0.1, 0.0, 1.0);
+    vec3 flame = mix(vec3(0.9, 0.09, 0.01), vec3(2.6, 1.25, 0.3), heat * heat);
+    lit = mix(lit, flame, clamp((vPuff.z - 3.5) * 9.0, 0.0, 1.0));
     gl_FragColor = vec4(lit, vPuff.w * soft * soft * (3.0 - 2.0 * soft));
 }
 ";

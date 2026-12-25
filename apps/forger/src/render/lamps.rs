@@ -16,8 +16,9 @@ const NAMES: [&str; COUNT] =
 const REACH: f32 = 56.0;
 /// Texture unit of the volume.
 const UNIT: u32 = 4;
-/// Shortest time between two floods in milliseconds.
+/// Shortest time between two floods in milliseconds, longer in a big fire.
 const PAUSE: u32 = 200;
+const CALM: u32 = 700;
 
 pub struct Lamps {
     at: [i32; COUNT],
@@ -59,7 +60,8 @@ impl Lamps {
 
     /// Let the light spread again if the flames, the walls or the camera moved.
     pub fn spread<'a>(&mut self, world: &World, torches: impl Iterator<Item = &'a [f32; 3]>, eye: [f32; 3], now: u32) {
-        if self.texture == 0 || (self.seen.is_some() && now.wrapping_sub(self.last) < PAUSE) {
+        let pause = if self.seen.as_ref().is_some_and(|s| s.1.len() > 6) { CALM } else { PAUSE };
+        if self.texture == 0 || (self.seen.is_some() && now.wrapping_sub(self.last) < pause) {
             return;
         }
         let from = Flood::start(eye);

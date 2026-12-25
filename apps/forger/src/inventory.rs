@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 56] = [
+pub const MATERIALS: [u8; 58] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -58,6 +58,8 @@ pub const MATERIALS: [u8; 56] = [
     block::ROD,
     block::FISH,
     block::GRILLED,
+    block::CAMPFIRE,
+    block::LIGHTER,
 ];
 
 pub struct Recipe {
@@ -76,7 +78,7 @@ const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) ->
     Recipe { needs, product, yield_count, bench: true }
 }
 
-pub const RECIPES: [Recipe; 39] = [
+pub const RECIPES: [Recipe; 41] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -116,6 +118,8 @@ pub const RECIPES: [Recipe; 39] = [
     at_bench(&[(block::WOOD_PLANKS, 4), (block::WOOL, 3)], block::BED, 1),
     by_hand(&[(block::WOOD_PLANKS, 2), (block::ROPE, 1)], block::ROD, 1),
     by_hand(&[(block::FISH, 2), (block::COAL_ORE, 1)], block::GRILLED, 2),
+    by_hand(&[(block::WOOD_LOG, 2), (block::COBBLESTONE, 3)], block::CAMPFIRE, 1),
+    by_hand(&[(block::IRON_ORE, 1), (block::STONE, 1)], block::LIGHTER, 1),
 ];
 
 /// Whether a workbench stands in reach of somebody at `pos`.
@@ -125,7 +129,7 @@ pub fn bench_near(world: &crate::world::World, pos: crate::math::V3) -> bool {
 }
 
 pub struct Inventory {
-    counts: [u16; block::BLOCK_COUNT],
+    counts: [u16; block::KINDS],
     hotbar: [u8; HOTBAR_SLOTS],
     selected_slot: usize,
 }
@@ -133,7 +137,7 @@ pub struct Inventory {
 impl Inventory {
     pub fn new() -> Self {
         Self {
-            counts: [0; block::BLOCK_COUNT],
+            counts: [0; block::KINDS],
             hotbar: [block::AIR; HOTBAR_SLOTS],
             selected_slot: 0,
         }
@@ -262,7 +266,7 @@ impl Inventory {
     }
 
     /// Take over counts from outside and keep the order of the hotbar.
-    pub fn receive(&mut self, counts: &[u16; block::BLOCK_COUNT]) {
+    pub fn receive(&mut self, counts: &[u16; block::KINDS]) {
         for id in MATERIALS {
             let (have, want) = (self.count(id), counts[id as usize]);
             if want == 0 && have > 0 {
@@ -283,7 +287,7 @@ impl Inventory {
         }
     }
 
-    pub fn counts_snapshot(&self) -> [u16; block::BLOCK_COUNT] {
+    pub fn counts_snapshot(&self) -> [u16; block::KINDS] {
         self.counts
     }
     pub fn hotbar_snapshot(&self) -> [u8; HOTBAR_SLOTS] {
@@ -292,7 +296,7 @@ impl Inventory {
 
     pub fn restore_snapshot(
         &mut self,
-        counts: [u16; block::BLOCK_COUNT],
+        counts: [u16; block::KINDS],
         hotbar: [u8; HOTBAR_SLOTS],
         selected_slot: usize,
     ) {

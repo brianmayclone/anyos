@@ -4,6 +4,10 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/angling.rs"]
 mod angling;
+#[path = "../../apps/forger/src/fire.rs"]
+mod fire;
+#[path = "../../apps/forger/src/hearth.rs"]
+mod hearth;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
 #[path = "../../apps/forger/src/land.rs"]

@@ -204,6 +204,13 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
             a.near(sounds::PICK_UP, 0.6);
         }
         sky(a, s, now, dt);
+        let near = s.renderer.fires.iter().map(|f| (length(sub(*f, a.pos)), *f)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, pos)) = near.filter(|n| n.0 < 24.0) {
+            if a.random.unit() < dt * 5.0 {
+                let loud = 0.25 + a.random.unit() * 0.6;
+                a.at(sounds::CRACKLE, pos, loud, 6.0);
+            }
+        }
     }
     if still {
         for (slot, noise) in [sounds::HULL, sounds::ROLL, sounds::HISS] {
@@ -474,6 +481,10 @@ fn look_around(a: &mut Sound, s: &GameState) {
                 }
             }
         }
+    }
+    for f in &s.renderer.fires {
+        let way = sub(*f, a.pos);
+        fire = fire.max(1.6 / (1.0 + dot(way, way) * 0.05));
     }
     (a.water, a.fire, a.inside) = (water, fire, covered as f32 / seen as f32);
 }

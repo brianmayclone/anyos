@@ -353,6 +353,10 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         return true;
     }
     let id = s.sim.world.get_block(x, y, z);
+    let hand = s.inventory.selected_block().unwrap_or(block::AIR);
+    if tend(s, at, id, hand) {
+        return true;
+    }
     if block::item(id) == block::BED {
         sleep(s, at);
         return true;
@@ -386,6 +390,32 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         _ => {
             s.sim.touch(at);
         }
+    }
+    true
+}
+
+/// Make fire, add wood or hang food over it. False if that does nothing.
+fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
+    let camp = block::logs(id).is_some();
+    let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
+    let sense = if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
+    if !sense {
+        return false;
+    }
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Touch(at));
+    } else {
+        match s.sim.tend(at, hand) {
+            Some(true) => {
+                s.inventory.spend(hand);
+            }
+            Some(false) => {}
+            // Wet or full: nothing is built there either.
+            None => return true,
+        }
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(if hand == block::LIGHTER { crate::audio::sounds::CLICK } else { crate::audio::sounds::material(block::WOOD_LOG).touch }, 0.8);
     }
     true
 }
@@ -785,7 +815,7 @@ fn rattle(s: &mut GameState) {
 
 /// What somebody of a village says, in the language of this player.
 fn answer(s: &mut GameState, speech: Speech) {
-    let goods = |(id, count): (u8, u16)| alloc::format!("{} × {}", count, t(block::BLOCK_NAMES[id as usize]));
+    let goods = |(id, count): (u8, u16)| alloc::format!("{} × {}", count, t(block::name(id)));
     let Favour { want, give } = speech.favour;
     let text = if speech.thanks {
         tf("Thank you! This is for you: {}.", &[&goods(give)])

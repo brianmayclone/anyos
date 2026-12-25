@@ -10,6 +10,9 @@ use crate::math::*;
 use crate::physics::train::Seen;
 
 const MOST: usize = 420;
+/// Tongues of flame at the same time.
+const TONGUES: usize = 900;
+const HOT: f32 = 4.0;
 /// Place, corner of the disc, brightness and opacity of a corner.
 const FLOATS: usize = 7;
 
@@ -34,13 +37,16 @@ pub struct Smoke {
     beats: Vec<(u32, f32)>,
     random: Random,
     then: u32,
+    /// Seconds of the last step.
+    passed: f32,
+    tongues: Vec<Puff>,
 }
 
 impl Smoke {
     pub fn new() -> Self {
         let mut ids = [0u32; 1];
         gl::gen_buffers(1, &mut ids);
-        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0 }
+        Self { program: compile_program(VS_SMOKE, FS_SMOKE), vbo: ids[0], puffs: Vec::new(), beats: Vec::new(), random: Random(11), then: 0, passed: 0.0, tongues: Vec::new() }
     }
 
     fn puff(&mut self, pos: V3, vel: V3, life: f32, size: f32, grows: f32, light: f32, dense: f32) {
@@ -55,6 +61,7 @@ impl Smoke {
     pub fn step(&mut self, seen: &[Seen], fires: &[V3], eye: V3, wind: f32, now: u32) {
         let dt = (now.wrapping_sub(self.then) as f32 * 0.001).min(0.1);
         self.then = now;
+        self.passed = dt;
         for p in &mut self.puffs {
             p.age += dt;
             let slow = 1.0 - (1.6 * dt).min(1.0);
@@ -97,15 +104,50 @@ impl Smoke {
         }
     }
 
+    /// Tongues, sparks and dark smoke over everything that burns. A fire is
+    /// its foot, the half of its width and the size of its flames.
+    pub fn burn(&mut self, fires: &[(V3, f32, f32)], eye: V3, wind: f32) {
+        let dt = self.passed;
+        for p in &mut self.tongues {
+            p.age += dt;
+            // Hot air pulls them together and up.
+            p.vel[0] += (wind * 0.8 - p.vel[0]) * (2.5 * dt).min(1.0);
+            p.vel[1] += 1.8 * dt;
+            p.vel[2] *= 1.0 - (2.5 * dt).min(1.0);
+            p.pos = add(p.pos, scale(p.vel, dt));
+        }
+        self.tongues.retain(|p| p.age < p.life);
+        let near = fires.iter().filter(|f| length(sub(f.0, eye)) < 90.0);
+        let rate = (TONGUES as f32 * 1.4 / near.clone().count().max(1) as f32).min(24.0);
+        for &(foot, half, size) in near {
+            if self.random.unit() < dt * rate && self.tongues.len() < TONGUES {
+                let (x, z) = (self.random.around(half), self.random.around(half));
+                // The middle burns highest.
+                let tall = size * (1.15 - (x.abs() + z.abs()) / (half * 2.0) * 0.7);
+                let vel = [-x * 0.9, 0.7 + tall * 1.3, -z * 0.9];
+                self.tongues.push(Puff { pos: add(foot, [x, 0.0, z]), vel, age: 0.0, life: 0.3 + 0.45 * tall, size: 0.09 + half * 0.55 * tall, grows: 0.0, light: HOT, dense: 0.72 });
+            }
+            if self.random.unit() < dt * rate * 0.09 && self.tongues.len() < TONGUES {
+                // A spark.
+                let vel = add([wind * 0.5, 2.2 + size, 0.0], self.random.vector(0.8));
+                self.tongues.push(Puff { pos: add(foot, [0.0, 0.4, 0.0]), vel, age: 0.0, life: 1.3, size: 0.016, grows: 0.0, light: HOT, dense: 1.0 });
+            }
+            if self.random.unit() < dt * (rate * 0.14).min(2.4) * size {
+                self.puff(add(foot, [0.0, 0.7 + size * 0.5, 0.0]), [wind * 0.3, 1.5, 0.0], 3.6, 0.16 + half * 0.2, 0.5 + half * 0.4, 0.3, 0.3 + half * 0.2);
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         self.puffs.clear();
+        self.tongues.clear();
     }
 
     pub fn draw(&self, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
-        if self.puffs.is_empty() {
+        if self.puffs.is_empty() && self.tongues.is_empty() {
             return;
         }
-        let mut order: Vec<(f32, &Puff)> = self.puffs.iter().map(|p| (length(sub(p.pos, eye)), p)).collect();
+        let mut order: Vec<(f32, &Puff)> = self.puffs.iter().chain(&self.tongues).map(|p| (length(sub(p.pos, eye)), p)).collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut points: Vec<f32> = Vec::with_capacity(order.len() * 6 * FLOATS);
         for (far, p) in order {
@@ -115,9 +157,13 @@ impl Smoke {
             // It must not cover the whole view of a driver.
             let near = ((far - 0.5) / 2.0).clamp(0.0, 1.0);
             let dense = p.dense * left * near * (p.age * 14.0).min(1.0);
+            // Tongues get thin and red towards their tips.
+            let hot = p.light >= HOT;
+            let (wide, high) = if hot { (radius * (0.35 + 0.65 * left), radius * (2.1 - left * 0.8)) } else { (radius, radius) };
+            let light = if hot { HOT + left } else { p.light };
             for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                let at = add(p.pos, add(scale(right, x * radius), scale(up, y * radius)));
-                points.extend([at[0], at[1], at[2], x, y, p.light, dense]);
+                let at = add(p.pos, add(scale(right, x * wide), scale(up, y * high)));
+                points.extend([at[0], at[1], at[2], x, y, light, dense]);
             }
         }
         gl::use_program(self.program);

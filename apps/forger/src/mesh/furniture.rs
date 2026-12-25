@@ -40,8 +40,13 @@ impl Piece<'_> {
 
     /// A box. Its material goes on from box to box, like boards of one tree.
     fn shape(&mut self, low: V3, high: V3, tile: u8, polish: f32, light: f32) {
+        self.sides(0..3, low, high, tile, polish, light);
+    }
+
+    /// Only the sides that look along some of the axes.
+    fn sides(&mut self, axes: core::ops::Range<usize>, low: V3, high: V3, tile: u8, polish: f32, light: f32) {
         let (u0, v0, u1, v1) = textures::block_uv(tile);
-        for k in 0..3 {
+        for k in axes {
             // The axes of the picture: along the ground, and up if there is one.
             let (a, b) = [(2, 1), (0, 2), (0, 1)][k];
             for end in [false, true] {
@@ -105,6 +110,7 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
         }
         CHAIR => chair(&mut p),
         SHELF => shelf(&mut p),
+        CAMPFIRE => campfire(&mut p, block::logs(id).unwrap_or(Logs::Fresh)),
         GENERATOR => generator(&mut p, block::fuel(id).unwrap_or(0) > 0),
         FENCE => {
             let joined = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].map(|s| {
@@ -318,6 +324,87 @@ fn shelf(p: &mut Piece) {
     }
 }
 
+/// Stones around logs that lean on each other, and two forks for a spit.
+fn campfire(p: &mut Piece, logs: Logs) {
+    let base = [p.cell[0] as f32, p.cell[1] as f32, p.cell[2] as f32];
+    for i in 0..10 {
+        let (s, c) = sin_cos(i as f32 * 0.6283);
+        let odd = (i * 7 % 5) as f32 * 0.012;
+        let (x, z, r) = (0.5 + s * 0.38, 0.5 + c * 0.38, 0.075 + odd * 0.5);
+        p.part([x - r, 0.0, z - r * 0.8], [x + r, 0.1 + odd, z + r * 0.8], COBBLESTONE);
+        p.part([x - r * 0.7, 0.1 + odd, z - r * 0.55], [x + r * 0.7, 0.135 + odd, z + r * 0.55], COBBLESTONE);
+    }
+    p.part([0.2, 0.0, 0.2], [0.8, 0.025, 0.8], textures::DARK);
+    let (count, glows) = match logs {
+        Logs::Fresh => (6, false),
+        Logs::Burning(n) => (2 + n as i32, true),
+        Logs::Ashes => (2, false),
+    };
+    if glows {
+        // Embers between the logs.
+        for i in 0..7 {
+            let (s, c) = sin_cos(i as f32 * 2.4);
+            let far = 0.05 + i as f32 * 0.022;
+            let (x, z) = (0.5 + s * far, 0.5 + c * far);
+            p.shape([x - 0.045, 0.02, z - 0.04], [x + 0.045, 0.06, z + 0.04], textures::FLAME, 0.0, 2.18);
+        }
+    }
+    for i in 0..count {
+        let (s, c) = sin_cos(i as f32 * core::f32::consts::TAU / count as f32 + 0.4);
+        let (low, high) = if logs == Logs::Ashes { ([0.5 + s * 0.24, 0.03, 0.5 + c * 0.24], [0.5 - c * 0.14, 0.05, 0.5 + s * 0.2]) } else { ([0.5 + s * 0.27, 0.03, 0.5 + c * 0.27], [0.5 - s * 0.05, 0.4, 0.5 - c * 0.05]) };
+        let tile = if logs == Logs::Fresh { WOOD_LOG } else { textures::DARK };
+        beam(p.out, add(base, low), add(base, high), 0.042, 0.085, tile);
+    }
+    for x in [0.04, 0.96] {
+        beam(p.out, add(base, [x, 0.0, 0.5]), add(base, [x + 0.001, 0.74, 0.5]), 0.02, 0.04, WOOD_LOG);
+        for z in [0.44, 0.56] {
+            beam(p.out, add(base, [x, 0.7, 0.5]), add(base, [x, 0.8, z]), 0.014, 0.028, WOOD_LOG);
+        }
+    }
+    p.part([0.0, 0.72, 0.488], [1.0, 0.745, 0.512], textures::METAL);
+}
+
+/// Coal and embers creep over a block that burns, patch by patch.
+pub fn charring(out: &mut Vec<f32>, cell: Cell, part: f32, far: f32) {
+    // Depth gets coarse far away.
+    let over = 0.004 + far * 0.0015;
+    let mut p = Piece { out, cell, turn: 0, open: 0.0, hinge: 0.5 };
+    let seed = (cell[0] * 31 + cell[1] * 17 + cell[2] * 13).unsigned_abs();
+    for k in 0..3usize {
+        for n in 0..9u32 {
+            let begins = ((seed + k as u32 * 41 + n * 59) * 37 % 97) as f32 / 97.0 * 0.5;
+            if part < 0.04 + begins {
+                continue;
+            }
+            let (mut low, mut high) = ([-over; 3], [1.0 + over; 3]);
+            for (axis, at) in [((k + 1) % 3, n % 3), ((k + 2) % 3, n / 3)] {
+                if at > 0 {
+                    low[axis] = at as f32 / 3.0;
+                }
+                if at < 2 {
+                    high[axis] = (at + 1) as f32 / 3.0;
+                }
+            }
+
+            p.sides(k..k + 1, low, high, textures::HUSK, 0.0, 0.95);
+        }
+    }
+}
+
+/// Food on a spit: it turns around the bar and gets brown.
+pub fn roasting(out: &mut Vec<f32>, cell: Cell, id: u8, turn: f32) {
+    let (s, c) = sin_cos(turn);
+    let around = |y: f32, z: f32| (y * c - z * s, y * s + z * c);
+    for v in shown(id).chunks_exact(super::FLOATS_PER_VERTEX) {
+        let mut v: [f32; super::FLOATS_PER_VERTEX] = core::array::from_fn(|i| v[i]);
+        let (y, z) = around((v[1] - 0.42) * 0.8, (v[2] - 0.5) * 0.8);
+        v[0] = cell[0] as f32 + 0.5 + (v[0] - 0.5) * 0.8;
+        (v[1], v[2]) = (cell[1] as f32 + 0.733 + y, cell[2] as f32 + 0.5 + z);
+        (v[7], v[8]) = around(v[7], v[8]);
+        out.extend(v);
+    }
+}
+
 /// Where the smoke of a generator leaves it.
 pub const CHIMNEY: V3 = [0.8, 1.18, 0.2];
 
@@ -483,6 +570,12 @@ pub fn shown(id: u8) -> Vec<f32> {
             beam(&mut out, [0.2, 0.08, 0.42], [0.3, 0.08, 0.42], 0.06, 0.12, textures::METAL);
             beam(&mut out, [1.0, 0.81, 0.5], [1.03, 0.36, 0.5], 0.01, 0.02, textures::WOOL);
             beam(&mut out, [0.99, 0.28, 0.5], [1.07, 0.28, 0.5], 0.04, 0.09, textures::RED);
+        }
+        LIGHTER => {
+            // A curved steel and a flint beside it.
+            let arc = [[0.12, 0.5, 0.5], [0.16, 0.72, 0.5], [0.38, 0.84, 0.5], [0.66, 0.84, 0.5], [0.88, 0.72, 0.5], [0.92, 0.5, 0.5]];
+            arc.windows(2).for_each(|w| beam(&mut out, w[0], w[1], 0.04, 0.09, textures::METAL));
+            beam(&mut out, [0.3, 0.2, 0.5], [0.74, 0.3, 0.5], 0.12, 0.2, COBBLESTONE);
         }
         FISH | GRILLED => fish(&mut out, id),
         FENCE => {

@@ -309,6 +309,9 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Steam engines, carriages and goods wagons on rails, rafts and carts
 - Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk,
   eggs and young
+- Fire: wood, leaves, hay and dry grass burn, the wind drives the flames, rain and
+  water put them out, and buildings turn to coal and come down. Campfires burn logs
+  and grill fish on a spit. Fire steel lights them.
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
   tears, and grilled fish as a meal
 - Villagers with favours to do, helpers, wild animals and night walkers

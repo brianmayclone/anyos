@@ -308,3 +308,14 @@ or a step, compares them with the land as made, and lets the waiting train drive
 to the fourth stop, with a rest at every water tank: about 22 minutes.
 `forger_land` keeps sums of the two older ways of making land, they must never
 change.
+
+## Fire
+
+`--showcase --land=2 --seed=42 --blaze --hour=20` sets a wooden hut on fire,
+`--camp` instead shows a campfire with a fish on its spit from close by.
+
+`forger_fire` checks the rules: only what is fuel burns, and only with air; fire
+runs with the wind; rain ends what lies under the sky and nothing under a roof;
+water beside it ends it; charges go off; the number of burning cells is limited.
+A campfire eats one log after the other, turns to ashes, grills, and lights hay
+that stands beside it.

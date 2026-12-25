@@ -6,6 +6,8 @@ use crate::state::GameState;
 pub mod home;
 #[path = "demo/farm.rs"]
 pub mod farm;
+#[path = "demo/blaze.rs"]
+pub mod blaze;
 #[path = "demo/fishing.rs"]
 pub mod fishing;
 #[path = "demo/line.rs"]

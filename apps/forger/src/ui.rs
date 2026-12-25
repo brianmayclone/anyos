@@ -106,7 +106,7 @@ const ROWS: i32 = (MATERIALS.len() as i32 + COLUMNS - 1) / COLUMNS;
 const PAGE_Y: i32 = 78;
 const RECIPE_COLUMNS: i32 = 4;
 const RECIPE_W: i32 = COLUMNS * CELL_W / RECIPE_COLUMNS;
-const RECIPE_H: i32 = 45;
+const RECIPE_H: i32 = 41;
 const RECIPE_ROWS: i32 = (RECIPES.len() as i32 + RECIPE_COLUMNS - 1) / RECIPE_COLUMNS;
 const PAGE_H: i32 = if ROWS * CELL_H > RECIPE_ROWS * RECIPE_H { ROWS * CELL_H } else { RECIPE_ROWS * RECIPE_H };
 const BAG_H: i32 = PAGE_Y + PAGE_H + 12;
@@ -185,7 +185,7 @@ fn draw_backpack(c: &libanyui_client::Canvas, w: u32, h: u32, inventory: &Invent
         let count = format!("{}", n);
         let cw = libanyui_client::measure_text(&count, 1, 12).0 as i32;
         c.draw_text(x + w - 6 - cw, y + 24, if n > 0 { 0xFFFFFFFF } else { 0xFF7C868E }, 1, 12, &count);
-        let (size, name) = fitted(t(block::BLOCK_NAMES[id as usize]), w - 8);
+        let (size, name) = fitted(t(block::name(id)), w - 8);
         c.draw_text(x + 4, y + 44, if n > 0 { 0xFFE4E8EA } else { 0xFF7C868E }, 1, size, &name);
     }
 }
@@ -198,11 +198,11 @@ fn draw_recipes(c: &libanyui_client::Canvas, p: &Painter, (ox, oy): (i32, i32), 
         p.fill(x, y, RECIPE_W - 4, RECIPE_H - 3, 6, if ready { 0x34FFFFFF } else { 0x0CFFFFFF });
         p.image(x + 3, y + 3, icons::SIZE, icons.get(r.product), !ready);
         let (bright, soft) = if ready { (0xFFFFFFFF, 0xFFD0D6DA) } else { (0xFF8C969E, 0xFF7C868E) };
-        c.draw_text(x + 43, y + 6, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::BLOCK_NAMES[r.product as usize])));
+        c.draw_text(x + 43, y + 6, bright, 1, 11, &format!("{} {}", r.yield_count, t(block::name(r.product))));
         let mut needs = alloc::string::String::new();
         for (id, count) in r.needs {
             let gap = if needs.is_empty() { "" } else { " + " };
-            needs = format!("{}{}{} {}", needs, gap, count, t(block::BLOCK_NAMES[*id as usize]));
+            needs = format!("{}{}{} {}", needs, gap, count, t(block::name(*id)));
         }
         let (size, needs) = fitted(&needs, RECIPE_W - 52);
         c.draw_text(x + 43, y + 23, soft, 1, size, &needs);
@@ -347,7 +347,7 @@ fn draw_mining_overlay(
         0xFFFFFFFF,
         1,
         12,
-        t(block::BLOCK_NAMES[block_id as usize]),
+        t(block::name(block_id)),
     );
 }
 

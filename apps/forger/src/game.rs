@@ -76,6 +76,7 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     crate::menu::look_for_games(s, now);
     s.renderer.movers.vertices.clear();
     s.renderer.smoke.clear();
+    s.renderer.fires.clear();
     // Around the village next to where players begin.
     let world = &s.sim.world;
     let village = world.site(world.start.0, world.start.1);
@@ -266,6 +267,47 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let wind = if s.settings.weather { 0.4 + s.sim.weather.fall } else { 0.4 };
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
+    show_fires(s, [x, y, z], wind, now);
+}
+
+/// Flames, their light, and food over a campfire.
+fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: f32, now: u32) {
+    let world = &s.sim.world;
+    let mut fires: alloc::vec::Vec<([f32; 3], f32, f32)> = alloc::vec::Vec::new();
+    // Neighbours share one light, so it does not jump from cell to cell.
+    let mut lights = alloc::collections::BTreeMap::new();
+    for (&[x, y, z], flame) in &s.sim.fire.flames {
+        let covered = world.is_solid(x, y + 1, z);
+        let id = world.get_block(x, y, z);
+        if block::is_solid(id) && !block::is_shaped(id) && !block::is_leaves(id) && id != block::GRASS {
+            mesh::furniture::charring(&mut s.renderer.movers.vertices, [x, y, z], flame.charred(), crate::math::length(crate::math::sub([x as f32, y as f32, z as f32], eye)));
+        }
+        let foot = [x as f32 + 0.5, y as f32 + if covered { 0.35 } else { 0.85 }, z as f32 + 0.5];
+        let size = flame.size() * if id == block::GRASS { 0.55 } else { 1.0 };
+        if covered {
+            // It licks up the open sides.
+            for [dx, dz] in [[1, 0], [-1, 0], [0, 1], [0, -1]] {
+                if !world.is_solid(x + dx, y, z + dz) {
+                    let side = [foot[0] + dx as f32 * 0.6, y as f32 + 0.15, foot[2] + dz as f32 * 0.6];
+                    fires.push((side, 0.3, size));
+                }
+            }
+        } else {
+            fires.push((foot, 0.42, size));
+        }
+        lights.entry([x >> 2, y >> 2, z >> 2]).or_insert([foot[0], y as f32 + 1.4, foot[2]]);
+    }
+    s.renderer.fires = lights.into_values().collect();
+    for &[x, y, z] in &world.hearths {
+        let Some(block::Logs::Burning(n)) = block::logs(world.get_block(x, y, z)) else { continue };
+        fires.push(([x as f32 + 0.5, y as f32 + 0.12, z as f32 + 0.5], 0.17, 0.45 + n as f32 * 0.1));
+        s.renderer.fires.push([x as f32 + 0.5, y as f32 + 0.6, z as f32 + 0.5]);
+    }
+    s.renderer.smoke.burn(&fires, eye, wind);
+    for (&cell, &(id, done)) in &s.sim.hearths.spits {
+        let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
+        mesh::furniture::roasting(&mut s.renderer.movers.vertices, cell, id, (now % 6283) as f32 * 0.001);
+    }
 }
 
 fn run_ingame_tick(s: &mut crate::state::GameState) {

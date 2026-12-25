@@ -72,9 +72,18 @@ pub const MILK: u8 = 55;
 pub const ROD: u8 = 56;
 pub const FISH: u8 = 57;
 pub const GRILLED: u8 = 58;
+/// Logs in a ring of stones.
+pub const CAMPFIRE: u8 = 59;
 
 /// Materials to own. Cells know more blocks, the states of parts below.
-pub const BLOCK_COUNT: usize = 59;
+pub const BLOCK_COUNT: usize = 60;
+/// More things that are only carried. They have numbers beyond the states.
+const GOODS: u8 = 107;
+/// Steel and flint.
+pub const LIGHTER: u8 = GOODS;
+const GOODS_END: u8 = LIGHTER + 1;
+/// Length of a list with a place for every material.
+pub const KINDS: usize = 128;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: u8 = 40;
 
@@ -114,6 +123,37 @@ pub const SHAFT_ON: u8 = 198;
 /// A generator with one to eight pieces of coal.
 const FUEL: u8 = 200;
 pub const TANK: u8 = 8;
+/// A campfire with one to four logs in flames, and what is left of it.
+const CAMPS: u8 = 209;
+pub const LOGS: u8 = 4;
+pub const ASHES: u8 = CAMPS + LOGS;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Logs {
+    Fresh,
+    Burning(u8),
+    Ashes,
+}
+
+pub fn logs(id: u8) -> Option<Logs> {
+    match id {
+        CAMPFIRE => Some(Logs::Fresh),
+        CAMPS..ASHES => Some(Logs::Burning(id - CAMPS + 1)),
+        ASHES => Some(Logs::Ashes),
+        _ => None,
+    }
+}
+
+pub fn burning(logs: u8) -> u8 {
+    CAMPS + logs.clamp(1, LOGS) - 1
+}
+
+/// The name of a material.
+pub fn name(id: u8) -> &'static str {
+    const NAMES: [&str; (GOODS_END - GOODS) as usize] = ["Fire steel"];
+    let goods = || NAMES.get(id.checked_sub(GOODS)? as usize);
+    BLOCK_NAMES.get(id as usize).or_else(goods).copied().unwrap_or("")
+}
 
 /// A piece of furniture as a cell knows it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,7 +225,7 @@ pub fn nibbled(id: u8) -> u8 {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: u8) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED)
+    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | GOODS..GOODS_END)
 }
 
 /// What keeps animals from going on, though it is only one block high.
@@ -200,12 +240,12 @@ pub fn is_barrier(id: u8) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: u8) -> bool {
-    !matches!(id, SHAFT | SHAFT_ON | BALES..BALES_END) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, SHAFT | SHAFT_ON | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: u8) -> bool {
-    matches!(item(id), LADDER..=HAY)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE)
 }
 
 /// Not a full cube.
@@ -267,6 +307,7 @@ pub fn item(id: u8) -> u8 {
         id if set(id).is_some() => set(id).map_or(id, |s| s.item),
         id if fuel(id).is_some() => GENERATOR,
         BALES..BALES_END => HAY,
+        CAMPS..=ASHES => CAMPFIRE,
         id if rail(id).is_some() => RAIL,
         _ => gate(id).map_or(id, |(kind, ..)| kind),
     }
@@ -277,7 +318,7 @@ pub fn known(id: u8) -> bool {
     (id as usize) < BLOCK_COUNT && !is_carried(id)
         || rail(id).is_some()
         || fuel(id).is_some()
-        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON)
+        || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES)
 }
 
 /// Small things on the ground that nobody bumps into.
@@ -373,11 +414,12 @@ pub const BLOCK_NAMES: [&str; BLOCK_COUNT] = [
     "Fishing rod",
     "Fish",
     "Grilled fish",
+    "Campfire",
 ];
 
 pub fn is_solid(id: u8) -> bool {
     match item(id) {
-        AIR | WATER | LADDER | BED | CHAIR => false,
+        AIR | WATER | LADDER | BED | CHAIR | CAMPFIRE => false,
         DOOR | PADDOCK => !set(id).is_some_and(|s| s.open),
         _ => !is_slim(id),
     }
@@ -388,7 +430,7 @@ pub fn is_transparent(id: u8) -> bool {
 }
 
 pub fn is_light_source(id: u8) -> bool {
-    matches!(id, TORCH | LAMP_ON)
+    matches!(id, TORCH | LAMP_ON | CAMPS..ASHES)
 }
 
 pub fn translucency(id: u8) -> f32 {
@@ -401,7 +443,7 @@ pub fn translucency(id: u8) -> f32 {
 }
 
 pub fn is_collectible(id: u8) -> bool {
-    (id as usize) < BLOCK_COUNT && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: u8) -> bool {
@@ -418,7 +460,7 @@ pub fn material_kind(id: u8) -> MaterialKind {
         WATER => MaterialKind::Liquid,
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | ROPE => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | POLE | FENCE | PADDOCK => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CAMPFIRE | POLE | FENCE | PADDOCK => MaterialKind::Wood,
         LOCO | COACH | HOPPER | GENERATOR | PICKAXE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
