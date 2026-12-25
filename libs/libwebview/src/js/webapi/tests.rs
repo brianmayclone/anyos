@@ -487,3 +487,13 @@ fn automatic_margins_of_floats_are_zero() {
         console.log(b.getBoundingClientRect().left - a.getBoundingClientRect().right, b.offsetTop - a.offsetTop);
     "#), "0 0");
 }
+
+#[test]
+fn abort_controllers_have_their_members_on_the_prototype() {
+    assert_eq!(run("const a = new AbortController(), P = AbortController.prototype; let n = 0; a.signal.onabort = () => n++;
+        const one = a.signal === a.signal; a.abort('why'); a.abort();
+        let bad = ''; try { P.abort.call({}); } catch (e) { bad = e.name; }
+        class Own extends AbortController {} const o = new Own(); o.abort();
+        console.log('signal' in P, 'abort' in P, Object.keys(a).length, one, a.signal.aborted, a.signal.reason, n, bad, o.signal.aborted)"),
+        "true true 0 true true why 1 TypeError true");
+}

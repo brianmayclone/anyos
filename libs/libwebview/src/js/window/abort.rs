@@ -50,10 +50,21 @@ pub(super) fn install(vm: &Vm, window: &mut JsObject, parent: Option<Rc<RefCell<
     ctor.set_property("timeout".into(), native_fn("timeout", timeout));
     ctor.set_property("any".into(), native_fn("any", any));
     window.set("AbortSignal".into(), ctor);
-    window.set(
-        "AbortController".into(),
-        make_native_constructor(vm, "AbortController", controller, None),
-    );
+    let ctor = make_native_constructor(vm, "AbortController", controller, None);
+    if let Some(proto) = ctor_prototype(&ctor) {
+        let mut proto = proto.borrow_mut();
+        proto.properties.insert("signal".into(), Property::accessor(Some(native_fn("get signal", |vm, _| {
+            own_signal(vm).unwrap_or(JsValue::Undefined)
+        })), None));
+        proto.set("abort".into(), native_fn("abort", |vm, args| {
+            if let Some(signal) = own_signal(vm) {
+                abort(vm, signal, reason(vm, args));
+            }
+            JsValue::Undefined
+        }));
+        proto.invalidate_shape();
+    }
+    window.set("AbortController".into(), ctor);
 }
 
 fn readonly(target: &JsValue, key: &str, value: JsValue) {
@@ -234,16 +245,28 @@ fn controller(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     if let JsValue::Object(o) = &ctrl {
         o.borrow_mut().internal_tag = Some("AbortController".into());
     }
-    readonly(&ctrl, "signal", signal(vm, None));
-    ctrl.set_property("abort".into(), native_fn("abort", |vm, args| {
-        if !matches!(&vm.current_this, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some("AbortController")) {
-            vm.throw_native(vm.make_type_error("AbortController.abort called on invalid receiver"));
-            return JsValue::Undefined;
-        }
-        abort(vm, vm.current_this.get_property("signal"), reason(vm, args));
-        JsValue::Undefined
-    }));
+    let signal = signal(vm, None);
+    ctrl.set_hidden_property(SIGNAL.into(), signal);
     ctrl
+}
+
+fn ctor_prototype(ctor: &JsValue) -> Option<Rc<RefCell<JsObject>>> {
+    match ctor {
+        JsValue::Function(f) => f.borrow().prototype.clone(),
+        _ => None,
+    }
+}
+
+/// Slot of a controller, hidden from scripts by its first character.
+const SIGNAL: &str = "\0signal";
+
+/// The signal of the controller a member was called on.
+fn own_signal(vm: &mut Vm) -> Option<JsValue> {
+    if matches!(&vm.current_this, JsValue::Object(o) if o.borrow().internal_tag.as_deref() == Some("AbortController")) {
+        return Some(vm.current_this.get_property(SIGNAL));
+    }
+    vm.throw_native(vm.make_type_error("Illegal invocation"));
+    None
 }
 
 fn timeout(vm: &mut Vm, args: &[JsValue]) -> JsValue {
