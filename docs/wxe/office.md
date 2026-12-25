@@ -874,6 +874,15 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   proxies, client certificates and NTLM, Negotiate, Digest or Passport
   sign-in are not available. `tests/compat/windows_winhttp.c` checks both
   ABIs against `winhttp_server.py` on the host.
+- 64-bit programs can use the classes of `Windows.Web.Http`: the client and
+  its base filter, requests, responses, their headers and content, plus
+  `DataReader` and `CryptographicBuffer`. They send their requests through
+  WinHTTP. Word needs them as soon as it has a network. A setting that is not
+  supported yet returns an error: ignoring certificate errors, the cookie
+  manager and cache control. Compression is not asked for and progress is not
+  reported. `tests/compat/windows_web_http.c` checks them.
+- A request goes on when the thread that started it ends. Its helper belongs
+  to the process.
 - WinINet uses the same objects. In a session with `INTERNET_FLAG_ASYNC`,
   calls with a context return `ERROR_IO_PENDING` and finish with
   `INTERNET_STATUS_REQUEST_COMPLETE`. Cookies follow RFC 6265 and are kept
