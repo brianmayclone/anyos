@@ -354,7 +354,7 @@ impl Post {
             let turn = (self.number & 1) as usize;
             let (now, before) = (&mixed[turn], &mixed[1 - turn]);
             let old = self.last.replace(Some((haze.place, *lens)));
-            self.gather.draw(now, &[("uScene", t.picture.color), ("uBefore", before.color), ("uDepth", t.scene.depth)], |p| {
+            self.gather.draw(now, &[("uScene", t.picture.color), ("uBefore", before.color), ("uDepth", t.scene.depth), ("uMoves", t.scene.color)], |p| {
                 let (place, was) = old.unwrap_or((haze.place, *lens));
                 let k = 1.0 / (FAR - NEAR);
                 texel(p, &t.picture);
@@ -363,6 +363,8 @@ impl Post {
                 for (name, v) in [("uRight", lens.right), ("uUp", lens.up), ("uForward", lens.forward), ("uWay", way), ("uOldRight", was.right), ("uOldUp", was.up), ("uOldForward", was.forward)] {
                     gl::uniform3f(p.at(name), v[0], v[1], v[2]);
                 }
+                let aside = self.aside(t.scene.width, t.scene.height);
+                gl::uniform2f(p.at("uAside"), aside[0] * -0.5, aside[1] * 0.5);
                 gl::uniform1f(p.at("uFresh"), if old.is_some() { 0.0 } else { 1.0 });
             });
             self.sharp.draw(&window, &[("uScene", now.color)], |p| {

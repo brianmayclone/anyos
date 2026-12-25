@@ -1094,6 +1094,7 @@ impl Renderer {
             let near = [cam_x, cam_y, cam_z].map(|v| gl::floor(v * 0.01) * 100.0);
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
         }
+        gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
@@ -1442,7 +1443,11 @@ impl Renderer {
         }
         if pass == Kind::Terrain && !self.movers.vertices.is_empty() {
             let count = self.movers.vertices.len() / FLOATS_PER_VERTEX;
+            // Unknown to the shader of the lower quality, which ignores it.
+            let still = gl::get_uniform_location(self.block_program, "uStill");
+            gl::uniform1f(still, 0.0);
             self.draw_triangles(self.movers_vbo, 0, count as i32, stride);
+            gl::uniform1f(still, 1.0);
         }
     }
 
@@ -1703,6 +1708,19 @@ fn perspective(fov_deg: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     m[11] = -1.0;
     m[14] = 2.0 * far * near * nf;
     m
+}
+
+/// Lay something over the picture that moves by itself, such as rain. It takes
+/// from the alpha what it covers, FS_GATHER asks for that.
+fn blend_moving(on: bool) {
+    const ZERO: u32 = 0;
+    let alpha = if on { ZERO } else { gl::GL_ONE };
+    gl::blend_func_separate(gl::GL_SRC_ALPHA, gl::GL_ONE_MINUS_SRC_ALPHA, alpha, gl::GL_ONE_MINUS_SRC_ALPHA);
+    if on {
+        gl::enable(gl::GL_BLEND);
+    } else {
+        gl::disable(gl::GL_BLEND);
+    }
 }
 
 fn look_matrix(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) -> Mat4 {

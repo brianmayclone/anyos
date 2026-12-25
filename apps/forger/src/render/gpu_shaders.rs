@@ -115,6 +115,7 @@ uniform vec4 uLamp6;
 uniform vec4 uLamp7;
 uniform sampler2D uFlood;
 uniform vec3 uFloodFrom;
+uniform float uStill;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
@@ -267,7 +268,8 @@ void main() {
     haze = max(haze, clamp((distance - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
     float toward = max(dot(ray, uSunDir), 0.0);
     vec3 air = uFogColor + uGlow * toward * toward * toward * toward;
-    gl_FragColor = vec4(mix(color, air, haze), 1.0);
+    // Zero for what moves by itself, FS_GATHER asks for it.
+    gl_FragColor = vec4(mix(color, air, haze), uStill);
 }
 "
 );
@@ -685,6 +687,8 @@ uniform vec3 uOldRight;
 uniform vec3 uOldUp;
 uniform vec3 uOldForward;
 uniform float uFresh;
+uniform sampler2D uMoves;
+uniform vec2 uAside;
 void main() {
     vec2 dx = vec2(uTexel.x, 0.0);
     vec2 dy = vec2(0.0, uTexel.y);
@@ -705,7 +709,13 @@ void main() {
     vec4 old = clamp(texture2D(uBefore, was), low, high);
     vec2 rim = abs(was - 0.5);
     float part = max(rim.x, rim.y) > 0.5 ? 1.0 : 0.1;
-    gl_FragColor = mix(old, middle, max(part, uFresh));
+    // Nobody knows where a moving thing was, so it has only this picture, read
+    // where it would be if the camera had not gone aside.
+    float still = min(texture2D(uMoves, vUv).a, min(texture2D(uMoves, vUv - dx - dy).a, texture2D(uMoves, vUv + dx + dy).a));
+    still = min(still, min(texture2D(uMoves, vUv + dx - dy).a, texture2D(uMoves, vUv - dx + dy).a));
+    float moves = clamp((1.0 - still) * 3.0, 0.0, 1.0);
+    middle = mix(middle, texture2D(uScene, vUv + uAside), moves);
+    gl_FragColor = mix(old, middle, max(max(part, moves), uFresh));
 }
 ";
 

@@ -87,7 +87,7 @@ impl Fall {
         gl::enable_vertex_attrib_array(corner);
         gl::vertex_attrib_pointer(point, 3, gl::GL_FLOAT, false, 20, 0);
         gl::vertex_attrib_pointer(corner, 2, gl::GL_FLOAT, false, 20, 12);
-        gl::enable(gl::GL_BLEND);
+        super::blend_moving(true);
         gl::disable(gl::GL_CULL_FACE);
         gl::depth_mask(false);
         let sway = (scene.now % 62832) as f32 * 0.001;
@@ -113,7 +113,7 @@ impl Fall {
         }
         gl::depth_mask(true);
         gl::enable(gl::GL_CULL_FACE);
-        gl::disable(gl::GL_BLEND);
+        super::blend_moving(false);
         gl::disable_vertex_attrib_array(point);
         gl::disable_vertex_attrib_array(corner);
     }

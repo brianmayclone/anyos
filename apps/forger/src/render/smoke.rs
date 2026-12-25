@@ -204,13 +204,13 @@ pub(super) fn discs(program: u32, vbo: u32, mut list: Vec<Disc>, mvp: &[f32; 16]
     gl::enable_vertex_attrib_array(corner);
     gl::vertex_attrib_pointer(point, 3, gl::GL_FLOAT, false, FLOATS as i32 * 4, 0);
     gl::vertex_attrib_pointer(corner, 4, gl::GL_FLOAT, false, FLOATS as i32 * 4, 12);
-    gl::enable(gl::GL_BLEND);
+    super::blend_moving(true);
     gl::disable(gl::GL_CULL_FACE);
     gl::depth_mask(false);
     gl::draw_arrays(gl::GL_TRIANGLES, 0, (points.len() / FLOATS) as i32);
     gl::depth_mask(true);
     gl::enable(gl::GL_CULL_FACE);
-    gl::disable(gl::GL_BLEND);
+    super::blend_moving(false);
     gl::disable_vertex_attrib_array(point);
     gl::disable_vertex_attrib_array(corner);
 }
