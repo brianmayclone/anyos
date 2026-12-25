@@ -6,7 +6,7 @@ image's passwordless test administrator and access to Debian mirrors.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
 that starts with the private home folder of an account without one.
-The calc and xboard variants require a preloaded LXE base with Pillow on the host.
+The calc, xboard, gimp and godot variants require a preloaded LXE base with Pillow on the host.
 The claude-progress variant verifies the LXE setup UI and Dock, stopping
 before app installation. The XZoom check covers opening a window. It does not check magnification.
 """
@@ -19,6 +19,10 @@ import time
 from linux_gui import boot
 from qmp_mouse import pointer
 from run import check
+
+
+# Programs found by their name, with the Debian package that has them.
+SEARCHED = {"gimp": b"gimp", "godot": b"godot3"}
 
 
 def wait_for_code(guest):
@@ -104,7 +108,7 @@ def wait_for_reply(guest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress"), default="xzoom",
+    parser.add_argument("--package", choices=("xzoom", "code", "claude-code", "calc", "xboard", "claude-progress", *SEARCHED), default="xzoom",
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
@@ -189,6 +193,33 @@ def main():
                     guest.screenshot("installed")
                     from libreoffice import store_calc
                     store_calc(guest, click)
+                    return
+                if args.package in SEARCHED:
+                    package = SEARCHED[args.package]
+                    action = (552, 209)
+                    click(125, 105)
+                    for key in args.package:
+                        guest.key(key)
+                    time.sleep(1)
+                    guest.screenshot("find")
+                    install()
+                    guest.screenshot("package-approval")
+                    click(620, 505)
+                    guest.wait(rb"Setting up " + package + rb" ", 900)
+                    found = guest.wait(rb"lxe: installed /Applications/[^\r\n]+\.app", 300)
+                    name = re.search(rb"installed (/Applications/[^\r\n]+\.app)$", found)[1]
+                    print("Installed", name.decode(errors="replace"), flush=True)
+                    time.sleep(5)
+                    guest.screenshot("installed")
+                    click(*action)
+                    guest.wait(rb"PERM_NEEDED for '" + re.escape(name) + rb"'")
+                    time.sleep(.8)
+                    guest.key("ret")
+                    guest.wait(rb"execve: .*linux='/usr/bin/" + package, 120)
+                    guest.wait(rb"first_present tid=\d+ win=\d+ size=", 120)
+                    for shot in range(3):
+                        time.sleep(15)
+                        guest.screenshot(f"launched-{shot}")
                     return
                 if args.package == "claude-progress":
                     action = (552, 209)

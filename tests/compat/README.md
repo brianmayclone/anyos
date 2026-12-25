@@ -276,6 +276,8 @@ Pixel, englische Menüs und die deutsche Tastaturbelegung.
 
 ```bash
 python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package calc
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package gimp --nvme
+python3 tests/compat/store_lxe.py build/common-base/current/anyos-uefi.img --package godot --nvme
 ```
 
 Der [Rechtetest](https://github.com/brianmayclone/anyos/issues/924) prüft
