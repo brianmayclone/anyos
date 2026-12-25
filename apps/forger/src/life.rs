@@ -5,6 +5,8 @@
 pub mod path;
 #[path = "life/mind.rs"]
 pub mod mind;
+#[path = "life/family.rs"]
+pub mod family;
 #[path = "life/farm.rs"]
 pub mod farm;
 #[path = "life/village.rs"]
@@ -177,6 +179,8 @@ pub struct Life {
     pub random: Random,
     pub village: village::Village,
     pub air: wild::Air,
+    /// The time when wild animals pair.
+    pub spring: bool,
     steps: wild::Steps,
     next: u32,
     until_spawn: f32,
@@ -189,7 +193,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), air: Default::default(), steps: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), air: Default::default(), spring: false, steps: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -206,10 +210,10 @@ impl Life {
         self.steps.listen(people, dt);
         self.until_spawn -= dt;
         if self.until_spawn <= 0.0 {
-            self.until_spawn = 1.5;
+            self.until_spawn = family::BEAT;
             self.spawn(world, people, dark);
             self.tend_villages(world, people, 1.5);
-            self.breed();
+            self.families();
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
         // Everybody but husks leaves room for players.
@@ -348,7 +352,8 @@ impl Life {
         if species == Species::Husk && lit(world, [x, y, z]) {
             return;
         }
-        self.add(species, [x as f32 + 0.5, y as f32, z as f32 + 0.5]);
+        let genes = family::Genes::random(&mut self.random);
+        self.add(species, [x as f32 + 0.5, y as f32, z as f32 + 0.5]).farm.genes = genes;
     }
 }
 

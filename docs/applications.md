@@ -307,8 +307,9 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Railway lines between far villages with stations, tunnels and viaducts; a train
   waits at the first one, the fourth stop is some twenty minutes away
 - Steam engines, carriages and goods wagons on rails, rafts and carts
-- Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk,
-  eggs and young
+- Pastures with fences, hay and ropes; sheep, cattle and hens give wool, milk
+  and eggs. A fed male and female have young, which the mother carries for a while;
+  coats are handed down from both parents. Wild animals pair in spring.
 - Fire: wood, leaves, hay and dry grass burn, the wind drives the flames, rain and
   water put them out, and buildings turn to coal and come down. Campfires burn logs
   and grill fish on a spit. Fire steel lights them.

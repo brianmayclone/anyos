@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use super::{Demo, Scene, Stop};
 use crate::block::*;
+use crate::life::family::Genes;
 use crate::life::farm::{Tie, YOUNG};
 use crate::life::Species;
 use crate::math::*;
@@ -84,6 +85,11 @@ pub fn farm(s: &mut GameState) -> Demo {
         c.farm.young = young;
         c.farm.full = 100.0;
         c.farm.wares = if shorn { 200.0 } else { 0.0 };
+        // Every coat, and one male of each kind.
+        let n = out.len();
+        c.farm.genes = Genes { female: !matches!(n, 1 | 3 | 7), coat: [[0, 0], [1, 1], [0, 2], [0, 1], [1, 2], [2, 2], [2, 2], [0, 1], [1, 2]].get(n).copied().unwrap_or(if n == 10 { [2, 2] } else { [0, 0] }) };
+        c.farm.fond = if matches!(n, 0 | 1 | 3 | 4) { 60.0 } else { 0.0 };
+        c.farm.carries = if n == 11 { 20.0 } else { 0.0 };
         out.push(c.id);
     }
     let tie = |s: &mut GameState, id: u32, tie: Tie| {

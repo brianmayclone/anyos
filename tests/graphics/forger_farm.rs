@@ -16,6 +16,7 @@ mod land;
 #[path = "../../apps/forger/src/world.rs"]
 mod world;
 
+use life::family::Genes;
 use life::farm::{Care, Farm, Tie, MEAL, ROPE, YOUNG};
 use life::{Deed, Life, Person, Species};
 use math::*;
@@ -204,22 +205,98 @@ fn two_that_are_fed_get_young_that_grow() {
     let lone = keep(&mut life, Species::Shaggy, 3.5, 2.5);
     for c in &mut life.creatures {
         c.farm.full = 0.0;
+        c.farm.genes = Genes { female: c.id != b, coat: if c.id == b { [1, 1] } else { [2, 2] } };
     }
     for id in [a, b, lone] {
         assert_eq!(life.care(id, 1, block::HAY), Some((Care::Feed, Some(block::HAY), None)));
         assert_eq!(life.care(id, 1, block::HAY).unwrap().0, Care::NotHungry);
     }
     let mut who = person(0.5, 14.5, 0);
-    run(&mut w, &mut life, &mut who, [0.0; 3], false, 15.0);
+    run(&mut w, &mut life, &mut who, [0.0; 3], false, 20.0);
+    // They have met. She carries, he and the lonely one do not.
+    let early = of(&life, a).expects();
+    assert!(early > 0.0 && of(&life, b).expects() == 0.0 && of(&life, lone).expects() == 0.0);
+    assert!(life.creatures.iter().all(|c| c.farm.young <= 0.0));
+    run(&mut w, &mut life, &mut who, [0.0; 3], false, 40.0);
+    assert!(of(&life, a).expects() > early);
+    run(&mut w, &mut life, &mut who, [0.0; 3], false, 50.0);
     let young: Vec<u32> = life.creatures.iter().filter(|c| c.farm.young > 0.0).map(|c| c.id).collect();
-    assert_eq!(young.len(), 1);
-    let small = of(&life, young[0]).size().1;
-    assert!(small < 0.7 && of(&life, young[0]).species == Species::Woolly);
+    assert!((1..=2).contains(&young.len()) && of(&life, a).expects() == 0.0);
+    let child = of(&life, young[0]);
+    assert!(child.size().1 < 0.75 && child.species == Species::Woolly && child.farm.mother == a && child.farm.kept);
+    // One half of the coat from each, and the stronger one shows.
+    assert_eq!((child.farm.genes.coat, child.farm.genes.look()), ([2, 1], 1));
     assert_eq!(life.care(young[0], 1, block::AIR).unwrap().0, Care::TooYoung);
     life.creatures.iter_mut().find(|c| c.id == young[0]).unwrap().farm.young = 0.5;
     run(&mut w, &mut life, &mut who, [0.0; 3], false, 1.0);
     assert!(of(&life, young[0]).size().1 > 1.19);
     assert!(YOUNG > 60.0);
+}
+
+#[test]
+fn two_females_stay_without_young() {
+    let mut w = field();
+    let mut life = Life::new(9);
+    for x in [0.5, 2.5] {
+        let id = keep(&mut life, Species::Woolly, x, 0.5);
+        life.creatures.iter_mut().find(|c| c.id == id).unwrap().farm.fond = 60.0;
+    }
+    run(&mut w, &mut life, &mut person(0.5, 14.5, 0), [0.0; 3], false, 20.0);
+    assert!(life.creatures.iter().all(|c| c.expects() == 0.0));
+}
+
+#[test]
+fn the_young_follow_their_mother() {
+    let mut w = field();
+    let mut life = Life::new(4);
+    let mother = keep(&mut life, Species::Shaggy, 0.5, 0.5);
+    let child = keep(&mut life, Species::Shaggy, 16.5, 0.5);
+    let c = life.creatures.iter_mut().find(|c| c.id == child).unwrap();
+    (c.farm.young, c.farm.mother) = (YOUNG, mother);
+    run(&mut w, &mut life, &mut person(0.5, 14.5, 0), [0.0; 3], false, 25.0);
+    assert!(length(sub(of(&life, mother).pos, of(&life, child).pos)) < 7.0);
+}
+
+#[test]
+fn males_give_wool_but_neither_milk_nor_eggs() {
+    let mut life = Life::new(4);
+    for (species, gives) in [(Species::Woolly, true), (Species::Shaggy, false), (Species::Hen, false)] {
+        let id = keep(&mut life, species, 0.5, 0.5);
+        let c = life.creatures.iter_mut().find(|c| c.id == id).unwrap();
+        assert!(c.gives());
+        c.farm.genes.female = false;
+        assert_eq!((c.gives(), c.ready()), (gives, gives));
+    }
+}
+
+#[test]
+fn wild_animals_pair_only_in_spring() {
+    for spring in [false, true] {
+        let mut w = field();
+        let mut life = Life::new(12);
+        life.spring = spring;
+        for i in 0..4 {
+            life.add(Species::Deer, [i as f32 * 2.0 - 30.5, 151.0, -30.5]).farm.genes.female = i % 2 == 0;
+        }
+        // Nobody is close enough to frighten them.
+        let mut who = person(10.5, 10.5, 0);
+        let mut met = false;
+        for _ in 0..20 {
+            run(&mut w, &mut life, &mut who, [0.0; 3], false, 10.0);
+            met |= life.creatures.iter().any(|c| c.farm.carries > 0.0);
+        }
+        assert_eq!(met, spring);
+    }
+}
+
+#[test]
+fn genes_survive_a_byte_and_bad_bytes_are_refused() {
+    let mut random = Random(5);
+    for _ in 0..100 {
+        let g = Genes::random(&mut random);
+        assert_eq!(Genes::from_u8(g.to_u8()), Some(g));
+    }
+    assert!(Genes::from_u8(0b110).is_none() && Genes::from_u8(255).is_none());
 }
 
 #[test]

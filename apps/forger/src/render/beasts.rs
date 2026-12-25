@@ -45,7 +45,8 @@ impl Movers {
         let mut on = Stand {
             pos,
             turn,
-            size: c.growth(),
+            // Cocks, rams and bulls are larger.
+            size: c.growth() * if c.farm.genes.female { 1.0 } else { 1.08 },
             hurt: c.hurt < 0.25,
             sides: if far < 12.0 { 12 } else if far < 26.0 { 8 } else { 6 },
         };
@@ -59,6 +60,7 @@ impl Movers {
             flick: if c.is_down() { 0.0 } else { 1.0 } * (sin_cos(clock * 0.9).0 - 0.82).max(0.0) * 3.0 * sin_cos(clock * 19.0).0,
             large: 1.0 + (1.0 - c.growth()) * 0.45,
             lies: c.farm.lying,
+            belly: 1.0 + 0.2 * c.expects(),
         };
         match c.species {
             Species::Woolly => self.woolly(c, &mut on, &a),
@@ -96,6 +98,7 @@ impl Movers {
         if a.lies {
             on.pos[1] -= 0.4 * on.size;
         }
+        let fleece = [WOOL, FUR, HAIR][c.farm.genes.look()];
         // Shorn, only a thin coat is left.
         let (coat, rough) = if c.ready() { (1.0, 0.055) } else { (0.76, 0.0) };
         let k = coat * a.breath;
@@ -103,15 +106,15 @@ impl Movers {
         self.tube(on, &[
             ([0.0, y + 0.02, 0.62 * coat + 0.02], 0.12 * k, 0.14 * k),
             ([0.0, y, 0.54 * coat + 0.02], 0.27 * k, 0.28 * k),
-            ([0.0, y, 0.34], 0.37 * k, 0.36 * k),
-            ([0.0, y - 0.01, 0.08], 0.4 * k, 0.38 * k),
+            ([0.0, y, 0.34], 0.37 * k * a.belly, 0.36 * k),
+            ([0.0, y - 0.01, 0.08], 0.4 * k * a.belly, 0.38 * k * a.belly),
             ([0.0, y + 0.02, -0.18], 0.37 * k, 0.37 * k),
             ([0.0, y + 0.09, -0.4], 0.27 * k, 0.31 * k),
             ([0.0, y + 0.18, -0.54], 0.14 * k, 0.18 * k),
-        ], WOOL, rough);
-        self.bead(on, [0.0, y + 0.02, 0.62 * coat + 0.05], [0.07, 0.11, 0.06], WOOL);
+        ], fleece, rough);
+        self.bead(on, [0.0, y + 0.02, 0.62 * coat + 0.05], [0.07, 0.11, 0.06], fleece);
         let neck = Neck { at: [0.0, 0.98, -0.42], angle: -c.nod * 1.2 + a.chew - a.lies as u8 as f32 * 0.3, large: a.large };
-        self.tube(on, &neck.rings([([0.0, -0.06, 0.06], 0.17 * coat, 0.2 * coat), ([0.0, 0.0, -0.08], 0.15 * coat, 0.18 * coat), ([0.0, 0.05, -0.2], 0.13 * coat, 0.15 * coat)]), WOOL, rough);
+        self.tube(on, &neck.rings([([0.0, -0.06, 0.06], 0.17 * coat, 0.2 * coat), ([0.0, 0.0, -0.08], 0.15 * coat, 0.18 * coat), ([0.0, 0.05, -0.2], 0.13 * coat, 0.15 * coat)]), fleece, rough);
         self.tube(on, &neck.rings([
             ([0.0, 0.07, -0.08], 0.1, 0.11),
             ([0.0, 0.07, -0.2], 0.125, 0.135),
@@ -120,11 +123,23 @@ impl Movers {
             ([0.0, -0.045, -0.51], 0.045, 0.05),
         ]), HAIR, 0.0);
         if coat > 0.9 {
-            self.tube(on, &neck.rings([([0.0, 0.13, -0.06], 0.11, 0.09), ([0.0, 0.19, -0.15], 0.115, 0.075), ([0.0, 0.17, -0.25], 0.07, 0.045)]), WOOL, rough);
+            self.tube(on, &neck.rings([([0.0, 0.13, -0.06], 0.11, 0.09), ([0.0, 0.19, -0.15], 0.115, 0.075), ([0.0, 0.17, -0.25], 0.07, 0.045)]), fleece, rough);
         }
         for side in [-1.0f32, 1.0] {
             let lift = a.flick * 0.05 * side.max(0.0);
             self.tube(on, &neck.rings([([0.1 * side, 0.12, -0.13], 0.025, 0.035), ([0.19 * side, 0.1 + lift, -0.12], 0.022, 0.05), ([0.28 * side, 0.05 + lift, -0.11], 0.01, 0.022)]), HAIR, 0.0);
+        }
+        if !c.farm.genes.female && c.growth() > 0.85 {
+            // Horns of a ram wind around the ears.
+            for side in [-1.0f32, 1.0] {
+                let turn = |i: usize| {
+                    let (s, co) = sin_cos(i as f32 * 0.72 - 0.4);
+                    let r = 0.125 - i as f32 * 0.006;
+                    let thick = 0.046 - i as f32 * 0.0055;
+                    ([(0.1 + i as f32 * 0.021) * side, 0.1 + co * r, -0.12 + s * r], thick, thick)
+                };
+                self.tube(on, &neck.rings([0, 1, 2, 3, 4, 5, 6, 7].map(turn)), block::SANDSTONE, 0.0);
+            }
         }
         self.eyes(on, a, &neck, [0.108, 0.09, -0.255], 0.024);
         self.walk(on, a, [0.18, -0.3, 0.34], 0.52, [0.085, 0.046, 0.036], [HAIR, DARK]);
@@ -134,22 +149,23 @@ impl Movers {
         if a.lies {
             on.pos[1] -= 0.52 * on.size;
         }
+        let [fur, hair] = [[FUR, HAIR], [HAIR, DARK], [WOOL, WOOL]][c.farm.genes.look()];
         let k = a.breath;
         let sway = sin_cos(a.phase).0 * 0.02 * (!a.lies) as u8 as f32;
         self.tube(on, &[
             ([0.0, 1.13, 0.84], 0.1, 0.12),
             ([0.0, 1.1, 0.77], 0.25, 0.26),
             ([0.0, 1.07, 0.56], 0.35 * k, 0.35 * k),
-            ([0.0, 1.03, 0.2], 0.4 * k, 0.4 * k),
+            ([0.0, 1.03 - (a.belly - 1.0) * 0.2, 0.2], 0.4 * k * a.belly, 0.4 * k * a.belly),
             ([0.0, 1.05, -0.14], 0.39 * k, 0.4 * k),
             ([0.0, 1.12, -0.42], 0.34, 0.39),
             ([0.0, 1.16, -0.62], 0.24, 0.31),
             ([0.0, 1.17, -0.74], 0.14, 0.2),
-        ], FUR, 0.03);
+        ], fur, 0.03);
         // Long hair hangs from flanks and breast, it sways with the walk.
-        self.tube(on, &[([sway, 0.86, 0.7], 0.2, 0.1), ([sway, 0.8, 0.4], 0.35, 0.22), ([sway, 0.77, 0.0], 0.385, 0.25), ([sway, 0.8, -0.4], 0.32, 0.25), ([sway, 0.92, -0.72], 0.15, 0.2)], HAIR, 0.07);
+        self.tube(on, &[([sway, 0.86, 0.7], 0.2, 0.1), ([sway, 0.8, 0.4], 0.35, 0.22), ([sway, 0.77, 0.0], 0.385 * a.belly, 0.25), ([sway, 0.8, -0.4], 0.32, 0.25), ([sway, 0.92, -0.72], 0.15, 0.2)], hair, 0.07);
         let tail = a.flick * 0.12 + sway;
-        self.tube(on, &[([0.0, 1.27, 0.8], 0.035, 0.035), ([tail * 0.3, 1.1, 0.89], 0.026, 0.026), ([tail, 0.78, 0.9], 0.022, 0.022), ([tail * 1.3, 0.66, 0.9], 0.055, 0.06), ([tail * 1.5, 0.48, 0.9], 0.02, 0.02)], HAIR, 0.0);
+        self.tube(on, &[([0.0, 1.27, 0.8], 0.035, 0.035), ([tail * 0.3, 1.1, 0.89], 0.026, 0.026), ([tail, 0.78, 0.9], 0.022, 0.022), ([tail * 1.3, 0.66, 0.9], 0.055, 0.06), ([tail * 1.5, 0.48, 0.9], 0.02, 0.02)], hair, 0.0);
         let neck = Neck { at: [0.0, 1.2, -0.62], angle: -c.nod * 1.15 + a.chew - a.lies as u8 as f32 * 0.25, large: a.large };
         self.tube(on, &neck.rings([
             ([0.0, -0.04, 0.12], 0.23, 0.27),
@@ -157,12 +173,12 @@ impl Movers {
             ([0.0, 0.06, -0.24], 0.175, 0.185),
             ([0.0, 0.0, -0.42], 0.135, 0.145),
             ([0.0, -0.06, -0.55], 0.12, 0.115),
-        ]), FUR, 0.02);
+        ]), fur, 0.02);
         self.tube(on, &neck.rings([([0.0, -0.055, -0.52], 0.122, 0.118), ([0.0, -0.075, -0.61], 0.125, 0.105), ([0.0, -0.085, -0.665], 0.08, 0.066)]), SKIN, 0.0);
         for side in [-1.0f32, 1.0] {
             self.bead(on, neck.place([0.055 * side, -0.055, -0.655]), [0.022, 0.018, 0.022], DARK);
             let lift = a.flick * 0.05 * side.max(0.0);
-            self.tube(on, &neck.rings([([0.15 * side, 0.13, -0.16], 0.03, 0.045), ([0.27 * side, 0.09 + lift, -0.15], 0.03, 0.075), ([0.38 * side, 0.01 + lift, -0.14], 0.012, 0.03)]), HAIR, 0.0);
+            self.tube(on, &neck.rings([([0.15 * side, 0.13, -0.16], 0.03, 0.045), ([0.27 * side, 0.09 + lift, -0.15], 0.03, 0.075), ([0.38 * side, 0.01 + lift, -0.14], 0.012, 0.03)]), hair, 0.0);
             // Horns sweep out, forward and up. Calves have none.
             if c.growth() > 0.85 {
                 self.tube(on, &neck.rings([
@@ -179,15 +195,16 @@ impl Movers {
         // A fringe over the forehead, in strands.
         for (x, long) in [(-0.1, 0.13), (-0.035, 0.19), (0.04, 0.17), (0.105, 0.12)] {
             let x = x + sway * 0.6;
-            self.tube(on, &neck.rings([([x * 0.7, 0.27, -0.13], 0.055, 0.04), ([x, 0.25, -0.29], 0.05, 0.035), ([x * 1.1, 0.25 - long * 0.6, -0.395], 0.036, 0.024), ([x * 1.15, 0.25 - long * 1.15, -0.43], 0.01, 0.01)]), HAIR, 0.0);
+            self.tube(on, &neck.rings([([x * 0.7, 0.27, -0.13], 0.055, 0.04), ([x, 0.25, -0.29], 0.05, 0.035), ([x * 1.1, 0.25 - long * 0.6, -0.395], 0.036, 0.024), ([x * 1.15, 0.25 - long * 1.15, -0.43], 0.01, 0.01)]), hair, 0.0);
         }
-        self.walk(on, a, [0.21, -0.42, 0.56], 0.76, [0.135, 0.078, 0.06], [FUR, DARK]);
+        self.walk(on, a, [0.21, -0.42, 0.56], 0.76, [0.135, 0.078, 0.06], [fur, DARK]);
     }
 
     fn hen(&mut self, c: &Creature, on: &mut Stand, a: &Life) {
         if a.lies {
             on.pos[1] -= 0.13 * on.size;
         }
+        let (body, cock) = ([FUR, HAIR, WOOL][c.farm.genes.look()], !c.farm.genes.female && c.growth() > 0.75);
         let k = a.breath;
         self.tube(on, &[
             ([0.0, 0.31, -0.18], 0.045, 0.06),
@@ -196,10 +213,15 @@ impl Movers {
             ([0.0, 0.285, 0.1], 0.105 * k, 0.105 * k),
             ([0.0, 0.35, 0.19], 0.06, 0.075),
             ([0.0, 0.43, 0.25], 0.035, 0.06),
-        ], FUR, 0.02);
+        ], body, 0.02);
         // Three dark feathers bend back over the tail.
         for x in [-0.03f32, 0.0, 0.03] {
             let high = 0.56 - x.abs() * 1.6;
+            if cock {
+                // Long sickles in an arch.
+                self.tube(on, &[([x * 0.5, 0.37, 0.18], 0.022, 0.04), ([x * 1.2, high + 0.08, 0.25], 0.017, 0.045), ([x * 1.8, high + 0.13, 0.36], 0.013, 0.04), ([x * 2.2, high + 0.04, 0.47], 0.009, 0.028), ([x * 2.4, high - 0.12, 0.53], 0.003, 0.008)], DARK, 0.0);
+                continue;
+            }
             self.tube(on, &[([x * 0.5, 0.37, 0.18], 0.02, 0.035), ([x, high, 0.24], 0.014, 0.035), ([x * 1.4, high + 0.01, 0.31], 0.009, 0.025), ([x * 1.6, high - 0.07, 0.36], 0.003, 0.008)], DARK, 0.0);
         }
         let flap = if c.grounded { a.flick.abs() * 0.25 } else { sin_cos(a.clock * 38.0).0.abs() };
@@ -210,14 +232,15 @@ impl Movers {
         // Hens nod with every step and pick quickly.
         let pick = if c.nod > 0.5 && !a.lies { sin_cos(a.clock * 9.0).0.max(0.0) * 0.9 } else { 0.0 };
         let neck = Neck { at: [0.0, 0.33, -0.13], angle: -c.nod * 0.6 - pick + sin_cos(a.phase * 2.0).0 * 0.1, large: a.large };
-        self.tube(on, &neck.rings([([0.0, -0.03, 0.03], 0.075, 0.08), ([0.0, 0.07, -0.015], 0.052, 0.056), ([0.0, 0.15, -0.03], 0.042, 0.044)]), FUR, 0.0);
-        self.bead(on, neck.place([0.0, 0.195, -0.045]), [0.046 * a.large, 0.047 * a.large, 0.058 * a.large], FUR);
+        self.tube(on, &neck.rings([([0.0, -0.03, 0.03], 0.075, 0.08), ([0.0, 0.07, -0.015], 0.052, 0.056), ([0.0, 0.15, -0.03], 0.042, 0.044)]), body, 0.0);
+        self.bead(on, neck.place([0.0, 0.195, -0.045]), [0.046 * a.large, 0.047 * a.large, 0.058 * a.large], body);
         self.tube(on, &neck.rings([([0.0, 0.195, -0.09], 0.02, 0.018), ([0.0, 0.185, -0.125], 0.013, 0.011), ([0.0, 0.175, -0.15], 0.003, 0.003)]), YELLOW, 0.0);
         if c.growth() > 0.75 {
-            for (z, high) in [(-0.075, 0.022), (-0.045, 0.032), (-0.012, 0.024)] {
+            let tall = if cock { 1.7 } else { 1.0 };
+            for (z, high) in [(-0.075, 0.022), (-0.045, 0.032), (-0.012, 0.024)].map(|(z, h)| (z, h * tall)) {
                 self.bead(on, neck.place([0.0, 0.245 + high * 0.5, z]), [0.01, high, 0.017], RED);
             }
-            self.bead(on, neck.place([0.0, 0.145, -0.1]), [0.013, 0.026, 0.011], RED);
+            self.bead(on, neck.place([0.0, 0.145, -0.1]), [0.013, 0.026 * tall, 0.011], RED);
         }
         self.eyes(on, a, &neck, [0.04, 0.205, -0.068], 0.011);
         if a.lies {
@@ -274,6 +297,8 @@ pub(super) struct Life {
     pub chew: f32,
     pub flick: f32,
     pub large: f32,
+    /// Wider before a birth.
+    pub belly: f32,
     pub lies: bool,
 }
 

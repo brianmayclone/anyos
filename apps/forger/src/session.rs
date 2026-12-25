@@ -696,7 +696,7 @@ pub fn care(s: &mut GameState) -> bool {
     let Some(id) = in_view(s) else { return false };
     let hand = s.inventory.selected_block().unwrap_or(block::AIR);
     let Some(c) = s.sim.life.creatures.iter().find(|c| c.id == id) else { return false };
-    let (species, pos) = (c.species, c.pos);
+    let (species, pos, farm) = (c.species, c.pos, c.farm);
     // Guests do not know whether it is hungry, the host tells.
     let Some(care) = c.care(hand) else { return false };
     if let Session::Guest { client, .. } = &mut s.session {
@@ -713,12 +713,17 @@ pub fn care(s: &mut GameState) -> bool {
     }
     use crate::audio::sounds;
     let (recipe, line) = match care {
-        Care::Feed => (sounds::MUNCH, None),
+        Care::Feed => (sounds::MUNCH, Some(match (&farm.genes.female, farm.carries > 0.0) {
+            (_, true) => "She will have young soon.",
+            (true, _) => "A female. With a fed male beside her she will have young.",
+            (false, _) => "A male. With a fed female beside him there will be young.",
+        })),
         Care::Rope | Care::Untie => (sounds::ROPE, None),
         Care::Take(block::WOOL, _) => (sounds::SHEARS, None),
         Care::Take(..) => (sounds::MILKING, None),
         Care::NotHungry => (sounds::voice(species), Some("It has eaten enough for now.")),
         Care::TooYoung => (sounds::voice(species), Some("It is still young. Give it time to grow.")),
+        Care::NotReady if !farm.genes.female && matches!(species, Species::Hen | Species::Shaggy) => (sounds::voice(species), Some("A male. It gives neither milk nor eggs.")),
         Care::NotReady if species == Species::Hen => (sounds::voice(species), Some("Hens that are fed lay eggs by themselves.")),
         Care::NotReady if species == Species::Hopper => (sounds::voice(species), None),
         Care::NotReady => (sounds::voice(species), Some("It has nothing to give yet. Feed it hay and wait.")),

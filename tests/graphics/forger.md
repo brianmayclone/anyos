@@ -274,9 +274,14 @@ and loaded, the log compares food, wool, age and ropes before and after.
 
 `forger_farm` checks the rules: a fence holds everybody and an open gate lets
 them out, a rope pulls and holds over an edge, hungry animals walk to a bale and
-eat a quarter of it, only who eats gives wool, milk and eggs, two that were fed
-get young, and a farm waits while nobody is near. `forger_net` lets a guest
+eat a quarter of it, only who eats gives wool, milk and eggs, a fed pair
+gets young after the mother carried them, coats come from both parents, the young
+follow their mother, wild animals pair only in spring, and a farm waits while nobody is near. `forger_net` lets a guest
 feed, lead and shear.
+
+Seen in anyOS over VirGL: ram, cock and bull, three coats, a calf. 30 to 57 frames
+a second at 800x600 while the computer was busy with other work. Not seen in a
+picture: a birth.
 
 ## Fishing
 

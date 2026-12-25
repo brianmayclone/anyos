@@ -13,13 +13,14 @@ use crate::weather::Kind;
 use crate::physics::craft::Refusal;
 use crate::physics::train::{Call, Seen, MOST};
 use crate::life::village::{Favour, Speech, NAMES};
+use crate::life::family::Genes;
 use crate::life::farm::{Farm, Tie, YOUNG};
 use crate::life::{Order, Species};
 use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 12;
+pub const VERSION: u16 = 13;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -276,14 +277,14 @@ impl In<'_> {
     }
     /// How an animal is kept.
     fn farm(&mut self) -> Option<Farm> {
-        let (flags, young) = (self.u8()?, self.u8()?);
+        let (flags, genes, young) = (self.u8()?, Genes::from_u8(self.u8()?)?, self.u8()?);
         let tie = match flags >> 3 & 3 {
             0 => Tie::Free,
             1 => Tie::Hand(self.u32()?),
             2 => Tie::Post(self.cell()?),
             _ => return None,
         };
-        if flags > 63 {
+        if flags > 127 {
             return None;
         }
         let has = |bit: u8| flags & bit != 0;
@@ -295,8 +296,10 @@ impl In<'_> {
             young: young as f32 / 255.0 * YOUNG,
             // The host decides whether it is hungry.
             full: 0.0,
-            fond: 0.0,
             tie,
+            genes,
+            carries: if has(64) { 1.0 } else { 0.0 },
+            ..Farm::default()
         })
     }
     fn flag(&mut self) -> Option<bool> {
@@ -462,7 +465,8 @@ impl ToGuest {
                     o.u32(b.id).u8(b.species as u8).v3(b.pos).f32(b.ahead[0]).f32(b.ahead[2]).f32(b.stride);
                     o.u8(b.health).u8(b.hurt as u8).u32(b.master).u8(b.order as u8);
                     let (kind, f) = (match b.farm.tie { Tie::Free => 0, Tie::Hand(_) => 1, Tie::Post(_) => 2 }, &b.farm);
-                    o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | f.alert as u8 * 32 | kind << 3);
+                    o.u8(f.kept as u8 | (f.wares <= 0.0) as u8 * 2 | f.lying as u8 * 4 | f.alert as u8 * 32 | (f.carries > 0.0) as u8 * 64 | kind << 3);
+                    o.u8(f.genes.to_u8());
                     o.u8((f.young / YOUNG * 255.0).clamp(0.0, 255.0) as u8);
                     match f.tie {
                         Tie::Free => {}
@@ -624,7 +628,7 @@ impl ToGuest {
             6 => Self::People(r.list(25, |r| {
                 Some(Look { id: r.u32()?, pos: r.place()?, yaw: r.f32()?, pitch: r.f32()?, gear: r.flag()? })
             })?),
-            7 => Self::Beasts(r.list(38, |r| {
+            7 => Self::Beasts(r.list(39, |r| {
                 Some(Beast {
                     id: r.u32()?,
                     species: Species::from_u8(r.u8()?)?,

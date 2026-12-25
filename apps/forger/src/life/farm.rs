@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use super::family::Genes;
 use super::{Creature, Deed, Life, Person, Species};
 use crate::block;
 use crate::math::*;
@@ -14,8 +15,6 @@ pub const YOUNG: f32 = 420.0;
 /// Length of a rope, and how far it stretches before it tears.
 pub const ROPE: f32 = 4.5;
 const TEARS: f32 = 6.0;
-/// More than this many live nowhere.
-const HERD: usize = 48;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Tie {
@@ -37,8 +36,15 @@ pub struct Farm {
     pub full: f32,
     /// Seconds until wool, milk or the next egg is ready.
     pub wares: f32,
-    /// Seconds it looks for a mate.
+    /// Seconds it looks for a mate, and the number of the one it found.
     pub fond: f32,
+    pub mate: u32,
+    pub genes: Genes,
+    /// Seconds until its young are born, and their father.
+    pub carries: f32,
+    pub sire: Genes,
+    /// Whom the young follow.
+    pub mother: u32,
     pub tie: Tie,
     /// Asleep on the ground.
     pub lying: bool,
@@ -91,9 +97,14 @@ impl Creature {
         add(add(self.pos, [0.0, height * 0.72, 0.0]), scale(self.ahead, half * 0.95))
     }
 
+    /// Bulls give no milk and cocks lay no eggs.
+    pub fn gives(&self) -> bool {
+        wares(self.species).is_some() && (self.farm.genes.female || self.species == Species::Woolly)
+    }
+
     /// Wool, milk or eggs can be taken.
     pub fn ready(&self) -> bool {
-        self.farm.young <= 0.0 && self.farm.wares <= 0.0 && wares(self.species).is_some()
+        self.farm.young <= 0.0 && self.farm.wares <= 0.0 && self.gives()
     }
 
     pub fn care(&self, hand: u8) -> Option<Care> {
@@ -184,7 +195,7 @@ impl Life {
         match care {
             Care::Feed => {
                 c.eat();
-                if c.farm.young <= 0.0 {
+                if c.farm.young <= 0.0 && c.farm.carries <= 0.0 {
                     c.farm.fond = 60.0;
                 }
                 spent = Some(block::HAY);
@@ -221,32 +232,6 @@ impl Life {
 
     pub fn leads(&self, who: u32) -> bool {
         self.creatures.iter().any(|c| c.farm.tie == Tie::Hand(who))
-    }
-
-    /// Two that like each other and stand close get young.
-    pub(super) fn breed(&mut self) {
-        let count = self.creatures.iter().filter(|c| c.farm.kept).count();
-        if count >= HERD {
-            return;
-        }
-        let fond: Vec<usize> = (0..self.creatures.len()).filter(|&i| self.creatures[i].farm.fond > 0.0).collect();
-        for (n, &a) in fond.iter().enumerate() {
-            for &b in &fond[n + 1..] {
-                let (one, two) = (&self.creatures[a], &self.creatures[b]);
-                if one.species != two.species || length(sub(one.pos, two.pos)) > 2.4 {
-                    continue;
-                }
-                let (species, pos) = (one.species, scale(add(one.pos, two.pos), 0.5));
-                self.creatures[a].farm.fond = 0.0;
-                self.creatures[b].farm.fond = 0.0;
-                let from = self.creatures[a].pos;
-                let child = self.add(species, pos);
-                child.farm = Farm { kept: true, young: YOUNG, full: MEAL, ..Farm::default() };
-                // Next to a parent if there is something between them.
-                child.pos[1] = child.pos[1].max(from[1]);
-                return;
-            }
-        }
     }
 }
 

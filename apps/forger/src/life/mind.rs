@@ -128,9 +128,15 @@ fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dar
             return go(c, world, cell(add(who.pos, [0.0, 0.2, 0.0])), 1, 0.9, dt);
         }
         if c.farm.fond > 0.0 {
-            let mate = others.iter().filter(|o| o.0 != c.id && o.1 == c.species).map(|o| (o.2, length(sub(o.2, c.pos)))).min_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((pos, _)) = mate.filter(|(_, far)| (1.6..12.0).contains(far)) {
+            let mate = others.iter().find(|o| o.0 == c.farm.mate).map(|o| (o.2, length(sub(o.2, c.pos))));
+            if let Some((pos, _)) = mate.filter(|(_, far)| *far > 1.6) {
                 return go(c, world, cell(add(pos, [0.0, 0.2, 0.0])), 1, 0.7, dt);
+            }
+        }
+        if c.farm.young > farm::YOUNG * 0.25 && c.farm.mother != 0 {
+            let mother = others.iter().find(|o| o.0 == c.farm.mother).map(|o| (o.2, length(sub(o.2, c.pos))));
+            if let Some((pos, far)) = mother.filter(|(_, far)| (3.2..40.0).contains(far)) {
+                return go(c, world, cell(add(pos, [0.0, 0.2, 0.0])), 1, if far > 7.0 { 1.3 } else { 0.8 }, dt);
             }
         }
         if c.farm.kept && c.farm.full <= 0.0 && !dark {

@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use anyos_std::env;
 use anyos_std::json::Value;
 
+use crate::life::family::Genes;
 use crate::plants::trees::Shoot;
 use crate::block;
 use crate::lab::{Stuff, Vessel};
@@ -108,7 +109,10 @@ fn animal(v: &Value) -> Option<Animal> {
         Tie::Post([n(0), n(1), n(2)])
     });
     let led = v["led"].as_bool().unwrap_or(false).then_some(Tie::Hand(crate::net::server::HOST));
-    let farm = Farm { kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
+    // Animals of older worlds: every third one is a male.
+    let old = Genes { female: (part("x") + part("z")) as u32 % 3 != 0, ..Genes::default() };
+    let genes = |k: &str| v[k].as_u64().and_then(|n| Genes::from_u8(n.min(255) as u8));
+    let farm = Farm { genes: genes("genes").unwrap_or(old), sire: genes("sire").unwrap_or_default(), carries: part("carries"), kept: true, young: part("young"), full: part("full"), wares: part("wares"), tie: post.or(led).unwrap_or_default(), ..Farm::default() };
     Some(Animal { species, pos: place(v), health: part("health").clamp(1.0, species.health()), farm })
 }
 
@@ -161,7 +165,9 @@ fn set_animal(a: &Animal) -> Value {
     let mut item = Value::new_object();
     set_place(&mut item, a.pos);
     item.set("species", (a.species as u32).into());
-    for (k, n) in [("health", a.health), ("young", a.farm.young), ("full", a.farm.full), ("wares", a.farm.wares)] {
+    item.set("genes", (a.farm.genes.to_u8() as u32).into());
+    item.set("sire", (a.farm.sire.to_u8() as u32).into());
+    for (k, n) in [("health", a.health), ("young", a.farm.young), ("full", a.farm.full), ("wares", a.farm.wares), ("carries", a.farm.carries)] {
         item.set(k, (n.max(0.0) as f64).into());
     }
     match a.farm.tie {

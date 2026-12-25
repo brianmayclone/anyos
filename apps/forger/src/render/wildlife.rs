@@ -55,7 +55,7 @@ impl Movers {
             // Ears stand up and turn forward when it listens.
             let turn = if c.farm.alert { -0.035 } else { 0.03 + a.flick * 0.04 * side.max(0.0) };
             self.tube(on, &head.rings([([0.05 * side, 0.06, 0.03], 0.016, 0.014), ([0.105 * side, 0.12, 0.02 + turn], 0.036, 0.013), ([0.155 * side, 0.185, 0.02 + turn * 1.6], 0.006, 0.006)]), FUR, 0.0);
-            if c.id % 2 == 0 && c.farm.young <= 0.0 {
+            if !c.farm.genes.female && c.farm.young <= 0.0 {
                 self.antler(on, &head, side);
             }
         }

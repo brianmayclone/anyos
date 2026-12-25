@@ -349,6 +349,7 @@ impl Sim {
             out.push(Effect::Angled { person, news });
         }
         self.life.air = crate::life::wild::Air { wind: [0.25 + 0.75 * self.weather.fall, 0.0], rain: self.weather.fall };
+        self.life.spring = self.weather.season < 1.0;
         for deed in self.life.step(&self.world, people, dark, dt) {
             self.carry_out(deed, &mut out);
         }
