@@ -6,7 +6,7 @@
 //! expose the DOM to their JavaScript engines.
 
 mod canvas;
-mod click_attribute;
+mod handler_attributes;
 pub mod media;
 mod classlist;
 mod created;
@@ -1065,7 +1065,11 @@ impl EventListener {
                 bridge.remove_listener(self.registration);
             }
         }
-        call_event_listener(vm, &self.callback, event, target);
+        let answer = call_event_listener(vm, &self.callback, event, target);
+        // An event handler, unlike a listener, may refuse by its answer.
+        if self.inline && matches!(answer, JsValue::Bool(false)) && event.get_property("cancelable").to_boolean() {
+            event.set_property("defaultPrevented".into(), JsValue::Bool(true));
+        }
     }
 
     fn on_path(&self, path: &[usize], event: &str) -> bool {
@@ -1107,24 +1111,22 @@ fn call_ready_listener(
     evt.set_property("eventPhase".into(), JsValue::Number(0.));
 }
 
-fn body_load_handler(dom: &Dom) -> Option<&str> {
-    dom.attr(dom.find_body()?, "onload").filter(|source| !source.trim().is_empty())
-}
-
-fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_target: &JsValue) {
-    match callback {
+fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_target: &JsValue) -> JsValue {
+    let answer = match callback {
         JsValue::Function(_) => {
-            vm.call_value(callback, &[evt.clone()], current_target.clone());
+            vm.call_value(callback, &[evt.clone()], current_target.clone())
         }
         JsValue::Object(_) => {
             let handler = callback.get_property("handleEvent");
             if let JsValue::Function(_) = handler {
                 vm.call_value(&handler, &[evt.clone()], callback.clone());
             }
+            JsValue::Undefined
         }
-        _ => {}
-    }
+        _ => JsValue::Undefined,
+    };
     errors::settle(vm, "listener");
+    answer
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1144,6 +1146,8 @@ fn call_event_listener(vm: &mut Vm, callback: &JsValue, evt: &JsValue, current_t
 pub enum EventData {
     /// Local dialog form submission. An implicit submission has no button.
     DialogSubmit { submitter: Option<i64> },
+    /// Submission of any other form, with the button that started it.
+    Submit { submitter: Option<i64> },
     /// The user moved the focus to a control, or away from it. Fires the
     /// focus events instead of the named one.
     MoveFocus { to: bool },
@@ -1719,8 +1723,8 @@ pub struct ActiveTransition {
 struct Arrivals {
     /// Name and text of each module.
     modules: Vec<(String, String)>,
-    /// Link, address and success of each style sheet.
-    sheets: Vec<(usize, String, bool)>,
+    /// Link, address, kind and success of each loaded link.
+    sheets: Vec<(usize, String, &'static str, bool)>,
 }
 
 pub struct JsRuntime {
@@ -2426,21 +2430,30 @@ impl JsRuntime {
     /// Deliver stylesheet completion on the document's event loop. A link
     /// created by a script may have changed again before this task runs.
     pub(crate) fn queue_stylesheet_event(&mut self, node: usize, href: &str, loaded: bool) {
+        self.queue_link_event(node, href, "stylesheet", loaded);
+    }
+
+    /// Whether a script knows this link, or its markup has a handler.
+    pub(crate) fn link_is_watched(&self, dom: &Dom, node: usize) -> bool {
+        self.element_wrappers.get(&(node as i64)).is_some()
+            || dom.attr(node, "onload").is_some() || dom.attr(node, "onerror").is_some()
+    }
+
+    /// The same for a link of this kind (`rel`).
+    pub(crate) fn queue_link_event(&mut self, node: usize, href: &str, rel: &'static str, loaded: bool) {
         if let Some(arrivals) = &mut self.stand_in {
-            arrivals.sheets.push((node, String::from(href), loaded));
+            arrivals.sheets.push((node, String::from(href), rel, loaded));
             return;
         }
-        let Some(link) = self.element_wrappers.get(&(node as i64)).cloned() else { return };
         fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-            let [JsValue::String(href), JsValue::String(event)] = args else { return JsValue::Undefined };
-            let id = this_node_id(vm);
+            let [JsValue::String(href), JsValue::String(event), JsValue::String(rel), JsValue::Number(node)] = args else { return JsValue::Undefined };
             let Some(bridge) = get_bridge(vm) else { return JsValue::Undefined };
             let dom = bridge.dom();
-            let node = id as usize;
+            let node = *node as usize;
             if node >= dom.nodes.len() || dom.tag(node) != Some(Tag::Link)
                 || dom.attr(node, "href") != Some(href.as_str())
                 || !dom.attr(node, "rel").unwrap_or("").split_ascii_whitespace()
-                    .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+                    .any(|token| token.eq_ignore_ascii_case(rel))
             {
                 return JsValue::Undefined;
             }
@@ -2449,7 +2462,12 @@ impl JsRuntime {
                 let Some(next) = dom.get(parent).parent else { return JsValue::Undefined };
                 parent = next;
             }
-            let link = vm.current_this.clone();
+            let known = bridge.element_wrappers.get(&(node as i64)).is_some();
+            if !known && dom.attr(node, "onload").is_none() && dom.attr(node, "onerror").is_none() {
+                return JsValue::Undefined;
+            }
+            let link = element::make_element(vm, node as i64);
+            vm.current_this = link.clone();
             let evt = build_event_object(vm, event, &EventData::None, link, false, false);
             element::dispatch_synthetic_event(vm, node, event, Some(evt));
             JsValue::Undefined
@@ -2460,8 +2478,11 @@ impl JsRuntime {
         push_pending_timer(&mut self.timers, PendingTimer {
             id,
             callback: native_fn("stylesheetEvent", deliver),
-            this_arg: link,
-            args: alloc::vec![JsValue::String(String::from(href).into()), JsValue::String(String::from(event).into())],
+            this_arg: JsValue::Undefined,
+            args: alloc::vec![
+                JsValue::String(String::from(href).into()), JsValue::String(String::from(event).into()), JsValue::String(rel.into()),
+                JsValue::Number(node as f64),
+            ],
             delay_ms: 0,
             repeat: false,
             elapsed_ms: 0,
@@ -2517,8 +2538,8 @@ impl JsRuntime {
         for (specifier, source) in arrivals.modules {
             self.register_module_source(&specifier, &source);
         }
-        for (node, href, loaded) in arrivals.sheets {
-            self.queue_stylesheet_event(node, &href, loaded);
+        for (node, href, rel, loaded) in arrivals.sheets {
+            self.queue_link_event(node, &href, rel, loaded);
         }
     }
 
@@ -2546,7 +2567,7 @@ impl JsRuntime {
         // An event attribute can be the document's only script. Run a
         // setup slot so the normal worker instantiates its Window and
         // delivers load after the stylesheet gate.
-        if entries.is_empty() && body_load_handler(dom).is_some() {
+        if entries.is_empty() && !handler_attributes::of_window(dom).is_empty() {
             entries.push(ScriptEntry::Inline {
                 text: String::from(";"),
                 mode: ScriptMode::Blocking,
@@ -3406,17 +3427,18 @@ impl JsRuntime {
         );
         js_trace!("[js] setup native api: timer globals done");
 
-        // HTML forwards body.onload to the Window event handler. Install
+        // HTML forwards some handlers of body to the window. Install
         // it before author scripts so assigning or clearing window.onload
         // replaces it. Compile the attribute without running it here.
-        if let Some(source) = body_load_handler(dom) {
+        for (name, source) in handler_attributes::of_window(dom) {
+            let vm = self.engine.vm();
             let ctor = vm.get_global("Function");
             let args = [JsValue::String("event".into()), JsValue::String(source.into())];
             let handler = vm.call_value(&ctor, &args, JsValue::Undefined);
             if let Some(error) = vm.last_exception.take().or(vm.pending_exception.take()) {
-                self.push_console_line(alloc::format!("[body onload] {}", js_exception_summary(&error)));
+                self.push_console_line(alloc::format!("[body {name}] {}", js_exception_summary(&error)));
             } else if matches!(handler, JsValue::Function(_)) {
-                win.set_property("onload".into(), handler);
+                win.set_property(name.into(), handler);
             }
         }
     }
@@ -4053,6 +4075,14 @@ impl JsRuntime {
                 }
             }
         }
+        if dom.html_clicks {
+            let written = mutations.iter().filter_map(|change| match change {
+                DomMutation::SetAttribute { node_id, name, .. } if handler_attributes::is_handler(name) =>
+                    resolve_id(*node_id, &id_map, &self.real_node_ids),
+                _ => None,
+            }).collect::<Vec<_>>();
+            self.adopt_handler_attributes(dom, written.into_iter().chain(first_new..dom.nodes.len()));
+        }
         self.mutations.extend(host_side_effects);
         id_map
     }
@@ -4126,9 +4156,7 @@ impl JsRuntime {
         let escape = matches!(data, EventData::Keyboard { key_code: 27, .. });
         let dismiss = if event_name == "keydown" && escape { dom.active_modal() } else { None };
         let popovers = self.native_api_initialized && element::popover::concerned(dom, &path, event_name, escape);
-        let html_click = dom.html_clicks && self.native_api_initialized && event_name == "click"
-            && path.iter().any(|&id| click_attribute::source(dom, id).is_some());
-        if !html_click && !popovers && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
+        if !popovers && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
             return true;
         }
 
@@ -4203,12 +4231,6 @@ impl JsRuntime {
             let mut matching = listeners.iter().filter(|listener| {
                 listener.node_id == entry.key && (phase == 2 || listener.capture == (phase == 1))
             }).peekable();
-            if html_click && phase != 1 {
-                if let Some(text) = click_attribute::source(dom, entry.key) {
-                    element::expose_event_path(&evt, &entries, entry, phase as f64);
-                    click_attribute::invoke(self.engine.vm(), text, &entry.node, &evt);
-                }
-            }
             if !bridge.immediate_stopped && matching.peek().is_some() {
                 element::expose_event_path(&evt, &entries, entry, phase as f64);
                 for listener in matching {
@@ -5613,7 +5635,8 @@ pub(super) fn build_event_object(
         EventData::Wheel { .. } => "WheelEvent",
         EventData::Pointer { .. } => "PointerEvent",
         EventData::Style { transition, .. } => if *transition { "TransitionEvent" } else { "AnimationEvent" },
-        EventData::DialogSubmit { .. } | EventData::MoveFocus { .. } => "Event",
+        EventData::DialogSubmit { .. } | EventData::Submit { .. } => "SubmitEvent",
+        EventData::MoveFocus { .. } => "Event",
         EventData::None => match event_name {
             "click" => "MouseEvent",
             "message" => "MessageEvent",
@@ -5648,7 +5671,7 @@ pub(super) fn build_event_object(
             evt.set_property("elapsedTime".into(), JsValue::Number(*elapsed_ms as f64 / 1000.0));
             evt.set_property("pseudoElement".into(), JsValue::String("".into()));
         }
-        EventData::DialogSubmit { submitter } => {
+        EventData::DialogSubmit { submitter } | EventData::Submit { submitter } => {
             let button = submitter.map(|id| element::make_element(vm, id)).unwrap_or(JsValue::Null);
             evt.set_property("submitter".into(), button);
         }
@@ -7864,7 +7887,7 @@ mod tests {
             runtime
                 .mutations
                 .iter()
-                .any(|m| matches!(m, super::DomMutation::FormSubmit { form_node_id } if dom.attr(*form_node_id, "id") == Some("f"))),
+                .any(|m| matches!(m, super::DomMutation::FormSubmit { form_node_id } if dom.attr(*form_node_id, "id") == Some("b"))),
             "programmatic button.click() should perform the browser submit default action"
         );
     }

@@ -1477,6 +1477,7 @@ pub(crate) fn render_iframe_snapshot_pixels(
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
     frame.set_html_dom_only(&html);
+    frame.enable_html_clicks(headers);
     frame.enable_frame_messaging();
     frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
     frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);

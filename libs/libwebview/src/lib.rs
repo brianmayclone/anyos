@@ -4024,7 +4024,9 @@ impl WebView {
             });
             return false;
         }
-        self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::None)
+        self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::Submit {
+            submitter: submitter.then_some(node_id as i64),
+        })
     }
 
     /// Dispatch a cancelable `submit` event for the form containing a control.
@@ -4320,14 +4322,15 @@ impl WebView {
     pub fn form_action_for_node(&self, node_id: usize) -> Option<(String, String, String)> {
         let dom = self.dom_val.as_ref()?;
         let id = self.find_form_for_node(node_id)?;
-        let action = dom.attr(id, "action").unwrap_or("");
+        // A button may bring its own address and format.
+        let own = |name: &str| dom.attr(node_id, name).filter(|value| !value.is_empty() && self.node_is_submit_button(node_id));
+        let action = own("formaction").or(dom.attr(id, "action")).unwrap_or("");
         let method = self.submission_method(id, node_id);
         // No network action exists, even for a dialog form with no ancestor dialog.
         if method.eq_ignore_ascii_case("dialog") {
             return None;
         }
-        let enctype = dom
-            .attr(id, "enctype")
+        let enctype = own("formenctype").or(dom.attr(id, "enctype"))
             .unwrap_or("application/x-www-form-urlencoded");
         return Some((
             String::from(action),

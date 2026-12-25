@@ -640,6 +640,9 @@ fn load_page_inner(
         wv.js_runtime().set_cookies(&cookie_hdr);
     }
     wv.set_html_no_js(&html);
+    if js_enabled {
+        wv.enable_html_clicks("");
+    }
     remember_referrer(wv);
     if redirect_depth < 3 {
         if let Some(refresh_url) = wv.immediate_meta_refresh_url() {
@@ -1125,6 +1128,9 @@ fn render_iframe_snapshot(
         frame.js_runtime().set_cookies(&cookie_hdr);
     }
     frame.set_html_dom_only(&html);
+    if js_enabled {
+        frame.enable_html_clicks("");
+    }
     frame.enable_frame_messaging();
     let _embedding = EmbeddingPage::enter(&mut frame);
     load_resources(&mut frame, &base_url, image_backend, load_web_fonts);
@@ -4638,7 +4644,11 @@ struct ImageLoadResult {
 }
 
 impl ImageLoadResult {
+    /// Without pixels there is no picture, only the news of its failure.
     fn add_to(&self, view: &mut libwebview::WebView) {
+        if self.pixels.is_empty() {
+            return;
+        }
         let pixels = self.pixels.clone();
         if self.ratio_only {
             view.add_ratio_only_svg(&self.src_attr, pixels, self.width, self.height);
@@ -4788,6 +4798,9 @@ fn start_image_loading(
             let Some((img_url, src_attr, tw, th, node_id, priority_y)) = item else {
                 break;
             };
+            let failed = ImageLoadResult {
+                src_attr: src_attr.clone(), pixels: Vec::new(), width: 0, height: 0, node_id, priority_y, ratio_only: false, drawing: None,
+            };
             if let Some(img_data) = fetch_resource(&img_url) {
                 let (img_data, ratio_only) = if is_svg(&img_data) {
                     let (data, ratio_only) = libwebview::svg_document::natural_document(&img_data);
@@ -4810,6 +4823,7 @@ fn start_image_loading(
                     }).is_err() {
                         break;
                     }
+                    continue;
                 } else if std::env::var_os("SURF_DEBUG_IMAGES").is_some() && priority_y < 1500 {
                     eprintln!(
                         "[surf-host]   image decode failed node={} y={} bytes={} src={}",
@@ -4824,6 +4838,9 @@ fn start_image_loading(
                     "[surf-host]   image fetch failed node={} y={} src={}",
                     node_id, priority_y, src_attr
                 );
+            }
+            if tx.send(failed).is_err() {
+                break;
             }
         }
     };

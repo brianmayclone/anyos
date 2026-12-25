@@ -29,7 +29,7 @@ const MAP: &str = "getOrInsert getOrInsertComputed";
 
 /// Members the engine keeps on a shared prototype, by their interface.
 const OWN: &[(&str, &str)] = &[
-    ("HTMLInputElement", "value type name src alt"), ("HTMLTextAreaElement", "value name"), ("HTMLSelectElement", "value name"),
+    ("HTMLInputElement", "value type name src alt"), ("HTMLTextAreaElement", "value name"), ("HTMLSelectElement", "name"),
     ("HTMLButtonElement", "value type name"), ("HTMLAnchorElement", "target rel type"), ("HTMLImageElement", "alt name"),
     ("HTMLScriptElement", "type"), ("HTMLLinkElement", "href rel type"), ("HTMLIFrameElement", "name"),
     ("HTMLFormElement", "target name"), ("HTMLMetaElement", "name httpEquiv"),

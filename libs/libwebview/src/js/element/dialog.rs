@@ -122,7 +122,8 @@ pub(in crate::js) fn finish_dialog_form(vm: &mut Vm, form: i64, submitter: Optio
     }
 }
 
-/// Return true when this is a local form default action, even if canceled.
+/// Tell the form about its submission. Return true when nothing is left to
+/// do: the event was canceled, or the form belongs to a dialog.
 pub(super) fn script_submit(
     vm: &mut Vm,
     form: i64,
@@ -133,9 +134,7 @@ pub(super) fn script_submit(
         .map(|id| super::super::live_attribute(vm, id, "formmethod"))
         .filter(|value| !value.is_null())
         .unwrap_or_else(|| super::super::live_attribute(vm, form, "method"));
-    if !matches!(method, JsValue::String(s) if s.eq_ignore_ascii_case("dialog")) {
-        return false;
-    }
+    let local = matches!(method, JsValue::String(s) if s.eq_ignore_ascii_case("dialog"));
     if dispatch {
         let saved = vm.current_this.clone();
         let target = make_element(vm, form);
@@ -144,7 +143,7 @@ pub(super) fn script_submit(
         }
         target.set_hidden_property("__submittingDialog".into(), JsValue::Bool(true));
         vm.current_this = target.clone();
-        let data = super::super::EventData::DialogSubmit { submitter };
+        let data = super::super::EventData::Submit { submitter };
         let evt = super::super::build_event_object(vm, "submit", &data, target.clone(), true, true);
         let allowed = dispatch_synthetic_event(
             vm,
@@ -158,8 +157,10 @@ pub(super) fn script_submit(
             return true;
         }
     }
-    finish_dialog_form(vm, form, submitter);
-    true
+    if local {
+        finish_dialog_form(vm, form, submitter);
+    }
+    local
 }
 
 #[cfg(test)]

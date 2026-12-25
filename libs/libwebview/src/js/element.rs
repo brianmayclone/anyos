@@ -949,10 +949,11 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
                 if dialog::script_submit(vm, nid, submitter, true) {
                     return JsValue::Undefined;
                 }
-                if nid >= 0 {
+                let source = submitter.unwrap_or(nid);
+                if source >= 0 {
                     if let Some(bridge) = get_bridge(vm) {
                         bridge.mutations.push(crate::js::DomMutation::FormSubmit {
-                            form_node_id: nid as usize,
+                            form_node_id: source as usize,
                         });
                     }
                 }
@@ -1639,7 +1640,8 @@ fn el_event_handler_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         .current_this
         .get_property(&event_handler_storage_name(&name));
     if value.is_undefined() {
-        JsValue::Null
+        let element = vm.current_this.clone();
+        super::handler_attributes::compiled(vm, &element, &name)
     } else {
         value
     }
@@ -3379,12 +3381,12 @@ pub(super) fn dispatch_synthetic_event(
     if !synthetic_event_stopped(vm) {
         expose_event_path(&evt, &path, &path[0], 2.0);
         let callbacks = synthetic_event_callbacks(vm, node_id, event_name, None);
-        let mut direct_inline_called = false;
+        // A handler may replace itself. The new one waits for the next event.
+        let direct_inline_called = callbacks.iter().any(|cb| {
+            cb.inline || synthetic_event_listener_matches_property(vm, &target, event_name, &cb.callback)
+        });
         for cb in callbacks {
             cb.invoke(vm, &evt, &target);
-            if synthetic_event_listener_matches_property(vm, &target, event_name, &cb.callback) {
-                direct_inline_called = true;
-            }
             if synthetic_event_immediate_stopped(vm) {
                 break;
             }
@@ -3612,7 +3614,7 @@ fn queue_click_default_action(vm: &mut Vm, node_id: usize) {
             });
         } else {
             bridge.mutations.push(crate::js::DomMutation::FormSubmit {
-                form_node_id: form_id,
+                form_node_id: node_id,
             });
         }
     }

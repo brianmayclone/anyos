@@ -17,6 +17,8 @@ use crate::{
     WebView,
 };
 
+mod preload;
+
 type Pixels = (Vec<u32>, u32, u32);
 /// Decode a raster or vector picture.
 type Picture = fn(&[u8]) -> Option<Pixels>;
@@ -33,6 +35,7 @@ pub(crate) struct Late {
     images: Vec<(u32, String)>,
     asked_images: alloc::collections::BTreeSet<String>,
     fonts: Vec<(u32, css::FontFaceRule)>,
+    preloads: preload::Preloads,
     loaders: Option<(Picture, Font)>,
 }
 
@@ -61,6 +64,7 @@ impl WebView {
 
     /// Called when the `<style>` and `<link>` elements were read again.
     pub(crate) fn want_late_sheets(&mut self, dom: &Dom) {
+        self.want_preloads(dom);
         let mut wanted: Vec<(Vec<usize>, String)> = Vec::new();
         for (_, sheet) in &self.inline_sheets {
             let Some((_, place)) = sheet.source_order.split_last() else { continue };
@@ -174,7 +178,7 @@ impl WebView {
                 let id = self.late.loaders.and_then(|(_, load)| load(&face, Some(&reply?.body)));
                 self.late_font(&face, id);
                 changed = true;
-            } else {
+            } else if !self.finish_preload(serial, reply.is_some()) {
                 changed |= self.late_sheet(serial, reply);
             }
         }

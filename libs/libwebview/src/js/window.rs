@@ -1993,7 +1993,13 @@ fn navigator_request_media_key_system_access(vm: &mut Vm, _args: &[JsValue]) -> 
 /// when scripts wrap the corresponding constructor on the global object.
 pub(super) fn event_instance(vm: &mut Vm, class: &str) -> JsValue {
     let event = JsValue::new_object();
-    let proto = vm.get_global("window").get_property(&alloc::format!("__native{class}Prototype"));
+    let window = vm.get_global("window");
+    let mut proto = window.get_property(&alloc::format!("__native{class}Prototype"));
+    if proto.is_undefined() {
+        // The interface comes with a module that is loaded at its first use.
+        let constructor = vm.get_property_invoking_getter(&window, class);
+        proto = vm.get_property_with_proto(&constructor, "prototype");
+    }
     if let (JsValue::Object(obj), JsValue::Object(proto)) = (&event, proto) {
         obj.borrow_mut().prototype = Some(proto);
     }
