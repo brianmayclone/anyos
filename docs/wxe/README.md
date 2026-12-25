@@ -371,6 +371,7 @@ cover planned components.
   describes the initial Windows DLL set, export routing rules and the split
   between user-mode Win32 wrappers and kernel NT services.
 - [Win32 UI Surface](ui.md)
+- [GDI+, metafiles and embedded fonts](graphics-files.md)
   describes the `user32.dll`, `gdi32.dll` and `win32u.dll` route plan and the
   staged bridge through `libanyui` to the anyOS compositor.
 - [Debugging](debugging.md)

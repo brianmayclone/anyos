@@ -126,6 +126,9 @@ The [guest tests](../../tests/compat/README.md#dpi) check both paths.
 
 ## User-mode software GDI
 
+GDI+, enhanced metafiles and embedded fonts are described in
+[GDI+, metafiles and embedded fonts](graphics-files.md).
+
 The WXE build uses Clang and lld-link to produce a freestanding x64
 `wxegdi.dll` with its own exports and import libraries. The generated
 USER32, GDI32 and MSIMG32 exports forward into this DLL. Run `wxe init`
