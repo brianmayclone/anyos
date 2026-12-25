@@ -27,6 +27,7 @@ struct Parameter {
 };
 struct Entry {
   std::string stage, name, inner;    ///< `inner` is the C function that takes everything by address
+  std::string call;    ///< its name with the namespaces it is in
   std::vector<Parameter> parameters; std::vector<Piece> results; uint64_t result_bytes = 0; bool returns = false, early = false;
 };
 
