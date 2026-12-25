@@ -154,12 +154,15 @@ impl ColorStep {
 pub enum ClipLength {
     Px(i32),
     Percent(i32), // fixed point: 100% = 10_000
+    /// Pixels and a percentage.
+    Sum(i32, i32),
 }
 
 impl ClipLength {
     pub(crate) fn resolve(self, basis: i32) -> i32 {
         match self {
             Self::Px(px) => px,
+            Self::Sum(px, pct) => px.saturating_add(Self::Percent(pct).resolve(basis)),
             Self::Percent(pct) => {
                 let v = i64::from(pct) * i64::from(basis);
                 // Round half pixels outward: inset(50%) must hide even a

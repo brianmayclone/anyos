@@ -292,6 +292,19 @@ fn inset_clips_background_descendants_and_hits_without_leaking_into_siblings() {
     assert_ne!(view.hit_test_node_viewport(19, 20, 0), Some(inside));
 }
 
+#[test]
+fn inset_edges_take_sums_and_variables() {
+    let mut view = WebView::new_headless(120, 60);
+    view.set_html_no_js(
+        r#"<style>body{margin:0;--gap:.5rem}div{width:100px;height:50px;background:#0055cc;--out:calc(var(--gap) * -1);
+            clip-path:inset(calc((1rem / 2) + 2px) calc(10% + 5px) calc( var(--gap) + 2px ) var(--out))}</style><div></div>"#,
+    );
+    let mut pixels = vec![0; 120 * 60];
+    view.snapshot_viewport_pixels(&mut pixels, 120, 60, 0);
+    let blue = |x: usize, y: usize| pixels[y * 120 + x] == 0xff0055cc;
+    assert_eq!([(0, 9), (0, 10), (84, 10), (85, 10), (0, 39), (0, 40)].map(|(x, y)| blue(x, y)), [false, true, true, false, true, false]);
+}
+
 /// Repeat a captured document without network or script timing noise. The
 /// environment variable lists the HTML file followed by CSS in source order.
 #[test]

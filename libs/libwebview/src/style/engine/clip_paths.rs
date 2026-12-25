@@ -320,13 +320,14 @@ fn parse_clip_path_value(s: &str, parent_fs: i32, root_fs: i32) -> ClipPathVal {
 
     if let Some(inner) = s.strip_prefix("inset(").and_then(|v| v.strip_suffix(')')) {
         let dimension = |value: &str| {
-            let dim = crate::css::try_parse_dimension_pub(value)?;
-            match dim {
+            match parse_length_value(value, parent_fs, root_fs) {
                 CssValue::Percentage(pct) => Some(ClipLength::Percent(pct)),
-                _ => resolve_length(&dim, parent_fs, root_fs).map(ClipLength::Px),
+                CssValue::Calc(px, pct) => Some(ClipLength::Sum(px / 100, pct)),
+                dim => resolve_length(&dim, parent_fs, root_fs).map(ClipLength::Px),
             }
         };
-        let mut tokens = inner.split_ascii_whitespace();
+        let tokens = split_whitespace_respecting_parens(inner);
+        let mut tokens = tokens.iter().map(|token| token.trim());
         let mut edges = [ClipLength::Px(0); 4];
         let mut count = 0;
         let mut radius = ClipLength::Px(0);
