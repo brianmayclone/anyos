@@ -63,6 +63,7 @@ enum {
   STOCK = 22,
   OBJECTS = 1024,
   DCS = 128,
+  SURFACES = 1024, // windows of a process with a picture
   MAX_EDGE = 8192,
   MAX_PIXELS = 64 * 1024 * 1024
 };
@@ -155,7 +156,7 @@ typedef struct {
   Object bitmap;
   int caret_x, caret_y, caret_width, caret_height, gray;
 } Surface;
-static Surface surfaces[64];
+static Surface surfaces[SURFACES];
 static unsigned generation, pixels;
 
 
@@ -273,11 +274,17 @@ static Color canvas_background(Handle id, const Context *d) {
     return d->background;
   return b == &objects[18] ? d->dc_brush : brush_color(b);
 }
+// A window normally has the slot of its number, or one shortly after it.
+static Surface *surface_slot(Handle id, unsigned step) {
+  return &surfaces[(id + step) % SURFACES];
+}
 static Surface *find_surface(Handle id) {
   if (id)
-    for (unsigned i = 0; i < 64; ++i)
-      if (__atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE) == id)
-        return &surfaces[i];
+    for (unsigned i = 0; i < SURFACES; ++i) {
+      Surface *slot = surface_slot(id, i);
+      if (__atomic_load_n(&slot->owner, __ATOMIC_ACQUIRE) == id)
+        return slot;
+    }
   return NULL;
 }
 // DXGI can present from a worker while the UI thread resizes or
@@ -343,8 +350,8 @@ static Context *context(Handle id) {
   Rect r;
   if (!GetClientRect(id, &r))
     return NULL;
-  for (unsigned i = 0; i < 64; ++i) {
-    Surface *slot = &surfaces[i];
+  for (unsigned i = 0; i < SURFACES; ++i) {
+    Surface *slot = surface_slot(id, i);
     Handle empty = 0;
     if (!__atomic_compare_exchange_n(&slot->owner, &empty, UINTPTR_MAX, 0,
                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
@@ -596,7 +603,7 @@ int wxe_draw_caret(Handle h, int x, int y, int width, int height, int gray) {
 }
 EXPORT int GdiFlush(void) {
   int ok = 1;
-  for (unsigned i = 0; i < 64; ++i) {
+  for (unsigned i = 0; i < SURFACES; ++i) {
     Handle id = __atomic_load_n(&surfaces[i].owner, __ATOMIC_ACQUIRE);
     if (id && id != UINTPTR_MAX && is_display_dc(id) && !wxe_dc_present(id))
       ok = 0;
