@@ -184,6 +184,7 @@ pub fn options(trusted: bool) -> Value {
 pub fn appearance_changed() {
     editor_view::recolor();
     app().terminals.recolor();
+    super::profiling::show();
     send(alloc::vec![("anycode/appearance", lsp::object(&[("dark", Value::Bool(!anyui::theme::is_light()))]))]);
 }
 

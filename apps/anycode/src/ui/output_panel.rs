@@ -91,8 +91,9 @@ impl OutputPanel {
             t("Output"),
             t("Problems"),
             t("Terminal"),
-            t("Debug Console"),
-            t("Machine Code"),
+            // Longer names do not fit next to each other in a small window.
+            t("Debugger"),
+            t("Assembly"),
             t("Performance")
         );
         let tab_bar = ui::TabBar::new(&tabs);

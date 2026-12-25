@@ -32,7 +32,7 @@ impl StatusBar {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
-        panel.set_color(tc.card_bg);
+        panel.set_color(tc.toolbar_bg);
         panel.set_size(900, 28);
         panel.set_padding(8, 0, 8, 0);
         let item = |text: &str, w, dock, color| {

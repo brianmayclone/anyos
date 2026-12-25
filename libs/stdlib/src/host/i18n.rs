@@ -11,3 +11,8 @@ pub fn t(key: &str) -> &str {
 pub fn lang() -> &'static str {
     "en"
 }
+
+/// A number with one place after the mark, given in tenths.
+pub fn decimal(tenths: u64) -> String {
+    crate::quantity::decimal(tenths, lang())
+}

@@ -8,7 +8,7 @@ use ui::{ColumnDef, IconType, Widget};
 use crate::logic::memory_use::{narrow, MemoryUse, Site};
 use crate::logic::profile::{short_name, EventKind, Function, Node, Places, Profile};
 use crate::logic::trace_rows::{duration, Kind, Row, Rows};
-use crate::util::path;
+use crate::util::{number::fixed, path};
 
 /// The chart has a fixed number of columns and is stretched to its place.
 const WIDTH: u32 = 900;
@@ -504,7 +504,7 @@ impl PerformancePanel {
 
         // Shares of what is shown.
         let ticks = if self.only_driver.get() { profile.driver_ticks(part) } else { ticks };
-        let share = |value: u64| format!("{:.1}", value as f64 * 100.0 / ticks.max(1) as f64);
+        let share = |value: u64| fixed(value as f64 * 100.0 / ticks.max(1) as f64, 1);
         let shown = &functions[..functions.len().min(MOST)];
         let rows = shown.iter().map(|f| {
             [short_name(&f.name), format!("{} ms", f.own), share(f.own), format!("{} ms", f.total), share(f.total), place(&f.file, f.line)]
@@ -522,10 +522,10 @@ impl PerformancePanel {
         self.show_events(profile, places, part);
 
         // One unit in a column, so that sorting works.
-        let us = |time: f64| format!("{time:.1} µs");
+        let us = |time: f64| format!("{} µs", fixed(time, 1));
         let rows = profile.calls.iter().map(|c| {
             let average = c.time as f64 / c.count.max(1) as f64;
-            [c.name.clone(), format!("{}", c.count), format!("{:.1} ms", c.time as f64 / 1000.0), us(average), us(c.longest as f64), format!("{} ms", c.ticks)]
+            [c.name.clone(), format!("{}", c.count), format!("{} ms", fixed(c.time as f64 / 1000.0, 1)), us(average), us(c.longest as f64), format!("{} ms", c.ticks)]
         });
         fill(&self.calls, rows.collect());
     }
@@ -534,17 +534,12 @@ impl PerformancePanel {
         let tc = ui::theme::colors();
         let mut sites = uses.sites(places);
         sites.truncate(MOST);
-        // One unit in a column, so that sorting works. Nothing small looks like zero.
-        let kb = |bytes: u64| match bytes {
-            0 => String::from("0 KB"),
-            _ => format!("{:.1} KB", (bytes as f64 / 1024.0).max(0.1)),
-        };
         let rows = sites.iter().map(|s| {
             [
                 narrow(&short_name(&s.function)).into(),
-                kb(s.left_bytes),
+                size(s.left_bytes),
                 format!("{}", s.left_blocks),
-                kb(s.bytes),
+                size(s.bytes),
                 format!("{}", s.blocks),
                 narrow(&short_name(&s.caller)).into(),
                 if s.own { place(&s.file, s.line) } else { String::new() },
@@ -578,7 +573,7 @@ impl PerformancePanel {
                 waiting.extend(nodes[i].children.iter().rev());
             }
         }
-        let share = |value: u64| format!("{:.1}", value as f64 * 100.0 / self.whole.get().max(1) as f64);
+        let share = |value: u64| fixed(value as f64 * 100.0 / self.whole.get().max(1) as f64, 1);
         let texts = rows.iter().map(|&i| {
             let f = &nodes[i].function;
             [short_name(&f.name), format!("{} ms", f.total), share(f.total), format!("{} ms", f.own), place(&f.file, f.line)]
@@ -747,8 +742,8 @@ fn hot(nodes: &[Node]) -> BTreeSet<usize> {
 fn size(bytes: u64) -> String {
     match bytes {
         0..=1023 => format!("{bytes} B"),
-        1024..=1048575 => format!("{:.1} KB", bytes as f64 / 1024.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1048576.0),
+        1024..=1048575 => format!("{} KB", fixed(bytes as f64 / 1024.0, 1)),
+        _ => format!("{} MB", fixed(bytes as f64 / 1048576.0, 1)),
     }
 }
 
@@ -756,7 +751,7 @@ fn size(bytes: u64) -> String {
 fn time(us: u64) -> String {
     match us {
         0..=999_999 => format!("{} ms", us / 1000),
-        _ => format!("{:.2} s", us as f64 / 1e6),
+        _ => format!("{} s", fixed(us as f64 / 1e6, 2)),
     }
 }
 

@@ -1,6 +1,6 @@
 //! The side view of the tests: what there is, how it went, what a test said.
 use alloc::{format, string::String, vec::Vec};
-use anyos_std::i18n::{t, tf};
+use anyos_std::i18n::{decimal, t, tf};
 use libanyui_client as ui;
 use ui::Widget;
 
@@ -514,7 +514,7 @@ impl TestingPanel {
                 if let Some(millis) = case.millis.filter(|_| matches!(case.state, State::Passed | State::Failed)) {
                     result.push_str(&match millis {
                         0..=999 => format!("  ·  {millis} ms"),
-                        _ => format!("  ·  {}.{} s", millis / 1000, millis % 1000 / 100),
+                        _ => format!("  ·  {} s", decimal(millis as u64 / 100)),
                     });
                 }
                 if let Some((file, line)) = &case.failed_at {

@@ -183,7 +183,11 @@ impl ProblemsPanel {
                 }
             };
 
-            let place = tf("Ln {}, Col {}", &[&diag.line, &diag.column]);
+            // Some compilers only name the line.
+            let place = match diag.column {
+                0 => tf("Ln {}", &[&diag.line]),
+                column => tf("Ln {}, Col {}", &[&diag.line, &column]),
+            };
             let node = self
                 .tree
                 .add_child(file_node, &format!("{}   {}", message(diag), place));

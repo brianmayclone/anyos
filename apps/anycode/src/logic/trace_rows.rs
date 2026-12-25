@@ -5,7 +5,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use anyos_std::i18n::decimal;
+
 use super::profile::{short_name, Call, EventKind, Places, Profile};
+use crate::util::number::fixed;
 
 /// More rows nobody looks through. The most active threads stay.
 const MOST_THREADS: usize = 100;
@@ -204,7 +207,7 @@ impl Rows {
 fn memory(size: u32) -> String {
     match size {
         0..=1023 => format!("{size} KB"),
-        _ => format!("{}.{} MB", size / 1024, size % 1024 * 10 / 1024),
+        _ => format!("{} MB", decimal(size as u64 * 10 / 1024)),
     }
 }
 
@@ -212,8 +215,8 @@ fn memory(size: u32) -> String {
 pub fn duration(time: u64) -> String {
     match time {
         0..=999 => format!("{time} µs"),
-        1000..=999_999 => format!("{}.{} ms", time / 1000, time % 1000 / 100),
-        _ => format!("{}.{:02} s", time / 1_000_000, time % 1_000_000 / 10_000),
+        1000..=999_999 => format!("{} ms", decimal(time / 100)),
+        _ => format!("{} s", fixed(time as f64 / 1e6, 2)),
     }
 }
 

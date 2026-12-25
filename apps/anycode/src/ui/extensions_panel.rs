@@ -1,6 +1,6 @@
 //! Finds, installs and removes extensions.
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
-use anyos_std::i18n::{t, tf};
+use anyos_std::i18n::{decimal, t, tf};
 use core::cell::Cell;
 use libanyui_client as ui;
 use ui::Widget;
@@ -378,6 +378,6 @@ fn readable(count: u64) -> String {
     match count {
         0..=999 => format!("{count}"),
         1000..=999_999 => format!("{} K", count / 1000),
-        _ => format!("{}.{} M", count / 1_000_000, count / 100_000 % 10),
+        _ => format!("{} M", decimal(count / 100_000)),
     }
 }
