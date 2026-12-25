@@ -885,6 +885,8 @@ pub fn layout_inline_content_with_pseudo(
             && !line.children.is_empty()
             // A forced break ends the line it stands on, however long.
             && !(frag.breaks_after && fw == 0)
+            // A space hangs over the end. What comes after it moves on.
+            && !is_collapsible_space
         {
             let keep = if can_break[frag_index] {
                 Some(origin.len())

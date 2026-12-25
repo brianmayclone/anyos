@@ -34,6 +34,21 @@ fn forced_breaks_preserve_empty_lines_without_inflating_collapsed_boxes() {
 }
 
 #[test]
+fn a_space_before_a_break_hangs_over_the_end_of_a_full_line() {
+    let mut view = WebView::new_headless(300, 180);
+    view.set_html_no_js(r#"<style>body{margin:0;font:14px/20px Arial}
+        div{width:102px} i{display:inline-block;width:50px;height:20px;vertical-align:top}
+    </style><div id=a><i></i><i></i> <br><i></i></div>
+        <div id=b><i></i><i></i> <i id=next></i></div>
+        <div id=c><i></i><i></i> <span><br></span><br><i></i></div>"#);
+    assert_eq!(rect(&view, "a").3, 40);
+    assert_eq!(rect(&view, "b").3, 40);
+    assert_eq!(rect(&view, "next").0, 0);
+    // The second break makes an empty line.
+    assert_eq!(rect(&view, "c").3, 60);
+}
+
+#[test]
 fn stylesheet_arrival_survives_pending_script_mutations() {
     use crate::js::DomMutation;
     for kind in 0..3 {
