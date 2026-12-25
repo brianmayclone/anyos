@@ -112,4 +112,4 @@ COPIES
 @end
 // Named by programs before they ask for a device, not used yet.
 #define NONE(c) @interface c : NSObject @end @implementation c @end
-NONE(MTLResidencySetDescriptor) NONE(MTLSharedEventListener)
+NONE(MTLResidencySetDescriptor)

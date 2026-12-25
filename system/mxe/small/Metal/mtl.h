@@ -3,6 +3,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #include "../../metal/metal.h"
+#include <stdatomic.h>
 extern uint64_t _mxe_metal(uint64_t call, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e);
 #define CALL(c, x, y, z, w) _mxe_metal(MXE_METAL_##c, (uint64_t)(x), (uint64_t)(y), (uint64_t)(z), (uint64_t)(w), 0)
 typedef struct { NSUInteger width, height, depth; } MTLSize;
@@ -64,7 +65,7 @@ typedef struct { uint8_t red, green, blue, alpha; } MTLTextureSwizzleChannels;
 @end
 
 // Everything a device hands out. `handle` is the object in mxe-host.
-@interface MXEMetalObject : NSObject { @public uint64_t handle; id _device; }
+@interface MXEMetalObject : NSObject { @public uint64_t handle; id _device, _heap; NSUInteger _taken; }
 @property (copy) NSString *label;
 - (id)initWith:(uint64_t)h device:(id)d; - (id)device;
 @end
@@ -85,9 +86,9 @@ extern id MXEFunctionConstant(NSString *line);
 @end
 @interface MXEDepthState : MXEMetalObject { @public uint32_t compare, write, tested; MXEMetalStencil front, back; }
 @end
-@interface MXECommandQueue : MXEMetalObject { @public dispatch_queue_t _after; }
+@interface MXECommandQueue : MXEMetalObject { @public dispatch_queue_t _after, _before; }
 @end
-@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown; dispatch_group_t _done; NSUInteger _status; BOOL _open; }
+@interface MXECommandBuffer : MXEMetalObject { @public MXECommandQueue *_queue; NSMutableArray *_kept, *_scheduled, *_completed, *_shown, *_waits, *_signals; dispatch_group_t _done; NSUInteger _status; BOOL _open; }
 - (id)initWithQueue:(MXECommandQueue *)q; - (void)keep:(id)o;
 @end
 @interface MXEEncoder : MXEMetalObject { @public MXECommandBuffer *_commands; }
@@ -101,5 +102,15 @@ extern id MXEFunctionConstant(NSString *line);
 - (id)initWithCommands:(MXECommandBuffer *)c pass:(MTLRenderPassDescriptor *)p;
 @end
 @interface MXEComputeEncoder : MXEStateEncoder
+@end
+@interface MTLSharedEventListener : NSObject { @public dispatch_queue_t _queue; }
+@end
+@interface MXEEvent : MXEMetalObject { @public NSCondition *_turn; NSMutableArray *_told; uint64_t _value; }
+- (id)initWithDevice:(id)d; - (void)setSignaledValue:(uint64_t)v; - (BOOL)_waitFor:(uint64_t)v until:(NSDate *)end;
+@end
+@interface MXEHeap : MXEMetalObject { @public id _made; _Atomic NSUInteger _used; }
+- (void)_back:(NSUInteger)n;
+@end
+@interface MXEDevice : NSObject
 @end
 NSError *MXEMetalError(NSString *domain, NSInteger code, NSString *text);

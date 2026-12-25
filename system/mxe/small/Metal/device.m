@@ -2,8 +2,6 @@
 #import "mtl.h"
 NSError *MXEMetalError(NSString *domain, NSInteger code, NSString *text) { return [NSError errorWithDomain:domain code:code userInfo:@{NSLocalizedDescriptionKey: text}]; }
 
-@interface MXEDevice : NSObject
-@end
 @implementation MXEDevice
 - (NSString *)name { char t[256] = ""; CALL(NAME, t, sizeof t, 0, 0); return @(t); } - (uint64_t)registryID { return 1; } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { return YES; } - (NSUInteger)location { return 0; } - (NSUInteger)locationNumber { return 0; } - (uint64_t)maxTransferRate { return 0; } - (id)retain { return self; } - (oneway void)release { }
 - (uint64_t)recommendedMaxWorkingSetSize { return [[NSProcessInfo processInfo] physicalMemory] / 2; } - (NSUInteger)maxBufferLength { return (NSUInteger)1 << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxThreadgroupMemoryLength { return 32768; } - (MTLSize)maxThreadsPerThreadgroup { return (MTLSize){1024, 1024, 1024}; } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 2; } - (NSUInteger)maxArgumentBufferSamplerCount { return 0; }

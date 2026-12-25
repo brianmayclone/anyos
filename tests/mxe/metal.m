@@ -3,6 +3,7 @@
 typedef struct { NSUInteger w, h, d; } Extent; typedef struct { NSUInteger x, y, z; Extent size; } Box; typedef struct { double r, g, b, a; } Clear;
 extern id MTLCreateSystemDefaultDevice(void);
 @protocol Metal
+- (id)newHeapWithDescriptor:(id)d; - (NSUInteger)usedSize; - (id)heap; - (id)newSharedEvent; - (uint64_t)signaledValue; - (void)setSignaledValue:(uint64_t)v; - (void)encodeWaitForEvent:(id)e value:(uint64_t)v; - (void)encodeSignalEvent:(id)e value:(uint64_t)v; - (BOOL)waitUntilSignaledValue:(uint64_t)v timeoutMS:(uint64_t)t; - (void)notifyListener:(id)l atValue:(uint64_t)v block:(void (^)(id, uint64_t))b;
 - (id)name; - (NSUInteger)index; - (NSUInteger)type; - (BOOL)supportsFamily:(NSInteger)f; - (id)newCommandQueue; - (id)commandBuffer; - (void)commit; - (void)waitUntilCompleted; - (void)addCompletedHandler:(void (^)(id))h; - (id)error; - (NSUInteger)status;
 - (id)newFunctionWithName:(NSString *)n constantValues:(id)c error:(NSError **)e; - (NSDictionary *)functionConstantsDictionary; - (id)newLibraryWithSource:(NSString *)s options:(id)o error:(NSError **)e; - (id)newLibraryWithURL:(NSURL *)u error:(NSError **)e; - (id)newLibraryWithData:(id)d error:(NSError **)e; - (id)newFunctionWithName:(NSString *)n; - (id)functionNames; - (NSUInteger)functionType;
 - (id)newRenderPipelineStateWithDescriptor:(id)d error:(NSError **)e; - (id)newComputePipelineStateWithFunction:(id)f error:(NSError **)e;
@@ -14,6 +15,11 @@ extern id MTLCreateSystemDefaultDevice(void);
 @end
 @interface MTLFunctionConstantValues : NSObject
 - (void)setConstantValue:(const void *)p type:(NSUInteger)t atIndex:(NSUInteger)i; - (void)setConstantValue:(const void *)p type:(NSUInteger)t withName:(NSString *)n;
+@end
+@interface MTLHeapDescriptor : NSObject
+@property NSUInteger size;
+@end
+@interface MTLSharedEventListener : NSObject
 @end
 @interface MTLTextureDescriptor : NSObject
 + (id)texture2DDescriptorWithPixelFormat:(NSUInteger)f width:(NSUInteger)w height:(NSUInteger)h mipmapped:(BOOL)m; @property NSUInteger usage, mipmapLevelCount;
@@ -87,6 +93,11 @@ int main(int argc, char **argv) {
       f = [w newFunctionWithName:@"chosen" constantValues:v error:&e]; k = [d newComputePipelineStateWithFunction:f error:&e]; check(k != nil, "kernel with constants"); c = [queue commandBuffer]; x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; if (twice) [x setBuffer:more offset:0 atIndex:1];
       [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == (mode == 1 ? 2 * i + 5 : i + (mode ? 42 : 1)); check(right, mode == 0 ? "not given" : mode == 1 ? "with a buffer" : "by name");
     }
+    // Two queues that wait for each other and for the program
+    id<Metal, NSObject> ev = [d newSharedEvent], q2 = [d newCommandQueue], one = [queue commandBuffer], two = [q2 commandBuffer]; __block uint64_t heard = 0; dispatch_semaphore_t s2 = dispatch_semaphore_create(0); [ev notifyListener:[MTLSharedEventListener new] atValue:3 block:^(id x, uint64_t v) { heard = v; dispatch_semaphore_signal(s2); }];
+    [two encodeWaitForEvent:ev value:2]; [two encodeSignalEvent:ev value:3]; [two commit]; [one encodeWaitForEvent:ev value:1]; [one encodeSignalEvent:ev value:2]; [one commit]; check(![ev waitUntilSignaledValue:2 timeoutMS:50] && [ev signaledValue] == 0, "still waiting");
+    [ev setSignaledValue:1]; [two waitUntilCompleted]; check([ev signaledValue] == 3 && [one status] == 4, "one after the other"); check(!dispatch_semaphore_wait(s2, dispatch_time(0, 2000000000)) && heard == 3, "told of the event");
+    @autoreleasepool { MTLHeapDescriptor *hd = [MTLHeapDescriptor new]; hd.size = 1 << 20; id<Metal, NSObject> h = [d newHeapWithDescriptor:hd]; @autoreleasepool { id<Metal> b1 = [h newBufferWithLength:100 options:0]; check(b1 && [b1 heap] == h && [h usedSize] && ![h newBufferWithLength:2 << 20 options:0], "heap"); } check([h usedSize] == 0, "heap empty again"); }
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
