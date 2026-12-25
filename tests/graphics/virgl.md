@@ -484,5 +484,5 @@ Die Formatwerte richten sich nach [virgl_hw.h](https://android.googlesource.com/
 Textur mit 4096 x 4096 Punkten (64 MB), große und kleine Ausschnitte sowie
 einzelne Stufen und vergleicht jeden Punkt der Bilder, auch neben den
 Ausschnitten. Danach folgen BC1, BC3, BC5 und BC7 mit allen Stufen,
-Ausschnitten und abgewiesenen Aufrufen, soweit die Karte sie anbietet, und Textur-Arrays mit 40 Ebenen neben einer
+Ausschnitten und abgewiesenen Aufrufen, soweit die Karte sie anbietet, und Textur-Arrays mit bis zu 80 Ebenen neben einer
 einfachen Textur. Die Sollausgabe lautet `[texture] passed=true`.

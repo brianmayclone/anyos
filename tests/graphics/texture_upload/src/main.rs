@@ -237,7 +237,7 @@ fn compressed(name: &str, format: u32, area: i32) -> bool {
     ok && levels && part && cut && short && made && same && plain
 }
 
-/// A texture array with 40 layers next to a plain texture.
+/// Texture arrays next to a plain texture.
 fn arrays() -> bool {
     if !has_extension("GL_EXT_texture_array") {
         println!("[texture] arrays are not offered by this card");
@@ -258,7 +258,11 @@ fn arrays() -> bool {
     tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST as i32);
     image(0, 64, [200, 100, 50, 255]);
     let mut all = true;
-    for (name, format, texture) in [("array", GL_RGBA, names[1]), ("BC7 array", GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, names[2])] {
+    for (name, format, texture, full, layers) in [
+        ("array", GL_RGBA, names[1], 256usize, 40usize),
+        // More texels than a plain picture of 4096 x 4096
+        ("BC7 array", GL_COMPRESSED_RGBA_BPTC_UNORM_EXT, names[2], 512, 80),
+    ] {
         if format != GL_RGBA && !has_extension("GL_EXT_texture_compression_bptc") { continue; }
         let content = |side: usize, shade: u8| if format == GL_RGBA {
             (solid(side, side, [shade, 100, 50, 255]), 0xff006432 | (shade as u32) << 16)
@@ -266,34 +270,33 @@ fn arrays() -> bool {
             let (one, color) = block(format, shade);
             (one.repeat(side.div_ceil(4) * side.div_ceil(4)), color)
         };
-        const SIDE: usize = 256;
-        const LAYERS: usize = 40;
+        let quarter = 64.0 / full as f32;
         bind_texture(GL_TEXTURE_2D_ARRAY, texture);
         tex_parameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST as i32);
         tex_parameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST as i32);
         // The first two levels at once, the others layer by layer.
-        for level in 0..9 {
-            let side = SIDE >> level;
-            let shade = |layer: usize| (layer * 4 + 2 * (level & 1)) as u8;
-            let size = [side as i32, side as i32, LAYERS as i32];
+        for level in 0..=full.ilog2() as usize {
+            let side = full >> level;
+            let shade = |layer: usize| (layer * 2 + 2 * (level & 1)) as u8;
+            let size = [side as i32, side as i32, layers as i32];
             if level < 2 {
-                let data: Vec<u8> = (0..LAYERS).flat_map(|n| content(side, shade(n)).0).collect();
+                let data: Vec<u8> = (0..layers).flat_map(|n| content(side, shade(n)).0).collect();
                 tex_array_image(level as i32, format, size, Some(&data));
             } else {
                 tex_array_image(level as i32, format, size, None);
-                for n in 0..LAYERS {
+                for n in 0..layers {
                     tex_array_sub_image(level as i32, [0, 0, n as i32], [side as i32, side as i32, 1], format,
                         &content(side, shade(n)).0);
                 }
             }
         }
         let made = get_error() == GL_NO_ERROR;
-        let at = |level: i32| { let s = 0.25 * (1 << level) as f32; [0.0, 0.0, s, s] };
+        let at = |level: i32| { let s = quarter * (1 << level) as f32; [0.0, 0.0, s, s] };
         let mut shown = true;
-        for layer in [0, 1, 17, 39] {
+        for layer in [0, 1, 17, layers - 1] {
             for level in [0, 1, 2, 3] {
                 uniform2f(pick, layer as f32, 0.0);
-                shown &= shows(name, area, at(level), content(4, (layer * 4 + 2 * (level as usize & 1)) as u8).1);
+                shown &= shows(name, area, at(level), content(4, (layer * 2 + 2 * (level as usize & 1)) as u8).1);
             }
         }
         uniform2f(pick, 5.0, 1.0);
@@ -301,10 +304,10 @@ fn arrays() -> bool {
         tex_array_sub_image(0, [64, 0, 6], [64, 64, 2], format, &[content(64, 200).0, content(64, 210).0].concat());
         let layer = |n: i32, x: f32, shade: u8| {
             uniform2f(pick, n as f32, 0.0);
-            shows("part of a layer", area, [x, 0.0, 0.25, 0.25], content(4, shade).1)
+            shows("part of a layer", area, [x, 0.0, quarter, quarter], content(4, shade).1)
         };
-        let part = layer(6, 0.25, 200) && layer(7, 0.25, 210) && layer(6, 0.0, 24) && layer(8, 0.25, 32) && layer(5, 0.25, 20);
-        tex_array_sub_image(0, [0, 0, 39], [64, 64, 2], format, &[content(64, 1).0, content(64, 1).0].concat());
+        let part = layer(6, quarter, 200) && layer(7, quarter, 210) && layer(6, 0.0, 12) && layer(8, quarter, 16) && layer(5, quarter, 10);
+        tex_array_sub_image(0, [0, 0, layers as i32 - 1], [64, 64, 2], format, &[content(64, 1).0, content(64, 1).0].concat());
         let refused = get_error() != GL_NO_ERROR;
         println!("[texture] {} made={} shown={} plain={} part={} refused={}", name, made, shown, plain, part, refused);
         all &= made && shown && plain && part && refused;

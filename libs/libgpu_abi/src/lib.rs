@@ -69,8 +69,9 @@ pub fn valid_resource_shape(desc: &[u32; 9]) -> bool {
     // Allow long, thin 2D textures and renderbuffers without increasing the
     // resident texel budget (including samples and array slices).
     let axis = if target == 3 { 2048 } else { 16384 };
-    // Games keep one large atlas of up to 8192 x 8192 texels.
-    let texels = if target == 2 && samples <= 1 { 4 * FULL_TEXELS } else { FULL_TEXELS };
+    // Games keep one large atlas of up to 8192 x 8192 texels, or an array
+    // with as many.
+    let texels = if matches!(target, 2 | 7) && samples <= 1 { 4 * FULL_TEXELS } else { FULL_TEXELS };
     if !(1..=axis).contains(&w) || !(1..=axis).contains(&h)
         || !(1..=2048).contains(&depth) || !(1..=2048).contains(&layers)
         || last > w.max(h).max(depth).ilog2()
