@@ -218,6 +218,7 @@ impl SourceText {
             line: outline.line,
             is_arrow: outline.is_arrow,
             allow_super: outline.allow_super,
+            within: outline.within,
             module_url: outline.module_url.clone(),
             free: outline.free.clone(),
         }))

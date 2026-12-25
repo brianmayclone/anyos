@@ -27,6 +27,7 @@ pub struct Parser {
     depth: usize,
     /// Whether `super` is currently syntactically valid.
     allow_super: usize,
+    within: Within,
     /// Address of the module being parsed, for `import.meta` and `import()`.
     module_url: Option<String>,
     exports: Vec<ExportSpecifier>,
@@ -101,8 +102,19 @@ impl crate::compiler::NameSink for References {
     }
 }
 
+/// The kind of the innermost function. It decides whether `await` and `yield`
+/// are operators or ordinary names.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Within {
+    pub is_async: bool,
+    pub is_generator: bool,
+}
+
 /// Where the parts of a function begin.
 struct FunctionStart {
+    /// What surrounds the function.
+    outer: Within,
+    no_in: Option<usize>,
     first: usize,
     params: usize,
     refs: usize,
@@ -152,6 +164,7 @@ impl Parser {
             no_in: None,
             depth: 0,
             allow_super: 0,
+            within: Within::default(),
             module_url: None,
             exports: Vec::new(),
             references: References::default(),
@@ -186,8 +199,9 @@ impl Parser {
         parser.source = Some(source.clone());
         parser.module_url = outline.module_url.clone();
         parser.allow_super = outline.allow_super;
+        parser.within = outline.within;
         if outline.is_arrow {
-            return match parser.parse_arrow_function(false) {
+            return match parser.parse_arrow_function(outline.within.is_async) {
                 Expr::Arrow { params, body: ArrowBody::Block(body), .. } => (params, body),
                 Expr::Arrow { params, body: ArrowBody::Expr(value), .. } => (params, vec![Stmt::Return(Some(*value))]),
                 _ => Default::default(),
@@ -204,9 +218,10 @@ impl Parser {
         self.references.list.push(id);
     }
 
-    fn function_start(&self, first: usize) -> FunctionStart {
+    fn function_start(&mut self, first: usize, is_async: bool, is_generator: bool) -> FunctionStart {
         let refs = self.references.list.len();
-        FunctionStart { first, params: self.pos, refs, body_refs: refs }
+        let outer = core::mem::replace(&mut self.within, Within { is_async, is_generator });
+        FunctionStart { outer, no_in: self.no_in.take(), first, params: self.pos, refs, body_refs: refs }
     }
 
     fn function_params(&mut self, start: &mut FunctionStart) -> Vec<Param> {
@@ -218,6 +233,8 @@ impl Parser {
     /// Source of the function just parsed, with an outline if it need not be
     /// compiled before its first call.
     fn function_source(&mut self, start: FunctionStart, name: Option<&str>, params: &[Param], body: &[Stmt], is_arrow: bool) -> SourceText {
+        let within = core::mem::replace(&mut self.within, start.outer);
+        self.no_in = start.no_in;
         self.references.leave(start.refs, start.body_refs, name, params, body, is_arrow);
         let Some(source) = &self.source else { return SourceText::default() };
         if self.pos - start.params < OUTLINE_TOKENS || self.debug_script.is_some() || self.called_at_once(start.first) {
@@ -231,6 +248,7 @@ impl Parser {
             line: from.line,
             is_arrow,
             allow_super: self.allow_super,
+            within,
             module_url: self.module_url.clone(),
             free: free.collect(),
         }))
@@ -281,7 +299,32 @@ impl Parser {
     }
 
     fn syntax_error(&mut self, msg: &str) {
-        self.errors.push(msg.into());
+        // The first one is reported. Text that is no script has thousands.
+        if self.errors.len() < 16 {
+            self.errors.push(msg.into());
+        }
+    }
+
+    /// Report the current token as misplaced.
+    fn unexpected(&mut self) {
+        let text = self.tokens.get(self.pos).zip(self.source.as_deref())
+            .and_then(|(token, source)| source.get(token.span.start as usize..token.span.end as usize)).unwrap_or("");
+        let message = match self.peek() {
+            TokenKind::Eof => alloc::string::String::from("Unexpected end of input"),
+            TokenKind::Ident(name) => alloc::format!("Unexpected identifier '{name}'"),
+            TokenKind::Number(_) => "Unexpected number".into(),
+            TokenKind::String(_) => "Unexpected string".into(),
+            _ => alloc::format!("Unexpected token '{}'", text.chars().take(40).collect::<alloc::string::String>()),
+        };
+        self.syntax_error(&message);
+    }
+
+    /// Whether the current token starts a new line.
+    fn on_new_line(&self) -> bool {
+        self.pos == 0 || match (self.tokens.get(self.pos), self.tokens.get(self.pos - 1)) {
+            (Some(token), Some(before)) => token.span.line != before.span.line,
+            _ => true,
+        }
     }
 
     /// Parse a complete JavaScript program.
@@ -303,6 +346,12 @@ impl Parser {
                 body.push(stmt);
                 stmt_lines.push(line);
             }
+        }
+        // The recovery above finds an end for blocks that have none.
+        if self.errors.is_empty() && self.tokens.iter().zip(&self.matching_rbrace)
+            .any(|(token, &end)| end == 0 && matches!(token.kind, TokenKind::LBrace))
+        {
+            self.syntax_error("Unexpected end of input");
         }
         if !self.exports.is_empty() {
             body.push(Stmt::Export(ExportDecl::Named(core::mem::take(&mut self.exports))));
@@ -360,6 +409,7 @@ impl Parser {
 
     fn expect(&mut self, kind: &TokenKind) {
         if !self.eat(kind) {
+            self.unexpected();
             // Recover conservatively.  Do not consume closing delimiters that
             // may belong to an outer construct; large minified bundles rely on
             // deeply nested functions/blocks, and stealing an outer `}` can
@@ -374,7 +424,9 @@ impl Parser {
     }
 
     fn eat_semicolon(&mut self) {
-        self.eat(&TokenKind::Semicolon);
+        if !self.eat(&TokenKind::Semicolon) && !matches!(self.peek(), TokenKind::RBrace | TokenKind::Eof) && !self.on_new_line() {
+            self.unexpected();
+        }
     }
 
     /// Check if a token is a contextual keyword that can be used as an identifier
@@ -1150,7 +1202,8 @@ impl Parser {
         self.expect(&TokenKind::LParen);
         let condition = self.parse_expression();
         self.expect(&TokenKind::RParen);
-        self.eat_semicolon();
+        // Here the semicolon may be left out before anything.
+        self.eat(&TokenKind::Semicolon);
         Stmt::DoWhile { body, condition }
     }
 
@@ -1611,7 +1664,7 @@ impl Parser {
         self.expect(&TokenKind::Function);
         let is_generator = self.eat(&TokenKind::Star);
         let name = self.ident_str();
-        let mut start = self.function_start(first);
+        let mut start = self.function_start(first, is_async, is_generator);
         let params = self.function_params(&mut start);
         let body = self.parse_function_block_body();
         let source = self.function_source(start, None, &params, &body, false);
@@ -1692,7 +1745,7 @@ impl Parser {
                 self.pos += 1;
                 if matches!(self.peek(), TokenKind::LParen) {
                     // Private method: #method() { } or * #method() { }
-                    let mut start = self.function_start(first);
+                    let mut start = self.function_start(first, false, priv_is_generator);
                     let params = self.function_params(&mut start);
                     self.expect(&TokenKind::LBrace);
                     let body = self.parse_block_body();
@@ -1738,7 +1791,7 @@ impl Parser {
             {
                 self.pos += 1; // skip 'get'/'set'
                 let key = self.parse_prop_key();
-                let start = self.function_start(first);
+                let start = self.function_start(first, false, false);
                 if is_get {
                     self.expect(&TokenKind::LParen);
                     self.expect(&TokenKind::RParen);
@@ -1753,17 +1806,14 @@ impl Parser {
                         source,
                     });
                 } else {
-                    self.expect(&TokenKind::LParen);
-                    let param = self.ident_str();
-                    self.expect(&TokenKind::RParen);
+                    let params = self.parse_params();
                     self.expect(&TokenKind::LBrace);
                     let body = self.parse_block_body();
                     self.expect(&TokenKind::RBrace);
-                    let params = [Param { pattern: Pattern::Ident(param.clone()), default: None, is_rest: false }];
                     let source = self.function_source(start, None, &params, &body, false);
                     members.push(ClassMember {
                         key,
-                        kind: ClassMemberKind::Setter { param, body },
+                        kind: ClassMemberKind::Setter { params, body },
                         is_static,
                         source,
                     });
@@ -1794,7 +1844,7 @@ impl Parser {
 
             if matches!(self.peek(), TokenKind::LParen) {
                 // Method
-                let mut start = self.function_start(first);
+                let mut start = self.function_start(first, is_async, is_generator);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 let body = self.parse_block_body();
@@ -2090,7 +2140,7 @@ impl Parser {
     }
 
     fn parse_arrow_function(&mut self, is_async: bool) -> Expr {
-        let mut start = self.function_start(self.pos.saturating_sub(is_async as usize));
+        let mut start = self.function_start(self.pos.saturating_sub(is_async as usize), is_async, false);
         let params = if matches!(self.peek(), TokenKind::Ident(_))
             && matches!(self.peek2(), TokenKind::Arrow)
         {
@@ -2272,15 +2322,18 @@ impl Parser {
     /// Whether the `in` at the current position is the operator.
     fn in_is_operator(&self) -> bool {
         let Some(start) = self.no_in else { return true };
-        let mut depth = 0;
+        let (mut brackets, mut depth) = (0, 0);
         for token in self.tokens.get(start..self.pos).unwrap_or_default() {
             match token.kind {
-                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace | TokenKind::Question => depth += 1,
-                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::Colon => depth -= 1,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => brackets += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => brackets -= 1,
+                // Colons in brackets may belong to properties and labels.
+                TokenKind::Question if brackets == 0 => depth += 1,
+                TokenKind::Colon if brackets == 0 => depth -= 1,
                 _ => {}
             }
         }
-        depth > 0
+        brackets > 0 || depth > 0
     }
 
     fn parse_relational(&mut self) -> Expr {
@@ -2432,7 +2485,7 @@ impl Parser {
                 let arg = self.parse_unary();
                 Expr::Delete(Box::new(arg))
             }
-            TokenKind::Await => {
+            TokenKind::Await if self.within.is_async || self.module_url.is_some() => {
                 self.pos += 1;
                 let arg = self.parse_unary();
                 Expr::Await(Box::new(arg))
@@ -2578,6 +2631,7 @@ impl Parser {
             inner.source = self.source.clone();
             inner.module_url = self.module_url.clone();
             inner.allow_super = self.allow_super;
+            inner.within = self.within;
             inner.depth = self.depth;
             expressions.push(inner.parse_expression());
             if inner.errors.is_empty() && !matches!(inner.peek(), TokenKind::Eof) {
@@ -2799,8 +2853,16 @@ impl Parser {
                     Expr::Ident(String::from("super"))
                 }
             }
+            TokenKind::Yield if !self.within.is_generator => {
+                let name = self.ident_str();
+                self.refer(&name);
+                Expr::Ident(name)
+            }
             TokenKind::Yield => {
                 self.pos += 1;
+                if self.on_new_line() {
+                    return Expr::Yield(None);
+                }
                 // yield* expr  (delegate)
                 if self.eat(&TokenKind::Star) {
                     let arg = self.parse_assignment_expr();
@@ -2822,7 +2884,8 @@ impl Parser {
                 }
             }
             _ => {
-                // Error recovery: skip token and return undefined
+                // Skip the token and go on to find the end.
+                self.unexpected();
                 self.pos += 1;
                 Expr::Undefined
             }
@@ -2882,7 +2945,7 @@ impl Parser {
                 self.pos += 1; // skip 'async'
                 let is_generator = self.eat(&TokenKind::Star);
                 let key = self.parse_prop_key();
-                let mut start = self.function_start(first);
+                let mut start = self.function_start(first, true, is_generator);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
@@ -2913,7 +2976,7 @@ impl Parser {
             if matches!(self.peek(), TokenKind::Star) {
                 self.pos += 1; // skip '*'
                 let key = self.parse_prop_key();
-                let mut start = self.function_start(first);
+                let mut start = self.function_start(first, false, true);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
@@ -2952,7 +3015,7 @@ impl Parser {
                 let accessor_kind = if is_get { PropKind::Get } else { PropKind::Set };
                 self.pos += 1; // skip 'get' or 'set'
                 let key = self.parse_prop_key();
-                let mut start = self.function_start(first);
+                let mut start = self.function_start(first, false, false);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
@@ -3013,7 +3076,7 @@ impl Parser {
 
             // Method shorthand: { foo() { } }
             if matches!(self.peek(), TokenKind::LParen) {
-                let mut start = self.function_start(first);
+                let mut start = self.function_start(first, false, false);
                 let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
@@ -3067,7 +3130,7 @@ impl Parser {
         } else {
             None
         };
-        let mut start = self.function_start(first);
+        let mut start = self.function_start(first, is_async, is_generator);
         let params = self.function_params(&mut start);
         let body = self.parse_function_expr_block_body(function_pos);
         let source = self.function_source(start, name.as_deref(), &params, &body, false);

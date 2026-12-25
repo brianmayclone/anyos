@@ -467,6 +467,7 @@ pub(crate) struct Outline {
     pub line: u32,
     pub is_arrow: bool,
     pub allow_super: usize,
+    pub within: crate::parser::Within,
     pub module_url: Option<String>,
     /// Names the function may take from the code around it.
     pub free: Vec<String>,
@@ -530,7 +531,7 @@ pub enum ClassMemberKind {
         body: Vec<Stmt>,
     },
     Setter {
-        param: String,
+        params: Vec<Param>,
         body: Vec<Stmt>,
     },
     StaticBlock {

@@ -3656,7 +3656,7 @@ impl Compiler {
                         }
                         self.emit(Op::Pop);
                     }
-                    ClassMemberKind::Setter { param, body } => {
+                    ClassMemberKind::Setter { params, body } => {
                         self.emit(Op::Dup);
                         if is_computed {
                             let slot_name = computed_key_locals[member_idx]
@@ -3665,12 +3665,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         let setter_name = alloc::format!("set {}", fn_name);
-                        let p = vec![Param {
-                            pattern: Pattern::Ident(param.clone()),
-                            default: None,
-                            is_rest: false,
-                        }];
-                        self.compile_function(Some(&setter_name.into()), &p, body, false);
+                        self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
@@ -3735,7 +3730,7 @@ impl Compiler {
                         }
                         self.emit(Op::Pop);
                     }
-                    ClassMemberKind::Setter { param, body } => {
+                    ClassMemberKind::Setter { params, body } => {
                         self.emit(Op::Dup);
                         let proto_idx = self.add_const(Constant::String(String::from("prototype").into()));
                         self.emit(Op::GetPropNamed(proto_idx));
@@ -3746,12 +3741,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         let setter_name = alloc::format!("set {}", fn_name);
-                        let p = vec![Param {
-                            pattern: Pattern::Ident(param.clone()),
-                            default: None,
-                            is_rest: false,
-                        }];
-                        self.compile_function(Some(&setter_name.into()), &p, body, false);
+                        self.compile_function(Some(&setter_name.into()), params, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
