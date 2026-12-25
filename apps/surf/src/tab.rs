@@ -556,7 +556,7 @@ pub(crate) struct TabState {
     /// Search for what was typed if its host does not exist.
     pub(crate) search_instead: Option<String>,
     /// The server was refused; a warning covers the page.
-    pub(crate) untrusted: Option<crate::untrusted::Refusal>,
+    pub(crate) not_opened: Option<crate::not_opened::Refusal>,
     /// The document on its way answers a form that was posted.
     pub(crate) posted: bool,
     /// Parsed URL of the currently loaded page.
@@ -650,7 +650,7 @@ impl TabState {
             deferred_video: None,
             url_text: String::new(),
             search_instead: None,
-            untrusted: None,
+            not_opened: None,
             posted: false,
             current_url: None,
             page_title: String::new(),
@@ -718,7 +718,7 @@ impl TabState {
 
     /// Returns `true` when the history has an earlier entry to go back to.
     pub(crate) fn can_go_back(&self) -> bool {
-        self.history_pos > 0
+        self.not_opened.is_some() || self.history_pos > 0
     }
 
     /// Returns `true` when the history has a later entry to go forward to.
@@ -729,7 +729,9 @@ impl TabState {
     /// Short text used as the tab-bar label for this tab.
     /// Shows a spinner prefix while loading.
     pub(crate) fn tab_label(&self) -> String {
-        let base = if !self.page_title.is_empty() {
+        let base = if let Some(refusal) = &self.not_opened {
+            &refusal.host
+        } else if !self.page_title.is_empty() {
             &self.page_title
         } else if !self.url_text.is_empty() {
             &self.url_text
@@ -837,7 +839,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
-    st.tabs[st.active_tab].untrusted = None;
+    st.tabs[st.active_tab].not_opened = None;
     st.tabs[st.active_tab].posted = false;
     if follow_fragment(&mut st.tabs[st.active_tab], url_str) {
         crate::ensure_anim_timer();
@@ -909,7 +911,7 @@ pub(crate) fn navigate_post(url_str: &str, body: &str) {
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
     st.tabs[st.active_tab].search_instead = None;
-    st.tabs[st.active_tab].untrusted = None;
+    st.tabs[st.active_tab].not_opened = None;
     st.tabs[st.active_tab].posted = true;
 
     let url = match crate::http::parse_url(url_str) {
@@ -1195,6 +1197,11 @@ fn navigate_file(path: &str, replace: bool) {
 }
 
 pub(crate) fn go_back() {
+    let st = crate::state();
+    // The last page that opened is still there.
+    if st.tabs[st.active_tab].not_opened.is_some() {
+        return crate::not_opened::leave();
+    }
     traverse(false);
 }
 
@@ -1259,6 +1266,9 @@ pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
 /// Reload the current page in the active tab.
 pub(crate) fn reload() {
     let st = crate::state();
+    if st.tabs[st.active_tab].not_opened.is_some() {
+        return crate::not_opened::open_again();
+    }
     let url = st.tabs[st.active_tab].url_text.clone();
     if !url.is_empty() {
         crate::ui::accept_address();

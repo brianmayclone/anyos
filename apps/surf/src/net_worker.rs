@@ -16,7 +16,7 @@ use libanyui_client as ui_lib;
 
 use crate::page_numbers::PAGES;
 use crate::http::{self, ConnPool, CookieJar, FetchError, Url};
-use crate::untrusted::Refusal;
+use crate::not_opened::{Cause, Refusal};
 
 pub(crate) struct DecodedCss {
     pub sheet: libwebview::css::Stylesheet,
@@ -175,7 +175,7 @@ pub(crate) enum FetchResult {
         tab_index: usize,
         error_msg: &'static str,
         unknown_host: bool,
-        untrusted: Option<Box<Refusal>>,
+        not_opened: Box<Refusal>,
         generation: u32,
     },
     /// CSS fetch completed successfully.
@@ -1980,7 +1980,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     enqueue_result(FetchResult::NavError {
                         tab_index,
                         unknown_host: matches!(e, FetchError::DnsFailure),
-                        untrusted: refusal(&e, &url, None),
+                        not_opened: refusal(&e, &url, None),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2017,7 +2017,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
                     enqueue_result(FetchResult::NavError {
                         tab_index,
                         unknown_host: matches!(e, FetchError::DnsFailure),
-                        untrusted: refusal(&e, &url, Some(&body)),
+                        not_opened: refusal(&e, &url, Some(&body)),
                         error_msg: fetch_error_msg(e),
                         generation,
                     });
@@ -2736,15 +2736,25 @@ fn fetch_error_msg(e: FetchError) -> &'static str {
     }
 }
 
-fn refusal(error: &FetchError, url: &Url, body: Option<&str>) -> Option<Box<Refusal>> {
-    let FetchError::Untrusted { host, code } = error else { return None };
-    Some(Box::new(Refusal {
-        host: host.clone(),
-        code: *code,
+fn refusal(error: &FetchError, url: &Url, body: Option<&str>) -> Box<Refusal> {
+    let (host, cause) = match error {
+        FetchError::Untrusted { host, code } => (host.clone(), Cause::Certificate(*code)),
+        _ => (url.host.clone(), Cause::Connection(match error {
+            FetchError::InvalidUrl => "This address is not valid.",
+            FetchError::DnsFailure => "There is no server with this name, or this computer is not connected to the internet.",
+            FetchError::ConnectFailure => "The server cannot be reached. It may be switched off, or this computer is not connected to the internet.",
+            FetchError::TooManyRedirects => "The server only ever leads to other addresses and never to a page.",
+            FetchError::TlsHandshakeFailed => "No secure connection to the server could be made.",
+            _ => "The server ended the connection without an answer.",
+        })),
+    };
+    Box::new(Refusal {
+        host,
+        asked: !matches!(cause, Cause::Certificate(code) if libtls::may_be_trusted(code)),
+        cause,
         url: crate::ui::format_url(url),
         body: body.map(String::from),
         replace: false,
-        asked: !libtls::may_be_trusted(*code),
         allowed: false,
-    }))
+    })
 }

@@ -91,7 +91,7 @@ mod media;
 mod timer;
 mod tls;
 mod ui;
-mod untrusted;
+mod not_opened;
 mod ws;
 
 anyos_std::entry!(main);
@@ -2091,12 +2091,12 @@ fn process_single_fetch_result(result: net_worker::FetchResult) {
             tab_index,
             error_msg,
             unknown_host,
-            untrusted,
+            not_opened,
             generation,
         } => {
             devtools::record_request_done_by_kind(tab_index, "html", 0, 0);
             let start_ms = anyos_std::sys::uptime_ms();
-            handle_nav_error(tab_index, error_msg, unknown_host, untrusted, generation);
+            handle_nav_error(tab_index, error_msg, unknown_host, not_opened, generation);
             log_main_phase_elapsed("handle_nav_error", start_ms);
         }
         net_worker::FetchResult::CssDone {
@@ -2811,7 +2811,7 @@ fn handle_nav_error(
     tab_index: usize,
     error_msg: &'static str,
     unknown_host: bool,
-    refusal: Option<Box<untrusted::Refusal>>,
+    mut refusal: Box<not_opened::Refusal>,
     generation: u32,
 ) {
     let st = state();
@@ -2828,14 +2828,12 @@ fn handle_nav_error(
     st.tabs[tab_idx].load_state.mark_failed();
     st.tabs[tab_idx].is_loading = false;
     st.tabs[tab_idx].status_text = String::from(i18n::t(error_msg));
-    if let Some(mut refusal) = refusal {
-        refusal.replace = st.tabs[tab_idx].load_state.replace_history;
-        st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&refusal.url);
-        st.tabs[tab_idx].untrusted = Some(*refusal);
-        if st.active_tab == tab_idx {
-            let address = st.tabs[tab_idx].url_text.clone();
-            ui::follow_address(&address);
-        }
+    refusal.replace = st.tabs[tab_idx].load_state.replace_history;
+    st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&refusal.url);
+    st.tabs[tab_idx].not_opened = Some(*refusal);
+    if st.active_tab == tab_idx {
+        let address = st.tabs[tab_idx].url_text.clone();
+        ui::follow_address(&address);
     }
     if st.active_tab == tab_idx {
         ui::update_status();

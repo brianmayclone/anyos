@@ -48,7 +48,9 @@ pub(crate) fn push_u32(s: &mut String, val: u32) {
 pub(crate) fn update_title() {
     let st = crate::state();
     let tab = &st.tabs[st.active_tab];
-    if tab.page_title.is_empty() {
+    if let Some(refusal) = &tab.not_opened {
+        st.win.set_title(&alloc::format!("Surf - {}", refusal.host));
+    } else if tab.page_title.is_empty() {
         st.win.set_title("Surf");
     } else {
         let mut title = String::from("Surf - ");
@@ -60,7 +62,8 @@ pub(crate) fn update_title() {
 /// Update the status bar text from the active tab's `status_text`.
 pub(crate) fn update_status() {
     update_navigation();
-    crate::untrusted::update();
+    crate::not_opened::update();
+    update_title();
     let st = crate::state();
     let text = st.tabs[st.active_tab].status_text.clone();
     st.status_label.set_text(&text);
@@ -301,7 +304,7 @@ pub(crate) fn switch_tab(idx: usize) {
         if let Some(p) = &mut t.media {
             p.visible(i == idx);
         }
-        t.webview.scroll_view().set_visible(i == idx && t.untrusted.is_none() && !t.media.as_ref().is_some_and(|p| p.full_tab()));
+        t.webview.scroll_view().set_visible(i == idx && t.not_opened.is_none() && !t.media.as_ref().is_some_and(|p| p.full_tab()));
     }
     if st.active_tab != idx { crate::devtools::detach(); }
     st.active_tab = idx;
