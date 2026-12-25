@@ -255,7 +255,7 @@ pub(super) fn current_src(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 pub(super) fn playback_quality(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let quality = JsValue::new_object();
-    quality.set_property("creationTime".into(), super::window::win_performance_now(vm, &[]));
+    quality.set_property("creationTime".into(), super::performance::now(vm, &[]));
     quality.set_property("totalVideoFrames".into(), metric(vm, "__videoTotal"));
     quality.set_property("droppedVideoFrames".into(), metric(vm, "__videoDropped"));
     quality

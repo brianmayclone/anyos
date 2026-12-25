@@ -301,6 +301,13 @@ pub fn populate_node_prototype(proto: &JsValue) {
         ));
     }
     if let JsValue::Object(object) = proto {
+        object.borrow_mut().properties.insert("ownerDocument".into(), Property::accessor(
+            Some(native_fn("get ownerDocument", |vm, args| {
+                if vm.current_this.get_property("nodeType").to_number() == 9. { JsValue::Null } else { parsed::owner(vm, args) }
+            })), None,
+        ));
+    }
+    if let JsValue::Object(object) = proto {
         // Nodes carry these as properties of their own; scripts look the
         // accessors up on the prototypes and call them on any node.
         let mut object = object.borrow_mut();
@@ -4257,8 +4264,15 @@ pub(super) fn install_node_defaults(obj: &mut JsObject) {
         obj.properties.insert(name.into(), Property::hidden(JsValue::Number(0.0)));
     }
     obj.properties.insert("shadowRoot".into(), Property::hidden(JsValue::Null));
-    obj.properties.insert("namespaceURI".into(),
-        Property::hidden(JsValue::String("http://www.w3.org/1999/xhtml".into())));
+    // Elements of other namespaces have a value of their own.
+    let namespace = native_fn("get namespaceURI", |vm, _| match &vm.current_this {
+        JsValue::Object(node) => match node.borrow().properties.get("namespaceURI") {
+            Some(own) if own.accessors.is_none() => own.value.clone(),
+            _ => JsValue::String("http://www.w3.org/1999/xhtml".into()),
+        },
+        _ => JsValue::Undefined,
+    });
+    obj.properties.insert("namespaceURI".into(), Property::accessor(Some(namespace), None));
     // A cached wrapper outlives its first layout, so reads consult the
     // committed layout.
     for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight"] {

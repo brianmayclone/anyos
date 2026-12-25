@@ -1,7 +1,7 @@
 //! Document.createNodeIterator over live wrapper identities. Keep the order
 //! at creation so removing the current node does not lose its next sibling.
 use alloc::{collections::BTreeSet, rc::Rc, vec, vec::Vec};
-use libjs::{vm::native_fn, JsValue, Vm};
+use libjs::{JsValue, Vm};
 
 pub(super) fn create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(root @ JsValue::Object(_)) = args.first() else {
@@ -32,7 +32,7 @@ pub(super) fn create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             nodes.push(node);
         }
     }
-    let it = JsValue::new_object();
+    let it = super::own_data::instance(vm, "NodeIterator");
     it.set_hidden_property("__nodes".into(), JsValue::new_array(nodes));
     it.set_hidden_property("__cursor".into(), JsValue::Number(0.));
     it.set_property("root".into(), root.clone());
@@ -43,19 +43,16 @@ pub(super) fn create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "filter".into(),
         args.get(2).cloned().unwrap_or(JsValue::Null),
     );
-    it.set_property(
-        "nextNode".into(),
-        native_fn("nextNode", |vm, _| step(vm, true)),
-    );
-    it.set_property(
-        "previousNode".into(),
-        native_fn("previousNode", |vm, _| step(vm, false)),
-    );
-    it.set_property(
-        "detach".into(),
-        native_fn("detach", |_, _| JsValue::Undefined),
-    );
     it
+}
+
+/// The interface with its methods on the prototype.
+pub(super) fn constructor(vm: &mut Vm) -> JsValue {
+    super::own_data::interface(vm, "NodeIterator", &[
+        ("nextNode", |vm, _| step(vm, true)),
+        ("previousNode", |vm, _| step(vm, false)),
+        ("detach", |_, _| JsValue::Undefined),
+    ])
 }
 
 fn step(vm: &mut Vm, forward: bool) -> JsValue {

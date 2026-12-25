@@ -46,6 +46,8 @@ pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
 mod window;
 mod workers;
+mod own_data;
+mod performance;
 mod intersection;
 mod resize;
 mod xhr;
@@ -3204,7 +3206,12 @@ impl JsRuntime {
             "structuredClone",
             "DOMParser",
             "performance",
+            "Performance",
             "PerformanceEntry",
+            "PerformanceMark",
+            "PerformanceMeasure",
+            "PerformanceTiming",
+            "PerformanceNavigation",
             "PerformanceResourceTiming",
             "PerformanceNavigationTiming",
             "history",
@@ -3288,6 +3295,7 @@ impl JsRuntime {
                 create(vm, &[]);
             }
         }
+        own_data::install(vm, &win);
         js_trace!("[js] setup native api: top-level globals done");
 
         // Timer globals.

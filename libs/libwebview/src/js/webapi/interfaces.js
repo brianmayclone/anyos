@@ -27,7 +27,7 @@
     });
     return Class;
   }
-  adopt('History', w.history); adopt('Screen', w.screen); adopt('Performance', w.performance, w.EventTarget);
+  adopt('History', w.history); adopt('Screen', w.screen);
   adopt('VisualViewport', w.visualViewport, w.EventTarget);
   adopt('DOMImplementation', document.implementation);
   adopt('NetworkInformation', navigator.connection, w.EventTarget); adopt('Permissions', navigator.permissions);
@@ -41,8 +41,6 @@
   shape('MutationRecord', function (v) { return 'addedNodes' in v && 'removedNodes' in v; }, null, 'type target addedNodes removedNodes previousSibling nextSibling attributeName attributeNamespace oldValue');
   shape('IntersectionObserverEntry', function (v) { return 'intersectionRatio' in v; }, null, 'time rootBounds boundingClientRect intersectionRect isIntersecting intersectionRatio target');
   shape('ResizeObserverEntry', function (v) { return 'contentRect' in v && 'target' in v; }, null, 'target contentRect borderBoxSize contentBoxSize devicePixelContentBoxSize');
-  shape('TreeWalker', function (v) { return typeof v.parentNode === 'function' && 'currentNode' in v; });
-  shape('NodeIterator', function (v) { return typeof v.nextNode === 'function' && 'referenceNode' in v; });
   shape('StyleSheet', function (v) { return 'cssRules' in v && !('selectorText' in v); });
   shape('StyleSheetList', function (v) { return v === document.styleSheets; });
   shape('CSSRuleList', function (v) { return typeof v.length === 'number' && typeof v.item === 'function'; });
@@ -63,10 +61,9 @@
   shape('CanvasGradient', function (v) { return typeof v.addColorStop === 'function'; });
   shape('CanvasPattern', function (v) { return typeof v.setTransform === 'function' && typeof v.fillRect !== 'function'; });
   shape('TextMetrics', function (v) { return 'actualBoundingBoxAscent' in v; });
-  ['PerformanceMark:mark', 'PerformanceMeasure:measure', 'PerformancePaintTiming:paint'].forEach(function (p) {
+  ['PerformancePaintTiming:paint'].forEach(function (p) {
     p = p.split(':'); shape(p[0], function (v) { return v.entryType === p[1]; }, w.PerformanceEntry);
   });
-  shape('PerformanceTiming', function (v) { return 'navigationStart' in v; });
   shape('PermissionStatus', function (v) { return 'state' in v && 'onchange' in v; }, w.EventTarget);
   shape('IdleDeadline', function (v) { return typeof v.timeRemaining === 'function'; });
   shape('AbstractRange', function (v) { return 'startContainer' in v; });

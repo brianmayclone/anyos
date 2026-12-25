@@ -1,6 +1,6 @@
 //! TreeWalker (DOM Standard, section 6.2) over the live tree.
 use alloc::{string::String, vec::Vec};
-use libjs::{vm::native_fn, JsValue, Vm};
+use libjs::{JsValue, Vm};
 
 use super::element::{ensure_children, extract_node_id_pub, make_element, read_all_child_ids};
 use super::read_node_type;
@@ -15,12 +15,17 @@ pub(super) fn create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     };
     let mask = args.get(1).filter(|v| !v.is_undefined()).map_or(u32::MAX, |v| v.to_number() as i64 as u32);
-    let walker = JsValue::new_object();
+    let walker = super::own_data::instance(vm, "TreeWalker");
     walker.set_property("root".into(), root.clone());
     walker.set_property("currentNode".into(), root.clone());
     walker.set_property("whatToShow".into(), JsValue::Number(mask as f64));
     walker.set_property("filter".into(), args.get(2).cloned().unwrap_or(JsValue::Null));
-    let methods: [(&str, fn(&mut Vm, &[JsValue]) -> JsValue); 7] = [
+    walker
+}
+
+/// The interface with its methods on the prototype.
+pub(super) fn constructor(vm: &mut Vm) -> JsValue {
+    super::own_data::interface(vm, "TreeWalker", &[
         ("nextNode", next_node),
         ("previousNode", previous_node),
         ("parentNode", parent_node),
@@ -28,11 +33,7 @@ pub(super) fn create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         ("lastChild", |vm, _| child(vm, "lastChild", "previousSibling")),
         ("nextSibling", |vm, _| sibling(vm, "nextSibling", "firstChild")),
         ("previousSibling", |vm, _| sibling(vm, "previousSibling", "lastChild")),
-    ];
-    for (name, method) in methods {
-        walker.set_property(name.into(), native_fn(name, method));
-    }
-    walker
+    ])
 }
 
 /// Ask `whatToShow` and the filter of the page.

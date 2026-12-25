@@ -1,7 +1,8 @@
 //! Idle periods use the remaining budget of a single timer turn. Timed-out
 //! callbacks run as ordinary tasks, even when no idle time is available.
 
-use super::{illegal_constructor, make_native_constructor, monotonic_ms};
+use super::{illegal_constructor, make_native_constructor};
+use crate::js::performance::monotonic_ms;
 use crate::js::{get_bridge, push_pending_timer, PendingTimer, TimerKind};
 use alloc::vec::Vec;
 use libjs::value::{JsObject, Property};

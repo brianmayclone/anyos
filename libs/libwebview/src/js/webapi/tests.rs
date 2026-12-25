@@ -381,3 +381,25 @@ fn drawings_keep_the_spelling_of_their_names() {
     "#.into()]);
     assert_eq!(page.js_console(), ["DIVDIV svgsvg linearGradientlinearGradient clipPath", "true P"]);
 }
+
+#[test]
+fn channels_of_one_name_hear_each_other_but_not_themselves() {
+    let mut page = crate::WebView::new(400, 300);
+    page.set_url("https://site.test/");
+    page.set_html_no_js("<body></body>");
+    page.execute_js(&[r#"
+        const [a, b, c, other] = ['x', 'x', 'x', 'y'].map(name => new BroadcastChannel(name));
+        for (const [name, channel] of Object.entries({ a, b, c, other }))
+            channel.onmessage = event => console.log(name, event.data.list.join(), event.origin);
+        const message = { list: [1, 2] };
+        a.postMessage(message);
+        message.list.push(3);
+        c.close();
+        try { c.postMessage(1); } catch (error) { console.log(error.name, a.name, String(a)); }
+    "#.to_string()]);
+    for step in 1..5 {
+        page.tick(step * 20);
+    }
+    assert_eq!(page.js_console().join("\n"),
+        "InvalidStateError x [object BroadcastChannel]\nb 1,2 https://site.test");
+}

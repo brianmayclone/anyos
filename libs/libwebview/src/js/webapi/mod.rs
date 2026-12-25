@@ -57,13 +57,13 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("navigator", "maxTouchPoints doNotTrack userActivation"),
         ("history", "scrollRestoration"),
     ]),
-    (include_str!("interfaces.js"), &[("", "History Location Screen Performance NamedNodeMap DOMImplementation \
-        Selection MediaQueryList MutationRecord IntersectionObserverEntry ResizeObserverEntry TreeWalker NodeIterator \
+    (include_str!("interfaces.js"), &[("", "History Location Screen NamedNodeMap DOMImplementation \
+        Selection MediaQueryList MutationRecord IntersectionObserverEntry ResizeObserverEntry \
         StyleSheet StyleSheetList CSSRule CSSRuleList CSSStyleRule CSSMediaRule CSSKeyframesRule CSSKeyframeRule \
         CSSSupportsRule CSSFontFaceRule CSSImportRule CSSGroupingRule CSSConditionRule CSSLayerBlockRule \
         CSSContainerRule CSSPropertyRule HTMLDocument XMLDocument HTMLFormControlsCollection HTMLOptionsCollection \
         RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern \
-        PerformanceMark PerformanceMeasure PerformanceTiming PerformancePaintTiming VisualViewport \
+        PerformancePaintTiming VisualViewport \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
         PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
         ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
@@ -141,6 +141,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("SVGPolylineElement.prototype", "points"), ("SVGPolygonElement.prototype", "points"),
     ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
+    (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
@@ -184,7 +185,7 @@ const REFLECTED: &[(&str, Kind, &str)] = &[
     ("HTMLSourceElement", Kind::Text, "src srcset sizes media"),
     ("HTMLIFrameElement", Kind::Text, "allow loading referrerPolicy width height frameBorder scrolling align \
         marginWidth marginHeight"),
-    ("HTMLIFrameElement", Kind::Flag, "allowFullscreen"),
+    ("HTMLIFrameElement", Kind::Flag, "allowFullscreen credentialless"),
     ("HTMLScriptElement", Kind::Text, "charset integrity referrerPolicy fetchPriority"),
     ("HTMLScriptElement", Kind::Optional, "crossOrigin"),
     ("HTMLScriptElement", Kind::Flag, "defer"),
