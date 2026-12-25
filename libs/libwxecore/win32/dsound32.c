@@ -42,8 +42,11 @@ enum {
     KNOWN = 0x7c3ff | 0x80000,
     RATE = 48000,
     BATCH = 480,
-    // Keep about 40 ms ahead of the device. The native FIFO holds 85 ms.
+    // Keep about 40 ms ahead of the device, and 20 ms more after each gap in
+    // the sound, up to 120 ms. The native FIFO holds 85 ms before the device.
     AHEAD = 1920,
+    DEEPER = 960,
+    DEEPEST = 5760,
     MAX_BYTES = 0x0fffffff,
     MAX_CHANNELS = 8,
     MAX_EVENTS = 1024
@@ -261,7 +264,7 @@ static u32 CALL mixer(void *unused) {
     (void)unused;
     static float mix[BATCH * 2];
     static int16_t out[BATCH * 2];
-    u32 ready = 0, sent = 0;
+    u32 ready = 0, sent = 0, ahead = AHEAD, running = 0;
     for (;;) {
         // A partially accepted batch must leave before the next one is mixed.
         while (sent < ready) {
@@ -270,16 +273,20 @@ static u32 CALL mixer(void *unused) {
             else if (!n) break;
             else sent += n;
         }
-        if (sent < ready || playback(5, NULL, 0) >= AHEAD) {
+        u32 pending = playback(5, NULL, 0);
+        if (sent < ready || pending >= ahead) {
             Sleep(5);
             continue;
         }
         enter();
         if (!active) {
             leave(0);
+            running = 0;
             Sleep(5);
             continue;
         }
+        if (running && !pending && ahead < DEEPEST) ahead += DEEPER;
+        running = 1;
         for (u32 i = 0; i < BATCH * 2; ++i) mix[i] = 0.0f;
         for (Buffer *b = active, *next; b; b = next) {
             next = b->link;

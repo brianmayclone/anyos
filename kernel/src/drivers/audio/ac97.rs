@@ -70,6 +70,8 @@ const BDL_BUP: u32 = 1 << 30; // Buffer Underrun Policy (fill with last sample)
 // 4096 bytes = 1024 sample frames (at 4 bytes each: L16 + R16)
 const BUF_SIZE: usize = 4096;
 const SAMPLES_PER_BUF: u32 = (BUF_SIZE / 2) as u32; // 16-bit samples count
+// Silence that carries the last samples out of the DAC FIFO, 2.7 ms.
+const PAD_BYTES: usize = 128 * 4;
 
 /// Buffer Descriptor List entry (8 bytes, must be #[repr(C)]).
 #[repr(C)]
@@ -291,17 +293,19 @@ impl Ac97State {
                 return;
             }
             // Let samples already in the DAC FIFO reach the output before
-            // disabling the channel. The reserved descriptor is idle at DCH.
+            // disabling the channel. The ring is empty at DCH. New samples may
+            // follow behind the silence as long as the channel still runs.
             let idx = self.write_idx as usize;
             let buf = phys_to_virt_or_identity(PhysAddr::new(self.bufs_phys[idx] as u64));
             let bdl =
                 phys_to_virt_or_identity(PhysAddr::new(self.bdl_phys as u64)) as *mut BdlEntry;
             unsafe {
-                core::ptr::write_bytes(buf, 0, BUF_SIZE);
-                (*bdl.add(idx)).ctl_len = SAMPLES_PER_BUF;
+                core::ptr::write_bytes(buf, 0, PAD_BYTES);
+                (*bdl.add(idx)).ctl_len = (PAD_BYTES / 2) as u32;
                 core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
                 port::outb(self.nabmbar + NABM_PO_LVI, self.write_idx);
             }
+            self.write_idx = ((idx + 1) % BDL_ENTRIES) as u8;
             self.draining = true;
         }
     }
@@ -334,7 +338,7 @@ pub fn write_pcm(data: &[u8]) -> usize {
         return 0;
     };
     state.service();
-    if state.draining || (!state.playing && !state.reset()) {
+    if !state.playing && !state.reset() {
         return 0;
     }
 
@@ -368,6 +372,7 @@ pub fn write_pcm(data: &[u8]) -> usize {
             state.playing = true;
         }
     }
+    state.draining = false;
     accepted
 }
 

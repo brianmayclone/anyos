@@ -9,6 +9,8 @@ const FRAME: usize = 4;
 const CAPACITY: usize = 4096;
 const PERIOD: usize = 1024;
 const TARGET: usize = PERIOD * 3;
+/// 128 ms. The device never holds more, however late the worker is.
+const DEEPEST: usize = PERIOD * 6;
 
 struct Stream {
     pid: u32,
@@ -55,6 +57,8 @@ impl Stream {
 pub(super) struct Streams {
     slots: [Stream; CHANNELS],
     queued: usize,
+    // Frames to keep in the device. Grows when it ran dry with data waiting.
+    target: usize,
     // Keep scratch space out of the kernel stack and never allocate in the pump.
     samples: [i32; PERIOD * 2],
     output: [u8; PERIOD * FRAME],
@@ -66,6 +70,7 @@ impl Streams {
         Self {
             slots: [const { Stream::new() }; CHANNELS],
             queued: 0,
+            target: TARGET,
             samples: [0; PERIOD * 2],
             output: [0; PERIOD * FRAME],
             sleeping: 0,
@@ -172,9 +177,12 @@ impl Streams {
     /// Render at most one period. Peek first, then commit exactly the prefix
     /// accepted by the driver. A full or draining DMA ring loses no samples.
     pub(super) fn pump(&mut self, queued: usize, submit: impl FnOnce(&[u8]) -> usize) {
+        if queued == 0 && self.queued != 0 && self.slots.iter().any(|s| s.len != 0) {
+            self.target = (self.target + PERIOD).min(DEEPEST);
+        }
         let advanced = self.queued.saturating_sub(queued);
         self.queued = queued;
-        let limit = PERIOD.min(TARGET.saturating_sub(queued));
+        let limit = PERIOD.min(self.target.saturating_sub(queued));
         let mut frames = 0;
         self.samples[..limit * 2].fill(0);
         for s in &mut self.slots {

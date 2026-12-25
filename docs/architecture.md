@@ -933,8 +933,8 @@ Speakers on SoundWire or behind smart amplifiers are not supported.
 
 **Playback flow:**
 
-1. Native applications and LXE ALSA submit stereo PCM to bounded per-process queues. The kernel mixer sums signed samples with independent gains, saturating once after all contributors. It retains any suffix the driver declines and sleeps when the device drains.
-2. The AC’97 driver copies the mixed data to DMA buffers
+1. Native applications and LXE ALSA submit stereo PCM to bounded per-process queues. The kernel mixer sums signed samples with independent gains, saturating once after all contributors. It retains any suffix the driver declines and sleeps when the device drains. It keeps 64 ms in the device, and up to 128 ms after the device ran dry while samples were waiting.
+2. The AC’97 driver copies the mixed data to DMA buffers. When they run out, it appends 2.7 ms of silence before it stops. New samples may follow directly behind it.
 3. Buffer Descriptor List (BDL) entry updated with address + sample count
 4. Last Valid Index (LVI) advanced to tell hardware about new data
 5. Hardware DMAs buffer data to DAC, generates audio output

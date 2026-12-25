@@ -212,7 +212,9 @@ because a 32-bit process cannot load the [native codecs](../video-codecs.md).
 `dsound.dll` offers `IDirectSound8` playback for PE32. One worker thread per
 process mixes all playing buffers with 32-bit float samples and linear
 resampling into the native 48 kHz stereo queue. The reported play cursor is
-the mixing position, about 40 ms ahead of the speakers.
+the mixing position, about 40 ms ahead of the speakers. If the sound breaks
+off because the computer is too busy, the lead grows by 20 ms each time, up to
+120 ms, and stays there until the program ends.
 
 - Formats: PCM8 and PCM16, mono and stereo, 100 Hz to 200 kHz, plain or
   extensible headers. Other formats return `DSERR_BADFORMAT`.

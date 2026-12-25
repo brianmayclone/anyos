@@ -131,3 +131,23 @@ fn unplug_discards_queued_and_inflight_samples() {
         data.len()
     });
 }
+
+#[test]
+fn late_worker_deepens_the_device_queue() {
+    let mut m = Streams::new();
+    let fill = |m: &mut Streams, mut queued: usize| {
+        loop {
+            m.write(7, 1, &sample(1, 1).repeat(4096));
+            let mut taken = 0;
+            m.pump(queued, |pcm| { taken = pcm.len() / 4; pcm.len() });
+            if taken == 0 { return queued; }
+            queued += taken;
+        }
+    };
+    assert_eq!(fill(&mut m, 0), 3072);
+    // Played on in time: no reason for more delay.
+    assert_eq!(fill(&mut m, 1000), 3072);
+    assert_eq!(fill(&mut m, 0), 4096);
+    for _ in 0..9 { fill(&mut m, 0); }
+    assert_eq!(fill(&mut m, 0), 6144);
+}
