@@ -69,6 +69,8 @@ passes through. `tests/axe/micromap` compares it with the reference code of the 
 still reaches 256 MB of them in anyOS; the cause is open.
 `lavapipe-window.patch` keeps the address of a closed window's images valid, since apps such as
 RetroArch still draw into them for a moment.
+`drivers/gpu/service/mesa.patch` is shared with the graphics service, see `docs/graphics-api.md`.
+Textures packed as BC7 are read about twelve times faster than before, measured apart from any app.
 
 - Pictures are drawn directly into the buffers the window shows.
 - Compressed textures (ETC2, EAC, ASTC with 8 bits per color) are unpacked when an app
