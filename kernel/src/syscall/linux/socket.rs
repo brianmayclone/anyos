@@ -612,7 +612,7 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
         dual_stack::families(address, entry.v6only),
     );
     if listener_id == u32::MAX {
-        return linux_err(EAGAIN);
+        return linux_err(EADDRINUSE);
     }
     if socket_set_state(
         socket_id,
@@ -1447,7 +1447,12 @@ pub(super) fn linux_setsockopt(
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
-    if level == IPPROTO_TCP || (level == SOL_SOCKET && optname == SO_KEEPALIVE) {
+    let tcp = || socket_entry(id).is_some_and(|s| {
+        matches!(s.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream)
+    });
+    if level == IPPROTO_TCP
+        || (level == SOL_SOCKET && (optname == SO_KEEPALIVE || optname == SO_REUSEADDR && tcp()))
+    {
         return set_tcp_option(id, level, optname, optval, optlen).unwrap_or_else(linux_err);
     }
     if socket_entry(id).is_some_and(|s| datagram_options::handles(s.kind, level, optname)) {
