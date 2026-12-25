@@ -124,6 +124,15 @@ NCryptOpenStorageProvider(uintptr_t *provider, const u16 *name, u32 flags) {
     return stored_publish(k, provider);
 }
 
+// Only RSA keys can be imported and used here.
+u32 WIN(NCryptIsAlgSupported, 12)
+NCryptIsAlgSupported(uintptr_t provider, const u16 *alg, u32 flags) {
+    if (stored_kind(provider) != 1) return NTE_INVALID_HANDLE;
+    if (!alg) return NTE_INVALID_PARAMETER;
+    if (flags & ~SILENT) return NTE_BAD_FLAGS;
+    return equal(alg, L"RSA") ? 0 : NTE_NOT_SUPPORTED;
+}
+
 u32 WIN(NCryptFreeObject, 4) NCryptFreeObject(uintptr_t object) {
     StoredKey *k = stored_get(object, 1);
     return k ? stored_put(k, 0) : NTE_INVALID_HANDLE;

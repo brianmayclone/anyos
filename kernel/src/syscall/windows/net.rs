@@ -53,6 +53,47 @@ pub(super) fn open_page(url: u64) -> u64 {
     helper as u64
 }
 
+/// Subcommand of the network queries: all TCP connections with their process.
+pub(super) const TCP_TABLE: u64 = 0x100;
+/// Rows of 48 bytes: state (MIB_TCP_STATE), process, 6 for IPv6, both ports in
+/// network order, both addresses. Returns the number of rows there are and
+/// writes as many as fit.
+pub(super) fn tcp_table(out: u64, capacity: u64) -> u64 {
+    use crate::net::tcp::TcpState::*;
+    const FAILED: u64 = u32::MAX as u64;
+    if !syscall::syscall_capability_allowed(syscall::SYS_TCP_LIST) {
+        return FAILED;
+    }
+    let connections = crate::net::tcp::list_connections();
+    let mut rows = alloc::vec::Vec::with_capacity(connections.len() * 48);
+    for c in &connections {
+        let state = match c.state {
+            Closed => 1u32, Listen => 2, SynSent => 3, SynReceived => 4, Established => 5, FinWait1 => 6,
+            FinWait2 => 7, CloseWait => 8, LastAck => 10, TimeWait => 11,
+        };
+        let process = if c.process != 0 { c.process } else { c.owner_tid };
+        for value in [state, process, if c.ipv6.is_some() { 6 } else { 4 }] {
+            rows.extend_from_slice(&value.to_le_bytes());
+        }
+        rows.extend_from_slice(&c.local_port.to_be_bytes());
+        rows.extend_from_slice(&c.remote_port.to_be_bytes());
+        let mut addresses = [0u8; 32];
+        if let Some((local, remote)) = &c.ipv6 {
+            addresses[..16].copy_from_slice(local.as_bytes());
+            addresses[16..].copy_from_slice(remote.as_bytes());
+        } else {
+            addresses[..4].copy_from_slice(c.local_ip.as_bytes());
+            addresses[16..20].copy_from_slice(c.remote_ip.as_bytes());
+        }
+        rows.extend_from_slice(&addresses);
+    }
+    let bytes = rows.len().min(capacity as usize / 48 * 48);
+    if bytes != 0 && !copy_to_user_bytes(out, &rows, bytes) {
+        return FAILED;
+    }
+    connections.len() as u64
+}
+
 pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
     let service = match family {
         2 => syscall::SYS_NET_DNS,

@@ -46,6 +46,8 @@ pub(crate) struct Stream {
     pub key: u64,
     pub options: Options,
     pub closing: bool,
+    /// Leader of the process that opened or accepted the stream.
+    pub process: u32,
     active: bool,
     short_end: Option<u32>,
     last_input: u32,
@@ -285,6 +287,7 @@ pub(super) fn in_flight(t: &Tcb) -> usize {
 /// Configure under the connection lock. The caller pumps after dropping
 /// its socket lock since loopback transmission may call input synchronously.
 pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
+    let process = crate::task::scheduler::process_leader_tid();
     let stack = &*namespace::current();
     let mut connections = stack.tcp.lock();
     let Some(t) = connections
@@ -301,6 +304,9 @@ pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
         peer_activity(t, timer_current_ticks());
     }
     t.owner_tid = 0;
+    if t.stream.process == 0 {
+        t.stream.process = process;
+    }
     t.stream.key = key;
     t.stream.options = options;
     true

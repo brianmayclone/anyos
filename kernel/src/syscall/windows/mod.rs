@@ -652,6 +652,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         // Only the read-only native network queries cross this bridge.
         0x02ae => {
+            if a1 == net::TCP_TABLE {
+                return net::tcp_table(a2, a3);
+            }
             if matches!(a1, 0 | 5 | 7 | 9) && super::syscall_capability_allowed(super::SYS_NET_CONFIG) {
                 return super::handlers::sys_net_config(a1 as u32, a2) as u64;
             }

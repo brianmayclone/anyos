@@ -8,7 +8,7 @@ use crate::net::namespace::{self, NetworkNamespace};
 use super::send::send_segment;
 use super::tcb::*;
 use super::{conn_hash_insert, conn_hash_remove};
-use crate::net::types::Ipv4Addr;
+use crate::net::types::{Ipv4Addr, Ipv6Addr};
 use alloc::vec::Vec;
 
 // ── Sequence number comparison (wrapping-safe) ──────────────────────
@@ -41,6 +41,7 @@ pub(crate) fn alloc_ephemeral_port(stack: &NetworkNamespace) -> u16 {
 /// A Linux socket's last descriptor (including fork/dup) owns its lifetime.
 /// Its accepting or connecting pthread can exit while another still uses it.
 pub(crate) fn own_by_descriptor(id: u32) {
+    let process = crate::task::scheduler::process_leader_tid();
     let stack = &*namespace::current();
     let mut connections = stack.tcp.lock();
     if let Some(Some(tcb)) = connections
@@ -48,6 +49,7 @@ pub(crate) fn own_by_descriptor(id: u32) {
         .and_then(|table| table.get_mut(id as usize))
     {
         tcb.owner_tid = 0;
+        tcb.stream.process = process;
     }
 }
 
@@ -231,6 +233,9 @@ pub struct TcpConnInfo {
     pub remote_port: u16,
     pub state: TcpState,
     pub owner_tid: u32,
+    /// The process of a stream, 0 for other connections.
+    pub process: u32,
+    pub ipv6: Option<(Ipv6Addr, Ipv6Addr)>,
     pub recv_buf_len: usize,
 }
 
@@ -253,6 +258,8 @@ pub fn list_connections() -> Vec<TcpConnInfo> {
                 remote_port: tcb.remote_port,
                 state: tcb.state,
                 owner_tid: tcb.owner_tid,
+                process: tcb.stream.process,
+                ipv6: tcb.is_ipv6.then_some((tcb.local_ip6, tcb.remote_ip6)),
                 recv_buf_len: tcb.recv_buf.len(),
             });
         }
