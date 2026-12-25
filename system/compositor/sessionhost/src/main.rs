@@ -53,6 +53,10 @@ fn main() {
     loop {
         let mut evt = [0u32; 5];
 
+        if let Some(failed) = launch::ask_next(&mut asking) {
+            answer(chan, failed, 1, &mut announced);
+        }
+
         // Poll launch requests from Dock/Finder
         if ipc::evt_chan_poll(chan, chan_sub, &mut evt) {
             anyos_std::println!(
@@ -104,7 +108,7 @@ fn main() {
         }
 
         // In case the exit event was lost.
-        if let Some((i, code)) = asking.iter().enumerate().find_map(|(i, a)| {
+        if let Some((i, code)) = asking.iter().enumerate().filter(|(_, a)| a.dialog != 0).find_map(|(i, a)| {
             match process::try_waitpid(a.dialog) {
                 process::STILL_RUNNING => None,
                 code => Some((i, code)),

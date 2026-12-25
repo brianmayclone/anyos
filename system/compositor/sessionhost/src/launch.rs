@@ -9,10 +9,28 @@ const PERM_DIALOG_PATH: &str = "/System/permdialog";
 
 /// A start that waits for the user's answer in the permission dialog.
 pub struct Asking {
+    /// 0 while the question for another program is on the screen
     pub dialog: u32,
+    question: String,
     pub requester: u32,
     path: String,
     args: String,
+}
+
+/// Ask the next question, one at a time. Returns a start that cannot be asked
+/// about, because the dialog does not open.
+pub fn ask_next(asking: &mut Vec<Asking>) -> Option<Asking> {
+    if asking.iter().any(|a| a.dialog != 0) {
+        return None;
+    }
+    let next = asking.first_mut()?;
+    let tid = process::spawn_piped(PERM_DIALOG_PATH, &next.question, 0);
+    anyos_std::println!("[sessionhost/launch] permdialog tid={}", tid);
+    if tid == u32::MAX || tid == permissions::PERM_NEEDED {
+        return Some(asking.remove(0));
+    }
+    next.dialog = tid;
+    None
 }
 
 impl Asking {
@@ -121,7 +139,7 @@ pub fn launch_app(
 
     if tid == permissions::PERM_NEEDED {
         anyos_std::println!("[sessionhost/launch] permission required");
-        // Read pending info and launch PermDialog
+        // What the dialog will show
         let mut info_buf = [0u8; 512];
         let info_len = permissions::perm_pending_info(&mut info_buf);
         if info_len == 0 {
@@ -136,13 +154,9 @@ pub fn launch_app(
             }
         };
 
-        let dialog_tid = process::spawn_piped(PERM_DIALOG_PATH, info, 0);
-        anyos_std::println!("[sessionhost/launch] permdialog tid={}", dialog_tid);
-        if dialog_tid == u32::MAX || dialog_tid == permissions::PERM_NEEDED {
-            return Some(u32::MAX);
-        }
-
-        asking.push(Asking { dialog: dialog_tid, requester, path: path.into(), args: args.into() });
+        asking.push(Asking {
+            dialog: 0, question: info.into(), requester, path: path.into(), args: args.into(),
+        });
         return None;
     }
 
