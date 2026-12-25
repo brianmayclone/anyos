@@ -83,8 +83,9 @@ warning: they waste space but endanger nothing. The exit status is 0 without
 errors, 4 with errors and 1 if the volume could not be checked. `--json` prints
 the result for programs. There is no repair.
 
-A mounted volume can be checked too. Files that change meanwhile can then
-appear as errors, so repeat the check offline before you trust them. The check
+A mounted volume can be checked too. Files that change meanwhile can appear as
+errors, so the check is repeated up to two times until it finds none. Errors
+that remain should be confirmed offline. The check
 needs one bit of memory per cluster and the part of the FAT that is in use.
 
 The code is `libvolume::exfat_check`. It works on any `Disk`, also on the host.

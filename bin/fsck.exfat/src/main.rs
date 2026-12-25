@@ -14,6 +14,8 @@ const USAGE: &str = "Usage: fsck.exfat [--json] DEVICE\n\
     \n\
     Exit status: 0 without errors, 4 with errors, 1 if the check was not possible.";
 const TRANSFER: usize = 1024 * 1024;
+/// Passes over a mounted volume until one is without errors.
+const PASSES: u32 = 3;
 
 struct Volume {
     device: u32,
@@ -85,15 +87,24 @@ fn run(argv: &[String]) -> Result<u32, String> {
         }
     }
     let name = name.ok_or("name the volume to check, for example sda2")?;
-    // The check reads the medium, so changes in memory have to be there.
-    fs::sync();
     let device = find(&guest::inventory()?, name).ok_or_else(|| format!("no volume {name}"))?;
     let volume = Volume {
         device: device.id as u32,
         sectors: sectors.unwrap_or(device.sectors).min(device.sectors),
     };
     let start = sys::uptime_ms();
-    let report = check(&volume)?;
+    let mut pass = 1;
+    let report = loop {
+        // The check reads the medium, so changes in memory have to be there.
+        fs::sync();
+        let report = check(&volume)?;
+        // A file that is replaced during the check looks like damage. Real
+        // damage is still there in the next pass.
+        if report.clean() || device.mount.is_none() || pass == PASSES {
+            break report;
+        }
+        pass += 1;
+    };
     let time = sys::uptime_ms().wrapping_sub(start);
     if json {
         print_json(&device, &volume, &report);
@@ -125,7 +136,11 @@ fn print(device: &Device, report: &Report, time: u64) {
     show("error", &report.errors);
     show("warning", &report.warnings);
     if let Some(path) = &device.mount {
-        println!("note: the volume is mounted at {}. Files that change during the check can appear as errors.", path);
+        if report.clean() {
+            println!("note: the volume is mounted at {}.", path);
+        } else {
+            println!("note: the volume is mounted at {}. Files that change during the check can appear as errors.", path);
+        }
     } else if report.dirty {
         println!("note: the volume was not unmounted cleanly.");
     }
