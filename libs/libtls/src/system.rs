@@ -60,6 +60,36 @@ mod anyos {
         answer == "OK\n"
     }
 
+    /// Apps have an identifier like org.example.app, other programs a name.
+    pub fn is_app() -> bool {
+        const SYS_SYSINFO: u32 = 32;
+        const IDENTITY: u64 = 9;
+        let mut id = [0u8; 72];
+        id[..4].copy_from_slice(&get_tid().to_le_bytes());
+        let result = syscall3(SYS_SYSINFO, IDENTITY, id.as_mut_ptr() as u64, id.len() as u64) as u32;
+        result != FAILED && id[..64].split(|&b| b == 0).next().is_some_and(|name| name.contains(&b'.'))
+    }
+
+    /// A whole file, None if it is missing or larger than `limit`.
+    pub fn read(path: &str, limit: usize) -> Option<Vec<u8>> {
+        let fd = open(path, 0);
+        if fd == FAILED {
+            return None;
+        }
+        let mut data = Vec::new();
+        let mut part = alloc::vec![0u8; 16 * 1024];
+        let complete = loop {
+            let n = libsyscall::read(fd, &mut part) as usize;
+            match part.get(..n) {
+                Some([]) => break true,
+                Some(bytes) if data.len() + n <= limit => data.extend_from_slice(bytes),
+                _ => break false,
+            }
+        };
+        close(fd);
+        complete.then_some(data)
+    }
+
     /// Show the dialog of the system and wait for the decision.
     pub fn ask(arguments: &str) -> bool {
         let (path, arguments) = (terminated("/System/certdialog"), terminated(arguments));
@@ -83,6 +113,12 @@ mod other {
     }
     pub fn ask(_arguments: &str) -> bool {
         false
+    }
+    pub fn is_app() -> bool {
+        false
+    }
+    pub fn read(_path: &str, _limit: usize) -> Option<alloc::vec::Vec<u8>> {
+        None
     }
 }
 

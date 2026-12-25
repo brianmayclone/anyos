@@ -7,6 +7,7 @@ use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
 use libtls::crypto;
 mod release;
+mod roots;
 use release::{verify, KEY_BYTES};
 
 anyos_std::entry!(main);
@@ -111,6 +112,9 @@ fn run() -> Result<()> {
     let raw = process::args(&mut buf);
     let mut args = raw.split_ascii_whitespace();
     let action = args.next().unwrap_or("check");
+    if action == "roots" {
+        return roots::update();
+    }
     if action == "windows-list" {
         return windows_update::list(args.next() == Some("new"));
     }

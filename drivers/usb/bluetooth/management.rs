@@ -18,7 +18,7 @@ static BOX: Spinlock<Inbox> = Spinlock::new(Inbox {
     request: [0; 7],
 });
 fn identity(tid: u32, name: &[u8]) -> Option<u16> {
-    let (id, uid, caps) = scheduler::thread_app_identity(tid)?;
+    let (id, uid, caps, _) = scheduler::thread_app_identity(tid)?;
     let len = id.iter().position(|b| *b == 0).unwrap_or(id.len());
     (caps & CAP_SYSTEM != 0 && &id[..len] == name).then_some(uid)
 }

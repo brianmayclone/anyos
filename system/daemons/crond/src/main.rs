@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use anyos_std::ipc;
 use anyos_std::users;
 use libconf::{ConfClient, ConfTarget, ConfValue, RegistryScope};
-use libconf_schema::{default_int, manifest, ServiceSchema};
+use libconf_schema::{default_int, default_string, manifest, ServiceSchema};
 use libsvc::ServiceLifecycle;
 
 anyos_std::entry!(main);
@@ -16,10 +16,13 @@ anyos_std::entry!(main);
 const PIPE_NAME: &str = "crond";
 const POLL_INTERVAL_MS: u32 = 1_000;
 const RELOAD_INTERVAL_MIN: u32 = 5;
-const CROND_DIRS: &[&str] = &["config", "jobs"];
+const CROND_DIRS: &[&str] = &["config", "jobs", "jobs/roots"];
 const CROND_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/poll_interval_ms", POLL_INTERVAL_MS as i64),
     default_int("config/reload_interval_min", RELOAD_INTERVAL_MIN as i64),
+    // Trusted authorities. The program itself asks only once a day.
+    default_int("jobs/roots/minute", 23),
+    default_string("jobs/roots/command", "/System/bin/sysupdate sysupdate roots"),
 ];
 const CROND_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/crond",

@@ -139,12 +139,37 @@ pub(crate) fn verify_handshake(
 ) -> Result<(), TlsError> {
     let certificates = certificates(chain);
     let leaf = certificates.first().ok_or(TlsError::CertificateError)?;
-    let leaf = EndEntityCert::try_from(leaf).map_err(|_| TlsError::CertificateError)?;
+    let (id, key) = public_key(leaf).ok_or(TlsError::CertificateError)?;
     of_scheme(scheme, tls13)
         .iter()
-        .find(|algorithm| leaf.verify_signature(**algorithm, message, signature).is_ok())
+        .find(|algorithm| {
+            algorithm.public_key_alg_id().as_ref() == id
+                && algorithm.verify_signature(key, message, signature).is_ok()
+        })
         .map(|_| ())
         .ok_or(TlsError::SignatureVerifyFailed)
+}
+
+/// Algorithm and key of a certificate. Old devices still have version 1.
+fn public_key(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut parts = fields(der)?;
+    let info = parts.nth(3)?;
+    let mut info = asn1::TlvIterator::new(info.value);
+    let (id, key) = (info.next()?, info.next()?);
+    let key = key.value.strip_prefix(&[0]).filter(|_| key.tag == asn1::TAG_BIT_STRING)?;
+    Some((id.value, key))
+}
+
+/// The parts of a certificate from its issuer on.
+fn fields(der: &[u8]) -> Option<asn1::TlvIterator<'_>> {
+    let cert = asn1::parse_tlv(der)?;
+    let body = asn1::TlvIterator::new(cert.value).next()?;
+    let mut parts = asn1::TlvIterator::new(body.value);
+    if parts.next()?.tag == asn1::TAG_CONTEXT_0 {
+        parts.next()?;
+    }
+    parts.next()?;
+    Some(parts)
 }
 
 /// What the server signs in TLS 1.3 (RFC 8446, 4.4.3).
@@ -169,10 +194,11 @@ fn check(chain: &[u8], host: &str, now: u64, more: &[TrustAnchor<'_>]) -> Result
         Error::UnknownIssuer | Error::CaUsedAsEndEntity => unknown,
         _ => TlsError::CertificateError,
     };
-    let cert = EndEntityCert::try_from(leaf).map_err(kind)?;
+    // No authority issues certificates in a form that cannot be read here.
+    let cert = EndEntityCert::try_from(leaf).map_err(|_| unknown)?;
     let name = ServerName::try_from(host.trim_end_matches('.')).map_err(|_| TlsError::WrongName)?;
-    let mut anchors = webpki_roots::TLS_SERVER_ROOTS.to_vec();
-    anchors.extend(more.iter().cloned());
+    let known = &crate::roots().anchors;
+    let anchors: Vec<_> = known.iter().chain(more).cloned().collect();
     let time = UnixTime::since_unix_epoch(core::time::Duration::from_secs(now));
     cert.verify_for_usage(ALL, &anchors, between, time, KeyUsage::server_auth(), None, None).map_err(kind)?;
     cert.verify_is_valid_for_subject_name(&name).map_err(kind)
@@ -224,7 +250,13 @@ pub fn reason(code: i32) -> &'static str {
 /// Ask the user about the certificate that `connect` just refused. Waits for
 /// the answer, so call it from a worker. After `true`, connect again.
 pub fn ask(host: &str) -> bool {
-    crate::take_question(host).is_some_and(|question| system::ask(&question))
+    crate::question(host).is_some_and(|question| system::ask(&question))
+}
+
+/// Like `ask`, for a library that does not know whether somebody wants this
+/// connection: only an app with windows asks, and only once for each server.
+pub fn ask_from_app(host: &str) -> bool {
+    system::is_app() && crate::first_question(host) && ask(host)
 }
 
 fn hex(data: &[u8]) -> String {
@@ -250,13 +282,7 @@ struct Details {
 
 impl Details {
     fn of(der: &[u8]) -> Option<Self> {
-        let cert = asn1::parse_tlv(der)?;
-        let body = asn1::TlvIterator::new(cert.value).next()?;
-        let mut parts = asn1::TlvIterator::new(body.value);
-        if parts.next()?.tag == asn1::TAG_CONTEXT_0 {
-            parts.next()?;
-        }
-        parts.next()?;
+        let mut parts = fields(der)?;
         let (issuer, validity, subject) = (parts.next()?, parts.next()?, parts.next()?);
         let mut times = asn1::TlvIterator::new(validity.value);
         let (from, to) = (times.next()?, times.next()?);
@@ -271,7 +297,7 @@ impl Details {
 }
 
 /// The common name, else the organization.
-fn common_name(name: &[u8]) -> String {
+pub(crate) fn common_name(name: &[u8]) -> String {
     let mut found = [None, None];
     for set in asn1::TlvIterator::new(name) {
         for pair in asn1::TlvIterator::new(set.value) {

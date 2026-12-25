@@ -23,6 +23,7 @@ pub mod crypto;
 pub mod error;
 pub mod handshake;
 pub mod record;
+pub mod roots;
 mod system;
 pub mod trust;
 pub mod x509;
@@ -31,7 +32,8 @@ mod peer_certificate;
 use alloc::string::String;
 use alloc::vec::Vec;
 use connection::TlsConnection;
-pub use trust::{ask, may_be_trusted, reason};
+pub use roots::roots;
+pub use trust::{ask, ask_from_app, may_be_trusted, reason};
 #[cfg(test)]
 use error::TlsError;
 
@@ -122,8 +124,10 @@ struct Table {
     entries: Vec<ConnEntry>,
     next: TlsHandle,
     transport: TransportCallbacks,
-    /// Refused certificates that the user has not been asked about.
+    /// Refused certificates that the user may be asked about.
     questions: Vec<(String, String)>,
+    /// Servers that a shared library asked about.
+    asked: Vec<String>,
 }
 
 struct SharedTable(UnsafeCell<Table>);
@@ -142,6 +146,7 @@ static TABLE: SharedTable = SharedTable(UnsafeCell::new(Table {
         random: default_random,
     },
     questions: Vec::new(),
+    asked: Vec::new(),
 }));
 
 /// The latest refusal of each server, for a few servers.
@@ -155,11 +160,20 @@ pub(crate) fn remember_question(host: &str, question: String) {
     });
 }
 
-pub(crate) fn take_question(host: &str) -> Option<String> {
+/// Whether this is the first time for a server.
+pub(crate) fn first_question(host: &str) -> bool {
     with_table(|table| {
-        let at = table.questions.iter().position(|(of, _)| of == host)?;
-        Some(table.questions.remove(at).1)
+        let first = !table.asked.iter().any(|of| of == host);
+        if first {
+            table.asked.push(host.into());
+        }
+        first
     })
+}
+
+/// It stays, so that somebody who said no can think again.
+pub(crate) fn question(host: &str) -> Option<String> {
+    with_table(|table| table.questions.iter().find(|(of, _)| of == host).map(|(_, question)| question.clone()))
 }
 
 fn with_table<R>(f: impl FnOnce(&mut Table) -> R) -> R {

@@ -399,6 +399,10 @@ fn connect_to(host: &str, port: u16, is_https: bool) -> Result<Connection, u32> 
         let ret = tls::connect(sock, host);
         if ret <= 0 {
             syscall::tcp_close(sock);
+            // The system asks. After a yes the same connection works.
+            if libtls::may_be_trusted(ret) && libtls::ask_from_app(host) {
+                return connect_to(host, port, true);
+            }
             return Err(ERR_TLS_HANDSHAKE_FAILED);
         }
         Some(ret as tls::TlsHandle)
