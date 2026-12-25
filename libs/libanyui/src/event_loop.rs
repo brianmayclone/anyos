@@ -256,9 +256,12 @@ pub fn run_once() -> u32 {
     // ev[1] is a window ID (zero for windowless clients). The icon ID
     // is the first argument in both delivery paths.
     for ev in all_events.iter_mut() {
-        if ev[0] == compositor::EVT_STATUS_ICON_CLICK {
+        if ev[0] == compositor::EVT_STATUS_ICON_SECONDARY {
+            crate::tray::secondary(st, ev);
+            ev[0] = 0;
+        } else if ev[0] == compositor::EVT_STATUS_ICON_CLICK {
             let icon_id = ev[2];
-            if let Some(&(_, cb, ud)) = st.tray_callbacks.iter().find(|e| e.0 == icon_id) {
+            if let Some((cb, ud)) = crate::tray::clicked(st, ev) {
                 pending_cbs.push(PendingCallback {
                     sample: None,
                     id: icon_id,

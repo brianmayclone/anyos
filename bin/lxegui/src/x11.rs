@@ -26,6 +26,7 @@ mod present;
 mod protocol;
 pub(crate) mod shared;
 mod size;
+mod tray_menu;
 use core::cell::{Cell, RefCell};
 use drawable::{value, Drawables, GraphicsContext};
 use protocol::{coord, id, put16, put32, word, State};
@@ -176,6 +177,9 @@ struct TrayItem {
     native: Option<ui::TrayIcon>,
     pixels: [u32; 256],
     clicks: Rc<Cell<u8>>,
+    /// Clicks with the secondary button
+    menu_clicks: Rc<Cell<u8>>,
+    menu: tray_menu::TrayMenu,
     balloon: protocol::tray::Message,
 }
 
@@ -637,13 +641,19 @@ impl Display {
             self.fullscreen_event(fd, xid, entered)?;
         }
         self.window_changes(fd)?;
-        for (&xid, item) in &self.tray {
+        for (&xid, item) in &mut self.tray {
             let surface = self.tree.get(xid)?;
             let center = (surface.w as i32 / 2, surface.h as i32 / 2);
-            for _ in 0..item.clicks.replace(0) {
-                let root = (surface.x + center.0, surface.y + center.1);
-                input(fd, xid, 4, 1, root, center, 0);
-                input(fd, xid, 5, 1, root, center, 1 << 8);
+            let root = (surface.x + center.0, surface.y + center.1);
+            for (button, clicks) in [(1, &item.clicks), (3, &item.menu_clicks)] {
+                for _ in 0..clicks.replace(0) {
+                    item.menu.want();
+                    input(fd, xid, 4, button, root, center, 0);
+                    input(fd, xid, 5, button, root, center, 1 << (7 + button));
+                }
+            }
+            if let Some(event) = item.menu.chosen().and_then(|row| self.state.tray_choice(xid, row)) {
+                send(fd, &event)?;
             }
         }
         let selected = self.tree.top;
@@ -1156,6 +1166,8 @@ impl Display {
                     let icon = ui::TrayIcon::new(xid, &pixels);
                     let clicks = item.clicks.clone();
                     icon.on_click(move || clicks.set(clicks.get().saturating_add(1)));
+                    let clicks = item.menu_clicks.clone();
+                    icon.on_menu(move || clicks.set(clicks.get().saturating_add(1)));
                     item.native = Some(icon);
                 }
                 item.pixels = pixels;
@@ -1302,6 +1314,8 @@ impl Display {
                 if let Some(item) = self.tray.get_mut(&xid) {
                     item.native = None;
                     item.clicks.set(0);
+                    item.menu_clicks.set(0);
+                    item.menu.close();
                 }
                 self.dirty = true;
                 for event in events {
@@ -1327,6 +1341,8 @@ impl Display {
                                 native: None,
                                 pixels: [0; 256],
                                 clicks: Rc::new(Cell::new(0)),
+                                menu_clicks: Default::default(),
+                                menu: Default::default(),
                                 balloon: Default::default(),
                             });
                             let edge = dpi::scale_size(16, self.desktop.scale);
@@ -1350,6 +1366,11 @@ impl Display {
                         Request::Begin(xid, len, timeout, serial) => {
                             if let Some(item) = self.tray.get_mut(&xid) {
                                 item.balloon.begin(len, timeout, serial);
+                            }
+                        }
+                        Request::Menu(xid) => {
+                            if let (Some(item), Some(rows)) = (self.tray.get_mut(&xid), self.state.tray_menu(xid)) {
+                                item.menu.show(rows);
                             }
                         }
                         Request::Cancel(xid, serial) => {

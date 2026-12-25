@@ -10,6 +10,9 @@ const MARGIN: i32 = 16;
 /// BORDERLESS | NOT_RESIZABLE | ALWAYS_ON_TOP | NO_MOVE
 const FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x100;
 
+/// In place of a window: the anchor is a place on the screen.
+pub(crate) const SCREEN: usize = usize::MAX;
+
 /// The control that receives the choice, besides the menu itself.
 pub(crate) enum Owner {
     Menu,
@@ -61,9 +64,12 @@ pub(crate) fn open(
     kind: Kind,
     owner: Owner,
 ) -> bool {
-    let Some(comp) = st.comp_windows.get(window).map(|w| w.window_id) else { return false };
     let Some(m) = control::find_idx(&st.controls, menu) else { return false };
-    let (cx, cy) = compositor::get_window_position(st.channel_id, st.sub_id, comp);
+    let (cx, cy) = match st.comp_windows.get(window) {
+        Some(w) => compositor::get_window_position(st.channel_id, st.sub_id, w.window_id),
+        None if window == SCREEN => (0, 0),
+        None => return false,
+    };
     let anchor = (
         cx + theme::scale_i32(anchor.0),
         cy + theme::scale_i32(anchor.1),

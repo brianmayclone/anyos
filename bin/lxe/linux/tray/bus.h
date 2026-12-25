@@ -51,5 +51,12 @@ int sd_bus_message_is_method_call(sd_bus_message *, const char *, const char *);
 int sd_bus_message_read(sd_bus_message *, const char *, ...);
 int sd_bus_message_enter_container(sd_bus_message *, char, const char *);
 int sd_bus_message_exit_container(sd_bus_message *);
+int sd_bus_message_is_method_error(sd_bus_message *, const char *);
+sd_bus *sd_bus_message_get_bus(sd_bus_message *);
+int sd_bus_call_method(sd_bus *, const char *, const char *, const char *, const char *,
+                       sd_bus_error *, sd_bus_message **, const char *, ...);
+int sd_bus_flush(sd_bus *);
+int sd_bus_release_name(sd_bus *, const char *);
+int sd_bus_message_has_signature(sd_bus_message *, const char *);
 int sd_bus_message_read_array(sd_bus_message *, char, const void **, size_t *);
 #endif

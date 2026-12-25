@@ -1396,8 +1396,11 @@ System tray icon (16x16 ARGB, displayed in the menu bar). Unlike normal controls
 TrayIcon::new(icon_id: u32, pixels: &[u32; 256]) -> Self   // Create and register a 16x16 ARGB tray icon
 fn set_pixels(&self, pixels: &[u32; 256])        // Update the icon pixel data
 fn on_click(&self, f: impl FnMut() + 'static)   // Register click callback
+fn on_menu(&self, f: impl FnMut() + 'static)    // Secondary button; without it, it counts as a click
 fn remove(&self)                                 // Remove from menu bar
 ```
+
+`ContextMenu::open_at_tray()` opens a menu where an icon was clicked last. The program needs no window for it.
 
 TrayIcon implements `Drop`, so it is automatically removed when the struct is dropped.
 

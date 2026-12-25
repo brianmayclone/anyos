@@ -86,6 +86,7 @@ mod popup;
 mod resample;
 mod popup_layout;
 mod transition;
+mod tray;
 pub mod syscall;
 pub mod theme;
 mod timer;
@@ -530,6 +531,7 @@ pub(crate) struct AnyuiState {
     // ── Tray icon callbacks ─────────────────────────────────────────
     /// Registered tray icon click callbacks: (icon_id, callback, userdata).
     pub tray_callbacks: Vec<(u32, Callback, u64)>,
+    pub(crate) tray: tray::Clicks,
 
     // ── Menu item callbacks ─────────────────────────────────────────
     /// Registered menu item callbacks: (window_control_id, callback, userdata).
@@ -696,6 +698,7 @@ pub extern "C" fn anyui_init() -> u32 {
             window_list_buffer: Vec::new(),
             modal_stack: Vec::new(),
             tray_callbacks: Vec::new(),
+            tray: Default::default(),
             menu_callbacks: Vec::new(),
             acc: {
                 let pid = libsyscall::get_tid();
@@ -5384,6 +5387,7 @@ pub extern "C" fn anyui_add_status_icon(icon_id: u32, pixels: *const u32) {
 pub extern "C" fn anyui_remove_status_icon(icon_id: u32) {
     let st = state();
     st.tray_callbacks.retain(|entry| entry.0 != icon_id);
+    tray::removed(st, icon_id);
     compositor::remove_status_icon(st.channel_id, icon_id);
 }
 

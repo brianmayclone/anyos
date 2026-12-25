@@ -505,6 +505,8 @@ struct AnyuiLib {
     add_status_icon_fn: extern "C" fn(u32, *const u32),
     remove_status_icon_fn: extern "C" fn(u32),
     on_tray_click_fn: extern "C" fn(u32, Callback, u64),
+    on_tray_menu: Option<extern "C" fn(u32, Callback, u64)>,
+    open_tray_menu: Option<extern "C" fn(u32) -> u32>,
     // Menu bar
     set_menu_fn: extern "C" fn(u32, *const u8, u32),
     update_menu_item_fn: extern "C" fn(u32, u32, u32),
@@ -941,6 +943,8 @@ pub fn init() -> bool {
             add_status_icon_fn: resolve(&handle, "anyui_add_status_icon"),
             remove_status_icon_fn: resolve(&handle, "anyui_remove_status_icon"),
             on_tray_click_fn: resolve(&handle, "anyui_on_tray_click"),
+            on_tray_menu: resolve_optional(&handle, "anyui_on_tray_menu"),
+            open_tray_menu: resolve_optional(&handle, "anyui_open_tray_menu"),
             // Menu bar
             set_menu_fn: resolve(&handle, "anyui_set_menu"),
             update_menu_item_fn: resolve(&handle, "anyui_update_menu_item"),

@@ -914,7 +914,7 @@ impl Desktop {
                 }
 
                 if self.menubar_effective_visible() && self.mouse_y < menubar_height() as i32 {
-                    self.handle_menubar_click();
+                    self.handle_menubar_click(buttons & !previous_buttons & 2 != 0);
                     return;
                 }
                 self.menu_bar
@@ -930,7 +930,7 @@ impl Desktop {
 
             // Check menubar click (skip in fullscreen — menubar is hidden)
             if self.menubar_effective_visible() && self.mouse_y < menubar_height() as i32 {
-                self.handle_menubar_click();
+                self.handle_menubar_click(buttons & !previous_buttons & 2 != 0);
                 return;
             }
 
@@ -1782,7 +1782,7 @@ impl Desktop {
         }
     }
 
-    pub(crate) fn handle_menubar_click(&mut self) {
+    pub(crate) fn handle_menubar_click(&mut self, secondary: bool) {
         if !self.menubar_effective_visible() {
             return;
         }
@@ -1835,7 +1835,7 @@ impl Desktop {
                 ));
             }
             MenuBarHit::StatusIcon { owner_tid, icon_id } => {
-                self.push_status_icon_event(owner_tid, icon_id);
+                self.push_status_icon_event(owner_tid, icon_id, secondary);
             }
             MenuBarHit::None => {
                 if self.menu_bar.is_dropdown_open() {
@@ -1883,28 +1883,32 @@ impl Desktop {
         }
     }
 
-    pub(crate) fn push_status_icon_event(&mut self, owner_tid: u32, icon_id: u32) {
-        for win in &mut self.windows {
-            if win.owner_tid == owner_tid {
-                if win.events.len() < 256 {
-                    win.events
-                        .push_back([EVENT_STATUS_ICON_CLICK, icon_id, 0, 0, 0]);
+    /// The program gets a click for each button. An event before it tells a
+    /// secondary click, which programs without a menu need not know.
+    pub(crate) fn push_status_icon_event(&mut self, owner_tid: u32, icon_id: u32, secondary: bool) {
+        let (x, y) = (self.mouse_x as u32, self.mouse_y as u32);
+        if let Some(win) = self.windows.iter_mut().find(|w| w.owner_tid == owner_tid) {
+            if win.events.len() < 255 {
+                if secondary {
+                    win.events.push_back([EVENT_STATUS_ICON_SECONDARY, icon_id, 0, 0, 0]);
                 }
-                return;
+                win.events.push_back([EVENT_STATUS_ICON_CLICK, icon_id, x, y, 0]);
             }
+            return;
         }
         let target_sub = self
             .app_subs
             .iter()
             .find(|(t, _)| *t == owner_tid)
             .map(|(_, s)| *s);
-        if self.tray_ipc_events.len() < 256 {
+        if self.tray_ipc_events.len() < 255 {
+            if secondary {
+                self.tray_ipc_events.push((
+                    target_sub, [crate::ipc_protocol::EVT_STATUS_ICON_SECONDARY, 0, icon_id, 0, 0],
+                ));
+            }
             self.tray_ipc_events.push((
-                target_sub,
-                [
-                    crate::ipc_protocol::EVT_STATUS_ICON_CLICK, 0, icon_id,
-                    self.mouse_x as u32, self.mouse_y as u32,
-                ],
+                target_sub, [crate::ipc_protocol::EVT_STATUS_ICON_CLICK, 0, icon_id, x, y],
             ));
         }
     }

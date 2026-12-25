@@ -2010,6 +2010,31 @@ fn tray_manager_advertises_embedding_and_bounds_balloon_messages() {
 }
 
 #[test]
+fn tray_menu_passes_rows_and_the_choice() {
+    use protocol::tray::{menu_rows, Request};
+    let mut state = State::default();
+    assert!(state.tray_choice(123, 7).is_none());
+    let atom = intern(&mut state, b"_ANYOS_TRAY_MENU", false);
+    let mut ready = req(25, 0, 44);
+    put32(&mut ready, 4, 1);
+    ready[12] = 33;
+    ready[13] = 32;
+    put32(&mut ready, 16, 123);
+    put32(&mut ready, 20, atom);
+    assert!(matches!(state.tray_request(&ready), Some(Request::Menu(123))));
+    let choice = state.tray_choice(123, -7).unwrap();
+    assert_eq!((choice[0], choice[1], id(&choice, 4), id(&choice, 8)), (33, 32, 123, atom));
+    assert_eq!(id(&choice, 12) as i32, -7);
+
+    let (text, numbers) = menu_rows("1\t\tOpen|now\n2\ts\t\n3\tdc\tAt login\n9\tm\tMore\n".as_bytes()).unwrap();
+    assert_eq!(text, "Open/now|-|\u{1d}✓ At login|More ›");
+    assert_eq!(numbers, [1, 2, 3, 9]);
+    assert!(menu_rows(b"").is_none());
+    assert!(menu_rows(b"x\t\tOpen\n").is_none());
+    assert_eq!(menu_rows("1\t\ta\n".repeat(80).as_bytes()).unwrap().1.len(), 64);
+}
+
+#[test]
 fn raster_functions_honor_plane_masks_and_keep_depth_24_opaque() {
     let mut tree = Drawables::default();
     tree.create(&window(4, 1, 1, 1)).unwrap();

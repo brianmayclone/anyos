@@ -355,8 +355,12 @@ pub const EVT_SCALE_CHANGED: u32 = 0x0052;
 /// Menu item selected: [EVT, window_id, menu_index, item_id, 0]
 pub const EVT_MENU_ITEM: u32 = 0x3008;
 
-/// Status icon clicked: [EVT, 0, app_tid, icon_id, 0]
+/// Status icon clicked: [EVT, window_id or 0, icon_id, screen_x, screen_y]
 pub const EVT_STATUS_ICON_CLICK: u32 = 0x3009;
+
+/// The next click on this status icon is one with the secondary button:
+/// [EVT, window_id or 0, icon_id, 0, 0]
+pub const EVT_STATUS_ICON_SECONDARY: u32 = 0x3015;
 
 /// Mouse move: [EVT, window_id, local_x, local_y, 0]
 pub const EVT_MOUSE_MOVE: u32 = 0x300A;

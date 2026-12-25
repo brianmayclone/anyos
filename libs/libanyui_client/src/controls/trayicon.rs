@@ -27,6 +27,15 @@ impl TrayIcon {
         (lib().on_tray_click_fn)(self.icon_id, thunk, ud);
     }
 
+    /// Register a callback for a click with the secondary button. Without it
+    /// such a click counts as a usual one.
+    pub fn on_menu(&self, mut f: impl FnMut() + 'static) {
+        if let Some(on_tray_menu) = lib().on_tray_menu {
+            let (thunk, ud) = events::register(move |_id, _evt| f());
+            on_tray_menu(self.icon_id, thunk, ud);
+        }
+    }
+
     /// Remove this tray icon from the menu bar.
     pub fn remove(&self) {
         (lib().remove_status_icon_fn)(self.icon_id);

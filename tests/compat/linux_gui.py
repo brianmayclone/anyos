@@ -327,6 +327,17 @@ def verify_tray(guest, qmp, sni=None):
         guest.wait(rb"LXE_TRAY_CLICK_OK" if sni is None else rb"LXE_SNI_UPDATED", 10)
         check(locate(red) == center, "icon moved on update")
         guest.screenshot(label + "-update")
+        if sni == "":
+            # The menu opens under the bar. A right click shows it, the row a submenu.
+            with pointer(guest, qmp) as mouse:
+                for menu in (0, 7):
+                    mouse(center, "right-down", "right-up") if menu == 0 else mouse((x, y), "left-down", "left-up")
+                    guest.wait(b"LXE_SNI_MENU %d" % menu, 10)
+                    time.sleep(1.5)
+                    guest.screenshot(f"{label}-menu-{menu}")
+                    x, y = center[0] + 4, 24 + 5 + 14
+                mouse((x, y), "left-down", "left-up", (800, 120))
+            guest.wait(rb"LXE_SNI_QUIT", 10)
         locate(red, removed=True)
         if sni:
             check(locate(red) == center, "icon missing after passive/active transition")

@@ -367,6 +367,7 @@ pub const EVENT_WINDOW_MOVED: u32 = 20;
 pub const EVENT_TITLE_ACTION: u32 = 21;
 pub const EVENT_FOCUS_GAINED: u32 = 22;
 pub const EVENT_WINDOW_MAXIMIZED: u32 = 23;
+pub const EVENT_STATUS_ICON_SECONDARY: u32 = 24;
 
 // ── Hit Test ───────────────────────────────────────────────────────────────
 

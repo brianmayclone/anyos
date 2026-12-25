@@ -609,8 +609,14 @@ The LXE tray helper presents up to eight KDE StatusNotifierItem pixmaps
 per private bus in the anyOS menu bar. It accepts object paths and owned
 service names, handles a left click via `Activate`, updates artwork on
 `NewIcon` and removes the icon when the owner leaves. Passive items stay
-registered but hidden until they become active again. Icon names without
-pixmaps, context menus and the separate freedesktop namespace remain
+registered but hidden until they become active again. A click with the
+secondary button opens the menu of the program (`com.canonical.dbusmenu`)
+as a native menu below the icon, usually with an entry to quit. A row with
+an arrow opens its submenu in the same place. A program that has no action
+for a left click shows its menu for it, and one without such a menu gets
+`ContextMenu`. The helper passes the rows and the choice through the
+property and the client message `_ANYOS_TRAY_MENU` of the icon's window.
+Icon names without pixmaps and the separate freedesktop namespace remain
 unsupported. Native XEmbed clients continue to work independently.
 
 A program can go on after its last window has closed. If the user closed
@@ -621,9 +627,8 @@ the text color of the menu bar if they would be hard to see there.
 
 The optional helper builds on x86-64 Linux hosts with XCB headers, libxcb
 and libsystemd.so.0. Install `libxcb1` and the D-Bus packages in Debian.
-To run the tray checks in a disposable guest, build with these libraries,
-install libsystemd-dev on the build host and add `--tray-test --sni-test`
-to the usual `tests/compat/linux_gui.py` invocation.
+To run the tray checks in a disposable guest, build with these libraries
+and add `--tray-test --sni-test` to the usual `tests/compat/linux_gui.py` invocation.
 
 Linux programs keep passwords and tokens in the anyOS keyring. The
 session bus starts `lxe-secrets` when a program asks for

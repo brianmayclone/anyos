@@ -2,7 +2,7 @@
 // One watcher per LXE desktop session. Convert the KDE StatusNotifierItem
 // pixmap and Activate method to the private X11 server's native XEmbed path.
 #define _POSIX_C_SOURCE 200809L
-#include "bus.h"
+#include "menu.h"
 #include <limits.h>
 #include <time.h>
 #include <poll.h>
@@ -23,7 +23,7 @@
 static sd_bus *bus;
 static xcb_connection_t *x;
 static xcb_screen_t *screen;
-static xcb_atom_t opcode;
+static xcb_atom_t opcode, menu_atom;
 static xcb_visualid_t visual;
 
 struct item {
@@ -33,12 +33,14 @@ struct item {
     xcb_colormap_t map;
     sd_bus_slot *pending, *status;
     int refresh, passive;
+    struct tray_menu menu;
 };
 static struct item items[LIMIT];
 
 static void hide(struct item *item) {
     item->pending = sd_bus_slot_unref(item->pending);
     item->refresh = 0;
+    tray_menu_cancel(&item->menu);
     if (item->window) {
         xcb_destroy_window(x, item->window);
         xcb_free_gc(x, item->gc);
@@ -55,6 +57,7 @@ static void remove_item(struct item *item) {
 }
 
 static int init_x(void);
+static void send_root(xcb_window_t window, xcb_atom_t type, uint32_t value);
 
 static void paint(struct item *item, const uint8_t *argb, int size) {
     if (!x && init_x() < 0) _exit(1);
@@ -68,11 +71,7 @@ static void paint(struct item *item, const uint8_t *argb, int size) {
             XCB_WINDOW_CLASS_INPUT_OUTPUT, visual,
             XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK | XCB_CW_COLORMAP, attrs);
         xcb_create_gc(x, item->gc, item->window, 0, NULL);
-        xcb_client_message_event_t request = {
-            .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = screen->root, .type = opcode,
-        };
-        request.data.data32[2] = item->window;
-        xcb_send_event(x, 0, screen->root, 0, (const char *)&request);
+        send_root(screen->root, opcode, item->window);
     }
     // StatusNotifierItem uses network-order ARGB. XRender expects
     // premultiplied native-order pixels. Average all covered source pixels.
@@ -261,9 +260,62 @@ static int watcher(sd_bus_message *m, void *data, sd_bus_error *error) {
     return rc;
 }
 
+static void send_root(xcb_window_t window, xcb_atom_t type, uint32_t value) {
+    xcb_client_message_event_t request = {
+        .response_type = XCB_CLIENT_MESSAGE, .format = 32, .window = window, .type = type,
+    };
+    request.data.data32[2] = value;
+    xcb_send_event(x, 0, screen->root, 0, (const char *)&request);
+    xcb_flush(x);
+}
+
+// The X11 server shows the rows as a native menu below the icon.
+static void show_menu(void *data, const char *rows, size_t size) {
+    struct item *item = data;
+    if (!item->window) return;
+    xcb_change_property(x, XCB_PROP_MODE_REPLACE, item->window, menu_atom, XCB_ATOM_STRING, 8, size, rows);
+    send_root(item->window, menu_atom, 0);
+}
+
+static void open_menu(struct item *item, int px, int py) {
+    item->menu.show = show_menu;
+    item->menu.data = item;
+    tray_menu_open(bus, &item->menu, item->owner, item->path, px, py);
+}
+
+// Some programs have only a menu and no action for a click.
 static int activated(sd_bus_message *m, void *data, sd_bus_error *error) {
-    (void)m; (void)data; (void)error;
+    (void)error;
+    struct item *item = data;
+    const char *sender = sd_bus_message_get_sender(m);
+    if (sd_bus_message_is_method_error(m, NULL) && sender && !strcmp(sender, item->owner))
+        open_menu(item, 0, 0);
     return 1;
+}
+
+static void clicked(const xcb_button_release_event_t *btn) {
+    for (int i = 0; i < LIMIT; ++i) {
+        struct item *item = &items[i];
+        if (!item->window || item->window != btn->event) continue;
+        if (btn->detail == 1)
+            sd_bus_call_method_async(bus, NULL, item->owner, item->path, SNI, "Activate",
+                                     activated, item, "ii", (int)btn->root_x, (int)btn->root_y);
+        else if (btn->detail == 3)
+            open_menu(item, btn->root_x, btn->root_y);
+    }
+}
+
+static void chosen(const xcb_client_message_event_t *event) {
+    for (int i = 0; i < LIMIT; ++i)
+        if (items[i].window && items[i].window == event->window && event->type == menu_atom)
+            tray_menu_choose(bus, &items[i].menu, (int32_t)event->data.data32[0]);
+}
+
+static xcb_atom_t atom(const char *name) {
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, strlen(name), name), NULL);
+    xcb_atom_t value = r ? r->atom : 0;
+    free(r);
+    return value;
 }
 
 static int init_x(void) {
@@ -277,13 +329,9 @@ static int init_x(void) {
         xcb_visualtype_iterator_t v = xcb_depth_visuals_iterator(dep.data);
         if (v.rem) visual = v.data->visual_id;
     }
-    const char atom[] = "_NET_SYSTEM_TRAY_OPCODE";
-    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x,
-        xcb_intern_atom(x, 0, sizeof atom - 1, atom), NULL);
-    if (!r || !visual) return -1;
-    opcode = r->atom;
-    free(r);
-    return 0;
+    opcode = atom("_NET_SYSTEM_TRAY_OPCODE");
+    menu_atom = atom("_ANYOS_TRAY_MENU");
+    return opcode && menu_atom && visual ? 0 : -1;
 }
 
 int main(void) {
@@ -304,15 +352,8 @@ int main(void) {
         if (x) {
             xcb_generic_event_t *event;
             while ((event = xcb_poll_for_event(x))) {
-                if ((event->response_type & 127) == XCB_BUTTON_RELEASE) {
-                    xcb_button_release_event_t *btn = (void *)event;
-                    for (int i = 0; i < LIMIT; ++i) {
-                        struct item *item = &items[i];
-                        if (item->window && item->window == btn->event && btn->detail == 1)
-                            sd_bus_call_method_async(bus, NULL, item->owner, item->path,
-                                SNI, "Activate", activated, NULL, "ii", (int)btn->root_x, (int)btn->root_y);
-                    }
-                }
+                if ((event->response_type & 127) == XCB_BUTTON_RELEASE) clicked((void *)event);
+                if ((event->response_type & 127) == XCB_CLIENT_MESSAGE) chosen((void *)event);
                 free(event);
             }
             if (xcb_connection_has_error(x)) break;

@@ -70,6 +70,7 @@ impl Desktop {
                     EVENT_WINDOW_CLOSE => proto::EVT_WINDOW_CLOSE,
                     EVENT_MENU_ITEM => proto::EVT_MENU_ITEM,
                     EVENT_STATUS_ICON_CLICK => proto::EVT_STATUS_ICON_CLICK,
+                    EVENT_STATUS_ICON_SECONDARY => proto::EVT_STATUS_ICON_SECONDARY,
                     EVENT_MOUSE_MOVE => proto::EVT_MOUSE_MOVE,
                     EVENT_FOCUS_LOST => proto::EVT_FOCUS_LOST,
                     EVENT_FOCUS_GAINED => proto::EVT_FOCUS_GAINED,

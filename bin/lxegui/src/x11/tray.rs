@@ -1,13 +1,18 @@
 //! X11 system tray messages for a private LXE display. Only the sending
 //! connection may dock its own top-level window or post a balloon for it.
 use super::{id, put32, State, ROOT};
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
+
+/// Rows and choices of the menu of an icon, between the tray helper and this server.
+const MENU: &[u8] = b"_ANYOS_TRAY_MENU";
 
 pub(crate) enum Request<'a> {
     Dock(u32),
     Begin(u32, usize, u32, u32),
     Cancel(u32, u32),
     Data(u32, &'a [u8]),
+    /// The rows of the menu are ready.
+    Menu(u32),
 }
 
 impl State {
@@ -19,6 +24,9 @@ impl State {
         let kind = id(b, 20);
         if b[13] == 8 && self.atom(b"_NET_SYSTEM_TRAY_MESSAGE_DATA") == Some(kind) {
             return Some(Request::Data(xid, &b[24..44]));
+        }
+        if b[13] == 32 && self.atom(MENU) == Some(kind) {
+            return Some(Request::Menu(xid));
         }
         if b[13] != 32 || self.atom(b"_NET_SYSTEM_TRAY_OPCODE") != Some(kind) {
             return None;
@@ -36,6 +44,21 @@ impl State {
         }
     }
 
+    pub(crate) fn tray_menu(&self, xid: u32) -> Option<&[u8]> {
+        self.properties.get(&(xid, self.atom(MENU)?)).filter(|p| p.format == 8).map(|p| p.bytes.as_slice())
+    }
+
+    /// Tells the tray helper which row of the menu was chosen.
+    pub(crate) fn tray_choice(&self, xid: u32, row: i32) -> Option<[u8; 32]> {
+        let mut b = [0; 32];
+        b[0] = 33;
+        b[1] = 32;
+        put32(&mut b, 4, xid);
+        put32(&mut b, 8, self.atom(MENU)?);
+        put32(&mut b, 12, row as u32);
+        Some(b)
+    }
+
     pub(crate) fn embedded(&self, xid: u32, now: u32) -> [u8; 32] {
         let mut b = [0; 32];
         b[0] = 33;
@@ -47,6 +70,35 @@ impl State {
         put32(&mut b, 24, ROOT);
         b
     }
+}
+
+/// The rows as text for a context menu, with the number of each row.
+pub(crate) fn menu_rows(bytes: &[u8]) -> Option<(String, Vec<i32>)> {
+    let (mut text, mut numbers) = (String::new(), Vec::new());
+    for line in String::from_utf8_lossy(bytes).lines().take(64) {
+        let mut parts = line.splitn(3, '\t');
+        let (number, letters, label) = (parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
+        if !numbers.is_empty() {
+            text.push('|');
+        }
+        numbers.push(number);
+        if letters.contains('s') {
+            text.push('-');
+            continue;
+        }
+        if letters.contains('d') {
+            text.push('\u{1d}');
+        }
+        if letters.contains('c') {
+            text.push_str("✓ ");
+        }
+        // These characters have a meaning in the text of a context menu.
+        text.extend(label.chars().filter(|c| !c.is_control()).map(|c| if c == '|' { '/' } else { c }));
+        if letters.contains('m') {
+            text.push_str(" ›");
+        }
+    }
+    (!numbers.is_empty()).then_some((text, numbers))
 }
 
 #[derive(Default)]

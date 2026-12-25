@@ -15,6 +15,11 @@ impl ContextMenu {
         }
     }
 
+    /// Open the menu where a tray icon was clicked last. No window is needed.
+    pub fn open_at_tray(&self) -> bool {
+        lib().open_tray_menu.is_some_and(|open| open(self.container.ctrl.id) != 0)
+    }
+
     /// Called when a menu item is clicked. `index` is the 0-based item position.
     pub fn on_item_click(&self, mut f: impl FnMut(&SelectionChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| {
