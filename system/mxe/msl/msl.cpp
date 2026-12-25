@@ -60,13 +60,19 @@ std::string valued(const std::string &text, const MXESource &s) {
   }
   return out + text.substr(done);
 }
+/// The word before an argument is a macro, so its number [[threadgroup(0)]] gets another name. Both are equally long, for the places in messages.
+std::string numbers_of_group_memory(std::string t) {
+  auto blank = [&](size_t i) { while (i < t.size() && isspace(static_cast<unsigned char>(t[i]))) i++; return i; };
+  for (size_t at = 0; (at = t.find("[[", at)) != std::string::npos;) { at = blank(at + 2); if (!t.compare(at, 11, "threadgroup") && t[blank(at + 11)] == '(') t.replace(at, 11, "_tg_memory_"); }
+  return t;
+}
 std::string values(const MXESource &s) {
   std::string t; for (const char *const *v = s.values; v && v[0] && v[1]; v += 2) if (v[0][0] == '#') t += "template <> struct mxe_given<" + std::string(v[0] + 1) + "> { static constexpr bool known = true; static constexpr auto value() { return " + v[1] + "; } };\n"; return t;
 }
 
 bool run(FrontendAction &action, const std::string &text, const MXESource &s, std::string &messages) {
   auto files = llvm::makeIntrusiveRefCnt<llvm::vfs::InMemoryFileSystem>(); auto add = [&](StringRef name, StringRef t) { files->addFile(name, 0, llvm::MemoryBuffer::getMemBufferCopy(t, name)); };
-  files->setCurrentWorkingDirectory("/"); add("/program_source", text); add("/mxe/metal_stdlib", StringRef(stdlib)); add("/mxe/mxe_values", values(s));
+  files->setCurrentWorkingDirectory("/"); add("/program_source", numbers_of_group_memory(text)); add("/mxe/metal_stdlib", StringRef(stdlib)); add("/mxe/mxe_values", values(s));
   for (const char *n : {"metal_atomic", "metal_common", "metal_compute", "metal_computational", "metal_config", "metal_extended_vector", "metal_geometric", "metal_graphics", "metal_integer", "metal_math", "metal_matrix", "metal_pack", "metal_packed_vector", "metal_relational", "metal_simdgroup", "metal_texture", "metal_types", "metal_type_traits", "metal_limits", "metal_array", "simd/simd.h"}) add(std::string("/mxe/") + n, "#include <metal_stdlib>\n");
   llvm::raw_string_ostream out(messages); auto options = llvm::makeIntrusiveRefCnt<DiagnosticOptions>(); options->ShowCarets = true;
   DiagnosticsEngine tell(new DiagnosticIDs, options, new TextDiagnosticPrinter(out, options.get())); auto call = std::make_shared<CompilerInvocation>();

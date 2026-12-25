@@ -25,7 +25,9 @@
 #include "llvm/Transforms/Scalar/Scalarizer.h"
 #include "llvm/Transforms/Utils.h"
 #include "llvm/Transforms/Utils/UnifyFunctionExitNodes.h"
+#include <map>
 #include <optional>
+#include <set>
 using namespace llvm;
 namespace sv = spirv;
 using sv::Id;
@@ -291,7 +293,7 @@ private:
       if (is("air.sampler")) { samplers[&a] = sampler(place + MXE_SAMPLERS); layout += ("sampler " + Twine(place) + "\n").str(); continue; }
       if (is("air.buffer") || is("air.indirect_buffer")) {
         if (place > 30) { fail("a buffer with the number " + Twine(place)); return; }
-        bool near = offsets(t); v = slot(place); if (near) v = s.value(sv::IAdd, u32, {s.value(sv::UConvert, u32, {v}), number(group_bytes)}); layout += ((near ? "group " : "buffer ") + Twine(place) + "\n").str();
+        bool near = offsets(t); v = slot(near ? 36 + place : place); if (near) v = s.value(sv::IAdd, u32, {s.value(sv::UConvert, u32, {v}), number(group_bytes)}); layout += ((near ? "group " : "buffer ") + Twine(place) + "\n").str();
       } else if (is("air.vertex_input") || is("air.fragment_input")) {
         bool vertex = is("air.vertex_input"); Type *p = plain(t); Id x = s.variable(pointer(sv::Input, type(p)), sv::Input); interface.push_back(x);
         StringRef name; if (!vertex) name = n.text("air.fragment_input"); unsigned at = vertex ? place : varying(name); s.decorate(x, sv::Location, {at});
@@ -579,6 +581,23 @@ static void split_long_vectors(llvm::Function &f) {
   FunctionPassManager p; p.addPass(ScalarizerPass(o)); p.addPass(InstSimplifyPass()); p.addPass(DCEPass()); p.run(f, fam);
 }
 
+/// With MXE_DEBUG: where the addresses come from that a function reads and writes, if some of them lead nowhere.
+static void addresses(llvm::Function &f) {
+  std::map<std::string, unsigned> all; bool wrong = false;
+  for (Instruction &i : instructions(f)) {
+    Value *p = getLoadStorePointerOperand(&i); if (!p) continue; std::string what = isa<LoadInst>(i) ? "read from" : "write to"; SmallPtrSet<Value *, 16> seen; SmallVector<Value *, 8> open{p}; std::set<std::string> roots;
+    while (!open.empty()) {
+      Value *v = open.pop_back_val(); if (!seen.insert(v).second) continue;
+      if (auto *g = dyn_cast<GEPOperator>(v)) open.push_back(g->getPointerOperand()); else if (auto *n = dyn_cast<PHINode>(v)) append_range(open, n->incoming_values()); else if (auto *s = dyn_cast<SelectInst>(v)) { open.push_back(s->getTrueValue()); open.push_back(s->getFalseValue()); }
+      else if (auto *o = dyn_cast<Operator>(v); o && (o->getOpcode() == Instruction::AddrSpaceCast || o->getOpcode() == Instruction::BitCast)) open.push_back(o->getOperand(0));
+      else if (auto *a = dyn_cast<Argument>(v)) roots.insert("argument " + std::to_string(a->getArgNo())); else if (isa<ConstantPointerNull>(v)) roots.insert("null"), wrong = true; else if (isa<UndefValue>(v)) roots.insert("undefined"), wrong = true;
+      else if (auto *l = dyn_cast<LoadInst>(v)) roots.insert("an address in memory " + std::to_string(l->getPointerAddressSpace())), wrong = true; else if (isa<GlobalValue>(v)) roots.insert("a constant"); else if (isa<AllocaInst>(v)) roots.insert("a variable"); else if (auto *x = dyn_cast<Instruction>(v)) roots.insert(x->getOpcodeName()), wrong = true;
+    }
+    for (const std::string &r : roots) what += " " + r + ","; all[what]++;
+  }
+  if (!wrong) return; fprintf(stderr, "MXE: addresses in the Metal function %s:", f.getName().str().c_str()); for (auto &x : all) fprintf(stderr, " %u x %s", x.second, x.first.c_str()); fprintf(stderr, "\n");
+}
+
 extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out) {
   memset(out, 0, sizeof *out); LLVMContext context; context.setDiagnosticHandlerCallBack([](const DiagnosticInfo *, void *) {});
   auto read = parseBitcodeFile(MemoryBufferRef(StringRef(static_cast<const char *>(bitcode), bytes), "function"), context);
@@ -602,6 +621,7 @@ extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char 
   {
     legacy::PassManager passes; passes.add(createFixIrreduciblePass()); passes.add(createLoopSimplifyPass()); passes.add(createUnifyLoopExitsPass()); passes.add(createStructurizeCFGPass()); passes.add(createDeadCodeEliminationPass()); passes.run(m);
   }
+  if (getenv("MXE_DEBUG")) addresses(*f);
   Translator t(m, stage, varyings); Words w = t.run(*f, description);
   if (!t.error.empty()) { out->error = copy(t.error); return; }
   out->words = static_cast<uint32_t *>(malloc(w.size() * 4)); memcpy(out->words, w.data(), w.size() * 4); out->count = w.size(); out->constant_bytes = t.constants.size(); out->constants = static_cast<uint8_t *>(malloc(t.constants.size() + 1)); if (!t.constants.empty()) memcpy(out->constants, t.constants.data(), t.constants.size()); out->group_memory = t.group_bytes; out->layout = copy(t.layout);

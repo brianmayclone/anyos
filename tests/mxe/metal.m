@@ -115,12 +115,32 @@ static void bundles(id<Metal> d, id<Metal> queue) {
 // The parts of a picture of a film as textures.
 extern int CVPixelBufferCreate(CFAllocatorRef, size_t, size_t, uint32_t, CFDictionaryRef, CFTypeRef *), CVMetalTextureCacheCreate(CFAllocatorRef, CFDictionaryRef, id, CFDictionaryRef, CFTypeRef *), CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef, CFTypeRef, CFTypeRef, CFDictionaryRef, NSUInteger, size_t, size_t, size_t, CFTypeRef *);
 extern void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef, size_t); extern size_t CVPixelBufferGetBytesPerRowOfPlane(CFTypeRef, size_t); extern id CVMetalTextureGetTexture(CFTypeRef); extern void CVMetalTextureCacheFlush(CFTypeRef, uint64_t); extern CFTypeID CVMetalTextureGetTypeID(void);
-static void pictures(id<Metal> d) {
+static NSString *const unpacks = @R"(
+#include <metal_stdlib>
+using namespace metal;
+kernel void unpack(texture2d<float> y [[texture(0)]], texture2d<float, access::sample> c [[texture(1)]], device float4 *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { constexpr sampler s(coord::pixel, filter::nearest); out[at.y * 102 + at.x] = float4(y.read(at).x, c.sample(s, float2(at / 2) + .5f).xy, 1); }
+)";
+// Memory of a group and a buffer may have the same number.
+static NSString *const shares = @R"(
+#include <metal_stdlib>
+using namespace metal;
+kernel void share(device uint *out [[buffer(0)]], constant uint &more [[buffer(1)]], threadgroup uint *a [[threadgroup(0)]], threadgroup uint *b [[threadgroup(1)]], uint at [[thread_position_in_grid]], uint own [[thread_index_in_threadgroup]]) {
+  a[own] = at; b[own] = at * 10; threadgroup_barrier(mem_flags::mem_threadgroup); out[at] = a[7 - own] + b[7 - own] + more; }
+)";
+static void groups(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shares options:nil error:&e] newFunctionWithName:@"share"] error:&e], out = [d newBufferWithLength:64 options:0]; check(k != nil, "kernel with memory of the group"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
+  id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; uint32_t more = 1000; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setBytes:&more length:4 atIndex:1]; [x setThreadgroupMemoryLength:32 atIndex:0]; [x setThreadgroupMemoryLength:32 atIndex:1]; [x dispatchThreadgroups:(Extent){2, 1, 1} threadsPerThreadgroup:(Extent){8, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
+  const uint32_t *n = [out contents]; check(n[0] == 1077 && n[7] == 1000 && n[8] == 1165, "buffers and memory of the group with the same numbers");
+}
+static void pictures(id<Metal> d, id<Metal> queue) {
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:unpacks options:nil error:&e] newFunctionWithName:@"unpack"] error:&e]; check(k != nil, "kernel for a picture"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   CFTypeRef cache = NULL; check(!CVMetalTextureCacheCreate(NULL, NULL, d, NULL, &cache) && cache, "texture cache");
   for (int whole = 0; whole < 2; whole++) {
     CFTypeRef b = NULL, t[2] = {NULL, NULL}, first = NULL; NSDictionary *how = whole ? @{@"MetalCompatibility": @YES} : nil; check(!CVPixelBufferCreate(NULL, 102, 50, 0x34323076, (__bridge CFDictionaryRef)how, &b), "picture"); CFRetain(b);
     for (int i = 0; i < 2; i++) { size_t row = CVPixelBufferGetBytesPerRowOfPlane(b, i); uint8_t *p = CVPixelBufferGetBaseAddressOfPlane(b, i); check(!whole || (!(row & 255) && !((uintptr_t)p & 4095)), "rows for a graphics card"); p[row * 7 + (i ? 10 : 5)] = (uint8_t)(70 + i);
       check(!CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, i ? 30 : 10, i ? 51 : 102, i ? 25 : 50, i, &t[i]) && CFGetTypeID(t[i]) == CVMetalTextureGetTypeID(), "texture of a part"); uint8_t got[2] = {0, 0}; [(id<Metal>)CVMetalTextureGetTexture(t[i]) getBytes:got bytesPerRow:256 fromRegion:(Box){5, 7, 0, {1, 1, 1}} mipmapLevel:0]; check(got[0] == 70 + i, "sees the picture"); } first = t[1];
+    @autoreleasepool { id<Metal> out = [d newBufferWithLength:102 * 50 * 16 options:0], c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; for (int i = 0; i < 2; i++) [x setTexture:CVMetalTextureGetTexture(t[i]) atIndex:i]; [x setBuffer:out offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){51, 25, 1} threadsPerThreadgroup:(Extent){2, 2, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; const float *v = [out contents]; check(fabsf(v[(7 * 102 + 5) * 4] * 255 - 70) < .01f && fabsf(v[(14 * 102 + 11) * 4 + 1] * 255 - 71) < .01f, "a function sees the picture"); }
+    usleep(200000); // the finished commands let go of the textures on another thread
     check(CVMetalTextureCacheCreateTextureFromImage(NULL, cache, b, NULL, 10, 102, 51, 0, &t[1]) && !t[1], "higher than the picture"); @autoreleasepool { CFIndex held = CFGetRetainCount(b); id x = CVMetalTextureGetTexture(t[0]); CFRelease(t[0]); CFRelease(first); CVMetalTextureCacheFlush(cache, 0); check(x && CFGetRetainCount(b) == held - 1, "picture stays with the texture"); x = nil; } @autoreleasepool { CVMetalTextureCacheFlush(cache, 0); } check(CFGetRetainCount(b) == 2, "picture is free again"); CFRelease(b); CFRelease(b);
   }
   CFRelease(cache);
@@ -197,7 +217,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); pictures(d);
+    media(d, queue); bundles(d, queue); targets(d, queue); groups(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;

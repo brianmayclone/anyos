@@ -9,11 +9,12 @@ extern "C" {
 /// The memory whose address each stage gets in its push constant: 8 bytes at 0
 /// for kernels and vertex functions, at 8 for fragment functions.
 struct MXEArguments {
-  uint64_t buffers[31];   ///< addresses of the buffers, for threadgroup memory its offset
+  uint64_t buffers[31];   ///< addresses of the buffers
   uint64_t constants;     ///< address of the constants that `MXEShader` returns
   uint64_t textures[2];   ///< a bit for each texture that is set
   uint32_t grid[3];       ///< threads of a kernel in all directions
   uint32_t spare;
+  uint64_t group[31];     ///< where each threadgroup memory starts; it has numbers of its own
 };
 
 /// Set 0 belongs to kernels and vertex functions, set 1 to fragment functions.

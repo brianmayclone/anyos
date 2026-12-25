@@ -37,12 +37,20 @@ static VkDescriptorSet describe(Commands *c, Stage &s, const MXEMetalStage &give
   }
   d->UpdateDescriptorSets(d->device, uint32_t(w.size()), w.data(), 0, nullptr); return set;
 }
+/// With MXE_DEBUG: what a function gets when it is used for the first time.
+static void tell(Stage &s, const MXEMetalStage &g, const MXEMetalState &m, const uint32_t *grid) {
+  static const bool wanted = getenv("MXE_DEBUG") != nullptr; if (!wanted || s.told >> 31) return; s.told |= 1u << 31; std::string all;
+  for (int i = 0; i < 31; i++) if (auto *b = of<Buffer>(g.buffers[i].object, Kind::Buffer)) all += " buffer " + std::to_string(i) + ": " + std::to_string(b->bytes) + " from " + std::to_string(g.buffers[i].offset) + (s.buffers >> i & 1 ? "," : " (unused),");
+  for (Place &p : s.places) if (p.what == 't' || p.what == 'i') { auto *t = p.index < 128 ? of<Texture>(g.textures[p.index], Kind::Texture) : nullptr; all += std::string(p.what == 't' ? " texture " : " image ") + std::to_string(p.index) + " " + p.shape + ": " + (t ? std::to_string(t->made.width) + " x " + std::to_string(t->made.height) + " format " + std::to_string(t->made.format) + " type " + std::to_string(t->made.type) + " use " + std::to_string(t->made.usage) : std::string("none")) + ","; }
+  for (uint32_t i : s.group) all += " group " + std::to_string(i) + ": " + std::to_string(m.group_memory[i]) + ","; if (grid) all += " grid " + std::to_string(grid[0]) + " x " + std::to_string(grid[1]) + " x " + std::to_string(grid[2]);
+  fprintf(stderr, "MXE: Metal function %s gets%s\n", s.name.c_str(), all.c_str());
+}
 /// Binds what a stage receives. `words` counts the memory of a thread group.
 static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const uint32_t *grid, uint32_t *words) {
   Device *d = device(); Stage &s = p->stages[n]; const MXEMetalStage &g = m.stages[n]; MXEMetalSlot at; if (!take(c, sizeof(MXEArguments), at)) return false; auto *a = reinterpret_cast<MXEArguments *>(contents(at)); memset(a, 0, sizeof *a); for (int i = 0; i < 31; i++) a->buffers[i] = address(g.buffers[i]);
   for (int i = 0; i < 31; i++) if (!a->buffers[i] && (s.buffers & ~s.told) >> i & 1) { s.told |= 1u << i; auto *b = of<Buffer>(g.buffers[i].object, Kind::Buffer); fprintf(stderr, "MXE: the Metal function %s takes the buffer %d, but %s\n", s.name.c_str(), i, b ? "its offset is past the end" : "none is set"); }
-  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->buffers[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
-  if (s.constants) a->constants = s.constants->address; for (int i = 0; i < 128; i++) if (g.textures[i]) a->textures[i / 64] |= 1ull << i % 64; if (grid) memcpy(a->grid, grid, 12);
+  if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
+  tell(s, g, m, grid); if (s.constants) a->constants = s.constants->address; for (int i = 0; i < 128; i++) if (g.textures[i]) a->textures[i / 64] |= 1ull << i % 64; if (grid) memcpy(a->grid, grid, 12);
   VkDescriptorSet set = describe(c, s, g); if (!set) return false; auto point = p->kernel ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS; d->CmdBindDescriptorSets(c->buffer, point, p->layout, uint32_t(n), 1, &set, 0, nullptr); uint64_t where = address(at); d->CmdPushConstants(c->buffer, p->layout, p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : n ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, n ? 8 : 0, 8, &where); return true;
 }
 
