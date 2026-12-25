@@ -818,7 +818,10 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     guest.enter("touch /System/var/lxe/rootfs/tmp/held-end")
                     guest.wait(b"linux_held_file: PASS", 60)
                     guest.wait(guest.done, 30)
-                    time.sleep(.65)
+                    # touch and the program end in any order. The next command
+                    # must not take the second end for its own.
+                    time.sleep(2)
+                    guest.offset = guest.log.stat().st_size
                 # Guile compiles its library again if a source is newer than its result.
                 guest.passes(str(HELD_TIME).encode(), "lxe run /usr/bin/stat -c %Y /opt/held/data",
                              "files keep the time from their package")
