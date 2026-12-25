@@ -197,6 +197,9 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
         // address and its length stay valid until the request ends.
         if (!write) *flags = 0;
         if (done) *done = total;
+        // Only a receive that ends in the call reports its flags here. A caller
+        // of one that waits may have left the function that holds them.
+        if (!write) *flags = 0;
         return complete_io(h, ov, total) ? 0 : -1;
     }
     if (!transfer_wait(t)) return socket_error(10055);

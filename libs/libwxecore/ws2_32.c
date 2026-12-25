@@ -106,6 +106,21 @@ int API WSACloseEvent(uintptr_t event) {
     return CloseHandle(event);
 }
 
+static int post_message(uintptr_t window, unsigned message, uintptr_t wide, intptr_t extra);
+// Tells the program about new events: one signal for all, or a message for each.
+static void report_events(Endpoint *s, unsigned bits) {
+    NetworkWatch *w = &s->watch;
+    if (w->event != WINDOW_EVENT) {
+        w->record.mask |= bits;
+        SetEvent(w->event);
+        return;
+    }
+    for (unsigned i = 0; i < 10; ++i)
+        if (bits >> i & 1)
+            post_message(w->window, w->message, s->handle, (intptr_t)((unsigned)w->record.errors[i] << 16 | 1u << i));
+    w->record = (NetworkEvents){0};
+}
+
 // Called with the socket generation pinned. The kernel reports hangup
 // after buffered bytes drain, so EOF cannot create a spurious FD_READ.
 static void sample_network(Endpoint *s) {
@@ -113,8 +128,7 @@ static void sample_network(Endpoint *s) {
     unsigned armed = w->armed;
     if ((armed & FD_ADDRESS_LIST_CHANGE) && s->address && current_address() != s->address) {
         w->armed &= ~FD_ADDRESS_LIST_CHANGE;
-        w->record.mask |= FD_ADDRESS_LIST_CHANGE;
-        SetEvent(w->event);
+        report_events(s, FD_ADDRESS_LIST_CHANGE);
     }
     armed &= ~FD_ADDRESS_LIST_CHANGE;
     // The kernel reports a stream without a connection as hung up. Programs
@@ -140,8 +154,7 @@ static void sample_network(Endpoint *s) {
     bits &= armed;
     if (!bits) return;
     w->armed &= ~bits;
-    w->record.mask |= bits;
-    SetEvent(w->event);
+    report_events(s, bits);
 }
 
 // The event may be waited for with any wait function. One worker samples the
@@ -181,7 +194,7 @@ static void watch_events(void) {
     leave_endpoints();
 }
 
-int API WSAEventSelect(Socket h, uintptr_t event, unsigned mask) {
+static int select_events(Socket h, uintptr_t event, uintptr_t window, unsigned message, unsigned mask) {
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
     if ((mask && !event) || (mask & ~(FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE |
                                        FD_ADDRESS_LIST_CHANGE)))
@@ -199,10 +212,22 @@ int API WSAEventSelect(Socket h, uintptr_t event, unsigned mask) {
         }
         s->nonblock = 1;
     }
-    s->watch = (NetworkWatch){.event = mask ? event : 0, .interest = mask, .armed = mask};
+    s->watch = (NetworkWatch){.event = mask ? event : 0, .window = window, .message = message,
+                              .interest = mask, .armed = mask};
     leave_endpoints();
     if (mask) watch_events();
     return 0;
+}
+int API WSAEventSelect(Socket h, uintptr_t event, unsigned mask) { return select_events(h, event, 0, 0, mask); }
+
+// A connection reports to the window of the socket that accepted it.
+static void inherit_window(Socket listener, Socket made) {
+    enter_endpoints();
+    Endpoint *s = &endpoints[listener & (SOCKET_COUNT - 1)];
+    NetworkWatch watch = s->handle == listener ? s->watch : (NetworkWatch){0};
+    leave_endpoints();
+    if (watch.event == WINDOW_EVENT)
+        select_events(made, WINDOW_EVENT, watch.window, watch.message, watch.interest);
 }
 
 int API WSAEnumNetworkEvents(Socket h, uintptr_t event, NetworkEvents *out) {
@@ -926,6 +951,7 @@ void *API getservbyport(int port, const char *protocol) {
     return SetLastError(11004), NULL;
 }
 #endif
+#include "win32/winsock_messages.h"
 #endif
 
 // Legacy numbers-and-dots syntax. Only the final field may occupy more

@@ -10,6 +10,18 @@ EXPORTS
     WSACleanup @116
     WSAEventSelect
     WSAEnumNetworkEvents
+    WSAAsyncSelect
+    WSAAsyncGetHostByAddr
+    WSAAsyncGetHostByName
+    WSAAsyncGetProtoByNumber
+    WSAAsyncGetProtoByName
+    WSAAsyncGetServByPort
+    WSAAsyncGetServByName
+    WSACancelAsyncRequest
+    WSASetBlockingHook
+    WSAUnhookBlockingHook
+    WSACancelBlockingCall
+    WSAIsBlocking
     WSACreateEvent
     WSASetEvent
     WSAResetEvent

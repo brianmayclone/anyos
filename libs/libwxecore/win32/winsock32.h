@@ -11,13 +11,15 @@ enum { SOCKET_COUNT = 128 };
 // Winsock network-event records are independent of the manual-reset
 // event. Only an enumeration clears a record. A read/accept call rearms its
 // bit, while FD_WRITE is rearmed after a would-block result.
-enum { FD_READ = 1, FD_WRITE = 2, FD_ACCEPT = 8, FD_CONNECT = 16, FD_CLOSE = 32, FD_ADDRESS_LIST_CHANGE = 512 };
+enum { FD_READ = 1, FD_WRITE = 2, FD_OOB = 4, FD_ACCEPT = 8, FD_CONNECT = 16, FD_CLOSE = 32, FD_ADDRESS_LIST_CHANGE = 512 };
 typedef struct {
     int mask, errors[10];
 } NetworkEvents;
+// In place of an event for sockets that report to a window
+#define WINDOW_EVENT UINTPTR_MAX
 typedef struct {
-    uintptr_t event;
-    unsigned interest, armed;
+    uintptr_t event, window;
+    unsigned message, interest, armed;
     NetworkEvents record;
 } NetworkWatch;
 typedef struct {
@@ -223,8 +225,11 @@ int API WSAConnect(Socket h, const void *addr, int len, const void *caller, void
 int API listen(Socket h, int backlog) {
     return socket_op(h, 13, backlog > 0 ? backlog : 1, 0, 0, 0);
 }
+static void inherit_window(Socket listener, Socket made);
 Socket API accept(Socket h, void *addr, int *len) {
-    return publish_socket(socket_op(h, 1, (uintptr_t)addr, (uintptr_t)len, 0, 0), STREAM);
+    Socket made = publish_socket(socket_op(h, 1, (uintptr_t)addr, (uintptr_t)len, 0, 0), STREAM);
+    if (made != UINTPTR_MAX) inherit_window(h, made);
+    return made;
 }
 int API getpeername(Socket h, void *addr, int *len) {
     return socket_op(h, 5, (uintptr_t)addr, (uintptr_t)len, 0, 0);
