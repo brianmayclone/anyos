@@ -39,11 +39,19 @@ pub fn current_fd_alloc(kind: FdKind) -> Option<u32> {
     with_current_fd_table(|t| t.alloc(kind)).flatten()
 }
 
+/// The same for a file of a Windows program, which may have more of them.
+pub(crate) fn current_fd_alloc_windows(kind: FdKind) -> Option<u32> {
+    with_current_fd_table(|t| {
+        t.limit = crate::fs::fd_table::MAX_WINDOWS_FDS;
+        t.alloc(kind)
+    }).flatten()
+}
+
 /// Detect an exhausted table before an open can create or truncate a file.
 /// The final allocation still checks the limit under the table lock.
 pub(crate) fn current_fd_table_full() -> bool {
     with_current_fd_table(|table| {
-        table.entries.len() == crate::fs::fd_table::MAX_FDS
+        table.entries.len() == table.limit
             && table.entries.iter().all(|e| e.kind != FdKind::None)
     }).unwrap_or(true)
 }

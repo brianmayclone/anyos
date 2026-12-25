@@ -2585,7 +2585,7 @@ fn open_wxe_file_handle(
         // Every disposition opens the device and any sharing mode is fine.
         let flags = FileFlags { read: true, write: true, append: false, create: false, truncate: false, sync: false };
         let global_id = vfs::open_posix("/dev/null", flags, None).map_err(|_| STATUS_OBJECT_NAME_NOT_FOUND)?;
-        return match crate::task::scheduler::current_fd_alloc(FdKind::File { global_id }) {
+        return match crate::task::scheduler::current_fd_alloc_windows(FdKind::File { global_id }) {
             Some(fd) => Ok((fd as u64, FILE_OPENED)),
             None => {
                 vfs::decref(global_id);
@@ -2647,7 +2647,7 @@ fn open_wxe_file_handle(
         FsError::NotFound => STATUS_OBJECT_NAME_NOT_FOUND,
         _ => STATUS_ACCESS_DENIED,
     })?;
-    match crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::File { global_id })
+    match crate::task::scheduler::current_fd_alloc_windows(crate::fs::fd_table::FdKind::File { global_id })
     {
         Some(fd) => reservation.attach(fd, overlapped).inspect_err(|_| {
             crate::syscall::handlers::sys_close(fd);

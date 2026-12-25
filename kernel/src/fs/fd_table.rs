@@ -8,6 +8,9 @@ use alloc::vec::Vec;
 
 /// Maximum number of file descriptors per process.
 pub const MAX_FDS: usize = 1024;
+/// The same for Windows programs. Windows has no limit in this range, and
+/// installers keep thousands of files open while they write them.
+pub const MAX_WINDOWS_FDS: usize = 8192;
 const INITIAL_FDS: usize = 16;
 
 /// What kind of kernel resource a file descriptor points to.
@@ -91,6 +94,8 @@ pub struct FdTable {
     pub(crate) non_file_epoch: u64,
     /// Names the process as owner of POSIX record locks. 0: never used.
     pub(crate) lock_owner: u64,
+    /// Most entries that this table can have
+    pub(crate) limit: usize,
 }
 
 impl FdTable {
@@ -99,20 +104,21 @@ impl FdTable {
             entries: alloc::vec![FdEntry::EMPTY; INITIAL_FDS],
             non_file_epoch: 0,
             lock_owner: 0,
+            limit: MAX_FDS,
         }
     }
 
     /// The caller holds the table lock. A failed growth leaves the old
     /// entries and their references intact.
     pub(crate) fn ensure_slot(&mut self, index: usize) -> bool {
-        if index >= MAX_FDS {
+        if index >= self.limit {
             return false;
         }
         if index >= self.entries.len() {
             let count = (index + 1)
                 .next_power_of_two()
                 .max(INITIAL_FDS)
-                .min(MAX_FDS);
+                .min(self.limit);
             if self
                 .entries
                 .try_reserve_exact(count - self.entries.len())

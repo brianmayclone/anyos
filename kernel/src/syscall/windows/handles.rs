@@ -780,7 +780,7 @@ fn duplicate_between(
         Ok::<_, u32>((pd, files, caps))
     };
     let descriptor = u32::try_from(handle).ok()
-        .filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
+        .filter(|&n| (3..crate::fs::fd_table::MAX_WINDOWS_FDS as u32).contains(&n));
     if let Some(fd) = descriptor {
         // Files and pipes travel from the caller to the target.
         let to = to.as_ref().filter(|_| src == NT_CURRENT_PROCESS).ok_or(50u32)?;

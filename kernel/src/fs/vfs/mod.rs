@@ -63,7 +63,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 /// Bound the system-wide pool separately from a process's descriptor
 /// limit. An IDE and its build workers can each hold hundreds of archives.
 /// The slot vector grows on demand. Only the gates and bitmap are fixed.
-const MAX_OPEN_FILES: usize = 4096;
+const MAX_OPEN_FILES: usize = 16384;
 
 // An exFAT append can drop VFS for disk I/O. Serialize its snapshot,
 // execution and completion with writers, metadata commits and final close
@@ -487,16 +487,14 @@ fn commit_open_exfat_entry(
 // be indexed even before a cluster is allocated. Recheck the live slot
 // (including its current name) so rename and forced unmount are safe.
 struct PendingExfat {
-    // At most 64 words. Readers only visit words with live candidates.
-    occupied: u64,
+    // One bit for each word. Readers only visit words with live candidates.
+    occupied: [u64; MAX_OPEN_FILES.div_ceil(64 * 64)],
     words: [u64; MAX_OPEN_FILES.div_ceil(64)],
 }
 
-const _: () = assert!(MAX_OPEN_FILES <= 64 * 64);
-
 impl Default for PendingExfat {
     fn default() -> Self {
-        Self { occupied: 0, words: [0; MAX_OPEN_FILES.div_ceil(64)] }
+        Self { occupied: [0; MAX_OPEN_FILES.div_ceil(64 * 64)], words: [0; MAX_OPEN_FILES.div_ceil(64)] }
     }
 }
 
@@ -504,27 +502,29 @@ impl PendingExfat {
     fn mark(&mut self, slot: usize) {
         let word = slot / 64;
         self.words[word] |= 1u64 << (slot % 64);
-        self.occupied |= 1u64 << word;
+        self.occupied[word / 64] |= 1u64 << (word % 64);
     }
 
     fn remove(&mut self, slot: usize) {
         let word = slot / 64;
         self.words[word] &= !(1u64 << (slot % 64));
         if self.words[word] == 0 {
-            self.occupied &= !(1u64 << word);
+            self.occupied[word / 64] &= !(1u64 << (word % 64));
         }
     }
 
     fn candidates(&self) -> impl Iterator<Item = usize> + '_ {
-        let mut occupied = self.occupied;
+        let mut group = 0;
+        let mut occupied = self.occupied[0];
         let mut bits = 0u64;
         let mut base = 0;
         core::iter::from_fn(move || {
             if bits == 0 {
-                if occupied == 0 {
-                    return None;
+                while occupied == 0 {
+                    group += 1;
+                    occupied = *self.occupied.get(group)?;
                 }
-                let word = occupied.trailing_zeros() as usize;
+                let word = group * 64 + occupied.trailing_zeros() as usize;
                 occupied &= occupied - 1;
                 base = word * 64;
                 bits = self.words[word];
