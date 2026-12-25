@@ -678,9 +678,11 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     let body = pkg.description.trim();
     let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
     let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width { body } else { remaining };
-    if !notes.is_empty() {
-        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text);
-    }
+    let below = if notes.is_empty() {
+        213
+    } else {
+        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text).get_position().1 + 31
+    };
     if activity(state, index, x, 311, link()) {
         line(
             t(if state.removing {
@@ -735,7 +737,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             _ if entry.coverage==Coverage::Experimental=>"This Debian package has not been tested on anyOS. It may fail to install or run.",
             _=>"Desktop launchers appear directly in Applications.",
         };
-        line(t(note), 244, 13, tc.text_secondary);
+        line(t(note), below, 13, tc.text_secondary);
         let config = liblxecore::config::LxeConfig::load();
         let ready = lxe::ready(&config);
         if pkg.present && ready {

@@ -292,6 +292,13 @@ impl AppState {
                 }
             })
             .collect();
+        if !self.search.is_empty() {
+            rows.sort_by_cached_key(|&i| {
+                let pkg = &self.packages[i];
+                let names = pkg.linux.as_ref().map_or(pkg.name.as_str(), |app| app.aliases.as_str());
+                catalog::rank(pkg.title(), names, &self.search)
+            });
+        }
         if self.tab == ANDROID {
             rows.sort_by_key(|&i| {
                 !self.packages[i]

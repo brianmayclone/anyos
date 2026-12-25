@@ -32,7 +32,7 @@ pub struct Entry {
     pub category: String,
     pub description: String,
     pub coverage: Coverage,
-    aliases: String,
+    pub aliases: String,
 }
 
 /// An installation follows the package across sorting, search and page
@@ -326,6 +326,28 @@ pub fn valid_debian(input: &str) -> bool {
 
 /// Resolve aliases before creating a Debian result, including exact package
 /// names typed by the user that are missing from the offline AppStream data.
+/// How well the names of an app fit the search, best first. The last place is
+/// for apps that only mention the word in their description.
+pub fn rank(title: &str, names: &str, query: &str) -> u8 {
+    let q = query.trim().to_lowercase();
+    let title = title.to_lowercase();
+    let word = |text: &str| {
+        text.match_indices(q.as_str())
+            .any(|(at, _)| !text[..at].ends_with(char::is_alphanumeric))
+    };
+    if title == q {
+        0
+    } else if title.starts_with(&q) {
+        1
+    } else if word(&title) {
+        2
+    } else if title.contains(&q) || names.to_lowercase().contains(&q) {
+        3
+    } else {
+        4
+    }
+}
+
 pub fn search_debian(index: &str, known: &[Entry], query: &str) -> Vec<Entry> {
     let query = query.trim().to_ascii_lowercase();
     let q = query

@@ -34,6 +34,17 @@ fn validate_debian_before_replacing_cache() {
 }
 
 #[test]
+fn names_come_before_descriptions() {
+    let rank = |title| catalog::rank(title, "", "teams");
+    assert!(rank("Teams") < rank("Teams for Linux"));
+    assert!(rank("Teams for Linux") < rank("Microsoft Teams (Web)"));
+    assert!(rank("Microsoft Teams (Web)") < rank("Steamship"));
+    assert!(rank("Steamship") < rank("Bibledit"));
+    assert!(catalog::rank("Visual Studio Code", "vscode", "vscode") < rank("Bibledit"));
+    assert_eq!(catalog::rank("Übersicht", "", "über"), 1);
+}
+
+#[test]
 fn empty_install_can_load_both_feeds() {
     assert!(catalog::merge("", None).is_empty());
     let known = catalog::merge("", Some(TESTED));
