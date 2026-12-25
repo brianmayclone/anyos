@@ -186,11 +186,3 @@ COLOR(fillColor, setFillColor, _fill) COLOR(strokeColor, setStrokeColor, _stroke
   CGContextSaveGState(c); CGPathRef p = [self _outline]; CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p); CGContextDrawLinearGradient(c, g, CGPointMake(b.origin.x + startPoint.x * b.size.width, b.origin.y + startPoint.y * b.size.height), CGPointMake(b.origin.x + endPoint.x * b.size.width, b.origin.y + endPoint.y * b.size.height), 3); CGContextRestoreGState(c); CGGradientRelease(g);
 }
 @end
-
-// There is no Metal device, so nothing can be drawn into this one.
-@interface CAMetalLayer : CALayer
-@property (retain) id device; @property NSUInteger pixelFormat, maximumDrawableCount; @property BOOL framebufferOnly, presentsWithTransaction, displaySyncEnabled, allowsNextDrawableTimeout; @property CGSize drawableSize; @property CGColorSpaceRef colorspace;
-@end
-@implementation CAMetalLayer
-- (id)nextDrawable { return nil; } - (void)dealloc { [_device release]; [super dealloc]; }
-@end

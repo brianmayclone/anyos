@@ -89,7 +89,7 @@ UMBRELLAS = {
     "Kerberos": ["GSS"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl"]}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl", "metal"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -432,6 +432,9 @@ class Builder:
         metal = self.root / f"{FRAMEWORKS}/Metal.framework/Metal".lstrip("/")
         parts = self.objects("test", [source / "metal.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, metal, core, objc, self.libsystem(parts, [cxx, abi, objc, core, metal]), "-o", out / "metal")
+        shown = [metal, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "Foundation", "CoreFoundation", "CoreGraphics"))]
+        parts = self.objects("test", [source / "drawable.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / "drawable")
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
