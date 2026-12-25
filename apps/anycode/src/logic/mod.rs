@@ -81,6 +81,7 @@ mod text_pattern;
 #[allow(dead_code)]
 pub mod text_find;
 pub mod solution;
+pub mod side_editor;
 pub mod source_control;
 pub mod storyboard;
 pub mod suggest;

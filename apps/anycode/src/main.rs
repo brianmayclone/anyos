@@ -210,9 +210,10 @@ fn build_and_run(
     editor_view.panel.add(&welcome.panel);
     welcome.panel.set_visible(open_folder.is_none());
 
-    let side_editor_view = editor_view::EditorView::new(&config);
+    let mut side_editor_view = editor_view::EditorView::new(&config);
+    side_editor_view.put_beside();
     side_editor_view.panel.set_visible(false);
-    side_editor_view.set_breadcrumb("Open a file to the side for reference");
+    side_editor_view.set_breadcrumb("");
     editor_groups_split.add(&side_editor_view.panel);
 
     let (machine_panel, machine_view) = ui::machine_panel::MachinePanel::new();
@@ -333,6 +334,7 @@ fn build_and_run(
             editor_groups_split,
             side_file_mgr: file_manager::FileManager::new(),
             split_visible: false,
+            side_active: false,
             panel_ids,
             restoring_session: false,
             title_bar: title_bar::TitleBar::default(),

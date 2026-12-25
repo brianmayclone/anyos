@@ -6,7 +6,7 @@ use libanyui_client::{CaretCommand, LineCommand};
 use crate::ui::file_actions;
 use crate::app;
 use crate::logic::lsp::Request;
-use crate::logic::{ai, assist, commands, debugging, design, git, tasks};
+use crate::logic::{ai, assist, commands, debugging, design, git, side_editor, tasks};
 use crate::ui::run_panel::{DebugMenus, Node};
 use crate::ui::sidebar::SidebarContextKind;
 use crate::util::path;
@@ -612,7 +612,7 @@ pub fn wire_search_panel() {
 fn show_project_search() {
     commands::switch_sidebar_view(2);
     let s = app();
-    let selected = s.editor_view.editor_widget(s.file_mgr.active).map_or(String::new(), |e| e.selected_text());
+    let selected = side_editor::active_text().map_or(String::new(), |e| e.selected_text());
     if !selected.is_empty() && !selected.contains('\n') {
         s.search_panel.search_field.set_text(&selected);
     }
@@ -1071,6 +1071,26 @@ pub fn wire_editor() {
     });
 }
 
+extern "C" fn editor_focused(_id: u32, _event: u32, beside: u64) {
+    app().side_active = beside != 0;
+}
+
+/// The same for the editor beside. Suggestions only come up in the main one.
+pub fn wire_side_editor(index: usize) {
+    let s = app();
+    let Some(editor) = s.side_editor_view.editor_widget(index) else { return };
+    let id = anyui::Widget::id(editor);
+    editor.on_focus_raw(editor_focused, 1);
+    editor.on_text_changed(move |_| side_editor::edited(id));
+    editor.on_mark_clicked(move |line| {
+        let s = app();
+        let index = s.side_editor_view.index_of(id);
+        if let Some(file) = index.and_then(|i| s.side_file_mgr.files.get(i)).filter(|f| !f.is_untitled) {
+            debugging::toggle_breakpoint(&file.path.clone(), line);
+        }
+    });
+}
+
 /// Wire text-changed event on a newly created editor (called from editor_view).
 /// This enables file-modified tracking and live symbol updates.
 pub fn wire_editor_text_changed(editor_index: usize) {
@@ -1079,6 +1099,7 @@ pub fn wire_editor_text_changed(editor_index: usize) {
         // Tab indices shift as other tabs close. Resolve the widget at dispatch
         // time so edits always mark (and auto-save) the corresponding file.
         let editor_id = anyui::Widget::id(editor);
+        editor.on_focus_raw(editor_focused, 0);
         editor.on_key_down(move |e| {
             if app().editor_view.index_of(editor_id) != Some(app().file_mgr.active) {
                 return;
@@ -1166,6 +1187,7 @@ pub fn text_edited(editor_id: u32) -> Option<usize> {
     if editor_index == s.file_mgr.active {
         s.editor_view.find_bar.refresh();
     }
+    side_editor::follow(&app().file_mgr.files[editor_index].path.clone());
     Some(editor_index)
 }
 
@@ -1365,7 +1387,7 @@ pub fn wire_timers() {
     anyui::set_timer(500, || {
         let s = app();
         if s.file_mgr.count() > 0 {
-            let (row, col) = s.editor_view.get_cursor(s.file_mgr.active);
+            let (row, col) = side_editor::active_text().map_or((0, 0), |e| e.cursor());
             s.status.set_cursor(row, col);
             commands::note_place();
         }

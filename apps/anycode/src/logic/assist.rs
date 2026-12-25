@@ -6,7 +6,7 @@ use libanyui_client as anyui;
 
 use super::language_server::{Kind, Servers};
 use super::lsp::{self, Completion, Context, Event, FileEdit, Position, Range, Request};
-use super::{commands, diagnostics, file_manager, search, suggest};
+use super::{commands, diagnostics, file_manager, search, side_editor, suggest};
 use crate::app;
 use crate::util::path;
 
@@ -451,11 +451,14 @@ fn show_problems(kind: Kind, file: String, problems: Vec<lsp::Problem>) {
 /// Asks about the caret, the best server or everyone who knows the file. False
 /// when there is none.
 fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> bool) -> bool {
+    side_editor::lead();
     let s = app();
     let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else {
         return false;
     };
     synchronize();
+    // What the last question brought.
+    s.status.set_analysis_status("");
     let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
     let at = Position { line, column };
     let mut asked = false;
@@ -524,6 +527,7 @@ pub fn request_actions() {
 }
 
 pub fn request_rename() {
+    side_editor::lead();
     let s = app();
     let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
     let Some(text) = editor_text(s.file_mgr.active) else {
@@ -724,6 +728,7 @@ pub fn changed(index: usize) {
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     commands::schedule_live_check(index);
+    side_editor::follow(&app().file_mgr.files[index].path.clone());
 }
 
 /// Open files change in their editor and can be undone there. Others are
@@ -788,6 +793,7 @@ pub fn open_at(file: &str, at: Position) {
 }
 
 pub fn go_to_line() {
+    side_editor::lead();
     let s = app();
     let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else { return };
     let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) else { return };

@@ -6,7 +6,7 @@ use libanyui_client as ui;
 use super::debugger::{self, Debugger, Target};
 use super::debug_engine::Engine;
 use super::gdb::{Breakpoint, Event, Outcome, State};
-use super::{assist, build, commands, lsp, tasks::TaskCategory, workloads};
+use super::{assist, build, commands, lsp, side_editor, tasks::TaskCategory, workloads};
 use crate::app;
 use crate::ui::{breakpoint_dialog, choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
 use crate::util::path;
@@ -741,6 +741,7 @@ pub fn step_out() {
 }
 
 pub fn run_to_cursor() {
+    side_editor::lead();
     let s = app();
     let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else { return };
     let (line, _) = s.editor_view.get_cursor(s.file_mgr.active);
@@ -956,10 +957,8 @@ pub fn toggle_breakpoint(file: &str, line: u32) {
 }
 
 fn caret() -> Option<(String, u32)> {
-    let s = app();
-    let file = s.file_mgr.active_file().filter(|f| !f.is_untitled)?;
-    s.editor_view.editor_widget(s.file_mgr.active)?;
-    Some((file.path.clone(), s.editor_view.get_cursor(s.file_mgr.active).0))
+    let file = side_editor::active_file().filter(|f| !f.is_untitled)?;
+    Some((file.path.clone(), side_editor::active_text()?.cursor().0))
 }
 
 pub fn toggle_breakpoint_at_cursor() {

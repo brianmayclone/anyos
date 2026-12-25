@@ -106,6 +106,8 @@ pub struct AppState {
     pub editor_groups_split: anyui::SplitView,
     pub side_file_mgr: file_manager::FileManager,
     pub split_visible: bool,
+    /// The user works in the editor beside, not in the main one.
+    pub side_active: bool,
     pub panel_ids: [u32; 9],
 
     pub restoring_session: bool,

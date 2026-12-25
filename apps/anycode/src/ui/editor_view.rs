@@ -90,6 +90,8 @@ pub struct EditorView {
     pub tab_bar: ui::TabBar,
     pub panel: ui::View,
     pub context_menu: ui::ContextMenu,
+    /// The one beside the main editor, see `logic::side_editor`.
+    pub beside: bool,
     pub completion_panel: ui::Card,
     pub completion_list: ui::TreeView,
     pub completion_detail: ui::Label,
@@ -201,6 +203,7 @@ impl EditorView {
             tab_bar,
             panel,
             context_menu,
+            beside: false,
             completion_panel,
             completion_list,
             completions: core::cell::Cell::new(0),
@@ -223,16 +226,6 @@ impl EditorView {
         file_path: &str,
         content: Option<&[u8]>,
         config: &Config,
-    ) -> usize {
-        self.create_editor_with_mode(file_path, content, config, false)
-    }
-
-    pub fn create_editor_with_mode(
-        &mut self,
-        file_path: &str,
-        content: Option<&[u8]>,
-        config: &Config,
-        read_only: bool,
     ) -> usize {
         // Hide current active editor
         if let Some(last) = self.editors.last() {
@@ -266,14 +259,14 @@ impl EditorView {
             }
         }
 
-        if !read_only && crate::logic::databases::is_database(file_path) {
+        if !self.beside && crate::logic::databases::is_database(file_path) {
             let (id, panel) = super::database_view::open(file_path);
             self.panel.add(&panel);
             self.editors.push(EditorTab::Database { id, panel });
             return self.editors.len() - 1;
         }
 
-        if !read_only && crate::logic::notebooks::is_notebook(file_path) {
+        if !self.beside && crate::logic::notebooks::is_notebook(file_path) {
             if let Some((id, panel)) = super::notebook_view::open(file_path, content.unwrap_or(&[])) {
                 self.panel.add(&panel);
                 self.editors.push(EditorTab::Notebook { id, panel });
@@ -292,7 +285,7 @@ impl EditorView {
         editor.set_dock(ui::DOCK_FILL);
         editor.set_margin(0, 6, 4, 0);
         config.apply_to_editor(&editor);
-        editor.set_read_only(read_only);
+        editor.set_read_only(self.beside && !crate::logic::side_editor::can_write(file_path));
         editor.set_context_menu(&self.context_menu);
 
         // Load content
@@ -308,8 +301,9 @@ impl EditorView {
         self.editors.push(EditorTab::Text { editor });
 
         // Wire text-changed event for modification tracking
-        if !read_only {
-            crate::ui::events::wire_editor_text_changed(idx);
+        match self.beside {
+            true => crate::ui::events::wire_side_editor(idx),
+            false => crate::ui::events::wire_editor_text_changed(idx),
         }
 
         idx
@@ -369,12 +363,18 @@ impl EditorView {
         panel
     }
 
-    /// Switch to a specific editor tab (hide others, show this one).
-    pub fn set_active(&self, index: usize) {
+    /// Shows a tab without giving it the keys.
+    pub fn show_tab(&self, index: usize) {
         for (i, tab) in self.editors.iter().enumerate() {
             tab.set_visible(i == index);
         }
         self.tab_bar.set_state(index as u32);
+    }
+
+    /// Switch to a specific editor tab (hide others, show this one).
+    pub fn set_active(&self, index: usize) {
+        self.show_tab(index);
+        crate::app().side_active = self.beside;
         self.find_bar.attach(self.editor_widget(index));
         if let Some(EditorTab::Text { editor }) = self.editors.get(index) {
             editor.focus();
@@ -422,6 +422,14 @@ impl EditorView {
     pub fn set_ways(&self, back: bool, forward: bool) {
         self.back.set_enabled(back);
         self.forward.set_enabled(forward);
+    }
+
+    /// Makes this the editor beside. The ways back and forward are those of
+    /// the main one.
+    pub fn put_beside(&mut self) {
+        self.beside = true;
+        self.back.set_visible(false);
+        self.forward.set_visible(false);
     }
 
     pub fn set_breadcrumb(&self, text: &str) {

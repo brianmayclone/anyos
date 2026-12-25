@@ -30,7 +30,7 @@ was not operated for this list.
 | Editing | Move, copy, delete and comment out lines | works | Alt+Up, Alt+Down, Ctrl+D, Ctrl+Shift+L, Ctrl+/, for all selected lines, each undone in one step |
 | Editing | Marks every place of the name under the text cursor | works | by its spelling, not by its meaning |
 | Editing | Several text cursors, column selection | works | Alt+click adds one, Alt+drag selects columns; Alt+Shift with the arrows, the period or the comma adds them above, below, at the next or at all places with the same text. Writing, deleting, copying, pasting and suggestions work at all of them. The commands for whole lines only use the main one. Tested in a VM |
-| Editing | The same file twice, side by side | partly | the second view cannot be edited |
+| Editing | The same file twice, side by side | works | both views can be edited and always show the same text. Undo, breakpoints, mistakes, saving and the commands of the menus work in both. Suggestions only come up in the left one, and commands like Go to Definition go on there. Databases and notebooks only show their text on the right. Tested in a VM |
 | Editing | Find and replace in the open file | works | upper and lower case, whole words, regular expressions with `$1` in the new text. A match stays within a line |
 | Editing | Find and replace in all files | works | in the background, with unsaved text. Leaves out files that tools have made. Regular expressions as in the open file. No undo for files that are not open |
 | Navigation | Go to definition, across files | works | |

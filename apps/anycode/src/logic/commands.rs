@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 
 use crate::app;
 use crate::logic::{
+    side_editor,
     ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, go, intellisense, java, kernel_project, program_project, python, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search, web_project,
     storyboard, subsystem, symbols, tasks,
@@ -490,7 +491,10 @@ pub fn quit() {
 }
 
 pub fn save() {
-    save_tab(app().file_mgr.active);
+    // A file beside that nobody changed is not open here.
+    if let Some(tab) = side_editor::active_tab() {
+        save_tab(tab);
+    }
 }
 
 pub fn save_tab(active: usize) {
@@ -1329,6 +1333,7 @@ pub fn update_editor_hover() {
 }
 
 pub fn go_to_definition_at_cursor() {
+    side_editor::lead();
     let s = app();
     if assist::request(lsp::Request::Definition) {
         return;
@@ -1393,10 +1398,9 @@ pub fn go_back(back: bool) {
 
 /// Changes the lines at the caret, as the keys in the text do.
 pub fn edit_lines(command: libanyui_client::LineCommand) {
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         if editor.edit_lines(command) {
-            crate::ui::events::text_edited(libanyui_client::Widget::id(editor));
+            side_editor::changed(editor);
         }
         editor.focus();
     }
@@ -1404,14 +1408,14 @@ pub fn edit_lines(command: libanyui_client::LineCommand) {
 
 /// Adds carets to write in several places at once.
 pub fn add_carets(command: libanyui_client::CaretCommand) {
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.add_carets(command);
         editor.focus();
     }
 }
 
 pub fn peek_symbol_at_cursor() {
+    side_editor::lead();
     let s = app();
     let (file_path, text, row, col) = match active_editor_context() {
         Some(ctx) => ctx,
@@ -1431,8 +1435,7 @@ pub fn peek_symbol_at_cursor() {
 }
 
 pub fn fold_block_at_cursor() {
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.toggle_fold_at_cursor();
         editor.focus();
     }
@@ -1442,8 +1445,7 @@ pub fn editor_cut() {
     if super::design::has_keys() {
         return super::design::cut();
     }
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.cut();
     }
 }
@@ -1453,8 +1455,7 @@ pub fn editor_copy() {
         super::design::copy();
         return;
     }
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.copy();
     }
 }
@@ -1463,8 +1464,7 @@ pub fn editor_paste() {
     if super::design::has_keys() {
         return super::design::paste();
     }
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.paste();
     }
 }
@@ -1473,8 +1473,7 @@ pub fn editor_select_all() {
     if super::design::has_keys() {
         return super::design::select_all();
     }
-    let s = app();
-    if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+    if let Some(editor) = side_editor::active_text() {
         editor.select_all();
     }
 }
@@ -2283,8 +2282,13 @@ pub fn open_file_to_side(file_path: &str) {
     let content = file_manager::read_file(file_path);
     let idx = s.side_file_mgr.add_file(file_path);
     s.side_editor_view
-        .create_editor_with_mode(file_path, content.as_deref(), &s.config, true);
+        .create_editor(file_path, content.as_deref(), &s.config);
+    // It can have changes that are not saved yet.
+    side_editor::follow(file_path);
     show_side_tab(idx);
+    refresh_editor_diagnostics();
+    debugging::refresh_marks();
+    super::testing::refresh_lines();
 }
 
 pub fn open_active_file_to_side() {
@@ -2337,6 +2341,8 @@ fn close_confirmed(index: usize) {
     s.editor_view.remove_editor(index);
     let new_active = s.file_mgr.remove(index);
     super::webviews::tab_closed(&path);
+    // Without it only the saved text is left.
+    side_editor::follow(&path);
     if s.file_mgr.count() > 0 {
         s.editor_view.set_active(new_active);
         s.editor_view
@@ -2361,10 +2367,16 @@ pub fn close_page_tab(side: bool, index: usize) {
     }
 }
 
+/// The path within the project, or the whole one of other files.
+fn in_project(path: &str) -> &str {
+    let project = app().current_project.as_ref();
+    project.and_then(|project| path.strip_prefix(project.root.as_str())).unwrap_or(path)
+}
+
 pub fn activate_side_tab(index: usize) {
     let s = app();
     let Some(file) = s.side_file_mgr.files.get(index) else { return };
-    let name = super::webviews::title(&file.path).unwrap_or(&file.path);
+    let name = super::webviews::title(&file.path).unwrap_or_else(|| in_project(&file.path));
     s.side_editor_view.set_breadcrumb(name);
     s.side_file_mgr.set_active(index);
     s.side_editor_view.set_active(index);
@@ -2420,6 +2432,7 @@ pub fn path_renamed(old: &str, new: &str) {
             close_confirmed(index);
         }
     }
+    side_editor::renamed(|path| moved_path(path, old, new));
     s.places.renamed(|path| moved_path(path, old, new));
     for b in &mut s.debug.breakpoints {
         if let Some(target) = moved_path(&b.file_path, old, new) {
@@ -2439,6 +2452,12 @@ pub fn path_deleted(target: &str) {
         let file = &s.file_mgr.files[index];
         if !file.modified && moved_path(&file.path, target, "").is_some() {
             close_confirmed(index);
+        }
+    }
+    for index in (0..s.side_file_mgr.count()).rev() {
+        let file = &s.side_file_mgr.files[index];
+        if !file.modified && moved_path(&file.path, target, "").is_some() {
+            close_side_tab(index);
         }
     }
     s.debug
@@ -2465,8 +2484,7 @@ pub fn close_side_tab(index: usize) {
             toggle_editor_split();
         }
         s.side_editor_view.update_tab_labels("", 0);
-        s.side_editor_view
-            .set_breadcrumb("Open a file to the side for reference");
+        s.side_editor_view.set_breadcrumb("");
     }
 }
 
@@ -2476,9 +2494,16 @@ pub fn toggle_editor_split() {
     if s.split_visible {
         s.editor_groups_split.set_split_ratio(58);
         s.side_editor_view.panel.set_visible(true);
+        if s.side_file_mgr.count() == 0 {
+            open_active_file_to_side();
+        }
     } else {
         s.editor_groups_split.set_split_ratio(100);
         s.side_editor_view.panel.set_visible(false);
+        s.side_active = false;
+        if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+            editor.focus();
+        }
     }
 }
 
@@ -2557,6 +2582,10 @@ fn save_index(s: &mut AppState, index: usize) {
     };
     let Some(text) = editor_text(s, index) else { return };
     if file_manager::write_file(&path, &text) {
+        if s.file_mgr.files[index].is_untitled {
+            let old = s.file_mgr.files[index].path.clone();
+            side_editor::renamed(|name| (name == old).then(|| path.clone()));
+        }
         s.file_mgr.files[index].is_untitled = false;
         s.file_mgr.files[index].path = path;
         s.file_mgr.mark_saved(index);
@@ -2565,6 +2594,7 @@ fn save_index(s: &mut AppState, index: usize) {
             super::testing::saved(&file.path);
         }
         super::assist::saved(index);
+        side_editor::follow(&app().file_mgr.files[index].path.clone());
     } else {
         s.status.set_analysis_status("Unable to save file");
     }
@@ -3277,17 +3307,12 @@ pub fn update_status() {
             s.status.set_page(true);
             s.status.set_language("Python");
         } else {
-            let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
+            let (line, column) = side_editor::active_text().map_or((0, 0), |e| e.cursor());
             s.status.set_cursor(line, column);
             let lang = language::language_for_filename(filename);
             s.status.set_language(lang.id.display_name());
         }
-        let path = s
-            .current_project
-            .as_ref()
-            .and_then(|project| f.path.strip_prefix(project.root.as_str()))
-            .unwrap_or(&f.path);
-        s.editor_view.set_breadcrumb(path);
+        s.editor_view.set_breadcrumb(in_project(&f.path));
         s.editor_view.offer_design(s.file_mgr.active, &f.path);
     } else {
         s.status.set_filename("");
@@ -3724,8 +3749,8 @@ fn reset_workspace_views() {
         s.side_file_mgr.remove(s.side_file_mgr.count() - 1);
     }
     s.side_editor_view.update_tab_labels("", 0);
-    s.side_editor_view
-        .set_breadcrumb("Open a file to the side for reference");
+    s.side_editor_view.set_breadcrumb("");
+    s.side_active = false;
     s.symbol_index.clear();
     s.solution = None;
     s.active_task_category = None;
@@ -3759,11 +3784,10 @@ pub fn refresh_editor_diagnostics() {
     // Drawn in this order. An error must not hide under a hint.
     let mut ordered: Vec<_> = s.diagnostics.diagnostics.iter().collect();
     ordered.sort_by_key(|d| core::cmp::Reverse(severity_to_editor(d.severity)));
-    for (idx, file) in s.file_mgr.files.iter().enumerate() {
-        let editor = match s.editor_view.editor_widget(idx) {
-            Some(editor) => editor,
-            None => continue,
-        };
+    let main = s.file_mgr.files.iter().enumerate().map(|(i, file)| (file, s.editor_view.editor_widget(i)));
+    let beside = s.side_file_mgr.files.iter().enumerate().map(|(i, file)| (file, s.side_editor_view.editor_widget(i)));
+    for (file, editor) in main.chain(beside) {
+        let Some(editor) = editor else { continue };
         editor.clear_diagnostics();
         for diag in &ordered {
             if !diag.has_location()

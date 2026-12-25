@@ -8,6 +8,7 @@ use libanyui_client::Widget;
 use super::assist;
 use super::branches;
 use super::commands;
+use super::side_editor;
 use super::conflicts::{self, Choice};
 use super::file_manager;
 use super::git::{self, ChangedFile, FileStatus, GitOp, GitProcess};
@@ -256,6 +257,7 @@ pub fn reload_changed_files() {
         s.file_mgr.files[index].version += 1;
         commands::schedule_live_check(index);
     }
+    side_editor::reload();
 }
 
 // ── Conflicts ──────────────────────────────────────────────────
