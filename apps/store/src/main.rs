@@ -365,6 +365,11 @@ impl AppState {
     }
 }
 
+/// Whether a network adapter has a link.
+fn connected() -> bool {
+    anyos_std::net::adapters().iter().any(|a| a.enabled && a.link)
+}
+
 fn open_bundle(path: &str) {
     if matches!(process::launch_app(path, ""), 0 | u32::MAX) {
         app().reload();
@@ -540,7 +545,7 @@ fn show_progress(state: &mut AppState) {
     // The installers try again for minutes when the connection breaks.
     let waiting = state.stall.check(percent, anyos_std::sys::uptime_ms())
         && !state.removing
-        && !anyos_std::net::adapters().iter().any(|a| a.enabled && a.link);
+        && !connected();
     let phase = if waiting {
         "Waiting for the internet connection"
     } else if lxe::setting_up() {

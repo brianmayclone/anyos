@@ -2,6 +2,7 @@
 //! The AXE index names the ones of Android apps. `vendor-icons.tsv` lists those
 //! that vendors publish. Nothing of them is part of the system.
 use crate::android::{self, Icon};
+use crate::progress::Retry;
 use crate::vendor::vendor;
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -32,6 +33,9 @@ pub struct Originals {
     /// Shortcuts of the installed Android apps, by package.
     installed: BTreeMap<String, String>,
     attempted: BTreeSet<String>,
+    /// Digests whose download broke off, for example without a network.
+    failed: Vec<String>,
+    retry: Retry,
     pending: Vec<Pending>,
     /// Pictures on the current page that still show the placeholder.
     waiting: Vec<(String, libanyui_client::ImageView, u32)>,
@@ -89,6 +93,7 @@ fn shortcuts() -> BTreeMap<String, String> {
 impl Originals {
     pub fn reload(&mut self) {
         self.attempted.clear();
+        self.failed.clear();
         self.attempted
             .extend(self.pending.iter().map(|p| p.expected.digest.clone()));
         self.index.clear();
@@ -164,6 +169,11 @@ impl Originals {
         if self.pending.len() >= 2 || !self.attempted.insert(expected.digest.clone()) {
             return None;
         }
+        if !crate::connected() {
+            self.retry.offline();
+            self.failed.push(expected.digest);
+            return None;
+        }
         self.sequence = self.sequence.wrapping_add(1);
         // A short name: the whole command must fit into 255 bytes.
         let folder = expected.dest.rsplit_once('/')?.0;
@@ -184,18 +194,28 @@ impl Originals {
     /// just being made.
     pub fn poll(&mut self) {
         let before = self.pending.len();
+        let failed = &mut self.failed;
         self.pending.retain(|job| {
             let code = process::try_waitpid(job.pid);
             if code == process::STILL_RUNNING {
                 return true;
             }
-            if code == 0 && verified(&job.temp, &job.expected).is_some() {
+            if code != 0 {
+                failed.push(job.expected.digest.clone());
+            } else if verified(&job.temp, &job.expected).is_some() {
                 let _ = fs::rename(&job.temp, &job.expected.dest);
             }
             let _ = fs::unlink(&job.temp);
             false
         });
-        if self.pending.len() != before {
+        let mut again = false;
+        if !self.failed.is_empty() && self.retry.due(crate::connected(), anyos_std::sys::uptime_ms()) {
+            for digest in self.failed.drain(..) {
+                self.attempted.remove(&digest);
+            }
+            again = true;
+        }
+        if again || self.pending.len() != before {
             for (id, view, size) in core::mem::take(&mut self.waiting) {
                 self.show(&id, view, size);
             }

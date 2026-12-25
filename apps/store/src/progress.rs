@@ -160,6 +160,38 @@ fn parse(line: &[u8]) -> Option<(Phase, u32, u32)> {
     fields.next().is_none().then_some((phase, done, total))
 }
 
+/// When to ask again for pictures that did not arrive. The pause grows, so a
+/// server that stays silent is not bothered, and starts over with the network.
+#[derive(Default)]
+pub struct Retry {
+    connected: bool,
+    pause: u32,
+    at: u32,
+}
+
+impl Retry {
+    const FIRST: u32 = 3_000;
+    const LONGEST: u32 = 300_000;
+
+    pub fn offline(&mut self) {
+        self.connected = false;
+    }
+
+    pub fn due(&mut self, connected: bool, now: u32) -> bool {
+        if connected && (!self.connected || self.pause == 0) {
+            self.pause = Self::FIRST;
+            self.at = now.wrapping_add(self.pause);
+        }
+        self.connected = connected;
+        if !connected || (now.wrapping_sub(self.at) as i32) < 0 {
+            return false;
+        }
+        self.pause = (self.pause * 2).min(Self::LONGEST);
+        self.at = now.wrapping_add(self.pause);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,4 +248,28 @@ fn a_standstill_ends_with_the_next_percent() {
     assert!(stall.check(Some(75), 95_000));
     assert!(!stall.check(Some(76), 95_100));
     assert!(!stall.check(None, 200_000));
+}
+
+#[test]
+fn pictures_are_asked_for_again_when_the_network_is_there() {
+    let mut retry = Retry::default();
+    retry.offline();
+    assert!(!retry.due(false, 1_000_000));
+    // The network needs a moment for its address.
+    assert!(!retry.due(true, 1_000_000));
+    assert!(!retry.due(true, 1_002_999));
+    assert!(retry.due(true, 1_003_000));
+    // The pause grows as long as the server is silent.
+    assert!(!retry.due(true, 1_008_999));
+    assert!(retry.due(true, 1_009_000));
+    let mut now = 1_009_000u32;
+    for _ in 0..12 {
+        now = now.wrapping_add(Retry::LONGEST);
+        assert!(retry.due(true, now));
+    }
+    assert!(!retry.due(true, now.wrapping_add(Retry::LONGEST - 1)));
+    // A new connection starts over.
+    assert!(!retry.due(false, now));
+    assert!(!retry.due(true, now));
+    assert!(retry.due(true, now.wrapping_add(Retry::FIRST)));
 }

@@ -292,6 +292,10 @@ It takes the first of these that exists:
 4. For Debian packages, the icon of Debian AppStream in 128 pixels, or in 64
    where Debian has no larger one.
 
+Without a network the Store shows a placeholder. It asks for the missing icons
+again when an adapter has a link, with a pause that grows from 3 seconds to
+5 minutes.
+
 Icons are loaded when they are needed and kept in the cache of the Store.
 A file with another size or SHA-256 is refused. No icon of a vendor is part of
 the repository or of the image. While an icon is on its way, or if there is
