@@ -604,9 +604,15 @@ const UISYS_SCALE_ADDR: *const u32 = 0x0400_0014 as *const u32;
 /// Cached scale factor — refreshed once per frame via `refresh_scale_cache()`.
 static mut CACHED_SCALE: u32 = 100;
 
+// Tests run side by side, each with its own scale.
+#[cfg(test)]
+std::thread_local! {
+    static TEST_SCALE: core::cell::Cell<u32> = const { core::cell::Cell::new(100) };
+}
+
 #[cfg(test)]
 pub unsafe fn test_scale(percent: u32) {
-    CACHED_SCALE = percent;
+    TEST_SCALE.set(percent);
 }
 
 /// Refresh the cached scale factor from the shared DLIB page.
@@ -621,6 +627,9 @@ pub fn refresh_scale_cache() {
 /// Current DPI scale factor as percentage (100 = 1x, 200 = 2x, etc.).
 #[inline(always)]
 pub fn scale_factor() -> u32 {
+    #[cfg(test)]
+    return TEST_SCALE.get();
+    #[cfg(not(test))]
     unsafe { CACHED_SCALE }
 }
 
