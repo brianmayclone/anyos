@@ -148,7 +148,7 @@ impl Machine {
                 || p.split('/').skip(1).any(|s| matches!(s, "" | "." | ".."))
                 || p.starts_with("/dev/")
             {
-                return Err("Choose regular files using absolute paths.");
+                return Err("A file was not found. Choose it with the button next to the field.");
             }
             if i >= 2
                 && ![".avmdisk", ".raw", ".img"].iter().any(|ext| {

@@ -1212,7 +1212,7 @@
   "Choose an installation ISO.": "Choisissez une ISO d'installation.",
   "Choose boot media": "Choisir le support de démarrage",
   "Choose memory and 1 to 16 processors.": "Choisissez la mémoire et de 1 à 16 processeurs.",
-  "Choose regular files using absolute paths.": "Choisissez des fichiers ordinaires avec des chemins absolus.",
+  "A file was not found. Choose it with the button next to the field.": "Un fichier est introuvable. Choisissez-le avec le bouton à côté du champ.",
   "Connecting…": "Connexion…",
   "Continue": "Continuer",
   "Could not allocate the guest display.": "Mémoire insuffisante pour l'affichage invité.",

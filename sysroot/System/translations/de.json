@@ -1189,7 +1189,7 @@
   "Choose an installation ISO.": "Wähle eine Installations-ISO aus.",
   "Choose boot media": "Startmedium auswählen",
   "Choose memory and 1 to 16 processors.": "Wähle den Arbeitsspeicher und 1 bis 16 Prozessoren aus.",
-  "Choose regular files using absolute paths.": "Wähle reguläre Dateien mit absoluten Pfaden.",
+  "A file was not found. Choose it with the button next to the field.": "Eine Datei wurde nicht gefunden. Wähle sie mit der Taste neben dem Feld aus.",
   "Connecting…": "Verbindung wird aufgebaut…",
   "Continue": "Weiter",
   "Could not allocate the guest display.": "Nicht genügend Speicher für die Gastanzeige.",

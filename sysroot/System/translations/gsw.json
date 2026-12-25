@@ -1207,7 +1207,7 @@
   "Choose an installation ISO.": "Wähl e Installations-ISO us.",
   "Choose boot media": "Startmedium uswähle",
   "Choose memory and 1 to 16 processors.": "Wähl dr Arbeitsspycher und 1 bis 16 Prozessore us.",
-  "Choose regular files using absolute paths.": "Wähl normali Dateie mit absoluute Pfäd.",
+  "A file was not found. Choose it with the button next to the field.": "E Datei isch nid gfunde worde. Wähl se mit em Chnopf näbem Fäld us.",
   "Connecting…": "Verbindig wird ufbaut…",
   "Continue": "Wiiter",
   "Could not allocate the guest display.": "Nöd gnueg Spycher für d Gaschtaazeig.",
