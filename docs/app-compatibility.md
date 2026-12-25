@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**489 app and platform combinations** · 213 Linux · 38 Windows · 215 Android · 23 macOS
+**490 app and platform combinations** · 213 Linux · 38 Windows · 215 Android · 24 macOS
 
 Reviewed 25 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -526,6 +526,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [bat 0.27.0](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Printed a file. |
 | [Cyberduck 9.7.0](../tests/compat/mxe_cyberduck.py) | macOS · MXE | ? | ✓ | ARM64 (translated), with its own Java. Connected to an FTP server, listed a folder, renamed a file, downloaded another and quit. The checksum of the file matched. Encrypted connections, uploads, cloud storage, Bonjour and dragging files out are untested or missing; passwords are forgotten when it quits. |
 | [darktable 5.8.0](../tests/compat/mxe_darktable.py) | macOS · MXE | ? | ✓ | ARM64 (translated). `darktable-cli` developed a JPEG, which was compared with the source; the window opened the photo in the darkroom, switched a module on and quit. When it is started with a photo, darktable itself rarely stops: its scripts touch the window before the main loop runs. Raw files, OpenCL and the functions with neural networks are untested. |
+| [DaVinci Resolve 21.2.2](https://github.com/brianmayclone/anyos/issues/2224) | macOS · MXE | ? | ✗ | Free edition, ARM64 (translated). Works only with graphics code that is still in development, so it does not start on current builds. There it created a project and opened its main window. Importing, editing, playing and exporting are not proven. |
 | [DB Browser for SQLite 3.13.1](../tests/compat/mxe_sqlitebrowser.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Opened a database, ran a statement, saved, quit, opened it again and printed the table on a test printer. Encrypted databases, plots, import and export, and the online part (its TLS library does not start) are untested or missing. |
 | [fd 10.5.2](../tests/compat/mxe_guest.py) | macOS · MXE | ? | ✓ | Intel, command line. Found a file by its name and started a command with it. |
 | [Firefox 162.0.2](../tests/compat/mxe_firefox.py) | macOS · MXE | ✓ | ✓ | Intel and ARM64 (translated); anyOS picks the Intel code of the package. Installed from the disk image in Finder. Took text in a page, downloaded 8 MB with a matching checksum, played a tone, quit and kept the data of the page for the next start. Passed with 2 GB of memory (Intel) and 6 GB (ARM64, which ran out of memory with 3 GB). The ARM64 code also opened Wikipedia and heise.de. The sandbox of Firefox is on. WebAssembly runs. Chinese, Japanese and Korean text shows boxes, because anyOS has no font for it; with such a font in `~/Library/Fonts` it should appear, which was only tested outside anyOS. Video, printing, extensions, updates and Firefox accounts are untested. |
