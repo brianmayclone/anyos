@@ -46,10 +46,10 @@ machine had four processors.
 | Solar Bay, with ray tracing | Vulkan | x86-64 | 182 | 0.69 | anyOS |
 | Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 424 | 1.64 and 1.35 | anyOS |
 | Sling Shot Extreme | Vulkan | x86-64 | 835 | 3.48 and 2.66 | anyOS |
-| Steel Nomad Light | Vulkan | ARM64, translated | 33 | 0.25 | anyOS |
+| Steel Nomad Light | Vulkan | ARM64, translated | 39 | 0.29 | anyOS |
 
 The Unlimited variants draw a fixed number of frames at a fixed size, without waiting for the
-screen. They took 15 to 48 minutes each. Sling Shot ran while the computer had less other work:
+screen. They took 15 to 48 minutes each, Steel Nomad Light an hour and 45 minutes. Sling Shot ran while the computer had less other work:
 
 | Unlimited test | Score | Frames per second |
 | --- | ---: | ---: |
@@ -58,6 +58,7 @@ screen. They took 15 to 48 minutes each. Sling Shot ran while the computer had l
 | Solar Bay | 176 | 0.67 |
 | Sling Shot Extreme, OpenGL ES 3.1 | 414 | 1.77 and 1.21 |
 | Sling Shot, OpenGL ES 3.0 | 773 | 4.09 and 1.98 |
+| Steel Nomad Light, ARM64 translated | 38 | 0.29 |
 
 The stress tests repeat a test 20 times. Stability is the lowest score divided by the best:
 
@@ -66,6 +67,7 @@ The stress tests repeat a test 20 times. Stability is the lowest score divided b
 | Wild Life | 358 | 263 | 73.5 % |
 | Wild Life Extreme | 121 | 71 | 58.7 % |
 | Solar Bay | 214 | 196 | 91.6 % |
+| Steel Nomad Light, ARM64 translated | 47 | 39 | 83.0 % |
 
 The computer had other work meanwhile. During the drop in Wild Life Extreme its load rose
 sharply, so these values do not show how steady AXE itself is.
@@ -84,7 +86,7 @@ processor. Tests with the data already installed also run without a network conn
 
 The x86-64 tests of the first table ran one after the other. The computer always had other
 work, so the same test varies: earlier Wild Life had 221 to 298 points, Sling Shot 393 and 628,
-Sling Shot Extreme 230 and 445 with OpenGL and 620 with Vulkan.
+Sling Shot Extreme 230 and 445 with OpenGL and 620 with Vulkan. Steel Nomad Light had 33.
 
 Sling Shot Extreme draws the same scenes about twice as fast with Vulkan as with OpenGL, which
 AXE translates to Vulkan.
