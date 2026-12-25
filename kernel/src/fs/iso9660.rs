@@ -25,6 +25,9 @@ const VD_TYPE_TERMINATOR: u8 = 255;
 /// Standard identifier for ISO 9660 Volume Descriptors.
 const ISO_STANDARD_ID: &[u8; 5] = b"CD001";
 
+/// Largest directory that is read, enough for over 100,000 entries
+const MAX_DIRECTORY: u32 = 8 << 20;
+
 /// Where the blocks come from
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -152,6 +155,10 @@ impl Iso9660Fs {
 
     /// Read all directory records from a directory extent.
     fn read_directory(&self, extent_lba: u32, extent_size: u32) -> Result<Vec<DirRecord>, FsError> {
+        // The size comes from the disc. A damaged one must not take the memory.
+        if extent_size > MAX_DIRECTORY {
+            return Err(FsError::IoError);
+        }
         let blocks_needed = (extent_size as usize + ISO_BLOCK_SIZE - 1) / ISO_BLOCK_SIZE;
         let mut data = vec![0u8; blocks_needed * ISO_BLOCK_SIZE];
 
@@ -276,6 +283,10 @@ impl Iso9660Fs {
             return Ok(0);
         }
 
+        if extent_lba.checked_add(file_size.div_ceil(ISO_BLOCK_SIZE as u32)).is_none() {
+            return Err(FsError::IoError);
+        }
+
         let remaining = (file_size - offset) as usize;
         let to_read = buf.len().min(remaining);
         if to_read == 0 {
@@ -372,7 +383,13 @@ impl Iso9660Fs {
             return Ok(Vec::new());
         }
 
-        let mut data = vec![0u8; size as usize];
+        // A file cannot be larger than its disc.
+        if size.div_ceil(ISO_BLOCK_SIZE as u32) > self.total_blocks {
+            return Err(FsError::IoError);
+        }
+        let mut data = Vec::new();
+        data.try_reserve_exact(size as usize).map_err(|_| FsError::NoSpace)?;
+        data.resize(size as usize, 0);
         let read = self.read_file(lba, 0, &mut data, size)?;
         data.truncate(read);
         Ok(data)
