@@ -193,7 +193,7 @@ fn welcome(s: &AppState, inner: u32, h: u32) {
     paragraph(v, t("Do you want to add a few sample contacts to explore the features?"), x, y + 224, cw, tc.text, true);
     pill(v, x + (cw as i32 / 2) - 215, y + 290, 210, t("Add sample contacts"), tc.accent, 0xffffffff, |_| crate::finish_welcome(true));
     pill(v, x + (cw as i32 / 2) + 5, y + 290, 210, t("Start empty"), tc.control_hover, link(), |_| crate::finish_welcome(false));
-    let t4 = text(t("Sample contacts are fictional and can be deleted at any time."), x, y + 336, cw, 12, tc.text_disabled, false);
+    let t4 = text(t("Sample contacts are fictional and can be deleted at any time."), x, y + 336, cw, 12, tc.text_secondary, false);
     t4.set_text_align(ui::TEXT_ALIGN_CENTER);
     v.add(&t4);
 }

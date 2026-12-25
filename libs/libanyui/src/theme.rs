@@ -122,7 +122,7 @@ static mut LIGHT: ThemeColors = ThemeColors {
     card_border: 0xFFD1D1D6,
     badge_red: 0xFFFF3B30,
     toggle_on: 0xFF34C759,
-    toggle_off: 0xFFE5E5EA,
+    toggle_off: 0xFFC7C7CC,
     toggle_thumb: 0xFFFFFFFF,
     scrollbar: 0xFFB4B4B9,
     scrollbar_track: 0xFFE5E5EA,

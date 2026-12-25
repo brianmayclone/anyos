@@ -380,7 +380,7 @@ fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u3
     let label = if status.is_empty() { platform.into() } else { format!("{platform} · {}", t(status)) };
     let label = fit(&label, available.saturating_sub(14), 10);
     let width = (ui::measure_text(&label, 0, 10).0 + 14).min(available);
-    let bg = art::rounded(width, 17, 7, tc.control_hover);
+    let bg = art::rounded(width, 17, 7, tc.control_bg);
     bg.set_position(x, y);
     view.add(&bg);
     let tag = text(&label, x, y, width, 10, tc.text_secondary, false);
