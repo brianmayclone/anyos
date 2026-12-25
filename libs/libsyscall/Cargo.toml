@@ -6,9 +6,5 @@ edition = "2021"
 [lib]
 name = "libsyscall"
 
-[features]
-# Answer the calls of a shared library on Linux instead of anyOS.
-host = []
-
 [dependencies]
 libgpu_abi = {path="../libgpu_abi"}

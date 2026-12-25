@@ -13,13 +13,7 @@
 
 #![no_std]
 
-#[cfg(not(feature = "host"))]
 use core::arch::asm;
-
-#[cfg(feature = "host")]
-mod host;
-#[cfg(feature = "host")]
-pub use host::*;
 
 // =========================================================================
 // Syscall numbers (must match kernel/src/syscall/mod.rs)
@@ -127,7 +121,7 @@ pub const SYS_MONITOR_MODES: u32 = 330;
 // Raw syscall wrappers — x86_64
 // =========================================================================
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall0(num: u32) -> u64 {
     let ret: u64;
@@ -141,7 +135,7 @@ pub fn syscall0(num: u32) -> u64 {
     ret
 }
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall1(num: u32, a1: u64) -> u64 {
     let ret: u64;
@@ -160,7 +154,7 @@ pub fn syscall1(num: u32, a1: u64) -> u64 {
     ret
 }
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall2(num: u32, a1: u64, a2: u64) -> u64 {
     let ret: u64;
@@ -180,7 +174,7 @@ pub fn syscall2(num: u32, a1: u64, a2: u64) -> u64 {
     ret
 }
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall3(num: u32, a1: u64, a2: u64, a3: u64) -> u64 {
     let ret: u64;
@@ -201,7 +195,7 @@ pub fn syscall3(num: u32, a1: u64, a2: u64, a3: u64) -> u64 {
     ret
 }
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall4(num: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     let ret: u64;
@@ -223,7 +217,7 @@ pub fn syscall4(num: u32, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     ret
 }
 
-#[cfg(all(target_arch = "x86_64", not(feature = "host")))]
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub fn syscall5(num: u32, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     let ret: u64;
