@@ -2707,7 +2707,7 @@
   "Start with a small website, its server in JavaScript and a test for it.": "Fangt mit ere chliine Websiite, irem Server in JavaScript und emene Test aa.",
   "Open in Browser": "Im Browser ufmache",
   "They are downloaded from the npm registry and stay in the folder of the project. Some run a program of their own to set themselves up.": "Sie wärded vo npm glade und bliibed im Ordner vom Projekt. Mängi startet zum Iirichte es eigets Programm.",
-  "A machine only sees its own disk. Your files stay yours.": "E Maschine gseht nume iri eigeti Feschtplatte. Dyni Dateie blybe unberüehrt.",
+  "A machine only sees its own disk. Your files stay yours.": "E Maschine gseht nume iri Feschtplatte, nid dyni Dateie.",
   "A virtual machine is a computer inside your computer.": "E virtuelli Maschine isch e Computer i dym Computer.",
   "AVM can load the installation file from the manufacturer.": "AVM ladt d Installationsdatei diräkt bim Härsteller.",
   "Allow AVM to use virtualization in Settings.": "Erloub AVM i de Yschtellige d Virtualisierig.",

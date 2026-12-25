@@ -31,8 +31,8 @@ def wait_frame(guest, name, matches, timeout):
                 return
         log = guest.log.read_bytes()
         check(not any(text in log for text in
-                      (b"AVM ERROR", b"VM stopped", b"KERNEL PANIC", b"Guest exited")),
-              f"AVM stopped before {name}")
+                      (b"AVM ERROR", b"AVM CAUSE", b"KERNEL PANIC", b"Guest exited")),
+              f"AAVM CAUSE before {name}")
         time.sleep(1)
     raise TimeoutError(f"{name} missing in {guest.log.parent}")
 
@@ -97,7 +97,7 @@ def ubuntu(guest, graphical):
         guest.key(keys.get(c, c))
     guest.screenshot("console")
     guest.key("ctrl-x")
-    result = guest.wait(rb"systemd\[1\]: systemd |Kernel panic|Oops:|BUG:|AVM ERROR|VM stopped|"
+    result = guest.wait(rb"systemd\[1\]: systemd |Kernel panic|Oops:|BUG:|AVM ERROR|AVM CAUSE|"
                         rb"Unable to find a medium|lost interrupt|No irq handler for", 300)
     for error in (b"Kernel panic", b"Oops:", b"BUG:"):
         check(error not in result, f"{error!r} in {guest.log}")

@@ -1,19 +1,19 @@
 # Networking in AVM
 
-A firmware-booted guest gets a USB Ethernet adapter managed by its built-in Remote NDIS driver. No guest tools are required for the tested Debian and Windows Server installations. Allow network access for AVM when prompted by anyOS. A working connection on the anyOS host is required for external requests.
+A firmware-booted guest gets an Intel PRO/1000 MT network card (82540EM, PCI `8086:100e`). Linux, the BSD systems and Haiku ship its driver, so no guest tools are required. Debian 13.8 has been tested with it. Windows has not been tested since this card replaced a USB adapter on 25 December 2026. Allow network access for AVM when prompted by anyOS. A working connection on the anyOS host is required for external requests.
 
 ## Choose networks for a machine
 
-Open the machine settings and continue to **Resources**. Each firmware-booted guest can use two independent adapters. Choose a different network for each connected adapter. Existing profiles default to NAT on the first adapter and Off on the second.
+Open **Settings** of the machine and scroll to **Network**. Each firmware-booted guest can use two independent cards. Choose a different network for each connected adapter. Existing profiles default to NAT on the first adapter and Off on the second.
 
 | Mode | Guest connection |
 | --- | --- |
-| Off | No USB network adapter on that port |
+| Off | No network card in that slot |
 | NAT | Private IPv4 Internet connection through the anyOS host |
 | LAN 1 | Isolated virtual Ethernet segment with DHCP in `10.32.1.0/24` |
 | LAN 2 | Separate virtual Ethernet segment with DHCP in `10.32.2.0/24` |
 
-For guest-to-guest communication, choose the same LAN on two guests under the same anyOS user account and network namespace. The two guests must have separate writable disk images. Start the second machine from another AVM window. Run `ip -br addr` or `ipconfig` to see its assigned address, then ping that address from the first guest if the guest firewall permits it. Addresses are allocated when an adapter attaches and can change on subsequent boots. The private LAN supplies neither a default route nor DNS. Adding a private LAN therefore keeps the NAT route available on a second card. No traffic from the virtual switch goes directly to a physical interface.
+For guest-to-guest communication, choose the same LAN on two guests under the same anyOS user account and network namespace. The two guests must have separate writable disk images. Start the second machine from another AVM window. A system that was installed with the earlier USB adapter may still wait for its old interface name. On Debian, change it in `/etc/network/interfaces`. Run `ip -br addr` or `ipconfig` to see its assigned address, then ping that address from the first guest if the guest firewall permits it. Addresses are allocated when an adapter attaches and can change on subsequent boots. The private LAN supplies neither a default route nor DNS. Adding a private LAN therefore keeps the NAT route available on a second card. No traffic from the virtual switch goes directly to a physical interface.
 
 For CLI profiles, `nics=1,2` selects NAT and LAN 1. Values 0, 1, 2 and 3 mean Off, NAT, LAN 1 and LAN 2 respectively.
 
@@ -45,11 +45,15 @@ On both systems, look for the lease and default route, one or more resolved addr
 
 ## Current limits
 
-The first network adapter uses the second UHCI controller because Windows only enumerated two root ports on the first controller. The first controller carries the keyboard and absolute pointer. The third UHCI controller carries the optional second adapter on its first port and a [game controller](gamepad.md) on its second. Direct kernel boot currently disables PCI discovery and has no network adapter.
+The cards occupy PCI slots 5 and 7. Direct kernel boot currently disables PCI discovery and has no network adapter.
 
-The gateway provides outbound IPv4 connectivity. It has no incoming port forwarding, bridging, access to the host subnet, IPv6 routing, or external ICMP relay. DNS uses UDP. Fragmented IP packets are unsupported. Each guest has up to 32 UDP mappings and 24 TCP streams. Idle mappings expire after 30 seconds for UDP and 120 seconds for TCP. Each TCP stream keeps up to twelve response segments in flight, bounded by the advertised guest receive window. Connection setup on the network worker can delay other outbound requests without blocking the virtual CPU.
+The gateway provides outbound IPv4 connectivity. It has no incoming port forwarding, bridging, access to the host subnet, IPv6 routing, or external ICMP relay. DNS uses UDP. Fragmented IP packets are unsupported. Each guest has up to 32 UDP mappings and 24 TCP streams. Idle mappings expire after 30 seconds for UDP and 120 seconds for TCP. Each TCP stream keeps up to 44 response segments in flight, bounded by the advertised guest receive window. Connection setup on the network worker can delay other outbound requests without blocking the virtual CPU.
 
 ## Validation
+
+Debian 13.8 with the PRO/1000 card obtained `10.31.0.2` and answered pings to the gateway in 0.5 to 0.9 ms without loss. Three HTTPS downloads of 12.7 MB each ran at 4.0, 4.3 and 4.5 MB/s, on a computer whose own connection reached 2.8 MB/s shortly before. The driver did not reset the card. AVM itself ran inside a virtual machine for this test. Uploads with segmentation have only been checked by the unit tests of the card.
+
+### Earlier results with the USB adapter
 
 Debian 13.8 Xfce and Windows Server 2022 Standard Evaluation with Desktop Experience booted from installed virtual disks. Both received a DHCP lease, resolved example.com, and completed HTTPS with normal certificate verification. Windows returned HTTP/1.1 200 and downloaded the page. Debian returned HTTP/2 200 and completed a separate 137 KiB Debian archive metadata transfer. Both guests repeated the HTTPS test successfully with the adapter and speakers on the second USB controller.
 
@@ -59,7 +63,7 @@ had a default gateway. HTTPS still returned HTTP/1.1 200.
 
 Two concurrent Debian 13.8 Xfce installations on one anyOS system used separate virtual disks. The first obtained `10.31.0.2` on NAT and `10.32.1.2` on LAN 1. It received all three ICMP replies from the second guest at `10.32.1.3` and an HTTP/2 200 response over the NAT connection. The second guest had no default route and received all three replies in the reverse direction.
 
-Run the packet and USB transfer tests with
+Run the packet and card tests with
 
 ```sh
 cargo test --locked -p avm --lib --target x86_64-unknown-linux-gnu
@@ -67,9 +71,9 @@ rustc --edition 2021 --test kernel/src/net/avm.rs -o /tmp/avm-switch && /tmp/avm
 rustc --edition 2021 --test tests/avm_manager.rs -o /tmp/avm-manager && /tmp/avm-manager
 ```
 
-The tests include configuration, negotiation and bidirectional Ethernet transfer against the anyOS USB host driver. The guest tests above exercise the native network worker.
+The tests include descriptor rings, broken addresses and lengths, segmentation and the switch. The guest tests above exercise the native network worker.
 
-### Transfer check
+### Transfer check with the USB adapter
 
 Run the following command three times inside the Debian guest and compare the average download speed reported by curl for each transfer.
 

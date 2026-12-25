@@ -6787,7 +6787,7 @@
   "Start with a small website, its server in JavaScript and a test for it.": "Beginnt mit einer kleinen Webseite, ihrem Server in JavaScript und einem Test dafür.",
   "Open in Browser": "Im Browser öffnen",
   "They are downloaded from the npm registry and stay in the folder of the project. Some run a program of their own to set themselves up.": "Sie werden von npm geladen und bleiben im Ordner des Projekts. Manche starten zum Einrichten ein eigenes Programm.",
-  "A machine only sees its own disk. Your files stay yours.": "Eine Maschine sieht nur ihre eigene Festplatte. Deine Dateien bleiben unberührt.",
+  "A machine only sees its own disk. Your files stay yours.": "Eine Maschine sieht nur ihre Festplatte, nicht deine Dateien.",
   "A virtual machine is a computer inside your computer.": "Eine virtuelle Maschine ist ein Computer in deinem Computer.",
   "AVM can load the installation file from the manufacturer.": "AVM lädt die Installationsdatei direkt beim Hersteller.",
   "Allow AVM to use virtualization in Settings.": "Erlaube AVM in den Einstellungen die Virtualisierung.",

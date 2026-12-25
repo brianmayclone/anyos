@@ -155,7 +155,8 @@ impl Assistant {
             // One target for mouse and keyboard over the whole line.
             let hit = ui::PlainButton::new("");
             hit.set_position(0, 0);
-            hit.set_size(2000, 59);
+            hit.set_size(400, 59);
+            hit.set_anchor(ui::ANCHOR_LEFT | ui::ANCHOR_TOP | ui::ANCHOR_RIGHT);
             hit.set_tooltip(t(system.name));
             hit.on_click(move |_| app().choose_system(&SYSTEMS[i]));
             row.add(&hit);

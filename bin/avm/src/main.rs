@@ -252,7 +252,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
     };
     loop {
         let mut inst = avm::vm::start_machine(machine).map_err(|e| {
-            println!("{}", e.message());
+            println!("AVM CAUSE {}", e.message());
             "cannot initialize VM"
         })?;
         if let Some(debugger) = &mut debugger {
@@ -301,10 +301,10 @@ fn drive(
             display.update(inst);
         }
         if let Some(event) = avm::vm::poll_runtime(inst, debugger.as_deref_mut()).map_err(|e| {
-            println!("{}", e.message());
+            println!("AVM CAUSE {}", e.message());
             "machine error"
         })? {
-            println!("VM stopped {}", event.summary);
+            println!("AVM CAUSE stopped {}", event.summary);
             return Err("unsupported device or CPU state");
         }
         let output = inst.console_bytes();

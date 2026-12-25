@@ -10,7 +10,7 @@ from compat.desktop import options, desktop
 
 
 def expect(guest, marker):
-    result = guest.wait(marker + rb"|AVM ERROR|AVM DISK FAILURE|VM stopped", 120)
+    result = guest.wait(marker + rb"|AVM ERROR|AVM DISK FAILURE|AVM CAUSE", 120)
     if not result.endswith(marker):
         raise AssertionError(result[-800:])
     print(marker.decode(), flush=True)

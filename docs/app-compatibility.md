@@ -18,7 +18,7 @@ A portable program can earn **? / ✓**. A working installer can earn **✓ / �
 
 A [regression run](lxe/everyday-apps.md#regression-run) on 22 December 2026 opened 67 Linux applications again.
 
-The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately.
+The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test records include launch results and remaining UI issues. [Applications inside AVM](avm/everyday-apps.md) run under a guest OS and are counted separately, like the [guest systems](avm/guests.md) themselves.
 
 ## Linux apps
 

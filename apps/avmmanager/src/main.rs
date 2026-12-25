@@ -474,6 +474,11 @@ impl App {
         if test_passed {
             anyos_std::println!("avmmanager: AVM TEST PASS");
         }
+        if code == 1 {
+            for reason in s.log.lines().filter(|l| l.starts_with("AVM CAUSE ")) {
+                anyos_std::println!("avmmanager: {}", reason);
+            }
+        }
         anyos_std::println!("avmmanager: {:?} exited {}", s.task, code);
         if s.close_after {
             drop(s);

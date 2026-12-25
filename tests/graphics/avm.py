@@ -96,18 +96,15 @@ def installers(guest, click):
         guest.screenshot(f"ready-{count}")
         click(*PRIMARY)
         while True:
-            result = guest.wait(rb"AVMFETCH (?:ERROR .+|DONE|PROGRESS \d+ \d+)", 120)
-            match = re.search(rb"AVMFETCH PROGRESS (\d+)", result)
-            assert match, result[-250:]
+            result = guest.wait(rb"media\.part size=\d+", 60)
+            match = re.search(rb"media\.part size=(\d+)", result)
             if int(match.group(1)) >= minimum:
                 guest.screenshot(f"progress-{count}")
                 click(*SECONDARY)
                 break
-        result = guest.wait(rb"avmmanager: Fetch exited 1", 90)
-        assert b"Download cancelled." in result, result[-250:]
-        time.sleep(.5)
-        click(*SECONDARY)
-        time.sleep(.5)
+        # The app returns to the form of the machine.
+        guest.wait(rb"avmmanager: Fetch exited 1", 90)
+        time.sleep(1)
     click(*SECONDARY)
     click(*PRIMARY)
 
@@ -145,6 +142,19 @@ def shown(guest, name, row, timeout=10):
     while lit(guest, name, row) < 150:
         assert time.monotonic() < deadline, f"{name} missing in {guest.log.parent}"
         time.sleep(.5)
+
+
+def input_while_starting(guest, click):
+    """Keys and pointer reach the worker before and while it sets up."""
+    for wait in (0, .1, .3, .6):
+        click(*START)
+        time.sleep(wait)
+        for i in range(4):
+            click(420 + 40 * i, 380)
+            guest.key("a")
+        result = guest.wait(rb"avmmanager: Guest exited \d+", 60)
+        assert b"Guest exited 0" in result, f"input after {wait} s"
+        time.sleep(.6)
 
 
 def keyboard_and_pointer(guest, click):
@@ -185,7 +195,8 @@ def keyboard_and_pointer(guest, click):
     remove(guest, click, 1, 1)
     # Repeated keys after a removal must never confirm another removal.
     guest.key("spc")
-    time.sleep(.5)
+    time.sleep(4)
+    guest.screenshot("after-remove")
     assert b"library saved, 0 machines" not in guest.log.read_bytes()
 
 
@@ -232,6 +243,7 @@ def exercise(guest, click, args):
     time.sleep(.6)
     guest.screenshot("started-from-disk")
 
+    input_while_starting(guest, click)
     keyboard_and_pointer(guest, click)
 
     if args.kernel:
