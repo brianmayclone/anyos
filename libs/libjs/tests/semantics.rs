@@ -516,3 +516,30 @@ fn the_bytes_of_a_buffer_can_move_to_another() {
     "#);
     assert_eq!(engine.console_output().join("|"), "false true 0 0 6 1,2,3,4,0,0|2 false 0|TypeError");
 }
+
+#[test]
+fn returning_out_of_switch_and_finally() {
+    let source = r#"
+        var log = [];
+        function pick(v) { switch (v) { case 1: return "one"; case "a": switch (v + "b") { case "ab": return [v]; } default: return; } }
+        function* list() { try { yield 1; yield 2; } finally { log.push("closed"); } }
+        function first(o) { switch (o.kind) { case 0: for (var x of list()) { switch (x) { case 1: return x; } } } return "none"; }
+        function K(v) { switch (v) { case 1: return; case 2: return { own: true }; } this.after = true; }
+        function clean(how) {
+            try { if (how == "throw") throw undefined; if (how == "return") return "r"; log.push("body"); }
+            finally { log.push("f"); }
+            return "end";
+        }
+        function over() { try { throw 1; } finally { return "over"; } }
+        function nested() { try { try { throw 5; } finally { log.push("in"); } } catch (e) { return e; } finally { log.push("out"); } }
+        var out;
+        for (var i = 0; i < 400; i++) {
+            log = []; out = [pick(1), pick("a")[0], pick(3), first({ kind: 0 }), first({}), "after" in new K(1), new K(2).own, new K(3).after,
+                clean(), clean("return"), over(), nested()];
+            try { clean("throw"); out.push("no"); } catch (e) { out.push("caught " + e); }
+        }
+        out.join() + "|" + log.join()
+    "#;
+    let expected = "one,a,,1,none,false,true,true,end,r,over,5,caught undefined|closed,body,f,f,in,out,f";
+    assert_eq!(libjs::JsEngine::new().eval(source).to_js_string(), expected);
+}

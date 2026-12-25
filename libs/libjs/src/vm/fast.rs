@@ -147,12 +147,26 @@ impl Vm {
             return false;
         }
         let frame = self.frames.last_mut().unwrap();
-        if self.stack.len() != frame.stack_base + 1
-            || matches!(self.stack[frame.stack_base], JsValue::Empty)
+        let base = frame.stack_base;
+        let Some(below) = self.stack.len().checked_sub(base + 1) else { return false };
+        if matches!(self.stack[base + below], JsValue::Empty)
             || frame.bind_super_receiver
             || frame.chunk.is_async
         {
             return false;
+        }
+        if below > 0 {
+            // The value of a `switch` remains when a case returns. Objects
+            // may be iterators, which have to be closed.
+            if frame.is_constructor
+                || self.stack[base..base + below].iter().any(|value| {
+                    matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
+                })
+            {
+                return false;
+            }
+            self.stack.swap(base, base + below);
+            self.stack.truncate(base + 1);
         }
         if frame.is_constructor {
             if let JsValue::Object(made) = &frame.this_val {

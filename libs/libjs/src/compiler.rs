@@ -2722,7 +2722,11 @@ impl Compiler {
         // Reserve the cleanup completion slot outside both nested scopes.
         // Its normal and exceptional stores must never overwrite a local
         // retained by an escaped closure from the try or catch block.
-        let error = finally.as_ref().map(|_| self.scope_mut().add_local(String::new()));
+        // Next to it is noted whether there is one.
+        let error = finally.as_ref().map(|_| {
+            let scope = self.scope_mut();
+            (scope.add_local(String::new()), scope.add_local(String::new()))
+        });
         // Nest the catch region inside the finally region. Throws in the
         // catch still run finally, and finally can override the completion.
         let cleanup = finally.as_ref().map(|fin| self.begin_try_handler(fin.clone()));
@@ -2734,22 +2738,23 @@ impl Compiler {
             self.patch_jump(skip);
         }
 
-        if let (Some(handler), Some(fin), Some(error)) = (cleanup, finally, error) {
-            self.emit(Op::LoadEmpty);
-            self.emit(Op::StoreLocal(error));
+        if let (Some(handler), Some(fin), Some((error, failed))) = (cleanup, finally, error) {
+            self.emit(Op::LoadFalse);
+            self.emit(Op::StoreLocal(failed));
             self.emit(Op::Pop);
             let skip = self.end_try_handler(handler);
             self.emit(Op::StoreLocal(error));
+            self.emit(Op::Pop);
+            self.emit(Op::LoadTrue);
+            self.emit(Op::StoreLocal(failed));
             self.emit(Op::Pop);
             self.patch_jump(skip);
 
             // Share the normal and exceptional cleanup code, even when
             // finally contains nested try statements.
             self.compile_statement_block(fin);
-            self.emit(Op::LoadLocal(error));
-            self.emit(Op::LoadEmpty);
-            self.emit(Op::StrictEq);
-            let ok = self.emit(Op::JumpIfTrue(0));
+            self.emit(Op::LoadLocal(failed));
+            let ok = self.emit(Op::JumpIfFalse(0));
             self.emit(Op::LoadLocal(error));
             self.emit(Op::Throw);
             self.patch_jump(ok);
