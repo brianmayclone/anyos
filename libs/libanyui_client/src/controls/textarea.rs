@@ -3,6 +3,17 @@ use crate::{events, lib, Control, Widget, KIND_TEXT_AREA};
 
 leaf_control!(TextArea, KIND_TEXT_AREA);
 
+/// Values for `set_state` of a text area. `TEXT_SINGLE` makes it a field with
+/// one line, the others only count together with it. A length limit then
+/// counts characters.
+pub const TEXT_CENTER: u32 = 1;
+pub const TEXT_RIGHT: u32 = 2;
+pub const TEXT_SINGLE: u32 = 4;
+pub const TEXT_PASSWORD: u32 = 8;
+pub const TEXT_UPPER: u32 = 16;
+pub const TEXT_LOWER: u32 = 32;
+pub const TEXT_DIGITS: u32 = 64;
+
 impl TextArea {
     /// Create a handle from a raw control ID (for use in callbacks).
     pub fn from_id(id: u32) -> Self {

@@ -622,6 +622,13 @@ TextArea::new() -> Self
 fn on_text_changed(&self, f: impl FnMut(&TextChangedEvent) + 'static)
 ```
 
+`set_state(TEXT_SINGLE | …)` turns it into a field with one line, as Windows
+programs need it: the text is centred vertically and scrolls sideways, Enter
+adds no line. `TEXT_CENTER` and `TEXT_RIGHT` align it, `TEXT_PASSWORD` shows
+dots and does not copy, `TEXT_UPPER` and `TEXT_LOWER` change typed letters, and
+`TEXT_DIGITS` accepts digits only. A length limit then counts characters.
+Native programs use `TextField` instead.
+
 ### Toggle
 
 On/off switch. State: 0=off, non-zero=on.

@@ -827,6 +827,8 @@ impl Controls {
                     if aligned_edit {
                         area.set_state(button_type & 3);
                         area.set_color(0);
+                    } else if kind == EDIT && (a >> 16) & 4 == 0 {
+                        area.set_state(single_line(a >> 16));
                     } else if (a >> 16) & 0x87 == 4 {
                         // Left-aligned ES_MULTILINE without ES_AUTOHSCROLL.
                         // Visual wrapping must not add bytes to EM_GETSEL.
@@ -1658,7 +1660,13 @@ impl Controls {
                             text.encode_utf16().take(pos).filter(|u| *u == 10).count() as u32
                         });
                     }
-                    0xc1 => edit.set_max_length(if b == 0 {
+                    0xcc => { // EM_SETPASSWORDCHAR
+                        let state = edit.get_state();
+                        if state & ui::TEXT_SINGLE != 0 {
+                            edit.set_state(if b != 0 { state | ui::TEXT_PASSWORD } else { state & !ui::TEXT_PASSWORD });
+                        }
+                    }
+                    0xc5 => edit.set_max_length(if b == 0 {
                         TEXT_CAP as u32 - 1
                     } else {
                         b.min(TEXT_CAP as u32 - 1)
@@ -1671,6 +1679,20 @@ impl Controls {
         }
         Some(1)
     }
+}
+
+/// State of the text area for an edit control without ES_MULTILINE.
+fn single_line(style: u32) -> u32 {
+    let wanted = [
+        (3, 1, ui::TEXT_CENTER),
+        (3, 2, ui::TEXT_RIGHT),
+        (0x08, 0x08, ui::TEXT_UPPER),
+        (0x10, 0x10, ui::TEXT_LOWER),
+        (0x20, 0x20, ui::TEXT_PASSWORD),
+        (0x2000, 0x2000, ui::TEXT_DIGITS),
+    ];
+    wanted.iter().filter(|(mask, value, _)| style & mask == *value)
+        .fold(ui::TEXT_SINGLE, |state, (_, _, bit)| state | bit)
 }
 
 // WinRT callers can pass an XML stream over the original UTF-16 string.

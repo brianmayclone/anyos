@@ -1,5 +1,7 @@
 #[path = "textarea_rows.rs"]
 mod layout;
+#[path = "textarea_single.rs"]
+pub(crate) mod single;
 
 use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
@@ -12,6 +14,8 @@ pub struct TextArea {
     pub(crate) read_only: bool,
     pub(crate) focused: bool,
     pub(crate) scroll_y: i32,
+    /// Physical pixels that a single line is moved to the left.
+    shift_x: i32,
     /// Maximum text length in bytes (0 = unlimited).
     pub(crate) max_length: usize,
     /// Selected text stays so without the focus.
@@ -28,6 +32,7 @@ impl TextArea {
             read_only: false,
             focused: false,
             scroll_y: 0,
+            shift_x: 0,
             max_length: 0,
             keeps_selection: false,
         }
@@ -72,6 +77,10 @@ impl TextArea {
         if end == 0 {
             return 0;
         }
+        if single::masked(self.text_base.base.state) {
+            let shown = single::mask(&text[..end]);
+            return crate::draw::measure_text_ex(&shown, self.text_base.text_style.font_id, font_size).0;
+        }
         crate::draw::measure_text_ex(&text[..end], self.text_base.text_style.font_id, font_size).0
     }
 
@@ -80,9 +89,27 @@ impl TextArea {
     fn insert(&mut self, bytes: &[u8]) -> bool {
         let (start, end) = self.selection_range();
         let chosen = end.min(self.text_base.text.len()).saturating_sub(start);
+        if self.single_line() {
+            // A limit of a single line counts characters.
+            let Some(text) = single::accept(self.text_base.base.state, bytes) else {
+                return false;
+            };
+            let text = if self.max_length > 0 {
+                let all = &self.text_base.text;
+                let kept = single::chars(all) - single::chars(&all[start..start + chosen]);
+                single::shorten(&text, self.max_length.saturating_sub(kept))
+            } else {
+                &text
+            };
+            return !text.is_empty() && self.put(text);
+        }
         if self.max_length > 0 && self.text_base.text.len() - chosen + bytes.len() > self.max_length {
             return false;
         }
+        self.put(bytes)
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> bool {
         self.delete_selection();
         let pos = self.cursor_pos.min(self.text_base.text.len());
         self.text_base.text.splice(pos..pos, bytes.iter().copied());
@@ -93,7 +120,34 @@ impl TextArea {
         true
     }
 
+    fn single_line(&self) -> bool {
+        single::is(self.text_base.base.state)
+    }
+
+    /// Physical distance of the first line from the upper edge.
+    fn pad_y(&self) -> i32 {
+        if self.aligned() {
+            0
+        } else if self.single_line() {
+            let font_size = crate::draw::scale_font(self.font_size()) as i32;
+            (crate::theme::scale(self.text_base.base.h) as i32 - font_size) / 2
+        } else {
+            crate::theme::scale_i32(6)
+        }
+    }
+
     fn line_x(&self, text: &[u8], font_size: u16) -> i32 {
+        if self.single_line() {
+            let pad = crate::theme::scale_i32(8);
+            let state = self.text_base.base.state;
+            let free = crate::theme::scale(self.text_base.base.w) as i32
+                - 2 * pad - self.width(text, text.len(), font_size) as i32;
+            return match state & 3 {
+                single::CENTER if free > 0 => pad + free / 2,
+                single::RIGHT if free > 0 => pad + free,
+                _ => pad - self.shift_x,
+            };
+        }
         if !self.aligned() {
             return crate::theme::scale_i32(8);
         }
@@ -153,6 +207,9 @@ impl TextArea {
 
     /// Maximum scroll offset.
     fn max_scroll(&self) -> i32 {
+        if self.single_line() {
+            return 0;
+        }
         let ch = self.content_height();
         let vh = self.text_base.base.h as i32 + if self.aligned() { 4 } else { -12 };
         (ch - vh).max(0)
@@ -261,11 +318,7 @@ impl TextArea {
     fn pixel_to_pos(&self, lx: i32, ly: i32) -> usize {
         let font_size = crate::draw::scale_font(self.font_size());
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_y = if self.aligned() {
-            0
-        } else {
-            crate::theme::scale_i32(6)
-        };
+        let pad_y = self.pad_y();
         let rel_y = (ly - pad_y + crate::theme::scale_i32(self.scroll())).max(0);
         let line = (rel_y / lh).max(0) as usize;
         let line = line.min(self.line_count().saturating_sub(1));
@@ -277,12 +330,16 @@ impl TextArea {
 
     fn ensure_cursor_visible(&mut self) {
         let font_size = crate::draw::scale_font(self.font_size());
+        if self.single_line() {
+            let text = &self.text_base.text;
+            let view = crate::theme::scale(self.text_base.base.w) as i32 - 2 * crate::theme::scale_i32(8);
+            let cursor = self.width(text, self.cursor_pos, font_size) as i32;
+            let all = self.width(text, text.len(), font_size) as i32;
+            self.shift_x = single::shift(self.shift_x, cursor, all, view);
+            return;
+        }
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_y = if self.aligned() {
-            0
-        } else {
-            crate::theme::scale_i32(6)
-        };
+        let pad_y = self.pad_y();
         let (line, _) = self.pos_to_line_col(self.cursor_pos);
         let cursor_y = line as i32 * lh;
         let view_h = self.text_base.base.h as i32 - pad_y * 2;
@@ -407,11 +464,7 @@ impl Control for TextArea {
         let font_id = self.text_base.text_style.font_id;
         let font_size = crate::draw::scale_font(self.font_size());
         let lh = font_size as i32 + crate::theme::scale_i32(4);
-        let pad_y = if self.aligned() {
-            0
-        } else {
-            crate::theme::scale_i32(6)
-        };
+        let pad_y = self.pad_y();
         let scaled_scroll_y = crate::theme::scale_i32(self.scroll());
         let text = &self.text_base.text;
 
@@ -465,6 +518,13 @@ impl Control for TextArea {
                         }
                     }
                     if !line_data.is_empty() {
+                        let shown;
+                        let line_data = if single::masked(b.state) {
+                            shown = single::mask(line_data);
+                            &shown[..]
+                        } else {
+                            line_data
+                        };
                         crate::draw::draw_text_ex(
                             &clipped,
                             x + pad_x,
@@ -506,7 +566,7 @@ impl Control for TextArea {
         // Scrollbar
         let content_h = crate::theme::scale_i32(self.content_height());
         let view_h = h as i32 - crate::theme::scale_i32(4);
-        if b.hovered && content_h > view_h && view_h > 4 && (!self.aligned() || self.max_scroll() > 0) {
+        if b.hovered && content_h > view_h && view_h > 4 && (!(self.aligned() || self.single_line()) || self.max_scroll() > 0) {
             let bar_w = crate::theme::scale(6);
             let bar_x = x + w as i32 - bar_w as i32 - crate::theme::scale_i32(2);
             let track_y = y + crate::theme::scale_i32(2);
@@ -610,7 +670,7 @@ impl Control for TextArea {
         }
 
         if ctrl && (char_code == b'c' as u32 || char_code == b'C' as u32) {
-            if self.has_selection() {
+            if self.has_selection() && !single::masked(self.text_base.base.state) {
                 let bytes = self.selected_bytes().to_vec();
                 crate::compositor::clipboard_set(&bytes);
             }
@@ -618,7 +678,7 @@ impl Control for TextArea {
         }
 
         if ctrl && (char_code == b'x' as u32 || char_code == b'X' as u32) {
-            if self.read_only {
+            if self.read_only || single::masked(self.text_base.base.state) {
                 return EventResponse::CONSUMED;
             }
             if self.has_selection() {
@@ -642,7 +702,7 @@ impl Control for TextArea {
                     .collect();
                 let (start, end) = self.selection_range();
                 let mut length = filtered.len();
-                if self.max_length > 0 {
+                if self.max_length > 0 && !self.single_line() {
                     let rest = self.text_base.text.len().saturating_sub(end - start);
                     length = length.min(self.max_length.saturating_sub(rest));
                     // Not half of a character.

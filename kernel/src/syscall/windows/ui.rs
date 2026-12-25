@@ -1272,8 +1272,8 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             // Only transfer integer parameters for the supported messages.
             0xf0 | 0xf1 | 0xf2 | 0xf3 | 0x401 | 0x402 | 0x403 | 0x409 |
-            0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc1
-            | 0xc9 => send(SEND_W, &[a as u32, b as u32, c as u32], ""),
+            0x410 | 0x41b | 0x423 | 0x406 | 0x407 | 0xb1 | 0xb8 | 0xb9 | 0xbb | 0xc5
+            | 0xc9 | 0xcc => send(SEND_W, &[a as u32, b as u32, c as u32], ""),
             _ => None,
         },
         _ => None,
