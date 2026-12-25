@@ -1,9 +1,5 @@
 // Sums and products over whole arrays. The strides are in elements.
-#include <CoreFoundation/CoreFoundation.h>
-#include <math.h>
-typedef long Stride; typedef unsigned long Count;
-#define EACH for (Count i = 0; i < n; i++)
-#define AT(p, s) p[(Stride)i * (s)]
+#include "Accelerate/accelerate.h"
 void vDSP_vadd(const float *a, Stride sa, const float *b, Stride sb, float *c, Stride sc, Count n) { EACH AT(c, sc) = AT(a, sa) + AT(b, sb); }
 void vDSP_vsub(const float *b, Stride sb, const float *a, Stride sa, float *c, Stride sc, Count n) { EACH AT(c, sc) = AT(a, sa) - AT(b, sb); } // the second one less the first
 void vDSP_vmul(const float *a, Stride sa, const float *b, Stride sb, float *c, Stride sc, Count n) { EACH AT(c, sc) = AT(a, sa) * AT(b, sb); }
