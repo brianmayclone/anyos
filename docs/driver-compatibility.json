@@ -10654,13 +10654,18 @@
   },
   {
     "id": "win.intel-wifi",
-    "name": "Intel Wi-Fi drivers",
+    "name": "Intel Wi-Fi drivers for further cards",
     "category": "network",
     "bus": "pci",
     "devices": [
-      "8086:02F0",
+      "8086:24FD",
+      "8086:2526",
       "8086:2723",
-      "8086:2725"
+      "8086:2725",
+      "8086:272B",
+      "8086:51F0",
+      "8086:9DF0",
+      "8086:A0F0"
     ],
     "classes": [],
     "models": [
@@ -10671,7 +10676,7 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. Starts in the driver host, not verified with a card.",
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. The drivers of the AX201 and AX210 start in the driver host without their card. No card of this list is verified. The AX201 with the ID 8086:02F0 has an entry of its own.",
     "source": "",
     "evidence": [],
     "basis": "windows",
@@ -10689,7 +10694,9 @@
     "devices": [
       "8086:0D4F",
       "8086:10D3",
-      "8086:15F3"
+      "8086:125C",
+      "8086:15F3",
+      "8086:15FB"
     ],
     "classes": [],
     "models": [
@@ -10700,7 +10707,7 @@
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. e1i63x64.sys is verified in a VM.",
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. e1i63x64.sys is verified in a VM with an emulated 82574L (8086:10D3). The others are not verified with a device.",
     "source": "",
     "evidence": [],
     "basis": "windows",
@@ -10716,22 +10723,27 @@
     "category": "network",
     "bus": "pci",
     "devices": [
+      "10EC:8125",
       "10EC:8168",
       "10EC:8922",
+      "10EC:B723",
       "10EC:B852",
-      "10EC:C822"
+      "10EC:C821",
+      "10EC:C822",
+      "10EC:C852"
     ],
     "classes": [],
     "models": [
       "rt640x64.sys",
       "rtwlane711.sys",
       "rtwlane601.sys",
-      "rtwlane.sys"
+      "rtwlane.sys",
+      "rtwlane602.sys"
     ],
     "present": false,
     "tested": "unknown",
     "stable": null,
-    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. rtwlane711.sys is verified with the RTL8922AE.",
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. rtwlane711.sys is verified with the RTL8922AE (10EC:8922). The others are not verified with a device.",
     "source": "",
     "evidence": [],
     "basis": "windows",
@@ -10821,6 +10833,281 @@
     "basis": "windows",
     "shipped": false,
     "license": "Proprietary, no text in the package",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.intel-ax201",
+    "name": "Intel Wi-Fi 6 AX201 driver",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "8086:02F0"
+    ],
+    "classes": [],
+    "models": [
+      "Netwtw08.sys",
+      "Netwtw10.sys"
+    ],
+    "present": true,
+    "tested": "hardware",
+    "stable": null,
+    "scope": "The unmodified driver connects a ThinkPad P15s Gen 1 to a protected network since version 0.4.4567. Sustained load, suspend and other notebooks are not checked. No WPA3, 6 GHz or power saving. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/wdi.rs",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/wdisim.c"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-realtek",
+    "name": "Realtek Bluetooth driver",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "13D3:3617"
+    ],
+    "classes": [],
+    "models": [
+      "RtkBtFilter2.sys"
+    ],
+    "present": true,
+    "tested": "hardware",
+    "stable": null,
+    "scope": "The unmodified driver 18.4032 loads the firmware of a physical RTL8922A radio. Device search works, pairing not checked. No sound over the headset profile. Needs an xHCI controller. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/usb.rs",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Proprietary, no text in the package",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-intel",
+    "name": "Intel Bluetooth driver",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "8087:0026"
+    ],
+    "classes": [],
+    "models": [
+      "ibtusb.sys"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "The unmodified driver starts with an emulated radio that accepts any firmware. This is no proof for a physical chip. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/usb.rs",
+    "evidence": [
+      "tests/drivers/bt_radio.py",
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-intel-more",
+    "name": "Intel Bluetooth driver for further radios",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "8087:0032",
+      "8087:0033"
+    ],
+    "classes": [],
+    "models": [
+      "ibtusb.sys"
+    ],
+    "present": false,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. Same package as for 8087:0026. Not started with these radios.",
+    "source": "",
+    "evidence": [],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-mediatek",
+    "name": "MediaTek Bluetooth driver",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "0E8D:7961"
+    ],
+    "classes": [],
+    "models": [
+      "mtkbtfilterx.sys"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "The unmodified driver starts with an emulated radio that accepts any firmware. This is no proof for a physical chip. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/usb.rs",
+    "evidence": [
+      "tests/drivers/bt_radio.py",
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Proprietary, no text in the package",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-qualcomm",
+    "name": "Qualcomm Bluetooth driver",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "0CF3:E360"
+    ],
+    "classes": [],
+    "models": [
+      "BtFilter.sys"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "The unmodified driver starts with an emulated radio that accepts any firmware. This is no proof for a physical chip. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/usb.rs",
+    "evidence": [
+      "tests/drivers/bt_radio.py",
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Proprietary, no text in the package",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.bt-broadcom",
+    "name": "Broadcom Bluetooth driver",
+    "category": "bluetooth",
+    "bus": "usb",
+    "devices": [
+      "0B05:17CB"
+    ],
+    "classes": [],
+    "models": [
+      "bcbtums.sys"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "The unmodified driver starts with an emulated radio that accepts any firmware. This is no proof for a physical chip. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/usb.rs",
+    "evidence": [
+      "tests/drivers/bt_radio.py",
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Proprietary, no text in the package",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.intel-i2c",
+    "name": "Intel Serial IO I2C drivers",
+    "category": "input",
+    "bus": "pci",
+    "devices": [
+      "8086:02E8",
+      "8086:51E8"
+    ],
+    "classes": [],
+    "models": [
+      "iaLPSS2_I2C_CNL.sys",
+      "iaLPSS2_I2C_ADL.sys"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "The unmodified drivers run a touchpad behind an emulated controller: pointer, clicks and precision mode. This is no proof for a physical notebook. anyOS also has its own driver for these controllers. The package comes from the maker and is not part of anyOS.",
+    "source": "drivers/nt/spb.rs",
+    "evidence": [
+      "tests/drivers/i2c_pad.py",
+      "docs/windows-drivers.md"
+    ],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.intel-i2c-more",
+    "name": "Intel Serial IO I2C drivers for further controllers",
+    "category": "input",
+    "bus": "pci",
+    "devices": [
+      "8086:02E9",
+      "8086:51E9",
+      "8086:A0E8",
+      "8086:A0E9"
+    ],
+    "classes": [],
+    "models": [],
+    "present": false,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. Not started with these controllers. anyOS has its own driver for them.",
+    "source": "",
+    "evidence": [],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
+    "redistributable": null,
+    "origin": "https://catalog.update.microsoft.com/",
+    "firmware": ""
+  },
+  {
+    "id": "win.intel-vmd",
+    "name": "Intel VMD storage driver",
+    "category": "storage",
+    "bus": "pci",
+    "devices": [
+      "8086:467F",
+      "8086:9A0B",
+      "8086:A77F"
+    ],
+    "classes": [],
+    "models": [],
+    "present": false,
+    "tested": "unknown",
+    "stable": null,
+    "scope": "No license text that allows redistribution was found in the driver package. Must not be shipped without permission. Users may install the package they got from the maker. Not started in anyOS. anyOS has its own driver for these controllers.",
+    "source": "",
+    "evidence": [],
+    "basis": "windows",
+    "shipped": false,
+    "license": "Intel license, text not checked",
     "redistributable": null,
     "origin": "https://catalog.update.microsoft.com/",
     "firmware": ""
