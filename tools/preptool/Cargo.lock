@@ -1462,7 +1462,6 @@ dependencies = [
  "p384",
  "rustls-pki-types",
  "rustls-webpki",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
