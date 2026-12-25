@@ -121,6 +121,8 @@ pub(super) fn refresh(owner: &JsValue, source: &str) {
             } else {
                 camel_case(&name.to_ascii_lowercase())
             };
+            let value = crate::css::strip_important(value).0;
+            super::style_writes::follow(&mut view, name, value);
             view.set(key, JsValue::String(value.into()));
             count += 1;
         }

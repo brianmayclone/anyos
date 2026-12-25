@@ -921,8 +921,14 @@ impl JsObject {
     }
 
     /// `set` with a name whose hash may already be known.
-    pub fn set_key(&mut self, key: JsStr, value: JsValue) {
+    pub fn set_key(&mut self, key: JsStr, mut value: JsValue) {
         if let Some(hook) = self.set_hook {
+            if let Some(filter) = self.filter {
+                match filter(self, &key, &value) {
+                    Some(accepted) => value = accepted,
+                    None => return,
+                }
+            }
             hook(self.set_hook_data, &key, &value);
         }
         // If the property already exists and is non-writable, reject the write

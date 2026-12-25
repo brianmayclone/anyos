@@ -1143,6 +1143,8 @@ const NODE_REFLECTED_PROPERTIES: &[&str] = &["textContent"];
 // dataset are never read. Instantiate each live view on first use and keep
 // the same object on subsequent reads, even after a virtual node is committed.
 pub(super) mod inline_style;
+mod style_writes;
+use style_writes::{style_get_priority, style_remove_property, style_set_property};
 mod style_names;
 
 fn install_element_views(obj: &mut JsObject) {
@@ -4976,7 +4978,7 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
     );
     prototype.set_property(
         "getPropertyPriority".into(),
-        native_fn("getPropertyPriority", |_, _| JsValue::String(String::new().into())),
+        native_fn("getPropertyPriority", style_get_priority),
     );
     prototype.set_property(
         "item".into(),
@@ -5054,27 +5056,12 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
         sobj.set(String::from(prop), JsValue::String(String::new().into()));
     }
     // set_hook: intercepts `style.color = "red"` and generates SetStyleProperty mutations.
-    sobj.set_hook = Some(style_property_hook);
+    sobj.set_hook = Some(|_, _, _| {});
+    sobj.filter = Some(style_writes::filter);
     sobj.stores_text = true;
     sobj.set_hook_data = node_id as usize as *mut u8;
 
     JsValue::Object(Rc::new(RefCell::new(sobj)))
-}
-
-/// setProperty(name, value) — sets a CSS property and emits a SetStyleProperty mutation.
-fn style_set_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if !check_style_receiver(vm, true) {
-        return JsValue::Undefined;
-    }
-    let prop = css_prop_from_camel(&arg_string(vm, args, 0));
-    let val = arg_string(vm, args, 1);
-
-    // JsObject::set invokes style_property_hook exactly once.
-    if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow_mut()
-            .set(camel_case(&prop), JsValue::String(val.into()));
-    }
-    JsValue::Undefined
 }
 
 /// The element whose computed style an object shows.
@@ -5103,94 +5090,6 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
     JsValue::String(String::new().into())
-}
-
-/// removeProperty(name) — removes a CSS property, returns old value.
-fn style_remove_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if !check_style_receiver(vm, true) {
-        return JsValue::Undefined;
-    }
-    let prop = css_prop_from_camel(&arg_string(vm, args, 0));
-    let camel = camel_case(&prop);
-    let old = if let JsValue::Object(obj) = &vm.current_this {
-        let old_val = obj.borrow().get(&camel);
-        obj.borrow_mut().delete(&camel);
-        old_val
-    } else {
-        JsValue::String(String::new().into())
-    };
-
-    let nid = super::this_node_id(vm);
-    style_property_hook(
-        nid as usize as *mut u8,
-        &prop,
-        &JsValue::String(String::new().into()),
-    );
-    if old.is_undefined() {
-        JsValue::String(String::new().into())
-    } else {
-        old
-    }
-}
-
-/// Hook for direct property assignment on style objects (`style.color = "red"`).
-/// Converts camelCase to kebab-case and emits a SetStyleProperty mutation.
-fn style_property_hook(data: *mut u8, key: &str, value: &JsValue) {
-    // Skip internal properties.
-    match key {
-        "__nodeId"
-        | "setProperty"
-        | "getPropertyValue"
-        | "removeProperty"
-        | "getPropertyPriority"
-        | "cssText"
-        | "length"
-        | "item" => return,
-        _ => {}
-    }
-    let node_id = data as usize as i64;
-    let css_prop = css_prop_from_camel(key);
-    let mut val_str = value.to_js_string();
-    // A negative ID identifies a dynamically created node even after insertion.
-    // Only an explicit animation can supply a replacement for authored CSS.
-    if let Some(final_value) = super::motion_final_style_value(node_id, &css_prop) {
-        let is_initial_motion_opacity = css_prop == "opacity" && val_str.trim() == "0";
-        let is_initial_motion_transform =
-            css_prop == "transform" && val_str.trim_start().starts_with("translate");
-        if is_initial_motion_opacity || is_initial_motion_transform {
-            val_str = final_value;
-        }
-    }
-
-    #[cfg(feature = "host")]
-    if std::env::var_os("SURF_DEBUG_STYLE_WRITES").is_some()
-        && (css_prop == "opacity" || css_prop == "transform")
-    {
-        eprintln!(
-            "[js-dom-debug] style write nid={} {}={}",
-            node_id, css_prop, val_str
-        );
-    }
-
-    let Some(target) = super::hook_target() else { return };
-    // A virtual element can be styled before its first commit. Keep its
-    // attribute and the eventual real node in sync across frames.
-    if node_id < 0 {
-        let vnodes = unsafe { &mut (*target).virtual_nodes };
-        if let Some(vn) = vnodes.find_mut(node_id) {
-            if let Some(attr) = vn.attrs.iter_mut().find(|(k, _)| k == "style") {
-                attr.1 = crate::css::update_inline_style(&attr.1, &css_prop, &val_str);
-            } else if !val_str.is_empty() {
-                vn.attrs.push((String::from("style"), crate::css::update_inline_style("", &css_prop, &val_str)));
-            }
-        }
-    }
-    let mutations = unsafe { &mut (*target).mutations };
-    mutations.push(DomMutation::SetStyleProperty {
-        node_id,
-        property: css_prop,
-        value: val_str,
-    });
 }
 
 /// Convert camelCase CSS property name to kebab-case.

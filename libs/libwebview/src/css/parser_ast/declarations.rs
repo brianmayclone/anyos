@@ -193,17 +193,34 @@ pub(crate) fn update_inline_style(current: &str, property: &str, value: &str) ->
         updated.push_str(": ");
         updated.push_str(text);
     };
+    let value = value.trim();
+    let group = longhands::is_shorthand(property);
     visit_declarations(current, |name, raw| {
         let same = if property.starts_with("--") {
             property == name
         } else {
             property.eq_ignore_ascii_case(name)
         };
-        if !same {
-            append(name, raw);
+        if same || group && longhands::covers(property, name) {
+            return;
         }
+        // Removing one part of a shorthand leaves the others.
+        if value.is_empty() && longhands::covers(name, property) {
+            match longhands::sides(name, raw) {
+                Some(sides) => {
+                    for (side, text) in sides.iter().filter(|(side, _)| *side != property) {
+                        append(side, text);
+                    }
+                }
+                None => {
+                    append(name, raw);
+                    append(property, "unset");
+                }
+            }
+            return;
+        }
+        append(name, raw);
     });
-    let value = value.trim();
     append(property, value);
     // CSSOM parses a single property with its own EOF. At EOF open
     // functions close implicitly. Serialize those closers explicitly so

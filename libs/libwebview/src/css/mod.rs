@@ -28,4 +28,5 @@ include!("primitives.rs");
 
 pub(crate) mod deferred;
 mod urls;
+pub(crate) mod longhands;
 pub use urls::rewrite_urls;

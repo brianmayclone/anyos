@@ -70,7 +70,7 @@ fn parse_declarations(p: &mut Parser) -> Vec<Declaration> {
 }
 
 /// Strip `!important` from end of a CSS value string.
-fn strip_important(s: &str) -> (&str, bool) {
+pub(crate) fn strip_important(s: &str) -> (&str, bool) {
     let bytes = s.as_bytes();
     if bytes.len() < 10 {
         return (s, false);

@@ -41,6 +41,9 @@ pub struct ObjectExtras {
     /// Optional hook called when a property is set. Args: (userdata, key, value).
     pub set_hook: Option<fn(*mut u8, &str, &JsValue)>,
     pub set_hook_data: *mut u8,
+    /// Sees every write before the hook does. It gives the value to store, or
+    /// nothing for a write without effect.
+    pub filter: Option<fn(&mut JsObject, &str, &JsValue) -> Option<JsValue>>,
     /// Scripts store strings here, like in a CSSStyleDeclaration.
     pub stores_text: bool,
 }
@@ -56,6 +59,7 @@ impl ObjectExtras {
             view: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
+            filter: None,
             stores_text: false,
         }
     }
