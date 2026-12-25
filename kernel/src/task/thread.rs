@@ -92,6 +92,16 @@ impl Drop for PageAlignedStack {
 
 static NEXT_TID: AtomicU32 = AtomicU32::new(1);
 
+/// Where the numbers of programs begin. A program that was cut off leaves its
+/// number in a lock file. After the next start another program, or even the
+/// same one, must not have that number by chance and keep the lock alive.
+pub(crate) fn scatter_numbers() {
+    let mut seed = [0u8; 4];
+    crate::random::fill_random(&mut seed);
+    // Below 32768, the largest number of a classic Linux.
+    NEXT_TID.fetch_max(1000 + u32::from_le_bytes(seed) % 24_000, Ordering::Relaxed);
+}
+
 /// The number of a process or thread of Windows, a multiple of four. Programs
 /// keep flags in the two low bits, such as the locks of Microsoft Office. With
 /// other numbers two threads look like the same owner.

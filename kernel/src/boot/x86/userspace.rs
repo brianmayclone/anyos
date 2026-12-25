@@ -89,6 +89,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
 
     crate::drivers::rsod::stage(&"Starting user space");
     drivers::boot_console::stop_spinner();
+    task::thread::scatter_numbers();
 
     if nogui {
         start_textmode_console(true);

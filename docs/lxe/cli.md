@@ -923,6 +923,18 @@ seed. Re-running `lxe init` uses the package markers above, ignores stale
 markers, downloads the missing seed packages and updates this state file after
 each package.
 
+## After a Restart
+
+Files of running programs do not outlive the computer. Before the first Linux
+program starts, `lxed` empties `/tmp` and `/dev/shm` and deletes old files in
+`/run`. Folders and links in `/run` stay, because packages create them only
+once. Use `/var/tmp` for temporary files that have to survive.
+
+Process numbers begin at a different place after each start. A lock file that
+a program left behind when the power went off would otherwise soon name a
+running program again and keep others from starting
+([#2330](https://github.com/brianmayclone/anyos/issues/2330)).
+
 ## Current Operational Notes
 
 - `lxe init` is expected to be run from Terminal when root password setup is

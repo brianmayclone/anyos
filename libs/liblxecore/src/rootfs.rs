@@ -3,6 +3,7 @@ pub(crate) mod containers;
 pub(crate) mod graphics;
 mod machine_id;
 pub(crate) mod resolver;
+pub(crate) mod restart;
 pub(crate) mod timezone;
 mod zone_file;
 use crate::config::LxeConfig;
@@ -292,56 +293,28 @@ fn ensure_linux_apt_dirs(rootfs: &str) {
 
 fn cleanup_dpkg_temp_state(rootfs: &str) {
     for linux_path in ["/var/lib/dpkg/tmp.ci", "/var/lib/dpkg/reassemble.deb"] {
-        remove_tree(&linux_path_in_rootfs(rootfs, linux_path), 0);
+        remove_tree(&linux_path_in_rootfs(rootfs, linux_path));
     }
 }
 
-fn remove_tree(path: &str, depth: u32) {
-    if depth > 32 {
-        return;
-    }
-    let mut stat_buf = [0u32; 7];
-    if fs::lstat(path, &mut stat_buf) != 0 {
-        return;
-    }
-    let is_dir = stat_buf[0] == FS_TYPE_DIRECTORY && (stat_buf[2] & 1) == 0;
-    if is_dir {
-        let mut buf = [0u8; fs::READDIR_LONG_ENTRY_SIZE * 96];
-        loop {
-            let count = fs::readdir_long(path, &mut buf);
-            if count == u32::MAX {
-                break;
+/// Removes a folder. Links are removed, not followed.
+pub(crate) fn remove_tree(path: &str) -> bool {
+    if !path_is_symlink(path) {
+        let names: Vec<(String, bool)> = fs::read_dir(path)
+            .map(|list| list.map(|e| (e.name.clone(), e.is_dir())).collect())
+            .unwrap_or_default();
+        for (name, dir) in names {
+            if matches!(name.as_str(), "." | "..") {
+                continue;
             }
-
-            let mut removed = 0u32;
-            let max_entries = (count as usize).min(buf.len() / fs::READDIR_LONG_ENTRY_SIZE);
-            for idx in 0..max_entries {
-                let off = idx * fs::READDIR_LONG_ENTRY_SIZE;
-                let name_len = u16::from_le_bytes([buf[off + 2], buf[off + 3]]) as usize;
-                if name_len == 0 || name_len > 256 {
-                    continue;
-                }
-                let name_start = off + 8;
-                let name_end = name_start + name_len;
-                let Ok(name) = core::str::from_utf8(&buf[name_start..name_end]) else {
-                    continue;
-                };
-                if name == "." || name == ".." {
-                    continue;
-                }
-                let child = alloc::format!("{}/{}", path, name);
-                remove_tree(&child, depth + 1);
-                if fs::lstat(&child, &mut [0u32; 7]) != 0 {
-                    removed += 1;
-                }
-            }
-
-            if removed == 0 || count as usize <= max_entries {
-                break;
+            let child = alloc::format!("{path}/{name}");
+            let ok = if dir { remove_tree(&child) } else { fs::unlink(&child) == 0 };
+            if !ok {
+                return false;
             }
         }
     }
-    let _ = fs::unlink(path);
+    fs::unlink(path) == 0
 }
 
 fn ensure_linux_network_files(rootfs: &str) {

@@ -29,8 +29,8 @@ fn main() {
         let _ = lifecycle.set_health("starting");
     }
 
-    let pipe_id = match create_or_open_pipe() {
-        Some(pipe_id) => pipe_id,
+    let (pipe_id, first_start) = match create_or_open_pipe() {
+        Some(pipe) => pipe,
         None => {
             println!("lxed: failed to create control pipe");
             if let Some(lifecycle) = lifecycle.as_mut() {
@@ -41,6 +41,10 @@ fn main() {
     };
 
     let mut runtime = RuntimeState::new();
+    if first_start {
+        // Requests wait in the pipe meanwhile.
+        liblxecore::runtime::forget_last_run(&runtime.config);
+    }
     runtime.prepare();
     runtime.publish_installation();
     let mut details = PublishedDetails::default();
@@ -55,6 +59,9 @@ fn main() {
         let _ = lifecycle.set_health("ready");
     }
 
+    // Dropping the handle would wait for the thread.
+    let _cleaning = first_start.then(|| process::Thread::spawn_with_stack(clean_up, 1 << 20, "lxed-cleanup"));
+
     let mut buf = [0u8; 1024];
     let mut rounds = 0u32;
     loop {
@@ -67,4 +74,8 @@ fn main() {
         }
         process::sleep(25);
     }
+}
+
+fn clean_up() {
+    liblxecore::runtime::delete_last_run(&liblxecore::config::LxeConfig::load());
 }

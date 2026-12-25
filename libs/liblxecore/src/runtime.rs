@@ -9,6 +9,8 @@ pub fn refresh_settings(config: &LxeConfig) {
     crate::rootfs::graphics::refresh(&config.rootfs);
 }
 
+pub use crate::rootfs::restart::{delete_last_run, forget_last_run};
+
 pub fn prepare_rootfs(config: &LxeConfig) {
     crate::rootfs::ensure_rootfs_layout(config);
     crate::rootfs::repair_rootfs_runtime(&config.rootfs);

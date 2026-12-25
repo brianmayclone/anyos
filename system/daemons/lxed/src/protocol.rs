@@ -7,14 +7,16 @@ use crate::state::RuntimeState;
 
 pub(crate) const PIPE_NAME: &str = "lxed";
 
-pub(crate) fn create_or_open_pipe() -> Option<u32> {
+/// And whether it is new. It outlives the daemon, so it only is after the
+/// start of the computer.
+pub(crate) fn create_or_open_pipe() -> Option<(u32, bool)> {
     let pipe_id = ipc::pipe_open(PIPE_NAME);
     if pipe_id != 0 && pipe_id != u32::MAX {
-        return Some(pipe_id);
+        return Some((pipe_id, false));
     }
     let pipe_id = ipc::pipe_create(PIPE_NAME);
     if pipe_id != 0 && pipe_id != u32::MAX {
-        Some(pipe_id)
+        Some((pipe_id, true))
     } else {
         None
     }

@@ -6,7 +6,7 @@ use crate::{
     package::{self, InstallProgress},
     rootfs::{
         ensure_dir_recursive, file_size, linux_path_in_rootfs, path_exists_no_follow,
-        path_is_symlink, write_bytes_atomic,
+        path_is_symlink, remove_tree, write_bytes_atomic,
     },
     toolchain::{Archive, Toolchain, ALL, STAMP, WORK},
     toolchain_archive,
@@ -267,24 +267,4 @@ fn unpack(
         written(file.size);
         Some(())
     })
-}
-
-/// Removes a folder of this installer. Links are removed, not followed.
-fn remove_tree(path: &str) -> bool {
-    if !path_is_symlink(path) {
-        let names: Vec<(String, bool)> = fs::read_dir(path)
-            .map(|list| list.map(|e| (e.name.clone(), e.is_dir())).collect())
-            .unwrap_or_default();
-        for (name, dir) in names {
-            if matches!(name.as_str(), "." | "..") {
-                continue;
-            }
-            let child = format!("{path}/{name}");
-            let ok = if dir { remove_tree(&child) } else { fs::unlink(&child) == 0 };
-            if !ok {
-                return false;
-            }
-        }
-    }
-    fs::unlink(path) == 0
 }

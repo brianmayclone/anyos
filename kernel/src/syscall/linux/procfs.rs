@@ -106,6 +106,12 @@ pub(super) fn namespace_type(file: u16) -> Option<u64> {
     }
 }
 
+/// When the computer was started, in seconds since 1970.
+fn boot_time() -> u64 {
+    let up = crate::syscall::handlers::sys_uptime_ms() as u64;
+    crate::time::wall_clock_unix_ms().saturating_sub(up) / 1000
+}
+
 /// All Linux processes observe the same UUID for the lifetime of this kernel.
 fn boot_id() -> [u8; 16] {
     use crate::sync::spinlock::Spinlock;
@@ -1963,7 +1969,7 @@ fn linux_proc_system_stat() -> String {
     }
     let _ = writeln!(out, "intr 0");
     let _ = writeln!(out, "ctxt {}", threads.len());
-    let _ = writeln!(out, "btime 0");
+    let _ = writeln!(out, "btime {}", boot_time());
     let _ = writeln!(out, "processes {}", threads.len());
     let _ = writeln!(out, "procs_running {}", running);
     let _ = writeln!(out, "procs_blocked 0");

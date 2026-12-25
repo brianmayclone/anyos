@@ -73,6 +73,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                             opt / f"held{version}.deb"], check=True, stdout=subprocess.DEVNULL)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
     shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
+    shutil.copyfile(HERE / "linux_restart.sh", opt / "linux_restart.sh")
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
@@ -845,6 +846,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 for mode in hard_links:
                     guest.passes(b"linux_hard_link: PASS", "lxe run /opt/linux_hard_link " + mode,
                                  "hard links: " + mode)
+                guest.passes(b"linux_restart: PASS", "lxe run /bin/sh /opt/linux_restart.sh " + ("check" if reboot else "leave"),
+                             "temporary files and process numbers after a restart")
                 guest.command("sync")
                 guest.passes(b"linux_socket_names: PASS", "lxe run /opt/linux_socket_names",
                              "bound sockets in directory listings")
