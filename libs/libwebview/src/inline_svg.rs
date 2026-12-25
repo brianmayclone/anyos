@@ -2,6 +2,9 @@
 use crate::WebView;
 use alloc::{string::String, vec::Vec};
 
+mod references;
+pub use references::LocalSvgRoots;
+
 /// Bytes of a drawing that the page may style. Detailed landscapes have few
 /// elements with very long paths.
 const LIMIT: usize = 2 * 1024 * 1024;
@@ -816,107 +819,6 @@ fn substitute_css_vars(svg: String, replacement: &str) -> String {
     out
 }
 
-/// A document may place the target of an SVG use element in a sibling
-/// SVG root. Each rasterizer sees only a single root, so give it a local
-/// symbol for each referenced root before decoding. Build the index only
-/// if the document uses fragment references.
-pub struct LocalSvgRoots<'a> {
-    dom: &'a crate::dom::Dom,
-    roots: Option<alloc::collections::BTreeMap<&'a str, usize>>,
-}
-
-impl<'a> LocalSvgRoots<'a> {
-    pub fn new(dom: &'a crate::dom::Dom) -> Self {
-        Self { dom, roots: None }
-    }
-
-    pub fn prepare(&mut self, node: usize, mut inner: String) -> String {
-        use crate::dom::Tag;
-        if !inner.contains("<use") {
-            return inner;
-        }
-        let dom = self.dom;
-        let mut imported = alloc::collections::BTreeSet::new();
-        const LIMIT: usize = 256 * 1024;
-        let mut defs = String::new();
-        let mut pos = 0;
-        'uses: while let Some(at) = inner[pos..].find("<use") {
-            pos += at + 4;
-            if !inner.as_bytes().get(pos).is_some_and(u8::is_ascii_whitespace) {
-                continue;
-            }
-            // Reuse the attribute parser for quoted values and whitespace.
-            let (attrs, _) = crate::html::parse_attrs(inner.as_bytes(), &mut pos);
-            let Some(id) = attrs.iter()
-                .find(|(k, _)| k == "href" || k == "xlink:href")
-                .and_then(|(_, value)| value.strip_prefix('#'))
-                .filter(|s| !s.is_empty())
-            else { continue };
-            let roots = self.roots.get_or_insert_with(|| {
-                let mut roots = alloc::collections::BTreeMap::new();
-                for i in 0..dom.nodes.len() {
-                    if dom.tag(i) == Some(Tag::Svg) {
-                        if let Some(key) = dom.attr(i, "id") {
-                            roots.entry(key).or_insert(i);
-                        }
-                    }
-                }
-                roots
-            });
-            let Some(&target) = roots.get(id) else { continue };
-            if node == target || !imported.insert(target) {
-                continue;
-            }
-            // Do not follow a second reference or assemble recursive definitions.
-            let Some(body) = inner_markup(dom, target) else { continue };
-            let start = defs.len();
-            let base = "<symbol></symbol>".len().saturating_add(body.len());
-            if base > LIMIT - start || body.contains("<use") {
-                continue;
-            }
-            let mut remaining = LIMIT - start - base;
-            defs.push_str("<symbol");
-            for key in ["id", "class", "fill", "stroke", "style", "viewBox"] {
-                if let Some(v) = dom.attr(target, key) {
-                    // Charge the space, name, equals sign and both quotes.
-                    let Some(rest) = remaining.checked_sub(key.len() + 4) else {
-                        defs.truncate(start);
-                        continue 'uses;
-                    };
-                    remaining = rest;
-                    defs.push(' ');
-                    defs.push_str(key);
-                    defs.push_str("=\"");
-                    for ch in v.chars() {
-                        let mut buf = [0; 4];
-                        let encoded = match ch {
-                            '"' => "&quot;",
-                            '&' => "&amp;",
-                            '<' => "&lt;",
-                            '>' => "&gt;",
-                            _ => ch.encode_utf8(&mut buf),
-                        };
-                        let Some(rest) = remaining.checked_sub(encoded.len()) else {
-                            defs.truncate(start);
-                            continue 'uses;
-                        };
-                        remaining = rest;
-                        defs.push_str(encoded);
-                    }
-                    defs.push('"');
-                }
-            }
-            defs.push('>');
-            defs.push_str(&body);
-            defs.push_str("</symbol>");
-        }
-        if !defs.is_empty() {
-            inner.insert_str(0, &defs);
-        }
-        inner
-    }
-}
-
 #[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
@@ -1184,10 +1086,10 @@ mod tests {
         </body>"##);
         let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("icon")).unwrap();
         let mut index = LocalSvgRoots::new(&dom);
-        let uses = r##"<use href = "#source"/><use xlink:href='#source' x="40"/>"##;
+        let uses = r##"<use href="#source"/><use xlink:href="#source" x="40"/>"##;
         let svg = index.prepare(id, uses.into());
         assert_eq!(svg.matches("<symbol").count(), 1);
-        assert!(svg.starts_with(r#"<symbol id="source" fill="none" viewBox="0 0 12 12">"#));
+        assert!(svg.starts_with(r#"<defs><symbol id="source" fill="none" viewBox="0 0 12 12">"#));
         assert!(svg.contains(r#"<path fill="currentColor""#));
         assert!(svg.ends_with(uses));
 
@@ -1205,6 +1107,6 @@ mod tests {
         let mut index = LocalSvgRoots::new(&dom);
         let uses = r##"<use href="#large"/><use href="#small"/>"##;
         let result = index.prepare(0, uses.into());
-        assert_eq!(result, alloc::format!(r#"<symbol id="small"><rect/></symbol>{uses}"#));
+        assert_eq!(result, alloc::format!(r#"<defs><symbol id="small"><rect/></symbol></defs>{uses}"#));
     }
 }
