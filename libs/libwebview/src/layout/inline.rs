@@ -1052,6 +1052,12 @@ pub fn layout_inline_content_with_pseudo(
     lines
 }
 
+/// Scripts ask for the place of an element, so padding is reason enough for a box.
+fn has_inline_box(style: &ComputedStyle) -> bool {
+    let padded = style.padding_left > 0 || style.padding_right > 0 || style.padding_top > 0 || style.padding_bottom > 0;
+    paints_inline_box(style) || padded && style.backdrop.background_clip != crate::style::BackgroundClipVal::Text
+}
+
 /// Backgrounds clipped to the text stay with the text.
 fn paints_inline_box(style: &ComputedStyle) -> bool {
     style.backdrop.background_clip != crate::style::BackgroundClipVal::Text
@@ -1227,7 +1233,7 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
     let mut layers: Vec<(core::ops::Range<usize>, i32, bool)> = Vec::new();
     for inline_box in boxes {
         let style = &styles[inline_box.node_id];
-        if !paints_inline_box(style) {
+        if !has_inline_box(style) {
             continue;
         }
         let Some((mut bx, first, last)) = inline_part(line, origin, inline_box, style) else { continue };
@@ -1911,7 +1917,7 @@ fn collect_inline_fragments(
                     });
                 }
             };
-            let own_box = (paints_inline_box(style) || style.position != Position::Static
+            let own_box = (has_inline_box(style) || style.position != Position::Static
                 || has_positioned_pseudo(pseudo, node_id)).then(|| text_measure_cache.boxes.len());
             edge(ml, true, out, text_measure_cache);
             if own_box.is_some() {

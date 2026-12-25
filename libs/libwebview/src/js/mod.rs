@@ -2035,6 +2035,16 @@ impl Geometry {
         }
         self.join_fragments(dom, &inline);
         inline.sort_by_key(|fragment| fragment.id);
+        // An inline element with a box on each of its lines covers all of them.
+        for lines in inline.chunk_by(|a, b| a.id == b.id).filter(|lines| lines.len() > 1) {
+            let id = lines[0].id;
+            if self.displays.get(id) != Some(&crate::style::Display::Inline) || !matches!(dom.nodes[id].node_type, crate::dom::NodeType::Element { .. }) {
+                continue;
+            }
+            let edges = lines.iter().map(|&Fragment { rect: [x, y, w, h], .. }| [x, y, x + w, y + h])
+                .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+            self.rects[id] = edges.map(|[left, top, right, bottom]| [left, top, right - left, bottom - top]);
+        }
         self.fragments = inline;
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
         // The layout starts from the body. The root element contains it.

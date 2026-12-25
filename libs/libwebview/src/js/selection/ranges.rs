@@ -111,7 +111,7 @@ fn rects(vm: &mut Vm) -> Rects {
     out
 }
 
-/// The lines of an element without a box of its own, if it has several.
+/// The lines of an inline element, if it has several.
 pub(in crate::js) fn lines(vm: &mut Vm, id: i64) -> Option<Rects> {
     let scroll = page_scroll::offset(vm);
     let bridge = get_bridge(vm)?;
@@ -120,6 +120,14 @@ pub(in crate::js) fn lines(vm: &mut Vm, id: i64) -> Option<Rects> {
         return None;
     }
     let stuck = stuck_by(&bridge.stuck, bridge.dom(), id) as f64;
+    let own = bridge.geometry.fragments(id);
+    if !own.is_empty() {
+        let place = |piece: &Fragment| {
+            let [x, y, w, h] = piece.rect.map(f64::from);
+            [x, y + stuck - if piece.fixed { 0. } else { scroll }, w, h]
+        };
+        return (own.len() > 1).then(|| own.iter().map(place).collect());
+    }
     bridge.with_layout_dom(|dom| {
         let mut out = Rects::new();
         let mut open = alloc::vec![id];

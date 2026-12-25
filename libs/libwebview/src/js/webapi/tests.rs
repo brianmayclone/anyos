@@ -443,3 +443,14 @@ fn spaces_after_the_margin_at_the_start_of_a_line_collapse() {
     "#);
     assert!(out.contains("A 80 50"), "{out}");
 }
+
+#[test]
+fn padded_inline_elements_cover_their_padding_on_every_line() {
+    let out = run(r#"
+        document.body.innerHTML = '<style>body{margin:0;font:16px/20px serif}a{padding-left:24px}</style>'
+            + '<div><a><b>ab</b></a></div><div style="width:60px"><a>abcd efgh</a></div>';
+        console.log('A', [...document.querySelectorAll('a')].map(a => [a.getBoundingClientRect(), ...a.getClientRects()]
+            .map(r => [r.left, r.width, r.height].join(' '))).join());
+    "#);
+    assert!(out.contains("A 0 40 16,0 40 16,0 56 36,0 56 16,0 32 16"), "{out}");
+}
