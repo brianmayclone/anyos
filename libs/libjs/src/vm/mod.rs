@@ -96,8 +96,10 @@ macro_rules! push_frame {
     }};
 }
 
+mod allocations;
 mod async_generator;
 pub mod builtins;
+pub(crate) use allocations::RealmAllocations;
 pub mod modules;
 pub mod call;
 mod closures;
@@ -253,28 +255,6 @@ struct AsyncContinuation {
 
 // ── The VM ──
 
-/// Keep only weak handles to allocations in a disposable realm. Objects
-/// that drop naturally are pruned on growth. The next sweep is proportional
-/// to the live set, keeping the total work linear even on large documents.
-struct RealmAllocationList<T> {
-    handles: Vec<Weak<RefCell<T>>>,
-    next_sweep: usize,
-}
-
-impl<T> RealmAllocationList<T> {
-    fn new() -> Self {
-        Self { handles: Vec::new(), next_sweep: 4096 }
-    }
-
-    fn remember(&mut self, value: &Rc<RefCell<T>>) {
-        if self.handles.len() >= self.next_sweep {
-            self.handles.retain(|handle| handle.strong_count() != 0);
-            self.next_sweep = self.handles.len().saturating_mul(2).max(4096);
-        }
-        self.handles.push(Rc::downgrade(value));
-    }
-}
-
 /// The answers of `typeof`, shared by all uses.
 pub(crate) struct TypeNames([JsStr; 8]);
 
@@ -287,12 +267,6 @@ impl TypeNames {
         let name = value.type_of();
         self.0.iter().find(|known| known.as_str() == name).cloned().unwrap_or_else(|| name.into())
     }
-}
-
-pub(crate) struct RealmAllocations {
-    objects: RealmAllocationList<JsObject>,
-    arrays: RealmAllocationList<JsArray>,
-    functions: RealmAllocationList<JsFunction>,
 }
 
 /// Where a worker keeps its global object. No script can write this name.
@@ -490,11 +464,7 @@ impl Vm {
     /// callback may capture a vnode that points back to the callback. Once
     /// removed from the tree these cycles cannot be reached from globals.
     pub fn track_realm_allocations(&mut self) {
-        self.realm_allocations.get_or_insert_with(|| RealmAllocations {
-            objects: RealmAllocationList::new(),
-            arrays: RealmAllocationList::new(),
-            functions: RealmAllocationList::new(),
-        });
+        self.realm_allocations.get_or_insert_with(RealmAllocations::default);
     }
 
     /// Track native objects whose asynchronous results can refer back to them.
@@ -511,9 +481,9 @@ impl Vm {
         for proto in self.function_classes.iter().flatten() {
             roots.push(JsValue::Object(proto.clone()));
         }
-        roots.extend(allocations.objects.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Object));
-        roots.extend(allocations.arrays.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Array));
-        roots.extend(allocations.functions.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Function));
+        roots.extend(allocations.objects.living().map(JsValue::Object));
+        roots.extend(allocations.arrays.living().map(JsValue::Array));
+        roots.extend(allocations.functions.living().map(JsValue::Function));
     }
 
     pub fn new() -> Self {
