@@ -20,3 +20,21 @@ fn declarations_inside_go_before_the_own_name() {
     ].join()"#),
         "5,undefined,2,8,2,undefined,3,undefined,4,9,object,6,ReferenceError,object,7,4,function,function,function");
 }
+
+#[test]
+fn the_own_name_does_not_change() {
+    assert_eq!(run(r#"
+        const strict = (f) => { try { return f() } catch (e) { return e.name } };
+        const steady = (function f(n) { let i = 0; while (i < n) { f = i; i++; f++ } return typeof f + i });
+        [(function f() { f = 1; return typeof f })(), (function f() { return (f = 7) + typeof f })(),
+        (function f() { return isNaN(f++) + typeof f })(), (function f() { f += 1; f ||= 2; f &&= 3; return typeof f })(),
+        (function f() { for (f of [1]); [f] = [1]; ({ f } = { f: 2 }); return typeof f })(),
+        (function f() { return (() => { f = 1; f--; return typeof f })() })(),
+        strict(function f() { 'use strict'; f = 1 }), strict(function f() { 'use strict'; f++ }),
+        strict(function f() { 'use strict'; (() => { f = 1 })() }), strict(function f() { return (() => { 'use strict'; f = 1 })() }),
+        steady(900), (function f(n) { return n ? n + f(n - 1) : 0 })(4),
+        strict(() => { const c = 1; c = 2 }), strict(() => { const c = 1; (() => { c++ })() }),
+        (() => { function g() { g = 5; return typeof g } return g() })()].join()"#),
+        "function,7function,truefunction,function,function,function,TypeError,TypeError,TypeError,TypeError,\
+         function900,10,TypeError,TypeError,number");
+}

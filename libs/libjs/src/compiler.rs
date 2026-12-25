@@ -1356,6 +1356,9 @@ impl Compiler {
         let store = if self.with_depth > 0 && !self.declared_inside_with(name) {
             Op::StoreName(self.add_const(Constant::String(name.to_string().into())), self.local_hint(name))
         } else {
+            if self.ignores_store(&binding) {
+                return;
+            }
             match binding {
                 NameLookup::Local(slot) => return self.store_local_checked(slot),
                 NameLookup::Upvalue(idx) => Op::StoreUpvalue(idx),
@@ -1365,6 +1368,18 @@ impl Compiler {
             }
         };
         self.emit(store);
+    }
+
+    /// Assigning to the own name of a function expression does nothing, except
+    /// that strict code throws. Constants always throw. They are the only
+    /// others that can not change, and wait for their declaration.
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-instantiateordinaryfunctionexpression
+    fn ignores_store(&self, binding: &NameLookup) -> bool {
+        !self.is_strict && match *binding {
+            NameLookup::Local(slot) => self.scope().locals.get(slot as usize).is_some_and(|it| !it.mutable && !it.starts_tdz),
+            NameLookup::Upvalue(at) => self.scope().upvalues.get(at as usize).is_some_and(|it| !it.mutable && !it.starts_tdz),
+            NameLookup::Global => false,
+        }
     }
 
     // ── Statements ──
@@ -3136,7 +3151,7 @@ impl Compiler {
                 && !params.iter().any(|param| Self::collect_param_names(&param.pattern).contains(own))
                 && !Self::declares_lexically(body, own)
         });
-        let self_name_slot = own_name.map(|own| func_scope.add_local(own.clone()));
+        let self_name_slot = own_name.map(|own| func_scope.add_local_with_flags(own.clone(), false, false));
 
         self.scopes.push(func_scope);
 
@@ -3160,7 +3175,7 @@ impl Compiler {
         // 3. For named function expressions, store self-reference in the name local.
         if let Some(slot) = self_name_slot {
             self.emit(Op::LoadSelf);
-            self.emit(Op::StoreLocal(slot));
+            self.emit(Op::InitLocal(slot));
             self.emit(Op::Pop);
         }
 
@@ -5105,6 +5120,8 @@ impl Compiler {
                     (Op::LoadName(ci, hint), Op::StoreName(ci, hint))
                 } else {
                     match self.resolve_name(name) {
+                        NameLookup::Local(slot) if self.ignores_store(&NameLookup::Local(slot)) => (Op::LoadLocal(slot), Op::Nop),
+                        NameLookup::Upvalue(slot) if self.ignores_store(&NameLookup::Upvalue(slot)) => (Op::LoadUpvalue(slot), Op::Nop),
                         NameLookup::Local(slot) if {
                             let local = &self.scope().locals[slot as usize];
                             local.depth > 0 && local.starts_tdz && !(local.mutable && local.initialized)
