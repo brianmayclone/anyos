@@ -2873,6 +2873,9 @@ fn handle_css_done(
     );
 
     st.tabs[tab_index].load_state.on_stylesheet_finished();
+    // The next layout asks for the pictures of this style sheet. Another one
+    // that is still on its way does not hold them up.
+    st.tabs[tab_index].css_background_scan_pending = true;
     log_tab_load_state(tab_index, "after_css_finished");
 
     // Empty CSS is valid. Only successful worker responses have a parsed
