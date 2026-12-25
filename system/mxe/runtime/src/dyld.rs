@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::fd::AsRawFd;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 pub enum Start {
     Main(usize),
@@ -29,6 +29,8 @@ pub struct Loaded {
     pub image: Image<'static>,
     libraries: Vec<Provider>,
     initialized: bool,
+    /// Its constructors and those of its libraries are done.
+    ready: bool,
     /// Made when the first address is looked up.
     places: std::cell::OnceCell<Vec<(u64, u32)>>,
 }
@@ -219,6 +221,7 @@ impl Dyld {
             image,
             libraries: Vec::new(),
             initialized: false,
+            ready: false,
             places: Default::default(),
         })));
         self.by_path.insert(path.to_string(), index);
@@ -624,7 +627,7 @@ pub fn run_initializers() {
         visit(&mut dyld, i, &mut order);
     }
     let mut functions = Vec::new();
-    for i in order {
+    for &i in &order {
         let loaded = &dyld.images[i];
         functions.push(Step::Image(loaded.header, loaded.slide));
         for s in &loaded.image.sections {
@@ -667,6 +670,28 @@ pub fn run_initializers() {
             crate::arm64::call(f, &[v.argc as usize, v.argv as usize, environ as usize, v.apple as usize]);
         }
     }
+    let mut dyld = lock();
+    order.iter().for_each(|&i| dyld.images[i].ready = true);
+}
+
+/// The thread that runs constructors for `dlopen`, and how deep: they may call it again.
+static STARTING: Mutex<(usize, usize)> = Mutex::new((0, 0));
+static STARTED: Condvar = Condvar::new();
+
+/// Runs the constructors that image `index` needs. If another thread is at it,
+/// waits for it, so nobody uses a library that is not ready.
+fn make_ready(index: usize) {
+    thread_local!(static ME: u8 = const { 0 });
+    if lock().images[index].ready {
+        return;
+    }
+    let me = ME.with(|m| m as *const u8 as usize);
+    let mut turn = STARTED.wait_while(STARTING.lock().unwrap(), |t| t.1 != 0 && t.0 != me).unwrap();
+    *turn = (me, turn.1 + 1);
+    drop(turn);
+    run_initializers();
+    STARTING.lock().unwrap().1 -= 1;
+    STARTED.notify_all();
 }
 
 pub mod api {
@@ -702,7 +727,7 @@ pub mod api {
         match result {
             Ok(Provider::Host) => HOST,
             Ok(Provider::Image(i)) if i < known || mode & NOLOAD == 0 => {
-                run_initializers();
+                make_ready(i);
                 i + 2
             }
             Ok(_) => {

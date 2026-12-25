@@ -87,11 +87,11 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", *TESTS)]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", *TESTS)]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
             files += [(Path(__file__).resolve().parents[1] / "mxe" / name, f"{NATIVE}/{name}") for name in ("shell.sh", "tools.sh")]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]

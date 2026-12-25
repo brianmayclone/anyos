@@ -10,6 +10,7 @@
 #include <exception>
 #include <cstdio>
 #include <cstring>
+#include <dlfcn.h>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -191,12 +192,23 @@ static void containers() {
   CHECK(random() == 4123659995u);
 }
 
+// Whoever gets a library finds it ready, also if another thread is still starting it.
+static void loading() {
+  std::atomic<int> right{0}; std::vector<std::thread> all;
+  for (int i = 0; i < 4; i++) all.emplace_back([&, i] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(40 * i)); void *l = dlopen("@rpath/slow-test.dylib", RTLD_NOW);
+    auto ready = l ? reinterpret_cast<int (*)()>(dlsym(l, "slow_ready")) : nullptr; if (ready && ready() == 1) right++;
+  });
+  for (auto &t : all) t.join();
+  CHECK(right == 4);
+}
+
 struct Global { std::string s = "set before main"; ~Global() { std::cout << "global destroyed\n"; } } global;
 
 int main(int argc, char **argv) {
   if (argc > 1 && !std::strcmp(argv[1], "throw")) throw std::runtime_error("nobody catches this");
   CHECK(global.s.size() == 15);
-  exceptions(); text(); threads(); files(); containers();
+  exceptions(); text(); threads(); files(); containers(); loading();
   std::cout << "cxx: " << checks << " checks, " << failures << " failures" << std::endl;
   return failures != 0;
 }

@@ -32,7 +32,7 @@ def main():
     overlay(base, disk, [
         (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), "/System/bin/mxe"),
         *((p.resolve(), f"/System/mxe/root-arm64/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file()),
-        *((args.tests / name).resolve(strict=True) and ((args.tests / name).resolve(), f"{PLACE}/{name}") for name in (*TESTS, "libcxx-test.dylib"))])
+        *((args.tests / name).resolve(strict=True) and ((args.tests / name).resolve(), f"{PLACE}/{name}") for name in (*TESTS, "libcxx-test.dylib", "slow-test.dylib"))])
     if args.kernel:
         flat = args.output / "kernel.bin"
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
