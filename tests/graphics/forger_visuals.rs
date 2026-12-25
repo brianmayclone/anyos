@@ -123,6 +123,25 @@ fn atlas_faces_are_populated_and_inset() {
 }
 
 #[test]
+fn every_tile_beside_the_blocks_shows_itself() {
+    use textures::*;
+    let own = [FLAME, WOOL, SKIN, HAIR, FUR, TROUSERS, METAL, DARK, GLOW, HUSK, RED, SHIRT, SHIRT + 1, SHIRT + 4, COPPER_LIVE, STRAW];
+    let mut places: Vec<usize> = own.iter().map(|&t| slot(t)).collect();
+    for t in own {
+        assert_eq!(part_tile(t, Face::North), t);
+        assert!(slot(t) >= block::PAINTED as usize, "{t} borrows the look of a block");
+    }
+    places.sort();
+    places.dedup();
+    assert_eq!(places.len(), own.len());
+    // Cells with the same numbers keep their own look.
+    assert_eq!(face_block_id(block::CHEST + 5, Face::Top), block::WOOD_PLANKS);
+    for lit in [block::LAMP_ON, block::CABLE_ON] {
+        assert!(slot(face_block_id(lit, Face::Top)) >= block::PAINTED as usize);
+    }
+}
+
+#[test]
 fn greedy_water_respects_depth_and_omits_submerged_voxels() {
     let mut scene = world::World::new(0);
     let mut chunk = world::Chunk::new();

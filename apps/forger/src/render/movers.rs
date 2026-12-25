@@ -60,7 +60,7 @@ impl Movers {
             if sides >> i & 1 == 0 {
                 continue;
             }
-            let [u0, v0, u1, v1] = tile(textures::face_block_id(id, face), part);
+            let [u0, v0, u1, v1] = tile(textures::part_tile(id, face), part);
             let normal = turn.apply(n);
             let corner = |a: f32, b: f32| {
                 let local = [0, 1, 2].map(|k| (n[k] + u[k] * a + v[k] * b) * half[k]);

@@ -76,7 +76,6 @@ pub fn slot(id: u8) -> usize {
         return LATER_FROM + n;
     }
     match id {
-        block::CHEST.. => slot(block::WOOD_PLANKS),
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
@@ -217,8 +216,15 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
     }
 }
 
+/// The tile of a part that is drawn by itself: a block or one of the tiles
+/// above, whose numbers cells use for ramps and chests.
+pub fn part_tile(id: u8, face: Face) -> u8 {
+    if id >= EXTRA { id } else { face_block_id(id, face) }
+}
+
 pub fn face_block_id(id: u8, face: Face) -> u8 {
     match (id, face) {
+        (block::CHEST.., _) => block::WOOD_PLANKS,
         (block::GRASS, Face::Bottom) => block::DIRT,
         (block::GRASS, Face::Top) => block::GRASS,
         (block::GRASS, _) => GRASS_BANK,

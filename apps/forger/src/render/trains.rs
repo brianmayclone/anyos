@@ -51,7 +51,7 @@ impl Frame<'_> {
     }
 
     fn face(&mut self, p: [V3; 4], n: [V3; 4], wide: f32, high: f32, id: u8) {
-        let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, Face::North));
+        let (u0, v0, u1, v1) = textures::block_uv(textures::part_tile(id, Face::North));
         let (u1, low) = (u0 + (u1 - u0) * wide.clamp(0.04, 1.0), v0 + (v1 - v0) * high.clamp(0.04, 1.0));
         let uv = [[-u0, low], [-u1, low], [-u1, v0], [-u0, v0]];
         // Seen from the side its normals point to.
