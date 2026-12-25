@@ -10,7 +10,7 @@ const MAX_CLUSTERS: u32 = 4 * 1024 * 1024;
 const MAX_STREAMS: usize = 65536;
 const EOC: u32 = u32::MAX;
 
-fn boot_checksum(v: &[u8]) -> u32 {
+pub(crate) fn boot_checksum(v: &[u8]) -> u32 {
     let mut sum = 0u32;
     for (i, b) in v[..11 * 512].iter().enumerate() {
         if !matches!(i, 106 | 107 | 112) {
@@ -25,7 +25,7 @@ fn valid_boot(v: &[u8]) -> bool {
     v[510..512] == [0x55, 0xaa] && v[11 * 512..].chunks_exact(4).all(|s| u32le(s, 0) == sum)
 }
 
-fn set_checksum(entry: &[u8]) -> u16 {
+pub(crate) fn set_checksum(entry: &[u8]) -> u16 {
     let mut sum = 0u16;
     for (i, b) in entry.iter().enumerate() {
         if !matches!(i, 2 | 3) {

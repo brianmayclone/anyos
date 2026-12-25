@@ -72,6 +72,23 @@ one current preview or `q` to discard it.
   device removal, concurrent access or process termination. Formatting
   does not support rollback.
 
+## Checking an exFAT volume
+
+`fsck.exfat sda2` checks a volume and changes nothing. `fdisk -l` shows the
+names. The check reads both boot regions, all directories, the cluster chains
+of all files, the upcase table and the allocation bitmap. It reports damaged
+entries, clusters that two files use, chains that are too short and clusters in
+use that the bitmap marks as free. Clusters that belong to no file are a
+warning: they waste space but endanger nothing. The exit status is 0 without
+errors, 4 with errors and 1 if the volume could not be checked. `--json` prints
+the result for programs. There is no repair.
+
+A mounted volume can be checked too. Files that change meanwhile can then
+appear as errors, so repeat the check offline before you trust them. The check
+needs one bit of memory per cluster and the part of the FAT that is in use.
+
+The code is `libvolume::exfat_check`. It works on any `Disk`, also on the host.
+
 ## Regression tests
 
 The host tests use memory images and a private temporary file. The optional
@@ -83,6 +100,7 @@ exfatprogs and the two-drive desktop fixture.
 cargo test -p libvolume --target x86_64-unknown-linux-gnu -- --include-ignored
 python3 tests/storage/volumes.py --gui
 python3 tests/storage/volumes.py --gui --gpt
+python3 tests/storage/fsck.py
 ```
 
 The NTFS helper test uses ntfs-3g host tools. The Setup regression boots

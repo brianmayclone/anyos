@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::{format, string::String, vec, vec::Vec};
 mod corefs;
 mod exfat;
+pub mod exfat_check;
 #[cfg(any(target_os = "none", test))]
 pub mod ntfs;
 #[cfg(target_os = "none")]
@@ -282,6 +283,8 @@ pub fn prepare(d: &impl Disk, change: table::Edit) -> Result<Plan> {
 
 #[cfg(test)]
 extern crate std;
+#[cfg(test)]
+mod exfat_check_tests;
 #[cfg(test)]
 mod tests;
 

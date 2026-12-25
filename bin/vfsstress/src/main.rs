@@ -2,7 +2,7 @@
 #![no_main]
 
 use alloc::format;
-use anyos_std::{env, fs, println, process, sys, String, Vec};
+use anyos_std::{env, fs, println, process, sys, vec, String, Vec};
 use core::cell::UnsafeCell;
 
 anyos_std::entry!(main);
@@ -6390,14 +6390,15 @@ fn parse_u32(s: &str) -> Option<u32> {
 }
 
 fn device_size_sectors(device_id: u32) -> Option<u64> {
-    let mut buf = [0u8; anyos_std::process::ARGS_MAX];
+    // Room for every device, so that the kernel uses the 64-byte records.
+    let mut buf = vec![0u8; 256 * 64];
     let count = sys::disk_list(&mut buf);
     if count == u32::MAX {
         return None;
     }
-    let n = (count as usize).min(buf.len() / 32);
+    let n = (count as usize).min(buf.len() / 64);
     for idx in 0..n {
-        let base = idx * 32;
+        let base = idx * 64;
         if buf[base] as u32 == device_id {
             return Some(read_le64(&buf, base + 16));
         }
