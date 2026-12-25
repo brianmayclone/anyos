@@ -3,7 +3,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
-use crate::materials::Reader;
+use crate::materials::{Pictures, Reader};
 use crate::weather::Weather;
 use crate::world::World;
 use crate::mesh::{ChunkMesh, Kind, FLOATS_PER_VERTEX};
@@ -68,6 +68,9 @@ mod far;
 mod phases;
 #[path = "render/shade.rs"]
 mod shade;
+#[path = "render/layers.rs"]
+mod layers;
+pub use layers::work as takes_layers;
 #[path = "render/shaders.rs"]
 mod shaders;
 #[path = "render/tint.rs"]
@@ -157,6 +160,10 @@ pub struct Renderer {
     /// With borders on graphics cards, else the same as `atlas_tex`.
     /// Brings the large pictures while the coarse ones are in use.
     reader: Option<Reader>,
+    /// The materials are layers, not tiles of one picture.
+    layered: bool,
+    upload: Option<layers::Upload>,
+    u_near: i32,
     terrain_tex: u32,
     normal_tex: u32,
     pub sky_vbo: u32,
@@ -446,8 +453,14 @@ impl Renderer {
         let for_driver = gl::get_hw_backend();
         let mut post = post::Post::new();
         let mut block_program = 0;
+        let layered = post.is_some() && reader.pictures == Pictures::Layers;
         if post.is_some() {
-            block_program = compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN);
+            block_program = if layered {
+                let [vs, fs] = gpu_shaders::layered();
+                compile_program(&vs, &fs)
+            } else {
+                compile_program(gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN)
+            };
             if !gl::get_program_link_status(block_program) {
                 post = None;
             }
@@ -487,7 +500,7 @@ impl Renderer {
         if rich {
             let [w, h] = crate::textures::store::COARSE_SIZE;
             let mut pair = [0; 2];
-            reader.coarse(crate::splash::rest, |i, pixels| pair[i] = tiles(w, h, pixels, 3));
+            reader.coarse(crate::splash::rest, |i, pixels| pair[i] = if layered { layers::coarse(i, pixels) } else { tiles(w, h, pixels, 3) });
             [terrain_tex, normal_tex] = pair;
         } else {
             normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
@@ -592,6 +605,9 @@ impl Renderer {
             u_light_mvp,
             u_shadow_map,
             u_tint,
+            layered,
+            upload: None,
+            u_near: gl::get_uniform_location(block_program, "uNear"),
             u_shadow_texel_size,
             u_shadow_strength,
             a_position,
@@ -975,7 +991,7 @@ impl Renderer {
         gl::uniform1i(self.u_texture, 0);
         // The water pass reuses these units. Restore both on every frame.
         gl::active_texture(gl::GL_TEXTURE0 + 1);
-        gl::bind_texture(gl::GL_TEXTURE_2D, self.normal_tex);
+        gl::bind_texture(self.kind_of_tiles(), self.normal_tex);
         gl::uniform1i(self.u_normal_map, 1);
         gl::active_texture(gl::GL_TEXTURE0 + 2);
         gl::bind_texture(gl::GL_TEXTURE_2D, self.clouds);
@@ -1006,7 +1022,12 @@ impl Renderer {
         gl::enable_vertex_attrib_array(self.a_normal as u32);
         gl::enable_vertex_attrib_array(self.a_translucency as u32);
 
-        gl::bind_texture(gl::GL_TEXTURE_2D, self.terrain_tex);
+        gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
+        if self.layered {
+            // Whole numbers for every scale the shader lays a material in.
+            let near = [cam_x, cam_y, cam_z].map(|v| gl::floor(v * 0.01) * 100.0);
+            gl::uniform3f(self.u_near, near[0], near[1], near[2]);
+        }
         self.draw_chunk_group(cam_x, cam_z, stride, &mvp, Kind::Terrain);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
@@ -1016,7 +1037,7 @@ impl Renderer {
             for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
                 gl::enable_vertex_attrib_array(at as u32);
             }
-            gl::bind_texture(gl::GL_TEXTURE_2D, self.terrain_tex);
+            gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         }
         gl::flush();
         self.phases.mark(3);
@@ -1193,11 +1214,26 @@ impl Renderer {
 
     /// Are the large pictures of the materials still on their way?
     pub fn refining(&self) -> bool {
-        self.reader.is_some()
+        self.reader.is_some() || self.upload.is_some()
     }
 
     /// Take over the large pictures of the materials, at most one per frame.
     pub fn refine(&mut self) {
+        if let Some(mut upload) = self.upload.take() {
+            if !upload.step() {
+                self.upload = Some(upload);
+                return;
+            }
+            let error = gl::get_error();
+            anyos_std::println!("forger: layers {} on the card, {} points, error {}", upload.kind, upload.side(), error);
+            if error == gl::GL_NO_ERROR {
+                self.replace_tiles(upload.kind, upload.id);
+            } else {
+                // The coarse ones stay.
+                gl::delete_textures(&[upload.id]);
+            }
+            return;
+        }
         use crate::textures::{store::HEAD, HIGH, WIDE};
         let Some(reader) = &mut self.reader else { return };
         let Some((i, file)) = reader.next() else {
@@ -1206,19 +1242,30 @@ impl Renderer {
             }
             return;
         };
+        if self.layered {
+            self.upload = Some(layers::Upload::new(i, file));
+            return;
+        }
         let begin = anyos_std::sys::uptime_ms();
-        let fresh = tiles(WIDE, HIGH, &file[HEAD..], 5);
-        let place = if i == 0 { &mut self.terrain_tex } else { &mut self.normal_tex };
+        self.replace_tiles(i, tiles(WIDE, HIGH, &file[HEAD..], 5));
+        anyos_std::println!("forger: large picture {} taken over in {} ms", i, anyos_std::sys::uptime_ms().wrapping_sub(begin));
+    }
+
+    fn replace_tiles(&mut self, kind: usize, fresh: u32) {
+        let place = if kind == 0 { &mut self.terrain_tex } else { &mut self.normal_tex };
         let old = core::mem::replace(place, fresh);
         gl::delete_textures(&[old]);
-        anyos_std::println!("forger: large picture {} taken over in {} ms", i, anyos_std::sys::uptime_ms().wrapping_sub(begin));
+    }
+
+    fn kind_of_tiles(&self) -> u32 {
+        if self.layered { gl::GL_TEXTURE_2D_ARRAY } else { gl::GL_TEXTURE_2D }
     }
 
     /// Build all programs and textures again and keep the world.
     fn rebuild(&mut self) {
         // An older reader has to come to its end first.
         self.reader = None;
-        let reader = Reader::start(gl::get_hw_backend());
+        let reader = Reader::start(Pictures::choose(gl::get_hw_backend()));
         let atlas = reader.small(crate::splash::rest);
         let fresh = Self::init(&atlas, reader);
         let old = core::mem::replace(self, fresh);

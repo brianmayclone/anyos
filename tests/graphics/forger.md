@@ -26,6 +26,9 @@ export ANYOS_BASE_ROOT=<folder of the shared image> ANYOS_BUILDSYSTEM=<folder wi
 python3 tests/graphics/forger_guest.py --host-gpu nvidia $(tests/graphics/forger_put.sh) --output build/forger/run
 ```
 
+If the shared image has an older kernel than the driver needs, `--flat-kernel` places a flat
+one (`objcopy -O binary`) into this guest only.
+
 `--series N` takes N pictures in a row, `--options "--showcase --fps-log --hour=16 --day=60"` starts at four in the afternoon with a day per minute, and `--torches` places torches near the start. `--app /Applications/anyBench.app` checks another program with the same libraries.
 
 More scenes: `--year` shows the weather of a year, `--ruin` lets a tower collapse, `--workshop` shows circuits and glass, `--reload` saves a world and compares it after loading (`[forger/reload] same=true`), `--land=1 --tour` visits the regions, a village, a temple and a tower of the open world. `--season=0..3`, `--weather=0..3`, `--seed=` and `--hour=` set the start. `--craft` steers a raft, `--cart` a cart, `--talk` and `--tasks` show villagers and the tasks of a new game, and `--reload-at=N` saves and loads in the middle of a scene. `--by-hand` leaves the steering to `--keys` of the guest test: `--keys NAME click:X:Y` moves the mouse there, clicks and takes a picture, `rclick` is the right button. A second game with `--join=127.0.0.1 --passenger` rides along with a host started with `--host`. With `--audio` the guest test records `sound.wav`. Without a 3D card `--fps-log` also prints `[forger/phases]`, the time of every pass.
@@ -371,14 +374,19 @@ checks their shape on land, floors and bridges. `--sandbox` shows both, `--chape
 --hour=8:20` a hall with the morning sun behind coloured windows. Coloured light
 needs a graphics card.
 
-The texture atlas has 16 by 8 places, the fine one for graphics cards 16 by 5.
+The small texture atlas has 16 by 8 places, 64 points each. On graphics cards every
+material is a layer of a texture array with 512 points and all its smaller levels,
+colours as BC7 and slopes as BC5. `textures/blocks.rs` packs them at build time, a few
+seconds for all. `forger_visuals` unpacks them by the published layout and compares
+them with the painted ones: 35 dB for the worst material, 54 dB in the mean.
 
 ## Start
 
 The build paints all materials once (`tools/forger-textures`) and puts them into
-`Forger.app/textures`, about 75 MB. `materials.rs` reads them in a thread. The game
-begins with tiles of a quarter of the size and takes the large ones over when they
-are there. Every file carries a sum of the sources that painted it. A file that is
+`Forger.app/textures`, about 53 MB. `materials.rs` reads them in a thread. The game
+begins with the levels from 64 points down and takes the large ones over in parts of
+3 MB per picture (`render/layers.rs`). A card or driver without arrays, BC7 or BC5
+gets tiles of 256 points in one picture, which the game paints itself. Every file carries a sum of the sources that painted it. A file that is
 missing, cut off or of other sources is painted in the game instead.
 
 `splash.rs` shows the start picture as soon as the window is there. It goes away

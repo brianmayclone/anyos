@@ -256,6 +256,26 @@ void main() {
 "
 );
 
+/// The land with a layer per material instead of tiles in one picture: no
+/// borders, sharp up close and calm far away.
+pub fn layered() -> [alloc::string::String; 2] {
+    const CELL: &str = " * vec2(0.0625, 0.2);";
+    let vs = VS_TERRAIN
+        .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
+        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
+    let fs = FS_TERRAIN
+        .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;")
+        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
+        .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
+        .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")
+        .replace(&alloc::format!("uv = (floor(uv) + fract(uv) * 0.8 + 0.1){CELL}"), "face = floor(uv);\n        uv = fract(uv);")
+        .replace("vec4 tex = texture2D(uTexture, uv);", "vec3 place = vec3(uv, face.x + face.y * 16.0);\n    vec4 tex = texture2DArray(uTexture, place);")
+        .replace("vec4 material = texture2D(uNormalMap, uv);", "vec4 material = vec4(texture2DArray(uNormalMap, place).rg, 0.0, tex.a);");
+    [vs, fs]
+}
+
 /// Coloured glass as the sun sees it, for the light behind it.
 pub const VS_TINT: &str = "attribute vec3 aPosition;
 attribute vec3 aNormal;

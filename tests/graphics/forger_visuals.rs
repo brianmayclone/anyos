@@ -658,8 +658,8 @@ mod scene;
 fn coarse_tiles_and_logos_survive_their_files() {
     use textures::store;
     let flat = [vec![40u8; store::LARGE_BYTES], vec![90u8; store::LARGE_BYTES]];
-    let file = store::pack_coarse(&flat);
-    let both = store::open(&file, store::COARSE_BYTES).unwrap();
+    let both = store::coarse(&flat);
+    assert_eq!(both.len(), store::COARSE_BYTES);
     assert!(both[..store::COARSE_BYTES / 2].iter().all(|&b| b == 40) && both[store::COARSE_BYTES / 2..].iter().all(|&b| b == 90));
     assert_eq!(store::COARSE_SIZE[0] * store::COARSE_SIZE[1] * 8, store::COARSE_BYTES);
 
@@ -685,4 +685,62 @@ fn the_start_picture_fits_every_window_and_leaves_the_logo_dark_ground() {
             assert!((0.0..=1.0).contains(&s.light) && s.x.is_finite() && s.y < 1.0 && s.size > 0);
         }
     }
+}
+
+/// Reads a block of colours as a graphics card does, by the published layout.
+fn read_bc7(block: &[u8]) -> [[i32; 4]; 16] {
+    let bits = u128::from_le_bytes(block.try_into().unwrap());
+    let take = |at: u32, n: u32| (bits >> at & ((1 << n) - 1)) as i32;
+    assert_eq!(take(0, 7), 64, "mode six");
+    let end = |e: u32| [0, 1, 2, 3].map(|k| take(7 + k * 14 + e * 7, 7) * 2 + take(63 + e, 1));
+    let (a, b) = (end(0), end(1));
+    const W: [i32; 16] = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
+    std::array::from_fn(|i| {
+        let w = W[if i == 0 { take(65, 3) } else { take(64 + i as u32 * 4, 4) } as usize];
+        std::array::from_fn(|k| ((64 - w) * a[k] + w * b[k] + 32) >> 6)
+    })
+}
+
+fn read_bc4(block: &[u8]) -> [i32; 16] {
+    let bits = u64::from_le_bytes(block.try_into().unwrap());
+    let (a, b) = ((bits & 255) as i32, (bits >> 8 & 255) as i32);
+    std::array::from_fn(|i| match bits >> (16 + 3 * i) & 7 {
+        0 => a,
+        1 => b,
+        c if a > b => ((8 - c as i32) * a + (c as i32 - 1) * b) / 7,
+        _ => panic!("the other mode is not in use"),
+    })
+}
+
+#[test]
+fn layers_in_blocks_look_like_the_painted_ones() {
+    use textures::{blocks, layer, store, TILE_COUNT};
+    assert_eq!((store::side(store::LEVELS - 1), store::side(store::COARSE_LEVEL)), (1, 64));
+    let (mut worst, mut sum) = ((f32::MAX, 0), 0.0);
+    for id in 0..TILE_COUNT {
+        const SIDE: usize = 128;
+        let [colors, slopes] = layer(id, SIDE);
+        let (mut off, mut bent) = (0i64, 0i32);
+        let squeezed = [blocks::squeeze(&colors, SIDE, blocks::bc7), blocks::squeeze(&slopes, SIDE, blocks::bc5)];
+        for n in 0..squeezed[0].len() / 16 {
+            let (bx, by) = (n % (SIDE / 4) * 4, n / (SIDE / 4) * 4);
+            let read = read_bc7(&squeezed[0][n * 16..][..16]);
+            let way = [0, 8].map(|k| read_bc4(&squeezed[1][n * 16 + k..][..8]));
+            for i in 0..16 {
+                let at = ((by + i / 4) * SIDE + bx + i % 4) * 4;
+                off += (0..3).map(|k| (read[i][k] - colors[at + k] as i32).pow(2) as i64).sum::<i64>();
+                assert!((read[i][3] - colors[at + 3] as i32).abs() <= 3);
+                bent = bent.max((0..2).map(|k| (way[k][i] - slopes[at + k] as i32).abs()).max().unwrap());
+            }
+        }
+        // A step of an eighth part between the ends is the most.
+        assert!(bent <= 19, "{id}: {bent}");
+        let quality = 10.0 * (255.0f32 * 255.0 / (off as f32 / (SIDE * SIDE * 3) as f32).max(0.01)).log10();
+        sum += quality;
+        if quality < worst.0 {
+            worst = (quality, id);
+        }
+    }
+    println!("worst {worst:?}, mean {} dB", sum / TILE_COUNT as f32);
+    assert!(worst.0 > 33.0 && sum / TILE_COUNT as f32 > 38.0, "{worst:?} {}", sum / TILE_COUNT as f32);
 }

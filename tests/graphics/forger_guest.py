@@ -54,6 +54,7 @@ def main():
     cli.add_argument("--keys", nargs=2, action="append", default=[], metavar=("NAME", "KEYS"),
                      help="press keys, comma separated with an optional time in ms, then take a picture; "
                           "click and rclick are the buttons of the mouse, click:X:Y elsewhere, hold MS digs")
+    cli.add_argument("--flat-kernel", type=Path, help="flat kernel for this guest only, if the image has an older one")
     cli.add_argument("--put", nargs=2, action="append", default=[], metavar=("HOST", "GUEST"))
     args = cli.parse_args()
     if args.software and args.host_gpu:
@@ -68,9 +69,15 @@ def main():
     for old in (disk, note):
         old.unlink(missing_ok=True)
     put = [part for pair in args.put for part in ("--put", *pair)]
+    kernel = ["--put", args.flat_kernel.resolve(), "/System/kernel.bin"] if args.flat_kernel else []
     subprocess.run([sys.executable, ROOT / "tests/compat/common_base.py", "--root",
                     os.environ.get("ANYOS_BASE_ROOT", ROOT / "build/common-base"),
-                    "overlay", *put, disk], check=True)
+                    "overlay", *put, *kernel, disk], check=True)
+    if args.flat_kernel:
+        sys.path.insert(0, str(ROOT / "tests/compat"))
+        from overlay_files import inject_esp_kernel
+        base = Path(os.environ.get("ANYOS_BASE_ROOT", ROOT / "build/common-base")) / "current"
+        inject_esp_kernel(base.resolve() / "anyos-uefi.img", disk, args.flat_kernel.resolve())
     os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "Forger/" + ("CPU" if args.software else "VirGL " + (args.host_gpu or "Mesa")))
 
     def card(cmd):

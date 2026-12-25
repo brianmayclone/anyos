@@ -476,6 +476,47 @@ pub fn reduced(id: u8) -> Option<Vec<(Color, i16)>> {
     )
 }
 
+/// Fine grain that only shows at arm's length: strength in light and height.
+fn close(id: u8) -> [f32; 2] {
+    match id {
+        block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE => [13.0, 0.75],
+        block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
+        block::DIRT | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | GRASS_BANK => [15.0, 0.8],
+        block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],
+        block::SNOW => [5.0, 0.35],
+        _ => [0.0; 2],
+    }
+}
+
+/// Colours and slopes of one tile, with the share of its broad patches in the
+/// last channel of the colours.
+pub fn layer(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {
+    let mut tile = tile(id, size);
+    let [light, high] = close(id);
+    if light > 0.0 && size > 256 {
+        for (i, (color, height)) in tile.iter_mut().enumerate() {
+            let (u, v) = (((i % size) as f32 + 0.5) / size as f32, ((i / size) as f32 + 0.5) / size as f32);
+            let grain = noise(u, v, 150, 150, 900) * 0.45 + noise(u, v, 230, 230, 901) * 0.55;
+            // Some crumbs stand out.
+            let crumb = smooth(0.55, 0.9, noise(u, v, 120, 120, 902)) - smooth(0.6, 0.9, noise(u, v, 140, 140, 903));
+            *color = tint(*color, (grain * 0.7 + crumb * 0.8) * light);
+            *height += (grain * 0.6 + crumb * 0.9) * high;
+        }
+    }
+    let mut out = [Vec::with_capacity(size * size * 4), Vec::with_capacity(size * size * 4)];
+    let steep = size as f32 / 256.0 * 0.32;
+    let height = |x: usize, y: usize| tile[y % size * size + x % size].1;
+    for (x, y) in (0..size * size).map(|i| (i % size, i / size)) {
+        let [r, g, b] = tile[y * size + x].0.map(|c| c.clamp(0.0, 255.0) as u8);
+        out[0].extend([r, g, b, soft]);
+        let dx = (height(x + size - 1, y) - height(x + 1, y)) * steep;
+        let dy = (height(x, y + size - 1) - height(x, y + 1)) * steep;
+        let k = 127.0 / sqrt(dx * dx + dy * dy + 1.0);
+        out[1].extend([(128.0 + dx * k) as u8, (128.0 + dy * k) as u8, (128.0 + k) as u8, 255]);
+    }
+    out
+}
+
 /// Colours and slopes of one tile with a border of an eighth around it, in
 /// which it goes on from the other side.
 pub fn framed(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {

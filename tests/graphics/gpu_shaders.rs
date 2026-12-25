@@ -132,7 +132,12 @@ fn rich_programs_translate_and_fit_one_submission() {
     let plain = forger::FS_WATER.replace(rich::WATER_END, rich::WATER_LINEAR);
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && plain.contains(rich::WATER_LINEAR));
+    let [layered_vs, layered_fs] = rich::layered();
+    assert!(!layered_fs.contains("texture2D(uTexture") && !layered_fs.contains("0.0625, 0.2") && layered_vs.contains("vLocal = "));
+    assert_eq!(layered_fs.matches("texture2DArray(").count(), 2);
+    assert_eq!(layered_fs.matches("vLocal.x").count(), 2);
     for (name, vs, fs) in [
+        ("layered", &layered_vs[..], &layered_fs[..]),
         ("terrain", rich::VS_TERRAIN, rich::FS_TERRAIN),
         ("tint", rich::VS_TINT, rich::FS_TINT),
         ("sky", forger::VS_SKY, &sky),

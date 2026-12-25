@@ -3,6 +3,8 @@ extern crate alloc;
 use crate::block;
 use alloc::vec::Vec;
 
+#[path = "textures/blocks.rs"]
+pub mod blocks;
 #[path = "textures/fine.rs"]
 mod fine;
 #[path = "textures/store.rs"]
@@ -66,7 +68,7 @@ pub const STRAW: u8 = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
 const LATER: [u8; 6] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT];
 const LATER_FROM: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
-const TILE_COUNT: usize = LATER_FROM + LATER.len();
+pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
 pub fn slot(id: u8) -> usize {
@@ -593,7 +595,7 @@ fn foliage(tile: &mut [(Color, i16)], id: u8) {
     }
 }
 
-/// Points of a tile on graphics cards. A border of an eighth goes around it,
+/// Points of a tile on graphics cards without layers. A border of an eighth goes around it,
 /// so smaller levels and smooth edges never mix in a neighbour.
 pub const FINE: usize = 256;
 pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
@@ -601,13 +603,16 @@ pub const WIDE: usize = ATLAS_COLS * (FINE + FINE / 4);
 /// The shader of the land counts with the same number.
 pub const FINE_ROWS: usize = 5;
 pub const HIGH: usize = FINE_ROWS * (FINE + FINE / 4);
-// The kernel takes no larger picture at once, see MAX_SURFACE_BYTES there.
-const _: () = assert!(WIDE * HIGH * 4 <= 4096 * 2160 * 4);
 
 /// All tiles in the large size, one after the other: place, colours, slopes.
 pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
     let step = FINE + FINE / 4;
     (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
+}
+
+/// A material in any size: colours and slopes.
+pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
+    fine::layer(tile_at(id), size, softness(tile_at(id)))
 }
 
 /// How much broad patches of light and dark show on a material.

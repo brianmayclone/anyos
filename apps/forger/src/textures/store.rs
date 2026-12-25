@@ -6,29 +6,56 @@
 
 use alloc::vec::Vec;
 
-use super::{generate_atlas, fine_tiles, Atlas, ATLAS_COLS, ATLAS_H, ATLAS_W, FINE, HIGH, WIDE};
+use super::{blocks, fine_tiles, generate_atlas, layer, Atlas, ATLAS_COLS, ATLAS_H, ATLAS_W, FINE, HIGH, TILE_COUNT, WIDE};
 
 /// Colours and slopes of the small atlas, one after the other.
 pub const SMALL: &str = "materials.tex";
-/// Colours and slopes of the large tiles.
-pub const LARGE: [&str; 2] = ["colors.tex", "slopes.tex"];
 pub const SMALL_BYTES: usize = 2 * ATLAS_W * ATLAS_H * 4;
+/// Bytes of one picture with all tiles for cards without layers.
 pub const LARGE_BYTES: usize = WIDE * HIGH * 4;
-/// The large tiles at a quarter of their size, colours and slopes. The game
-/// begins with them while the large ones are still being read.
-pub const COARSE: &str = "coarse.tex";
 pub const COARSE_SIZE: [usize; 2] = [WIDE / 4, HIGH / 4];
 pub const COARSE_BYTES: usize = LARGE_BYTES / 8;
 
+/// Points of a layer. Every material has its own, in blocks that graphics
+/// cards read as they are, down to a single point.
+pub const LAYER: usize = 512;
+pub const LEVELS: usize = LAYER.ilog2() as usize + 1;
+/// Colours and slopes of the layers.
+pub const LAYERS: [&str; 2] = ["colors.tex", "slopes.tex"];
+/// Levels from here on are in a file of their own, for both. The game begins
+/// with them while the large ones are still being read.
+pub const COARSE: &str = "coarse.tex";
+pub const COARSE_LEVEL: usize = 3;
+
+pub const fn side(level: usize) -> usize {
+    LAYER >> level
+}
+
+/// Bytes of a level with all materials.
+pub const fn level_bytes(level: usize) -> usize {
+    blocks::along(side(level)) * blocks::along(side(level)) * blocks::BYTES * TILE_COUNT
+}
+
+/// Bytes of all levels from one on.
+pub const fn layers_bytes(from: usize) -> usize {
+    let (mut sum, mut level) = (0, from);
+    while level < LEVELS {
+        sum += level_bytes(level);
+        level += 1;
+    }
+    sum
+}
+
 /// The pictures start here in a file.
 pub const HEAD: usize = 16;
-const MAGIC: [u8; 8] = *b"FORGTEX1";
+const MAGIC: [u8; 8] = *b"FORGTEX2";
 
 /// Stands for the sources that paint: files of other sources are not used.
 const KEY: u64 = {
-    let sources: [&[u8]; 5] = [
+    let sources: [&[u8]; 6] = [
         include_bytes!("../textures.rs"),
         include_bytes!("fine.rs"),
+        include_bytes!("blocks.rs"),
         include_bytes!("../block.rs"),
         include_bytes!("../math.rs"),
         include_bytes!("../logo.rs"),
@@ -70,8 +97,12 @@ pub fn pack_small() -> Vec<u8> {
     pack(&[&atlas.color, &atlas.normals])
 }
 
-/// Paints the large pictures. Only the build does this, or a game whose
-/// files are missing.
+/// Whether a file begins as one of this game.
+pub fn fits(head: &[u8]) -> bool {
+    head.len() >= HEAD && head[..8] == MAGIC && head[8..HEAD] == KEY.to_le_bytes()
+}
+
+/// Paints the large pictures for cards without layers.
 pub fn paint_large() -> [Vec<u8>; 2] {
     let mut all = [(); 2].map(|_| alloc::vec![0; LARGE_BYTES]);
     let side = (FINE + FINE / 4) * 4;
@@ -99,7 +130,32 @@ fn half(picture: &[u8], wide: usize) -> Vec<u8> {
     out
 }
 
-pub fn pack_coarse(large: &[Vec<u8>; 2]) -> Vec<u8> {
-    let [colors, slopes] = large.each_ref().map(|picture| half(&half(picture, WIDE), WIDE / 2));
-    pack(&[&colors, &slopes])
+/// The first pictures for cards without layers.
+pub fn coarse(large: &[Vec<u8>; 2]) -> Vec<u8> {
+    large.iter().flat_map(|picture| half(&half(picture, WIDE), WIDE / 2)).collect()
+}
+
+/// All levels of a material in blocks, colours and slopes.
+pub fn squeezed(id: usize) -> [Vec<Vec<u8>>; 2] {
+    let mut kind = 0;
+    layer(id, LAYER).map(|mut picture| {
+        let block = [blocks::bc7, blocks::bc5][kind];
+        kind += 1;
+        (0..LEVELS)
+            .map(|level| {
+                if level > 0 {
+                    picture = half(&picture, side(level - 1));
+                }
+                blocks::squeeze(&picture, side(level), block)
+            })
+            .collect()
+    })
+}
+
+/// The files of the layers and the coarse one, from all materials in order.
+pub fn pack_layers(materials: &[[Vec<Vec<u8>>; 2]]) -> [Vec<u8>; 3] {
+    let levels = |kind: usize, from: usize| (from..LEVELS).flat_map(move |level| materials.iter().map(move |m| &m[kind][level][..]));
+    let [colors, slopes] = [0, 1].map(|kind| pack(&levels(kind, 0).collect::<Vec<_>>()));
+    let coarse = pack(&levels(0, COARSE_LEVEL).chain(levels(1, COARSE_LEVEL)).collect::<Vec<_>>());
+    [colors, slopes, coarse]
 }

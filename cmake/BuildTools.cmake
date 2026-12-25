@@ -137,6 +137,7 @@ add_custom_command(
     "${_FORGER_SRC}/logo.rs"
     "${_FORGER_SRC}/textures.rs"
     "${_FORGER_SRC}/textures/fine.rs"
+    "${_FORGER_SRC}/textures/blocks.rs"
     "${_FORGER_SRC}/textures/store.rs"
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Painting the materials of Forger"

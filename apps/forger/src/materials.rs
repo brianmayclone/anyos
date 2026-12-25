@@ -70,51 +70,112 @@ fn take(i: usize) -> Option<Vec<u8>> {
     })
 }
 
-/// A file that fits, or else what `paint` makes.
-fn sure(name: &str, bytes: usize, paint: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
-    let file = file(name);
-    if store::open(&file, bytes).is_some() {
-        return file;
+/// Which pictures a renderer works with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pictures {
+    /// Only the small atlas, without a graphics card.
+    Small,
+    /// Large tiles side by side, painted now, for cards without layers.
+    Painted,
+    /// Finished layers in blocks.
+    Layers,
+}
+
+impl Pictures {
+    /// The best this graphics card and the files of the app offer.
+    pub fn choose(card: bool) -> Self {
+        if !card {
+            return Self::Small;
+        }
+        let known = ["GL_EXT_texture_array", "GL_EXT_texture_compression_bptc", "GL_EXT_texture_compression_rgtc"];
+        if let Some(name) = known.into_iter().find(|name| !libgl_client::has_extension(name)) {
+            anyos_std::println!("forger: no {}, painting the materials", name);
+            return Self::Painted;
+        }
+        if !crate::render::takes_layers() {
+            anyos_std::println!("forger: the graphics card refused a layer, painting the materials");
+            return Self::Painted;
+        }
+        let whole = store::LAYERS.map(|name| (name, store::layers_bytes(0)));
+        for (name, bytes) in whole.into_iter().chain([(store::COARSE, 2 * store::layers_bytes(store::COARSE_LEVEL))]) {
+            if !fits(name, bytes) {
+                missing(name);
+                return Self::Painted;
+            }
+        }
+        Self::Layers
     }
-    missing(name);
-    paint()
+}
+
+/// Looks only at the beginning and the size of a file.
+fn fits(name: &str, bytes: usize) -> bool {
+    use anyos_std::fs;
+    let path = format!("{}/{}", FOLDER, name);
+    let mut about = [0; 7];
+    if fs::stat(&path, &mut about) != 0 || about[1] as usize != store::HEAD + bytes {
+        return false;
+    }
+    let file = fs::open(&path, 0);
+    if file == u32::MAX {
+        return false;
+    }
+    let mut head = [0; store::HEAD];
+    let read = fs::read(file, &mut head);
+    fs::close(file);
+    read as usize == store::HEAD && store::fits(&head)
 }
 
 fn read_small() {
-    put(SMALL, sure(store::SMALL, store::SMALL_BYTES, store::pack_small));
+    let mut small = file(store::SMALL);
+    if store::open(&small, store::SMALL_BYTES).is_none() {
+        missing(store::SMALL);
+        small = store::pack_small();
+    }
+    put(SMALL, small);
 }
 
 /// What is needed first comes first.
-fn read_all() {
+fn read_layers() {
     read_small();
-    put(COARSE, sure(store::COARSE, store::COARSE_BYTES, || store::pack_coarse(&store::paint_large())));
-    for (i, name) in store::LARGE.into_iter().enumerate() {
+    let mut coarse = file(store::COARSE);
+    // The game waits for this one, better grey than never.
+    coarse.resize(store::HEAD + 2 * store::layers_bytes(store::COARSE_LEVEL), 0);
+    put(COARSE, coarse);
+    for (i, name) in store::LAYERS.into_iter().enumerate() {
         let file = file(name);
-        if store::open(&file, store::LARGE_BYTES).is_none() {
-            missing(name);
-            store::paint_large().iter().enumerate().for_each(|(i, picture)| put(LARGE + i, store::pack(&[picture])));
-            return;
+        if store::open(&file, store::layers_bytes(0)).is_some() {
+            put(LARGE + i, file);
         }
-        put(LARGE + i, file);
     }
+}
+
+fn paint_all() {
+    read_small();
+    let large = store::paint_large();
+    put(COARSE, store::pack(&[&store::coarse(&large)]));
+    large.iter().enumerate().for_each(|(i, picture)| put(LARGE + i, store::pack(&[picture])));
 }
 
 /// Reads the pictures in the background. One at a time may exist.
 pub struct Reader {
     thread: Option<Thread>,
+    pub pictures: Pictures,
 }
 
 impl Reader {
-    /// `card`: also the pictures for graphics cards.
-    pub fn start(card: bool) -> Self {
+    pub fn start(pictures: Pictures) -> Self {
         SHELVES.iter().for_each(|shelf| shelf.state.store(EMPTY, Release));
-        let work = if card { read_all } else { read_small };
+        let work = match pictures {
+            Pictures::Small => read_small,
+            Pictures::Painted => paint_all,
+            Pictures::Layers => read_layers,
+        };
         let thread = Thread::spawn_with_stack(work, 256 * 1024, "forger-pictures").ok();
         if thread.is_none() {
             anyos_std::println!("forger: no thread for the pictures, waiting for them");
             work();
         }
-        Self { thread }
+        Self { thread, pictures }
     }
 
     fn wait(&self, i: usize, mut idle: impl FnMut()) -> Vec<u8> {
@@ -134,7 +195,7 @@ impl Reader {
     /// Hands over colours and slopes of the coarse tiles for graphics cards.
     pub fn coarse(&self, idle: impl FnMut(), mut show: impl FnMut(usize, &[u8])) {
         let file = self.wait(COARSE, idle);
-        file[store::HEAD..].chunks_exact(store::COARSE_BYTES / 2).enumerate().for_each(|(i, picture)| show(i, picture));
+        file[store::HEAD..].chunks_exact((file.len() - store::HEAD) / 2).enumerate().for_each(|(i, picture)| show(i, picture));
     }
 
     /// The next finished large picture: 0 are the colours, 1 the slopes.

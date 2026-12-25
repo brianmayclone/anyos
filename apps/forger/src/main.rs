@@ -225,7 +225,7 @@ fn main() {
     anyos_std::println!("forger: libphysics loaded");
 
     splash::stage("Mixing the materials", 0.8, 24);
-    let reader = materials::Reader::start(gl::get_hw_backend());
+    let reader = materials::Reader::start(materials::Pictures::choose(gl::get_hw_backend()));
     let atlas = reader.small(splash::rest);
     let mut renderer = Renderer::init(&atlas, reader);
     renderer.phases.on = fps_log;
