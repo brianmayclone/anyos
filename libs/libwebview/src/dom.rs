@@ -44,9 +44,20 @@ struct Ids {
     /// Nodes behind these have not been looked at.
     known: usize,
     entries: Vec<(u32, u32)>,
+    /// The same for what came last.
+    fresh: Vec<(u32, u32)>,
 }
 
 impl Ids {
+    fn called(&self, name: &str) -> [&[(u32, u32)]; 2] {
+        let hash = Self::hash(name);
+        [&self.entries, &self.fresh].map(|entries| {
+            let first = entries.partition_point(|entry| entry.0 < hash);
+            let count = entries[first..].partition_point(|entry| entry.0 == hash);
+            &entries[first..first + count]
+        })
+    }
+
     fn hash(id: &str) -> u32 {
         id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
     }
@@ -68,10 +79,20 @@ impl Ids {
         }
     }
 
-    fn insert(&mut self, id: &str, node: NodeId) {
-        let entry = (Self::hash(id), node as u32);
-        if let Err(at) = self.entries.binary_search(&entry) {
-            self.entries.insert(at, entry);
+    fn insert(&mut self, name: &str, node: NodeId) {
+        let entry = (Self::hash(name), node as u32);
+        if let Err(at) = self.fresh.binary_search(&entry) {
+            self.fresh.insert(at, entry);
+        }
+        self.settle();
+    }
+
+    /// The list of all nodes is only put in order when much is new.
+    fn settle(&mut self) {
+        if self.fresh.len() > 256 + self.entries.len() / 2 {
+            self.entries.append(&mut self.fresh);
+            self.entries.sort();
+            self.entries.dedup();
         }
     }
 }
@@ -703,11 +724,28 @@ impl Dom {
         })
     }
 
+    /// How many nodes had this ID or class once. Most of them may have left
+    /// the document or changed since.
+    pub(crate) fn count_called(&self, name: &str) -> usize {
+        self.known_ids().called(name).iter().map(|entries| entries.len()).sum()
+    }
+
     fn nodes_called(&self, id: &str, test: impl Fn(NodeId) -> bool) -> Vec<NodeId> {
+        let mut nodes: Vec<NodeId> = self.known_ids().called(id).into_iter().flatten()
+            .map(|entry| entry.1 as NodeId)
+            .filter(|&node| test(node))
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes
+    }
+
+    /// The index with all nodes made until now.
+    fn known_ids(&self) -> core::cell::RefMut<'_, Ids> {
         let mut ids = self.ids.borrow_mut();
         let count = self.nodes.len();
         // Scripts may invent new classes all the time.
-        if ids.known > count || ids.entries.len() > 8 * count + 4096 {
+        if ids.known > count || ids.entries.len() + ids.fresh.len() > 8 * count + 4096 {
             *ids = Ids::default();
         }
         let new = (ids.known..count).flat_map(|node| {
@@ -717,23 +755,17 @@ impl Dom {
                 .map(move |word| (word, node))
         });
         if count - ids.known > 16 {
-            ids.entries.extend(new.map(|(id, node)| (Ids::hash(id), node as u32)));
-            // Keeps the part that is in order already.
-            ids.entries.sort();
-            ids.entries.dedup();
+            ids.fresh.extend(new.map(|(id, node)| (Ids::hash(id), node as u32)));
+            ids.fresh.sort();
+            ids.fresh.dedup();
+            ids.settle();
         } else {
             for (id, node) in new {
                 ids.insert(id, node);
             }
         }
         ids.known = count;
-        let hash = Ids::hash(id);
-        let first = ids.entries.partition_point(|entry| entry.0 < hash);
-        ids.entries[first..].iter()
-            .take_while(|entry| entry.0 == hash)
-            .map(|entry| entry.1 as NodeId)
-            .filter(|&node| test(node))
-            .collect()
+        ids
     }
 
     /// Replace what a node is.

@@ -839,6 +839,12 @@ impl Key<'_> {
         }
     }
 
+    /// At most that many nodes have this name.
+    pub(super) fn count(&self, dom: &Dom) -> usize {
+        let (Self::Id(name) | Self::Class(name)) = self;
+        dom.count_called(name)
+    }
+
     pub(super) fn is_on(&self, node: &super::VirtualNode) -> bool {
         node.attrs.iter().any(|(name, value)| match self {
             Self::Id(id) => name.eq_ignore_ascii_case("id") && value == id,
@@ -937,6 +943,14 @@ pub(super) fn query_nodes(
     }
 }
 
+/// Whether following the keys is less work than a walk through the tree. A
+/// page that makes its lists anew all the time leaves thousands of nodes with
+/// the same class behind.
+fn is_shorter(dom: &Dom, root: usize, keys: &[Key<'_>]) -> bool {
+    let count: usize = keys.iter().map(|key| key.count(dom)).sum();
+    count <= 32 || tree_order(dom, root, false).nth(4 * count).is_some()
+}
+
 /// The matching nodes in tree order, the root among them. `keys` lead to all
 /// of them except for those in `more`.
 pub(super) fn find_along<'a>(
@@ -946,7 +960,7 @@ pub(super) fn find_along<'a>(
     more: &[usize],
     test: impl Fn(usize) -> bool + 'a,
 ) -> impl Iterator<Item = usize> + 'a {
-    let branches = keys.filter(|_| root < dom.nodes.len()).map(|keys| {
+    let branches = keys.filter(|keys| root < dom.nodes.len() && is_shorter(dom, root, keys)).map(|keys| {
         let nodes = keys.iter().flat_map(|key| key.nodes(dom));
         Branches::new(dom, root, nodes.chain(more.iter().copied()))
     });
@@ -1643,5 +1657,31 @@ fn the_index_finds_what_a_walk_finds() {
             .filter(|&id| selector.matches(&dom, id, &query)).collect();
         assert_eq!(query_nodes(&dom, root, text, true, false), expected, "{text} below {root:?}");
         assert_eq!(query_nodes(&dom, root, text, false, false), expected[..expected.len().min(1)]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn elements_left_behind_do_not_get_in_the_way() {
+    let mut dom = Dom::new();
+    let element = |class: &str| {
+        let attr = crate::dom::Attr { name: "class".into(), value: class.into() };
+        crate::dom::NodeType::Element { tag: Tag::Div, attrs: [attr].into_iter().collect() }
+    };
+    let root = dom.add_node(element("root"), None);
+    let mut old: Vec<usize> = Vec::new();
+    for round in 0..40 {
+        for id in old.drain(..) {
+            dom.nodes[id].parent = None;
+        }
+        dom.nodes[root].children.clear();
+        for item in 0..50 {
+            let id = dom.add_node(element(if item % 7 == 0 { "item odd" } else { "item" }), Some(root));
+            old.push(id);
+        }
+        assert_eq!(query_nodes(&dom, None, ".item", true, false), old, "{round}");
+        let odd: Vec<usize> = old.iter().copied().step_by(7).collect();
+        assert_eq!(query_nodes(&dom, Some(root), ".odd", true, false), odd);
+        assert_eq!(dom.count_called("odd"), 8 * (round + 1));
     }
 }

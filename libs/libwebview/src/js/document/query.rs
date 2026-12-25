@@ -130,6 +130,9 @@ impl<'a> Query<'a> {
     fn only(&self, bridge: &super::super::DomBridge, scratch: &selector::Query) -> Option<Option<i64>> {
         const MANY: usize = 64;
         let (dom, pending, keys) = (bridge.dom(), &scratch.pending, self.keys()?);
+        if keys.iter().map(|key| key.count(dom)).sum::<usize>() > MANY {
+            return None;
+        }
         // The document stays as it is during a turn. Only the nodes with
         // queued attributes can have other names than at its start.
         let mut nodes: Vec<usize> = keys.iter().flat_map(|key| key.nodes(dom)).chain(pending.changed()).collect();
