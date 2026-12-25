@@ -824,6 +824,7 @@ impl WebView {
         let content_view = ui::View::new();
         content_view.set_size(w, h);
         content_view.set_color(0xFFFFFFFF); // white background
+        scroll_view.set_color(0xFFFFFFFF);
         scroll_view.add(&content_view);
 
         Self::new_with_views(scroll_view, content_view, w, h)
@@ -995,6 +996,12 @@ impl WebView {
         self.submit_cb_ud = userdata;
     }
 
+    /// The page and the strips beside it where scrollbars appear.
+    fn color_page(&self, color: u32) {
+        self.scroll_view.set_color(color);
+        self.content_view.set_color(color);
+    }
+
     /// The colour shown where a page has no background of its own, also while
     /// it loads. White unless the embedder sets another (ARGB).
     pub fn set_base_background(&mut self, color: u32) {
@@ -1004,7 +1011,7 @@ impl WebView {
         } else {
             self.bg_color_cached = color;
             if !self.headless {
-                self.content_view.set_color(color);
+                self.color_page(color);
             }
         }
     }
@@ -1232,7 +1239,7 @@ impl WebView {
         if !self.headless {
             self.content_view
                 .set_size(self.viewport_width as u32, self.viewport_height.max(1));
-            self.content_view.set_color(self.base_background);
+            self.color_page(self.base_background);
         }
         // Clear all stylesheets (external + inline).
         self.external_sheets.clear();
@@ -2497,7 +2504,7 @@ impl WebView {
             self.relayout();
         } else if !self.headless {
             self.content_view.set_size(w, h.max(1));
-            self.content_view.set_color(self.base_background);
+            self.color_page(self.base_background);
         }
     }
 
@@ -2903,7 +2910,7 @@ impl WebView {
         if !self.headless {
             self.content_view
                 .set_size(self.viewport_width as u32, self.viewport_height.max(1));
-            self.content_view.set_color(self.base_background);
+            self.color_page(self.base_background);
         }
     }
 
@@ -4728,6 +4735,7 @@ impl WebView {
         let Some(root) = self.layout_root.as_mut() else { return };
         Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
         if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.page_width = self.page_width;
             self.js_runtime.move_geometry(root, dom, &self.resolved_styles_cache);
         }
         self.render_cached_geometry();
@@ -6086,7 +6094,7 @@ impl WebView {
     ) {
         let bg_color = resolve_root_background_color(dom, styles, self.base_background);
         if !self.headless {
-            self.content_view.set_color(bg_color);
+            self.color_page(bg_color);
         }
         self.bg_color_cached = bg_color;
         let doc_w = self.paint_width.max(1) as u32;
@@ -6103,6 +6111,7 @@ impl WebView {
         let plain = self.altered_nodes().is_empty() && self.style_reuse.holds(&self.resolved_styles_cache)
             && core::ptr::eq(styles, self.resolved_styles_cache.as_slice());
         let basis = js::StyleBasis::new(&self.style_reuse, plain, Vec::new());
+        self.js_runtime.page_width = self.page_width;
         self.js_runtime.update_geometry(root, dom, styles, basis, self.style_reuse.variables(), &self.resolved_pseudo_styles, self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
@@ -7113,6 +7122,7 @@ impl WebView {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles, self.base_background);
             let basis = js::StyleBasis::new(&self.style_reuse, style_budget.is_none(), self.altered_nodes());
+            self.js_runtime.page_width = self.page_width;
             self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return true;
@@ -7125,7 +7135,7 @@ impl WebView {
         // Sync content view background to the propagated root/html background.
         let bg_color = resolve_root_background_color(d, &styles, self.base_background);
         if !self.headless {
-            self.content_view.set_color(bg_color);
+            self.color_page(bg_color);
         }
 
         // Set content view height to document height.
@@ -7203,6 +7213,7 @@ impl WebView {
         );
 
         let basis = js::StyleBasis::new(&self.style_reuse, style_budget.is_none(), self.altered_nodes());
+        self.js_runtime.page_width = self.page_width;
         self.js_runtime.update_geometry(&root, d, &styles, basis, self.style_reuse.variables(), &pseudo_styles, self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);

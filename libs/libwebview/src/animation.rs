@@ -221,6 +221,7 @@ impl WebView {
             return false;
         }
         if updates.values().any(|paint| paint.transform) {
+            self.js_runtime.page_width = self.page_width;
             self.js_runtime.move_geometry(root, dom, &self.resolved_styles_cache);
         }
         // Two animations at opposite ends must not invalidate every tile

@@ -787,3 +787,16 @@ fn scrolling_below_a_fixed_header() {
         std::eprintln!("head {}: {} us per step, worst {worst}", !head.is_empty(), start.elapsed().as_micros() / 200);
     }
 }
+
+#[test]
+fn scripts_see_the_page_without_its_scrollbar() {
+    let bar = crate::scroll_metrics::BAR_EXTENT as i32;
+    for (height, page) in [(3000, 900 - bar), (30, 900)] {
+        let mut view = WebView::new(900, 547);
+        view.set_html(&alloc::format!("<!DOCTYPE html><body style='margin:0'><div style='height:{height}px'></div>\
+            <script>var root=document.documentElement;onload=function(){{document.title=[innerWidth,root.clientWidth,\
+            root.offsetWidth,root.scrollWidth,document.body.clientWidth].join()}}</script>"));
+        view.execute_js(&["onload()".into()]);
+        assert_eq!(view.get_title().as_deref(), Some(&*alloc::format!("900,{page},{page},{page},{page}")));
+    }
+}

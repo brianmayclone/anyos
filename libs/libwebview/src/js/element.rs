@@ -4142,13 +4142,13 @@ fn root_dimension(vm: &mut Vm, node: i64, name: &str) -> Option<i32> {
     if bridge.dom().tag(id) != Some(crate::dom::Tag::Html) || bridge.dom().nodes[id].parent.is_some() {
         return None;
     }
-    let [_, _, width, _] = bridge.geometry.get(id).copied().flatten()?;
-    let extent = bridge.geometry.extent;
-    let window = vm.get_global("window");
+    bridge.geometry.get(id).copied().flatten()?;
+    let (extent, page_width) = (bridge.geometry.extent, bridge.geometry.page_width);
     let horizontal = name.ends_with("Width");
-    let view = window.get_property(if horizontal { "innerWidth" } else { "innerHeight" }).to_number() as i32;
     // The layout viewport excludes a classic scrollbar.
-    let view = if horizontal && view - width <= crate::scroll_metrics::BAR_EXTENT as i32 { view.min(width) } else { view };
+    let view = if horizontal { page_width } else {
+        vm.get_global("window").get_property("innerHeight").to_number() as i32
+    };
     if name.starts_with("client") {
         return Some(view);
     }

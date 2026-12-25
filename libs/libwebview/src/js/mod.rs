@@ -1805,6 +1805,8 @@ pub struct JsRuntime {
     total_elapsed_ms: u64,
     /// Viewport dimensions exposed to `window`.
     viewport_width: u32,
+    /// The viewport without the scrollbar of the page, as last laid out.
+    pub(crate) page_width: i32,
     viewport_height: u32,
     owns_realm: bool,
     native_api_initialized: bool,
@@ -1940,6 +1942,8 @@ pub(super) struct Geometry {
     transformed: BTreeMap<usize, [i32; 4]>,
     /// How far the contents of the document reach, right and down.
     extent: [i32; 2],
+    /// The viewport without the scrollbar of the page.
+    page_width: i32,
     /// Lines of texts and other boxes in lines, by node.
     fragments: Vec<Fragment>,
 }
@@ -2065,6 +2069,7 @@ impl Geometry {
         self.transformed = turned.into_iter()
             .filter_map(|(id, matrix)| Some((id, transformed::around(&matrix, self.rects[id]?)))).collect();
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
+        self.page_width = viewport.0;
         // The layout starts from the body. The root element contains it.
         if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {
             let [x, y, width, below] = crate::layout::html_border_box(style, viewport.0);
@@ -2251,12 +2256,12 @@ impl JsRuntime {
         snapshot.variables.extend_from_slice(variables);
         snapshot.set_styles(styles, basis);
         snapshot.set_generated(pseudo);
-        snapshot.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
+        snapshot.measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
         #[cfg(test)]
         {
             let mut fresh = Geometry::default();
             fresh.set_styles(styles, StyleBasis::default());
-            fresh.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
+            fresh.measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
             assert!(snapshot.controls == fresh.controls && snapshot.displays == fresh.displays
                 && snapshot.table_parts == fresh.table_parts && snapshot.dimensions == fresh.dimensions,
                 "kept styles of the page differ from the cascade");
@@ -2280,7 +2285,7 @@ impl JsRuntime {
     pub(crate) fn move_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle]) {
         self.intersections.borrow_mut().invalidate();
         Arc::make_mut(&mut self.geometry)
-            .measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
+            .measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
     }
 
     pub fn push_console_line(&mut self, msg: String) {
@@ -2382,6 +2387,7 @@ impl JsRuntime {
             active_style_animations: Vec::new(),
             total_elapsed_ms: 0,
             viewport_width: 1024,
+            page_width: 1024,
             viewport_height: 768,
             owns_realm: false,
             native_api_initialized: false,
@@ -2404,6 +2410,7 @@ impl JsRuntime {
             return;
         }
         self.viewport_width = w;
+        self.page_width = w as i32;
         self.viewport_height = h;
         self.intersections.borrow_mut().invalidate();
         if !self.native_api_initialized {
