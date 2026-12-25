@@ -205,7 +205,8 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
                     break
                 time.sleep(.1)
             check(proc.poll() is None, f"VM exited before monitor connection (status {proc.returncode})")
-            sock.settimeout(8)
+            # The temporary overlay of -snapshot waits for a busy disk of the host.
+            sock.settimeout(60)
             sock.connect(monitor)
             if gpu:
                 guest = SharedGuest(proc, sock, log, False)
