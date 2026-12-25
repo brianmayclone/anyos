@@ -76,7 +76,8 @@ was not operated for this list.
 | Debugger | Registers, instructions, memory, GDB console | works | |
 | Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyOS Studio |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
-| Debugger | Breakpoints that count, write a message or watch a variable | missing | conditions work |
+| Debugger | Breakpoints that count or write a message | works | "Edit Breakpoint..." in the Debug menu or at the breakpoint. It stops from a chosen pass on, or writes a message with values in braces to the output and goes on. Tested in a VM with C, Python and Java; Node.js only on the host; C#, drivers and the kernel are unchecked. In Java one breakpoint cannot both count and write a message. If a debugger lacks this, the list says so |
+| Debugger | Breakpoints that watch a variable | missing | |
 | Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |

@@ -609,6 +609,15 @@ fn breakpoint_row(tree: &ui::TreeView, parent: u32, debug: &Debugging, index: us
         label.push_str("  ");
         label.push_str(&b.condition);
     }
+    if b.hits > 1 {
+        label.push_str("  ");
+        label.push_str(&anyos_std::i18n::tf("from time {} on", &[&b.hits]));
+    }
+    if !b.message.is_empty() {
+        label.push_str("  \"");
+        label.push_str(&b.message);
+        label.push('"');
+    }
     let node = if parent == u32::MAX { tree.add_root(&label) } else { tree.add_child(parent, &label) };
     let active = b.enabled && matches!(outcome, Outcome::Set(_));
     set_node_icon(

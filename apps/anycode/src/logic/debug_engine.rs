@@ -186,6 +186,8 @@ impl Remote {
                 ("line", b.line.into()),
                 ("enabled", Value::Bool(b.enabled)),
                 ("condition", b.condition.as_str().into()),
+                ("hits", b.hits.into()),
+                ("message", b.message.as_str().into()),
             ]))
         });
         Value::Array(own.collect())
@@ -418,7 +420,7 @@ mod tests {
 
     #[test]
     fn only_linux_files_have_breakpoints_there() {
-        let at = |file: &str| Breakpoint { file_path: file.into(), line: 2, enabled: true, condition: "x > 1".into() };
+        let at = |file: &str| Breakpoint { file_path: file.into(), line: 2, enabled: true, condition: "x > 1".into(), ..Default::default() };
         let sent = Remote::breakpoints("/linux", &[at("/linux/p/a.js"), at("/Users/a.js")]);
         assert_eq!(sent.as_array().unwrap().len(), 1);
         assert_eq!(sent[0]["path"].as_str(), Some("/p/a.js"));

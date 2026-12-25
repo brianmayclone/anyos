@@ -50,6 +50,7 @@ pub mod debug_target_dialog;
 pub mod author_dialog;
 pub mod confirm_dialog;
 pub mod conflict_bar;
+pub mod breakpoint_dialog;
 pub mod input_dialog;
 pub mod machine_panel;
 pub mod mcp_window;

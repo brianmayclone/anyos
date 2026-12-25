@@ -8,7 +8,7 @@ use super::debug_engine::Engine;
 use super::gdb::{Breakpoint, Event, Outcome, State};
 use super::{assist, build, commands, lsp, tasks::TaskCategory, workloads};
 use crate::app;
-use crate::ui::{choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
+use crate::ui::{breakpoint_dialog, choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
 use crate::util::path;
 
 /// Extension of the state that `avm` keeps.
@@ -88,11 +88,13 @@ fn note(text: &str) {
 pub fn restore() {
     let s = app();
     s.debug.breakpoints = s.config.breakpoints.iter().filter(|text| in_project(text)).filter_map(|text| {
-        let mut parts = text.splitn(4, '\t');
+        let mut parts = text.splitn(6, '\t');
         Some(Breakpoint {
             file_path: String::from(parts.next()?),
             line: parts.next()?.parse().ok()?,
             enabled: parts.next()? == "1",
+            hits: parts.next()?.parse().ok()?,
+            message: String::from(parts.next()?),
             condition: String::from(parts.next()?),
         })
     }).collect();
@@ -112,7 +114,7 @@ fn in_project(file: &str) -> bool {
 fn remember() {
     let s = app();
     let own = s.debug.breakpoints.iter().map(|b| {
-        format!("{}\t{}\t{}\t{}", b.file_path, b.line, u32::from(b.enabled), b.condition)
+        format!("{}\t{}\t{}\t{}\t{}\t{}", b.file_path, b.line, u32::from(b.enabled), b.hits, b.message, b.condition)
     });
     // The oldest ones of other projects go first.
     let mut all: Vec<String> = s.config.breakpoints.iter().filter(|b| !in_project(b)).cloned().chain(own).collect();
@@ -771,6 +773,7 @@ fn poll() {
                 show = true;
             }
             Event::Changed => show = true,
+            Event::Message(text) => s.output.append(&text),
             Event::Console(text) => {
                 super::commands::program_wrote(&text);
                 s.output.append_debug(&text)
@@ -911,7 +914,7 @@ fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {
         if !b.enabled || !matches!(outcome, Outcome::Set(_)) {
             kind |= ui::MARK_IDLE;
         }
-        if !b.condition.is_empty() {
+        if b.special() {
             kind |= ui::MARK_CONDITION;
         }
         marks.push((b.line, kind));
@@ -946,7 +949,7 @@ pub fn toggle_breakpoint(file: &str, line: u32) {
             file_path: String::from(file),
             line,
             enabled: true,
-            condition: String::new(),
+            ..Default::default()
         }),
     }
     breakpoints_changed();
@@ -966,7 +969,7 @@ pub fn toggle_breakpoint_at_cursor() {
     }
 }
 
-pub fn edit_condition_at_cursor() {
+pub fn edit_breakpoint_at_cursor() {
     let Some((file, line)) = caret() else {
         status(t("Save the file before setting a breakpoint"));
         return;
@@ -976,29 +979,18 @@ pub fn edit_condition_at_cursor() {
         toggle_breakpoint(&file, line);
     }
     if let Some(index) = app().debug.breakpoints.iter().position(find) {
-        edit_condition(index);
+        edit_breakpoint(index);
     }
 }
 
-pub fn edit_condition(index: usize) {
+pub fn edit_breakpoint(index: usize) {
     let Some(b) = app().debug.breakpoints.get(index).cloned() else { return };
-    let old = b.condition.clone();
-    input_dialog::show(
-        input_dialog::Text {
-            title: t("Condition"),
-            label: t("Stop only when this expression is true:"),
-            value: &old,
-            accept: t("Apply"),
-        },
-        move |text| {
-            let list = &mut app().debug.breakpoints;
-            if let Some(found) = list.iter_mut().find(|x| **x == b) {
-                found.condition = String::from(text);
-                found.enabled = true;
-                breakpoints_changed();
-            }
-        },
-    );
+    breakpoint_dialog::show(&b.clone(), move |new| {
+        if let Some(found) = app().debug.breakpoints.iter_mut().find(|x| **x == b) {
+            *found = new;
+            breakpoints_changed();
+        }
+    });
 }
 
 pub fn enable_breakpoint(index: usize) {

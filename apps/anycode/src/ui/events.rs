@@ -407,6 +407,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         76 => debugging::run_to_cursor(),
         77 => debugging::toggle_breakpoint_at_cursor(),
         78 => debugging::remove_all_breakpoints(),
+        98 => debugging::edit_breakpoint_at_cursor(),
         79 => debugging::choose_target(None),
         80 => debugging::attach(),
         82 => debugging::start(debugging::Begin::Record),
@@ -763,7 +764,7 @@ fn wire_debug_tree() {
     });
 }
 
-const BREAKPOINT_MENU: &str = "Edit Condition...|Enable or Disable|Remove|-|Remove All Breakpoints";
+const BREAKPOINT_MENU: &str = "Edit...|Enable or Disable|Remove|-|Remove All Breakpoints";
 
 fn variable_menu(entry: u32, node: Node) {
     match (entry, node) {
@@ -781,7 +782,7 @@ fn variable_menu(entry: u32, node: Node) {
 
 fn breakpoint_menu(entry: u32, index: usize) {
     match entry {
-        0 => debugging::edit_condition(index),
+        0 => debugging::edit_breakpoint(index),
         1 => debugging::enable_breakpoint(index),
         2 => debugging::remove_breakpoint(index),
         4 => debugging::remove_all_breakpoints(),
@@ -1291,7 +1292,7 @@ fn execute_palette_command(cmd_id: u32) {
         180 => debugging::step_into(),
         181 => debugging::step_out(),
         182 => debugging::run_to_cursor(),
-        183 => debugging::edit_condition_at_cursor(),
+        183 => debugging::edit_breakpoint_at_cursor(),
         184 => debugging::remove_all_breakpoints(),
         185 => debugging::choose_target(None),
         187 => debugging::attach(),

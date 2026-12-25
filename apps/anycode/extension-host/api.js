@@ -502,7 +502,7 @@ function create(host, extension) {
     activeDebugConsole: { append: (text) => sessions.write(String(text)), appendLine: (text) => sessions.write(`${text}\n`) },
     get breakpoints() {
       return sessions.wanted.map((b) =>
-        new t.SourceBreakpoint(new t.Location(t.Uri.file(b.path), new t.Position(b.line, 0)), b.enabled, b.condition || undefined));
+        new t.SourceBreakpoint(new t.Location(t.Uri.file(b.path), new t.Position(b.line, 0)), b.enabled, b.condition || undefined, b.hits > 1 ? `${b.hits}` : undefined, b.message || undefined));
     },
     registerDebugConfigurationProvider: (type, provider) => sessions.register(sessions.providers, type, provider),
     registerDebugAdapterDescriptorFactory: (type, factory) => sessions.register(sessions.factories, type, factory),

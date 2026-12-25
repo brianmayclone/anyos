@@ -184,9 +184,18 @@ pub struct Breakpoint {
     pub line: u32,
     pub enabled: bool,
     pub condition: String,
+    /// The program goes on until it came here this often. Zero: always stop.
+    pub hits: u32,
+    /// Written instead of stopping, with expressions in braces.
+    pub message: String,
 }
 
 impl Breakpoint {
+    /// Whether the program does not stop here each time.
+    pub fn special(&self) -> bool {
+        !self.condition.is_empty() || self.hits > 1 || !self.message.is_empty()
+    }
+
     /// The line after an edit that changed the number of lines and left the
     /// caret in `row`. `pushed` when the text of the first line moved too.
     pub fn moved(&self, before: u32, after: u32, row: u32, pushed: bool) -> u32 {
@@ -217,6 +226,10 @@ pub enum Outcome {
     Set(u32),
     Failed(String),
 }
+
+/// Lets a breakpoint write a message, see there.
+const LOG: &str = include_str!("breakpoint_log.py");
+const LOGGED: &str = "anyos-log:";
 
 const GO_PANIC: &str = "runtime.fatalpanic";
 const GO_FATAL: &str = "runtime.fatalthrow";
@@ -301,6 +314,8 @@ pub enum Event {
     Ended(Option<u32>),
     /// The session cannot go on.
     Failed(String),
+    /// What a breakpoint writes instead of stopping.
+    Message(String),
 }
 
 #[derive(Clone, Debug)]
@@ -372,6 +387,8 @@ pub struct Gdb {
     /// Counts the stops. Answers for an earlier one are dropped.
     stop: u32,
     placed: Vec<Placed>,
+    /// Breakpoints with a message so far, which gives each its number.
+    logs: u32,
     wanted: Vec<Breakpoint>,
     /// The condition of the breakpoint that comes next could not be checked.
     unknown: bool,
@@ -474,6 +491,7 @@ impl Gdb {
             pending: Vec::new(),
             stop: 0,
             placed: Vec::new(),
+            logs: 0,
             wanted: breakpoints.to_vec(),
             unknown: false,
             silent: false,
@@ -507,7 +525,12 @@ impl Gdb {
         let trusted = quote(&format!("add-auto-load-safe-path {}", super::go::PRINTERS));
         gdb.send(Ask::Ignore, &format!("-interpreter-exec console {trusted}"));
         gdb.send(Ask::Ignore, "-enable-pretty-printing");
+        gdb.python(&format!("exec(bytes.fromhex('{}').decode())", hex(LOG)));
         gdb
+    }
+
+    fn python(&mut self, code: &str) {
+        self.send(Ask::Ignore, &format!("-interpreter-exec console {}", quote(&format!("python {code}"))));
     }
 
     /// Leave the program running at the end instead of ending it.
@@ -626,9 +649,19 @@ impl Gdb {
             if !wanted.enabled {
                 command.push_str(" -d");
             }
-            if !wanted.condition.is_empty() {
-                command.push_str(" -c ");
-                command.push_str(&quote(&wanted.condition));
+            if !wanted.message.is_empty() {
+                self.logs += 1;
+                let (n, condition, message) = (self.logs, hex(&wanted.condition), hex(&wanted.message));
+                self.python(&format!("anyos_log.add({n}, {}, '{condition}', '{message}')", wanted.hits));
+                command.push_str(&format!(" -c \"$anyos_log({n})\""));
+            } else {
+                if !wanted.condition.is_empty() {
+                    command.push_str(" -c ");
+                    command.push_str(&quote(&wanted.condition));
+                }
+                if wanted.hits > 1 {
+                    command.push_str(&format!(" -i {}", wanted.hits - 1));
+                }
             }
             command.push(' ');
             command.push_str(&place);
@@ -785,6 +818,8 @@ impl Gdb {
                 // The echo of commands and the chatter at the start stay hidden.
                 if self.pending.iter().any(|p| matches!(p.2, Ask::Console)) && kind == b'~' {
                     events.push(Event::Console(text));
+                } else if let Some(message) = text.strip_prefix(LOGGED) {
+                    events.push(Event::Message(String::from(message)));
                 } else if text.starts_with("Error in testing") {
                     // GDB stops then, whatever the condition would say.
                     self.unknown = true;
@@ -1298,6 +1333,10 @@ impl Engine for Gdb {
     }
 }
 
+fn hex(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 fn watch_path(expression: &str) -> String {
     format!("watch {expression}")
 }
@@ -1449,6 +1488,7 @@ mod tests {
                 line: line(text),
                 enabled: true,
                 condition: String::from(condition),
+                ..Default::default()
             }
         }
 
@@ -1550,6 +1590,41 @@ mod tests {
             s.stop("The condition cannot be checked here");
             assert!(s.gdb.step_over());
             s.stop("Step");
+        }
+
+        #[test]
+        fn a_breakpoint_counts() {
+            let third = Breakpoint { hits: 3, ..at("p.x * i", "") };
+            let Some(mut s) = Session::new("count", &[third]) else { return };
+            s.stop("Breakpoint");
+            assert_eq!(s.local("i").value, "2");
+            s.gdb.resume();
+            s.stop("Breakpoint");
+            // The next call of the function.
+            assert_eq!(s.local("i").value, "0");
+        }
+
+        #[test]
+        fn a_breakpoint_writes_a_message() {
+            let log = Breakpoint { hits: 2, message: "i={i} \"{p.name}\" ü {missing}".into(), ..at("p.x * i", "i > 0") };
+            let start = at("int sum = 0;", "");
+            let Some(mut s) = Session::new("message", &[log.clone(), start]) else { return };
+            s.stop("Breakpoint");
+            assert_eq!(s.gdb.outcome(&log), Outcome::Set(log.line));
+            let mut told = Vec::new();
+            // Steps are not disturbed by the messages.
+            for _ in 0..6 {
+                assert!(s.gdb.step_over());
+                s.until("step", |s| s.events.iter().any(|e| matches!(e, Event::Stopped(_))) && !s.gdb.busy());
+                assert!(s.events.contains(&Event::Stopped("Step".into())), "{:?}", s.events);
+                told.extend(s.events.drain(..).filter_map(|e| match e {
+                    Event::Message(text) => Some(text),
+                    _ => None,
+                }));
+                assert_eq!(s.gdb.current_frame().unwrap().function, "compute");
+            }
+            assert_eq!(told.len(), 1, "{told:?}");
+            assert!(told[0].starts_with("i=2 \"") && told[0].contains(" ü <No symbol"), "{told:?}");
         }
 
         #[test]

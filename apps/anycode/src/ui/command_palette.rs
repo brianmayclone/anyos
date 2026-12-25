@@ -203,7 +203,7 @@ impl CommandPalette {
             (181, "Step Out", "Debug", "Shift+F11"),
             (182, "Run to Cursor", "Debug", "Shift+F10"),
             (186, "Restart", "Debug", "Ctrl+Shift+F5"),
-            (183, "Breakpoint Condition...", "Debug", ""),
+            (183, "Edit Breakpoint...", "Debug", ""),
             (184, "Remove All Breakpoints", "Debug", ""),
             (185, "Program and Arguments...", "Debug", ""),
             (187, "Attach to Running Program...", "Debug", ""),

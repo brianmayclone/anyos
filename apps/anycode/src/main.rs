@@ -458,6 +458,7 @@ fn build_and_run(
         .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Shift+F10"), 0)
         .separator()
         .item_with_keys(77, t("Toggle Breakpoint"), &crate::ui::keys("F9"), 0)
+        .item(98, t("Edit Breakpoint..."), 0)
         .item(78, t("Remove All Breakpoints"), 0)
         .separator()
         .item(79, t("Program and Arguments..."), 0)

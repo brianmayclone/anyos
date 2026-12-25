@@ -102,6 +102,8 @@ class Session {
     this.placed = new Map();
     this.terminals = [];
     this.stopped = new Set();
+    // Breakpoints that have counted far enough, for a debugger that stops there only once.
+    this.counted = new Set();
     const session = this;
     this.api = {
       id: crypto.randomUUID(),
@@ -394,6 +396,28 @@ class Session {
 
   // ── Breakpoints ──
 
+  /** The debugger for Java forgets a breakpoint that has counted to its number. */
+  once() {
+    return this.about.type === 'anycode-java';
+  }
+
+  /** From now on the program stops here each time. */
+  async stopAlways(file, line) {
+    const b = this.once() && this.debug.wanted.find((w) => w.path === file && w.line === line && w.hits > 1);
+    if (!b || this.counted.has(b)) return;
+    this.counted.add(b);
+    this.left = b;
+    await this.breakpoints(new Set([file]));
+    this.left = undefined;
+    await this.breakpoints(new Set([file]));
+  }
+
+  /** Whether the debugger lacks something for this breakpoint. */
+  missing(b) {
+    if (this.once() && b.hits > 1 && b.message) return true;
+    return (b.hits > 1 && !this.can.supportsHitConditionalBreakpoints) || (b.message && !this.can.supportsLogPoints);
+  }
+
   async breakpoints(only) {
     const files = new Map([...this.placed.keys()].map((file) => [file, []]));
     for (const b of this.debug.wanted) {
@@ -403,10 +427,18 @@ class Session {
     await Promise.all(
       [...files].filter(([file]) => !only || only.has(file)).map(async ([file, list]) => {
         const source = { name: path.basename(file), path: file };
-        const breakpoints = list.map((b) => ({ line: b.line + 1, ...(b.condition ? { condition: b.condition } : {}) }));
+        // Without this check the program would stop each time.
+        const able = list.filter((b) => !this.missing(b) && b !== this.left);
+        const breakpoints = able.map((b) => ({
+          line: b.line + 1,
+          ...(b.condition ? { condition: b.condition } : {}),
+          ...(b.hits > 1 && !this.counted.has(b) ? { hitCondition: this.once() ? `${b.hits}` : `>= ${b.hits}` } : {}),
+          ...(b.message ? { logMessage: b.message } : {}),
+        }));
+        const unable = list.filter((b) => this.missing(b)).map((wanted) => ({ wanted, verified: false, message: 'The debugger cannot do this' }));
         try {
           const answer = await this.request('setBreakpoints', { source, breakpoints, lines: breakpoints.map((b) => b.line), sourceModified: false });
-          this.placed.set(file, (answer.breakpoints ?? []).map((p, i) => ({ ...p, wanted: list[i] })));
+          this.placed.set(file, [...(answer.breakpoints ?? []).map((p, i) => ({ ...p, wanted: able[i] })), ...unable]);
         } catch (error) {
           this.placed.set(file, list.map((wanted) => ({ wanted, verified: false, message: error.message })));
         }
@@ -815,7 +847,7 @@ class Debug {
   async runTo(session, file, line, run) {
     if (session.state !== 'stopped') return;
     const kept = this.wanted;
-    const there = kept.some((b) => b.path === file && b.line === line && b.enabled && !b.condition);
+    const there = kept.some((b) => b.path === file && b.line === line && b.enabled && !b.condition && !(b.hits > 1) && !b.message);
     if (there) return run('continue');
     this.wanted = [...kept.filter((b) => !(b.path === file && b.line === line)), { path: file, line, enabled: true, condition: '' }];
     await session.breakpoints(new Set([file]));
@@ -826,7 +858,7 @@ class Debug {
   }
 
   async setBreakpoints(list) {
-    const key = (b) => JSON.stringify([b.path, b.line, b.enabled, b.condition]);
+    const key = (b) => JSON.stringify([b.path, b.line, b.enabled, b.condition, b.hits, b.message]);
     const old = new Set(this.wanted.map(key));
     const now = new Set(list.map(key));
     const files = new Set([...this.wanted.filter((b) => !now.has(key(b))), ...list.filter((b) => !old.has(key(b)))].map((b) => b.path));
@@ -877,6 +909,7 @@ class Debug {
     threads.forEach((x, i) => (x.id = i + 1));
     session.thread ??= threads.find((x) => x.session === session)?.real;
     const { stackFrames = [] } = await session.request('stackTrace', { threadId: session.thread, startFrame: 0, levels: MAX_FRAMES });
+    if (stackFrames.length) await session.stopAlways(stackFrames[0].source?.path, stackFrames[0].line - 1);
     let details;
     if (session.reason?.reason === 'exception' && session.can.supportsExceptionInfoRequest) {
       ({ details } = await session.request('exceptionInfo', { threadId: session.thread }).catch(() => ({})));

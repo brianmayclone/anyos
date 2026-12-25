@@ -200,6 +200,33 @@ half(list[1]);
   assert.match(c.output, /TypeError: odd/);
 });
 
+test('breakpoints that count or write a message', async () => {
+  const cwd = project({
+    'main.js': `function add(a, b) {
+  return a + b;
+}
+let sum = 0;
+for (let i = 0; i < 6; i++) {
+  sum = add(sum, i);
+}
+console.log('done');
+`,
+  });
+  const c = new Client();
+  const message = '"`i=` {i} {[sum]} {missing}';
+  await c.start(cwd, { program: 'main.js' }, { 'main.js': [{ line: 2, hitCondition: '>= 5' }, { line: 6, condition: 'i % 2', hitCondition: '>= 2', logMessage: message }] });
+  let at = await c.stop();
+  assert.deepStrictEqual([at.line, at.reason, at.locals.b.value], [2, 'breakpoint', '4']);
+  assert.match(c.output, /^"`i=` 3 \[ 3 \] <missing is not defined>$/m);
+  await c.go();
+  at = await c.stop();
+  assert.deepStrictEqual([at.line, at.locals.b.value], [2, '5']);
+  await c.go();
+  await c.end(0);
+  assert.strictEqual(c.output.match(/`i=`/g).length, 2);
+  assert.match(c.output, /done/);
+});
+
 test('failures outside of the functions of a module', async () => {
   const cwd = project({
     'main.mjs': `import { check } from './check.mjs';

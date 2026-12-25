@@ -325,7 +325,7 @@ class Program {
     const real = this.adapter.real(file);
     const set = async (b, name, lineNumber, columnNumber) => {
       try {
-        const { breakpointId, locations } = await this.ask('Debugger.setBreakpointByUrl', { url: pathToFileURL(name).href, lineNumber, columnNumber, condition: b.condition });
+        const { breakpointId, locations } = await this.ask('Debugger.setBreakpointByUrl', { url: pathToFileURL(name).href, lineNumber, columnNumber, condition: test(b) });
         this.set.set(breakpointId, b);
         if (locations.length) this.adapter.placed(b, this.where(locations[0]).line);
       } catch (error) {
@@ -350,7 +350,7 @@ class Program {
       if (!at) continue;
       try {
         const { breakpointId } = await this.ask('Debugger.setBreakpoint', {
-          location: { scriptId: script.id, lineNumber: at.line, columnNumber: at.column }, condition: b.condition,
+          location: { scriptId: script.id, lineNumber: at.line, columnNumber: at.column }, condition: test(b),
         });
         this.set.set(breakpointId, b);
         this.adapter.placed(b, at.original);
@@ -359,6 +359,27 @@ class Program {
       }
     }
   }
+}
+
+/**
+ * What V8 checks at a breakpoint. It counts and writes messages there, too:
+ * then it is never true, and steps go on undisturbed.
+ */
+function test({ id, condition, hits, message }) {
+  const parts = condition ? [`(${condition})`] : [];
+  const first = Number(/\d+/.exec(hits ?? '')?.[0] ?? 0);
+  if (first > 1) {
+    const counts = "(globalThis[Symbol.for('anyos.breakpoints')] ??= {})";
+    parts.push(`((${counts}[${id}] = (${counts}[${id}] ?? 0) + 1) >= ${first})`);
+  }
+  if (message) {
+    const texts = message.split(/\{([^{}]+)\}/).map((part, i) =>
+      i % 2 ? `(() => { try { return ${part}; } catch (e) { return '<' + e.message + '>'; } })()` : JSON.stringify(part));
+    // An object is shown with its parts, text without quotes.
+    const shown = `[${texts}].map((v) => typeof v === 'string' ? v : process.getBuiltinModule?.('util').inspect(v) ?? String(v)).join('')`;
+    parts.push(`(console.log(${shown}), false)`);
+  }
+  return parts.join(' && ') || undefined;
 }
 
 class NodeDebugger {
@@ -414,6 +435,8 @@ class NodeDebugger {
     return {
       supportsConfigurationDoneRequest: true,
       supportsConditionalBreakpoints: true,
+      supportsHitConditionalBreakpoints: true,
+      supportsLogPoints: true,
       supportsEvaluateForHovers: true,
       supportsSetVariable: true,
       supportsTerminateRequest: true,
@@ -481,7 +504,7 @@ class NodeDebugger {
 
   async on_setBreakpoints({ source, breakpoints = [] }) {
     this.real(source.path);
-    const list = breakpoints.map((b) => ({ id: this.numbers++, file: source.path, line: b.line - 1, condition: b.condition }));
+    const list = breakpoints.map((b) => ({ id: this.numbers++, file: source.path, line: b.line - 1, condition: b.condition, hits: b.hitCondition, message: b.logMessage }));
     this.wanted.set(source.path, list);
     await Promise.all([...this.programs.values()].filter((p) => p.wire).map((p) => p.place(source.path).catch(() => {})));
     for (const b of list) b.told = true;
