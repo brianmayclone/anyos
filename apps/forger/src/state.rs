@@ -96,6 +96,7 @@ pub struct GameState {
     pub lab: Option<[i32; 3]>,
     /// The own vehicle is seen from outside.
     pub outside: bool,
+    pub chase: crate::chase::Chase,
     pub fps_display: u32,
     pub upscale_buffer: Vec<u32>,
     pub clock: crate::survival::Clock,

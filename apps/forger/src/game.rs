@@ -274,18 +274,15 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
 }
 
 /// A place behind the own vehicle or the swimmer, before any wall.
-fn look_from_outside(s: &crate::state::GameState) -> [f32; 3] {
-    use crate::math::{add, scale, sin_cos};
+fn look_from_outside(s: &mut crate::state::GameState, now: u32) -> [f32; 3] {
+    use crate::math::{scale, sin_cos};
     let (x, y, z) = s.player.eye_position();
     let (up, level) = sin_cos(-s.player.pitch);
     let (side, ahead) = sin_cos(s.player.yaw);
     let back = scale([side * level, up, -ahead * level], -1.0);
-    let from = [x, y + 0.9, z];
-    let free = (1..=if s.player.seat.is_some() { 32 } else { 13 }).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| {
-        let [x, y, z] = p.map(player::floor);
-        !s.sim.world.is_solid(x, y, z) && !s.sim.world.is_solid(x, player::floor(p[1] - 0.3), z)
-    });
-    free.last().unwrap_or(from)
+    let most = if s.player.seat.is_some() { 8.0 } else { 3.25 };
+    let world = &s.sim.world;
+    s.chase.follow(|x, y, z| world.is_solid(x, y, z), [x, y, z], back, most, now)
 }
 
 fn show_movers(s: &mut crate::state::GameState, now: u32) {
@@ -432,7 +429,12 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         demo.play(s, now);
         s.demo = Some(demo);
     }
-    let [ex, ey, ez] = if s.outside { look_from_outside(s) } else { [ex, ey, ez] };
+    let [ex, ey, ez] = if s.outside {
+        look_from_outside(s, now)
+    } else {
+        s.chase.forget();
+        [ex, ey, ez]
+    };
     s.renderer.movers.eye = [ex, ey, ez];
     show_movers(s, now);
     show_weather(s, [ex, ey, ez], now);

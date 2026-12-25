@@ -4,6 +4,8 @@
 extern crate alloc;
 #[path = "../../apps/forger/src/block.rs"]
 mod block;
+#[path = "../../apps/forger/src/chase.rs"]
+mod chase;
 #[path = "../../apps/forger/src/land.rs"]
 mod land;
 #[path = "../../apps/forger/src/math.rs"]
@@ -129,4 +131,45 @@ fn a_long_journey() {
     assert_eq!(minutes.len(), 4);
     assert!((15.0..28.0).contains(&minutes[3]));
     assert_eq!(r.trains.len(), 1);
+}
+
+/// The camera behind the train in every tunnel of a line, at full speed.
+#[test]
+fn the_view_from_behind_stays_calm_in_tunnels() {
+    let (mut inside, mut hops, mut was) = (0, 0, 0);
+    for (seed, turn) in [(0, 0.0f32), (1, 0.4), (2, 0.75), (3, -0.3)] {
+        let mut w = new(seed);
+        let home = w.lines.home().unwrap();
+        let mut spot = Spot::middle(&w, home, EAST).unwrap();
+        let mut camera = chase::Chase::default();
+        let mut last: Option<[V3; 2]> = None;
+        let mut near = i32::MIN;
+        for i in 0..60 * 120 {
+            let [x, y, z] = spot.cell;
+            if (x >> 4) != near {
+                near = x >> 4;
+                w.ensure_chunks_around(x, z, 1);
+                w.chunks.retain(|k, _| (k.0 - near).abs() < 3);
+            }
+            let eye = add(spot.point(), [0.0, 1.66, 0.0]);
+            let look = spot.ahead();
+            let (s, c) = turn.sin_cos();
+            // As the player looks who has not moved the mouse: 0.16 down.
+            let back = normalize([-(look[0] * c - look[2] * s), 0.16, -(look[2] * c + look[0] * s)]);
+            let solid = |x, y, z| w.is_solid(x, y, z);
+            let at = camera.follow(solid, eye, back, 8.0, i * 1000 / 60);
+            assert!(!solid(floor(at[0]), floor(at[1]), floor(at[2])), "{seed}: in the rock at {at:?}");
+            let from = add(eye, [0.0, 0.9, 0.0]);
+            let old = (1..=32).map(|i| add(from, scale(back, i as f32 * 0.25))).take_while(|p| !solid(floor(p[0]), floor(p[1]), floor(p[2])) && !solid(floor(p[0]), floor(p[1] - 0.3), floor(p[2]))).last().unwrap_or(from);
+            let now = [sub(at, eye), sub(old, eye)];
+            if let Some(before) = last.replace(now).filter(|_| w.lines.way([x, y, z]) == 1) {
+                inside += 1;
+                hops += (length(sub(now[0], before[0])) > 0.2) as i32;
+                was += (length(sub(now[1], before[1])) > 0.2) as i32;
+            }
+            spot = spot.go(&w, 12.0 / 60.0).unwrap();
+        }
+    }
+    println!("{inside} pictures in tunnels, {hops} hops, {was} with the steps of before");
+    assert!(inside > 500 && hops * 20 < was);
 }

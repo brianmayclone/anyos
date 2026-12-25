@@ -13,6 +13,7 @@ use libgl_client as gl;
 mod archery;
 mod audio;
 mod block;
+mod chase;
 mod circuit;
 mod fire;
 mod game;
@@ -309,6 +310,7 @@ fn main() {
             page: 0,
             lab: None,
             outside: false,
+            chase: Default::default(),
             fps_last_ms: anyos_std::sys::uptime_ms(),
             fps_display: 0,
             upscale_buffer: vec![0u32; (canvas_w * canvas_h) as usize],
