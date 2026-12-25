@@ -8,7 +8,6 @@ typedef struct Transfer {
     uintptr_t *ov;
     void *address;
     int *address_size, target_size;
-    unsigned *flags_out;
     unsigned connecting, write, flags, done, count;
     uint8_t target[28];
     WsaBuffer buffers[];
@@ -67,7 +66,6 @@ static unsigned transfer_try(Transfer *t) {
     if (!t->write) {
         unsigned flags = t->flags;
         if (gather(t->h, t->buffers, t->count, &t->done, &flags, t->address, t->address_size, NULL, 0)) return GetLastError();
-        if (t->flags_out) *t->flags_out = 0;
         return 0;
     }
     unsigned sent = 0, skip = t->done;
@@ -179,7 +177,7 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
     t->write = (unsigned)write, t->flags = *flags, t->count = n;
     for (unsigned i = 0; i < n; ++i) t->buffers[i] = b[i];
     if (!write) {
-        t->address = address, t->address_size = size, t->flags_out = flags;
+        t->address = address, t->address_size = size;
     } else if (address) {
         if (*size < 0 || *size > (int)sizeof t->target) {
             HeapFree(GetProcessHeap(), 0, t);
@@ -195,6 +193,9 @@ static int transfer(Socket h, const WsaBuffer *b, unsigned n, unsigned *done, un
         leave_accept();
         HeapFree(GetProcessHeap(), 0, t);
         if (error) return socket_error(error);
+        // Only here: once the call has returned, its variables are gone. The
+        // address and its length stay valid until the request ends.
+        if (!write) *flags = 0;
         if (done) *done = total;
         return complete_io(h, ov, total) ? 0 : -1;
     }

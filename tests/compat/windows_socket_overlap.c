@@ -72,8 +72,11 @@ void mainCRTStartup(void) {
     one = two = (Overlapped){0};
     expect(WSARecv(a, &x, 1, 0, &flags, &one, 0) == -1 && WSAGetLastError() == 997 && one.status == 0x103, 9);
     expect(WSARecv(a, &y, 1, 0, &flags, &two, 0) == -1 && WSAGetLastError() == 997, 10);
+    flags = 0x5a5a5a5a; // Belongs to the caller again once the call is over
     expect(send(b, "123456", 6, 0) == 6, 11);
     expect(packet(&one, 0, 12) == 4 && packet(&two, 0, 13) == 2 && first[0] == '1' && second[1] == '6', 14);
+    expect(flags == 0x5a5a5a5a, 47);
+    flags = 0;
 
     // Without packets for requests that finish at once.
     expect(SetFileCompletionNotificationModes(a, 1), 15);
