@@ -214,6 +214,13 @@ pub struct EffectParts {
     pub transform_rotate: i32,
 }
 
+impl EffectParts {
+    /// Contents may be drawn outside of their boxes.
+    pub(crate) fn is_transformed(&self) -> bool {
+        self.transform_rotate != 0 || (self.transform_sx, self.transform_sy) != (1000, 1000)
+    }
+}
+
 usual!(EffectParts {
     outline_width: 0,
     outline_style: BorderStyleVal::None,

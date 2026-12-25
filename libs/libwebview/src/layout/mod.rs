@@ -702,7 +702,7 @@ impl LayoutBox {
         self.subtree_top = self.children.iter().map(|child| child.y + child.subtree_top).min().unwrap_or(0).min(0);
         self.subtree_bottom = self.children.iter().map(|child| child.y + child.subtree_bottom)
             .max().unwrap_or(0).max(self.height);
-        self.subtree_has_rotation = self.effects.transform_rotate != 0
+        self.subtree_has_rotation = self.effects.is_transformed()
             || self.children.iter().any(|child| child.subtree_has_rotation);
     }
 }
@@ -2274,7 +2274,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     let mut max_b = bx.height;
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
     let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
-    let mut has_rotation = bx.effects.transform_rotate != 0;
+    let mut has_rotation = bx.effects.is_transformed();
     // Generated wrappers such as lines paint nothing themselves.
     let mut hidden = bx.visibility_hidden || (bx.node_id.is_none() && bx.text.is_none()
         && bx.image_src.is_none() && bx.bg_color == 0 && bx.border_width == 0

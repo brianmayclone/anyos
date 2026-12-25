@@ -300,8 +300,7 @@ fn apply(
             if update.transform {
                 let Some(moved) = bx.retransform(style) else { return false };
                 changed |= moved;
-                bx.subtree_has_rotation |= bx.effects.transform_rotate != 0
-                    || (bx.effects.transform_sx, bx.effects.transform_sy) != (1000, 1000);
+                bx.subtree_has_rotation |= bx.effects.is_transformed();
                 bx.creates_stacking_context = true;
             }
             if changed {
