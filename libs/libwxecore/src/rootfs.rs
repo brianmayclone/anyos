@@ -68,6 +68,8 @@ d3d9.dll
 d3d10_1.dll
 dwrite.dll
 usp10.dll
+t2embed.dll
+fontsub.dll
 windowscodecs.dll
 dwmapi.dll
 msctf.dll
@@ -1085,6 +1087,10 @@ windowscodecs.dll!IEnumString_Next_WIC_Proxy=forward:wxegdi.dll!IEnumString_Next
 windowscodecs.dll!IEnumString_Reset_WIC_Proxy=forward:wxegdi.dll!IEnumString_Reset_WIC_Proxy
 windowscodecs.dll!WICCreateImagingFactory_Proxy=forward:wxegdi.dll!WICCreateImagingFactory_Proxy
 windowscodecs.dll!WICConvertBitmapSource=forward:wxegdi.dll!WICConvertBitmapSource
+t2embed.dll!TTGetEmbeddingType=forward:wxegdi.dll!TTGetEmbeddingType
+t2embed.dll!TTIsEmbeddingEnabled=forward:wxegdi.dll!TTIsEmbeddingEnabled
+t2embed.dll!TTIsEmbeddingEnabledForFacename=forward:wxegdi.dll!TTIsEmbeddingEnabledForFacename
+fontsub.dll!CreateFontPackage=forward:wxegdi.dll!CreateFontPackage
 usp10.dll!ScriptGetFontScriptTags=forward:wxegdi.dll!ScriptGetFontScriptTags
 usp10.dll!ScriptGetFontLanguageTags=forward:wxegdi.dll!ScriptGetFontLanguageTags
 usp10.dll!ScriptGetFontFeatureTags=forward:wxegdi.dll!ScriptGetFontFeatureTags
@@ -5883,6 +5889,8 @@ const BASE_DLLS: &[&str] = &[
     "d3d10_1.dll",
     "dwrite.dll",
     "usp10.dll",
+    "t2embed.dll",
+    "fontsub.dll",
     "windowscodecs.dll",
     "dwmapi.dll",
     "msctf.dll",
