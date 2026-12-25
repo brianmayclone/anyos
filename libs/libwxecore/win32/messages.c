@@ -7,6 +7,7 @@
 #include "pointer.h"
 #include "window_table.h"
 int wxe_pump_activation(void);
+int wxe_calls_waiting(void);
 
 enum { LIMIT = 512, POSTED = 10000 };
 typedef struct {
@@ -2072,12 +2073,24 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
         return 1;
     }
 }
+// COM posts a call to a hidden window of the apartment, as WM_USER. It runs when
+// a program takes that message. A program that only looks, or only for input,
+// is in the middle of something: Word looks for input while it lays out a page,
+// and a call that closes the document there takes the page away.
+static int looks_for_call(uintptr_t h, u32 low, u32 high, u32 flags) {
+    u32 mask = flags >> 16;
+    return !h && ((!low && !high) || (low <= 0x400 && high >= 0x400)) && (!mask || (mask & 8));
+}
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags) {
-    wxe_pump_activation();
+    int call = looks_for_call(h, low, high, flags);
+    if (call && (flags & 1)) wxe_pump_activation();
 #ifdef _M_X64
     refresh_list_labels();
 #endif
-    return peek_filtered(out, h, low, high, flags, 0);
+    if (peek_filtered(out, h, low, high, flags, 0)) return 1;
+    if (!out || !call || (flags & 1) || !wxe_calls_waiting()) return 0;
+    *out = (WinMessage){.msg = 0x400, .ticks = GetTickCount()};
+    return 1;
 }
 #ifdef _M_X64
 DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);

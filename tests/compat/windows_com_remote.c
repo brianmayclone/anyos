@@ -86,6 +86,17 @@ static int impersonate(void) {
     RELEASE(call);
     return 1 + acting;
 }
+// A call runs when the program takes a message, not when it looks for one.
+static int looks(H done) {
+    int refs = server.refs, held = locks;
+    u32 message[16];
+    WaitForSingleObject(done, 2);
+    CHECK(!PeekMessageW(message, 0, 0x100, 0x108, 1)); // only keys
+    CHECK(!PeekMessageW(message, 0, 0, 0, 1u << 16 | 1)); // PM_QS_INPUT: only input
+    int waits = PeekMessageW(message, 0, 0, 0, 0);
+    CHECK(server.refs == refs && locks == held);
+    return waits;
+}
 static void serve(int sta, H done) {
     during_use = impersonate;
     u32 cookie;
@@ -93,15 +104,17 @@ static void serve(int sta, H done) {
     use_proxies();
     CHECK(!CoRegisterClassObject(served, &class_object, 4, 1, &cookie));
     // Until a client has come and nobody holds the object or the server
+    int waited = 0;
     for (int turn = 0, used = 0; turn < 3000 && !(used && server.refs == 1 && !locks); ++turn) {
         u8 message[64];
         if (sta) {
-            MsgWaitForMultipleObjects(0, 0, 0, 10, 0x4ff);
+            waited |= looks(done);
+            if (!waited) MsgWaitForMultipleObjects(0, 0, 0, 1, 0x4ff);
             while (PeekMessageW(message, 0, 0, 0, 1)) DispatchMessageW(message);
         } else WaitForSingleObject(done, 10);
         used |= server.refs > 1;
     }
-    CHECK(server.refs == 1 && !locks);
+    CHECK(server.refs == 1 && !locks && waited == sta);
     CHECK(!CoRevokeClassObject(cookie));
     CoUninitialize();
     SetEvent(done);

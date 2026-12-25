@@ -504,6 +504,16 @@ static void job_reply(Job *j, u32 hr) {
     bus(BUS_REPLY, j->packet, j->reply ? (void *)j->reply : control ? (void *)&failed : (void *)&refused, NULL);
     j->answered = 1;
 }
+// Whether a call waits for the calling single-threaded apartment.
+int wxe_calls_waiting(void) {
+    if (!__atomic_load_n(&jobs, __ATOMIC_ACQUIRE)) return 0;
+    u32 apartment = GetCurrentThreadId();
+    enter();
+    Job *j = jobs;
+    while (j && (j->apartment != apartment || j->state)) j = j->next;
+    leave();
+    return j != NULL;
+}
 // Serves the calls for objects of the calling single-threaded apartment.
 static int remote_pump(void) {
     if (!__atomic_load_n(&jobs, __ATOMIC_ACQUIRE) && !__atomic_load_n(&exports, __ATOMIC_ACQUIRE)) return 0;

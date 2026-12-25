@@ -715,6 +715,8 @@ this order: a running server, the service of its `AppID`, the command line in
   checked before the server sees it. `IClassFactory` needs no proxy DLL.
 - An object runs in its own apartment. Objects of a single-threaded apartment wait for its
   message loop, and a waiting client in such an apartment still serves calls itself.
+  A call counts as the posted message `WM_USER`: it runs when the program takes a message that
+  its filter admits. `PeekMessage` with `PM_NOREMOVE` only reports that one is waiting.
 - References and `LockServer` belong to the client. If it ends without releasing them, the
   server drops them within a few seconds.
 
