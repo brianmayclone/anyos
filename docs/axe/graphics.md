@@ -27,12 +27,17 @@ Android needs:
   the log. Queues that can only copy are not offered; whether that costs speed must be
   measured on a real card.
   `tests/axe/unpack_textures.sh` compares every texel with Mesa's own decoders.
+  The shaders need Vulkan 1.2, so the driver asks the card for that even if the app wants less.
+
+A virtual card needs a memory window (`hostmem`) of 8 GB for 3DMark. A program may use half of it,
+and the host's software driver puts all textures there. Linux also shares at most 64 MB per block
+with such a card, `tests/graphics/large_buffers.c` helps.
 
 Isolated processes get no graphics card, their filter refuses the calls.
 
 Tested in anyOS only with a virtual card that the processor of the host computes, so there are
 no useful speeds yet. No real card has been tried. Flicky Bee (Vulkan) and Shattered Pixel
-Dungeon (OpenGL ES) were played. Unciv, Feudal Tactics, RetroArch, Aegis, 2FAS and OsmAnd
+Dungeon (OpenGL ES) were played. Wild Life of 3DMark draws the same picture as with Lavapipe. Unciv, Feudal Tactics, RetroArch, Aegis, 2FAS and OsmAnd
 show their first pages.
 
 ## Lavapipe: the processor
@@ -116,7 +121,8 @@ it again helps.
 
 3DMark sends every result to 3dmark.com and has no setting against it. The files held the
 measurements, a random number of the installation, "anyOS" as the device and the model of the
-processor. Tests with the data already installed also run without a network connection.
+processor. Tests with the data already installed also run without a
+network connection, so run them that way.
 
 The x86-64 tests of the first table ran one after the other. The computer always had other
 work, so the same test varies: earlier Wild Life had 221 to 298 points, Sling Shot 393 and 628,

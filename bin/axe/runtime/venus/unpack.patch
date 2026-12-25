@@ -484,6 +484,20 @@ Venus: textures of phones that the graphics card does not know, see vn_unpack.c.
     struct vn_image_memory_requirements requirements[4];
  
     /* For VK_ANDROID_external_memory_android_hardware_buffer, real image
+--- a/src/virtio/vulkan/vn_instance.c
++++ b/src/virtio/vulkan/vn_instance.c
+@@ -98,9 +98,9 @@
+              VK_VERSION_PATCH(instance_version));
+    }
+ 
+-   /* request at least VN_MIN_RENDERER_VERSION internally */
++   /* Unpacking textures needs Vulkan 1.2, also for an app that asks for less. */
+    instance->renderer_api_version =
+-      MAX2(instance->base.base.app_info.api_version, VN_MIN_RENDERER_VERSION);
++      MAX2(instance->base.base.app_info.api_version, VK_API_VERSION_1_2);
+ 
+    /* instance version for internal use is capped */
+    instance_version = MIN3(instance_version, instance->renderer_api_version,
 --- a/src/virtio/vulkan/vn_physical_device.c
 +++ b/src/virtio/vulkan/vn_physical_device.c
 @@ -1359,6 +1359,7 @@
