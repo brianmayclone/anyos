@@ -72,7 +72,9 @@ impl Control for Slider {
                 color
             }
         };
-        crate::draw::fill_rounded_rect(surface, x, track_y, w, track_h, track_r, fade(tc.toggle_off));
+        // Darker than a light toolbar, which has the colour of a switch that is off.
+        let track = crate::controls::chrome::blend(tc.toggle_off, tc.text, 24);
+        crate::draw::fill_rounded_rect(surface, x, track_y, w, track_h, track_r, fade(track));
         let fill_w = (thumb_x - x) as u32 + thumb_r;
         crate::draw::fill_rounded_rect(surface, x, track_y, fill_w, track_h, track_r, fade(tc.accent));
 
