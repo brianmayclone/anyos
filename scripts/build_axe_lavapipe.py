@@ -35,7 +35,7 @@ PATCHES = (*(RUNTIME / f"lavapipe{name}.patch" for name in ("", "-raster", "-mic
            # Textures packed as BC7, shared with the graphics service.
            Path(__file__).resolve().parents[1] / "drivers/gpu/service/mesa.patch")
 SHARED = Path(__file__).resolve().parent / "lxe-mesa"
-VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", RUNTIME / "venus/window.patch", RUNTIME / "venus/unpack.patch")
+VENUS = (SHARED / "venus.patch", SHARED / "wake.patch", SHARED / "lost.patch", SHARED / "commands.patch", RUNTIME / "venus/window.patch", RUNTIME / "venus/unpack.patch")
 VENUS_FILES = (SHARED / "vn_renderer_lxe.c", *(RUNTIME / "venus" / name for name in (
     "vn_android_axe.c", "vn_unpack.c", "vn_unpack.h", "unpack_etc2.comp")))
 PYTHON = ("meson==1.6.1", "mako==1.3.10", "pyyaml==6.0.2", "packaging==25.0")

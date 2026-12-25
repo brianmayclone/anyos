@@ -188,6 +188,11 @@ the host, so no real card is touched. A Linux program squares 4096 numbers in a
 compute shader and draws a triangle, and checks every number and every pixel.
 1000 rounds passed on 2026-12-25. It says nothing about real cards.
 
+`/bin/long_commands` from the same directory records up to 24 MiB of commands in one
+command buffer and checks every word they write, three times with other data. Add
+`--expect 'LONG COMMANDS (PASS|FAIL)'` and read the log. It passed on 2026-12-26 with a
+virtual card and with the graphics service.
+
 The same program without a virtual card, computed by the graphics service in
 the guest. The program is the one that the build puts into the image:
 

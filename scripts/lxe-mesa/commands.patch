@@ -1,0 +1,25 @@
+diff -ruN a/src/virtio/vulkan/vn_cs.c b/src/virtio/vulkan/vn_cs.c
+--- a/src/virtio/vulkan/vn_cs.c
++++ b/src/virtio/vulkan/vn_cs.c
+@@ -201,6 +201,11 @@
+    return next_size;
+ }
+ 
++/* anyOS: the kernel gives out command memory in blocks of this size at most. A
++ * long command buffer consists of several, so it must not keep doubling them.
++ */
++#define VN_CS_BUFFER_LIMIT (4u << 20)
++
+ static bool
+ vn_cs_encoder_grow_buffer_array(struct vn_cs_encoder *enc)
+ {
+@@ -259,6 +264,9 @@
+          return false;
+    }
+ 
++   if (size <= VN_CS_BUFFER_LIMIT)
++      buf_size = MIN2(buf_size, VN_CS_BUFFER_LIMIT);
++
+    struct vn_renderer_shmem *shmem;
+    size_t buf_offset;
+    if (enc->storage_type == VN_CS_ENCODER_STORAGE_SHMEM_ARRAY) {

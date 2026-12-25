@@ -23,6 +23,7 @@ patch and curl. It builds Mesa 25.0.7 with these changes:
 | `venus.patch`, `vn_renderer_lxe.c` | Talk to the anyOS kernel instead of a DRM device |
 | `wake.patch` | Wake the other side directly instead of polling |
 | `lost.patch` | Report a lost device when the renderer ends |
+| `commands.patch` | Build long command buffers from blocks of at most 4 MiB, because the kernel refuses larger ones |
 | `device.patch` | Come before the driver of the distribution |
 
 It builds against the Debian 12 packages in `packages.json`. Each one is

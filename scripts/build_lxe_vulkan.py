@@ -21,7 +21,7 @@ from build_mxe_mesa import CLANG
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "scripts/lxe-mesa"
-PATCHES = ("venus", "wake", "lost", "device")
+PATCHES = ("venus", "wake", "lost", "commands", "device")
 LIBRARY = "libvulkan_anyos.so"
 # Where LXE puts it, see libs/liblxecore/src/rootfs/graphics.rs.
 PLACE = f"/usr/local/lib/anyos/{LIBRARY}"

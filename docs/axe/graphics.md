@@ -51,9 +51,18 @@ show their first pages.
 | Sling Shot Extreme, Vulkan | 2005 |
 | Sling Shot | 1098 |
 | Wild Life stress test, 20 rounds | 977 best, 236 worst |
+| Wild Life Unlimited | 637 |
+| Wild Life Extreme stress test, 20 rounds | 358 best, 79 worst |
+| Wild Life Extreme Unlimited | 295 |
+| Sling Shot Extreme Unlimited, OpenGL | 2673 |
+| Sling Shot Unlimited | 3358 |
 
-Steel Nomad Light ends while loading: it needs more than the 4 GB of card memory that a program
-may have here. Solar Bay cannot be started, because the driver does not pass ray tracing on yet.
+Steel Nomad Light ends while loading. A program may have 12 GB of card memory with `hostmem=16G`
+now, but only 256 blocks of it, and the test needs more blocks. Solar Bay cannot be started, because
+the driver does not pass ray tracing on yet.
+
+Sling Shot Unlimited showed that long command buffers got lost: the app went on without drawing.
+`scripts/lxe-mesa/commands.patch` fixes this, also for Linux programs.
 
 After Sling Shot Extreme with Vulkan, the next OpenGL test waits forever. 3DMark keeps its own lock
 file until it ends. Closing the app and starting it again helps.

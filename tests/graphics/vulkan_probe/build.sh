@@ -3,6 +3,7 @@
 # Build everything for the Vulkan test that needs no graphics card of the host:
 #   DIR/host        virglrenderer with Venus, computes for the virtual card
 #   DIR/root        Linux root directory for the guest with /bin/vulkan_probe
+#                   and /bin/long_commands
 # Needs meson, ninja, glslangValidator and the development files of libdrm, gbm,
 # EGL, epoxy, X11 and Vulkan. Then, with Xvfb and Mesa's lavapipe installed:
 #   python3 tests/drivers/module_boot.py --vulkan DIR/host --root DIR/root \
@@ -31,6 +32,7 @@ ninja -C host-build -j "${JOBS:-6}" install >>host.log
 patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/venus.patch"
 patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/wake.patch"
 patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/lost.patch"
+patch --fuzz=0 -p1 -s -d mesa <"$mesa_port/commands.patch"
 cp "$mesa_port/vn_renderer_lxe.c" mesa/src/virtio/vulkan/
 for shader in square.comp triangle.vert triangle.frag; do
     glslangValidator -V --target-env vulkan1.0 --vn "${shader/./_}" -o "shaders/$shader.h" "$here/$shader" >/dev/null
@@ -40,10 +42,15 @@ executable('vulkan_probe', files('$here/probe.c'),
   objects : libvulkan_virtio.extract_all_objects(recursive : true),
   include_directories : [inc_include, include_directories('../../../../shaders')],
   dependencies : [vn_deps], link_args : ['-static'])
+executable('long_commands', files('$here/../long_commands.c'),
+  objects : libvulkan_virtio.extract_all_objects(recursive : true),
+  include_directories : [inc_include], dependencies : [vn_deps], link_args : ['-static'])
 EOF
 off=(-D{glx,egl,gles1,gles2,shared-glapi,llvm,zstd,zlib,expat,xmlconfig,shader-cache}=disabled)
 meson setup guest-build mesa --buildtype=release -Dplatforms= -Dgallium-drivers= -Dvulkan-drivers=virtio \
     -Dbuild-tests=false --wrap-mode=nofallback "${off[@]}" >guest.log
-ninja -C guest-build -j "${JOBS:-6}" src/virtio/vulkan/vulkan_probe >>guest.log
-install -D -s guest-build/src/virtio/vulkan/vulkan_probe root/bin/vulkan_probe
+ninja -C guest-build -j "${JOBS:-6}" src/virtio/vulkan/{vulkan_probe,long_commands} >>guest.log
+for program in vulkan_probe long_commands; do
+    install -D -s "guest-build/src/virtio/vulkan/$program" "root/bin/$program"
+done
 echo "ready in $work"
