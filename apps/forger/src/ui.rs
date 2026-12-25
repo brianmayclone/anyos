@@ -12,6 +12,8 @@ mod breath;
 pub mod chart;
 #[path = "ui/deal.rs"]
 mod deal;
+#[path = "ui/lesson.rs"]
+pub mod lesson;
 #[path = "ui/bench.rs"]
 pub mod bench;
 
@@ -71,17 +73,7 @@ pub fn draw_hud(
 /// The next task in the upper right corner, its hint in as many lines as it takes.
 fn draw_goal(c: &libanyui_client::Canvas, w: i32, goal: &crate::goals::Goal) {
     const WIDE: i32 = 236;
-    let width = |text: &str| libanyui_client::measure_text(text, 1, 12).0 as i32;
-    let mut lines: alloc::vec::Vec<alloc::string::String> = alloc::vec![alloc::string::String::new()];
-    for word in t(goal.hint).split(' ') {
-        let line = lines.last_mut().unwrap();
-        let longer = if line.is_empty() { alloc::string::String::from(word) } else { format!("{} {}", line, word) };
-        if line.is_empty() || width(&longer) <= WIDE - 28 {
-            *line = longer;
-        } else {
-            lines.push(alloc::string::String::from(word));
-        }
-    }
+    let lines = crate::paint::wrap(t(goal.hint), 12, WIDE - 28);
     let (x, y) = (w - WIDE - 14, 14);
     let h = 38 + lines.len() as i32 * 16;
     let p = Painter::new(c);

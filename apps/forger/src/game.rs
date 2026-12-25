@@ -194,9 +194,40 @@ fn simulate(s: &mut crate::state::GameState) {
     s.rescue_notice = s.rescue_notice.saturating_sub(1);
 }
 
+/// Somebody new has done something. A finished step is remembered.
+pub fn learn(s: &mut crate::state::GameState, deed: crate::lessons::Deed) {
+    if s.lessons.did(deed, 1.0) {
+        learnt(s);
+    }
+}
+
+fn learnt(s: &mut crate::state::GameState) {
+    s.settings.keep_lessons(s.lessons.done);
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::CLICK, 0.6);
+    }
+}
+
+/// See what somebody new tries. A shown scene teaches nothing.
+fn watch_lessons(s: &mut crate::state::GameState) {
+    if s.demo.is_some() || s.lessons.next().is_none() {
+        return;
+    }
+    let (x, y, z) = s.player.position();
+    let now = crate::lessons::Pose {
+        place: [x, y, z],
+        gaze: [s.player.yaw, s.player.pitch],
+        slot: s.inventory.selected_slot(),
+    };
+    if s.lessons.watch(now) {
+        learnt(s);
+    }
+}
+
 /// Run the world up to now. Returns the number of steps.
 fn advance(s: &mut crate::state::GameState, now: u32) -> u32 {
     let steps = s.clock.steps(now);
+    watch_lessons(s);
     // Rummaging in the supplies stops a world without others.
     if !s.backpack || s.lab.is_some() || s.session.online() {
         for _ in 0..steps {
@@ -491,6 +522,7 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     if draw_hud {
         crate::ui::draw_company(s);
+        let lesson = s.lessons.next().filter(|_| s.demo.is_none());
         let mining_block = s.mining_target.map(|target| block::item(target.block_id));
         crate::ui::draw_hud(
             &s.canvas,
@@ -502,14 +534,17 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.backpack && s.lab.is_none(),
             &s.vitals,
             s.renderer.under,
-            s.mouse_captured || s.demo.is_some(),
+            s.mouse_captured || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
             s.rescue_notice > 0,
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),
             s.page,
-            s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks),
+            s.goals.next().filter(|_| s.vitals.survival && s.settings.tasks && lesson.is_none()),
         );
+        if let Some((number, lesson)) = lesson.filter(|_| !s.backpack && s.sheet.is_none()) {
+            crate::ui::lesson::draw(&s.canvas, number, lesson);
+        }
         if let Some(at) = s.lab.filter(|_| s.backpack) {
             let empty = crate::lab::Vessel::default();
             let vessel = s.sim.labs.vessels.get(&at).unwrap_or(&empty);
@@ -552,6 +587,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
     if s.mining_progress >= 1.0 {
         crate::session::dig(s, [target.x, target.y, target.z]);
+        learn(s, crate::lessons::Deed::Dig);
         reset_mining(s);
     }
 }

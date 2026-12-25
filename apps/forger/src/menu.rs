@@ -13,6 +13,8 @@ use crate::session::Session;
 use crate::settings::{DayLength, GameSettings};
 use crate::state::{AppMode, GameState};
 
+#[path = "menu/keys.rs"]
+mod keys;
 #[path = "menu/view.rs"]
 mod view;
 use view::{Input, View, ROW};
@@ -39,6 +41,8 @@ pub struct Menu {
     status: String,
     logo: Vec<u32>,
     own_address: String,
+    /// Where the page with the keys was opened.
+    keys_from: Option<AppMode>,
 }
 
 /// What a page wants. Done after drawing, when nothing is borrowed.
@@ -54,6 +58,8 @@ enum Action {
     Open(bool),
     Settings(GameSettings),
     Fly(bool),
+    /// The introduction once more.
+    Lessons,
 }
 
 impl Menu {
@@ -133,6 +139,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
         AppMode::WorldSelect => worlds(m, &mut v, s),
         AppMode::Together => together(m, &mut v, s),
         AppMode::Settings => settings(&mut v, s),
+        AppMode::Keys => keys::draw(&mut v),
         AppMode::InGame => None,
     };
     if !m.status.is_empty() {
@@ -173,7 +180,7 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let host = matches!(s.session, Session::Host { .. });
     let guest = matches!(s.session, Session::Guest { .. });
     let own = !guest && !s.current_world_id.is_empty();
-    let mut y = ((v.p.h - 398) / 2).max(12);
+    let mut y = ((v.p.h - 456) / 2).max(12);
     let name = if s.current_world_name.is_empty() { "Forger" } else { &s.current_world_name };
     v.p.text(LEFT + 12, y, 14, QUIET, name);
     v.p.text(LEFT + 12, y + 20, 30, TEXT, t("Paused"));
@@ -186,6 +193,7 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
     let mut out = None;
     for (icon, title, action) in [
         (block::GRASS, "Resume", Action::Resume),
+        (block::LAMP, "Keys and mouse", Action::Go(AppMode::Keys)),
         (block::IRON_ORE, "Settings", Action::Go(AppMode::Settings)),
         (block::WOOD_LOG, "Main menu", Action::Leave),
     ] {
@@ -214,7 +222,11 @@ fn pause_page(m: &Menu, v: &mut View, s: &GameState) -> Option<Action> {
 /// The panel of a page with its title. Returns the inner left edge, the top
 /// of the content, its width and the place of the buttons below.
 fn page(v: &View, title: &str, h: i32) -> (i32, i32, i32, i32) {
-    let w = PANEL_W.min(v.p.w - 24);
+    page_of(v, title, PANEL_W, h)
+}
+
+fn page_of(v: &View, title: &str, w: i32, h: i32) -> (i32, i32, i32, i32) {
+    let w = w.min(v.p.w - 24);
     let h = h.min(v.p.h - 24);
     let (x, y) = ((v.p.w - w) / 2, (v.p.h - h) / 2);
     v.p.fill(0, 0, v.p.w, v.p.h, 0, 0x58080C10);
@@ -358,6 +370,9 @@ fn settings(v: &mut View, s: &GameState) -> Option<Action> {
             out = Some(Action::Fly(on));
         }
     }
+    if v.button(x + 132, foot, 180, t("Keys and mouse"), false) {
+        out = Some(Action::Go(AppMode::Keys));
+    }
     if v.button(x, foot, 120, t("Back"), false) {
         out = Some(Action::Back);
     }
@@ -369,6 +384,7 @@ fn perform(s: &mut GameState, action: Action) {
         sound.near(crate::audio::sounds::CLICK, 0.6);
     }
     match action {
+        Action::Go(AppMode::Keys) => show_keys(s),
         Action::Go(mode) => {
             s.app_mode = mode;
             refresh_menu_state(s);
@@ -395,6 +411,11 @@ fn perform(s: &mut GameState, action: Action) {
         }
         Action::Settings(new) => change(s, new),
         Action::Fly(on) => s.player.set_flying(on),
+        Action::Lessons => {
+            s.lessons = crate::lessons::Lessons::default();
+            s.settings.keep_lessons(0);
+            s.menu.status = String::from(t("The introduction starts as soon as you play on."));
+        }
     }
 }
 
@@ -411,6 +432,18 @@ pub fn pause(s: &mut GameState) {
     refresh_menu_state(s);
 }
 
+/// Open the list of keys. Closing it leads back to where it was opened.
+pub fn show_keys(s: &mut GameState) {
+    crate::game::learn(s, crate::lessons::Deed::Keys);
+    let from = s.app_mode;
+    if from == AppMode::InGame {
+        crate::save_if_needed(s);
+    }
+    s.app_mode = AppMode::Keys;
+    refresh_menu_state(s);
+    s.menu.keys_from = Some(from);
+}
+
 fn resume(s: &mut GameState) {
     s.app_mode = AppMode::InGame;
     refresh_menu_state(s);
@@ -421,6 +454,10 @@ fn resume(s: &mut GameState) {
 pub fn back(s: &mut GameState) {
     match s.app_mode {
         AppMode::Paused => return resume(s),
+        AppMode::Keys => match s.menu.keys_from.take() {
+            Some(AppMode::InGame) => return resume(s),
+            from => s.app_mode = from.unwrap_or(AppMode::MainMenu),
+        },
         AppMode::Settings if s.in_world => s.app_mode = AppMode::Paused,
         AppMode::Together => {
             crate::session::close(s);

@@ -1,6 +1,8 @@
 //! Drawing on top of the finished picture: panels with round corners, soft
 //! shadows and images, all blended. Canvas itself only replaces pixels.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use libanyui_client::{measure_text, Canvas};
 
 /// The warm tone of the logo marks what is chosen.
@@ -110,6 +112,20 @@ impl<'a> Painter<'a> {
         self.canvas.draw_text(x, y, color, 1, size, text);
     }
 
+    pub fn key_width(&self, name: &str) -> i32 {
+        (width(name, 12) + 14).max(22)
+    }
+
+    /// A key with its name, 22 high. Returns its width.
+    pub fn key(&self, x: i32, y: i32, name: &str) -> i32 {
+        let w = self.key_width(name);
+        self.fill(x, y + 2, w, 22, 5, 0xFF0E1216);
+        self.panel(x, y, w, 22, 5, 0xFF4A545D, 0xFF343C44);
+        self.frame(x, y, w, 22, 5, 1.0, 0x38FFFFFF);
+        self.canvas.draw_text(x + (w - width(name, 12)) / 2, y + 4, TEXT, 1, 12, name);
+        w
+    }
+
     pub fn text_right(&self, x: i32, y: i32, size: u16, color: u32, text: &str) {
         self.text(x - width(text, size), y, size, color, text);
     }
@@ -121,4 +137,19 @@ impl<'a> Painter<'a> {
 
 pub fn width(text: &str, size: u16) -> i32 {
     measure_text(text, 1, size).0 as i32
+}
+
+/// `text` in lines that are at most `wide`.
+pub fn wrap(text: &str, size: u16, wide: i32) -> Vec<String> {
+    let mut lines = alloc::vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().unwrap();
+        let longer = if line.is_empty() { String::from(word) } else { alloc::format!("{} {}", line, word) };
+        if line.is_empty() || width(&longer, size) <= wide {
+            *line = longer;
+        } else {
+            lines.push(String::from(word));
+        }
+    }
+    lines
 }

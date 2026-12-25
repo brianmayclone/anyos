@@ -18,6 +18,8 @@ pub enum AppMode {
     Settings,
     /// Looking for the games of others.
     Together,
+    /// The list of all keys.
+    Keys,
     /// The world stands still behind a menu.
     Paused,
     InGame,
@@ -61,6 +63,8 @@ pub struct GameState {
     pub goals: crate::goals::Goals,
     /// Steps until the tasks are looked at again.
     pub goals_in: u32,
+    /// The first steps of somebody new.
+    pub lessons: crate::lessons::Lessons,
     /// How often it was said how a lift works.
     pub lift_hints: u8,
     /// The line being written.

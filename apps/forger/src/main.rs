@@ -18,6 +18,8 @@ mod fire;
 mod game;
 mod hearth;
 mod goals;
+mod keys;
+mod lessons;
 mod icons;
 mod inventory;
 mod lab;
@@ -257,6 +259,7 @@ fn main() {
         renderer.refine();
         renderer.refining()
     });
+    let lessons = lessons::Lessons::new(settings.lessons);
     let menu = menu::Menu::new(&settings, splash::end());
     let icons = icons::Icons::new(&atlas.color);
     let world_summaries = save::load_world_summaries();
@@ -286,6 +289,7 @@ fn main() {
             deal: None,
             goals: goals::Goals::default(),
             goals_in: 0,
+            lessons,
             lift_hints: 0,
             chat: None,
             orders: false,
@@ -334,6 +338,9 @@ fn main() {
             state::load_runtime_world(s, save::fresh_world(number("--seed=").unwrap_or(164), number("--land=").unwrap_or(0) as u8, opts.split_whitespace().any(|arg| arg == "--tasks")));
             s.app_mode = AppMode::InGame;
             s.settings.shadows_enabled = true;
+            // --lessons: with the introduction, as at the very first time.
+            let first = opts.split_whitespace().any(|arg| arg == "--lessons");
+            s.lessons = lessons::Lessons::new(if first { 0 } else { lessons::ALL });
             if opts.split_whitespace().any(|arg| arg == "--ruin") {
                 s.demo = Some(demo::Demo::build(s));
             }
@@ -511,8 +518,10 @@ fn main() {
     window_ref.on_key_down(|ke| {
         let s = unsafe { STATE.as_mut().unwrap() };
         if s.app_mode != AppMode::InGame {
-            if ke.keycode == libanyui_client::KEY_ESCAPE {
+            if ke.keycode == libanyui_client::KEY_ESCAPE || ke.keycode == keys::F1 && s.app_mode == AppMode::Keys {
                 menu::back(s);
+            } else if ke.keycode == keys::F1 {
+                menu::show_keys(s);
             } else {
                 s.menu.key(ke.keycode, ke.char_code);
             }
@@ -523,12 +532,25 @@ fn main() {
         if !s.backpack && typed(s, ke.keycode, ch) {
             return;
         }
+        if ke.keycode == keys::F1 {
+            s.backpack = false;
+            s.lab = None;
+            release_mouse(s);
+            menu::show_keys(s);
+            return;
+        }
+        if ke.keycode == libanyui_client::KEY_ENTER && !s.backpack && s.sheet.is_none() && s.demo.is_none() && s.lessons.next().is_some() {
+            s.lessons.done = lessons::ALL;
+            s.settings.keep_lessons(s.lessons.done);
+            return;
+        }
         if ch == b'e' as u32 || ch == b'E' as u32 {
             if !s.inventory_key_down {
                 s.inventory_key_down = true;
                 s.backpack = !s.backpack;
                 s.lab = None;
                 if s.backpack {
+                    game::learn(s, lessons::Deed::Supplies);
                     release_mouse(s);
                 } else {
                     capture_mouse(s);
@@ -548,7 +570,11 @@ fn main() {
             c if c == b's' as u32 || c == b'S' as u32 => s.player.backward = true,
             c if c == b'a' as u32 || c == b'A' as u32 => s.player.left = true,
             c if c == b'd' as u32 || c == b'D' as u32 => s.player.right = true,
-            c if c == b' ' as u32 => s.player.jump = true,
+            c if c == b' ' as u32 => {
+                s.player.jump = true;
+                // Here, as a short tap may be over before the next step.
+                game::learn(s, lessons::Deed::Jump);
+            }
             c if c == b'f' as u32 || c == b'F' as u32 => s.player.ascend = true,
             c if c == b'c' as u32 || c == b'C' as u32 => s.player.descend = true,
             c if c == b'g' as u32 || c == b'G' as u32 => {

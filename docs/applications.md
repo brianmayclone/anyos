@@ -301,6 +301,8 @@ Previews installed system fonts:
 
 An endless land with villages, weather and seasons, drawn through libgl
 (OpenGL ES 2.0) on a graphics card or on the processor.
+- An introduction shows somebody new how to look, walk, dig and build, one step at
+  a time; Enter skips it. F1 or the pause menu lists all keys
 - Buildings, trees and roofs of mines fall when nothing holds them
 - Houses with doors, beds, tables, chairs and shelves, ladders, pickaxe
 - Generators, power lines, cables, switches, lamps and gates

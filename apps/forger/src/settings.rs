@@ -32,6 +32,8 @@ pub struct GameSettings {
     pub weather: bool,
     /// Show the next task.
     pub tasks: bool,
+    /// Steps of the introduction that are over, one bit each.
+    pub lessons: u8,
     /// Name in games with others, empty for the name of the user.
     pub player_name: String,
 }
@@ -55,13 +57,14 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_bool("config/show_fps", false),
     default_bool("config/weather", true),
     default_bool("config/tasks", true),
+    default_int("config/lessons", 0),
     default_string("config/player_name", ""),
 ];
 const FORGER_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const FORGER_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "apps/forger",
     RegistryScope::User,
-    5,
+    6,
     &["config"],
     FORGER_SETTINGS_DEFAULTS,
     FORGER_SETTINGS_MIGRATIONS,
@@ -103,6 +106,7 @@ impl GameSettings {
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
             tasks: schema().read_bool("config/tasks").unwrap_or(true),
+            lessons: schema().read_i64("config/lessons").unwrap_or(0) as u8,
             weather: schema().read_bool("config/weather").unwrap_or(true),
             player_name: text("config/player_name"),
         }
@@ -146,6 +150,12 @@ impl GameSettings {
         if self.show_fps != old.show_fps {
             let _ = schema().write_bool("config/show_fps", self.show_fps);
         }
+    }
+
+    /// Remember how far the introduction is.
+    pub fn keep_lessons(&mut self, done: u8) {
+        self.lessons = done;
+        let _ = schema().write_i64("config/lessons", done as i64);
     }
 
     /// Name others see.
