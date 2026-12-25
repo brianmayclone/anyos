@@ -182,7 +182,7 @@ impl Vm {
         }
         pop_frame!(self.frames, chunk, locals, [
             ip, stack_base, upvalue_cells, with_scopes, captured_with_scope_len, this_val, global_this,
-            is_constructor, bind_super_receiver, all_args, self_ref, new_target,
+            is_constructor, bind_super_receiver, all_args, self_ref, new_target, after,
         ]);
         // Its machine code may be what called this.
         self.left_code = Some(chunk);

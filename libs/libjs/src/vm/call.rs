@@ -408,6 +408,7 @@ impl Vm {
                                 all_args: all_args,
                                 self_ref: ctor_ref,
                                 new_target: new_target.clone(),
+                                after: Default::default(),
                             });
                         }
                     }
@@ -534,6 +535,7 @@ impl Vm {
             all_args: all_args,
             self_ref: self_ref,
             new_target: JsValue::Undefined,
+            after: Default::default(),
         });
         self.last_exception = None;
         self.control_flow_restored = false;
@@ -945,6 +947,7 @@ impl Vm {
                             all_args: all_args,
                             self_ref: callee.clone(),
                             new_target: JsValue::Undefined,
+                            after: Default::default(),
                         });
                         self.current_this = saved_current_this;
                     }
@@ -1478,6 +1481,7 @@ impl Vm {
                             self_ref: JsValue::Function(func_rc.clone()),
                             // new.target is forwarded from the derived constructor.
                             new_target: new_target,
+                            after: Default::default(),
                         });
                     }
                 }

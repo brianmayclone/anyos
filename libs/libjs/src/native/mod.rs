@@ -51,6 +51,8 @@ pub struct Slot {
     heat: Cell<u32>,
     state: Cell<State>,
     code: OnceCell<Option<Box<Native>>>,
+    /// For calls, set once the code can be used.
+    begin: Cell<After>,
     /// Where `+` met a text before the translation. Machine code expects
     /// numbers everywhere else.
     texts: RefCell<Vec<u32>>,
@@ -66,6 +68,16 @@ impl core::fmt::Debug for Slot {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Slot({})", self.heat.get())
     }
+}
+
+/// Where a frame goes on in its machine code.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct After {
+    /// Address of the code for the instruction `ip`, or zero.
+    at: usize,
+    ip: usize,
+    /// See `Native::depth`.
+    depth: usize,
 }
 
 impl Slot {
@@ -141,7 +153,13 @@ pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena, enough: u32) {
     slot.state.set(match code {
         None => State::Never,
         Some(native) => match arena.request(&native.code, enough.saturating_mul(6).min(PATIENCE)) {
-            Some(true) => State::Ready,
+            Some(true) => {
+                if let Some(&offset) = native.resume.get(chunk.call_entry).filter(|&&at| at != 0) {
+                    let at = native.code.start as usize + offset as usize;
+                    slot.begin.set(After { at, ip: chunk.call_entry, depth: native.depth });
+                }
+                State::Ready
+            }
             Some(false) => State::Waiting,
             None => State::Never,
         },
@@ -324,33 +342,49 @@ unsafe fn resume(context: *mut Context) -> usize {
         return stop(context, vm);
     }
     let Some(frame) = vm.frames.last_mut() else { return stop(context, vm) };
-    let Some(native) = frame.chunk.native.ready().filter(|_| frame.with_scopes.is_empty()) else {
+    if !frame.with_scopes.is_empty() {
         return stop(context, vm);
+    }
+    // Mostly the frame itself or its function tells, which are at hand.
+    let known = |after: &After| after.at != 0 && after.ip == frame.ip;
+    let begin = frame.chunk.native.begin.get();
+    let After { at, depth, .. } = if known(&frame.after) {
+        frame.after
+    } else if known(&begin) {
+        begin
+    } else {
+        let Some(native) = frame.chunk.native.ready() else { return stop(context, vm) };
+        let Some(&offset) = native.resume.get(frame.ip).filter(|&&at| at != 0) else { return stop(context, vm) };
+        After { at: native.code.start as usize + offset as usize, ip: frame.ip, depth: native.depth }
     };
-    let Some(&offset) = native.resume.get(frame.ip).filter(|&&at| at != 0) else { return stop(context, vm) };
-    vm.stack.reserve(native.depth + 64);
+    vm.stack.reserve(depth + 64);
     let start = vm.stack.as_mut_ptr();
     if vm.stack.len() < frame.stack_base {
         return stop(context, vm);
     }
     context.sp = start.add(vm.stack.len());
     context.base = start.add(frame.stack_base);
-    context.limit = start.add(vm.stack.capacity() - native.depth);
+    context.limit = start.add(vm.stack.capacity() - depth);
     context.locals = frame.locals.as_mut_ptr();
     context.cells = frame.upvalue_cells.as_ptr();
     context.this = if frame.uses_global_this() { core::ptr::null() } else { &frame.this_val };
     context.switched = Switched::Yes;
-    native.code.start.add(offset as usize) as usize
+    at
 }
 
 /// Call the function on the operand stack, script or not. `method` tells
-/// that a receiver lies below it, `next` where the caller continues.
-unsafe extern "sysv64" fn call_script(context: *mut Context, count: usize, method: u32, next: usize) -> usize {
+/// that a receiver lies below it, `next` where the caller continues, `at`
+/// the machine code for that.
+unsafe extern "sysv64" fn call_script(
+    context: *mut Context, count: usize, method: u32, next: usize, at: usize, room: usize,
+) -> usize {
     {
         let vm = &mut *(*context).vm;
         vm.stack.set_len((*context).sp.offset_from(vm.stack.as_ptr()) as usize);
         let depth = vm.frames.len();
-        vm.frames[depth - 1].ip = next;
+        let caller = &mut vm.frames[depth - 1];
+        caller.ip = next;
+        caller.after = After { at, ip: next, depth: room };
         let callee = vm.stack.len() - count - 1;
         if !vm.enter_stack_call(callee, method != 0) && !(method != 0 && vm.call_simple_builtin(callee)) {
             // An exception may remove the frame whose code this returns to.

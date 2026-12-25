@@ -92,6 +92,8 @@ struct Compiler<'a> {
     /// Goes on with the frame a call or return left.
     switch: Label,
     resume: Vec<u32>,
+    /// See `Native::depth`.
+    depth: usize,
     operands: Vec<Operand>,
     /// Operands in memory that certainly belong to this function.
     in_memory: i32,
@@ -205,6 +207,7 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
         leave,
         switch,
         resume: alloc::vec![0; code.len()],
+        depth: pushes + 8,
         operands: Vec::new(),
         in_memory: 0,
         known: alloc::vec![Known::Nothing; chunk.local_count as usize],
@@ -218,9 +221,9 @@ pub(super) fn compile(chunk: &Chunk, layout: &Layout, arena: &mut Arena) -> Opti
         exit: None,
     };
     let entries = compiler.run();
-    let Compiler { asm, sites, resume, .. } = compiler;
+    let Compiler { asm, sites, resume, depth, .. } = compiler;
     let code = arena.add(&asm.finish())?;
-    Some(Native { code, entries, resume, depth: pushes + 8, _sites: sites })
+    Some(Native { code, entries, resume, depth, _sites: sites })
 }
 
 impl Compiler<'_> {
@@ -1532,7 +1535,15 @@ impl Compiler<'_> {
             self.asm.sub32_imm(R14, 1);
             self.asm.imm(RSI, count as u64);
             self.asm.imm(RDX, method);
-            self.asm.imm(RCX, self.pc as u64 + 1);
+            let next = self.pc + 1;
+            self.asm.imm(RCX, next as u64);
+            // Not if the interpreter has to go on anyway.
+            if self.block_length(next) > 0 || self.chunk.code.get(next).is_some_and(|&op| is_transfer(op)) {
+                self.asm.address_r8(self.labels[next]);
+            } else {
+                self.asm.imm(R8, 0);
+            }
+            self.asm.imm(R9, self.depth as u64);
             self.asm.call(call_script as *const () as usize);
         } else {
             self.asm.call(return_script as *const () as usize);

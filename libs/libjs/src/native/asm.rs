@@ -275,6 +275,11 @@ impl Asm {
         self.bytes(&[0x0f, 0x80 | cond as u8]);
         self.reference(label);
     }
+    /// The address of the label into r8.
+    pub fn address_r8(&mut self, label: Label) {
+        self.bytes(&[0x4c, 0x8d, 0x05]);
+        self.reference(label);
+    }
     fn reference(&mut self, label: Label) {
         self.fixups.push((self.code.len(), label));
         self.bytes(&[0; 4]);

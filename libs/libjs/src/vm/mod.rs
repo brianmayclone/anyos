@@ -222,6 +222,8 @@ pub struct CallFrame {
     pub self_ref: JsValue,
     /// The ECMAScript `new.target` value for constructor frames.
     pub new_target: JsValue,
+    /// Where the machine code goes on after the call it made last.
+    pub(crate) after: crate::native::After,
 }
 
 impl CallFrame {
@@ -1142,6 +1144,7 @@ impl Vm {
             all_args: Vec::new(),
             self_ref: JsValue::Undefined,
             new_target: JsValue::Undefined,
+            after: Default::default(),
         };
         let stack_base = frame.stack_base;
         let frame_base = self.frames.len();
@@ -6250,6 +6253,7 @@ impl Vm {
             all_args: Vec::new(),
             self_ref: JsValue::Undefined,
             new_target: JsValue::Undefined,
+            after: Default::default(),
         };
         let frame_depth = self.frames.len();
         self.frames.push(frame);
@@ -6313,6 +6317,7 @@ impl Vm {
             all_args,
             self_ref: callee,
             new_target: JsValue::Undefined,
+            after: Default::default(),
         };
         let frame_depth = self.frames.len();
         self.frames.push(frame);

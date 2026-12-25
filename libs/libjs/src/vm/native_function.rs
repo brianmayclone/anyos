@@ -260,6 +260,7 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
                         all_args,
                         self_ref: func.clone(),
                         new_target: JsValue::Undefined,
+                        after: Default::default(),
                     };
                     vm.frames.push(frame);
                     vm.current_this = saved_current_this;
