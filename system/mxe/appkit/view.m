@@ -13,7 +13,7 @@ void control_text(NSView *v, int what, NSString *t) { if (what == TEXT_ITEMS || 
 @interface NSObject (Drawable) - (void)clearDrawable; @end
 @implementation NSResponder
 - (NSResponder *)nextResponder { return _next; }
-- (void)setNextResponder:(NSResponder *)r { _next = r; }
+- (void)setNextResponder:(NSResponder *)r { if (r != self) _next = r; }
 - (void)encodeWithCoder:(NSCoder *)c { [c encodeConditionalObject:_next forKey:@"NSNextResponder"]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) _next = [c decodeObjectForKey:@"NSNextResponder"]; return self; }
 - (BOOL)acceptsFirstResponder { return NO; }
@@ -56,7 +56,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
   NSString *s = [c decodeObjectForKey:@"NSHuggingPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _hug[0] = p.width; _hug[1] = p.height; } s = [c decodeObjectForKey:@"NSAntiCompressionPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _resist[0] = p.width; _resist[1] = p.height; }
   NSArray *rules = [c decodeObjectForKey:@"NSViewConstraints"]; if ([rules isKindOfClass:[NSArray class]]) [self addConstraints:rules];
 }
-- (void)dealloc { [_drawable clearDrawable]; [_layer _setHost:nil]; [_layer release]; [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
+- (void)dealloc { [_drawable clearDrawable]; [_layer _setHost:nil]; [_layer release]; [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; if (v->_controller && v->_controller->_next == self) v->_controller->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
 
 - (NSWindow *)window { return _window; } - (NSView *)superview { return _superview; } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
 - (NSView *)opaqueAncestor { return self; }
@@ -91,13 +91,17 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)addSubview:(NSView *)v { [self addSubview:v positioned:1 relativeTo:nil]; }
 - (void)addSubview:(NSView *)v positioned:(NSInteger)p relativeTo:(NSView *)o {
   if (!v) return; if ([self isDescendantOf:v]) [NSException raise:NSInvalidArgumentException format:@"a view cannot be a subview of itself"]; [v retain]; if (v->_superview) [v removeFromSuperview]; [v viewWillMoveToSuperview:self]; NSUInteger i = o ? [_subviews indexOfObjectIdenticalTo:o] : NSNotFound; if (i == NSNotFound) i = p < 0 ? 0 : [_subviews count]; else if (p > 0) i++;
-  BOOL last = i == [_subviews count]; [_subviews insertObject:v atIndex:i]; v->_superview = self; v->_next = self; [v _changed]; [v _moveTo:_window]; if (!last) for (NSUInteger k = i + 1; k < [_subviews count]; k++) control_set([_subviews objectAtIndex:k], SET_FRONT, 1); [v viewDidMoveToSuperview]; [self didAddSubview:v]; [v release];
+  BOOL last = i == [_subviews count]; [_subviews insertObject:v atIndex:i]; v->_superview = self; [v _follow:self]; [v _changed]; [v _moveTo:_window]; if (!last) for (NSUInteger k = i + 1; k < [_subviews count]; k++) control_set([_subviews objectAtIndex:k], SET_FRONT, 1); [v viewDidMoveToSuperview]; [self didAddSubview:v]; [v release];
 }
-- (void)removeFromSuperview { NSView *p = _superview; if (!p) return; [self retain]; [p willRemoveSubview:self]; [self _leave]; [self viewWillMoveToSuperview:nil]; if ([_window firstResponder] == self) [_window makeFirstResponder:nil]; [self _forget]; [self _moveTo:nil]; [p->_subviews removeObjectIdenticalTo:self]; _superview = nil; _next = nil; [self viewDidMoveToSuperview]; [self autorelease]; }
+- (void)removeFromSuperview { NSView *p = _superview; if (!p) return; [self retain]; [p willRemoveSubview:self]; [self _leave]; [self viewWillMoveToSuperview:nil]; if ([_window firstResponder] == self) [_window makeFirstResponder:nil]; [self _forget]; [self _moveTo:nil]; [p->_subviews removeObjectIdenticalTo:self]; _superview = nil; [self _follow:nil]; [self viewDidMoveToSuperview]; [self autorelease]; }
 - (void)removeFromSuperviewWithoutNeedingDisplay { [self removeFromSuperview]; }
 - (void)replaceSubview:(NSView *)v with:(NSView *)w { if (!w || v->_superview != self) return; [self addSubview:w positioned:1 relativeTo:v]; [v removeFromSuperview]; }
 - (void)setSubviews:(NSArray *)a { for (NSView *v in [self subviews]) if (![a containsObject:v]) [v removeFromSuperview]; for (NSView *v in a) [self addSubview:v]; }
-- (void)_moveTo:(NSWindow *)w { if (_window != w) { [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; } else { [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; } }
+- (void)_moveTo:(NSWindow *)w {
+  if (_window != w) {
+    const BOOL seen = [w isVisible]; NSViewController *c = [[_controller retain] autorelease];
+    [c _willShow:seen]; [self viewWillMoveToWindow:w]; _window = w; [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; [self viewDidMoveToWindow]; [c _didShow:seen];
+  } else { [self _realize]; for (NSView *v in [self subviews]) [v _moveTo:w]; } }
 - (void)viewWillMoveToWindow:(NSWindow *)w { } - (void)viewDidMoveToWindow { } - (void)viewWillMoveToSuperview:(NSView *)v { } - (void)viewDidMoveToSuperview { } - (void)didAddSubview:(NSView *)v { } - (void)willRemoveSubview:(NSView *)v { } - (void)viewDidHide { } - (void)viewDidUnhide { } - (void)viewWillStartLiveResize { } - (void)viewDidEndLiveResize { } - (void)updateTrackingAreas { } - (void)resetCursorRects { }
 
 // ---- Geometry

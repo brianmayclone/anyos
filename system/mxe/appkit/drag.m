@@ -114,9 +114,11 @@ void drag_event(const Event *e, NSString *text) {
 @end
 
 // ---- Tables and trees
-static char drop_key, inside_key, outside_key; typedef struct { NSInteger row, how; } Place;
+static char drop_key, inside_key, outside_key, upright_key; typedef struct { NSInteger row, how; } Place;
 static NSPasteboard *board(void) { return [NSPasteboard pasteboardWithName:NSPasteboardNameDrag]; }
 @implementation NSTableView (NSDragging)
+// Kept only: a drag of rows starts in every direction.
+- (BOOL)verticalMotionCanBeginDrag { NSNumber *n = objc_getAssociatedObject(self, &upright_key); return !n || [n boolValue]; } - (void)setVerticalMotionCanBeginDrag:(BOOL)y { objc_setAssociatedObject(self, &upright_key, [NSNumber numberWithBool:y], OBJC_ASSOCIATION_RETAIN); }
 - (void)setDropRow:(NSInteger)r dropOperation:(NSUInteger)o { NSInteger n = [self numberOfRows]; Place p = {r < 0 || r > n ? -1 : r, r < 0 ? 0 : (NSInteger)o}; objc_setAssociatedObject(self, &drop_key, [NSValue valueWithBytes:&p objCType:@encode(Place)], OBJC_ASSOCIATION_RETAIN); }
 - (Place)_dropPlace { Place p = {-1, 0}; [objc_getAssociatedObject(self, &drop_key) getValue:&p]; return p; }
 - (void)setDraggingSourceOperationMask:(NSDragOperation)m forLocal:(BOOL)y { objc_setAssociatedObject(self, y ? &inside_key : &outside_key, [NSNumber numberWithUnsignedInteger:m], OBJC_ASSOCIATION_RETAIN); }

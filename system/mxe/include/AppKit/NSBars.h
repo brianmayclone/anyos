@@ -70,6 +70,7 @@ typedef NS_ENUM(NSInteger, NSToolbarItemGroupSelectionMode) { NSToolbarItemGroup
 @property (copy) NSArray<NSToolbarItem *> *subitems;
 @property NSInteger selectedIndex;
 @property NSToolbarItemGroupSelectionMode selectionMode;
+@property NSInteger controlRepresentation;
 + (instancetype)groupWithItemIdentifier:(NSString *)name titles:(NSArray<NSString *> *)titles selectionMode:(NSToolbarItemGroupSelectionMode)mode labels:(nullable NSArray<NSString *> *)labels target:(nullable id)target action:(nullable SEL)action;
 + (instancetype)groupWithItemIdentifier:(NSString *)name images:(NSArray<NSImage *> *)images selectionMode:(NSToolbarItemGroupSelectionMode)mode labels:(nullable NSArray<NSString *> *)labels target:(nullable id)target action:(nullable SEL)action;
 - (BOOL)isSelectedAtIndex:(NSInteger)i;

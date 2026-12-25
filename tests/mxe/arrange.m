@@ -124,8 +124,28 @@ static void offers(void) {
     o.list = @[@"7"]; CHECK([p.itemTitles isEqual:@[@"7"]]); o.list = @[@"7", @"8"]; CHECK([p.itemTitles isEqual:(@[@"7", @"8"])]);
     [p unbind:@"content"];
 }
+@interface Seen : NSViewController @property (strong) NSMutableString *story; @end
+@implementation Seen
+- (void)loadView { self.story = [NSMutableString string]; self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)]; }
+- (void)viewWillAppear { [self.story appendString:@"a"]; } - (void)viewDidAppear { [self.story appendString:self.view.window.visible ? @"A" : @"?"]; }
+- (void)viewWillDisappear { [self.story appendString:@"d"]; } - (void)viewDidDisappear { [self.story appendString:@"D"]; }
+@end
+static void controllers(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO;
+    Seen *a = [Seen new], *b = [Seen new]; [w.contentView addSubview:a.view]; CHECK([a.story isEqual:@""]);
+    CHECK(a.view.nextResponder == a && a.nextResponder == w.contentView);
+    [w orderFront:nil]; CHECK([a.story isEqual:@"aA"]); [w orderFront:nil]; CHECK([a.story isEqual:@"aA"]);
+    [a addChildViewController:b]; CHECK(b.parentViewController == a && a.childViewControllers.count == 1);
+    [a.view addSubview:b.view]; CHECK([b.story isEqual:@"aA"]); [b.view removeFromSuperview]; CHECK([b.story isEqual:@"aAdD"] && b.nextResponder == nil);
+    [b removeFromParentViewController]; CHECK(!b.parentViewController && a.childViewControllers.count == 0);
+    b.preferredContentSize = NSMakeSize(140, 90); [a presentViewControllerAsSheet:b];
+    CHECK(b.presentingViewController == a && w.attachedSheet == b.view.window && b.view.frame.size.width == 140 && [b.story isEqual:@"aAdDaA"]);
+    [b dismissController:nil]; CHECK(!b.presentingViewController && !w.attachedSheet && [b.story isEqual:@"aAdDaAdD"]);
+    [w orderOut:nil]; CHECK([a.story isEqual:@"aAdD"]);
+}
+
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups(); offers();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); groups(); offers(); controllers();
     printf("arrange: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 } }

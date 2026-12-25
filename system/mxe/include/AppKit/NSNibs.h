@@ -34,16 +34,7 @@ typedef NSString *NSNibName;
 @interface NSWindow (NSWindowController)
 @property (nullable, assign) NSWindowController *windowController;
 @end
-@interface NSViewController : NSResponder
-- (instancetype)initWithNibName:(nullable NSNibName)n bundle:(nullable NSBundle *)b;
-@property (strong) NSView *view;
-@property (readonly, copy, nullable) NSNibName nibName;
-@property (readonly, strong, nullable) NSBundle *nibBundle;
-@property (copy, nullable) NSString *title;
-@property (strong, nullable) id representedObject;
-@property (readonly, getter=isViewLoaded) BOOL viewLoaded;
-- (void)loadView; - (void)viewDidLoad; - (void)viewWillAppear; - (void)viewDidAppear; - (void)viewWillDisappear; - (void)viewDidDisappear;
-@end
+#import <AppKit/NSViewControllers.h>
 
 /* A cell keeps the values of a control. Controls are drawn by the desktop, so
    a cell of a control passes changes on to it. */
@@ -138,6 +129,10 @@ typedef NS_OPTIONS(NSUInteger, NSCellHitResult) { NSCellHitNone, NSCellHitConten
 @property (strong, nullable) id identifier;
 @property (copy) NSString *label;
 @property (strong, nullable) NSView *view;
+@end
+@class NSTabView;
+@interface NSTabViewItem (NSTabs)
+@property (readonly, nullable, assign) NSTabView *tabView;
 @end
 typedef NS_ENUM(NSUInteger, NSTabViewType) { NSTopTabsBezelBorder, NSLeftTabsBezelBorder, NSBottomTabsBezelBorder, NSRightTabsBezelBorder, NSNoTabsBezelBorder, NSNoTabsLineBorder, NSNoTabsNoBorder };
 @interface NSTabView : NSView

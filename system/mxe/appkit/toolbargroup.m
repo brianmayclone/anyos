@@ -17,7 +17,7 @@
 }
 @end
 
-static char choice_key, mode_key, chosen_key;
+static char choice_key, mode_key, chosen_key, look_key;
 @implementation NSToolbarItemGroup (NSMaking)
 + (id)_group:(NSString *)name parts:(NSUInteger)n mode:(NSToolbarItemGroupSelectionMode)mode labels:(NSArray *)labels target:(id)target action:(SEL)action each:(void (^)(NSToolbarItem *, NSUInteger))fill {
     NSToolbarItemGroup *g = [[[self alloc] initWithItemIdentifier:name] autorelease];
@@ -54,6 +54,9 @@ static char choice_key, mode_key, chosen_key;
 - (void)setSelectionMode:(NSToolbarItemGroupSelectionMode)m {
     objc_setAssociatedObject(self, &mode_key, [NSNumber numberWithInteger:m], OBJC_ASSOCIATION_RETAIN);
 }
+// Kept only: a group is always shown in full, never folded into a menu.
+- (NSInteger)controlRepresentation { return [objc_getAssociatedObject(self, &look_key) integerValue]; }
+- (void)setControlRepresentation:(NSInteger)r { objc_setAssociatedObject(self, &look_key, [NSNumber numberWithInteger:r], OBJC_ASSOCIATION_RETAIN); }
 - (BOOL)isSelectedAtIndex:(NSInteger)i {
     if ([self selectionMode] != NSToolbarItemGroupSelectionModeSelectAny) return i >= 0 && [self selectedIndex] == i;
     return i >= 0 && [(NSIndexSet *)objc_getAssociatedObject(self, &chosen_key) containsIndex:(NSUInteger)i];

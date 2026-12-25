@@ -73,6 +73,7 @@ typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) { NSTableViewDropOn, NSTab
 @property (copy) NSArray<NSSortDescriptor *> *sortDescriptors;
 @property CGFloat rowHeight;
 @property NSSize intercellSpacing;
+@property BOOL verticalMotionCanBeginDrag;
 @property BOOL allowsMultipleSelection, allowsEmptySelection, allowsColumnReordering, allowsColumnResizing, allowsColumnSelection, allowsTypeSelect, usesAlternatingRowBackgroundColors, floatsGroupRows;
 @property NSTableViewColumnAutoresizingStyle columnAutoresizingStyle;
 @property NSUInteger gridStyleMask;

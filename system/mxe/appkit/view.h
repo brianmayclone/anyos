@@ -15,7 +15,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; NSViewController *_controller; // `_number` is the control of the desktop, `_canvas` what the view draws
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
@@ -30,6 +30,8 @@
 - (void)_remake; // another control for the same view
 - (void)_place;
 - (void)_moveTo:(NSWindow *)w;
+// The responder after this view, or after its controller.
+- (void)_follow:(NSResponder *)r;
 - (void)_draw;
 - (void)_needCanvas; // for one that draws with OpenGL
 - (void)_drawGL;
@@ -157,3 +159,7 @@ void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates
 - (NSTableRowView *)_rowViewFor:(NSInteger)r;
 - (NSView *)_cell:(NSInteger)c row:(NSInteger)r;
 @end
+
+// Before and after the views of a tree come into sight or leave it (viewcontroller.m).
+void controllers_will_show(NSView *v, BOOL y);
+void controllers_did_show(NSView *v, BOOL y);

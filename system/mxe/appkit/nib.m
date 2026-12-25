@@ -205,11 +205,3 @@ static char controller_key;
 - (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
 - (void)showWindow:(id)s { [[self window] makeKeyAndOrderFront:s]; } - (void)close { [_window close]; }
 @end
-@implementation NSViewController { NSView *_view; NSString *_nib, *_title; NSBundle *_bundle; id _object; }
-- (id)initWithNibName:(NSString *)n bundle:(NSBundle *)b { if ((self = [super init])) { _nib = [n copy]; _bundle = [b retain]; } return self; } - (id)init { return [self initWithNibName:nil bundle:nil]; }
-- (void)dealloc { if ([_view nextResponder] == self) [_view setNextResponder:nil]; [_view release]; [_nib release]; [_title release]; [_bundle release]; [_object release]; [super dealloc]; }
-- (NSString *)nibName { return _nib; } - (NSBundle *)nibBundle { return _bundle; } - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; } - (id)representedObject { return _object; } - (void)setRepresentedObject:(id)o { [_object autorelease]; _object = [o retain]; } - (BOOL)isViewLoaded { return _view != nil; }
-- (void)loadView { NSString *n = _nib ? _nib : NSStringFromClass([self class]); NSNib *x = [[[NSNib alloc] initWithNibNamed:n bundle:_bundle ? _bundle : [NSBundle bundleForClass:[self class]]] autorelease]; [x instantiateWithOwner:self topLevelObjects:NULL]; if (!_view) [self setView:[[[NSView alloc] initWithFrame:NSZeroRect] autorelease]]; }
-- (NSView *)view { if (!_view) { [self loadView]; [self viewDidLoad]; } return _view; } - (void)setView:(NSView *)v { [v retain]; [_view release]; _view = v; }
-- (void)viewDidLoad { } - (void)viewWillAppear { } - (void)viewDidAppear { } - (void)viewWillDisappear { } - (void)viewDidDisappear { } - (void)viewWillLayout { } - (void)viewDidLayout { }
-@end
