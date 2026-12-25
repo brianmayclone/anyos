@@ -1,7 +1,7 @@
 use crate::block;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [u8; 89] = [
+pub const MATERIALS: [block::Id; 89] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -94,18 +94,18 @@ pub const MATERIALS: [u8; 89] = [
 ];
 
 pub struct Recipe {
-    pub needs: &'static [(u8, u16)],
-    pub product: u8,
+    pub needs: &'static [(block::Id, u16)],
+    pub product: block::Id,
     pub yield_count: u16,
     /// Only beside a workbench.
     pub bench: bool,
 }
 
-const fn by_hand(needs: &'static [(u8, u16)], product: u8, yield_count: u16) -> Recipe {
+const fn by_hand(needs: &'static [(block::Id, u16)], product: block::Id, yield_count: u16) -> Recipe {
     Recipe { needs, product, yield_count, bench: false }
 }
 
-const fn at_bench(needs: &'static [(u8, u16)], product: u8, yield_count: u16) -> Recipe {
+const fn at_bench(needs: &'static [(block::Id, u16)], product: block::Id, yield_count: u16) -> Recipe {
     Recipe { needs, product, yield_count, bench: true }
 }
 
@@ -171,7 +171,7 @@ pub const RECIPES: [Recipe; 56] = [
 
 /// Recipes of one page: things of a house, or technology.
 pub fn on_page(technology: bool) -> impl Iterator<Item = usize> {
-    let of = |id: u8| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT);
+    let of = |id: block::Id| matches!(block::item(id), block::CABLE..=block::GATE_NOT | block::CHARGE | block::HELM..=block::PICKAXE | block::GENERATOR | block::POLE | block::LAB | block::GEAR | block::WATER_WHEEL | block::BELT | block::LIFT);
     (0..RECIPES.len()).filter(move |&i| of(RECIPES[i].product) == technology)
 }
 
@@ -183,7 +183,7 @@ pub fn bench_near(world: &crate::world::World, pos: crate::math::V3) -> bool {
 
 pub struct Inventory {
     counts: [u16; block::KINDS],
-    hotbar: [u8; HOTBAR_SLOTS],
+    hotbar: [block::Id; HOTBAR_SLOTS],
     selected_slot: usize,
 }
 
@@ -201,11 +201,11 @@ impl Inventory {
         if self.count(block::PICKAXE) > 0 { block::ToolKind::Pick } else { block::ToolKind::Hand }
     }
 
-    pub fn count(&self, id: u8) -> u16 {
+    pub fn count(&self, id: block::Id) -> u16 {
         self.counts.get(id as usize).copied().unwrap_or(0)
     }
 
-    pub fn add_block(&mut self, id: u8) -> bool {
+    pub fn add_block(&mut self, id: block::Id) -> bool {
         if !block::is_collectible(id) || self.count(id) == u16::MAX {
             return false;
         }
@@ -222,7 +222,7 @@ impl Inventory {
 
     /// The hotbar stores references to stacks. Rebinding swaps a previous
     /// reference and never destroys or duplicates the underlying items.
-    pub fn bind(&mut self, id: u8) -> bool {
+    pub fn bind(&mut self, id: block::Id) -> bool {
         if self.count(id) == 0 || !block::is_collectible(id) {
             return false;
         }
@@ -234,7 +234,7 @@ impl Inventory {
         true
     }
 
-    pub fn gain(&mut self, id: u8, count: u16) {
+    pub fn gain(&mut self, id: block::Id, count: u16) {
         (0..count).for_each(|_| {
             self.add_block(id);
         });
@@ -281,11 +281,11 @@ impl Inventory {
         }
     }
 
-    pub fn selected_block(&self) -> Option<u8> {
+    pub fn selected_block(&self) -> Option<block::Id> {
         self.slot_block(self.selected_slot)
     }
 
-    pub fn slot_block(&self, slot: usize) -> Option<u8> {
+    pub fn slot_block(&self, slot: usize) -> Option<block::Id> {
         let id = *self.hotbar.get(slot)?;
         (self.count(id) != 0).then_some(id)
     }
@@ -303,7 +303,7 @@ impl Inventory {
     }
 
     /// Take one block of a kind, whatever is in hand.
-    pub fn spend(&mut self, id: u8) -> bool {
+    pub fn spend(&mut self, id: block::Id) -> bool {
         let has = self.count(id) > 0;
         if has {
             self.remove(id, 1);
@@ -312,7 +312,7 @@ impl Inventory {
     }
 
     /// Hand out up to `most` of a kind. Returns how many it were.
-    pub fn hand_out(&mut self, id: u8, most: u16) -> u16 {
+    pub fn hand_out(&mut self, id: block::Id, most: u16) -> u16 {
         let count = self.count(id).min(most);
         if count > 0 {
             self.remove(id, count);
@@ -321,7 +321,7 @@ impl Inventory {
     }
 
     /// Swap goods, all or nothing.
-    pub fn trade(&mut self, (want, much): (u8, u16), (give, more): (u8, u16)) -> bool {
+    pub fn trade(&mut self, (want, much): (block::Id, u16), (give, more): (block::Id, u16)) -> bool {
         let fits = self.count(give).checked_add(more).is_some();
         if self.count(want) < much || !fits {
             return false;
@@ -346,7 +346,7 @@ impl Inventory {
         }
     }
 
-    fn remove(&mut self, id: u8, qty: u16) {
+    fn remove(&mut self, id: block::Id, qty: u16) {
         self.counts[id as usize] -= qty;
         if self.count(id) == 0 {
             if let Some(slot) = self.hotbar.iter_mut().find(|slot| **slot == id) {
@@ -358,14 +358,14 @@ impl Inventory {
     pub fn counts_snapshot(&self) -> [u16; block::KINDS] {
         self.counts
     }
-    pub fn hotbar_snapshot(&self) -> [u8; HOTBAR_SLOTS] {
+    pub fn hotbar_snapshot(&self) -> [block::Id; HOTBAR_SLOTS] {
         self.hotbar
     }
 
     pub fn restore_snapshot(
         &mut self,
         counts: [u16; block::KINDS],
-        hotbar: [u8; HOTBAR_SLOTS],
+        hotbar: [block::Id; HOTBAR_SLOTS],
         selected_slot: usize,
     ) {
         *self = Self::new();

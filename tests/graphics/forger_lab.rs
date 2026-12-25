@@ -53,7 +53,7 @@ fn cook(stuff: &[(lab::Stuff, i32)], burner: u8, seconds: f32) -> (Vessel, usize
     (v, spills, hottest)
 }
 
-fn got(v: &mut Vessel, id: u8) -> u16 {
+fn got(v: &mut Vessel, id: block::Id) -> u16 {
     v.take().into_iter().find(|t| t.0 == id).map_or(0, |t| t.1)
 }
 
@@ -180,7 +180,7 @@ fn concrete_sets_later_in_the_cold_and_carries_far() {
         casts.step(&w, 0.0, DT);
     }
     // An arm of concrete holds where one of stone breaks, a wet one never.
-    let falls = |id: u8, long: i32| {
+    let falls = |id: block::Id, long: i32| {
         // A field is too large to be looked at, so on natural ground.
         let mut w = World::new(164);
         w.ensure_chunks_around(0, 0, 3);

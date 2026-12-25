@@ -54,8 +54,8 @@ const FACE_LIGHT: [f32; 6] = [1.0, 0.65, 0.95, 0.95, 0.92, 0.92];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MaskCell {
-    block_id: u8,
-    tex_id: u8,
+    block_id: block::Id,
+    tex_id: block::Id,
     face: usize,
     water_depth: u8,
     /// Corners of a water surface that touch the land, one bit each.

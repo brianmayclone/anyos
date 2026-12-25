@@ -28,7 +28,7 @@ use world::World;
 const SUMMER: Climate = Climate { season: 1.5, cold: 0.0, rain: 0.0 };
 const Y: i32 = 150;
 
-fn field(id: u8) -> World {
+fn field(id: block::Id) -> World {
     let mut w = World::new(164);
     w.ensure_chunks_around(0, 0, 2);
     for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
@@ -41,7 +41,7 @@ fn run(p: &mut Plants, w: &mut World, climate: Climate, seconds: f32) -> Vec<Sig
     (0..(seconds * 4.0) as usize).flat_map(|_| p.step(w, climate, &[], |_| false, 0.25)).collect()
 }
 
-fn count(w: &World, is: impl Fn(u8) -> bool) -> usize {
+fn count(w: &World, is: impl Fn(block::Id) -> bool) -> usize {
     (-24..=24).flat_map(|x| (-24..=24).flat_map(move |z| (Y..=Y + 14).map(move |y| (x, y, z)))).filter(|&(x, y, z)| is(w.get_block(x, y, z))).count()
 }
 

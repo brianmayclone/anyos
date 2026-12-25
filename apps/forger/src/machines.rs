@@ -35,7 +35,7 @@ impl Machines {
             return false;
         }
         self.wait = BEAT;
-        let of = |world: &World, id: u8| -> Vec<Cell> { world.machines.iter().copied().filter(|&[x, y, z]| block::item(crate::circuit::at(world, [x, y, z])) == id).collect() };
+        let of = |world: &World, id: block::Id| -> Vec<Cell> { world.machines.iter().copied().filter(|&[x, y, z]| block::item(crate::circuit::at(world, [x, y, z])) == id).collect() };
         let mut now: BTreeMap<Cell, f32> = BTreeMap::new();
         for cell in of(world, block::WATER_WHEEL) {
             // Far away it goes on as somebody left it.

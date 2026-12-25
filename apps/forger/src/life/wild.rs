@@ -169,7 +169,7 @@ pub(super) fn beware(c: &mut Creature, world: &World, people: &[Person], steps: 
 }
 
 /// What is left of an animal besides its wool: material and number.
-pub fn spoils(species: Species) -> &'static [(u8, u16)] {
+pub fn spoils(species: Species) -> &'static [(block::Id, u16)] {
     match species {
         Species::Deer => &[(block::MEAT, 3), (block::HIDE, 1)],
         Species::Boar => &[(block::MEAT, 4), (block::HIDE, 1)],

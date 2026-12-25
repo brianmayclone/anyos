@@ -14,7 +14,7 @@ const FORCE: f32 = 7.5;
 /// Creatures and players feel it up to this distance.
 pub const FELT: f32 = 9.0;
 
-fn tough(id: u8) -> f32 {
+fn tough(id: block::Id) -> f32 {
     match block::item(id) {
         block::AIR | block::TORCH | block::CABLE => 0.0,
         block::WATER => 1.4,
@@ -71,7 +71,7 @@ pub fn explode(world: &mut World, bodies: &mut Bodies, at: Cell) -> (Vec<Cell>, 
     // The fire first, the number of clouds told to guests is limited.
     bodies.chips(block::TORCH, from, 70, 11.0);
     bodies.chips(block::COAL_ORE, from, 50, 6.0);
-    let blocks: Vec<u8> = gone.iter().map(|&[x, y, z]| world.get_block(x, y, z)).collect();
+    let blocks: Vec<block::Id> = gone.iter().map(|&[x, y, z]| world.get_block(x, y, z)).collect();
     for &[x, y, z] in &gone[1..] {
         world.set_block(x, y, z, block::AIR);
     }

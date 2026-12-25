@@ -27,7 +27,7 @@ pub fn garden(s: &mut GameState) -> Demo {
             }
         }
     }
-    let mut put = |x: i32, up: i32, z: i32, id: u8| w.set_block(x0 + x, y0 + up, z0 + z, id);
+    let mut put = |x: i32, up: i32, z: i32, id: crate::block::Id| w.set_block(x0 + x, y0 + up, z0 + z, id);
     // Water between two fields. Each row is a stage further.
     for (x, z) in (-7..=6).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
         if z == 0 {

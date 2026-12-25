@@ -19,7 +19,7 @@ const PATIENCE: f32 = 14.0;
 const VILLAGE: i32 = 34;
 
 /// Whether somebody could have built this.
-fn built(world: &World, at: Cell, id: u8) -> bool {
+fn built(world: &World, at: Cell, id: block::Id) -> bool {
     let [x, y, z] = at;
     if world.village(x, z).is_some_and(|s| (s.pos[0] - x).abs() < VILLAGE && (s.pos[2] - z).abs() < VILLAGE) {
         return true;
@@ -66,13 +66,13 @@ fn find(world: &World, around: Cell, from: V3, taste: &Taste, vain: &[Cell]) -> 
 }
 
 /// Dig near the master, pick up what falls, bring it, start again.
-pub(super) fn gather(c: &mut Creature, world: &World, who: Person, litter: &[(u8, V3)], known: &mut Apprentice, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+pub(super) fn gather(c: &mut Creature, world: &World, who: Person, litter: &[(block::Id, V3)], known: &mut Apprentice, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
     if c.load.is_some_and(|(_, count)| count >= taste::FULL) {
         hand_over(c, who, deeds);
         return follow(c, world, who, 2.5, dt);
     }
     // First what lies around already.
-    let fits = |id: u8| known.taste.of(id) > 0.0 && c.load.is_none_or(|l| l.0 == id);
+    let fits = |id: block::Id| known.taste.of(id) > 0.0 && c.load.is_none_or(|l| l.0 == id);
     let thing = litter
         .iter()
         .filter(|(id, _)| fits(*id))

@@ -52,7 +52,7 @@ fn person(x: f32, z: f32) -> Person {
 }
 
 /// Run for some seconds. Helpers are served from `store`, words are kept.
-fn run(w: &mut World, life: &mut Life, who: Person, store: &mut BTreeMap<u8, u16>, dark: bool, seconds: f32) -> Vec<Deed> {
+fn run(w: &mut World, life: &mut Life, who: Person, store: &mut BTreeMap<block::Id, u16>, dark: bool, seconds: f32) -> Vec<Deed> {
     let mut all = Vec::new();
     let mut bodies = Bodies::new(1);
     let mut flow = Flow::default();
@@ -98,7 +98,7 @@ fn helper(life: &mut Life) -> &mut life::Creature {
 }
 
 /// A room of stone with a door, a window and a flat roof.
-fn room() -> Vec<(Cell, u8)> {
+fn room() -> Vec<(Cell, block::Id)> {
     let mut out = Vec::new();
     for y in 0..3 {
         for (x, z) in (0..5).flat_map(|x| (0..4).map(move |z| (x, z))) {
@@ -135,7 +135,7 @@ fn a_helper_builds_what_it_has_watched_from_the_masters_supplies() {
     helper(&mut life).order(Order::Copy);
     let deeds = run(&mut w, &mut life, who, &mut store, false, 150.0);
     assert!(deeds.contains(&Deed::Say(1, Word::Done)), "{:?}", helper(&mut life).order);
-    let count = |x0: i32, x1: i32, id: u8| (x0..x1).flat_map(|x| (151..160).flat_map(move |y| (-20..20).map(move |z| (x, y, z)))).filter(|c| w.get_block(c.0, c.1, c.2) == id).count();
+    let count = |x0: i32, x1: i32, id: block::Id| (x0..x1).flat_map(|x| (151..160).flat_map(move |y| (-20..20).map(move |z| (x, y, z)))).filter(|c| w.get_block(c.0, c.1, c.2) == id).count();
     for (id, had) in [(block::BRICK, 100), (block::GLASS, 5), (block::WOOD_PLANKS, 60)] {
         let there = room().iter().filter(|p| p.1 == id).count();
         assert_eq!(count(1, 20, id), there, "{id}");
@@ -218,7 +218,7 @@ fn it_brings_what_the_master_digs_for() {
 
     let mut w = field();
     // A bed of clay and one of gravel in the ground, and a wall somebody built.
-    let mut chunk = |x: i32, z: i32, id: u8| {
+    let mut chunk = |x: i32, z: i32, id: block::Id| {
         w.set_block(x, 150, z, id);
         w.set_block(x, 149, z, block::BEDROCK);
         w.modifications.remove(&(x, 150, z));

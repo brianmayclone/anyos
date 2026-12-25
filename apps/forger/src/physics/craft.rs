@@ -55,7 +55,7 @@ pub struct Craft {
 }
 
 /// Materials that belong to a craft. The ground does not come along.
-fn joins(id: u8) -> bool {
+fn joins(id: block::Id) -> bool {
     matches!(
         block::item(id),
         block::WOOD_PLANKS | block::WOOD_LOG | block::GLASS | block::RED_GLASS..=block::AMBER_GLASS | block::BRICK | block::WORKBENCH | block::HELM | block::WHEEL
@@ -64,7 +64,7 @@ fn joins(id: u8) -> bool {
 }
 
 /// Weight of a block, where water in its place weighs one.
-fn weight(id: u8) -> f32 {
+fn weight(id: block::Id) -> f32 {
     match block::item(id) {
         id if block::is_slim(id) => 0.0,
         block::WOOD_PLANKS | block::WOOD_LOG | block::HELM | block::WORKBENCH => 0.45,
@@ -74,7 +74,7 @@ fn weight(id: u8) -> f32 {
     }
 }
 
-fn at(world: &World, [x, y, z]: Cell) -> u8 {
+fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
@@ -105,7 +105,7 @@ fn gather(world: &World, helm: Cell) -> Result<Group, Refusal> {
 }
 
 /// Whether what a helm belongs to lies in water, which carries it.
-pub fn afloat(world: &World, parts: &[(Cell, u8)]) -> bool {
+pub fn afloat(world: &World, parts: &[(Cell, block::Id)]) -> bool {
     parts.iter().any(|(_, id)| *id == block::HELM)
         && parts.iter().any(|(c, _)| SIDES.iter().any(|&side| at(world, step(*c, side)) == block::WATER))
 }

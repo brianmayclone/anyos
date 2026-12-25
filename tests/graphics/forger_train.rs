@@ -62,7 +62,7 @@ impl Yard {
         }
     }
 
-    fn car(&mut self, kind: u8, at: Cell) -> Result<u32, Refusal> {
+    fn car(&mut self, kind: block::Id, at: Cell) -> Result<u32, Refusal> {
         self.next += 1;
         self.r.place(&self.w, self.next, kind, at, NORTH)?;
         self.r.step(&mut self.w, |_| true, DT);

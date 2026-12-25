@@ -55,9 +55,9 @@ pub struct WorldSnapshot {
     pub summary: WorldSummary,
     pub player: PlayerSnapshot,
     pub inventory_counts: [u16; block::KINDS],
-    pub inventory_hotbar: [u8; HOTBAR_SLOTS],
+    pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
     pub inventory_selected_slot: usize,
-    pub modifications: BTreeMap<(i32, i32, i32), u8>,
+    pub modifications: BTreeMap<(i32, i32, i32), block::Id>,
     pub trains: Vec<Train>,
     /// The bed to wake up in.
     pub home: Option<[i32; 3]>,
@@ -104,7 +104,7 @@ impl WeatherSnapshot {
 pub struct HelperSnapshot {
     pub pos: V3,
     pub order: Order,
-    pub load: Option<(u8, u16)>,
+    pub load: Option<(block::Id, u16)>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,7 +207,12 @@ fn set_place(v: &mut Value, pos: V3) {
 }
 
 /// Changed blocks as "x,y,z,id;" in one text, quick to write and read.
-fn pack(blocks: &BTreeMap<(i32, i32, i32), u8>) -> String {
+/// Something to own, if a number of a save is one.
+fn collectible(n: u64) -> Option<block::Id> {
+    block::Id::try_from(n).ok().filter(|&id| block::is_collectible(id))
+}
+
+fn pack(blocks: &BTreeMap<(i32, i32, i32), block::Id>) -> String {
     let mut out = String::with_capacity(blocks.len() * 14);
     for (&(x, y, z), &id) in blocks {
         let _ = write!(out, "{},{},{},{};", x, y, z, id);
@@ -215,12 +220,12 @@ fn pack(blocks: &BTreeMap<(i32, i32, i32), u8>) -> String {
     out
 }
 
-fn unpack(text: &str, blocks: &mut BTreeMap<(i32, i32, i32), u8>) {
+fn unpack(text: &str, blocks: &mut BTreeMap<(i32, i32, i32), block::Id>) {
     for entry in text.split(';') {
         let mut n = entry.split(',').map(|n| n.parse::<i32>().ok());
         if let (Some(Some(x)), Some(Some(y)), Some(Some(z)), Some(Some(id))) = (n.next(), n.next(), n.next(), n.next()) {
-            if u8::try_from(id).is_ok_and(block::known) {
-                blocks.insert((x, y, z), id as u8);
+            if block::Id::try_from(id).is_ok_and(block::known) {
+                blocks.insert((x, y, z), id as block::Id);
             }
         }
     }
@@ -413,8 +418,8 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         for (i, value) in arr.iter().enumerate().take(HOTBAR_SLOTS) {
             inventory_hotbar[i] = value
                 .as_u64()
-                .filter(|&v| block::is_collectible(v.min(255) as u8))
-                .unwrap_or(0) as u8;
+                .and_then(collectible)
+                .unwrap_or(block::AIR);
         }
     }
 
@@ -430,7 +435,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
             else {
                 continue;
             };
-            let id = id as u8;
+            let id = id as block::Id;
             modifications.insert((x, y, z), id);
         }
     }
@@ -451,8 +456,8 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         order,
         load: helper["load"]
             .as_u64()
-            .filter(|&id| block::is_collectible(id.min(255) as u8))
-            .map(|id| (id as u8, helper["count"].as_u64().unwrap_or(0).min(999) as u16)),
+            .and_then(collectible)
+            .map(|id| (id, helper["count"].as_u64().unwrap_or(0).min(999) as u16)),
     });
 
     let sky = &root["weather"];
@@ -672,7 +677,7 @@ fn read_trains(all: &Value) -> Vec<Train> {
                     way: (at["way"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.4),
                 }
             };
-            let kind = whole("kind").min(255) as u8;
+            let kind: block::Id = whole("kind");
             if !block::is_vehicle(kind) {
                 continue;
             }
@@ -681,8 +686,7 @@ fn read_trains(all: &Value) -> Vec<Train> {
             car.turned = item["turned"].as_bool().unwrap_or(false);
             car.coal = whole("coal");
             (car.fire, car.water, car.steam) = (part("fire").clamp(0.0, 60.0), part("water").clamp(0.0, 1.0), part("steam").clamp(0.0, 1.0));
-            let goods = whole("goods").min(255) as u8;
-            if block::is_collectible(goods) {
+            if let Some(goods) = item["goods"].as_u64().and_then(collectible) {
                 car.load = (goods, whole("count"));
             }
             train.cars.push(car);

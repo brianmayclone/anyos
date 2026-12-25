@@ -13,7 +13,7 @@ use crate::lab::{Deed, Stuff, Vessel, REACTIONS, ROOM};
 use crate::paint::{mix, Painter, ACCENT};
 
 /// What fits into the flask.
-const ADDS: [u8; 16] = [
+const ADDS: [block::Id; 16] = [
     block::IRON_ORE, block::GOLD_ORE, block::COBBLESTONE, block::SAND, block::MEAT, block::ASH, block::SALT, block::SULFUR,
     block::LIME, block::ACID, block::LYE, block::IRON, block::GOLD, block::CLAY, block::GLASS, block::STONE,
 ];

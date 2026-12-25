@@ -14,7 +14,7 @@ pub const LOG: f32 = 75.0;
 pub const DONE: f32 = 14.0;
 
 /// What food becomes over a fire.
-pub fn roasted(id: u8) -> Option<u8> {
+pub fn roasted(id: block::Id) -> Option<block::Id> {
     match id {
         FISH => Some(GRILLED),
         MEAT => Some(ROAST),
@@ -26,7 +26,7 @@ pub fn roasted(id: u8) -> Option<u8> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sign {
     /// Food is done and comes off the spit.
-    Done(Cell, u8),
+    Done(Cell, block::Id),
     /// The fire has eaten its last log or was put out.
     Out(Cell),
     /// Sparks reach something beside it.
@@ -36,7 +36,7 @@ pub enum Sign {
 pub struct Hearths {
     left: BTreeMap<Cell, f32>,
     /// Food on the spits and how far it is, 0 to 1.
-    pub spits: BTreeMap<Cell, (u8, f32)>,
+    pub spits: BTreeMap<Cell, (block::Id, f32)>,
     random: Random,
 }
 
@@ -47,7 +47,7 @@ impl Hearths {
 
     /// Use what is in a hand on a campfire. `None` if that does nothing, else
     /// whether it is used up.
-    pub fn tend(&mut self, world: &mut World, cell: Cell, hand: u8) -> Option<bool> {
+    pub fn tend(&mut self, world: &mut World, cell: Cell, hand: block::Id) -> Option<bool> {
         let [x, y, z] = cell;
         let logs = block::logs(world.get_block(x, y, z))?;
         match (logs, hand) {

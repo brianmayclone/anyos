@@ -29,7 +29,7 @@ const COUPLING: f32 = 0.16;
 pub const WHEEL: f32 = 0.27;
 
 /// Half the way between the bogies, and what stands out behind each.
-pub fn size(kind: u8) -> (f32, f32) {
+pub fn size(kind: block::Id) -> (f32, f32) {
     match kind {
         LOCO => (0.85, 0.6),
         COACH => (0.7, 0.45),
@@ -38,7 +38,7 @@ pub fn size(kind: u8) -> (f32, f32) {
 }
 
 /// Places for people, feet on the frame: to the right, up and back.
-fn seats(kind: u8) -> &'static [V3] {
+fn seats(kind: block::Id) -> &'static [V3] {
     match kind {
         LOCO => &[[0.17, 0.02, 0.86], [-0.17, 0.02, 0.86]],
         COACH => &[[0.18, 0.02, -0.4], [-0.18, 0.02, -0.4], [0.18, 0.02, 0.45], [-0.18, 0.02, 0.45]],
@@ -49,7 +49,7 @@ fn seats(kind: u8) -> &'static [V3] {
 #[derive(Clone)]
 pub struct Car {
     pub id: u32,
-    pub kind: u8,
+    pub kind: block::Id,
     /// The bogies, the first is nearer to the head of the train.
     pub front: Spot,
     pub rear: Spot,
@@ -60,7 +60,7 @@ pub struct Car {
     pub fire: f32,
     pub water: f32,
     pub steam: f32,
-    pub load: (u8, u16),
+    pub load: (block::Id, u16),
     riders: Vec<(u32, V3)>,
     /// What the driver wants: ahead, and which way at switches.
     wish: [f32; 2],
@@ -80,7 +80,7 @@ pub struct Train {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
     pub id: u32,
-    pub kind: u8,
+    pub kind: block::Id,
     pub pos: V3,
     pub turn: Turn,
     /// The way it looks counts as ahead.
@@ -94,7 +94,7 @@ pub struct Seen {
     pub whistles: bool,
     /// The driver gives steam.
     pub works: bool,
-    pub load: (u8, u16),
+    pub load: (block::Id, u16),
 }
 
 /// What using a vehicle did.
@@ -103,9 +103,9 @@ pub enum Use {
     Nothing,
     Boarded,
     /// Goods go from the hand to the vehicle.
-    Taken(u8, u16),
+    Taken(block::Id, u16),
     /// And the other way.
-    Given(u8, u16),
+    Given(block::Id, u16),
 }
 
 /// Calls of the driver.
@@ -131,7 +131,7 @@ pub struct Rails {
 }
 
 impl Car {
-    pub fn new(id: u32, kind: u8, front: Spot, rear: Spot) -> Self {
+    pub fn new(id: u32, kind: block::Id, front: Spot, rear: Spot) -> Self {
         Self { id, kind, front, rear, turned: false, coal: 0, fire: 0.0, water: 1.0, steam: 0.0, load: (block::AIR, 0), riders: Vec::new(), wish: [0.0; 2], whistle: 0.0, roll: 0.0 }
     }
 
@@ -179,7 +179,7 @@ impl Car {
     }
 
     /// Everything somebody gets who takes it apart.
-    fn goods(&self) -> Vec<(u8, u16)> {
+    fn goods(&self) -> Vec<(block::Id, u16)> {
         let mut out = alloc::vec![(self.kind, 1)];
         out.extend((self.coal > 0).then_some((block::COAL_ORE, self.coal)));
         out.extend((self.load.1 > 0).then_some(self.load));
@@ -223,7 +223,7 @@ impl Train {
     }
 
     /// The outermost bogie on one side, looking outwards.
-    fn end(&self, head: bool) -> (Spot, u8) {
+    fn end(&self, head: bool) -> (Spot, block::Id) {
         if head {
             let car = &self.cars[0];
             (car.front, car.kind)
@@ -234,7 +234,7 @@ impl Train {
     }
 }
 
-fn gap(a: u8, b: u8) -> f32 {
+fn gap(a: block::Id, b: block::Id) -> f32 {
     size(a).1 + size(b).1 + COUPLING
 }
 
@@ -250,7 +250,7 @@ impl Rails {
     }
 
     /// Put a vehicle on the rail in `at`. Next to a train it is coupled on.
-    pub fn place(&mut self, world: &World, id: u32, kind: u8, at: Cell, look: V3) -> Result<(), Refusal> {
+    pub fn place(&mut self, world: &World, id: u32, kind: block::Id, at: Cell, look: V3) -> Result<(), Refusal> {
         let middle = Spot::middle(world, at, look).filter(|_| self.count() < MOST).ok_or(Refusal::NoRails)?;
         let (half, _) = size(kind);
         let here = middle.point();
@@ -325,7 +325,7 @@ impl Rails {
     }
 
     /// Whether a goods wagon catches something that falls into it.
-    pub fn catch(&mut self, at: V3, id: u8) -> bool {
+    pub fn catch(&mut self, at: V3, id: block::Id) -> bool {
         let over = |s: &&Seen| s.kind == HOPPER && {
             let way = sub(at, s.pos);
             way[0] * way[0] + way[2] * way[2] < 1.1 && (0.0..2.2).contains(&way[1])
@@ -337,7 +337,7 @@ impl Rails {
     }
 
     /// Use a vehicle with something in the hand, of which there are `count`.
-    pub fn handle(&mut self, person: u32, id: u32, with: u8, count: u16) -> Use {
+    pub fn handle(&mut self, person: u32, id: u32, with: block::Id, count: u16) -> Use {
         let aboard = self.riding(person).is_some();
         let Some(car) = self.car(id) else { return Use::Nothing };
         if car.kind == LOCO && with == block::COAL_ORE && count > 0 {
@@ -369,7 +369,7 @@ impl Rails {
     }
 
     /// Take a vehicle off the rails. Nobody may sit in it, and it has to stand.
-    pub fn take(&mut self, id: u32) -> Option<Vec<(u8, u16)>> {
+    pub fn take(&mut self, id: u32) -> Option<Vec<(block::Id, u16)>> {
         let at = self.trains.iter().position(|t| t.speed.abs() < 0.5 && t.cars.iter().any(|c| c.id == id && c.riders.is_empty()))?;
         let mut train = self.trains.swap_remove(at);
         let place = train.cars.iter().position(|c| c.id == id)?;
@@ -471,7 +471,7 @@ impl Rails {
     }
 
     /// Move all trains. Returns what fell off the rails and where.
-    pub fn step(&mut self, world: &mut World, here: impl Fn(u32) -> bool, dt: f32) -> Vec<(V3, Vec<(u8, u16)>)> {
+    pub fn step(&mut self, world: &mut World, here: impl Fn(u32) -> bool, dt: f32) -> Vec<(V3, Vec<(block::Id, u16)>)> {
         self.bumps.clear();
         self.beat += 1;
         let look = self.beat % 32 == 0;
@@ -502,7 +502,7 @@ impl Rails {
     }
 
     /// Vehicles without a rail below come off, the others stay.
-    fn derail(&mut self, world: &World) -> Vec<(V3, Vec<(u8, u16)>)> {
+    fn derail(&mut self, world: &World) -> Vec<(V3, Vec<(block::Id, u16)>)> {
         let mut lost = Vec::new();
         let mut torn = Vec::new();
         for t in &mut self.trains {
@@ -643,9 +643,9 @@ impl Rails {
 
     /// Whether another vehicle is right before the end of a train. Ends of
     /// trains are coupled when they touch.
-    fn meets(&mut self, world: &World, i: usize, end: Spot, kind: u8, way: f32) -> bool {
+    fn meets(&mut self, world: &World, i: usize, end: Spot, kind: block::Id, way: f32) -> bool {
         // Bogies of the others: train, whether outermost, at the head, kind.
-        let mut others: Vec<(usize, bool, bool, u8, V3)> = Vec::new();
+        let mut others: Vec<(usize, bool, bool, block::Id, V3)> = Vec::new();
         for (j, t) in self.trains.iter().enumerate() {
             let last = t.cars.len() - 1;
             for (n, c) in t.cars.iter().enumerate() {

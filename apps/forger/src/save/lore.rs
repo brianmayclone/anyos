@@ -30,7 +30,7 @@ fn lesson(v: &Value) -> Lesson {
     let parts = numbers(&v["parts"]);
     let parts = parts.chunks_exact(5).take(MOST).filter_map(|p| {
         let at = [p[0] as i32, p[1] as i32, p[2] as i32];
-        let id = Some(p[3] as u8).filter(|&id| block::is_collectible(id) && !block::is_vehicle(id))?;
+        let id = Some(p[3] as block::Id).filter(|&id| block::is_collectible(id) && !block::is_vehicle(id))?;
         Some(Part { at, id, side: p[4] as u8 % 4 })
     });
     Lesson { parts: parts.collect(), faces: v["faces"].as_u64().unwrap_or(0) as u8 % 4 }
@@ -65,7 +65,7 @@ pub fn read(v: &Value) -> Lore {
     for (to, from) in known.skills.0.iter_mut().zip(numbers(&h["skills"])) {
         *to = (from as f32).clamp(0.0, 1000.0);
     }
-    known.taste.list = numbers(&h["taste"]).chunks_exact(2).take(16).map(|t| (t[0] as u8, (t[1] as f32).clamp(0.0, 100.0))).collect();
+    known.taste.list = numbers(&h["taste"]).chunks_exact(2).take(16).map(|t| (t[0] as block::Id, (t[1] as f32).clamp(0.0, 100.0))).collect();
     known.fears.list = numbers(&h["fears"]).chunks_exact(4).take(24).map(|f| ([f[0] as i32, f[1] as i32, f[2] as i32], (f[3] as f32).clamp(0.0, 1200.0))).collect();
     lore.helpers.insert(HOST, known);
     lore

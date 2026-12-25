@@ -66,7 +66,7 @@ pub fn think(
     others: Others,
     village: &mut super::village::Village,
     lore: &mut Lore,
-    litter: &[(u8, V3)],
+    litter: &[(block::Id, V3)],
     dark: bool,
     random: &mut Random,
     deeds: &mut Vec<Deed>,
@@ -257,7 +257,7 @@ fn hunt(c: &mut Creature, world: &World, people: &[Person], others: Others, rand
 }
 
 #[allow(clippy::too_many_arguments)]
-fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, lore: &mut Lore, litter: &[(u8, V3)], random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
+fn help(c: &mut Creature, world: &World, people: &[Person], others: Others, lore: &mut Lore, litter: &[(block::Id, V3)], random: &mut Random, deeds: &mut Vec<Deed>, fights: &mut Vec<(u32, f32, V3)>, dt: f32) -> Wish {
     // Heal slowly in peace.
     if c.hurt > 8.0 {
         c.health = (c.health + dt).min(c.species.health());
@@ -323,7 +323,7 @@ pub(super) fn hand_over(c: &mut Creature, who: Person, deeds: &mut Vec<Deed>) {
 }
 
 /// A hut: walls with a door and a window, a flat roof and a light inside.
-pub fn plan() -> Vec<(Cell, u8)> {
+pub fn plan() -> Vec<(Cell, block::Id)> {
     let mut out = Vec::new();
     for y in 0..3 {
         for x in 0..5 {

@@ -54,7 +54,7 @@ pub fn draw(s: &GameState) {
     let f = speech.favour;
     let has = s.inventory.count(f.want.0);
     let enough = has >= f.want.1;
-    let side = |x: i32, title: &str, (id, count): (u8, u16)| {
+    let side = |x: i32, title: &str, (id, count): (crate::block::Id, u16)| {
         p.fill(x, y + 42, 162, 58, 8, 0x28FFFFFF);
         p.image(x + 8, y + 42 + (58 - icons::SIZE as i32) / 2, icons::SIZE, s.icons.get(id), false);
         let at = x + 18 + icons::SIZE as i32;

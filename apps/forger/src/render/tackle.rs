@@ -17,7 +17,7 @@ use crate::world::World;
 const KNOTS: usize = 15;
 const DT: f32 = 0.016;
 /// The green of a pike.
-const GREEN: u8 = SHIRT + 1;
+const GREEN: crate::block::Id = SHIRT + 1;
 
 /// A ring that grows on the water.
 struct Ring {

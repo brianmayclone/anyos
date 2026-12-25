@@ -9,7 +9,7 @@ use crate::math::*;
 use crate::textures::{DARK, FLAME, GLOW, HUSK, METAL};
 
 /// An arm of two rods with joints. Returns where the hand is.
-fn arm(m: &mut Movers, on: &Stand, shoulder: V3, long: f32, thick: f32, swing: f32, bend: f32, ids: [u8; 2]) -> V3 {
+fn arm(m: &mut Movers, on: &Stand, shoulder: V3, long: f32, thick: f32, swing: f32, bend: f32, ids: [block::Id; 2]) -> V3 {
     let (s, c) = sin_cos(swing);
     let elbow = add(shoulder, [shoulder[0].signum() * 0.03, -long * c, -long * s]);
     let (s, c) = sin_cos(swing + bend);

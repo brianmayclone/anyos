@@ -14,7 +14,7 @@ use crate::textures::{DARK, FUR, HAIR, RED, SHIRT, SKIN, WOOL};
 use crate::world::World;
 
 /// Yellow of beaks and legs.
-const YELLOW: u8 = SHIRT + 2;
+const YELLOW: crate::block::Id = SHIRT + 2;
 
 /// A neck that bends. Rings of a head count from it.
 pub(super) struct Neck {
@@ -73,7 +73,7 @@ impl Movers {
     }
 
     /// Four legs in the order of a walk: every one a quarter later.
-    pub(super) fn walk(&mut self, on: &Stand, a: &Life, [x, front, back]: [f32; 3], hip: f32, thick: [f32; 3], ids: [u8; 2]) {
+    pub(super) fn walk(&mut self, on: &Stand, a: &Life, [x, front, back]: [f32; 3], hip: f32, thick: [f32; 3], ids: [block::Id; 2]) {
         for (sx, z, late) in [(-x, front, 0.0), (x, back, 0.25), (x, front, 0.5), (-x, back, 0.75)] {
             let at = [sx, hip, z];
             if a.lies {

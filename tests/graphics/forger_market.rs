@@ -72,8 +72,8 @@ fn nobody_gets_rich_in_one_village() {
     // Swap around everything that is offered, always what pays most.
     let mut all = Markets { now: 1000, ..Markets::default() };
     let m = market(&mut all);
-    let worth = |bag: &std::collections::BTreeMap<u8, u32>| bag.iter().map(|(id, n)| GOODS.iter().find(|g| g.0 == *id).map_or(0.0, |g| g.1) * *n as f32).sum::<f32>();
-    let mut bag: std::collections::BTreeMap<u8, u32> = GOODS.iter().map(|g| (g.0, 40)).collect();
+    let worth = |bag: &std::collections::BTreeMap<block::Id, u32>| bag.iter().map(|(id, n)| GOODS.iter().find(|g| g.0 == *id).map_or(0.0, |g| g.1) * *n as f32).sum::<f32>();
+    let mut bag: std::collections::BTreeMap<block::Id, u32> = GOODS.iter().map(|g| (g.0, 40)).collect();
     let start = worth(&bag);
     for round in 0..400u16 {
         let f = m.offer((round % 5) as u8, 8);

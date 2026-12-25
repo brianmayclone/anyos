@@ -16,7 +16,7 @@ pub use crate::relief::pours as slides;
 
 /// The side a block in `cell` goes down, if it cannot stay. `turn` picks among
 /// several, so that heaps grow round.
-pub fn way(world: &World, [x, y, z]: Cell, id: u8, turn: usize) -> Option<Cell> {
+pub fn way(world: &World, [x, y, z]: Cell, id: crate::block::Id, turn: usize) -> Option<Cell> {
     let drop = if slides(id) { 2 } else { 3 };
     (0..4).map(|i| SIDES[2 + (i + turn) % 4]).find(|side| (0..drop).all(|down| world.can_place(x + side[0], y - down, z + side[2])))
 }
@@ -40,8 +40,8 @@ impl Heaps {
 
     /// The next grains that slip, each with the side it goes to. The land as it
     /// was made stays, its slopes are smooth.
-    pub fn slipping(&mut self, world: &World, room: usize) -> Vec<(Cell, u8, Cell)> {
-        let mut out: Vec<(Cell, u8, Cell)> = Vec::new();
+    pub fn slipping(&mut self, world: &World, room: usize) -> Vec<(Cell, crate::block::Id, Cell)> {
+        let mut out: Vec<(Cell, crate::block::Id, Cell)> = Vec::new();
         for _ in 0..PER_STEP {
             if out.len() >= room {
                 break;

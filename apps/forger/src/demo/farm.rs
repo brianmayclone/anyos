@@ -32,7 +32,7 @@ pub fn farm(s: &mut GameState) -> Demo {
             }
         }
     }
-    let mut put = |x: i32, up: i32, z: i32, id: u8, look: V3| {
+    let mut put = |x: i32, up: i32, z: i32, id: crate::block::Id, look: V3| {
         let at = [x0 + x, y0 + up, z0 + z];
         if !s.sim.put(at, id, sub(crate::sim::middle(at), look)) {
             anyos_std::println!("[forger/farm] no room for {} at {},{},{}", id, x, up, z);
@@ -57,7 +57,7 @@ pub fn farm(s: &mut GameState) -> Demo {
         let at = [x0 + x, y0 + 4, z0 + z];
         s.sim.world.set_block(at[0], at[1], at[2], WOOD_PLANKS);
     }
-    let mut put = |x: i32, up: i32, z: i32, id: u8| {
+    let mut put = |x: i32, up: i32, z: i32, id: crate::block::Id| {
         let at = [x0 + x, y0 + up, z0 + z];
         s.sim.world.set_block(at[0], at[1], at[2], id);
     };

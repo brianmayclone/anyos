@@ -79,7 +79,7 @@ fn index(x: usize, y: usize, z: usize) -> usize {
 }
 
 pub struct Chunk {
-    blocks: alloc::boxed::Box<[u8]>,
+    blocks: alloc::boxed::Box<[block::Id]>,
     pub dirty: bool,
     pub max_y: usize,
     /// Highest cell of grown ground per column, as the land was made.
@@ -133,11 +133,11 @@ impl Chunk {
         crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))))
     }
 
-    pub fn get(&self, x: usize, y: usize, z: usize) -> u8 {
+    pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         self.blocks[index(x, y, z)]
     }
 
-    pub fn set(&mut self, x: usize, y: usize, z: usize, id: u8) {
+    pub fn set(&mut self, x: usize, y: usize, z: usize, id: block::Id) {
         self.blocks[index(x, y, z)] = id;
         if id != block::AIR && y > self.max_y {
             self.max_y = y;
@@ -158,14 +158,14 @@ pub struct World {
     /// Players begin near this place.
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
-    pub modifications: BTreeMap<(i32, i32, i32), u8>,
+    pub modifications: BTreeMap<(i32, i32, i32), block::Id>,
     /// Changes not told to guests yet. Whoever hosts takes them out.
-    pub journal: alloc::vec::Vec<([i32; 3], u8)>,
+    pub journal: alloc::vec::Vec<([i32; 3], block::Id)>,
     pub hosting: bool,
     /// Places where the power has to look again.
     pub sparks: alloc::vec::Vec<[i32; 3]>,
     /// Doors on their way: cell, new state and seconds since.
-    pub swinging: alloc::vec::Vec<([i32; 3], u8, f32)>,
+    pub swinging: alloc::vec::Vec<([i32; 3], block::Id, f32)>,
     /// Cells below grown rock that no longer carry it.
     pub undermined: alloc::vec::Vec<[i32; 3]>,
     /// Cells beside furniture that no longer hold anything.
@@ -216,7 +216,7 @@ impl World {
         }
     }
 
-    pub fn get_block(&self, x: i32, y: i32, z: i32) -> u8 {
+    pub fn get_block(&self, x: i32, y: i32, z: i32) -> block::Id {
         if y < 0 || y >= CHUNK_Y as i32 {
             return block::AIR;
         }
@@ -295,7 +295,7 @@ impl World {
             && matches!(self.get_block(x, y, z), block::AIR | block::WATER)
     }
 
-    pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: u8) {
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
         if y < 0 || y >= CHUNK_Y as i32 {
             return;
         }
@@ -366,7 +366,7 @@ impl World {
     }
 
     /// Remember where masts and generators are.
-    pub fn note(&mut self, (cell, id): ([i32; 3], u8)) {
+    pub fn note(&mut self, (cell, id): ([i32; 3], block::Id)) {
         let pole = block::is_pole(id);
         if pole != self.poles.contains(&cell) {
             // The lines around it change as well.

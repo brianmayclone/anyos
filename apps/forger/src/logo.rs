@@ -31,7 +31,7 @@ fn filled(x: i32, y: i32) -> bool {
 }
 
 /// Colour of a point of a block side, in parts of one.
-fn material(atlas: &Atlas, id: u8, face: Face, u: f32, v: f32) -> [f32; 3] {
+fn material(atlas: &Atlas, id: block::Id, face: Face, u: f32, v: f32) -> [f32; 3] {
     let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, face));
     let x = ((u0 + (u1 - u0) * u) * textures::ATLAS_W as f32) as usize;
     let y = ((v0 + (v1 - v0) * v) * textures::ATLAS_H as f32) as usize;

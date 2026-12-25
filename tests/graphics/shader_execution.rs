@@ -412,7 +412,7 @@ mod forger_water {
         static MAP: RefCell<Vec<[u8; 4]>> = RefCell::new(vec![surface::EMPTY; 128 * 128 * 32]);
     }
 
-    fn scene(blocks: &[(usize, usize, usize, u8)]) {
+    fn scene(blocks: &[(usize, usize, usize, block::Id)]) {
         let mut chunk = world::Chunk::new();
         for &(x, y, z, id) in blocks {
             chunk.set(x, surface::BASE + y, z, id);
@@ -442,7 +442,7 @@ mod forger_water {
             2 => {
                 let tile = (v * 8.) as u32 * 16 + (u * 16.) as u32;
                 TILE.set(tile);
-                match tile as u8 {
+                match tile as block::Id {
                     block::BRICK => [1., 0., 0., 1.],
                     block::LEAVES => [0., 1., 0., 1.],
                     _ => [0., 0., 1., 1.],

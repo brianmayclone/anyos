@@ -21,10 +21,10 @@ const GROWS: f32 = 2.5;
 pub struct Fuel {
     pub eager: f32,
     pub lasts: f32,
-    pub leaves: u8,
+    pub leaves: block::Id,
 }
 
-pub fn fuel(id: u8) -> Option<Fuel> {
+pub fn fuel(id: block::Id) -> Option<Fuel> {
     let of = |eager, lasts, leaves| Some(Fuel { eager, lasts, leaves });
     match block::item(id) {
         LEAVES => of(0.50, 6.0, AIR),
@@ -45,7 +45,7 @@ pub fn fuel(id: u8) -> Option<Fuel> {
 #[derive(Clone, Copy, Debug)]
 pub struct Flame {
     /// What stood here when it caught fire.
-    id: u8,
+    id: block::Id,
     pub age: f32,
     left: f32,
 }
@@ -80,7 +80,7 @@ pub struct Air {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sign {
     /// It has burnt down and becomes this.
-    Burnt(Cell, u8),
+    Burnt(Cell, block::Id),
     /// Water or rain put it out.
     Out(Cell),
     /// Fire has reached a charge.
@@ -95,7 +95,7 @@ pub struct Fire {
     clear: f32,
 }
 
-fn at(world: &World, [x, y, z]: Cell) -> u8 {
+fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 

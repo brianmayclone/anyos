@@ -70,7 +70,7 @@ fn run(s: &mut Sim, seconds: f32) {
 }
 
 /// Put down by somebody who looks north.
-fn put(s: &mut Sim, x: i32, y: i32, z: i32, id: u8) -> bool {
+fn put(s: &mut Sim, x: i32, y: i32, z: i32, id: block::Id) -> bool {
     let [a, b, c] = middle([x, y, z]);
     s.put([x, y, z], id, [a, b, c + 2.0])
 }
@@ -79,17 +79,17 @@ fn dig(s: &mut Sim, x: i32, y: i32, z: i32) {
     s.dig([x, y, z], [x as f32, y as f32, z as f32 + 3.0]);
 }
 
-fn at(s: &Sim, x: i32, y: i32, z: i32) -> u8 {
+fn at(s: &Sim, x: i32, y: i32, z: i32) -> block::Id {
     s.world.get_block(x, y, z)
 }
 
-fn lying(s: &Sim, id: u8) -> usize {
+fn lying(s: &Sim, id: block::Id) -> usize {
     s.bodies.cubes.iter().filter(|c| c.kind == Kind::Item && c.id == id).count()
 }
 
 #[test]
 fn states_belong_to_things_and_turn_around() {
-    for id in 0..=255u8 {
+    for id in 0..=u16::MAX {
         assert!(!known(id) || !name(item(id)).is_empty());
         if let Some(s) = set(id) {
             assert_eq!(set_cell(s), id);

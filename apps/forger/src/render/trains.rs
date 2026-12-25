@@ -13,7 +13,7 @@ const NEAR: f32 = 34.0;
 const TURN: f32 = core::f32::consts::TAU;
 
 /// How much a material shines: lacquer up to a half, metal at one.
-fn polish(id: u8) -> f32 {
+fn polish(id: block::Id) -> f32 {
     match id {
         LOCO | COACH => 0.45,
         HOPPER => 0.2,
@@ -44,14 +44,14 @@ struct Round {
 }
 
 impl Frame<'_> {
-    fn vertex(&mut self, p: V3, uv: [f32; 2], n: V3, id: u8) {
+    fn vertex(&mut self, p: V3, uv: [f32; 2], n: V3, id: block::Id) {
         let light = if id == FLAME { 5.0 } else { 0.95 };
         let (p, n) = (self.at.point(p), self.at.turn.apply(n));
         self.out.vertex(p, uv, light, n, -polish(id));
     }
 
-    fn face(&mut self, p: [V3; 4], n: [V3; 4], wide: f32, high: f32, id: u8) {
-        let (u0, v0, u1, v1) = textures::block_uv(textures::part_tile(id, Face::North));
+    fn face(&mut self, p: [V3; 4], n: [V3; 4], wide: f32, high: f32, id: block::Id) {
+        let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, Face::North));
         let (u1, low) = (u0 + (u1 - u0) * wide.clamp(0.04, 1.0), v0 + (v1 - v0) * high.clamp(0.04, 1.0));
         let uv = [[-u0, low], [-u1, low], [-u1, v0], [-u0, v0]];
         // Seen from the side its normals point to.
@@ -62,12 +62,12 @@ impl Frame<'_> {
     }
 
     /// A box, nearby with broken edges that catch the light.
-    fn part(&mut self, middle: V3, half: V3, id: u8) {
+    fn part(&mut self, middle: V3, half: V3, id: block::Id) {
         self.tilted(middle, half, id, 0.0);
     }
 
     /// The same, turned around the axis that goes across.
-    fn tilted(&mut self, middle: V3, half: V3, id: u8, angle: f32) {
+    fn tilted(&mut self, middle: V3, half: V3, id: block::Id, angle: f32) {
         let least = half[0].min(half[1]).min(half[2]);
         let cut = if self.near && least > 0.011 && polish(id) > 0.0 { (least * 0.4).min(0.014) } else { 0.0 };
         let (s, c) = sin_cos(angle);
@@ -101,12 +101,12 @@ impl Frame<'_> {
     }
 
     /// Both sides of the vehicle at once.
-    fn pair(&mut self, [x, y, z]: V3, half: V3, id: u8) {
+    fn pair(&mut self, [x, y, z]: V3, half: V3, id: block::Id) {
         self.part([x, y, z], half, id);
         self.part([-x, y, z], half, id);
     }
 
-    fn round(&mut self, middle: V3, r: Round, id: u8) {
+    fn round(&mut self, middle: V3, r: Round, id: block::Id) {
         let sides = if self.near { r.sides } else { (r.sides / 2).max(5) };
         let way = scale(r.axes[2], r.half);
         let spoke = |i: usize| {
@@ -129,14 +129,14 @@ impl Frame<'_> {
     }
 
     /// A solid round part along one axis of the vehicle.
-    fn tube(&mut self, middle: V3, axis: usize, radius: f32, half: f32, id: u8) {
+    fn tube(&mut self, middle: V3, axis: usize, radius: f32, half: f32, id: block::Id) {
         let unit = |k: usize| core::array::from_fn(|i| (i == k % 3) as u8 as f32);
         let sides = if radius > 0.2 { 28 } else if radius > 0.05 { 16 } else { 8 };
         self.round(middle, Round { axes: [unit(axis + 1), unit(axis + 2), unit(axis)], outer: radius, inner: 0.0, half, arc: (0.0, 1.0), sides }, id);
     }
 
     /// A bowl on top of a tube.
-    fn dome(&mut self, middle: V3, radius: f32, id: u8) {
+    fn dome(&mut self, middle: V3, radius: f32, id: block::Id) {
         let rings = if self.near { 5 } else { 2 };
         for i in 0..rings {
             let (s, c) = sin_cos((i as f32 + 0.5) / rings as f32 * TURN / 4.0);
@@ -199,7 +199,7 @@ impl Frame<'_> {
     }
 
     /// Lumps heaped up in a box: half its size, and how full it is.
-    fn heap(&mut self, middle: V3, half: [f32; 2], high: f32, id: u8, full: f32) {
+    fn heap(&mut self, middle: V3, half: [f32; 2], high: f32, id: block::Id, full: f32) {
         self.part([middle[0], middle[1] + high * 0.5, middle[2]], [half[0], high * 0.5, half[1]], id);
         if !self.near {
             return;
@@ -350,7 +350,7 @@ impl Frame<'_> {
         }
     }
 
-    fn frame(&mut self, kind: u8) -> f32 {
+    fn frame(&mut self, kind: block::Id) -> f32 {
         let (half, over) = size(kind);
         let end = half + over;
         self.pair([0.27, 0.37, 0.0], [0.03, 0.055, end - 0.06], DARK);

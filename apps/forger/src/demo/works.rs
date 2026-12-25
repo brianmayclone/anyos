@@ -72,7 +72,7 @@ pub fn works(s: &mut GameState) -> Demo {
 
 fn build(s: &mut GameState, yard: Yard) {
     let w = &mut s.sim.world;
-    let mut set = |l: i32, y: i32, m: i32, id: u8| {
+    let mut set = |l: i32, y: i32, m: i32, id: block::Id| {
         let [x, y, z] = yard.cell(l, y, m);
         w.set_block(x, y, z, id);
     };

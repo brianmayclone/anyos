@@ -13,10 +13,10 @@ const LIMIT: usize = 4096;
 /// Steps from a log within which leaves belong to its tree.
 const CROWN: u8 = 5;
 
-pub type Group = Vec<(Cell, u8)>;
+pub type Group = Vec<(Cell, block::Id)>;
 
 /// Blocks a material reaches sideways from its support.
-fn strength(id: u8) -> u8 {
+fn strength(id: block::Id) -> u8 {
     match block::item(id) {
         block::WOOD_LOG | block::WOOD_PLANKS | block::WORKBENCH | block::HELM | block::WHEEL | block::TABLE | block::SHELF | block::DOOR => 8,
         block::STONE | block::SANDSTONE | block::COBBLESTONE | block::BRICK => 6,
@@ -28,12 +28,12 @@ fn strength(id: u8) -> u8 {
     }
 }
 
-fn at(world: &World, [x, y, z]: Cell) -> u8 {
+fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
 /// Whether a block carries others. Leaves only hang on trees.
-fn bears(id: u8) -> bool {
+fn bears(id: block::Id) -> bool {
     block::is_solid(id) && !block::is_leaves(id)
 }
 
@@ -45,7 +45,7 @@ fn natural(world: &World, cell: Cell) -> bool {
 }
 
 /// Sand and the like slides at once when nothing is below.
-pub fn granular(id: u8) -> bool {
+pub fn granular(id: block::Id) -> bool {
     matches!(id, block::SAND | block::GRAVEL | block::CONCRETE_WET)
 }
 

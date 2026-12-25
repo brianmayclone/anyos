@@ -28,7 +28,7 @@ fn there_and_back(t: f32) -> f32 {
 
 impl Movers {
     /// A skin over rings. `rough` makes wool of it. Both ends are closed.
-    pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: u8, rough: f32) {
+    pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: crate::block::Id, rough: f32) {
         let id = if on.hurt { textures::RED } else { id };
         let (u0, v0, u1, v1) = textures::block_uv(id);
         let (count, sides) = (rings.len(), on.sides);
@@ -82,14 +82,14 @@ impl Movers {
     }
 
     /// An egg around a place, for eyes, noses and wings.
-    pub(super) fn bead(&mut self, on: &Stand, at: V3, half: V3, id: u8) {
+    pub(super) fn bead(&mut self, on: &Stand, at: V3, half: V3, id: crate::block::Id) {
         let ring = |k: f32, r: f32| (add(at, [0.0, 0.0, half[2] * k]), half[0] * r, half[1] * r);
         self.tube(on, &[ring(-0.95, 0.3), ring(-0.6, 0.8), ring(0.0, 1.0), ring(0.6, 0.8), ring(0.95, 0.3)], id, 0.0);
     }
 
     /// A leg with a knee, and a hoof or a foot at its end. `swing` moves the
     /// hip, the knee gives way while the leg goes forward.
-    pub(super) fn leg(&mut self, on: &Stand, hip: V3, long: f32, thick: [f32; 3], swing: f32, forward: f32, ids: [u8; 2]) {
+    pub(super) fn leg(&mut self, on: &Stand, hip: V3, long: f32, thick: [f32; 3], swing: f32, forward: f32, ids: [crate::block::Id; 2]) {
         let bend = forward.max(0.0) * 1.0;
         let part = long * 0.5;
         let (s, c) = sin_cos(swing);
@@ -101,7 +101,7 @@ impl Movers {
     }
 
     /// The same leg folded under somebody who lies there.
-    pub(super) fn folded(&mut self, on: &Stand, hip: V3, long: f32, thick: [f32; 3], ids: [u8; 2]) {
+    pub(super) fn folded(&mut self, on: &Stand, hip: V3, long: f32, thick: [f32; 3], ids: [crate::block::Id; 2]) {
         let out = if hip[0] < 0.0 { -1.0 } else { 1.0 };
         let knee = add(hip, [out * thick[0] * 0.7, -long * 0.1, -long * 0.36]);
         let foot = add(hip, [out * thick[0] * 1.0, -long * 0.16, long * 0.12]);

@@ -23,7 +23,7 @@ pub enum Trade {
     Electrician = 9,
 }
 
-type Goods = &'static [(u8, f32)];
+type Goods = &'static [(block::Id, f32)];
 
 impl Trade {
     pub const ALL: [Trade; 10] = [
@@ -60,7 +60,7 @@ impl Trade {
 }
 
 /// Everything villages deal in: value of one, and how many are plenty.
-pub const GOODS: [(u8, f32, f32); 27] = [
+pub const GOODS: [(block::Id, f32, f32); 27] = [
     (block::WHEAT, 1.5, 60.0),
     (block::HAY, 2.0, 24.0),
     (block::BREAD, 3.0, 40.0),
@@ -100,14 +100,14 @@ const BROUGHT: f32 = 0.004;
 /// Villagers with more anger do not deal.
 pub const ANGRY: f32 = 0.5;
 
-fn value(id: u8) -> (f32, f32) {
+fn value(id: block::Id) -> (f32, f32) {
     GOODS.iter().find(|g| g.0 == id).map_or((2.0, 20.0), |g| (g.1, g.2))
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Market {
     pub trades: [Trade; HERE],
-    pub stock: BTreeMap<u8, f32>,
+    pub stock: BTreeMap<block::Id, f32>,
     /// The minute it was last looked at.
     pub seen: u32,
     /// Anger about broken houses.
@@ -117,8 +117,8 @@ pub struct Market {
 /// Somebody wants the first and gives the second.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Favour {
-    pub want: (u8, u16),
-    pub give: (u8, u16),
+    pub want: (block::Id, u16),
+    pub give: (block::Id, u16),
 }
 
 impl Market {
@@ -148,17 +148,17 @@ impl Market {
         Self { trades, stock, seen: now.saturating_sub(LONG), grudge: 0.0 }
     }
 
-    fn has(&self, id: u8) -> f32 {
+    fn has(&self, id: block::Id) -> f32 {
         self.stock.get(&id).copied().unwrap_or(0.0)
     }
 
     /// 1 is just enough, more is scarce.
-    pub fn scarce(&self, id: u8) -> f32 {
+    pub fn scarce(&self, id: block::Id) -> f32 {
         let plenty = value(id).1;
         plenty * 1.25 / (self.has(id) + plenty * 0.25)
     }
 
-    pub fn price(&self, id: u8) -> f32 {
+    pub fn price(&self, id: block::Id) -> f32 {
         value(id).0 * self.scarce(id)
     }
 
@@ -196,8 +196,8 @@ impl Market {
         // Their own work, the best of it that is there.
         let own = trade.makes().iter().map(|m| m.0).filter(|id| self.has(*id) >= 2.0);
         let give = own.min_by(|a, b| self.scarce(*a).total_cmp(&self.scarce(*b))).unwrap_or(trade.makes()[0].0);
-        let mut wants: Vec<u8> = GOODS.iter().map(|g| g.0).filter(|id| *id != give && !trade.makes().iter().any(|m| m.0 == *id)).collect();
-        let need = |id: u8| self.scarce(id) + trade.needs().iter().any(|n| n.0 == id) as u8 as f32 * 1.2;
+        let mut wants: Vec<block::Id> = GOODS.iter().map(|g| g.0).filter(|id| *id != give && !trade.makes().iter().any(|m| m.0 == *id)).collect();
+        let need = |id: block::Id| self.scarce(id) + trade.needs().iter().any(|n| n.0 == id) as u8 as f32 * 1.2;
         wants.sort_by(|a, b| need(*b).total_cmp(&need(*a)));
         let want = wants[(mix(done as u32 ^ (house as u32) << 8) % 3) as usize];
         // Friends get a better price, and dare to ask for more.
@@ -247,7 +247,7 @@ impl Markets {
 
     /// What another village would pay more for than this one, and does not
     /// lie around there.
-    pub fn gap(&self, here: Cell, there: Cell) -> Option<(u8, f32)> {
+    pub fn gap(&self, here: Cell, there: Cell) -> Option<(block::Id, f32)> {
         let (a, b) = (self.all.get(&here)?, self.all.get(&there)?);
         GOODS
             .iter()

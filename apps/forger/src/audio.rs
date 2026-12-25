@@ -233,7 +233,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
     surroundings(a, s, if still { 0.4 } else { 1.0 });
 }
 
-fn at_block(s: &GameState, p: V3) -> u8 {
+fn at_block(s: &GameState, p: V3) -> block::Id {
     s.sim.world.get_block(floor(p[0]), floor(p[1]), floor(p[2]))
 }
 
@@ -280,7 +280,7 @@ fn walk(a: &mut Sound, s: &GameState, foot: V3, dt: f32) {
 }
 
 /// What a foot on this block sounds like. Snow covers what lies open.
-fn ground(s: &GameState, id: u8, at: V3) -> &'static [Layer] {
+fn ground(s: &GameState, id: block::Id, at: V3) -> &'static [Layer] {
     let snowy = s.settings.weather && s.sim.weather.snow > 0.35;
     if snowy && matches!(id, block::GRASS | block::DIRT | block::STONE) && s.sim.world.top(floor(at[0]), floor(at[2])) <= floor(at[1]) {
         return sounds::SNOWY;

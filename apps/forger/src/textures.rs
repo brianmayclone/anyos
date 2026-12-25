@@ -27,7 +27,7 @@ pub enum Face {
     West,
 }
 
-fn simple_hash(px: usize, py: usize, id: u8) -> i8 {
+fn simple_hash(px: usize, py: usize, id: block::Id) -> i8 {
     let mut h = (px as u32)
         .wrapping_mul(374761393)
         .wrapping_add((py as u32).wrapping_mul(668265263))
@@ -40,38 +40,38 @@ fn simple_hash(px: usize, py: usize, id: u8) -> i8 {
 
 // Alternate faces are atlas tiles only, never persisted as world block IDs.
 // They count from here and follow the painted materials in the atlas.
-const EXTRA: u8 = 232;
-const GRASS_BANK: u8 = EXTRA;
-const CUT_LOG: u8 = GRASS_BANK + 1;
-const CANOPY: u8 = CUT_LOG + 1;
-const NEEDLE_TOP: u8 = CANOPY + 1;
-pub const FLAME: u8 = NEEDLE_TOP + 1;
+const EXTRA: block::Id = 1000;
+const GRASS_BANK: block::Id = EXTRA;
+const CUT_LOG: block::Id = GRASS_BANK + 1;
+const CANOPY: block::Id = CUT_LOG + 1;
+const NEEDLE_TOP: block::Id = CANOPY + 1;
+pub const FLAME: block::Id = NEEDLE_TOP + 1;
 /// Clothes, skin and fur of figures.
-pub const WOOL: u8 = FLAME + 1;
-pub const SKIN: u8 = WOOL + 1;
-pub const HAIR: u8 = SKIN + 1;
-pub const FUR: u8 = HAIR + 1;
-pub const TROUSERS: u8 = FUR + 1;
-pub const METAL: u8 = TROUSERS + 1;
-pub const DARK: u8 = METAL + 1;
-pub const GLOW: u8 = DARK + 1;
-pub const HUSK: u8 = GLOW + 1;
-pub const RED: u8 = HUSK + 1;
+pub const WOOL: block::Id = FLAME + 1;
+pub const SKIN: block::Id = WOOL + 1;
+pub const HAIR: block::Id = SKIN + 1;
+pub const FUR: block::Id = HAIR + 1;
+pub const TROUSERS: block::Id = FUR + 1;
+pub const METAL: block::Id = TROUSERS + 1;
+pub const DARK: block::Id = METAL + 1;
+pub const GLOW: block::Id = DARK + 1;
+pub const HUSK: block::Id = GLOW + 1;
+pub const RED: block::Id = HUSK + 1;
 /// The first of five shirts.
-pub const SHIRT: u8 = RED + 1;
-const SHIRT_END: u8 = SHIRT + 4;
-pub const COPPER_LIVE: u8 = SHIRT + 5;
-const LAMP_LIT: u8 = COPPER_LIVE + 1;
-const BENCH_TOP: u8 = LAMP_LIT + 1;
+pub const SHIRT: block::Id = RED + 1;
+const SHIRT_END: block::Id = SHIRT + 4;
+pub const COPPER_LIVE: block::Id = SHIRT + 5;
+const LAMP_LIT: block::Id = COPPER_LIVE + 1;
+const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
-pub const STRAW: u8 = BENCH_TOP + 1;
+pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [u8; 6] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT];
+const LATER: [block::Id; 6] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT];
 const LATER_FROM: usize = (STRAW - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
 /// Place of a tile in the atlas. Furniture borrows the look of others.
-pub fn slot(id: u8) -> usize {
+pub fn slot(id: block::Id) -> usize {
     if let Some(n) = LATER.iter().position(|l| *l == id) {
         return LATER_FROM + n;
     }
@@ -79,6 +79,7 @@ pub fn slot(id: u8) -> usize {
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
+            block::CHEST => block::WOOD_PLANKS,
             block::PICKAXE | block::MILK | block::FISH | block::LIGHTER => METAL,
             block::ROD | block::BOW | block::ARROW => block::WOOD_PLANKS,
             block::MEAT => RED,
@@ -107,11 +108,11 @@ pub fn slot(id: u8) -> usize {
     }
 }
 
-fn tile_at(slot: usize) -> u8 {
+fn tile_at(slot: usize) -> block::Id {
     if let Some(id) = slot.checked_sub(LATER_FROM) {
         return LATER[id];
     }
-    let n = slot as u8;
+    let n = slot as block::Id;
     if n < block::PAINTED { n } else { n - block::PAINTED + EXTRA }
 }
 
@@ -139,7 +140,7 @@ fn shade(rgb: [i16; 3], light: i16) -> (u8, u8, u8, u8) {
 }
 
 // Keep the familiar 16-pixel motifs of worked blocks and ores.
-fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
+fn base_color(id: block::Id, x: usize, y: usize) -> (u8, u8, u8, u8) {
     let noise = |u, v| simple_hash(u, v, id) as i16;
     let grain = noise(x, y);
     let blotch = noise(x / 2, y / 2);
@@ -216,15 +217,9 @@ fn base_color(id: u8, x: usize, y: usize) -> (u8, u8, u8, u8) {
     }
 }
 
-/// The tile of a part that is drawn by itself: a block or one of the tiles
-/// above, whose numbers cells use for ramps and chests.
-pub fn part_tile(id: u8, face: Face) -> u8 {
-    if id >= EXTRA { id } else { face_block_id(id, face) }
-}
-
-pub fn face_block_id(id: u8, face: Face) -> u8 {
+pub fn face_block_id(id: block::Id, face: Face) -> block::Id {
     match (id, face) {
-        (block::CHEST.., _) => block::WOOD_PLANKS,
+        (EXTRA.., _) => id,
         (block::GRASS, Face::Bottom) => block::DIRT,
         (block::GRASS, Face::Top) => block::GRASS,
         (block::GRASS, _) => GRASS_BANK,
@@ -241,7 +236,7 @@ pub fn face_block_id(id: u8, face: Face) -> u8 {
     }
 }
 
-pub fn block_uv(id: u8) -> (f32, f32, f32, f32) {
+pub fn block_uv(id: block::Id) -> (f32, f32, f32, f32) {
     let col = slot(id) % ATLAS_COLS;
     let row = slot(id) / ATLAS_COLS;
     let u0 = col as f32 / ATLAS_COLS as f32;
@@ -261,7 +256,7 @@ pub struct Atlas {
 
 // Wrap each noise octave inside its tile. Different horizontal and vertical
 // periods let us follow the grain of bark without a seam between logs.
-fn field(x: usize, y: usize, w: usize, h: usize, seed: u8) -> i16 {
+fn field(x: usize, y: usize, w: usize, h: usize, seed: block::Id) -> i16 {
     let sample = |u, v| {
         simple_hash(
             (x / w + u) % (TEX_SIZE / w),
@@ -279,8 +274,8 @@ type Color = (u8, u8, u8, u8);
 
 /// Return albedo and a separate relief value. The darkest parts of bark
 /// and soil often sit in recesses, whereas pigment and flecks add no height.
-fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
-    let own = slot(id) as u8;
+fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
+    let own = slot(id) as block::Id;
     let grain = simple_hash(x, y, own) as i16;
     let patch = field(x, y, 16, 16, own);
     let clump = field(x, y, 4, 4, own + 31);
@@ -555,7 +550,7 @@ fn material(id: u8, x: usize, y: usize) -> (Color, i16) {
 
 /// Layer small leaves and long folded blades. Draw across tile boundaries
 /// using modular coordinates, then derive normals from the resulting relief.
-fn foliage(tile: &mut [(Color, i16)], id: u8) {
+fn foliage(tile: &mut [(Color, i16)], id: block::Id) {
     let grass = id == block::GRASS;
     let n = if grass { 490 } else { 115 };
     for i in 0..n {
@@ -623,7 +618,7 @@ pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
 }
 
 /// How much broad patches of light and dark show on a material.
-fn softness(id: u8) -> u8 {
+fn softness(id: block::Id) -> u8 {
     match id {
         block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP => 255,
         block::DIRT | block::SAND | block::WOOD_LOG => 84,

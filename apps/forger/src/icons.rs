@@ -13,7 +13,7 @@ pub struct Icons {
 }
 
 /// Colour of a face at `u`, `v` from 0 to 1.
-fn texel(atlas: &[u8], id: u8, face: Face, u: f32, v: f32) -> [f32; 3] {
+fn texel(atlas: &[u8], id: block::Id, face: Face, u: f32, v: f32) -> [f32; 3] {
     let tile = textures::slot(textures::face_block_id(id, face));
     let side = textures::TEX_SIZE;
     let at = |t: f32| ((t * side as f32) as usize).min(side - 1);
@@ -39,7 +39,7 @@ fn track(atlas: &[u8], x: f32, y: f32) -> Option<[f32; 3]> {
 }
 
 /// A vehicle from its side: boxes and wheels.
-fn vehicle(atlas: &[u8], id: u8, x: f32, y: f32) -> Option<[f32; 3]> {
+fn vehicle(atlas: &[u8], id: block::Id, x: f32, y: f32) -> Option<[f32; 3]> {
     let wheels: &[(f32, f32)] = if id == LOCO { &[(9.0, 4.2), (17.5, 4.2), (27.0, 4.2)] } else { &[(10.0, 3.6), (26.0, 3.6)] };
     for &(cx, r) in wheels {
         let (dx, dy) = ((x - cx) / r, (y - (31.0 - r)) / r);
@@ -48,7 +48,7 @@ fn vehicle(atlas: &[u8], id: u8, x: f32, y: f32) -> Option<[f32; 3]> {
         }
     }
     // Left, top, right, bottom, material, light. The first one is in front.
-    type Shape = (f32, f32, f32, f32, u8, f32);
+    type Shape = (f32, f32, f32, f32, Id, f32);
     let loco: &[Shape] = &[(3.0, 25.0, 34.0, 28.0, textures::DARK, 1.5), (21.0, 11.0, 24.0, 17.0, AIR, 0.0), (26.0, 10.0, 31.0, 17.0, AIR, 0.0), (20.0, 5.0, 35.0, 8.0, textures::DARK, 1.6), (21.0, 8.0, 33.0, 25.0, LOCO, 1.3), (5.0, 6.0, 9.0, 14.0, textures::DARK, 1.5), (13.0, 11.0, 17.0, 14.0, CABLE, 1.2), (10.0, 14.0, 11.5, 25.0, CABLE, 1.2), (3.0, 14.0, 7.0, 25.0, textures::DARK, 1.8), (7.0, 14.0, 21.0, 25.0, LOCO, 1.3)];
     let coach: &[Shape] = &[(5.0, 11.0, 11.0, 17.0, AIR, 0.0), (15.0, 11.0, 21.0, 17.0, AIR, 0.0), (25.0, 11.0, 31.0, 17.0, AIR, 0.0), (1.0, 6.0, 35.0, 9.0, textures::DARK, 1.8), (3.0, 9.0, 33.0, 26.0, COACH, 1.15), (2.0, 26.0, 34.0, 28.0, textures::DARK, 1.5)];
     let hopper: &[Shape] = &[(6.0, 10.0, 30.0, 13.0, COAL_ORE, 0.6), (3.0, 13.0, 33.0, 26.0, HOPPER, 1.2), (4.0, 26.0, 32.0, 28.0, textures::DARK, 1.5)];
@@ -62,7 +62,7 @@ fn vehicle(atlas: &[u8], id: u8, x: f32, y: f32) -> Option<[f32; 3]> {
 }
 
 /// A block seen from above its corner. Small parts are flat boxes.
-fn sample(atlas: &[u8], id: u8, x: f32, y: f32) -> Option<[f32; 3]> {
+fn sample(atlas: &[u8], id: block::Id, x: f32, y: f32) -> Option<[f32; 3]> {
     const HALF: f32 = 15.5;
     if id == TORCH {
         let (u, v) = ((x - 15.0) / 6.0, (y - 4.0) / 28.0);
@@ -169,7 +169,7 @@ fn model(atlas: &[u8], points: &[f32]) -> [u32; SIZE * SIZE] {
 
 impl Icons {
     pub fn new(atlas: &[u8]) -> Self {
-        let pixels = (0..KINDS as u8)
+        let pixels = (0..KINDS as Id)
             .map(|id| {
                 if id >= PICKAXE && !is_collectible(id) {
                     return [0; SIZE * SIZE];
@@ -199,7 +199,7 @@ impl Icons {
         Self { pixels }
     }
 
-    pub fn get(&self, id: u8) -> &[u32] {
+    pub fn get(&self, id: block::Id) -> &[u32] {
         self.pixels.get(id as usize).map_or(&[], |p| p)
     }
 }

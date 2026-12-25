@@ -11,12 +11,12 @@ const STEP: f32 = 0.62;
 const STEEP: f32 = 1.75;
 
 /// What makes soft heaps wherever it comes to lie.
-pub fn pours(id: u8) -> bool {
+pub fn pours(id: block::Id) -> bool {
     matches!(id, block::SAND | block::GRAVEL)
 }
 
 /// Ground that rounds off in wind and rain.
-fn grown(id: u8) -> bool {
+fn grown(id: block::Id) -> bool {
     matches!(
         id,
         block::GRASS | block::DIRT | block::SAND | block::SNOW | block::GRAVEL | block::CLAY | block::STONE | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE
@@ -25,8 +25,8 @@ fn grown(id: u8) -> bool {
 
 /// The highest cell of grown ground in a column that nobody has touched yet,
 /// or zero below buildings.
-pub fn surface(cells: impl Iterator<Item = (usize, u8)>) -> u8 {
-    let bare = |id: u8| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS) || block::is_leaves(id) || block::is_plant(id);
+pub fn surface(cells: impl Iterator<Item = (usize, block::Id)>) -> u8 {
+    let bare = |id: block::Id| matches!(id, block::AIR | block::WATER | block::WOOD_LOG | block::CACTUS) || block::is_leaves(id) || block::is_plant(id);
     cells.into_iter().find(|(_, id)| !bare(*id)).filter(|(_, id)| grown(*id)).map_or(0, |(y, _)| y as u8)
 }
 

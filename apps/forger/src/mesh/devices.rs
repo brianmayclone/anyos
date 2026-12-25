@@ -19,7 +19,7 @@ const SIDES: [[[f32; 3]; 3]; 6] = [
 ];
 
 /// A box inside a cell. `turn` rotates the picture on its top.
-fn cuboid(out: &mut Vec<f32>, cell: [i32; 3], low: [f32; 3], high: [f32; 3], tile: u8, glows: bool, turn: usize) {
+fn cuboid(out: &mut Vec<f32>, cell: [i32; 3], low: [f32; 3], high: [f32; 3], tile: block::Id, glows: bool, turn: usize) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let uv = [[-u0, v1], [-u1, v1], [-u1, v0], [-u0, v0]];
     let light = if glows { 2.18 } else { 0.95 };
@@ -54,7 +54,7 @@ fn arm(d: usize, half: f32, height: f32) -> ([f32; 3], [f32; 3]) {
 }
 
 /// A beam from `a` to `b`, seen from above and both sides.
-pub fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: u8) {
+pub fn beam(out: &mut Vec<f32>, a: V3, b: V3, half: f32, height: f32, tile: block::Id) {
     let along = sub(b, a);
     let right = scale(normalize(cross(along, [0.0, 1.0, 0.0])), half);
     let up = [0.0, height, 0.0];
@@ -149,7 +149,7 @@ fn track(out: &mut Vec<f32>, cell: [i32; 3], shape: u8) {
     }
 }
 
-pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: u8) {
+pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) {
     if block::is_plant(id) || block::is_field(id) {
         return super::crops::plant(out, cell, id);
     }

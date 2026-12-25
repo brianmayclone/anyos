@@ -30,7 +30,7 @@ pub enum Word {
     /// It has not seen anything to copy.
     Nothing,
     /// Material and number that are missing.
-    Lacks(u8, u16),
+    Lacks(block::Id, u16),
     Done,
     Better(skill::Skill, u8),
     /// Somebody of a village, by the number of the name, saw a house break.
@@ -63,8 +63,8 @@ impl Lore {
 #[derive(Clone, Copy)]
 pub enum Act {
     /// A material put down from a direction, by somebody who looks there.
-    Put { id: u8, side: u8, faces: u8 },
-    Dug(u8),
+    Put { id: block::Id, side: u8, faces: u8 },
+    Dug(block::Id),
 }
 
 impl Life {
@@ -91,7 +91,7 @@ impl Life {
     }
 
     /// The answer to a helper that asked for material.
-    pub fn supply(&mut self, helper: u32, id: u8, count: u16) {
+    pub fn supply(&mut self, helper: u32, id: block::Id, count: u16) {
         let Some(c) = self.creatures.iter_mut().find(|c| c.id == helper) else { return };
         if count > 0 {
             c.load = Some((id, count + c.load.filter(|l| l.0 == id).map_or(0, |l| l.1)));
@@ -101,7 +101,7 @@ impl Life {
     }
 
     /// A helper that gathers picks up `id`, if that fits what it carries.
-    pub fn pick_up(&mut self, helper: u32, id: u8) -> bool {
+    pub fn pick_up(&mut self, helper: u32, id: block::Id) -> bool {
         let Some(c) = self.creatures.iter_mut().find(|c| c.id == helper && c.order == Order::Gather) else { return false };
         let (has, count) = c.load.unwrap_or((id, 0));
         let fits = has == id && count < taste::CARRIES;

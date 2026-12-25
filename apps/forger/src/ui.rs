@@ -21,7 +21,7 @@ pub fn draw_hud(
     canvas_h: u32,
     inventory: &Inventory,
     mining_progress: f32,
-    target_block: Option<u8>,
+    target_block: Option<block::Id>,
     backpack: bool,
     vitals: &crate::survival::Vitals,
     submerged: bool,
@@ -289,7 +289,7 @@ fn draw_mining_overlay(
     canvas_w: u32,
     canvas_h: u32,
     mining_progress: f32,
-    target_block: Option<u8>,
+    target_block: Option<block::Id>,
 ) {
     let Some(block_id) = target_block else {
         return;

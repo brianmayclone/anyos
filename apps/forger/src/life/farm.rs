@@ -53,7 +53,7 @@ pub struct Farm {
 }
 
 /// What an animal gives, how much and how long it takes for more.
-pub fn wares(species: Species) -> Option<(u8, u16, f32)> {
+pub fn wares(species: Species) -> Option<(block::Id, u16, f32)> {
     match species {
         Species::Woolly => Some((block::WOOL, 3, 300.0)),
         Species::Hen => Some((block::EGG, 1, 120.0)),
@@ -69,7 +69,7 @@ pub enum Care {
     NotHungry,
     Rope,
     Untie,
-    Take(u8, u16),
+    Take(block::Id, u16),
     /// It is too young, or needs food and time.
     TooYoung,
     NotReady,
@@ -107,7 +107,7 @@ impl Creature {
         self.farm.young <= 0.0 && self.farm.wares <= 0.0 && self.gives()
     }
 
-    pub fn care(&self, hand: u8) -> Option<Care> {
+    pub fn care(&self, hand: block::Id) -> Option<Care> {
         if !self.is_animal() || self.is_down() {
             return None;
         }
@@ -188,7 +188,7 @@ pub fn post(c: Cell) -> V3 {
 
 impl Life {
     /// Look after an animal. Returns what changes hands: spent, then given.
-    pub fn care(&mut self, id: u32, who: u32, hand: u8) -> Option<(Care, Option<u8>, Option<(u8, u16)>)> {
+    pub fn care(&mut self, id: u32, who: u32, hand: block::Id) -> Option<(Care, Option<block::Id>, Option<(block::Id, u16)>)> {
         let c = self.creatures.iter_mut().find(|c| c.id == id)?;
         let care = c.care(hand)?;
         let (mut spent, mut given) = (None, None);

@@ -34,8 +34,8 @@ pub struct Movers {
     /// Meshes of falling trees in their old place, by number of the body.
     trees: BTreeMap<u32, Vec<f32>>,
     /// Shapes of furniture: by cell while it falls, by material as a thing.
-    pieces: BTreeMap<u8, Vec<f32>>,
-    things: BTreeMap<u8, Vec<f32>>,
+    pieces: BTreeMap<block::Id, Vec<f32>>,
+    things: BTreeMap<block::Id, Vec<f32>>,
     ropes: super::beasts::Ropes,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
@@ -43,7 +43,7 @@ pub struct Movers {
 }
 
 /// A tile of the atlas, or a part of it, in the order u0, v0, u1, v1.
-fn tile(id: u8, part: f32) -> [f32; 4] {
+fn tile(id: block::Id, part: f32) -> [f32; 4] {
     let (u0, v0, u1, v1) = textures::block_uv(id);
     [u0, v0, u0 + (u1 - u0) * part, v0 + (v1 - v0) * part]
 }
@@ -54,13 +54,13 @@ impl Movers {
     }
 
     /// A box around `middle`. `sides` has a bit per side to draw.
-    pub fn cuboid(&mut self, middle: V3, turn: &Turn, half: V3, id: u8, part: f32, sides: u8) {
+    pub fn cuboid(&mut self, middle: V3, turn: &Turn, half: V3, id: block::Id, part: f32, sides: u8) {
         let light = if id == block::TORCH || id == textures::FLAME || id == textures::GLOW { 5.0 } else { 0.95 };
         for (i, (n, u, v, face)) in SIDES.into_iter().enumerate() {
             if sides >> i & 1 == 0 {
                 continue;
             }
-            let [u0, v0, u1, v1] = tile(textures::part_tile(id, face), part);
+            let [u0, v0, u1, v1] = tile(textures::face_block_id(id, face), part);
             let normal = turn.apply(n);
             let corner = |a: f32, b: f32| {
                 let local = [0, 1, 2].map(|k| (n[k] + u[k] * a + v[k] * b) * half[k]);
@@ -85,7 +85,7 @@ impl Movers {
     }
 
     /// A piece of furniture that lies around.
-    fn thing(&mut self, id: u8, pos: V3, turn: &Turn, half: f32) {
+    fn thing(&mut self, id: block::Id, pos: V3, turn: &Turn, half: f32) {
         let mesh = self.things.remove(&id).unwrap_or_else(|| {
             let mut mesh = mesh::furniture::shown(id);
             let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);

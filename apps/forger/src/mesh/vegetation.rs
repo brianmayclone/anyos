@@ -209,7 +209,7 @@ pub(super) fn limb(out: &mut Vec<f32>, start: [f32; 3], end: [f32; 3], r0: f32, 
     }
 }
 
-fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<u8>) {
+fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option<block::Id>) {
     let seed = hash(x, base, z);
     let cx = x as f32 + 0.5;
     let cz = z as f32 + 0.5;
@@ -247,7 +247,7 @@ fn trunk(out: &mut Vec<f32>, x: i32, base: i32, z: i32, top: i32, ground: Option
 }
 
 /// Close the ground that the square block of a stem had hidden.
-pub(super) fn floor(out: &mut Vec<f32>, [x, y, z]: [i32; 3], ground: u8) {
+pub(super) fn floor(out: &mut Vec<f32>, [x, y, z]: [i32; 3], ground: block::Id) {
     let (u0, v0, u1, v1) = textures::block_uv(ground);
     for (a, b) in [(0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)] {
         let p = [(x + a) as f32, y as f32, (z + b) as f32];

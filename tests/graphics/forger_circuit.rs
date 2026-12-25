@@ -65,7 +65,7 @@ fn run(s: &mut Sim, seconds: f32) -> Vec<Effect> {
     (0..(seconds / DT) as usize).flat_map(|_| s.step(&[], false, DT)).collect()
 }
 
-fn at(s: &Sim, x: i32, z: i32) -> u8 {
+fn at(s: &Sim, x: i32, z: i32) -> block::Id {
     s.world.get_block(x, Y, z)
 }
 
@@ -201,7 +201,7 @@ fn a_thick_wall_shields_what_is_behind_it() {
 
 #[test]
 fn every_state_belongs_to_a_material() {
-    for id in 0..=255u8 {
+    for id in 0..=u16::MAX {
         if known(id) {
             assert!(!name(item(id)).is_empty());
             assert_eq!(is_slim(id), is_slim(item(id)));

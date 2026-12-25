@@ -47,7 +47,7 @@ fn run(w: &mut World, b: &mut Bodies, seconds: f32) {
 }
 
 /// Blocks put somewhere, wherever they rolled to.
-fn count(w: &World, id: u8) -> usize {
+fn count(w: &World, id: block::Id) -> usize {
     w.modifications.values().filter(|&&other| other == id).count()
 }
 
@@ -142,7 +142,7 @@ fn a_felled_tree_tips_over_and_leaves_wood() {
 }
 
 /// Nowhere it is steeper than a block per block, and nothing hangs.
-fn heap_is_flat(w: &World, id: u8) {
+fn heap_is_flat(w: &World, id: block::Id) {
     for (&(x, y, z), _) in w.modifications.iter().filter(|(_, &other)| other == id) {
         assert!(w.get_block(x, y - 1, z) != block::AIR, "hangs at {x} {y} {z}");
         if w.get_block(x, y + 1, z) == block::AIR {
@@ -281,7 +281,7 @@ fn hill(grade: std::ops::Range<f32>) -> (World, [f32; 3]) {
 }
 
 /// Let one block go there. How far and how deep it came, and how fast it was.
-fn let_go(id: u8, grade: std::ops::Range<f32>) -> (f32, f32, f32) {
+fn let_go(id: block::Id, grade: std::ops::Range<f32>) -> (f32, f32, f32) {
     let (mut w, top) = hill(grade);
     let mut b = Bodies::new(5);
     b.throw(id, top, [0.0; 3]);

@@ -64,7 +64,7 @@ const METAL: Material = Material {
     smash: &[t(Triangle, 610.0, 590.0, 0.28, 0.35), t(Sine, 1490.0, 1470.0, 0.22, 0.2), n(900.0, 6000.0, 0.09, 1.1)],
 };
 
-pub fn material(id: u8) -> &'static Material {
+pub fn material(id: block::Id) -> &'static Material {
     match block::item(id) {
         block::DIRT | block::CLAY | block::CONCRETE_WET => &EARTH,
         block::GRASS => &GRASS,

@@ -36,14 +36,14 @@ pub struct Circuit {
 }
 
 /// Block of a cell, also beyond the loaded land. Parts are always changes.
-pub fn at(world: &World, [x, y, z]: Cell) -> u8 {
+pub fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     match world.modifications.get(&(x, y, z)) {
         Some(&id) => id,
         None => world.get_block(x, y, z),
     }
 }
 
-fn wire(id: u8) -> bool {
+fn wire(id: crate::block::Id) -> bool {
     matches!(id, CABLE | CABLE_ON | SWITCH_ON | SWITCH_LIVE | POLE | POLE_ON | SHAFT | SHAFT_ON)
 }
 
@@ -96,7 +96,7 @@ fn stair_joined(world: &World, a: Cell, b: Cell) -> bool {
     if a[1] < b[1] { climbs(world, a, b) } else { climbs(world, b, a) }
 }
 
-fn put(world: &mut World, [x, y, z]: Cell, id: u8) {
+fn put(world: &mut World, [x, y, z]: Cell, id: crate::block::Id) {
     if at(world, [x, y, z]) != id {
         world.set_block(x, y, z, id);
     }
@@ -221,7 +221,7 @@ impl Circuit {
     }
 
     /// All cells of one cable and whether anything feeds it.
-    fn cable(&self, world: &World, start: Cell, seen: &mut BTreeSet<Cell>, writes: &mut Vec<(Cell, u8)>) {
+    fn cable(&self, world: &World, start: Cell, seen: &mut BTreeSet<Cell>, writes: &mut Vec<(Cell, crate::block::Id)>) {
         let mut cells = alloc::vec![start];
         seen.insert(start);
         let mut power = false;

@@ -28,7 +28,7 @@ pub struct MiningTarget {
     pub x: i32,
     pub y: i32,
     pub z: i32,
-    pub block_id: u8,
+    pub block_id: crate::block::Id,
 }
 
 pub struct GameState {

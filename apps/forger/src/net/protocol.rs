@@ -23,7 +23,7 @@ use crate::math::{length, V3};
 use crate::physics::Cell;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 18;
+pub const VERSION: u16 = 19;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -42,7 +42,7 @@ pub enum ToServer {
     Hello { name: String },
     Move { pos: V3, yaw: f32, pitch: f32 },
     Break(Cell),
-    Place(Cell, u8),
+    Place(Cell, block::Id),
     Hit(u32),
     Order { helper: u32, order: Order },
     CallHelper,
@@ -61,18 +61,18 @@ pub enum ToServer {
     /// Speak to somebody of a village.
     Talk(u32),
     /// Use a vehicle on rails with something in the hand, or take it apart.
-    Handle { car: u32, with: u8 },
+    Handle { car: u32, with: block::Id },
     Unrail(u32),
     /// Whistle or uncouple.
     Call(Call),
     /// The material in the hand has changed.
-    Hand(u8),
+    Hand(block::Id),
     /// Look after an animal with what is in the hand.
-    Care { animal: u32, with: u8 },
+    Care { animal: u32, with: block::Id },
     /// Tie the animals on the own rope to a fence.
     Moor(Cell),
     /// Eat or drink one of these.
-    Eat(u8),
+    Eat(block::Id),
     /// Throw the float of a rod this way.
     Cast(V3),
     /// Turn the reel or let it go.
@@ -115,7 +115,7 @@ pub struct Thing {
     pub key: u32,
     /// Loose block or a thing to pick up.
     pub item: bool,
-    pub id: u8,
+    pub id: block::Id,
     pub pos: V3,
     /// Two axes of the rotation in parts of 127.
     pub turn: [i8; 6],
@@ -132,16 +132,16 @@ pub struct Pose {
 pub enum ToGuest {
     Welcome { id: u32, seed: u32, land: u8, survival: bool, spawn: V3, day_seconds: u32, hour: f32 },
     Refused(String),
-    Edits(Vec<(Cell, u8)>),
+    Edits(Vec<(Cell, block::Id)>),
     Joined { id: u32, name: String },
     Left(u32),
     People(Vec<Look>),
     Beasts(Vec<Beast>),
     Things(Vec<Thing>),
     /// A tree or building breaks off. `tips` is the side a tree falls to.
-    Body { id: u32, pivot: V3, tips: Option<V3>, parts: Vec<(Cell, u8)> },
+    Body { id: u32, pivot: V3, tips: Option<V3>, parts: Vec<(Cell, block::Id)> },
     Poses(Vec<Pose>),
-    Burst { id: u8, pos: V3, count: u8 },
+    Burst { id: block::Id, pos: V3, count: u8 },
     Supplies([u16; block::KINDS]),
     Strike { damage: f32, from: V3 },
     Teleport(V3),
@@ -172,7 +172,7 @@ pub enum ToGuest {
     /// Arrows nearby, and who has drawn a bow how far.
     Arrows { arrows: Vec<Arrow>, draws: Vec<(u32, u8)> },
     /// Cells on fire with the size of the flames, and food on the spits.
-    Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, u8, u8)> },
+    Flames { fire: Vec<(Cell, u8)>, spits: Vec<(Cell, block::Id, u8)> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +205,9 @@ impl Out {
     fn u16(&mut self, v: u16) -> &mut Self {
         self.0.extend_from_slice(&v.to_le_bytes());
         self
+    }
+    fn id(&mut self, v: block::Id) -> &mut Self {
+        self.u16(v)
     }
     fn u32(&mut self, v: u32) -> &mut Self {
         self.0.extend_from_slice(&v.to_le_bytes());
@@ -277,12 +280,15 @@ impl In<'_> {
         let inside = c[0].unsigned_abs() < BORDER as u32 && c[2].unsigned_abs() < BORDER as u32;
         (inside && (0..256).contains(&c[1])).then_some(c)
     }
-    fn block(&mut self) -> Option<u8> {
-        self.u8().filter(|&id| block::known(id))
+    fn id(&mut self) -> Option<block::Id> {
+        self.u16()
+    }
+    fn block(&mut self) -> Option<block::Id> {
+        self.id().filter(|&id| block::known(id))
     }
     /// Something in a hand or lying around, also what never stands in a cell.
-    fn held(&mut self) -> Option<u8> {
-        self.u8().filter(|&id| block::known(id) || block::is_collectible(id))
+    fn held(&mut self) -> Option<block::Id> {
+        self.id().filter(|&id| block::known(id) || block::is_collectible(id))
     }
     /// How an animal is kept.
     fn farm(&mut self) -> Option<Farm> {
@@ -344,7 +350,7 @@ impl ToServer {
             Self::Hello { name } => Out::new(1).u32(MAGIC).u16(VERSION).text(name, NAME).done(),
             Self::Move { pos, yaw, pitch } => Out::new(2).v3(*pos).f32(*yaw).f32(*pitch).done(),
             Self::Break(c) => Out::new(3).cell(*c).done(),
-            Self::Place(c, id) => Out::new(4).cell(*c).u8(*id).done(),
+            Self::Place(c, id) => Out::new(4).cell(*c).id(*id).done(),
             Self::Hit(id) => Out::new(5).u32(*id).done(),
             Self::Order { helper, order } => Out::new(6).u32(*helper).u8(*order as u8).done(),
             Self::CallHelper => Out::new(7).done(),
@@ -357,13 +363,13 @@ impl ToServer {
             Self::Join { body, on } => Out::new(14).u32(*body).cell(*on).done(),
             Self::Leave => Out::new(15).done(),
             Self::Steer([a, b]) => Out::new(16).u8((a + 1) as u8).u8((b + 1) as u8).done(),
-            Self::Handle { car, with } => Out::new(17).u32(*car).u8(*with).done(),
+            Self::Handle { car, with } => Out::new(17).u32(*car).id(*with).done(),
             Self::Unrail(car) => Out::new(18).u32(*car).done(),
             Self::Call(call) => Out::new(19).u8(*call as u8).done(),
-            Self::Hand(id) => Out::new(20).u8(*id).done(),
-            Self::Care { animal, with } => Out::new(21).u32(*animal).u8(*with).done(),
+            Self::Hand(id) => Out::new(20).id(*id).done(),
+            Self::Care { animal, with } => Out::new(21).u32(*animal).id(*with).done(),
             Self::Moor(c) => Out::new(22).cell(*c).done(),
-            Self::Eat(id) => Out::new(23).u8(*id).done(),
+            Self::Eat(id) => Out::new(23).id(*id).done(),
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
@@ -376,7 +382,7 @@ impl ToServer {
                     Deed::Pour => (5, 0),
                     Deed::Add(id) => (6, id),
                 };
-                Out::new(28).cell(*c).u8(kind).u8(id).done()
+                Out::new(28).cell(*c).u8(kind).id(id).done()
             }
             Self::Loose(look) => Out::new(27).u8(look.is_some() as u8).v3(look.unwrap_or([0.0; 3])).done(),
         }
@@ -422,7 +428,7 @@ impl ToServer {
             26 => Self::Draw,
             29 => Self::Gear(r.flag()?),
             28 => {
-                let (c, kind, id) = (r.cell()?, r.u8()?, r.u8()?);
+                let (c, kind, id) = (r.cell()?, r.u8()?, r.id()?);
                 Self::Work(c, match kind {
                     0..=2 => Deed::Burner(kind),
                     3 => Deed::Water,
@@ -453,7 +459,7 @@ impl ToGuest {
                 let mut o = Out::new(3);
                 o.u16(list.len() as u16);
                 for (c, id) in list {
-                    o.cell(*c).u8(*id);
+                    o.cell(*c).id(*id);
                 }
                 o.done()
             }
@@ -489,7 +495,7 @@ impl ToGuest {
                 let mut o = Out::new(8);
                 o.u16(list.len() as u16);
                 for t in list {
-                    o.u32(t.key).u8(t.item as u8).u8(t.id).v3(t.pos).turn(t.turn);
+                    o.u32(t.key).u8(t.item as u8).id(t.id).v3(t.pos).turn(t.turn);
                 }
                 o.done()
             }
@@ -498,7 +504,7 @@ impl ToGuest {
                 o.u32(*id).v3(*pivot).u8(tips.is_some() as u8).v3(tips.unwrap_or_default());
                 o.u16(parts.len() as u16);
                 for (c, id) in parts {
-                    o.cell(*c).u8(*id);
+                    o.cell(*c).id(*id);
                 }
                 o.done()
             }
@@ -510,7 +516,7 @@ impl ToGuest {
                 }
                 o.done()
             }
-            Self::Burst { id, pos, count } => Out::new(11).u8(*id).v3(*pos).u8(*count).done(),
+            Self::Burst { id, pos, count } => Out::new(11).id(*id).v3(*pos).u8(*count).done(),
             Self::Supplies(counts) => {
                 let mut o = Out::new(12);
                 for n in counts {
@@ -530,8 +536,8 @@ impl ToGuest {
                 o.u16(list.len().min(MOST) as u16);
                 for Car { turn, seen: s } in list.iter().take(MOST) {
                     let flags = s.burns as u8 | (s.whistles as u8) << 1 | (s.works as u8) << 2;
-                    o.u32(s.id).u8(s.kind).v3(s.pos).turn(*turn).f32(s.speed).u8(s.coal);
-                    o.u8((s.water * 255.0) as u8).u8((s.steam * 255.0) as u8).u8(flags).u8(s.load.0).u16(s.load.1);
+                    o.u32(s.id).id(s.kind).v3(s.pos).turn(*turn).f32(s.speed).u8(s.coal);
+                    o.u8((s.water * 255.0) as u8).u8((s.steam * 255.0) as u8).u8(flags).id(s.load.0).u16(s.load.1);
                 }
                 o.done()
             }
@@ -599,7 +605,7 @@ impl ToGuest {
                 });
                 o.u16(spits.len() as u16);
                 spits.iter().for_each(|(c, id, done)| {
-                    o.cell(*c).u8(*id).u8(*done);
+                    o.cell(*c).id(*id).u8(*done);
                 });
                 o.done()
             }
@@ -618,7 +624,7 @@ impl ToGuest {
                 let mut o = Out::new(29);
                 o.u8(f.goods.len().min(8) as u8);
                 f.goods.iter().take(8).for_each(|g| {
-                    o.u8(g.0).u16(g.1);
+                    o.id(g.0).u16(g.1);
                 });
                 let c = f.chart.unwrap_or(Chart { at: [0; 3], kind: crate::land::Kind::Tower, seen: false });
                 o.u8(f.chart.is_some() as u8).cell(c.at).u8(c.kind as u8).done()
@@ -629,17 +635,17 @@ impl ToGuest {
                     Word::Nothing => (1, 0, 0),
                     Word::Lacks(id, count) => (2, id, count),
                     Word::Done => (3, 0, 0),
-                    Word::Better(skill, level) => (4, skill as u8, level as u16),
-                    Word::Wronged(name) => (5, name, 0),
+                    Word::Better(skill, level) => (4, skill as u16, level as u16),
+                    Word::Wronged(name) => (5, name as u16, 0),
                 };
-                Out::new(28).u8(kind).u8(a).u16(b).done()
+                Out::new(28).u8(kind).u16(a).u16(b).done()
             }
             Self::Speech(s) => {
                 let Favour { want, give } = s.favour;
                 let mut o = Out::new(18);
-                o.u8(s.name).u8(s.thanks as u8).u8(want.0).u16(want.1).u8(give.0).u16(give.1);
+                o.u8(s.name).u8(s.thanks as u8).id(want.0).u16(want.1).id(give.0).u16(give.1);
                 let (good, [x, z]) = s.rumour.unwrap_or((0, [0; 2]));
-                o.u8(s.trade as u8).u8(s.friend).u8(s.sulks as u8).u8(good).cell([x, 0, z]).done()
+                o.u8(s.trade as u8).u8(s.friend).u8(s.sulks as u8).id(good).cell([x, 0, z]).done()
             }
         }
     }
@@ -662,7 +668,7 @@ impl ToGuest {
                 }
             }
             2 => Self::Refused(r.text(CHAT)?),
-            3 => Self::Edits(r.list(11, |r| Some((r.cell()?, r.block()?)))?),
+            3 => Self::Edits(r.list(12, |r| Some((r.cell()?, r.block()?)))?),
             4 => Self::Joined { id: r.u32()?, name: r.text(NAME)? },
             5 => Self::Left(r.u32()?),
             6 => Self::People(r.list(25, |r| {
@@ -682,12 +688,12 @@ impl ToGuest {
                     farm: r.farm()?,
                 })
             })?),
-            8 => Self::Things(r.list(24, |r| {
+            8 => Self::Things(r.list(25, |r| {
                 Some(Thing { key: r.u32()?, item: r.flag()?, id: r.held()?, pos: r.place()?, turn: r.turn()? })
             })?),
             9 => {
                 let (id, pivot, tree, side) = (r.u32()?, r.place()?, r.flag()?, r.place()?);
-                let parts = r.list(11, |r| Some((r.cell()?, r.block()?)))?;
+                let parts = r.list(12, |r| Some((r.cell()?, r.block()?)))?;
                 Self::Body { id, pivot, tips: tree.then_some(side), parts }
             }
             10 => Self::Poses(r.list(22, |r| Some(Pose { id: r.u32()?, moved: r.place()?, turn: r.turn()? }))?),
@@ -709,7 +715,7 @@ impl ToGuest {
             }
             19 => Self::Ride { body: r.u32()?, seat: r.place()? },
             20 => Self::Cannot(Refusal::from_u8(r.u8()?)?),
-            21 => Self::Cars(r.list(34, |r| {
+            21 => Self::Cars(r.list(36, |r| {
                 let (id, kind) = (r.u32()?, r.block().filter(|k| block::is_vehicle(*k))?);
                 let (pos, turn, speed) = (r.place()?, r.turn()?, r.f32()?.clamp(-20.0, 20.0));
                 let (coal, water, steam) = (r.u8()?, r.u8()? as f32 / 255.0, r.u8()? as f32 / 255.0);
@@ -758,25 +764,26 @@ impl ToGuest {
             },
             25 => Self::Flames {
                 fire: r.list(11, |r| Some((r.cell()?, r.u8()?))).filter(|l| l.len() <= crate::fire::MOST)?,
-                spits: r.list(12, |r| Some((r.cell()?, r.u8().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,
+                spits: r.list(13, |r| Some((r.cell()?, r.id().filter(|&id| crate::hearth::roasted(id).is_some())?, r.u8()?))).filter(|l| l.len() <= 64)?,
             },
             29 => {
                 let mut goods = Vec::new();
                 for _ in 0..r.u8()?.min(8) {
-                    goods.push((Some(r.u8()?).filter(|&id| block::is_collectible(id))?, r.u16()?));
+                    goods.push((r.id().filter(|&id| block::is_collectible(id))?, r.u16()?));
                 }
                 let (some, at, kind) = (r.flag()?, r.cell()?, hoard::kind(r.u8()?)?);
                 Self::Found(Found { goods, chart: some.then_some(Chart { at, kind, seen: false }) })
             }
             28 => {
-                let (kind, a, b) = (r.u8()?, r.u8()?, r.u16()?);
+                let (kind, a, b) = (r.u8()?, r.u16()?, r.u16()?);
+                let small = u8::try_from(a);
                 Self::Word(match kind {
                     0 => Word::Watched,
                     1 => Word::Nothing,
                     2 => Word::Lacks(Some(a).filter(|&id| block::is_collectible(id))?, b),
                     3 => Word::Done,
-                    4 => Word::Better(Skill::from_u8(a)?, b.min(5) as u8),
-                    5 => Word::Wronged(Some(a).filter(|n| (*n as usize) < NAMES.len())?),
+                    4 => Word::Better(Skill::from_u8(small.ok()?)?, b.min(5) as u8),
+                    5 => Word::Wronged(small.ok().filter(|n| (*n as usize) < NAMES.len())?),
                     _ => return None,
                 })
             }
@@ -784,9 +791,9 @@ impl ToGuest {
                 let name = r.u8().filter(|n| (*n as usize) < NAMES.len())?;
                 let thanks = r.flag()?;
                 // Goods have names, states of a circuit do not.
-                let mut goods = || Some((r.u8().filter(|&id| block::is_collectible(id))?, r.u16()?));
+                let mut goods = || Some((r.id().filter(|&id| block::is_collectible(id))?, r.u16()?));
                 let favour = Favour { want: goods()?, give: goods()? };
-                let (trade, friend, sulks, good) = (Trade::from_u8(r.u8()?)?, r.u8()?, r.flag()?, r.u8()?);
+                let (trade, friend, sulks, good) = (Trade::from_u8(r.u8()?)?, r.u8()?, r.flag()?, r.id()?);
                 let [x, _, z] = r.cell()?;
                 let rumour = block::is_collectible(good).then_some((good, [x, z]));
                 Self::Speech(Speech { name, thanks, favour, trade, friend, sulks, rumour })

@@ -51,7 +51,7 @@ pub struct Speech {
     /// Does not deal after what was done to the houses.
     pub sulks: bool,
     /// Something another village lacks, and where that is.
-    pub rumour: Option<(u8, [i32; 2])>,
+    pub rumour: Option<(block::Id, [i32; 2])>,
 }
 
 /// What the villages know and remember.
@@ -69,7 +69,7 @@ pub struct Village {
     /// Houses whose people died, and since when.
     vacant: BTreeMap<Address, f32>,
     /// Cells to fill again, the next one last.
-    repairs: Vec<(Cell, u8)>,
+    repairs: Vec<(Cell, block::Id)>,
     mending: bool,
     tries: BTreeMap<Cell, u8>,
     /// Chunks as they were once, only where something has changed.
@@ -84,7 +84,7 @@ pub fn name(address: Address) -> u8 {
 
 impl Life {
     /// Somebody is spoken to. With `thanks` the goods change hands.
-    pub fn talk(&mut self, id: u32, person: u32, has: impl Fn(u8) -> u16) -> Option<Speech> {
+    pub fn talk(&mut self, id: u32, person: u32, has: impl Fn(block::Id) -> u16) -> Option<Speech> {
         let c = self.creatures.iter_mut().find(|c| c.id == id)?;
         let address = c.mind.home?.address;
         // Stay a moment and listen.
@@ -171,7 +171,7 @@ impl Village {
     }
 
     /// What people have heard from the next villages, half of them each.
-    fn rumour(&self, at: Cell, house: u8) -> Option<(u8, [i32; 2])> {
+    fn rumour(&self, at: Cell, house: u8) -> Option<(block::Id, [i32; 2])> {
         let all = self.next.get(&at).filter(|n| !n.is_empty())?;
         let there = all[house as usize % all.len()];
         self.markets.gap(at, there).map(|g| (g.0, [there[0], there[2]]))
@@ -212,7 +212,7 @@ impl Village {
     }
 
     /// The next cell somebody at `from` can fill.
-    fn repair(&self, world: &World, from: V3) -> Option<(Cell, u8)> {
+    fn repair(&self, world: &World, from: V3) -> Option<(Cell, block::Id)> {
         let lowest = self.repairs.last()?.0[1];
         self.repairs
             .iter()
@@ -297,7 +297,7 @@ pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn mend(c: &mut Creature, world: &World, people: &[Person], others: Others, village: &mut Village, at: Cell, id: u8, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+fn mend(c: &mut Creature, world: &World, people: &[Person], others: Others, village: &mut Village, at: Cell, id: block::Id, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
     let middle = crate::physics::centre(at);
     let to = sub(middle, c.pos);
     if length(to) > 6.5 {

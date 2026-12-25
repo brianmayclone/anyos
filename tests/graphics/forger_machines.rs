@@ -75,7 +75,7 @@ fn run(s: &mut Sim, seconds: f32, people: &[life::Person]) {
     });
 }
 
-fn faces(way: u8) -> u8 {
+fn faces(way: u8) -> block::Id {
     set_cell(Set { item: BELT, direction: way, second: false, open: false })
 }
 
@@ -285,7 +285,7 @@ fn a_lift_takes_things_along() {
 
 #[test]
 fn every_state_of_a_machine_has_its_material() {
-    for id in 0..=255u8 {
+    for id in 0..=u16::MAX {
         if is_machine(id) {
             assert!(known(id) && is_breakable(id) && !name(id).is_empty() && is_electric(id));
             assert!(is_collectible(item(id)) && (item(id) as usize) < KINDS);
@@ -293,4 +293,35 @@ fn every_state_of_a_machine_has_its_material() {
     }
     assert!((0..4).all(|d| set(faces(d)).is_some_and(|s| s.direction == d && s.item == BELT)));
     assert_eq!(belt::SPEED, 1.8);
+}
+
+#[test]
+fn a_belt_loads_a_goods_wagon() {
+    let mut w = World::new(164);
+    w.ensure_chunks_around(0, 0, 2);
+    for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
+        w.set_block(x, 150, z, BEDROCK);
+        (151..158).for_each(|y| w.set_block(x, y, z, AIR));
+    }
+    for z in (-6..=6).rev() {
+        crate::physics::rail::put(&mut w, [0, 151, z], [0.0, 0.0, -1.0], &|_| false);
+    }
+    // A belt one block above the track that ends beside it.
+    (1..=4).for_each(|x| w.set_block(x, 152, 0, faces(3)));
+    w.set_block(4, 152, 1, BATTERY);
+    let mut s = Sim::new(w);
+    s.rails.place(&s.world, 1, HOPPER, [0, 151, 0], [0.0, 0.0, -1.0]).unwrap();
+    run(&mut s, 1.0, &[]);
+    let wagon = s.rails.seen[0].pos;
+    assert!(wagon[2].abs() < 1.5, "{wagon:?}");
+    for _ in 0..5 {
+        s.bodies.drop_item(COAL_ORE, [4.5, 153.3, 0.5]);
+        run(&mut s, 0.8, &[]);
+    }
+    run(&mut s, 6.0, &[]);
+    assert_eq!(s.rails.seen[0].load, (COAL_ORE, 5), "{:?}", s.bodies.cubes.iter().map(|c| c.pos).collect::<Vec<_>>());
+    // Another material does not mix with it.
+    s.bodies.drop_item(STONE, [4.5, 153.3, 0.5]);
+    run(&mut s, 6.0, &[]);
+    assert_eq!(s.rails.seen[0].load, (COAL_ORE, 5));
 }

@@ -11,7 +11,7 @@ pub const FULL: u16 = 8;
 const FADES: f32 = 0.94;
 
 /// Things that lie around in nature.
-pub fn is_raw(id: u8) -> bool {
+pub fn is_raw(id: block::Id) -> bool {
     matches!(
         id,
         block::WOOD_LOG | block::STONE | block::DIRT | block::GRASS | block::SAND | block::GRAVEL | block::CLAY | block::SNOW | block::SANDSTONE | block::CACTUS | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE
@@ -20,11 +20,11 @@ pub fn is_raw(id: u8) -> bool {
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Taste {
-    pub list: Vec<(u8, f32)>,
+    pub list: Vec<(block::Id, f32)>,
 }
 
 impl Taste {
-    pub fn saw(&mut self, id: u8) {
+    pub fn saw(&mut self, id: block::Id) {
         if !is_raw(id) {
             return;
         }
@@ -37,7 +37,7 @@ impl Taste {
     }
 
     /// How much something is wanted, up to one. Wood is always useful.
-    pub fn of(&self, id: u8) -> f32 {
+    pub fn of(&self, id: block::Id) -> f32 {
         let most = self.list.iter().fold(0.0f32, |m, t| m.max(t.1));
         if most < 2.5 {
             return (id == block::WOOD_LOG) as u8 as f32;

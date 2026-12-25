@@ -50,7 +50,7 @@ impl Stuff {
     }
 
     /// What a material is in the flask.
-    pub fn of(id: u8) -> Option<Stuff> {
+    pub fn of(id: block::Id) -> Option<Stuff> {
         Some(match id {
             block::IRON_ORE => Ore,
             block::STONE | block::COBBLESTONE => Stone,
@@ -64,7 +64,7 @@ impl Stuff {
     }
 
     /// What comes back out of it. Water and fat only go down the drain.
-    pub fn item(self) -> Option<u8> {
+    pub fn item(self) -> Option<block::Id> {
         Some(match self {
             Water | Fat => return None,
             Ore => block::IRON_ORE,
@@ -172,7 +172,7 @@ pub enum Deed {
     Burner(u8),
     Water,
     /// A material from the supplies.
-    Add(u8),
+    Add(block::Id),
     /// Everything that is good for something goes into the supplies.
     Take,
     Pour,
@@ -229,7 +229,7 @@ impl Vessel {
     }
 
     /// What the flask holds that can be carried away, whole units only.
-    pub fn take(&mut self) -> Vec<(u8, u16)> {
+    pub fn take(&mut self) -> Vec<(block::Id, u16)> {
         let mut out = Vec::new();
         for s in Stuff::ALL {
             let whole = (self.amount(s) + 0.06) as u16;
@@ -308,7 +308,7 @@ pub struct Labs {
 
 impl Labs {
     /// Whether it did something, and what comes into the supplies.
-    pub fn work(&mut self, world: &World, at: Cell, deed: Deed) -> Option<Vec<(u8, u16)>> {
+    pub fn work(&mut self, world: &World, at: Cell, deed: Deed) -> Option<Vec<(block::Id, u16)>> {
         let [x, y, z] = at;
         if world.get_block(x, y, z) != block::LAB {
             return None;

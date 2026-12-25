@@ -27,7 +27,7 @@ pub struct Job {
     low: Cell,
     high: Cell,
     /// Materials the master did not have.
-    pub(super) lacks: Vec<u8>,
+    pub(super) lacks: Vec<block::Id>,
     asked: f32,
     told: f32,
     walks: f32,

@@ -295,7 +295,7 @@ fn hollow(seed: u32, x: i32, y: i32, z: i32) -> bool {
 }
 
 /// Stone or what is in it, in small veins.
-fn ore(seed: u32, x: i32, y: i32, z: i32) -> u8 {
+fn ore(seed: u32, x: i32, y: i32, z: i32) -> block::Id {
     let vein = dice(seed ^ (y >> 1) as u32, x >> 1, z >> 1, 2) % 2000;
     let id = match vein {
         0..=4 if y < 18 => block::DIAMOND_ORE,
@@ -419,7 +419,7 @@ impl Map {
 }
 
 /// Set a block of a plant if it is in the chunk and the place is free.
-fn grow(chunk: &mut Chunk, [x, y, z]: [i32; 3], id: u8) {
+fn grow(chunk: &mut Chunk, [x, y, z]: [i32; 3], id: block::Id) {
     if (0..16).contains(&x) && (0..16).contains(&z) && (1..250).contains(&y) {
         let old = chunk.get(x as usize, y as usize, z as usize);
         if old == block::AIR || id == block::WOOD_LOG && block::is_leaves(old) {

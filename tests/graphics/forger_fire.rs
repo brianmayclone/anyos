@@ -32,7 +32,7 @@ use world::World;
 const DT: f32 = 1.0 / 60.0;
 const CALM: Air = Air { wind: [0.0, 0.0], wet: 0.0, fall: 0.0 };
 
-fn field(ground: u8) -> World {
+fn field(ground: block::Id) -> World {
     let mut w = World::new(164);
     w.ensure_chunks_around(0, 0, 3);
     for (x, z) in (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z))) {
@@ -46,7 +46,7 @@ fn field(ground: u8) -> World {
     w
 }
 
-fn fill(w: &mut World, from: Cell, to: Cell, id: u8) {
+fn fill(w: &mut World, from: Cell, to: Cell, id: block::Id) {
     for x in from[0]..=to[0] {
         for y in from[1]..=to[1] {
             for z in from[2]..=to[2] {
@@ -230,7 +230,7 @@ fn a_campfire_eats_wood_and_grills() {
 
 #[test]
 fn numbers_of_new_things_are_apart() {
-    for id in 0..=255u8 {
+    for id in 0..=u16::MAX {
         assert!(!known(id) || !is_carried(id), "{}", id);
         if is_collectible(id) {
             assert!(!name(id).is_empty() && (id as usize) < KINDS, "{}", id);

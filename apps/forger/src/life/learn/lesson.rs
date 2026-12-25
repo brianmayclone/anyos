@@ -16,7 +16,7 @@ const APART: i32 = 5;
 pub struct Part {
     pub at: Cell,
     /// The material, and the side it was put down towards.
-    pub id: u8,
+    pub id: crate::block::Id,
     pub side: u8,
 }
 

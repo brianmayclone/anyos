@@ -48,17 +48,17 @@ impl<'a> Piece<'a> {
         [self.cell[0] as f32 + 0.5 + x, self.cell[1] as f32 + y, self.cell[2] as f32 + 0.5 + z]
     }
 
-    pub(super) fn part(&mut self, low: V3, high: V3, tile: u8) {
+    pub(super) fn part(&mut self, low: V3, high: V3, tile: block::Id) {
         self.shape(low, high, tile, if matches!(tile, textures::METAL | textures::COPPER_LIVE) { -0.6 } else { 0.0 }, 0.95);
     }
 
     /// A box. Its material goes on from box to box, like boards of one tree.
-    fn shape(&mut self, low: V3, high: V3, tile: u8, polish: f32, light: f32) {
+    fn shape(&mut self, low: V3, high: V3, tile: block::Id, polish: f32, light: f32) {
         self.sides(0..3, low, high, tile, polish, light);
     }
 
     /// Only the sides that look along some of the axes.
-    fn sides(&mut self, axes: core::ops::Range<usize>, low: V3, high: V3, tile: u8, polish: f32, light: f32) {
+    fn sides(&mut self, axes: core::ops::Range<usize>, low: V3, high: V3, tile: block::Id, polish: f32, light: f32) {
         let (u0, v0, u1, v1) = textures::block_uv(tile);
         for k in axes {
             // The axes of the picture: along the ground, and up if there is one.
@@ -90,7 +90,7 @@ impl<'a> Piece<'a> {
     }
 }
 
-pub(super) fn piece(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8) {
+pub(super) fn piece(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id) {
     // The movers draw a door while it swings.
     if world.swinging.iter().any(|s| s.0 == cell && s.2 < World::SWING) {
         return;
@@ -100,14 +100,14 @@ pub(super) fn piece(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8) {
 }
 
 /// A door on its way. `part` goes from 0 to 1.
-pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, part: f32) {
+pub fn swinging(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, part: f32) {
     let t = part.clamp(0.0, 1.0);
     let smooth = t * t * (3.0 - 2.0 * t);
     let opens = block::set(id).is_some_and(|s| s.open);
     draw(out, world, cell, id, if opens { smooth } else { 1.0 - smooth });
 }
 
-fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: u8, open: f32) {
+fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32) {
     let set = block::set(id);
     let turn = set.map_or(0, |s| s.direction);
     let mut p = Piece { out, cell, turn, open, hinge: if block::item(id) == PADDOCK { 0.5 } else { 0.86 }, lid: 0.0 };
@@ -154,7 +154,7 @@ const LID: [f32; 2] = [0.46, 0.18];
 
 /// Old boards held by iron, with a round lid.
 fn chest(p: &mut Piece, open: f32) {
-    const WOOD: u8 = WOOD_LOG;
+    const WOOD: block::Id = WOOD_LOG;
     let (low, high) = ([0.08, 0.05, 0.18], [0.92, LID[0], 0.82]);
     p.part(low, [high[0], 0.12, high[2]], WOOD);
     p.part([low[0], 0.12, low[2]], [high[0], high[1], low[2] + 0.06], WOOD);
@@ -203,7 +203,7 @@ fn ladder(p: &mut Piece) {
 }
 
 fn door(p: &mut Piece, upper: bool) {
-    let mut leaf = |x: (f32, f32), y: (f32, f32), depth: (f32, f32), tile: u8| {
+    let mut leaf = |x: (f32, f32), y: (f32, f32), depth: (f32, f32), tile: block::Id| {
         p.part([x.0, y.0, 1.0 - depth.1], [x.1, y.1, 1.0 - depth.0], tile);
     };
     let (thin, thick) = ((0.045, 0.095), (0.02, 0.12));
@@ -371,7 +371,7 @@ fn shelf(p: &mut Piece) {
         p.part([0.06, y, 0.04], [0.94, y + 0.06, DEEP], WOOD_PLANKS);
     }
     // Books of different size, and a gap with a jar.
-    const COVERS: [u8; 6] = [textures::RED, textures::SHIRT, textures::TROUSERS, textures::SHIRT + 2, textures::HAIR, textures::SHIRT + 3];
+    const COVERS: [block::Id; 6] = [textures::RED, textures::SHIRT, textures::TROUSERS, textures::SHIRT + 2, textures::HAIR, textures::SHIRT + 3];
     let mut seed = (p.cell[0] * 7 + p.cell[1] * 13 + p.cell[2] * 5).unsigned_abs() as usize;
     for y in [0.06, 0.53] {
         let mut x = 0.08;
@@ -499,7 +499,7 @@ fn diving_gear(out: &mut Vec<f32>) {
 }
 
 /// Bottles, bars and little heaps of what a laboratory makes.
-fn ware(out: &mut Vec<f32>, id: u8) {
+fn ware(out: &mut Vec<f32>, id: block::Id) {
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     match id {
         ACID | LYE => {
@@ -574,7 +574,7 @@ pub fn charring(out: &mut Vec<f32>, cell: Cell, part: f32, far: f32) {
 }
 
 /// Food on a spit: it turns around the bar and gets brown.
-pub fn roasting(out: &mut Vec<f32>, cell: Cell, id: u8, turn: f32) {
+pub fn roasting(out: &mut Vec<f32>, cell: Cell, id: block::Id, turn: f32) {
     let (s, c) = sin_cos(turn);
     let around = |y: f32, z: f32| (y * c - z * s, y * s + z * c);
     for v in shown(id).chunks_exact(super::FLOATS_PER_VERTEX) {
@@ -635,7 +635,7 @@ fn holders(world: &World, head: Cell) -> [V3; 2] {
     [-0.62, 0.62].map(|k| add(middle, scale(way, k)))
 }
 
-fn mast(p: &mut Piece, world: &World, id: u8) {
+fn mast(p: &mut Piece, world: &World, id: block::Id) {
     let head = block::is_pole(id);
     let (a, b) = (0.4, 0.6);
     p.part([a, 0.0, a], [b, if head { 0.98 } else { 1.0 }, b], WOOD_LOG);
@@ -675,14 +675,14 @@ fn mast(p: &mut Piece, world: &World, id: u8) {
 }
 
 /// One cell of a thing that is on its way through the air.
-pub fn single(id: u8) -> Vec<f32> {
+pub fn single(id: block::Id) -> Vec<f32> {
     let mut out = Vec::new();
     piece(&mut out, &World::new(0), [0, 0, 0], id);
     out
 }
 
 /// Goods of a farm that are only carried, and a ball of wool.
-fn goods(out: &mut Vec<f32>, id: u8) {
+fn goods(out: &mut Vec<f32>, id: block::Id) {
     if id == ROPE {
         // Three turns and a loose end.
         const TURN: [(f32, f32); 9] = [(1.0, 0.0), (0.7, 0.7), (0.0, 1.0), (-0.7, 0.7), (-1.0, 0.0), (-0.7, -0.7), (0.0, -1.0), (0.7, -0.7), (1.0, 0.0)];
@@ -696,7 +696,7 @@ fn goods(out: &mut Vec<f32>, id: u8) {
         return;
     }
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
-    let mut layers = |list: &[(f32, f32, f32, u8)]| {
+    let mut layers = |list: &[(f32, f32, f32, block::Id)]| {
         for &(half, low, high, tile) in list {
             // Two boxes across each other look round.
             let thin = half * 0.7;
@@ -713,7 +713,7 @@ fn goods(out: &mut Vec<f32>, id: u8) {
 }
 
 /// A fish from the side, in slices that follow its outline.
-fn fish(out: &mut Vec<f32>, id: u8) {
+fn fish(out: &mut Vec<f32>, id: block::Id) {
     let (back, side) = if id == FISH { (textures::DARK, textures::METAL) } else { (textures::DARK, textures::HAIR) };
     let mut p = Piece { out, cell: [0, 0, 0], turn: 0, open: 0.0, hinge: 0.5, lid: 0.0 };
     const HALF: [f32; 14] = [0.05, 0.09, 0.125, 0.15, 0.165, 0.17, 0.168, 0.16, 0.145, 0.125, 0.1, 0.075, 0.055, 0.045];
@@ -731,7 +731,7 @@ fn fish(out: &mut Vec<f32>, id: u8) {
 }
 
 /// Triangles of a thing as it is shown in the supplies.
-pub fn shown(id: u8) -> Vec<f32> {
+pub fn shown(id: block::Id) -> Vec<f32> {
     let world = World::new(0);
     let mut out = Vec::new();
     let half = |second| block::set_cell(Set { item: id, direction: 0, second, open: false });

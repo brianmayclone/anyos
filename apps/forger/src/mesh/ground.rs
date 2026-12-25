@@ -11,7 +11,7 @@ const MARK: f32 = 0.01;
 const TILE: f32 = 0.0007;
 
 /// What the shader reads: share of the tile that begins beside this one.
-fn mark(tile: u8, share: f32) -> f32 {
+fn mark(tile: block::Id, share: f32) -> f32 {
     MARK + (textures::slot(tile) as f32 + share * 0.9) * TILE
 }
 /// Columns of a chunk with a margin of one on every side.
@@ -25,14 +25,14 @@ pub(super) struct Ground {
     /// Slopes, and level columns where one material runs into another.
     slopes: Vec<Option<Slope>>,
     /// Tiles of the columns from above, zero if somebody changed them.
-    tiles: Vec<u8>,
+    tiles: Vec<block::Id>,
 }
 
 /// The other material that a column of the chunk touches most.
-fn beside(tiles: &[u8], x: usize, z: usize) -> Option<u8> {
+fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     let own = tiles[(z + 1) * WIDE + x + 1];
     let around = [0, 1, 2, WIDE, WIDE + 2, 2 * WIDE, 2 * WIDE + 1, 2 * WIDE + 2].map(|k| tiles[z * WIDE + x + k]);
-    let times = |t: u8| around.iter().filter(|&&other| other == t).count();
+    let times = |t: block::Id| around.iter().filter(|&&other| other == t).count();
     around.into_iter().filter(|&t| own != 0 && t != 0 && t != own).max_by_key(|&t| (times(t), t))
 }
 
@@ -53,7 +53,7 @@ impl Ground {
                 (height, normal)
             })
             .collect();
-        let tiles: Vec<u8> = (0..WIDE * WIDE)
+        let tiles: Vec<block::Id> = (0..WIDE * WIDE)
             .map(|i| {
                 let (x, z) = (from[0] + (i % WIDE) as i32 - 1, from[1] + (i / WIDE) as i32 - 1);
                 columns[i].cell().map_or(0, |y| textures::face_block_id(world.get_block(x, y, z), textures::Face::Top))

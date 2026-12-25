@@ -58,9 +58,9 @@ pub struct Sim {
 #[derive(Clone, Copy, Debug)]
 pub enum Effect {
     Strike { person: u32, damage: f32, from: V3 },
-    Give { person: u32, id: u8, count: u16 },
+    Give { person: u32, id: block::Id, count: u16 },
     /// A helper wants something from the supplies, see `Life::supply`.
-    Ask { helper: u32, person: u32, id: u8, count: u16 },
+    Ask { helper: u32, person: u32, id: block::Id, count: u16 },
     Word { person: u32, word: Word },
     Impact(Impact),
     /// Something went off here.
@@ -75,7 +75,7 @@ pub fn middle([x, y, z]: Cell) -> V3 {
 }
 
 /// The block a material becomes in a cell, seen from `by`.
-fn placed(id: u8, at: Cell, by: V3) -> u8 {
+fn placed(id: block::Id, at: Cell, by: V3) -> block::Id {
     let set = |direction| block::set_cell(block::Set { item: id, direction, second: false, open: false });
     if !(block::GATE_AND..=block::GATE_NOT).contains(&id) && set(1) == set(0) {
         return id;
@@ -87,7 +87,7 @@ fn placed(id: u8, at: Cell, by: V3) -> u8 {
 
 /// The cells something fills when it is put down. `None` if it cannot stand
 /// there.
-pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>> {
+pub fn pieces(world: &World, id: block::Id, at: Cell, by: V3) -> Option<Vec<(Cell, block::Id)>> {
     let mut one = placed(id, at, by);
     let floor = |[x, y, z]: Cell| world.is_solid(x, y - 1, z);
     let mut out = Vec::new();
@@ -128,7 +128,7 @@ pub fn pieces(world: &World, id: u8, at: Cell, by: V3) -> Option<Vec<(Cell, u8)>
 const MAST: i32 = 4;
 
 /// A ladder in this cell, on the wall that is most ahead or below another.
-fn wall(world: &World, at: Cell, ahead: u8) -> Option<u8> {
+fn wall(world: &World, at: Cell, ahead: u8) -> Option<block::Id> {
     let cell = |direction| block::set_cell(block::Set { item: block::LADDER, direction, second: false, open: false });
     let holds = |d: &u8| {
         let [x, y, z] = step(at, AHEAD[*d as usize & 3]);
@@ -305,9 +305,9 @@ impl Sim {
     }
 
     /// Seeds and ears besides what a block is made of.
-    fn harvest(&mut self, at: Cell, id: u8) {
+    fn harvest(&mut self, at: Cell, id: block::Id) {
         let luck = self.life.random.unit();
-        let more: &[(u8, u16)] = match id {
+        let more: &[(block::Id, u16)] = match id {
             block::LEAVES if luck < 0.14 => &[(block::SAPLING, 1)],
             block::NEEDLES if luck < 0.14 => &[(block::PINE_SAPLING, 1)],
             block::GRASS if luck < 0.2 => &[(block::WHEAT, 1)],
@@ -319,7 +319,7 @@ impl Sim {
         }
     }
 
-    pub fn put(&mut self, at: Cell, id: u8, by: V3) -> bool {
+    pub fn put(&mut self, at: Cell, id: block::Id, by: V3) -> bool {
         let [x, y, z] = at;
         if block::is_vehicle(id) {
             let number = self.bodies.number();
@@ -352,7 +352,7 @@ impl Sim {
     }
 
     /// The village whose house a block belongs to.
-    fn house_of(&self, at: Cell, id: u8) -> Option<Cell> {
+    fn house_of(&self, at: Cell, id: block::Id) -> Option<Cell> {
         let [x, y, z] = at;
         let wall = matches!(id, block::WOOD_PLANKS | block::BRICK | block::GLASS | block::CLAY | block::COBBLESTONE | block::TORCH);
         if !wall || self.world.modifications.contains_key(&(x, y, z)) {
@@ -363,7 +363,7 @@ impl Sim {
     }
 
     /// A player who looks towards `ahead` puts something down.
-    pub fn put_as(&mut self, person: u32, at: Cell, id: u8, by: V3, ahead: V3) -> bool {
+    pub fn put_as(&mut self, person: u32, at: Cell, id: block::Id, by: V3, ahead: V3) -> bool {
         let done = self.put(at, id, by);
         if done {
             let act = Act::Put { id, side: aim(sub(middle(at), by)), faces: aim(ahead) };
@@ -517,7 +517,7 @@ impl Sim {
 
     /// Use what is in a hand on a cell: light it, or look after a campfire.
     /// `None` if that does nothing, else whether it is used up.
-    pub fn tend(&mut self, at: Cell, hand: u8) -> Option<bool> {
+    pub fn tend(&mut self, at: Cell, hand: block::Id) -> Option<bool> {
         let [x, y, z] = at;
         if let Some(used) = self.hearths.tend(&mut self.world, at, hand) {
             return Some(used);
@@ -544,7 +544,7 @@ impl Sim {
     }
 
     /// All changes of the world, with every craft put down where it is.
-    pub fn moored(&self) -> alloc::collections::BTreeMap<(i32, i32, i32), u8> {
+    pub fn moored(&self) -> alloc::collections::BTreeMap<(i32, i32, i32), block::Id> {
         let mut all = self.world.modifications.clone();
         for body in self.bodies.bodies.iter().filter(|b| b.craft.is_some()) {
             all.extend(body.parked(&self.world).into_iter().flatten().map(|([x, y, z], id)| ((x, y, z), id)));

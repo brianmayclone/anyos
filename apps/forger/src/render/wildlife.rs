@@ -149,7 +149,7 @@ struct Print {
     at: V3,
     turn: Turn,
     size: f32,
-    id: u8,
+    id: block::Id,
     age: f32,
 }
 
@@ -198,7 +198,7 @@ impl Tracks {
 }
 
 /// Ground that keeps a print, and what is seen in it.
-fn soft(world: &World, at: V3) -> Option<u8> {
+fn soft(world: &World, at: V3) -> Option<block::Id> {
     let [x, y, z] = cell(add(at, [0.0, -0.1, 0.0]));
     if world.is_solid(x, y + 1, z) {
         return None;

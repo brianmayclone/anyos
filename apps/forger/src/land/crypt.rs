@@ -89,6 +89,6 @@ fn stairs(p: &mut Plot, site: &Site) {
 }
 
 /// A closed chest. Its front looks south with 0, and on to the west.
-pub(super) fn chest(direction: u8) -> u8 {
+pub(super) fn chest(direction: u8) -> block::Id {
     block::set_cell(block::Set { item: block::CHEST, direction, second: false, open: false })
 }

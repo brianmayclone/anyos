@@ -18,7 +18,7 @@ pub struct Chart {
 /// What comes out of a chest.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Found {
-    pub goods: Vec<(u8, u16)>,
+    pub goods: Vec<(block::Id, u16)>,
     pub chart: Option<Chart>,
 }
 
@@ -29,9 +29,9 @@ const SQUARE: i32 = super::places::SQUARE;
 const REACH: i32 = 12;
 
 /// Always the same for a chest.
-pub fn goods(seed: u32, at: Cell, kind: Kind) -> Vec<(u8, u16)> {
+pub fn goods(seed: u32, at: Cell, kind: Kind) -> Vec<(block::Id, u16)> {
     // Material, most of it, and how often in a hundred.
-    let lists: &[(u8, u16, u32)] = match kind {
+    let lists: &[(block::Id, u16, u32)] = match kind {
         Kind::Temple => &[
             (block::GOLD_ORE, 5, 100),
             (block::DIAMOND_ORE, 2, 45),

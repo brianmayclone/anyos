@@ -31,12 +31,12 @@ pub enum Sign {
     Falls(Vec<Cell>),
 }
 
-fn at(world: &World, [x, y, z]: Cell) -> u8 {
+fn at(world: &World, [x, y, z]: Cell) -> block::Id {
     world.get_block(x, y, z)
 }
 
 /// Blocks a roof of this material reaches from its hold.
-fn span(id: u8) -> Option<i32> {
+fn span(id: block::Id) -> Option<i32> {
     match id {
         block::GRASS | block::DIRT | block::CLAY | block::SNOW => Some(1),
         block::STONE | block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE | block::SANDSTONE => Some(2),

@@ -10,7 +10,7 @@ use crate::net::server::HOST;
 use crate::state::GameState;
 
 /// The tower in the order it is built, seen from its door.
-fn tower() -> Vec<([i32; 3], u8)> {
+fn tower() -> Vec<([i32; 3], crate::block::Id)> {
     let ring = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z))).filter(move |(x, z)| x.abs().max(z.abs()) == r);
     let mut out = Vec::new();
     for y in 0..5 {

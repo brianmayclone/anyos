@@ -14,7 +14,7 @@ pub const BURNER: V3 = [0.4, 1.0, 0.5];
 const RADIUS: f32 = 0.13;
 
 /// Material that has the colour of the liquid.
-fn juice(v: &Vessel) -> u8 {
+fn juice(v: &Vessel) -> block::Id {
     match v.ph() {
         None if v.heat > 500.0 => FLAME,
         None => DARK,

@@ -171,7 +171,7 @@ fn gravel(u: f32, v: f32) -> Point {
     (blend([70.0, 63.0, 60.0], stone, body), smooth(0.03, 0.55, gap) * 7.0)
 }
 
-fn ore(id: u8, u: f32, v: f32) -> Point {
+fn ore(id: block::Id, u: f32, v: f32) -> Point {
     let (ground, height) = rock(u, v);
     let base = match id {
         block::COAL_ORE => [36.0, 40.0, 50.0],
@@ -223,7 +223,7 @@ fn end_grain(u: f32, v: f32) -> Point {
 }
 
 /// Materials with a painting of their own, `None` for all others.
-fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
+fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
     Some(match id {
         block::STONE => rock(u, v),
         block::DIRT => soil(u, v),
@@ -282,7 +282,7 @@ fn painted(id: u8, u: f32, v: f32) -> Option<Point> {
 }
 
 /// The small picture in a larger size, with the fine structure of the stuff.
-fn enlarged(id: u8, size: usize) -> Vec<Point> {
+fn enlarged(id: block::Id, size: usize) -> Vec<Point> {
     let small: Vec<Point> = (0..TEX_SIZE * TEX_SIZE)
         .map(|i| {
             let ((r, g, b, _), height) = material(id, i % TEX_SIZE, i / TEX_SIZE);
@@ -315,7 +315,7 @@ fn enlarged(id: u8, size: usize) -> Vec<Point> {
         .collect()
 }
 
-fn structure(id: u8, u: f32, v: f32) -> (f32, f32) {
+fn structure(id: block::Id, u: f32, v: f32) -> (f32, f32) {
     let grain = noise(u, v, 100, 100, 400 + id as u32);
     match id {
         block::HELM | block::WHEEL | BENCH_TOP | block::CHARGE => {
@@ -390,7 +390,7 @@ fn stamp(tile: &mut [Point], size: usize, leaf: &Leaf) {
 }
 
 /// Leaves, needles and blades of grass, one over the other.
-fn plants(id: u8, size: usize) -> Vec<Point> {
+fn plants(id: block::Id, size: usize) -> Vec<Point> {
     let grass = matches!(id, block::GRASS | GRASS_BANK);
     let ground = match id {
         CANOPY => [66.0, 112.0, 44.0],
@@ -449,7 +449,7 @@ fn plants(id: u8, size: usize) -> Vec<Point> {
 }
 
 /// A whole tile of any size.
-fn tile(id: u8, size: usize) -> Vec<Point> {
+fn tile(id: block::Id, size: usize) -> Vec<Point> {
     if matches!(id, block::GRASS | GRASS_BANK | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
         return plants(id, size);
     }
@@ -461,7 +461,7 @@ fn tile(id: u8, size: usize) -> Vec<Point> {
 }
 
 /// The same picture for the small atlas, `None` if that has its own.
-pub fn reduced(id: u8) -> Option<Vec<(Color, i16)>> {
+pub fn reduced(id: block::Id) -> Option<Vec<(Color, i16)>> {
     painted(id, 0.5, 0.5)?;
     let large = tile(id, TEX_SIZE * 2);
     let quarter = |x: usize, y: usize| [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(a, b)| large[(y * 2 + b) * TEX_SIZE * 2 + x * 2 + a]);
@@ -477,7 +477,7 @@ pub fn reduced(id: u8) -> Option<Vec<(Color, i16)>> {
 }
 
 /// Fine grain that only shows at arm's length: strength in light and height.
-fn close(id: u8) -> [f32; 2] {
+fn close(id: block::Id) -> [f32; 2] {
     match id {
         block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
@@ -490,7 +490,7 @@ fn close(id: u8) -> [f32; 2] {
 
 /// Colours and slopes of one tile, with the share of its broad patches in the
 /// last channel of the colours.
-pub fn layer(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {
+pub fn layer(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
     let mut tile = tile(id, size);
     let [light, high] = close(id);
     if light > 0.0 && size > 256 {
@@ -519,7 +519,7 @@ pub fn layer(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {
 
 /// Colours and slopes of one tile with a border of an eighth around it, in
 /// which it goes on from the other side.
-pub fn framed(id: u8, size: usize, soft: u8) -> [Vec<u8>; 2] {
+pub fn framed(id: block::Id, size: usize, soft: u8) -> [Vec<u8>; 2] {
     let tile = tile(id, size);
     let border = size / 8;
     let wide = size + 2 * border;

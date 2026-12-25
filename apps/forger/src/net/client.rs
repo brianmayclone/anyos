@@ -68,7 +68,7 @@ pub struct Client {
     /// Body and seat of the craft this player is on.
     pub ride: Option<(u32, V3)>,
     wish: [i8; 2],
-    hand: u8,
+    hand: block::Id,
     /// Bodies announced but not yet moved by a pose.
     pub begun: bool,
     /// Whether the weather of the server is known.
@@ -283,7 +283,7 @@ impl Client {
 
     /// Let everything glide towards its last known place and report the own.
     /// Tell the server what is in the hand now.
-    pub fn hold(&mut self, id: u8) {
+    pub fn hold(&mut self, id: block::Id) {
         if id != self.hand {
             self.hand = id;
             self.send(ToServer::Hand(id));

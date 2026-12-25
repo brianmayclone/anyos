@@ -84,7 +84,7 @@ impl Vitals {
 }
 
 /// Health a meal gives back.
-pub fn food(id: u8) -> Option<f32> {
+pub fn food(id: crate::block::Id) -> Option<f32> {
     match id {
         crate::block::EGG => Some(20.0),
         crate::block::MILK => Some(35.0),

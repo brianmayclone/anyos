@@ -53,7 +53,7 @@ impl View<'_> {
     }
 
     /// A large line with a block, for the start page and the pause.
-    pub fn entry(&mut self, x: i32, y: i32, w: i32, icon: u8, title: &str, note: &str) -> bool {
+    pub fn entry(&mut self, x: i32, y: i32, w: i32, icon: crate::block::Id, title: &str, note: &str) -> bool {
         const H: i32 = 54;
         let (chosen, pressed) = self.control(x, y, w, H);
         let shift = if chosen { 6 } else { 0 };
@@ -70,7 +70,7 @@ impl View<'_> {
         pressed
     }
 
-    pub fn icon(&self, x: i32, y: i32, id: u8, dim: bool) {
+    pub fn icon(&self, x: i32, y: i32, id: block::Id, dim: bool) {
         self.p.image(x, y, icons::SIZE, self.icons.get(block::item(id)), dim);
     }
 
@@ -191,7 +191,7 @@ impl View<'_> {
     }
 
     /// One line of a list, with a second smaller text.
-    pub fn item(&mut self, x: i32, y: i32, w: i32, icon: u8, title: &str, note: &str) -> bool {
+    pub fn item(&mut self, x: i32, y: i32, w: i32, icon: crate::block::Id, title: &str, note: &str) -> bool {
         let (chosen, pressed) = self.control(x, y, w, 44);
         self.p.fill(x, y, w, 44, 8, if chosen { 0x3CFFFFFF } else { 0x18FFFFFF });
         self.icon(x + 8, y + 4, icon, false);

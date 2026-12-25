@@ -36,7 +36,7 @@ impl Movers {
             Species::Husk => self.husk(c, now),
             Species::Villager => {
                 let n = c.master;
-                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as u8, Some(apron(n >> 8)), c.hurt < 0.25, Pose::Walks);
+                self.human(c.pos, c.ahead, c.stride, 0.0, SHIRT + ((n & 255) % 5) as block::Id, Some(apron(n >> 8)), c.hurt < 0.25, Pose::Walks);
             }
             _ => self.helper(c, now),
         }
@@ -44,7 +44,7 @@ impl Movers {
 
     pub fn person(&mut self, p: &Shown, pull: f32, swims: bool, now: u32) {
         // Everybody wears another shirt.
-        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear { DARK } else { SHIRT + (p.id % 5) as u8 }, None, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
+        self.human(p.pos, crate::net::server::turned(p.yaw), p.stride, -p.pitch * 0.7, if p.gear { DARK } else { SHIRT + (p.id % 5) as block::Id }, None, false, if swims { Pose::Swims((now % 1_000_000) as f32 * 0.0021 + p.id as f32, p.gear) } else if pull > 0.0 { Pose::Aims(-p.pitch, pull) } else { Pose::Walks });
         if p.gear {
             let (nod, sides) = (-p.pitch * 0.7, if length(sub(p.pos, self.eye)) < 14.0 { 14 } else { 7 });
             let on = Stand { pos: p.pos, turn: Turn::facing(crate::net::server::turned(p.yaw)), size: 1.0, hurt: false, sides };
@@ -55,7 +55,7 @@ impl Movers {
 
     /// With an apron of this material and a straw hat, somebody of a village.
     #[allow(clippy::too_many_arguments)]
-    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: u8, apron: Option<u8>, hurt: bool, pose: Pose) {
+    fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, hurt: bool, pose: Pose) {
         let far = length(sub(pos, self.eye));
         let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: if far < 14.0 { 12 } else if far < 30.0 { 8 } else { 6 } };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
@@ -140,7 +140,7 @@ impl Movers {
 }
 
 /// Trades are known by their aprons.
-fn apron(trade: u32) -> u8 {
+fn apron(trade: u32) -> block::Id {
     use crate::life::market::Trade::*;
     match crate::life::market::Trade::from_u8(trade as u8) {
         Some(Baker | Glazier) => WOOL,

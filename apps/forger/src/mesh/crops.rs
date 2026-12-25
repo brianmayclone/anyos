@@ -18,7 +18,7 @@ fn leaf(out: &mut Vec<f32>, points: &[(V3, [f32; 2], f32)], normal: V3) {
 }
 
 /// A strip that gets narrower from `a` to `b`.
-fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: u8) {
+fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32; 2], tile: block::Id) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let normal = normalize(add([0.0, 1.0, 0.0], scale(sub(b, a), 0.4)));
     let at = |p: V3, k: f32| add(p, scale(side, k));
@@ -30,7 +30,7 @@ fn blade(out: &mut Vec<f32>, a: V3, b: V3, side: V3, wide: [f32; 2], light: [f32
     ], normal);
 }
 
-pub fn plant(out: &mut Vec<f32>, cell: [i32; 3], id: u8) {
+pub fn plant(out: &mut Vec<f32>, cell: [i32; 3], id: block::Id) {
     if let Some(stage) = block::wheat(id) {
         return wheat(out, cell, stage);
     }
@@ -113,7 +113,7 @@ fn stalk(out: &mut Vec<f32>, root: V3, own: u32, part: f32, stage: u8) {
 }
 
 /// Grains in two rows with fine hairs. Ripe ones bow their heads.
-fn ear(out: &mut Vec<f32>, foot: V3, [dx, dz]: [f32; 2], size: f32, tile: u8, light: f32) {
+fn ear(out: &mut Vec<f32>, foot: V3, [dx, dz]: [f32; 2], size: f32, tile: block::Id, light: f32) {
     let bow = 0.075 * size * size;
     let at = |k: f32| add(foot, [dx * bow * k * k, 0.15 * size * k - bow * 0.5 * k * k, dz * bow * k * k]);
     for side in [[dz, 0.0, -dx], [dx, 0.0, dz]] {

@@ -35,7 +35,7 @@ fn field() -> World {
     w
 }
 
-fn person(x: f32, z: f32, hand: u8) -> Person {
+fn person(x: f32, z: f32, hand: block::Id) -> Person {
     Person { id: 1, pos: [x, 151.0, z], ahead: [0.0, 0.0, -1.0], hand, mortal: true }
 }
 

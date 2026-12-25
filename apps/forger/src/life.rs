@@ -149,7 +149,7 @@ pub struct Creature {
     pub master: u32,
     pub order: Order,
     /// Load of a helper: material and number.
-    pub load: Option<(u8, u16)>,
+    pub load: Option<(block::Id, u16)>,
     pub farm: farm::Farm,
     /// How far the head is down to the grass, and seconds without a step.
     pub nod: f32,
@@ -168,7 +168,7 @@ pub struct Person {
     pub pos: V3,
     pub ahead: V3,
     /// The material in the hand.
-    pub hand: u8,
+    pub hand: block::Id,
     /// Can be hunted.
     pub mortal: bool,
 }
@@ -178,17 +178,17 @@ pub struct Person {
 pub enum Deed {
     Strike { person: u32, damage: f32, from: V3 },
     Break(Cell),
-    Place(Cell, u8),
+    Place(Cell, block::Id),
     /// A part of something a player has shown.
     Copy(learn::lesson::Part),
     /// A helper asks for material, or tells its master something.
-    Ask { helper: u32, person: u32, id: u8, count: u16 },
+    Ask { helper: u32, person: u32, id: block::Id, count: u16 },
     Say(u32, learn::Word),
     /// An animal eats from a bale.
     Nibble(Cell),
     /// Something falls to the ground.
-    Drop(u8, V3),
-    Give { person: u32, id: u8, count: u16 },
+    Drop(block::Id, V3),
+    Give { person: u32, id: block::Id, count: u16 },
     Gone { species: Species, pos: V3 },
 }
 
@@ -198,7 +198,7 @@ pub struct Life {
     pub village: village::Village,
     pub lore: learn::Lore,
     /// Things that lie on the ground.
-    pub litter: Vec<(u8, V3)>,
+    pub litter: Vec<(block::Id, V3)>,
     pub air: wild::Air,
     /// The time when wild animals pair.
     pub spring: bool,

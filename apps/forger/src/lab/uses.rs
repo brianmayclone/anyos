@@ -13,7 +13,7 @@ pub const EATS: f32 = 3.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sign {
     /// Nothing is left, except what acid leaves alone.
-    Eaten(Cell, Option<u8>),
+    Eaten(Cell, Option<block::Id>),
 }
 
 #[derive(Default)]
@@ -23,7 +23,7 @@ pub struct Uses {
 }
 
 /// Glass, wood and earth hold acid.
-pub fn dissolves(id: u8) -> bool {
+pub fn dissolves(id: block::Id) -> bool {
     matches!(block::material_kind(id), MaterialKind::Stone | MaterialKind::Metal) && block::is_breakable(id) && !block::is_shaped(id) && !matches!(id, block::BATTERY | block::LAB)
 }
 

@@ -379,7 +379,7 @@ pub fn on_a_lift(s: &mut GameState) {
 }
 
 /// Why a machine stands still, or that it runs.
-fn inspect(s: &mut GameState, at: Cell, id: u8) -> bool {
+fn inspect(s: &mut GameState, at: Cell, id: block::Id) -> bool {
     use crate::machines::wheel::State;
     let text = match block::item(id) {
         block::WATER_WHEEL => match crate::machines::wheel::state(&s.sim.world, at) {
@@ -472,7 +472,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
 }
 
 /// Make fire, add wood or hang food over it. False if that does nothing.
-fn tend(s: &mut GameState, at: Cell, id: u8, hand: u8) -> bool {
+fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let camp = block::logs(id).is_some();
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);

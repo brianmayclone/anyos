@@ -50,7 +50,7 @@ impl Yard {
         Self { w, b: Bodies::new(1), f: Flow::default() }
     }
 
-    fn raft(&mut self, floor: u8) {
+    fn raft(&mut self, floor: block::Id) {
         for x in -1..=1 {
             for z in -2..=2 {
                 self.w.set_block(x, SEA_LEVEL, z, floor);
@@ -90,7 +90,7 @@ impl Yard {
         body.point(seat)
     }
 
-    fn count(&self, id: u8) -> usize {
+    fn count(&self, id: block::Id) -> usize {
         self.w.modifications.values().filter(|&&other| other == id).count()
     }
 }

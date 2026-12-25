@@ -8,12 +8,12 @@ use crate::machines::wheel::RADIUS;
 use crate::math::*;
 use crate::physics::Cell;
 
-const IRON: u8 = textures::METAL;
+const IRON: crate::block::Id = textures::METAL;
 /// Paddles of a wheel.
 const PADDLES: usize = 12;
 
 /// A box around the origin, moved out by `far` and turned around the axle.
-fn board(out: &mut Vec<f32>, size: V3, far: V3, angle: f32, tile: u8) {
+fn board(out: &mut Vec<f32>, size: V3, far: V3, angle: f32, tile: crate::block::Id) {
     let first = out.len();
     let half = size.map(|v| v * 0.5);
     Piece::new(out, [0, 0, 0], 0).part([0, 1, 2].map(|k| 0.5 - half[k]), [0, 1, 2].map(|k| 0.5 + half[k]), tile);

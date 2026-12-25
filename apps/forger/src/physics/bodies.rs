@@ -41,7 +41,7 @@ pub enum Kind {
 pub struct Cube {
     pub key: u32,
     pub kind: Kind,
-    pub id: u8,
+    pub id: block::Id,
     pub pos: V3,
     pub vel: V3,
     pub turn: Turn,
@@ -76,7 +76,7 @@ pub struct Body {
 pub struct Impact {
     pub pos: V3,
     pub speed: f32,
-    pub id: u8,
+    pub id: block::Id,
 }
 
 pub struct Bodies {
@@ -85,9 +85,9 @@ pub struct Bodies {
     pub impacts: Vec<Impact>,
     pub random: Random,
     /// Dust of this step for guests: material, place and amount.
-    pub bursts: Vec<(u8, V3, usize)>,
+    pub bursts: Vec<(block::Id, V3, usize)>,
     /// The same for the ears of the player.
-    pub heard: Vec<(u8, V3, usize)>,
+    pub heard: Vec<(block::Id, V3, usize)>,
     heaps: Heaps,
     next: u32,
 }
@@ -107,21 +107,21 @@ impl Bodies {
         self.cubes.iter().filter(|c| c.kind == kind).count()
     }
 
-    fn cube(&mut self, kind: Kind, id: u8, pos: V3, vel: V3, half: f32) {
+    fn cube(&mut self, kind: Kind, id: block::Id, pos: V3, vel: V3, half: f32) {
         let spin = self.random.vector(if kind == Kind::Loose { 4.0 } else { 7.0 });
         self.next += 1;
         self.cubes.push(Cube { key: self.next, kind, id, pos, vel, turn: Turn::NONE, spin, half, age: 0.0, resting: 0.0, slips: 0 });
     }
 
     /// Hurl a loose block away.
-    pub fn throw(&mut self, id: u8, pos: V3, vel: V3) {
+    pub fn throw(&mut self, id: block::Id, pos: V3, vel: V3) {
         if self.count(Kind::Loose) < LOOSE {
             self.cube(Kind::Loose, id, pos, vel, 0.48);
         }
     }
 
     /// Let a thing jump out of a broken block.
-    pub fn drop_item(&mut self, id: u8, pos: V3) {
+    pub fn drop_item(&mut self, id: block::Id, pos: V3) {
         let whole = block::yields(id);
         let id = block::item(id);
         if !whole || !block::is_collectible(id) {
@@ -136,7 +136,7 @@ impl Bodies {
         self.cube(Kind::Item, id, pos, vel, 0.14);
     }
 
-    pub fn chips(&mut self, id: u8, pos: V3, amount: usize, force: f32) {
+    pub fn chips(&mut self, id: block::Id, pos: V3, amount: usize, force: f32) {
         if self.heard.len() < 16 {
             self.heard.push((id, pos, amount));
         }
@@ -268,7 +268,7 @@ impl Bodies {
     }
 
     /// A block becomes part of the world again.
-    fn rest(&mut self, world: &mut World, flow: &mut Flow, at: Cell, id: u8, slide: bool) {
+    fn rest(&mut self, world: &mut World, flow: &mut Flow, at: Cell, id: block::Id, slide: bool) {
         if let Some(place) = settle(world, flow, at, id, slide) {
             if heap::slides(id) {
                 self.heaps.stir(place);
@@ -291,7 +291,7 @@ impl Bodies {
             }
         }
         let mut heavy = LOOSE.saturating_sub(self.count(Kind::Loose));
-        let mut parts: Vec<(V3, u8)> = body.parts.iter().map(|&(c, id)| (body.place(c), id)).collect();
+        let mut parts: Vec<(V3, block::Id)> = body.parts.iter().map(|&(c, id)| (body.place(c), id)).collect();
         parts.sort_by(|a, b| a.0[1].total_cmp(&b.0[1]));
         self.impacts.push(Impact { pos: add(body.pivot, body.moved), speed, id: parts[0].1 });
         for (n, (pos, id)) in parts.into_iter().enumerate() {
@@ -321,13 +321,13 @@ impl Bodies {
     }
 
     /// Things to pick up that have come to rest.
-    pub fn lying(&self) -> impl Iterator<Item = (u8, V3)> + '_ {
+    pub fn lying(&self) -> impl Iterator<Item = (block::Id, V3)> + '_ {
         self.cubes.iter().filter(|c| c.kind == Kind::Item && c.age > 0.5 && length(c.vel) < 1.5).map(|c| (c.id, c.pos))
     }
 
     /// Draw things near a player towards them. `take` says whether there is
     /// room for one, and then has it.
-    pub fn collect(&mut self, at: V3, dt: f32, mut take: impl FnMut(u8) -> bool) {
+    pub fn collect(&mut self, at: V3, dt: f32, mut take: impl FnMut(block::Id) -> bool) {
         let middle = add(at, [0.0, 0.7, 0.0]);
         self.cubes.retain_mut(|c| {
             if c.kind != Kind::Item || c.age < 0.5 {
@@ -414,7 +414,7 @@ fn raised(world: &World, [x, y, z]: Cell) -> i32 {
     (y..y + 12).find(|&y| world.can_place(x, y, z)).unwrap_or(y)
 }
 
-fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, slide: bool) -> Option<Cell> {
+fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: block::Id, slide: bool) -> Option<Cell> {
     // On soft ground the middle of a block is still within the cell below it.
     let mut y = raised(world, [x, y.max(1), z]);
     // Down, and over the edge of a heap that is steeper than a stair.
@@ -441,7 +441,7 @@ fn settle(world: &mut World, flow: &mut Flow, [mut x, y, mut z]: Cell, id: u8, s
 
 impl Cube {
     /// One that only follows what a server tells.
-    pub fn shown(key: u32, kind: Kind, id: u8, pos: V3) -> Self {
+    pub fn shown(key: u32, kind: Kind, id: block::Id, pos: V3) -> Self {
         let half = if kind == Kind::Item { 0.14 } else { 0.48 };
         Self { key, kind, id, pos, vel: [0.0; 3], turn: Turn::NONE, spin: [0.0; 3], half, age: 1.0, resting: 0.0, slips: 0 }
     }

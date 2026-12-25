@@ -87,8 +87,8 @@ fn reflection_cache_tracks_covered_voxels_removal_and_texture_boundaries() {
     );
     let mut pixels = vec![EMPTY; SIZE * SIZE * HEIGHT];
     copy_tile(&mut pixels, 7, 7, &second);
-    assert_eq!(pixels[SIZE * SIZE - 1][0], block::BRICK);
-    assert_eq!(pixels.last().unwrap()[1], block::DIRT);
+    assert_eq!(pixels[SIZE * SIZE - 1][0] as block::Id, block::BRICK);
+    assert_eq!(pixels.last().unwrap()[1] as block::Id, block::DIRT);
     assert_eq!(pixels[0], EMPTY);
     scene.set_block(-1, BASE as i32, 15, block::AIR);
     assert_eq!(
@@ -105,7 +105,7 @@ fn atlas_faces_are_populated_and_inset() {
     let atlas = generate_atlas().color;
     let later = block::CONCRETE_WET..=block::AMBER_GLASS;
     assert!(later.clone().all(|id| slot(id) >= 64), "a place of their own");
-    for id in (1..block::BLOCK_COUNT as u8).chain(later) {
+    for id in (1..block::BLOCK_COUNT as block::Id).chain(later) {
         for face in [Face::Top, Face::North, Face::Bottom] {
             let tile = face_block_id(id, face);
             let (left, top, right, bottom) = block_uv(tile);
@@ -128,14 +128,14 @@ fn every_tile_beside_the_blocks_shows_itself() {
     let own = [FLAME, WOOL, SKIN, HAIR, FUR, TROUSERS, METAL, DARK, GLOW, HUSK, RED, SHIRT, SHIRT + 1, SHIRT + 4, COPPER_LIVE, STRAW];
     let mut places: Vec<usize> = own.iter().map(|&t| slot(t)).collect();
     for t in own {
-        assert_eq!(part_tile(t, Face::North), t);
+        assert_eq!(face_block_id(t, Face::North), t);
+        assert!(!block::known(t), "{t} is also a cell");
         assert!(slot(t) >= block::PAINTED as usize, "{t} borrows the look of a block");
     }
     places.sort();
     places.dedup();
     assert_eq!(places.len(), own.len());
-    // Cells with the same numbers keep their own look.
-    assert_eq!(face_block_id(block::CHEST + 5, Face::Top), block::WOOD_PLANKS);
+    assert_eq!(slot(face_block_id(block::CHEST + 5, Face::Top)), block::WOOD_PLANKS as usize);
     for lit in [block::LAMP_ON, block::CABLE_ON] {
         assert!(slot(face_block_id(lit, Face::Top)) >= block::PAINTED as usize);
     }
@@ -438,7 +438,7 @@ fn seasons_recolour_only_green_and_snow_covers_only_tops() {
     use textures::*;
     let plain = generate_atlas().color;
     let still = [[1.0, 1.0, 1.0, 0.0]; 2];
-    let mean = |pixels: &[u8], id: u8| {
+    let mean = |pixels: &[u8], id: block::Id| {
         let (u, v, _, _) = block_uv(id);
         let (x0, y0) = ((u * ATLAS_W as f32) as usize, (v * ATLAS_H as f32) as usize);
         let mut sum = [0u32; 3];

@@ -35,7 +35,7 @@ pub fn home(s: &mut GameState) -> Demo {
         }
     }
     house(s, [x0, y0, z0]);
-    let mut put = |x: i32, up: i32, z: i32, id: u8, look: V3| {
+    let mut put = |x: i32, up: i32, z: i32, id: crate::block::Id, look: V3| {
         let at = [x0 + x, y0 + up, z0 + z];
         if !s.sim.put(at, id, sub(crate::sim::middle(at), look)) {
             anyos_std::println!("[forger/home] no room for {} at {},{},{}", id, x, up, z);
@@ -187,7 +187,7 @@ fn mine(s: &mut GameState, [x0, y0, z0]: [i32; 3]) {
         let id = if PROPS.contains(&(x, z)) { WOOD_LOG } else { AIR };
         w.set_block(x0 + x, floor + up, z0 + z, id);
     }
-    let mut put = |x: i32, up: i32, z: i32, id: u8, look: V3| {
+    let mut put = |x: i32, up: i32, z: i32, id: crate::block::Id, look: V3| {
         let at = [x0 + x, floor + up, z0 + z];
         s.sim.put(at, id, sub(crate::sim::middle(at), look));
     };
@@ -206,6 +206,6 @@ fn mine(s: &mut GameState, [x0, y0, z0]: [i32; 3]) {
         put(4, 1, z, TORCH, EAST);
     }
     // The rock counts as grown, not as built, so it comes down like any other.
-    let rock = |id: u8| matches!(id, STONE | COAL_ORE | IRON_ORE | GOLD_ORE);
+    let rock = |id: crate::block::Id| matches!(id, STONE | COAL_ORE | IRON_ORE | GOLD_ORE);
     s.sim.world.modifications.retain(|&(_, y, _), id| y > floor + 5 || y < floor || !rock(*id));
 }

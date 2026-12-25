@@ -106,20 +106,20 @@ pub(super) struct Plot<'a> {
 }
 
 impl Plot<'_> {
-    pub(super) fn put(&mut self, x: i32, y: i32, z: i32, id: u8) {
+    pub(super) fn put(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
         let (lx, lz) = (x - self.corner[0], z - self.corner[1]);
         if (0..16).contains(&lx) && (0..16).contains(&lz) && (1..250).contains(&y) {
             self.chunk.set(lx as usize, y as usize, lz as usize, id);
         }
     }
 
-    fn get(&self, x: i32, y: i32, z: i32) -> u8 {
+    fn get(&self, x: i32, y: i32, z: i32) -> block::Id {
         let (lx, lz) = (x - self.corner[0], z - self.corner[1]);
         if (0..16).contains(&lx) && (0..16).contains(&lz) { self.chunk.get(lx as usize, y as usize, lz as usize) } else { block::AIR }
     }
 
     /// Old walls: mostly the one stone, sometimes another.
-    pub(super) fn worn(&self, x: i32, y: i32, z: i32, one: u8, other: u8) -> u8 {
+    pub(super) fn worn(&self, x: i32, y: i32, z: i32, one: block::Id, other: block::Id) -> block::Id {
         if dice(self.seed ^ y as u32, x, z, 11) % 5 == 0 { other } else { one }
     }
 }
@@ -164,7 +164,7 @@ impl House {
     }
 
     /// Walls, corners, roof and foundation.
-    fn stuff(&self) -> [u8; 4] {
+    fn stuff(&self) -> [block::Id; 4] {
         [
             [block::WOOD_PLANKS, block::WOOD_LOG, block::BRICK, block::COBBLESTONE],
             [block::BRICK, block::WOOD_LOG, block::WOOD_PLANKS, block::STONE],
@@ -420,7 +420,7 @@ fn temple(p: &mut Plot, site: &Site) {
 
 /// A body with four sides: rectangles below and above, of one stuff.
 pub struct Shape {
-    pub stuff: u8,
+    pub stuff: block::Id,
     pub middle: [f32; 2],
     /// Half the sides below and above.
     pub below: [f32; 2],

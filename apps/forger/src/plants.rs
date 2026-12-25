@@ -117,7 +117,7 @@ impl Plants {
     }
 
     /// Water from below and from above.
-    fn soak(&mut self, world: &mut World, climate: Climate, at: Cell, id: u8) {
+    fn soak(&mut self, world: &mut World, climate: Climate, at: Cell, id: block::Id) {
         let [x, y, z] = at;
         let rain = climate.rain > 0.2 && climate.cold < 0.5 && open(world, [x, y + 1, z]);
         let wet = rain || (-REACH..=REACH).any(|dx| (-REACH..=REACH).any(|dz| (-1..=0).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WATER)));
@@ -140,7 +140,7 @@ impl Plants {
                 continue;
             }
             let y = world.top(x, z);
-            let beside = |world: &World, id: &dyn Fn(u8) -> bool, r: i32, up: core::ops::RangeInclusive<i32>| {
+            let beside = |world: &World, id: &dyn Fn(block::Id) -> bool, r: i32, up: core::ops::RangeInclusive<i32>| {
                 (-r..=r).any(|dx| (-r..=r).any(|dz| up.clone().any(|dy| id(world.get_block(x + dx, y + dy, z + dz)))))
             };
             match world.get_block(x, y, z) {
@@ -173,7 +173,7 @@ impl Plants {
 
     /// Turn soil over, or sow. `None` if that does nothing, else whether
     /// what is in the hand is used up.
-    pub fn work(&mut self, world: &mut World, at: Cell, hand: u8) -> Option<bool> {
+    pub fn work(&mut self, world: &mut World, at: Cell, hand: block::Id) -> Option<bool> {
         let [x, y, z] = at;
         let (id, above) = (world.get_block(x, y, z), world.get_block(x, y + 1, z));
         if above != block::AIR {
@@ -194,7 +194,7 @@ impl Plants {
 }
 
 /// Whether a plant can live on this ground.
-pub fn holds(id: u8, ground: u8) -> bool {
+pub fn holds(id: block::Id, ground: block::Id) -> bool {
     if block::wheat(id).is_some() {
         return block::is_field(ground);
     }

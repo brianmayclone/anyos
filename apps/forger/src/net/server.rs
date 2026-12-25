@@ -47,7 +47,7 @@ pub struct Guest {
     pub pitch: f32,
     pub inventory: Inventory,
     /// The material in the hand.
-    hand: u8,
+    hand: block::Id,
     /// Wears diving gear.
     pub gear: bool,
     frames: Frames,
@@ -532,7 +532,7 @@ impl Server {
             hour,
         }
         .encode();
-        let edits: Vec<(Cell, u8)> = sim.world.modifications.iter().map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        let edits: Vec<(Cell, block::Id)> = sim.world.modifications.iter().map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         for part in edits.chunks(EDITS) {
             out.extend(ToGuest::Edits(part.to_vec()).encode());
         }

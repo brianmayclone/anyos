@@ -391,7 +391,7 @@ impl Lines {
             let (x, z) = (x0 + lx, z0 + lz);
             let Some(bed) = self.bed(x, z) else { continue };
             let Some(leg) = self.leg(x, z) else { continue };
-            let mut put = |y: i32, id: u8| {
+            let mut put = |y: i32, id: block::Id| {
                 if (1..250).contains(&y) {
                     chunk.set(lx as usize, y as usize, lz as usize, id);
                 }
@@ -465,7 +465,7 @@ impl Lines {
 }
 
 /// A platform with a shelter on the side of the village.
-fn platform(along: i32, beside: i32, y: i32, put: &mut dyn FnMut(i32, u8)) {
+fn platform(along: i32, beside: i32, y: i32, put: &mut dyn FnMut(i32, block::Id)) {
     let inside = along.abs() <= PLATFORM;
     if inside && (-4..=-2).contains(&beside) {
         put(y, block::COBBLESTONE);
@@ -490,7 +490,7 @@ fn platform(along: i32, beside: i32, y: i32, put: &mut dyn FnMut(i32, u8)) {
 }
 
 /// Water and coal for the engines, at the lonely stops as well.
-fn stores(along: i32, beside: i32, y: i32, way: Way, put: &mut dyn FnMut(i32, u8)) {
+fn stores(along: i32, beside: i32, y: i32, way: Way, put: &mut dyn FnMut(i32, block::Id)) {
     if !(8..=15).contains(&along) || !(2..=4).contains(&beside) || way != Way::Ground {
         return;
     }

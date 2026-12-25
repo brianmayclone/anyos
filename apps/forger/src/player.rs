@@ -29,7 +29,7 @@ pub struct Player {
     pub body_id: u32,
     pub yaw: f32,
     pub pitch: f32,
-    pub selected_block: u8,
+    pub selected_block: block::Id,
     pub forward: bool,
     pub backward: bool,
     pub left: bool,
@@ -320,7 +320,7 @@ impl Player {
         let range = max - min + 1;
         let mut cur = self.selected_block as i32 - min;
         cur = ((cur + delta) % range + range) % range;
-        self.selected_block = (cur + min) as u8;
+        self.selected_block = (cur + min) as block::Id;
     }
 }
 

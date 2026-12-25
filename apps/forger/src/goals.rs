@@ -5,7 +5,7 @@ use crate::block;
 
 /// What the tasks look at.
 pub struct Facts<'a> {
-    pub count: &'a dyn Fn(u8) -> u16,
+    pub count: &'a dyn Fn(block::Id) -> u16,
     /// A workbench stands close by.
     pub bench: bool,
     /// Kind of the place somebody stands in.
