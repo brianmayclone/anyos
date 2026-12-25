@@ -3,14 +3,15 @@
 //!
 //! Scripts ask `Array.isArray` or `Object.is` all the time. Such an answer
 //! runs no script and throws nothing, so machine code gets it without leaving
-//! the frame. None leaves the call to the function itself.
+//! the frame. None leaves the call to the function itself. Appending to a plain
+//! array is as harmless.
 
 use super::{native_array, native_globals, native_math, native_object, native_string, Vm};
 use crate::value::{FnKind, JsValue};
 
 type NativeFn = fn(&mut Vm, &[JsValue]) -> JsValue;
 
-pub(crate) fn answer(callee: &JsValue, receiver: &JsValue, args: &[JsValue]) -> Option<JsValue> {
+pub(crate) fn answer(vm: &Vm, callee: &JsValue, receiver: &JsValue, args: &[JsValue]) -> Option<JsValue> {
     use JsValue::{Array, Bool, Function, Number, Object};
     let Function(function) = callee else { return None };
     let function = function.borrow();
@@ -36,9 +37,25 @@ pub(crate) fn answer(callee: &JsValue, receiver: &JsValue, args: &[JsValue]) -> 
     } else if is(native_function_call()) {
         // `hasOwnProperty.call(object, name)` and the like.
         match args.split_first() {
-            Some((this, rest)) if !is_call(receiver) => answer(receiver, this, rest),
+            Some((this, rest)) if !is_call(receiver) => answer(vm, receiver, this, rest),
             _ => None,
         }
+    } else if is(native_array::array_push) {
+        let Array(array) = receiver else { return None };
+        let mut array = array.try_borrow_mut().ok()?;
+        if !vm.plain_array(&array) || array.len().checked_add(args.len())? > u32::MAX as usize {
+            return None;
+        }
+        for value in args {
+            array.push(value.clone());
+        }
+        Some(Number(array.len() as f64))
+    } else if is(native_string::string_slice) {
+        native_string::plain_slice(receiver, args)
+    } else if is(native_string::string_to_lower_case) {
+        native_string::ascii_case(receiver, false)
+    } else if is(native_string::string_to_upper_case) {
+        native_string::ascii_case(receiver, true)
     } else if is(native_math::math_max) {
         native_math::largest(args).map(Number)
     } else if is(native_math::math_min) {

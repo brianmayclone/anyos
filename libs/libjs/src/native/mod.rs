@@ -408,7 +408,7 @@ unsafe extern "sysv64" fn call_script(
     let first = (*context).sp.sub(count);
     let callee = first.sub(1);
     let receiver = if method != 0 { &*callee.sub(1) } else { &JsValue::Undefined };
-    if let Some(value) = quick::answer(&*callee, receiver, core::slice::from_raw_parts(first, count)) {
+    if let Some(value) = quick::answer(&*(*context).vm, &*callee, receiver, core::slice::from_raw_parts(first, count)) {
         if method == 0 {
             (*(*context).vm).current_this = JsValue::Undefined;
         }

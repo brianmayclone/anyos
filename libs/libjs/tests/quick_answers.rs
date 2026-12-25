@@ -83,3 +83,42 @@ fn deep_calls_through_call_end_with_an_error() {
         [...names].join()
     "#), "RangeError");
 }
+
+#[test]
+fn appending_slicing_and_letter_case() {
+    assert_eq!(steady(r#"
+        const list = [], out = [], text = 'Ab' + 'Cd', self = {};
+        out.push(list.push(), list.push(1), list.push('x', self), list.length, list[2] === self, list.push(list), list[3] === list);
+        const frozen = Object.freeze([1]), odd = Object.assign([1], { extra: 1 });
+        try { frozen.push(2) } catch (e) { out.push(e.name) }
+        out.push(frozen.length, odd.push(5), odd.join('-'), Array.prototype.push.call({ length: 2 }, 'a'));
+        class Mine extends Array { push(...all) { return 'mine' + super.push(...all) } }
+        out.push(new Mine().push(1, 2));
+        out.push(text.slice(), text.slice(1), text.slice(-2), text.slice(1, -1), text.slice(3, 1) === '', text.slice(NaN, 2),
+            text.slice('1'), text.slice(undefined, 1), text.slice(0, undefined), text.slice(1, null) === '', text.slice(1.9, 1e20),
+            'aéb€c'.slice(1, 4), 'x😀y'.slice(1, 3), String.prototype.slice.call(1234, 1, 3));
+        out.push(text.toLowerCase(), text.toUpperCase(), 'abc'.toLowerCase(), 'ABC1'.toUpperCase(), 'ÄßI'.toLowerCase(),
+            'äßi'.toUpperCase(), ''.toLowerCase() === '', String.prototype.toUpperCase.call(true));
+        for (const wrong of [() => ''.slice.call(null), () => ''.toLowerCase.call(undefined), () => [].push.call(null, 1),
+            () => ''.slice.call(Symbol()), () => ''.toLowerCase.call(Symbol('A')), () => ''.toUpperCase.call(Symbol('a'))])
+            try { wrong() } catch (e) { out.push(e.name) }
+        return out.join();
+    "#),
+        "0,1,3,3,true,4,true,TypeError,1,2,1-5,3,mine2,AbCd,bCd,Cd,bC,true,Ab,bCd,A,AbCd,true,bCd,éb€,😀,23,\
+         abcd,ABCD,abc,ABC1,äßi,ÄSSI,true,TRUE,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError");
+}
+
+#[test]
+fn changed_prototypes_still_count_when_appending() {
+    assert_eq!(run(r#"
+        const add = (list, value) => list.push(value);
+        for (let i = 0; i < 700; i++) add([], i);
+        let seen = [];
+        Object.defineProperty(Array.prototype, '1', { set(v) { seen.push('set' + v) }, configurable: true });
+        const list = [5]; add(list, 6);
+        delete Array.prototype[1];
+        const later = [5]; add(later, 7);
+        Array.prototype.push = function (v) { return 'own' + v };
+        [seen.join(), list.length, 1 in list, later.join('+'), add([], 3)].join()
+    "#), "set6,2,false,5+7,own3");
+}

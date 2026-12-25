@@ -500,7 +500,46 @@ pub fn string_ends_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Bool(s.unit_slice(start, end_pos) == search)
 }
 
+/// Part of an ASCII text between two numbers.
+pub(crate) fn plain_slice(receiver: &JsValue, args: &[JsValue]) -> Option<JsValue> {
+    let JsValue::String(text) = receiver else { return None };
+    let number = |at: usize, missing: f64| match args.get(at) {
+        None => Some(missing),
+        Some(JsValue::Undefined) if at == 1 => Some(missing),
+        Some(JsValue::Number(number)) => Some(*number),
+        _ => None,
+    };
+    if super::is_symbol_value(receiver) {
+        return None;
+    }
+    let len = text.unit_len();
+    let (start, end) = (resolve_index(number(0, 0.0)?, len), resolve_index(number(1, f64::INFINITY)?, len));
+    if len != text.len() {
+        return None;
+    }
+    if start == 0 && end == len {
+        return Some(receiver.clone());
+    }
+    Some(JsValue::String(String::from(if start < end { &text[start..end] } else { "" }).into()))
+}
+
+/// An ASCII text in upper or lower case. It often has it already.
+pub(crate) fn ascii_case(receiver: &JsValue, upper: bool) -> Option<JsValue> {
+    let JsValue::String(text) = receiver else { return None };
+    if !text.is_ascii() || super::is_symbol_value(receiver) {
+        return None;
+    }
+    let other = if upper { u8::is_ascii_lowercase } else { u8::is_ascii_uppercase };
+    if !text.as_bytes().iter().any(other) {
+        return Some(receiver.clone());
+    }
+    Some(JsValue::String(if upper { text.to_ascii_uppercase() } else { text.to_ascii_lowercase() }.into()))
+}
+
 pub fn string_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let Some(part) = plain_slice(&vm.current_this, args) {
+        return part;
+    }
     let Some(text) = this_string_checked(vm) else { return JsValue::Undefined };
     let start = match args.first() {
         Some(v) => match arg_to_number_checked(vm, v) {
@@ -608,6 +647,9 @@ pub fn string_substr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub fn string_to_lower_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Some(text) = ascii_case(&vm.current_this, false) {
+        return text;
+    }
     let s = match this_string_checked(vm) {
         Some(s) => s,
         None => return JsValue::Undefined,
@@ -622,6 +664,9 @@ pub fn string_to_lower_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 pub fn string_to_upper_case(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    if let Some(text) = ascii_case(&vm.current_this, true) {
+        return text;
+    }
     let s = match this_string_checked(vm) {
         Some(s) => s,
         None => return JsValue::Undefined,
