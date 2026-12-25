@@ -5,7 +5,7 @@ use libanyui_client as ui;
 use libkeyring::Keyring;
 use ui::Widget;
 
-use super::{note, once};
+use super::{note, nothing, once};
 use crate::layout;
 
 struct Authority {
@@ -112,12 +112,12 @@ fn fill(view: View) {
     view.list.clear();
     let known = Keyring::connect().and_then(|mut keyring| keyring.authorities());
     let Ok(known) = known else {
-        note(&view.list, t("The keyring is not available."));
+        nothing(&view.list, t("The keyring is not available."));
         return;
     };
     let entries: Vec<Authority> = known.iter().filter_map(|der| parse(der)).collect();
     if entries.is_empty() {
-        note(&view.list, t("You have not added any."));
+        nothing(&view.list, t("You have not added any."));
         return;
     }
     let card = layout::build_auto_card(&view.list);

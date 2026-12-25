@@ -108,12 +108,17 @@ fn note(panel: &ui::View, text: &str) -> ui::Label {
     label
 }
 
+/// Stands for a list without entries, in one line.
+fn nothing(list: &ui::View, text: &str) {
+    note(list, text).set_size(500, 18);
+}
+
 /// The exceptions of this user, newest state of the keyring.
 fn fill(list: ui::View) {
     list.clear();
     let entries = Keyring::connect().and_then(|mut keyring| keyring.trusted_certificates());
     let Ok(mut entries) = entries else {
-        note(&list, t("The keyring is not available."));
+        nothing(&list, t("The keyring is not available."));
         return;
     };
     let now = timezone::now_utc();
@@ -150,7 +155,7 @@ fn fill(list: ui::View) {
         });
     }
     if card.is_none() {
-        note(&list, t("There are no exceptions."));
+        nothing(&list, t("There are no exceptions."));
     }
 }
 
