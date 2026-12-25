@@ -79,12 +79,16 @@ pub(super) fn may_mount(path: &str) -> Result<(), FsError> {
         Err(FsError::NotFound) => Ok(None),
         Err(e) => Err(e),
     };
+    // The folder before a volume, like /Volumes, need not exist. Only the last
+    // one counts: it is missing too when one on the same volume is.
     let mut parent = None;
+    let mut deep = false;
     for folder in above(path) {
         parent = look(folder)?;
-        if parent.is_none() && !shared {
-            return Err(FsError::NotFound);
-        }
+        deep = true;
+    }
+    if deep && parent.is_none() && !shared {
+        return Err(FsError::NotFound);
     }
     let target = look(path)?;
     if shared {
@@ -96,6 +100,21 @@ pub(super) fn may_mount(path: &str) -> Result<(), FsError> {
     let own = target.is_none_or(|st| st.uid == uid);
     let changeable = parent.is_some_and(|st| check_permission(st.uid, st.gid, st.mode, PERM_MODIFY | PERM_CREATE));
     if own && changeable { Ok(()) } else { Err(FsError::PermissionDenied) }
+}
+
+/// Users mount drives that can be unplugged, and those of the network. The
+/// disks inside the computer are for administrators, the system disk too.
+pub(super) fn may_use(device: &str, fs_type: u32) -> Result<(), FsError> {
+    if scheduler::current_thread_uid() == 0 {
+        return Ok(());
+    }
+    let allowed = match fs_type {
+        0 | 7 => crate::drivers::storage::blockdev::is_removable(resolve_mount_device(device)?.disk_id),
+        // NTFS always reads the system disk.
+        4 => false,
+        _ => true,
+    };
+    if allowed { Ok(()) } else { Err(FsError::PermissionDenied) }
 }
 
 /// Remember who mounted the volume and what lies before it.

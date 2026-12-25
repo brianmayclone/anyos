@@ -6551,6 +6551,7 @@ pub fn mount_private_smb(root: &str, smb: SmbFs) -> Result<(), FsError> {
 pub fn mount_fs(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(), FsError> {
     protected::mount(mount_path)?;
     mounts::may_mount(mount_path)?;
+    mounts::may_use(device, fs_type_id)?;
     mount_fs_inner(mount_path, device, fs_type_id)?;
     mounts::claim(mount_path, false);
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);

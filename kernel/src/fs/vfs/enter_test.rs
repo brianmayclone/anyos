@@ -142,13 +142,31 @@ fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
     become_user(CALLER);
     let hidden = hidden && opened && refused(stat(&file).map(|_| ()));
     let unmount = refused(mounts::may_unmount(&at)) && kept;
-    let places = refused(mounts::may_mount(&closed))
-        && refused(mounts::may_mount(&format!("{closed}/sub")))
-        && refused(mounts::may_mount(&format!("{own}/link/sub")))
-        && refused(mounts::may_mount(&format!("{MOUNT}/public")))
-        && matches!(mounts::may_mount(MOUNT), Err(FsError::AlreadyExists))
-        && mounts::may_mount(&format!("{own}/drive")).is_ok()
-        && mounts::may_mount("/Volumes/kunit-new").is_ok();
+    let mut places = true;
+    for (path, expected) in [
+        (closed.clone(), Err(FsError::PermissionDenied)),
+        (format!("{closed}/sub"), Err(FsError::PermissionDenied)),
+        (format!("{own}/link/sub"), Err(FsError::PermissionDenied)),
+        (format!("{MOUNT}/public"), Err(FsError::PermissionDenied)),
+        (String::from(MOUNT), Err(FsError::AlreadyExists)),
+        (format!("{own}/none/drive"), Err(FsError::NotFound)),
+        (format!("{own}/drive"), Ok(())),
+        (String::from("/Volumes/kunit-new"), Ok(())),
+    ] {
+        let result = mounts::may_mount(&path);
+        if format!("{result:?}") != format!("{expected:?}") {
+            crate::serial_println!("    mount at {path} gives {result:?}, not {expected:?}");
+            places = false;
+        }
+    }
+    // The disk of the system and its start partition stay with the administrator.
+    let places = places
+        && crate::drivers::storage::blockdev::list_devices().iter().filter(|d| d.disk_id == 0).all(|d| {
+            let device = format!("{}", d.id);
+            refused(mounts::may_use(&device, 0)) && refused(mounts::may_use(&device, 7))
+        })
+        && refused(mounts::may_use("", 4))
+        && mounts::may_use("//server/share", 5).is_ok();
     become_user(0);
 
     let mut vfs = vfs_lock();
