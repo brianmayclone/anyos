@@ -133,7 +133,8 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
     id
 }
 
-/// Like `create`, but descriptor `fd` of the programs is no terminal.
+/// Like `create`, but descriptor `fd` (1, 2 or 3 for both) of the programs is
+/// no terminal.
 pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
     let id = create(input_pipe, output_pipe);
     if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
@@ -146,7 +147,7 @@ pub fn create_redirected(input_pipe: u32, output_pipe: u32, fd: u32) -> u32 {
 pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
     use crate::fs::fd_table::FdKind;
     let redirected = PTYS.lock().iter().find(|pty| pty.id == id).map_or(0, |pty| pty.redirected);
-    core::array::from_fn(|fd| match redirected != 0 && redirected == fd as u32 {
+    core::array::from_fn(|fd| match redirected & fd as u32 != 0 {
         true => FdKind::Tty,
         false => FdKind::PtySlave { pty_id: id },
     })

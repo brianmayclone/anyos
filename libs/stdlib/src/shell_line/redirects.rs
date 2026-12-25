@@ -11,6 +11,8 @@ pub struct Redirect {
     pub append: bool,
     /// `2>`: only the errors go to the file.
     pub errors: bool,
+    /// `> file 2>&1`: the errors go to the file too.
+    pub both: bool,
     /// The open file after the first output.
     pub(crate) file: Option<alloc::rc::Rc<crate::fs::File>>,
 }
@@ -57,9 +59,16 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
             let cmd_part = line[..pos].trim();
             let after = line[pos + pattern.len()..].trim_start();
 
-            // 2>&1: errors already go the same way as the output.
+            // 2>&1: errors go where the output goes at this point. In
+            // `2>&1 > file` that is still the terminal.
             if pattern == "2>&1" {
-                return parse_redirects(format!("{} {}", cmd_part, after).trim_end(), cwd, expand);
+                let behind = parse_redirects(cmd_part, cwd, expand).1.is_some_and(|r| !r.errors);
+                let line = format!("{} {}", cmd_part, after);
+                let (line, mut redirect) = parse_redirects(line.trim_end(), cwd, expand);
+                if let Some(redirect) = &mut redirect {
+                    redirect.both = behind && !redirect.errors;
+                }
+                return (line, redirect);
             }
 
             let (target, rest) = split_target(after, expand);
@@ -80,6 +89,7 @@ pub(crate) fn parse_redirects(line: &str, cwd: &str, expand: &dyn Fn(&str) -> St
                     target: abs_target,
                     append: is_append,
                     errors: pattern.starts_with('2'),
+                    both: false,
                     file: None,
                 }),
             );
@@ -163,5 +173,21 @@ mod tests {
         assert!(!output.errors);
         let (line, output) = parse_redirects("make 2> log", "/");
         assert!(line == "make" && output.unwrap().errors);
+    }
+
+    #[test]
+    fn errors_follow_the_output() {
+        for (line, both) in [
+            ("make -k > log 2>&1", true),
+            ("make -k >> log 2>&1", true),
+            ("make -k 2>&1 > log", false),
+            ("make -k > log", false),
+        ] {
+            let (command, output) = parse_redirects(line, "/");
+            let output = output.unwrap();
+            assert_eq!((command.as_str(), output.target.as_str(), output.both, output.errors), ("make -k", "/log", both, false), "{line}");
+        }
+        let (line, output) = parse_redirects("make 2>&1 | more", "/");
+        assert!(line == "make | more" && output.is_none());
     }
 }

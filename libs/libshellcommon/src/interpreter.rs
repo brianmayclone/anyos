@@ -319,7 +319,11 @@ impl ShellState {
         // Parse redirects
         let (expanded_line, input_redir) = shell::parse_input_redirect(&expanded_line, &self.cwd);
         let (line, mut redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
-        shell::open_redirect(&mut redirect);
+        if let Err(path) = shell::open_redirect(&mut redirect) {
+            out.write_line(&anyos_std::i18n::tf("Cannot open {}", &[&path]));
+            self.chain_last_success = false;
+            return actions_one(ShellAction::Done);
+        }
 
         // Read input redirect file
         let input_data = match input_redir.map(|ir| (fs::read_to_vec(&ir.source), ir.source)) {

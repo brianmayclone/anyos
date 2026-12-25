@@ -38,7 +38,11 @@ pub fn spawn_job(
         return (process::spawn_piped_full(path, args, stdout, stdin), None);
     };
     let pipe = create_job_pipe();
-    let fd = if redirect.errors { 2 } else { 1 };
+    let fd = match (redirect.errors, redirect.both) {
+        (_, true) => 3,
+        (true, _) => 2,
+        _ => 1,
+    };
     let output = FileOutput { redirect, pipe, own_pipe: true };
     (process::spawn_redirected(path, args, stdout, stdin, fd, pipe), Some(output))
 }

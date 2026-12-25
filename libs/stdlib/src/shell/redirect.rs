@@ -16,10 +16,14 @@ pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedir
 }
 
 /// Creates the file of a redirect. It is there even if nothing is printed.
-pub fn open_redirect(redirect: &mut Option<Redirect>) {
-    if let Some(redirect) = redirect {
-        write_redirect(redirect, b"");
+/// The error is the path that cannot be written. The command must not run then.
+pub fn open_redirect(redirect: &mut Option<Redirect>) -> Result<(), String> {
+    let Some(redirect) = redirect else { return Ok(()) };
+    write_redirect(redirect, b"");
+    if redirect.file.is_none() && redirect.target != "/dev/null" {
+        return Err(redirect.target.clone());
     }
+    Ok(())
 }
 
 /// Write data to a redirect target file. The first call opens it, and empties

@@ -1,55 +1,42 @@
 #![no_std]
 #![no_main]
 
+use anyos_std::{args, file_ops, process};
+
 anyos_std::entry!(main);
 
-fn mkdir_parents(path: &str) {
-    // Create each component: /a -> /a/b -> /a/b/c
-    let bytes = path.as_bytes();
-    let mut i = 0;
-    if !bytes.is_empty() && bytes[0] == b'/' {
-        i = 1;
+const HELP: &str = "mkdir - Create folders
+
+Usage: mkdir [-p] [--] FOLDER...
+
+Options:
+  -p             Create missing parents, and accept a folder that exists
+  --             What follows is a name, also if it begins with -";
+
+fn main() -> u32 {
+    let mut buf = [0u8; process::ARGS_MAX];
+    let raw = process::args(&mut buf);
+    if raw.trim() == "--help" {
+        anyos_std::println!("{}", HELP);
+        return 0;
     }
-    while i <= bytes.len() {
-        if i == bytes.len() || bytes[i] == b'/' {
-            if i > 0 {
-                let component = core::str::from_utf8(&bytes[..i]).unwrap_or("");
-                // Ignore errors — parent may already exist
-                anyos_std::fs::mkdir(component);
-            }
+    let (options, folders) = match args::options_and_files(raw, b"p") {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            anyos_std::eprintln!("mkdir: {}", error);
+            return 2;
         }
-        i += 1;
+    };
+    if folders.is_empty() {
+        anyos_std::eprintln!("Usage: mkdir [-p] FOLDER...");
+        return 2;
     }
-}
-
-fn main() {
-    let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
-    let raw = anyos_std::process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"");
-
-    if raw.contains("--help") {
-        anyos_std::println!("mkdir - Create directories\n\nUsage: mkdir DIR...\n\nOptions:\n  -p             Create parent directories as needed");
-        return;
-    }
-
-    let parents = args.has(b'p');
-
-    if args.pos_count == 0 {
-        anyos_std::println!("Usage: mkdir [-p] DIR...");
-        return;
-    }
-
-    for i in 0..args.pos_count {
-        let path = args.positional[i];
-        if parents {
-            mkdir_parents(path);
-        } else {
-            if anyos_std::fs::mkdir(path) == u32::MAX {
-                anyos_std::println!(
-                    "mkdir: cannot create directory '{}': File exists or error",
-                    path
-                );
-            }
+    let mut status = 0;
+    for folder in &folders {
+        if let Err(error) = file_ops::make_folder(folder, options.contains(&b'p')) {
+            anyos_std::eprintln!("mkdir: {}", error);
+            status = 1;
         }
     }
+    status
 }

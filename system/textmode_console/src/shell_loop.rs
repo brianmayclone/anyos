@@ -125,7 +125,10 @@ fn execute_command_line(
 
     // ── Parse redirects ────────────────────────────────────────────────────
     let (line_no_out, mut redirect) = shell::parse_redirects(line_trimmed, cwd);
-    shell::open_redirect(&mut redirect);
+    if let Err(path) = shell::open_redirect(&mut redirect) {
+        println(&format!("Cannot open {}", path));
+        return ExecResult::Continue(1);
+    }
     let (cmd_line, input_redirect) = shell::parse_input_redirect(&line_no_out, cwd);
     let cmd_line = cmd_line.trim();
     if cmd_line.is_empty() {

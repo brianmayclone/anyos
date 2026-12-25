@@ -51,6 +51,24 @@ fn full(path: &str) -> core::result::Result<String, String> {
     Ok(path)
 }
 
+/// Creates a folder. With `parents` also those around it, and a folder that
+/// is already there is fine.
+pub fn make_folder(path: &str, parents: bool) -> Result {
+    let path = full(path)?;
+    let create = |path: &str| fs::create_folder(path).map_err(|e| format!("cannot create folder '{}': {}", path, e));
+    if !parents {
+        return create(&path);
+    }
+    let ends = path.match_indices('/').map(|(end, _)| end).skip(1).chain([path.len()]);
+    for part in ends.map(|end| &path[..end]) {
+        // Another program can be faster.
+        if !is_folder(part) {
+            create(part).or_else(|error| if is_folder(part) { Ok(()) } else { Err(error) })?;
+        }
+    }
+    Ok(())
+}
+
 /// Follows the links at the end of a path.
 fn follow(path: &str) -> String {
     let mut path = String::from(path);

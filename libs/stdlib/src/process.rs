@@ -598,7 +598,8 @@ pub fn spawn_piped_full(path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u3
     spawn_with_stdio(SYS_SPAWN, path, args, stdout_pipe, stdin_pipe, 0)
 }
 
-/// Like spawn_piped_full, but output `fd` (1 or 2) goes to `pipe` unchanged.
+/// Like spawn_piped_full, but output `fd` (1, 2 or 3 for both) goes to `pipe`
+/// unchanged.
 /// Everything else stays with the terminal. args includes argv[0].
 pub fn spawn_redirected(path: &str, args: &str, terminal: u32, stdin_pipe: u32, fd: u32, pipe: u32) -> u32 {
     let redirect = (fd as u64) << 32 | pipe as u64;

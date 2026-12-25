@@ -2538,7 +2538,11 @@ impl Shell {
 
         // Parse output redirects
         let (line, mut redirect) = parse_redirects(&expanded_line, &self.cwd);
-        anyos_std::shell::open_redirect(&mut redirect);
+        if let Err(path) = anyos_std::shell::open_redirect(&mut redirect) {
+            buf.current_fg = COLOR_FG;
+            buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+            return (true, None, None);
+        }
 
         // If there's an output redirect, enable capture mode for builtins
         if redirect.as_ref().is_some_and(|r| !r.errors) {

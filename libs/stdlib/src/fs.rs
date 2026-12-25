@@ -248,6 +248,17 @@ pub fn mkdir(path: &str) -> u32 {
     sys_err(syscall1(SYS_MKDIR, buf.as_ptr() as u64))
 }
 
+/// Like `mkdir`, but says what is wrong.
+pub fn create_folder(path: &str) -> error::Result<()> {
+    let mut buf = [0u8; 257];
+    prepare_path(path, &mut buf);
+    match syscall1(SYS_MKDIR, buf.as_ptr() as u64) {
+        // The rights of the folder around it.
+        u32::MAX => Err(error::Error::PermissionDenied),
+        result => error::Error::from_syscall(result).map(|_| ()),
+    }
+}
+
 /// Delete a file. Returns 0 on success, u32::MAX on error.
 pub fn unlink(path: &str) -> u32 {
     let mut buf = [0u8; 257];

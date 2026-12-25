@@ -964,13 +964,14 @@ pub fn sys_spawn(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32
     spawn_with_stdio(path_ptr, stdout_pipe, args_ptr, stdin_pipe, Stdio::Terminal)
 }
 
-/// Start a program in a terminal with one output going to a pipe unchanged.
+/// Start a program in a terminal with one output, or both, going to a pipe
+/// unchanged.
 /// arg2=output pipe of the terminal, arg4=stdin pipe,
-/// arg5=redirected descriptor (1 or 2) << 32 | its pipe
+/// arg5=redirected descriptor (1, 2 or 3 for both) << 32 | its pipe
 pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_pipe: u32, redirect: u64) -> u32 {
     let (fd, pipe) = ((redirect >> 32) as u32, redirect as u32);
     let pipes = [terminal, stdin_pipe, pipe];
-    if !matches!(fd, 1 | 2) || pipes.iter().any(|&p| p == 0 || p == u32::MAX)
+    if !matches!(fd, 1..=3) || pipes.iter().any(|&p| p == 0 || p == u32::MAX)
         || terminal == stdin_pipe || terminal == pipe || stdin_pipe == pipe
     {
         return u32::MAX;
@@ -981,7 +982,7 @@ pub fn sys_spawn_redirected(path_ptr: u64, terminal: u32, args_ptr: u64, stdin_p
 enum Stdio {
     /// A terminal over both pipes.
     Terminal,
-    /// The same, except for one descriptor.
+    /// The same, except for one descriptor or, with 3, for 1 and 2.
     Redirected { fd: u32, pipe: u32 },
     /// The pipes as they are.
     Streams,
