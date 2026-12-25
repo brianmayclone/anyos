@@ -198,7 +198,10 @@ fn fill(view: View) {
         super::removable_row(&card, &entry.name, &detail, move || {
             let done = Keyring::connect().and_then(|mut keyring| keyring.remove_authority(&der)).is_ok();
             if done {
-                once(1, move || fill(view));
+                once(1, move || {
+                    view.status.set_text(t("The authority is no longer trusted."));
+                    fill(view);
+                });
             }
             done
         });
