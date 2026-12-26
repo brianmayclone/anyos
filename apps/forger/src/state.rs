@@ -63,6 +63,8 @@ pub struct GameState {
     /// What somebody of a village has offered, and when.
     /// The map, while it is open.
     pub sheet: Option<crate::ui::chart::Sheet>,
+    /// The chosen row of the open diary.
+    pub diary: Option<usize>,
     pub deal: Option<(crate::life::village::Speech, u32)>,
     pub goals: crate::goals::Goals,
     /// The story, in a world that has one.
@@ -235,6 +237,7 @@ pub fn load_runtime_world(s: &mut GameState, snapshot: WorldSnapshot) {
     }
     s.player
         .set_flying(snapshot.player.flying && !s.vitals.survival);
+    crate::render::set_day(s.settings.day_seconds(), snapshot.player.hour);
     s.current_world_id = snapshot.summary.id;
     s.current_world_name = snapshot.summary.name;
     s.autosave_at_ms = anyos_std::sys::uptime_ms().wrapping_add(4000);
@@ -263,6 +266,7 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.orders = false;
     s.deal = None;
     s.sheet = None;
+    s.diary = None;
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;
@@ -349,6 +353,7 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
     }
     Some(PlayerSnapshot {
         new_spawn: false,
+        hour: crate::render::hour(anyos_std::sys::uptime_ms()),
         vitals: s.vitals,
         x,
         y,

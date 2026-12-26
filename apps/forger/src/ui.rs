@@ -11,9 +11,11 @@ pub mod finale;
 #[path = "ui/chosen.rs"]
 pub mod chosen;
 #[path = "ui/crosshair.rs"]
-mod crosshair;
+pub mod crosshair;
 #[path = "ui/breath.rs"]
 mod breath;
+#[path = "ui/diary.rs"]
+pub mod diary;
 #[path = "ui/chart.rs"]
 pub mod chart;
 #[path = "ui/tale.rs"]
@@ -70,7 +72,6 @@ pub fn draw_hud(
         if let Some(goal) = goal {
             draw_goal(canvas, canvas_w as i32, goal);
         }
-        crosshair::draw(&Painter::new(canvas), canvas_w as i32 / 2, canvas_h as i32 / 2);
         draw_mining_overlay(canvas, canvas_w, canvas_h, mining_progress, target_block);
         if rescued || !captured {
             let text = if rescued {
@@ -409,10 +410,11 @@ pub fn draw_company(s: &crate::state::GameState) {
     draw_line(s);
     deal::draw(s);
     let tale = tale::draw(s);
-    if s.settings.tasks && s.lessons.next().is_none() {
+    if s.settings.tasks && s.lessons.next().is_none() && s.diary.is_none() {
         tale::tasks(s);
     }
     chart::draw(s);
+    diary::draw(s);
     // Messages stand above a talk.
     let mut y = tale.map_or(h - 120, |top| (top - 6).max(120)) - s.talk.len() as i32 * 19;
     for (line, _) in &s.talk {

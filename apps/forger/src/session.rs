@@ -807,7 +807,7 @@ pub fn step(s: &mut GameState) {
     rattle(s);
     let mut session = core::mem::replace(&mut s.session, Session::Alone);
     let mut effects = Vec::new();
-    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival }];
+    let mut people = alloc::vec![Person { id: HOST, pos, ahead: turned(yaw), hand: s.inventory.selected_block().unwrap_or(block::AIR), mortal: s.vitals.survival && !crate::campaign::reads(s) }];
     s.sim.shielded.clear();
     s.sim.shielded.extend(s.vitals.suit.then_some(HOST));
     match &mut session {
@@ -1275,6 +1275,7 @@ pub fn look_at_goals(s: &mut GameState) {
     if let Some(chart) = s.sim.arrive(me, at) {
         s.goals.places = s.goals.places.saturating_add(1);
         say(s, "", &tf("You have found it: {}", &[&t(crate::land::hoard::name(chart.kind))]));
+        crate::campaign::errands::arrived(s, chart.kind);
     }
     if !s.vitals.survival {
         return;

@@ -69,6 +69,19 @@ pub enum Need {
     Burns(u16),
     /// Towns with all the power they want, at the same time.
     Cities(u16),
+    /// Pages that lie in old places, and temples somebody has come to.
+    Pages(u16),
+    Temples(u16),
+    /// Metres on a craft over water.
+    Sail(u16),
+    /// Metres of water above the eyes.
+    Under(u16),
+    /// Blocks above the bottom of the world.
+    Above(u16),
+    /// Animals somebody keeps, close by.
+    Herd(u16),
+    /// So many kinds of machines run close by at the same time.
+    Kinds(u16),
 }
 
 /// What a Tokamak needs, and how full its tank is in percent.
@@ -109,6 +122,17 @@ impl Need {
         }
     }
 
+    /// What has been added since the last look, for things that add up, and
+    /// how much it takes.
+    pub fn gains(&self, f: &Facts) -> Option<(u16, u16)> {
+        match *self {
+            Self::Pages(n) => Some((f.pages, n)),
+            Self::Temples(n) => Some((f.temples, n)),
+            Self::Sail(n) => Some((f.sailed, n)),
+            _ => None,
+        }
+    }
+
     /// Seen now, for things that count from then on.
     pub fn glimpsed(&self, f: &Facts) -> bool {
         match *self {
@@ -122,6 +146,7 @@ impl Need {
             Self::Flood => f.flooded,
             Self::Burns(n) => f.burns >= n as f32,
             Self::Chain(n) => f.chain >= n as f32,
+            Self::Under(n) => f.under >= n,
             Self::Tell(stop) => f.stop == Some(stop),
             _ => false,
         }
@@ -180,27 +205,39 @@ const fn main(number: u8, chapter: u8, name: &'static str, hint: &'static str, a
     Task { number, chapter, side: false, name, hint, after, only: None, needs, trust: &[], gift: None, told: None }
 }
 
+/// A task nobody has to do.
+pub(super) const fn side(number: u8, chapter: u8, name: &'static str, hint: &'static str, after: &'static [u8], needs: &'static [Need]) -> Task {
+    let mut task = main(number, chapter, name, hint, after, needs);
+    task.side = true;
+    task
+}
+
 impl Task {
     const fn if_way(mut self, choice: u8, way: u8) -> Self {
         self.only = Some((choice, way));
         self
     }
-    const fn by(mut self, who: Who, words: &'static str) -> Self {
+    pub(super) const fn by(mut self, who: Who, words: &'static str) -> Self {
         self.told = Some((who, words));
         self
     }
-    const fn gives(mut self, id: Id, n: u16) -> Self {
+    pub(super) const fn gives(mut self, id: Id, n: u16) -> Self {
         self.gift = Some((id, n));
         self
     }
-    const fn earns(mut self, trust: &'static [(Who, i8)]) -> Self {
+    pub(super) const fn earns(mut self, trust: &'static [(Who, i8)]) -> Self {
         self.trust = trust;
         self
     }
 }
 
+/// Everything there is, the main story first.
+pub fn all() -> impl Iterator<Item = &'static Task> {
+    TASKS.iter().chain(&super::errands::ERRANDS)
+}
+
 pub fn by_number(n: u8) -> Option<&'static Task> {
-    TASKS.iter().find(|t| t.number == n)
+    all().find(|t| t.number == n)
 }
 
 use Need::*;

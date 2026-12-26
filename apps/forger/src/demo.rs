@@ -64,6 +64,8 @@ pub mod storm;
 pub mod chapel;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
+#[path = "demo/errands.rs"]
+pub mod errands;
 #[path = "demo/sun.rs"]
 pub mod sun;
 #[path = "demo/hunt.rs"]
@@ -103,6 +105,7 @@ enum Scene {
     Stone,
     Flood(u8),
     Sun(u8),
+    Errands,
     /// With the train along a line.
     Journey,
     Collapse,
@@ -470,6 +473,11 @@ impl Demo {
                 let new = second != self.stage;
                 self.stage = second;
                 return fog::work(s, second, new);
+            }
+            Scene::Errands => {
+                let new = second != self.stage;
+                self.stage = second;
+                return errands::work(s, second, new);
             }
             Scene::Sun(way) => {
                 let new = second != self.stage;

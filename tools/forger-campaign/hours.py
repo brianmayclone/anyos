@@ -106,25 +106,34 @@ MAIN = [
   ("Licht für das ganze Land", "Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt", line(4 * HOP) + bring(station=6) + build(cable=600) + ride(60), 1.5)]),
 ]
 
+# Tasks that are in the game, with the amounts they really ask for.
 SIDE = [
- ("Die Tagebücher des Werks", "Zwölf Blätter in Truhen, Türmen und Gruften", walk(20) + ride(30), 5.0),
- ("Der Hof am Hang", "Hof mit Tieren aufbauen, Zucht über drei Jahreszeiten", build(plank=700, wood=200) + bring(food=60) + house(2), 3.5),
- ("Jorins Schiff", "Segelschiff bauen, Küste erkunden, Fracht über den See", build(plank=1600, wood=200) + bring(ore=20) + walk(4), 4.0),
- ("Der große Fisch", "Köder, Wetter, Tiefe: fünf Rekordfänge", h(0), 3.0),
+ ("Die Blätter aus der Schublade", "Zwölf Blätter in alten Türmen und Tempeln, nach Karten", walk(8), 2.5),
+ ("Der Hof am Hang", "Hof einzäunen, sechs Tiere mit Futter gewinnen", build(plank=60) + walk(2), 1.0),
+ ("Wolle für den Winter", "30 Wolle, 16 Milch, 20 Eier von eigenen Tieren", h(66 * 20), 1.0),
+ ("Der große Fisch", "Fische angeln und bringen", h(0), 0.7),
+ ("Salz und Seife", "Erste Seife und Salz für Runa", h(10 * 45), 0.3),
+ ("Jorin will aufs Wasser", "Floß oder Schiff bauen, drei Kilometer fahren", build(plank=80) + h(3000 / 5), 0.7),
+ ("Unter dem See", "Taucheranzug, sechs Meter tief, Ton heben", bring(iron=8, glass=4) + dig(40) + walk(2), 0.7),
+ ("Drei Fenster", "90 Scheiben Glas in drei Farben", bring(glass=90) + h(9 * 45), 0.5),
+ ("Die Kinder von Eikdal", "Schule mit Regalen, Tischen, Stühlen und Licht", build(plank=300, brick=150, glass=12), 0.5),
+ ("Hausbesuche mit dem Zug", "Seife in acht Dörfer entlang der Strecke", ride(16 * HOP) + h(24 * 15), 0.3),
+ ("Drei Tempel", "Drei Tempel nach Karten finden und erkunden", walk(3), 1.0),
+ ("Mäntel für den Norden", "Zwölf Häute und zwanzig Federn von der Jagd", walk(4), 1.2),
+ ("Licht unter dem Berg", "Stollen auf 45 m, abgestützt, sechs Lampen mit Strom", dig(700) + build(wood=24, cable=60), 0.5),
+ ("Den Sternen näher", "Sternwarte auf einem Gipfel, Lampen mit Strom", build(brick=120, glass=40, cable=40) + walk(6), 1.0),
+ ("Die Halle der Maschinen", "Sechs Maschinenarten laufen unter einem Dach", build(brick=150, glass=40, cable=80) + bring(iron=20), 1.2),
+]
+
+# Tasks that are planned and not in the game yet.
+PLANNED = [
  ("Die Wölfe des Nordens", "Spuren lesen, Herden schützen, jagen oder umsiedeln", walk(12) + build(wood=200, plank=200), 3.0),
- ("Unter dem See", "Taucheranzug, versunkener Zug, Ladung heben", bring(iron=30, glass=10) + dig(900) + walk(5), 3.5),
- ("Die Glaserin", "Buntglas für die Kapelle, vier Fenster nach Vorlage", build(glass=260) + bring(gold=20, iron=10, brick=500), 1.5),
  ("Der letzte Lokführer", "Zweite Lok bergen, reparieren, Rennen gegen die Zeit", bring(loco=2, iron=60) + ride(40), 2.0),
- ("Die Ruinen des Tempels", "Drei Tempel, Mechanik aus Gattern und Schaltern", walk(15) + build(cable=80), 4.0),
  ("Feuerwehr", "Löschteiche, Schneisen, ein Waldbrand", dig(1800) + build(stone=600) + walk(5), 1.8),
  ("Ein Helfer mit Ehrgeiz", "Einem Helfer ein Haus, dann eine Straße beibringen", house(4) + build(stone=1500), 2.0),
- ("Das Observatorium", "Auf dem höchsten Gipfel bauen, Material hinaufbringen", build(brick=900, glass=220, concrete=250) + walk(9), 2.0),
- ("Die Kinder von Eikdal", "Schule, Bücherregale, Lampen, fünf kleine Aufträge", build(plank=600, brick=500, glass=60) + talk(15), 1.5),
  ("Die verlorene Mine", "Eingestürzten Stollen sichern, Eingeschlossene finden", dig(2400) + build(plank=500, wood=200) + walk(4), 2.5),
- ("Salz und Seife", "Runas Hausbesuche in zehn Dörfern", ride(60) + bring(food=40) + talk(20), 1.5),
  ("Der Wegweiser", "Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km", wagon(3) + bed(3, 2.5) + bridge(60), 1.5),
  ("Kaspers Schulden", "Schmuggel oder Anzeige, zwei Enden", ride(40) + walk(6) + talk(10), 2.0),
- ("Das Museum der Maschinen", "Jede Maschine einmal gebaut und angeschlossen", bring(iron=160, cable=300, gold=20) + build(brick=900, glass=120), 1.5),
 ]
 
 def total(rows): return sum(r[2] for r in rows), sum(r[3] for r in rows)
@@ -138,13 +147,16 @@ def main():
             print(f"\n### Kapitel {number}: {name} ({r + e:.0f} h)\n\n| Aufgabe | Was zu tun ist | gerechnet | geschätzt |\n|---|---|---:|---:|")
             for q in rows: print(f"| {q[0]} | {q[1]} | {q[2]:.1f} h | {q[3]:.1f} h |")
         else: print(f"{number} {name:26} {r:6.1f} + {e:5.1f} = {r + e:6.1f}")
-    r, e = total(SIDE)
-    if tables:
-        print(f"\n### Nebenaufgaben ({r + e:.0f} h)\n\n| Aufgabe | Was zu tun ist | gerechnet | geschätzt |\n|---|---|---:|---:|")
-        for q in SIDE: print(f"| {q[0]} | {q[1]} | {q[2]:.1f} h | {q[3]:.1f} h |")
+    for title, side in (("Nebenaufgaben im Spiel", SIDE), ("Geplante Nebenaufgaben", PLANNED)):
+        r, e = total(side)
+        if tables:
+            print(f"\n### {title} ({r + e:.0f} h)\n\n| Aufgabe | Was zu tun ist | gerechnet | geschätzt |\n|---|---|---:|---:|")
+            for q in side: print(f"| {q[0]} | {q[1]} | {q[2]:.1f} h | {q[3]:.1f} h |")
+    (r, e), (pr, pe) = total(SIDE), total(PLANNED)
     print(f"\nHauptgeschichte {a:.0f} h gerechnet + {b:.0f} h geschätzt = {a + b:.0f} h")
     print(f"Nebenaufgaben   {r:.0f} h gerechnet + {e:.0f} h geschätzt = {r + e:.0f} h")
     print(f"Zusammen        {a + r:.0f} h gerechnet + {b + e:.0f} h geschätzt = {a + b + r + e:.0f} h")
+    print(f"Noch geplant    {pr:.0f} h gerechnet + {pe:.0f} h geschätzt = {pr + pe:.0f} h, nicht mitgezählt")
     print(f"Davon Bahnfahrt {sum(RIDDEN):.0f} km = {h(sum(RIDDEN) * 1000 / RIDE):.0f} h")
     print(f"Vorsichtig, Schätzungen halbiert: {a + r + (b + e) / 2:.0f} h, nur Hauptgeschichte {a + b / 2:.0f} h")
 

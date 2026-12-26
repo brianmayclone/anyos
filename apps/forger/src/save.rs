@@ -43,9 +43,14 @@ pub struct WorldSummary {
     pub land: u8,
 }
 
+/// Hour a world begins at, and one from a save without it.
+const MORNING: f32 = 8.5;
+
 #[derive(Clone, Copy)]
 pub struct PlayerSnapshot {
     pub new_spawn: bool,
+    /// Hour of the day in the world.
+    pub hour: f32,
     pub vitals: crate::survival::Vitals,
     pub x: f32,
     pub y: f32,
@@ -330,6 +335,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         },
         player: PlayerSnapshot {
             new_spawn: true,
+            hour: MORNING,
             vitals: crate::survival::Vitals::new(survival),
             x: 0.0,
             y: 80.0,
@@ -442,6 +448,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
     vitals.rescues = root["player"]["rescues"].as_u64().unwrap_or(0) as u32;
     let player = PlayerSnapshot {
         new_spawn: root["player"]["new_spawn"].as_bool().unwrap_or(false),
+        hour: root["player"]["hour"].as_f64().map_or(MORNING, |h| (h as f32).clamp(0.0, 23.99)),
         vitals,
         x: root["player"]["x"].as_f64().unwrap_or(0.0) as f32,
         y: root["player"]["y"].as_f64().unwrap_or(80.0) as f32,
@@ -577,6 +584,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     player.set("pitch", (snapshot.player.pitch as f64).into());
     player.set("flying", snapshot.player.flying.into());
     player.set("new_spawn", snapshot.player.new_spawn.into());
+    player.set("hour", (snapshot.player.hour as f64).into());
     player.set("survival", snapshot.player.vitals.survival.into());
     player.set("health", (snapshot.player.vitals.health as f64).into());
     player.set("air", (snapshot.player.vitals.breath.air as f64).into());

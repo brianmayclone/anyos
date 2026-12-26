@@ -42,6 +42,13 @@ pub struct Rider {
     pub seat: V3,
 }
 
+impl Craft {
+    /// Goes over water, not on wheels.
+    pub fn is_ship(&self) -> bool {
+        self.wheels == 0
+    }
+}
+
 pub struct Craft {
     /// The first one steers.
     pub riders: Vec<Rider>,

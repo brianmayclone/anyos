@@ -627,6 +627,9 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
     }
     if draw_hud {
         crate::ui::draw_company(s);
+        if !s.backpack && s.diary.is_none() && s.sheet.is_none() {
+            crate::ui::crosshair::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32 / 2, s.canvas_h as i32 / 2);
+        }
         let lesson = s.lessons.next().filter(|_| s.demo.is_none());
         let mining_block = s.mining_target.map(|target| block::item(target.block_id));
         crate::ui::draw_hud(
@@ -640,7 +643,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             &s.vitals,
             s.renderer.under,
             s.mouse_captured || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
-            s.rescue_notice > 0,
+            s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
             &s.icons,
             crate::session::bench(s),

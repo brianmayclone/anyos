@@ -8,8 +8,14 @@ pub mod choices;
 pub mod curtain;
 #[path = "story/epilogue.rs"]
 pub mod epilogue;
+#[path = "story/diary.rs"]
+pub mod diary;
+#[path = "story/errands.rs"]
+pub mod errands;
 #[path = "story/pages.rs"]
 pub mod pages;
+#[path = "story/sheets.rs"]
+pub mod sheets;
 #[path = "story/tasks.rs"]
 pub mod tasks;
 
@@ -17,7 +23,7 @@ use alloc::vec::Vec;
 
 use crate::block;
 use choices::{Choice, End, CHOICES};
-use tasks::{Need, Task, TASKS};
+use tasks::{Need, Task};
 
 /// People with a part in the story.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,6 +129,16 @@ pub struct Facts<'a> {
     pub burns: f32,
     /// Towns that get all the power they want.
     pub cities: u16,
+    /// Since the last look: pages found, temples reached, metres sailed.
+    pub pages: u16,
+    pub temples: u16,
+    pub sailed: u16,
+    /// Metres of water above the eyes, and blocks above the bottom.
+    pub under: u16,
+    pub above: u16,
+    /// Animals of a yard, and kinds of machines that run, close by.
+    pub herd: u16,
+    pub kinds: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,7 +199,7 @@ impl Story {
 
     /// Everything there is to do now, the main story first.
     pub fn open(&self) -> impl Iterator<Item = &'static Task> + '_ {
-        let of = move |side: bool| TASKS.iter().filter(move |t| t.side == side && !self.is_done(t.number) && self.fits(t) && self.free(t));
+        let of = move |side: bool| tasks::all().filter(move |t| t.side == side && !self.is_done(t.number) && self.fits(t) && self.free(t));
         of(false).chain(of(true))
     }
 
@@ -288,7 +304,7 @@ impl Story {
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
-            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood | Need::Under(_) => (self.handed(task.number, need).min(1) as u32, 1),
             Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
@@ -306,6 +322,10 @@ impl Story {
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
+            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
+            Need::Above(n) => (f.above.min(n) as u32, n as u32),
+            Need::Herd(n) => (f.herd.min(n) as u32, n as u32),
+            Need::Kinds(n) => (f.kinds.min(n) as u32, n as u32),
             Need::Cities(n) => (f.cities.min(n) as u32, n as u32),
             Need::Lower(n) => (f.lower.min(n) as u32, n as u32),
             Need::Seal(n) => (f.sealed.min(n) as u32, n as u32),
@@ -333,6 +353,14 @@ impl Story {
             .filter(|s| s.2 != 0)
             .collect();
         marks.into_iter().for_each(|(t, i, new)| self.note(t, i, new));
+        // Ways and finds add up, but never to more than it takes.
+        let gains: Vec<(u8, u8, u16)> = self
+            .open()
+            .flat_map(|t| t.needs.iter().enumerate().map(move |(i, n)| (t.number, i, n)))
+            .filter_map(|(t, i, n)| n.gains(f).map(|(new, most)| (t, i as u8, new.min(most - self.handed(t, i).min(most)))))
+            .filter(|s| s.2 != 0)
+            .collect();
+        gains.into_iter().for_each(|(t, i, new)| self.note(t, i, new));
         let over: Vec<&'static Task> = self.open().filter(|t| (0..t.needs.len()).all(|i| { let (has, all) = self.progress(t, i, f); has >= all })).collect();
         for t in &over {
             self.done |= 1 << t.number;
@@ -344,7 +372,7 @@ impl Story {
 
     /// The chapter of the main story, from 1.
     pub fn chapter(&self) -> u8 {
-        self.open().find(|t| !t.side).map_or_else(|| TASKS.iter().filter(|t| self.is_done(t.number)).map(|t| t.chapter).max().unwrap_or(1), |t| t.chapter)
+        self.open().find(|t| !t.side).map_or_else(|| tasks::all().filter(|t| self.is_done(t.number)).map(|t| t.chapter).max().unwrap_or(1), |t| t.chapter)
     }
 
     /// How it ends, once the last question is answered.

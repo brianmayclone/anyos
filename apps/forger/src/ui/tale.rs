@@ -14,12 +14,13 @@ use crate::campaign::Speaker;
 use crate::state::GameState;
 use crate::story::choices::{CHOICES, NORTH};
 use crate::story::pages::PAGES;
+use crate::story::sheets::SHEETS;
 use crate::story::tasks::{Need, Task, CHAPTERS};
 use crate::story::{Facts, Story, Taker};
 
 const W: i32 = 520;
-const SOFT: u32 = 0xFFD0D6DA;
-const QUIET: u32 = 0xFFB8C2C9;
+pub(super) const SOFT: u32 = 0xFFD0D6DA;
+pub(super) const QUIET: u32 = 0xFFB8C2C9;
 
 const LETTER: &str = "Eikdal. The train stops, the engine sighs once more, and behind the platform the rails simply end. Nobody can tell you who took them. Speak to the people: Mara lives here, and Jorin beside his cold engine.";
 
@@ -78,6 +79,13 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
             (String::from(t(name(id))), count)
         }
         Need::Burns(_) => (String::from(t("Kilowatts from the ring")), count),
+        Need::Pages(_) => (String::from(t("Pages found")), count),
+        Need::Temples(_) => (String::from(t("Temples reached")), count),
+        Need::Sail(_) => (String::from(t("Metres on the water")), count),
+        Need::Under(n) => (tf("Dive {} metres deep", &[n]), mark(has)),
+        Need::Above(_) => (String::from(t("Height")), count),
+        Need::Herd(_) => (String::from(t("Animals in the yard")), count),
+        Need::Kinds(_) => (String::from(t("Kinds of machines")), count),
         Need::Cities(_) => (String::from(t("Towns with enough power")), count),
         Need::Lower(_) => (String::from(t("Homes at the river")), count),
         Need::Tell(_) => (String::new(), mark(has)),
@@ -122,6 +130,11 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
     y
 }
 
+/// Everything a task needs, as a list. Returns the place below it.
+pub(super) fn list(p: &Painter, x: i32, y: i32, w: i32, s: &GameState, story: &Story, task: &Task) -> i32 {
+    crate::campaign::with_facts(s, |f| needs(p, x, y, w, s, story, task, &rows(story, task, None), f))
+}
+
 /// Name of the village at a stop.
 fn place(s: &GameState, stop: i32) -> String {
     let lines = &s.sim.world.lines;
@@ -134,11 +147,12 @@ pub fn tasks(s: &GameState) {
     let Some(c) = s.campaign.as_ref() else { return };
     const WIDE: i32 = 252;
     let open: Vec<&Task> = c.story.open().collect();
-    let Some(first) = open.first() else { return };
+    let kept = c.pinned.and_then(|n| open.iter().position(|t| t.number == n)).unwrap_or(0);
+    let Some(first) = open.get(kept) else { return };
     let p = Painter::new(&s.canvas);
     let hint = wrap(t(first.hint), 12, WIDE - 28);
     let shown = rows(&c.story, first, None);
-    let more = &open[1..open.len().min(4)];
+    let more: Vec<&&Task> = open.iter().filter(|t| t.number != first.number).take(3).collect();
     let h = 56 + (hint.len() + shown.len()) as i32 * 18 + if more.is_empty() { 0 } else { 10 + more.len() as i32 * 18 };
     let (x, y) = (s.canvas_w as i32 - WIDE - 14, 14);
     p.panel(x, y, WIDE, h, 10, 0xC0242B32, 0xCC171C21);
@@ -171,7 +185,11 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let words = tale.task.and_then(|t| t.told).filter(|(by, _)| tale.who == Speaker::Cast(*by)).map(|t| t.1);
     let words = if let Speaker::Local(_, stop) = tale.who { Some(LOCALS[stop as usize % LOCALS.len()]) } else { words };
     let shown = tale.task.map_or(Vec::new(), |t| rows(&c.story, t, if matches!(tale.who, Speaker::Local(..)) { tale.who.taker() } else { None }));
-    let words = wrap(t(match tale.task { None => if let Speaker::Page(n) = tale.who { PAGES[n as usize % PAGES.len()] } else { LETTER }, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
+    let words = wrap(t(match tale.task { None => match tale.who {
+        Speaker::Page(n) => PAGES[n as usize % PAGES.len()],
+        Speaker::Sheet(n) => SHEETS[n as usize % SHEETS.len()],
+        _ => LETTER,
+    }, Some(task) => words.unwrap_or(task.hint) }), 14, inner);
     let asked = crate::campaign::asks(s).map(|c| &crate::story::choices::CHOICES[c as usize]);
     let ways: Vec<(&str, Vec<String>)> = asked.map_or(Vec::new(), |c| c.ways.iter().map(|w| (t(w.name), wrap(t(w.means), 12, inner - 44))).collect());
     let count = shown.len() as i32;
@@ -185,6 +203,7 @@ pub fn draw(s: &GameState) -> Option<i32> {
     let page = if let Speaker::Page(n) = tale.who { tf("Diary {} of {}", &[&(n + 1), &(PAGES.len() as u32)]) } else { String::new() };
     p.text(x + 20, y + 14, 17, 0xFFFFFFFF, match tale.who {
         Speaker::Page(_) => &page,
+        Speaker::Sheet(_) => t("The pages of the drawer"),
         Speaker::Letter => t("The last rail"),
         Speaker::Cast(w) => w.name(),
         Speaker::Local(name, _) => name,

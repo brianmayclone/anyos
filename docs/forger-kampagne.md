@@ -1,8 +1,8 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
 Stand: alle acht Kapitel sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen,
-Speichern, dem Gleisbauwagen und den vier Enden. Es fehlen die meisten Nebenaufgaben, die Geschichte für Gäste im
-Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
+Speichern, dem Gleisbauwagen und den vier Enden. Fünfzehn Nebenaufgaben gibt es,
+sieben weitere sind geplant. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
@@ -58,10 +58,11 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        129 h gerechnet + 104 h geschätzt = 233 h
-Davon Bahnfahrt 685 km = 19 h
-Vorsichtig, Schätzungen halbiert: 181 h, nur Hauptgeschichte 129 h
+Nebenaufgaben   6 h gerechnet + 13 h geschätzt = 19 h
+Zusammen        106 h gerechnet + 71 h geschätzt = 177 h
+Noch geplant    13 h gerechnet + 15 h geschätzt = 28 h, nicht mitgezählt
+Davon Bahnfahrt 644 km = 18 h
+Vorsichtig, Schätzungen halbiert: 141 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -71,7 +72,8 @@ Vorsichtig, Schätzungen halbiert: 181 h, nur Hauptgeschichte 129 h
 - **Geschätzt** heißt: Suchen, Kämpfen, Nachdenken und Umsehen. Das ist nicht gemessen.
 - Wartezeiten auf Kolben, Maschinen und Beton sind **nicht** mitgezählt.
 - Gezählt ist immer nur ein Weg je Entscheidung. Ein zweiter Durchgang bringt Neues.
-- Die Hauptgeschichte allein liegt unter 200 Stunden. Die 200 Stunden gelten mit Nebenaufgaben.
+- Das Ziel von 200 Stunden ist **noch nicht erreicht**: Gezählt wird nur, was im Spiel ist. Dafür kommen weitere
+  Nebenaufgaben dazu, keine Wartezeiten.
 - Mehrere Spieler oder gut angelernte Helfer sind schneller fertig. Wie viel, ist nicht gemessen.
 - Bisher hat niemand die Kampagne gespielt. Nach Kapitel 1 und 2 wird die Rechnung mit
   echten Spielzeiten verglichen und dieses Dokument berichtigt.
@@ -216,28 +218,37 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben (75 h)
+### Nebenaufgaben im Spiel (19 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Die Tagebücher des Werks | Zwölf Blätter in Truhen, Türmen und Gruften | 2.6 h | 5.0 h |
-| Der Hof am Hang | Hof mit Tieren aufbauen, Zucht über drei Jahreszeiten | 1.4 h | 3.5 h |
-| Jorins Schiff | Segelschiff bauen, Küste erkunden, Fracht über den See | 1.4 h | 4.0 h |
-| Der große Fisch | Köder, Wetter, Tiefe: fünf Rekordfänge | 0.0 h | 3.0 h |
+| Die Blätter aus der Schublade | Zwölf Blätter in alten Türmen und Tempeln, nach Karten | 0.7 h | 2.5 h |
+| Der Hof am Hang | Hof einzäunen, sechs Tiere mit Futter gewinnen | 0.2 h | 1.0 h |
+| Wolle für den Winter | 30 Wolle, 16 Milch, 20 Eier von eigenen Tieren | 0.4 h | 1.0 h |
+| Der große Fisch | Fische angeln und bringen | 0.0 h | 0.7 h |
+| Salz und Seife | Erste Seife und Salz für Runa | 0.1 h | 0.3 h |
+| Jorin will aufs Wasser | Floß oder Schiff bauen, drei Kilometer fahren | 0.2 h | 0.7 h |
+| Unter dem See | Taucheranzug, sechs Meter tief, Ton heben | 0.2 h | 0.7 h |
+| Drei Fenster | 90 Scheiben Glas in drei Farben | 0.2 h | 0.5 h |
+| Die Kinder von Eikdal | Schule mit Regalen, Tischen, Stühlen und Licht | 0.3 h | 0.5 h |
+| Hausbesuche mit dem Zug | Seife in acht Dörfer entlang der Strecke | 1.5 h | 0.3 h |
+| Drei Tempel | Drei Tempel nach Karten finden und erkunden | 0.3 h | 1.0 h |
+| Mäntel für den Norden | Zwölf Häute und zwanzig Federn von der Jagd | 0.4 h | 1.2 h |
+| Licht unter dem Berg | Stollen auf 45 m, abgestützt, sechs Lampen mit Strom | 0.2 h | 0.5 h |
+| Den Sternen näher | Sternwarte auf einem Gipfel, Lampen mit Strom | 0.7 h | 1.0 h |
+| Die Halle der Maschinen | Sechs Maschinenarten laufen unter einem Dach | 0.3 h | 1.2 h |
+
+### Geplante Nebenaufgaben (28 h)
+
+| Aufgabe | Was zu tun ist | gerechnet | geschätzt |
+|---|---|---:|---:|
 | Die Wölfe des Nordens | Spuren lesen, Herden schützen, jagen oder umsiedeln | 1.3 h | 3.0 h |
-| Unter dem See | Taucheranzug, versunkener Zug, Ladung heben | 0.7 h | 3.5 h |
-| Die Glaserin | Buntglas für die Kapelle, vier Fenster nach Vorlage | 0.7 h | 1.5 h |
 | Der letzte Lokführer | Zweite Lok bergen, reparieren, Rennen gegen die Zeit | 1.4 h | 2.0 h |
-| Die Ruinen des Tempels | Drei Tempel, Mechanik aus Gattern und Schaltern | 1.4 h | 4.0 h |
 | Feuerwehr | Löschteiche, Schneisen, ein Waldbrand | 1.2 h | 1.8 h |
 | Ein Helfer mit Ehrgeiz | Einem Helfer ein Haus, dann eine Straße beibringen | 2.0 h | 2.0 h |
-| Das Observatorium | Auf dem höchsten Gipfel bauen, Material hinaufbringen | 2.2 h | 2.0 h |
-| Die Kinder von Eikdal | Schule, Bücherregale, Lampen, fünf kleine Aufträge | 1.1 h | 1.5 h |
 | Die verlorene Mine | Eingestürzten Stollen sichern, Eingeschlossene finden | 1.3 h | 2.5 h |
-| Salz und Seife | Runas Hausbesuche in zehn Dörfern | 2.4 h | 1.5 h |
 | Der Wegweiser | Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km | 4.3 h | 1.5 h |
 | Kaspers Schulden | Schmuggel oder Anzeige, zwei Enden | 1.9 h | 2.0 h |
-| Das Museum der Maschinen | Jede Maschine einmal gebaut und angeschlossen | 1.6 h | 1.5 h |
 
 ## Was dafür gebaut werden muss
 

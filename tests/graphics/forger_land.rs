@@ -528,3 +528,28 @@ fn the_plant_fits_into_every_story() {
         }
     }
 }
+
+/// What the side tasks of the story send somebody to can be found in every
+/// land: old places, summits and deep water. Returns the highest summit, the
+/// deepest water, towers and temples within two kilometres of the start.
+fn offers(seed: u32) -> (i32, i32, usize, usize) {
+    let w = World::with_land(seed, land::STORY);
+    let (x0, z0) = w.start;
+    let heights = (0..200 * 200).map(|i| w.lines.height(x0 + (i % 200 - 100) * 20, z0 + (i / 200 - 100) * 20));
+    let (low, high) = heights.fold((999, 0), |(low, high), h| (h.min(low), h.max(high)));
+    let old: Vec<_> = (0..21 * 21).filter_map(|i| land::near(w.lines.of, x0 + (i % 21 - 10) * 192, z0 + (i / 21 - 10) * 192)).collect();
+    let count = |k| old.iter().filter(|s| s.kind == k).count();
+    (high, world::SEA_LEVEL - low, count(Kind::Tower), count(Kind::Temple))
+}
+
+#[test]
+fn the_errands_of_the_story_can_be_done_everywhere() {
+    let seeds = [1, 2, 3, 42, 164, 9001, 77_777, 0xDEAD_BEEF];
+    let all: Vec<_> = seeds.chunks(4).flat_map(|few| few.iter().map(|&n| std::thread::spawn(move || (n, offers(n)))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()).collect();
+    for (seed, (summit, depth, towers, temples)) in &all {
+        println!("{seed}: summit {summit} depth {depth} towers {towers} temples {temples}");
+    }
+    assert!(all.iter().all(|(_, a)| a.0 >= SUMMIT && a.1 >= DEPTH && a.3 >= 3 && a.2 + a.3 >= 16));
+}
+const SUMMIT: i32 = 142;
+const DEPTH: i32 = 8;

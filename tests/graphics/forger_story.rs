@@ -9,11 +9,11 @@ mod story;
 
 use std::collections::BTreeSet;
 use story::choices::*;
-use story::tasks::{by_number, Need, TASKS};
+use story::tasks::{all, by_number, Need};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -49,11 +49,11 @@ fn play(answer: &dyn Fn(u8) -> u8) -> (Story, Vec<u8>) {
 
 #[test]
 fn numbers_are_unique_and_lead_somewhere() {
-    let all: BTreeSet<u8> = TASKS.iter().map(|t| t.number).collect();
-    assert_eq!(all.len(), TASKS.len());
-    for t in &TASKS {
+    let numbers: BTreeSet<u8> = all().map(|t| t.number).collect();
+    assert_eq!(numbers.len(), all().count());
+    for t in all() {
         assert!(t.number < 128 && !t.needs.is_empty(), "{}", t.name);
-        assert!(t.after.iter().all(|n| all.contains(n) && *n != t.number), "{}", t.name);
+        assert!(t.after.iter().all(|n| numbers.contains(n) && *n != t.number), "{}", t.name);
         if let Some((c, w)) = t.only {
             assert!((w as usize) < CHOICES[c as usize].ways.len(), "{}", t.name);
         }
@@ -74,14 +74,14 @@ fn every_way_can_be_played_to_the_end() {
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
-            for t in &TASKS {
+            for t in all() {
                 let mine = t.only.is_none_or(|(c, w)| s.way(c) == Some(w));
                 assert_eq!(s.is_done(t.number), mine, "{}", t.name);
             }
             met.extend(order);
         }
     }
-    assert_eq!(met.len(), TASKS.len(), "some task belongs to no way");
+    assert_eq!(met.len(), all().count(), "some task belongs to no way");
 }
 
 #[test]
@@ -205,7 +205,8 @@ fn villages_along_the_line_are_supplied() {
     let mut s = Story::unpack(&b).unwrap();
     assert_eq!(s.chapter(), 3);
     assert_eq!(s.business(Taker::Stop(1), |_| 0).map(|t| t.number), Some(20));
-    assert_eq!(s.business(Taker::Stop(5), |_| 0).map(|t| t.number), None);
+    assert_eq!(s.business(Taker::Stop(5), |_| 0).map(|t| t.number), Some(97), "nothing but the errand");
+    assert_eq!(s.business(Taker::Stop(9), |_| 0).map(|t| t.number), None);
     assert_eq!(s.business(Who::Kasper, |_| 0).map(|t| t.number), Some(20));
     assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Ok((block::COAL_ORE, 120)));
     assert_eq!(s.hand(Taker::Stop(1), |id| if id == block::COAL_ORE { 500 } else { 0 }), Err(Refused::Lacks(block::GLASS, 24)));
@@ -274,7 +275,7 @@ fn the_way_to_the_north_is_surveyed_and_built() {
         s = Story::unpack(&s.pack()).unwrap();
         assert_eq!([s.surveyed(0), s.surveyed(1)], now);
     }
-    assert_eq!(s.progress(&TASKS.iter().find(|t| t.number == 44).unwrap(), 1, &NOTHING), (4, 5));
+    assert_eq!(s.progress(&all().find(|t| t.number == 44).unwrap(), 1, &NOTHING), (4, 5));
     assert_eq!(number(s.check(&Facts { staked: [0, 0b10000], ..NOTHING })), [44]);
     assert!(s.decide(NORTH, 1));
     s.check(&NOTHING);
@@ -416,4 +417,45 @@ fn the_end_is_told_from_the_first_word_to_the_last_name() {
     assert_eq!(seen, (0..=11).chain([99]).collect::<Vec<_>>());
     assert!((60_000..180_000).contains(&now), "{now}");
     assert_eq!((dark(1500), dark(9000)), (1.0, 0.0));
+}
+
+#[test]
+fn ways_and_finds_add_up() {
+    let mut b = Story::default().pack();
+    (0..=30).for_each(|n: usize| b[n / 8] |= 1 << (n % 8));
+    b[16..19].copy_from_slice(&[1; 3]);
+    let mut s = Story::unpack(&b).unwrap();
+    let of = |n: u8| by_number(n).unwrap();
+    s.check(&Facts { sailed: 1200, pages: 1, ..NOTHING });
+    s.check(&Facts { sailed: 1700, ..NOTHING });
+    assert_eq!((s.progress(of(93), 0, &NOTHING), s.progress(of(90), 0, &NOTHING)), ((2900, 3000), (1, 12)));
+    let mut again = Story::unpack(&s.pack()).unwrap();
+    assert_eq!(again.check(&Facts { sailed: 9000, ..NOTHING }).iter().map(|t| t.number).collect::<Vec<_>>(), [93]);
+    (0..10).for_each(|_| assert!(again.check(&Facts { pages: 1, ..NOTHING }).is_empty()));
+    assert_eq!(again.check(&Facts { pages: 1, ..NOTHING })[0].number, 90);
+    assert_eq!(story::sheets::SHEETS.len(), 12);
+    // Side tasks never hold the story up, and open with it.
+    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || *n == 91)));
+    assert!(all().filter(|t| !t.side).all(|t| t.after.iter().all(|n| !by_number(*n).unwrap().side)));
+}
+
+#[test]
+fn the_diary_keeps_what_was_found_and_who_was_met() {
+    use story::diary::{entries, Entry};
+    let kinds = |s: &Story| {
+        let all = entries(s);
+        assert!(all.windows(2).all(|w| w[0].part() <= w[1].part()), "in order");
+        let n = |f: &dyn Fn(&Entry) -> bool| all.iter().filter(|e| f(e)).count();
+        (n(&|e| matches!(e, Entry::Page(_))), n(&|e| matches!(e, Entry::Sheet(_))), n(&|e| matches!(e, Entry::Person(_))), n(&|e| matches!(e, Entry::Decisions)))
+    };
+    let new = Story::default();
+    assert_eq!((kinds(&new).0, kinds(&new).1, kinds(&new).3), (0, 0, 0));
+    let mut b = new.pack();
+    (0..=30).for_each(|n: usize| b[n / 8] |= 1 << (n % 8));
+    b[16..19].copy_from_slice(&[1; 3]);
+    let mut s = Story::unpack(&b).unwrap();
+    (0..3).for_each(|_| drop(s.check(&Facts { pages: 1, ..NOTHING })));
+    assert_eq!((kinds(&s).1, kinds(&s).3), (3, 1));
+    let (s, _) = play(&|_| 0);
+    assert_eq!(kinds(&s), (story::pages::PAGES.len(), 12, 5, 1));
 }

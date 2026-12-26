@@ -1,6 +1,8 @@
 //! The story in the world: who is spoken to, what changes hands, what the
 //! tasks look at, and how a new story begins. The rules stand in `story`.
 
+#[path = "campaign/errands.rs"]
+pub mod errands;
 #[path = "campaign/flood.rs"]
 pub mod flood;
 #[path = "campaign/night.rs"]
@@ -39,7 +41,7 @@ use crate::weather::{Kind, APPROACH};
 const LASTS: u32 = 45_000;
 const NEAR: f32 = 7.0;
 /// Blocks around the player that count as built close by.
-const ROUND: i32 = 6;
+const ROUND: i32 = 8;
 /// How far from the well new houses still belong to the village.
 const VILLAGE: i32 = 60;
 /// Seconds until an announced storm, and how long it blows.
@@ -58,12 +60,14 @@ pub enum Speaker {
     Local(&'static str, i32),
     /// A diary of the plant.
     Page(u8),
+    /// A page somebody hid in an old place.
+    Sheet(u8),
 }
 
 impl Speaker {
     pub fn taker(self) -> Option<Taker> {
         match self {
-            Self::Letter | Self::Page(_) => None,
+            Self::Letter | Self::Page(_) | Self::Sheet(_) => None,
             Self::Cast(who) => Some(Taker::Cast(who)),
             Self::Local(_, stop) => Some(Taker::Stop(stop)),
         }
@@ -94,6 +98,9 @@ pub struct Campaign {
     pub flood: flood::Flood,
     pub town: town::Town,
     pub sun: sun::Sun,
+    pub errands: errands::Errands,
+    /// The task somebody keeps on the picture.
+    pub pinned: Option<u8>,
     /// When it was last looked at.
     then: u32,
 }
@@ -137,15 +144,21 @@ struct Seen {
     ring: [u16; crate::story::tasks::Part::COUNT],
     burns: f32,
     cities: u16,
+    pages: u16,
+    temples: u16,
+    sailed: u16,
+    under: u16,
+    herd: u16,
+    kinds: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), errands: Default::default(), pinned: None, then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities, pages: self.errands.pages, temples: self.errands.temples, sailed: self.errands.sailed as u16, under: self.errands.under, herd: self.errands.herd, kinds: self.errands.kinds }
     }
 }
 
@@ -161,6 +174,11 @@ pub fn greet(s: &mut GameState) {
     if s.campaign.as_ref().is_some_and(|c| c.story == Story::default()) {
         tale(s, Speaker::Letter, None);
     }
+}
+
+/// Somebody still reads the letter; nothing hunts them until then.
+pub fn reads(s: &GameState) -> bool {
+    s.campaign.as_ref().and_then(|c| c.tale.as_ref()).is_some_and(|t| t.who == Speaker::Letter)
 }
 
 /// Somebody was spoken to. False if they have no part in what is open; then
@@ -272,6 +290,7 @@ pub fn tick(s: &mut GameState) {
     flood::tick(s, dt);
     town::tick(s);
     sun::tick(s);
+    errands::tick(s);
     look(s);
 }
 
@@ -396,6 +415,13 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         ring: seen.ring,
         burns: seen.burns,
         cities: seen.cities,
+        pages: seen.pages,
+        temples: seen.temples,
+        sailed: seen.sailed,
+        under: seen.under,
+        above: pos[1].max(0.0) as u16,
+        herd: seen.herd,
+        kinds: seen.kinds,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
@@ -404,6 +430,7 @@ fn look(s: &mut GameState) {
     let Some(mut c) = s.campaign.take() else { return };
     let chapter = c.story.chapter();
     let over = facts(s, c.seen(), |f| c.story.check(f));
+    c.errands.counted();
     if !over.is_empty() {
         c.tale = c.tale.take().filter(|t| t.task.is_none_or(|t| !c.story.is_done(t.number)));
     }

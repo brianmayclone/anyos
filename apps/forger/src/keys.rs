@@ -60,6 +60,7 @@ pub const COLUMNS: [&[Group]; 2] = [
             name: "At any time",
             lines: &[
                 line(&["M"], "Map"),
+                line(&["J"], "Diary of a campaign"),
                 line(&["H"], "Call a helper, give orders"),
                 line(&["T"], "Write to other players"),
                 line(&["F1"], "This page"),

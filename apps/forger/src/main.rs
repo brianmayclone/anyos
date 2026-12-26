@@ -153,6 +153,18 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         }
         return true;
     }
+    if s.diary.is_some() {
+        match key {
+            KEY_ESCAPE => s.diary = None,
+            KEY_ENTER => ui::diary::pin(s),
+            libanyui_client::KEY_UP => ui::diary::step(s, -1),
+            libanyui_client::KEY_DOWN => ui::diary::step(s, 1),
+            _ if ch == 'j' as u32 || ch == 'J' as u32 => s.diary = None,
+            // Walking goes on while one reads.
+            _ => return false,
+        }
+        return true;
+    }
     if campaign::asks(s).is_some() {
         let number = ch.wrapping_sub('1' as u32);
         if number < 9 {
@@ -177,6 +189,10 @@ fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
         Some('t' | 'T') if s.session.online() => {
             s.player.clear_keys();
             s.chat = Some(String::new());
+        }
+        Some('j' | 'J') if s.campaign.is_some() && !s.backpack => {
+            s.sheet = None;
+            s.diary = Some(0);
         }
         Some('h' | 'H') if session::engine(s).is_some() => session::call(s, physics::train::Call::Whistle),
         Some('v' | 'V') if s.player.seat.is_some() || s.renderer.under && s.vitals.breath.worn || s.vitals.suit => s.outside = !s.outside,
@@ -307,6 +323,7 @@ fn main() {
             day_seconds: 600,
             talk: Vec::new(),
             sheet: None,
+            diary: None,
             deal: None,
             goals: goals::Goals::default(),
             campaign: None,
@@ -536,6 +553,9 @@ fn main() {
                 if opts.split_whitespace().any(|o| o == arg) {
                     s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
+            }
+            if opts.split_whitespace().any(|arg| arg == "--story=errands") {
+                s.demo = Some(demo::errands::errands(s));
             }
             if opts.split_whitespace().any(|arg| arg == "--story=stone") {
                 s.demo = Some(demo::stone::sixth_chapter(s));
@@ -831,6 +851,8 @@ fn main() {
         let s = unsafe { STATE.as_mut().unwrap() };
         if s.app_mode != AppMode::InGame {
             s.menu.wheel(-dz.signum());
+        } else if s.diary.is_some() {
+            ui::diary::step(s, -dz.signum());
         } else if s.mouse_captured && dz != 0 {
             s.inventory.select_next_filled(-dz.signum());
             game::sync_selected_block(&s.inventory, &mut s.player);
