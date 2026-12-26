@@ -547,6 +547,8 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     case 24: // TokenVirtualizationEnabled
     case 26: // TokenUIAccess
     case 27: // TokenMandatoryPolicy
+        *length = 4;
+        break;
 #endif
     case 3: // TokenPrivileges
         *length = token.traverse ? 16 : 4;

@@ -1,7 +1,7 @@
 //! The account of approved Windows installations is no administrator.
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
-use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, LOW, USER};
+use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, Limits, LOW, USER};
 use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
@@ -57,6 +57,10 @@ fn sandbox(ctx: &mut TestContext) {
         ctx.expect_true(!unlimited(UID, fewer), "a sandbox is no installer");
     }
     ctx.expect_true(lent(Restriction::NONE) == Restriction::new(ADMINISTRATORS, None, FULL), "no administrator is lent");
+    let acting = Limits { current: lent(Restriction::NONE), lent: true, ..Limits::NONE };
+    ctx.expect_true(acting.shown().is_none() && !acting.current.is_none(), "the token of an ordinary caller shows no limit, the kernel keeps it");
+    let boxed = Limits { current: lent(Restriction::new(USER, None, LOW)), lent: true, ..Limits::NONE };
+    ctx.expect_true(boxed.shown() == Restriction::new(USER, None, LOW), "that of a sandbox shows its own");
     let own = Caller { uid: UID, member: true };
     ctx.expect_true(Restriction::NONE.permits_file(own, UID, 0xF00, 15), "its own files");
     ctx.expect_true(!Restriction::NONE.permits_file(own, 0, 0xF00, 1), "not those of root");

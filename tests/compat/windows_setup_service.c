@@ -396,6 +396,11 @@ static U token_user(H token) {
     if (!GetTokenInformation(token, 1, text, sizeof text, &bytes)) return (U)-1;
     return (*(U **)text)[3];
 }
+// Services take a token with a limit for one of a sandbox.
+static int limited_token(H token) {
+    U bytes, has = 2;
+    return !GetTokenInformation(token, 21, &has, 4, &bytes) || has;
+}
 static int nothing_of_root(void) {
     return !opens(L"/System/users/directory/wxe.secret", READS, 3) && !opens(L"/System/etc/wxe-setup-test", WRITES, 2);
 }
@@ -409,7 +414,7 @@ static U boxed(U pid) {
     if (sizeof(H) == 4) return 1;
     if (!caller || !OpenProcessToken(caller, 15, &token) || !DuplicateTokenEx(token, 14, 0, 2, 2, &impersonation)) return 2;
     if (!SetThreadToken(0, impersonation)) return 3;
-    const int reads = opens(private, READS, 3);
+    const int reads = opens(private, READS, 3) || !OpenThreadToken((H)-2, 8, 1, &more) || !limited_token(more);
     // Not even now can it start a program with the token.
     static W line[] = L"service.exe task";
     const int primary = DuplicateTokenEx(token, 15, 0, 2, 1, &more), started = starts(token, line) != 0;
@@ -472,7 +477,7 @@ static U with_token(U pid) {
     const U uid = token_user(token);
     for (U way = 0; way < 2; ++way) {
         if (!(way ? ImpersonateLoggedOnUser(token) : SetThreadToken(0, impersonation))) return 3 + way;
-        if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now) != uid) return 5;
+        if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now) != uid || limited_token(now)) return 5;
         if (!nothing_of_root() || (uid ? !nothing_of_service() : stores(0))) return 6;
         if (opens(private, READS, 3) != (uid != 0)) return 7; // a file of the user
         const U around = looks_around();

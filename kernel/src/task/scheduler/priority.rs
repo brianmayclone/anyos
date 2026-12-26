@@ -288,6 +288,7 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
     // While it runs as another user, the rights of that user are the most.
     let most = if limits.home.is_some() { limits.current } else { caller };
     limits.current = more.map_or(limits.process, |more| most.with(more));
+    limits.lent &= !more.is_some_and(|more| more.denies(crate::task::restriction::ADMINISTRATORS));
     let acting = if limits.home.is_some() { acting.min(limits.acting) } else { acting };
     limits.acting = if more.is_some() { acting } else { 0 };
     true
@@ -317,6 +318,7 @@ pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8,
     }
     thread.limits.home = Some(home);
     thread.limits.loan = loan;
+    thread.limits.lent = !system && !named && !limits.denies(crate::task::restriction::ADMINISTRATORS);
     // A service of an installation never gets the rights of an administrator.
     thread.limits.current = if system {
         limits

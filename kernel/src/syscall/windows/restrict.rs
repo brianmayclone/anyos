@@ -90,7 +90,7 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
     match op {
         0 if handle == u64::MAX => answer(limits(own)?.process),
         0 => answer(limits(handles::first_thread(handle, LIMITED_QUERY)?)?.process),
-        1 => answer(limits(own)?.current),
+        1 => answer(limits(own)?.shown()),
         2 => set(own, Some(more)),
         3 => set(own, None),
         4 => {
@@ -171,5 +171,5 @@ pub(super) fn spawn_forbidden() -> bool {
 pub(super) fn child_limits(bits: u64) -> Option<Limits> {
     let caller = scheduler::thread_limits(scheduler::current_tid())?;
     let process = caller.process.with(Restriction::from_bits(bits));
-    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member, home: None, loan: 0 })
+    Some(Limits { process, current: process, acting: 0, job: caller.job, member: caller.member, home: None, loan: 0, lent: false })
 }

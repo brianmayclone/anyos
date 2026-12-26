@@ -55,6 +55,14 @@ impl Restriction {
         self == Self::NONE
     }
 
+    pub fn denies(self, identity: u32) -> bool {
+        self.denied & identity != 0
+    }
+
+    fn without(self, identity: u32) -> Self {
+        Self { denied: self.denied & !identity, ..self }
+    }
+
     /// Both restrictions at once
     pub fn with(self, other: Self) -> Self {
         Self {
@@ -135,6 +143,8 @@ pub struct Limits {
     pub home: Option<(u16, u16)>,
     /// The call that this other user comes from, 0 if none
     pub loan: u64,
+    /// The caller itself is not limited in this way, see `shown`
+    pub lent: bool,
 }
 
 /// A number for one call that a server may act for
@@ -144,10 +154,17 @@ pub fn new_loan() -> u64 {
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0 };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0, home: None, loan: 0, lent: false };
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0 }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member, home: None, loan: 0, lent: false }
+    }
+
+    /// What a token of this thread says. A service that acts for an ordinary user
+    /// has the rights of an administrator taken away, which that user does not
+    /// have anyway. Programs take a token with a limit for one of a sandbox.
+    pub fn shown(&self) -> Restriction {
+        if self.lent { self.current.without(ADMINISTRATORS) } else { self.current }
     }
 }
 

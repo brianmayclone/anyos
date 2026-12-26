@@ -547,6 +547,7 @@ impl Thread {
     pub(crate) fn lose_rights(&mut self) {
         use crate::task::{restriction::Restriction, users::windows_setup::NOBODY};
         self.limits.current = Restriction::NOTHING;
+        self.limits.lent = false;
         self.set_identity(NOBODY, NOBODY);
     }
 
@@ -555,6 +556,7 @@ impl Thread {
             self.set_identity(uid, gid);
         }
         self.limits.loan = 0;
+        self.limits.lent = false;
     }
 
     /// CPU samples taken in user mode.
