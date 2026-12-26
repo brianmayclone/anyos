@@ -17,6 +17,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod guess;
 pub(crate) mod sysv;
 
 /// Base virtual address for SHM mappings in user processes.
@@ -48,7 +49,32 @@ pub struct SharedRegion {
 }
 
 static SHARED_REGIONS: Spinlock<Vec<SharedRegion>> = Spinlock::new(Vec::new());
+/// For System V segments, which have owners and rights of their own.
 static NEXT_REGION_ID: Spinlock<u32> = Spinlock::new(1);
+
+const FIRST_NUMBER: u32 = 0x100_0000;
+/// Windows programs use the number as the handle of a window. Handles from here
+/// on are controls and helper windows, see `create_window` in `windows/ui.rs`.
+pub(crate) const END_OF_NUMBERS: u32 = 0x4000_0000;
+
+/// Who knows the number of a region may map it, so nobody can work it out from
+/// another one. The low numbers belong to System V.
+struct Numbers([u32; 4]);
+
+impl Numbers {
+    /// Take them before the lock, the random source can be slow.
+    fn draw() -> Self {
+        let mut bytes = [0u8; 16];
+        crate::random::fill_random(&mut bytes);
+        Self(core::array::from_fn(|i| {
+            u32::from_ne_bytes(core::array::from_fn(|j| bytes[i * 4 + j])) % (END_OF_NUMBERS - FIRST_NUMBER) + FIRST_NUMBER
+        }))
+    }
+
+    fn free(&self, regions: &[SharedRegion]) -> Option<u32> {
+        self.0.into_iter().find(|id| regions.iter().all(|r| r.id != *id))
+    }
+}
 
 /// Maximum total SHM bytes for normal apps (256 MiB).
 const MAX_SHM_NORMAL: usize = 256 * 1024 * 1024;
@@ -154,15 +180,10 @@ fn create_region(size: usize, owner_tid: u32, close_offset: Option<usize>) -> Op
     }
 
     let frames = allocate_zeroed(pages)?;
-    let id = {
-        let mut guard = NEXT_REGION_ID.lock();
-        let id = *guard;
-        *guard += 1;
-        id
-    };
+    let numbers = Numbers::draw();
 
-    let region = SharedRegion {
-        id,
+    let mut region = SharedRegion {
+        id: 0,
         physical_frames: Arc::new(RegionPages(frames)),
         size: pages * FRAME_SIZE,
         owner_tid,
@@ -180,6 +201,12 @@ fn create_region(size: usize, owner_tid: u32, close_offset: Option<usize>) -> Op
         drop(region);
         return None;
     }
+    let Some(id) = numbers.free(&regions) else {
+        drop(regions);
+        drop(region);
+        return None;
+    };
+    region.id = id;
     regions.push(region);
     Some(id)
 }
@@ -197,16 +224,14 @@ pub fn create_kernel(size: usize) -> Option<u32> {
     }
 
     let frames = allocate_zeroed(pages)?;
-    let id = {
-        let mut guard = NEXT_REGION_ID.lock();
-        let id = *guard;
-        *guard += 1;
-        id
-    };
+    let numbers = Numbers::draw();
 
-    SHARED_REGIONS.lock().push(SharedRegion {
+    let pages_owner = Arc::new(RegionPages(frames));
+    let mut regions = SHARED_REGIONS.lock();
+    let id = numbers.free(&regions)?;
+    regions.push(SharedRegion {
         id,
-        physical_frames: Arc::new(RegionPages(frames)),
+        physical_frames: pages_owner,
         size: pages * FRAME_SIZE,
         owner_tid: 0,
         close_offset: None,
@@ -216,6 +241,14 @@ pub fn create_kernel(size: usize) -> Option<u32> {
         mappings: Vec::new(),
     });
     Some(id)
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn release_kernel(id: u32) {
+    let mut regions = SHARED_REGIONS.lock();
+    let gone = regions.iter().position(|r| r.id == id && r.mappings.is_empty()).map(|at| regions.swap_remove(at));
+    drop(regions);
+    drop(gone);
 }
 
 /// Map a shared memory region into the calling process's address space.

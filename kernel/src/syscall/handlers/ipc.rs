@@ -5,7 +5,11 @@
 
 use super::helpers::{copy_to_user_bytes, copy_user_bytes, is_valid_user_ptr, read_user_str};
 
+use super::current_space;
+use crate::fs::vfs::{DOCK, NOTIFYD, RDPD, SESSIONHOST, VDAGENT, VNCD};
 use crate::ipc::event_bus::{self, EventData};
+use crate::ipc::shared_memory;
+use crate::task::scheduler;
 use core::sync::atomic::Ordering;
 
 // =========================================================================
@@ -224,7 +228,28 @@ pub fn sys_evt_chan_create(name_ptr: u64, name_len: u32) -> u32 {
 
 /// Subscribe to module channel. ebx=chan_id, ecx=filter. Returns sub_id.
 pub fn sys_evt_chan_subscribe(chan_id: u32, filter: u32) -> u32 {
-    event_bus::channel_subscribe(chan_id, filter)
+    let service = event_bus::is_service_channel(chan_id)
+        && (scheduler::current_thread_uid() == 0
+            || [DOCK, SESSIONHOST, NOTIFYD].contains(&scheduler::current_system_image()));
+    event_bus::channel_subscribe(chan_id, filter, current_space(), service)
+}
+
+/// The desktop believes what these requests say, so check it here.
+fn may_request(words: &[u32; 5]) -> bool {
+    const REGISTER_SUB: u32 = 0x100C;
+    const INJECT_KEY: u32 = 0x1022;
+    const INJECT_POINTER: u32 = 0x1023;
+    const WINDOW_PREVIEWS: u32 = 0x1047;
+    match words[0] {
+        // Where the input for a thread goes.
+        REGISTER_SUB => scheduler::thread_page_directory(words[1]).is_some_and(|pd| pd.as_u64() == current_space()),
+        // Input of somebody at another computer. It could answer any question.
+        INJECT_KEY | INJECT_POINTER => {
+            [VNCD, RDPD, VDAGENT].contains(&scheduler::current_system_image())
+        }
+        WINDOW_PREVIEWS => scheduler::current_system_image() == DOCK,
+        _ => true,
+    }
 }
 
 /// Copy the ABI's five native-endian words without allocating a temporary
@@ -237,8 +262,11 @@ fn read_event(channel: u32, ptr: u64) -> Option<EventData> {
     let mut words = unsafe { (ptr as *const Words).read_unaligned() };
     // Dock progress carries no owner-bound SHM. Authenticate both broadcast
     // and unicast metadata here before the event reaches the consumer.
-    if words[0] == 4 && channel == event_bus::djb2_hash(b"dock") {
-        words[1] = crate::task::scheduler::current_tid();
+    if words[0] == 4 && channel == event_bus::DOCK {
+        words[1] = scheduler::current_tid();
+    }
+    if channel == event_bus::COMPOSITOR && !may_request(&words) {
+        return None;
     }
     Some(EventData { words })
 }
@@ -248,13 +276,13 @@ pub fn sys_evt_chan_emit(chan_id: u32, event_ptr: u64) -> u32 {
     let Some(evt) = read_event(chan_id, event_ptr) else {
         return u32::MAX;
     };
-    event_bus::channel_emit(chan_id, evt);
+    event_bus::channel_emit(chan_id, current_space(), evt);
     0
 }
 
 /// Poll module channel. ebx=chan_id, ecx=sub_id, edx=buf_ptr. Returns 1/0.
 pub fn sys_evt_chan_poll(chan_id: u32, sub_id: u32, buf_ptr: u64) -> u32 {
-    if let Some(evt) = event_bus::channel_poll(chan_id, sub_id) {
+    if let Some(evt) = event_bus::channel_poll(chan_id, sub_id, current_space()) {
         if buf_ptr != 0 {
             let mut bytes = [0u8; 20];
             for (i, word) in evt.words.iter().enumerate() {
@@ -273,13 +301,13 @@ pub fn sys_evt_chan_poll(chan_id: u32, sub_id: u32, buf_ptr: u64) -> u32 {
 
 /// Unsubscribe from module channel. ebx=chan_id, ecx=sub_id.
 pub fn sys_evt_chan_unsubscribe(chan_id: u32, sub_id: u32) -> u32 {
-    event_bus::channel_unsubscribe(chan_id, sub_id);
+    event_bus::channel_unsubscribe(chan_id, sub_id, current_space());
     0
 }
 
 /// Destroy a module channel. ebx=chan_id.
 pub fn sys_evt_chan_destroy(chan_id: u32) -> u32 {
-    event_bus::channel_destroy(chan_id);
+    event_bus::channel_destroy(chan_id, current_space());
     0
 }
 
@@ -298,7 +326,7 @@ pub fn sys_evt_chan_emit_to(chan_id: u32, sub_id: u32, event_ptr: u64) -> u32 {
 /// `timeout_ms` = `u32::MAX` means wait indefinitely (capped at 60s safety net).
 pub fn sys_evt_chan_wait(chan_id: u32, sub_id: u32, timeout_ms: u32) -> u32 {
     if timeout_ms == 0 {
-        return event_bus::channel_has_events(chan_id, sub_id) as u32;
+        return event_bus::channel_has_events(chan_id, sub_id, current_space()) as u32;
     }
     let tid = crate::task::scheduler::current_tid();
 
@@ -314,12 +342,12 @@ pub fn sys_evt_chan_wait(chan_id: u32, sub_id: u32, timeout_ms: u32) -> u32 {
     let now = crate::arch::hal::timer_current_ticks();
     let wake_at = now.wrapping_add(ticks);
 
-    match event_bus::channel_register_waiter_and_block(chan_id, sub_id, tid, wake_at) {
+    match event_bus::channel_register_waiter_and_block(chan_id, sub_id, current_space(), tid, wake_at) {
         event_bus::WaitStatus::Ready => 1,
         event_bus::WaitStatus::Unavailable => 0,
         event_bus::WaitStatus::Blocked => {
             crate::task::scheduler::schedule();
-            event_bus::channel_finish_wait(chan_id, sub_id, tid) as u32
+            event_bus::channel_finish_wait(chan_id, sub_id, current_space(), tid) as u32
         }
     }
 }
@@ -362,18 +390,30 @@ pub fn sys_shm_create(size: u32) -> u32 {
 
 /// Byte capacity of an existing shared memory region. Zero means unavailable.
 pub fn sys_shm_size(shm_id: u32) -> u32 {
-    u32::try_from(crate::ipc::shared_memory::region_size(shm_id)).unwrap_or(0)
+    let size = u32::try_from(shared_memory::region_size(shm_id)).unwrap_or(0);
+    if size == 0 {
+        shared_memory::guess::missed(shm_id);
+    }
+    size
 }
 
 /// Map a shared memory region into the caller's address space.
 /// ebx=shm_id. Returns virtual address (u32) or 0 on failure.
 pub fn sys_shm_map(shm_id: u32) -> u32 {
-    crate::ipc::shared_memory::map_into_current(shm_id) as u32
+    let address = shared_memory::map_into_current(shm_id) as u32;
+    if address == 0 {
+        shared_memory::guess::missed(shm_id);
+    }
+    address
 }
 
 /// Map a fresh, size-checked IPC transfer from the expected creator.
 pub fn sys_shm_map_transfer(shm_id: u32, owner_tid: u32, bytes: u32) -> u32 {
-    crate::ipc::shared_memory::map_transfer(shm_id, owner_tid, bytes as usize) as u32
+    let address = shared_memory::map_transfer(shm_id, owner_tid, bytes as usize) as u32;
+    if address == 0 {
+        shared_memory::guess::missed(shm_id);
+    }
+    address
 }
 
 /// Unmap a shared memory region from the caller's address space.

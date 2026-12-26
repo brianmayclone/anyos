@@ -3347,6 +3347,7 @@ pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
     drop(batch);
     // Registry keys must be gone before the root can be reused.
     crate::ipc::shared_memory::cleanup_address_space(pml4_phys);
+    crate::ipc::event_bus::space_ended(pml4_phys.as_u64());
     physical::free_frame(pml4_phys);
 }
 

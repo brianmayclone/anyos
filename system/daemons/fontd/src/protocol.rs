@@ -92,7 +92,7 @@ fn load_font(path: &str) -> (u32, u32) {
 
     match loader::load_to_shm(path) {
         Some((shm_id, size)) => {
-            anyos_std::println!("[fontd]   -> shm={} ({} KB)", shm_id, size / 1024);
+            anyos_std::println!("[fontd]   -> {} KB", size / 1024);
             cache::insert(path, shm_id, size);
             (shm_id, size)
         }

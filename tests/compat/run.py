@@ -118,7 +118,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
         # This guest has no network and so no Linux base with these folders.
         for folder in ("tmp", "var/tmp"):
             (opt.parent / folder).mkdir(parents=True, exist_ok=True)
-        for name in ("swap", "shm", "serial", "event", "pipe"):
+        for name in ("swap", "shm", "private", "serial", "event", "pipe"):
             subprocess.run(["clang", "-O2", "-ffreestanding", "-fno-stack-protector", "-fno-pie",
                             "-mno-red-zone", "-I", repo / "include", "-c", HERE / f"native-{name}.c",
                             "-o", work / "native.o"], check=True)
@@ -721,6 +721,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 if args.pressure:
                     for _ in range(2):
                         check(b"NATIVE_SHM_OK" in guest.command("shmtest"), "shared mappings")
+                        check(b"NATIVE_PRIVATE_OK" in guest.command("privatetest"), "memory and messages of others")
                     output = guest.command("eventtest")
                     timing = re.search(rb"NATIVE_EVENT_OK poll=(\d+) queued=(\d+) ping=(\d+)", output)
                     check(timing, "native event send, wait and wake")

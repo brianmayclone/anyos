@@ -157,8 +157,7 @@ pub(super) fn linux_fb_mmap(_addr: u64, len: u64, prot: u64, flags: u64, offset:
         return linux_err(ENOMEM);
     }
     crate::serial_verbose_println!(
-        "lxe linux fb: mmap shm={} len={:#x} -> {:#x}",
-        info.shm_id,
+        "lxe linux fb: mmap len={:#x} -> {:#x}",
         len,
         mapped
     );
@@ -258,8 +257,7 @@ fn ensure_fb() -> Option<LinuxFbInfo> {
     };
     *guard = Some(info);
     crate::serial_verbose_println!(
-        "lxe linux fb: backing shm={} {}x{} stride={} size={}",
-        shm_id,
+        "lxe linux fb: backing {}x{} stride={} size={}",
         width,
         height,
         stride,

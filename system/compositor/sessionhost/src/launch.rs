@@ -70,7 +70,6 @@ fn announce(announced: &mut Vec<Published>, tid: u32, path: &str, args: &str) {
 pub fn launch_app(
     shm_id: u32, requester: u32, asking: &mut Vec<Asking>, announced: &mut Vec<Published>,
 ) -> Option<u32> {
-    anyos_std::println!("[sessionhost/launch] start shm_id={}", shm_id);
     if shm_id == 0 {
         anyos_std::println!("[sessionhost/launch] invalid shm_id=0");
         return Some(u32::MAX);
@@ -79,7 +78,7 @@ pub fn launch_app(
     // Map the shared memory to read the path
     let addr = ipc::shm_map(shm_id);
     if addr == 0 {
-        anyos_std::println!("[sessionhost/launch] shm_map failed shm_id={}", shm_id);
+        anyos_std::println!("[sessionhost/launch] shm_map failed");
         return Some(u32::MAX);
     }
     anyos_std::println!("[sessionhost/launch] shm mapped addr=0x{:x}", addr);

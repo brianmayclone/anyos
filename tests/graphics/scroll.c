@@ -54,9 +54,9 @@ static int exercise(void) {
     emit(cmd, REGISTER, tid, sub, reply, 0);
     uint32_t shm = call(SYS_SHM_CREATE, WIDTH * HEIGHT * 4, 0, 0);
     uint32_t *p = (uint32_t *)call(SYS_SHM_MAP, shm, 0, 0);
-    if (!shm || shm > 65535 || !p)
+    if (!shm || !p)
         return 2;
-    emit(cmd, CREATE, tid, WIDTH << 16 | HEIGHT, 62 << 16 | 40, shm << 16);
+    emit(cmd, CREATE, tid, WIDTH << 16 | HEIGHT, 62 << 16 | 40, shm);
     uint32_t win = wait_for(reply, sub, CREATED);
     if (!win)
         return 3;

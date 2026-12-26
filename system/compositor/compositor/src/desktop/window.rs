@@ -2628,8 +2628,8 @@ impl Desktop {
         // Emit each window event in one write. Formatting directly to stdout
         // allows concurrent kernel traces to split a field between writes.
         let event = alloc::format!(
-            "compositor: create_window tid={} win={} size={}x{} flags={:#x} shm={}\n",
-            app_tid, id, content_w, content_h, flags, shm_id
+            "compositor: create_window tid={} win={} size={}x{} flags={:#x}\n",
+            app_tid, id, content_w, content_h, flags
         );
         anyos_std::fs::write(1, event.as_bytes());
 

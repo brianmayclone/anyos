@@ -1039,9 +1039,9 @@ mod instances;
 static APP_INSTANCES: instances::Registry = instances::Registry::new();
 
 fn activate_instance(tid: u32) {
-    use crate::ipc::event_bus::{channel_create, channel_emit, EventData};
+    use crate::ipc::event_bus::{channel_create, channel_emit, EventData, KERNEL};
     const CMD_FOCUS_BY_TID: u32 = 0x100A;
-    channel_emit(channel_create(b"compositor"), EventData::new(CMD_FOCUS_BY_TID, tid, 0, 0, 0));
+    channel_emit(channel_create(b"compositor"), KERNEL, EventData::new(CMD_FOCUS_BY_TID, tid, 0, 0, 0));
 }
 
 fn spawn_with_stdio(path_ptr: u64, stdout_pipe: u32, args_ptr: u64, stdin_pipe: u32, kind: Stdio) -> u32 {

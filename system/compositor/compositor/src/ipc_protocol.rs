@@ -10,12 +10,17 @@
 #[allow(dead_code)]
 pub(crate) mod title_actions;
 
-/// Create a window: [CMD, app_tid, (width << 16) | height, (x << 16) | y, (shm_id << 16) | flags]
+/// Create a window: [CMD | (flags << 16), app_tid, (width << 16) | height, (x << 16) | y, shm_id]
 /// Width/height and x/y are packed as u16 pairs.
 /// x = 0xFFFF (CW_USEDEFAULT) → compositor auto-places via cascading algorithm.
 /// y = 0xFFFF (CW_USEDEFAULT) → compositor auto-places via cascading algorithm.
 /// Compositor responds with RESP_WINDOW_CREATED.
 pub const CMD_CREATE_WINDOW: u32 = 0x1001;
+
+/// The command of a message. The upper half can hold flags.
+pub fn command(message: &[u32; 5]) -> u32 {
+    message[0] & 0xFFFF
+}
 
 /// Sentinel value for x/y: compositor decides the position (cascading auto-placement).
 pub const CW_USEDEFAULT: u16 = 0xFFFF;

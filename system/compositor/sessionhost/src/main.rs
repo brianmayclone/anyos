@@ -60,19 +60,17 @@ fn main() {
         // Poll launch requests from Dock/Finder
         if ipc::evt_chan_poll(chan, chan_sub, &mut evt) {
             anyos_std::println!(
-                "[sessionhost] evt={} req_sub={} shm_id={}",
+                "[sessionhost] evt={} req_sub={}",
                 evt[0],
-                evt[1],
-                evt[2]
+                evt[1]
             );
             if evt[0] == CMD_LAUNCH_APP {
                 // evt[1] = requester sub_id, evt[2] = shm_id with path
                 let requester_sub = evt[1];
                 let shm_id = evt[2];
                 anyos_std::println!(
-                    "[sessionhost] launch request requester_sub={} shm_id={}",
-                    requester_sub,
-                    shm_id
+                    "[sessionhost] launch request requester_sub={}",
+                    requester_sub
                 );
                 // Nobody has to stand still while the user is being asked.
                 // The final answer follows for those who wait for it.

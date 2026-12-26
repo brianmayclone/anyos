@@ -107,7 +107,7 @@ impl Desktop {
         &mut self,
         cmd: &[u32; 5],
     ) -> Option<(Option<AppIpcTarget>, [u32; 5])> {
-        match cmd[0] {
+        match proto::command(cmd) {
             proto::CMD_CREATE_WINDOW => {
                 let app_tid = cmd[1];
                 let wh = cmd[2];
@@ -116,14 +116,12 @@ impl Desktop {
                 let xy = cmd[3];
                 let raw_x = (xy >> 16) as u16;
                 let raw_y = (xy & 0xFFFF) as u16;
-                let shm_id_and_flags = cmd[4];
-                let shm_id = shm_id_and_flags >> 16;
-                let flags = shm_id_and_flags & 0xFFFF;
+                let shm_id = cmd[4];
+                let flags = cmd[0] >> 16;
 
                 if shm_id == 0 || !self.validate_window_surface(width, height, flags) {
                     anyos_std::println!(
-                        "[ipc] CREATE_WINDOW rejected: shm={} w={} h={}",
-                        shm_id,
+                        "[ipc] CREATE_WINDOW rejected: w={} h={}",
                         width,
                         height
                     );
@@ -132,7 +130,7 @@ impl Desktop {
 
                 let shm_addr = anyos_std::ipc::shm_map(shm_id);
                 if shm_addr == 0 {
-                    anyos_std::println!("[ipc] CREATE_WINDOW shm_map failed for shm_id={}", shm_id);
+                    anyos_std::println!("[ipc] CREATE_WINDOW shm_map failed for tid={}", app_tid);
                     return None;
                 }
 
@@ -323,10 +321,7 @@ impl Desktop {
                 }
                 let shm_addr = anyos_std::ipc::shm_map(shm_id);
                 if shm_addr == 0 {
-                    anyos_std::println!(
-                        "[ipc] ADD_STATUS_ICON shm_map failed for shm_id={}",
-                        shm_id
-                    );
+                    anyos_std::println!("[ipc] ADD_STATUS_ICON shm_map failed");
                     return reply(false);
                 }
                 let pixel_data =
@@ -1080,9 +1075,8 @@ impl Desktop {
         let xy = cmd[3];
         let raw_x = (xy >> 16) as u16;
         let raw_y = (xy & 0xFFFF) as u16;
-        let shm_id_and_flags = cmd[4];
-        let shm_id = shm_id_and_flags >> 16;
-        let flags = shm_id_and_flags & 0xFFFF;
+        let shm_id = cmd[4];
+        let flags = cmd[0] >> 16;
 
         if shm_id == 0 || shm_addr == 0 || !self.validate_window_surface(width, height, flags) {
             return None;

@@ -23,6 +23,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Terminal, security:** the text of the window that the Terminal keeps for the next start can only be read by its user. The new version does not take over text saved by an older one, which could contain such input. Tabs, splits and folders are restored as before.
 - **Linux programs:** links in folders that several programs change at the same time are followed more strictly. This makes the separation of the Linux base from the rest of the system safer.
 - **Surf:** the next page of the same website arrives sooner. Surf keeps the connection open for a minute, so the second page starts in about 95 instead of 230 milliseconds in our test.
+- **Programs are better separated:** a program can no longer reach window contents and messages of other programs, or press keys and buttons in their place. Remote control over VNC and RDP works as before.
+- **Long sessions:** windows still open after a very long time without a restart. Before, a counter could run over.
 - **Linux programs can record the screen:** a program such as OBS Studio gets the picture of the screen after you have allowed it. An indicator stays visible while it records, and you can stop it there.
 - **Reading the screen needs your consent:** every program that wants a picture of the whole screen has to ask, as for camera and microphone. Only Screenshot and the servers for VNC and RDP do without.
 - **VNC:** the server keeps the connection after the first picture, and the client follows when the resolution of the screen changes.

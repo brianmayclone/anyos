@@ -76,6 +76,10 @@ impl EventData {
 
 struct Subscription {
     id: u32,
+    /// Address space that reads it. Numbers of subscriptions are easy to guess.
+    owner: u64,
+    /// A service that takes the requests of programs, see `SERVICES`.
+    service: bool,
     filter: Option<u32>, // None = all events, Some(type) = only that type
     queue: VecDeque<EventData>,
     /// Reuse storage between waits. Several threads may share a subscription.
@@ -127,7 +131,7 @@ impl Subscription {
     }
 }
 
-fn broadcast(subs: &mut [Subscription], event: EventData) -> WakeList {
+fn broadcast<'a>(subs: impl Iterator<Item = &'a mut Subscription>, event: EventData) -> WakeList {
     let mut wakes = WakeList::default();
     for sub in subs {
         if sub.filter.is_none() || sub.filter == Some(event.event_type()) {
@@ -147,7 +151,7 @@ static NEXT_SUB_ID: AtomicU32 = AtomicU32::new(1);
 /// Collects blocked waiter TIDs under the lock, wakes them outside
 /// to avoid holding SYSTEM_BUS while acquiring SCHEDULER lock.
 pub fn system_emit(event: EventData) {
-    let wakes = broadcast(&mut SYSTEM_BUS.lock(), event);
+    let wakes = broadcast(SYSTEM_BUS.lock().iter_mut(), event);
     wakes.wake();
     // Also wake compositor — it may be blocked on a channel subscription,
     // not the system bus, but still needs to process system events.
@@ -162,6 +166,8 @@ pub fn system_subscribe(filter: u32) -> u32 {
     let mut bus = SYSTEM_BUS.lock();
     bus.push(Subscription {
         id,
+        owner: 0,
+        service: false,
         filter,
         queue: VecDeque::new(),
         waiters: Vec::new(),
@@ -192,15 +198,41 @@ struct Channel {
     subs: Vec<Subscription>,
 }
 
+impl Channel {
+    fn leave(&mut self, owner: u64) -> Vec<Subscription> {
+        let (gone, stay) = core::mem::take(&mut self.subs).into_iter().partition(|s| s.owner == owner);
+        self.subs = stay;
+        gone
+    }
+}
+
 static MODULE_BUS: Spinlock<BTreeMap<u32, Channel>> = Spinlock::new(BTreeMap::new());
 
 /// DJB2 hash for channel name strings.
-pub(crate) fn djb2_hash(bytes: &[u8]) -> u32 {
+pub(crate) const fn djb2_hash(bytes: &[u8]) -> u32 {
     let mut hash: u32 = 5381;
-    for &b in bytes {
-        hash = hash.wrapping_mul(33).wrapping_add(b as u32);
+    let mut i = 0;
+    while i < bytes.len() {
+        hash = hash.wrapping_mul(33).wrapping_add(bytes[i] as u32);
+        i += 1;
     }
     hash
+}
+
+pub(crate) const COMPOSITOR: u32 = djb2_hash(b"compositor");
+pub(crate) const DOCK: u32 = djb2_hash(b"dock");
+
+/// Programs send requests to these channels, with the numbers of memory they
+/// share. Only the service behind the channel gets them. What the service
+/// itself sends there is for everybody.
+const SERVICES: [u32; 5] =
+    [COMPOSITOR, DOCK, djb2_hash(b"displayd"), djb2_hash(b"fontd"), djb2_hash(b"sessionhost")];
+
+/// The kernel as the sender or reader.
+pub(crate) const KERNEL: u64 = 0;
+
+pub(crate) fn is_service_channel(channel_id: u32) -> bool {
+    SERVICES.contains(&channel_id)
 }
 
 /// Create a named channel on the module bus.
@@ -212,14 +244,19 @@ pub fn channel_create(name_bytes: &[u8]) -> u32 {
     id
 }
 
-/// Subscribe to a module channel. filter=0 means all events.
-pub fn channel_subscribe(channel_id: u32, filter: u32) -> u32 {
+/// Subscribe to a module channel. filter=0 means all events. `service` is only
+/// true for a program that may read the requests of others.
+pub fn channel_subscribe(channel_id: u32, filter: u32, owner: u64, service: bool) -> u32 {
     let sub_id = NEXT_SUB_ID.fetch_add(1, Ordering::Relaxed);
     let filter = if filter == 0 { None } else { Some(filter) };
     let mut bus = MODULE_BUS.lock();
-    if let Some(channel) = bus.get_mut(&channel_id) {
+    // The channel can have gone with its last reader since it was created.
+    {
+        let channel = bus.entry(channel_id).or_insert(Channel { subs: Vec::new() });
         channel.subs.push(Subscription {
             id: sub_id,
+            owner,
+            service,
             filter,
             queue: VecDeque::new(),
             waiters: Vec::new(),
@@ -241,13 +278,16 @@ pub(crate) fn channel_tells(channel_id: u32, tid: u32) {
 ///
 /// Collects blocked waiter TIDs under the lock, wakes them outside
 /// to avoid holding MODULE_BUS while acquiring SCHEDULER lock.
-pub fn channel_emit(channel_id: u32, event: EventData) {
+pub fn channel_emit(channel_id: u32, sender: u64, event: EventData) {
     let wakes = {
         let mut bus = MODULE_BUS.lock();
         let Some(channel) = bus.get_mut(&channel_id) else {
             return;
         };
-        broadcast(&mut channel.subs, event)
+        let request = sender != KERNEL
+            && is_service_channel(channel_id)
+            && !channel.subs.iter().any(|s| s.service && s.owner == sender);
+        broadcast(channel.subs.iter_mut().filter(|s| s.service || !request), event)
     };
     wakes.wake();
 }
@@ -272,10 +312,10 @@ pub fn channel_emit_to(channel_id: u32, target_sub_id: u32, event: EventData) {
 }
 
 /// Poll for the next event on a module channel subscription.
-pub fn channel_poll(channel_id: u32, sub_id: u32) -> Option<EventData> {
+pub fn channel_poll(channel_id: u32, sub_id: u32, owner: u64) -> Option<EventData> {
     let mut bus = MODULE_BUS.lock();
     if let Some(channel) = bus.get_mut(&channel_id) {
-        if let Some(sub) = channel.subs.iter_mut().find(|s| s.id == sub_id) {
+        if let Some(sub) = channel.subs.iter_mut().find(|s| s.id == sub_id && s.owner == owner) {
             return sub.queue.pop_front();
         }
     }
@@ -283,13 +323,13 @@ pub fn channel_poll(channel_id: u32, sub_id: u32) -> Option<EventData> {
 }
 
 /// Unsubscribe from a module channel.
-pub fn channel_unsubscribe(channel_id: u32, sub_id: u32) {
+pub fn channel_unsubscribe(channel_id: u32, sub_id: u32, owner: u64) {
     let removed = {
         let mut bus = MODULE_BUS.lock();
         let Some(ch) = bus.get_mut(&channel_id) else {
             return;
         };
-        let Some(index) = ch.subs.iter().position(|s| s.id == sub_id) else {
+        let Some(index) = ch.subs.iter().position(|s| s.id == sub_id && s.owner == owner) else {
             return;
         };
         ch.subs.remove(index)
@@ -299,17 +339,37 @@ pub fn channel_unsubscribe(channel_id: u32, sub_id: u32) {
     }
 }
 
-/// Destroy a module channel. Release potentially large queues and notify
-/// waiting clients outside the critical section.
-pub fn channel_destroy(channel_id: u32) {
-    let removed = MODULE_BUS.lock().remove(&channel_id);
-    if let Some(ch) = removed {
-        for sub in ch.subs {
-            for tid in sub.waiters {
-                crate::task::scheduler::wake_thread(tid);
-            }
+/// Leave a module channel for good. It ends with its last reader. Release
+/// potentially large queues and notify waiting clients outside the critical
+/// section.
+pub fn channel_destroy(channel_id: u32, owner: u64) {
+    let gone = {
+        let mut bus = MODULE_BUS.lock();
+        let Some(channel) = bus.get_mut(&channel_id) else {
+            return;
+        };
+        let gone = channel.leave(owner);
+        if channel.subs.is_empty() {
+            bus.remove(&channel_id);
+        }
+        gone
+    };
+    for sub in gone {
+        for tid in sub.waiters {
+            crate::task::scheduler::wake_thread(tid);
         }
     }
+}
+
+/// The address space ended, and its number can be used again.
+pub(crate) fn space_ended(owner: u64) {
+    let mut gone = Vec::new();
+    MODULE_BUS.lock().retain(|_, channel| {
+        if channel.subs.iter().any(|s| s.owner == owner) {
+            gone.push(channel.leave(owner));
+        }
+        !channel.subs.is_empty()
+    });
 }
 
 /// Lock-free check if SYSTEM_BUS or MODULE_BUS lock is currently held.
@@ -331,13 +391,14 @@ pub enum WaitStatus {
 pub fn channel_register_waiter_and_block(
     channel_id: u32,
     sub_id: u32,
+    owner: u64,
     tid: u32,
     wake_at: u32,
 ) -> WaitStatus {
     let mut bus = MODULE_BUS.lock();
     let Some(sub) = bus
         .get_mut(&channel_id)
-        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id))
+        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id && s.owner == owner))
     else {
         return WaitStatus::Unavailable;
     };
@@ -353,11 +414,11 @@ pub fn channel_register_waiter_and_block(
 
 /// Timeouts and spurious wakes may leave a registration in place. Remove
 /// only this waiter and check readiness without reacquiring the lock.
-pub fn channel_finish_wait(channel_id: u32, sub_id: u32, tid: u32) -> bool {
+pub fn channel_finish_wait(channel_id: u32, sub_id: u32, owner: u64, tid: u32) -> bool {
     let mut bus = MODULE_BUS.lock();
     let Some(sub) = bus
         .get_mut(&channel_id)
-        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id))
+        .and_then(|ch| ch.subs.iter_mut().find(|s| s.id == sub_id && s.owner == owner))
     else {
         return false;
     };
@@ -368,10 +429,10 @@ pub fn channel_finish_wait(channel_id: u32, sub_id: u32, tid: u32) -> bool {
 }
 
 /// Non-blocking check if a channel subscription has queued events.
-pub fn channel_has_events(channel_id: u32, sub_id: u32) -> bool {
+pub fn channel_has_events(channel_id: u32, sub_id: u32, owner: u64) -> bool {
     let bus = MODULE_BUS.lock();
     if let Some(channel) = bus.get(&channel_id) {
-        if let Some(sub) = channel.subs.iter().find(|s| s.id == sub_id) {
+        if let Some(sub) = channel.subs.iter().find(|s| s.id == sub_id && s.owner == owner) {
             return !sub.queue.is_empty();
         }
     }

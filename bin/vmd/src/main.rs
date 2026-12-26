@@ -538,10 +538,9 @@ fn cmd_create(uuid: &str) {
     // vmmanager needs the SHM ID promptly; disk/ISO loading can be slow.
     send_status(&format!("created 0 {}", shm_id));
     anyos_std::println!(
-        "[vmd] VM '{}' created ({} MiB RAM, shm={})",
+        "[vmd] VM '{}' created ({} MiB RAM)",
         config.name,
-        config.ram_mb,
-        shm_id
+        config.ram_mb
     );
 
     // Attach disk image as AHCI port 0 (HDD).

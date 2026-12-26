@@ -82,12 +82,13 @@ pub(crate) fn handle_ipc_commands(
     let mut i = 0;
     while i < cmd_count {
         let cmd = cmds[i];
-        if cmd[0] < 0x1000 || cmd[0] >= 0x2000 {
+        let command = ipc_protocol::command(&cmd);
+        if !(0x1000..0x2000).contains(&command) {
             i += 1;
             continue;
         }
 
-        match cmd[0] {
+        match command {
             ipc_protocol::CMD_CREATE_WINDOW => {
                 let app_tid = cmd[1];
                 let wh = cmd[2];
@@ -96,9 +97,8 @@ pub(crate) fn handle_ipc_commands(
                 let xy = cmd[3];
                 let raw_x = (xy >> 16) as u16;
                 let raw_y = (xy & 0xFFFF) as u16;
-                let shm_id_and_flags = cmd[4];
-                let shm_id = shm_id_and_flags >> 16;
-                let flags = shm_id_and_flags & 0xFFFF;
+                let shm_id = cmd[4];
+                let flags = cmd[0] >> 16;
 
                 let valid = {
                     acquire_lock();
@@ -305,11 +305,12 @@ pub(crate) fn handle_ipc_commands(
                 let desktop = unsafe { desktop_ref() };
                 while i < cmd_count {
                     let c = cmds[i];
-                    if c[0] < 0x1000 || c[0] >= 0x2000 {
+                    let command = ipc_protocol::command(&c);
+                    if !(0x1000..0x2000).contains(&command) {
                         i += 1;
                         continue;
                     }
-                    match c[0] {
+                    match command {
                         ipc_protocol::CMD_CREATE_WINDOW
                         | ipc_protocol::CMD_RESIZE_SHM
                         | ipc_protocol::CMD_LIST_WINDOW_TIDS

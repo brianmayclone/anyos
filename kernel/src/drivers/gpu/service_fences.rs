@@ -47,7 +47,7 @@ impl Event {
     /// The page is written before. If the channel is full, the event is lost,
     /// the number on the page is not.
     pub fn send(self) {
-        event_bus::channel_emit(self.channel, event_bus::EventData { words: self.words });
+        event_bus::channel_emit(self.channel, event_bus::KERNEL, event_bus::EventData { words: self.words });
     }
 }
 

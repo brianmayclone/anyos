@@ -474,13 +474,13 @@ extern "C" fn export_create_window(
     let y_u16: u16 = if y < 0 { 0xFFFF } else { (y as u32).min(0xFFFE) as u16 };
 
     // Send CREATE_WINDOW command to compositor
-    // [CMD, app_tid, (width << 16) | height, (x << 16) | y, (shm_id << 16) | flags]
+    // [CMD | (flags << 16), app_tid, (width << 16) | height, (x << 16) | y, shm_id]
     let cmd: [u32; 5] = [
-        CMD_CREATE_WINDOW,
+        CMD_CREATE_WINDOW | (flags << 16),
         tid,
         (width << 16) | (height & 0xFFFF),
         ((x_u16 as u32) << 16) | (y_u16 as u32),
-        (shm_id << 16) | (flags & 0xFFFF),
+        shm_id,
     ];
     syscall::evt_chan_emit(channel_id, &cmd);
 

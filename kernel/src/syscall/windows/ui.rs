@@ -1728,7 +1728,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let owner = scheduler::current_tid();
     let region = shm::create_with_close_flag(size, owner, core::mem::offset_of!(Surface, closed))?;
     let args = alloc::format!("wxeui window {} {} {} {}", region, width, height, title);
-    if args.len() > 255 || region >= 0x4000_0000 {
+    if args.len() > 255 || region >= shm::END_OF_NUMBERS {
         shm::destroy(region, owner);
         return None;
     }

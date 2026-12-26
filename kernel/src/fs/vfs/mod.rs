@@ -11,6 +11,7 @@ pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
 pub(crate) use protected::{shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{DOCK, NOTIFYD, SESSIONHOST, VDAGENT};
 mod mounts;
 mod esp;
 mod fat_drive;

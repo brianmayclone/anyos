@@ -9,11 +9,15 @@ const SYSTEM_PARENT: u32 = u32::MAX;
 pub(crate) const SCREENSHOT: u32 = 22;
 pub(crate) const VNCD: u32 = 23;
 pub(crate) const RDPD: u32 = 24;
+pub(crate) const DOCK: u32 = 25;
+pub(crate) const SESSIONHOST: u32 = 26;
+pub(crate) const NOTIFYD: u32 = 27;
+pub(crate) const VDAGENT: u32 = 28;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 21] = [
+const IMAGES: [(&str, u32); 25] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -35,6 +39,10 @@ const IMAGES: [(&str, u32); 21] = [
     ("/Applications/Screenshot.app/Screenshot", SCREENSHOT),
     ("/System/bin/vncd", VNCD),
     ("/System/bin/rdpd", RDPD),
+    ("/System/compositor/dock", DOCK),
+    ("/System/Sessionhost", SESSIONHOST),
+    ("/System/notifyd", NOTIFYD),
+    ("/System/bin/vdagent", VDAGENT),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.

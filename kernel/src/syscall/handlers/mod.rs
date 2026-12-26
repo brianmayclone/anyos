@@ -94,29 +94,20 @@ pub(crate) fn release_screen(pd: u64) {
 /// and each call checks is_compositor() — lock contention would be severe.
 pub(super) fn is_compositor() -> bool {
     let comp_pd = COMPOSITOR_PD.load(Ordering::Relaxed);
-    if comp_pd == 0 {
-        return false;
+    comp_pd != 0 && current_space() == comp_pd
+}
+
+/// The address space of the caller, without the scheduler's lock.
+pub(super) fn current_space() -> u64 {
+    let table: u64;
+    unsafe {
+        #[cfg(target_arch = "x86_64")]
+        core::arch::asm!("mov {}, cr3", out(reg) table);
+        #[cfg(target_arch = "aarch64")]
+        core::arch::asm!("mrs {}, ttbr0_el1", out(reg) table);
     }
-    #[cfg(target_arch = "x86_64")]
-    {
-        let current_cr3: u64;
-        unsafe {
-            core::arch::asm!("mov {}, cr3", out(reg) current_cr3);
-        }
-        // CR3 bits [12..] are the physical page directory address; mask off flags in low 12 bits
-        return (current_cr3 & !0xFFF) == comp_pd;
-    }
-    #[cfg(target_arch = "aarch64")]
-    {
-        // On AArch64 use TTBR0_EL1 as the equivalent page-directory identifier
-        let ttbr0: u64;
-        unsafe {
-            core::arch::asm!("mrs {}, ttbr0_el1", out(reg) ttbr0);
-        }
-        return (ttbr0 & !0xFFF) == comp_pd;
-    }
-    #[allow(unreachable_code)]
-    false
+    // The low bits are flags or the number of the space in the TLB.
+    table & !0xFFF
 }
 
 /// True when the calling thread runs in the display-layout-owner

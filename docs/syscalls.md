@@ -272,8 +272,8 @@ pipe by ID. Another reader may have drained the pipe in the meantime.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 140 | `shm_create` | size | shm_id (>0) or 0 | Create shared memory region |
-| 141 | `shm_map` | shm_id | vaddr or 0 | Map shared memory into current process |
+| 140 | `shm_create` | size | shm_id (>0) or 0 | Create shared memory region. The number is random, 31 bits long; whoever is told it may map the region |
+| 141 | `shm_map` | shm_id | vaddr or 0 | Map shared memory into current process. After many unknown numbers the call waits |
 | 142 | `shm_unmap` | shm_id | 0 or error | Unmap shared memory from current process |
 | 143 | `shm_destroy` | shm_id | 0 or error | Destroy shared memory (creator only) |
 
@@ -299,10 +299,10 @@ unmaps the region or exits.
 |---|------|------|--------|-------------|
 | 63 | `evt_chan_create` | name_ptr, name_len | channel_id | Create named event channel |
 | 64 | `evt_chan_subscribe` | chan_id, filter | sub_id | Subscribe to channel events |
-| 65 | `evt_chan_emit` | chan_id, event_ptr (20 bytes) | 0 | Broadcast event to all channel subscribers |
-| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1 or 0 | Poll next event from channel subscription |
+| 65 | `evt_chan_emit` | chan_id, event_ptr (20 bytes) | 0, or u32::MAX if refused | Broadcast event to all channel subscribers. On `compositor`, `dock`, `displayd`, `fontd` and `sessionhost` only the service gets what programs send |
+| 66 | `evt_chan_poll` | chan_id, sub_id, buf_ptr | 1 or 0 | Poll next event from a channel subscription of this process |
 | 67 | `evt_chan_unsubscribe` | chan_id, sub_id | 0 | Unsubscribe from channel |
-| 68 | `evt_chan_destroy` | chan_id | 0 | Destroy channel (creator only) |
+| 68 | `evt_chan_destroy` | chan_id | 0 | Remove the subscriptions of this process. The channel ends with the last one |
 | 69 | `evt_chan_emit_to` | chan_id, sub_id, event_ptr | 0 | Unicast event to specific subscriber |
 | 70 | `evt_chan_wait` | chan_id, sub_id, timeout_ms | 1 or 0 | Blocking wait for channel event with timeout |
 

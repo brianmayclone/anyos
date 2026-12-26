@@ -19,6 +19,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::ipc::shared_memory::test_break_overlap,
         },
         TestCase {
+            name: "shared_numbers_and_guessing",
+            run: test_shared_numbers,
+        },
+        TestCase {
             name: "service_pipes_know_the_sender",
             run: test_keyring_pipes,
         },
@@ -210,28 +214,48 @@ fn test_channel_lifecycle(ctx: &mut TestContext) {
     let ch = event_bus::channel_create(b"kunit_test_ch");
     ctx.expect_ne(ch, 0u32, "channel_create returns nonzero id");
 
-    let sub = event_bus::channel_subscribe(ch, 0xFFFF_FFFF);
+    let sub = event_bus::channel_subscribe(ch, 0xFFFF_FFFF, 7, false);
     ctx.expect_ne(sub, 0u32, "channel_subscribe returns nonzero sub_id");
 
     ctx.expect_false(
-        event_bus::channel_has_events(ch, sub),
+        event_bus::channel_has_events(ch, sub, 7),
         "no events after subscribe",
     );
 
-    event_bus::channel_unsubscribe(ch, sub);
-    event_bus::channel_destroy(ch);
+    event_bus::channel_unsubscribe(ch, sub, 7);
+    event_bus::channel_destroy(ch, 7);
     ctx.expect_true(true, "channel lifecycle completed without panic");
 }
 
 fn test_channel_poll_empty(ctx: &mut TestContext) {
     let ch = event_bus::channel_create(b"kunit_poll_empty");
-    let sub = event_bus::channel_subscribe(ch, 0xFFFF_FFFF);
+    let sub = event_bus::channel_subscribe(ch, 0xFFFF_FFFF, 7, false);
 
-    let result = event_bus::channel_poll(ch, sub);
+    let result = event_bus::channel_poll(ch, sub, 7);
     ctx.expect_none(result, "poll on empty channel returns None");
 
-    event_bus::channel_unsubscribe(ch, sub);
-    event_bus::channel_destroy(ch);
+    event_bus::channel_unsubscribe(ch, sub, 7);
+    event_bus::channel_destroy(ch, 7);
+}
+
+fn test_shared_numbers(ctx: &mut TestContext) {
+    use crate::ipc::shared_memory::{create_kernel, guess::charge, region_size};
+    let ids: [u32; 4] = core::array::from_fn(|_| create_kernel(4096).unwrap_or(0));
+    ctx.expect_true(ids.iter().all(|id| (0x100_0000..0x4000_0000).contains(id)), "numbers are large, and window handles");
+    ctx.expect_true(ids.windows(2).all(|p| p[0].abs_diff(p[1]) > 1), "no number follows from another");
+    ctx.expect_true(ids.iter().all(|id| region_size(*id) == 4096), "each finds its region");
+    ids.iter().for_each(|id| crate::ipc::shared_memory::release_kernel(*id));
+    ctx.expect_true(ids.iter().all(|id| region_size(*id) == 0), "regions are gone");
+
+    // A thousand ticks a second. 64 misses are free, then ten pass each second.
+    let mut paid = 0;
+    let mut waits = [0; 66];
+    for wait in &mut waits {
+        (*wait, paid) = charge(paid, 5000, 1000);
+    }
+    ctx.expect_true(waits[..64].iter().all(|w| *w == 0) && waits[64..] == [100, 200], "misses get slow");
+    ctx.expect_true(charge(1_000_000, 5000, 1000).0 == 10_000, "nobody waits for ever");
+    ctx.expect_true(charge(paid, 60_000, 1000).0 == 0, "a break pays for them");
 }
 
 // ── Named pipe ────────────────────────────────────────────────────────────────
