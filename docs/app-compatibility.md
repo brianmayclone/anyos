@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**494 app and platform combinations** · 215 Linux · 40 Windows · 215 Android · 24 macOS
+**495 app and platform combinations** · 215 Linux · 41 Windows · 215 Android · 24 macOS
 
 Reviewed 26 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -267,7 +267,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Crysis single-player demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Its [setup program](https://github.com/brianmayclone/anyos/issues/2222) installs the game, the Visual C++ 2005 runtime and DirectX. It asks once whether to go on without a Windows Firewall entry. The installed game was started from its menu and the beginning of the first level played at 1920×1080 with mouse, keyboard and sound, mostly at 24 to 44 FPS on VirGL with an RTX 5090. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ✓ | ✓ | The desktop program shows system information, its menu and dialogs, and its CPU benchmark ran to the end. The free edition uploads its result and shows it only on a web page, which has not been seen in anyOS yet. The Visual C++ runtime has to be in System32. The GPU benchmark is unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
-| [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Selected a Label in the 2D scene and read its text in the Inspector. Missing icons, a blank alignment menu and shader errors remain. Saving is unverified. |
+| [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Selected a Label in the 2D scene and read its text in the Inspector. Missing icons, a blank alignment menu and shader errors remain. Saving is unverified. A 3D project with light and shadow runs with Direct3D 12 in a window and in full screen, at 12 to 15 FPS on the processor of a busy computer. |
 | [gVim 9.2.1563](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Saved, edited and reloaded a text file. Menu and toolbar remain incomplete. |
 | [jq 1.8.2](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Extracted `[12, 30, 50]` from a local JSON file and exited successfully. |
 | [LibreOffice 26.8.3.1](wxe/cli.md#libreoffice) | Windows · WXE | ? | ✗ | The version check passes. [Writer](https://github.com/brianmayclone/anyos/issues/7) exits during startup. Use LXE to edit documents. |
@@ -288,6 +288,7 @@ The Office marks refer to the **German x64 offline deployment** with the origina
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✓ | Client of December 2026, 64-bit. Signed in with the QR code, opened the store and the library, installed two games and started them. VirtIO graphics rendered by the processor. |
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Version 3.5.2 also displayed a PDF. Toolbar drawing remains incomplete. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
+| [Thrive 2.0.0](https://github.com/brianmayclone/anyos/issues/2353) | Windows · WXE | ? | ✗ | Starts with Direct3D 12 and plays the music of its menu, but the screen stays black. Virtual machine without a graphics card. |
 | [TrackMania Nations Forever](https://github.com/brianmayclone/anyos/issues/2265) | Windows · WXE | ? | ✓ | Showed its menus and drove a race with the keyboard in a virtual machine without a graphics card, at about 10 FPS. Needs `d3dx9_30.dll` from Microsoft's DirectX runtime. The complete setup and sound remain to be checked. |
 | [Veloren, weekly build of August 2024](https://github.com/brianmayclone/anyos/issues/2271) | Windows · WXE | ? | ✓ | Open-world game with OpenGL (`WGPU_BACKEND=opengl`). Created a world and a character, walked and looked around with sound, all in a virtual machine without a graphics card. There the sound of the world has short gaps, as the processor also draws the picture. Not measured on a graphics card yet. Online play was not tried. |
 | [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✓ | ✓ | The official installer completes the .NET desktop workload on an NVMe disk, after .NET Framework 4.8. The IDE opens without an account, creates a C# console project (.NET 10), builds it, opens it again and runs it with Ctrl+F5. The program shows its text in the debug console. Editing and saving, breakpoints, Windows Forms and C++ are untested. |
