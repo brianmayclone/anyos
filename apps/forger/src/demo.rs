@@ -24,6 +24,8 @@ pub mod apprentice;
 pub mod ring;
 #[path = "demo/ring_yard.rs"]
 mod ring_yard;
+#[path = "demo/plant_yard.rs"]
+mod plant_yard;
 #[path = "demo/plant.rs"]
 pub mod plant;
 #[path = "demo/works.rs"]

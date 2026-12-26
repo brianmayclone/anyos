@@ -20,7 +20,7 @@ pub const HOUR: f32 = 50.0;
 const DEEP: i32 = 24;
 /// Edge of a lump of it, and one of how many lumps of rock it is.
 const LUMP: i32 = 4;
-const RARE: u32 = 130;
+const RARE: u32 = 400;
 /// How far a counter finds it through the rock.
 pub const SENSES: f32 = 9.0;
 

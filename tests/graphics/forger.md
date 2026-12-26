@@ -329,6 +329,15 @@ coolers and pumps; heaters draw only what somebody asks for; a gap ends it; iron
 mends it; a still drips. `forger_net.rs` lets a guest steer one.
 `--showcase --ring` cools, lights and overloads one in anyOS.
 
+## The whole way
+
+`forger_way.rs` begins with bare hands and ends with a burning Tokamak, only with the
+rules of the game: it digs tunnels through the real land and takes the ores they show,
+fills real flasks, finishes all sixteen topics, runs a reactor for 40 quiet minutes and
+lights the ring. It fails if something cannot be had. It also adds up the time: 22 hours
+of pure work without looking around, building nicely or getting lost. Two things are
+reckoned and not played: riding (10 blocks a second) and the power the villages take.
+
 ## Diving
 
 `--showcase --land=2 --seed=42 --dive` goes below with gear, looks at the diver

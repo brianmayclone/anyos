@@ -1,15 +1,11 @@
 //! A small nuclear plant in a hall of concrete: it starts, gives power, and
 //! at the end nobody looks after its pumps.
 
-use super::{Demo, Scene};
+use super::{plant_yard, Demo, Scene};
 use crate::block::*;
 use crate::math::*;
 use crate::physics::Cell;
 use crate::state::GameState;
-
-/// Half the width of the hall, and its height.
-const HALL: i32 = 4;
-const HIGH: i32 = 8;
 
 fn place(s: &GameState) -> Cell {
     let (x, _, z) = s.sim.world.spawn();
@@ -19,7 +15,7 @@ fn place(s: &GameState) -> Cell {
 
 pub fn plant(s: &mut GameState) -> Demo {
     let [x, y, z] = place(s);
-    build(&mut s.sim.world, [x, y, z]);
+    plant_yard::build(&mut s.sim.world, [x, y, z]);
     for _ in 0..4 {
         s.sim.reactors.load(&s.sim.world, [x, y + 1, z]);
     }
@@ -33,51 +29,6 @@ pub fn plant(s: &mut GameState) -> Demo {
     s.player.set_flying(true);
     look(s, [7.5, 6.0, 9.5], [4.5, 3.0, 0.0]);
     Demo::of(Scene::Plant)
-}
-
-/// The core stands in a pool, a gangway leads around it. Turbines, generator
-/// and battery stand outside in the open.
-pub fn build(w: &mut crate::world::World, [x, y, z]: Cell) {
-    let mut set = |c: Cell, id| w.set_block(x + c[0], y + c[1], z + c[2], id);
-    for (i, k) in (-9..=12).flat_map(|i| (-9..=12).map(move |k| (i, k))) {
-        (1..=16).for_each(|h| set([i, h, k], AIR));
-        set([i, 0, k], CONCRETE);
-        let edge = i.abs().max(k.abs());
-        for h in 1..=HIGH {
-            let id = if edge == HALL || h == HIGH && edge < HALL || edge == HALL - 1 && h <= 2 { CONCRETE } else if edge < HALL - 1 && h <= 2 { WATER } else { continue };
-            set([i, h, k], id);
-        }
-        if (5..=8).contains(&i) && k.abs() <= 4 {
-            (1..=2).for_each(|h| set([i, h, k], CONCRETE));
-        }
-    }
-    set([0, 1, 0], CORE);
-    for (i, k) in [(3, 0), (-3, 0), (0, 3), (0, -3)] {
-        set([i, 2, k], PUMP);
-    }
-    // A cable around the gangway, but not in the corner of the panel.
-    for (i, k) in (-3i32..=3).flat_map(|i| (-3i32..=3).map(move |k| (i, k))) {
-        if i.abs().max(k.abs()) == 3 && !(i < -1 && k < -1) {
-            set([i, 3, k], CABLE);
-        }
-    }
-    set([-3, 3, -3], PANEL);
-    set([-2, 3, -2], AIR);
-    set([-2, 3, -3], GUARD);
-    for i in 4..=5 {
-        set([i, 3, 0], CABLE);
-    }
-    (-3..=4).for_each(|k| set([6, 3, k], CABLE));
-    for k in [-2, -1, 1, 2] {
-        set([5, 3, k], TURBINE);
-    }
-    set([7, 3, 0], fueled(TANK));
-    set([7, 3, 2], BATTERY);
-    for k in [-3, 4] {
-        set([7, 3, k], LAMP);
-    }
-    // Light in the hall.
-    set([-1, 3, 2], AIR);
 }
 
 /// Look from one place of the yard to another.
