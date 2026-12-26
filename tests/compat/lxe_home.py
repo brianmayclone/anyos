@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Home folders of Linux programs from Terminal, before and after an update.
 
-In older versions the programs of all accounts used /root. Here root opens the
-folder again, and an account leaves its settings there. After a restart they are
-in the home folder of that account, and programs of root run nothing of them.
+In older versions the programs of all accounts used /root. Here root restores
+that state, with settings of an account. After a restart they are in the home
+folder of that account, and programs of root run nothing of them.
 """
 from pathlib import Path
 import re
@@ -38,12 +38,15 @@ def main():
     machine = Machine(args, disk)
 
     def before(work):
-        work.guest.command(f"/System/bin/chmod 0xFFF {ROOTFS}/root")
-        work.guest.command(f"/System/bin/cp /root.rc {ROOTFS}/root/.profile")
-
-    def leave(work):
-        work.guest.command(f"/System/bin/cp /account.rc {ROOTFS}/root/.bashrc")
-        work.guest.command(f"/System/bin/cp /account.rc {ROOTFS}/root/.profile")
+        # lxed closes the folder at the next start, so root leaves the files of
+        # the account as well.
+        for command in (f"chmod 0xFFF {ROOTFS}/root", f"cp /root.rc {ROOTFS}/root/.profile",
+                        f"cp /account.rc {ROOTFS}/root/.bashrc", f"chown 1000:1000 {ROOTFS}/root/.bashrc"):
+            work.guest.command("/System/bin/" + command)
+        result = work.guest.command(f"/System/bin/stat {ROOTFS}/root/.bashrc")
+        assert re.search(rb"Uid: 1000\b", result), result[-400:]
+        # The computer is switched off without a shutdown.
+        work.guest.command("/System/bin/sync")
 
     def as_root(work):
         for command in (SHELL, "lxe run /bin/bash -l -c id"):
@@ -66,13 +69,14 @@ def main():
         # As if the computer went off after the folder was closed.
         work.guest.command(f"/System/bin/cp /root.rc {ROOTFS}/root/.bashrc")
         work.guest.command(f"/System/bin/chmod 500 {ROOTFS}/root")
+        work.guest.command("/System/bin/sync")
 
     def resumed(work):
         as_root(work)
         result = work.guest.command("lxe run /usr/bin/find /root -printf %p:%m:%u:")
         assert b"/root/older-files/.bashrc:" in result, result[-600:]
 
-    for uid, step in ((0, before), (1000, leave), (0, as_root), (1000, as_account), (0, interrupt), (0, resumed)):
+    for uid, step in ((0, before), (0, as_root), (1000, as_account), (0, interrupt), (0, resumed)):
         machine.use(uid, step)
         print("PASS", step.__name__, flush=True)
 
