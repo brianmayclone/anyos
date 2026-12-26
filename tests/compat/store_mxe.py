@@ -15,7 +15,8 @@ type "app store"
 expect "PERM_NEEDED for '/Applications/App Store.app'" 30
 wait 1
 key ret
-wait 10
+expect "spawn: '/Applications/App Store.app' -> T" 30
+wait 20
 # macOS in the sidebar, its second page, Transmission
 click 100 284
 wait 1
