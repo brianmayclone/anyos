@@ -705,11 +705,11 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 |---|------|------|--------|-------------|
 | 270 | `disk_list` | buf_ptr, buf_size | device_count | List disk devices |
 | 271 | `disk_partitions` | disk_id, buf_ptr, buf_size | partition_count | List partitions on a disk |
-| 272 | `disk_read` | device_id, lba, count, buf_ptr, buf_size | bytes_read or error | Read sectors by LBA |
-| 273 | `disk_write` | device_id, lba, count, buf_ptr, buf_size | bytes_written or error | Write sectors by LBA |
-| 274 | `partition_create` | disk_id, entry_ptr, entry_size | 0 or error | Create a new partition entry |
-| 275 | `partition_delete` | disk_id, index | 0 or error | Delete a partition |
-| 276 | `partition_rescan` | disk_id | 0 or error | Rescan disk partitions |
+| 272 | `disk_read` | device_id, lba, count, buf_ptr, buf_size | bytes_read or error | Read sectors by LBA. Root; other accounts read the first sector and a disc image |
+| 273 | `disk_write` | device_id, lba, count, buf_ptr, buf_size | bytes_written or error | Write sectors by LBA. Root |
+| 274 | `partition_create` | disk_id, entry_ptr, entry_size | 0 or error | Create a new partition entry. Root |
+| 275 | `partition_delete` | disk_id, index | 0 or error | Delete a partition. Root |
+| 276 | `partition_rescan` | disk_id | 0 or error | Rescan disk partitions. Root |
 | 277 | `disk_eject` | disk_id | 0 or error | Safely eject a removable disk: flush all dirty data, unmount all partitions, remove block device. 255 takes out the disc of the optical drive and opens the tray |
 
 ## Filesystem Sync

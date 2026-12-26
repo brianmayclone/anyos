@@ -18,6 +18,13 @@ use super::helpers::is_valid_user_ptr;
 #[cfg(target_arch = "x86_64")]
 use crate::drivers::i2c::I2cDevice;
 
+/// The sensors and power chips on the bus and the clock of the processor
+/// belong to the services of the system.
+#[cfg(target_arch = "x86_64")]
+fn root() -> bool {
+    crate::task::scheduler::current_thread_is_root()
+}
+
 // ── SYS_THERMAL_READ (320) ────────────────────────────────────────────────────
 
 /// Write thermal readings into a user-space buffer.
@@ -119,7 +126,7 @@ pub fn sys_acpi_sleep(state: u32) -> u32 {
         let s = match state {
             0 => SleepState::S0,
             3 if sys_power(3, 0) == 0 => return 0,
-            5 => SleepState::S5,
+            5 if root() => SleepState::S5,
             _ => return u32::MAX,
         };
         crate::arch::x86::acpi_pm::request_sleep_state(s);
@@ -172,7 +179,7 @@ pub fn sys_acpi_perf(cmd: u32, arg: u32) -> u32 {
     {
         match cmd {
             0 => crate::arch::x86::acpi_pm::get_perf_level() as u32,
-            1 => {
+            1 if root() => {
                 crate::arch::x86::acpi_pm::set_perf_level(arg as u8);
                 0
             }
@@ -193,7 +200,7 @@ pub fn sys_acpi_perf(cmd: u32, arg: u32) -> u32 {
 pub fn sys_i2c_read(addr: u32, reg: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
-        if addr > 0x7F || reg > 0xFF {
+        if !root() || addr > 0x7F || reg > 0xFF {
             return u32::MAX;
         }
         let dev = I2cDevice { addr: addr as u8 };
@@ -216,7 +223,7 @@ pub fn sys_i2c_read(addr: u32, reg: u32) -> u32 {
 pub fn sys_i2c_write(addr: u32, reg: u32, value: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
-        if addr > 0x7F || reg > 0xFF || value > 0xFF {
+        if !root() || addr > 0x7F || reg > 0xFF || value > 0xFF {
             return u32::MAX;
         }
         let dev = I2cDevice { addr: addr as u8 };
@@ -240,7 +247,7 @@ pub fn sys_i2c_write(addr: u32, reg: u32, value: u32) -> u32 {
 pub fn sys_i2c_detect(addr: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
-        if addr > 0x7F {
+        if !root() || addr > 0x7F {
             return 0;
         }
         if crate::drivers::i2c::i2c_detect(addr as u8) {

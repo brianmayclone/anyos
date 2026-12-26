@@ -14,6 +14,36 @@ use super::helpers::{copy_to_user_bytes, copy_user_bytes};
 /// caller yet keeps the allocation bounded.
 const MAX_DISK_IO_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Whether the caller may go past the file system. It would otherwise read
+/// the files of every account and change drives that nobody has mounted.
+/// Setup runs as root as well.
+fn raw_access() -> bool {
+    crate::task::scheduler::current_thread_is_root()
+}
+
+/// What every account may read: the first sector, which names the format, and
+/// a disc image on a drive of its own. `disc` is the length of that image.
+pub(crate) fn open_to_all(lba: u32, count: u32, disc: Option<u64>) -> bool {
+    lba == 0 && count == 1 || disc.is_some_and(|end| lba as u64 + count as u64 <= end)
+}
+
+/// Sectors of the ISO 9660 image that fills this drive from its start.
+fn disc_sectors(dev: &crate::drivers::storage::blockdev::BlockDevice) -> Option<u64> {
+    let system = crate::fs::vfs::root_blockdev_id()
+        .and_then(crate::drivers::storage::blockdev::get_device);
+    if dev.partition.is_some() || system.is_none_or(|s| s.disk_id == dev.disk_id) {
+        return None;
+    }
+    let mut head = [0u8; 512];
+    dev.read_sectors(64, 1, &mut head).then(|| disc_length(&head)).flatten()
+}
+
+/// Length in sectors from the primary volume descriptor.
+pub(crate) fn disc_length(head: &[u8; 512]) -> Option<u64> {
+    (head[0] == 1 && &head[1..6] == b"CD001" && head[128..130] == [0, 8])
+        .then(|| u32::from_le_bytes([head[80], head[81], head[82], head[83]]) as u64 * 4)
+}
+
 /// SYS_DISK_LIST - List block devices.
 /// Each entry is 64 bytes:
 ///   [0]     id (u8)
@@ -206,6 +236,10 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
         None => return u32::MAX,
     };
 
+    if !raw_access() && !open_to_all(lba, count, None) && !open_to_all(lba, count, disc_sectors(&dev)) {
+        return u32::MAX;
+    }
+
     let mut kbuf = alloc::vec![0u8; needed as usize];
     if !dev.read_sectors(lba, count, &mut kbuf) {
         return u32::MAX;
@@ -245,6 +279,10 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
         None => return u32::MAX,
     };
 
+    if !raw_access() && !open_to_all(lba, count, None) && !open_to_all(lba, count, disc_sectors(&dev)) {
+        return u32::MAX;
+    }
+
     let mut kbuf = alloc::vec![0u8; needed as usize];
     if !dev.read_sectors(lba, count, &mut kbuf) {
         return u32::MAX;
@@ -264,6 +302,10 @@ pub fn sys_disk_read(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_siz
 /// Returns sectors written, or u32::MAX on error.
 pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_size: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+
+    if !raw_access() {
+        return u32::MAX;
+    }
 
     let needed = count as u64 * 512;
     if needed > buf_size as u64 || buf_ptr == 0 {
@@ -356,6 +398,9 @@ pub fn sys_disk_write(device_id: u32, lba: u32, count: u32, buf_ptr: u64, buf_si
 /// default storage backend.
 fn partition_create_impl(disk_id: u32, entry_ptr: u64, entry_size: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    if !raw_access() {
+        return u32::MAX;
+    }
     let Ok(disk) = u8::try_from(disk_id) else {
         return u32::MAX;
     };
@@ -443,6 +488,9 @@ pub fn sys_partition_create(disk_id: u32, entry_ptr: u64, entry_size: u32) -> u3
 /// Shared implementation for partition_delete on both architectures.
 fn partition_delete_impl(disk_id: u32, index: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    if !raw_access() {
+        return u32::MAX;
+    }
     let Ok(disk) = u8::try_from(disk_id) else {
         return u32::MAX;
     };
@@ -502,6 +550,9 @@ pub fn sys_partition_delete(disk_id: u32, index: u32) -> u32 {
 #[cfg(target_arch = "x86_64")]
 pub fn sys_partition_rescan(disk_id: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    if !raw_access() {
+        return u32::MAX;
+    }
     let Ok(disk) = u8::try_from(disk_id) else {
         return u32::MAX;
     };
@@ -530,6 +581,9 @@ pub fn sys_partition_rescan(disk_id: u32) -> u32 {
 #[cfg(target_arch = "aarch64")]
 pub fn sys_partition_rescan(disk_id: u32) -> u32 {
     use crate::drivers::storage::blockdev;
+    if !raw_access() {
+        return u32::MAX;
+    }
     blockdev::remove_partition_devices(disk_id as u8);
     blockdev::scan_and_register_partitions(disk_id as u8);
     let devices = blockdev::list_devices();

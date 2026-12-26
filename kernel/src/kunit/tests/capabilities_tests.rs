@@ -36,6 +36,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: test_cap_all,
         },
         TestCase {
+            name: "raw_disk_reads",
+            run: test_raw_disk_reads,
+        },
+        TestCase {
             name: "refusal_holds",
             run: test_refusal,
         },
@@ -338,4 +342,24 @@ fn test_decision_file(ctx: &mut TestContext) {
     let old = parse_decision("granted=0x1\n").unwrap();
     ctx.expect_true(old.asked.is_none() && !old.leaves_open(CAP_FILESYSTEM) && old.leaves_open(CAP_NETWORK), "file of an earlier version");
     ctx.expect_true(parse_decision("asked=0x3").is_none() && parse_decision("granted=x").is_none(), "damaged");
+}
+
+fn test_raw_disk_reads(ctx: &mut TestContext) {
+    use crate::syscall::handlers::{disc_length, open_to_all};
+    ctx.expect_true(open_to_all(0, 1, None), "the first sector names the format");
+    ctx.expect_false(open_to_all(0, 2, None), "nothing behind it");
+    ctx.expect_false(open_to_all(1, 1, None), "nor another sector");
+    ctx.expect_false(open_to_all(0, 0, None), "nor an empty request");
+    let mut head = [0u8; 512];
+    ctx.expect_true(disc_length(&head).is_none(), "an empty sector is no disc");
+    head[0] = 1;
+    head[1..6].copy_from_slice(b"CD001");
+    head[80] = 100;
+    ctx.expect_true(disc_length(&head).is_none(), "blocks of another size");
+    head[129] = 8;
+    let disc = disc_length(&head);
+    ctx.expect_true(disc == Some(400), "a hundred blocks");
+    ctx.expect_true(open_to_all(396, 4, disc), "the end of the disc");
+    ctx.expect_false(open_to_all(397, 4, disc), "not past it");
+    ctx.expect_false(open_to_all(u32::MAX, u32::MAX, disc), "nor far away");
 }

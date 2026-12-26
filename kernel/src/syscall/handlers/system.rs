@@ -52,6 +52,9 @@ pub fn sys_time(buf_ptr: u64) -> u32 {
 /// show this time plus `ahead`.
 /// Returns 0 on success, u32::MAX on error.
 pub fn sys_set_time(buf_ptr: u64) -> u32 {
+    if !super::authorization::existing_right() {
+        return u32::MAX;
+    }
     // Read the 8-byte time record through a mapping-validated copy so a NULL,
     // kernel-space, or unmapped pointer returns an error instead of faulting or
     // reading kernel memory.
@@ -990,7 +993,7 @@ pub fn sys_get_hostname(buf_ptr: u64, buf_len: u32) -> u32 {
 ///   arg1: name_ptr, arg2: name_len
 /// Returns 0 on success, u32::MAX on error.
 pub fn sys_set_hostname(name_ptr: u64, name_len: u32) -> u32 {
-    if name_ptr == 0 || name_len == 0 || name_len > 63 {
+    if !super::authorization::existing_right() || name_ptr == 0 || name_len == 0 || name_len > 63 {
         return u32::MAX;
     }
     // Read the name through the mapping-validated helper first, then store it
@@ -1237,6 +1240,9 @@ fn x86_reboot_sequence() -> ! {
 /// arg1: 0 = disable (default, kernel-only output), 1 = enable (all driver/subsystem messages).
 /// Returns 0 on success.
 pub fn sys_set_serial_verbose(enable: u32) -> u32 {
+    if !super::authorization::existing_right() {
+        return u32::MAX;
+    }
     let enabled = enable != 0;
     crate::drivers::serial::set_verbose(enabled);
     crate::serial_println!(

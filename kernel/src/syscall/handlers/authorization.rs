@@ -105,7 +105,8 @@ fn administrator(uid: u16, gid: u16) -> bool {
     uid == 0 || gid == 0 || users::is_member(uid, 0)
 }
 
-fn existing_right() -> bool {
+/// Whether the caller is an administrator already.
+pub(super) fn existing_right() -> bool {
     let uid = scheduler::current_thread_uid();
     uid == 0 || administrator(uid, scheduler::current_thread_gid())
 }
