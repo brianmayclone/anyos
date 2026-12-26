@@ -60,7 +60,7 @@ void menu_changed(void) { if (asking) return; menus = YES; redraw_later(); }
 static BOOL check_due, opening;
 static void check_menu(CFRunLoopTimerRef t, void *i) { check_due = NO; @autoreleasepool { send_menu(NO); } }
 static void check_later(void) { if (check_due || asking) return; check_due = YES; CFRunLoopTimerRef t = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + .3, 0, 0, 0, check_menu, NULL); CFRunLoopAddTimer(CFRunLoopGetMain(), t, kCFRunLoopCommonModes); CFRelease(t); }
-static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
+static void before_waiting(CFRunLoopObserverRef o, CFRunLoopActivity a, void *i) { [NSApp _modalFirst]; if (!redraw) return; redraw = NO; pulse_drawn(); if (menus) { menus = NO; popups_follow(); send_menu(YES); } check_later(); for (NSWindow *w in [NSArray arrayWithArray:open_windows()]) if (w->_visible) [w displayIfNeeded]; }
 // The connection cannot be read again from inside of its own callback, but an
 // action may well open a message that waits. So all of them take their turn
 // in the queue.

@@ -59,8 +59,18 @@ static void shared(void) {
   CALayer *l = [CALayer layer]; l.frame = CGRectMake(0, 0, 40, 40); l.contents = (__bridge id)s; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00); l.geometryFlipped = YES; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00);
   l.contentsRect = CGRectMake(0, .5, 1, .5); draw(l); PIXEL(5, 5, 0xff00ff00); l.contentsRect = CGRectMake(0, 0, 1, 1); l.bounds = CGRectMake(0, 0, 40, 80); l.contentsGravity = kCAGravityTopLeft; draw(l); PIXEL(5, 5, 0xffff0000); CFRelease(s);
 }
+// The way of Qt: it draws into memory that is not on the screen and says so.
+static void turns(void) {
+  IOSurfaceRef s[2]; for (int i = 0; i < 2; i++) s[i] = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA')});
+  @autoreleasepool {
+    CALayer *l = [CALayer layer]; l.frame = CGRectMake(0, 0, 40, 40); l.contents = (__bridge id)s[0]; CHECK(!IOSurfaceIsInUse(s[0])); draw(l); CHECK(IOSurfaceIsInUse(s[0]) && !IOSurfaceIsInUse(s[1])); draw(l); CHECK(IOSurfaceGetUseCount(s[0]) == 1);
+    l.contents = (__bridge id)s[1]; CHECK(IOSurfaceIsInUse(s[0])); draw(l); CHECK(!IOSurfaceIsInUse(s[0]) && IOSurfaceIsInUse(s[1])); CALayer *top = [CALayer layer]; top.frame = l.frame; [top addSublayer:l]; l.contents = nil; draw(top); CHECK(!IOSurfaceIsInUse(s[1]));
+    l.contents = (__bridge id)s[0]; draw(top); CHECK(IOSurfaceIsInUse(s[0]));
+  }
+  CHECK(!IOSurfaceIsInUse(s[0])); CFRelease(s[0]); CFRelease(s[1]);
+}
 static void views(void) {
   NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(5, 5, 30, 20)]; CHECK(v.layer == nil); v.wantsLayer = YES; CALayer *l = v.layer; CHECK(l && l.delegate == (id)v && CGSizeEqualToSize(l.bounds.size, CGSizeMake(30, 20))); [v setFrameSize:NSMakeSize(12, 13)]; CHECK(CGSizeEqualToSize(l.bounds.size, CGSizeMake(12, 13)));
   Filled *f = [[Filled alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; w.contentView = f; CHECK(f.layer.geometryFlipped); [f.layer layoutIfNeeded]; int n = f.displays; [f setNeedsDisplay:YES]; [f.layer displayIfNeeded]; CHECK(f.displays == n + 1);
 }
-int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); views(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); turns(); views(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

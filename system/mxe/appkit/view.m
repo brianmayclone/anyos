@@ -74,7 +74,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (CALayer *)layer { if (!_layer && [self wantsLayer]) { CALayer *l = [self makeBackingLayer]; if (l && ![l delegate]) [l setDelegate:self]; [self setLayer:l]; } return _layer; }
 - (void)setLayer:(CALayer *)l { if (l == _layer) return; [_layer _setHost:nil]; [l retain]; [_layer release]; _layer = l; if (!l) { [self setNeedsDisplay:YES]; return; } [l _setHost:self]; [l setContentsScale:display.scale / 100.]; [l setNeedsDisplay]; [self _layerSize]; [self _layerChanged]; }
 - (void)_layerSize { if (!_layer) return; [_layer setGeometryFlipped:[self isFlipped]]; [_layer setAnchorPoint:CGPointZero]; [_layer setPosition:_frame.origin]; [_layer setBounds:_bounds]; }
-- (void)_layerChanged { _dirty = YES; redraw_later(); if (_number && !_canvas && [self _kind] == KIND_VIEW && ![_layer _empty]) [self _remake]; }
+- (void)_layerChanged { pulse_layer(); _dirty = YES; redraw_later(); if (_number && !_canvas && [self _kind] == KIND_VIEW && ![_layer _empty]) [self _remake]; }
 - (BOOL)_fillsLayer { return _layer && ([self wantsUpdateLayer] || [self respondsToSelector:@selector(displayLayer:)]); }
 - (BOOL)translatesAutoresizingMaskIntoConstraints { return _translates; } - (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)y { if (_translates == y) return; _translates = y; [self _changed]; }
 - (BOOL)postsFrameChangedNotifications { return _posts; } - (void)setPostsFrameChangedNotifications:(BOOL)y { _posts = y; }

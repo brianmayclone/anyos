@@ -43,7 +43,7 @@ bool CATransform3DIsAffine(CATransform3D t) { return t.m13 == 0 && t.m14 == 0 &&
 
 // ---- The layer
 @implementation CALayer {
-  CGRect _bounds, _part, _center; CGPoint _position, _anchor; CATransform3D _transform, _below; CGFloat _z, _scale, _radius, _line, _blur; float _opacity, _shade; CGColorRef _back, _edge, _dark; id _contents, _delegate, _host; NSMutableArray *_layers; CALayer *_super, *_mask; NSMutableDictionary *_extra, *_moves;
+  CGRect _bounds, _part, _center; CGPoint _position, _anchor; CATransform3D _transform, _below; CGFloat _z, _scale, _radius, _line, _blur; float _opacity, _shade; CGColorRef _back, _edge, _dark; id _contents, _delegate, _host; IOSurfaceRef _onScreen; NSMutableArray *_layers; CALayer *_super, *_mask; NSMutableDictionary *_extra, *_moves;
   BOOL _hidden, _flipped, _clips, _dirty, _unplaced, _again, _drawn;
 }
 @dynamic frame, sublayers, superlayer, contents, delegate, mask, backgroundColor, borderColor, shadowColor, shadowPath;
@@ -52,7 +52,7 @@ bool CATransform3DIsAffine(CATransform3D t) { return t.m13 == 0 && t.m14 == 0 &&
 - (id)init { if ((self = [super init])) { _anchor = CGPointMake(.5, .5); _transform = _below = CATransform3DIdentity; _part = _center = CGRectMake(0, 0, 1, 1); _scale = _opacity = 1; _blur = 3; _gravity = [kCAGravityResize retain]; self.maskedCorners = 15; self.doubleSided = YES; _layers = [[NSMutableArray alloc] init]; } return self; }
 - (id)initWithLayer:(CALayer *)l { if ((self = [self init]) && [l isKindOfClass:[CALayer class]]) { _bounds = l->_bounds; _position = l->_position; _anchor = l->_anchor; _transform = l->_transform; _opacity = l->_opacity; } return self; }
 - (id)initWithCoder:(NSCoder *)c { return [self init]; } - (void)encodeWithCoder:(NSCoder *)c { }
-- (void)dealloc { for (CALayer *l in _layers) l->_super = nil; [_layers release]; [_mask release]; objc_storeWeak(&_delegate, nil); [_contents release]; CGColorRelease(_back); CGColorRelease(_edge); CGColorRelease(_dark); [_extra release]; [_moves release]; [_gravity release]; [minificationFilter release]; [magnificationFilter release]; [name release]; [filters release]; [backgroundFilters release]; [compositingFilter release]; [layoutManager release]; [actions release]; [style release]; [super dealloc]; }
+- (void)dealloc { for (CALayer *l in _layers) l->_super = nil; [_layers release]; [_mask release]; objc_storeWeak(&_delegate, nil); [_contents release]; [self _shown:nil]; CGColorRelease(_back); CGColorRelease(_edge); CGColorRelease(_dark); [_extra release]; [_moves release]; [_gravity release]; [minificationFilter release]; [magnificationFilter release]; [name release]; [filters release]; [backgroundFilters release]; [compositingFilter release]; [layoutManager release]; [actions release]; [style release]; [super dealloc]; }
 - (id)valueForUndefinedKey:(NSString *)k { return [_extra objectForKey:k]; } - (void)setValue:(id)v forUndefinedKey:(NSString *)k { if (!_extra) _extra = [[NSMutableDictionary alloc] init]; if (v) [_extra setObject:v forKey:k]; else [_extra removeObjectForKey:k]; }
 - (void)_setHost:(id)h { _host = h; }
 - (void)_changed { if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(_changed) withObject:nil waitUntilDone:NO]; return; } CALayer *l = self; { TREE while (l->_super) l = l->_super; } [l->_host _layerChanged]; }
@@ -134,10 +134,14 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
   NSString *low = [g lowercaseString]; CGFloat x = [low hasSuffix:@"left"] ? 0 : [low hasSuffix:@"right"] ? 1 : .5, y = [low hasPrefix:@"top"] ? !down : [low hasPrefix:@"bottom"] ? down : .5; return CGRectMake(b.origin.x + x * (b.size.width - s.width), b.origin.y + y * (b.size.height - s.height), s.width, s.height);
 }
 - (void)_draw:(CGContextRef)c down:(BOOL)down { } // a subclass, above the contents
+// Memory is in use from when it is shown until something else is. Programs like
+// those with Qt draw the next picture into other memory then. Into the same, they
+// would not say that there is a new one.
+- (void)_shown:(id)c { IOSurfaceRef s = c && surface(c) ? (IOSurfaceRef)c : NULL, old = _onScreen; if (s == old) return; if (s) { CFRetain(s); IOSurfaceIncrementUseCount(s); } _onScreen = s; if (old) { IOSurfaceDecrementUseCount(old); CFRelease(old); } }
 - (void)_drawBack:(CGContextRef)c { TREE if (!_back) return; CGPathRef p = [self _outline]; CGContextSetFillColorWithColor(c, _back); CGContextAddPath(c, p); CGContextFillPath(c); CGPathRelease(p); }
 - (void)_drawFront:(CGContextRef)c down:(BOOL)down { TREE
   CGContextSaveGState(c); if (_clips) { CGPathRef p = [self _outline]; CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p); }
-  CGImageRef i = picture([self contents], _scale); if (i) {
+  id now = [self contents]; [self _shown:now]; CGImageRef i = picture(now, _scale); if (i) {
     if (!CGRectEqualToRect(_part, CGRectMake(0, 0, 1, 1))) { CGFloat w = CGImageGetWidth(i), h = CGImageGetHeight(i); CGImageRef cut = CGImageCreateWithImageInRect(i, CGRectMake(_part.origin.x * w, _part.origin.y * h, _part.size.width * w, _part.size.height * h)); CGImageRelease(i); i = cut; }
     if (i) { CGRect r = [self _place:CGSizeMake(CGImageGetWidth(i) / _scale, CGImageGetHeight(i) / _scale) down:down]; CGContextSaveGState(c); if (down) { CGContextTranslateCTM(c, 0, 2 * r.origin.y + r.size.height); CGContextScaleCTM(c, 1, -1); } CGContextDrawImage(c, r, i); CGContextRestoreGState(c); CGImageRelease(i); }
   }
@@ -148,7 +152,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
 }
 // From the coordinates of the layer above.
 - (void)_render:(CGContextRef)c down:(BOOL)down { TREE
-  if (_hidden || _opacity <= 0 || [self _empty]) return; CGContextSaveGState(c); CGContextConcatCTM(c, [self _toSuper]); down ^= _flipped; if ([_mask isKindOfClass:[CAShapeLayer class]] && [(CAShapeLayer *)_mask path]) { CGAffineTransform t = [_mask _toSuper]; CGPathRef p = CGPathCreateCopyByTransformingPath([(CAShapeLayer *)_mask path], &t); CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p); }
+  if (_hidden || _opacity <= 0 || [self _empty]) { [self _shown:nil]; return; } CGContextSaveGState(c); CGContextConcatCTM(c, [self _toSuper]); down ^= _flipped; if ([_mask isKindOfClass:[CAShapeLayer class]] && [(CAShapeLayer *)_mask path]) { CGAffineTransform t = [_mask _toSuper]; CGPathRef p = CGPathCreateCopyByTransformingPath([(CAShapeLayer *)_mask path], &t); CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p); }
   BOOL group = _opacity < 1; if (group) { CGContextSetAlpha(c, _opacity); CGContextBeginTransparencyLayer(c, NULL); } [self _drawBack:c]; [self _drawFront:c down:down]; if (group) CGContextEndTransparencyLayer(c); CGContextRestoreGState(c);
 }
 - (void)renderInContext:(CGContextRef)c { [self _prepare]; [self _drawBack:c]; [self _drawFront:c down:_flipped]; }
@@ -160,7 +164,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
   }
   id shown = [one contents]; if (!surface(shown) || !CGRectEqualToRect(one->_part, CGRectMake(0, 0, 1, 1))) return NO; IOSurfaceRef s = (IOSurfaceRef)shown; uint32_t f = IOSurfaceGetPixelFormat(s); if (f == 'RGBA' || IOSurfaceGetBytesPerElement(s) != 4 || IOSurfaceGetWidth(s) != w || IOSurfaceGetHeight(s) != h) return NO;
   if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
-  if (!has_alpha(f)) for (size_t i = 0; i < w * h; i++) pixels[i] |= 0xff000000; else if (_back) return NO; return YES;
+  if (!has_alpha(f)) for (size_t i = 0; i < w * h; i++) pixels[i] |= 0xff000000; else if (_back) return NO; [one _shown:shown]; return YES;
 }
 @end
 
