@@ -19,8 +19,19 @@ pub(crate) enum PageInput {
     Control(u32, usize, ControlInput),
 }
 
+/// The key of a shortcut: a capital letter if one was pressed with Ctrl, or
+/// else its number. The number of a letter key only tells where it is.
+pub(crate) fn shortcut(event: &ui::KeyEvent) -> u32 {
+    match char::from_u32(event.char_code) {
+        Some(letter) if event.ctrl() && letter.is_ascii_graphic() => letter.to_ascii_uppercase() as u32,
+        // It must not be taken for a letter.
+        _ if event.ctrl() && event.keycode < 0x80 => 0,
+        _ => event.keycode,
+    }
+}
+
 fn is_reserved(event: &ui::KeyEvent) -> bool {
-    let shortcut = char::from_u32(event.keycode).unwrap_or_default().to_ascii_uppercase();
+    let shortcut = char::from_u32(shortcut(event)).unwrap_or_default();
     history_shortcut(event)
         || event.ctrl()
             && (matches!(shortcut, 'B' | 'D' | 'L' | 'R' | 'T' | 'W')
@@ -69,9 +80,7 @@ pub(crate) fn receive(control: u32, down: bool) {
     if history_shortcut(&event) {
         return; // Window callback handles the navigation once.
     }
-    let shortcut = char::from_u32(event.keycode)
-        .unwrap_or_default()
-        .to_ascii_uppercase();
+    let shortcut = char::from_u32(shortcut(&event)).unwrap_or_default();
     if event.ctrl() && !event.shift() && shortcut == 'C' {
         if let Some(text) = tab.webview.selected_text() {
             ui::clipboard_set(&text);

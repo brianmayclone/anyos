@@ -3901,11 +3901,7 @@ fn main() {
     win.on_key_down(|e| {
         let ctrl = e.ctrl();
         let shift = e.shift();
-        let key = if ctrl && e.char_code < 128 {
-            (e.char_code as u8).to_ascii_uppercase() as u32
-        } else {
-            e.keycode
-        };
+        let key = keyboard::shortcut(&e);
 
         if devtools::debug_key(key) {
             return;
