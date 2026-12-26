@@ -255,7 +255,11 @@ fn linux_base(path: &str) -> bool {
         return dir.is_none() || is(dir, &["db", "cache"]);
     }
     let (top, second) = (parts.next(), parts.next());
-    !is(top, &["tmp", "run", "dev", "sys", "proc", "home", "root", "mnt", "media"]) && !(is(top, &["var"]) && is(second, &["tmp"]))
+    // Only `/run` itself. The folders in it belong to the running services.
+    if is(top, &["run"]) {
+        return second.is_none();
+    }
+    !is(top, &["tmp", "dev", "sys", "proc", "home", "root", "mnt", "media"]) && !(is(top, &["var"]) && is(second, &["tmp"]))
 }
 
 /// The Debian tools that rebuild a cache in this folder. `change` limits the
@@ -390,7 +394,7 @@ mod tests {
     #[test]
     fn linux_base_without_data_of_accounts() {
         for p in ["System/var/lxe", "/System/var/lxe/db/a", "/system/VAR/lxe/Cache", "System/var/lxe/rootfs", "/System/var/lxe/rootfs/usr/share/doc/a",
-            "/System/var/lxe/rootfs/var/lib/a/b", "/System/var/lxe/rootfs/homes", "/System/var/lxe/rootfs//etc/./a"] {
+            "/System/var/lxe/rootfs/var/lib/a/b", "/System/var/lxe/rootfs/homes", "/System/var/lxe/rootfs/run", "/System/var/lxe/rootfs//etc/./a"] {
             assert!(linux_base(p), "{p}");
         }
         for p in ["", "/", "/System", "/System/var", "/System/var/lxe-alt/rootfs/usr", "/System/var/wxe/db", "/Users/a", "/tmp/System/var/lxe",

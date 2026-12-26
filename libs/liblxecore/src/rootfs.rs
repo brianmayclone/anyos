@@ -279,8 +279,8 @@ fn ensure_linux_apt_dirs(rootfs: &str) {
         let path = linux_path_in_rootfs(rootfs, dir);
         ensure_dir_recursive(&path);
         let _ = fs::chown(&path, LXE_APT_UID, LXE_ROOT_GID);
-        // AnyOS mode bits are RMDC nibbles; keep these writable after apt drops to _apt.
-        let _ = fs::chmod(&path, 0xFFF);
+        // apt downloads as _apt, the owner.
+        let _ = fs::chmod(&path, crate::posix::encode(0o755, true));
     }
     ensure_rootfs_file(rootfs, "/var/lib/dpkg/status", b"", 0o644);
     ensure_rootfs_file(rootfs, "/var/lib/dpkg/available", b"", 0o644);

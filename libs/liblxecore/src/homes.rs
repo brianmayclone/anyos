@@ -3,6 +3,7 @@
 use crate::{config::LxeConfig, posix, rootfs::ensure_dir_recursive};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::fs;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 const DIRECTORY: u32 = 1;
 /// The mode of folders without an explicit one. Everybody can write there.
@@ -82,9 +83,11 @@ pub fn close_root(config: &LxeConfig) {
         anyos_std::println!("lxed: cannot close {}", root);
         return;
     }
+    MOVED.store(0, Ordering::Relaxed);
     if move_foreign(config, &root) && keep_rest(&root) {
         let _ = fs::chmod(&root, posix::encode(0o700, true));
     }
+    anyos_std::println!("lxed: moved {} entries out of {}", MOVED.load(Ordering::Relaxed), root);
 }
 
 fn names(dir: &str) -> Option<Vec<String>> {
@@ -131,13 +134,17 @@ fn keep_rest(root: &str) -> bool {
     done
 }
 
+static MOVED: AtomicU32 = AtomicU32::new(0);
+
 /// Nothing is replaced, a taken name gets a number.
 fn move_into(path: &str, dir: &str, name: &str) -> bool {
     let numbered = (1..100).map(|n| format!("{name}.root-{n}"));
     let free = core::iter::once(String::from(name)).chain(numbered).map(|n| format!("{dir}/{n}"))
         .find(|p| fs::lstat(p, &mut [0u32; 7]) != 0);
     let moved = free.is_some_and(|target| fs::rename(path, &target) == 0);
-    if !moved {
+    if moved {
+        MOVED.fetch_add(1, Ordering::Relaxed);
+    } else {
         anyos_std::println!("lxed: cannot move {}", path);
     }
     moved

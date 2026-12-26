@@ -19,6 +19,9 @@ ROOTFS = "/System/var/lxe/rootfs"
 SHARED = [("usr/share/lxeprobe", 0o755), ("var/lib/lxeprobe", 0o700)]
 
 
+CLOSED = ("etc/profile.d", "opt", "run", "usr/local/bin", "usr/local/lib", "var", "var/cache", "var/lib", "var/log", "var/spool")
+
+
 def package(out, name, version):
     root = out / f"{name}-{version}"
     for folder, mode in [("DEBIAN", 0o755), ("etc", 0o755), *SHARED]:
@@ -31,6 +34,14 @@ def package(out, name, version):
         (root / path).write_text(f"{name} {version}\n")
         (root / path).chmod(mode)
     (root / f"usr/share/lxeprobe/{name}.link").symlink_to(name)
+    # A service with its own user and a folder for its running program.
+    script = root / "DEBIAN/postinst"
+    script.write_text(f"#!/bin/sh\nadduser --system --group --no-create-home --home /var/lib/{name} {name}\n"
+                      f"install -d -o {name} -g {name} -m 0750 /run/{name}\n")
+    script.chmod(0o755)
+    for folder in root.glob("**/"):
+        if folder.relative_to(root).as_posix() not in dict(SHARED):
+            folder.chmod(0o755)  # Whatever the umask of the host is.
     archive = out / f"{name}-{version}.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, archive],
                    check=True, stdout=subprocess.DEVNULL)
@@ -137,6 +148,12 @@ class Work:
             self.guest.wait(self.guest.done.replace(b"code=0 ", rb"code=\d+ "), 30)
         self.shows(f"usr/share/lxeprobe/{name}", name)
         assert b"No such file" in self.guest.command(f"/System/bin/ls {shared}/new")
+        # Nobody prepares the folder of a service that is installed later.
+        for folder in CLOSED:
+            self.guest.offset = self.guest.log.stat().st_size
+            self.guest.enter(f"/System/bin/mkdir {ROOTFS}/{folder}/new")
+            self.guest.wait(self.guest.done.replace(b"code=0 ", rb"code=\d+ "), 30)
+            assert b"No such file" in self.guest.command(f"/System/bin/ls {ROOTFS}/{folder}/new"), folder
 
     def stat(self, path):
         path = f"{ROOTFS}/{path}"
@@ -156,6 +173,12 @@ class Work:
             assert re.search(rb"Uid: 0 +Gid: 0\b", result), (path, result[-400:])
             stored = int(re.search(rb"Mode: 0x([0-9A-F]+)", result)[1], 16)
             assert (stored & 0xFFF) == native(mode, path in dict(SHARED)), (path, hex(stored), oct(mode))
+        for path in CLOSED:
+            stored = int(re.search(rb"Mode: 0x([0-9A-F]+)", self.stat(path))[1], 16)
+            assert (stored & 0xFFF) == native(0o755, True), (path, hex(stored))
+        for name in names:
+            result = self.stat(f"run/{name}")
+            assert re.search(rb"Uid: [1-9]\d\d +Gid: [1-9]\d\d\b", result), (name, result[-400:])
         result = self.stat("etc/ld.so.cache")
         assert re.search(rb"Uid: 0 +Gid: 0\b", result), result[-400:]
 
@@ -182,7 +205,8 @@ def main():
     program, index = sign(args.root, (args.build / "sysroot/System/bin/lxe").resolve(strict=True),
                           "".join(text for _, text in packages))
     kernel = args.kernel and args.kernel.resolve(strict=True)
-    changed = [(program, "/System/bin/lxe"), *index, (newer, "/newer.deb"),
+    changed = [(program, "/System/bin/lxe"),
+               ((args.build / "sysroot/System/bin/lxed").resolve(strict=True), "/System/bin/lxed"), *index, (newer, "/newer.deb"),
                *((archive, f"{CACHE}/{name}_1_{name}.deb") for name, (archive, _) in zip(names, packages))]
     if kernel:
         changed.append((kernel, "/System/kernel.bin"))

@@ -51,6 +51,7 @@ impl RuntimeState {
 
     pub(crate) fn prepare(&self) {
         liblxecore::runtime::prepare_rootfs(&self.config);
+        liblxecore::system_folders::close_system_folders(&self.config);
         liblxecore::homes::close_root(&self.config);
     }
 
@@ -170,6 +171,7 @@ impl RuntimeState {
             self.sync_rootfs();
             // Programs ask as soon as the writer has ended.
             self.look_again();
+            liblxecore::system_folders::close_system_folders(&self.config);
             liblxecore::homes::close_root(&self.config);
             if self.installation == Installation::Ready {
                 self.prepare_home(tid);
