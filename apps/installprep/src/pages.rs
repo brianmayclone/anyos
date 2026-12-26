@@ -61,10 +61,10 @@ pub fn start(app: &mut App) {
     let v = app.body;
     v.clear();
     let foot = form::footer(&v);
-    let make = form::action(&foot, t("Create ISO File"), 150, ui::DOCK_RIGHT);
+    let make = form::action(&foot, t(if app.stick.is_some() { "Write USB Stick" } else { "Create ISO File" }), 150, ui::DOCK_RIGHT);
     form::primary(&make);
     let ready = matches!(app.list, List::Ready { .. });
-    make.set_enabled(ready && !app.target.is_empty() && (app.agreed || !app.any_driver()));
+    make.set_enabled(ready && (app.stick.is_some() || !app.target.is_empty()) && (app.agreed || !app.any_driver()));
     make.on_click(|_| crate::app().make());
     let hint = match app.list {
         List::Ready { .. } if app.any_driver() && !app.agreed => t("Please confirm your rights to the drivers first."),
@@ -101,7 +101,14 @@ pub fn start(app: &mut App) {
     form::note(&page, t("The drivers belong to their makers and are loaded directly from Microsoft."));
     form::note(&page, t("Every signature is checked. Many were never tried with anyOS on a real device."));
 
-    let (_, card) = form::section(&page, t("ISO File"));
+    let (_, card) = form::section(&page, t(if app.sticks.is_empty() { "ISO File" } else { "Target" }));
+    if !app.sticks.is_empty() {
+        choice(app, &form::line(&card, "", app.stick.is_some()));
+    }
+    if app.stick.is_some() {
+        form::note(&page, t("Everything on the USB stick will be erased."));
+        return;
+    }
     let row = form::line(&card, "", true);
     side(&row, t("Change..."), 96, |_| {
         let app = crate::app();
@@ -109,6 +116,21 @@ pub fn start(app: &mut App) {
         start(app);
     });
     text(&row, 0, 430, &short(&app.target, 62), false);
+}
+/// A file, or one of the sticks
+fn choice(app: &App, row: &ui::View) {
+    let sticks = app.sticks.iter().map(|s| format!("{}  \u{b7}  {}", s.name.replace('|', " "), size(s.bytes)));
+    let all: Vec<String> = core::iter::once(t("ISO File").into()).chain(sticks).collect();
+    let list = ui::DropDown::new(&all.join("|"));
+    list.set_dock(ui::DOCK_FILL);
+    list.set_margin(0, 8, 0, 8);
+    list.set_selected_index(app.stick.as_ref().and_then(|s| app.sticks.iter().position(|o| o == s)).map_or(0, |n| n as u32 + 1));
+    list.on_selection_changed(|e| {
+        let app = crate::app();
+        app.stick = (e.index as usize).checked_sub(1).and_then(|n| app.sticks.get(n)).cloned();
+        start(app);
+    });
+    row.add(&list);
 }
 /// The end of a long path says more than its beginning.
 fn short(path: &str, most: usize) -> String {
@@ -240,6 +262,8 @@ pub fn progress(app: &mut App) {
         Stage::Installer => ("Loading anyOS", "It is kept, so the next time is quicker."),
         Stage::Drivers => ("Loading drivers", "Directly from Microsoft, with a check of every signature."),
         Stage::Building => ("Creating the ISO file", "Only a moment."),
+        Stage::Writing => ("Writing the USB stick", "Leave the stick connected."),
+        Stage::Checking => ("Comparing the USB stick", "Leave the stick connected."),
     };
     title.set_text(&format!("{}  \u{b7}  {} %", t(a), part / 10));
     note.set_text(t(b));
@@ -250,7 +274,11 @@ fn lines(v: &ui::View, mut y: i32, text: &str) -> i32 {
     y + 8
 }
 pub fn done(app: &mut App, added: usize, missing: &[&str]) {
-    let v = head(app, Page::End, "circle-check", t("Your ISO file is ready"), &short(&app.target.clone(), 46));
+    let stick = app.stick.clone();
+    let v = match &stick {
+        Some(s) => head(app, Page::End, "circle-check", t("Your USB stick is ready"), &s.name),
+        None => head(app, Page::End, "circle-check", t("Your ISO file is ready"), &short(&app.target.clone(), 46)),
+    };
     let text = match added {
         0 => t("It contains anyOS without additional drivers.").into(),
         1 => t("One driver package was added.").into(),
@@ -260,7 +288,7 @@ pub fn done(app: &mut App, added: usize, missing: &[&str]) {
     if !missing.is_empty() {
         y = lines(&v, y, &format!("{} {}", t("No suitable driver was found for:"), missing.join(", ")));
     }
-    lines(&v, y, t("Write the file to a USB stick with Install-Preparation on another computer, or start it in a virtual machine."));
+    lines(&v, y, t(if stick.is_some() { "Start the other computer from the stick. Many computers show a choice when F12, F11 or Esc is pressed while they start." } else { "Write the file to a USB stick with Install-Preparation on another computer, or start it in a virtual machine." }));
     let foot = form::footer(&v);
     let quit = form::action(&foot, t("Done"), 110, ui::DOCK_RIGHT);
     form::primary(&quit);
@@ -274,12 +302,18 @@ pub fn done(app: &mut App, added: usize, missing: &[&str]) {
     });
 }
 pub fn failed(app: &mut App, error: Error) {
-    let v = head(app, Page::End, "alert-triangle", t("The ISO file was not created"), t("What was loaded so far is kept."));
+    let v = head(app, Page::End, "alert-triangle", t(if app.stick.is_some() { "The USB stick was not written" } else { "The ISO file was not created" }), t("What was loaded so far is kept."));
     let text = match error {
         Error::Network => t("The connection was interrupted. Check your internet connection and try again.").into(),
         Error::Damaged => t("A download was damaged and has been discarded. Please try again.").into(),
         Error::Space(n) => t("{} more free space is needed. Delete something or choose another place.").replace("{}", &size(n)),
         Error::Full => t("There is not enough free space. Delete something or choose another place.").into(),
+        Error::Denied => t("Without permission the USB stick cannot be written.").into(),
+        Error::Gone => t("The USB stick is no longer there. Its content may be incomplete.").into(),
+        Error::Busy => t("The USB stick is in use. Close its files and windows and try again.").into(),
+        Error::Small(n) => t("The USB stick is too small. It needs at least {}.").replace("{}", &size(n)),
+        Error::Defective => t("The USB stick did not return what was written. It is probably defective.").into(),
+        Error::Disk if app.stick.is_some() => t("Reading or writing the USB stick failed.").into(),
         Error::Disk | Error::Stopped => t("The file could not be written. Choose another place.").into(),
     };
     lines(&v, 124, &text);

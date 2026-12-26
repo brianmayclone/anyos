@@ -7,6 +7,7 @@ pub mod chips;
 pub mod drivers;
 pub mod iso;
 pub mod release;
+pub mod stick;
 #[cfg(feature = "system")]
 pub mod system;
 

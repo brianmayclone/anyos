@@ -2,6 +2,8 @@
 //! never offered. The part with administrator rights looks at the drive again
 //! and refuses everything that is not exactly the chosen one.
 use crate::net::{Error, Result, Stop};
+pub use libprep::stick::CHUNK;
+use libprep::stick::{self, Step};
 use std::{
     fs,
     io::{self, Read, Seek, SeekFrom, Write},
@@ -28,10 +30,6 @@ pub struct Drive {
     pub bytes: u64,
 }
 
-/// Blocks as large as any stick writes at once. The size also satisfies the
-/// alignment that unbuffered access needs.
-pub const CHUNK: usize = 4 << 20;
-
 /// Memory at an address that unbuffered access accepts
 pub struct Buffer(Vec<u8>, usize);
 impl Buffer {
@@ -45,74 +43,54 @@ impl Buffer {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Step {
-    Writing,
-    Checking,
-}
 /// Adds to an error of the system where it happened.
 pub fn at(place: impl std::fmt::Display) -> impl Fn(io::Error) -> io::Error {
     move |e| io::Error::new(e.kind(), format!("{e} [{place}]"))
 }
-/// Read until the buffer is full or the source ends.
-fn fill(from: &mut impl Read, b: &mut [u8]) -> io::Result<usize> {
-    let mut n = 0;
-    while n < b.len() {
-        match from.read(&mut b[n..])? {
-            0 => break,
-            more => n += more,
-        }
-    }
-    Ok(n)
+struct Job<'a, I, D, S> {
+    image: &'a mut I,
+    drive: &'a mut D,
+    settle: Option<S>,
+    stop: &'a Stop,
+    progress: Progress<'a>,
 }
-/// Write an image and compare what the drive returns. The first block comes
-/// last, so that an interrupted stick does not look like a usable one.
-/// `settle` makes sure that reading does not come from memory.
+impl<I: Read + Seek, D: Read + Write + Seek, S: FnOnce(&mut D) -> io::Result<()>> stick::Job for Job<'_, I, D, S> {
+    type Error = Error;
+    fn image(&mut self, from: u64, b: &mut [u8]) -> Result<()> {
+        self.image.seek(SeekFrom::Start(from)).and_then(|_| self.image.read_exact(b)).map_err(at("image")).map_err(Error::Disk)
+    }
+    fn write(&mut self, to: u64, b: &[u8]) -> Result<()> {
+        self.drive.seek(SeekFrom::Start(to)).and_then(|_| self.drive.write_all(b)).map_err(at(format_args!("write {to}"))).map_err(Error::Disk)
+    }
+    fn read(&mut self, from: u64, b: &mut [u8]) -> Result<()> {
+        self.drive.seek(SeekFrom::Start(from)).and_then(|_| self.drive.read_exact(b)).map_err(at(format_args!("read {from}"))).map_err(Error::Disk)
+    }
+    fn settle(&mut self) -> Result<()> {
+        self.drive.flush().map_err(Error::Disk)?;
+        self.settle.take().map_or(Ok(()), |s| s(self.drive)).map_err(Error::Disk)
+    }
+    fn check(&mut self) -> Result<()> {
+        self.stop.check()
+    }
+    fn progress(&mut self, step: Step, bytes: u64) {
+        (self.progress)(step, bytes)
+    }
+    fn differs() -> Error {
+        Error::Damaged
+    }
+}
+/// Write an image and compare, see `libprep::stick`. `settle` makes sure that
+/// reading does not come from memory.
 pub fn write<D: Read + Write + Seek>(
     image: &mut (impl Read + Seek),
     drive: &mut D,
     bytes: u64,
     settle: impl FnOnce(&mut D) -> io::Result<()>,
     stop: &Stop,
-    progress: &mut dyn FnMut(Step, u64),
+    progress: Progress,
 ) -> Result<()> {
-    let disk = Error::Disk;
     let (mut ours, mut theirs) = (Buffer::new(), Buffer::new());
-    let chunk = CHUNK as u64;
-    // Clear the start, which removes the old partition table.
-    drive.seek(SeekFrom::Start(0)).map_err(disk)?;
-    drive.write_all(ours.get()).map_err(at("start")).map_err(disk)?;
-    let blocks = bytes.div_ceil(chunk);
-    for (n, block) in (1..blocks).chain([0]).enumerate() {
-        stop.check()?;
-        let b = ours.get();
-        image.seek(SeekFrom::Start(block * chunk)).map_err(disk)?;
-        let have = fill(image, b).map_err(disk)?;
-        if have as u64 != chunk.min(bytes - block * chunk) {
-            return Err(disk(io::Error::new(io::ErrorKind::UnexpectedEof, "image")));
-        }
-        // Whole sectors, also for drives with large ones
-        let whole = have.next_multiple_of(4096);
-        b[have..whole].fill(0);
-        drive.seek(SeekFrom::Start(block * chunk)).map_err(disk)?;
-        drive.write_all(&b[..whole]).map_err(at(format_args!("write {}", block * chunk))).map_err(disk)?;
-        progress(Step::Writing, ((n as u64 + 1) * chunk).min(bytes));
-    }
-    drive.flush().map_err(disk)?;
-    settle(drive).map_err(disk)?;
-    image.seek(SeekFrom::Start(0)).map_err(disk)?;
-    drive.seek(SeekFrom::Start(0)).map_err(disk)?;
-    for block in 0..blocks {
-        stop.check()?;
-        let have = fill(image, ours.get()).map_err(disk)?;
-        let whole = have.next_multiple_of(4096);
-        drive.read_exact(&mut theirs.get()[..whole]).map_err(at(format_args!("read {}", block * chunk))).map_err(disk)?;
-        if ours.get()[..have] != theirs.get()[..have] {
-            return Err(Error::Damaged);
-        }
-        progress(Step::Checking, ((block + 1) * chunk).min(bytes));
-    }
-    Ok(())
+    stick::write(&mut Job { image, drive, settle: Some(settle), stop, progress }, bytes, ours.get(), theirs.get())
 }
 
 /// Arguments for the part with administrator rights

@@ -12,7 +12,11 @@ use libanyui_client::{self as ui, Widget};
 use libprep::{
     chips::{Class, CHIPS},
     release::{self, Release},
-    system::{self, Error, Outcome, Plan},
+    system::{
+        self,
+        stick::{self, Drive},
+        Error, Outcome, Plan, Target,
+    },
 };
 use worker::{News, Order};
 
@@ -46,6 +50,10 @@ pub struct App {
     pub chips: Vec<bool>,
     pub agreed: bool,
     pub target: String,
+    /// Sticks that the system offers for writing, none until it can ask
+    pub sticks: Vec<Drive>,
+    /// Write this one instead of a file.
+    pub stick: Option<Drive>,
     /// The user chose the place.
     named: bool,
     cache: String,
@@ -106,6 +114,18 @@ impl App {
             system::forget(&self.cache, r);
         }
     }
+    /// Notice sticks that come and go. A chosen one that is gone is no longer
+    /// the target.
+    fn look(&mut self) {
+        let now = stick::KERNEL.list();
+        if now != self.sticks {
+            if self.stick.as_ref().is_some_and(|s| !now.contains(s)) {
+                self.stick = None;
+            }
+            self.sticks = now;
+            pages::start(self);
+        }
+    }
     pub fn ask(&mut self) {
         self.list = List::Loading;
         if !worker::start(Order::List(self.cache.clone())) {
@@ -121,11 +141,15 @@ impl App {
         }
         let _ = fs::write_bytes(&self.choice(), kept.as_bytes());
         // The usual folder may be missing.
-        if let Some((folder, _)) = self.target.rsplit_once('/').filter(|_| !self.named) {
+        if let Some((folder, _)) = self.target.rsplit_once('/').filter(|_| !self.named && self.stick.is_none()) {
             fs::mkdir(folder);
         }
         let chips = CHIPS.iter().zip(&self.chips).filter(|(_, on)| **on).map(|(c, _)| c).collect();
-        let plan = Plan { cache: self.cache.clone(), release, chips, target: self.target.clone() };
+        let target = match &self.stick {
+            Some(drive) => Target::Stick(drive.clone()),
+            None => Target::File(self.target.clone()),
+        };
+        let plan = Plan { cache: self.cache.clone(), release, chips, target, sticks: stick::KERNEL };
         if worker::start(Order::Make(plan)) {
             pages::work(self);
         } else {
@@ -152,7 +176,7 @@ impl App {
                 }
             }
             News::Made(Ok(Outcome { added, missing })) => {
-                println!("PREP_DONE {} {}", added, self.target);
+                println!("PREP_DONE {} {}", added, self.stick.as_ref().map_or(&self.target, |s| &s.id));
                 pages::done(self, added, &missing);
             }
             News::Made(Err(Error::Stopped)) => pages::start(self),
@@ -185,6 +209,8 @@ fn main() {
         chips: Vec::new(),
         agreed: false,
         target: String::new(),
+        sticks: Vec::new(),
+        stick: None,
         named: false,
         cache: format!("{}/.cache/install-preparation", shell::home_folder().trim_end_matches('/')),
         shown: None,
@@ -205,6 +231,12 @@ fn main() {
         }
         if app.page == Page::Work {
             pages::progress(app);
+        }
+    });
+    ui::set_timer(1500, || {
+        let app = app();
+        if app.page == Page::Start {
+            app.look();
         }
     });
     win.on_close(|_| ui::quit());

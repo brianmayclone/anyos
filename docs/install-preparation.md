@@ -48,6 +48,11 @@ of the system. It creates ISO files; writing a stick follows later. Everything
 is on one page: version, drivers by class, the confirmation and the place of
 the file. The downloads are in `~/.cache/install-preparation`.
 
+Everything for sticks is there except the access itself: the kernel does not
+let an ordinary user write a drive yet. `KERNEL` in
+`libs/libprep/src/system/stick.rs` therefore offers no stick, and the window
+shows no choice.
+
 It is not part of the system but the first application offered as a
 [package](packages.md). The build puts the application into
 `build/packages/Install-Preparation.app`:
@@ -107,6 +112,12 @@ it was, so the file still starts from a disc and from a USB stick.
 - That part checks the drive again before it opens it.
 - The first block is written last, so an interrupted stick does not start.
 - Afterwards everything is read back and compared.
+- A stick that is pulled out, in use, too small or defective has a message of
+  its own.
+
+`tests/usb_stick.py <program>` tries all of this on Linux with a virtual USB
+stick, also pulling it out while it is written. It needs root and is meant for
+a disposable computer.
 
 ## Keyboard and screen readers
 

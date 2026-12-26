@@ -52,6 +52,17 @@ impl File {
         self.seek(at)?;
         self.write(b)
     }
+    /// Fill the buffer from a place.
+    pub fn read_at(&mut self, at: u64, mut b: &mut [u8]) -> Result<()> {
+        self.seek(at)?;
+        while !b.is_empty() {
+            match self.read(b)? {
+                0 => return Err(Error::Disk),
+                n => b = &mut b[n..],
+            }
+        }
+        Ok(())
+    }
     fn seek(&mut self, at: u64) -> Result<()> {
         match fs::lseek64(self.0, at as i64, fs::SEEK_SET) {
             Some(n) if n == at => Ok(()),
@@ -69,15 +80,8 @@ impl Disk for Image {
     fn size(&mut self) -> Result<u64> {
         fs::lseek64(self.read.0, 0, fs::SEEK_END).ok_or(Error::Disk)
     }
-    fn read_at(&mut self, at: u64, mut b: &mut [u8]) -> Result<()> {
-        self.read.seek(at)?;
-        while !b.is_empty() {
-            match self.read.read(b)? {
-                0 => return Err(Error::Disk),
-                n => b = &mut b[n..],
-            }
-        }
-        Ok(())
+    fn read_at(&mut self, at: u64, b: &mut [u8]) -> Result<()> {
+        self.read.read_at(at, b)
     }
     fn write_at(&mut self, at: u64, b: &[u8]) -> Result<()> {
         self.write.write_at(at, b)

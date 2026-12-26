@@ -86,7 +86,9 @@ pub fn progress() -> (Stage, u32) {
     let stage = match STAGE.load(Relaxed) {
         0 => Stage::Installer,
         1 => Stage::Drivers,
-        _ => Stage::Building,
+        2 => Stage::Building,
+        3 => Stage::Writing,
+        _ => Stage::Checking,
     };
     (stage, PART.load(Relaxed).min(1000))
 }

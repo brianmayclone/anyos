@@ -2,6 +2,7 @@
 //! Runs on a thread of its own. Only one job at a time, because the network
 //! library remembers one answer.
 mod disk;
+pub mod stick;
 mod web;
 
 use crate::{
@@ -20,6 +21,7 @@ use alloc::{
 use anyos_std::{fs, sys};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use disk::{File, Image};
+use stick::{Drive, Sticks};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Error {
@@ -30,6 +32,16 @@ pub enum Error {
     Full,
     /// Bytes that are missing
     Space(u64),
+    /// The user or the system did not allow to write the stick.
+    Denied,
+    /// The stick was pulled out.
+    Gone,
+    /// Something on the stick is in use.
+    Busy,
+    /// Bytes that the stick needs
+    Small(u64),
+    /// The stick returned something else.
+    Defective,
     Stopped,
 }
 pub type Result<T> = core::result::Result<T, Error>;
@@ -54,6 +66,13 @@ pub enum Stage {
     Installer,
     Drivers,
     Building,
+    Writing,
+    Checking,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    File(String),
+    Stick(Drive),
 }
 #[derive(Clone)]
 pub struct Plan {
@@ -61,7 +80,8 @@ pub struct Plan {
     pub cache: String,
     pub release: Release,
     pub chips: Vec<&'static Chip>,
-    pub target: String,
+    pub target: Target,
+    pub sticks: &'static dyn Sticks,
 }
 /// Packages that were added, and chips without one
 #[derive(Debug, Default)]
@@ -206,13 +226,17 @@ fn package(cache: &str, chip: &Chip, stop: &Stop, progress: &mut dyn FnMut(u64, 
 }
 
 /// How long the parts take, in megabytes of a download
-struct Weights([f32; 3]);
+struct Weights([f32; 5]);
 impl Weights {
     fn of(plan: &Plan) -> Self {
         let size = plan.release.bytes as f32 / 1e6;
         let missing = plan.chips.iter().filter(|c| !is_kept(&plan.cache, c)).count();
         let load = size - loaded(&plan.cache, &plan.release) as f32 / 1e6 * 0.9;
-        Self([load, missing as f32 * 30.0 + plan.chips.len() as f32, size * 0.3])
+        let drivers = missing as f32 * 30.0 + plan.chips.len() as f32;
+        match plan.target {
+            Target::File(_) => Self([load, drivers, size * 0.3, 0.0, 0.0]),
+            Target::Stick(_) => Self([load, drivers, size * 0.3, size, size * 0.5]),
+        }
     }
     fn at(&self, stage: Stage, part: f32) -> f32 {
         let n = stage as usize;
@@ -234,14 +258,20 @@ pub fn run(plan: &Plan, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> Result<Outcom
     let at = |stage, part| tell(stage, weights.at(stage, part));
     at(Stage::Installer, 0.0);
     disk::folder(&plan.cache)?;
-    let work = format!("{}.part", plan.target);
+    let work = match &plan.target {
+        Target::File(to) => format!("{to}.part"),
+        Target::Stick(_) => format!("{}/stick.part", plan.cache),
+    };
     // A place that cannot be written is better known before a long download.
     File::create(&work)?;
     fs::unlink(&work);
     let new = plan.chips.iter().filter(|c| !is_kept(&plan.cache, c)).count() as u64 * PACKAGE;
     let load = plan.release.bytes - loaded(&plan.cache, &plan.release) + new;
     room(&plan.cache, load)?;
-    room(&plan.target, plan.release.bytes + new)?;
+    room(&work, plan.release.bytes + new)?;
+    if let Target::Stick(drive) = &plan.target {
+        stick::fits(plan.release.bytes, drive)?;
+    }
     let from = installer(&plan.cache, &plan.release, stop, &|part| at(Stage::Installer, part))?;
 
     let mut done = Outcome::default();
@@ -268,14 +298,20 @@ pub fn run(plan: &Plan, stop: &Stop, tell: &dyn Fn(Stage, f32)) -> Result<Outcom
         }
     }
     let more: u64 = files.values().map(|f| disk::size(f) + 4096).sum();
-    room(&plan.target, plan.release.bytes + more)?;
+    room(&work, plan.release.bytes + more)?;
+    if let Target::Stick(drive) = &plan.target {
+        stick::fits(plan.release.bytes + more, drive)?;
+    }
     // The result appears under its name only when it is complete.
-    let end = build(&from, &work, &files, stop, &|part| at(Stage::Building, part)).and_then(|()| disk::rename(&work, &plan.target));
+    let end = build(&from, &work, &files, stop, &|part| at(Stage::Building, part)).and_then(|()| match &plan.target {
+        Target::File(to) => disk::rename(&work, to),
+        Target::Stick(drive) => stick::put(plan.sticks, drive, &work, stop, &at),
+    });
     let end = match end {
-        Err(Error::Disk) if disk::space(&plan.target).is_some_and(|free| free < 4 << 20) => Err(Error::Full),
+        Err(Error::Disk) if disk::space(&work).is_some_and(|free| free < 4 << 20) => Err(Error::Full),
         end => end,
     };
-    if end.is_err() {
+    if end.is_err() || matches!(plan.target, Target::Stick(_)) {
         fs::unlink(&work);
     }
     end.map(|()| done)
