@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Calls between the apartments of one process: IContextCallback in both
-// widths, proxies from a stream in PE32+.
+// Calls between the apartments of one process: IContextCallback and
+// IComThreadingInfo in both widths, proxies from a stream in PE32+.
 #include <stdint.h>
 #define API(type) __declspec(dllimport) type __stdcall
 typedef uint32_t U;
@@ -9,6 +9,7 @@ typedef struct { uintptr_t h; U msg; uintptr_t w, l; U time; int x, y; U extra; 
 API(U) CoInitializeEx(void *, U);
 API(void) CoUninitialize(void);
 API(U) CoGetObjectContext(const Guid *, void **);
+API(U) CoGetContextToken(void **);
 API(U) CoGetMarshalSizeMax(U *, const Guid *, void *, U, void *, U);
 API(U) CoMarshalInterThreadInterfaceInStream(const Guid *, void *, void **);
 API(U) CoGetInterfaceAndReleaseStream(void *, const Guid *, void **);
@@ -29,6 +30,24 @@ static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}}, callback = {{0xda, 1, [
 #define QUERY(o, iid, out) ((U(__stdcall *)(void *, const Guid *, void **))VT(o)[0])(o, iid, out)
 #define RELEASE(o) ((U(__stdcall *)(void *))VT(o)[2])(o)
 #define INVOKE(o, f, d) ((U(__stdcall *)(void *, U(__stdcall *)(void *), void *, const Guid *, int, void *))VT(o)[3])(o, f, d, &callback, 2, 0)
+
+// What the context tells about the calling thread, asked through its token
+static int thread_is(int apartment, int messages) {
+    static const Guid threading = {{0xce, 1, [8] = 0xc0, [15] = 0x46}};
+    void *token = 0, *info = 0, *back = 0;
+    int type = -1, kind = -1;
+    Guid id = {{0}}, again = {{1}};
+    if (CoGetContextToken(&token) || QUERY(token, &threading, &info) || !info) return 0;
+    void **vt = VT(info);
+    if (((U(__stdcall *)(void *, int *))vt[3])(info, &type) || ((U(__stdcall *)(void *, int *))vt[4])(info, &kind)) return 0;
+    if (((U(__stdcall *)(void *, Guid *))vt[5])(info, &id) || ((U(__stdcall *)(void *, Guid *))vt[5])(info, &again)) return 0;
+    if (!((U(__stdcall *)(void *, int *))vt[3])(info, 0)) return 0;
+    for (int i = 0; i < 16; ++i) if (id.b[i] != again.b[i]) return 0;
+    if (QUERY(info, &callback, &back) || back != token) return 0;
+    RELEASE(back);
+    RELEASE(info);
+    return type == apartment && kind == messages;
+}
 
 static U home, refs, last_release, called;
 static int same(const Guid *a, const Guid *b) {
@@ -144,6 +163,7 @@ static U __stdcall worker(void *unused) {
     (void)unused;
     U other = 0;
     if (CoInitializeEx(0, 0) || CoGetObjectContext(&callback, &shared_context)) return __LINE__;
+    if (!thread_is(1, 0)) return __LINE__;
     if (INVOKE(home_context, note, &ran) != 0x8000000b || ran != home) return __LINE__;
     if (INVOKE(shared_context, note, &ran) != 0x8000000b || ran != GetCurrentThreadId()) return __LINE__;
     if (INVOKE(home_context, nested, &other) || !other || other == home) return __LINE__;
@@ -189,6 +209,7 @@ void mainCRTStartup(void) {
     home = GetCurrentThreadId();
     refs = 1;
     CHECK(!CoInitializeEx(0, 2) && !CoGetObjectContext(&callback, &home_context));
+    CHECK(thread_is(3, 1)); // APTTYPE_MAINSTA, THDTYPE_PROCESSMESSAGES
 #ifdef _M_X64
     CHECK(!CoGetMarshalSizeMax(&size, &unknown, &object, 3, 0, 0) && size >= 16);
     CHECK(!CoMarshalInterThreadInterfaceInStream(&unknown, &object, &stream));

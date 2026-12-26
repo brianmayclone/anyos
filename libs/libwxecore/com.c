@@ -344,7 +344,7 @@ static uint32_t caller(uint32_t *apt, uint32_t *owner) {
 // STAs. The apartment owns one reference until final uninitialization.
 // A detached context must not call into a later STA reusing the thread.
 typedef struct ComContext {
-    const void *const *vt;
+    const void *const *vt, *const *threading; // IContextCallback, IComThreadingInfo
     struct ComContext *next;
     uint32_t refs, apartment, owner, disconnected;
 } ComContext;
@@ -363,8 +363,9 @@ static uint32_t API context_query(ComContext *ctx, const Guid *iid, void **out) 
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid) return INVALID_ARG;
-    if (!equal_id(iid, &context_callback_id) && !equal_id(iid, &context_unknown_id))
-        return 0x80004002;
+    if (equal_id(iid, &context_threading_id)) *out = &ctx->threading;
+    else if (equal_id(iid, &context_callback_id) || equal_id(iid, &context_unknown_id)) *out = ctx;
+    else return 0x80004002;
     context_add(ctx);
     *out = ctx;
     return 0;
@@ -376,6 +377,10 @@ static uint32_t API context_invoke(ComContext *ctx, uint32_t (API *invoke)(void 
     if (!invoke || !data || !iid || method < 0 || equal_id(iid, &context_unknown_id))
         return INVALID_ARG;
     if (__atomic_load_n(&ctx->disconnected, __ATOMIC_ACQUIRE)) return 0x80010108;
+static const Guid context_threading_id = {{0xce, 1, [8] = 0xc0, [15] = 0x46}};
+static ComContext *context_of(void *threading) {
+    return (ComContext *)((uint8_t *)threading - offsetof(ComContext, threading));
+}
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr) return hr;
     if (owner != ctx->owner) return DENIED;
@@ -393,6 +398,7 @@ static void context_leave(uint32_t apt) {
     context_refuse(apt);
     leave();
     if (ctx) context_release(ctx);
+#include "context_threading.h"
 }
 uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **out) {
     static const void *const vt[] = {context_query, context_add, context_release, context_invoke};
@@ -407,7 +413,7 @@ uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **o
     ComContext *ctx = contexts;
     while (ctx && ctx->apartment != apt) ctx = ctx->next;
     if (!ctx) {
-        *fresh = (ComContext){vt, contexts, 1, apt, owner, 0};
+        *fresh = (ComContext){vt, threading_methods, contexts, 1, apt, owner, 0};
         ctx = contexts = fresh;
         fresh = NULL;
     }

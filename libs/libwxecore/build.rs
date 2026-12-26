@@ -173,6 +173,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/gdiplus_text.h");
     println!("cargo:rerun-if-changed=custom_marshal.h");
     println!("cargo:rerun-if-changed=com_log.h");
+    println!("cargo:rerun-if-changed=context_threading.h");
     println!("cargo:rerun-if-changed=moniker.h");
     println!("cargo:rerun-if-changed=textmetrics.h");
     println!("cargo:rerun-if-changed=shell_items.h");

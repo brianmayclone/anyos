@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32=(ExitProcess:4 Sleep:4 GetCurrentThreadId:0 CreateThread:24 WaitForSingleObject:8 GetExitCodeThread:8)
 user32=(PeekMessageW:20)
-ole32=(CoInitializeEx:8 CoUninitialize:0 CoGetObjectContext:8 CoGetMarshalSizeMax:24 CoMarshalInterThreadInterfaceInStream:12
+ole32=(CoInitializeEx:8 CoUninitialize:0 CoGetObjectContext:8 CoGetContextToken:4 CoGetMarshalSizeMax:24 CoMarshalInterThreadInterfaceInStream:12
     CoGetInterfaceAndReleaseStream:12 CoReleaseMarshalData:4
     CoRegisterClassObject:20 CoRevokeClassObject:4)
 build() {
