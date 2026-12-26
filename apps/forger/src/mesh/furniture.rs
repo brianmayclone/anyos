@@ -140,6 +140,7 @@ fn draw(out: &mut Vec<f32>, world: &World, cell: Cell, id: block::Id, open: f32)
         SHELF => shelf(&mut p),
         CAMPFIRE => campfire(&mut p, block::logs(id).unwrap_or(Logs::Fresh)),
         LAB => laboratory(&mut p),
+        BOILER => super::boiler::draw(&mut p, id == block::BOILER_ON),
         GENERATOR => generator(&mut p, block::fuel(id).unwrap_or(0) > 0),
         FENCE => {
             let joined = [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]].map(|s| {

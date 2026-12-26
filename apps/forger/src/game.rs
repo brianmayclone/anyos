@@ -460,6 +460,15 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
             s.renderer.smoke.vapour([cell[0] as f32 + 0.3, cell[1] as f32 + 1.0, cell[2] as f32 + 0.5], 0.4 + power / 300.0);
         }
     }
+    for (&cell, u) in s.sim.boilers.units.iter().filter(|(_, u)| u.fire.fire > 0.02) {
+        let top = [cell[0] as f32 + 0.5, (cell[1] + 1 + u.flue.high as i32) as f32 + 0.1, cell[2] as f32 + 0.5];
+        if crate::math::length(crate::math::sub(top, eye)) < 260.0 {
+            s.renderer.smoke.plume(top, u.fire.fire, wind);
+        }
+        for z in [-0.35, 1.35] {
+            s.renderer.fires.push([cell[0] as f32 + 0.5, cell[1] as f32 + 0.35, cell[2] as f32 + z]);
+        }
+    }
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {

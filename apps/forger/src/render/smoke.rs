@@ -156,6 +156,15 @@ impl Smoke {
         }
     }
 
+    /// The long dark plume over a chimney.
+    pub fn plume(&mut self, top: V3, fire: f32, wind: [f32; 2]) {
+        if self.random.unit() < self.passed * (2.0 + fire * 4.0) {
+            let vel = [wind[0] * 0.4, 2.2 + fire * 2.4, wind[1] * 0.4];
+            let from = add(top, self.random.vector(0.2));
+            self.puff(from, vel, 7.5 + fire * 2.0, 0.3, 0.55 + fire * 0.4, 0.3, 0.2 + fire * 0.22);
+        }
+    }
+
     /// A cloud of steam at once.
     pub fn steam(&mut self, at: V3, puffs: usize) {
         for _ in 0..puffs {

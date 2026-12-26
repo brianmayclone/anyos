@@ -751,6 +751,7 @@ fn show(guest: &mut Guest, sim: &Sim, everybody: &[Look]) {
         out.extend(ToGuest::Research(sim.science.research).encode());
     }
     out.extend(ToGuest::Plants(sim.reactors.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
+    out.extend(ToGuest::Boilers(sim.boilers.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, *u)).collect()).encode());
     out.extend(ToGuest::Rings(sim.rings.units.iter().filter(|(c, _)| by(c)).take(16).map(|(c, u)| (*c, u.clone())).collect()).encode());
     let flames = ToGuest::Flames {
         fire: sim.fire.flames.iter().filter(|(c, _)| by(c)).map(|(c, f)| (*c, (f.size() * 255.0) as u8)).collect(),

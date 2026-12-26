@@ -16,6 +16,10 @@ pub mod plant;
 pub mod ring;
 #[path = "sim/torches.rs"]
 pub mod torches;
+#[path = "sim/firebox.rs"]
+pub mod firebox;
+#[path = "sim/steam.rs"]
+pub mod steam;
 #[path = "sim/turbines.rs"]
 mod turbines;
 #[path = "sim/science.rs"]
@@ -70,6 +74,7 @@ pub struct Sim {
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
     pub machines: crate::machines::Machines,
     pub reactors: plant::Reactors,
+    pub boilers: steam::Boilers,
     pub rings: ring::Rings,
     pub science: science::Science,
     streets: science::Streets,
@@ -208,9 +213,9 @@ impl Sim {
         world.sparks = parts.map(|(&(x, y, z), _)| [x, y, z]).collect();
         let known: Vec<_> = world.sparks.iter().map(|&[x, y, z]| ([x, y, z], world.modifications[&(x, y, z)])).collect();
         known.into_iter().for_each(|part| world.note(part));
-        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
+        let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT | block::BOILER | block::BOILER_ON)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), boilers: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -531,7 +536,12 @@ impl Sim {
         for (at, event) in self.rings.step(&mut self.world, &mut self.bodies, dt) {
             self.shake(at, event);
         }
-        turbines::feed(&mut self.world, [&self.reactors.given, &self.rings.given]);
+        for at in self.boilers.step(&mut self.world, &mut self.bodies, dt) {
+            // The plug has melted, the last steam roars out.
+            self.bodies.heard.push((block::HOPPER, middle(at), 24));
+            self.bodies.sprays.push((add(middle(at), [0.0, 0.6, 0.0]), 30, 3.0));
+        }
+        turbines::feed(&mut self.world, [&self.reactors.given, &self.boilers.given, &self.rings.given]);
         let supplied = self.streets.step(&mut self.world, &self.circuit.served, dt);
         let steam = people.iter().filter_map(|p| self.rails.riding(p.id)).filter_map(|(id, _)| self.rails.seen.iter().find(|s| s.id == id)).map(|s| s.speed.abs()).fold(0.0, f32::max);
         self.science.step(&self.world, people, steam, &self.reactors, supplied, dt);
@@ -755,6 +765,9 @@ impl Sim {
             self.world.set_block(x, y, z, block::TORCH);
             return Some(false);
         }
+        if matches!(hand, block::LIGHTER | block::TORCH) && self.world.get_block(x, y, z) == block::BOILER {
+            return self.boilers.light(at).then_some(false);
+        }
         if hand != block::LIGHTER {
             return None;
         }
@@ -843,6 +856,9 @@ impl Sim {
 
     /// Fill a generator from a supply of coal. Returns what it took.
     pub fn stoke(&mut self, at: Cell, coal: u16) -> u16 {
+        if block::item(self.world.get_block(at[0], at[1], at[2])) == block::BOILER {
+            return self.boilers.stoke(at, coal);
+        }
         self.circuit.stoke(&mut self.world, at, coal)
     }
 

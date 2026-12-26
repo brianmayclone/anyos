@@ -167,6 +167,27 @@ pub fn draw_counter(c: &libanyui_client::Canvas, w: u32, h: u32, rays: f32) {
     dial(&p, x + 42, y + 33, 26, sqrt(rays), 0.3);
 }
 
+/// What a boiler lacks, or how it works.
+fn boiler(u: &crate::sim::steam::Unit) -> String {
+    use crate::sim::steam::HIGH;
+    let missing = if u.flue.shut {
+        t("The chimney is closed at its top.")
+    } else if u.flue.high == 0 {
+        t("It needs a chimney: a shaft straight above it with walls on all four sides.")
+    } else if u.fire.coal <= 0.0 {
+        t("It has no coal. Use coal on it, or lead a belt to it.")
+    } else if !u.around.water {
+        t("It needs water: a pump with power beside water, or a fountain that flows, within five blocks.")
+    } else if u.around.turbines <= 0.0 {
+        t("It needs a turbine within five blocks.")
+    } else if u.fire.fire <= 0.0 {
+        t("Everything is ready. Light it with fire steel or a torch.")
+    } else {
+        return tf("{} kW from {} pieces of coal. The steam has {} °C, the chimney draws with {} %.", &[&number(u.power), &number(u.fire.coal), &number(u.fire.heat), &number(u.flue.high.min(HIGH) as f32 * 100.0 / HIGH as f32)]);
+    };
+    String::from(missing)
+}
+
 /// What a part of a plant or line tells. Nothing for other blocks.
 pub fn note(sim: &Sim, at: Cell, id: block::Id) -> Option<String> {
     let line = sim.circuit.lines.get(&at);
@@ -180,12 +201,13 @@ pub fn note(sim: &Sim, at: Cell, id: block::Id) -> Option<String> {
         block::MELT => String::from(t("The core has molten. Keep away from it and shut it in with concrete.")),
         block::PUMP => match line {
             Some(l) => load(*l),
-            None => String::from(t("A pump stands beside water, next to a cable and within five blocks of the core.")),
+            None => String::from(t("A pump stands beside water, next to a cable and within five blocks of a core or boiler.")),
         },
         block::TURBINE => match sim.world.power.get(&at) {
             Some(power) => tf("The turbine gives {} kW.", &[&number(*power)]),
-            None => String::from(t("A turbine stands within five blocks of the core and next to a cable.")),
+            None => String::from(t("A turbine stands within five blocks of a core or boiler and next to a cable.")),
         },
+        block::BOILER | block::BOILER_ON => boiler(sim.boilers.units.get(&at)?),
         block::GUARD => String::from(t("Drops the rods by itself when a core within five blocks gets too hot.")),
         block::STATION | block::STATION_ON => match (crate::circuit::town(&sim.world, at), line) {
             (None, _) => String::from(t("This has to stand in a village.")),

@@ -206,6 +206,9 @@ pub const SANDBAG: Id = LAYER + 9;
 /// See `fire/bucket.rs`.
 pub const BUCKET: Id = LAYER + 10;
 pub const BUCKET_FULL: Id = LAYER + 11;
+/// Makes steam from coal, see `sim/steam.rs`. Without and with a fire.
+pub const BOILER: Id = LAYER + 12;
+pub const BOILER_ON: Id = LAYER + 13;
 const TECH: core::ops::RangeInclusive<Id> = DESK..=DROPS;
 const TECH_NAMES: [&str; 22] = ["Research desk", "Glowing stone", "Reactor core", "Reactor core", "Molten core", "Water pump", "Turbine", "Control panel", "Falling rods", "Village power", "Village power", "Radiation counter", "Fuel rod", "Heart of the ring", "Heart of the ring", "Ring vessel", "Magnet coil", "Cooler", "Plasma heater", "Heavy water still", "Ring control", "Heavy water"];
 
@@ -245,7 +248,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = BUCKET_FULL as usize + 1;
+pub const KINDS: usize = BOILER_ON as usize + 1;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -342,6 +345,7 @@ pub fn name(id: Id) -> &'static str {
         SANDBAG => return "Sandbags",
         BUCKET => return "Bucket",
         BUCKET_FULL => return "Bucket of water",
+        BOILER => return "Steam boiler",
         _ => {}
     }
     BLOCK_NAMES.get(id as usize).or_else(later).or_else(goods).copied().unwrap_or("")
@@ -443,7 +447,7 @@ pub fn yields(id: Id) -> bool {
 
 /// Things with a shape of their own that stand in a room.
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL)
+    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER)
 }
 
 /// Not a full cube.
@@ -504,6 +508,7 @@ pub fn item(id: Id) -> Id {
         CHARGE_LIT => CHARGE,
         CORE_ON => CORE,
         STATION_ON => STATION,
+        BOILER_ON => BOILER,
         HEART_ON => HEART,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         FIELD | WET_FIELD => DIRT,
@@ -528,7 +533,7 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
@@ -644,7 +649,7 @@ pub fn is_transparent(id: Id) -> bool {
 }
 
 pub fn is_light_source(id: Id) -> bool {
-    matches!(id, TORCH | LAMP_ON | MELT | CAMPS..ASHES)
+    matches!(id, TORCH | LAMP_ON | MELT | BOILER_ON | CAMPS..ASHES)
 }
 
 pub fn translucency(id: Id) -> f32 {
@@ -657,7 +662,7 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 pub fn is_breakable(id: Id) -> bool {
@@ -676,7 +681,7 @@ pub fn material_kind(id: Id) -> MaterialKind {
         LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG => MaterialKind::Dirt,
         WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL => MaterialKind::Wood,
-        LOCO | COACH | HOPPER | LAYER..=PIPE | GENERATOR | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
+        LOCO | COACH | HOPPER | LAYER..=PIPE | GENERATOR | BOILER | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | GLASS | RED_GLASS..=AMBER_GLASS => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
         _ => MaterialKind::Stone,
@@ -746,7 +751,7 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         SANDBAG => (0.62, 0.53, 0.37),
         BUCKET => (0.55, 0.40, 0.25),
         BUCKET_FULL => (0.25, 0.50, 0.70),
-        HOPPER | GENERATOR | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
+        HOPPER | GENERATOR | BOILER | PICKAXE | LIFT | BELT => (0.30, 0.32, 0.35),
         CORE | PUMP..=STATION | COUNTER | FUEL_ROD | HEART..=DROPS => (0.46, 0.50, 0.54),
         PITCH => (0.34, 0.52, 0.36),
         MELT => (0.90, 0.36, 0.10),

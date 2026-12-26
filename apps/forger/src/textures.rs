@@ -108,7 +108,7 @@ pub fn slot(id: block::Id) -> usize {
             block::RAM => METAL,
             block::PIPE => block::CABLE,
             block::TAP => block::COBBLESTONE,
-            block::GENERATOR => block::HOPPER,
+            block::GENERATOR | block::BOILER => block::HOPPER,
             block::POLE => block::WOOD_LOG,
             block::LADDER..=block::SHELF => block::WOOD_PLANKS,
             known if known < block::PAINTED => known,

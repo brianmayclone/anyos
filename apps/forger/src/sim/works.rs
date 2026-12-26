@@ -45,6 +45,16 @@ impl Sim {
                 }
             }
         }
+        for (id, at) in self.rails.tip(world) {
+            let free = |c: &crate::physics::bodies::Cube| c.kind != Kind::Item || length(sub(c.pos, at)) > 0.42;
+            if self.bodies.cubes.iter().all(free) {
+                self.bodies.drop_item(id, at);
+                if let Some(c) = self.bodies.cubes.last_mut() {
+                    c.vel = [0.0; 3];
+                }
+                self.rails.tipped(at);
+            }
+        }
         let rails = &mut self.rails;
         self.bodies.cubes.retain_mut(|c| {
             if c.kind == Kind::Chip {

@@ -1,4 +1,4 @@
-//! What has been found out, the cores of reactors and the Tokamaks.
+//! What has been found out, the cores of reactors, boilers and the Tokamaks.
 
 use alloc::collections::BTreeMap;
 use anyos_std::json::Value;
@@ -6,6 +6,7 @@ use anyos_std::json::Value;
 use super::lore::{list, numbers};
 use crate::reactor::{Core, COLD};
 use crate::research::ALL;
+use crate::sim::firebox::{self, Firebox};
 use crate::sim::science::Science;
 use crate::tokamak::{Ring, Wish, WARM};
 
@@ -41,6 +42,15 @@ pub fn read_cores(v: &Value) -> BTreeMap<[i32; 3], Core> {
         ([c[0] as i32, c[1] as i32, c[2] as i32], Core { heat: (c[3] as f32).clamp(COLD, 2800.0), flux: part(4), after: part(5), fuel: part(6), rods: part(7), damage: part(8) })
     };
     numbers.chunks_exact(9).map(core).collect()
+}
+
+pub fn write_boilers(boilers: &BTreeMap<[i32; 3], Firebox>) -> Value {
+    list(boilers.iter().flat_map(|(at, f)| [at[0] as f64, at[1] as f64, at[2] as f64, f.coal as f64, f.fire as f64, f.heat as f64]))
+}
+
+pub fn read_boilers(v: &Value) -> BTreeMap<[i32; 3], Firebox> {
+    let fire = |c: &[f64]| Firebox { coal: (c[3] as f32).clamp(0.0, firebox::BUNKER), fire: (c[4] as f32).clamp(0.0, 1.0), heat: (c[5] as f32).clamp(firebox::COLD, firebox::PLUG) };
+    numbers(v).chunks_exact(6).map(|c| ([c[0] as i32, c[1] as i32, c[2] as i32], fire(c))).collect()
 }
 
 pub type Rings = BTreeMap<[i32; 3], (Ring, Wish)>;

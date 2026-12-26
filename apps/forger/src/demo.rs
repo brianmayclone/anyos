@@ -82,6 +82,10 @@ pub mod mine;
 pub mod wildfire;
 #[path = "demo/errands.rs"]
 pub mod errands;
+#[path = "demo/coal.rs"]
+pub mod coal;
+#[path = "demo/coal_yard.rs"]
+pub mod coal_yard;
 #[path = "demo/sun.rs"]
 pub mod sun;
 #[path = "demo/hunt.rs"]
@@ -155,6 +159,7 @@ enum Scene {
     Chemist,
     /// A nuclear plant from its start to its end.
     Plant,
+    Coal,
     /// A Tokamak from the first cold on.
     Ring,
     /// Both of them built block by block.
@@ -462,6 +467,9 @@ impl Demo {
             Scene::Ring if second != self.stage => {
                 return self.missed(second).for_each(|second| ring::act(s, second));
             }
+            Scene::Coal if second != self.stage => {
+                return self.missed(second).for_each(|second| coal::act(s, second));
+            }
             Scene::Plant if second != self.stage => {
                 return self.missed(second).for_each(|second| plant::act(s, second));
             }
@@ -487,7 +495,7 @@ impl Demo {
             Scene::Sandbox if second != self.stage => {
                 return self.missed(second).for_each(|second| sandbox::act(s, second));
             }
-            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Ring | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
+            Scene::Rocks(..) | Scene::Crypt(_) | Scene::Works(_) | Scene::Plant | Scene::Coal | Scene::Ring | Scene::Look | Scene::Sandbox | Scene::Apprentice(_) => return,
             Scene::Mason => return casting::work(s, second),
             Scene::Hunter if self.by_hand => return,
             Scene::Hunter => return hunt::stalk(s, now.wrapping_sub(self.begin)),

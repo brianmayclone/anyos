@@ -85,6 +85,7 @@ pub struct WorldSnapshot {
     /// Flasks and what is in them.
     pub labs: BTreeMap<[i32; 3], Vessel>,
     pub science: crate::sim::science::Science,
+    pub boilers: BTreeMap<[i32; 3], crate::sim::firebox::Firebox>,
     pub cores: BTreeMap<[i32; 3], crate::reactor::Core>,
     pub rings: science::Rings,
     /// Trees on their way up.
@@ -356,6 +357,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         animals: Vec::new(),
         labs: BTreeMap::new(),
         science: Default::default(),
+        boilers: BTreeMap::new(),
         cores: BTreeMap::new(),
         rings: BTreeMap::new(),
         lore: Default::default(),
@@ -530,6 +532,7 @@ pub fn load_world(id: &str) -> Option<WorldSnapshot> {
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
         science: science::read(&root["science"]),
+        boilers: science::read_boilers(&root["boilers"]),
         cores: science::read_cores(&root["cores"]),
         rings: science::read_rings(&root["rings"]),
         lifts: machines::read(&root["lifts"]),
@@ -658,6 +661,7 @@ pub fn save_world_snapshot(snapshot: &WorldSnapshot) -> bool {
     root.set("lore", lore::write(&snapshot.lore));
     root.set("charts", charts::write(&snapshot.charts));
     root.set("science", science::write(&snapshot.science));
+    root.set("boilers", science::write_boilers(&snapshot.boilers));
     root.set("cores", science::write_cores(&snapshot.cores));
     root.set("rings", science::write_rings(&snapshot.rings));
     root.set("lifts", machines::write(&snapshot.lifts));

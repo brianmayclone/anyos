@@ -502,7 +502,7 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         sleep(s, at);
         return true;
     }
-    if block::item(id) == block::GENERATOR {
+    if block::item(id) == block::GENERATOR || block::item(id) == block::BOILER && hand == block::COAL_ORE {
         return stoke(s, at);
     }
     if block::item(id) == block::FENCE {
@@ -541,7 +541,7 @@ fn tend(s: &mut GameState, at: Cell, id: block::Id, hand: block::Id) -> bool {
     let burns = crate::fire::fuel(id).is_some() || id == block::CHARGE;
     let special = hand == block::ACID && crate::lab::uses::dissolves(id) || hand == block::FERTILIZER && matches!(id, block::GRASS | block::DIRT);
     let farms = hand == block::FERTILIZER && (block::is_plant(id) || block::is_field(id)) || hand == block::WHEAT && block::is_field(id) || hand == block::PICKAXE && matches!(id, block::GRASS | block::DIRT);
-    let special = special || id == block::TORCH_OUT && matches!(hand, block::LIGHTER | block::TORCH) || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
+    let special = special || id == block::TORCH_OUT && matches!(hand, block::LIGHTER | block::TORCH) || matches!(hand, block::LIGHTER | block::TORCH) && id == block::BOILER || hand == block::FUEL_ROD && matches!(id, block::CORE | block::CORE_ON) || matches!(hand, block::DROPS | block::IRON) && block::item(id) == block::HEART;
     let sense = special || farms || if camp { matches!(hand, block::LIGHTER | block::TORCH | block::WOOD_LOG) || crate::hearth::roasted(hand).is_some() } else { hand == block::LIGHTER && burns };
     if !sense {
         return false;
@@ -711,10 +711,13 @@ pub fn work(s: &mut GameState, deed: crate::lab::Deed) {
 /// Coal from the supplies into a generator.
 fn stoke(s: &mut GameState, at: Cell) -> bool {
     let [x, y, z] = at;
-    let now = block::fuel(s.sim.world.get_block(x, y, z)).unwrap_or(0);
+    let full = match block::fuel(s.sim.world.get_block(x, y, z)) {
+        Some(now) => now == block::TANK,
+        None => s.sim.boilers.units.get(&at).is_some_and(|u| u.fire.coal > crate::sim::firebox::BUNKER - 1.0),
+    };
     let coal = s.inventory.count(block::COAL_ORE);
-    if now == block::TANK || coal == 0 {
-        say(s, "", t(if coal == 0 { "A generator burns coal. You have none." } else { "The generator is full of coal." }));
+    if full || coal == 0 {
+        say(s, "", t(if coal == 0 { "A generator burns coal. You have none." } else { "It is full of coal." }));
         return true;
     }
     if let Session::Guest { client, .. } = &mut s.session {

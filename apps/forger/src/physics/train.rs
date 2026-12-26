@@ -357,6 +357,27 @@ impl Rails {
         true
     }
 
+    /// Goods wagons that stand beside a running belt: what the next piece is,
+    /// and where on the belt it lands.
+    pub fn tip(&self, world: &World) -> Vec<(block::Id, V3)> {
+        let stands = |s: &&Seen| s.kind == HOPPER && s.load.1 > 0 && s.speed.abs() < 0.05;
+        let beside = |s: &Seen| {
+            let [x, y, z] = cell(add(s.pos, [0.0, 0.2, 0.0]));
+            let around = (-1..=1).flat_map(|a| (-1..=1).flat_map(move |b| [0, -1].map(|h| [x + a, y + h, z + b])));
+            around.filter(|c| world.running.contains_key(c) && block::item(world.get_block(c[0], c[1], c[2])) == block::BELT).min_by_key(|c| (c[0] - x).abs() + (c[2] - z).abs())
+        };
+        self.seen.iter().filter(stands).filter_map(|s| beside(s).map(|c| (s.load.0, [c[0] as f32 + 0.5, c[1] as f32 + 1.2, c[2] as f32 + 0.5]))).collect()
+    }
+
+    /// A piece has left the wagon next to this place.
+    pub fn tipped(&mut self, at: V3) {
+        let gap = |s: &Seen| length(sub(s.pos, at));
+        let from = self.seen.iter().filter(|s| s.kind == HOPPER && s.load.1 > 0 && s.speed.abs() < 0.05).min_by(|a, b| gap(a).total_cmp(&gap(b))).map(|s| s.id);
+        if let Some(car) = from.and_then(|id| self.car(id)) {
+            car.load.1 -= 1;
+        }
+    }
+
     /// Use a vehicle with something in the hand, of which there are `count`.
     pub fn handle(&mut self, person: u32, id: u32, with: block::Id, count: u16) -> Use {
         let aboard = self.riding(person).is_some();

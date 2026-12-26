@@ -25,13 +25,14 @@ use crate::physics::Cell;
 use crate::reactor::{Core, Plant, Yield};
 use crate::research::Research;
 use crate::sim::plant::Unit;
+use crate::sim::{firebox, steam};
 use crate::sim::ring;
 use crate::world::ice::{Hole, Strain};
 use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 32;
+pub const VERSION: u16 = 33;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -190,6 +191,8 @@ pub enum ToGuest {
     Research(Research),
     /// Reactors nearby.
     Plants(Vec<(Cell, Unit)>),
+    /// Boilers nearby.
+    Boilers(Vec<(Cell, steam::Unit)>),
     /// Tokamaks nearby.
     Rings(Vec<(Cell, ring::Unit)>),
     /// Arrows nearby, and who has drawn a bow how far.
@@ -648,6 +651,15 @@ impl ToGuest {
                 }
                 o.done()
             }
+            Self::Boilers(list) => {
+                let mut o = Out::new(35);
+                o.u16(list.len() as u16);
+                for (c, u) in list {
+                    o.cell(*c).f32(u.fire.coal).f32(u.fire.fire).f32(u.fire.heat).f32(u.around.draught).f32(u.around.turbines).f32(u.power);
+                    o.u8(u.around.water as u8).u8(u.flue.high).u8(u.flue.shut as u8);
+                }
+                o.done()
+            }
             Self::Plants(list) => {
                 let mut o = Out::new(32);
                 o.u16(list.len() as u16);
@@ -856,6 +868,13 @@ impl ToGuest {
                 let parts = ring::Parts { vessels: r.u8()?, coils: r.u8()?, coolers: [r.u8()?, r.u8()?], heaters: [r.u8()?, r.u8()?], pumps: [r.u8()?, r.u8()?], turbines: r.u8()? };
                 let news = (r.u8()?, Event::of(r.u8()?));
                 Some((c, ring::Unit { ring, wish, parts, out, news }))
+            }).filter(|l| l.len() <= 16)?),
+            35 => Self::Boilers(r.list(39, |r| {
+                let c = r.cell()?;
+                let fire = firebox::Firebox { coal: r.f32()?.clamp(0.0, firebox::BUNKER), fire: r.f32()?.clamp(0.0, 1.0), heat: r.f32()?.clamp(0.0, firebox::PLUG) };
+                let (draught, turbines, power) = (r.f32()?.max(0.0), r.f32()?.max(0.0), r.f32()?.max(0.0));
+                let around = firebox::Around { draught, turbines, water: r.flag()? };
+                Some((c, steam::Unit { fire, around, power, flue: steam::Flue { high: r.u8()?, shut: r.flag()? } }))
             }).filter(|l| l.len() <= 16)?),
             32 => Self::Plants(r.list(62, |r| {
                 let c = r.cell()?;

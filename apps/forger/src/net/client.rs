@@ -262,6 +262,7 @@ impl Client {
             }
             ToGuest::Research(research) => sim.science.research = research,
             ToGuest::Plants(list) => sim.reactors.units = list.into_iter().collect(),
+            ToGuest::Boilers(list) => sim.boilers.units = list.into_iter().collect(),
             ToGuest::Rings(list) => sim.rings.units = list.into_iter().collect(),
             ToGuest::Arrows { arrows, draws } => {
                 let own = self.id;

@@ -479,6 +479,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--lab") {
                 s.demo = Some(demo::chemistry::lab(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--coal") {
+                s.demo = Some(demo::coal::coal(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--plant") {
                 s.demo = Some(demo::plant::plant(s));
             }

@@ -1,4 +1,4 @@
-//! What reactors and Tokamaks hand to the turbines, for the lines to take.
+//! What reactors, boilers and Tokamaks hand to the turbines, for the lines to take.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -17,7 +17,7 @@ pub fn share(given: &mut Given, turbines: &[Cell], power: f32) {
 }
 
 /// Lines look again only when something changes for them.
-pub fn feed(world: &mut World, plants: [&Given; 2]) {
+pub fn feed(world: &mut World, plants: [&Given; 3]) {
     let mut now = Given::new();
     for (cell, power) in plants.into_iter().flatten() {
         *now.entry(*cell).or_insert(0.0) += power;

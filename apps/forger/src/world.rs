@@ -211,6 +211,8 @@ pub struct World {
     /// Wheels, belts and lifts, and the speed of those that run.
     pub machines: alloc::collections::BTreeSet<[i32; 3]>,
     pub running: BTreeMap<[i32; 3], f32>,
+    /// Boilers of coal power stations.
+    pub boilers: alloc::collections::BTreeSet<[i32; 3]>,
     /// Cores of reactors, and lamps under power.
     pub cores: alloc::collections::BTreeSet<[i32; 3]>,
     pub lamps: alloc::collections::BTreeSet<[i32; 3]>,
@@ -293,6 +295,7 @@ impl World {
             engines: Default::default(),
             machines: Default::default(),
             running: Default::default(),
+            boilers: Default::default(),
             cores: Default::default(),
             lamps: Default::default(),
             rings: Default::default(),
@@ -486,6 +489,7 @@ impl World {
             if pole { self.poles.insert(cell) } else { self.poles.remove(&cell) };
         }
         if block::item(id) == block::GENERATOR { self.engines.insert(cell) } else { self.engines.remove(&cell) };
+        if block::item(id) == block::BOILER { self.boilers.insert(cell) } else { self.boilers.remove(&cell) };
         if block::is_core(id) { self.cores.insert(cell) } else { self.cores.remove(&cell) };
         if block::item(id) == block::HEART { self.rings.insert(cell) } else { self.rings.remove(&cell) };
         self.hulls |= !self.helms.is_empty() || id == block::HELM;
