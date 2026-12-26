@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+</defs>
+<clipPath id="tile"><path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z"/></clipPath>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" transform="translate(0 1.100)" fill="#0a1020" fill-opacity="0.180"/>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<path d="M32 13.500a18 18 0 1 0 0.010 0zM32 27a4.500 4.500 0 1 1 -0.010 0z" fill="#ffffff" fill-opacity="0.95" fill-rule="evenodd"/><path d="M32 22.500a9 9 0 1 0 0.010 0zM32 27a4.500 4.500 0 1 1 -0.010 0z" fill="#7fb4f2" fill-opacity="0.55" fill-rule="evenodd"/><circle cx="45" cy="44" r="9.500" fill="#3f4753"/><path d="M45 39.500v9M40.500 44h9" fill="none" stroke="#ffffff" stroke-width="3.200" stroke-linecap="round"/>
+</g>
+<path d="M5.500 24C5.500 9.500 10 5 24.500 5H39.500C54 5 58.500 9.500 58.500 24V39C58.500 53.500 54 58 39.500 58H24.500C10 58 5.500 53.500 5.500 39z" fill="none" stroke="url(#rim)" stroke-width="0.800"/>
+</svg>

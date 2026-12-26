@@ -2,7 +2,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     fs, io,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -30,6 +30,54 @@ impl Stop {
     }
     pub fn check(&self) -> Result<()> {
         if self.0.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+    }
+}
+
+impl libprep::Net for Stop {
+    type Error = Error;
+    fn text(&self, url: &str, form: Option<&str>) -> Result<String> {
+        text(url, form, self)
+    }
+    fn bytes(&self, url: &str, limit: usize, progress: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>> {
+        bytes(url, limit, self, progress)
+    }
+    fn look(&self, url: &str) -> Result<(String, u64, String)> {
+        look(url, self)
+    }
+    fn wait(&self, seconds: u64) -> Result<()> {
+        for _ in 0..seconds * 5 {
+            self.check()?;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Ok(())
+    }
+    fn odd(what: &str) -> Error {
+        Error::Network(what.into())
+    }
+    fn damaged() -> Error {
+        Error::Damaged
+    }
+}
+/// An image that gets more files
+pub struct Image<'a>(pub &'a mut fs::File);
+impl libprep::iso::Disk for Image<'_> {
+    type Error = io::Error;
+    fn size(&mut self) -> io::Result<u64> {
+        self.0.seek(SeekFrom::End(0))
+    }
+    fn read_at(&mut self, at: u64, b: &mut [u8]) -> io::Result<()> {
+        self.0.seek(SeekFrom::Start(at))?;
+        self.0.read_exact(b)
+    }
+    fn write_at(&mut self, at: u64, b: &[u8]) -> io::Result<()> {
+        self.0.seek(SeekFrom::Start(at))?;
+        self.0.write_all(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+    fn bad(why: &'static str) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, why)
     }
 }
 

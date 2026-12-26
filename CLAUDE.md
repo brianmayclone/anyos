@@ -56,6 +56,7 @@ Affected files:
 - `libs/librender/` / `libs/librender_client/` -- 2D rendering primitives
 - `libs/libdb/` / `libs/libdb_client/` -- Key-value database
 - `libs/libanypkg/` -- Signed packages with one application (format, publishers, installation)
+- `libs/libprep/` -- Preparing an installer of anyOS: releases, Windows drivers, ISO images (shared by `tools/preptool` and `apps/installprep`)
 - `libs/libzip/` / `libs/libzip_client/` -- ZIP/TAR/GZIP archive handling
 - `libs/libhttp/` / `libs/libhttp_client/` -- HTTP client/server
 - `libs/libsvg/` / `libs/libsvg_client/` -- SVG rasterizer
@@ -113,6 +114,7 @@ Affected files:
 - `webmanager/` -- Web manager
 - `demo_anyui/` -- anyui widget demo/showcase
 - `button_demo/` -- Button demo
+- `installprep/` -- Install-Preparation: adds drivers to the anyOS installer (offered as a package, not in the image)
 
 ## Documentation
 - `docs/anyui-api.md` -- anyui widget library reference (44 controls, 178 exports, events, layout, dialogs, icons)

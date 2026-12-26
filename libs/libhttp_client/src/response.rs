@@ -74,6 +74,37 @@ pub(super) fn stream(
     (n != u32::MAX && output.len() == n as usize).then_some(output)
 }
 
+/// Destination of a response: a part of it and the length of all, 0 if unknown.
+/// Returning false ends the transfer.
+type Take<'a> = &'a mut dyn FnMut(&[u8], u32) -> bool;
+
+unsafe extern "C" fn hand_over(data: *const u8, n: u32, total: u32, userdata: *mut u8) -> u32 {
+    // SAFETY: stream_to() lends the closure for the time of the request.
+    let take = &mut *userdata.cast::<Take>();
+    take(core::slice::from_raw_parts(data, n as usize), total).into()
+}
+pub(super) fn stream_to(request: RequestStreamFn, url: &str, headers: &str, mut take: Take) -> bool {
+    let method = "GET";
+    // SAFETY: as in stream(), nothing is kept after the call.
+    let n = unsafe {
+        request(
+            url.as_ptr(),
+            url.len() as u32,
+            method.as_ptr(),
+            method.len() as u32,
+            method.as_ptr(),
+            0,
+            method.as_ptr(),
+            0,
+            headers.as_ptr(),
+            headers.len() as u32,
+            hand_over,
+            core::ptr::from_mut(&mut take).cast(),
+        )
+    };
+    n != u32::MAX
+}
+
 /// Older libraries may report a truncated prefix and set error 8. Keep
 /// their buffer local until both the count and the error have been checked.
 pub(super) fn finish(mut buf: Vec<u8>, n: u32, error: u32) -> Option<Vec<u8>> {

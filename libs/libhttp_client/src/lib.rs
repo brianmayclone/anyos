@@ -152,6 +152,40 @@ mod host {
         curl_request_with_method(url, method, &headers, body_arg)
     }
 
+    pub fn stream_to(url: &str, headers: &str, take: &mut dyn FnMut(&[u8], u32) -> bool) -> bool {
+        use std::io::Read;
+        static RUN: AtomicU32 = AtomicU32::new(0);
+        let run = RUN.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("anyos-http-{}-{run}.stream", std::process::id()));
+        let mut cmd = Command::new("curl");
+        cmd.args(["-sSL", "--proto", "=http,https", "--user-agent", "node/anyos", "-D"]).arg(&path);
+        for header in headers.lines().map(str::trim).filter(|h| !h.is_empty()) {
+            cmd.arg("-H").arg(header);
+        }
+        let Ok(mut child) = cmd.arg(url).stdout(Stdio::piped()).spawn() else { return false };
+        let mut out = child.stdout.take().unwrap();
+        let (mut buf, mut total, mut taken) = (std::vec![0; 64 << 10], None, true);
+        while let Ok(n @ 1..) = out.read(&mut buf) {
+            // Headers of the last answer, after all redirections
+            let total = *total.get_or_insert_with(|| {
+                let text = fs::read_to_string(&path).unwrap_or_default().to_ascii_lowercase();
+                let last = text.trim_end().rsplit("\r\n\r\n").next().unwrap_or("");
+                last.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0)
+            });
+            if !take(&buf[..n], total) {
+                taken = false;
+                let _ = child.kill();
+                break;
+            }
+        }
+        let done = child.wait().is_ok_and(|s| s.success());
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let _ = fs::remove_file(&path);
+        let status = text.lines().rev().find_map(|l| l.strip_prefix("HTTP/")?.split(' ').nth(1)?.parse().ok());
+        LAST_STATUS.store(status.unwrap_or(0), Ordering::Relaxed);
+        done && taken
+    }
+
     pub fn last_status() -> u32 {
         LAST_STATUS.load(Ordering::Relaxed)
     }
@@ -206,6 +240,10 @@ mod host {
             .arg("-o")
             .arg(&body_path);
 
+        if method.eq_ignore_ascii_case("HEAD") {
+            // Otherwise curl waits for a body that never comes.
+            cmd.arg("--head");
+        }
         for header in headers {
             cmd.arg("-H").arg(header);
         }
@@ -724,6 +762,14 @@ mod imp {
             buf.len() as u32,
         );
         response::finish(buf, n, last_error())
+    }
+
+    /// GET without a limit for the size. `take` receives each part and the
+    /// length of all (0 if unknown), and ends the transfer by returning false.
+    /// Look at [`last_status`] afterwards: pages of errors arrive the same way.
+    pub fn stream_to(url: &str, headers: &str, take: &mut dyn FnMut(&[u8], u32) -> bool) -> bool {
+        let Some(request) = lib().libhttp_request_stream else { return false };
+        response::stream_to(request, url, headers, take)
     }
 
     /// Returns the HTTP status code of the last request (e.g. 200, 404, 0 if no request).

@@ -212,6 +212,9 @@
   "apps/installer": [
     "apps/installer/Icon.ico"
   ],
+  "apps/installprep": [
+    "apps/installprep/Icon.ico"
+  ],
   "apps/updater": [
     "apps/updater/Icon.ico"
   ],

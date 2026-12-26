@@ -1484,6 +1484,8 @@ add_app(notifications ${CMAKE_SOURCE_DIR}/apps/notifications "Notifications")
 # installed system, so it stays out of the sysroot, disk images and updates.
 set(INSTALLER_BUNDLE "${CMAKE_BINARY_DIR}/media/Installer.app")
 add_app_bundle(installer ${CMAKE_SOURCE_DIR}/apps/installer "Installer" "${INSTALLER_BUNDLE}")
+# Offered as a package (docs/packages.md), not part of the system
+add_app_bundle(installprep ${CMAKE_SOURCE_DIR}/apps/installprep "Install-Preparation" "${CMAKE_BINARY_DIR}/packages/Install-Preparation.app")
 add_app(keyboard     ${CMAKE_SOURCE_DIR}/apps/keyboard      "Keyboard")
 add_app(updater      ${CMAKE_SOURCE_DIR}/apps/updater       "Software Update")
 add_app(diskusage    ${CMAKE_SOURCE_DIR}/apps/diskusage     "Disk Usage")

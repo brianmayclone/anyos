@@ -1,12 +1,12 @@
 //! The guided steps: state, appearance and what a click does
 use crate::{
-    chips::{Class, Tested, CHIPS},
     job::{self, Event, Failure, Plan, Stage, Target},
     net::{self, Stop},
     paint::{area, Align, Area, Canvas, Face},
-    release::{self, Release},
+    release::{self, Kept, Release},
     stick::{self, Drive},
 };
+use libprep::chips::{Class, Tested, CHIPS};
 use std::{
     collections::BTreeSet,
     path::PathBuf,

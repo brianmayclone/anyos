@@ -1,11 +1,11 @@
 //! The work after the last question, on its own thread
 use crate::{
-    chips::Chip,
-    drivers, iso,
-    net::{Error, Result, Stop},
-    release::Release,
+    drivers,
+    net::{self, Error, Result, Stop},
+    release::{Kept, Release},
     stick::{self, Drive, Order},
 };
+use libprep::{chips::Chip, iso};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -213,7 +213,7 @@ fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, stop: &Stop,
         tell(done as f32 / all as f32 * 0.9);
     }
     if !files.is_empty() {
-        iso::add(&mut out, files).map_err(disk)?;
+        iso::add(&mut net::Image(&mut out), files).map_err(disk)?;
     }
     out.sync_all().map_err(disk)?;
     tell(1.0);

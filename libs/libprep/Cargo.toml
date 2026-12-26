@@ -1,0 +1,24 @@
+[package]
+name = "libprep"
+version = "0.1.0"
+edition = "2021"
+description = "Prepares an installer of anyOS: releases, Windows drivers, ISO images. See docs/install-preparation.md"
+
+[features]
+# Programs and tests on other systems
+host = ["libtls/host", "anyos_std?/host", "libhttp_client?/host"]
+# The work itself on anyOS: network, files, order of the steps
+system = ["dep:anyos_std", "dep:libhttp_client"]
+
+[dependencies]
+libcab = { path = "../libcab" }
+libinf = { path = "../libinf" }
+libtls = { path = "../libtls" }
+anyos_std = { path = "../stdlib", optional = true }
+libhttp_client = { path = "../libhttp_client", optional = true }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+[profile.dev]
+opt-level = 2
+[profile.release]
+panic = "abort"

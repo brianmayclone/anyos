@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs>
+<linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
+</defs>
+<clipPath id="tile"><rect width="16" height="16" rx="3.600"/></clipPath>
+<rect width="16" height="16" rx="3.600" fill="url(#tileblue)"/>
+<g clip-path="url(#tile)">
+<path d="M7.500 2.500a5 5 0 1 0 0.010 0zM7.500 6a1.500 1.500 0 1 1 -0.010 0z" fill="#ffffff" fill-rule="evenodd"/><circle cx="11.500" cy="11.500" r="3.500" fill="#3f4753"/><path d="M11 9.500h1v1.500h1.500v1H12v1.500h-1V12H9.500v-1H11z" fill="#ffffff"/>
+</g>
+</svg>

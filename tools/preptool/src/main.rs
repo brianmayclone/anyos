@@ -3,9 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 extern crate alloc;
 mod access;
-mod chips;
 mod drivers;
-mod iso;
 mod job;
 mod net;
 mod pages;
@@ -23,7 +21,7 @@ fn pictures(folder: &str, scale: f32, dark: bool) {
     let mut all = pages::Pages::new(cache(), std::sync::Arc::new(|| {}));
     all.wait();
     all.dark = dark;
-    let list = [("1-welcome", Welcome, false), ("2-version", Version, false), ("2-older", Version, true), ("3-rights", Rights, false), ("4-drivers", Classes, false), ("5-models", Chips(chips::Class::Wifi), false), ("6-target", Target, true), ("7-erase", Erase, true), ("8-loading", Work, false), ("8-writing", Work, true), ("9-done-stick", Done, true), ("9-done-file", Done, false), ("9-failed-small", Failed, true), ("9-failed-space", Failed, false)];
+    let list = [("1-welcome", Welcome, false), ("2-version", Version, false), ("2-older", Version, true), ("3-rights", Rights, false), ("4-drivers", Classes, false), ("5-models", Chips(libprep::chips::Class::Wifi), false), ("6-target", Target, true), ("7-erase", Erase, true), ("8-loading", Work, false), ("8-writing", Work, true), ("9-done-stick", Done, true), ("9-done-file", Done, false), ("9-failed-small", Failed, true), ("9-failed-space", Failed, false)];
     for (name, page, stick) in list {
         all.sample(page, stick);
         let mut c = paint::Canvas::new(&shop, pages::W, pages::H, scale);
@@ -43,7 +41,7 @@ fn main() {
                 for n in 0..4 {
                     let (cache, a) = (&cache, &a);
                     s.spawn(move || {
-                        let mine = chips::CHIPS.iter().filter(|c| a.get(2).is_none_or(|k| c.key.contains(k.as_str())));
+                        let mine = libprep::chips::CHIPS.iter().filter(|c| a.get(2).is_none_or(|k| c.key.contains(k.as_str())));
                         for c in mine.enumerate().filter(|(i, _)| i % 4 == n).map(|(_, c)| c) {
                             let t = std::time::Instant::now();
                             match drivers::get(cache, c, &net::Stop::default(), &mut |_, _| {}) {
@@ -63,7 +61,7 @@ fn main() {
                 files.insert(format!("{}/{}", a[3], e.file_name().to_str().unwrap()), std::fs::read(e.path()).unwrap());
             }
             let mut f = std::fs::OpenOptions::new().read(true).write(true).open(&a[1]).unwrap();
-            iso::add(&mut f, &files).unwrap();
+            libprep::iso::add(&mut net::Image(&mut f), &files).unwrap();
         }
         Some(stick::FLAG) => std::process::exit(stick::Order::parse(&a).map_or(2, |o| stick::helper(&o))),
         // Icon of the program for packages: folder of an icon set of macOS
@@ -79,7 +77,7 @@ fn main() {
         // drive that is offered, then parts of chip names
         Some("make") => {
             let (all, _) = release::list(&cache()).unwrap();
-            let chips = chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
+            let chips = libprep::chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
             let target = match a[1].strip_prefix("stick:") {
                 Some(id) => job::Target::Stick(stick::list().into_iter().find(|d| d.id == id).expect("drive")),
                 None => job::Target::File(a[1].clone().into()),

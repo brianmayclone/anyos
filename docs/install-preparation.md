@@ -41,6 +41,33 @@ that there is enough free space, and that the stick is large enough. With new
 drivers the exact size is known only later, so it is checked once more before
 writing.
 
+## On anyOS
+
+[`apps/installprep`](../apps/installprep) does the same on anyOS with a window
+of the system. It creates ISO files; writing a stick follows later. Everything
+is on one page: version, drivers by class, the confirmation and the place of
+the file. The downloads are in `~/.cache/install-preparation`.
+
+It is not part of the system but the first application offered as a
+[package](packages.md). The build puts the application into
+`build/packages/Install-Preparation.app`:
+
+```sh
+anypkg-make build build/packages/Install-Preparation.app anyos.key Install-Preparation.anypkg --publisher anyOS --system 0.5
+```
+
+Both programs share `libs/libprep`: list of devices, search in the catalog,
+releases, and changing an ISO. Its feature `system` has the work on anyOS,
+which is also tested on the development machine:
+
+```sh
+cd libs/libprep
+cargo +stable test --release --features host,system --target x86_64-unknown-linux-gnu
+```
+
+`ANYOS_PREP_OUT=<file> … --test system -- --ignored` creates a real ISO with
+the newest release.
+
 ## Drivers
 
 Packages come from the Microsoft Update Catalog, straight to the computer of
@@ -59,7 +86,7 @@ The catalog does not give every computer the same list, so two runs can choose
 different versions of a driver. Each passed the checks above. `make` prints what
 was chosen.
 
-The list of devices is in `src/chips.rs`. Most of these drivers were not tried
+The list of devices is in `libs/libprep/src/chips.rs`. Most of these drivers were not tried
 with anyOS on the real device, which the program says.
 
 ## How an ISO is changed
@@ -114,6 +141,8 @@ Without a window, for tests:
 
 | Part | State |
 |------|-------|
+| The work of the program for anyOS (`libs/libprep`) | Tested on Linux with a local server: resume, cancellation, damaged downloads |
+| The window of the program for anyOS | Builds, not yet tried in a running system |
 | Window, download, drivers and ISO file on Linux, Windows and macOS | Tested |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [tools/preptool/**, .github/workflows/preptool.yml]
+    paths: [tools/preptool/**, libs/libprep/**, .github/workflows/preptool.yml]
 
 permissions:
   contents: read
@@ -79,8 +79,14 @@ jobs:
             tools/preptool
             libs/libcab
             libs/libinf
+            libs/libprep
             libs/libtls
             libs/libsyscall
+            libs/stdlib
+            libs/libhttp_client
+            libs/dynlink
+            libs/libheap
+            libs/libwifi
             libs/libgpu_abi
             drivers/nt
             bin/sysupdate
@@ -220,8 +226,14 @@ jobs:
             tools/preptool
             libs/libcab
             libs/libinf
+            libs/libprep
             libs/libtls
             libs/libsyscall
+            libs/stdlib
+            libs/libhttp_client
+            libs/dynlink
+            libs/libheap
+            libs/libwifi
             libs/libgpu_abi
             drivers/nt
             bin/sysupdate
