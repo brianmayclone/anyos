@@ -290,41 +290,6 @@ pub unsafe extern "C" fn cc_random(out: *mut c_void, len: usize) -> c_int {
     0
 }
 
-/// macOS passes the context first, both here and to the comparison.
-pub unsafe extern "C" fn qsort_r(base: *mut u8, count: usize, width: usize, context: *mut c_void, compare: extern "C" fn(*mut c_void, *const c_void, *const c_void) -> c_int) {
-    if width == 0 || count < 2 {
-        return;
-    }
-    let bytes = std::slice::from_raw_parts_mut(base, count * width);
-    let copy = bytes.to_vec();
-    let mut order: Vec<&[u8]> = copy.chunks_exact(width).collect();
-    // Merge sort by hand: a program may supply an inconsistent comparison.
-    let mut run = 1;
-    while run < count {
-        let mut next = Vec::with_capacity(count);
-        for pair in order.chunks(run * 2) {
-            let (a, b) = pair.split_at(run.min(pair.len()));
-            let (mut i, mut j) = (0, 0);
-            while i < a.len() && j < b.len() {
-                if compare(context, a[i].as_ptr().cast(), b[j].as_ptr().cast()) <= 0 {
-                    next.push(a[i]);
-                    i += 1;
-                } else {
-                    next.push(b[j]);
-                    j += 1;
-                }
-            }
-            next.extend(&a[i..]);
-            next.extend(&b[j..]);
-        }
-        order = next;
-        run *= 2;
-    }
-    for (to, from) in bytes.chunks_exact_mut(width).zip(order) {
-        to.copy_from_slice(from);
-    }
-}
-
 pub extern "C" fn get_argc() -> *mut c_int {
     unsafe { &raw mut (*crate::entry::vectors()).argc }
 }

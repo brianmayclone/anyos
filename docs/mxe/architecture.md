@@ -85,6 +85,21 @@ The translator, `libs/liba64`, is shared with AXE
   development computer under other load. Sound that came late: 19 parts before,
   3 after.
 
+## Short ways
+
+Some functions of libSystem are on the side of the program (`libmxe_quick.dylib`),
+because they call it back often or are done before the way to the host is:
+
+- Sorting and searching with a comparison of the program
+  ([`system/sort.c`](../../system/mxe/system/sort.c)).
+- For ARM64 also copies up to 128 bytes, short texts and locks that nobody holds
+  ([`system/quick-arm64.c`](../../system/mxe/system/quick-arm64.c)). A way to the
+  host and back costs about 30 ns there.
+
+The host takes its functions for text from
+[`libs/libfasttext`](../../libs/libfasttext/strings.c), which looks at sixteen bytes at
+a time. The test `quick` compares all of them with simple versions.
+
 ## Metal
 
 In progress. With `MXE_METAL=0` programs see no Metal device.

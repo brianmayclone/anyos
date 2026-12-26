@@ -91,7 +91,12 @@ fn own(t: &mut Table) {
         // The compiler knows the signatures of these and checks them.
         "bcmp" => misc::bcmp, "close" => libc::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "malloc_type_malloc" => zones::malloc, "malloc_type_calloc" => zones::calloc, "malloc_type_realloc" => zones::realloc, "malloc_type_valloc" => zones::valloc, "malloc_type_posix_memalign" => zones::posix_memalign, "malloc_type_free" => libc::free, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
         "memcmp" => libc::memcmp, "memcpy" => libc::memcpy, "memmove" => libc::memmove,
-        "memset" => libc::memset, "read" => libc::read, "realloc" => zones::realloc, "strlen" => libc::strlen,
+        "memset" => libc::memset, "read" => libc::read,
+        // For quick-arm64.c, which has these names itself.
+        "mxe_memcpy" => libc::memcpy, "mxe_memmove" => libc::memmove, "mxe_memset" => libc::memset, "mxe_memcmp" => libc::memcmp,
+        "mxe_strlen" => libc::strlen, "mxe_strncmp" => libc::strncmp, "mxe_mutex_lock" => pthread::pthread_mutex_lock,
+        "mxe_mutex_trylock" => pthread::pthread_mutex_trylock, "mxe_mutex_unlock" => pthread::pthread_mutex_unlock,
+        "mxe_mutex_wake" => pthread::mxe_mutex_wake, "realloc" => zones::realloc, "strlen" => libc::strlen,
         "write" => libc::write,
 
         "__error" => errno::__error, "strerror" => errno::strerror, "strerror_r" => errno::strerror_r,
@@ -332,7 +337,7 @@ fn own(t: &mut Table) {
         "__vsnprintf_chk" => misc::vsnprintf_chk, "strnstr" => misc::strnstr,
         "arc4random" => misc::arc4random, "arc4random_buf" => misc::arc4random_buf,
         "arc4random_uniform" => misc::arc4random_uniform, "CCRandomGenerateBytes" => misc::cc_random,
-        "qsort_r" => misc::qsort_r, "issetugid" => misc::zero, "ptrace" => misc::unsupported,
+        "issetugid" => misc::zero, "ptrace" => misc::unsupported,
         "getprogname" => misc::getprogname,
         "_NSGetArgc" => misc::get_argc, "_NSGetArgv" => misc::get_argv, "_NSGetEnviron" => misc::get_environ,
 
@@ -424,6 +429,16 @@ extern "C" {
     fn keep_registers();
 }
 
+/// Functions that are on the program's side although the host could have them:
+/// they call the program back often, or are done before the way to the host is.
+const QUICK: &str = "/usr/lib/system/libmxe_quick.dylib";
+const SORTING: [&str; 5] = ["_qsort", "_qsort_r", "_heapsort", "_mergesort", "_bsearch"];
+const SHORT_ON_ARM64: [&str; 12] = ["_memcpy", "_memmove", "_memset", "_bzero", "_memcmp", "_bcmp", "_strlen", "_strcmp", "_strncmp",
+    "_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock"];
+pub fn is_quick(name: &str) -> bool {
+    SORTING.contains(&name) || crate::arm64::active() && SHORT_ON_ARM64.contains(&name)
+}
+
 /// Parts of libSystem that are libraries of their own in MXE.
 pub fn part_of_system(name: &str) -> Option<&'static str> {
     const PARTS: [(&str, &[&str]); 4] = [
@@ -435,6 +450,9 @@ pub fn part_of_system(name: &str) -> Option<&'static str> {
     ];
     if crate::arm64::active() && crate::arm64::JUMP_NAMES.contains(&name) {
         return Some(crate::arm64::JUMP);
+    }
+    if is_quick(name) {
+        return Some(QUICK);
     }
     PARTS.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n))).map(|(path, _)| *path)
 }
@@ -453,7 +471,7 @@ pub fn find(name: &str) -> Option<usize> {
         return Some(keep_registers as *const () as usize);
     }
     let arm64 = crate::arm64::active();
-    if arm64 && crate::arm64::JUMP_NAMES.contains(&name) {
+    if arm64 && crate::arm64::JUMP_NAMES.contains(&name) || is_quick(name) {
         return None;
     }
     let name = name.strip_prefix('_')?;

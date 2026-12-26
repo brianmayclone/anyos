@@ -25,6 +25,8 @@ long strtol(const char *, char **, int); unsigned long strtoul(const char *, cha
 long long strtoll(const char *, char **, int); unsigned long long strtoull(const char *, char **, int);
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+int heapsort(void *, size_t, size_t, int (*)(const void *, const void *));
+int mergesort(void *, size_t, size_t, int (*)(const void *, const void *));
 void qsort_r(void *, size_t, size_t, void *, int (*)(void *, const void *, const void *));
 int rand(void); void srand(unsigned); int rand_r(unsigned *); long random(void); void srandom(unsigned);
 double drand48(void); long lrand48(void); void srand48(long);

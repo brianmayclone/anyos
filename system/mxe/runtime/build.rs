@@ -18,6 +18,19 @@ fn main() {
     assert!(done.success(), "the allocator does not compile");
     println!("cargo:rustc-link-arg-bins={}", object.display());
 
+    // Faster than those of musl. The linker leads every use in the host there, also in the parts below.
+    let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../libs/libfasttext/strings.c");
+    let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("strings.o");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let done = Command::new(env::var("MXE_CLANG").unwrap_or_else(|_| "clang".into()))
+        .args(["-target", "x86_64-linux-gnu", "-c", "-O2", "-ffreestanding", "-fno-builtin", "-fPIC", "-fno-stack-protector", "-Wall", "-Werror", "-DFAST_TEXT(name)=__wrap_##name"])
+        .arg(&source).arg("-o").arg(&object).status().expect("clang is needed to build the functions for text");
+    assert!(done.success(), "the functions for text do not compile");
+    println!("cargo:rustc-link-arg-bins={}", object.display());
+    for name in ["strlen", "strnlen", "memchr", "strchr", "strchrnul", "strcmp", "strncmp", "memcmp"] {
+        println!("cargo:rustc-link-arg-bins=-Wl,--wrap={name}");
+    }
+
     // The folder with liba64.a, the translator for ARM64 programs.
     println!("cargo:rustc-check-cfg=cfg(mxe_arm64)");
     println!("cargo:rerun-if-env-changed=MXE_A64");

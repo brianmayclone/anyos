@@ -428,6 +428,7 @@ pub unsafe extern "C" fn pthread_mutex_init(object: *mut u64, attr: *const u64) 
 
 /// A static initializer only carries the kind in its signature. musl keeps
 /// it in the first word, so storing it repeatedly is harmless.
+#[inline]
 unsafe fn mutex(object: *mut u64) -> *mut libc::pthread_mutex_t {
     let kind = match *object {
         RECURSIVE => MUSL_RECURSIVE,
@@ -437,7 +438,21 @@ unsafe fn mutex(object: *mut u64) -> *mut libc::pthread_mutex_t {
     (*inner::<AtomicI32>(object)).store(kind, Relaxed);
     inner(object)
 }
+/// Takes a free lock of the normal kind. The first words of musl: kind, state.
+#[inline]
+unsafe fn take(object: *mut u64) -> bool {
+    let words = inner::<AtomicI32>(object);
+    *object == MUTEX && (*words).load(Relaxed) == libc::PTHREAD_MUTEX_NORMAL
+        && (*words.add(1)).compare_exchange(0, libc::EBUSY, Acquire, Relaxed).is_ok()
+}
+/// For `quick-arm64.c`, which gives a lock back that somebody waits for.
+pub unsafe extern "C" fn mxe_mutex_wake(object: *mut u64) {
+    libc::syscall(libc::SYS_futex, inner::<AtomicI32>(object).add(1), libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG, 1);
+}
 pub unsafe extern "C" fn pthread_mutex_lock(object: *mut u64) -> c_int {
+    if take(object) {
+        return 0;
+    }
     errno::returned(libc::pthread_mutex_lock(mutex(object)))
 }
 pub unsafe extern "C" fn pthread_mutex_trylock(object: *mut u64) -> c_int {

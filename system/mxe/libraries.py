@@ -289,6 +289,8 @@ class Builder:
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
+        quick = self.objects("quick", [HERE / "system/sort.c", *([HERE / "system/quick-arm64.c"] if ARCH == "arm64" else [])], [*self.system, "-fno-builtin", "-Wno-incompatible-library-redeclaration"])
+        self.link("/usr/lib/system/libmxe_quick.dylib", quick, self.libsystem(quick))
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
@@ -495,7 +497,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones"):
+        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones", "quick"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

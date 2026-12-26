@@ -406,6 +406,10 @@ impl Dyld {
         }
     }
 
+    fn part_or_load(&mut self, name: &str) -> Result<Provider, Fail> {
+        symbols::part_of_system(name).map_or(Ok(Provider::Missing), |part| self.library(part, ""))
+    }
+
     fn part(&self, name: &str) -> Option<usize> {
         let path = symbols::part_of_system(name)?;
         let index = self.images.iter().position(|l| l.path.to_bytes().ends_with(path.as_bytes()))?;
@@ -762,7 +766,10 @@ pub mod api {
 
     pub unsafe extern "C" fn dlsym(handle: usize, name: *const c_char) -> usize {
         let name = format!("_{}", CStr::from_ptr(name).to_string_lossy());
-        let dyld = lock();
+        let mut dyld = lock();
+        if symbols::is_quick(&name) {
+            let _ = dyld.part_or_load(&name);
+        }
         let found = match handle {
             HOST => dyld.provided(Provider::Host, &name, 0),
             DEFAULT | NEXT | SELF => dyld.flat(&name),
