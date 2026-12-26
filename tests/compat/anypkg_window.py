@@ -2,7 +2,8 @@
 """Install a signed package by double-clicking it, and packages of apkg.
 
 English, 1024x768, ordinary user. --user is the folder with the programs built
-for anyOS (after `anyelf bin`), --make the tool anypkg-make. The keys exist only for this run.
+for anyOS (after `anyelf bin`) and libanyui.so of the same build, --make the tool
+anypkg-make. The keys exist only for this run.
 """
 import hashlib
 import json
@@ -24,7 +25,8 @@ PRIMARY = (690, 554)
 SECOND = (564, 554)
 APPROVE = (620, 505)  # the question for an administrator
 REPLACED = {"anypkg": "/System/bin/anypkg", "apkg": "/System/bin/apkg", "init": "/System/init",
-            "compositor": "/System/compositor/compositor", "finder": "/Applications/Finder.app/Finder"}
+            "compositor": "/System/compositor/compositor", "finder": "/Applications/Finder.app/Finder",
+            "libanyui.so": "/Libraries/libanyui.so"}
 
 
 def exercise(guest, socket):
@@ -72,6 +74,18 @@ def exercise(guest, socket):
         click(*SECOND)
         package("Hello", rb"ANYPKG_STOP A newer version")
         click(*PRIMARY)
+        # Escape in the middle of copying: the application is not installed.
+        package("Large", rb"ANYPKG_CONFIRM org.anyos.large")
+        click(*PRIMARY)
+        time.sleep(2)
+        click(*APPROVE)
+        guest.screenshot("copying")
+        guest.key("esc")
+        guest.wait(rb"ANYPKG_STOP The installation was cancelled", 60)
+        time.sleep(.6)
+        guest.screenshot("cancelled")
+        guest.key("esc")
+        check(b"ANYPKG_INSTALLED /Applications/Large.app" not in guest.log.read_bytes(), "installed after Escape")
     guest.enter("sudo ls -a /Applications")
     guest.key("ret")
     time.sleep(2)
@@ -105,12 +119,16 @@ def files(out, calculator, make):
     run("publishers", text, out / "root.key", out / "publishers")
     (out / "roots").write_text(root + "\n")
     put = [(out / "publishers", "/System/etc/packages/publishers"), (out / "roots", "/System/etc/packages/roots")]
-    for name, version, key in [("Hello", "1.0", "own"), ("Hello2", "1.1", "own"), ("Stranger", "1.0", "other")]:
-        app = out / name / "Hello.app"
+    for name, version, key in [("Hello", "1.0", "own"), ("Hello2", "1.1", "own"), ("Stranger", "1.0", "other"),
+                               ("Large", "1.0", "own")]:
+        title = "Large" if name == "Large" else "Hello"
+        app = out / name / f"{title}.app"
         app.mkdir(parents=True)
-        (app / "Info.conf").write_text(f"id=org.anyos.hello\nname=Hello\nexec=Hello\nversion={version}\n{rights}\n")
-        (app / "Hello").write_bytes((calculator / "Calculator").read_bytes())
+        (app / "Info.conf").write_text(f"id=org.anyos.{title.lower()}\nname={title}\nexec={title}\nversion={version}\n{rights}\n")
+        (app / title).write_bytes((calculator / "Calculator").read_bytes())
         (app / "Icon.ico").write_bytes((SOURCE / "apps/calc/Icon.ico").read_bytes())
+        if name == "Large":  # enough to press a key while it is copied
+            (app / "data.bin").write_bytes(os.urandom(256 << 20))
         run("build", app, out / f"{key}.key", out / f"{name}.anypkg", "--publisher", "anyOS", "--system", "0.5")
         put.append((out / f"{name}.anypkg", f"/check/{name}.anypkg"))
     data = bytearray((out / "Hello.anypkg").read_bytes())
