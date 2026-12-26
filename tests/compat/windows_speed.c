@@ -210,13 +210,13 @@ void mainCRTStartup(void) {
     const W *path = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
     MEASURE("open and close a key", 10000, CHECK(!RegOpenKeyExW(machine, path, 0, 0x20019, &key)); RegCloseKey(key));
     CHECK(!RegOpenKeyExW(machine, path, 0, 0x20019, &key));
-    MEASURE("read a value", 10000, n = sizeof data; CHECK(!RegQueryValueExW(key, L"CurrentBuild", 0, 0, data, &n)));
-    MEASURE("read a missing value", 10000, n = sizeof data;
+    MEASURE("read a value", 10000, n = 256; CHECK(!RegQueryValueExW(key, L"CurrentBuild", 0, 0, data, &n)));
+    MEASURE("read a missing value", 10000, n = 256;
             CHECK(RegQueryValueExW(key, L"Missing", 0, 0, data, &n) == 2));
     H own;
     CHECK(!RegCreateKeyExW((H)(intptr_t)(int32_t)0x80000001, L"Software\\anyOS speed", 0, 0, 1, 0xf003f, 0, &own, 0));
     CHECK(!RegSetValueExW(own, L"Value", 0, 1, L"text", 10));
-    MEASURE("read a stored value", 10000, n = sizeof data; CHECK(!RegQueryValueExW(own, L"Value", 0, 0, data, &n)));
+    MEASURE("read a stored value", 10000, n = 256; CHECK(!RegQueryValueExW(own, L"Value", 0, 0, data, &n)));
     CHECK(!RegDeleteValueW(own, L"Value"));
     RegCloseKey(own);
     MEASURE("open a missing key", 10000, H k; CHECK(RegOpenKeyExW(machine, L"SOFTWARE\\Missing\\Key", 0, 0x20019, &k)));
