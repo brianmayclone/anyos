@@ -28,11 +28,12 @@ def library(cache, jobs, work, out):
     if os.getenv("ANYOS_AXE_OFFLINE") == "1":
         raise RuntimeError("offline cache has no Vulkan library for native programs")
     env = driver(cache, work)
+    run("patch", "-s", "--fuzz=0", "-p1", "-d", work / "mesa", "-i", OWN / "window.patch")
     root = work / "debian"
     debian(cache, root, WIDTHS[0])
     quoted = lambda values: "[" + ", ".join(f"'{v}'" for v in values) + "]"
     target = [f"--sysroot={root}", "--target=x86_64-linux-gnu"]
-    flags = [f"-ffile-prefix-map={work}=/src", "-Wno-everything", "-fno-strict-aliasing", "-U_FORTIFY_SOURCE", "-D_GNU_SOURCE", *CODE[2:]]
+    flags = [f"-ffile-prefix-map={work}=/src", "-Wno-everything", "-fno-strict-aliasing", "-U_FORTIFY_SOURCE", "-D_GNU_SOURCE", f"-I{OWN}", *CODE[2:]]
     cross = work / "cross.ini"
     # A system that Mesa does not know gets no parts for displays of Linux.
     cross.write_text(f"""[binaries]

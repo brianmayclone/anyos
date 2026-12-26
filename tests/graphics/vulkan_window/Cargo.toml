@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "vulkanwindow"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../../libs/stdlib" }
+libanyui_client = { path = "../../../libs/libanyui_client" }
+libgl_client = { path = "../../../libs/libgl_client" }
+libvulkan_client = { path = "../../../libs/libvulkan_client" }
+ash = { version = "=0.38.0", default-features = false }
+
+[profile.release]
+panic = "abort"

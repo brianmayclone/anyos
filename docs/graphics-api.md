@@ -184,11 +184,11 @@ An instance belongs to one address space. A child after `fork` opens its own.
 
 `/Libraries/libvulkan.so` is the Vulkan library for 64-bit programs of anyOS.
 It exports one function, `vkGetInstanceProcAddr`, which returns all others.
-Open it with `libs/dynlink`:
+`libs/libvulkan_client` opens it. The function goes to the bindings of your
+choice, such as the crate `ash` without its standard features:
 
 ```rust
-let vulkan = dynlink::dl_open("/Libraries/libvulkan.so")?;
-let get = dynlink::dl_sym(&vulkan, "vkGetInstanceProcAddr")?;
+let get = libvulkan_client::open()?;
 ```
 
 It is the same driver that Linux programs use, Venus of Mesa 25.1.9 with
@@ -197,8 +197,12 @@ It is the same driver that Linux programs use, Venus of Mesa 25.1.9 with
 from the kernel. Threads that wait sleep in the kernel call
 [`word`](syscalls.md) until the renderer or another thread wakes them.
 
-* Computing and drawing into images work. There is no surface for windows yet,
-  so a program has to copy its picture into its window itself.
+* A window needs `VK_EXT_headless_surface` with one more structure in `pNext`:
+  `libvulkan_client::Window` in Rust, [`VkWindowANYOS`](../libs/libvulkan/vulkan_anyos.h)
+  in C. It has a function for the size and one that shows a finished picture,
+  which usually copies it into an `anyui::Canvas`. After that, surface and
+  swapchain work as everywhere. A new window size leads to `VK_ERROR_OUT_OF_DATE_KHR`.
+  Vulkan calls both functions on the thread that asks for the size or presents.
 * The library never unloads. It keeps the ring of up to 1024 threads that
   have used Vulkan. Further ones get an error, so programs should keep their
   threads instead of starting new ones for each picture.
@@ -213,6 +217,30 @@ virtual card on an NVMe disk. The seventh stood still because of an error in
 runs passed. In three alternating boots on a very busy computer the native
 program took 2.7 and 3.2 ms per round and the Linux program 2.2 to 3.1 ms, so no
 difference can be seen. Real cards are not tested.
+
+### Compared with libgl
+
+[This program](../tests/graphics/vulkan_window/src/main.rs) draws 400 cubes in a window
+of 800x600, in turns with Vulkan and with libgl, the way of native programs so far. Then
+it compares the pixels, changes the window size and opens Vulkan again.
+
+```sh
+tests/graphics/vulkan_window/build.sh OUTPUT
+vulkanwindow 4 200     # in the terminal of anyOS: 4 rounds of 200 pictures
+```
+
+Median time per picture until the canvas has it, on 2026-12-26 in a virtual machine
+with four processors:
+
+| | Vulkan | libgl |
+|---|---|---|
+| Processor (graphics service, libgl's own renderer) | 5.7 to 6.9 ms | 8.8 to 10.5 ms |
+| Virtual card that the processor of the host computes | 1.8 to 2.6 ms | 4.0 to 5.4 ms |
+
+The host was busy, so compare only within a line. In other runs both took up to three times
+as long, and Vulkan was faster in each round that was recorded. At most 42 of 480000 pixels
+differed by more than 15 of 255 steps. This is one simple scene without textures and shadows.
+Forger and other programs still use libgl. Real cards are not tested.
 
 ## Speed and fallback
 
