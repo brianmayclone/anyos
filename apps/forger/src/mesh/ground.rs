@@ -46,7 +46,11 @@ impl Ground {
                 let four = [0, 1, WIDE, WIDE + 1].map(|k| columns[z * WIDE + x + k]);
                 let height = meet(world, four, [from[0] + x as i32, from[1] + z as i32]);
                 // A floor below a heap counts as far down as the heap touches it.
-                let normal = match (height, four.map(|c| c.cell().unwrap_or(0).max(height.map_or(0, |h: Corner| h.low.max(0) - 1)) as f32)) {
+                // Where the land ends it goes on as high as its rim.
+                let normal = match (height, four.map(|c| match height {
+                    Some(h) if c == Column::Cut && h.low == i32::MIN => h.height - 1.0,
+                    _ => c.cell().unwrap_or(0).max(height.map_or(0, |h: Corner| h.low.max(0) - 1)) as f32,
+                })) {
                     (Some(_), [a, b, c, d]) => normalize([(a + c - b - d) * 0.5, 1.0, (a + b - c - d) * 0.5]),
                     _ => [0.0, 1.0, 0.0],
                 };

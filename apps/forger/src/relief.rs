@@ -192,11 +192,33 @@ fn spread(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corne
     (height >= floor as f32).then_some(Corner { height: height + 1.0, low })
 }
 
+/// The rim of a pit: what is left of the land there still runs together.
+/// `None` where dug or built blocks would look out of the lowered rim.
+fn rim(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<f32> {
+    let cells = || columns.iter().filter_map(|c| c.cell());
+    let count = cells().count();
+    if count < 2 {
+        return None;
+    }
+    let mut held = columns.iter().filter_map(|c| if let Column::Held(y) = c { Some(*y) } else { None });
+    let height = match held.next() {
+        Some(y) => held.all(|other| other == y).then_some(y as f32)?,
+        None => cells().sum::<i32>() as f32 / count as f32,
+    } + 1.0;
+    // A block is in the way if it ends above the rim and begins below the land.
+    let (from, to) = (cells().min()?, cells().max()? + 1);
+    let free = |i: usize| (from..=to).all(|y| (y + 1) as f32 <= height + 0.001 || !world.is_solid(x - 1 + i as i32 % 2, y, z - 1 + i as i32 / 2));
+    (0..4).filter(|&i| columns[i] == Column::Cut).all(free).then_some(height)
+}
+
 /// The corner at the low end of cell `x`, `z`, between the four columns there.
 pub fn meet(world: &World, columns: [Column; 4], [x, z]: [i32; 2]) -> Option<Corner> {
     let wet = columns.iter().any(|c| matches!(c, Column::Wet(_)));
     if !wet && columns.iter().any(|c| matches!(c, Column::Heap(_))) {
         return spread(world, columns, [x, z]);
+    }
+    if !wet && columns.contains(&Column::Cut) {
+        return rim(world, columns, [x, z]).map(|height| Corner { height, low: i32::MIN });
     }
     corner(columns, || {
         let i = columns.iter().position(|c| matches!(c, Column::Wet(_))).unwrap_or(0) as i32;

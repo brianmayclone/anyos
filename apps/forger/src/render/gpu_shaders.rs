@@ -417,7 +417,13 @@ void main() {
     vec3 along = abs(a.z) < abs(b.z) ? a : b;
     vec3 below = abs(c.z) < abs(d.z) ? c : d;
     vec3 normal = normalize(cross(below, along));
-    float angle = fract(sin(dot(floor(vUv / uTexel), vec2(12.9898, 78.233))) * 43758.5) * 6.2831853;
+    // Sixteen directions in squares of four by four. Any four that lie two
+    // apart are a quarter turn from each other, so the mean of a square is
+    // smooth wherever it begins.
+    vec2 dot4 = floor(vUv / uTexel) * 0.25;
+    vec2 pair = floor(fract(dot4) * 2.0);
+    vec2 one = floor(fract(dot4 * 2.0) * 2.0);
+    float angle = (pair.x * 0.25 + pair.y * 0.5 + one.x * 0.0625 + one.y * 0.125) * 6.2831853;
     vec2 turn = vec2(cos(angle), sin(angle));
     vec2 reach = vec2(1.1) / (uLens.xy * max(z, 0.8));
     float hidden = 0.0;
@@ -710,10 +716,12 @@ void main() {
     "    vec2 swing = vec2(sin(vUv.y * 95.0 + uClock * 9.0) + sin(vUv.y * 173.0 + vUv.x * 60.0 + uClock * 14.0), 0.5 * sin(vUv.x * 120.0 + vUv.y * 80.0 + uClock * 11.0));
     vec2 look = vUv + swing * min(bend, 0.25) * 0.022;
     look += vec2(sin(vUv.y * 13.0 + uClock * 1.0), sin(vUv.x * 11.0 + uClock * 2.0)) * uSway;
-    float open = texture2D(uOcclusion, vUv + vec2(-1.5, -0.5) * uTexel).r;
-    open += texture2D(uOcclusion, vUv + vec2(0.5, -1.5) * uTexel).r;
-    open += texture2D(uOcclusion, vUv + vec2(1.5, 0.5) * uTexel).r;
-    open += texture2D(uOcclusion, vUv + vec2(-0.5, 1.5) * uTexel).r;
+    // From a corner between points, so each tap is the mean of four of them.
+    vec2 crossing = floor(vUv / uTexel + 0.5) * uTexel;
+    float open = texture2D(uOcclusion, crossing + vec2(-1.0, -1.0) * uTexel).r;
+    open += texture2D(uOcclusion, crossing + vec2(1.0, -1.0) * uTexel).r;
+    open += texture2D(uOcclusion, crossing + vec2(1.0, 1.0) * uTexel).r;
+    open += texture2D(uOcclusion, crossing + vec2(-1.0, 1.0) * uTexel).r;
     float distance = uLens.x / (uLens.y - behind);
     float soft = clamp(", blurred!("distance"), " * uBlur, 0.0, 1.0);
     vec3 color = mix(texture2D(uScene, look).rgb, texture2D(uSoft, look).rgb, soft) * open * 0.25;

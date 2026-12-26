@@ -76,14 +76,43 @@ fn what_somebody_digs_or_builds_has_edges() {
     assert!(Slope::of(&w, x, z).is_none());
     assert_eq!(Column::of(&w, x, z), Column::Cut);
     if let Some(beside) = Slope::of(&w, x + 1, z) {
-        assert!(!beside.shared[0] && !beside.shared[2]);
-        assert_eq!(beside.corners[0], beside.cell as f32 + 1.0);
+        // Never lower than the block that is left in the hole.
+        assert!(beside.corners[0] >= y as f32 && beside.corners[2] >= y as f32);
     }
     // Filled again, it is grown ground again. A block on top holds it.
     w.set_block(x, y, z, block::DIRT);
     assert!(Slope::of(&w, x, z).is_some());
     w.set_block(x, y + 1, z, block::BRICK);
     assert_eq!(Column::of(&w, x, z), Column::Cut);
+}
+
+/// A pit in a hillside has a smooth rim. Teeth stood there when each column
+/// kept its own height.
+#[test]
+fn the_rim_of_a_pit_runs_on_without_teeth() {
+    let mut w = wild();
+    // A place on a slope without trees.
+    let bare = |w: &World, x: i32, z: i32| (-1..9).all(|i| (-1..9).all(|k| matches!(Column::of(w, x + i, z + k), Column::Open(_))));
+    let steep = |w: &World, x: i32, z: i32| (0..8).map(|i| w.natural(x + i, z - 1)).collect::<std::collections::BTreeSet<_>>().len();
+    let [x, z] = columns(&w).into_iter().filter(|&[x, z]| bare(&w, x, z)).max_by_key(|&[x, z]| steep(&w, x, z)).unwrap();
+    assert!(steep(&w, x, z) > 2);
+    let floor = (0..8).flat_map(|i| (0..8).map(move |k| (i, k))).map(|(i, k)| w.natural(x + i, z + k)).min().unwrap() - 3;
+    for (i, k) in (0..8).flat_map(|i| (0..8).map(move |k| (i, k))) {
+        (floor + 1..=w.natural(x + i, z + k)).rev().for_each(|y| w.set_block(x + i, y, z + k, block::AIR));
+    }
+    let smooth = |w: &World| (0..7).filter(|i| {
+        let own = |x: i32| w.natural(x, z - 1) as f32 + 1.0;
+        let (a, b) = (Slope::of(w, x + i, z - 1), Slope::of(w, x + i + 1, z - 1));
+        a.map_or(own(x + i), |s| s.corners[3]) == b.map_or(own(x + i + 1), |s| s.corners[2])
+    }).count();
+    assert_eq!(smooth(&w), 7);
+    // A wall up to the land must not look out behind a lowered rim.
+    let top = w.natural(x + 4, z - 1);
+    (floor + 1..=top).for_each(|y| w.set_block(x + 4, y, z, block::BRICK));
+    for i in 3..=4 {
+        let Some(s) = Slope::of(&w, x + i, z - 1) else { continue };
+        assert!(s.corners[if i == 3 { 3 } else { 2 }] >= (top + 1).min(s.cell + 1) as f32, "{i}");
+    }
 }
 
 #[test]
