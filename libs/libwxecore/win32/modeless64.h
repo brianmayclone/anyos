@@ -294,7 +294,7 @@ static uintptr_t run_dialog(uintptr_t h) {
         // before waiting, even when there is no queued message.
         WinMessage msg;
         if (!PeekMessageW(&msg, 0, 0, 0, 1)) {
-            news_wait(seen, 0, NULL, NEWS_LOOP);
+            news_wait(seen, 0, NULL, loop_pause());
         } else if (msg.msg == 0x12) {
             DestroyWindow(h);
             PostQuitMessage((int)msg.w);

@@ -52,8 +52,11 @@ Everybody who has something for a thread calls `waits::tell_thread` or service
 | `0x0334` | thread, or 0 | tell a thread of the same user, or ask for the own number |
 
 `win32/news.h` has this for the messages of both widths. Everything that is sent
-or answered tells the other thread. Timers and some notifications do not tell
-yet, so a message loop still looks once a millisecond.
+or answered tells the other thread, and so do a timer that another thread sets
+and a repaint that it asks for. A message loop sleeps until the next timer of
+its thread, at most 10 ms, because a new color scheme, a USB device or a pointer
+that has left the window do not tell. With handles that are no objects of the
+kernel, or in an alertable wait, it still looks once a millisecond.
 
 COM calls use the same number (`context_call.h`, `remote.h`,
 `win32/sta_proxy.h`). The apartment of an object is the number of its thread, so
@@ -110,4 +113,7 @@ millisecond.
   or end while a thread waits. It is part of `run.py`.
 - `tests/compat/windows_speed.c`: how long single calls take. Turn the detailed
   kernel log off for it, the log takes longer than most calls.
+- `tests/compat/windows_loop_wakes.c`: a sleeping message loop gets a timer, a
+  repaint, a message and an event from another thread. It prints how long each
+  took and ends with 0 if none was lost or early.
 - `windows_waits_are_woken` in the kernel tests.

@@ -80,6 +80,7 @@ SetCoalescableTimer(uintptr_t hwnd, uintptr_t id, u32 ms, uintptr_t callback, u3
     *t = (UserTimer){hwnd, id, callback, tid, ms, tolerance, 0};
     schedule_user_timer(t, now);
     leave();
+    if (tid != me()) news_tell(tid);
     return id;
 }
 uintptr_t WIN(SetTimer, 16) SetTimer(uintptr_t hwnd, uintptr_t id, u32 ms, uintptr_t callback) {
@@ -92,6 +93,22 @@ int WIN(KillTimer, 8) KillTimer(uintptr_t hwnd, uintptr_t id) {
     leave();
     // A message already materialized by PM_NOREMOVE remains in the queue.
     return t != NULL;
+}
+
+// How long a message loop of this thread may sleep: until its next timer.
+static u32 loop_pause(void) {
+    u32 tid = me(), pause = NEWS_LOOP;
+    enter();
+    u32 now = GetTickCount();
+    for (unsigned i = 0; i < timer_count; ++i) {
+        int32_t left = (int32_t)(user_timers[i].due - now);
+        // One that is long due waits behind other messages, or the caller
+        // filters it. One that has just become due was not seen yet.
+        if (user_timers[i].tid == tid && left > -16 && left < (int32_t)pause)
+            pause = left > 0 ? (u32)left : 1;
+    }
+    leave();
+    return pause;
 }
 
 static int stage_user_timer(uintptr_t hwnd, u32 low, u32 high, u32 mask) {

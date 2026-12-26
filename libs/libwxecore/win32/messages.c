@@ -84,6 +84,7 @@ static u32 slot = UINT32_MAX;
 static void release_queue(void *);
 #endif
 #include "news.h"
+static u32 loop_pause(void); // user_timers.h
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
@@ -2277,7 +2278,7 @@ int WIN(GetMessageW, 16) GetMessageW(WinMessage *out, uintptr_t h, u32 low, u32 
             u32 seen = news_number();
             if (PeekMessageW(out, h, low, high, 1)) break;
             report_input_idle();
-            news_wait(seen, 0, NULL, NEWS_LOOP);
+            news_wait(seen, 0, NULL, loop_pause());
         }
     }
     return out->msg != 0x12;
@@ -2325,7 +2326,12 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
             return 258;
         if (mask) report_input_idle();
         // Without a mask only the objects end the wait.
-        u32 waited = native ? n : 0, status = news_wait(seen, waited, handles, NEWS_LOOP);
+        u32 waited = native ? n : 0, pause = native && !(flags & 2) ? loop_pause() : NEWS_FOREIGN;
+        if (ms != UINT32_MAX) {
+            u32 spent = GetTickCount() - start, rest = spent < ms ? ms - spent : 0;
+            if (pause > rest) pause = rest;
+        }
+        u32 status = news_wait(seen, waited, handles, pause);
         if (status < waited || (status >= 0x80 && status < 0x80 + waited)) // taken, or abandoned
             return status;
     }

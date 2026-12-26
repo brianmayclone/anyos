@@ -23,8 +23,11 @@ static u32 news_wait(u32 seen, u32 n, const uintptr_t *handles, u32 ms) {
 enum {
     // Everybody who can answer a call tells the caller. This is a net.
     NEWS_ANSWER = 100,
-    // Timers and some notifications do not tell anybody yet.
-    NEWS_LOOP = 1,
+    // Longest sleep of a message loop. A new color scheme, a USB device or a
+    // pointer that has left the window do not tell anybody.
+    NEWS_LOOP = 10,
+    // Handles that are no objects of the kernel, and calls for this thread (APC)
+    NEWS_FOREIGN = 1,
 };
 // Wait for an answer at most until `ms` have passed since `start`.
 static void news_answer(u32 seen, u32 start, u32 ms) {

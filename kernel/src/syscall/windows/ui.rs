@@ -2596,6 +2596,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         _ => regs.r10,
     };
     let Some((mut s, tray, watched, pointers, clipboard)) = snapshot(pd, target) else { return 0 };
+    if matches!(nr, INVALIDATE | VALIDATE_RECT) {
+        // Any thread of the program may ask for a repaint.
+        let owns = |w: &WindowState| w.host != 0 && (target == w.shm as u64
+            || target.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64);
+        if !owns(&s) {
+            s = desktop(pd, |d| d.windows.iter().copied().find(owns)).flatten().unwrap_or(s);
+        }
+    }
     if matches!(nr, WINDOW_CURSOR | KEY_STATE) {
         // These calls name no window. The newest one may be a hidden helper
         // that sees neither the pointer nor a key.
@@ -2821,8 +2829,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             Some(rect)
         };
+        // Another thread has to paint: its message loop sleeps until it is told.
+        let tell_painter = || {
+            if nr == INVALIDATE && s.owner != scheduler::current_tid() {
+                super::waits::tell_thread(s.owner);
+            }
+        };
         if child {
-            return desktop(pd, |d| {
+            let status = desktop(pd, |d| {
                 let c = d.children.iter_mut().find(|c| c.hwnd as u64 == arg && c.owner == s.owner)?;
                 d.damage.update(c.hwnd, c.bounds, area, nr == VALIDATE_RECT)?;
                 if nr == VALIDATE_RECT {
@@ -2831,6 +2845,8 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
                 Some(1)
             }).flatten().unwrap_or(0);
+            tell_painter();
+            return status;
         }
         let bounds = [0, 0, s.width as i32, s.height as i32];
         let status = desktop(pd, |d| {
@@ -2845,6 +2861,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             Some(1)
         });
+        tell_painter();
         return status.flatten().unwrap_or_else(|| {
             write_user_u32(last_error_address(), 8);
             0

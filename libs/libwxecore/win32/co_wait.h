@@ -45,8 +45,8 @@ u32 WIN(CoWaitForMultipleHandles, 20)
             }
         }
         u32 waited = native ? n : 0, spent = GetTickCount() - start;
-        // Timers do not tell. They matter when window messages are dispatched.
-        u32 left = native && !(flags & 16) ? NEWS_ANSWER : NEWS_LOOP;
+        // Timers matter when window messages are dispatched.
+        u32 left = !native ? NEWS_FOREIGN : flags & 16 ? loop_pause() : NEWS_ANSWER;
         if (ms != UINT32_MAX) {
             u32 rest = spent < ms ? ms - spent : 0;
             if (left > rest) left = rest;
