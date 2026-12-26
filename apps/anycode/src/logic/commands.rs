@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::logic::{
     side_editor,
-    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, file_manager, git, go, intellisense, java, kernel_project, program_project, python, window_project, windows_project,
+    ai, app_project, assist, build, debugging, designer, diagnostics, dotnet, driver_project, editorconfig, file_manager, git, go, intellisense, java, kernel_project, program_project, python, window_project, windows_project,
     language, language_service, live_analysis, lsp, suggest, node_project, project, search, web_project,
     storyboard, subsystem, symbols, tasks,
 };
@@ -502,7 +502,7 @@ pub fn save_tab(active: usize) {
     if active >= s.file_mgr.count() {
         return;
     }
-    save_index(s, active);
+    save_index(s, active, true);
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     update_status();
@@ -561,7 +561,7 @@ pub fn save_as() {
     ask_new_path(&old.clone(), move |to| {
         let s = app();
         let Some(index) = s.file_mgr.find_open(&old) else { return };
-        let Some(text) = editor_text(s, index) else { return };
+        let Some(text) = text_to_write(s, index, to, true) else { return };
         if !file_manager::write_file(to, &text) {
             s.status.set_analysis_status(t("Unable to save file"));
             return;
@@ -594,10 +594,10 @@ pub fn save_project_files() -> bool {
     for index in 0..s.file_mgr.count() {
         let changed = |f: &super::file_manager::OpenFileData| f.modified && !f.is_untitled;
         if s.file_mgr.files[index].modified && super::webviews::title(&s.file_mgr.files[index].path).is_some() {
-            save_index(s, index);
+            save_index(s, index, true);
         }
         if changed(&s.file_mgr.files[index]) {
-            save_index(s, index);
+            save_index(s, index, true);
             saved &= !changed(&s.file_mgr.files[index]);
         }
     }
@@ -1411,26 +1411,6 @@ pub fn add_carets(command: libanyui_client::CaretCommand) {
     if let Some(editor) = side_editor::active_text() {
         editor.add_carets(command);
         editor.focus();
-    }
-}
-
-pub fn peek_symbol_at_cursor() {
-    side_editor::lead();
-    let s = app();
-    let (file_path, text, row, col) = match active_editor_context() {
-        Some(ctx) => ctx,
-        None => return,
-    };
-    let word = intellisense::word_at_cursor(&text, row, col);
-    if let Some(symbol) = intellisense::best_symbol_for_word(&file_path, &word, &s.symbol_index) {
-        s.output.show_output();
-        s.output.append_line(&format!(
-            "[Symbol] {} {} at {}:{}",
-            symbol.kind.label(),
-            symbol.detail,
-            symbol.file_path,
-            symbol.line + 1
-        ));
     }
 }
 
@@ -2304,6 +2284,7 @@ pub fn activate_tab(index: usize) {
     let s = app();
     s.file_mgr.set_active(index);
     super::assist::hide_offer();
+    super::peek::hide();
     s.editor_view.set_active(index);
     super::assist::attend(index);
     update_status();
@@ -2510,7 +2491,7 @@ pub fn toggle_editor_split() {
 fn save_all_files(s: &mut AppState) {
     for i in 0..s.file_mgr.count() {
         if s.file_mgr.files[i].modified {
-            save_index(s, i);
+            save_index(s, i, true);
         }
     }
 }
@@ -2521,7 +2502,7 @@ pub fn save_path(file: &str) -> bool {
     let Some(index) = s.file_mgr.find_open(file) else {
         return false;
     };
-    save_index(s, index);
+    save_index(s, index, true);
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
     s.file_mgr.files.get(index).is_some_and(|f| !f.modified)
@@ -2544,7 +2525,25 @@ fn editor_text(s: &mut AppState, index: usize) -> Option<Vec<u8>> {
     }
 }
 
-fn save_index(s: &mut AppState, index: usize) {
+/// The text of an editor as the project wants it in this file. What that
+/// changes shows in the editor too.
+fn text_to_write(s: &mut AppState, index: usize, file: &str, tidy: bool) -> Option<Vec<u8>> {
+    let mut text = editor_text(s, index)?;
+    let rules = editorconfig::of_file(file);
+    if tidy {
+        let tidied = rules.tidied(&text);
+        if let Some(editor) = s.editor_view.editor_widget(index).filter(|_| tidied != text) {
+            editor.follow_text(&tidied);
+            crate::ui::events::text_edited(libanyui_client::Widget::id(editor));
+            text = tidied;
+        }
+    }
+    let usual = file_manager::read_file(file).map_or(editorconfig::Ending::Lf, |old| editorconfig::ending(&old));
+    Some(rules.ended(text, usual))
+}
+
+/// Without `tidy`, blanks that were just written stay.
+fn save_index(s: &mut AppState, index: usize, tidy: bool) {
     if let Some(page) = s.file_mgr.files.get(index).filter(|f| super::webviews::title(&f.path).is_some()) {
         return super::webviews::save(&page.path);
     }
@@ -2580,7 +2579,7 @@ fn save_index(s: &mut AppState, index: usize) {
     } else {
         f.path.clone()
     };
-    let Some(text) = editor_text(s, index) else { return };
+    let Some(text) = text_to_write(s, index, &path, tidy) else { return };
     if file_manager::write_file(&path, &text) {
         if s.file_mgr.files[index].is_untitled {
             let old = s.file_mgr.files[index].path.clone();
@@ -2594,6 +2593,9 @@ fn save_index(s: &mut AppState, index: usize) {
             super::testing::saved(&file.path);
         }
         super::assist::saved(index);
+        if path::basename(&app().file_mgr.files[index].path) == editorconfig::NAME {
+            apply_editor_config();
+        }
         side_editor::follow(&app().file_mgr.files[index].path.clone());
     } else {
         s.status.set_analysis_status("Unable to save file");
@@ -2615,12 +2617,33 @@ pub fn notebook_changed(file: &str, save: bool) {
     }
 }
 
+/// Settings and project rules in all open editors.
+pub fn apply_editor_config() {
+    let s = app();
+    s.side_editor_view.apply_config(&s.config, &s.side_file_mgr);
+    s.editor_view.apply_config(&s.config, &s.file_mgr);
+}
+
+pub fn toggle_word_wrap() {
+    let s = app();
+    s.config.word_wrap = !s.config.word_wrap;
+    s.config.save();
+    apply_editor_config();
+}
+
+pub fn toggle_blanks() {
+    let s = app();
+    s.config.show_blanks = !s.config.show_blanks;
+    s.config.save();
+    apply_editor_config();
+}
+
 pub fn autosave_editor(index: usize) {
     let s = app();
     if !s.config.auto_save || index >= s.file_mgr.count() || s.file_mgr.files[index].is_untitled {
         return;
     }
-    save_index(s, index);
+    save_index(s, index, false);
     s.editor_view
         .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
 }

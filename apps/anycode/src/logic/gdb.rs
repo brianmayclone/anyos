@@ -199,14 +199,18 @@ impl Breakpoint {
     /// The line after an edit that changed the number of lines and left the
     /// caret in `row`. `pushed` when the text of the first line moved too.
     pub fn moved(&self, before: u32, after: u32, row: u32, pushed: bool) -> u32 {
-        if after > before {
-            let added = after - before;
-            let start = row.saturating_sub(added);
-            self.line + if self.line > start || (pushed && self.line == start) { added } else { 0 }
-        } else {
-            let gone = before - after;
-            if self.line > row + gone { self.line - gone } else { self.line.min(row) }
-        }
+        moved(self.line, before, after, row, pushed)
+    }
+}
+
+pub fn moved(line: u32, before: u32, after: u32, row: u32, pushed: bool) -> u32 {
+    if after > before {
+        let added = after - before;
+        let start = row.saturating_sub(added);
+        line + if line > start || (pushed && line == start) { added } else { 0 }
+    } else {
+        let gone = before - after;
+        if line > row + gone { line - gone } else { line.min(row) }
     }
 }
 

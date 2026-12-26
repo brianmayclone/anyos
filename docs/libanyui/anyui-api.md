@@ -1056,6 +1056,10 @@ fn set_notes(&self, notes: &[(u32, String)]) // Quiet text behind lines, such as
 fn set_palette(&self, colors: [u32; 5])  // Background, text, selection, current line, line numbers; 0 = system
 
 // Marks beside the line numbers, such as breakpoints. MARK_* can be combined
+fn set_names(&self, data: &[u32])                // What names stand for: per line a count, then (start, end, kind) in bytes
+fn set_wraps(&self, wraps: bool)                 // Long lines go on in the next row
+fn set_show_blanks(&self, show: bool)            // Dots for spaces, arrows for tabs
+fn set_indents_with_tabs(&self, tabs: Option<bool>) // None follows the text
 fn set_marks(&self, marks: &[(u32, u32)])        // (line, MARK_*), replaces all marks
 fn on_mark_clicked(&self, f: impl FnMut(u32) + 'static)  // Line. Needs set_marks, an empty list is enough
 

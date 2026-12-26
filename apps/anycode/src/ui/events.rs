@@ -74,6 +74,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if e.keycode == anyui::KEY_ESCAPE && crate::logic::peek::is_open() {
+            crate::logic::peek::hide();
+            return;
+        }
+
         if e.keycode == anyui::KEY_ESCAPE && crate::logic::parameters::is_open() {
             crate::logic::parameters::hide();
             return;
@@ -160,6 +165,18 @@ pub fn wire_keyboard(win: &anyui::Window) {
                 anyui::KEY_F12 => {
                     commands::go_to_definition_at_cursor();
                     true
+                }
+                anyui::KEY_F2 if e.alt() && e.shift() => {
+                    crate::logic::bookmarks::go(true);
+                    return;
+                }
+                anyui::KEY_F2 if e.alt() => {
+                    crate::logic::bookmarks::toggle();
+                    return;
+                }
+                anyui::KEY_F2 if e.shift() => {
+                    crate::logic::bookmarks::go(false);
+                    return;
                 }
                 anyui::KEY_F2 => {
                     assist::request_rename();
@@ -375,6 +392,14 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         25 => commands::switch_sidebar_view(6),
         26 => app().output.show_output(),
         105 => commands::toggle_editor_split(),
+        258 => commands::toggle_blanks(),
+        259 => commands::toggle_word_wrap(),
+        260 => crate::logic::bookmarks::toggle(),
+        261 => crate::logic::bookmarks::go(false),
+        262 => crate::logic::bookmarks::go(true),
+        263 => crate::logic::bookmarks::remove_all(),
+        264 => show_open_tasks(),
+        265 => crate::logic::peek::ask(),
         27 => app().output.show_problems(),
         28 => app().output.show_terminal(),
         29 => commands::toggle_inspector(),
@@ -635,6 +660,16 @@ fn show_project_search() {
     }
     s.search_panel.search_field.focus();
     s.search_panel.search_field.select_all();
+}
+
+/// Finds the notes that programmers leave in comments.
+fn show_open_tasks() {
+    commands::switch_sidebar_view(2);
+    let panel = &app().search_panel;
+    let wanted = anyui::FIND_CASE | anyui::FIND_WORD | anyui::FIND_PATTERN;
+    panel.toggle(panel.flags() ^ wanted);
+    panel.search_field.set_text("TODO|FIXME|HACK|XXX");
+    crate::logic::find_in_files::start();
 }
 
 fn toggle_search_option(flag: u32) {
@@ -1076,7 +1111,7 @@ pub fn wire_editor() {
         .on_item_click(|e| match e.index {
             0 => commands::show_completion_list(),
             1 => commands::go_to_definition_at_cursor(),
-            2 => commands::peek_symbol_at_cursor(),
+            2 => crate::logic::peek::ask(),
             3 => commands::fold_block_at_cursor(),
             4 => commands::editor_cut(),
             5 => commands::editor_copy(),
@@ -1316,6 +1351,14 @@ fn execute_palette_command(cmd_id: u32) {
             }
         }
         105 => commands::toggle_editor_split(),
+        258 => commands::toggle_blanks(),
+        259 => commands::toggle_word_wrap(),
+        260 => crate::logic::bookmarks::toggle(),
+        261 => crate::logic::bookmarks::go(false),
+        262 => crate::logic::bookmarks::go(true),
+        263 => crate::logic::bookmarks::remove_all(),
+        264 => show_open_tasks(),
+        265 => crate::logic::peek::ask(),
         106 => commands::open_active_file_to_side(),
         107 => commands::show_recent_projects(),
         110 => commands::build(),

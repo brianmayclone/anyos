@@ -960,14 +960,18 @@ class Debug {
     session.thread ??= threads.find((x) => x.session === session)?.real;
     const { stackFrames = [] } = await session.request('stackTrace', { threadId: session.thread, startFrame: 0, levels: MAX_FRAMES });
     if (stackFrames.length) await session.stopAlways(stackFrames[0].source?.path, stackFrames[0].line - 1);
-    let details;
+    let details, about, kind;
     if (session.reason?.reason === 'exception' && session.can.supportsExceptionInfoRequest) {
-      ({ details } = await session.request('exceptionInfo', { threadId: session.thread }).catch(() => ({})));
+      ({ details, description: about, exceptionId: kind } = await session.request('exceptionInfo', { threadId: session.thread }).catch(() => ({})));
     }
     if (session.stops !== stop) return;
     // What went wrong comes first, there is little room.
     if (details?.typeName && details.message) {
       session.reason.text = `${details.typeName}: ${details.message}`;
+      this.write(`${session.reason.text}\n`);
+    } else if (about || kind) {
+      // Java puts it in quotes and names the whole package in front of it.
+      session.reason.text = (about || kind).replace(/^"([^]*)"$/, '$1').split('\n')[0].replace(/^(?:[a-z]\w*\.)+(?=[A-Z])/, '');
       this.write(`${session.reason.text}\n`);
     }
     this.view.threads = threads;

@@ -54,6 +54,8 @@ pub mod tag;
 pub(crate) mod text_columns;
 pub(crate) mod text_find;
 pub(crate) mod text_carets;
+pub(crate) mod text_names;
+pub(crate) mod text_wrap;
 mod text_follow;
 mod text_notes;
 pub(crate) mod text_lines;

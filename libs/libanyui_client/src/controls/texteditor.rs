@@ -13,6 +13,8 @@ pub const MARK_CONDITION: u32 = 4;
 pub const MARK_HERE: u32 = 8;
 /// The line of a caller on the stack.
 pub const MARK_CALLER: u32 = 16;
+/// A bookmark.
+pub const MARK_NOTED: u32 = 32;
 
 /// Upper and lower case count as different.
 pub const FIND_CASE: u32 = 1;
@@ -144,6 +146,36 @@ impl TextEditor {
     /// Set tab width in spaces (minimum 1).
     pub fn set_tab_width(&self, w: u32) {
         (lib().texteditor_set_tab_width)(self.ctrl.id, w);
+    }
+
+    /// Indent with tabs or with spaces. None does as the text does.
+    pub fn set_indents_with_tabs(&self, tabs: Option<bool>) {
+        self.set_option(0, tabs.map_or(0, |tabs| 1 + tabs as u32));
+    }
+
+    /// Show spaces as dots and tabs as lines.
+    pub fn set_show_blanks(&self, show: bool) {
+        self.set_option(1, show as u32);
+    }
+
+    /// Continue long lines in the next row instead of scrolling sideways.
+    pub fn set_wraps(&self, wraps: bool) {
+        self.set_option(2, wraps as u32);
+    }
+
+    /// Colours names by what they stand for. For each line a count, then as
+    /// many triples of start and end in bytes and the kind: 1 text, 2 type,
+    /// 3 function, 4 constant, 5 keyword, 6 comment.
+    pub fn set_names(&self, data: &[u32]) {
+        if let Some(set) = lib().texteditor_set_names {
+            set(self.ctrl.id, data.as_ptr(), data.len() as u32);
+        }
+    }
+
+    fn set_option(&self, option: u32, value: u32) {
+        if let Some(set) = lib().texteditor_set_option {
+            set(self.ctrl.id, option, value);
+        }
     }
 
     /// Show or hide line numbers.

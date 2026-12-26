@@ -36,6 +36,11 @@ was not operated for this list.
 | Navigation | Go to definition, across files | works | |
 | Navigation | Go to implementation | works | Alt+F12. Tested with Java |
 | Navigation | Back and forward between places | works | Alt+Left, Alt+Right and two buttons above the text |
+| Editor | Word wrap, visible spaces and tabs | works | View menu. The rest of a long line stands below its text |
+| Editor | `.editorconfig` | works | indentation, line endings, spaces at the end of lines and the last line. The rules for saving do not apply to automatic saving |
+| Editor | Bookmarks and open tasks | works | bookmarks stay with their text and belong to a project. "Show Open Tasks" finds TODO, FIXME, HACK and XXX |
+| Editor | Colours by meaning | works | types, functions and constants as the language server knows them. Tested with C++ and Java in a VM |
+| Editor | Definition inside the text | works | "Show Definition Here" opens a card below the line, read only |
 | Editor | Parameters of a function while typing | works | the parameter at the caret is highlighted, functions of the same name are counted and a click on the number shows the next one. Ctrl+Shift+Space opens it, Escape closes it. Needs a language server. Only in the left editor of a split view. Tested with C and Java in a VM |
 | Navigation | Callers of a function, family of a class | works | Alt+Shift+F12 shows who calls the function at the caret, step by step, and also what it calls. Several calls in one function are visited one after the other. "Show Type Hierarchy" shows derived and base types, with classes of Java libraries. It depends on the language server: for C and C++ only callers and types, because clangd of Debian 12 does not know the other direction. Tested with C++ and Java in a VM |
 | Navigation | Find all references | works | results use the search panel |
@@ -79,7 +84,8 @@ was not operated for this list.
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
 | Debugger | Values behind the lines | works | simple values of the shown function, from its head to the line where it stopped. A line that is edited loses its values. Tested with C and Java in a VM |
 | Debugger | Breakpoints that count or write a message | works | "Edit Breakpoint..." in the Debug menu or at the breakpoint. It stops from a chosen pass on, or writes a message with values in braces to the output and goes on. Tested in a VM with C, Python and Java; Node.js only on the host; C#, drivers and the kernel are unchecked. In Java one breakpoint cannot both count and write a message. If a debugger lacks this, the list says so |
-| Debugger | Breakpoints that watch a variable | missing | |
+| Debugger | Stop when a variable changes | works | "Stop When It Changes" in the menu of a variable, up to four at once. C and C++ stop behind the change and show both values, Java stops right before it and only for fields. Tested with C++ and Java in a VM, with Rust only on a PC. Node.js has nothing like it |
+| Debugger | Stop at every exception | works | also at those the program catches. A switch in the list of breakpoints, tested with C++, Java and Node.js in a VM |
 | Debugger | Crash dumps | works | for drivers and kernels. The test machine keeps its state in a crash, Debug > Examine Last Crash shows variables, callers and memory as they were. Not yet for programs. Tested on AMD-V |
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |

@@ -102,10 +102,11 @@ pub fn restore() {
         .filter_map(|text| text.split_once('\t'))
         .map(|(program, arguments)| (String::from(program), String::from(arguments)))
         .collect();
+    super::bookmarks::restore();
     refresh();
 }
 
-fn in_project(file: &str) -> bool {
+pub fn in_project(file: &str) -> bool {
     app().current_project.as_ref().is_none_or(|p| {
         file.strip_prefix(p.root.as_str()).is_some_and(|rest| rest.starts_with('/'))
     })
@@ -756,7 +757,8 @@ fn changed(touched: &super::debug_engine::Touched) -> String {
     match &touched.values {
         Some((old, new)) => tf("{} changed from {} to {}", &[&touched.name, old, new]),
         None if touched.gone => tf("{} no longer exists", &[&touched.name]),
-        None => tf("{} changed", &[&touched.name]),
+        // Java tells it before it writes the new value.
+        None => tf("{} is about to change", &[&touched.name]),
     }
 }
 
@@ -935,7 +937,8 @@ fn values(debug: &Debugging, file: &str, editor: &ui::TextEditor) -> Vec<(u32, S
 }
 
 fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {
-    let mut marks = Vec::new();
+    let noted = app().bookmarks.iter().filter(|b| b.file == file);
+    let mut marks: Vec<(u32, u32)> = noted.map(|b| (b.line, ui::MARK_NOTED)).collect();
     for b in debug.breakpoints.iter().filter(|b| b.file_path == file) {
         let outcome = debug.outcome(b);
         let mut kind = ui::MARK_SET;
@@ -1092,6 +1095,7 @@ pub fn text_changed(index: usize) {
         let text = assist::editor_text(index);
         text.is_some_and(|t| t.split('\n').nth(start).is_some_and(|l| l.trim().is_empty()))
     };
+    super::bookmarks::moved(&file, |line| super::gdb::moved(line, before, count, row, pushed));
     let mut changed = false;
     let mut moved = Vec::new();
     for b in s.debug.breakpoints.iter_mut().filter(|b| b.file_path == file) {

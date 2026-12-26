@@ -8,6 +8,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyos_std::json::Value;
 
+#[path = "lsp/names.rs"]
+mod names;
 #[path = "lsp/relatives.rs"]
 pub mod relatives;
 
@@ -178,6 +180,8 @@ pub enum Request {
     Command,
     /// The problems of a file, for servers that do not tell them unasked.
     Problems,
+    /// What the names in a file stand for.
+    Names,
     /// Something of one server only. The context holds what it was.
     Answer,
 }
@@ -197,6 +201,8 @@ pub struct Context {
 pub enum Event {
     Ready,
     Problems { path: String, problems: Vec<Problem> },
+    /// See `TextEditor::set_names`.
+    Names(Context, Vec<u32>),
     Completions(Context, Vec<Completion>),
     Hover(Context, String),
     /// The functions that may be called here, and which one fits best.
@@ -227,6 +233,8 @@ struct Document {
     text: String,
     /// The problems of this text were asked for.
     checked: bool,
+    /// Its names were asked for.
+    named: bool,
 }
 
 struct Pending {
@@ -253,6 +261,8 @@ pub struct Client {
     families: bool,
     /// It also knows what a function calls itself.
     callees: bool,
+    /// Kinds of names in the order of the server, empty if it tells none.
+    names: Vec<u32>,
     next_id: i64,
     pending: Vec<Pending>,
     documents: Vec<Document>,
@@ -288,6 +298,7 @@ impl Client {
             calls: false,
             families: false,
             callees: false,
+            names: Vec::new(),
             next_id: 1,
             pending: Vec::new(),
             documents: Vec::new(),
@@ -304,7 +315,7 @@ impl Client {
             "general":{"positionEncodings":["utf-8","utf-16"]},"offsetEncoding":["utf-8","utf-16"],
             "window":{"workDoneProgress":true},
             "workspace":{"applyEdit":false,"configuration":true,"workspaceFolders":true,
-              "workspaceEdit":{"documentChanges":true},"symbol":{}},
+              "workspaceEdit":{"documentChanges":true},"symbol":{},"semanticTokens":{"refreshSupport":true}},
             "textDocument":{
               "synchronization":{"didSave":true},
               "publishDiagnostics":{"versionSupport":true},
@@ -315,6 +326,10 @@ impl Client {
                 "parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},
               "definition":{"linkSupport":false},"references":{},"callHierarchy":{},"typeHierarchy":{},"formatting":{},
               "rename":{"prepareSupport":false},
+              "semanticTokens":{"requests":{"full":true},"formats":["relative"],"tokenModifiers":[],"tokenTypes":
+                ["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable",
+                 "property","enumMember","event","function","method","macro","keyword","modifier","comment",
+                 "string","number","regexp","operator","decorator"]},
               "codeAction":{"dataSupport":true,"resolveSupport":{"properties":["edit"]},
                 "codeActionLiteralSupport":{"codeActionKind":{"valueSet":
                 ["","quickfix","refactor","refactor.extract","refactor.inline","refactor.rewrite",
@@ -459,6 +474,7 @@ impl Client {
             Some(d) => {
                 d.version = version;
                 d.checked = false;
+                d.named = false;
                 d.text = String::from(text);
                 let change = object(&[("text", text.into())]);
                 let document = object(&[("uri", uri.into()), ("version", version.into())]);
@@ -476,6 +492,7 @@ impl Client {
                     version,
                     text: String::from(text),
                     checked: false,
+                    named: false,
                 });
                 let document = object(&[
                     ("uri", uri.into()),
@@ -490,6 +507,7 @@ impl Client {
             }
         }
         self.ask_problems();
+        self.ask_names();
     }
 
     pub fn saved(&mut self, path: &str) {
@@ -671,6 +689,11 @@ impl Client {
                         self.check_again();
                         Value::Null
                     }
+                    "workspace/semanticTokens/refresh" => {
+                        self.documents.iter_mut().for_each(|d| d.named = false);
+                        self.ask_names();
+                        Value::Null
+                    }
                     _ => Value::Null,
                 };
                 self.send(object(&[
@@ -788,6 +811,14 @@ impl Client {
             self.ask_problems();
             return;
         }
+        if request == Request::Names {
+            // Without an answer the words keep their usual colours.
+            if let Some(names) = self.names(&pending.context, &message["result"]).filter(|_| error.is_null()) {
+                events.push(Event::Names(pending.context, names));
+            }
+            self.ask_names();
+            return;
+        }
         if request == Request::Answer {
             let result = if error.is_null() { Ok(message["result"].clone()) } else { Err(string(&error["message"])) };
             events.push(Event::Answered(pending.context, result));
@@ -879,7 +910,7 @@ impl Client {
                     })
                     .collect(),
             ),
-            Request::Command | Request::Problems | Request::Answer => return,
+            Request::Command | Request::Problems | Request::Names | Request::Answer => return,
         });
     }
 
@@ -893,6 +924,7 @@ impl Client {
         let offers = |name: &str| !matches!(capabilities[name], Value::Null | Value::Bool(false));
         self.calls = offers("callHierarchyProvider");
         self.families = offers("typeHierarchyProvider");
+        self.learn_names(&capabilities["semanticTokensProvider"]);
         self.callees = self.calls && relatives::tells_callees(&result["serverInfo"]);
         self.ready = true;
         self.notify("initialized", object(&[]));
@@ -998,7 +1030,7 @@ impl Client {
             self.notify("$/cancelRequest", object(&[("id", old.id.into())]));
         }
         params.set("textDocument", self.identifier(path));
-        if !matches!(request, Request::Format | Request::Actions | Request::Problems) {
+        if !matches!(request, Request::Format | Request::Actions | Request::Problems | Request::Names) {
             params.set("position", self.position_value(path, at));
         }
         let context = Context {
@@ -1483,6 +1515,31 @@ mod tests {
         assert!(c.feed(&answer(third, r#"{"kind":"full","items":[]}"#)).len() == 1 && sent(&mut c).is_empty());
         c.feed(&frame(r#"{"method":"workspace/projectInitializationComplete"}"#));
         id(&sent(&mut c));
+    }
+
+    #[test]
+    fn names_are_told_by_line() {
+        let mut c = Client::new(MOUNT, "/System/var/lxe/rootfs/home/a b", |_| "c", Value::Null);
+        c.feed(&frame(r#"{"id":1,"result":{"capabilities":{"semanticTokensProvider":{"full":true,"legend":{"tokenTypes":["string","class","function"]}}}}}"#));
+        c.sync(FILE, 1, "int \u{e4}\u{1d11e}x;\n\nf(A);");
+        let asked = |c: &mut Client| {
+            let all = sent(c);
+            all.iter().find(|m| m["method"].as_str() == Some("textDocument/semanticTokens/full")).map(|m| m["id"].as_i64().unwrap())
+        };
+        let id = asked(&mut c).unwrap();
+        // Columns count UTF-16 here: the name in the first line has four units.
+        let answer = |id: i64| frame(&format!(r#"{{"id":{id},"result":{{"data":[0,4,4,1,0, 2,0,1,2,0, 0,2,1,1,0, 0,1,1,0,0, 9,0,1,1,0]}}}}"#));
+        let events = c.feed(&answer(id));
+        let [Event::Names(context, names)] = &events[..] else { panic!() };
+        assert_eq!((context.path.as_str(), &names[..]), (FILE, &[1, 4, 11, 2, 0, 2, 0, 1, 3, 2, 3, 2][..]));
+        assert_eq!(asked(&mut c), None);
+        // An answer for an old text is dropped, and the new one asked for.
+        c.sync(FILE, 2, "a");
+        let id = asked(&mut c).unwrap();
+        c.sync(FILE, 3, "b");
+        assert_eq!(asked(&mut c), None);
+        assert!(c.feed(&answer(id)).is_empty());
+        assert!(asked(&mut c).is_some());
     }
 
     #[test]

@@ -3201,6 +3201,19 @@ pub extern "C" fn anyui_texteditor_set_line_colors(
     }
 }
 
+/// Tell what the names in the text stand for. For each line `data` holds a
+/// count, then as many triples of start and end in bytes and the kind: 1 text,
+/// 2 type, 3 function, 4 constant, 5 keyword, 6 comment.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_names(id: ControlId, data: *const u32, len: u32) {
+    let data = if data.is_null() || len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.set_names(data);
+        }
+    }
+}
+
 /// Set background, text, selection, current line and line numbers, five
 /// colours. 0 uses the colour of the system.
 #[no_mangle]
@@ -3452,6 +3465,24 @@ pub extern "C" fn anyui_texteditor_edit_lines(id: ControlId, command: u32) -> u3
     let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
     let command = controls::text_lines::LineCommand::from_number(command);
     editor.zip(command).is_some_and(|(te, command)| te.edit_lines(command)) as u32
+}
+
+/// Set how a text editor behaves. Option 0 is the indentation: 0 as the text
+/// does it, 1 with spaces, 2 with tabs. Option 1 shows spaces and tabs.
+/// Option 2 continues long lines in the next row.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value: u32) {
+    let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) else { return };
+    match option {
+        0 => te.indents_with_tabs = [None, Some(false), Some(true)].get(value as usize).copied().flatten(),
+        1 => te.show_blanks = value != 0,
+        2 => {
+            te.wraps = value != 0;
+            te.ensure_line_visible(te.cursor_row as u32);
+        }
+        _ => return,
+    }
+    te.base.mark_dirty();
 }
 
 /// Add carets: 0 in the line above, 1 below, 2 at the next place with the

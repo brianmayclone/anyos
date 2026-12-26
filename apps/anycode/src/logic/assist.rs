@@ -312,6 +312,14 @@ fn handle(kind: Kind, event: Event) {
             }
         }
         Event::Problems { path, problems } => show_problems(kind, path, problems),
+        Event::Names(context, names) => {
+            for (files, view) in [(&s.file_mgr, &s.editor_view), (&s.side_file_mgr, &s.side_editor_view)] {
+                let open = files.find_open(&context.path).filter(|i| files.files[*i].version == context.version);
+                if let Some(editor) = open.and_then(|i| view.editor_widget(i)) {
+                    editor.set_names(&names);
+                }
+            }
+        }
         Event::Completions(context, list) => show_words(kind, context, list),
         Event::Hover(context, text) => {
             // The pointer may have moved on to another word.
@@ -325,6 +333,8 @@ fn handle(kind: Kind, event: Event) {
                 super::parameters::arrived(&context, list, active);
             }
         }
+        Event::Locations(Request::Definition, context, list)
+            if super::peek::answered(&context.path, context.position, list.first()) => {}
         Event::Locations(request, _, list) => match (request, &list[..]) {
             (_, []) => s.status.set_analysis_status(t("Nothing found")),
             (Request::Definition, [first, ..]) | (Request::Implementation, [first]) => {

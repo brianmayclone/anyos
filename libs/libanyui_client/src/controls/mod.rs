@@ -104,7 +104,7 @@ pub use textarea::{
     TextArea, TEXT_CENTER, TEXT_DIGITS, TEXT_LOWER, TEXT_PASSWORD, TEXT_RIGHT, TEXT_SINGLE, TEXT_UPPER,
 };
 pub use findbar::FindBar;
-pub use texteditor::{TextEditor, CaretCommand, FindStep, LineCommand, FIND_CASE, FIND_PATTERN, FIND_WORD, MARK_CALLER, MARK_CONDITION, MARK_HERE, MARK_IDLE, MARK_SET};
+pub use texteditor::{TextEditor, CaretCommand, FindStep, LineCommand, FIND_CASE, FIND_PATTERN, FIND_WORD, MARK_CALLER, MARK_CONDITION, MARK_HERE, MARK_IDLE, MARK_NOTED, MARK_SET};
 pub use textfield::TextField;
 pub use toggle::Toggle;
 pub use tooltip::Tooltip;

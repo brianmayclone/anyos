@@ -3060,10 +3060,19 @@
   "An exception was thrown": "En Usnahm isch usglöst worde",
   "At every exception": "Bi jedere Usnahm",
   "When {} changes": "Wänn sich {} änderet",
-  "{} changed": "{} het sich gänderet",
   "{} changed from {} to {}": "{} het sich vo {} uf {} gänderet",
   "{} no longer exists": "{} git's nüme",
   "The debugger cannot watch this value": "Dä Wärt laat sich nöd überwache",
   "The program stops at every exception": "S Programm haltet bi jedere Usnahm aa",
-  "The program stops only at exceptions that nothing handles": "S Programm haltet nume bi unbehandlete Usnahme aa"
+  "The program stops only at exceptions that nothing handles": "S Programm haltet nume bi unbehandlete Usnahme aa",
+  "{} is about to change": "{} änderet sich grad",
+  "Show Spaces and Tabs": "Leerschläg und Tabs aazeige",
+  "Word Wrap": "Ziileumbruch",
+  "Set or Remove Bookmark": "Läsezeiche setze oder wägnäh",
+  "Next Bookmark": "Nächschts Läsezeiche",
+  "Previous Bookmark": "Vorherigs Läsezeiche",
+  "Remove All Bookmarks": "Ali Läsezeiche wägnäh",
+  "There are no bookmarks": "Es git kei Läsezeiche",
+  "Show Open Tasks": "Offeni Ufgabe aazeige",
+  "Show Definition Here": "Definition da aazeige"
 }

@@ -41,10 +41,10 @@ impl Selection {
 
 // ── Color span for syntax-highlighted text ───────────────────────────
 
-struct ColorSpan {
-    start: usize,
-    end: usize,
-    color: u32,
+pub(super) struct ColorSpan {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) color: u32,
 }
 
 /// Colours of a line from outside. They belong to the text they were made for.
@@ -72,12 +72,12 @@ pub(crate) struct SyntaxDef {
     char_delimiter: u8,
     /// Names behind `<` and `</` are keywords.
     tags: bool,
-    keyword_color: u32,
-    type_color: u32,
-    builtin_color: u32,
+    pub(super) keyword_color: u32,
+    pub(super) type_color: u32,
+    pub(super) builtin_color: u32,
     string_color: u32,
-    comment_color: u32,
-    number_color: u32,
+    pub(super) comment_color: u32,
+    pub(super) number_color: u32,
     operator_color: u32,
 }
 
@@ -204,6 +204,8 @@ pub const MARK_CONDITION: u32 = 4;
 pub const MARK_HERE: u32 = 8;
 /// The line that called the one above it on the stack.
 pub const MARK_CALLER: u32 = 16;
+/// A bookmark.
+pub const MARK_NOTED: u32 = 32;
 /// Between the line right of the numbers and the text.
 const TEXT_GAP: u32 = 8;
 const MARK_COLUMN: u32 = 18;
@@ -239,9 +241,15 @@ pub struct TextEditor {
     pub(crate) show_line_numbers: bool,
     marks: Option<Vec<(u32, u32)>>,
     clicked_mark: Option<usize>,
-    gutter_width: u32,
+    pub(super) gutter_width: u32,
     pub(crate) line_height: u32,
     pub(crate) tab_width: u32,
+    /// Whether to indent with tabs. None does as the text does.
+    pub(crate) indents_with_tabs: Option<bool>,
+    /// Shows spaces and tabs as faint signs.
+    pub(crate) show_blanks: bool,
+    /// Long lines go on in the next row.
+    pub(crate) wraps: bool,
     pub(crate) font_id: u16,
     pub(crate) font_size: u16,
     pub(crate) char_width: u32,
@@ -266,6 +274,7 @@ pub struct TextEditor {
     /// belongs to the same undo step.
     pub(super) typed: Option<(usize, usize, u8)>,
     line_colors: Vec<LineColors>,
+    pub(super) names: Vec<super::text_names::LineNames>,
     pub(super) notes: Vec<super::text_notes::Note>,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
@@ -293,6 +302,9 @@ impl TextEditor {
             gutter_width: 40,
             line_height: 20,
             tab_width: 4,
+            indents_with_tabs: None,
+            show_blanks: false,
+            wraps: false,
             font_id: 4,
             font_size: 13,
             char_width,
@@ -308,6 +320,7 @@ impl TextEditor {
             goal: None,
             typed: None,
             line_colors: Vec::new(),
+            names: Vec::new(),
             notes: Vec::new(),
             palette: [0; 5],
             find: None,
@@ -342,6 +355,16 @@ impl TextEditor {
         let size = crate::theme::scale(12);
         let x = x + crate::theme::scale_i32(4);
         let y = y + (line_h as i32 - size as i32) / 2;
+        if kind & MARK_NOTED != 0 {
+            // A ribbon with a notch. Behind a breakpoint its ends still show.
+            let w = crate::theme::scale(8);
+            let left = x + (size - w) as i32 / 2;
+            let bottom = size + crate::theme::scale(2);
+            for i in 0..w {
+                let cut = (w / 2).saturating_sub(i.abs_diff((w - 1) / 2));
+                crate::draw::fill_rect(surface, left + i as i32, y - crate::theme::scale_i32(1), 1, bottom - cut, tc.accent);
+            }
+        }
         if kind & MARK_SET != 0 {
             let color = if kind & MARK_IDLE != 0 { tc.text_disabled } else { tc.destructive };
             crate::draw::fill_rounded_rect(surface, x, y, size, size, size / 2, color);
@@ -401,6 +424,24 @@ impl TextEditor {
         }
     }
 
+    /// A dot for each space and a line for each tab.
+    fn draw_blanks(&self, surface: &crate::draw::Surface, row: usize, (x, y): (i32, i32), char_width: u32, height: u32, color: u32) {
+        let dot = crate::theme::scale(2).max(1);
+        let middle = y + (height as i32 - dot as i32) / 2;
+        let line = &self.lines[row];
+        for (i, b) in line.iter().enumerate().filter(|(_, b)| matches!(b, b' ' | b'\t')) {
+            let from = self.screen_column(row, i);
+            let left = x + (from as u32 * char_width) as i32;
+            if *b == b' ' {
+                crate::draw::fill_rect(surface, left + (char_width as i32 - dot as i32) / 2, middle, dot, dot, color);
+            } else {
+                let columns = self.screen_column(row, i + 1) - from;
+                let width = (columns as u32 * char_width).saturating_sub(2 * dot);
+                crate::draw::fill_rect(surface, left + dot as i32, middle, width, (dot / 2).max(1), color);
+            }
+        }
+    }
+
     /// Row and column of the character under the pointer, None beside text.
     pub fn hovered_position(&self) -> Option<(usize, usize)> {
         let (x, y) = self.pointer;
@@ -410,16 +451,16 @@ impl TextEditor {
         }
         let (row, _) = self.pixel_to_cursor(x, y);
         let shown = ((x - left + self.scroll_x) / self.char_width.max(1) as i32) as usize;
-        let column = byte_at(&self.lines[row], shown, self.tab_width as usize);
+        let (_, column) = self.text_at(((y - 1 + self.scroll_y) / self.line_height as i32) as usize, shown);
         (column < self.lines[row].len()).then_some((row, column))
     }
 
     /// Lower left corner of the caret within the control, unscaled.
     pub fn caret_position(&self) -> (i32, i32) {
-        let row = self.visible_index_for_row(self.cursor_row) as i32 + 1;
+        let row = self.screen_row(self.cursor_row, self.cursor_col) as i32 + 1;
         (
             1 + self.gutter_width as i32
-                + self.screen_column(self.cursor_row, self.cursor_col) as i32 * self.char_width as i32
+                + self.shown_at(self.cursor_row, self.cursor_col) as i32 * self.char_width as i32
                 - self.scroll_x,
             1 + row * self.line_height as i32 - self.scroll_y,
         )
@@ -676,7 +717,7 @@ impl TextEditor {
     /// Scroll the view so that the given line is visible (centered if possible).
     fn cursor_in_view(&self) -> bool {
         let line_h = self.line_height as i32;
-        let top = self.visible_index_for_row(self.cursor_row) as i32 * line_h - self.scroll_y;
+        let top = self.screen_row(self.cursor_row, self.cursor_col) as i32 * line_h - self.scroll_y;
         top >= 0 && top + line_h <= self.base.h as i32 - 2
     }
 
@@ -877,7 +918,7 @@ impl TextEditor {
     }
 
     pub(super) fn ensure_cursor_visible(&mut self) {
-        let cursor_y = self.visible_index_for_row(self.cursor_row) as i32 * self.line_height as i32;
+        let cursor_y = self.screen_row(self.cursor_row, self.cursor_col) as i32 * self.line_height as i32;
         let visible_h = self.base.h as i32 - 2;
         if cursor_y < self.scroll_y {
             self.scroll_y = cursor_y;
@@ -888,6 +929,11 @@ impl TextEditor {
         let cursor_x =
             self.screen_column(self.cursor_row, self.cursor_col) as i32 * self.char_width as i32;
         let text_area_w = self.base.w as i32 - self.gutter_width as i32 - 10;
+        if self.wraps {
+            self.scroll_x = 0;
+            self.scroll_y = self.scroll_y.max(0);
+            return;
+        }
         if cursor_x < self.scroll_x {
             self.scroll_x = cursor_x;
         }
@@ -914,11 +960,12 @@ impl TextEditor {
     /// Convert local pixel coordinates to (row, col) in the buffer.
     fn pixel_to_cursor(&self, lx: i32, ly: i32) -> (usize, usize) {
         let visible_row = ((ly - 1 + self.scroll_y) / self.line_height as i32).max(0) as usize;
-        let row = self.row_for_visible_index(visible_row);
         let text_lx = lx - self.gutter_width as i32 - 1 + self.scroll_x;
-        let line = &self.lines[row];
         let shown = (text_lx / self.char_width as i32).max(0) as usize;
-        let col = byte_at(line, shown, self.tab_width as usize);
+        let (row, col) = self.text_at(visible_row, shown);
+        let line = &self.lines[row];
+        let piece = self.piece_at(row, col).1;
+        let text_lx = text_lx + (piece.first as i32 - piece.indent as i32) * self.char_width as i32;
         // The caret goes to the nearer side of the character.
         let next = next_char(line, col);
         let side = |col| (self.screen_column(row, col) as i32 * self.char_width as i32 - text_lx).abs();
@@ -950,7 +997,7 @@ impl TextEditor {
         }
     }
 
-    fn move_caret(&mut self, keycode: u32, ctrl: bool, extend: bool) {
+    pub(super) fn move_caret(&mut self, keycode: u32, ctrl: bool, extend: bool) {
         use crate::control::*;
         self.typed = None;
         self.clamp_cursor();
@@ -970,7 +1017,16 @@ impl TextEditor {
             KEY_UP | KEY_DOWN => Some(row),
             _ => None,
         };
-        let (to_row, to_col) = if let Some(to) = up_or_down {
+        let (to_row, to_col) = if let Some(to) = up_or_down.filter(|_| self.wraps) {
+            let column = self.goal.unwrap_or_else(|| self.shown_at(row, col));
+            self.goal = Some(column);
+            let (here, last) = (self.screen_row(row, col), self.visible_line_count().saturating_sub(1));
+            match keycode {
+                KEY_UP => self.text_at(here.saturating_sub(1), column),
+                KEY_DOWN => self.text_at((here + 1).min(last), column),
+                _ => self.text_at(self.visible_index_for_row(to), column),
+            }
+        } else if let Some(to) = up_or_down {
             let column = self.goal.unwrap_or_else(|| self.screen_column(row, col));
             self.goal = Some(column);
             (to, byte_at(&self.lines[to], column, self.tab_width as usize))
@@ -1037,8 +1093,11 @@ impl TextEditor {
         // The content of a block stands further in than the line that opens it.
         let before = line[..self.cursor_col].trim_ascii_end();
         if matches!(before.last(), Some(b'{' | b'[' | b'(')) {
-            let tab = next.first() == Some(&b'\t');
-            next.extend_from_slice(if tab { b"\t" } else { b"    " });
+            let tab = match next.first() {
+                Some(b) => *b == b'\t',
+                None => self.indents_with_tabs == Some(true),
+            };
+            next.extend_from_slice(&if tab { vec![b'\t'] } else { vec![b' '; self.tab_width.max(1) as usize] });
         }
         let rest = line.split_off(self.cursor_col);
         self.cursor_col = next.len();
@@ -1063,11 +1122,10 @@ impl TextEditor {
     /// Files that indent with tabs, such as a Makefile, get tabs.
     fn indent(&mut self, back: bool) {
         let tab = self.tab_width.max(1) as usize;
-        let tabs = self
-            .lines
-            .iter()
-            .find(|l| l.starts_with(b"\t") || l.starts_with(b"  "))
-            .is_some_and(|l| l[0] == b'\t');
+        let tabs = self.indents_with_tabs.unwrap_or_else(|| {
+            let indented = self.lines.iter().find(|l| l.starts_with(b"\t") || l.starts_with(b"  "));
+            indented.is_some_and(|l| l[0] == b'\t')
+        });
         let rows = match self.selection.as_ref().map(Selection::ordered) {
             Some((first, _, last, end)) if last > first => first..last + (end > 0) as usize,
             _ if back => self.cursor_row..self.cursor_row + 1,
@@ -1194,25 +1252,33 @@ impl TextEditor {
             .iter()
             .enumerate()
             .filter(|(row, _)| !self.is_line_hidden(*row))
-            .count()
+            .map(|(row, _)| self.count_pieces(row))
+            .sum::<usize>()
             .max(1)
     }
 
     pub(super) fn row_for_visible_index(&self, visible_index: usize) -> usize {
+        self.place_for_visible_index(visible_index).0
+    }
+
+    /// Second, which part of a long line it is.
+    pub(super) fn place_for_visible_index(&self, visible_index: usize) -> (usize, usize) {
         let mut visible = 0usize;
         for row in 0..self.lines.len() {
             if self.is_line_hidden(row) {
                 continue;
             }
-            if visible == visible_index {
-                return row;
+            let count = self.count_pieces(row);
+            if visible_index < visible + count {
+                return (row, visible_index - visible);
             }
-            visible += 1;
+            visible += count;
         }
-        self.lines.len().saturating_sub(1)
+        let last = self.lines.len().saturating_sub(1);
+        (last, self.count_pieces(last) - 1)
     }
 
-    fn visible_index_for_row(&self, row: usize) -> usize {
+    pub(super) fn visible_index_for_row(&self, row: usize) -> usize {
         let target = if self.is_line_hidden(row) {
             self.folded_ranges
                 .iter()
@@ -1230,7 +1296,7 @@ impl TextEditor {
             if current == target {
                 return visible;
             }
-            visible += 1;
+            visible += self.count_pieces(current);
         }
         visible.saturating_sub(1)
     }
@@ -1486,8 +1552,22 @@ impl Control for TextEditor {
             }
         }
 
+        let mut before = (usize::MAX, false);
         for visible_row in visible_start..visible_end {
-            let row = self.row_for_visible_index(visible_row);
+            let (row, number) = self.place_for_visible_index(visible_row);
+            // Each part of a long line is drawn as the whole line, moved to
+            // the left. Only this part shows.
+            let pieces = self.pieces_of(row);
+            let piece = pieces[number.min(pieces.len() - 1)];
+            let s_scroll_x = s_scroll_x + (piece.first as i32 - piece.indent as i32) * s_char_w as i32;
+            let mut inside = inside.with_clip(text_x_base + (piece.indent as u32 * s_char_w) as i32, y + 1, w, h);
+            if let Some(next) = pieces.get(number + 1) {
+                inside = inside.with_clip(text_x_base, y + 1, (next.first - piece.first + piece.indent) as u32 * s_char_w, h);
+            }
+            if before.0 == row {
+                in_block_comment = before.1;
+            }
+            before = (row, in_block_comment);
             let row_y = y + 1 + (visible_row as i32) * s_line_h as i32 - s_scroll_y;
 
             // Per-line highlights (debugger breakpoints, current RIP, etc.)
@@ -1573,10 +1653,13 @@ impl Control for TextEditor {
 
             // Line number (gutter)
             if self.show_line_numbers {
-                self.draw_marks(&clipped, row, x, row_y, s_line_h);
+                let first = number == 0;
+                if first {
+                    self.draw_marks(&clipped, row, x, row_y, s_line_h);
+                }
                 let mut num_buf = [0u8; 8];
                 let num_len = format_line_number(row + 1, &mut num_buf);
-                let num_text = &num_buf[..num_len];
+                let num_text = &num_buf[..if first { num_len } else { 0 }];
                 let (nw, _) = crate::draw::measure_text_ex(num_text, self.font_id, s_font_size);
                 let gutter_pad = crate::theme::scale_i32(8 + TEXT_GAP as i32);
                 let gutter_text_x = x + 1 + s_gutter_w as i32 - nw as i32 - gutter_pad;
@@ -1595,7 +1678,7 @@ impl Control for TextEditor {
                     s_font_size,
                 );
 
-                if self.line_can_start_fold(row) {
+                if first && self.line_can_start_fold(row) {
                     let folded = self.folded_range_at_start(row).is_some();
                     super::chrome::draw_symbol(
                         &clipped,
@@ -1610,12 +1693,15 @@ impl Control for TextEditor {
             // Text content
             let line = &self.lines[row];
             let text_at = (text_x_base - s_scroll_x, row_y + s_text_pad);
+            if self.show_blanks {
+                self.draw_blanks(&inside, row, (text_at.0, row_y), s_char_w, s_line_h, tc.text_disabled);
+            }
             if !line.is_empty() {
                 let mut spans = Vec::new();
                 if let Some(ref syn) = self.syntax {
                     let (found, still_in) = tokenize_line(line, in_block_comment, syn);
                     in_block_comment = still_in;
-                    spans = found;
+                    spans = super::text_names::over(found, self.names_of(row), syn, usual);
                 }
                 {
                     if let Some(colors) = self.colors_of(row) {
@@ -1690,7 +1776,7 @@ impl Control for TextEditor {
                 let mark_y = row_y + s_line_h as i32 - mark_h as i32 - 1;
                 crate::draw::fill_rect(&inside, mark_x, mark_y, mark_w, mark_h, mark_color);
 
-                if row == diag.line && self.show_line_numbers && s_gutter_w > 0 {
+                if row == diag.line && number == 0 && self.show_line_numbers && s_gutter_w > 0 {
                     let marker_size = crate::theme::scale(5);
                     let marker_x = x + crate::theme::scale_i32(4 + self.mark_column() as i32);
                     let marker_y = row_y + (s_line_h as i32 - marker_size as i32) / 2;
@@ -1712,7 +1798,7 @@ impl Control for TextEditor {
             }
 
             // Cursor
-            if row == self.cursor_row && self.focused {
+            if row == self.cursor_row && self.focused && self.piece_at(row, self.cursor_col).0 == number {
                 let column = self.screen_column(row, self.cursor_col);
                 let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);

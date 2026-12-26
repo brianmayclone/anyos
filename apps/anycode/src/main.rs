@@ -283,6 +283,7 @@ fn build_and_run(
             active_completions: alloc::vec::Vec::new(),
             active_completion_prefix: String::new(),
             debug: Default::default(),
+            bookmarks: Vec::new(),
             machine_panel,
             performance_panel,
             terminals,
@@ -318,6 +319,7 @@ fn build_and_run(
             git_argument: String::new(),
             line_history: Default::default(),
             parameters: Default::default(),
+            peek: Default::default(),
             git_comparison: None,
             sidebar_view: 0,
             editor_view,
@@ -420,6 +422,7 @@ fn build_and_run(
         .item_with_keys(89, t("Forward"), &crate::ui::keys("Alt+Right"), 0)
         .separator()
         .item_with_keys(62, t("Go to Definition"), &crate::ui::keys("F12"), 0)
+        .item(265, t("Show Definition Here"), 0)
         .item_with_keys(87, t("Go to Implementation"), &crate::ui::keys("Alt+F12"), 0)
         .item_with_keys(83, t("Go to Symbol..."), &crate::ui::keys("Ctrl+T"), 0)
         .item_with_keys(81, t("Go to Line..."), &crate::ui::keys("Ctrl+G"), 0)
@@ -429,6 +432,11 @@ fn build_and_run(
         .separator()
         .item_with_keys(64, t("Rename..."), &crate::ui::keys("F2"), 0)
         .item(65, t("Format Document"), 0)
+        .separator()
+        .item_with_keys(260, t("Set or Remove Bookmark"), &crate::ui::keys("Alt+F2"), 0)
+        .item_with_keys(261, t("Next Bookmark"), &crate::ui::keys("Shift+F2"), 0)
+        .item_with_keys(262, t("Previous Bookmark"), &crate::ui::keys("Alt+Shift+F2"), 0)
+        .item(264, t("Show Open Tasks"), 0)
         .separator()
         .item(15, t("New UI Form..."), 0)
         .end_menu()
@@ -446,6 +454,8 @@ fn build_and_run(
         .item(29, t("Properties"), 0)
         .separator()
         .item(105, t("Split Editor Right"), 0)
+        .item(259, t("Word Wrap"), 0)
+        .item(258, t("Show Spaces and Tabs"), 0)
         .end_menu()
         .menu(t("Build"))
         .item_with_keys(30, t("Build"), &crate::ui::keys("F7"), 0)

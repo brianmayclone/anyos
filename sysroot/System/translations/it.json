@@ -6202,10 +6202,19 @@
   "An exception was thrown": "È stata generata un'eccezione",
   "At every exception": "A ogni eccezione",
   "When {} changes": "Quando {} cambia",
-  "{} changed": "{} è cambiato",
   "{} changed from {} to {}": "{} è passato da {} a {}",
   "{} no longer exists": "{} non esiste più",
   "The debugger cannot watch this value": "Questo valore non può essere sorvegliato",
   "The program stops at every exception": "Il programma si ferma a ogni eccezione",
-  "The program stops only at exceptions that nothing handles": "Il programma si ferma solo alle eccezioni non gestite"
+  "The program stops only at exceptions that nothing handles": "Il programma si ferma solo alle eccezioni non gestite",
+  "{} is about to change": "{} sta per cambiare",
+  "Show Spaces and Tabs": "Mostra spazi e tabulazioni",
+  "Word Wrap": "A capo automatico",
+  "Set or Remove Bookmark": "Imposta o rimuovi segnalibro",
+  "Next Bookmark": "Segnalibro successivo",
+  "Previous Bookmark": "Segnalibro precedente",
+  "Remove All Bookmarks": "Rimuovi tutti i segnalibri",
+  "There are no bookmarks": "Non ci sono segnalibri",
+  "Show Open Tasks": "Mostra attività in sospeso",
+  "Show Definition Here": "Mostra la definizione qui"
 }

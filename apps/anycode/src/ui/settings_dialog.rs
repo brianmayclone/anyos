@@ -283,9 +283,8 @@ fn apply(config: Config) {
     let s = crate::app();
     s.config = config;
     s.sidebar_split.set_split_ratio(s.config.sidebar_width);
-    s.side_editor_view.apply_config(&s.config);
+    crate::logic::commands::apply_editor_config();
     s.fit_workspace();
-    s.editor_view.apply_config(&s.config);
     s.output.apply_config(&s.config);
     if let Some(ref project) = s.current_project {
         s.task_mgr.detect_from_project(project, &s.config);

@@ -15,6 +15,9 @@ pub struct Config {
     pub font_id: u32,
     pub tab_width: u32,
     pub show_line_numbers: bool,
+    /// Spaces and tabs as faint signs.
+    pub show_blanks: bool,
+    pub word_wrap: bool,
     pub auto_save: bool,
     pub reopen_last_project: bool,
     pub terminal_font_size: u32,
@@ -50,6 +53,8 @@ pub struct Config {
     /// Written and read by `debugging`.
     pub breakpoints: Vec<String>,
     pub every_exception: bool,
+    /// Written and read by `bookmarks`.
+    pub bookmarks: Vec<String>,
     pub run_arguments: Vec<String>,
     pub rust_check_on_save: bool,
     pub rust_format_on_save: bool,
@@ -174,6 +179,8 @@ impl Config {
             font_id: json_u32(&val, "font_id", defaults.font_id),
             tab_width: json_u32(&val, "tab_width", defaults.tab_width),
             show_line_numbers: json_bool(&val, "show_line_numbers", defaults.show_line_numbers),
+            show_blanks: json_bool(&val, "show_blanks", false),
+            word_wrap: json_bool(&val, "word_wrap", false),
             auto_save: json_bool(&val, "auto_save", defaults.auto_save),
             reopen_last_project: json_bool(
                 &val,
@@ -213,6 +220,7 @@ impl Config {
             session_active_file: json_str(&val, "session_active_file", ""),
             breakpoints: json_str_array(&val, "breakpoints"),
             every_exception: json_bool(&val, "every_exception", false),
+            bookmarks: json_str_array(&val, "bookmarks"),
             run_arguments: json_str_array(&val, "run_arguments"),
             rust_check_on_save: json_bool(&val, "rust_check_on_save", defaults.rust_check_on_save),
             rust_format_on_save: json_bool(
@@ -309,6 +317,9 @@ impl Config {
             Value::String(self.session_active_file.clone()),
         );
         obj.set("breakpoints", json_string_array(&self.breakpoints));
+        obj.set("show_blanks", Value::Bool(self.show_blanks));
+        obj.set("word_wrap", Value::Bool(self.word_wrap));
+        obj.set("bookmarks", json_string_array(&self.bookmarks));
         obj.set("every_exception", Value::Bool(self.every_exception));
         obj.set("run_arguments", json_string_array(&self.run_arguments));
         obj.set("rust_check_on_save", Value::Bool(self.rust_check_on_save));
@@ -378,6 +389,9 @@ impl Config {
             session_active_file: String::new(),
             breakpoints: Vec::new(),
             every_exception: false,
+            bookmarks: Vec::new(),
+            show_blanks: false,
+            word_wrap: false,
             run_arguments: Vec::new(),
             rust_check_on_save: true,
             rust_format_on_save: false,

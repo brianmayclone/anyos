@@ -28,6 +28,7 @@ pub struct AppState {
     pub active_completions: alloc::vec::Vec<crate::logic::intellisense::CompletionItem>,
     pub active_completion_prefix: String,
     pub debug: debugging::Debugging,
+    pub bookmarks: alloc::vec::Vec<crate::logic::bookmarks::Bookmark>,
     pub machine_panel: crate::ui::machine_panel::MachinePanel,
     pub performance_panel: crate::ui::performance_panel::PerformancePanel,
     pub terminals: crate::ui::terminals::Terminals,
@@ -83,6 +84,7 @@ pub struct AppState {
     pub git_argument: anyos_std::String,
     pub line_history: crate::logic::line_history::Known,
     pub parameters: crate::logic::parameters::Parameters,
+    pub peek: crate::logic::peek::Peek,
     pub git_comparison: Option<crate::logic::source_control::Comparison>,
     /// The view shown beside the editor.
     pub sidebar_view: u32,

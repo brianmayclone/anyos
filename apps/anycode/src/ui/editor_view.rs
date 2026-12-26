@@ -96,6 +96,7 @@ pub struct EditorView {
     pub completion_list: ui::TreeView,
     pub completion_detail: ui::Label,
     pub parameter_hint: super::parameter_hint::ParameterHint,
+    pub definition: super::definition_card::DefinitionCard,
     /// Entries of the open suggestion list, 0 while it is closed.
     completions: core::cell::Cell<u32>,
     pub conflict_bar: super::conflict_bar::ConflictBar,
@@ -185,10 +186,11 @@ impl EditorView {
         panel.add(&find_bar);
 
         let context_menu = ui::ContextMenu::new(
-            anyos_std::i18n::t("Complete Word|Go to Definition|Peek Symbol|Fold Block|Cut|Copy|Paste|Select All|Explain with AI"),
+            anyos_std::i18n::t("Complete Word|Go to Definition|Show Definition Here|Fold Block|Cut|Copy|Paste|Select All|Explain with AI"),
         );
         panel.add(&context_menu);
 
+        let definition = super::definition_card::DefinitionCard::new(&panel);
         let parameter_hint = super::parameter_hint::ParameterHint::new(&panel);
         let completion_panel = ui::Card::new();
         completion_panel.set_size(400, 252);
@@ -222,6 +224,7 @@ impl EditorView {
             completions: core::cell::Cell::new(0),
             completion_detail,
             parameter_hint,
+            definition,
             conflict_bar,
             find_bar,
             breadcrumb_bar,
@@ -299,7 +302,7 @@ impl EditorView {
         let editor = ui::TextEditor::new(600, 400);
         editor.set_dock(ui::DOCK_FILL);
         editor.set_margin(0, 6, 4, 0);
-        config.apply_to_editor(&editor);
+        config.apply_to_file(&editor, file_path);
         editor.set_read_only(self.beside && !crate::logic::side_editor::can_write(file_path));
         editor.set_context_menu(&self.context_menu);
 
@@ -479,10 +482,10 @@ impl EditorView {
         self.design.set_visible(matches!(self.editors.get(index), Some(EditorTab::Text { .. })) && crate::logic::design::window_of(path).is_some());
     }
 
-    pub fn apply_config(&self, config: &Config) {
-        for tab in &self.editors {
+    pub fn apply_config(&self, config: &Config, files: &crate::logic::file_manager::FileManager) {
+        for (tab, file) in self.editors.iter().zip(&files.files) {
             if let EditorTab::Text { editor } = tab {
-                config.apply_to_editor(editor);
+                config.apply_to_file(editor, &file.path);
             }
         }
         super::notebook_view::recolor();
@@ -667,5 +670,15 @@ impl Config {
         editor.set_line_height(self.line_height);
         editor.set_tab_width(self.tab_width);
         editor.set_show_line_numbers(self.show_line_numbers);
+        editor.set_show_blanks(self.show_blanks);
+        editor.set_wraps(self.word_wrap);
+    }
+
+    /// The rules of the project come before the settings.
+    fn apply_to_file(&self, editor: &ui::TextEditor, file: &str) {
+        self.apply_to_editor(editor);
+        let rules = crate::logic::editorconfig::of_file(file);
+        editor.set_tab_width(rules.width(self.tab_width));
+        editor.set_indents_with_tabs(rules.tabs);
     }
 }

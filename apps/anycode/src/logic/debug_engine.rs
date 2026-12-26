@@ -188,7 +188,7 @@ fn reason(kind: &str, detail: &str) -> String {
         "data breakpoint" => "A variable changed",
         "step" | "goto" => "Step",
         "exception" if !detail.is_empty() => detail,
-        "exception" => "The program aborted",
+        "exception" => "An exception was thrown",
         _ => "Paused",
     })
 }
