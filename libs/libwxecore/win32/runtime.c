@@ -328,8 +328,17 @@ int WIN(IsWow64Process2, 12) IsWow64Process2(uintptr_t process, uint16_t *machin
     return 1;
 }
 
-CRT void *malloc(size_t n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
-CRT void free(void *p) { wxe_call(0x201, U(p), 0, 0, 0); }
+void *WIN(VirtualAlloc, 16) VirtualAlloc(void *, u32, u32, u32);
+int WIN(VirtualFree, 12) VirtualFree(void *, u32, u32);
+// Large blocks belong to the heap of the kernel.
+static void *raw_alloc(u32 n) { return PTR(wxe_call(0x200, n, 0, 0, 0)); }
+static u32 raw_free(void *p) { return wxe_call(0x201, U(p), 0, 0, 0); }
+static u32 raw_size(const void *p) { return wxe_call(0x203, U(p), 0, 0, 0); }
+static void *raw_next(const void *p) { return PTR(wxe_call(0x327, U(p), 0, 0, 0)); }
+#include "heap32.h"
+size_t wxe_heap_size(const void *p) { return heap_size(p); }
+CRT void *malloc(size_t n) { return heap_alloc(n); }
+CRT void free(void *p) { if (p) heap_free(p); }
 // Classic i386 MSVCRT exports the scalar and vector C++ allocation
 // operators with the cdecl ABI. Pair them with the same process heap.
 #pragma comment(linker, "/export:??2@YAPAXI@Z=_wxe_operator_new")
@@ -344,14 +353,9 @@ CRT void *calloc(size_t n, size_t width) {
         return NULL;
     return malloc(n * width);
 }
-CRT void *realloc(void *p, size_t n) { return PTR(wxe_call(0x202, U(p), n, 0, 0)); }
+CRT void *realloc(void *p, size_t n) { return heap_realloc(p, n); }
 u32 WIN(GetProcessHeap, 0) GetProcessHeap(void) { return DWORD(DWORD(teb() + 0x30) + 0x18); }
 #include "private_heap.h"
-static const void *process_next(const void *after, size_t *bytes) {
-    u32 next = wxe_call(0x327, U(after), 0, 0, 0);
-    *bytes = next ? wxe_call(0x203, next, 0, 0, 0) : 0;
-    return PTR(next);
-}
 #include "heap_walk.h"
 int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 *info, u32 len) {
     if (heap && heap != GetProcessHeap()) {
@@ -379,6 +383,7 @@ int WIN(HeapSetInformation, 16) HeapSetInformation(u32 heap, u32 cls, const u32 
 static void heap_settle(void) {
     lock_heaps();
     unlock_heaps();
+    pool_settle();
 }
 void *WIN(HeapAlloc, 12) HeapAlloc(u32 heap, u32 flags, u32 n) {
     heap_gate();
@@ -399,9 +404,9 @@ int WIN(HeapFree, 12) HeapFree(u32 heap, u32 flags, void *p) {
         if (!freed && p) heap_damaged();
         return freed;
     }
-    // The small-block free service also consumes invalid interior pointers
-    // without freeing a slot. Require an exact allocation base first.
-    if (p && (!wxe_call(0x203, U(p), 0, 0, 0) || !wxe_call(0x201, U(p), 0, 0, 0))) {
+    // The free service of the kernel also takes pointers into a small block
+    // without freeing it. Require the exact start first.
+    if (p && (area_of(p) ? !heap_free(p) : !raw_size(p) || !raw_free(p))) {
         heap_damaged();
         SetLastError(87);
         return 0;
@@ -2003,7 +2008,7 @@ void *WIN(HeapReAlloc, 16) HeapReAlloc(u32 heap, u32 flags, void *p, u32 n) {
         return NULL;
     if (flags & 16)
         return n == old ? p : NULL;
-    // The WXE reallocator allocates cleared pages, then copies the prefix.
+    // The reallocator clears what the block gains.
     return realloc(p, n);
 }
 void *WIN(LocalAlloc, 8) LocalAlloc(u32 flags, u32 n) {

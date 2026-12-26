@@ -6,7 +6,8 @@ DISPATCH_IMPORT uintptr_t __stdcall GetProcessHeap(void);
 DISPATCH_IMPORT int *_errno(void);
 #ifdef _M_IX86
 size_t wxe_private_size(uintptr_t handle, const void *p);
-static size_t WxeHeapSize(const void *p) { return wxe_call(0x203, U(p), 0, 0, 0); }
+size_t wxe_heap_size(const void *p);
+#define WxeHeapSize wxe_heap_size
 #else
 DISPATCH_IMPORT size_t WxeHeapSize(const void *);
 #define CRT __declspec(dllexport)
