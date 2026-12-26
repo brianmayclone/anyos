@@ -1,6 +1,6 @@
 // Memory of a program that a graphics card uses in place: exchange [SECONDS].
-// Two processes with one surface, then threads that give memory back while
-// others share it with the card. This program starts itself for both.
+// Two processes with one surface, then threads that write to memory and give it
+// back while others share it with the card. This program starts itself for both.
 #import <Foundation/Foundation.h>
 #include <IOSurface/IOSurface.h>
 #include <crt_externs.h>
@@ -51,14 +51,18 @@ static void surface(char **argv, id<Metal> d) {
 
 // ---- Threads: one shares an area with the card, the other gives pieces of its second half back and maps new ones there
 enum { PIECE = 65536, PIECES = 8, WORDS = PIECE / 4, PAIRS = 4 };
-typedef struct { Word *at; __unsafe_unretained id<Metal> device; atomic_bool end; unsigned shared, mapped, lost; pthread_t sharer, mapper; } Pair;
+typedef struct { Word *at; __unsafe_unretained id<Metal> device; atomic_bool end; unsigned shared, mapped, lost; pthread_t sharer, mapper, writer; } Pair;
 static void *share(void *v) {
   Pair *p = v; id<Metal> queue = [p->device newCommandQueue];
   for (uint32_t i = 1; !p->end; i++) @autoreleasepool {
     id b = [p->device newBufferWithBytesNoCopy:(void *)p->at length:PIECE * PIECES options:0 deallocator:nil]; if (!b) continue; // there may be a hole just now
-    const unsigned from = i * 257 % (4 * WORDS), to = (from + WORDS + 1) % (4 * WORDS); p->at[from] = i; p->at[to] = 0; CHECK(copy_word(queue, b, from, to) && p->at[to] == i); b = nil; CHECK(p->at[from] == i && p->at[to] == i); p->shared++;
+    const unsigned from = i * 257 % (2 * WORDS), to = (from + WORDS + 1) % (3 * WORDS); p->at[from] = i; p->at[to] = 0; CHECK(copy_word(queue, b, from, to) && p->at[to] == i); b = nil; CHECK(p->at[from] == i && p->at[to] == i); p->shared++;
   }
   return NULL;
+}
+// Writes all the time to words that nobody else uses. None of it may be lost while the memory changes places.
+static void *write_on(void *v) {
+  Pair *p = v; Word *w = p->at + 4 * WORDS - 64; uint32_t i = 0; for (; !p->end; i++) { for (int n = 0; n < 4; n++) { if (w[n] != i) { CHECK(w[n] == i); w[n] = i; } w[n] = i + 1; } } return NULL;
 }
 static void *map(void *v) {
   Pair *p = v; bool gone[PIECES] = {false};
@@ -73,17 +77,24 @@ static void *map(void *v) {
 }
 static int churn(int seconds, id<Metal> d) {
   static Pair pairs[PAIRS]; unsigned shared = 0, mapped = 0, lost = 0;
-  for (int i = 0; i < PAIRS; i++) { Pair *p = pairs + i; p->device = d; p->at = mmap(NULL, PIECE * PIECES, 3, MAP_ANON | MAP_PRIVATE, -1, 0); pthread_create(&p->sharer, NULL, share, p); pthread_create(&p->mapper, NULL, map, p); }
+  for (int i = 0; i < PAIRS; i++) { Pair *p = pairs + i; p->device = d; p->at = mmap(NULL, PIECE * PIECES, 3, MAP_ANON | MAP_PRIVATE, -1, 0); pthread_create(&p->sharer, NULL, share, p); pthread_create(&p->mapper, NULL, map, p); pthread_create(&p->writer, NULL, write_on, p); }
   sleep((unsigned)seconds); for (int i = 0; i < PAIRS; i++) pairs[i].end = true;
-  for (int i = 0; i < PAIRS; i++) { Pair *p = pairs + i; pthread_join(p->sharer, NULL); pthread_join(p->mapper, NULL); shared += p->shared; mapped += p->mapped; lost += p->lost; }
+  for (int i = 0; i < PAIRS; i++) { Pair *p = pairs + i; pthread_join(p->sharer, NULL); pthread_join(p->mapper, NULL); pthread_join(p->writer, NULL); shared += p->shared; mapped += p->mapped; lost += p->lost; }
   CHECK(shared > 100 && mapped > 100); printf("shared %u times, mapped %u times, %u places taken by others\n", shared, mapped, lost); return failures != 0;
 }
 extern int host_statistics64(mach_port_t, int, uint32_t *, uint32_t *), host_page_size(mach_port_t, vm_size_t *);
 static long free_memory(void) { uint32_t s[38] = {0}, n = 38; vm_size_t page = 0; host_page_size(mach_host_self(), &page); return host_statistics64(mach_host_self(), 4, s, &n) ? -1 : (long)(s[0] * (uint64_t)page >> 20); } // the first is what is free
 
+// Memory that the program may only read, as a file that it has mapped.
+static void readable(id<Metal> d) {
+  uint32_t *w = mmap(NULL, 65536, 3, MAP_ANON | MAP_PRIVATE, -1, 0); w[5] = 99; mprotect(w, 65536, PROT_READ); id<Metal> queue = [d newCommandQueue]; id a = [d newBufferWithBytesNoCopy:w length:65536 options:0 deallocator:nil]; CHECK(a != nil);
+  uint32_t *t = mmap(NULL, 65536, 3, MAP_ANON | MAP_PRIVATE, -1, 0); id b = [d newBufferWithBytesNoCopy:t length:65536 options:0 deallocator:nil]; id<Metal> c = [queue commandBuffer], x = [c blitCommandEncoder]; [x copyFromBuffer:a sourceOffset:20 toBuffer:b destinationOffset:28 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; CHECK(t[7] == 99); a = b = nil; munmap(w, 65536); munmap(t, 65536);
+  char *hole = mmap(NULL, 65536, 3, MAP_ANON | MAP_PRIVATE, -1, 0); munmap(hole + 16384, 16384); (void)[d newBufferWithBytesNoCopy:hole length:65536 options:0 deallocator:nil]; /* refused, or taken if the driver does not look */ munmap(hole, 65536);
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
   setvbuf(stdout, NULL, _IOLBF, 0); if (argc > 2 && !strcmp(argv[1], "other")) return other(argv[2]); id<Metal> d = MTLCreateSystemDefaultDevice(); if (!d) { puts("no device"); return 1; } if (argc > 2 && !strcmp(argv[1], "churn")) return churn(atoi(argv[2]), d);
-  surface(argv, d); int seconds = argc > 1 ? atoi(argv[1]) : 3; char each[16]; snprintf(each, sizeof each, "%d", seconds < 3 ? 1 : seconds / 3);
+  surface(argv, d); readable(d); int seconds = argc > 1 ? atoi(argv[1]) : 3; char each[16]; snprintf(each, sizeof each, "%d", seconds < 3 ? 1 : seconds / 3);
   // What stays taken after the first round is kept by the system, a loss would grow.
   long left[3]; for (int i = 0; i < 3; i++) { CHECK(result(start(argv, "churn", each)) == 0); usleep(500000); left[i] = free_memory(); } printf("free after each round: %ld, %ld, %ld MB\n", left[0], left[1], left[2]);
   if (argc > 1) CHECK(left[0] > 0 && left[0] - left[2] < 48); // only where nothing else runs

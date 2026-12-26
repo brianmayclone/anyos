@@ -1,7 +1,7 @@
 // Command buffers. Each draw and each kernel brings its whole state along.
 #include "air.h"
 #include "pipelines.h"
-#include "shared.h"
+#include "copied.h"
 #include <algorithm>
 #include <new>
 #include <string.h>
@@ -25,6 +25,8 @@ static bool take(Commands *c, uint64_t bytes, MXEMetalSlot &s) {
   uint64_t at = (c->used + 255) & ~255ull; if (c->memory.empty() || at + bytes > c->memory.back()->bytes) { Buffer *b = buffer(std::max(CHUNK, bytes)); if (!b) return false; c->memory.push_back(b); at = 0; } c->used = at + bytes; s = {uint64_t(c->memory.back()), at}; return true;
 }
 static uint64_t address(const MXEMetalSlot &s) { auto *b = of<Buffer>(s.object, Kind::Buffer); return b && s.offset < b->bytes ? b->address + s.offset : 0; }
+/// The commands use this buffer.
+static void note(Commands *c, const MXEMetalSlot &s) { auto *b = of<Buffer>(s.object, Kind::Buffer); if (b) c->beside.uses(b); }
 static char *contents(const MXEMetalSlot &s) { return static_cast<char *>(reinterpret_cast<Buffer *>(s.object)->contents) + s.offset; }
 
 static VkDescriptorSet describe(Commands *c, Stage &s, const MXEMetalStage &given) {
@@ -49,7 +51,7 @@ static void tell(Stage &s, const MXEMetalStage &g, const MXEMetalState &m, const
 }
 /// Binds what a stage receives. `words` counts the memory of a thread group.
 static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const uint32_t *grid, const uint32_t *group, uint32_t *words) {
-  Device *d = device(); Stage &s = p->stages[n]; const MXEMetalStage &g = m.stages[n]; MXEMetalSlot at; if (!take(c, sizeof(MXEArguments), at)) return false; auto *a = reinterpret_cast<MXEArguments *>(contents(at)); memset(a, 0, sizeof *a); for (int i = 0; i < 31; i++) a->buffers[i] = address(g.buffers[i]);
+  Device *d = device(); Stage &s = p->stages[n]; const MXEMetalStage &g = m.stages[n]; MXEMetalSlot at; if (!take(c, sizeof(MXEArguments), at)) return false; auto *a = reinterpret_cast<MXEArguments *>(contents(at)); memset(a, 0, sizeof *a); for (int i = 0; i < 31; i++) { a->buffers[i] = address(g.buffers[i]); note(c, g.buffers[i]); }
   for (int i = 0; i < 31; i++) if (!a->buffers[i] && (s.buffers & ~s.told) >> i & 1) { s.told |= 1u << i; auto *b = of<Buffer>(g.buffers[i].object, Kind::Buffer); fprintf(stderr, "MXE: the Metal function %s takes the buffer %d, but %s\n", s.name.c_str(), i, b ? "its offset is past the end" : "none is set"); }
   if (words) { uint64_t used = 0; for (uint32_t i : s.group) { a->group[i] = used; used += (uint64_t(m.group_memory[i]) + 15) & ~15ull; } if (s.block) { uint64_t w = m.block[0] ? m.block[0] : group[0], h = m.block[1] ? m.block[1] : group[1]; if (w > 1024 || h > 1024) return false; a->block = uint32_t(w | h << 16) | (c->tiles ? 1u << 31 : 0); a->group[31] = used; used += (w * h * s.block + 15) & ~15ull; } if (used > 1 << 20) return false; *words = uint32_t((s.group_memory + used) / 4); }
   tell(s, g, m, grid); if (s.constants) a->constants = s.constants->address; for (int i = 0; i < 128; i++) if (g.textures[i]) a->textures[i / 64] |= 1ull << i % 64; if (grid) memcpy(a->grid, grid, 12);
@@ -60,7 +62,7 @@ static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const 
 template <class T> static void used(const Stage &s, const MXEMetalStage &g, bool written, T use) { for (const Place &p : s.places) if ((p.what == 'i' || (p.what == 't' && !written)) && p.index < 128) if (Texture *t = beside(of<Texture>(g.textures[p.index], Kind::Texture))) use(t); }
 
 static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch &k) {
-  Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || !p->kernel || c->drawing || !k.group[0] || !k.group[1] || !k.group[2] || uint64_t(k.group[0]) * k.group[1] * k.group[2] > 1024) return false; auto *in = of<Buffer>(k.indirect.object, Kind::Buffer);
+  Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || !p->kernel || c->drawing || !k.group[0] || !k.group[1] || !k.group[2] || uint64_t(k.group[0]) * k.group[1] * k.group[2] > 1024) return false; auto *in = of<Buffer>(k.indirect.object, Kind::Buffer); note(c, k.indirect);
   uint32_t grid[3], words = 0; for (int i = 0; i < 3; i++) { grid[i] = in ? ~0u : k.threads[i]; if (!grid[i]) return true; } used(p->stages[0], m.stages[0], false, [&](Texture *t) { fetch(c->buffer, c->beside, t); }); if (!give(c, p, 0, m, grid, k.group, &words)) return false; VkPipeline v = for_group(p, k.group, words); if (!v) return false; d->CmdBindPipeline(c->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, v);
   if (in) d->CmdDispatchIndirect(c->buffer, in->buffer, k.indirect.offset); else d->CmdDispatch(c->buffer, (grid[0] - 1) / k.group[0] + 1, (grid[1] - 1) / k.group[1] + 1, (grid[2] - 1) / k.group[2] + 1); barrier(c->buffer);
   c->beside.right.clear(); /* it may have written to any buffer */ used(p->stages[0], m.stages[0], true, [&](Texture *t) { store(c->buffer, c->beside, t); }); return true;
@@ -106,12 +108,12 @@ static bool draw(Commands *c, const MXEMetalState &m, const MXEMetalDraw &k) {
   d->CmdSetCullMode(b, VkCullModeFlags(m.cull & 3)); d->CmdSetFrontFace(b, m.winding ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE); d->CmdSetPrimitiveTopology(b, kinds[k.primitive]); d->CmdSetPrimitiveRestartEnable(b, k.primitive == 2 || k.primitive == 4); /* the highest index ends a strip */ bool depth = p->made.depth && (m.depth_compare != 7 || m.depth_write); d->CmdSetDepthTestEnable(b, depth); d->CmdSetDepthWriteEnable(b, depth && m.depth_write); d->CmdSetDepthCompareOp(b, VkCompareOp(m.depth_compare & 7));
   bool bias = m.bias != 0 || m.slope != 0; d->CmdSetDepthBiasEnable(b, bias); d->CmdSetDepthBias(b, m.bias, m.bias_clamp, m.slope); d->CmdSetBlendConstants(b, m.blend); d->CmdSetStencilTestEnable(b, p->made.stencil && m.stencil_on);
   static const VkStencilOp ops[] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_CLAMP, VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_INCREMENT_AND_WRAP, VK_STENCIL_OP_DECREMENT_AND_WRAP}; auto side = [&](VkStencilFaceFlags f, const MXEMetalStencil &s) { d->CmdSetStencilOp(b, f, ops[s.fail & 7], ops[s.pass & 7], ops[s.depth_fail & 7], VkCompareOp(s.compare & 7)); d->CmdSetStencilCompareMask(b, f, s.read); d->CmdSetStencilWriteMask(b, f, s.write); d->CmdSetStencilReference(b, f, s.reference); }; side(VK_STENCIL_FACE_FRONT_BIT, m.front); side(VK_STENCIL_FACE_BACK_BIT, m.back);
-  auto *in = of<Buffer>(k.indirect.object, Kind::Buffer); if (k.indexed) { auto *i = of<Buffer>(k.indices.object, Kind::Buffer); if (!i || k.indices.offset >= i->bytes) return false; d->CmdBindIndexBuffer(b, i->buffer, k.indices.offset, k.index_type ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); if (in) d->CmdDrawIndexedIndirect(b, in->buffer, k.indirect.offset, 1, 0); else if (k.indices.offset + uint64_t(k.count) * (k.index_type ? 4 : 2) <= i->bytes) d->CmdDrawIndexed(b, k.count, k.instances, 0, k.base_vertex, k.base_instance); else return false; }
+  auto *in = of<Buffer>(k.indirect.object, Kind::Buffer); note(c, k.indirect); note(c, k.indices); if (k.indexed) { auto *i = of<Buffer>(k.indices.object, Kind::Buffer); if (!i || k.indices.offset >= i->bytes) return false; d->CmdBindIndexBuffer(b, i->buffer, k.indices.offset, k.index_type ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); if (in) d->CmdDrawIndexedIndirect(b, in->buffer, k.indirect.offset, 1, 0); else if (k.indices.offset + uint64_t(k.count) * (k.index_type ? 4 : 2) <= i->bytes) d->CmdDrawIndexed(b, k.count, k.instances, 0, k.base_vertex, k.base_instance); else return false; }
   else if (in) d->CmdDrawIndirect(b, in->buffer, k.indirect.offset, 1, 0); else d->CmdDraw(b, k.count, k.instances, k.first, k.base_instance); return true;
 }
 
 static bool copy(Commands *c, const MXEMetalCopy &m) {
-  Device *d = device(); if (c->drawing) return false; auto *f = of<Buffer>(m.from.object, Kind::Buffer), *t = of<Buffer>(m.to.object, Kind::Buffer); auto *ft = of<Texture>(m.from_texture, Kind::Texture), *tt = of<Texture>(m.to_texture, Kind::Texture); VkCommandBuffer b = c->buffer; auto within = [](Buffer *x, uint64_t at, uint64_t n) { return x && at <= x->bytes && n <= x->bytes - at; };
+  Device *d = device(); if (c->drawing) return false; auto *f = of<Buffer>(m.from.object, Kind::Buffer), *t = of<Buffer>(m.to.object, Kind::Buffer); note(c, m.from); note(c, m.to); auto *ft = of<Texture>(m.from_texture, Kind::Texture), *tt = of<Texture>(m.to_texture, Kind::Texture); VkCommandBuffer b = c->buffer; auto within = [](Buffer *x, uint64_t at, uint64_t n) { return x && at <= x->bytes && n <= x->bytes - at; };
   auto layers = [](Texture *x, uint32_t mip, uint32_t layer, bool one) { VkImageAspectFlags a = x->format.aspect; if (one && a & VK_IMAGE_ASPECT_DEPTH_BIT) a = VK_IMAGE_ASPECT_DEPTH_BIT; return VkImageSubresourceLayers{a, x->made.first_mipmap + mip, x->made.first_layer + layer, 1}; };
   auto inside = [&](Texture *x, const uint32_t *at, uint32_t mip, uint32_t layer) { if (!x || mip >= x->made.mipmaps || layer >= x->made.layers * (x->made.type == 5 || x->made.type == 6 ? 6 : 1)) return false; const uint32_t whole[] = {x->made.width, x->made.height, x->made.depth}; for (int i = 0; i < 3; i++) if (uint64_t(at[i]) + m.size[i] > std::max(1u, whole[i] >> mip) || !m.size[i]) return false; return true; };
   auto moves = [&](Texture *x, Buffer *y, uint64_t at, const uint32_t *place, uint32_t mip, uint32_t layer, bool in) {
@@ -131,7 +133,12 @@ static bool copy(Commands *c, const MXEMetalCopy &m) {
   barrier(b); if (t) c->beside.right.clear(); store(b, c->beside, tt); return true;
 }
 
-static bool commit(Commands *c) { Device *d = device(); pass_end(c); if (c->sent || d->lost || !d->good(d->EndCommandBuffer(c->buffer))) return false; VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &c->buffer; std::lock_guard<std::mutex> one(d->submitting); return c->sent = d->good(d->QueueSubmit(d->queue, 1, &s, c->fence)); }
+/// False without `copies` if the commands need some.
+static bool send(Commands *c, bool copies, bool *need = nullptr) { Device *d = device(); std::lock_guard<std::mutex> one(d->submitting); if (!copies) for (Buffer *b : c->beside.outside) if (b->copy) { *need = true; return false; } if (c->sent || d->lost || !d->good(d->EndCommandBuffer(c->buffer))) return false; VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &c->buffer; return c->sent = d->good(d->QueueSubmit(d->queue, 1, &s, c->fence)); }
+static bool commit(Commands *c) {
+  if (c->sent) return false; pass_end(c); bool need = false; if (send(c, false, &need) || !need) return c->sent;
+  static std::mutex copying; std::lock_guard<std::mutex> one(copying); /* the next commands see what these have done */ Device *d = device(); bring(c->beside.outside); if (!send(c, true)) return false; if (d->good(d->WaitForFences(d->device, 1, &c->fence, VK_TRUE, UINT64_MAX))) collect(c->beside.outside); return true;
+}
 static uint64_t wait(Commands *c, uint64_t time) { Device *d = device(); if (!c->sent || d->lost) return 2; VkResult r = d->WaitForFences(d->device, 1, &c->fence, VK_TRUE, time); return r == VK_SUCCESS ? c->broken ? 2 : 1 : r == VK_TIMEOUT ? 0 : (d->good(r), 2); }
 }  // namespace metal
 

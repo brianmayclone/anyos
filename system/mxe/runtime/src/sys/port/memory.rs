@@ -38,7 +38,7 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
     }
     let file = new_file(size)?;
     // Asks about SHARED itself.
-    mxe_metal_forget(at, size as u64);
+    let _leaving = Leaving::begin(at, size);
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     let old = std::slice::from_raw_parts(at as *const u8, size);
     std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
@@ -63,7 +63,7 @@ fn settle(file: &OwnedFd) {
     let places: Vec<(usize, usize)> = SHARED.lock().unwrap_or_else(|e| e.into_inner()).iter()
         .filter(|(_, m)| number(&m.1) == same).map(|(at, m)| (*at, m.0)).collect();
     for (at, length) in places {
-        unsafe { mxe_metal_forget(at, length as u64) };
+        unsafe { mxe_metal_apart(at, length as u64) };
     }
 }
 /// This memory goes to another process or comes from one.
@@ -100,8 +100,9 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
     true
 }
 extern "C" {
-    /// Metal keeps this memory no longer, see shared.cpp.
-    fn mxe_metal_forget(at: usize, size: u64);
+    fn mxe_metal_leave(at: usize, size: u64);
+    fn mxe_metal_left();
+    fn mxe_metal_apart(at: usize, size: u64);
     fn mxe_metal_holds(at: usize, size: u64) -> bool;
 }
 pub fn metal_holds(at: usize, size: usize) -> bool {
@@ -128,14 +129,30 @@ pub fn area_ends(at: usize, size: usize) {
         }
     }
 }
+/// While this exists, no thread shares memory with the graphics card.
+#[must_use]
+pub struct Leaving(());
+impl Leaving {
+    fn begin(at: usize, size: usize) -> Self {
+        unsafe { mxe_metal_leave(at, size as u64) };
+        Self(())
+    }
+}
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        unsafe { mxe_metal_left() };
+    }
+}
 /// The program gives this memory back, or puts other memory in its place. Call
-/// it before that happens.
-pub fn memory_leaves(at: usize, size: usize) {
-    if at != 0 && size != 0 && at.checked_add(size).is_some() {
-        unsafe { mxe_metal_forget(at, size as u64) };
+/// it before that happens, and drop the result afterwards.
+pub fn memory_leaves(at: usize, size: usize) -> Leaving {
+    let known = at != 0 && size != 0 && at.checked_add(size).is_some();
+    let leaving = if known { Leaving::begin(at, size) } else { Leaving::begin(0, 0) };
+    if known {
         forget_shared(at, size);
         area_ends(at, size);
     }
+    leaving
 }
 /// These addresses are no shared memory any more.
 pub fn forget_shared(at: usize, size: usize) {
@@ -225,9 +242,7 @@ pub unsafe extern "C" fn mach_vm_map(
     } else {
         (none, 0)
     };
-    if place.1 & libc::MAP_FIXED != 0 {
-        mxe_metal_forget(place.0 as usize, size as u64);
-    }
+    let _leaving = (place.1 & libc::MAP_FIXED != 0).then(|| Leaving::begin(place.0 as usize, size));
     let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
     if p == libc::MAP_FAILED {
         return if *libc::__errno_location() == libc::EACCES { 2 } else { NO_SPACE };

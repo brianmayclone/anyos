@@ -72,7 +72,9 @@ unsafe fn free_memory(message: &[u8], all: bool) {
             Part::Right(..) => continue,
         };
         if size != 0 && (all || get::<u8>(m, at + 8) != 0) {
-            libc::munmap(get::<usize>(m, at) as *mut c_void, size);
+            let place = get::<usize>(m, at);
+            let _leaving = super::memory_leaves(place, size);
+            libc::munmap(place as *mut c_void, size);
         }
     }
 }

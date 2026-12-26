@@ -49,9 +49,7 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     // The descriptor of an anonymous mapping carries a tag on macOS.
     let fd = if flags & ANON != 0 { -1 } else { fd };
     const FIXED: c_int = 0x10;
-    if flags & FIXED != 0 {
-        super::port::memory_leaves(at as usize, len);
-    }
+    let _leaving = (flags & FIXED != 0).then(|| super::port::memory_leaves(at as usize, len));
     let p = libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset);
     if p != libc::MAP_FAILED && fd < 0 && prot & 7 == 3 {
         super::port::area_begins(p as usize, len);
@@ -59,7 +57,7 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     p
 }
 pub unsafe extern "C" fn munmap(at: *mut c_void, len: usize) -> c_int {
-    super::port::memory_leaves(at as usize, len);
+    let _leaving = super::port::memory_leaves(at as usize, len);
     libc::munmap(at, len)
 }
 /// Translated code is only read, never executed.

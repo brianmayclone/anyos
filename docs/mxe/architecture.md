@@ -88,8 +88,7 @@ The translator, `libs/liba64`, is shared with AXE
 ## Metal
 
 In progress. With `MXE_METAL=0` programs see no Metal device.
-Qt Quick draws without Metal, except with `MXE_METAL=1`, as long as Metal itself
-needs the processor.
+Qt Quick draws without Metal, except with `MXE_METAL=1`.
 Metal is mapped to Vulkan, so the graphics driver of anyOS does the work. MXE never
 runs shaders as processor code by itself.
 
@@ -110,7 +109,7 @@ by anyOS behind that interface.
 
 | Way | State |
 |---|---|
-| [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Planned for MXE. It serves virtual machines today, real cards are planned there. |
+| [Graphics interface of anyOS](../graphics-api.md) with Mesa's Venus, for all cards | Works in virtual machines that share a card of the host, tried with a GeForce RTX 5090. Real cards are planned there. |
 | Lavapipe on the processor, if there is nothing else | Works in MXE, also [used by AXE](../axe/graphics.md) |
 
 - Compiled shaders (`.metallib`) hold LLVM bitcode. The LLVM in `mxe-host` reads
@@ -123,6 +122,16 @@ by anyOS behind that interface.
 - `MTLDevice` reports what the Vulkan driver can do, and the name of the real card.
 - What a program may use is asked through Vulkan when it starts, and Lavapipe always remains. A card that fails is reported to the
   program as a removed device.
+- `newBufferWithBytesNoCopy` puts memory of the program itself into a buffer. Its
+  pages change places with those of the card, and the kernel brings the contents
+  along, also what other threads write meanwhile
+  ([`metal/shared.cpp`](../../system/mxe/metal/shared.cpp)). They stay for the next
+  picture. Memory that another process has as well, or that the program may only
+  read, is copied before and after each use instead
+  ([`metal/copied.cpp`](../../system/mxe/metal/copied.cpp)). Such a buffer is not
+  found if a shader reaches it only by its address.
+- The pages come back before a `fork`, except those of buffers that the program still
+  uses. A child that touches these before `exec` crashes. `posix_spawn` is not concerned.
 - One function hands a finished picture to the compositor: picture, size, distance of
   the lines, format, and when the buffer is free again. Today the processor copies each
   picture once, since the compositor cannot show a buffer of the card yet.
