@@ -194,7 +194,7 @@ fn hardware(devices: &mut Vec<Device>) {
             }
         }
         d.ids(p.vendor, p.product, t("Class code", "Klassencode"), p.class);
-        d.add("Revision", format!("{:02X}", p.revision));
+        d.add(crate::t("Revision", "Revision"), format!("{:02X}", p.revision));
         d.add(t("PCI address", "PCI-Adresse"), address);
         if d.binding.problem() {
             if let Some(header) = p.header_type {

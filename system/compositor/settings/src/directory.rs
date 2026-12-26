@@ -56,7 +56,7 @@ fn button(s: &str, x: i32, y: i32, w: u32) -> ui::Button {
     b
 }
 fn field(v: &ui::Card, title: &str, hint: &str, y: i32, limit: u32) -> ui::TextField {
-    v.add(&label(title, 18, y + 3, 156, 13));
+    v.add(&label(title, 18, y + 8, 156, 13));
     let f = ui::TextField::new();
     f.set_position(178, y);
     f.set_size(404, 32);
@@ -508,7 +508,7 @@ pub fn run() {
     backend.set_editable(false);
     backend.set_position(178, 14);
     backend.set_size(192, 32);
-    account.add(&label(tr("Directory", "Verzeichnis"), 18, 17, 150, 13));
+    account.add(&label(tr("Directory", "Verzeichnis"), 18, 22, 150, 13));
     account.add(&backend);
     let hours = ui::Checkbox::new(tr("Check sign-in hours", "Anmeldezeiten prüfen"));
     hours.set_position(384, 16);
