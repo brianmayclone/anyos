@@ -2655,6 +2655,13 @@ pub fn toggle_word_wrap() {
     apply_editor_config();
 }
 
+pub fn toggle_block_headings() {
+    let s = app();
+    s.config.block_headings = !s.config.block_headings;
+    s.config.save();
+    apply_editor_config();
+}
+
 pub fn toggle_blanks() {
     let s = app();
     s.config.show_blanks = !s.config.show_blanks;

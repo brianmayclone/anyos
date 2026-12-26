@@ -62,12 +62,16 @@ mod text_names;
 mod text_follow;
 #[path = "../libs/libanyui/src/controls/text_notes.rs"]
 mod text_notes;
+#[path = "../libs/libanyui/src/controls/text_headings.rs"]
+mod text_headings;
 #[path = "../libs/libanyui/src/controls/text_overview.rs"]
 mod text_overview;
 #[path = "../libs/libanyui/src/controls/text_editor.rs"]
 mod text_editor;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
+#[path = "anyui/headings.rs"]
+mod heading_tests;
 #[path = "anyui/follow.rs"]
 mod follow_tests;
 #[path = "anyui/notes.rs"]

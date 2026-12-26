@@ -18,6 +18,8 @@ pub struct Config {
     /// Spaces and tabs as faint signs.
     pub show_blanks: bool,
     pub word_wrap: bool,
+    /// The first lines of the blocks around the text stay in view.
+    pub block_headings: bool,
     pub auto_save: bool,
     pub format_on_save: bool,
     pub reopen_last_project: bool,
@@ -182,6 +184,7 @@ impl Config {
             show_line_numbers: json_bool(&val, "show_line_numbers", defaults.show_line_numbers),
             show_blanks: json_bool(&val, "show_blanks", false),
             word_wrap: json_bool(&val, "word_wrap", false),
+            block_headings: json_bool(&val, "block_headings", true),
             auto_save: json_bool(&val, "auto_save", defaults.auto_save),
             format_on_save: json_bool(&val, "format_on_save", defaults.format_on_save),
             reopen_last_project: json_bool(
@@ -322,6 +325,7 @@ impl Config {
         obj.set("breakpoints", json_string_array(&self.breakpoints));
         obj.set("show_blanks", Value::Bool(self.show_blanks));
         obj.set("word_wrap", Value::Bool(self.word_wrap));
+        obj.set("block_headings", Value::Bool(self.block_headings));
         obj.set("bookmarks", json_string_array(&self.bookmarks));
         obj.set("every_exception", Value::Bool(self.every_exception));
         obj.set("run_arguments", json_string_array(&self.run_arguments));
@@ -396,6 +400,7 @@ impl Config {
             bookmarks: Vec::new(),
             show_blanks: false,
             word_wrap: false,
+            block_headings: true,
             run_arguments: Vec::new(),
             rust_check_on_save: true,
             rust_format_on_save: false,
@@ -503,16 +508,23 @@ impl Config {
     }
 }
 
-/// Get the app bundle directory (CWD at startup, set by kernel from Info.conf working_dir=bundle).
+/// The folder of the app. A start as an app begins there. A start in a terminal
+/// begins anywhere, but names the program.
 fn bundle_dir() -> String {
     let mut buf = [0u8; 256];
-    let len = anyos_std::fs::getcwd(&mut buf);
-    if len > 0 && len < 256 {
-        if let Ok(s) = core::str::from_utf8(&buf[..len as usize]) {
-            return String::from(s);
-        }
+    let len = anyos_std::fs::getcwd(&mut buf) as usize;
+    let begun = buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
+    if begun.trim_end_matches('/').ends_with(".app") {
+        return String::from(begun);
     }
-    String::from("/Applications/anyOS Studio.app")
+    let mut buf = [0u8; 512];
+    let len = anyos_std::process::getargs(&mut buf).min(512);
+    let all = core::str::from_utf8(&buf[..len]).unwrap_or("");
+    let program = all.strip_prefix('"').and_then(|rest| rest.split('"').next()).unwrap_or(all);
+    match program.find(".app/") {
+        Some(end) if program.starts_with('/') => String::from(&program[..end + 4]),
+        _ => String::from("/Applications/anyOS Studio.app"),
+    }
 }
 
 /// Build a path relative to the app bundle directory.

@@ -3516,7 +3516,8 @@ pub extern "C" fn anyui_texteditor_selection(id: ControlId, range: *mut u32, set
 /// does it, 1 with spaces, 2 with tabs. Option 1 shows spaces and tabs.
 /// Option 2 continues long lines in the next row. Option 3 shows at the right
 /// edge where marks are. With option 4 Ctrl and the wheel arrive at the window
-/// as Ctrl and the keys + and -.
+/// as Ctrl and the keys + and -. With option 5 the first lines of the blocks
+/// around the text stay at the top.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value: u32) {
     let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) else { return };
@@ -3529,6 +3530,7 @@ pub extern "C" fn anyui_texteditor_set_option(id: ControlId, option: u32, value:
         }
         3 => te.overview = value != 0,
         4 => te.wheel_zooms = value != 0,
+        5 => te.keeps_headings = value != 0,
         _ => return,
     }
     te.base.mark_dirty();

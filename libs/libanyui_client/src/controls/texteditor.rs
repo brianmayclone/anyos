@@ -173,6 +173,12 @@ impl TextEditor {
         self.set_option(4, on as u32);
     }
 
+    /// Keep the first lines of the blocks around the text at the top. A click
+    /// on one goes there. Only for text with a syntax.
+    pub fn set_keeps_headings(&self, on: bool) {
+        self.set_option(5, on as u32);
+    }
+
     /// Marks lines that differ from an older text, in order: 1 is a new line,
     /// 2 a changed one, 3 a place above which lines are gone.
     pub fn set_changes(&self, changes: &[(u32, u32)]) {

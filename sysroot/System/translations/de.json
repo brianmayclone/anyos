@@ -7876,5 +7876,6 @@
   "Format on Save": "Beim Speichern formatieren",
   "The imports are in order": "Die Importe sind in Ordnung",
   "Create rules for C and C++?": "Regeln für C und C++ anlegen?",
-  "The project does not say yet how its code looks. The file {} will hold the rules.": "Das Projekt legt noch nicht fest, wie sein Code aussieht. Die Regeln kommen in die Datei {}."
+  "The project does not say yet how its code looks. The file {} will hold the rules.": "Das Projekt legt noch nicht fest, wie sein Code aussieht. Die Regeln kommen in die Datei {}.",
+  "Keep Block Headings in View": "Blockanfänge oben zeigen"
 }

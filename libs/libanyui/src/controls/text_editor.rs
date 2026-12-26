@@ -256,6 +256,8 @@ pub struct TextEditor {
     pub(crate) show_blanks: bool,
     /// Long lines go on in the next row.
     pub(crate) wraps: bool,
+    /// The first lines of the blocks around the text stay at the top.
+    pub(crate) keeps_headings: bool,
     pub(crate) font_id: u16,
     pub(crate) font_size: u16,
     pub(crate) char_width: u32,
@@ -311,6 +313,7 @@ impl TextEditor {
             indents_with_tabs: None,
             show_blanks: false,
             wraps: false,
+            keeps_headings: false,
             font_id: 4,
             font_size: 13,
             char_width,
@@ -455,7 +458,7 @@ impl TextEditor {
     pub fn hovered_position(&self) -> Option<(usize, usize)> {
         let (x, y) = self.pointer;
         let left = self.gutter_width as i32 + 1;
-        if x < left || y < 1 || y - 1 + self.scroll_y >= self.content_height() {
+        if x < left || y < 1 || y - 1 + self.scroll_y >= self.content_height() || self.heading_at(y).is_some() {
             return None;
         }
         let (row, _) = self.pixel_to_cursor(x, y);
@@ -733,7 +736,7 @@ impl TextEditor {
     fn cursor_in_view(&self) -> bool {
         let line_h = self.line_height as i32;
         let top = self.screen_row(self.cursor_row, self.cursor_col) as i32 * line_h - self.scroll_y;
-        top >= 0 && top + line_h <= self.base.h as i32 - 2
+        top >= self.covered_above(self.cursor_row).min(self.scroll_y) && top + line_h <= self.base.h as i32 - 2
     }
 
     pub fn ensure_line_visible(&mut self, line: u32) {
@@ -745,7 +748,8 @@ impl TextEditor {
         let visible_h = self.base.h as i32 - 2;
         let row_top = self.visible_index_for_row(row) as i32 * line_h;
         let row_bottom = row_top + line_h;
-        if row_top < self.scroll_y || row_bottom > self.scroll_y + visible_h {
+        let covered = self.covered_above(row).min(self.scroll_y);
+        if row_top < self.scroll_y + covered || row_bottom > self.scroll_y + visible_h {
             // Center the line
             self.scroll_y = (row_top - visible_h / 2).max(0);
             self.base.mark_dirty();
@@ -938,8 +942,9 @@ impl TextEditor {
     pub(super) fn ensure_cursor_visible(&mut self) {
         let cursor_y = self.screen_row(self.cursor_row, self.cursor_col) as i32 * self.line_height as i32;
         let visible_h = self.base.h as i32 - 2;
-        if cursor_y < self.scroll_y {
-            self.scroll_y = cursor_y;
+        let covered = self.covered_above(self.cursor_row);
+        if cursor_y < self.scroll_y + covered {
+            self.scroll_y = (cursor_y - covered).max(0);
         }
         if cursor_y + self.line_height as i32 > self.scroll_y + visible_h {
             self.scroll_y = cursor_y + self.line_height as i32 - visible_h;
@@ -1253,6 +1258,11 @@ impl TextEditor {
     /// Hints are not worth a mark.
     pub(super) fn diagnostic_rows(&self) -> impl Iterator<Item = (usize, u32)> + '_ {
         self.diagnostic_marks.iter().filter(|d| d.severity < 2).map(|d| (d.line, diagnostic_color(d.severity)))
+    }
+
+    /// Only code has headings.
+    pub(super) fn shows_headings(&self) -> bool {
+        self.keeps_headings && (self.syntax.is_some() || !self.line_colors.is_empty())
     }
 
     fn name_at_caret(&self) -> Option<&[u8]> {
@@ -1582,8 +1592,18 @@ impl Control for TextEditor {
         }
 
         let mut before = (usize::MAX, false);
-        for visible_row in visible_start..visible_end {
-            let (row, number) = self.place_for_visible_index(visible_row);
+        // The headings come last, they cover the lines below them.
+        let headings = self.headings();
+        let places = (visible_start..visible_end).map(|index| {
+            let place = self.place_for_visible_index(index);
+            (place, y + 1 + index as i32 * s_line_h as i32 - s_scroll_y, false)
+        });
+        let kept = headings.iter().enumerate().map(|(i, row)| ((*row, 0), y + 1 + i as i32 * s_line_h as i32, true));
+        for ((row, number), row_y, heading) in places.chain(kept) {
+            if heading {
+                crate::draw::fill_rect(&clipped, x + 1, row_y, w.saturating_sub(2), s_line_h, tc.editor_bg);
+                in_block_comment = false;
+            }
             // Each part of a long line is drawn as the whole line, moved to
             // the left. Only this part shows.
             let pieces = self.pieces_of(row);
@@ -1597,7 +1617,6 @@ impl Control for TextEditor {
                 in_block_comment = before.1;
             }
             before = (row, in_block_comment);
-            let row_y = y + 1 + (visible_row as i32) * s_line_h as i32 - s_scroll_y;
 
             // Per-line highlights (debugger breakpoints, current RIP, etc.)
             for hl in &self.highlighted_lines {
@@ -1614,7 +1633,7 @@ impl Control for TextEditor {
             }
 
             // Current line highlight (cursor line, only when focused)
-            if row == self.cursor_row && self.focused && tc.editor_line_hl >> 24 != 0 {
+            if row == self.cursor_row && !heading && self.focused && tc.editor_line_hl >> 24 != 0 {
                 crate::draw::fill_rect(
                     &clipped,
                     x + 1 + s_gutter_w as i32,
@@ -1829,7 +1848,7 @@ impl Control for TextEditor {
             }
 
             // Cursor
-            if row == self.cursor_row && self.focused && self.piece_at(row, self.cursor_col).0 == number {
+            if row == self.cursor_row && !heading && self.focused && self.piece_at(row, self.cursor_col).0 == number {
                 let column = self.screen_column(row, self.cursor_col);
                 let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);
@@ -1842,6 +1861,11 @@ impl Control for TextEditor {
                     tc.accent,
                 );
             }
+        }
+
+        if !headings.is_empty() {
+            let below = y + 1 + headings.len() as i32 * s_line_h as i32;
+            crate::draw::fill_rect(&clipped, x + 1, below, w.saturating_sub(2), 1, tc.separator);
         }
 
         // Gutter separator
@@ -1892,6 +1916,14 @@ impl Control for TextEditor {
 
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
         if button & 1 != 0 {
+            if let Some(row) = self.heading_at(ly) {
+                if lx < self.mark_column() as i32 {
+                    self.clicked_mark = Some(row);
+                } else {
+                    self.go_to_heading(row);
+                }
+                return EventResponse::CONSUMED;
+            }
             // Left button: start selection
             let fold = 4 + self.mark_column() as i32;
             if lx < self.gutter_width as i32 && (fold - 3..fold + 11).contains(&lx) {

@@ -28,6 +28,7 @@ was not operated for this list.
 | Editing | Put imports in order | works | sorts them and removes those nobody uses. Tested with JavaScript |
 | Editing | Changed lines | works | marks beside the lines that differ from the last commit, jumps from one to the next, takes one back. The right edge shows where changes, mistakes and matches are in the file |
 | Editing | Unsaved text after a crash | works | is there again when the project is opened, also notes that were never saved |
+| Editing | Block headings stay in view | works | while scrolling, the first lines of the class, function and loop around the text stay at the top. A click goes there, the View menu switches it off. Tested with C++ in a VM |
 | Editing | Growing selection, text size, folding everything, reopening closed tabs | works | all in the menus. The size also changes with Ctrl and the mouse wheel |
 | Editing | Characters outside ASCII | works | umlauts typed in a guest. Wide characters count as one column |
 | Editing | Tabs, indenting selected lines, word moves, undo per word | works | files that indent with tabs keep them |
