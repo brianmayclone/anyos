@@ -99,6 +99,8 @@ because they call it back often or are done before the way to the host is:
 The host takes its functions for text from
 [`libs/libfasttext`](../../libs/libfasttext/strings.c), which looks at sixteen bytes at
 a time. The test `quick` compares all of them with simple versions.
+[`libs/libraster`](../../libs/libraster/raster.h) turns outlines into rows of
+coverage. CoreGraphics gets them in blocks and only adds the colour.
 
 ## Metal
 

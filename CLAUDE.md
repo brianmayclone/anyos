@@ -62,6 +62,8 @@ Affected files:
 - `libs/libsvg/` / `libs/libsvg_client/` -- SVG rasterizer
 - `libs/libjs/` -- JavaScript engine
 - `libs/libregex/` -- The regular expressions of libjs alone, for programs and libraries without JavaScript
+- `libs/libfasttext/` -- Length, search and comparison of C strings, sixteen bytes at a time (C, used by MXE)
+- `libs/libraster/` -- Turns outlines into rows of coverage (C, used by MXE)
 - `libs/libwebview/` -- HTML/CSS/JS rendering engine
 - `libs/libtpm/` -- TPM 2.0 security chip in software, for virtual machines
 - `libs/libm/` / `libs/libm_client/` -- Hardware-accelerated math (SSE2 + x87 FPU)
