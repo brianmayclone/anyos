@@ -38,6 +38,7 @@ unsafe fn file_of(at: usize, size: usize) -> Option<(Arc<OwnedFd>, u64)> {
         }
     }
     let file = new_file(size)?;
+    mxe_metal_forget(at, size as u64);
     let old = std::slice::from_raw_parts(at as *const u8, size);
     std::os::unix::fs::FileExt::write_all_at(&std::fs::File::from(file.try_clone().ok()?), old, 0).ok()?;
     let p = libc::mmap(at as *mut c_void, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED, file.as_raw_fd(), 0);
@@ -59,7 +60,33 @@ extern "C" fn mxe_memory_of_file(at: usize, size: u64) -> bool {
     let from = offset + (at - start) as u64;
     !shared.iter().any(|(other, m)| other != start && Arc::ptr_eq(&m.1, file) && m.2 < from + size && from < m.2 + m.0 as u64)
 }
-/// The program has given this memory back.
+/// For Metal, see shared.cpp: the memory that was made together with this. False
+/// if that is not known, or if it is part of the heap.
+#[no_mangle]
+unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize, length: *mut usize) -> bool {
+    extern "C" {
+        fn mi_is_in_heap_region(p: *const c_void) -> bool;
+    }
+    let Some((from, bytes, rights, _)) = region_in("/proc/self/maps", at) else { return false };
+    if from > at || at + size > from + bytes || rights != READ | WRITE || mi_is_in_heap_region(at as *const c_void) {
+        return false;
+    }
+    (*start, *length) = (from, bytes);
+    true
+}
+extern "C" {
+    /// Metal keeps this memory no longer, see shared.cpp.
+    fn mxe_metal_forget(at: usize, size: u64);
+}
+/// The program gives this memory back, or puts other memory in its place. Call
+/// it before that happens.
+pub fn memory_leaves(at: usize, size: usize) {
+    if at != 0 && size != 0 && at.checked_add(size).is_some() {
+        unsafe { mxe_metal_forget(at, size as u64) };
+        forget_shared(at, size);
+    }
+}
+/// These addresses are no shared memory any more.
 pub fn forget_shared(at: usize, size: usize) {
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
     if shared.is_empty() {
@@ -144,6 +171,9 @@ pub unsafe extern "C" fn mach_vm_map(
     } else {
         (none, 0)
     };
+    if place.1 & libc::MAP_FIXED != 0 {
+        mxe_metal_forget(place.0 as usize, size as u64);
+    }
     let p = libc::mmap(place.0, size, protection(rights), kind | place.1, fd, offset as i64);
     if p == libc::MAP_FAILED {
         return if *libc::__errno_location() == libc::EACCES { 2 } else { NO_SPACE };
@@ -227,7 +257,10 @@ pub unsafe extern "C" fn vm_copy(task: u32, from: usize, size: usize, to: usize)
 
 /// The first memory at or after `at`: start, length, rights, whether shared.
 fn region(task: u32, at: usize) -> Option<(usize, usize, c_int, bool)> {
-    let text = std::fs::read_to_string(format!("/proc/{}/maps", process(task)?)).ok()?;
+    region_in(&format!("/proc/{}/maps", process(task)?), at)
+}
+fn region_in(maps: &str, at: usize) -> Option<(usize, usize, c_int, bool)> {
+    let text = std::fs::read_to_string(maps).ok()?;
     text.lines().find_map(|l| {
         let mut words = l.split_whitespace();
         let (start, end) = words.next()?.split_once('-')?;

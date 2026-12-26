@@ -1,5 +1,7 @@
 // Memory of the program behind buffers and textures, for drivers that cannot take it as it is.
 #include "shared.h"
+#include <algorithm>
+#include <atomic>
 #include <new>
 #include <string.h>
 #include <sys/syscall.h>
@@ -10,9 +12,11 @@ namespace metal {
 // kernel/src/syscall/vulkan.rs. So the program and the card see the same memory, and nothing is copied later.
 static std::mutex lock;
 static std::map<uintptr_t, Buffer *> shared;  // by the address in the program
+static std::atomic<bool> sharing{false};
 
 /// Whether the memory belongs to a file that is mapped nowhere else in this program. In sys/port/memory.rs.
 extern "C" bool mxe_memory_of_file(const void *at, uint64_t bytes);
+extern "C" bool mxe_memory_around(uintptr_t at, uint64_t bytes, uintptr_t *start, uint64_t *length);
 static bool exchange(void *place, void *theirs, uint64_t bytes) { return syscall(0x4159564eL, place, theirs, bytes | mxe_memory_of_file(theirs, bytes), 0UL, 13UL, 0UL) == 1; }
 
 /// Another buffer over a part of memory that is shared already.
@@ -24,22 +28,51 @@ static Buffer *part(Buffer *whole, uint64_t offset, uint64_t bytes) {
   VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); b->whole = whole; whole->uses++; return b;
 }
 
+/// The program goes on with its own pages. They wait where the driver had put its memory.
+static bool swap_back(Buffer *b, uint64_t from, uint64_t end) {
+  if (from >= end) return true; char *place = static_cast<char *>(b->place) + from, *theirs = static_cast<char *>(b->contents) + from;
+  memcpy(place, theirs, end - from); return exchange(place, theirs, end - from);
+}
+static void part_ways(Buffer *b) {
+  bool back = true; uint64_t from = 0; for (auto [start, end] : b->gone) { back &= swap_back(b, from, start); from = end; } back &= swap_back(b, from, b->bytes);
+  shared.erase(uintptr_t(b->contents)); sharing = !shared.empty();
+  if (!back) { fprintf(stderr, "MXE: the memory at %p stays with Metal\n", b->contents); return; }  // the program still uses it, so nobody else may get it
+  b->contents = b->place; b->place = nullptr; release(b);
+}
+static Buffer *whole(uintptr_t at, uint64_t bytes) {
+  auto next = shared.lower_bound(at); if (next != shared.end() && next->first < at + bytes) return nullptr; if (next != shared.begin()) if (auto &[start, b] = *std::prev(next); at < start + b->bytes) return nullptr;
+  Buffer *b = buffer(bytes, nullptr, true); if (!b) return nullptr; void *place = b->contents; auto *theirs = reinterpret_cast<char *>(at);
+  for (uint64_t i = 0; i < bytes; i += 4096) __asm__ volatile("lock orb $0, %0" : "+m"(theirs[i]));  // after a fork the page may still belong to two programs. A compiler leaves out an atomic addition of 0
+  memcpy(place, theirs, bytes); if (!exchange(place, theirs, bytes)) { release(b); return nullptr; }
+  b->place = place; b->contents = theirs; shared[at] = b; sharing = true; return b;
+}
+/// The program gives this memory back. What Metal has of it stays usable for the card, but the program does not see it any more.
+extern "C" void mxe_metal_forget(uintptr_t at, uint64_t bytes) {
+  if (!sharing) return; std::lock_guard<std::mutex> one(lock); uintptr_t last = (at + bytes + 4095) & ~uintptr_t(4095); at &= ~uintptr_t(4095);
+  for (auto &[start, b] : shared) {
+    if (start >= last || start + b->bytes <= at) continue; uint64_t from = std::max(at, start) - start, end = std::min<uint64_t>(last - start, b->bytes);
+    // Only what is still shared changes places again, piece by piece.
+    uint64_t next = from; auto g = b->gone.upper_bound(from); if (g != b->gone.begin()) if (auto p = std::prev(g); p->second >= from) { next = p->second; from = p->first; g = p; }
+    for (; g != b->gone.end() && g->first <= end; g = b->gone.erase(g)) { if (g->first > next) swap_back(b, next, g->first); next = std::max(next, g->second); }
+    if (next < end) swap_back(b, next, end); b->gone[from] = std::max(next, end);
+  }
+}
+/// Whether the program has all of this part still.
+static bool there(const Buffer *b, uint64_t from, uint64_t end) { for (auto [start, stop] : b->gone) if (start < end && stop > from) return false; return true; }
+
 Buffer *share(uint64_t bytes, void *theirs) {
   if (!device()->card || !bytes || (uintptr_t(theirs) | bytes) & 4095) return nullptr; std::lock_guard<std::mutex> one(lock); auto at = uintptr_t(theirs), end = at + bytes;
-  auto next = shared.lower_bound(at + 1); if (next != shared.begin()) { auto &[start, b] = *std::prev(next); if (at < start + b->bytes) return end <= start + b->bytes ? part(b, at - start, bytes) : nullptr; }
-  if (next != shared.end() && next->first < end) return nullptr;
-  Buffer *b = buffer(bytes, nullptr, true); if (!b) return nullptr; void *place = b->contents;
-  for (uint64_t i = 0; i < bytes; i += 4096) __asm__ volatile("lock orb $0, %0" : "+m"(static_cast<char *>(theirs)[i]));  // after a fork the page may still belong to two programs. A compiler leaves out an atomic addition of 0
-  memcpy(place, theirs, bytes); if (!exchange(place, theirs, bytes)) { release(b); return nullptr; }
-  b->place = place; b->contents = theirs; shared[at] = b; return b;
+  auto next = shared.lower_bound(at + 1); if (next != shared.begin()) { auto &[start, b] = *std::prev(next); if (at < start + b->bytes) return end <= start + b->bytes && there(b, at - start, end - start) ? part(b, at - start, bytes) : nullptr; }
+  // Programs ask for a part first and for all of it later. Then a part that is shared already would be in the way.
+  const uint64_t MORE = 1 << 20; uintptr_t start; uint64_t length;
+  if (mxe_memory_around(at, bytes, &start, &length) && length > bytes && length - bytes <= MORE && !((start | length) & 4095)) if (Buffer *w = whole(start, length)) {
+    Buffer *b = part(w, at - start, bytes); if (!--w->uses) part_ways(w); if (b) return b;
+  }
+  return whole(at, bytes);
 }
 
 void give_back(Buffer *b) {
-  std::lock_guard<std::mutex> one(lock); if (Buffer *w = b->whole) { b->whole = nullptr; release(b); b = w; } if (--b->uses) return;
-  // The program goes on with its own pages. They wait where the driver had put its memory.
-  memcpy(b->place, b->contents, b->bytes); bool back = exchange(b->place, b->contents, b->bytes); shared.erase(uintptr_t(b->contents));
-  if (!back) { fprintf(stderr, "MXE: the memory at %p stays with Metal\n", b->contents); return; }  // the program still uses it, so nobody else may get it
-  b->contents = b->place; b->place = nullptr; release(b);
+  std::lock_guard<std::mutex> one(lock); if (Buffer *w = b->whole) { b->whole = nullptr; release(b); b = w; } if (!--b->uses) part_ways(b);
 }
 
 // ---- Textures

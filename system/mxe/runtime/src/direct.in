@@ -26,7 +26,7 @@ direct! {
     localtime localtime_r lockf log log10 log10f log10l log1p log1pf log2 log2f log2l logb logbf logf
     logl longjmp lrand48 lrint lrintf lround lroundf lsearch lseek mblen mbrlen mbrtowc mbsinit
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdtemp mkostemp
-    mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock munmap nan nanf
+    mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
     openpty pause pipe posix_openpt pow powf powl pread printf
     ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand

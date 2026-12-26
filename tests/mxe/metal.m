@@ -326,6 +326,17 @@ int main(int argc, char **argv) {
     // Memory of the program
     __block int freed = 0; @autoreleasepool { uint32_t *own = mmap(NULL, 16384, 3, MAP_ANON | MAP_PRIVATE, -1, 0); id<Metal> b1 = [d newBufferWithBytesNoCopy:own length:16384 options:0 deallocator:^(void *p, NSUInteger l) { freed = p == own && l == 16384; munmap(p, l); }]; own[1] = 77; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:b1 sourceOffset:4 toBuffer:b1 destinationOffset:8192 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(b1 && [b1 contents] == own && own[2048] == 77, "shared memory"); c = nil; x = nil; }
     for (int i = 0; i < 100 && !freed; i++) usleep(10000); check(freed, "shared memory given back");
+    // First a part of it, then all of it, and some is given back in between
+    {
+      enum { PART = 16384, WORDS = PART / 4 }; uint32_t *own = mmap(NULL, 4 * PART, 3, MAP_ANON | MAP_PRIVATE, -1, 0); for (int i = 0; i < 4 * WORDS; i++) own[i] = i;
+      @autoreleasepool {
+        id<Metal> inner = [d newBufferWithBytesNoCopy:own + WORDS length:PART options:0 deallocator:nil], all = [d newBufferWithBytesNoCopy:own length:4 * PART options:0 deallocator:nil]; check(inner && all && [inner contents] == own + WORDS && [all contents] == own, "all after a part");
+        own[WORDS + 1] = 500; c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:inner sourceOffset:4 toBuffer:all destinationOffset:8 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(own[2] == 500, "both are the same memory");
+        munmap(own + 3 * WORDS, PART); uint32_t *other = mmap(own + 3 * WORDS, PART, 3, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0); other[0] = 9;
+        c = [queue commandBuffer]; x = [c blitCommandEncoder]; [x copyFromBuffer:all sourceOffset:8 toBuffer:inner destinationOffset:0 size:4]; [x endEncoding]; [c commit]; [c waitUntilCompleted]; check(own[WORDS] == 500 && other[0] == 9, "the rest stays shared"); c = nil; x = nil; inner = nil; all = nil;
+      }
+      usleep(100000); own[0] = 1; check(own[1] == 1 && own[2] == 500 && own[WORDS + 1] == 500 && own[2 * WORDS + 7] == 2 * WORDS + 7 && own[3 * WORDS] == 9, "contents afterwards"); munmap(own, 4 * PART);
+    }
     // Textures in the memory of a buffer: rows as short as the device likes them, and longer ones
     for (int longer = 0; longer < 2; longer++) @autoreleasepool {
       NSUInteger step = [d minimumLinearTextureAlignmentForPixelFormat:70], row = (100 * 4 + step - 1) / step * step + (longer ? step : 0), at = 2 * step; check(step >= 16 && !(step & (step - 1)), "alignment of rows"); id<Metal> b1 = [d newBufferWithLength:at + row * 8 options:0]; uint32_t *w = [b1 contents]; w[at / 4 + row / 4 * 3 + 5] = 0xff112233;

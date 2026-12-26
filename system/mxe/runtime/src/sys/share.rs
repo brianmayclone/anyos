@@ -129,6 +129,9 @@ pub unsafe extern "C" fn vm_remap(_task: u32, at: *mut usize, size: usize, _mask
         f if f & OVERWRITE != 0 => (*at, libc::MAP_FIXED),
         _ => (*at, libc::MAP_FIXED_NOREPLACE),
     };
+    if fixed == libc::MAP_FIXED {
+        super::port::memory_leaves(hint, size);
+    }
     let p = libc::mmap(hint as *mut _, size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | fixed, -1, 0);
     if p == libc::MAP_FAILED {
         return 3; // KERN_NO_SPACE

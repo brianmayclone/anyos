@@ -27,7 +27,7 @@ pub unsafe extern "C" fn vm_allocate(_task: u32, address: *mut usize, size: usiz
     0
 }
 pub unsafe extern "C" fn vm_deallocate(_task: u32, address: usize, size: usize) -> c_int {
-    super::port::forget_shared(address, size);
+    super::port::memory_leaves(address, size);
     if libc::munmap(address as *mut c_void, size) == 0 { 0 } else { 1 }
 }
 pub unsafe extern "C" fn vm_protect(_task: u32, address: usize, size: usize, _max: c_int, prot: c_int) -> c_int {

@@ -45,7 +45,7 @@ Device *device();
 enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
 struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
 struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; Piece piece; VkDeviceMemory memory = 0; uint64_t start = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0;  // It starts at `start` in `memory`. `room`: with the unused end
-  void *place = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; };  // see shared.cpp: where the driver had put the memory; the buffer that this one is a part of
+  void *place = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; std::map<uint64_t, uint64_t> gone; };  // see shared.cpp: where the driver had put the memory; the buffer that this one is a part of; what the program gave back, end by start
 /// How the pixels of a format lie in memory: compressed ones come in blocks.
 struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
 Format format(uint32_t metal);
