@@ -148,6 +148,11 @@ pub extern "C" fn malloc_default_zone() -> usize {
         zone => zone,
     }
 }
+/// For `quick-arm64.c`: where the first zone stands if there is one before the own, and the own.
+pub unsafe extern "C" fn mxe_first_zone(to: *mut usize) -> *const AtomicUsize {
+    *to = own();
+    &raw const FIRST
+}
 /// Zones that a program asks for share the memory of the own one.
 pub extern "C" fn malloc_create_zone(_size: usize, _flags: u32) -> usize {
     own()

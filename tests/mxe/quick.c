@@ -22,6 +22,7 @@ typedef struct { int key, at; char more[13]; } Odd;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER, again = PTHREAD_RECURSIVE_MUTEX_INITIALIZER; static long total; static pthread_cond_t ready = PTHREAD_COND_INITIALIZER; static int open_now;
 static void *add(void *n) { pthread_mutex_lock(&lock); while (!open_now) pthread_cond_wait(&ready, &lock); pthread_mutex_unlock(&lock);
   for (long i = 0; i < (long)n; i++) { if (i % 5 || pthread_mutex_trylock(&lock)) pthread_mutex_lock(&lock); total++; pthread_mutex_unlock(&lock); } return 0; }
+static int firsts; static void first(void) { firsts++; }
 static void *try(void *l) { int r = pthread_mutex_trylock(l); if (!r) pthread_mutex_unlock(l); return (void *)(long)r; }
 int main(void) {
   U *a = edge(), *b = edge(), keep[700], *volatile pa = a, *volatile pb = b; int (*volatile compare)(const void *, const void *, size_t) = memcmp;
@@ -56,5 +57,7 @@ int main(void) {
 #ifdef __aarch64__
   { char *m = (char *)((uintptr_t)strcpy((char *)pa - 600, "marked name") | 1ull << 63); CHECK(strlen(m) == 11 && !strcmp(m, "marked name") && memcpy(pb - 600, m, 12) && !memcmp(pb - 600, "marked name", 12)); }
 #endif
+  { pthread_key_t key; CHECK(!pthread_key_create(&key, 0)); CHECK(!pthread_getspecific(key)); CHECK(!pthread_setspecific(key, &key) && pthread_getspecific(key) == &key); CHECK(pthread_setspecific(100000, 0) == EINVAL && !pthread_getspecific(100000)); CHECK(pthread_equal(pthread_self(), pthread_self()) && pthread_self());
+    static pthread_once_t once = PTHREAD_ONCE_INIT; for (int i = 0; i < 3; i++) CHECK(!pthread_once(&once, first)); CHECK(firsts == 1); }
   printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 }

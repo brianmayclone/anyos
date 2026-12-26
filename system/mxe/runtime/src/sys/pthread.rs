@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::Mutex;
 
+/// `quick-arm64.c` has both numbers as well.
 const SLOTS: usize = 768;
 const FIRST_KEY: usize = 256;
 

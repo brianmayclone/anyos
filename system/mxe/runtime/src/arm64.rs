@@ -756,7 +756,7 @@ const FUNCTIONS: &[(&str, &[usize])] = &[
     ("qsort", &[3]), ("qsort_r", &[4]), ("bsearch", &[4]), ("lfind", &[4]), ("lsearch", &[4]),
     ("tsearch", &[2]), ("tfind", &[2]), ("tdelete", &[2]), ("twalk", &[1]), ("nftw", &[1]),
     ("atexit", &[0]), ("__cxa_atexit", &[0]), ("_tlv_atexit", &[0]), ("pthread_create", &[2]), ("pthread_create_suspended_np", &[2]),
-    ("pthread_once", &[1]), ("pthread_key_create", &[1]), ("pthread_atfork", &[0, 1, 2]), ("dispatch_once_f", &[2]),
+    ("pthread_once", &[1]), ("mxe_once", &[1]), ("pthread_key_create", &[1]), ("pthread_atfork", &[0, 1, 2]), ("dispatch_once_f", &[2]),
     ("_dyld_register_func_for_add_image", &[0]), ("_mxe_register_func_for_start_image", &[0]),
 ];
 /// C++ marks the names of some types in the upper byte, and programs use them as text.

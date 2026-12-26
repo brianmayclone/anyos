@@ -10,6 +10,8 @@ extern int mxe_memcmp(const void *, const void *, size_t), mxe_strncmp(const cha
 extern size_t mxe_strlen(const char *);
 extern int mxe_mutex_lock(void *), mxe_mutex_trylock(void *), mxe_mutex_unlock(void *);
 extern void mxe_mutex_wake(void *);
+extern int mxe_once(void *, void (*)(void));
+extern const uintptr_t *mxe_first_zone(uintptr_t *);
 
 typedef uint8x16_t Block;
 #define INLINE __attribute__((always_inline)) static inline
@@ -96,3 +98,22 @@ int pthread_mutex_unlock(void *at) {
   if (__atomic_exchange_n(&l->state, 0, __ATOMIC_RELEASE) < 0) mxe_mutex_wake(l);
   return 0;
 }
+
+// Values of the thread: TPIDRRO_EL0 points to them, and to the thread itself.
+// As in pthread.rs.
+enum { FIRST_KEY = 256, SLOTS = 768 };
+INLINE uintptr_t *block(void) { uintptr_t *p; __asm__("mrs %0, TPIDRRO_EL0" : "=r"(p)); return p; }
+void *pthread_self(void) { return block(); }
+void *pthread_getspecific(unsigned long key) { return key < SLOTS ? (void *)block()[key] : 0; }
+int pthread_setspecific(unsigned long key, const void *value) { if (key < FIRST_KEY || key >= SLOTS) return 22; block()[key] = (uintptr_t)value; return 0; }
+// musl writes 2 behind the mark of macOS when the function has run.
+int pthread_once(void *once, void (*f)(void)) { return __atomic_load_n((int *)once + 2, __ATOMIC_ACQUIRE) == 2 ? 0 : mxe_once(once, f); }
+
+// A program may put a zone of its own first.
+void *malloc_default_zone(void) {
+  static const uintptr_t *at; static uintptr_t own;
+  const uintptr_t *first = __atomic_load_n(&at, __ATOMIC_ACQUIRE);
+  if (!first) { uintptr_t zone; first = mxe_first_zone(&zone); __atomic_store_n(&own, zone, __ATOMIC_RELAXED); __atomic_store_n(&at, first, __ATOMIC_RELEASE); }
+  uintptr_t zone = __atomic_load_n(first, __ATOMIC_ACQUIRE); return (void *)(zone ? zone : own);
+}
+size_t malloc_good_size(size_t n) { return (n + 15) & ~(size_t)15; }

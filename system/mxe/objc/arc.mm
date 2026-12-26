@@ -17,7 +17,24 @@
 #include <typeinfo>
 #include <unwind.h>
 using namespace mxe;
-using Guard = std::lock_guard<std::recursive_mutex>;
+// A lock that its thread may take again. Free, it costs one atomic step, much
+// less than the recursive kind of libSystem.
+class Again {
+  std::mutex mutex; std::atomic<pthread_t> owner{}; int depth = 0;
+ public:
+  void lock() {
+    const pthread_t self = pthread_self();
+    if (owner.load(std::memory_order_relaxed) != self) { mutex.lock(); owner.store(self, std::memory_order_relaxed); }
+    depth++;
+  }
+  // False if this thread does not have it.
+  bool unlock() {
+    if (owner.load(std::memory_order_relaxed) != pthread_self()) return false;
+    if (--depth == 0) { owner.store(nullptr, std::memory_order_relaxed); mutex.unlock(); }
+    return true;
+  }
+};
+using Guard = std::lock_guard<Again>;
 
 // Selectors by name: the compiler would turn some of these messages into
 // calls of the functions below.
@@ -28,12 +45,14 @@ template <class R, class... A> static R send(id o, SEL s, A... a) { return ((R (
 
 namespace {
 struct Part {
-  std::recursive_mutex lock;
+  Again lock;
   std::unordered_map<void *, size_t> counts;
   std::unordered_map<void *, std::vector<void **>> weak;
   std::unordered_map<void *, std::unordered_map<const void *, std::pair<void *, uintptr_t>>> associated;
-  struct Monitor { std::recursive_mutex mutex; int users = 0; };
+  struct Monitor { Again mutex; int users = 0; };
   std::unordered_map<void *, std::unique_ptr<Monitor>> monitors;
+  decltype(monitors)::node_type spare;  // the last one given back, for the next object
+
 };
 }
 static Part &part(const void *o) { static Part *all = new Part[64]; return all[((uintptr_t)o >> 4 ^ (uintptr_t)o >> 10) & 63]; }
@@ -177,7 +196,7 @@ static id store_weak(id *place, id x, bool has_old) {
     // Both parts at once, always in the same order.
     Part *a = old ? &part(old) : nullptr, *b = o ? &part(o) : nullptr;
     if (a > b) std::swap(a, b);
-    std::unique_lock<std::recursive_mutex> first, second;
+    std::unique_lock<Again> first, second;
     if (a) first = std::unique_lock(a->lock);
     if (b && b != a) second = std::unique_lock(b->lock);
     if (has_old && __atomic_load_n(at, __ATOMIC_ACQUIRE) != old) continue;
@@ -304,7 +323,12 @@ void objc_copyCppObjectAtomic(void *to, const void *from, void (*copy)(void *, c
 int objc_sync_enter(id x) {
   if (!x) return 0;
   void *o = (__bridge void *)x; Part::Monitor *m;
-  { auto &p = part(o); Guard g(p.lock); auto &entry = p.monitors[o]; if (!entry) entry = std::make_unique<Part::Monitor>(); m = entry.get(); m->users++; }
+  { auto &p = part(o); Guard g(p.lock); auto f = p.monitors.find(o);
+    if (f == p.monitors.end()) {
+      if (p.spare) { p.spare.key() = o; f = p.monitors.insert(std::move(p.spare)).position; }
+      else f = p.monitors.emplace(o, std::make_unique<Part::Monitor>()).first;
+    }
+    m = f->second.get(); m->users++; }
   m->mutex.lock();
   return 0;
 }
@@ -313,8 +337,8 @@ int objc_sync_exit(id x) {
   void *o = (__bridge void *)x; auto &p = part(o); Guard g(p.lock);
   auto f = p.monitors.find(o);
   if (f == p.monitors.end()) return -1;
-  f->second->mutex.unlock();
-  if (--f->second->users == 0) p.monitors.erase(f);
+  if (!f->second->mutex.unlock()) return -1;
+  if (--f->second->users == 0) { if (p.spare) p.monitors.erase(f); else p.spare = p.monitors.extract(f); }
   return 0;
 }
 

@@ -96,7 +96,7 @@ fn own(t: &mut Table) {
         "mxe_memcpy" => libc::memcpy, "mxe_memmove" => libc::memmove, "mxe_memset" => libc::memset, "mxe_memcmp" => libc::memcmp,
         "mxe_strlen" => libc::strlen, "mxe_strncmp" => libc::strncmp, "mxe_mutex_lock" => pthread::pthread_mutex_lock,
         "mxe_mutex_trylock" => pthread::pthread_mutex_trylock, "mxe_mutex_unlock" => pthread::pthread_mutex_unlock,
-        "mxe_mutex_wake" => pthread::mxe_mutex_wake, "realloc" => zones::realloc, "strlen" => libc::strlen,
+        "mxe_mutex_wake" => pthread::mxe_mutex_wake, "mxe_once" => pthread::pthread_once, "mxe_first_zone" => zones::mxe_first_zone, "realloc" => zones::realloc, "strlen" => libc::strlen,
         "write" => libc::write,
 
         "__error" => errno::__error, "strerror" => errno::strerror, "strerror_r" => errno::strerror_r,
@@ -433,8 +433,9 @@ extern "C" {
 /// they call the program back often, or are done before the way to the host is.
 const QUICK: &str = "/usr/lib/system/libmxe_quick.dylib";
 const SORTING: [&str; 5] = ["_qsort", "_qsort_r", "_heapsort", "_mergesort", "_bsearch"];
-const SHORT_ON_ARM64: [&str; 12] = ["_memcpy", "_memmove", "_memset", "_bzero", "_memcmp", "_bcmp", "_strlen", "_strcmp", "_strncmp",
-    "_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock"];
+const SHORT_ON_ARM64: [&str; 18] = ["_memcpy", "_memmove", "_memset", "_bzero", "_memcmp", "_bcmp", "_strlen", "_strcmp", "_strncmp",
+    "_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock",
+    "_pthread_self", "_pthread_getspecific", "_pthread_setspecific", "_pthread_once", "_malloc_default_zone", "_malloc_good_size"];
 pub fn is_quick(name: &str) -> bool {
     SORTING.contains(&name) || crate::arm64::active() && SHORT_ON_ARM64.contains(&name)
 }
