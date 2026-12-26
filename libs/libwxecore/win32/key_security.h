@@ -162,7 +162,7 @@ static u32 key_descriptor(uintptr_t key, u32 info, void **owner, void **group, v
 static int key_owner(const u8 *id, int machine, u32 principal) {
     if (!id || !IsValidSid(id)) return 0;
     u32 who = key_trustee(id, principal);
-    return who == WHO_OWNER ? !machine || !(principal & 65535) : machine && (who == WHO_ADMINS || who == WHO_SYSTEM);
+    return who == WHO_OWNER ? !machine || administrator(principal) : machine && (who == WHO_ADMINS || who == WHO_SYSTEM);
 }
 // `merge` adds what the keys above pass on, unless the list is protected.
 static u32 set_key_list(uintptr_t key, u32 info, const u8 *owner, const WxeAcl *acl, int merge) {

@@ -5,7 +5,7 @@
 static int com_names(const u8 *id, u32 principal) {
     const u32 *w = (const u32 *)id;
     int one = (w[0] & 0xffff) == 0x101, two = (w[0] & 0xffff) == 0x201;
-    int root = !(principal & 65535);
+    int root = administrator(principal);
     if (w[0] >> 16 || (w[1] & 0xffffff)) return 0;
     u32 first = w[1] >> 24;
     if (one && first == 1) return !w[2]; // Everyone

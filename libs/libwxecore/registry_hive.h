@@ -119,7 +119,7 @@ static unsigned next_record(const Names *list, unsigned at) {
 // Restoring and saving a hive needs a privilege in Windows, not key access.
 static int privileged_key(Handle h, Key *key) {
     unsigned uid;
-    if (!principal(&uid) || uid) return NOT_PRIVILEGED;
+    if (!principal(&uid) || !administrator(uid)) return NOT_PRIVILEGED;
     int err = resolve(h, key, ACCESS_QUERY);
     if (!err && (!key->path[0] || key->system || key->package)) err = DENIED;
     return err;
@@ -613,7 +613,7 @@ long API(RegCopyTreeW, 12) RegCopyTreeW(Handle source, const Unit *name, Handle 
     if (err) return err;
     unsigned uid;
     const unsigned need = ACCESS_SET | ACCESS_CREATE;
-    if (!principal(&uid) || (to.root != USER && uid) || (to.access & need) != need ||
+    if (!principal(&uid) || (to.root != USER && !administrator(uid)) || (to.access & need) != need ||
         from.system || from.package || to.system || to.package || !from.path[0] || !to.path[0]) return DENIED;
     if (below(to.path, from.path)) return INVALID;
     err = copy_keys(&from, path_units(from.path), &to, path_units(to.path));
@@ -653,7 +653,7 @@ __attribute__((noinline)) static int rename_key(Handle h, const Unit *fresh) {
     int err = lookup(h, &key);
     if (err) return err;
     unsigned uid;
-    if (!principal(&uid) || (key.root != USER && uid) || key.system || key.package) return DENIED;
+    if (!principal(&uid) || (key.root != USER && !administrator(uid)) || key.system || key.package) return DENIED;
     Unit path[MAX_PATH_UNITS];
     unsigned units = path_units(key.path), n = units;
     while (n && key.path[n] != '\\') --n;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "administrator.h"
 // WXE runs in the local anyOS account namespace. No domain or workgroup
 // join provider is installed. Restrict this API to the actual local host.
 #ifdef _M_IX86
@@ -103,7 +104,7 @@ NetUserGetInfo(const uint16_t *server, const uint16_t *user, unsigned level, voi
     uint16_t **field = (uint16_t **)data;
     field[0] = text;
     if (level == 1) {
-        ((unsigned *)data)[5] = uid & 65535 ? USER_PRIV : ADMIN_PRIV; // behind password and its age
+        ((unsigned *)data)[5] = administrator(uid) ? ADMIN_PRIV : USER_PRIV; // behind password and its age
         field[3] = field[4] = field[6] = empty; // home, comment, script
         ((unsigned *)data)[10] = NORMAL;
     } else if (level == 10) {

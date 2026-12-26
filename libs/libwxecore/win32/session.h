@@ -160,7 +160,7 @@ int WIN(WTSQueryUserToken, 8) WTSQueryUserToken(u32 id, uintptr_t *out) {
         return error(87);
     *out = 0;
     u32 caller;
-    if (!WxeCurrentPrincipal(&caller) || (caller & 65535))
+    if (!WxeCurrentPrincipal(&caller) || !administrator(caller))
         return error(1314); // ERROR_PRIVILEGE_NOT_HELD
     if (id == ~0u)
         id = own_session();
@@ -190,7 +190,7 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
     if (token.type == 2 && (type == 1 ? token.level < 2 : level > token.level))
         return error(1346);
     u32 current;
-    if (!WxeCurrentPrincipal(&current) || (current != token.principal && (current & 65535)))
+    if (!WxeCurrentPrincipal(&current) || (current != token.principal && !administrator(current)))
         return error(5);
     if (!access)
         access = token.rights;

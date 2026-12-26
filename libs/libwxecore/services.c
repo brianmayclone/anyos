@@ -2,6 +2,7 @@
 // WXE service database. Both PE architectures see the same
 // machine-wide registry view. No native anyOS service can be controlled.
 #include "win32/dispatcher.h"
+#include "win32/administrator.h"
 typedef uintptr_t Handle;
 #ifdef _M_IX86
 static u32 WxeService(u32 op, Handle a, Handle b, Handle c) { return wxe_call(0x2c2, op, a, b, c); }
@@ -106,7 +107,7 @@ static int access_mask(u32 kind, u32 *mask, u32 acl) {
         return fail(DENIED);
     u32 all = kind == MANAGER ? 0xf003f : 0xf01ff;
     u32 read = kind == MANAGER ? 0x20014 : 0x2008d;
-    u32 allowed = (identity & 0xffff) ? read | (kind == MANAGER ? 1u : 0u) : all;
+    u32 allowed = administrator(identity) ? all : read | (kind == MANAGER ? 1u : 0u);
     allowed &= acl;
     u32 requested = *mask;
     u32 rights = requested & ~(0xf0000000u | 0x02000000u);

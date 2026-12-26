@@ -419,7 +419,7 @@ unsigned NT_API(NtDeleteKey, 4) NtDeleteKey(Handle h) {
     Key key;
     unsigned uid;
     if (!handle_slot(h) || lookup(h, &key)) return NT_BAD_HANDLE;
-    if (!(key.access & 0x10000) || !key_caller(&uid) || (key.root != USER && uid)) return NT_DENIED;
+    if (!(key.access & 0x10000) || !key_caller(&uid) || (key.root != USER && !administrator(uid))) return NT_DENIED;
     unsigned i = ROOT_UNITS + 1;
     while (key.path[i] && key.path[i] != '\\') ++i;
     if (key.system || key.package || !key.path[i]) return NT_DENIED; // A hive stays.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include "win32/administrator.h"
 // Package-backed MSI sessions. Property changes never alter the source
 // database. Immediate actions share changes within one installation.
 struct Override {
@@ -351,7 +352,7 @@ static int session_admin(void) {
     if (!WxeCurrentPrincipal(&principal))
         return 0;
 #endif
-    return (principal & 0xffffu) == 0;
+    return administrator(principal);
 }
 
 unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsigned *size) {

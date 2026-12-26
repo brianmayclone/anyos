@@ -678,7 +678,8 @@ pub(super) fn with_options<'a>(
     cost(db, options, false)
 }
 
-// The WXE token provider maps the guest UID 0 to BUILTIN\Administrators.
+// The WXE token provider maps root and the account of approved installations
+// to BUILTIN\Administrators, see win32/administrator.h.
 // Host tests model the administrator session, never the build host identity.
 pub(super) fn privileged() -> bool {
     #[cfg(test)]
@@ -691,7 +692,7 @@ pub(super) fn privileged() -> bool {
     }
     #[cfg(not(any(test, feature = "host")))]
     {
-        anyos_std::process::getuid() == 0
+        matches!(anyos_std::process::getuid(), 0 | 900)
     }
 }
 

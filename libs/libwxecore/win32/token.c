@@ -3,6 +3,7 @@
 // permission, and cannot be used to impersonate anyone else. They can only
 // limit a thread or a new process, see restricted.h.
 #include "dispatcher.h"
+#include "administrator.h"
 #include "window_station.h"
 #include "file_rights.h"
 #include "object_list.h"
@@ -267,7 +268,7 @@ int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_
     if ((level != 1 && level != 2) || (token.type == 2 && level > token.level))
         return error(1346);
     u32 current;
-    if (!WxeCurrentPrincipal(&current) || (current != token.principal && (current & 65535)))
+    if (!WxeCurrentPrincipal(&current) || (current != token.principal && !administrator(current)))
         return error(5);
     return duplicate(&token, 8, 2, level, out);
 }
@@ -476,7 +477,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     u32 uid = value & 65535, gid = value >> 16, set = 0;
     u32 acl[14];
     if (kind == 2 || kind == 28) {
-        set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (uid ? 0 : TOKEN_ADMINS);
+        set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (administrator(uid) ? TOKEN_ADMINS : 0);
         if (desktop_member(value)) {
             set |= TOKEN_MEMBERS;
 #ifndef _M_IX86
@@ -597,7 +598,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         out[5] = 0x7fffffff;
         out[6] = token.type;
         out[7] = token.type == 2 ? token.level : 0;
-        out[10] = 2 + !uid + (desktop_member(value) ? 1 + !!token.session : 0);
+        out[10] = 2 + administrator(uid) + (desktop_member(value) ? 1 + !!token.session : 0);
         out[11] = token.traverse != 0;
         break;
     case 12:
@@ -613,11 +614,11 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         entry->attributes = 0x60; // SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED
         single[0] = 0x101;
         single[1] = 16u << 24;
-        single[2] = uid == 0 ? 0x3000 : 0x2000;
+        single[2] = administrator(uid) ? 0x3000 : 0x2000;
         if (single[2] > token.limits >> 32) single[2] = token.limits >> 32;
         break;
     case 20:
-        out[0] = uid == 0 && !(disabled & TOKEN_ADMINS);
+        out[0] = administrator(uid) && !(disabled & TOKEN_ADMINS);
         break;
     case 21:
         out[0] = token.limits != 0x4000ull << 32;
@@ -803,7 +804,7 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     if (EqualSid(group, (const u8 *)tmp))
         *member = 1;
     sid(tmp, 5, 32, 544);
-    if (!(identity & 65535) && EqualSid(group, (const u8 *)tmp))
+    if (administrator(identity) && EqualSid(group, (const u8 *)tmp))
         *member = 1;
     sid(tmp, 5, 11, 0);
     tmp[0] = 0x101;
@@ -1119,7 +1120,7 @@ static u32 set_window_label(uintptr_t object, const void *sacl) {
     u32 principal, label[WINDOW_LABEL / 4];
     if (!WxeCurrentPrincipal(&principal)) return 5;
 #ifdef _M_IX86
-    u32 own = principal & 65535 ? 0x2000 : 0x3000;
+    u32 own = administrator(principal) ? 0x3000 : 0x2000;
 #else
     u32 own = limits_level(WxeRestrict(LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID, principal);
 #endif

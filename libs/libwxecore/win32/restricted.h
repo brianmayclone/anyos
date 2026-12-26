@@ -13,7 +13,7 @@ int wxe_is_child(uintptr_t);
 uintptr_t wxe_child_owner(uintptr_t, u32);
 
 static u32 limits_level(uint64_t limits, u32 principal) {
-    u32 level = limits >> 32 & 0xffff, own = principal & 65535 ? 0x2000 : 0x3000;
+    u32 level = limits >> 32 & 0xffff, own = administrator(principal) ? 0x3000 : 0x2000;
     return level < own ? level : own;
 }
 static uint64_t both(uint64_t a, uint64_t b) {
@@ -30,7 +30,7 @@ static u32 identity_of(const u8 *s, u32 principal, u32 session) {
     if (s[1] == 1 && s[7] == 5 && sub[0] == 11) return ID_AUTHENTICATED;
     if (s[1] == 3 && s[7] == 5 && sub[0] == 5 && !sub[1] && session && sub[2] == session) return ID_LOGON;
     if (s[1] != 2) return 0;
-    if (s[7] == 5 && sub[0] == 32 && sub[1] == 544 && !(principal & 65535)) return ID_ADMINISTRATORS;
+    if (s[7] == 5 && sub[0] == 32 && sub[1] == 544 && administrator(principal)) return ID_ADMINISTRATORS;
     if (s[7] == 22 && sub[0] == 1 && sub[1] == (principal & 65535)) return ID_USER;
     if (s[7] == 22 && sub[0] == 2 && sub[1] == principal >> 16) return ID_GROUP;
     return 0;

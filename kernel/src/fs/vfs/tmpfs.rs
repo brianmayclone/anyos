@@ -39,6 +39,7 @@ fn charge(counter: &AtomicUsize, add: usize, limit: usize) -> Result<(), FsError
 
 enum Backing {
     PrivateData,
+    Owned(u16, u16),
     Private { strict_atime: bool, devtmpfs: bool, char_devices: bool },
     SharedMemory,
     SquashFs,
@@ -62,6 +63,8 @@ pub(crate) struct Quota {
     pub devtmpfs: bool,
     pub char_devices: bool,
     shared_memory: bool,
+    /// Everything belongs to this account, whoever creates it.
+    owner: Option<(u16, u16)>,
     open: AtomicUsize,
     pages: AtomicUsize,
     nodes: AtomicUsize,
@@ -279,12 +282,17 @@ impl Node {
             quota.nodes.fetch_sub(1, Ordering::Release);
             return Err(e);
         }
+        let (uid, gid) = quota.owner.unwrap_or_else(|| if quota.sysfs || (quota.shared_memory && ino == 1) {
+            (0, 0)
+        } else {
+            (scheduler::current_thread_uid(), scheduler::current_thread_gid())
+        });
         Ok(Arc::new(Self {
             quota: quota.clone(),
             ino,
             kind,
-            uid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_uid() },
-            gid: if quota.sysfs || (quota.shared_memory && ino == 1) { 0 } else { scheduler::current_thread_gid() },
+            uid,
+            gid,
             link: link.map(String::from),
             rdev: AtomicU32::new(0),
             links: AtomicU32::new(1),
@@ -559,6 +567,11 @@ impl Volume {
         Self::allocate(mode, bytes, nodes, true, Backing::PrivateData)
     }
 
+    /// Storage in which everything belongs to one account.
+    pub(crate) fn owned(mode: u16, bytes: usize, nodes: usize, (uid, gid): (u16, u16)) -> Result<Arc<Self>, FsError> {
+        Self::allocate(mode, bytes, nodes, true, Backing::Owned(uid, gid))
+    }
+
     pub(crate) fn private(mode: u16, bytes: usize, nodes: usize, noexec: bool, strict_atime: bool, devtmpfs: bool, char_devices: bool)
         -> Result<Arc<Self>, FsError>
     {
@@ -619,7 +632,7 @@ impl Volume {
         let squashfs = iso || matches!(backing, Backing::SquashFs);
         let noexec = noexec || squashfs;
         let (max, max_nodes) = match backing {
-            Backing::PrivateData | Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
+            Backing::PrivateData | Backing::Owned(..) | Backing::Private { .. } | Backing::Sysfs | Backing::Devpts(_) => (MAX_BYTES, MAX_NODES),
             Backing::SharedMemory => (SHM_MAX_PAGES * PAGE, MAX_NODES),
             Backing::SquashFs => (squashfs::MAX_VOLUME, squashfs::MAX_ENTRIES),
             Backing::Iso => (usize::MAX, iso::MOST_ENTRIES),
@@ -642,6 +655,10 @@ impl Volume {
             char_devices: matches!(backing, Backing::Private { char_devices: true, .. }),
             devtmpfs: matches!(backing, Backing::Private { devtmpfs: true, .. }),
             shared_memory,
+            owner: match backing {
+                Backing::Owned(uid, gid) => Some((uid, gid)),
+                _ => None,
+            },
             squashfs,
             iso,
             sysfs: matches!(backing, Backing::Sysfs),

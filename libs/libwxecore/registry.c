@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared PE32/PE32+ registry. Handles are process local. Keys and typed
 // values live in the WXE filesystem, never in the host registry.
+#include "win32/administrator.h"
 #include <stdint.h>
 #include <stddef.h>
 typedef uint16_t Unit;
@@ -560,7 +561,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
     if ((protected_write || (key.root == USER && !*key.path)) && !principal(&uid))
         return DENIED;
     // Without administrator rights, the lists of the keys decide.
-    int limited = protected_write && uid != 0;
+    int limited = protected_write && !administrator(uid);
     int system = key.root == MACHINE && !key.path[0] ? system_key(name) : 0;
     if (system && (create || (access & 6)))
         return DENIED;
@@ -1447,8 +1448,16 @@ static int select_name(Handle h, Selection *pick, Key *key) {
     return err ? err : pick->found ? 0 : 259; // ERROR_NO_MORE_ITEMS
 }
 
-// Create a file in the staging folder that belongs to this call alone.
-static int staging_file(int temporary, Unit *temp, Handle *file) {
+// Create a file in the staging folder that belongs to this call alone. Volatile
+// hives lie apart from each other in memory, so a value for one starts there.
+static int staging_file(const Key *temporary, Unit *temp, Handle *file) {
+    Unit folder[ROOT_UNITS + 24];
+    if (temporary) {
+        unsigned n = 0;
+        for (; n < ROOT_UNITS + 23 && temporary->path[n] && (n <= ROOT_UNITS || temporary->path[n] != '\\'); ++n)
+            folder[n] = temporary->path[n];
+        folder[n] = 0;
+    }
     // A nonzero unique value asks only for the path. Create the file
     // exclusively and keep this handle until the full value is written.
     // Never open, truncate or delete a name that belonged to another writer.
@@ -1457,7 +1466,7 @@ static int staging_file(int temporary, Unit *temp, Handle *file) {
     for (unsigned attempt = 0; attempt < 256; ++attempt) {
         unsigned id = (salt + __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED)) & 0xffff;
         if (!id) continue;
-        if (!GetTempFileNameW(temporary ? ram_root : L"C:\\Windows\\Temp", L"REG", id, temp))
+        if (!GetTempFileNameW(temporary ? folder : L"C:\\Windows\\Temp", L"REG", id, temp))
             return (int)GetLastError();
         *file = CreateFileW(temp, 0x40000000u, 0, NULL, 1, 0, 0);
         if (*file != (Handle)-1) return 0;
@@ -1479,7 +1488,7 @@ static int flush_key(const Key *key) {
     int err;
     Unit temp[260];
     Handle file;
-    if ((err = staging_file(0, temp, &file))) return err;
+    if ((err = staging_file(NULL, temp, &file))) return err;
     unsigned char byte = 0;
     unsigned wrote = 0;
     if (!WriteFile(file, &byte, 1, &wrote, NULL) || !FlushFileBuffers(file)) err = 29;
@@ -1534,7 +1543,7 @@ static int set_key(const Key *to, const Unit *name, unsigned kind, const void *d
     }
     Unit temp[260];
     Handle file;
-    if ((err = staging_file(key.temporary, temp, &file))) return err;
+    if ((err = staging_file(key.temporary ? &key : NULL, temp, &file))) return err;
     // Keep the type and small payload in a single write. Larger values
     // stream from the caller without allocating an additional copy.
     unsigned char record[512];
@@ -1646,7 +1655,7 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
     if ((parent.access & required) != required)
         return DENIED;
     unsigned uid;
-    if (!principal(&uid) || (parent.root != USER && uid != 0))
+    if (!principal(&uid) || (parent.root != USER && !administrator(uid)))
         return DENIED;
     if (!keep) {
         Handle sub;

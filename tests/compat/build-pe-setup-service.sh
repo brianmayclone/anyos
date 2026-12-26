@@ -18,7 +18,7 @@ for bits in 32 64; do
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12
     make_import advapi32 OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
         StartServiceCtrlDispatcherW@4 RegisterServiceCtrlHandlerExW@12 SetServiceStatus@8 \
-        RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 RegDeleteKeyW@8 \
+        RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 AllocateAndInitializeSid@44 CheckTokenMembership@12 RegDeleteKeyW@8 \
         QueryServiceStatus@8 StartServiceW@12
     clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_service.c" -o "$tmp/build.obj"

@@ -3,6 +3,7 @@
 // group and others with every file. The access list says exactly that, in the
 // way of Samba: users are S-1-22-1-n, groups S-1-22-2-n.
 #include "dispatcher.h"
+#include "administrator.h"
 #include "file_security.h"
 
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
@@ -80,7 +81,7 @@ u32 wxe_file_descriptor(const u16 *path, u32 info, u32 *out, u32 *status) {
         next[0] = 2 | 8u << 16;
         next[1] = 0;
         // Files and directories in a directory take over these modes.
-        int passed_on = mode == 0xfff || (!uid && (mode == 0xf00 || mode == 0xf11));
+        int passed_on = mode == 0xfff || (administrator(uid) && (mode == 0xf00 || mode == 0xf11));
         u32 flags = passed_on && (GetFileAttributesW(path) & 0x80000010u) == 16 ? 3u << 8 : 0;
         // The first class that fits decides in anyOS, a Windows list adds up.
         entry(next, DENY | flags, rights((group | others) & ~owner) & ~rights(owner), 1, uid);

@@ -33,7 +33,14 @@ pub(crate) fn route(path: &str) -> Option<Route> {
         if !writes || hives.len() >= 128 {
             return Some(Route::Hidden);
         }
-        let Ok(volume) = Volume::new(encode_mode(0o755, true), 8 << 20, 1024, true) else {
+        // Root and approved installations share the keys of the machine. For all
+        // others the view below cannot be written.
+        let account = if system && windows_setup::available() {
+            (windows_setup::UID, windows_setup::GID)
+        } else {
+            (uid, scheduler::current_thread_gid())
+        };
+        let Ok(volume) = Volume::owned(encode_mode(0o755, true), 8 << 20, 1024, account) else {
             return Some(Route::Hidden);
         };
         hives.push((owner, volume.clone()));

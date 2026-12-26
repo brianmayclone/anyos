@@ -45,12 +45,12 @@ SetServiceObjectSecurity(Handle h, u32 info, const u32 *sd) {
         return fail(UNSUPPORTED);
     if (!sd || (sd[0] & 0x0004ffff) != 0x00040001)
         return fail(INVALID_SD);
-    // Only the owner (uid 0 for machine services) or WRITE_DAC holders
+    // Only an administrator, who owns the machine services, or WRITE_DAC holders
     // can replace the DACL. Never widen permissions on an existing handle.
     u32 identity;
     if (!principal(&identity))
         return fail(DENIED);
-    if ((identity & 0xffff) && !lookup(h, SERVICE, WRITE_DAC, NULL))
+    if (!administrator(identity) && !lookup(h, SERVICE, WRITE_DAC, NULL))
         return 0;
     // The list follows in the same block, or a pointer leads to it.
     const int block = sd[0] >> 31;

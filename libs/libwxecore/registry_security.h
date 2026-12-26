@@ -95,7 +95,7 @@ int wxe_key_store(Handle h, const void *list, unsigned bytes, unsigned protectio
     int err = resolve(h, &key, 0x40000); // WRITE_DAC
     if (err) return err;
     if (!(key.access & 0x40000) || key.system || key.package || !key.path[0]) return DENIED;
-    if (!principal(&uid) || (key.root != USER && uid)) return DENIED;
+    if (!principal(&uid) || (key.root != USER && !administrator(uid))) return DENIED;
     if (bytes > KEY_LIST_LIMIT) return UNSUPPORTED;
     while (key.path[end]) ++end;
     Unit path[MAX_PATH_UNITS], temp[260];
@@ -106,7 +106,7 @@ int wxe_key_store(Handle h, const void *list, unsigned bytes, unsigned protectio
         changed(key.path, 8);
         return 0;
     }
-    if ((err = staging_file(key.temporary, temp, &file))) return err;
+    if ((err = staging_file(key.temporary ? &key : NULL, temp, &file))) return err;
     uint32_t record[1 + KEY_LIST_LIMIT / 4];
     record[0] = protection;
     copy(record + 1, list, bytes);
