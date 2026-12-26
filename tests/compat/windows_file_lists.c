@@ -62,7 +62,8 @@ void mainCRTStartup(void) {
     // Lists that no mode can express are refused and change nothing.
     static const W *const refused[] = {
         L"D:(D;OICI;FA;;;WD)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", // a denial
-        L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;BU)", // users, but not everybody
+        L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;FA;;;CO)",     // a creator who is not known yet
+        L"D:(A;OICI;0x1301bf;;;BA)(A;OICI;FA;;;SY)",           // administrators with fewer rights
         L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;FA;;;WD)",     // not passed on
         L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FW;;;WD)", // write without reading
         L"D:(A;OICI;FA;;;WD)",                                 // administrators not named
@@ -71,6 +72,21 @@ void mainCRTStartup(void) {
     for (U i = 0; i < sizeof refused / sizeof *refused; ++i)
         if (give(L"rights570\\open", refused[i], 0) != 50) ExitProcess(50 + i);
     if ((status = copy(L"rights570\\open", L"rights570\\a", 3))) ExitProcess(60 + status);
+    // Every account belongs to the users, and to change means to change everything.
+    static const W *const opened[] = {
+        L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;BU)",
+        L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)(A;OICIIO;FA;;;CO)",
+        L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;WD)(A;OICI;0x1301bf;;;BU)",
+    };
+    for (U i = 0; i < sizeof opened / sizeof *opened; ++i) {
+        if (give(L"rights570\\open", L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 0) || give(L"rights570\\open", opened[i], 0)) ExitProcess(90 + i);
+        void *list, *sd;
+        if (GetNamedSecurityInfoW(L"rights570\\open", 1, 4, 0, 0, &list, 0, &sd)) ExitProcess(95);
+        const U *all = list; // root, its group and everybody with all rights
+        for (U j = 0, at = 2; j < all[1]; at += (all[at] >> 16) / 4, ++j)
+            if (all[1] != 3 || all[at + 1] != 0x1f01ff) ExitProcess(100 + i);
+        LocalFree(sd);
+    }
     if (give(L"rights570\\none", L"D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)", 0) != 2) ExitProcess(70);
     if (!RemoveDirectoryW(L"rights570\\b\\child") || !RemoveDirectoryW(L"rights570\\a") ||
         !RemoveDirectoryW(L"rights570\\b") || !RemoveDirectoryW(L"rights570\\open") || !RemoveDirectoryW(L"rights570"))

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Changes the access list of a file or directory. Children take over the mode
 // of their directory for three modes only: private to root, readable by all
-// and open to all. A list is accepted when it says exactly one of these.
+// and open to all. A list is accepted when it says exactly one of these. Every
+// account of anyOS belongs to the Users group, so Users means everybody.
 #include "dispatcher.h"
 #include "file_rights.h"
 
@@ -18,12 +19,13 @@ DISPATCH_IMPORT u32 WxeFileRights(const u16 *, u32, u32);
 static u32 change_mode(const u16 *path, u32 mode) { return WxeFileRights(path, mode, 1); }
 #endif
 
-enum { NOBODY, ADMINS, SYSTEM, ROOT, USERS, EVERYONE, GROUP };
+enum { NOBODY, ADMINS, SYSTEM, ROOT, USERS, EVERYONE, CREATOR, GROUP };
 enum { NONE, READ, FULL };
 
 static int who(const u32 *sid, u32 group) {
     if (sid[0] == 0x101 && sid[1] == 5u << 24 && sid[2] == 18) return SYSTEM;
     if (sid[0] == 0x101 && sid[1] == 1u << 24 && !sid[2]) return EVERYONE;
+    if (sid[0] == 0x101 && sid[1] == 3u << 24 && !sid[2]) return CREATOR;
     if (sid[0] != 0x201) return NOBODY;
     if (sid[1] == 5u << 24 && sid[2] == 32) return sid[3] == 544 ? ADMINS : sid[3] == 545 ? USERS : NOBODY;
     if (sid[1] == 22u << 24 && sid[2] == 1 && !sid[3]) return ROOT;
@@ -50,8 +52,16 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
         // The generic and the file specific form of the same rights
         if (ace[1] == 0x10000000 || ace[1] == 0x001f01ff) right = FULL;
         else if (ace[1] == 0xa0000000 || ace[1] == 0x001200a9) right = READ;
+        // Modify: whoever may change everything never changes the list itself
+        else if (ace[1] == 0x001301bf && (one == USERS || one == EVERYONE)) right = FULL;
         else return 50;
         if (one == NOBODY || (flags && flags != 3 && flags != 11)) return 50;
+        // Root owns what is created in a closed folder, and an owner has all
+        // rights in an open one. The entry only concerns new children.
+        if (one == CREATOR) {
+            if (flags != 11) return 50;
+            continue;
+        }
         if (flags != 11 && rights[one][SELF] < right) rights[one][SELF] = right;
         if (flags && rights[one][CHILDREN] < right) rights[one][CHILDREN] = right;
     }
@@ -63,7 +73,8 @@ u32 wxe_list_mode(const void *list, int directory, u32 group, u32 *mode) {
     // Root passes every check, a list that says otherwise is not in force.
     if (right_of(ROOT) != FULL && (right_of(ADMINS) != FULL || right_of(SYSTEM) != FULL)) return 50;
     u32 all = right_of(EVERYONE);
-    if (right_of(USERS) > all || right_of(GROUP) > all) return 50;
+    if (right_of(USERS) > all) all = right_of(USERS);
+    if (right_of(GROUP) > all) return 50;
     *mode = all == FULL ? 0xfff : all == READ ? 0xf11 : 0xf00;
 #undef right_of
     return 0;

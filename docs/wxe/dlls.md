@@ -846,7 +846,8 @@ needs a privilege and fails with `ERROR_PRIVILEGE_NOT_HELD`. Tests: `build-pe-fi
 `SetNamedSecurityInfoW` changes the list of a file or directory that belongs to root, so
 setup programs can copy the rights of one directory to another (`win32/file_rights.c`).
 Three lists have an exact counterpart: only administrators, all others read, and everybody
-changes everything. In a directory the grants must also apply to its children. Every other
+changes everything. Every account belongs to the group Users, so rights for Users are
+rights for everybody, and `Modify` counts as changing everything. In a directory the grants must also apply to its children. Every other
 list fails with `ERROR_NOT_SUPPORTED` and changes nothing. `SetFileSecurity` always fails
 that way. Test: `build-pe-file-lists.sh`.
 
