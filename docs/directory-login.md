@@ -8,7 +8,7 @@ The graphical login picker supports provisioned accounts from LDAP and Active Di
 
 | Installation assistant | Automatic controller discovery |
 |:---:|:---:|
-| [![Welcome screen with the three setup steps](../assets/screenshots/anyos-installer-welcome.png)](../assets/screenshots/anyos-installer-welcome.png) | [![Settings after entering a domain with a trusted enterprise CA](../assets/screenshots/anyos-domain-join.png)](../assets/screenshots/anyos-domain-join.png) |
+| [![Administrator page of the installer with the option to set up Active Directory or LDAP](../assets/screenshots/anyos-install-administrator.png)](../assets/screenshots/anyos-install-administrator.png) | [![Settings after entering a domain with a trusted enterprise CA](../assets/screenshots/anyos-domain-join.png)](../assets/screenshots/anyos-domain-join.png) |
 
 On a fresh **legacy BIOS** installation, create the local administrator
 password and select **Set up Active Directory or LDAP after first sign-in**.
