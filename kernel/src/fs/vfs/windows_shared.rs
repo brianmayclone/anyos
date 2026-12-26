@@ -8,6 +8,16 @@ use crate::task::users::windows_setup::{GID, UID};
 const DRIVE: &str = "/System/var/wxe/drive_c";
 const SHARED: [&str; 4] = ["Windows", "Program Files", "Program Files (x86)", "ProgramData"];
 
+/// How far the start of the system is with `adopt` and the automatic services:
+/// 0 not begun, 1 busy, 2 finished. Programs that need a service wait for it.
+static PREPARED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn prepared() -> u32 {
+    PREPARED.load(core::sync::atomic::Ordering::Acquire)
+}
+pub(crate) fn finish_preparing() {
+    PREPARED.store(2, core::sync::atomic::Ordering::Release);
+}
+
 /// Whether a name in this folder is part of an installation. The settings of
 /// a user are not, also not those of root.
 fn part(folder: &str, name: &str) -> bool {
@@ -39,6 +49,7 @@ pub(crate) fn closed_by_root(path: &str) {
 /// number of changed files, of files with several names, and of folders that
 /// could not be read.
 pub(crate) fn adopt() -> Result<[u32; 3], FsError> {
+    PREPARED.store(1, core::sync::atomic::Ordering::Release);
     let mut counts = [0; 3];
     let mut folders = alloc::vec![String::from(DRIVE)];
     while let Some(folder) = folders.pop() {

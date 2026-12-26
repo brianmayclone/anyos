@@ -399,11 +399,13 @@ pub fn session(machine: bool) {
         );
         if fs::lstat(&path, &mut [0; 7]) != 0 {
             let Ok(file) = fs::File::open_with(&path, fs::O_WRITE | fs::O_CREATE) else {
+                process::wxe_finish_preparing();
                 return;
             };
             drop(file);
         }
         let Ok(file) = fs::File::open_with(&path, fs::O_WRITE | fs::O_EXLOCK) else {
+            process::wxe_finish_preparing();
             return;
         };
         Some(file)
@@ -421,6 +423,7 @@ pub fn session(machine: bool) {
                 process::detach(tid);
             }
         }
+        process::wxe_finish_preparing();
     }
     let mut desktop = None;
     let mut idle = false;

@@ -65,6 +65,7 @@ pub fn run_cli(raw: &str) {
         }
         if !crate::rootfs::runtime_ready(&stock) && !crate::rootfs::ensure_rootfs_layout(&stock) {
             log_warn!("wxe: automatic setup deferred to first launch");
+            process::wxe_finish_preparing();
             process::exit(1);
         }
         install_providers(&stock);
@@ -445,6 +446,39 @@ fn adopt_installations() {
     }
 }
 
+/// The first start after an update hands older installations over, and their
+/// services start after that. A program that needs one would give up before.
+fn wait_for_services() {
+    const LONGEST: u32 = 300_000;
+    const NOT_BEGUN: u32 = 30_000; // The system may never begin, such as after a failure.
+    let started = anyos_std::sys::uptime_ms();
+    let mut told = false;
+    loop {
+        let waited = anyos_std::sys::uptime_ms().wrapping_sub(started);
+        let longest = match process::wxe_prepared() {
+            0 if !crate::rootfs::path_exists(ADOPTED) => NOT_BEGUN,
+            1 => LONGEST,
+            _ => return,
+        };
+        if waited >= longest {
+            log_warn!("wxe: the Windows services are not ready after {} s", waited / 1000);
+            return;
+        }
+        if !told && waited >= 1500 {
+            told = true;
+            println!("wxe: Windows programs are being updated, please wait");
+            if process::desktop_session().is_some() {
+                anyos_std::ui::window::show_notification(
+                    "Windows programs",
+                    "They are being prepared after the update. The program starts in a moment.",
+                    8000,
+                );
+            }
+        }
+        process::sleep(200);
+    }
+}
+
 fn ensure_runtime(config: &WxeConfig) -> bool {
     if crate::rootfs::runtime_ready(config) {
         install_providers(config);
@@ -753,6 +787,7 @@ fn launch(native_path: &str, args: &[&str]) -> Option<u32> {
         );
         return None;
     }
+    wait_for_services();
     crate::environment::publish(&WxeConfig::load().drive_c);
     let tid = process::wxe_spawn(native_path, &join_args(args));
     if tid == u32::MAX {
@@ -1185,6 +1220,7 @@ fn shell_run(config: &WxeConfig, drive: &str, cwd: &str, target: &str, args: &[S
         return;
     };
     let child_args = join_string_args(args);
+    wait_for_services();
     let tid = process::wxe_spawn(&native, &child_args);
     if tid == u32::MAX {
         log_error!("run: failed to start '{}'", native);
