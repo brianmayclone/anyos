@@ -14,6 +14,7 @@ mod archery;
 mod audio;
 mod block;
 mod campaign;
+mod quiet;
 mod chase;
 mod circuit;
 mod credits;
@@ -359,6 +360,7 @@ fn main() {
             player: Player::new_uninit(),
             inventory: Inventory::new(),
             fps_log,
+            quiet: quiet::Quiet::from(opts),
             fps_frame_count: 0,
             fps_worst: 0,
             fps_begin: 0,

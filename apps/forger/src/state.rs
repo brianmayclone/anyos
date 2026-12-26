@@ -103,6 +103,7 @@ pub struct GameState {
     pub player: Player,
     pub inventory: Inventory,
     pub fps_log: bool,
+    pub quiet: crate::quiet::Quiet,
     pub fps_frame_count: u32,
     /// The longest wait for a picture since the last report, and when the
     /// last one began.

@@ -47,7 +47,7 @@ pub fn update_canvas_size(s: &mut crate::state::GameState) {
 fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
     if s.fps_log {
-        anyos_std::println!(
+        let line = alloc::format!(
             "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} worst={} land={:?} moving={} at={:?} runs={}",
             now,
             elapsed,
@@ -63,8 +63,14 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             s.player.position(),
             s.player.gait.fast as u32,
         );
+        s.quiet.say(line);
     }
-    s.renderer.phases.report(elapsed, s.fps_frame_count);
+    if let Some(line) = s.renderer.phases.report(elapsed, s.fps_frame_count) {
+        s.quiet.say(line);
+    }
+    if s.app_mode == AppMode::InGame {
+        s.quiet.second();
+    }
     s.fps_frame_count = 0;
     s.fps_last_ms = now;
 }

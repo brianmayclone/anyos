@@ -2,6 +2,9 @@
 //! graphics card every step is finished before the next begins; with one it
 //! is the time of the processor, and the card shows up where one waits for it.
 
+use alloc::string::String;
+use core::fmt::Write;
+
 use libgl_client as gl;
 
 /// `card` is the end of a picture: what the graphics card still draws, and the
@@ -64,25 +67,25 @@ impl Phases {
         }
     }
 
-    /// Print milliseconds per frame and begin again.
-    pub fn report(&mut self, elapsed: u32, frames: u32) {
+    /// Milliseconds per frame as a line, and begin again.
+    pub fn report(&mut self, elapsed: u32, frames: u32) -> Option<String> {
         let all: u64 = self.spent.iter().sum();
         if !self.on || all == 0 || frames == 0 {
-            return;
+            return None;
         }
-        anyos_std::print!("[forger/phases]");
+        let mut line = String::from("[forger/phases]");
         for (name, spent) in NAMES.iter().zip(self.spent) {
             let tenths = spent as u128 * elapsed as u128 * 10 / all as u128 / frames as u128;
-            anyos_std::print!(" {}={}.{}", name, tenths / 10, tenths % 10);
+            let _ = write!(line, " {}={}.{}", name, tenths / 10, tenths % 10);
         }
-        anyos_std::print!(" ms, slowest");
+        let _ = write!(line, " ms, slowest");
         for (name, spent) in NAMES.iter().zip(core::mem::take(&mut self.slowest)) {
             let whole = spent as u128 * elapsed as u128 / all as u128;
             if whole > 2 {
-                anyos_std::print!(" {}={}", name, whole);
+                let _ = write!(line, " {}={}", name, whole);
             }
         }
-        anyos_std::println!("");
         self.spent = [0; NAMES.len()];
+        Some(line)
     }
 }
