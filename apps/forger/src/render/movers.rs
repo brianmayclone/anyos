@@ -34,6 +34,7 @@ pub struct Movers {
     pub wind: [f32; 2],
     /// Where the picture is taken from.
     pub eye: V3,
+    pub gaze: super::detail::Gaze,
     /// Meshes of falling trees in their old place, by number of the body.
     trees: BTreeMap<u32, Vec<f32>>,
     /// Shapes of furniture: by cell while it falls, by material as a thing.
@@ -109,7 +110,7 @@ impl Movers {
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
         let creatures = &life.creatures[..];
-        for c in creatures {
+        for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
             if let Some(at) = crate::life::errand::lantern(c) {
                 let turn = Turn::facing(c.ahead);
                 self.cuboid(at, &turn, [0.05, 0.075, 0.05], textures::GLOW, 1.0, 0x3F);
@@ -121,6 +122,9 @@ impl Movers {
             self.creature(c, now);
         }
         for p in people {
+            if self.gaze.misses(p.pos) {
+                continue;
+            }
             let pull = archery.pull(p.id);
             self.person(p, pull, crate::angling::dives(world, p.pos), now);
         }

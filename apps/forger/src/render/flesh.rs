@@ -31,6 +31,14 @@ impl Movers {
     pub(super) fn tube(&mut self, on: &Stand, rings: &[Ring], id: crate::block::Id, rough: f32) {
         let id = if on.hurt { textures::RED } else { id };
         let (u0, v0, u1, v1) = textures::block_uv(id);
+        // From far away the ends and the middle make the shape.
+        let few: Vec<Ring>;
+        let rings = if on.sides < 5 && rings.len() > 4 {
+            few = rings.iter().enumerate().filter(|(i, _)| i % 2 == 0 || i + 1 == rings.len()).map(|(_, r)| *r).collect();
+            &few
+        } else {
+            rings
+        };
         let (count, sides) = (rings.len(), on.sides);
         let mut points: Vec<(V3, V3, [f32; 2])> = Vec::with_capacity(count * (sides + 1));
         let mut way = 0.0;

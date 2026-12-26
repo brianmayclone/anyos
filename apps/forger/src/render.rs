@@ -87,6 +87,8 @@ pub mod movers;
 mod faces;
 #[path = "render/figures.rs"]
 pub mod figures;
+#[path = "render/detail.rs"]
+pub mod detail;
 #[path = "render/flesh.rs"]
 mod flesh;
 #[path = "render/beasts.rs"]
@@ -1519,7 +1521,7 @@ impl Renderer {
         })
     }
 
-    fn draw_chunk_group(&self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, pass: Kind) {
+    fn draw_chunk_group(&mut self, cam_x: f32, cam_z: f32, stride: i32, mvp: &Mat4, pass: Kind) {
         for (&(cx, cz), chunk) in &self.chunk_vbos {
             let Some((_, _, dist_sq)) = self.visible_chunk_delta(cx, cz, cam_x, cam_z) else {
                 continue;
@@ -1532,12 +1534,14 @@ impl Renderer {
             self.draw_triangles(chunk.vbo, first as i32, vert_count as i32, stride);
         }
         if pass == Kind::Terrain && !self.movers.vertices.is_empty() {
+            self.phases.mark(11);
             let count = self.movers.vertices.len() / FLOATS_PER_VERTEX;
             // Unknown to the shader of the lower quality, which ignores it.
             let still = gl::get_uniform_location(self.block_program, "uStill");
             gl::uniform1f(still, 0.0);
             self.draw_triangles(self.movers_vbo, 0, count as i32, stride);
             gl::uniform1f(still, 1.0);
+            self.phases.mark(13);
         }
     }
 

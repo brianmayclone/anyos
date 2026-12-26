@@ -49,7 +49,7 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
     s.fps_display = s.fps_frame_count * 1000 / elapsed;
     if s.fps_log {
         anyos_std::println!(
-            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?}",
+            "[forger/fps] t={}ms elapsed={} frames={} fps={} hw={} game={} size={}x{} land={:?} moving={}",
             now,
             elapsed,
             s.fps_frame_count,
@@ -58,7 +58,8 @@ fn report_frames(s: &mut crate::state::GameState, now: u32, elapsed: u32) {
             (s.app_mode == AppMode::InGame) as u32,
             s.fb_w,
             s.fb_h,
-            s.renderer.stock()
+            s.renderer.stock(),
+            s.renderer.movers.vertices.len() / crate::mesh::FLOATS_PER_VERTEX
         );
     }
     s.renderer.phases.report(elapsed, s.fps_frame_count);
@@ -503,6 +504,7 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
         crate::math::add([ex, ey, ez], s.sway.shift)
     };
     s.renderer.movers.eye = [ex, ey, ez];
+    s.renderer.movers.gaze = crate::render::detail::Gaze { eye: [ex, ey, ez], yaw: s.player.yaw, pitch: s.player.pitch, around: s.renderer.traced.on };
     show_movers(s, now);
     show_weather(s, [ex, ey, ez], now);
     // From outside the own vehicle is what one looks at, not a wall ahead.

@@ -48,7 +48,7 @@ impl Movers {
             // Cocks, rams and bulls are larger.
             size: c.growth() * if c.farm.genes.female { 1.0 } else { 1.08 },
             hurt: c.hurt < 0.25,
-            sides: if far < 12.0 { 12 } else if far < 26.0 { 8 } else { 6 },
+            sides: super::detail::sides(far),
         };
         let a = Life {
             phase,

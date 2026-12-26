@@ -15,6 +15,8 @@ mod physics;
 mod mesh;
 #[path = "../../apps/forger/src/noise.rs"]
 mod noise;
+#[path = "../../apps/forger/src/render/detail.rs"]
+mod detail;
 #[path = "../../apps/forger/src/render/glow.rs"]
 mod glow;
 #[path = "../../apps/forger/src/render/surface.rs"]
@@ -821,5 +823,25 @@ fn colours_that_change_against_each_other_keep_their_hue() {
     let read = read_bc7(&textures::blocks::bc7(&block));
     for (a, b) in block.iter().zip(&read) {
         assert!((0..4).all(|k| (a[k] as i32 - b[k]).abs() <= 6), "{a:?} {b:?}");
+    }
+}
+
+/// Nobody disappears who could be in the picture, however wide it is.
+#[test]
+fn only_who_is_behind_is_left_out() {
+    let gaze = detail::Gaze { eye: [10.0, 70.0, 10.0], yaw: 0.7, pitch: 0.1, around: false };
+    let (s, c) = math::sin_cos(0.7);
+    let at = |ahead: f32, aside: f32| [10.0 + s * ahead + c * aside, 71.0, 10.0 - c * ahead + s * aside];
+    assert!(!gaze.misses(at(60.0, 0.0)));
+    assert!(!gaze.misses(at(4.0, 60.0)) && !gaze.misses(at(4.0, -60.0)));
+    assert!(!gaze.misses(at(-20.0, 0.0)), "its shadow may be seen");
+    assert!(gaze.misses(at(-40.0, 5.0)));
+    assert!(!detail::Gaze { pitch: -1.2, ..gaze }.misses(at(-40.0, 5.0)));
+    assert!(!detail::Gaze { around: true, ..gaze }.misses(at(-40.0, 5.0)));
+    let mut last = 99;
+    for far in 0..200 {
+        let now = detail::sides(far as f32);
+        assert!(now <= last && now >= 4);
+        last = now;
     }
 }

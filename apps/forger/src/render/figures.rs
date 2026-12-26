@@ -58,7 +58,7 @@ impl Movers {
     #[allow(clippy::too_many_arguments)]
     fn human(&mut self, pos: V3, ahead: V3, stride: f32, nod: f32, shirt: block::Id, apron: Option<block::Id>, look: Look, hurt: bool, pose: Pose) {
         let far = length(sub(pos, self.eye));
-        let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: if far < 14.0 { 12 } else if far < 30.0 { 8 } else { 6 } };
+        let on = Stand { pos, turn: Turn::facing(ahead), size: 1.0, hurt, sides: super::detail::sides(far) };
         let (on, nod, stride) = if let Pose::Swims(beat, _) = pose { (lying(on), nod + LEAN * 0.8, beat) } else { (on, nod, stride) };
         // Whoever wears diving gear is in black rubber from head to foot.
         let (look, arms, trousers) = if shirt == DARK { (Look { hair: DARK, ..Look::default() }, DARK, DARK) } else { (look, SKIN, TROUSERS) };
