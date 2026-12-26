@@ -1268,6 +1268,11 @@ pub fn tick_blink() {
     if counter < BLINK_HALF_PERIOD {
         return;
     }
+    // Called from an interrupt, perhaps of a program without this memory.
+    #[cfg(target_arch = "x86_64")]
+    if !crate::drivers::framebuffer::reachable(FB_ADDR.load(Ordering::Relaxed)) {
+        return;
+    }
     BLINK_COUNTER.store(0, Ordering::Relaxed);
 
     let blink_on = !CURSOR_BLINK_ON.load(Ordering::Relaxed);

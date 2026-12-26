@@ -252,6 +252,15 @@ pub fn tick_spinner_irq() {
     advance_spinner(false);
 }
 
+/// One step of the ring as from the interrupt, even after the boot screen.
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub fn spin_in_test() {
+    let active = SPINNER_ACTIVE.swap(true, Ordering::Relaxed);
+    SPINNER_LAST_PHASE.store(u32::MAX, Ordering::Relaxed);
+    tick_spinner_irq();
+    SPINNER_ACTIVE.store(active, Ordering::Relaxed);
+}
+
 #[cfg(target_arch = "x86_64")]
 fn advance_spinner(flush: bool) {
     if !SPINNER_ACTIVE.load(Ordering::Relaxed) {
@@ -276,8 +285,15 @@ fn advance_spinner(flush: bool) {
     }
     let phase = ((tsc / step_cycles) % SPINNER_NUM_DOTS as u64) as u32;
 
-    let prev = SPINNER_LAST_PHASE.swap(phase, Ordering::Relaxed);
-    if phase == prev {
+    if phase == SPINNER_LAST_PHASE.load(Ordering::Relaxed) {
+        return;
+    }
+    // The interrupt can come while a driver thread or a program without the
+    // picture memory runs. The ring then moves on with the next one.
+    if !crate::drivers::framebuffer::reachable(FB_ADDR.load(Ordering::Relaxed)) {
+        return;
+    }
+    if SPINNER_LAST_PHASE.swap(phase, Ordering::Relaxed) == phase {
         return;
     }
 

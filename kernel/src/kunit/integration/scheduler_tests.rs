@@ -108,6 +108,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "contended_ipi",
             run: scheduler::scheduling_tests::contended_ipi,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "boot_screen_in_other_space",
+            run: crate::drivers::framebuffer::reachable_test,
+        },
         TestCase {
             name: "stranded_work",
             run: scheduler::scheduling_tests::stranded_work,

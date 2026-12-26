@@ -130,6 +130,48 @@ pub fn resized(addr: u64, pitch: u32, width: u32, height: u32) {
     }
 }
 
+/// Whether the picture memory at `addr` can be written right now. The kernel
+/// sees it at its physical address, but not every address space has that map:
+/// Linux and Windows programs and the threads of Windows drivers run without.
+/// An interrupt can come in any of them and must ask before it draws. A
+/// program may even have a page of its own at the same address.
+#[cfg(target_arch = "x86_64")]
+pub fn reachable(addr: u64) -> bool {
+    use crate::memory::{address::VirtAddr, virtual_mem};
+    // The upper half is the same everywhere.
+    addr >= 1 << 47 || virtual_mem::virt_to_phys(VirtAddr::new(addr)) == Some(addr)
+}
+
+/// An interrupt of the boot screen in an address space without its memory.
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub fn reachable_test(ctx: &mut crate::kunit::TestContext) {
+    use crate::memory::virtual_mem;
+    let Some(addr) = info().map(|fb| fb.addr) else {
+        ctx.expect_true(true, "no picture memory in this machine");
+        return;
+    };
+    let Some(space) = virtual_mem::create_user_page_directory_no_low_identity() else {
+        ctx.expect_true(false, "an address space");
+        return;
+    };
+    let saved = crate::arch::hal::save_and_disable_interrupts();
+    let old = virtual_mem::current_cr3();
+    let set = |cr3: u64| unsafe {
+        core::arch::asm!("mov cr3, {}", in(reg) cr3, options(nostack, preserves_flags));
+    };
+    set(virtual_mem::kernel_cr3());
+    let kernel = reachable(addr);
+    set(space.as_u64());
+    let driver = reachable(addr);
+    // Must not touch the picture. This stopped the computer before.
+    super::boot_console::spin_in_test();
+    set(old);
+    crate::arch::hal::restore_interrupt_state(saved);
+    virtual_mem::destroy_user_page_directory(space);
+    ctx.expect_true(kernel, "the kernel reaches the picture");
+    ctx.expect_true(!driver, "a driver thread does not reach the picture");
+}
+
 /// Register a hook that is called when framebuffer parameters change.
 /// Only one hook is supported (boot_console). Called during early boot,
 /// before interrupts — no synchronization needed.
