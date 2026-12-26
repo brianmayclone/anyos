@@ -507,7 +507,7 @@ fn build_and_run(
         .item_with_keys(74, t("Step Into"), &crate::ui::keys("F11"), 0)
         .item_with_keys(75, t("Step Out"), &crate::ui::keys("Shift+F11"), 0)
         .item_with_keys(76, t("Run to Cursor"), &crate::ui::keys("Shift+F10"), 0)
-        .item_with_keys(278, t("Continue from Cursor Line"), &crate::ui::keys("Alt+F10"), 0)
+        .item_with_keys(278, t("Continue from Cursor Line"), &crate::ui::keys("Alt+F11"), 0)
         .separator()
         .item_with_keys(77, t("Toggle Breakpoint"), &crate::ui::keys("F9"), 0)
         .item(279, t("Break at Function..."), 0)

@@ -1129,17 +1129,33 @@ pub fn text_changed(index: usize) {
         let text = assist::editor_text(index);
         text.is_some_and(|t| t.split('\n').nth(start).is_some_and(|l| l.trim().is_empty()))
     };
-    super::bookmarks::moved(&file, |line| super::gdb::moved(line, before, count, row, pushed));
+    follow_text(&file, &|line| super::gdb::moved(line, before, count, row, pushed));
+}
+
+/// A tool has replaced the text as a whole and knows where its lines went.
+pub fn text_replaced(index: usize, to: &dyn Fn(u32) -> u32) {
+    let s = app();
+    let Some(file) = s.file_mgr.files.get(index).map(|f| f.path.clone()) else { return };
+    let Some(editor) = s.editor_view.editor_widget(index) else { return };
+    if let Some(known) = s.debug.lines.iter_mut().find(|l| l.0 == file) {
+        known.1 = editor.line_count();
+    }
+    follow_text(&file, to);
+}
+
+fn follow_text(file: &str, to: &dyn Fn(u32) -> u32) {
+    let s = app();
+    super::bookmarks::moved(file, to);
     let mut changed = false;
     let mut moved = Vec::new();
     for b in s.debug.breakpoints.iter_mut().filter(|b| b.file_path == file) {
-        let line = b.moved(before, count, row, pushed);
+        let line = to(b.line);
         let known = s.debug.moved.iter().find(|m| m.0 == file && m.2 == b.line);
-        moved.push((file.clone(), known.map_or(b.line, |m| m.1), line));
+        moved.push((String::from(file), known.map_or(b.line, |m| m.1), line));
         changed |= line != b.line;
         b.line = line;
     }
-    text_saved(&file);
+    text_saved(file);
     s.debug.moved.append(&mut moved);
     if changed {
         let mut seen: Vec<(String, u32)> = Vec::new();

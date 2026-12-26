@@ -7598,5 +7598,7 @@
   "Your unsaved changes in {} files are back.": "Le modifiche non salvate sono tornate. File: {}",
   "Organize Imports": "Organizza importazioni",
   "Format on Save": "Formatta al salvataggio",
-  "The imports are in order": "Le importazioni sono in ordine"
+  "The imports are in order": "Le importazioni sono in ordine",
+  "Create rules for C and C++?": "Creare regole per C e C++?",
+  "The project does not say yet how its code looks. The file {} will hold the rules.": "Il progetto non indica ancora la forma del suo codice. Le regole andranno nel file {}."
 }

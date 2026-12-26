@@ -6171,5 +6171,7 @@
   "Your unsaved changes in {} files are back.": "Dini ungspicherete Änderige sind wider da. Dateie: {}",
   "Organize Imports": "Importe ordne",
   "Format on Save": "Bim Spichere formatiere",
-  "The imports are in order": "D Importe sind i de Ornig"
+  "The imports are in order": "D Importe sind i de Ornig",
+  "Create rules for C and C++?": "Regle für C und C++ aalege?",
+  "The project does not say yet how its code looks. The file {} will hold the rules.": "S Projekt leit no nid fescht, wie sin Code usgseht. D Regle chömed i d Datei {}."
 }

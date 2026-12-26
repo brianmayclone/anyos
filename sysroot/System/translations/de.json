@@ -7831,7 +7831,7 @@
   "There is no change at the cursor": "Am Cursor gibt es keine Änderung",
   "No closed tab is left": "Es gibt keinen geschlossenen Tab mehr",
   "Continue from Cursor Line": "Ab Cursorzeile fortfahren",
-  "Break at Function...": "An Funktion anhalten...",
+  "Break at Function...": "An Funktion anhalten ...",
   "Break at Function": "An Funktion anhalten",
   "Name of the function": "Name der Funktion",
   "The program can only go on within the function where it stands": "Das Programm kann nur innerhalb der Funktion fortfahren, in der es steht",
@@ -7839,5 +7839,7 @@
   "Your unsaved changes in {} files are back.": "Deine ungespeicherten Änderungen sind wieder da. Dateien: {}",
   "Organize Imports": "Importe ordnen",
   "Format on Save": "Beim Speichern formatieren",
-  "The imports are in order": "Die Importe sind in Ordnung"
+  "The imports are in order": "Die Importe sind in Ordnung",
+  "Create rules for C and C++?": "Regeln für C und C++ anlegen?",
+  "The project does not say yet how its code looks. The file {} will hold the rules.": "Das Projekt legt noch nicht fest, wie sein Code aussieht. Die Regeln kommen in die Datei {}."
 }

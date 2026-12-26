@@ -50,3 +50,13 @@ fn marks_are_drawn_for_any_line() {
     e.render(&surface, 0, 0);
     assert!(plain != pixels);
 }
+
+#[test]
+fn a_jump_leaves_no_selection_behind() {
+    let mut e = editor();
+    e.select((1, 4), (3, 5));
+    e.set_cursor(5, 0);
+    e.handle_key_down(0, 'x' as u32, 0);
+    assert_eq!(e.visible_line_count(), 9);
+    assert_eq!(e.selected_range(), [5, 1, 5, 1]);
+}

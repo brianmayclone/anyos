@@ -20,7 +20,8 @@ pub struct Rescue {
 fn folder() -> Option<String> {
     let mut buf = [0u8; 256];
     let n = anyos_std::env::get("HOME", &mut buf) as usize;
-    let home = core::str::from_utf8(buf.get(..n)?).ok().filter(|h| h.len() > 1)?;
+    // That of the administrator is "/".
+    let home = core::str::from_utf8(buf.get(..n)?).ok().filter(|h| h.starts_with('/'))?.trim_end_matches('/');
     Some(format!("{home}/.config/anycode/unsaved"))
 }
 

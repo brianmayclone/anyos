@@ -1,4 +1,5 @@
 use crate::{events, lib};
+use alloc::vec::Vec;
 
 /// Menu item flags.
 pub const MENU_FLAG_DISABLED: u32 = 0x01;
@@ -6,6 +7,9 @@ pub const MENU_FLAG_SEPARATOR: u32 = 0x02;
 pub const MENU_FLAG_CHECKED: u32 = 0x04;
 
 const MENU_MAGIC: u32 = 0x4D454E55; // "MENU"
+
+/// Bytes of a title or of an item with its keys.
+const LONGEST_TEXT: usize = 160;
 
 /// Event passed to the on_menu_item callback.
 pub struct MenuItemEvent {
@@ -67,8 +71,7 @@ impl MenuBar {
 /// menu.on_item(|e| match e.item_id { ... });
 /// ```
 pub struct MenuBarBuilder {
-    buf: [u8; 4096],
-    pos: usize,
+    buf: Vec<u8>,
     num_menus: usize,
     num_menus_offset: usize,
 }
@@ -82,24 +85,19 @@ pub struct MenuBuilder {
 impl MenuBarBuilder {
     pub fn new() -> Self {
         let mut b = MenuBarBuilder {
-            buf: [0u8; 4096],
-            pos: 0,
+            buf: Vec::with_capacity(4096),
             num_menus: 0,
             num_menus_offset: 0,
         };
         b.write_u32(MENU_MAGIC);
-        b.num_menus_offset = b.pos;
+        b.num_menus_offset = b.buf.len();
         b.write_u32(0);
         b
     }
 
     pub fn menu(mut self, title: &str) -> MenuBuilder {
-        let bytes = title.as_bytes();
-        let len = bytes.len().min(64);
-        self.write_u32(len as u32);
-        self.write_bytes(&bytes[..len]);
-        self.align4();
-        let num_items_offset = self.pos;
+        self.write_text(title);
+        let num_items_offset = self.buf.len();
         self.write_u32(0);
         self.num_menus += 1;
         MenuBuilder {
@@ -113,28 +111,22 @@ impl MenuBarBuilder {
         let nm = self.num_menus as u32;
         self.buf[self.num_menus_offset..self.num_menus_offset + 4]
             .copy_from_slice(&nm.to_le_bytes());
-        &self.buf[..self.pos]
+        &self.buf
     }
 
     fn write_u32(&mut self, val: u32) {
-        if self.pos + 4 <= self.buf.len() {
-            self.buf[self.pos..self.pos + 4].copy_from_slice(&val.to_le_bytes());
-            self.pos += 4;
-        }
+        self.buf.extend_from_slice(&val.to_le_bytes());
     }
 
-    fn write_bytes(&mut self, data: &[u8]) {
-        let end = (self.pos + data.len()).min(self.buf.len());
-        let count = end - self.pos;
-        self.buf[self.pos..self.pos + count].copy_from_slice(&data[..count]);
-        self.pos += count;
-    }
-
-    fn align4(&mut self) {
-        while self.pos % 4 != 0 && self.pos < self.buf.len() {
-            self.buf[self.pos] = 0;
-            self.pos += 1;
+    /// The menu bar refuses a menu with half a character in it.
+    fn write_text(&mut self, text: &str) {
+        let mut len = text.len().min(LONGEST_TEXT);
+        while !text.is_char_boundary(len) {
+            len -= 1;
         }
+        self.write_u32(len as u32);
+        self.buf.extend_from_slice(&text.as_bytes()[..len]);
+        self.buf.resize(self.buf.len().next_multiple_of(4), 0);
     }
 }
 
@@ -142,11 +134,7 @@ impl MenuBuilder {
     pub fn item(mut self, item_id: u32, label: &str, flags: u32) -> Self {
         self.inner.write_u32(item_id);
         self.inner.write_u32(flags);
-        let bytes = label.as_bytes();
-        let len = bytes.len().min(64);
-        self.inner.write_u32(len as u32);
-        self.inner.write_bytes(&bytes[..len]);
-        self.inner.align4();
+        self.inner.write_text(label);
         self.num_items += 1;
         self
     }

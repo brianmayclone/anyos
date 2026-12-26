@@ -179,6 +179,9 @@ class Thread {
   }
 }
 
+/** Tells messages of breakpoints from what the program itself says there. */
+const MARK = 'anyos-breakpoint:';
+
 const first = (text) => String(text ?? '').split('\n')[0];
 
 /** A value in one line. */
@@ -302,6 +305,9 @@ class Program {
       case 'NodeRuntime.waitingForDisconnect':
         this.wire.close();
         break;
+      case 'Runtime.consoleAPICalled':
+        if (params.args[0]?.value === MARK) this.adapter.write(`${params.args[1]?.value}\n`);
+        break;
       case 'Runtime.executionContextDestroyed':
         // Without this the program would wait for the debugger at its end.
         if (params.executionContextId === 1) this.wire.close();
@@ -377,41 +383,49 @@ class Program {
 
   // ── Breakpoints ──
 
-  async place(file) {
+  /** One file after the other: V8 refuses a second breakpoint at the same place. */
+  place(file) {
+    return (this.placing = (this.placing ?? Promise.resolve()).then(() => this.put(file)).catch(() => {}));
+  }
+
+  /** What stays the same is left alone. It would count from the beginning again. */
+  async put(file) {
+    const wanted = this.adapter.wanted.get(file) ?? [];
+    const kept = new Set([...this.set.values()].filter((b) => wanted.includes(b)));
     for (const [id, b] of this.set) {
-      if (b.file !== file) continue;
+      if (b.file !== file || kept.has(b)) continue;
       this.set.delete(id);
       await this.ask('Debugger.removeBreakpoint', { breakpointId: id }).catch(() => {});
     }
     const real = this.adapter.real(file);
     const set = async (b, name, lineNumber, columnNumber) => {
       try {
-        const { breakpointId, locations } = await this.ask('Debugger.setBreakpointByUrl', { url: pathToFileURL(name).href, lineNumber, columnNumber, condition: test(b) });
+        const { breakpointId, locations } = await this.ask('Debugger.setBreakpointByUrl', { url: pathToFileURL(name).href, lineNumber, columnNumber, condition: test(b, this.about.parent) });
         this.set.set(breakpointId, b);
         if (locations.length) this.adapter.placed(b, this.where(locations[0]).line);
       } catch (error) {
-        b.message = error.message;
+        b.problem = error.message;
       }
     };
-    for (const b of this.adapter.wanted.get(file) ?? []) {
+    for (const b of wanted.filter((b) => !kept.has(b))) {
       await set(b, real, b.line, 0);
       for (const [script, map] of this.adapter.translations(real)) {
         const at = map.generated(real, b.line);
         if (at) await set(b, script, at.line, at.column);
       }
     }
-    for (const script of this.scripts.values()) if (script.map) await this.map(script, file);
+    for (const script of this.scripts.values()) if (script.map) await this.map(script, file, kept);
   }
 
   /** Breakpoints of a source that was translated into this script. */
-  async map(script, file) {
+  async map(script, file, kept) {
     const real = this.adapter.real(file);
     for (const b of this.adapter.wanted.get(file) ?? []) {
-      const at = script.map.generated(real, b.line);
+      const at = !kept?.has(b) && script.map.generated(real, b.line);
       if (!at) continue;
       try {
         const { breakpointId } = await this.ask('Debugger.setBreakpoint', {
-          location: { scriptId: script.id, lineNumber: at.line, columnNumber: at.column }, condition: test(b),
+          location: { scriptId: script.id, lineNumber: at.line, columnNumber: at.column }, condition: test(b, this.about.parent),
         });
         this.set.set(breakpointId, b);
         this.adapter.placed(b, at.original);
@@ -426,7 +440,7 @@ class Program {
  * What V8 checks at a breakpoint. It counts and writes messages there, too:
  * then it is never true, and steps go on undisturbed.
  */
-function test({ id, condition, hits, message }) {
+function test({ id, condition, hits, message }, thread) {
   const parts = condition ? [`(${condition})`] : [];
   const first = Number(/\d+/.exec(hits ?? '')?.[0] ?? 0);
   if (first > 1) {
@@ -438,7 +452,10 @@ function test({ id, condition, hits, message }) {
       i % 2 ? `(() => { try { return ${part}; } catch (e) { return '<' + e.message + '>'; } })()` : JSON.stringify(part));
     // An object is shown with its parts, text without quotes.
     const shown = `[${texts}].map((v) => typeof v === 'string' ? v : process.getBuiltinModule?.('util').inspect(v) ?? String(v)).join('')`;
-    parts.push(`(console.log(${shown}), false)`);
+    // What a thread prints reaches the output late, or never if the program ends.
+    // The debugger hears of it at once.
+    const direct = `((to, text) => to ? to.log('${MARK}', text) : console.log(text))(process.getBuiltinModule?.('inspector').console, ${shown})`;
+    parts.push(`(${thread ? direct : `console.log(${shown})`}, false)`);
   }
   return parts.join(' && ') || undefined;
 }
@@ -565,15 +582,19 @@ class NodeDebugger {
 
   async on_setBreakpoints({ source, breakpoints = [] }) {
     this.real(source.path);
-    const list = breakpoints.map((b) => ({ id: this.numbers++, file: source.path, line: b.line - 1, condition: b.condition, hits: b.hitCondition, message: b.logMessage }));
+    const known = this.wanted.get(source.path) ?? [];
+    const list = breakpoints.map((b) => {
+      const one = { file: source.path, line: b.line - 1, condition: b.condition, hits: b.hitCondition, message: b.logMessage };
+      return known.find((k) => Object.keys(one).every((key) => k[key] === one[key])) ?? { id: this.numbers++, ...one };
+    });
     this.wanted.set(source.path, list);
     await Promise.all([...this.programs.values()].filter((p) => p.wire).map((p) => p.place(source.path).catch(() => {})));
     for (const b of list) b.told = true;
     return { breakpoints: list.map((b) => this.state(b)) };
   }
 
-  state({ id, at, message }) {
-    return at === undefined ? { id, verified: false, message } : { id, verified: true, line: at + 1 };
+  state({ id, at, problem }) {
+    return at === undefined ? { id, verified: false, message: problem } : { id, verified: true, line: at + 1 };
   }
 
   placed(breakpoint, line) {
@@ -839,7 +860,9 @@ class NodeDebugger {
     const { trace = [], outermost } = program.paused;
     trace.forEach((call, i) => add(call.functionName || (i === outermost ? '(module)' : ''), call));
     for (let above = program.paused.asyncStackTrace; above; above = above.parent) {
-      for (const call of above.callFrames) add(`async ${call.functionName || '(anonymous)'}`, call);
+      // A thread is told about calls in texts that only the other one has.
+      const known = above.callFrames.filter((call) => program.scripts.has(call.scriptId));
+      for (const call of known) add(`async ${call.functionName || '(anonymous)'}`, call);
     }
     // How Node.js itself came here helps nobody.
     const useful = list.filter((f) => f.own);

@@ -16,6 +16,20 @@ pub fn lines(text: &str) -> Vec<String> {
     text.split('\n').map(|l| l.trim_end_matches('\r').into()).collect()
 }
 
+/// Where a line of the old text is in the new one. In a changed part it is the
+/// line that differs only in its blanks, or else the one at the same place.
+pub fn follow(old: &[String], new: &[String], changes: &[Change], line: usize) -> usize {
+    let Some(change) = changes.iter().rev().find(|c| c.old.start <= line) else { return line };
+    if line >= change.old.end {
+        return line - change.old.end + change.new.end;
+    }
+    let bare = |l: &String| l.split_whitespace().collect::<String>();
+    let own = bare(&old[line]);
+    let same = change.new.clone().filter(|n| !own.is_empty() && bare(&new[*n]) == own);
+    let at = change.new.start + line - change.old.start;
+    same.min_by_key(|n| n.abs_diff(at)).unwrap_or(at.min(change.new.end.max(change.new.start + 1) - 1))
+}
+
 /// The changes from top to bottom. The search is that of Myers.
 pub fn compare(old: &[String], new: &[String]) -> Vec<Change> {
     let front = old.iter().zip(new).take_while(|(a, b)| a == b).count();
@@ -129,5 +143,17 @@ mod tests {
         }
         let many = |c: char| (0..2000).map(|i| alloc::format!("{c}{i}")).collect::<Vec<_>>().join("\n");
         assert_eq!(check(&many('a'), &many('b')).len(), 1);
+    }
+
+    #[test]
+    fn lines_are_found_again() {
+        let old = lines("a {\n    x;\n    if(y){z;}\n    end;\n}\nb;\n");
+        let new = lines("a {\n  x;\n  if (y) {\n    z;\n  }\n  end;\n}\nb;\n");
+        let changes = compare(&old, &new);
+        let to: Vec<usize> = (0..old.len()).map(|l| follow(&old, &new, &changes, l)).collect();
+        assert_eq!(to, [0, 1, 2, 5, 6, 7, 8]);
+        // Everything gone.
+        let gone = lines("");
+        assert_eq!(follow(&old, &gone, &compare(&old, &gone), 3), 0);
     }
 }

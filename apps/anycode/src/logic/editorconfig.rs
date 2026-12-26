@@ -69,6 +69,17 @@ fn collect(file: &str, read: impl Fn(&str) -> Option<String>) -> Rules {
     rules
 }
 
+/// How a text is indented: the blanks of one step, and whether by tabs.
+pub fn found_in(text: &str) -> (Option<u32>, bool) {
+    let begins = |c| text.lines().filter(|l| l.starts_with(c)).count();
+    if begins('\t') > begins(' ') {
+        return (None, true);
+    }
+    // One blank is that of a comment over several lines.
+    let blanks = text.lines().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start_matches(' ').len());
+    (blanks.filter(|n| (2..=8).contains(n)).min().map(|n| n as u32), false)
+}
+
 fn pair(line: &str) -> Option<(String, String)> {
     if line.starts_with(['#', ';']) {
         return None;
@@ -347,5 +358,13 @@ mod tests {
         assert_eq!(none.ended(b"a\nb".to_vec(), Ending::CrLf), b"a\nb");
         assert_eq!(ending(b"a\r\nb\n"), Ending::CrLf);
         assert_eq!(ending(b"\nb\r\n"), Ending::Lf);
+    }
+
+    #[test]
+    fn sees_how_a_text_is_indented() {
+        assert_eq!(found_in("a\n    b\n        c\n"), (Some(4), false));
+        assert_eq!(found_in("/*\n * a\n */\n  b\n"), (Some(2), false));
+        assert_eq!(found_in("a\n\tb\n"), (None, true));
+        assert_eq!(found_in("a\n"), (None, false));
     }
 }

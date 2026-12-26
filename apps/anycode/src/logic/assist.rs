@@ -6,7 +6,7 @@ use libanyui_client as anyui;
 
 use super::language_server::{Kind, Servers};
 use super::lsp::{self, Completion, Context, Event, FileEdit, Position, Range, Request};
-use super::{commands, diagnostics, file_manager, search, side_editor, suggest};
+use super::{commands, diagnostics, file_manager, line_diff, search, side_editor, suggest};
 use crate::app;
 use crate::util::path;
 
@@ -37,6 +37,8 @@ pub struct Assist {
     progress_at: u32,
     /// This file was saved and gets its form now.
     pub formats: Option<String>,
+    /// The user knows that this project has no rules for its form.
+    pub asked_rules: Option<String>,
 }
 
 impl Assist {
@@ -54,6 +56,7 @@ impl Assist {
             progress: Vec::new(),
             progress_at: 0,
             formats: None,
+            asked_rules: None,
         }
     }
 }
@@ -791,7 +794,11 @@ pub fn apply(files: &[FileEdit]) -> bool {
                 let last = old.rsplit('\n').next().unwrap_or("").len() as u32;
                 let rows = old.matches('\n').count() as u32;
                 editor.replace_range((0, 0), (rows, last), &new);
-                editor.set_cursor(row, column);
+                let (was, is) = (line_diff::lines(&old), line_diff::lines(&new));
+                let changes = line_diff::compare(&was, &is);
+                let to = |line: u32| line_diff::follow(&was, &is, &changes, line as usize) as u32;
+                super::debugging::text_replaced(index, &to);
+                editor.set_cursor(to(row), column);
                 changed(index);
             }
         } else if !file_manager::write_file(file, new.as_bytes()) {

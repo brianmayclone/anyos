@@ -1021,6 +1021,8 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
         _ if name.ends_with(".sql") => ("database", violet),
         _ if name.ends_with(".css") => ("palette", violet),
         _ if name.ends_with(".html") => ("code", amber),
+        _ if matches!(name, ".clang-format" | ".editorconfig" | ".gitignore" | ".gitattributes") => ("settings", violet),
+        _ if !name.contains('.') => ("file", ui::theme::colors().text_secondary),
         _ => return None,
     })
 }

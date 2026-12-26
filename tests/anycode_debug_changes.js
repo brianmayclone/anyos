@@ -79,3 +79,22 @@ test('functions are breakpoints of their own', async () => {
   await debug.setFunctions([]);
   assert.deepEqual(asked.at(-1), ['setFunctionBreakpoints', { breakpoints: [] }]);
 });
+
+test('breakpoints wait until it is known what the debugger can do', async () => {
+  const { debug, session, asked } = open({});
+  debug.wanted = [{ path: '/p/a.js', line: 4, enabled: true, condition: '', hits: 18, message: 'i is {i}' }];
+  const { request } = session;
+  Object.assign(session, { configuration: { type: 'x', request: 'launch' }, counted: new Set(), open: async () => {} });
+  let ready;
+  session.request = async (command, args) => {
+    if (command !== 'initialize') return request(command, args);
+    await null;
+    // The adapter reports both in one go.
+    ready = session.event('initialized', {});
+    return { supportsLogPoints: true, supportsHitConditionalBreakpoints: true };
+  };
+  await session.begin(false);
+  await ready;
+  const [, sent] = asked.find(([command]) => command === 'setBreakpoints');
+  assert.deepEqual(sent.breakpoints, [{ line: 5, hitCondition: '>= 18', logMessage: 'i is {i}' }]);
+});

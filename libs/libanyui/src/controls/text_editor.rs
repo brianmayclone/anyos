@@ -820,8 +820,11 @@ impl TextEditor {
             .find(|c| c.text == key)
     }
 
+    /// Puts the caret at a place. Nothing is selected any more: typing there
+    /// must not replace text somewhere else.
     pub fn set_cursor(&mut self, row: usize, col: usize) {
         self.carets.clear();
+        self.selection = None;
         self.cursor_row = row.min(self.lines.len().saturating_sub(1));
         self.cursor_col = col.min(self.lines[self.cursor_row].len());
         self.goal = None;

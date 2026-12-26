@@ -92,7 +92,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
             anyui::KEY_RIGHT if e.alt() && e.shift() => Some(273),
             anyui::KEY_LEFT if e.alt() && e.shift() => Some(274),
             anyui::KEY_F3 if e.alt() => Some(if e.shift() { 276 } else { 275 }),
-            anyui::KEY_F10 if e.alt() => Some(278),
+            anyui::KEY_F11 if e.alt() => Some(278),
             _ => None,
         };
         if let Some(command) = view {

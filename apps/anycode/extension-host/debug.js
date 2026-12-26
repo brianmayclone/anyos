@@ -275,7 +275,7 @@ class Session {
   async begin(stopAtStart) {
     await this.open();
     const { type, request } = this.configuration;
-    this.can = await this.request('initialize', {
+    this.asked = this.request('initialize', {
       clientID: 'anycode',
       clientName: 'anyOS Studio',
       adapterID: type,
@@ -287,7 +287,8 @@ class Session {
       supportsRunInTerminalRequest: true,
       supportsStartDebuggingRequest: true,
       supportsANSIStyling: false,
-    });
+    }).then((can) => (this.can = can ?? {}));
+    await this.asked;
     const own = this.about === PYTHON && this.host.root ? { python: [interpreter(this.host.root)], cwd: this.host.root } : {};
     if (this.configuration.tests) {
       const { port, child } = await startTests(this.configuration.tests, this.configuration.cwd, (text) => this.debug.write(text));
@@ -309,6 +310,8 @@ class Session {
   async event(name, body) {
     switch (name) {
       case 'initialized':
+        // It may come together with the answer about what the debugger can do.
+        await this.asked;
         await this.breakpoints();
         await this.functions();
         await this.exceptions();

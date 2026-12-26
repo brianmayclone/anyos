@@ -417,3 +417,43 @@ console.log(area({ size: 3 }));
   await c.go();
   await c.end(0);
 });
+
+test('messages of breakpoints in a thread', async () => {
+  const cwd = project({
+    'main.mjs': `import { Worker } from 'node:worker_threads';
+new Worker(new URL('./part.mjs', import.meta.url), { workerData: 20 }).on('message', (n) => console.log('sum', n));
+`,
+    'part.mjs': `import { parentPort, workerData } from 'node:worker_threads';
+
+let sum = 0;
+for (let i = 1; i <= workerData; i++) {
+  sum += i;
+}
+parentPort.postMessage(sum);
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.mjs' }, { 'part.mjs': [{ line: 5, hitCondition: '>= 18', logMessage: 'i is {i}, sum {sum}' }] });
+  await c.end(0);
+  assert.match(c.output, /i is 18, sum 153\ni is 19, sum 171\ni is 20, sum 190/);
+});
+
+test('breakpoints go on counting when others are added', async () => {
+  const cwd = project({
+    'main.js': `let n = 0;
+const timer = setInterval(() => {
+  n++;
+  if (n === 40) clearInterval(timer);
+}, 20);
+`,
+  });
+  const c = new Client();
+  const counted = { line: 3, hitCondition: '>= 30', logMessage: 'n is {n}' };
+  await c.start(cwd, { program: 'main.js' }, { 'main.js': [counted] });
+  for (let i = 0; i < 8; i++) {
+    await new Promise((done) => setTimeout(done, 60));
+    await c.breakpoints(path.join(cwd, 'main.js'), counted, ...(i % 2 ? [{ line: 4, condition: 'false' }] : []));
+  }
+  await c.end(0);
+  assert.match(c.output, /^n is 29\nn is 30\n/m);
+});

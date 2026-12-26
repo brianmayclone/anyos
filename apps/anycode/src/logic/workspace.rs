@@ -178,11 +178,13 @@ pub fn linux_command(root: &str, program: &str, args: &str) -> Option<String> {
 pub const NODE: &str = "/opt/node/bin/node";
 pub const NPM: &str = "/opt/node/lib/node_modules/npm/bin/npm-cli.js";
 
-/// Node.js in the folder of a project. Scripts find it and npm, too.
+/// Node.js in the folder of a project. Scripts find it and npm, too. Newer
+/// versions of npm come with those of Node.js, so it need not tell about them.
 pub fn node_command(root: &str, args: &str) -> Option<String> {
     let dir = relative(root, LINUX).filter(|dir| !dir.contains(' '))?;
     limited(format!(
-        "run --user /usr/bin/env -C {dir} PATH=/opt/node/bin:/usr/bin:/bin node {args}"
+        "run --user /usr/bin/env -C {dir} PATH=/opt/node/bin:/usr/bin:/bin npm_config_update_notifier=false \
+         node {args}"
     ))
 }
 
