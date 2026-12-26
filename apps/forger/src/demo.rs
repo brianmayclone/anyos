@@ -64,6 +64,8 @@ pub mod storm;
 pub mod chapel;
 #[path = "demo/chemistry.rs"]
 pub mod chemistry;
+#[path = "demo/glasshouse.rs"]
+pub mod glasshouse;
 #[path = "demo/second.rs"]
 pub mod second;
 #[path = "demo/wolves.rs"]
@@ -121,6 +123,7 @@ enum Scene {
     Debts,
     /// The engine in the fallen shed.
     Second,
+    Glasshouse,
     /// The trail of the wolves, and which way it goes on.
     Wolves(u8),
     /// With the train along a line.
@@ -494,6 +497,9 @@ impl Demo {
             }
             Scene::Second => {
                 return self.each(second, |second, new| second::work(s, second, new));
+            }
+            Scene::Glasshouse => {
+                return self.each(second, |second, new| glasshouse::work(s, second, new));
             }
             Scene::Wolves(way) => {
                 return self.each(second, |second, new| wolves::work(s, way, second, new));

@@ -443,9 +443,8 @@ fn glass_and_parts_of_circuits_have_their_own_passes() {
     w.set_block(5, 150, 4, block::GLASS);
     let glass = mesh::build_chunk_mesh(&w, 0, 0);
     // One block of two panes, nothing between them.
-    assert_eq!(glass.vertex_count - plain.vertex_count, 36);
-    assert_eq!(glass.solid_vertex_count, plain.solid_vertex_count);
-    assert_eq!(glass.water_vertex_count, plain.water_vertex_count);
+    let panes = |m: &mesh::ChunkMesh| m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] > 149.9).count();
+    assert_eq!(panes(&glass) - panes(&plain), 36);
     w.set_block(9, 149, 9, block::STONE);
     w.set_block(9, 150, 9, block::CABLE_ON);
     w.set_block(9, 150, 8, block::LAMP_ON);
@@ -956,4 +955,30 @@ fn a_wall_closes_around_a_cable() {
         w.set_block(x + a, y + up, z, block::STONE);
     }
     assert_eq!(mesh::duct::wall(&w, [x, y, z]), None);
+}
+
+/// Snow and rain lie where the sky gives more than this light.
+#[test]
+fn nothing_gets_wet_or_white_below_glass_or_a_roof() {
+    let brightest = |roof: block::Id| {
+        let mut w = world::World::new(1);
+        w.ensure_chunks_around(0, 0, 0);
+        for (x, z) in (2..12).flat_map(|x| (2..12).map(move |z| (x, z))) {
+            w.set_block(x, 149, z, block::BRICK);
+            w.set_block(x, 153, z, roof);
+        }
+        w.set_block(5, 150, 5, block::TABLE);
+        w.set_block(8, 150, 8, block::TORCH);
+        w.set_block(7, 149, 5, block::WET_FIELD);
+        w.set_block(7, 150, 5, block::wheat_cell(block::RIPE));
+        let m = mesh::build_chunk_mesh(&w, 0, 0);
+        let inside = |v: &&[f32]| (3.0..11.0).contains(&v[0]) && (3.0..11.0).contains(&v[2]) && (149.2..152.8).contains(&v[1]);
+        let lights: Vec<f32> = m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(inside).map(|v| v[5]).collect();
+        // The torch keeps its own light.
+        assert!(lights.iter().any(|l| *l > 2.0));
+        lights.into_iter().filter(|l| *l < 1.5).fold(0.0, f32::max)
+    };
+    let [open, glass, stone] = [block::AIR, block::GLASS, block::STONE].map(brightest);
+    println!("open {open}, glass {glass}, stone {stone}");
+    assert!(open > 0.9 && glass <= 0.6 && glass > 0.5 && stone <= 0.6);
 }

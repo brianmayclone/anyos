@@ -568,6 +568,9 @@ fn main() {
                     s.demo = Some(demo::wolves::wolves(s, way as u8));
                 }
             }
+            if opts.split_whitespace().any(|arg| arg == "--story=glass") {
+                s.demo = Some(demo::glasshouse::glasshouse(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--story=shed") {
                 s.demo = Some(demo::second::second(s));
             }

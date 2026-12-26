@@ -92,7 +92,7 @@ impl Ground {
             let (x, z) = (self.from[0] + i as i32 % 16, self.from[1] + i as i32 / 16);
             if world.get_block(x, slope.cell + 1, z) == block::WOOD_LOG {
                 let id = world.get_block(x, slope.cell, z);
-                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, roofed: false };
+                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, shelter: super::shelter::Shelter::Open };
                 self.top(out, x, z, slope, cell);
             }
         }
@@ -180,7 +180,7 @@ impl Ground {
     fn top(&self, out: &mut Vec<f32>, x: i32, z: i32, slope: &Slope, cell: MaskCell) {
         let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
-        let light = FACE_LIGHT[0] * if cell.roofed { 0.5 } else { 1.0 };
+        let light = FACE_LIGHT[0] * cell.shelter.light();
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
         let other = beside(&self.tiles, column, row).unwrap_or(cell.tex_id);
         let shares = [0, 1, 2, 3].map(|k| {
@@ -222,7 +222,7 @@ impl Ground {
         if !cave && !floor && slope.shared[left] && slope.shared[right] {
             return true;
         }
-        let (low, light) = (y as f32, FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 });
+        let (low, light) = (y as f32, FACE_LIGHT[cell.face] * cell.shelter.light());
         let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let point = |k: usize, up: bool| {
             // The uppermost cell has its whole slope, others are cut off by it.

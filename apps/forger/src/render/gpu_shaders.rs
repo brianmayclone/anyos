@@ -365,6 +365,7 @@ pub const SKY_LINEAR: &str =
     moon *= 0.8 + 0.2 * fract(sin(dot(spots, vec3(39.35, 11.13, 83.15))) * 4375.85);
     float halo = pow(max(toward, 0.001), 60.0) * 0.05;
     vec3 dark = vec3(0.008, 0.013, 0.03) + vec3(0.7, 0.8, 1.0) * (star * 1.6 * clamp(ray.y * 5.0, 0.0, 1.0) + halo);
+    cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
     gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";

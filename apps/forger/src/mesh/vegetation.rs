@@ -1,5 +1,6 @@
 //! Static details are generated only on a dirty chunk. The voxel data still
 //! drives mining, collision, saves and the coarser reflected silhouettes.
+use super::shelter::{Roofs, Shelter};
 use super::{block, push_vertex, textures, visible_face_cell, MaskCell, Vec, World, FACE_NORMALS};
 
 pub(super) const RING: [[f32; 2]; 8] = [
@@ -27,9 +28,7 @@ pub(super) fn unit(seed: u32, shift: u32) -> f32 {
 
 pub(super) struct Plants<'a> {
     ground: &'a super::ground::Ground,
-    /// Highest block that keeps the rain off, per column with a margin of one.
-    roofs: Vec<i32>,
-    corner: [i32; 2],
+    roofs: Roofs,
     /// Without what is too small to be seen from afar.
     far: bool,
     pub trees: Vec<f32>,
@@ -38,27 +37,20 @@ pub(super) struct Plants<'a> {
 
 impl<'a> Plants<'a> {
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool) -> Self {
-        let corner = [cx * 16 - 1, cz * 16 - 1];
-        let shuts = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id) && !block::is_glass(id);
-        let roofs = (0..18 * 18)
-            .map(|i| {
-                let (x, z) = (corner[0] + i % 18, corner[1] + i / 18);
-                (0..=world.top(x, z)).rev().find(|&y| shuts(world.get_block(x, y, z))).unwrap_or(0)
-            })
-            .collect();
-        Self { ground, roofs, corner, far, trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), far, trees: Vec::new(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
         let mut cell = visible_face_cell(world, x, y, z, face)?;
         let [nx, ny, nz] = FACE_NORMALS[face].map(|n| n as i32);
-        let column = (z + nz - self.corner[1]) * 18 + x + nx - self.corner[0];
-        cell.roofed = self.roofs.get(column as usize).is_some_and(|&top| y + ny < top);
+        cell.shelter = self.roofs.over(x + nx, y + ny, z + nz);
         match cell.block_id {
             id if block::is_shaped(id) && id != block::TORCH => {
                 // Nobody looks into a room from so far away.
-                if face == 0 && !(self.far && cell.roofed) {
+                if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
+                    let first = self.trees.len();
                     super::devices::device(&mut self.trees, world, [x, y, z], id);
+                    cell.shelter.cover(&mut self.trees[first..]);
                 }
                 return None;
             }

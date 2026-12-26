@@ -35,6 +35,8 @@ mod roofs;
 mod ground;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
+#[path = "mesh/shelter.rs"]
+pub mod shelter;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -79,8 +81,8 @@ struct MaskCell {
     single: bool,
     /// Corners of a water surface that touch the land, one bit each.
     shore: u8,
-    /// Under a roof or in a cave, neither rain nor the sky reach it.
-    roofed: bool,
+    /// Under a roof or in a cave neither rain nor the sky reach it.
+    shelter: shelter::Shelter,
 }
 
 pub struct ChunkMesh {
@@ -483,7 +485,7 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         single: id == block::WATER && wy == crate::world::SEA_LEVEL && world.sea.fine,
         water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
         shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
-        roofed: false,
+        shelter: shelter::Shelter::Open,
     })
 }
 
@@ -640,7 +642,7 @@ fn emit_quad(
     } else if cell.block_id == block::SLAG {
         2.0
     } else {
-        FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 }
+        FACE_LIGHT[cell.face] * cell.shelter.light()
     };
     // The normal of a pane is longer the further its colour stands in the row,
     // the shader of the glass reads it from there.
