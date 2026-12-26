@@ -23,6 +23,8 @@ pub struct Profile<'a> {
     pub tpm: &'a str,
     /// The graphics card is a virtio one.
     pub virtio_graphics: bool,
+    /// This card offers 3D.
+    pub acceleration: bool,
     /// The disks are virtio ones.
     pub virtio_disks: bool,
     pub virtio_network: bool,
@@ -60,6 +62,7 @@ impl<'a> Profile<'a> {
             secure: false,
             tpm: "",
             virtio_graphics: false,
+            acceleration: false,
             virtio_disks: false,
             virtio_network: false,
             clipboard: false,
@@ -202,6 +205,14 @@ impl<'a> Profile<'a> {
                     };
                     1 << 23
                 }
+                "acceleration" => {
+                    profile.acceleration = match value {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err("acceleration must be yes or no"),
+                    };
+                    1 << 25
+                }
                 "volume" => {
                     profile.volume =
                         value.parse().ok().filter(|v| *v <= 100).ok_or("volume must be 0 to 100")?;
@@ -253,6 +264,9 @@ impl<'a> Profile<'a> {
                 .any(|(i, file)| if i == 0 { !file.is_empty() } else { file.eq_ignore_ascii_case(profile.uefi) })
         {
             return Err("uefi needs its own file and no Linux kernel");
+        }
+        if profile.acceleration && !profile.virtio_graphics {
+            return Err("acceleration needs graphics=virtio");
         }
         if profile.secure && profile.uefi.is_empty() {
             return Err("secure needs uefi");
@@ -320,6 +334,14 @@ mod tests {
         assert_eq!((p.secure, p.tpm), (true, "/a.tpm"));
         for wrong in ["disk=/a\ntpm=/a.tpm", "disk=/a\nsecure=yes", "disk=/a\nuefi=/n\ntpm=/N", "disk=/a\nuefi=/n\ntpm=/a"] {
             assert!(Profile::parse(wrong).is_err());
+        }
+    }
+    #[test]
+    fn acceleration_needs_the_virtio_card() {
+        assert!(!Profile::parse("disk=/a\ngraphics=virtio").unwrap().acceleration);
+        assert!(Profile::parse("disk=/a\nacceleration=yes\ngraphics=virtio").unwrap().acceleration);
+        for wrong in ["acceleration=yes", "graphics=vga\nacceleration=yes", "graphics=virtio\nacceleration=1"] {
+            assert!(Profile::parse(&alloc::format!("disk=/a\n{wrong}")).is_err());
         }
     }
     #[test]

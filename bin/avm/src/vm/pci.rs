@@ -42,6 +42,9 @@ const TRAINING_SLOT: u8 = 6;
 const NETWORK_SLOTS: [u8; 2] = [5, 7];
 /// Capability of a virtio device for interrupt messages
 const MESSAGES: u8 = 0x90;
+/// Place of the capability for a window, and the kind of its BAR
+const WINDOW: u8 = 0xa0;
+const WINDOW_KIND: u32 = 0xc;
 const DISK_SLOTS: [u8; 3] = [8, 9, 10];
 const CHANNEL_SLOT: u8 = 11;
 
@@ -127,6 +130,22 @@ impl PciBus {
             dev.write_rw16(0x3c, 0x0100, 0xff);
             dev.add_virtio_registers(1, 2);
         }
+    }
+
+    /// Let the virtio graphics card show memory in a window of its own, which
+    /// can be anywhere in 64 bits. `virtio/gpu.rs` says what is where in it.
+    pub(super) fn add_graphics_window(&mut self) {
+        if let Some(dev) = self.find_device_mut(0, 2, 0) {
+            dev.add_window(4, virtio::gpu::WINDOW_ID, virtio::gpu::WINDOW_BYTES);
+        }
+    }
+
+    /// Where the guest placed that window, if it is switched on.
+    pub(super) fn graphics_window(&self) -> Option<u64> {
+        let dev = self.find_device(0, 2, 0)?;
+        let [low, high] = [dev.bars[4], dev.bars[5]];
+        let base = (low.value & !15) as u64 | (high.value as u64) << 32;
+        (dev.config[4] & 2 != 0 && high.size_mask != 0 && base != 0 && !low.probe && !high.probe).then_some(base)
     }
 
     /// Where the registers of the virtio graphics card are now.
@@ -494,6 +513,25 @@ impl PciDevice {
         write_u32(&mut self.config, MESSAGES + 8, virtio::WAITING | bar as u32);
     }
 
+    /// Add shared memory (chapter 4.1.4.7) of `bytes`, a power of two of at
+    /// least 4 GiB, in a BAR of 64 bits. It goes in front of the capabilities.
+    fn add_window(&mut self, bar: u8, id: u8, bytes: u64) {
+        let offset = 0x10 + 4 * bar;
+        // The low half has no address bits, only its kind: 64 bits, prefetchable.
+        self.write_ro32(offset, WINDOW_KIND);
+        self.bars[bar as usize] = PciBar { offset, value: WINDOW_KIND, size_mask: WINDOW_KIND, probe: false };
+        let size_mask = !((bytes >> 32) as u32 - 1);
+        self.write_rw32(offset + 4, 0, size_mask);
+        self.bars[bar as usize + 1] = PciBar { offset: offset + 4, value: 0, size_mask, probe: false };
+        let next = self.config[0x34];
+        for (at, value) in [9, next, 24, 8, bar, id].into_iter().enumerate() {
+            self.write_ro8(WINDOW + at as u8, value);
+        }
+        self.write_ro32(WINDOW + 12, bytes as u32);
+        self.write_ro32(WINDOW + 20, (bytes >> 32) as u32);
+        self.write_ro8(0x34, WINDOW);
+    }
+
     fn new(bus: u8, device: u8, function: u8) -> Self {
         Self {
             bus,
@@ -558,8 +596,10 @@ impl PciDevice {
         }
 
         bar.probe = false;
-        // Preserve the read-only I/O space indicator on BAR writes.
-        bar.value = (value & bar.size_mask) | (bar.size_mask & 1);
+        // The lowest bits say what kind of BAR it is and cannot be written.
+        let at = offset as usize;
+        let writable = u32::from_le_bytes([0, 1, 2, 3].map(|i| self.writable_mask[at + i]));
+        bar.value = value & writable | read_u32(&self.config, offset) & !writable;
         write_u32(&mut self.config, offset, bar.value);
         true
     }
@@ -693,6 +733,42 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_1800);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0x7020_8086);
+    }
+
+    #[test]
+    fn the_window_of_the_graphics_card_can_be_anywhere() {
+        let mut bus = PciBus::default();
+        bus.use_virtio_graphics();
+        assert_eq!(bus.graphics_window(), None);
+        bus.add_graphics_window();
+        let read = |bus: &mut PciBus, at: u32| {
+            outl(bus, PCI_CONFIG_ADDRESS, 0x8000_1000 | at);
+            inl(bus, PCI_CONFIG_DATA_START)
+        };
+        let write = |bus: &mut PciBus, at: u32, value: u32| {
+            outl(bus, PCI_CONFIG_ADDRESS, 0x8000_1000 | at);
+            outl(bus, PCI_CONFIG_DATA_START, value);
+        };
+        // The new capability comes first and leads to the others.
+        assert_eq!((read(&mut bus, 0x34) & 0xff, read(&mut bus, 0xa0)), (0xa0, 0x0818_4009));
+        assert_eq!(read(&mut bus, 0xa4), 0x0104);
+        let bytes = read(&mut bus, 0xac) as u64 | (read(&mut bus, 0xb4) as u64) << 32;
+        assert_eq!(bytes, crate::vm::virtio::gpu::WINDOW_BYTES);
+        // A driver asks for the size of both halves.
+        write(&mut bus, 0x20, u32::MAX);
+        write(&mut bus, 0x24, u32::MAX);
+        let size = read(&mut bus, 0x20) as u64 | (read(&mut bus, 0x24) as u64) << 32;
+        assert_eq!((size & 15, !(size & !15) + 1), (0xc, bytes));
+        // Switched off, half written, then complete
+        write(&mut bus, 0x20, 0);
+        write(&mut bus, 4, 2);
+        assert_eq!(bus.graphics_window(), None);
+        write(&mut bus, 0x24, 0x30);
+        assert_eq!(bus.graphics_window(), Some(0x30 << 32));
+        assert_eq!(read(&mut bus, 0x20), 0xc);
+        write(&mut bus, 4, 0);
+        assert_eq!(bus.graphics_window(), None);
+        assert_eq!(bus.graphics().unwrap().base, None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Part of `avm test`: memory that comes and goes while the guest runs, as that
 //! of a graphics card does.
 use super::{all_back, free_pages, kick_test::prepare, Machine, Result, TEST_RAM};
-use anyos_std::{process, sys::uptime_ms};
+use anyos_std::{process, sys::uptime_ms, Vec};
 use core::{
     ptr::{read_volatile, write_volatile},
     sync::atomic::{AtomicU32, AtomicU64, Ordering::*},
@@ -94,7 +94,8 @@ pub fn run() -> Result<()> {
     result?;
     all_slots(&machine)?;
     drop(machine);
-    released()
+    released()?;
+    greedy()
 }
 
 /// Large slots come back after they are removed, and with their machine. The
@@ -232,6 +233,79 @@ fn graphics(machine: &Machine) -> Result<()> {
         anyos_std::println!("AVM TEST: a guest used memory of the graphics service");
     }
     result
+}
+
+const PIECE: u64 = 64 << 20;
+/// The most that one program gets without a Vulkan object.
+const MOST: u64 = 2 << 30;
+
+/// Above the numbers that the kernel has given to other pieces
+const FIRST: u64 = 1 << 30;
+
+fn piece(instance: u32, number: u32) -> u64 {
+    gpu_vulkan(vulkan::NUMBERED, instance, PIECE, FIRST + number as u64, 0)
+}
+
+/// Takes pieces until the graphics service refuses. Returns their addresses.
+fn take_all(instance: u32) -> Result<Vec<u64>> {
+    let pieces: Vec<u64> = (1..=1 + (MOST / PIECE) as u32).map(|n| piece(instance, n)).take_while(|&at| at != 0).collect();
+    match pieces.len() as u64 * PIECE {
+        0 => Err("no memory from the graphics service"),
+        bytes if bytes > MOST => Err("a program gets too much memory of the graphics service"),
+        _ => Ok(pieces),
+    }
+}
+
+/// One program cannot take all memory through the graphics service.
+fn greedy() -> Result<()> {
+    let instance = gpu_vulkan(vulkan::OPEN, 0, 0, 0, 0) as u32;
+    if instance == 0 {
+        return Ok(());
+    }
+    let before = free_pages();
+    let mut pieces = take_all(instance)?;
+    let give = |number: usize, at: u64| gpu_vulkan(vulkan::FREE, instance, at, FIRST + number as u64, 0) == 1;
+    let other = Pages::new(PAGE)?;
+    if give(1, other.0 as u64) || pieces.len() > 1 && give(1, pieces[1]) || piece(instance, 100) != 0 {
+        return Err("memory of the graphics service is given back with a wrong address");
+    }
+    if !give(1, pieces[0]) {
+        return Err("the graphics service keeps its memory");
+    }
+    pieces[0] = piece(instance, 1);
+    if pieces[0] == 0 || piece(instance, 100) != 0 {
+        return Err("the graphics service counts its memory wrongly");
+    }
+    // Also after the end of the instance
+    gpu_vulkan(vulkan::CLOSE, instance, 0, 0, 0);
+    if !pieces.iter().enumerate().all(|(i, &at)| give(i + 1, at)) {
+        return Err("the graphics service keeps memory of a closed instance");
+    }
+    all_back(before)?;
+    // A program that ends without giving anything back
+    let child = process::spawn("/System/bin/avm", "avm test hoard");
+    if child == u32::MAX || process::waitpid(child) != 0 {
+        return Err("another program gets no memory of the graphics service");
+    }
+    all_back(before)?;
+    let instance = gpu_vulkan(vulkan::OPEN, 0, 0, 0, 0) as u32;
+    let again = take_all(instance)?;
+    for (i, &at) in again.iter().enumerate() {
+        gpu_vulkan(vulkan::FREE, instance, at, FIRST + i as u64 + 1, 0);
+    }
+    gpu_vulkan(vulkan::CLOSE, instance, 0, 0, 0);
+    anyos_std::println!("AVM TEST: a program gets {} MiB of the graphics service and no more", pieces.len() as u64 * PIECE >> 20);
+    if again.len() == pieces.len() { Ok(()) } else { Err("memory of a program that ended still counts") }
+}
+
+/// The other program, see `greedy`. Uses its memory and then just ends.
+pub fn hoard() -> Result<()> {
+    for at in take_all(gpu_vulkan(vulkan::OPEN, 0, 0, 0, 0) as u32)? {
+        for page in (at..at + PIECE).step_by(1 << 20) {
+            unsafe { write_volatile(page as *mut u32, 1) };
+        }
+    }
+    process::exit(0)
 }
 
 /// Another program cannot take memory from this machine.

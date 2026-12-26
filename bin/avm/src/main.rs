@@ -11,10 +11,9 @@ mod driver_test;
 mod kernel_test;
 mod kick_test;
 mod slot_test;
-mod profile;
 use libavm::systems;
 mod transfer;
-use avm::vm::MachineOptions;
+use avm::{profile, vm::MachineOptions};
 type Result<T> = core::result::Result<T, &'static str>;
 
 struct Machine {
@@ -299,6 +298,7 @@ fn boot(input: &str) -> Result<()> {
         secure: profile.secure,
         tpm: profile.tpm,
         virtio_graphics: profile.virtio_graphics,
+        acceleration: profile.acceleration,
         window: (1024, 768),
         virtio_disks: profile.virtio_disks,
         virtio_network: profile.virtio_network,
@@ -365,11 +365,21 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
         } else {
             None
         };
+        let graphics = avm::vm::GraphicsWorker::start(&inst).map_err(|e| {
+            println!("AVM CAUSE {}", e.message());
+            "cannot initialize VM"
+        })?;
+        if machine.acceleration {
+            println!("AVM 3D {}", if graphics.is_some() { "on" } else { "unavailable" });
+        }
         let crew = avm::vm::Crew::new(inst, debugger.is_some());
         let result = drive(&crew, &mut screen, debugger.as_mut());
         let mut inst = crew.finish();
         if let Some(network) = network {
             network.stop()
+        }
+        if let Some(graphics) = graphics {
+            graphics.stop()
         }
         let reboot = inst.reset_requested();
         machine.clock_shift = inst.clock_shift();
@@ -445,6 +455,7 @@ fn run() -> Result<()> {
         "test" if input.split_whitespace().nth(1) == Some("stranger") => {
             slot_test::stranger(input.split_whitespace().nth(2).and_then(|n| n.parse().ok()).unwrap_or(0))
         }
+        "test" if input.split_whitespace().nth(1) == Some("hoard") => slot_test::hoard(),
         "test"=>self_test(),
         "linux"=>linux(input),
         "boot"=>boot(input),

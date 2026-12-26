@@ -17,6 +17,10 @@ mod bootstrap;
 mod clock;
 mod exit_reason;
 mod firmware;
+#[cfg(not(target_os = "linux"))]
+mod graphics;
+#[cfg(not(target_os = "linux"))]
+pub use graphics::Worker as GraphicsWorker;
 mod flash;
 #[cfg(not(target_os = "linux"))]
 mod crew;
@@ -193,6 +197,8 @@ pub struct MachineOptions<'a> {
     pub tpm: &'a str,
     /// Offer the virtio graphics card.
     pub virtio_graphics: bool,
+    /// Offer 3D on this card. Without Vulkan in anyOS it does without.
+    pub acceleration: bool,
     /// Size of the window that a virtio graphics card fills, see [`VmInstance::window`].
     pub window: (u32, u32),
     /// Programs in the guest can share the clipboard.
@@ -558,7 +564,12 @@ fn start_with_plan(
     }
     let gpu = options.virtio_graphics.then(|| {
         pci.use_virtio_graphics();
-        virtio::gpu::Gpu::new(options.window.0, options.window.1)
+        let mut gpu = virtio::gpu::Gpu::new(options.window.0, options.window.1);
+        if let Some(abilities) = options.acceleration.then(graphics::abilities).flatten() {
+            pci.add_graphics_window();
+            gpu.accelerate(abilities);
+        }
+        gpu
     });
     let mut networks = Vec::new();
     if options.kernel.is_empty() {
@@ -1494,7 +1505,16 @@ fn run_graphics(instance: &mut VmInstance) -> Option<u8> {
     } else {
         &mut []
     };
+    if gpu.accelerated() {
+        gpu.place_window(instance.pci.graphics_window());
+        if !ram.is_empty() {
+            for done in graphics::results() {
+                gpu.finish(done, ram);
+            }
+        }
+    }
     gpu.tick(ram);
+    graphics::send(gpu.take_orders());
     let (line, messages) = virtio_interrupts(&mut gpu.transport, &slot);
     for (address, data) in messages {
         smp::message(instance, address, data);

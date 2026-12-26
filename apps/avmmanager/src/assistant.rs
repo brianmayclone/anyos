@@ -239,6 +239,7 @@ impl Assistant {
                 && self.disk.get() != EXISTING
                 && self.system.family.fast_devices(),
             clipboard: source != Source::Kernel && self.system.family.virtio_graphics(),
+            acceleration: false,
             microphone: false,
             volume: 100,
             medium,

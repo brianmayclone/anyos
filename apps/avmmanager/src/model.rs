@@ -71,6 +71,8 @@ pub struct Machine {
     /// Attaches virtio disks. A system that was installed without them may miss
     /// the driver at its start.
     pub fast_devices: bool,
+    /// Programs in the guest can draw in 3D with Vulkan.
+    pub acceleration: bool,
     /// Copied text goes to the guest and back.
     pub clipboard: bool,
     /// The guest can record, anyOS asks each time.
@@ -110,6 +112,7 @@ impl Machine {
             uefi: false,
             secure: false,
             fast_devices: false,
+            acceleration: false,
             clipboard: false,
             microphone: false,
             volume: 100,
@@ -278,6 +281,9 @@ impl Machine {
             }
             if crate::systems::by_id(&self.system).family.virtio_graphics() {
                 out.push_str("graphics=virtio\n");
+                if self.acceleration {
+                    out.push_str("acceleration=yes\n");
+                }
             }
             if self.fast_devices {
                 out.push_str("disks=virtio\nnetwork=virtio\n");
@@ -329,6 +335,9 @@ pub fn encode(vms: &[Machine]) -> String {
         }
         if vm.fast_devices {
             s.push_str(":v");
+        }
+        if vm.acceleration {
+            s.push_str(":g");
         }
         if vm.clipboard {
             s.push_str(":c");
@@ -387,6 +396,7 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
         };
         let (line, microphone) = line.strip_suffix(":m").map_or((line, false), |rest| (rest, true));
         let (line, clipboard) = line.strip_suffix(":c").map_or((line, false), |rest| (rest, true));
+        let (line, acceleration) = line.strip_suffix(":g").map_or((line, false), |rest| (rest, true));
         let (line, fast_devices) = line.strip_suffix(":v").map_or((line, false), |rest| (rest, true));
         let mut f = line.split(':');
         let vm = Machine {
@@ -394,6 +404,7 @@ pub fn decode(s: &str) -> Option<Vec<Machine>> {
             uefi,
             secure,
             fast_devices,
+            acceleration,
             clipboard,
             microphone,
             volume,

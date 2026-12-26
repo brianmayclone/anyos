@@ -58,7 +58,8 @@ disk2=/VMs/Data.avmdisk
 | `uefi` | File with the settings of the UEFI firmware. The machine then starts with UEFI instead of a BIOS. AVM creates the file at the first start. |
 | `secure` | `yes` gives a new machine with UEFI the public keys of Microsoft, so that only signed systems start. See `third_party/ovmf/README.md` for the limits. |
 | `tpm` | File of the security chip (TPM 2.0). Needs `uefi`. AVM creates the file at the first start. It holds the secrets of the chip in the clear, see `docs/libtpm.md`. |
-| `graphics` | `virtio` gives the machine a virtio graphics card, default `vga`. It is also a VGA card, so firmware and systems without a driver keep their picture. No 3D yet. |
+| `graphics` | `virtio` gives the machine a virtio graphics card, default `vga`. It is also a VGA card, so firmware and systems without a driver keep their picture. |
+| `acceleration` | `yes` offers the guest Vulkan, default `no`. Needs `graphics=virtio`. See [3D](avm/graphics.md). |
 | `cpus` | 1 to 16 virtual processors, default 1. Start with one for an untested OS. |
 | `boot` | `disk` by default, or `iso` for the first boot from optical media. |
 | `iso` | Read-only El Torito installation image for the virtual ATAPI drive. Use a legacy BIOS compatible ISO. |
@@ -345,6 +346,8 @@ number of pictures are checked before use, and all pictures together may take
 256 MiB. The host tests send broken values on purpose.
 
 Tested with Fedora 45 (UEFI, GNOME) and Alpine 3.25 (BIOS, text console).
+
+Programs in a Linux guest can also draw with Vulkan, see [3D](avm/graphics.md).
 
 ## Interrupt messages
 

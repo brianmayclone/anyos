@@ -20,6 +20,8 @@ pub struct Settings {
     uefi: (ui::View, ui::Toggle, ui::Label),
     secure: (ui::View, ui::Toggle),
     virtio: (ui::View, ui::Toggle),
+    graphics: (ui::Label, ui::Card, ui::Label),
+    acceleration: ui::Toggle,
     clipboard: (ui::View, ui::Toggle),
     sound: (ui::Label, ui::Card, ui::Label),
     volume: (ui::Slider, ui::Label),
@@ -77,6 +79,11 @@ impl Settings {
 
         let virtio = switch(&card, t("Fast disks and network for Linux"), true);
         form::note(&body, t("Windows has no drivers for them and does not start."));
+
+        let (caption, card) = form::section(&body, t("Graphics"));
+        let (_, acceleration) = switch(&card, t("3D acceleration for Linux"), true);
+        let note = form::note(&body, t("Programs in the machine can draw with Vulkan."));
+        let graphics = (caption, card, note);
 
         let (_, card) = form::section(&body, t("Disks"));
         let mut disk_buttons = anyos_std::Vec::new();
@@ -182,6 +189,8 @@ impl Settings {
             uefi,
             secure,
             virtio,
+            graphics,
+            acceleration,
             clipboard,
             sound,
             volume,
@@ -237,6 +246,11 @@ impl Settings {
         self.secure.0.set_visible(!direct);
         self.secure.1.set_state(vm.secure as u32);
         self.virtio.0.set_visible(!direct);
+        let virtio_graphics = !direct && crate::systems::by_id(&vm.system).family.virtio_graphics();
+        self.graphics.0.set_visible(virtio_graphics);
+        self.graphics.1.set_visible(virtio_graphics);
+        self.graphics.2.set_visible(virtio_graphics);
+        self.acceleration.set_state(vm.acceleration as u32);
         self.clipboard.0.set_visible(!direct);
         self.virtio.1.set_state(vm.fast_devices as u32);
         self.clipboard.1.set_state(vm.clipboard as u32);
@@ -277,6 +291,7 @@ impl Settings {
             uefi: old.source != Source::Kernel && self.uefi.1.get_state() != 0,
             secure: old.source != Source::Kernel && self.uefi.1.get_state() != 0 && self.secure.1.get_state() != 0,
             fast_devices: old.source != Source::Kernel && self.virtio.1.get_state() != 0,
+            acceleration: old.source != Source::Kernel && self.acceleration.get_state() != 0,
             clipboard: old.source != Source::Kernel && self.clipboard.1.get_state() != 0,
             microphone: old.source != Source::Kernel && self.microphone.get_state() != 0,
             volume: self.volume.0.get_state().min(100) as u8,

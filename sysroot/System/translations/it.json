@@ -5523,6 +5523,8 @@
   "Copied text goes both ways. Linux needs spice-vdagent for this, Windows the SPICE guest tools.": "Il testo copiato vale da entrambe le parti. Linux richiede spice-vdagent, Windows gli strumenti SPICE.",
   "anyOS asks you when the machine records.": "anyOS ti chiede quando la macchina registra.",
   "Fast disks and network for Linux": "Dischi e rete veloci per Linux",
+  "3D acceleration for Linux": "Accelerazione 3D per Linux",
+  "Programs in the machine can draw with Vulkan.": "I programmi nella macchina possono disegnare con Vulkan.",
   "Disks": "Dischi",
   "Disks and installation files are kept.": "Dischi e file di installazione vengono conservati.",
   "Download…": "Scarica…",

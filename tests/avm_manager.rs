@@ -101,6 +101,19 @@ fn sound_settings_survive_saving() {
 }
 
 #[test]
+fn acceleration_needs_the_virtio_graphics_card() {
+    let vm = Machine { acceleration: true, volume: 50, clipboard: true, ..from_iso() };
+    for (fast_devices, microphone) in [(false, true), (true, false)] {
+        let vm = Machine { fast_devices, microphone, ..vm.clone() };
+        assert_eq!(decode(&encode(&[vm.clone()])).unwrap(), [vm]);
+    }
+    assert!(vm.boot_config().unwrap().contains("graphics=virtio\nacceleration=yes\n"));
+    assert!(!from_iso().boot_config().unwrap().contains("acceleration"));
+    let windows = Machine { system: "windows-server-2022".into(), ..vm };
+    assert!(!windows.boot_config().unwrap().contains("acceleration"));
+}
+
+#[test]
 fn installers_need_an_iso_and_a_disk() {
     let mut vm = from_iso();
     let config = vm.boot_config().unwrap();
