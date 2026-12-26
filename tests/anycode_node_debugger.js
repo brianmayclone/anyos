@@ -335,3 +335,85 @@ test('a program that waits already', async () => {
   const missing = new Client();
   await assert.rejects(missing.start(cwd, { runtimeExecutable: 'no-such-program' }), /was not found/);
 });
+
+test('threads of a program', async () => {
+  const cwd = project({
+    'main.js': `const { Worker } = require('node:worker_threads');
+const one = new Worker(__dirname + '/part.js', { workerData: 20 });
+one.on('message', (n) => {
+  console.log('got', n);
+});
+`,
+    'part.js': `const { parentPort, workerData } = require('node:worker_threads');
+function twice(n) {
+  const all = n * 2;
+  return all;
+}
+parentPort.postMessage(twice(workerData));
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.js' }, { 'part.js': [4], 'main.js': [4] });
+  const at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.file, at.line, at.locals.all.value], ['breakpoint', 'part.js', 4, '40']);
+  assert.deepStrictEqual((await c.ask('threads')).threads.map((one) => one.name), ['part.js (1)']);
+  assert.strictEqual((await c.ask('evaluate', { expression: 'n + 1', frameId: c.frame })).result, '21');
+  await c.go('next');
+  assert.strictEqual((await c.stop()).line, 6);
+  await c.go();
+  const back = await c.stop();
+  assert.deepStrictEqual([back.file, back.line, back.locals.n.value], ['main.js', 4, '40']);
+  await c.go();
+  await c.end(0);
+  assert.match(c.output, /got 40/);
+});
+
+test('a thread that fails', async () => {
+  const cwd = project({
+    'main.js': `const { Worker } = require('node:worker_threads');
+new Worker(__dirname + '/part.js').on('error', (e) => console.log('seen', e.message));
+`,
+    'part.js': `function fail() { throw new Error('bad'); }
+setTimeout(fail, 5);
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.js' });
+  const at = await c.stop();
+  assert.deepStrictEqual([at.reason, at.text, at.file, at.line], ['exception', 'Error: bad', 'part.js', 1]);
+  await c.go();
+  await c.end(0);
+  assert.match(c.output, /seen bad/);
+});
+
+test('ending a program while a thread stands still', async () => {
+  const cwd = project({
+    'main.js': `const { Worker } = require('node:worker_threads');
+new Worker('debugger; setInterval(() => {}, 1000);', { eval: true });
+`,
+  });
+  const c = new Client();
+  await c.start(cwd, { program: 'main.js' });
+  await c.event('stopped');
+  await c.ask('terminate');
+  await c.event('terminated');
+});
+
+test('TypeScript as Node.js runs it', async (t) => {
+  if (!process.features.typescript) return t.skip('this Node.js cannot run it');
+  const cwd = project({ 'a.ts': `interface Shape {
+  size: number;
+}
+function area(shape: Shape): number {
+  const result: number = shape.size ** 2;
+  return result;
+}
+console.log(area({ size: 3 }));
+` });
+  const c = new Client();
+  await c.start(cwd, { program: 'a.ts' }, { 'a.ts': [6] });
+  const at = await c.stop();
+  assert.deepStrictEqual([at.file, at.line, at.locals.result.value], ['a.ts', 6, '9']);
+  await c.go();
+  await c.end(0);
+});

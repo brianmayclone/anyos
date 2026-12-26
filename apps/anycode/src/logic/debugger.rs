@@ -109,7 +109,7 @@ fn dotnet_programs(project: &Project) -> Vec<String> {
 /// run it.
 pub fn open_script(project: &Project) -> Option<String> {
     let endings: &[&str] = if runs_node(project) {
-        &["js", "mjs", "cjs"]
+        &["js", "mjs", "cjs", "ts", "mts", "cts"]
     } else if runs_python(project) {
         &["py"]
     } else {

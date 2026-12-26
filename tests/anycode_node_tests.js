@@ -53,6 +53,7 @@ async function open(files) {
   let list = [];
   let output = '';
   const names = new Map();
+  const covered = new Map();
   const connection = {
     notify(method, params) {
       if (method === 'anycode/tests') {
@@ -65,6 +66,8 @@ async function open(files) {
         }
       } else if (method === 'anycode/testStates') {
         for (const one of params.tests) states.set(one.id, one);
+      } else if (method === 'anycode/testCoverage') {
+        for (const { file, lines } of params.files) covered.set(path.relative(root, file), lines);
       } else if (method === 'anycode/testOutput') output += params.text;
     },
   };
@@ -92,7 +95,7 @@ async function open(files) {
   await about.tests.look();
   about.tests.show();
   return {
-    root, about, node, list: () => list, output: () => output,
+    root, about, node, covered, list: () => list, output: () => output,
     async run(...chosen) {
       states.clear();
       const ids = list.filter((one) => !chosen.length || chosen.includes(names.get(one.id))).map((one) => one.id);
@@ -144,4 +147,39 @@ test('debugging a test', async () => {
   p.kind = 2;
   assert.deepStrictEqual(states(await p.run('test/a.js > wrong')), { wrong: 'failed' });
   assert.deepStrictEqual(p.about.debug.stops, ['breakpoint']);
+});
+
+test('coverage of several test files', async () => {
+  const lib = `// Sizes.
+/**
+ * Two ways.
+ */
+exports.size = (n) => {
+  if (n > 5) {
+    return 'large';
+  }
+
+  return 'small';
+};
+exports.never = () => {
+  return 1;
+};
+`;
+  const one = (n) => `const { test } = require('node:test');\ntest('x', () => { require('../lib.js').size(${n}); });\n`;
+  const p = await open({ 'lib.js': lib, 'test/a.js': one(1), 'test/b.js': one(9), 'test/c.js': `require('node:test').test('bad', () => { throw new Error('no'); });\n` });
+  p.kind = 3;
+  const results = await p.run();
+  assert.strictEqual(results.bad.state, 'failed');
+  assert.deepStrictEqual([...p.covered.keys()], ['lib.js']);
+  const lines = p.covered.get('lib.js');
+  const reached = Object.fromEntries(lines.filter((_, i) => i % 2 === 0).map((line, i) => [line, lines[i * 2 + 1] > 0]));
+  assert.deepStrictEqual(Object.keys(reached).map(Number), [5, 6, 7, 8, 10, 11, 12, 13, 14]);
+  assert.deepStrictEqual([reached[7], reached[10], reached[13]], [true, true, false]);
+});
+
+test('tests in TypeScript', async (t) => {
+  if (!process.features.typescript) return t.skip('this Node.js cannot run it');
+  const p = await open({ 'a.test.ts': `import { test } from 'node:test';\nimport { twice } from './lib.ts';\ntest('ts', () => { if (twice(2) !== 4) throw new Error(); });\n`, 'lib.ts': 'export const twice = (n: number): number => n * 2;\n', 'x.test.d.ts': "import 'node:test';\n", 'package.json': '{"type":"module"}' });
+  assert.deepStrictEqual(p.list().filter((one) => !one.depth).map((one) => one.label), ['a.test.ts']);
+  assert.deepStrictEqual(states(await p.run()), { ts: 'passed' });
 });

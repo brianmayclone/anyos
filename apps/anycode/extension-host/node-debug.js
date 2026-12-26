@@ -145,6 +145,40 @@ class Wire {
   }
 }
 
+/** The inspector's side of a thread. Its messages travel through the program. */
+class Thread {
+  constructor(wire, session, receive, closed) {
+    Object.assign(this, { wire, session, receive, closed, next: 1, waiting: new Map(), closing: false });
+  }
+
+  take(message) {
+    Wire.prototype.take.call(this, message);
+  }
+
+  ask(method, params = {}) {
+    if (this.closing) return Promise.reject(new Error('The program has ended'));
+    const id = this.next++;
+    const answer = new Promise((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+    answer.catch(() => {});
+    this.wire.ask('NodeWorker.sendMessageToWorker', { sessionId: this.session, message: JSON.stringify({ id, method, params }) }).catch((error) => this.take({ id, error }));
+    return answer;
+  }
+
+  close() {
+    if (this.closing) return;
+    this.wire.ask('NodeWorker.detach', { sessionId: this.session }).catch(() => {});
+    this.gone();
+  }
+
+  gone() {
+    if (this.closing) return;
+    this.closing = true;
+    for (const { reject } of this.waiting.values()) reject(new Error('The program has ended'));
+    this.waiting.clear();
+    this.closed();
+  }
+}
+
 const first = (text) => String(text ?? '').split('\n')[0];
 
 /** A value in one line. */
@@ -178,6 +212,8 @@ class Program {
   constructor(adapter, id, about) {
     Object.assign(this, { adapter, id, about });
     this.name = about.entry ? path.basename(about.entry) : `Node.js ${about.pid ?? ''}`.trim();
+    if (about.worker) this.name = `${about.entry ? this.name : 'Worker'} (${about.worker})`;
+    this.threads = new Map();
     this.scripts = new Map();
     this.set = new Map();
     this.paused = undefined;
@@ -197,7 +233,14 @@ class Program {
   }
 
   async open(stopAtStart) {
-    this.wire = await Wire.open(this.about.url, (method, params) => this.event(method, params), () => this.adapter.left(this));
+    const receive = (method, params) => this.event(method, params);
+    const closed = () => {
+      for (const thread of [...this.threads.values()]) thread.gone();
+      this.adapter.left(this);
+    };
+    const { url, parent, session } = this.about;
+    if (parent) parent.threads.set(session, (this.wire = new Thread(parent.wire, session, receive, closed)));
+    else this.wire = await Wire.open(url, receive, closed);
     const quiet = ['^node:', '^internal/', 'node-attach\\.js$'];
     // The first ones need no answer to be in place before the others.
     this.ask('Runtime.enable');
@@ -206,6 +249,7 @@ class Program {
     this.ask('Debugger.setAsyncCallStackDepth', { maxDepth: 8 });
     this.ask('Debugger.setBlackboxPatterns', { patterns: quiet });
     this.exceptions();
+    if (!parent) this.ask('NodeWorker.enable', { waitForDebuggerOnStart: true });
     await Promise.all([...this.adapter.wanted.keys()].map((file) => this.place(file)));
     if (stopAtStart && this.about.entry) {
       const { breakpointId } = await this.ask('Debugger.setBreakpointByUrl', { url: pathToFileURL(this.about.entry).href, lineNumber: 0, columnNumber: 0 });
@@ -241,6 +285,19 @@ class Program {
         break;
       case 'Debugger.resumed':
         this.paused = undefined;
+        break;
+      case 'NodeWorker.attachedToWorker': {
+        const { workerId, url } = params.workerInfo;
+        const entry = url?.startsWith('file:') ? fileURLToPath(url) : undefined;
+        this.adapter.join({ parent: this, session: params.sessionId, worker: workerId, entry }).catch((error) => this.adapter.write(`${error.message}\n`));
+        break;
+      }
+      case 'NodeWorker.receivedMessageFromWorker':
+        this.threads.get(params.sessionId)?.take(JSON.parse(params.message));
+        break;
+      case 'NodeWorker.detachedFromWorker':
+        this.threads.get(params.sessionId)?.gone();
+        this.threads.delete(params.sessionId);
         break;
       case 'NodeRuntime.waitingForDisconnect':
         this.wire.close();
@@ -279,6 +336,10 @@ class Program {
     if (this.scripts.get(top?.location.scriptId)?.file === FAILED) return this.lost(top);
     const hits = params.hitBreakpoints ?? [];
     const failed = params.reason === 'exception' || params.reason === 'promiseRejection';
+    // Node.js stops every thread at its first line.
+    const begins = this.about.parent && !this.begun && params.reason === 'Break on start';
+    this.begun = true;
+    if (begins && !hits.length) return void (await this.ask('Debugger.resume'));
     // V8 stops at every part of a line, the user wants to see the next one.
     if (this.step && !hits.length && !failed && this.line(params) === this.step.line && ++this.step.count < 100) {
       return void (await this.ask(this.step.method));
@@ -618,8 +679,8 @@ class NodeDebugger {
 
   async join(about) {
     const program = new Program(this, this.numbers++, about);
-    const stop = this.stopAtStart;
-    this.stopAtStart = false;
+    const stop = this.stopAtStart && !about.parent;
+    if (stop) this.stopAtStart = false;
     this.programs.set(program.id, program);
     this.tell('thread', { reason: 'started', threadId: program.id });
     try {
@@ -635,7 +696,7 @@ class NodeDebugger {
     this.tell('thread', { reason: 'exited', threadId: program.id });
     if (this.shown === program) this.shown = undefined;
     this.later();
-    if (this.attached) this.exited(undefined);
+    if (this.attached && !program.about.parent) this.exited(undefined);
   }
 
   exited(exitCode) {
@@ -695,6 +756,11 @@ class NodeDebugger {
     this.tell('stopped', { ...program.why, threadId: program.id, allThreadsStopped: false });
   }
 
+  /** The program that started last, its threads aside. */
+  newest() {
+    return [...this.programs.values()].findLast((p) => !p.about.parent);
+  }
+
   later() {
     // A step mostly ends at once, and its program should stay in view.
     clearTimeout(this.soon);
@@ -732,7 +798,7 @@ class NodeDebugger {
   }
 
   async on_pause({ threadId }) {
-    const program = this.programs.get(threadId) ?? [...this.programs.values()].at(-1);
+    const program = this.programs.get(threadId) ?? this.newest();
     if (!program) throw new Error('No Node.js program is running yet');
     program.pausing = true;
     await program.ask('Debugger.pause');
@@ -891,7 +957,7 @@ class NodeDebugger {
 
   async on_evaluate({ expression, frameId, context }) {
     const frame = this.frames.get(frameId);
-    const program = frame?.program ?? this.shown ?? [...this.programs.values()].at(-1);
+    const program = frame?.program ?? this.shown ?? this.newest();
     if (!program) throw new Error('No Node.js program is running yet');
     const value = await this.evaluate(program, frame?.call, expression, { hover: context === 'hover' });
     const { value: result, type, variablesReference } = this.variable(program, '', value, expression);

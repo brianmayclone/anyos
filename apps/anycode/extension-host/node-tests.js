@@ -8,14 +8,16 @@ const path = require('node:path');
 const t = require('./types');
 
 const REPORTER = path.join(__dirname, 'node-reporter.js');
-const SCRIPT = /\.[cm]?js$/;
+// Node.js runs TypeScript as it is, since version 22.18.
+const SCRIPT = /(?<!\.d)\.[cm]?[jt]s$/;
 // The names that Node.js itself looks for.
-const NAMED = /^(test|test-.+|.+[.\-_]test)\.[cm]?js$/;
+const NAMED = /^(test|test-.+|.+[.\-_]test)\.[cm]?[jt]s$/;
 const USES = /(?:from|require\(|import)\s*['"]node:test['"]/;
 const BEGINS = /^(\s*)(?:(?:await|return|void)\s+)?(?:[\w$]+\.)?(test|it|describe|suite)(?:\.(?:skip|todo|only))?\s*\(\s*(['"`])((?:\\.|(?!\3).)*)\3/;
 const MOST_FILES = 2000;
 const LARGE = 2 << 20;
 const LOOK = 100;
+const KINDS = { Run: 1, Debug: 2, Coverage: 3 };
 
 /** Names of tests with their lines, nested as they are indented. */
 function tests(text) {
@@ -69,8 +71,7 @@ class NodeTests {
     this.api = api;
     api.resolveHandler = (item) => item || this.find();
     api.refreshHandler = () => this.find();
-    api.createRunProfile('Run', 1, (request, token) => this.run(request, token, false), true);
-    api.createRunProfile('Debug', 2, (request, token) => this.run(request, token, true), true);
+    for (const [name, kind] of Object.entries(KINDS)) api.createRunProfile(name, kind, (request, token) => this.run(request, token, kind), true);
     host.events.save.event(({ uri }) => host.tests.looking && uri.scheme === 'file' && SCRIPT.test(uri.fsPath) && this.find());
   }
 
@@ -111,8 +112,10 @@ class NodeTests {
     return old;
   }
 
-  async run(request, token, debug) {
+  async run(request, token, kind) {
     const run = this.api.createTestRun(request);
+    const debug = kind === KINDS.Debug;
+    const covered = kind === KINDS.Coverage ? new Map() : undefined;
     try {
       const chosen = new Map();
       for (const item of request.include ?? [...this.api.items.items.values()]) {
@@ -123,15 +126,37 @@ class NodeTests {
       if (debug && chosen.size > 1) throw new Error('Only the tests of one file can be debugged at once');
       for (const [file, items] of chosen) {
         if (token.isCancellationRequested) break;
-        await this.file(run, file, items.includes(file) ? undefined : items, token, debug);
+        await this.file(run, file, items.includes(file) ? undefined : items, token, debug, covered);
       }
+      this.cover(run, covered, new Set(this.api.items.items.keys()));
     } finally {
       run.end();
     }
   }
 
+  /** Every test file is a program of its own, and they can reach the same lines. */
+  count(covered, files) {
+    for (const { path: name, lines } of files) {
+      const known = covered.get(name) ?? new Map();
+      covered.set(name, known);
+      for (const [line, count] of lines) known.set(line, (known.get(line) ?? 0) + count);
+    }
+  }
+
+  /** The tests themselves and packages say nothing about the project. */
+  cover(run, covered, tests) {
+    const real = new Set([...tests].map((name) => fs.realpathSync(name)));
+    const root = fs.realpathSync(this.host.root);
+    for (const [name, lines] of covered ?? []) {
+      const rel = path.relative(root, name);
+      if (real.has(name) || rel.startsWith('..') || rel.split(path.sep).includes('node_modules')) continue;
+      const parts = [...lines].map(([line, count]) => new t.StatementCoverage(count, new t.Position(line - 1, 0)));
+      run.addCoverage(t.FileCoverage.fromDetails(t.Uri.file(path.join(this.host.root, rel)), parts));
+    }
+  }
+
   /** Runs one file, or only these tests of it. */
-  async file(run, file, items, token, debug) {
+  async file(run, file, items, token, debug, covered) {
     const names = new Set();
     for (const item of items ?? []) {
       for (const inner of [item, ...below(item)]) names.add(inner.label);
@@ -143,6 +168,7 @@ class NodeTests {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'anycode-tests-'));
     const results = path.join(folder, 'results');
     const options = [`--test-reporter=${REPORTER}`, '--test-reporter-destination=stdout', ...[...names].map((name) => `--test-name-pattern=${exactly(name)}`)];
+    if (covered) options.unshift('--experimental-test-coverage');
     const env = { ANYCODE_TESTS: results };
     const follower = new Follower(this, run, file, wanted);
     let read = 0;
@@ -153,7 +179,11 @@ class NodeTests {
       const lines = (rest + all.subarray(read).toString()).split('\n');
       read = all.length;
       rest = lines.pop();
-      for (const line of lines) follower.event(JSON.parse(line));
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.kind === 'coverage') this.count(covered, event.files);
+        else follower.event(event);
+      }
     };
     const timer = setInterval(look, LOOK);
     try {
