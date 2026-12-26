@@ -79,7 +79,12 @@ impl App {
     pub fn suggest(&mut self) {
         if let Some(r) = self.releases.get(self.release).filter(|_| !self.named) {
             let more = if self.any_driver() { i18n::t("-with-drivers") } else { "" };
-            self.target = format!("{}/Downloads/anyOS-{}{more}.iso", shell::home_folder().trim_end_matches('/'), r.version);
+            let start = format!("{}/Downloads/anyOS-{}{more}", shell::home_folder().trim_end_matches('/'), r.version);
+            // Never replace a file that the user did not choose.
+            self.target = (1..100)
+                .map(|n| if n == 1 { format!("{start}.iso") } else { format!("{start}-{n}.iso") })
+                .find(|path| fs::stat(path, &mut [0; 7]) != 0)
+                .unwrap_or_default();
         }
     }
     pub fn browse(&mut self) {

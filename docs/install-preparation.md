@@ -86,6 +86,9 @@ The catalog does not give every computer the same list, so two runs can choose
 different versions of a driver. Each passed the checks above. `make` prints what
 was chosen.
 
+The search of the catalog does not always give the same list, so two runs may
+choose different versions of a driver.
+
 The list of devices is in `libs/libprep/src/chips.rs`. Most of these drivers were not tried
 with anyOS on the real device, which the program says.
 
@@ -142,7 +145,7 @@ Without a window, for tests:
 | Part | State |
 |------|-------|
 | The work of the program for anyOS (`libs/libprep`) | Tested on Linux with a local server: resume, cancellation, damaged downloads |
-| The window of the program for anyOS | Builds, not yet tried in a running system |
+| The window of the program for anyOS | Tested in a VM: selection, cancel and resume, failure without a network. In its ISO file only the expected blocks differ from the release, and the driver files are unchanged. That file was not started |
 | Window, download, drivers and ISO file on Linux, Windows and macOS | Tested |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |

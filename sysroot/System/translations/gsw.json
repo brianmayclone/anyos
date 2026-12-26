@@ -74,7 +74,7 @@
   "Wired network": "Netzwerk mit Kabel",
   "Write the file to a USB stick with Install-Preparation on another computer, or start it in a virtual machine.": "Schriib d'Datei amene andere Computer mit Install-Preparation uf en USB-Stick oder start si inere virtuelle Maschine.",
   "Your ISO file is ready": "Dini ISO-Datei isch parat",
-  "{} already downloaded": "{} scho glade",
+  "Delete Download": "Download lösche",
   "{} driver packages were added.": "{} Triiberpaket sind dezuecho.",
   "{} more free space is needed. Delete something or choose another place.": "Es fähled {} freie Platz. Lösch öppis oder wähl en andere Ort.",
   "The package is signed and was not changed. The app asks for its permissions when you open it.": "S Paket isch signiert und unveränderet. D App fröget bim Ufmache nach de Berächtigunge.",

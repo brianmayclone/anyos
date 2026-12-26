@@ -1,6 +1,6 @@
 //! What the window shows
 use crate::{of, worker, App, List, Page, WIDTH};
-use anyos_std::{format, i18n::t, String, Vec};
+use anyos_std::{format, i18n::{self, t}, String, Vec};
 use libanyui_client::{self as ui, form, steps, theme};
 use libprep::{
     chips::{Class, Tested, CHIPS},
@@ -22,8 +22,14 @@ fn name(class: Class) -> &'static str {
 fn size(bytes: u64) -> String {
     match bytes {
         0..1_000_000_000 => format!("{} MB", bytes.div_ceil(1_000_000)),
-        _ => format!("{}.{} GB", bytes / 1_000_000_000, bytes / 100_000_000 % 10),
+        _ => format!("{} GB", i18n::decimal((bytes / 100_000_000) as _)),
     }
+}
+
+/// "2026-12-26" the way the user writes it
+fn day(date: &str) -> String {
+    let time = i18n::stored_time(&format!("{date} 00:00:00"));
+    time.split(' ').next().unwrap_or(date).into()
 }
 
 /// Small button at the right end of a line
@@ -58,7 +64,7 @@ pub fn start(app: &mut App) {
     let make = form::action(&foot, t("Create ISO File"), 150, ui::DOCK_RIGHT);
     form::primary(&make);
     let ready = matches!(app.list, List::Ready { .. });
-    make.set_enabled(ready && (app.agreed || !app.any_driver()));
+    make.set_enabled(ready && !app.target.is_empty() && (app.agreed || !app.any_driver()));
     make.on_click(|_| crate::app().make());
     let hint = match app.list {
         List::Ready { .. } if app.any_driver() && !app.agreed => t("Please confirm your rights to the drivers first."),
@@ -126,15 +132,25 @@ fn version(app: &mut App, card: &ui::Card) {
         List::Ready { .. } => {
             let line = |r: &release::Release| {
                 let preview = if r.preview { format!("  \u{b7}  {}", t("Preview version")) } else { String::new() };
-                format!("anyOS {}  \u{b7}  {}  \u{b7}  {}{preview}", r.version, r.date, size(r.bytes))
+                format!("anyOS {}  \u{b7}  {}  \u{b7}  {}{preview}", r.version, day(&r.date), size(r.bytes))
             };
             let have = app.loaded();
-            let row = form::line(card, "", have == 0);
+            let row = form::line(card, "", true);
+            let remove = || {
+                side(&row, t("Delete Download"), 144, |_| {
+                    let app = crate::app();
+                    app.forget();
+                    start(app);
+                });
+            };
             if app.older {
+                if have > 0 {
+                    remove();
+                }
                 let all: Vec<String> = app.releases.iter().map(line).collect();
                 let list = ui::DropDown::new(&all.join("|"));
                 list.set_dock(ui::DOCK_FILL);
-                list.set_margin(0, 8, 0, 8);
+                list.set_margin(0, 8, if have > 0 { 4 } else { 0 }, 8);
                 list.set_selected_index(app.release as u32);
                 list.on_selection_changed(|e| {
                     let app = crate::app();
@@ -144,7 +160,7 @@ fn version(app: &mut App, card: &ui::Card) {
                 });
                 row.add(&list);
             } else {
-                text(&row, 0, 400, &line(&app.releases[app.release]), false);
+                text(&row, 0, 290, &line(&app.releases[app.release]), false);
                 if app.releases.len() > 1 {
                     side(&row, t("Older Versions"), 130, |_| {
                         let app = crate::app();
@@ -152,15 +168,9 @@ fn version(app: &mut App, card: &ui::Card) {
                         start(app);
                     });
                 }
-            }
-            if have > 0 {
-                let row = form::line(card, "", true);
-                text(&row, 0, 400, &t("{} already downloaded").replace("{}", &size(have)), true);
-                side(&row, t("Remove"), 96, |_| {
-                    let app = crate::app();
-                    app.forget();
-                    start(app);
-                });
+                if have > 0 {
+                    remove();
+                }
             }
         }
     }
@@ -240,7 +250,7 @@ fn lines(v: &ui::View, mut y: i32, text: &str) -> i32 {
     y + 8
 }
 pub fn done(app: &mut App, added: usize, missing: &[&str]) {
-    let v = head(app, Page::End, "circle-check", t("Your ISO file is ready"), &short(&app.target.clone(), 70));
+    let v = head(app, Page::End, "circle-check", t("Your ISO file is ready"), &short(&app.target.clone(), 46));
     let text = match added {
         0 => t("It contains anyOS without additional drivers.").into(),
         1 => t("One driver package was added.").into(),
@@ -256,7 +266,12 @@ pub fn done(app: &mut App, added: usize, missing: &[&str]) {
     form::primary(&quit);
     quit.on_click(|_| ui::quit());
     let again = form::action(&foot, t("Create Another"), 150, ui::DOCK_RIGHT);
-    again.on_click(|_| start(crate::app()));
+    again.on_click(|_| {
+        let app = crate::app();
+        app.named = false;
+        app.suggest();
+        start(app);
+    });
 }
 pub fn failed(app: &mut App, error: Error) {
     let v = head(app, Page::End, "alert-triangle", t("The ISO file was not created"), t("What was loaded so far is kept."));

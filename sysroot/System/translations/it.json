@@ -74,7 +74,7 @@
   "Wired network": "Rete cablata",
   "Write the file to a USB stick with Install-Preparation on another computer, or start it in a virtual machine.": "Scrivi il file su una chiavetta USB con Install-Preparation su un altro computer, oppure avvialo in una macchina virtuale.",
   "Your ISO file is ready": "Il tuo file ISO è pronto",
-  "{} already downloaded": "{} già scaricati",
+  "Delete Download": "Elimina download",
   "{} driver packages were added.": "Sono stati aggiunti {} pacchetti di driver.",
   "{} more free space is needed. Delete something or choose another place.": "Mancano {} di spazio libero. Elimina qualcosa o scegli un'altra posizione.",
   "The package is signed and was not changed. The app asks for its permissions when you open it.": "Il pacchetto è firmato e non è stato modificato. L'app chiede i permessi all'apertura.",
