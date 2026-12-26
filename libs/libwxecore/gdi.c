@@ -500,12 +500,11 @@ IMPORT int WxeLayerPixels(Handle, int, int, unsigned, unsigned, int, int,
                           unsigned, unsigned, const void *, const void *, unsigned);
 EXPORT int SetWindowPos(Handle, Handle, int, int, int, int, unsigned);
 intptr_t GetWindowLongPtrW(Handle, int);
-// The program supplies the whole picture with premultiplied opacity. The
-// desktop keeps colors and opacity apart.
+#include "layer_pixels.h"
+// The program supplies the whole picture.
 static int update_layer(Handle window, const int *place, const int *extent, Handle source, const int *origin,
                         Color key, const unsigned char *blend, unsigned flags, int fixed) {
-  int keyed = flags & 1, opacity = (flags & 2) && blend ? blend[2] : 255;
-  int own = (flags & 2) && blend && blend[3] == 1;
+  LayerMix mix = {layer_key(key), flags & 1, (flags & 2) && blend && blend[3] == 1, (flags & 2) && blend ? blend[2] : 255};
   if (!(GetWindowLongPtrW(window, -20) & 0x80000) || child_dc(window) || flags > 4 || (!extent) != (!source) ||
       ((flags & 2) && (!blend || blend[0] || blend[3] > 1))) {
     SetLastError(87);
@@ -530,23 +529,11 @@ static int update_layer(Handle window, const int *place, const int *extent, Hand
     SetLastError(im ? 8 : 6);
     return 0;
   }
-  key = (key & 0xff00) | (key & 255) << 16 | (key >> 16 & 255);
   for (int y = 0; y < extent[1]; ++y) {
     int sy = y + (origin ? origin[1] : 0);
     for (int x = 0; x < extent[0]; ++x) {
       int sx = x + (origin ? origin[0] : 0);
-      Color c = sx < 0 || sy < 0 || sx >= im->w || sy >= im->h ? 0 : row(im, sy)[sx];
-      unsigned a = own ? c >> 24 : 255;
-      if (keyed && (c & 0xffffff) == key) a = 0;
-      Color rgb = c & 0xffffff;
-      if (a && a < 255) {
-        rgb = 0;
-        for (int i = 0; i < 24; i += 8) {
-          unsigned v = ((c >> i & 255) * 255 + a / 2) / a;
-          rgb |= (v > 255 ? 255u : v) << i;
-        }
-      }
-      row(&out, y)[x] = a ? rgb | (a * (unsigned)opacity + 127) / 255 << 24 : 0;
+      row(&out, y)[x] = layer_pixel(sx < 0 || sy < 0 || sx >= im->w || sy >= im->h ? 0 : row(im, sy)[sx], mix);
     }
   }
   Header info = {.size = 40, .width = out.w, .height = -out.h, .planes = 1, .depth = 32};

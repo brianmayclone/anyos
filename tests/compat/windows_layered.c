@@ -6,46 +6,50 @@
 typedef uintptr_t H;
 typedef uint32_t U;
 typedef uint16_t W;
-#define I __declspec(dllimport)
-I void ExitProcess(U);
-I U GetLastError(void);
-I void Sleep(U);
-typedef struct { U size, style; H (*proc)(H, U, H, H); int extra, window; H instance, icon, cursor, brush; const W *menu, *name; H small; } Class;
-I H GetModuleHandleW(const W *);
-I W RegisterClassExW(const Class *);
-I H DefWindowProcW(H, U, H, H);
-I H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
-I int ShowWindow(H, int);
-I int DestroyWindow(H);
-I int GetWindowRect(H, int *);
-I int GetClientRect(H, int *);
-I int FillRect(H, const int *, H);
-I H GetDC(H);
-I int ReleaseDC(H, H);
-I int UpdateLayeredWindow(H, H, const int *, const int *, H, const int *, U, const unsigned char *, U);
-typedef struct { U size, pad; H screen; const int *place, *extent; H source; const int *origin; U key, pad2;
-    const unsigned char *blend; U flags, pad3; const int *dirty; } Update;
-I int UpdateLayeredWindowIndirect(H, const Update *);
-I H CreateThread(void *, H, U (*)(void *), void *, U, U *);
-I U WaitForSingleObject(H, U);
-I int GetExitCodeThread(H, U *);
-I H CreateCompatibleDC(H);
-I H CreateDIBSection(H, const void *, U, void **, H, U);
-I H SelectObject(H, H);
-I H CreateSolidBrush(U);
-I int DeleteObject(H);
-I int DeleteDC(H);
+#define I(t) __declspec(dllimport) t __stdcall
+I(void) ExitProcess(U);
+I(U) GetLastError(void);
+I(void) Sleep(U);
+typedef struct { U size, style; H (__stdcall *proc)(H, U, H, H); int extra, window; H instance, icon, cursor, brush; const W *menu, *name; H small; } Class;
+I(H) GetModuleHandleW(const W *);
+I(W) RegisterClassExW(const Class *);
+I(H) DefWindowProcW(H, U, H, H);
+I(H) CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+I(int) ShowWindow(H, int);
+I(int) DestroyWindow(H);
+I(int) GetWindowRect(H, int *);
+I(int) GetClientRect(H, int *);
+I(int) FillRect(H, const int *, H);
+I(H) GetDC(H);
+I(int) ReleaseDC(H, H);
+I(int) UpdateLayeredWindow(H, H, const int *, const int *, H, const int *, U, const unsigned char *, U);
+typedef struct { U size; H screen; const int *place, *extent; H source; const int *origin; U key;
+    const unsigned char *blend; U flags; const int *dirty; } Update;
+I(int) UpdateLayeredWindowIndirect(H, const Update *);
+I(int) SetLayeredWindowAttributes(H, U, unsigned char, U);
+I(int) GetLayeredWindowAttributes(H, U *, unsigned char *, U *);
+I(H) CreateThread(void *, H, U (__stdcall *)(void *), void *, U, U *);
+I(U) WaitForSingleObject(H, U);
+I(int) GetExitCodeThread(H, U *);
+I(H) CreateCompatibleDC(H);
+I(H) CreateDIBSection(H, const void *, U, void **, H, U);
+I(H) SelectObject(H, H);
+I(H) CreateSolidBrush(U);
+I(int) DeleteObject(H);
+I(int) DeleteDC(H);
 #define CHECK(n, x) do { if (!(x)) ExitProcess(n); } while (0)
 enum { WIDE = 320, HIGH = 200 };
+#ifdef _M_X64
 static int sized, moved;
-static H watch(H h, U m, H w, H l) {
+static H __stdcall watch(H h, U m, H w, H l) {
     if (m == 5 && !sized++ && l != (70 | 40 << 16)) sized = 100;
     if (m == 3) ++moved;
     return DefWindowProcW(h, m, w, l);
 }
+#endif
 typedef struct { H window; Update update; } Job;
 // Renderers present from a thread of their own while the owner waits.
-static U present(void *p) {
+static U __stdcall present(void *p) {
     Job *job = p;
     if (!UpdateLayeredWindowIndirect(job->window, &job->update)) return 1;
     int other[2] = {WIDE - 1, HIGH};
@@ -53,18 +57,20 @@ static U present(void *p) {
     if (UpdateLayeredWindowIndirect(job->window, &job->update)) return 2;
     return GetLastError() == 31 ? 0 : 3; // ERROR_GEN_FAILURE
 }
-void mainCRTStartup(void) {
+void start(void) {
     H self = GetModuleHandleW(0);
     Class cls = {.size = sizeof cls, .proc = DefWindowProcW, .instance = self, .name = L"WxeLayered"};
     CHECK(12, RegisterClassExW(&cls));
     H plain = CreateWindowExW(0, cls.name, L"", 0x80000000, 0, 0, 50, 50, 0, 0, self, 0);
     H h = CreateWindowExW(0x80000, cls.name, L"", 0x80000000, 60, 60, 100, 100, 0, 0, self, 0);
     CHECK(1, h && plain);
+#ifdef _M_X64 // PE32: #2359
     // A window that is created visible has its size before the call returns.
     cls.proc = watch;
     cls.name = L"WxeVisible";
     H seen = RegisterClassExW(&cls) ? CreateWindowExW(0, cls.name, L"", 0x90000000, 20, 40, 70, 40, 0, 0, self, 0) : 0;
     CHECK(13, seen && sized == 1 && moved == 1 && DestroyWindow(seen));
+#endif
     int info[11] = {40, WIDE, -HIGH, 1 | 32 << 16};
     U *bits;
     H screen = GetDC(0), dc = CreateCompatibleDC(screen), bitmap = CreateDIBSection(dc, info, 0, (void **)&bits, 0, 0);
@@ -99,6 +105,14 @@ void mainCRTStartup(void) {
     Sleep(3000);
     at[0] = 340;
     CHECK(10, UpdateLayeredWindow(h, 0, at, 0, 0, 0, 0, 0, 0) && GetWindowRect(h, r) && r[0] == 340);
+    // One opacity for a child
+    U key, flags;
+    unsigned char alpha;
+    H child = CreateWindowExW(0x80000, L"WxeLayered", L"", 0x50000000, 0, 0, 40, 40, plain, 0, self, 0);
+    CHECK(14, child && !SetLayeredWindowAttributes(plain, 0, 100, 2) && GetLastError() == 87);
+    CHECK(15, !GetLayeredWindowAttributes(child, &key, &alpha, &flags) && GetLastError() == 87);
+    CHECK(16, SetLayeredWindowAttributes(child, 0x123456, 90, 3));
+    CHECK(17, GetLayeredWindowAttributes(child, &key, &alpha, &flags) && key == 0x123456 && alpha == 90 && flags == 3);
     CHECK(11, DestroyWindow(h) && DestroyWindow(plain));
     DeleteDC(dc);
     DeleteObject(bitmap);

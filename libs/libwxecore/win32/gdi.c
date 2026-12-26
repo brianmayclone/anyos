@@ -978,6 +978,19 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
     *height = c->height;
     return c->pixels;
 }
+// A renderer reads the bitmap of a memory DC that another thread created.
+const u32 *wxe_source_pixels(u32 handle, int *width, int *height) {
+    Context *d = contexts + (handle & 31);
+    const u32 *pixels = NULL;
+    enter_dc();
+    if (handle && d->handle == handle && d->local_pixels) {
+        *width = d->width;
+        *height = d->height;
+        pixels = d->local_pixels;
+    }
+    leave_dc();
+    return pixels ? pixels : wxe_dc_pixels(handle, width, height);
+}
 int wxe_dc_valid(u32 handle, const u32 *bits, u32 width, u32 height) {
     Context *d = context(handle);
     if (d && d->local_pixels)
@@ -1007,6 +1020,13 @@ static int flush_canvas(Canvas *c) {
 static int flush_window(u32 window) {
     Canvas *c = find_canvas(window);
     return !c || flush_canvas(c);
+}
+// Present the same pixels again after the window changed its look.
+void wxe_repaint_layer(u32 window) {
+    Canvas *c = find_canvas(window);
+    if (!c) return;
+    c->dirty = 1;
+    flush_canvas(c);
 }
 int WIN(GdiFlush, 0) GdiFlush(void) {
     int ok = 1;

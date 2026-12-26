@@ -53,6 +53,7 @@ typedef struct {
     u32 h, tid, root, user, dialog_user, dialog_result, system_menu;
     WindowInfo info;
     int draw_type, drawing;
+    u32 layer[2]; // see wxe_layer_attributes
     u8 *extra;
     u32 serial;
     struct WindowProperty *properties;
@@ -1663,6 +1664,18 @@ void wxe_owner_draw(u32 h, u32 type) {
     if (o && o->tid == me())
         o->draw_type = type;
     leave();
+}
+
+// Color key, then opacity and flags of SetLayeredWindowAttributes
+int wxe_layer_attributes(u32 h, int set, u32 *value) {
+    enter();
+    Owner *o = h ? find_window(h) : NULL;
+    for (int i = 0; o && i < 2; ++i) {
+        if (set) o->layer[i] = value[i];
+        else value[i] = o->layer[i];
+    }
+    leave();
+    return o != NULL;
 }
 
 // Never hold the queue lock over a host command or application callback.
