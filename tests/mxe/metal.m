@@ -137,24 +137,24 @@ static void groups(id<Metal> d, id<Metal> queue) {
 static NSString *const shorts = @R"(
 #include <metal_stdlib>
 using namespace metal;
-struct Out { float sign; uint words[11]; short small; ushort few; uint wide; };
+struct Out { float sign; uint words[12]; short small; ushort few; uint wide; };
 kernel void shorten(device const float2 *f [[buffer(0)]], device const uint2 *n [[buffer(1)]], device Out *out [[buffer(2)]], uint i [[thread_position_in_grid]]) {
   float a = f[i].x; uint x = n[i].x, y = n[i].y; device Out &o = out[i]; o.sign = as_type<int>(a) < 0 ? -1.5f : 1.5f;
   o.words[0] = clz(x); o.words[1] = ctz(x); o.words[2] = popcount(x); o.words[3] = reverse_bits(x); o.words[4] = rotate(x, y); o.words[5] = x + y < x ? 0xffffffffu : x + y; o.words[6] = x > y ? x - y : 0;
-  o.words[7] = uint(int(x) < int(y) ? -1 : int(x) > int(y)); o.words[8] = (x << 24) | ((x << 8) & 0xff0000) | ((x >> 8) & 0xff00) | (x >> 24); o.words[9] = isinf(f[i].y) || isnan(f[i].y); uint p = x * y; o.words[10] = x && p / x != y;
+  o.words[7] = uint(int(x) < int(y) ? -1 : int(x) > int(y)); o.words[8] = (x << 24) | ((x << 8) & 0xff0000) | ((x >> 8) & 0xff00) | (x >> 24); o.words[9] = isinf(f[i].y) || isnan(f[i].y); uint p = x * y; o.words[10] = x && p / x != y; ushort xs = ushort(x), ys = ushort(y), ps = ushort(xs * ys); o.words[11] = xs && ps / xs != ys;
   o.small = short(max(min(int(short(x)) + int(short(y)), 32767), -32768)); o.few = ushort(popcount(ushort(x)) * 256 + clz(ushort(x))); o.wide = uint(popcount(ulong(x) << 20 | y));
 }
 )";
 static void shortened(id<Metal> d, id<Metal> queue) {
-  typedef struct { float sign; uint32_t words[11]; int16_t small; uint16_t few; uint32_t wide; } Out;
+  typedef struct { float sign; uint32_t words[12]; int16_t small; uint16_t few; uint32_t wide; } Out;
   float f[][2] = {{-0.f, INFINITY}, {3, NAN}, {-7, 1}, {0, -INFINITY}, {1, 0}}; uint32_t n[][2] = {{0, 5}, {0x80000001u, 0x80000001u}, {0x12345678, 31}, {0xffffffff, 1}, {0x7fff, 0x7fff}};
   NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:shorts options:nil error:&e] newFunctionWithName:@"shorten"] error:&e], out = [d newBufferWithLength:sizeof(Out) * 5 options:0]; check(k != nil, "kernel that the compiler shortens"); if (!k) { printf("%s\n", [[e localizedDescription] UTF8String]); return; }
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBytes:f length:sizeof f atIndex:0]; [x setBytes:n length:sizeof n atIndex:1]; [x setBuffer:out offset:0 atIndex:2]; [x dispatchThreadgroups:(Extent){5, 1, 1} threadsPerThreadgroup:(Extent){1, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const Out *o = [out contents]; for (int i = 0; i < 5; i++) {
     uint32_t a = n[i][0], b = n[i][1], turned = 0; for (int j = 0; j < 32; j++) turned |= (a >> j & 1) << (31 - j); int16_t half = (int16_t)a; int sum = half + (int16_t)b; uint16_t low = (uint16_t)a;
-    uint32_t want[] = {a ? __builtin_clz(a) : 32, a ? __builtin_ctz(a) : 32, __builtin_popcount(a), turned, b % 32 ? a << b % 32 | a >> (32 - b % 32) : a, a + b < a ? ~0u : a + b, a > b ? a - b : 0, (uint32_t)((int32_t)a < (int32_t)b ? -1 : (int32_t)a > (int32_t)b), __builtin_bswap32(a), isinf(f[i][1]) || isnan(f[i][1]), (uint64_t)a * b >> 32 != 0};
+    uint32_t want[] = {a ? __builtin_clz(a) : 32, a ? __builtin_ctz(a) : 32, __builtin_popcount(a), turned, b % 32 ? a << b % 32 | a >> (32 - b % 32) : a, a + b < a ? ~0u : a + b, a > b ? a - b : 0, (uint32_t)((int32_t)a < (int32_t)b ? -1 : (int32_t)a > (int32_t)b), __builtin_bswap32(a), isinf(f[i][1]) || isnan(f[i][1]), (uint64_t)a * b >> 32 != 0, (uint32_t)low * (uint16_t)b >> 16 != 0};
     bool right = o[i].sign == (signbit(f[i][0]) ? -1.5f : 1.5f) && o[i].small == (sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum) && o[i].few == __builtin_popcount(low) * 256 + (low ? __builtin_clz(low) - 16 : 16) && o[i].wide == __builtin_popcountll((uint64_t)a << 20 | b);
-    for (int j = 0; j < 11; j++) if (o[i].words[j] != want[j]) { right = false; printf("row %d, word %d: %x, not %x\n", i, j, o[i].words[j], want[j]); }
+    for (int j = 0; j < 12; j++) if (o[i].words[j] != want[j]) { right = false; printf("row %d, word %d: %x, not %x\n", i, j, o[i].words[j], want[j]); }
     if (!right) printf("row %d: %g %d %d %d\n", i, o[i].sign, o[i].small, o[i].few, o[i].wide); check(right, "numbers of the shortened kernel");
   }
 }

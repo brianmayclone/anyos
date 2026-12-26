@@ -1,6 +1,7 @@
 // Command buffers. Each draw and each kernel brings its whole state along.
 #include "air.h"
 #include "pipelines.h"
+#include "shared.h"
 #include <algorithm>
 #include <new>
 #include <string.h>
@@ -8,7 +9,7 @@
 namespace metal {
 struct Commands : Object {
   Commands() : Object(Kind::Commands) {}
-  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false;  // the open pass; a kernel gets its targets
+  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false; Beside beside;  // the open pass; a kernel gets its targets
 };
 static const uint64_t CHUNK = 1 << 20;
 
@@ -55,10 +56,14 @@ static bool give(Commands *c, Pipeline *p, int n, const MXEMetalState &m, const 
   VkDescriptorSet set = describe(c, s, g); if (!set) return false; auto point = p->kernel ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS; d->CmdBindDescriptorSets(c->buffer, point, p->layout, uint32_t(n), 1, &set, 0, nullptr); uint64_t where = address(at); d->CmdPushConstants(c->buffer, p->layout, p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : n ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT, n ? 8 : 0, 8, &where); return true;
 }
 
+/// Textures beside a buffer that a stage uses, or only those that it writes to.
+template <class T> static void used(const Stage &s, const MXEMetalStage &g, bool written, T use) { for (const Place &p : s.places) if ((p.what == 'i' || (p.what == 't' && !written)) && p.index < 128) if (Texture *t = beside(of<Texture>(g.textures[p.index], Kind::Texture))) use(t); }
+
 static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || !p->kernel || c->drawing || !k.group[0] || !k.group[1] || !k.group[2] || uint64_t(k.group[0]) * k.group[1] * k.group[2] > 1024) return false; auto *in = of<Buffer>(k.indirect.object, Kind::Buffer);
-  uint32_t grid[3], words = 0; for (int i = 0; i < 3; i++) { grid[i] = in ? ~0u : k.threads[i]; if (!grid[i]) return true; } if (!give(c, p, 0, m, grid, k.group, &words)) return false; VkPipeline v = for_group(p, k.group, words); if (!v) return false; d->CmdBindPipeline(c->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, v);
-  if (in) d->CmdDispatchIndirect(c->buffer, in->buffer, k.indirect.offset); else d->CmdDispatch(c->buffer, (grid[0] - 1) / k.group[0] + 1, (grid[1] - 1) / k.group[1] + 1, (grid[2] - 1) / k.group[2] + 1); barrier(c->buffer); return true;
+  uint32_t grid[3], words = 0; for (int i = 0; i < 3; i++) { grid[i] = in ? ~0u : k.threads[i]; if (!grid[i]) return true; } used(p->stages[0], m.stages[0], false, [&](Texture *t) { fetch(c->buffer, c->beside, t); }); if (!give(c, p, 0, m, grid, k.group, &words)) return false; VkPipeline v = for_group(p, k.group, words); if (!v) return false; d->CmdBindPipeline(c->buffer, VK_PIPELINE_BIND_POINT_COMPUTE, v);
+  if (in) d->CmdDispatchIndirect(c->buffer, in->buffer, k.indirect.offset); else d->CmdDispatch(c->buffer, (grid[0] - 1) / k.group[0] + 1, (grid[1] - 1) / k.group[1] + 1, (grid[2] - 1) / k.group[2] + 1); barrier(c->buffer);
+  c->beside.right.clear(); /* it may have written to any buffer */ used(p->stages[0], m.stages[0], true, [&](Texture *t) { store(c->buffer, c->beside, t); }); return true;
 }
 
 /// Between a texture in the memory of the program and the one that is drawn into instead of it.
@@ -68,7 +73,7 @@ static void carry(Commands *c, uint64_t texture, bool back) {
 }
 static bool pass(Commands *c, const MXEMetalPass &m) {
   Device *d = device(); if (c->drawing) return false; VkRenderingAttachmentInfo color[8], depth, stencil; uint32_t n = 0, w = m.width, h = m.height; auto fill = [&](const MXEMetalAttachment &a, VkRenderingAttachmentInfo &o) {
-    o = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; auto *t = of<Texture>(a.texture, Kind::Texture); if (!t) return true; if (t->drawn) { if (a.load == 1) carry(c, a.texture, false); t = t->drawn; } VkImageView v = target(t, a.mipmap, a.layer, m.layers); if (!v) return false; o.imageView = v; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    o = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; auto *t = of<Texture>(a.texture, Kind::Texture); if (!t) return true; if (a.load != 2 || m.width || m.height) fetch(c->buffer, c->beside, t); if (t->drawn) { if (a.load == 1) carry(c, a.texture, false); t = t->drawn; } VkImageView v = target(t, a.mipmap, a.layer, m.layers); if (!v) return false; o.imageView = v; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     o.loadOp = a.load == 2 ? VK_ATTACHMENT_LOAD_OP_CLEAR : a.load == 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE; o.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // the pass may be interrupted
     uint32_t tw = std::max(1u, t->made.width >> a.mipmap), th = std::max(1u, t->made.height >> a.mipmap); w = w ? std::min(w, tw) : tw; h = h ? std::min(h, th) : th;
     if (auto *r = of<Texture>(a.resolve, Kind::Texture); r && (a.store == 2 || a.store == 3)) { if (r->drawn) r = r->drawn; o.resolveImageView = target(r, a.resolve_mipmap, a.resolve_layer, m.layers); if (!o.resolveImageView) return false; o.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL; o.resolveMode = t->format.aspect == VK_IMAGE_ASPECT_COLOR_BIT && !whole_numbers(t->format.format) ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; } return true; };
@@ -82,19 +87,23 @@ static bool tiles(Commands *c, const MXEMetalState &m, const uint32_t *threads) 
   if (!c->drawing || !m.block[0] || !m.block[1] || !threads[0] || !threads[1]) return false;
   MXEMetalPass p = c->pass; for (auto &a : p.targets) if (auto *t = of<Texture>(a.texture, Kind::Texture); t && (t->made.samples > 1 || !storable(t->format, t->tiling))) { fprintf(stderr, "MXE: a Metal function for tiles cannot change a target of format %u with %u samples\n", t->made.format, t->made.samples); return false; }
   uint32_t across = (c->width - 1) / m.block[0] + 1, down = (c->height - 1) / m.block[1] + 1; MXEMetalDispatch k{{across * threads[0], down * threads[1], 1}, {threads[0], threads[1], 1}, {}};
-  pass_end(c); c->tiles = true; bool ok = dispatch(c, m, k); c->tiles = false; for (auto &a : p.targets) a.load = 1; p.depth.load = p.stencil.load = 1; return pass(c, p) && ok;
+  pass_end(c); c->tiles = true; bool ok = dispatch(c, m, k); c->tiles = false; for (auto &a : p.targets) store(c->buffer, c->beside, of<Texture>(a.texture, Kind::Texture)); for (auto &a : p.targets) a.load = 1; p.depth.load = p.stencil.load = 1; return pass(c, p) && ok;
 }
-static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRendering(c->buffer); c->drawing = false; barrier(c->buffer); for (auto &a : c->pass.targets) { carry(c, a.texture, true); if (a.store == 2 || a.store == 3) carry(c, a.resolve, true); } }
+static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRendering(c->buffer); c->drawing = false; barrier(c->buffer); for (Texture *t : c->beside.changed) store(c->buffer, c->beside, t); c->beside.changed.clear(); for (auto &a : c->pass.targets) { store(c->buffer, c->beside, of<Texture>(a.texture, Kind::Texture)); if (a.store == 2 || a.store == 3) store(c->buffer, c->beside, of<Texture>(a.resolve, Kind::Texture)); carry(c, a.texture, true); if (a.store == 2 || a.store == 3) carry(c, a.resolve, true); } }
 
 static bool draw(Commands *c, const MXEMetalState &m, const MXEMetalDraw &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || p->kernel || !c->drawing) return false; static const VkPrimitiveTopology kinds[] = {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP}; if (k.primitive > 4) return false; VkCommandBuffer b = c->buffer;
+  // Contents cannot be fetched within a pass, so it is interrupted.
+  bool late = false; for (int n = 0; n < 2; n++) used(p->stages[n], m.stages[n], false, [&](Texture *t) { late |= !c->beside.right.count(t); });
+  if (late) { MXEMetalPass w = c->pass; pass_end(c); for (int n = 0; n < 2; n++) used(p->stages[n], m.stages[n], false, [&](Texture *t) { fetch(c->buffer, c->beside, t); }); for (auto &a : w.targets) a.load = 1; w.depth.load = w.stencil.load = 1; if (!pass(c, w)) return false; }
+  for (int n = 0; n < 2; n++) used(p->stages[n], m.stages[n], true, [&](Texture *t) { c->beside.changed.insert(t); });
   VkPipeline v = for_primitive(p, kinds[k.primitive], m.lines != 0, m.clamps != 0); if (!v || !give(c, p, 0, m, nullptr, nullptr, nullptr) || !give(c, p, 1, m, nullptr, nullptr, nullptr)) return false; d->CmdBindPipeline(b, VK_PIPELINE_BIND_POINT_GRAPHICS, v);
   if (p->fetches && !d->ordered) { VkMemoryBarrier w{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_INPUT_ATTACHMENT_READ_BIT}; d->CmdPipelineBarrier(b, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_DEPENDENCY_BY_REGION_BIT, 1, &w, 0, nullptr, 0, nullptr); }
   for (uint32_t i = 0; i < 31; i++) if (p->vertex_buffers >> i & 1) { auto *x = of<Buffer>(m.stages[0].buffers[i].object, Kind::Buffer); if (!x) return false; VkDeviceSize at = m.stages[0].buffers[i].offset; d->CmdBindVertexBuffers(b, i, 1, &x->buffer, &at); }
   // Metal counts upwards, Vulkan downwards: a viewport of negative height turns the picture.
   const double *q = m.viewport; bool any = q[2] > 0 && q[3] > 0; double w = any ? q[2] : c->width, h = any ? q[3] : c->height; VkViewport view{float(any ? q[0] : 0), float((any ? q[1] : 0) + h), float(w), float(-h), float(any ? q[4] : 0), float(any ? q[5] : 1)}; d->CmdSetViewport(b, 0, 1, &view);
   uint32_t x = std::min(m.scissor[0], c->width), y = std::min(m.scissor[1], c->height); bool cut = m.scissor[2] || m.scissor[3]; VkRect2D area{{int32_t(cut ? x : 0), int32_t(cut ? y : 0)}, {cut ? std::min(m.scissor[2], c->width - x) : c->width, cut ? std::min(m.scissor[3], c->height - y) : c->height}}; d->CmdSetScissor(b, 0, 1, &area);
-  d->CmdSetCullMode(b, VkCullModeFlags(m.cull & 3)); d->CmdSetFrontFace(b, m.winding ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE); d->CmdSetPrimitiveTopology(b, kinds[k.primitive]); d->CmdSetPrimitiveRestartEnable(b, k.primitive == 2 || k.primitive == 4);  // the highest index ends a strip bool depth = p->made.depth && (m.depth_compare != 7 || m.depth_write); d->CmdSetDepthTestEnable(b, depth); d->CmdSetDepthWriteEnable(b, depth && m.depth_write); d->CmdSetDepthCompareOp(b, VkCompareOp(m.depth_compare & 7));
+  d->CmdSetCullMode(b, VkCullModeFlags(m.cull & 3)); d->CmdSetFrontFace(b, m.winding ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE); d->CmdSetPrimitiveTopology(b, kinds[k.primitive]); d->CmdSetPrimitiveRestartEnable(b, k.primitive == 2 || k.primitive == 4); /* the highest index ends a strip */ bool depth = p->made.depth && (m.depth_compare != 7 || m.depth_write); d->CmdSetDepthTestEnable(b, depth); d->CmdSetDepthWriteEnable(b, depth && m.depth_write); d->CmdSetDepthCompareOp(b, VkCompareOp(m.depth_compare & 7));
   bool bias = m.bias != 0 || m.slope != 0; d->CmdSetDepthBiasEnable(b, bias); d->CmdSetDepthBias(b, m.bias, m.bias_clamp, m.slope); d->CmdSetBlendConstants(b, m.blend); d->CmdSetStencilTestEnable(b, p->made.stencil && m.stencil_on);
   static const VkStencilOp ops[] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_INCREMENT_AND_CLAMP, VK_STENCIL_OP_DECREMENT_AND_CLAMP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_INCREMENT_AND_WRAP, VK_STENCIL_OP_DECREMENT_AND_WRAP}; auto side = [&](VkStencilFaceFlags f, const MXEMetalStencil &s) { d->CmdSetStencilOp(b, f, ops[s.fail & 7], ops[s.pass & 7], ops[s.depth_fail & 7], VkCompareOp(s.compare & 7)); d->CmdSetStencilCompareMask(b, f, s.read); d->CmdSetStencilWriteMask(b, f, s.write); d->CmdSetStencilReference(b, f, s.reference); }; side(VK_STENCIL_FACE_FRONT_BIT, m.front); side(VK_STENCIL_FACE_BACK_BIT, m.back);
   auto *in = of<Buffer>(k.indirect.object, Kind::Buffer); if (k.indexed) { auto *i = of<Buffer>(k.indices.object, Kind::Buffer); if (!i || k.indices.offset >= i->bytes) return false; d->CmdBindIndexBuffer(b, i->buffer, k.indices.offset, k.index_type ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16); if (in) d->CmdDrawIndexedIndirect(b, in->buffer, k.indirect.offset, 1, 0); else if (k.indices.offset + uint64_t(k.count) * (k.index_type ? 4 : 2) <= i->bytes) d->CmdDrawIndexed(b, k.count, k.instances, 0, k.base_vertex, k.base_instance); else return false; }
@@ -108,6 +117,7 @@ static bool copy(Commands *c, const MXEMetalCopy &m) {
   auto moves = [&](Texture *x, Buffer *y, uint64_t at, const uint32_t *place, uint32_t mip, uint32_t layer, bool in) {
     if (!inside(x, place, mip, layer)) return false; const Format &p = x->format; uint64_t across = (m.size[0] + p.side - 1) / p.side * p.block, down = (m.size[1] + p.side - 1) / p.side, row = m.row ? m.row : across, image = m.image ? m.image : row * down; if (row < across || row % p.block || image % row || !within(y, at, image * (m.size[2] - 1) + row * (down - 1) + across)) return false;
     VkBufferImageCopy r{at, uint32_t(row / p.block * p.side), uint32_t(image / row * p.side), layers(x, mip, layer, true), {int32_t(place[0]), int32_t(place[1]), int32_t(place[2])}, {m.size[0], m.size[1], m.size[2]}}; if (in) d->CmdCopyBufferToImage(b, y->buffer, x->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r); else d->CmdCopyImageToBuffer(b, x->image, VK_IMAGE_LAYOUT_GENERAL, y->buffer, 1, &r); return true; };
+  fetch(b, c->beside, ft); fetch(b, c->beside, tt);
   switch (m.what) {
     case MXE_COPY_BUFFER: { if (!m.bytes) return true; if (!within(f, m.from.offset, m.bytes) || !within(t, m.to.offset, m.bytes)) return false; VkBufferCopy r{m.from.offset, m.to.offset, m.bytes}; d->CmdCopyBuffer(b, f->buffer, t->buffer, 1, &r); break; }
     case MXE_COPY_FILL: if (!within(t, m.to.offset, m.bytes) || m.to.offset % 4 || m.bytes % 4) return false; if (m.bytes) d->CmdFillBuffer(b, t->buffer, m.to.offset, m.bytes, (m.value & 255) * 0x01010101u); break;
@@ -118,7 +128,7 @@ static bool copy(Commands *c, const MXEMetalCopy &m) {
       if (!tt) return false; uint32_t n = tt->made.layers * (tt->made.type == 5 || tt->made.type == 6 ? 6 : 1); int32_t s[3] = {int32_t(tt->made.width), int32_t(tt->made.height), int32_t(tt->made.depth)}; for (uint32_t i = 1; i < tt->made.mipmaps; i++) { int32_t h[3]; for (int j = 0; j < 3; j++) h[j] = std::max(1, s[j] / 2); VkImageSubresourceLayers a = layers(tt, i - 1, 0, false), z = layers(tt, i, 0, false); a.layerCount = z.layerCount = n; VkImageBlit r{a, {{0, 0, 0}, {s[0], s[1], s[2]}}, z, {{0, 0, 0}, {h[0], h[1], h[2]}}}; d->CmdBlitImage(b, tt->image, VK_IMAGE_LAYOUT_GENERAL, tt->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r, VK_FILTER_LINEAR); barrier(b); memcpy(s, h, sizeof s); } break; }
     default: return false;
   }
-  barrier(b); return true;
+  barrier(b); if (t) c->beside.right.clear(); store(b, c->beside, tt); return true;
 }
 
 static bool commit(Commands *c) { Device *d = device(); pass_end(c); if (c->sent || d->lost || !d->good(d->EndCommandBuffer(c->buffer))) return false; VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &c->buffer; std::lock_guard<std::mutex> one(d->submitting); return c->sent = d->good(d->QueueSubmit(d->queue, 1, &s, c->fence)); }

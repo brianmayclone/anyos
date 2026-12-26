@@ -14,6 +14,7 @@ enum { WRONG = -6661, NOT_FOR_METAL = -6683, PAGE = 4096, READ = 1 };
 
 extern const CFStringRef kCVMetalTextureUsage, kCVMetalTextureCacheMaximumTextureAgeKey;
 extern void *CVPixelBufferGetBaseAddressOfPlane(CFTypeRef b, size_t plane);
+size_t CVPixelBufferGetPlaneCount(CFTypeRef b);
 extern size_t CVPixelBufferGetBytesPerRowOfPlane(CFTypeRef b, size_t plane), CVPixelBufferGetHeightOfPlane(CFTypeRef b, size_t plane);
 extern CFTypeID CVPixelBufferGetTypeID(void);
 
@@ -82,10 +83,18 @@ int CVMetalTextureCacheCreateTextureFromImage(CFAllocatorRef a, CFTypeRef cache,
   uint8_t *at = CVPixelBufferGetBaseAddressOfPlane(image, plane);
   size_t row = CVPixelBufferGetBytesPerRowOfPlane(image, plane), rows = CVPixelBufferGetHeightOfPlane(image, plane);
   if (!at || !row || height > rows) return WRONG;
-  // A buffer starts at a page. It keeps the picture for as long as somebody uses the texture.
-  const size_t before = (uintptr_t)at % PAGE;
+  // A buffer starts at a page. It keeps the picture for as long as somebody uses the texture. Two parts of a picture can
+  // meet within a page, so all parts that touch go into one buffer.
+  uintptr_t from = (uintptr_t)at / PAGE, to = ((uintptr_t)at + row * rows - 1) / PAGE;
+  for (size_t n = CVPixelBufferGetPlaneCount(image), i = 0; i < n * n; i++) {
+    const uintptr_t p = (uintptr_t)CVPixelBufferGetBaseAddressOfPlane(image, i % n);
+    const size_t bytes = CVPixelBufferGetBytesPerRowOfPlane(image, i % n) * CVPixelBufferGetHeightOfPlane(image, i % n);
+    if (!p || !bytes || p / PAGE > to + 1 || (p + bytes - 1) / PAGE + 1 < from) continue;
+    from = MIN(from, p / PAGE); to = MAX(to, (p + bytes - 1) / PAGE);
+  }
+  const size_t before = (uintptr_t)at - from * PAGE;
   CFRetain(image);
-  id buffer = [(id<Metal>)((MXETextureCache *)cache)->_device newBufferWithBytesNoCopy:at - before length:before + row * rows options:0
+  id buffer = [(id<Metal>)((MXETextureCache *)cache)->_device newBufferWithBytesNoCopy:at - before length:(to - from + 1) * PAGE options:0
                                                                            deallocator:^(void *p, NSUInteger n) { CFRelease(image); }];
   if (!buffer) { CFRelease(image); return NOT_FOR_METAL; }
   id kind = [(id<Metal>)objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];

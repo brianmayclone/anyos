@@ -6,7 +6,7 @@
 #include <map>
 #include <mutex>
 
-// The entry of the Vulkan library. Lavapipe today, Venus later. Nothing else here knows which one it is.
+// The entries of the two Vulkan libraries: Lavapipe for the processor, Venus for a graphics card.
 extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance, const char *), mxe_venus_proc(VkInstance, const char *);
 
 namespace metal {
@@ -25,6 +25,7 @@ struct Device {
   PFN_vkVoidFunction (*driver)(VkInstance, const char *); VkInstance instance; VkPhysicalDevice physical; VkDevice device; VkQueue queue; uint32_t family; char name[256];
   VkPhysicalDeviceMemoryProperties memory;
   bool fetch, ordered;  // VK_KHR_dynamic_rendering_local_read: functions read the target they write to; VK_EXT_rasterization_order_attachment_access: one after the other without a barrier
+  bool card;    // a graphics card with an arrangement of its own for pictures
   bool explicit_rows;  // VK_EXT_image_drm_format_modifier: pictures with any number of bytes per row
   /// Makes memory of the program usable for the device. NULL if the driver cannot do that.
   PFN_vkGetMemoryHostPointerPropertiesEXT GetMemoryHostPointerPropertiesEXT;
@@ -42,7 +43,8 @@ Device *device();
 
 enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
 struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
-struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0; };  // `room`: with the unused end of its memory
+struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; VkDeviceMemory memory = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0;  // `room`: with the unused end of its memory
+  void *place = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; };  // see shared.cpp: where the driver had put the memory; the buffer that this one is a part of
 /// How the pixels of a format lie in memory: compressed ones come in blocks.
 struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
 Format format(uint32_t metal);
@@ -52,6 +54,7 @@ struct Texture : Object {
   VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
   std::map<uint64_t, VkImageView> targets; std::mutex lock; VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
   std::atomic<uint32_t> uses{1};
+  Buffer *home = nullptr; uint64_t home_offset = 0, home_row = 0;  // see shared.h: the buffer that has the pixels for the program
   Texture *drawn = nullptr;  // drawing goes there, because the memory of the program ends before the last block of pixels
 };
 /// Whether kernels can write to images of this kind.
@@ -60,6 +63,7 @@ struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler
 
 /// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.
 Buffer *buffer(uint64_t bytes, void *theirs = nullptr);
+VkBufferCreateInfo buffer_info(uint64_t bytes);
 void release(Buffer *b);
 void release(Texture *t);
 void release(Sampler *s);

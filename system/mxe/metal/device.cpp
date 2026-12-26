@@ -1,5 +1,6 @@
-#include "device.h"
+#include "shared.h"
 #include <new>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <vector>
@@ -39,13 +40,16 @@ static Device *start(decltype(Device::driver) driver) {
   return d;
 }
 // Venus reaches the graphics card through the kernel of anyOS. Without one, the processor draws.
-Device *device() { static Device *d = [] { Device *card = start(mxe_venus_proc); return card ? card : start(vk_icdGetInstanceProcAddr); }(); return d; }
+Device *device() { static Device *d = [] { Device *card = start(mxe_venus_proc); if (card) { card->card = true; return card; } Device *d = start(vk_icdGetInstanceProcAddr); if (d) d->card = getenv("MXE_METAL_CARD") != nullptr; /* tests the ways of a card without one */ return d; }(); return d; }
 
 int Device::kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const { for (uint32_t i = 0; i < memory.memoryTypeCount; i++) if (allowed >> i & 1 && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return int(i); return -1; }
 
+VkBufferCreateInfo buffer_info(uint64_t bytes) {
+  VkBufferCreateInfo i{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; i.size = bytes; i.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; return i;
+}
 Buffer *buffer(uint64_t bytes, void *theirs) {
-  Device *d = device(); if (!d || d->lost || !bytes || (theirs && (!d->GetMemoryHostPointerPropertiesEXT || (uintptr_t(theirs) | bytes) & 4095))) return nullptr; auto *b = new (std::nothrow) Buffer; if (!b) return nullptr; b->bytes = bytes;
-  VkBufferCreateInfo i{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; i.size = bytes; i.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+  Device *d = device(); if (d && !d->lost && theirs && !d->GetMemoryHostPointerPropertiesEXT) return share(bytes, theirs); if (!d || d->lost || !bytes || (theirs && (!d->GetMemoryHostPointerPropertiesEXT || (uintptr_t(theirs) | bytes) & 4095))) return nullptr; auto *b = new (std::nothrow) Buffer; if (!b) return nullptr; b->bytes = bytes;
+  VkBufferCreateInfo i = buffer_info(bytes);
   const VkExternalMemoryHandleTypeFlagBits from = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT; VkExternalMemoryBufferCreateInfo outside{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, nullptr, from}; if (theirs) i.pNext = &outside;
   if (!d->good(d->CreateBuffer(d->device, &i, nullptr, &b->buffer))) { release(b); return nullptr; } VkMemoryRequirements r; d->GetBufferMemoryRequirements(d->device, b->buffer, &r);
   // Programs read results through the same pointer, which is slow without a cache.
@@ -56,7 +60,7 @@ Buffer *buffer(uint64_t bytes, void *theirs) {
   if (!d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory)) || !d->good(d->BindBufferMemory(d->device, b->buffer, b->memory, 0)) || !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &b->contents))) { release(b); return nullptr; }
   VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); if (!theirs) memset(b->contents, 0, bytes); return b;
 }
-void release(Buffer *b) { Device *d = device(); if (b->buffer) d->DestroyBuffer(d->device, b->buffer, nullptr); if (b->memory) d->FreeMemory(d->device, b->memory, nullptr); delete b; }
+void release(Buffer *b) { if (b->place || b->whole) { give_back(b); return; } Device *d = device(); if (b->buffer) d->DestroyBuffer(d->device, b->buffer, nullptr); if (b->memory) d->FreeMemory(d->device, b->memory, nullptr); delete b; }
 
 void barrier(VkCommandBuffer c) { VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT}; device()->CmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m, 0, nullptr, 0, nullptr); }
 

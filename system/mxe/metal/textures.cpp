@@ -1,4 +1,4 @@
-#include "device.h"
+#include "shared.h"
 #include <map>
 #include <new>
 #include <string>
@@ -71,6 +71,7 @@ static uint64_t row_of(VkImage i) { Device *d = device(); VkImageSubresource s{V
 static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uint64_t row) {
   Device *d = device(); Format f = format(m.format); if (!d || d->lost || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1 || m.type != D2 || !m.width || !m.height || m.width > 16384 || m.height > 16384 || m.mipmaps != 1 || m.layers != 1 || m.samples > 1) return nullptr;
   uint64_t least = uint64_t(m.width) * f.block; if (row < least || row % f.block || offset > b->bytes || row * (m.height - 1) + least > b->bytes - offset) return nullptr;
+  if (d->card) { if (offset % f.block) return nullptr; Texture *t = texture(m); if (t) { t->home = b; t->home_offset = offset; t->home_row = row; } return t; }
   auto *t = new (std::nothrow) Texture; if (!t) return nullptr; t->format = f; t->made = m; t->made.first_mipmap = t->made.first_layer = 0; t->tiling = VK_IMAGE_TILING_LINEAR;
   VkImageCreateInfo i = row_by_row(m, f, m.width); if (!d->good(d->CreateImage(d->device, &i, nullptr, &t->image))) { release(t); return nullptr; }
   if (row_of(t->image) != row) {
@@ -83,7 +84,7 @@ static Texture *inside(Buffer *b, const MXEMetalTexture &m, uint64_t offset, uin
   if (offset % r.alignment || !(r.memoryTypeBits >> b->kind & 1) || !d->good(d->BindImageMemory(d->device, t->image, b->memory, offset)) || !views(t) || !arrange(t, i.initialLayout)) { release(t); return nullptr; } return t;
 }
 static uint64_t rows(uint32_t metal) {
-  Device *d = device(); Format f = format(metal); if (!d || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1) return 256; MXEMetalTexture m{}; m.height = 1; VkImageCreateInfo i = row_by_row(m, f, 1); VkImage x; if (!d->good(d->CreateImage(d->device, &i, nullptr, &x))) return 256;
+  Device *d = device(); Format f = format(metal); if (d && d->card) return 16; if (!d || f.aspect != VK_IMAGE_ASPECT_COLOR_BIT || f.side != 1) return 256; MXEMetalTexture m{}; m.height = 1; VkImageCreateInfo i = row_by_row(m, f, 1); VkImage x; if (!d->good(d->CreateImage(d->device, &i, nullptr, &x))) return 256;
   VkMemoryRequirements r; d->GetImageMemoryRequirements(d->device, x, &r); uint64_t n = row_of(x); d->DestroyImage(d->device, x, nullptr); return n > r.alignment ? n : r.alignment; // programs use it for the place in the buffer as well
 }
 static Texture *view(Texture *p, const MXEMetalTexture &m) {
@@ -109,6 +110,7 @@ static bool copy(Texture *t, const MXEMetalRegion &r, bool in) {
   const Format &f = t->format; const MXEMetalTexture &m = t->made; if (r.mipmap >= m.mipmaps || !r.width || !r.height || !r.depth || !r.bytes) return false; auto side = [&](uint32_t whole) { return whole >> r.mipmap ? whole >> r.mipmap : 1; };
   if (uint64_t(r.x) + r.width > side(m.width) || uint64_t(r.y) + r.height > side(m.height) || uint64_t(r.z) + r.depth > side(m.depth) || r.layer >= m.layers * (m.type == Cube || m.type == CubeArray ? 6 : 1)) return false;
   uint64_t across = (r.width + f.side - 1) / f.side, down = (r.height + f.side - 1) / f.side, row = across * f.block, given = r.row ? r.row : row, image = r.image ? r.image : given * down; if (given < row) return false;
+  if (Texture *b = beside(t)) { for (uint64_t y = 0; y < down; y++) { char *ours = static_cast<char *>(b->home->contents) + b->home_offset + (r.y + y) * b->home_row + uint64_t(r.x) * f.block, *theirs = static_cast<char *>(r.bytes) + y * given; if (in) memcpy(ours, theirs, row); else memcpy(theirs, ours, row); } return true; }
   Buffer *b = buffer(row * down * r.depth); if (!b) return false; auto each = [&](auto use) { for (uint64_t z = 0; z < r.depth; z++) for (uint64_t y = 0; y < down; y++) use(static_cast<char *>(b->contents) + (z * down + y) * row, static_cast<char *>(r.bytes) + z * image + y * given); };
   if (in) each([&](char *ours, char *theirs) { memcpy(ours, theirs, row); }); VkBufferImageCopy c{}; c.imageSubresource = {f.aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : f.aspect, m.first_mipmap + r.mipmap, m.first_layer + r.layer, 1}; c.imageOffset = {int32_t(r.x), int32_t(r.y), int32_t(r.z)}; c.imageExtent = {r.width, r.height, r.depth};
   Device *d = device(); bool ok = now([&](VkCommandBuffer v) { if (in) d->CmdCopyBufferToImage(v, b->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c); else d->CmdCopyImageToBuffer(v, t->image, VK_IMAGE_LAYOUT_GENERAL, b->buffer, 1, &c); });
