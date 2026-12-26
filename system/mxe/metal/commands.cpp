@@ -9,7 +9,7 @@
 namespace metal {
 struct Commands : Object {
   Commands() : Object(Kind::Commands) {}
-  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false; Beside beside;  // the open pass; a kernel gets its targets
+  VkCommandPool pool = 0; VkCommandBuffer buffer = 0; VkFence fence = 0; std::vector<VkDescriptorPool> sets; std::vector<Buffer *> memory; uint64_t used = 0; bool drawing = false, sent = false, broken = false; uint32_t width = 0, height = 0; VkImageView targets[8]{}; MXEMetalPass pass{}; bool tiles = false; std::vector<Buffer *> fresh; Beside beside;  // the open pass; a kernel gets its targets
 };
 static const uint64_t CHUNK = 1 << 20;
 
@@ -26,7 +26,7 @@ static bool take(Commands *c, uint64_t bytes, MXEMetalSlot &s) {
 }
 static uint64_t address(const MXEMetalSlot &s) { auto *b = of<Buffer>(s.object, Kind::Buffer); return b && s.offset < b->bytes ? b->address + s.offset : 0; }
 /// The commands use this buffer.
-static void note(Commands *c, const MXEMetalSlot &s) { auto *b = of<Buffer>(s.object, Kind::Buffer); if (b) c->beside.uses(b); }
+static void note(Commands *c, const MXEMetalSlot &s) { auto *b = of<Buffer>(s.object, Kind::Buffer); if (!b) return; c->beside.uses(b); if (b->fresh) c->fresh.push_back(b); }
 static char *contents(const MXEMetalSlot &s) { return static_cast<char *>(reinterpret_cast<Buffer *>(s.object)->contents) + s.offset; }
 
 static VkDescriptorSet describe(Commands *c, Stage &s, const MXEMetalStage &given) {
@@ -133,8 +133,23 @@ static bool copy(Commands *c, const MXEMetalCopy &m) {
   barrier(b); if (t) c->beside.right.clear(); store(b, c->beside, tt); return true;
 }
 
+/// Clears the buffers that these commands are the first to use. NULL if there are none.
+static VkCommandBuffer clearing(Commands *c) {
+  Device *d = device(); VkCommandBuffer b = nullptr;
+  for (Buffer *x : c->fresh) {
+    if (!x->fresh.exchange(false)) continue;
+    if (!b) {
+      VkCommandBufferAllocateInfo a{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, c->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1}; VkCommandBufferBeginInfo i{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; i.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+      if (!d->good(d->AllocateCommandBuffers(d->device, &a, &b)) || !d->good(d->BeginCommandBuffer(b, &i))) return nullptr;
+      barrier(b);
+    }
+    clear(b, x);
+  }
+  if (b) { barrier(b); if (!d->good(d->EndCommandBuffer(b))) return nullptr; }
+  return b;
+}
 /// False without `copies` if the commands need some.
-static bool send(Commands *c, bool copies, bool *need = nullptr) { Device *d = device(); std::lock_guard<std::mutex> one(d->submitting); if (!copies) for (Buffer *b : c->beside.outside) if (b->copy) { *need = true; return false; } if (c->sent || d->lost || !d->good(d->EndCommandBuffer(c->buffer))) return false; VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &c->buffer; return c->sent = d->good(d->QueueSubmit(d->queue, 1, &s, c->fence)); }
+static bool send(Commands *c, bool copies, bool *need = nullptr) { Device *d = device(); std::lock_guard<std::mutex> one(d->submitting); if (!copies) for (Buffer *b : c->beside.outside) if (b->copy) { *need = true; return false; } if (c->sent || d->lost || !d->good(d->EndCommandBuffer(c->buffer))) return false; VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; VkCommandBuffer all[] = {clearing(c), c->buffer}; s.commandBufferCount = all[0] ? 2 : 1; s.pCommandBuffers = all[0] ? all : all + 1; return c->sent = d->good(d->QueueSubmit(d->queue, 1, &s, c->fence)); }
 static bool commit(Commands *c) {
   if (c->sent) return false; pass_end(c); bool need = false; if (send(c, false, &need) || !need) return c->sent;
   static std::mutex copying; std::lock_guard<std::mutex> one(copying); /* the next commands see what these have done */ Device *d = device(); bring(c->beside.outside); if (!send(c, true)) return false; if (d->good(d->WaitForFences(d->device, 1, &c->fence, VK_TRUE, UINT64_MAX))) collect(c->beside.outside); return true;

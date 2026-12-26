@@ -31,7 +31,7 @@ bool take(uint32_t kind, uint64_t bytes, uint64_t alignment, bool seen, Piece &o
     for (auto i = blocks.begin(); i != blocks.end();) if (empty(**i)) { drop(i); i = blocks.begin(); } else ++i;
     if (!make((bytes + 4095) & ~4095ull)) return false;
   }
-  void *at = nullptr; if (seen && !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &at))) { d->FreeMemory(d->device, b->memory, nullptr); return false; }
+  void *at = nullptr; if (seen && d->memory.memoryTypes[kind].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT && !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &at))) { d->FreeMemory(d->device, b->memory, nullptr); return false; }
   b->contents = static_cast<char *>(at); b->gaps[0] = b->bytes; blocks.push_back(std::move(b)); return cut(*blocks.back(), bytes, alignment, out);
 }
 void give(Piece &p) {

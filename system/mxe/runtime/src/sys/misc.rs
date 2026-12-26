@@ -28,6 +28,7 @@ pub fn init() {
 }
 
 pub extern "C" fn stack_chk_fail() -> ! {
+    unsafe { super::extra::tell_calls("stack") };
     crate::fail(format_args!("the program damaged its stack and was stopped"))
 }
 pub unsafe extern "C" fn assert_rtn(function: *const c_char, file: *const c_char, line: c_int, text: *const c_char) -> ! {

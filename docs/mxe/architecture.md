@@ -124,6 +124,13 @@ by anyOS behind that interface.
 - `MTLDevice` reports what the Vulkan driver can do, and the name of the real card.
 - What a program may use is asked through Vulkan when it starts, and Lavapipe always remains. A card that fails is reported to the
   program as a removed device.
+- Private buffers lie in the memory of the graphics card, and the program has no
+  pointer to them. They are cleared together with the first commands that use
+  them. `hasUnifiedMemory` is false with a card that has memory of its own, so
+  programs ask for private buffers there. This matters most where kernels write
+  many small values that are not next to each other. With an RTX 5090 in a
+  virtual machine, spreading a picture of 1280 x 720 over three planes took
+  65 ms in the memory of the computer and 0.4 ms in that of the card.
 - `newBufferWithBytesNoCopy` puts memory of the program itself into a buffer. Its
   pages change places with those of the card, and the kernel brings the contents
   along, also what other threads write meanwhile

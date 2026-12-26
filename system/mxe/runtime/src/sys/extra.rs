@@ -113,15 +113,20 @@ fn line(i: usize, address: usize) -> String {
     let place = crate::dyld::describe(address).unwrap_or_else(|| "???".into());
     format!("{i:<4}{address:#018x} {place}")
 }
-/// Tells with MXE_DEBUG who gives up. A program may catch the signal and end without a word.
-pub unsafe extern "C" fn abort() -> ! {
-    if crate::debug() {
-        let mut chain = [0; 40];
-        let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
-        for (i, &address) in chain[..count as usize].iter().enumerate() {
-            eprintln!("mxe: abort: {}", line(i, address));
-        }
+/// With MXE_DEBUG, the chain of calls up to here.
+pub unsafe fn tell_calls(why: &str) {
+    if !crate::debug() {
+        return;
     }
+    let mut chain = [0; 40];
+    let count = backtrace(chain.as_mut_ptr(), chain.len() as c_int);
+    for (i, &address) in chain[..count as usize].iter().enumerate() {
+        eprintln!("mxe: {why}: {}", line(i, address));
+    }
+}
+/// Tells who gives up. A program may catch the signal and end without a word.
+pub unsafe extern "C" fn abort() -> ! {
+    tell_calls("abort");
     libc::abort()
 }
 pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {

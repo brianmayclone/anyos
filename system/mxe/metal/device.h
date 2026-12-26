@@ -27,6 +27,7 @@ struct Device {
   VkPhysicalDeviceMemoryProperties memory;
   bool fetch, ordered;  // VK_KHR_dynamic_rendering_local_read: functions read the target they write to; VK_EXT_rasterization_order_attachment_access: one after the other without a barrier
   bool card;    // a graphics card with an arrangement of its own for pictures
+  bool apart;   // it has memory of its own, and the way to that of the computer is long
   bool explicit_rows;  // VK_EXT_image_drm_format_modifier: pictures with any number of bytes per row
   /// Makes memory of the program usable for the device. NULL if the driver cannot do that.
   PFN_vkGetMemoryHostPointerPropertiesEXT GetMemoryHostPointerPropertiesEXT;
@@ -45,7 +46,8 @@ Device *device();
 enum class Kind : uint32_t { Buffer = 0x4d42, Texture, Sampler, Pipeline, Commands };
 struct Object { Kind kind; explicit Object(Kind k) : kind(k) {} };
 struct Buffer : Object { Buffer() : Object(Kind::Buffer) {} VkBuffer buffer = 0; Piece piece; VkDeviceMemory memory = 0; uint64_t start = 0; void *contents = nullptr; uint64_t address = 0, bytes = 0, room = 0; uint32_t kind = 0;  // It starts at `start` in `memory`. `room`: with the unused end
-  void *place = nullptr; struct Copy *copy = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; std::map<uint64_t, uint64_t> gone; };  // see shared.cpp: where the driver had put the memory; see copied.cpp; the buffer that this one is a part of; what the program gave back, end by start
+  void *place = nullptr; struct Copy *copy = nullptr; Buffer *whole = nullptr; uint32_t uses = 1; std::map<uint64_t, uint64_t> gone;
+  bool own = false; std::atomic<bool> fresh{false}; };  // in the memory of the card, where the program cannot see it; `fresh`: it has yet to be cleared, before the first commands that use it  // see shared.cpp: where the driver had put the memory; see copied.cpp; the buffer that this one is a part of; what the program gave back, end by start
 /// How the pixels of a format lie in memory: compressed ones come in blocks.
 struct Format { VkFormat format; uint8_t block, side; VkImageAspectFlags aspect; bool alpha; };
 Format format(uint32_t metal);
@@ -64,7 +66,13 @@ struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler
 
 /// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.
 /// Its memory is empty, unless `raw`. It starts at a page, if it is `raw` or as long as one.
-Buffer *buffer(uint64_t bytes, void *theirs = nullptr, bool raw = false);
+/// `own`: only the card uses it, so it lies in the memory of the card if there is some. Such a buffer has no contents
+/// for the program, and it is cleared later, see `fresh`.
+Buffer *buffer(uint64_t bytes, void *theirs = nullptr, bool raw = false, bool own = false);
+/// Clears it at once if that is still to be done.
+bool clear_now(Buffer *b);
+/// As a part of commands that run before all others that use it.
+void clear(VkCommandBuffer c, Buffer *b);
 /// Without waiting for another use, see kept.h.
 void destroy(Buffer *b);
 VkBufferCreateInfo buffer_info(uint64_t bytes);

@@ -115,7 +115,7 @@ static bool copy(Texture *t, const MXEMetalRegion &r, bool in) {
   const Format &f = t->format; const MXEMetalTexture &m = t->made; if (r.mipmap >= m.mipmaps || !r.width || !r.height || !r.depth || !r.bytes) return false; auto side = [&](uint32_t whole) { return whole >> r.mipmap ? whole >> r.mipmap : 1; };
   if (uint64_t(r.x) + r.width > side(m.width) || uint64_t(r.y) + r.height > side(m.height) || uint64_t(r.z) + r.depth > side(m.depth) || r.layer >= m.layers * (m.type == Cube || m.type == CubeArray ? 6 : 1)) return false;
   uint64_t across = (r.width + f.side - 1) / f.side, down = (r.height + f.side - 1) / f.side, row = across * f.block, given = r.row ? r.row : row, image = r.image ? r.image : given * down; if (given < row) return false;
-  if (Texture *b = beside(t)) { for (uint64_t y = 0; y < down; y++) { char *ours = static_cast<char *>(b->home->contents) + b->home_offset + (r.y + y) * b->home_row + uint64_t(r.x) * f.block, *theirs = static_cast<char *>(r.bytes) + y * given; if (in) memcpy(ours, theirs, row); else memcpy(theirs, ours, row); } return true; }
+  if (Texture *b = beside(t)) { if (!b->home->contents) return false; for (uint64_t y = 0; y < down; y++) { char *ours = static_cast<char *>(b->home->contents) + b->home_offset + (r.y + y) * b->home_row + uint64_t(r.x) * f.block, *theirs = static_cast<char *>(r.bytes) + y * given; if (in) memcpy(ours, theirs, row); else memcpy(theirs, ours, row); } return true; }
   Buffer *b = buffer(row * down * r.depth); if (!b) return false; auto each = [&](auto use) { for (uint64_t z = 0; z < r.depth; z++) for (uint64_t y = 0; y < down; y++) use(static_cast<char *>(b->contents) + (z * down + y) * row, static_cast<char *>(r.bytes) + z * image + y * given); };
   if (in) each([&](char *ours, char *theirs) { memcpy(ours, theirs, row); }); VkBufferImageCopy c{}; c.imageSubresource = {f.aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : f.aspect, m.first_mipmap + r.mipmap, m.first_layer + r.layer, 1}; c.imageOffset = {int32_t(r.x), int32_t(r.y), int32_t(r.z)}; c.imageExtent = {r.width, r.height, r.depth};
   Device *d = device(); bool ok = now([&](VkCommandBuffer v) { if (in) d->CmdCopyBufferToImage(v, b->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &c); else d->CmdCopyImageToBuffer(v, t->image, VK_IMAGE_LAYOUT_GENERAL, b->buffer, 1, &c); });
@@ -155,10 +155,10 @@ extern "C" uint64_t mxe_metal(uint64_t call, uint64_t a, uint64_t b, uint64_t c,
     case MXE_METAL_OPEN: return !d->lost;
     case MXE_METAL_COMPILE: mxe_msl_compile(reinterpret_cast<const MXESource *>(a), reinterpret_cast<MXECompiled *>(b)); return 1;
     case MXE_METAL_COMPILED_FREE: mxe_msl_free(reinterpret_cast<MXECompiled *>(a)); return 1;
-    case MXE_METAL_NAME: if (c) { auto n = reinterpret_cast<uint32_t *>(c); n[0] = d->vendor; n[1] = d->model; } if (b) { strncpy(reinterpret_cast<char *>(a), d->name, b - 1); reinterpret_cast<char *>(a)[b - 1] = 0; } return 1;
-    case MXE_METAL_BUFFER: { auto *m = reinterpret_cast<MXEMetalBuffer *>(a); Buffer *x = buffer(m->bytes, m->contents); if (x) { m->contents = x->contents; m->address = x->address; } return uint64_t(x); }
+    case MXE_METAL_NAME: if (c) { auto n = reinterpret_cast<uint32_t *>(c); n[0] = d->vendor; n[1] = d->model; n[2] = d->apart; } if (b) { strncpy(reinterpret_cast<char *>(a), d->name, b - 1); reinterpret_cast<char *>(a)[b - 1] = 0; } return 1;
+    case MXE_METAL_BUFFER: { auto *m = reinterpret_cast<MXEMetalBuffer *>(a); Buffer *x = buffer(m->bytes, m->contents, false, b == 2); if (x) { m->contents = x->contents; m->address = x->address; } return uint64_t(x); }
     case MXE_METAL_TEXTURE: return uint64_t(texture(*reinterpret_cast<const MXEMetalTexture *>(a)));
-    case MXE_METAL_INSIDE: { auto *x = of<Buffer>(a, Kind::Buffer); return x ? uint64_t(inside(x, *reinterpret_cast<const MXEMetalTexture *>(b), c, e)) : 0; }
+    case MXE_METAL_INSIDE: { auto *x = of<Buffer>(a, Kind::Buffer); return x && clear_now(x) ? uint64_t(inside(x, *reinterpret_cast<const MXEMetalTexture *>(b), c, e)) : 0; }
     case MXE_METAL_ROWS: return rows(uint32_t(a));
     case MXE_METAL_VIEW: { auto *t = of<Texture>(a, Kind::Texture); return t ? uint64_t(view(t, *reinterpret_cast<const MXEMetalTexture *>(b))) : 0; }
     case MXE_METAL_SAMPLER: return uint64_t(sampler(*reinterpret_cast<const MXEMetalSampler *>(a)));

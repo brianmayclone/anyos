@@ -8,7 +8,7 @@ namespace metal {
 bool keep(Buffer *b);
 bool keep(Texture *t);
 /// NULL if there is none. The contents are left over from the last use.
-Buffer *kept_buffer(uint64_t bytes);
+Buffer *kept_buffer(uint64_t bytes, bool own);
 Texture *kept_texture(const MXEMetalTexture &m);
 /// Frees all of them, when memory is short. True if there were any.
 bool drop_kept();

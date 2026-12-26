@@ -12,7 +12,7 @@ using Key = std::array<uint32_t, 16>;
 static Key key(const MXEMetalTexture &m) {
   return {uint32_t(m.type), uint32_t(m.format), uint32_t(m.width), uint32_t(m.height), uint32_t(m.depth), uint32_t(m.mipmaps), uint32_t(m.layers), uint32_t(m.samples ? m.samples : 1), uint32_t(m.usage), m.swizzle[0], m.swizzle[1], m.swizzle[2], m.swizzle[3]};
 }
-static Key key(uint64_t bytes) { return {uint32_t(bytes), uint32_t(bytes >> 32)}; }
+static Key key(uint64_t bytes, bool own) { return {uint32_t(bytes), uint32_t(bytes >> 32), own}; }
 
 /// The one used last comes first, so those that nobody wants end up last and go.
 template <class T> struct Shelf {
@@ -29,9 +29,9 @@ template <class T> static bool put(Shelf<T> &s, const Key &k, T *t, uint64_t byt
   if (device()->lost || bytes > MOST / 4) return false; std::list<T *> old; { std::lock_guard<std::mutex> one(lock); s.put(k, t, bytes); while (s.full()) old.push_back(s.last()); } for (T *x : old) destroy(x); return true;
 }
 
-bool keep(Buffer *b) { return b->piece.block && !b->place && !b->whole && put(buffers, key(b->bytes), b, b->room); }
+bool keep(Buffer *b) { return b->piece.block && !b->place && !b->whole && put(buffers, key(b->bytes, b->own), b, b->room); }
 bool keep(Texture *t) { return t->piece.block && !t->parent && !t->drawn && t->sampled && put(textures, key(t->made), t, t->piece.bytes); }
-Buffer *kept_buffer(uint64_t bytes) { std::lock_guard<std::mutex> one(lock); return buffers.take(key(bytes)); }
+Buffer *kept_buffer(uint64_t bytes, bool own) { std::lock_guard<std::mutex> one(lock); return buffers.take(key(bytes, own)); }
 Texture *kept_texture(const MXEMetalTexture &m) { if (m.first_mipmap || m.first_layer) return nullptr; std::lock_guard<std::mutex> one(lock); return textures.take(key(m)); }
 bool drop_kept() {
   std::list<Buffer *> b; std::list<Texture *> t; { std::lock_guard<std::mutex> one(lock); while (!buffers.entries.empty()) b.push_back(buffers.last()); while (!textures.entries.empty()) t.push_back(textures.last()); }

@@ -19,6 +19,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **3D programs of anyOS** such as Forger bring finished pictures into the window faster. Without a graphics card, this step took about 0.4 instead of 0.8 ms in a window of 1600x860.
 - **3D programs of anyOS** draw through Vulkan if a graphics card does the work. This was tested in a virtual machine that shares an RTX 5090.
 - **Android and Mac programs for ARM64:** translated code runs faster. In our measurements on a Linux host it needs 1.75 times as long as native code on average, before 2.9 times. The longer pieces of code it now translates at once take no longer to translate than the short ones before.
+- **Mac apps:** programs with Metal keep their working pictures in the memory of the graphics card. DaVinci Resolve exports films much faster this way.
 - **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
 - **3D without a graphics card:** the processor works out each point of a picture faster. In Forger, water with reflections took 7 to 13 instead of 15 to 26 ms per picture in a virtual machine.
 - **Forger, building on bridges:** the deck of an old bridge no longer breaks when you put something on it, such as a mast of the overhead line. An electric train keeps its power where the track goes down a step.

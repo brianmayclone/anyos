@@ -15,7 +15,7 @@ static Device *start(decltype(Device::driver) driver) {
   if (CreateInstance(&in, nullptr, &d->instance)) { delete d; return nullptr; }
   I(EnumeratePhysicalDevices) I(GetPhysicalDeviceFeatures2) I(GetPhysicalDeviceProperties) I(GetPhysicalDeviceMemoryProperties) I(GetPhysicalDeviceQueueFamilyProperties) I(CreateDevice) I(GetDeviceQueue) I(EnumerateDeviceExtensionProperties)
   uint32_t n = 1; if (EnumeratePhysicalDevices(d->instance, &n, &d->physical) < 0 || !n) { delete d; return nullptr; }
-  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p); strncpy(d->name, p.deviceName, sizeof d->name - 1); d->vendor = p.vendorID; d->model = p.deviceID; GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
+  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p); strncpy(d->name, p.deviceName, sizeof d->name - 1); d->vendor = p.vendorID; d->model = p.deviceID; d->apart = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
   VkQueueFamilyProperties families[16]; n = 16; GetPhysicalDeviceQueueFamilyProperties(d->physical, &n, families); uint32_t f = 0; while (f < n && (families[f].queueFlags & 3) != 3) f++; if (p.apiVersion < VK_API_VERSION_1_3 || f == n) { delete d; return nullptr; } d->family = f;
   // Shaders of Metal follow addresses, so a device without them is of no use.
   VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13}; VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12}; VkPhysicalDeviceFeatures2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
@@ -49,23 +49,27 @@ int Device::kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const { for (ui
 VkBufferCreateInfo buffer_info(uint64_t bytes) {
   VkBufferCreateInfo i{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; i.size = bytes; i.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; return i;
 }
-Buffer *buffer(uint64_t bytes, void *theirs, bool raw) {
+Buffer *buffer(uint64_t bytes, void *theirs, bool raw, bool own) {
   Device *d = device(); if (d && !d->lost && theirs && !d->GetMemoryHostPointerPropertiesEXT) return share(bytes, theirs); if (!d || d->lost || !bytes || (theirs && (!d->GetMemoryHostPointerPropertiesEXT || (uintptr_t(theirs) | bytes) & 4095))) return nullptr;
-  if (Buffer *b = theirs ? nullptr : kept_buffer(bytes)) { b->uses = 1; if (!raw) memset(b->contents, 0, bytes); return b; }
-  auto *b = new (std::nothrow) Buffer; if (!b) return nullptr; b->bytes = bytes;
-  VkBufferCreateInfo i = buffer_info(bytes);
+  own = own && !theirs && !raw && d->card;
+  if (Buffer *b = theirs ? nullptr : kept_buffer(bytes, own)) { b->uses = 1; if (own) b->fresh = true; else if (!raw) memset(b->contents, 0, bytes); return b; }
+  auto *b = new (std::nothrow) Buffer; if (!b) return nullptr; b->bytes = bytes; b->own = own;
+  VkBufferCreateInfo i = buffer_info(own ? (bytes + 3) & ~3ull : bytes);  // the card clears whole words
   const VkExternalMemoryHandleTypeFlagBits from = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT; VkExternalMemoryBufferCreateInfo outside{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, nullptr, from}; if (theirs) i.pNext = &outside;
   if (!d->good(d->CreateBuffer(d->device, &i, nullptr, &b->buffer))) { release(b); return nullptr; } VkMemoryRequirements r; d->GetBufferMemoryRequirements(d->device, b->buffer, &r);
   // Programs read results through the same pointer, which is slow without a cache.
   const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT; if (theirs) { VkMemoryHostPointerPropertiesEXT p{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT}; if (!d->good(d->GetMemoryHostPointerPropertiesEXT(d->device, from, theirs, &p)) || r.size > bytes) { release(b); return nullptr; } r.memoryTypeBits &= p.memoryTypeBits; }
-  int k = d->kind(r.memoryTypeBits, seen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, seen); if (k < 0) { release(b); return nullptr; } b->kind = uint32_t(k);
+  // What only the card uses stays off the bus: a kernel that writes many small values apart from each other takes a hundred times as long there.
+  int k = d->kind(r.memoryTypeBits, own ? VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) : seen | VK_MEMORY_PROPERTY_HOST_CACHED_BIT); if (k < 0) k = d->kind(r.memoryTypeBits, seen); if (k < 0) { release(b); return nullptr; } b->kind = uint32_t(k);
   VkMemoryAllocateFlagsInfo f{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO}; f.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT; // A device may draw blocks of pixels past the last row of a texture in the buffer.
   b->room = theirs ? r.size : r.size + (bytes >> 16 ? 262144 : 4096); VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &f, b->room, uint32_t(k)}; VkImportMemoryHostPointerInfoEXT in{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, nullptr, from, theirs}; if (theirs) f.pNext = &in;
-  if (!theirs) { uint64_t step = raw || bytes >= 4096 ? std::max<uint64_t>(r.alignment, 4096) : r.alignment; if (!take(b->kind, b->room, step, true, b->piece) && !(drop_kept() && take(b->kind, b->room, step, true, b->piece))) { release(b); return nullptr; } b->memory = b->piece.memory; b->start = b->piece.offset; b->contents = b->piece.contents; }
+  if (!theirs) { uint64_t step = raw || bytes >= 4096 ? std::max<uint64_t>(r.alignment, 4096) : r.alignment; if (!take(b->kind, b->room, step, true, b->piece) && !(drop_kept() && take(b->kind, b->room, step, true, b->piece))) { release(b); return own ? buffer(bytes, nullptr, raw) : nullptr; } b->memory = b->piece.memory; b->start = b->piece.offset; b->contents = b->piece.contents; }
   else if (!d->good(d->AllocateMemory(d->device, &a, nullptr, &b->memory)) || !d->good(d->MapMemory(d->device, b->memory, 0, VK_WHOLE_SIZE, 0, &b->contents))) { release(b); return nullptr; }
   if (!d->good(d->BindBufferMemory(d->device, b->buffer, b->memory, b->start))) { release(b); return nullptr; }
-  VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); if (!theirs && !raw) memset(b->contents, 0, bytes); return b;
+  VkBufferDeviceAddressInfo at{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, nullptr, b->buffer}; b->address = d->GetBufferDeviceAddress(d->device, &at); if (own) b->fresh = true; else if (!theirs && !raw) memset(b->contents, 0, bytes); return b;
 }
+void clear(VkCommandBuffer c, Buffer *b) { device()->CmdFillBuffer(c, b->buffer, 0, VK_WHOLE_SIZE, 0); }
+bool clear_now(Buffer *b) { return !b->fresh.exchange(false) || now([](VkCommandBuffer c, void *x) { clear(c, static_cast<Buffer *>(x)); }, b); }
 void release(Buffer *b) { if (b->place || b->whole) give_back(b); else if (!b->address || !keep(b)) destroy(b); }
 void destroy(Buffer *b) { Device *d = device(); if (b->buffer) d->DestroyBuffer(d->device, b->buffer, nullptr); if (b->piece.block) give(b->piece); else if (b->memory) d->FreeMemory(d->device, b->memory, nullptr); delete b; }
 

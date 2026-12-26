@@ -180,6 +180,31 @@ static void together(id<Metal> d, id<Metal> queue) {
   id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setThreadgroupMemoryLength:256 atIndex:0]; [x setThreadgroupMemoryLength:512 atIndex:1]; [x setThreadgroupMemoryLength:768 atIndex:2]; [x dispatchThreadgroups:(Extent){64, 1, 1} threadsPerThreadgroup:(Extent){256, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
   const uint32_t *w = [out contents]; int bad[3] = {0}; for (int i = 0; i < 256 * 64; i++) for (int j = 0; j < 3; j++) bad[j] += w[i] >> j & 1; if (bad[0] || bad[1] || bad[2]) printf("lost by threads: %d bytes, %d halves, %d triples\n", bad[0], bad[1], bad[2]); check(!bad[0] && !bad[1] && !bad[2], "threads that write neighbouring bytes of the group");
 }
+// Private buffers: the program does not see them, they begin empty, also those made again, and single bytes are quick.
+static NSString *const single = @R"(
+#include <metal_stdlib>
+using namespace metal;
+kernel void single(device uchar *out [[buffer(0)]], uint at [[thread_position_in_grid]]) { out[at] = uchar(out[at] + at * 7 + 1); }
+)";
+static void only_card(id<Metal> d, id<Metal> queue) {
+  enum { N = 1 << 22, ODD = N + 3 };
+  NSError *e = nil; id<Metal> k = [d newComputePipelineStateWithFunction:[[d newLibraryWithSource:single options:nil error:&e] newFunctionWithName:@"single"] error:&e], seen = [d newBufferWithLength:ODD options:0];
+  bool hidden = true, empty = true, right = true; double took[2] = {0};
+  for (int round = 0; round < 3; round++) @autoreleasepool {
+    id<Metal> own = [d newBufferWithLength:ODD options:2 << 4]; hidden &= own != nil && [own contents] == NULL; memset([seen contents], 255, ODD);
+    id<Metal> c = [queue commandBuffer], b = [c blitCommandEncoder]; [b copyFromBuffer:own sourceOffset:0 toBuffer:seen destinationOffset:0 size:ODD]; [b endEncoding]; [c commit]; [c waitUntilCompleted];
+    const uint8_t *p = [seen contents]; for (int i = 0; i < ODD; i++) empty &= !p[i];
+    c = [queue commandBuffer]; id<Metal> x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:own offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){1 << 16, 1, 1} threadsPerThreadgroup:(Extent){64, 1, 1}]; [x endEncoding];
+    b = [c blitCommandEncoder]; [b copyFromBuffer:own sourceOffset:0 toBuffer:seen destinationOffset:0 size:ODD]; [b endEncoding]; [c commit]; [c waitUntilCompleted];
+    for (int i = 0; i < ODD; i++) right &= p[i] == (i < N ? (uint8_t)(i * 7 + 1) : 0);
+  }
+  check(hidden, "a private buffer has no contents for the program"); check(empty, "a private buffer begins empty"); check(right, "single bytes in a private buffer");
+  for (int kind = 0; kind < 2; kind++) @autoreleasepool {
+    id<Metal> o = [d newBufferWithLength:N options:kind ? 2 << 4 : 0]; for (int i = 0; i < 4; i++) { id<Metal> c = [queue commandBuffer], x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:o offset:0 atIndex:0]; [x dispatchThreadgroups:(Extent){1 << 16, 1, 1} threadsPerThreadgroup:(Extent){64, 1, 1}]; [x endEncoding]; CFAbsoluteTime t = CFAbsoluteTimeGetCurrent(); [c commit]; [c waitUntilCompleted]; if (i) took[kind] += (CFAbsoluteTimeGetCurrent() - t) * 1000 / 3; }
+  }
+  printf("4 million single bytes: %.1f ms in memory for all, %.1f ms in private memory\n", took[0], took[1]);
+  uint8_t some[5] = {1, 2, 3, 4, 5}; id<Metal> made = [d newBufferWithBytes:some length:5 options:2 << 4]; check(made && [made length] == 5, "a private buffer with bytes");
+}
 // Smaller functions of Metal, each with the answer it must give.
 static NSString *const smalls = @R"(
 #include <metal_stdlib>
@@ -421,7 +446,7 @@ int main(int argc, char **argv) {
     c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:fill] endEncoding]; k = [d newComputePipelineStateWithFunction:[w newFunctionWithName:@"many"] error:&e]; check(k != nil, "kernel with several samples"); if (!k) printf("%s\n", [[e description] UTF8String]);
     x = [c computeCommandEncoder]; [x setComputePipelineState:k]; [x setBuffer:out offset:0 atIndex:0]; [x setTexture:several atIndex:0]; [x dispatchThreadgroups:(Extent){4, 1, 1} threadsPerThreadgroup:(Extent){4, 1, 1}]; [x endEncoding]; [c commit]; [c waitUntilCompleted];
     right = true; for (uint32_t i = 0; i < 16; i++) right &= n[i] == 7000 + i * 100 + 43; check(right, "samples read"); if (!right) printf("%u %u\n", n[0], n[5]);
-    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); pictures(d, queue);
+    media(d, queue); bundles(d, queue); targets(d, queue); numbers(d, queue); mixture(d, queue); groups(d, queue); tiles(d, queue); passes(d, queue); shortened(d, queue); little(d, queue); together(d, queue); only_card(d, queue); pictures(d, queue);
     e = nil; check(![d newLibraryWithSource:@"kernel void broken( { }" options:nil error:&e] && [[e localizedDescription] containsString:@"error"], "broken text"); printf("%s\n", [[e localizedDescription] UTF8String]);
   }
   printf("%d checks, %d failures\n", all, bad); return bad != 0;
