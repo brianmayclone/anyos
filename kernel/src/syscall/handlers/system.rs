@@ -1061,6 +1061,29 @@ fn sync_fd(fd: u32, flush_hardware: bool) -> u32 {
     }
 }
 
+/// The next start must not count this one as failed, however short it was. The
+/// marks are files of the system, and the caller can be any user.
+#[cfg(target_arch = "x86_64")]
+fn orderly_end() {
+    use crate::arch::x86::{acpi_pm::events, pit};
+    use crate::task::scheduler;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    extern "C" fn work() {
+        crate::drivers::nt::leaving();
+        events::leaving();
+        DONE.store(true, Ordering::Release);
+        scheduler::exit_current(0);
+    }
+    if scheduler::spawn_worker(work, 100, "orderly_end") == 0 {
+        return;
+    }
+    let began = pit::get_ticks();
+    while !DONE.load(Ordering::Acquire) && pit::get_ticks().wrapping_sub(began) < 2 * pit::TICK_HZ {
+        scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 200));
+    }
+}
+
 /// 3. Power off (ACPI) or reboot (keyboard controller reset).
 ///
 /// Full shutdown sequence with proper device teardown:
@@ -1083,7 +1106,10 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     );
 
     #[cfg(target_arch = "x86_64")]
-    crate::drivers::module::own::leaving();
+    {
+        crate::drivers::module::own::leaving();
+        orderly_end();
+    }
 
     // ── Phase 0: Linux programs close their files ──
     crate::task::scheduler::end_linux_programs(10_000);

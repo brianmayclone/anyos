@@ -216,6 +216,11 @@ extern "C" fn settled() {
     scheduler::exit_current(0);
 }
 
+/// An orderly restart soon after the start is no failure.
+pub(crate) fn leaving() {
+    let _ = vfs::delete(STARTS);
+}
+
 /// Drivers get physical addresses for their devices.
 static READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
