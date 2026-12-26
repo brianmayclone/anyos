@@ -287,6 +287,7 @@ class Builder:
                                "-DSQLITE_ENABLE_COLUMN_METADATA", "-DSQLITE_ENABLE_SNAPSHOT", "-DSQLITE_ENABLE_PREUPDATE_HOOK", "-DSQLITE_ENABLE_SESSION", "-DSQLITE_ENABLE_MATH_FUNCTIONS", "-DSQLITE_USE_URI",
                                "-DHAVE_USLEEP=1", "-DSQLITE_ENABLE_LOCKING_STYLE=0", "-DSQLITE_TEMP_STORE=1", *self.system])
         small = {f.stem: self.objects("small", [f, *sorted((HERE / "small" / f.stem).glob("*.m"))], plain) for f in sorted((HERE / "small").glob("*.m"))}
+        small["Accelerate"] += self.matrices()
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
@@ -372,6 +373,18 @@ class Builder:
         parts += self.objects("toybox", sorted(toybox.glob("toys/*/*.c")), flags)
         self.program("/usr/bin/toybox", parts)
 
+    def matrices(self):
+        """BLAS and LAPACK. The archive holds original files of CLAPACK."""
+        archive, own, folder = HERE.parent.parent / "third_party/clapack/clapack-3.2.1-selected.tar.xz", HERE / "clapack", self.work / "clapack-3.2.1"
+        stamp, digest = folder / "stamp", hashlib.sha256(archive.read_bytes()).hexdigest()
+        if not stamp.exists() or stamp.read_text() != digest:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+            run("tar", "xf", archive, "-C", folder, "--strip-components=1")
+            stamp.write_text(digest)
+        write(self.root / "usr/share/licenses/clapack/COPYING", (archive.parent / "COPYING").read_text())
+        return self.objects("clapack", [own / "base.c", *sorted(folder.glob("**/*.c"))], ["-I", own, *self.system, "-O2", "-w", "-fno-math-errno"])
+
     def codec(self):
         """Sound in AAC by FFmpeg, whose archive libs/libvideo uses too."""
         archive = HERE.parent.parent / "third_party/ffmpeg/ffmpeg-8.1.4.tar.xz"
@@ -449,6 +462,8 @@ class Builder:
         accelerate = self.root / f"{FRAMEWORKS}/Accelerate.framework/Accelerate".lstrip("/")
         parts = self.objects("test", [source / "arrays.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, accelerate, core, objc, self.libsystem(parts, [cxx, abi, objc, core, accelerate]), "-o", out / "arrays")
+        parts = self.objects("test", [source / "matrices.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, accelerate, core, objc, self.libsystem(parts, [cxx, abi, objc, core, accelerate]), "-o", out / "matrices")
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
         parts = self.objects("test", [source / "record.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])

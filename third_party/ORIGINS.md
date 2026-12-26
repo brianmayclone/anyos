@@ -234,3 +234,14 @@ and vioscsi with their INF and catalog files from the Fedora
 under its [BSD-3-Clause license](virtio-win/LICENSE). `SHA256SUMS` covers the
 files. Programs for Windows itself and debug symbols are left out. The source
 is [kvm-guest-drivers-windows](https://github.com/virtio-win/kvm-guest-drivers-windows).
+
+## CLAPACK
+
+`clapack/clapack-3.2.1-selected.tar.xz` holds 722 unmodified files of
+[CLAPACK 3.2.1](https://www.netlib.org/clapack/clapack-3.2.1-CMAKE.tgz): all of
+BLAS and the parts of LAPACK that programs for macOS have asked for so far,
+with everything these need. SHA-256 of the original archive:
+`0b3f782bc24845d85f36bafbff0f2f1384dc72df730fda4e7924ec1a70baca5a`.
+The [license](clapack/COPYING) is BSD with three clauses. The functions of the
+Fortran runtime are our own (`system/mxe/clapack`). The Accelerate framework of
+MXE uses it.
