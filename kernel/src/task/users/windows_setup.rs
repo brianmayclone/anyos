@@ -51,6 +51,15 @@ pub fn manages() -> bool {
     current_thread_is_root() || unlimited(uid, limits) && available()
 }
 
+/// Whether the current process manages the services of the machine, whoever
+/// this thread runs as. A service can offer a part of itself only when
+/// somebody asks for it, and its thread then often runs as that caller.
+pub fn serves_machine() -> bool {
+    use crate::task::scheduler::{current_process_identity, current_tid, thread_limits};
+    let uid = current_process_identity().0;
+    thread_limits(current_tid()).is_some_and(|limits| limits.process.is_none()) && installer(uid)
+}
+
 /// The account in which a manager starts a service or a task of the machine.
 /// `None` if the numbers are taken: then nothing starts, never as root instead.
 pub fn for_service() -> Option<(u16, u16)> {

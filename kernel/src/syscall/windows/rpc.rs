@@ -4,7 +4,7 @@ use super::{current_process_pd, read_wxe_string, security, waits::tell_thread, S
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::restriction::{new_loan, Restriction};
 use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, end_loan, run_thread_as};
-use crate::task::users::windows_setup::manages;
+use crate::task::users::windows_setup::{manages, serves_machine};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -463,7 +463,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         // while it is valid. A null descriptor releases the slot.
         8 if a < 32 => {
             let policy = security::Policy::capture(b, security::Kind::Port)?;
-            let machine = manages();
+            let machine = serves_machine();
             let mut bus = RPC.lock();
             let slot = a as u32;
             bus.interfaces.retain(|i| i.server != pd || i.slot != slot);

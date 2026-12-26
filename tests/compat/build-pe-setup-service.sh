@@ -29,7 +29,7 @@ for bits in 32 64; do
     make_import wtsapi32 WTSQueryUserToken@8
     make_import rpcrt4 RpcServerUseProtseqEpW@16 RpcServerListen@12 RpcBindingFromStringBindingW@8 \
         RpcBindingFree@4 RpcMgmtIsServerListening@4 \
-        RpcServerRegisterIf@12 RpcBindingInqAuthClientW@24 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
+        RpcServerRegisterIf@12 RpcServerRegisterIf3@32 RpcBindingInqAuthClientW@24 RpcBindingSetAuthInfoW@24 RpcImpersonateClient@4 RpcRevertToSelf@0 I_RpcSendReceive@4 \
         I_RpcGetBuffer@4 I_RpcFreeBuffer@4
     clang --target="$target"-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_setup_service.c" -o "$tmp/build.obj"

@@ -12,7 +12,7 @@ fn run() -> Result<(), String> {
     format();
     let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
     let root = fs.root_cluster;
-    let dir = fs.create_dir_with_mode(root, "Program Files", Some(0xF11), Some((0, 0))).map_err(fail)?;
+    let dir = fs.create_dir_with_mode(root, "Program Files", Some(0xF11), (0, 0)).map_err(fail)?;
     // name, mode, owner before, owner after
     let mut files = vec![
         (String::from("private"), 0xF00, 0, 900), (String::from("open"), 0xFFF, 0, 0),
@@ -21,11 +21,11 @@ fn run() -> Result<(), String> {
     ];
     files.extend((0..90).map(|i| (format!("closed {i} {}", "n".repeat(i % 50)), 0xF11, 0, 900)));
     for (name, mode, uid, _) in &files {
-        fs.create_file_with_mode(dir, name, Some(*mode), Some((*uid, *uid))).map_err(fail)?;
+        fs.create_file_with_mode(dir, name, Some(*mode), (*uid, *uid)).map_err(fail)?;
     }
     fs.move_to_store(dir, "linked").map_err(fail)?;
-    fs.create_dir_with_mode(dir, "Folder", Some(0xF11), Some((0, 0))).map_err(fail)?;
-    fs.create_symlink(dir, "away", "/System").map_err(fail)?;
+    fs.create_dir_with_mode(dir, "Folder", Some(0xF11), (0, 0)).map_err(fail)?;
+    fs.create_symlink(dir, "away", "/System", (0, 0)).map_err(fail)?;
 
     let wanted = |name: &str| name != "excluded";
     let first = fs.adopt("/Program Files", TO, wanted).map_err(fail)?;
@@ -53,7 +53,7 @@ fn run() -> Result<(), String> {
     };
     check(&fs, &files)?;
     // What a program closes itself, also if somebody put something else there
-    fs.create_file_with_mode(dir, "closed later", Some(0xFFF), Some((0, 0))).map_err(fail)?;
+    fs.create_file_with_mode(dir, "closed later", Some(0xFFF), (0, 0)).map_err(fail)?;
     fs.protect("/Program Files/closed later", 0, 0xF11, Some(TO)).map_err(fail)?;
     fs.protect("/Program Files/closed later", 900, 0xF00, None).map_err(fail)?;
     files.push((String::from("closed later"), 0xF00, 0, 900));

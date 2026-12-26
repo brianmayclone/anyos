@@ -102,7 +102,42 @@ fn run() -> Result<[bool; 6], FsError> {
     Ok([inside, data, away, program, unasked, kept])
 }
 
+/// Whom a new entry belongs to in a folder that LXE maintains, one that an
+/// approved Windows installation closed, and an ordinary one.
+fn new_owners() -> [bool; 4] {
+    use crate::task::users::windows_setup::{GID, UID};
+    let folder = |uid, mode, maintained| ResolvedEntry {
+        dos_attrs: 0, inode: 0, file_type: FileType::Directory, size: 0, is_symlink: false,
+        uid, gid: uid, mode, maintained, times: FileTimes::default(),
+    };
+    let (package, closed, open) = (folder(0, 0xF11, true), folder(UID, 0xF11, false), folder(UID, 0xFFF, false));
+    let plain = folder(0, 0xF11, false);
+    let tid = scheduler::current_tid();
+    let root = [
+        package.owner_of_new(true) == (0, 0),
+        closed.owner_of_new(true) == (UID, GID) && closed.owner_of_new(false) == (0, 0),
+        plain.owner_of_new(true) == (0, 0) && open.owner_of_new(true) == (0, 0),
+    ];
+    scheduler::set_thread_identity(tid, CALLER, CALLER);
+    let own = (CALLER, CALLER);
+    let user = [
+        package.owner_of_new(true) == (0, 0),
+        closed.owner_of_new(true) == own,
+        plain.owner_of_new(true) == own && open.owner_of_new(true) == own,
+    ];
+    scheduler::set_thread_identity(tid, 0, 0);
+    [root[0] && user[0], root[1], root[2] && user[2], user[1]]
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
+    for (ok, name) in new_owners().into_iter().zip([
+        "a new file in a package of Linux belongs to root",
+        "a closed folder of Windows installations passes on its owner to root, on the system volume",
+        "in an ordinary or open folder it belongs to whoever creates it",
+        "nobody else gets the owner of a closed folder",
+    ]) {
+        ctx.expect_true(ok, name);
+    }
     let names = [
         "LXE changes the folders of root, and what is new belongs to root",
         "not the data of accounts or other folders",

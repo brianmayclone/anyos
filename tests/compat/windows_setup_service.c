@@ -61,6 +61,7 @@ U API RpcBindingFromStringBindingW(const W *, H *);
 U API RpcBindingFree(H *);
 U API RpcMgmtIsServerListening(H);
 U API RpcServerRegisterIf(RPC_SERVER_INTERFACE *, const void *, void *);
+U API RpcServerRegisterIf3(RPC_SERVER_INTERFACE *, const void *, void *, U, U, U, void *, const void *);
 U API RpcBindingSetAuthInfoW(H, const W *, U, U, void *, U);
 U API RpcImpersonateClient(H);
 U API RpcBindingInqAuthClientW(H, void **, W **, U *, U *, U *);
@@ -340,7 +341,7 @@ enum { NAMES = 1, NO_FILE = 2, NO_KEY = 4, NO_SECRET = 8, NO_NAME = 16, BACK = 3
        ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, OF_ROOT = ALL - NO_FILE - NO_KEY - NO_NAME, KEEPS = 0x10000, PLAIN = 0x20000, TOKEN = 0x40000, NAMED = 0x50000, HOLDER = 0x30000,
        STRAY = 0x60000, ORPHANS = 0x70000,
        PARK = 0x80000, PARKED = 0x90000, LEAVE = 0xa0000, LATER = 0xb0000, WAS_LATER = 0xc0000, AGAIN = 0xd0000,
-       WHO = 0xe0000,
+       WHO = 0xe0000, OFFERS = 0xf0000,
        READS_CALLER = 0x1000000, BETWEEN = 0x2000000,
        LEAVES = 0x4000000, BOXED = 0x8000000, LENDS = 0x10000000, HOLDS = 0x20000000, CALLER = 0x40000000 };
 // The token of the caller is good for looking at it, nothing else.
@@ -649,6 +650,7 @@ static U holds(U pid) {
     RpcRevertToSelf();
     return held = stores(0) ? 6 : 1;
 }
+static U offers_more(void);
 static U answer(H binding, U uid) {
     if (uid == HOLDER) return held;
     if (uid == NAMED) return names_root(binding);
@@ -662,6 +664,7 @@ static U answer(H binding, U uid) {
     if (uid == WAS_LATER) return later;
     if (uid == AGAIN) return reads_again();
     if (uid == WHO) return who_calls(binding);
+    if (uid == OFFERS) return offers_more();
     if (uid & READS_CALLER && uid < BETWEEN) return reads_caller(uid & ~READS_CALLER);
     if (uid & BETWEEN) return between_calls(uid & ~BETWEEN);
     if (uid & BOXED) return boxed(uid & ~BOXED);
@@ -705,13 +708,28 @@ static RPC_SERVER_INTERFACE spec = {
     {{0x62, 0x0d, 0x1a, 0x57, 0x0c, 0x3e, 0x4b, 0x4f, 0x9c, 0x10, 0x2b, 0x5d, 0x61, 0x77, 0x08, 0xa1}, 1, 0},
     {{0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}, 2, 0},
     &table, 0, 0, 0, 0, 0};
-static U asks(U uid) {
+// A second part, which the service offers only when somebody asks for it. It does
+// so as that caller, but the part belongs to the service: others can use it.
+static RPC_SERVER_INTERFACE more = {
+    sizeof(RPC_SERVER_INTERFACE),
+    {{0x62, 0x0d, 0x1a, 0x57, 0x0c, 0x3e, 0x4b, 0x4f, 0x9c, 0x10, 0x2b, 0x5d, 0x61, 0x77, 0x08, 0xa2}, 1, 0},
+    {{0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}, 2, 0},
+    &table, 0, 0, 0, 0, 0};
+static U offers_more(void) {
+    void *open;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GRGWGX;;;WD)", 1, &open, 0)) return 2;
+    if (RpcImpersonateClient(0)) return 3;
+    const U error = RpcServerRegisterIf3(&more, 0, 0, 0, 0, 0, 0, open);
+    RpcRevertToSelf();
+    return error ? 4 : 1;
+}
+static U asks_part(RPC_SERVER_INTERFACE *part, U uid) {
     H binding;
     U got = 0;
     if (RpcBindingFromStringBindingW(L"ncalrpc:[WXE.Setup.Machine]", &binding)) return 0;
     if (!RpcBindingSetAuthInfoW(binding, L"NT AUTHORITY\\SYSTEM", 6, 10, 0, 0)) {
         RPC_MESSAGE m = {0};
-        m.Handle = binding, m.BufferLength = 4, m.RpcInterfaceInformation = &spec, m.DataRepresentation = 0x10;
+        m.Handle = binding, m.BufferLength = 4, m.RpcInterfaceInformation = part, m.DataRepresentation = 0x10;
         if (!I_RpcGetBuffer(&m)) {
             *(U *)m.Buffer = uid;
             if (!I_RpcSendReceive(&m)) got = *(U *)m.Buffer;
@@ -721,9 +739,13 @@ static U asks(U uid) {
     RpcBindingFree(&binding);
     return got;
 }
+static U asks(U uid) { return asks_part(&spec, uid); }
 // What the program of an ordinary user asks the service
 static U user_tests(void) {
-    U got = asks(LENDS | GetCurrentProcessId());
+    U got = asks(OFFERS);
+    if (got != 1) return 60 + got;
+    if (asks_part(&more, PLAIN) != 1) return 26;
+    got = asks(LENDS | GetCurrentProcessId());
     if (got != 1) return 180 + got;
     if ((got = asks(LEAVES | GetCurrentProcessId())) != 1) return 200 + got;
     U state = 3;
