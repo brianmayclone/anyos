@@ -55,13 +55,56 @@ struct State {
 }
 
 #[cfg_attr(test, derive(Debug))]
-struct FastDecoder<'a> {
+pub(crate) struct FastDecoder<'a> {
     chunks: &'a [[u8; 4]],
     uncommitted_state: State,
     save_state: &'a mut State,
 }
 
+/// Single decisions, for code that reads many of them.
+pub(crate) trait Bits {
+    fn bit(&mut self, probability: u8) -> bool;
+    fn tree(&mut self, tree: &[TreeNode], first_node: TreeNode) -> i8;
+}
+
+impl Bits for FastDecoder<'_> {
+    #[inline(always)]
+    fn bit(&mut self, probability: u8) -> bool {
+        self.fast_read_bit(probability)
+    }
+
+    #[inline(always)]
+    fn tree(&mut self, tree: &[TreeNode], first_node: TreeNode) -> i8 {
+        self.fast_read_with_tree(tree, first_node)
+    }
+}
+
+/// Reads up to the last byte of the data.
+pub(crate) struct CarefulBits<'a> {
+    pub(crate) decoder: &'a mut ArithmeticDecoder,
+    pub(crate) res: &'a mut BitResultAccumulator,
+}
+
+impl Bits for CarefulBits<'_> {
+    fn bit(&mut self, probability: u8) -> bool {
+        self.decoder.cold_read_bool(probability).or_accumulate(self.res)
+    }
+
+    fn tree(&mut self, tree: &[TreeNode], first_node: TreeNode) -> i8 {
+        self.decoder.cold_read_with_tree(tree, usize::from(first_node.index)).or_accumulate(self.res)
+    }
+}
+
 impl ArithmeticDecoder {
+    /// Read many decisions in one go. `None` if they went beyond the whole
+    /// words of the data, then nothing was read.
+    #[inline(always)]
+    pub(crate) fn attempt<T>(&mut self, read: impl FnOnce(&mut FastDecoder) -> T) -> Option<T> {
+        let mut fast = self.fast();
+        let value = read(&mut fast);
+        fast.commit_if_valid(value)
+    }
+
     pub(crate) fn new() -> ArithmeticDecoder {
         let state = State {
             chunk_index: 0,
@@ -230,6 +273,7 @@ impl ArithmeticDecoder {
     // work for those last few bytes -- in fact we even keep retrying the fast
     // method to save an if-statement --, but more than make up for that by
     // speeding up reading from the other thousands or millions of bytes.
+    #[inline(always)]
     fn fast(&mut self) -> FastDecoder<'_> {
         FastDecoder {
             chunks: &self.chunks,
@@ -380,6 +424,7 @@ impl ArithmeticDecoder {
 }
 
 impl FastDecoder<'_> {
+    #[inline(always)]
     fn commit_if_valid<T>(self, value_if_not_past_eof: T) -> Option<T> {
         // If `chunk_index > self.chunks.len()`, it means we used zeroes
         // instead of an actual chunk and `value_if_not_past_eof` is nonsense.
@@ -427,6 +472,7 @@ impl FastDecoder<'_> {
         self.commit_if_valid(value)
     }
 
+    #[inline(always)]
     fn fast_read_bit(&mut self, probability: u8) -> bool {
         let State {
             mut chunk_index,
@@ -548,6 +594,7 @@ impl FastDecoder<'_> {
         v
     }
 
+    #[inline(always)]
     fn fast_read_with_tree(&mut self, tree: &[TreeNode], mut node: TreeNode) -> i8 {
         loop {
             let prob = node.prob;

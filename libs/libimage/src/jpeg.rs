@@ -20,8 +20,6 @@ use crate::jpeg_tables::*;
 use alloc::{vec, vec::Vec};
 use bits::HuffTable;
 
-macro_rules! trace { ($($arg:tt)*) => {}; }
-
 macro_rules! fail { ($code:expr, $($arg:tt)*) => { return $code; }; }
 
 // ---------------------------------------------------------------------------

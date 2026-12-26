@@ -15,9 +15,9 @@ use super::SliceRead;
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use super::yuv;
-use super::{DecodingError, UpsamplingMethod};
+use super::DecodingError;
 
-use super::vp8_arithmetic_decoder::ArithmeticDecoder;
+use super::vp8_arithmetic_decoder::{ArithmeticDecoder, Bits, CarefulBits};
 use super::{loop_filter, transform};
 
 const MAX_SEGMENTS: usize = 4;
@@ -803,10 +803,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    const fn chroma_width(&self) -> u16 {
-        self.width.div_ceil(2)
-    }
-
     const fn buffer_width(&self) -> u16 {
         let difference = self.width % 16;
         if difference > 0 {
@@ -816,69 +812,15 @@ impl Frame {
         }
     }
 
-    /// Fills an rgb buffer from the YUV buffers
-    pub(crate) fn fill_rgb(&self, buf: &mut [u8], upsampling_method: UpsamplingMethod) {
-        const BPP: usize = 3;
-
-        match upsampling_method {
-            UpsamplingMethod::Bilinear => {
-                yuv::fill_rgb_buffer_fancy::<BPP>(
-                    buf,
-                    &self.ybuf,
-                    &self.ubuf,
-                    &self.vbuf,
-                    usize::from(self.width),
-                    usize::from(self.height),
-                    usize::from(self.buffer_width()),
-                );
-            }
-            UpsamplingMethod::Simple => {
-                yuv::fill_rgb_buffer_simple::<BPP>(
-                    buf,
-                    &self.ybuf,
-                    &self.ubuf,
-                    &self.vbuf,
-                    usize::from(self.width),
-                    usize::from(self.chroma_width()),
-                    usize::from(self.buffer_width()),
-                );
-            }
-        }
-    }
-
-    /// Fills an rgba buffer from the YUV buffers
-    pub(crate) fn fill_rgba(&self, buf: &mut [u8], upsampling_method: UpsamplingMethod) {
-        const BPP: usize = 4;
-
-        match upsampling_method {
-            UpsamplingMethod::Bilinear => {
-                yuv::fill_rgb_buffer_fancy::<BPP>(
-                    buf,
-                    &self.ybuf,
-                    &self.ubuf,
-                    &self.vbuf,
-                    usize::from(self.width),
-                    usize::from(self.height),
-                    usize::from(self.buffer_width()),
-                );
-            }
-            UpsamplingMethod::Simple => {
-                yuv::fill_rgb_buffer_simple::<BPP>(
-                    buf,
-                    &self.ybuf,
-                    &self.ubuf,
-                    &self.vbuf,
-                    usize::from(self.width),
-                    usize::from(self.chroma_width()),
-                    usize::from(self.buffer_width()),
-                );
-            }
-        }
-    }
-    /// Gets the buffer size
-    #[must_use]
-    pub fn get_buf_size(&self) -> usize {
-        self.ybuf.len() * 3
+    /// Fills a buffer of exactly this size with opaque ARGB pixels
+    pub(crate) fn fill_argb(&self, out: &mut [u32]) {
+        let planes = yuv::Planes {
+            y: &self.ybuf,
+            u: &self.ubuf,
+            v: &self.vbuf,
+            stride: usize::from(self.buffer_width()),
+        };
+        yuv::fill_argb(out, planes, usize::from(self.width));
     }
 }
 
@@ -1488,72 +1430,16 @@ impl<'a> Vp8Decoder<'a> {
         let probs = &self.token_probs[plane];
         let decoder = &mut self.partitions[p];
 
-        let mut res = decoder.start_accumulated_result();
-
-        let mut complexity = complexity;
-        let mut has_coefficients = false;
-        let mut skip = false;
-
-        for i in first..16usize {
-            let band = COEFF_BANDS[i] as usize;
-            let tree = &probs[band][complexity];
-
-            let token = decoder
-                .read_with_tree_with_first_node(tree, tree[skip as usize])
-                .or_accumulate(&mut res);
-
-            let mut abs_value = i32::from(match token {
-                DCT_EOB => break,
-
-                DCT_0 => {
-                    skip = true;
-                    has_coefficients = true;
-                    complexity = 0;
-                    continue;
-                }
-
-                literal @ DCT_1..=DCT_4 => i16::from(literal),
-
-                category @ DCT_CAT1..=DCT_CAT6 => {
-                    let probs = PROB_DCT_CAT[(category - DCT_CAT1) as usize];
-
-                    let mut extra = 0i16;
-
-                    for t in probs.iter().copied() {
-                        if t == 0 {
-                            break;
-                        }
-                        let b = decoder.read_bool(t).or_accumulate(&mut res);
-                        extra = extra + extra + i16::from(b);
-                    }
-
-                    i16::from(DCT_CAT_BASE[(category - DCT_CAT1) as usize]) + extra
-                }
-
-                c => panic!("unknown token: {c}"),
-            });
-
-            skip = false;
-
-            complexity = if abs_value == 0 {
-                0
-            } else if abs_value == 1 {
-                1
-            } else {
-                2
-            };
-
-            if decoder.read_flag().or_accumulate(&mut res) {
-                abs_value = -abs_value;
-            }
-
-            let zigzag = ZIGZAG[i] as usize;
-            block[zigzag] = abs_value * i32::from(if zigzag > 0 { acq } else { dcq });
-
-            has_coefficients = true;
+        let quantizers = [i32::from(dcq), i32::from(acq)];
+        if let Some(found) = decoder.attempt(|bits| read_tokens(bits, block, probs, first, complexity, quantizers)) {
+            return Ok(found);
         }
-
-        decoder.check(res, has_coefficients)
+        // The end of the data is near. The mean value can already be there.
+        block[first..].fill(0);
+        let mut res = decoder.start_accumulated_result();
+        let mut bits = CarefulBits { decoder, res: &mut res };
+        let found = read_tokens(&mut bits, block, probs, first, complexity, quantizers);
+        decoder.check(res, found)
     }
 
     fn read_residual_data(
@@ -1651,218 +1537,58 @@ impl<'a> Vp8Decoder<'a> {
         let (filter_level, interior_limit, hev_threshold) = self.calculate_filter_parameters(mb);
 
         if filter_level > 0 {
-            let mbedge_limit = (filter_level + 2) * 2 + interior_limit;
-            let sub_bedge_limit = (filter_level * 2) + interior_limit;
+            use loop_filter::{Kind, Limits, above, left};
+            let edge = (filter_level + 2) * 2 + interior_limit;
+            let between = Limits { hev_threshold, interior: interior_limit, edge };
+            let inside = Limits { edge: filter_level * 2 + interior_limit, ..between };
 
             // we skip subblock filtering if the coding mode isn't B_PRED and there's no DCT coefficient coded
             let do_subblock_filtering =
                 mb.luma_mode == LumaMode::B || (!mb.coeffs_skipped && mb.non_zero_dct);
 
+            let is_simple = self.frame.filter_type;
+            let (outer, inner) = if is_simple {
+                (Kind::Simple, Kind::Simple)
+            } else {
+                (Kind::Macroblock, Kind::Subblock)
+            };
+            let luma = (mby * luma_w + mbx) * 16;
+            let chroma = (mby * chroma_w + mbx) * 8;
+            let Frame { ybuf, ubuf, vbuf, .. } = &mut self.frame;
+            // Only the brightness has simple filters.
+            let mut colors = [&mut ubuf[..], &mut vbuf[..]];
+            let colors = if is_simple { &mut [][..] } else { &mut colors[..] };
+
             //filter across left of macroblock
             if mbx > 0 {
-                //simple loop filtering
-                if self.frame.filter_type {
-                    for y in 0usize..16 {
-                        let y0 = mby * 16 + y;
-                        let x0 = mbx * 16;
-
-                        loop_filter::simple_segment_horizontal(
-                            mbedge_limit,
-                            &mut self.frame.ybuf[y0 * luma_w + x0 - 4..][..8],
-                        );
-                    }
-                } else {
-                    for y in 0usize..16 {
-                        let y0 = mby * 16 + y;
-                        let x0 = mbx * 16;
-
-                        loop_filter::macroblock_filter_horizontal(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.ybuf[y0 * luma_w + x0 - 4..][..8],
-                        );
-                    }
-
-                    for y in 0usize..8 {
-                        let y0 = mby * 8 + y;
-                        let x0 = mbx * 8;
-
-                        loop_filter::macroblock_filter_horizontal(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.ubuf[y0 * chroma_w + x0 - 4..][..8],
-                        );
-                        loop_filter::macroblock_filter_horizontal(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.vbuf[y0 * chroma_w + x0 - 4..][..8],
-                        );
-                    }
+                left::<16>(outer, between, ybuf, luma, luma_w);
+                for plane in colors.iter_mut() {
+                    left::<8>(outer, between, plane, chroma, chroma_w);
                 }
             }
-
             //filter across vertical subblocks in macroblock
             if do_subblock_filtering {
-                if self.frame.filter_type {
-                    for x in (4usize..16 - 1).step_by(4) {
-                        for y in 0..16 {
-                            let y0 = mby * 16 + y;
-                            let x0 = mbx * 16 + x;
-
-                            loop_filter::simple_segment_horizontal(
-                                sub_bedge_limit,
-                                &mut self.frame.ybuf[y0 * luma_w + x0 - 4..][..8],
-                            );
-                        }
-                    }
-                } else {
-                    for x in (4usize..16 - 3).step_by(4) {
-                        for y in 0..16 {
-                            let y0 = mby * 16 + y;
-                            let x0 = mbx * 16 + x;
-
-                            loop_filter::subblock_filter_horizontal(
-                                hev_threshold,
-                                interior_limit,
-                                sub_bedge_limit,
-                                &mut self.frame.ybuf[y0 * luma_w + x0 - 4..][..8],
-                            );
-                        }
-                    }
-
-                    for y in 0usize..8 {
-                        let y0 = mby * 8 + y;
-                        let x0 = mbx * 8 + 4;
-
-                        loop_filter::subblock_filter_horizontal(
-                            hev_threshold,
-                            interior_limit,
-                            sub_bedge_limit,
-                            &mut self.frame.ubuf[y0 * chroma_w + x0 - 4..][..8],
-                        );
-
-                        loop_filter::subblock_filter_horizontal(
-                            hev_threshold,
-                            interior_limit,
-                            sub_bedge_limit,
-                            &mut self.frame.vbuf[y0 * chroma_w + x0 - 4..][..8],
-                        );
-                    }
+                for x in [4, 8, 12] {
+                    left::<16>(inner, inside, ybuf, luma + x, luma_w);
+                }
+                for plane in colors.iter_mut() {
+                    left::<8>(inner, inside, plane, chroma + 4, chroma_w);
                 }
             }
-
             //filter across top of macroblock
             if mby > 0 {
-                if self.frame.filter_type {
-                    for x in 0usize..16 {
-                        let y0 = mby * 16;
-                        let x0 = mbx * 16 + x;
-
-                        loop_filter::simple_segment_vertical(
-                            mbedge_limit,
-                            &mut self.frame.ybuf[..],
-                            y0 * luma_w + x0,
-                            luma_w,
-                        );
-                    }
-                } else {
-                    //if bottom macroblock, can only filter if there is 3 pixels below
-                    for x in 0usize..16 {
-                        let y0 = mby * 16;
-                        let x0 = mbx * 16 + x;
-
-                        loop_filter::macroblock_filter_vertical(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.ybuf[..],
-                            y0 * luma_w + x0,
-                            luma_w,
-                        );
-                    }
-
-                    for x in 0usize..8 {
-                        let y0 = mby * 8;
-                        let x0 = mbx * 8 + x;
-
-                        loop_filter::macroblock_filter_vertical(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.ubuf[..],
-                            y0 * chroma_w + x0,
-                            chroma_w,
-                        );
-                        loop_filter::macroblock_filter_vertical(
-                            hev_threshold,
-                            interior_limit,
-                            mbedge_limit,
-                            &mut self.frame.vbuf[..],
-                            y0 * chroma_w + x0,
-                            chroma_w,
-                        );
-                    }
+                above::<16>(outer, between, ybuf, luma, luma_w);
+                for plane in colors.iter_mut() {
+                    above::<8>(outer, between, plane, chroma, chroma_w);
                 }
             }
-
             //filter across horizontal subblock edges within the macroblock
             if do_subblock_filtering {
-                if self.frame.filter_type {
-                    for y in (4usize..16 - 1).step_by(4) {
-                        for x in 0..16 {
-                            let y0 = mby * 16 + y;
-                            let x0 = mbx * 16 + x;
-
-                            loop_filter::simple_segment_vertical(
-                                sub_bedge_limit,
-                                &mut self.frame.ybuf[..],
-                                y0 * luma_w + x0,
-                                luma_w,
-                            );
-                        }
-                    }
-                } else {
-                    for y in (4usize..16 - 3).step_by(4) {
-                        for x in 0..16 {
-                            let y0 = mby * 16 + y;
-                            let x0 = mbx * 16 + x;
-
-                            loop_filter::subblock_filter_vertical(
-                                hev_threshold,
-                                interior_limit,
-                                sub_bedge_limit,
-                                &mut self.frame.ybuf[..],
-                                y0 * luma_w + x0,
-                                luma_w,
-                            );
-                        }
-                    }
-
-                    for x in 0..8 {
-                        let y0 = mby * 8 + 4;
-                        let x0 = mbx * 8 + x;
-
-                        loop_filter::subblock_filter_vertical(
-                            hev_threshold,
-                            interior_limit,
-                            sub_bedge_limit,
-                            &mut self.frame.ubuf[..],
-                            y0 * chroma_w + x0,
-                            chroma_w,
-                        );
-
-                        loop_filter::subblock_filter_vertical(
-                            hev_threshold,
-                            interior_limit,
-                            sub_bedge_limit,
-                            &mut self.frame.vbuf[..],
-                            y0 * chroma_w + x0,
-                            chroma_w,
-                        );
-                    }
+                for y in [4, 8, 12] {
+                    above::<16>(inner, inside, ybuf, luma + y * luma_w, luma_w);
+                }
+                for plane in colors.iter_mut() {
+                    above::<8>(inner, inside, plane, chroma + 4 * chroma_w, chroma_w);
                 }
             }
         }
@@ -2198,6 +1924,53 @@ fn avg2(this: u8, right: u8) -> u8 {
 //
 // Clippy suggests the clamp method, but it seems to optimize worse as of rustc 1.82.0 nightly.
 #[allow(clippy::manual_clamp)]
+/// Reads the coefficients of a block, `true` if there are any.
+#[inline(always)]
+fn read_tokens(
+    decoder: &mut impl Bits,
+    block: &mut [i32; 16],
+    probs: &[[[TreeNode; NUM_DCT_TOKENS - 1]; 3]; 8],
+    first: usize,
+    mut complexity: usize,
+    quantizers: [i32; 2],
+) -> bool {
+    let mut has_coefficients = false;
+    let mut skip = false;
+    for i in first..16usize {
+        let tree = &probs[COEFF_BANDS[i] as usize][complexity];
+        let token = decoder.tree(tree, tree[skip as usize]);
+        let mut abs_value = i32::from(match token {
+            DCT_EOB => break,
+            DCT_0 => {
+                skip = true;
+                has_coefficients = true;
+                complexity = 0;
+                continue;
+            }
+            literal @ DCT_1..=DCT_4 => i16::from(literal),
+            category => {
+                // There are no other tokens in the tree.
+                let category = ((category - DCT_CAT1) as usize).min(5);
+                let mut extra = 0i16;
+                for t in PROB_DCT_CAT[category].iter().copied().take_while(|&t| t != 0) {
+                    extra = extra + extra + i16::from(decoder.bit(t));
+                }
+                i16::from(DCT_CAT_BASE[category]) + extra
+            }
+        });
+        skip = false;
+        complexity = abs_value.min(2) as usize;
+        if decoder.bit(128) {
+            abs_value = -abs_value;
+        }
+        let zigzag = ZIGZAG[i] as usize;
+        block[zigzag] = abs_value * quantizers[(zigzag > 0) as usize];
+        has_coefficients = true;
+    }
+    has_coefficients
+}
+
+#[inline(always)]
 fn add_residue(pblock: &mut [u8], rblock: &[i32; 16], y0: usize, x0: usize, stride: usize) {
     let mut pos = y0 * stride + x0;
     for row in rblock.chunks(4) {

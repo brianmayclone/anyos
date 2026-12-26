@@ -23,11 +23,6 @@ enum DecodingError {
     UnsupportedFeature,
 }
 
-enum UpsamplingMethod {
-    Bilinear,
-    Simple,
-}
-
 trait BufRead {
     fn fill_buf(&self) -> Result<&[u8], DecodingError>;
     fn consume(&mut self, n: usize);
@@ -82,13 +77,7 @@ pub(super) fn decode(data: &[u8], width: u32, height: u32, out: &mut [u32]) -> i
         return ERR_INVALID_DATA;
     };
     // The container has validated the exact output length and frame dimensions.
-    // Use this same buffer for RGBA to avoid another full image allocation.
-    let bytes = rgba_view(out);
-    frame.fill_rgba(bytes, UpsamplingMethod::Bilinear);
-    for p in out {
-        let [r, g, b, _] = p.to_ne_bytes();
-        *p = u32::from_be_bytes([255, r, g, b]);
-    }
+    frame.fill_argb(out);
     ERR_OK
 }
 

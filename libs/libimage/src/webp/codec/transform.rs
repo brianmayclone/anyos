@@ -11,6 +11,13 @@ pub(crate) fn idct4x4(block: &mut [i32]) {
     // Perform one lenght check up front to avoid subsequent bounds checks in this function
     assert!(block.len() >= 16);
 
+    // Often there is only the mean value.
+    if block[1..16].iter().fold(0, |all, value| all | value) == 0 {
+        let mean = (i64::from(block[0]) + 4) >> 3;
+        block[..16].fill(mean as i32);
+        return;
+    }
+
     for i in 0usize..4 {
         let a1 = fetch(block, i) + fetch(block, 8 + i);
         let b1 = fetch(block, i) - fetch(block, 8 + i);
