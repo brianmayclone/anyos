@@ -36,8 +36,8 @@ fn run() -> Result<(), String> {
     if fs.adopt("/Program Files/away", TO, wanted).is_ok() || fs.adopt("/Program Files/open", TO, wanted).is_ok() {
         return Err(String::from("went through something that is no folder"));
     }
-    let check = |fs: &ExFatFs| {
-        for (name, mode, _, uid) in &files {
+    let check = |fs: &ExFatFs, files: &[(String, u16, u16, u16)]| {
+        for (name, mode, _, uid) in files {
             let found = fs.get_permissions(&format!("/Program Files/{name}")).or_else(|e| match e {
                 FsError::HardLink(id) => fs.object(id).map(|f| (f.uid, f.gid, f.mode)),
                 e => Err(e),
@@ -51,13 +51,27 @@ fn run() -> Result<(), String> {
             other => Err(format!("the folder itself: {other:?}")),
         }
     };
-    check(&fs)?;
+    check(&fs, &files)?;
+    // What a program closes itself, also if somebody put something else there
+    fs.create_file_with_mode(dir, "closed later", Some(0xFFF), Some((0, 0))).map_err(fail)?;
+    fs.protect("/Program Files/closed later", 0, 0xF11, Some(TO)).map_err(fail)?;
+    fs.protect("/Program Files/closed later", 900, 0xF00, None).map_err(fail)?;
+    files.push((String::from("closed later"), 0xF00, 0, 900));
+    let refused = |r: Result<(), FsError>| matches!(r, Err(FsError::PermissionDenied));
+    if !refused(fs.protect("/Program Files/away", 0, 0xF00, Some(TO)))
+        || !refused(fs.protect("/Program Files/of a user", 0, 0xF00, Some(TO)))
+        || !matches!(fs.protect("/Program Files/linked", 0, 0xF00, Some(TO)), Err(FsError::HardLink(_)))
+        || fs.protect("/Program Files/away/bin", 0, 0xF00, Some(TO)).is_ok()
+    {
+        return Err(String::from("changed a link, a file of somebody else or one with several names"));
+    }
+    check(&fs, &files)?;
     fs.settle_links().map_err(fail)?;
     fs.link_barrier().map_err(fail)?;
     drop(fs);
     store(|| true);
     crate::fs::blockcache::invalidate_disk(DISK);
-    check(&ExFatFs::new(DISK as u32, 0).map_err(fail)?)
+    check(&ExFatFs::new(DISK as u32, 0).map_err(fail)?, &files)
 }
 
 pub(crate) fn test(ctx: &mut TestContext) {

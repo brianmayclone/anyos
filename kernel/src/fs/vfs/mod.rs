@@ -7460,6 +7460,11 @@ fn with_attributes<T>(path: &str, op: impl Fn(&str) -> Result<T, FsError>) -> Re
 
 /// Set the mode bits for a path.
 pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
+    change_mode(path, mode, |path| set_stored_mode(path, mode))
+}
+
+/// `store` writes the mode to the volume.
+fn change_mode(path: &str, mode: u16, store: impl Fn(&str) -> Result<(), FsError>) -> Result<(), FsError> {
     confinement::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
@@ -7469,7 +7474,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     protected::change(path)?;
     foreign::set_mode(path)?;
     with_attributes(path, |path| {
-        set_stored_mode(path, mode)?;
+        store(path)?;
         mounts::rights_changed(path);
         let mut vfs = vfs_lock();
         if let Some(state) = vfs.as_mut() {

@@ -28,21 +28,33 @@ fn part(folder: &str, name: &str) -> bool {
     !(registry && name.get(..8) == Some("80000001"))
 }
 
-/// Root closes this entry for others. In the folders of installations it then
-/// belongs to their account, as if `adopt` had found it. The caller checked that
-/// no link leads elsewhere.
-pub(crate) fn closed_by_root(path: &str) {
-    let inside = path.strip_prefix(DRIVE).and_then(|rest| rest.strip_prefix('/')).is_some_and(|rest| {
+/// Whether installations own this path.
+fn shared(path: &str) -> bool {
+    path .strip_prefix(DRIVE).and_then(|rest| rest.strip_prefix('/')).is_some_and(|rest| {
         let mut folder = String::from(DRIVE);
         rest.split('/').all(|name| {
             let ours = part(&folder, name);
             folder = alloc::format!("{folder}/{name}");
             ours
         })
-    });
-    if inside && crate::task::users::windows_setup::available() && super::set_owner(path, UID, GID).is_err() {
-        crate::serial_println!("wxe: {} keeps its owner", path);
-    }
+    })
+}
+
+/// Give what `owner` has at this path another mode. If root closes something in
+/// the folders of installations, it then belongs to their account, as if `adopt`
+/// had found it. Everything is checked again under the lock of the volume,
+/// because others can write to some of these folders.
+pub(crate) fn protect(path: &str, owner: u16, mode: u16) -> Result<(), FsError> {
+    let root = owner == 0 && crate::task::scheduler::current_thread_is_root();
+    let to = (root && mode & 0xF != 0xF && shared(path) && crate::task::users::windows_setup::available()).then_some((UID, GID));
+    change_mode(path, mode, |path| match prepare_detached_stat(path, false) {
+        Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: inner, .. }) => {
+            // Another name of the file can be anywhere, so it keeps its owner.
+            let to = to.filter(|_| !links::object(path));
+            driver.lock_inner().protect(inner, owner, mode, to)
+        }
+        _ => Err(FsError::NotSupported),
+    })
 }
 
 /// Give the closed files of root there to approved installations. Returns the

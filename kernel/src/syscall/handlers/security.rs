@@ -140,12 +140,16 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
 /// account of approved ones. Root only.
 /// arg1 = where to store [files changed, files with several names, folders not read] as u32,
 /// 0 to ask how far the start of the system is with this and the services (anyone may),
-/// 1 to say that it is finished
+/// 1 to say that it is finished,
+/// 2 to ask whether Windows code takes the caller for an administrator
 pub fn sys_wxe_adopt(out: u64) -> u32 {
     use crate::fs::vfs::windows_shared;
     use crate::task::users::windows_setup;
     if out == 0 {
         return windows_shared::prepared();
+    }
+    if out == 2 {
+        return u32::from(windows_setup::installer(crate::task::scheduler::current_thread_uid()));
     }
     if out == 1 {
         if !crate::task::scheduler::current_thread_is_root() {

@@ -1272,10 +1272,7 @@ fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
         let (parent, _) = path.rsplit_once('/').ok_or(5u32)?;
         vfs::stat(parent).map_err(code)?.mode
     };
-    vfs::set_mode(&path, mode).map_err(code)?;
-    if caller == 0 && st.uid == 0 && mode != 0xfff {
-        vfs::windows_shared::closed_by_root(&path);
-    }
+    vfs::windows_shared::protect(&path, st.uid, mode).map_err(code)?;
     Ok(1)
 }
 
@@ -1301,8 +1298,11 @@ fn mkdir_mode(ptr: u64, requested: Option<u16>) -> Result<u64, u32> {
     let mode = requested.or(inherited);
     match vfs::mkdir_with_mode(&path, mode) {
         Ok(()) => {
-            if requested.is_some_and(|mode| mode != 0xfff) && crate::task::scheduler::current_thread_is_root() {
-                vfs::windows_shared::closed_by_root(&path);
+            // The account of installations gets what root closes.
+            if let Some(mode) = requested.filter(|&mode| mode != 0xfff && crate::task::scheduler::current_thread_is_root()) {
+                if vfs::windows_shared::protect(&path, 0, mode).is_err() {
+                    crate::serial_println!("wxe: {} keeps its owner", path);
+                }
             }
             Ok(1)
         }

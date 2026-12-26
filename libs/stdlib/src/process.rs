@@ -428,6 +428,12 @@ pub fn wxe_prepared() -> u32 {
     syscall1(SYS_WXE_ADOPT, 0)
 }
 
+/// Whether Windows code takes this process for an administrator: root and the
+/// account of approved installations.
+pub fn wxe_administrator() -> bool {
+    syscall1(SYS_WXE_ADOPT, 2) == 1
+}
+
 /// Say that it is finished. Only root may do this.
 pub fn wxe_finish_preparing() {
     syscall1(SYS_WXE_ADOPT, 1);

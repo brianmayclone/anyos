@@ -17,6 +17,24 @@ fn closed(uid: u16, mode: u16) -> bool {
 }
 
 impl ExFatFs {
+    /// Give what `owner` has at this path another mode, and with `to` another
+    /// owner. The caller looked at it before, so it may be something else by now:
+    /// no link is followed, and `HardLink` tells of a file with several names.
+    pub(crate) fn protect(&mut self, path: &str, owner: u16, mode: u16, to: Option<(u16, u16)>) -> Result<(), FsError> {
+        self.patch_metadata(path, |entry, found| {
+            if found.attributes & ATTR_SYMLINK != 0 || found.uid != owner {
+                return Err(FsError::PermissionDenied);
+            }
+            if let Some((uid, gid)) = to {
+                entry[6..8].copy_from_slice(&uid.to_le_bytes());
+                entry[8..10].copy_from_slice(&gid.to_le_bytes());
+            }
+            entry[10..12].copy_from_slice(&mode.to_le_bytes());
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
     /// `wanted` selects the names. The folder is found without following
     /// links, and all happens under the lock of the volume, so nobody can put
     /// something else in place in between.

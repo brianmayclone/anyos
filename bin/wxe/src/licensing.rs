@@ -418,7 +418,7 @@ pub fn serve() {
                     continue;
                 }
             },
-            (PERSIST, 16 | 32) | (INSTALL, 1..) | (REMOVE, 16) if !matches!(process::getuid(), 0 | 900) => {
+            (PERSIST, 16 | 32) | (INSTALL, 1..) | (REMOVE, 16) if !process::wxe_administrator() => {
                 ADMIN_REQUIRED
             }
             (PERSIST, 16 | 32) => invalidate(&data),

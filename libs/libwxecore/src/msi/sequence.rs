@@ -692,7 +692,7 @@ pub(super) fn privileged() -> bool {
     }
     #[cfg(not(any(test, feature = "host")))]
     {
-        matches!(anyos_std::process::getuid(), 0 | 900)
+        anyos_std::process::wxe_administrator()
     }
 }
 

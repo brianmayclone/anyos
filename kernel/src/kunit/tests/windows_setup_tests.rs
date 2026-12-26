@@ -13,6 +13,8 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "sandbox", run: sandbox },
         TestCase { name: "acts_for_callers", run: acts_for_callers },
         TestCase { name: "unknown_account", run: unknown_account },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "volatile_keys", run: volatile_keys },
     ],
 };
 
@@ -88,6 +90,24 @@ fn acts_for_callers(ctx: &mut TestContext) {
         ctx.expect_true(!Restriction::NOTHING.permits_file(own, 1000, 0xFFF, right), "no right is left");
     }
     ctx.expect_true(Restriction::NOTHING.with(Restriction::NONE) == Restriction::NOTHING, "and none comes back");
+}
+
+/// Root opens its own settings first. The keys of the machine still belong to
+/// installations, and nobody finds those of somebody else.
+#[cfg(target_arch = "x86_64")]
+fn volatile_keys(ctx: &mut TestContext) {
+    use crate::syscall::windows::registry::hive;
+    let mut hives = alloc::vec::Vec::new();
+    let owner = |volume: &alloc::sync::Arc<crate::fs::vfs::tmpfs::Volume>| volume.node("").map(|node| node.stat().uid).ok();
+    ctx.expect_true(hive(&mut hives, true, (1000, 1000), false).is_none(), "a user makes none for the machine");
+    let root = hive(&mut hives, false, (0, 0), true);
+    let machine = hive(&mut hives, true, (0, 0), true);
+    ctx.expect_true(root.as_ref().and_then(owner) == Some(0), "the settings of root are its own");
+    ctx.expect_true(machine.as_ref().and_then(owner) == Some(UID), "the machine's belong to installations");
+    let again = hive(&mut hives, true, (UID, GID), true);
+    let own = hive(&mut hives, false, (UID, GID), true);
+    let same = |a: &Option<_>, b: &Option<_>| matches!((a, b), (Some(a), Some(b)) if alloc::sync::Arc::ptr_eq(a, b));
+    ctx.expect_true(same(&machine, &again) && !same(&machine, &own) && hives.len() == 3, "one for the machine and one for each user");
 }
 
 fn unknown_account(ctx: &mut TestContext) {
