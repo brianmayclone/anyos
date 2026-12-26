@@ -12,6 +12,8 @@ pub(super) const REGISTRY_WATCH: u32 = 0x0335;
 /// A stored key lies below one of two roots with names of the same length.
 /// Behind them the paths of both say the same.
 const ROOTS: [&str; 2] = ["C:\\Windows\\WXERegistry", "C:\\Windows\\WXEVolatile"];
+/// Name of a user's own settings, before the number of the user
+const USER: &str = "80000001-";
 /// Watches of one program at once
 const LIMIT: usize = 4096;
 const NAME: u32 = 1;
@@ -67,17 +69,30 @@ fn stored(ptr: u64) -> Result<String, u32> {
     ROOTS.iter().find_map(|root| path.strip_prefix(root)).map(String::from).ok_or(87)
 }
 
+/// Whether the user `uid` may hear of changes below `path`. The settings of a
+/// user lie in `\80000001-<uid>`. Others do not hear when they change, only the
+/// administrator does. A path without a key would hear of everything.
+fn may_hear(path: &str, uid: u32) -> bool {
+    let Some(first) = path.strip_prefix('\\').and_then(|rest| rest.split('\\').next()) else { return false };
+    let Some(owner) = first.strip_prefix(USER) else { return !first.is_empty() };
+    uid == 0 || u32::from_str_radix(owner, 16) == Ok(uid)
+}
+
 fn add(pd: u64, ptr: u64) -> Result<(), u32> {
     // key, event, path, filter, subtree
     let raw = copy_user_bytes(ptr, 32, 32).ok_or(998u32)?;
     let long = |at: usize| u64::from_le_bytes(core::array::from_fn(|i| raw[at + i]));
     let word = |at: usize| u32::from_le_bytes(core::array::from_fn(|i| raw[at + i]));
     let filter = word(24);
+    let path = stored(long(16))?;
+    if !may_hear(&path, u32::from(scheduler::current_thread_uid())) {
+        return Err(5); // ERROR_ACCESS_DENIED
+    }
     let watch = Watch {
         pd,
         thread: if filter & THREAD_AGNOSTIC == 0 { scheduler::current_tid() } else { 0 },
         key: long(0),
-        path: stored(long(16))?,
+        path,
         filter: filter & (NAME | VALUE),
         subtree: word(28) != 0,
         signal: handles::completion_event(long(8))?,
@@ -127,6 +142,15 @@ pub(super) fn cleanup(pd: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_administrator_hears_of_the_settings_of_others() {
+        let own = "\\80000001-000003E8\\KSOFTWARE";
+        assert!(may_hear(own, 1000) && may_hear(own, 0) && !may_hear(own, 1001));
+        assert!(!may_hear("\\80000001-000003E8", 1001) && !may_hear("\\80000001-", 1001));
+        assert!(may_hear("\\800000026\\KSOFTWARE", 1001));
+        assert!(!may_hear("", 0) && !may_hear("\\", 0) && !may_hear("X\\KSOFTWARE", 0));
+    }
 
     #[test]
     fn a_watch_hears_of_its_own_level_or_of_the_whole_tree() {
