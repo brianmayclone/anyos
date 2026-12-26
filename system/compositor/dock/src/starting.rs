@@ -108,7 +108,7 @@ pub fn subject<'a>(path: &'a str, args: &'a str) -> Option<Subject<'a>> {
     if let Some(end) = path.find(".app/") {
         return Some(Subject::Bundle(&path[..end + 4]));
     }
-    if !matches!(path, "/System/bin/wxe" | "/System/bin/axe" | "/System/bin/mxe") {
+    if !matches!(path, "/System/bin/wxe" | "/System/bin/axe" | "/System/bin/mxe" | "/System/bin/anypkg") {
         return None;
     }
     // The first word is the program itself, in quotes from the Finder.

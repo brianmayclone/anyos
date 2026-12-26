@@ -293,6 +293,9 @@ fn worker_entry() {
     if recovering {
         recover_pending_upgrade();
     }
+    if libanypkg::install::recover(libanypkg::install::APPLICATIONS) {
+        println!("init: finished an interrupted installation of an application");
+    }
     retire_asl::migrate(recovering);
     retire_code::migrate(recovering);
 

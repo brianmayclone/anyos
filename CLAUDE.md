@@ -55,6 +55,7 @@ Affected files:
 - `libs/libimage/` / `libs/libimage_client/` -- Image decoding (BMP, PNG, JPEG, GIF, ICO)
 - `libs/librender/` / `libs/librender_client/` -- 2D rendering primitives
 - `libs/libdb/` / `libs/libdb_client/` -- Key-value database
+- `libs/libanypkg/` -- Signed packages with one application (format, publishers, installation)
 - `libs/libzip/` / `libs/libzip_client/` -- ZIP/TAR/GZIP archive handling
 - `libs/libhttp/` / `libs/libhttp_client/` -- HTTP client/server
 - `libs/libsvg/` / `libs/libsvg_client/` -- SVG rasterizer
@@ -119,6 +120,7 @@ Affected files:
 - `docs/stdlib-api.md` -- anyos_std library reference
 - `docs/architecture.md` -- System architecture overview
 - `docs/services.md` -- System services documentation
+- `docs/packages.md` -- Signed packages (.anypkg): format, making, installing
 - `docs/ami.md` -- Package manager / system info daemon documentation
 - `docs/libc-api.md` -- C library reference (32-bit)
 - `docs/libcxx-api.md` -- 64-bit C (libc64) and C++20 (libcxx) standard library reference

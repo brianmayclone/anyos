@@ -74,6 +74,7 @@ jpeg|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 bmp|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 gif|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 ico|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
+anypkg|/System/bin/anypkg|/System/media/icons/package.ico\n\
 apk|/System/bin/axe|/System/media/icons/package.ico\n\
 apks|/System/bin/axe|/System/media/icons/package.ico\n\
 apkm|/System/bin/axe|/System/media/icons/package.ico\n\

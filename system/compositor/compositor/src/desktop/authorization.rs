@@ -297,6 +297,7 @@ impl Dialog {
             14 => tr("Settings", "Einstellungen"),
             15 => tr("macOS Apps", "macOS-Programme"),
             16 => "anyOS Studio",
+            20 => tr("App Installer", "App-Installation"),
             _ => tr("Unknown application", "Unbekanntes Programm"),
         };
         p.fill(0);

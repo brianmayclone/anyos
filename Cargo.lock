@@ -240,6 +240,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anypkg"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanypkg",
+ "libanyui_client",
+]
+
+[[package]]
 name = "anyrc"
 version = "0.1.0"
 dependencies = [
@@ -1705,6 +1714,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libami",
+ "libanypkg",
  "libanyui_client",
  "libconf_schema",
  "libimage_client",
@@ -1845,6 +1855,15 @@ name = "libami"
 version = "0.1.0"
 dependencies = [
  "libsyscall",
+]
+
+[[package]]
+name = "libanypkg"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libtls",
+ "libzip",
 ]
 
 [[package]]

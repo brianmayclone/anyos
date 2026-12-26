@@ -1,0 +1,25 @@
+[package]
+name = "libanypkg"
+version = "0.1.0"
+edition = "2021"
+description = "Signed packages with one application, see docs/packages.md"
+
+[features]
+# Tools and tests on the development machine
+host = ["libtls/host", "libzip/host"]
+# Installation into a running anyOS
+system = ["dep:anyos_std", "libzip/embedded"]
+
+[dependencies]
+libtls = { path = "../libtls" }
+libzip = { path = "../libzip" }
+anyos_std = { path = "../stdlib", optional = true }
+
+[profile.dev]
+opt-level = 2
+[profile.release]
+panic = "abort"
+
+[[bin]]
+name = "anypkg-make"
+required-features = ["host"]

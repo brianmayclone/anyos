@@ -43,6 +43,8 @@ pub mod theme;
 
 #[cfg(not(feature = "host"))]
 pub mod form;
+#[cfg(not(feature = "host"))]
+pub mod steps;
 
 #[cfg(not(feature = "host"))]
 use dynlink::{dl_open, dl_sym, DlHandle};
