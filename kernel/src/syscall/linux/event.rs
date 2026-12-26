@@ -12,7 +12,7 @@ use crate::{
     task::scheduler,
 };
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 
 const CLOEXEC: u32 = 0x80000;
@@ -58,10 +58,13 @@ struct Watch {
     writes: u64,
     reads: u32,
     disabled: bool,
+    /// Differs in every registration, also in an equal one that follows.
+    change: u64,
 }
 
 static HANDLES: Spinlock<Vec<Handle>> = Spinlock::new(Vec::new());
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
+static NEXT_CHANGE: AtomicU64 = AtomicU64::new(1);
 
 fn lookup(id: u32) -> Option<Arc<Object>> {
     HANDLES
@@ -397,6 +400,7 @@ pub(super) fn control(epfd: u32, op: u32, fd: u32, ptr: u64) -> u64 {
         writes: 0,
         reads: 0,
         disabled: false,
+        change: NEXT_CHANGE.fetch_add(1, Ordering::Relaxed),
     };
     if op != 2 {
         let Some(b) = copy_user_bytes(ptr, EVENT_SIZE, EVENT_SIZE) else {
@@ -500,11 +504,10 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
                 continue;
             }
             let mut active = list.lock();
+            // Another thread may have taken the event and registered again. Then
+            // what was seen above is no longer true.
             let Some(i) = active.iter().position(|a| {
-                a.fd == w.fd
-                    && a.kind == w.kind
-                    && a.data == w.data
-                    && a.mask == w.mask
+                a.change == w.change
                     && !a.disabled
                     && a.last == w.last
                     && a.writes == w.writes

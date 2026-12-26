@@ -40,6 +40,7 @@ If anyOS stops while it starts, switch the computer off and on again. After two 
 - **Linux and Android programs that wait** for data from another program or thread now sleep until it arrives. Before, they looked every millisecond. In a test, 16 waiting threads used about 85 times less processor time. Waiting for the network works as before.
 - **Android system files** load page by page when an app reads them, no longer as a whole at the start of each app.
 - **Windows programs that map a file** get an error when they read past its end, as in Windows. Before, they read zeros there.
+- **Linux programs with several threads** that share the work of one event list no longer get an event a second time that another thread has already dealt with.
 - **Names that do not exist** are answered at once instead of reading the whole folder again. Programs ask for many of them when they start.
 - **Security:** reading and writing a whole drive past its files, and changing its partitions, now needs root. Setting the clock and the name of the computer needs an administrator.
 - **Windows programs that talk through pipes** no longer wait for fixed pauses, and a new thread takes its stack only when it needs it.
