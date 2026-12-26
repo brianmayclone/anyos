@@ -57,6 +57,6 @@ licenses=$sysroot/System/share/licenses
 install -D -m 644 "$store/dxvk.txt" "$licenses/dxvk/LICENSE"
 install -D -m 644 "$store/mesa.rst" "$licenses/mesa/lavapipe.rst"
 install -D -m 644 "$store/llvm.txt" "$licenses/llvm/LICENSE.TXT"
-install -D -m 644 "$store/wxe-d3d11.dll" "$sysroot/System/share/wxe/d3d11.dll"
-install -D -m 644 "$store/wxe-vulkan.dll" "$sysroot/System/share/wxe/vulkan.dll"
+python3 "$here/place_dll.py" "$store/wxe-d3d11.dll" "$sysroot/System/share/wxe/d3d11.dll"
+python3 "$here/place_dll.py" "$store/wxe-vulkan.dll" "$sysroot/System/share/wxe/vulkan.dll"
 echo "$id" >"$sysroot/System/share/wxe/d3d11.id"

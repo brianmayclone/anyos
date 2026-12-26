@@ -55,6 +55,6 @@ licenses=$sysroot/System/share/licenses
 install -D -m 644 "$store/vkd3d-proton.txt" "$licenses/vkd3d-proton/LICENSE"
 install -D -m 644 "$store/dxil-spirv.txt" "$licenses/dxil-spirv/LICENSE.MIT"
 install -D -m 644 "$store/dxbc-spirv.txt" "$licenses/dxbc-spirv/LICENSE"
-install -D -m 644 "$store/d3d12.dll" "$sysroot/System/share/wxe/d3d12.dll"
-install -D -m 644 "$store/d3d12core.dll" "$sysroot/System/share/wxe/d3d12core.dll"
+python3 "$here/place_dll.py" "$store/d3d12.dll" "$sysroot/System/share/wxe/d3d12.dll"
+python3 "$here/place_dll.py" "$store/d3d12core.dll" "$sysroot/System/share/wxe/d3d12core.dll"
 echo "$id" >"$sysroot/System/share/wxe/d3d12.id"

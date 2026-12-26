@@ -24,7 +24,7 @@ set(_opengl_files
 add_custom_command(
   OUTPUT ${_opengl_files}
   COMMAND ${CMAKE_COMMAND} -E env "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_opengl_src}/stage-opengl.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-opengl"
-  DEPENDS "${_opengl_src}/stage-opengl.sh" "${_opengl_src}/build.sh" "${_opengl_src}/mingw64.ini"
+  DEPENDS "${_opengl_src}/stage-opengl.sh" "${_opengl_src}/place_dll.py" "${_opengl_src}/build.sh" "${_opengl_src}/mingw64.ini"
       "${_opengl_src}/virpipe.patch" "${_opengl_src}/wxe_pipe.h" "${_opengl_src}/mingw-names.sh"
   JOB_POOL heavy
   VERBATIM

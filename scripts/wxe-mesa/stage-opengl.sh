@@ -55,6 +55,6 @@ if ! intact; then
 fi
 install -D -m 644 "$store/license.rst" "$sysroot/System/share/licenses/mesa/opengl.rst"
 for file in opengl32 wxe_gallium_wgl; do
-    install -D -m 644 "$store/$file.dll" "$sysroot/System/share/wxe/$file.dll"
+    python3 "$here/place_dll.py" "$store/$file.dll" "$sysroot/System/share/wxe/$file.dll"
 done
 echo "$id" >"$sysroot/System/share/wxe/opengl.id"

@@ -27,7 +27,7 @@ set(_d3d11_files
 add_custom_command(
   OUTPUT ${_d3d11_files}
   COMMAND ${CMAKE_COMMAND} -E env "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_d3d11_src}/stage-d3d11.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-d3d11"
-  DEPENDS "${_d3d11_src}/stage-d3d11.sh" "${_d3d11_src}/build-d3d11.sh" "${_d3d11_src}/mingw64.ini"
+  DEPENDS "${_d3d11_src}/stage-d3d11.sh" "${_d3d11_src}/place_dll.py" "${_d3d11_src}/build-d3d11.sh" "${_d3d11_src}/mingw64.ini"
       "${_d3d11_src}/dxvk.patch" "${_d3d11_src}/lavapipe.patch" "${_d3d11_src}/llvm-config.sh" "${_d3d11_src}/disk_cache_windows.c"
   JOB_POOL heavy
   VERBATIM

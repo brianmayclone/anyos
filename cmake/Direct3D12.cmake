@@ -26,7 +26,7 @@ set(_d3d12_files
 add_custom_command(
   OUTPUT ${_d3d12_files}
   COMMAND ${CMAKE_COMMAND} -E env "JOBS=${ANYOS_HEAVY_JOBS}" bash "${_d3d12_src}/stage-d3d12.sh" "${SYSROOT_DIR}" "${CMAKE_BINARY_DIR}/wxe-d3d12"
-  DEPENDS "${_d3d12_src}/stage-d3d12.sh" "${_d3d12_src}/build-d3d12.sh" "${_d3d12_src}/mingw64.ini"
+  DEPENDS "${_d3d12_src}/stage-d3d12.sh" "${_d3d12_src}/place_dll.py" "${_d3d12_src}/build-d3d12.sh" "${_d3d12_src}/mingw64.ini"
       "${_d3d12_src}/vkd3d.patch" "${_d3d12_src}/mingw-names.sh"
   JOB_POOL heavy
   VERBATIM

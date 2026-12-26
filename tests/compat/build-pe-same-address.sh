@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# build-pe-same-address.sh OUT64
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS ExitProcess LoadLibraryA >"$tmp/kernel.def"
+llvm-dlltool -m i386:x86-64 -d "$tmp/kernel.def" -l "$tmp/kernel.lib"
+clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall -Wextra -Werror \
+    -c "$(dirname "$0")/windows_same_address.c" -o "$tmp/test.obj"
+lld-link /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" "$tmp/test.obj" "$tmp/kernel.lib"
