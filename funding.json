@@ -1,0 +1,39 @@
+{
+  "version": "1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Christian Möller",
+    "email": "c.moeller.ffo@gmail.com",
+    "description": "Creator and lead developer of anyOS, an independent MIT-licensed desktop operating system written in Rust from the kernel up (1.73M lines), running Linux, Windows, Android and macOS applications side by side via native compatibility bridges. 492 app editions tested, 270 usable. Built by two developers, ~90% by Christian, working extensively with AI coding agents under human direction and verification.",
+    "webpageUrl": { "url": "https://get-anyos.com" }
+  },
+  "projects": [
+    {
+      "guid": "anyos",
+      "name": "anyOS",
+      "description": "Independent desktop OS in Rust: own kernel, drivers, compositor, native LXE/WXE/AXE/MXE bridges (Wine-like, not VMs). Release 0.5.5874, MIT.",
+      "webpageUrl": { "url": "https://get-anyos.com" },
+      "repositoryUrl": { "url": "https://github.com/brianmayclone/anyos" },
+      "licenses": ["spdx:MIT"],
+      "tags": ["operating-system", "rust", "kernel", "compatibility", "desktop"]
+    }
+  ],
+  "funding": {
+    "channels": [
+      { "guid": "floss-fund", "type": "payment-provider", "address": "https://dir.floss.fund" }
+    ],
+    "plans": [
+      {
+        "guid": "full-time-2027",
+        "status": "active",
+        "name": "Full-time anyOS development",
+        "description": "Fund full-time development of anyOS: driver and hardware enablement, compatibility testing infrastructure, installer/updates, documentation.",
+        "amount": 50000,
+        "currency": "USD",
+        "frequency": "yearly",
+        "channels": ["floss-fund"]
+      }
+    ]
+  }
+}
