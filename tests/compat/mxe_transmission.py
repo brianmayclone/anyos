@@ -44,9 +44,9 @@ class Files(http.server.SimpleHTTPRequestHandler):
 
 
 STEPS = r"""
-wait 13
+wait 30
 key ret
-wait 2
+wait 4
 click 727 650
 wait 15
 shot loaded
