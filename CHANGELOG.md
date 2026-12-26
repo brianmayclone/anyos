@@ -41,6 +41,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Reading the screen needs your consent:** every program that wants a picture of the whole screen has to ask, as for camera and microphone. Only Screenshot and the servers for VNC and RDP do without.
 - **VNC:** the server keeps the connection after the first picture, and the client follows when the resolution of the screen changes.
 - **Settings:** the switch for the detailed kernel log shows whether it is on.
+- **Linux programs with long commands:** a program gets all of its arguments, also if one is longer than 4096 characters. Before, the rest was cut off, which could break large builds.
 - **Programs start with less work:** a program that brings no new settings no longer makes the settings service write to the disk at each start, and the log of that service no longer grows with it.
 
 ## 0.5.6435 (2026-12-26)

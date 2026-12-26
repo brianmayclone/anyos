@@ -761,6 +761,27 @@ pub(super) const MAX_EXEC_ARG_ENTRIES: usize = 256 * 1024;
 /// can never overflow the stack — it only rejects oversized arg lists cleanly.
 pub(super) const MAX_EXEC_ARG_BYTES: usize = 2 * 1024 * 1024;
 
+/// One argument, with its zero byte at most as long as on Linux. A longer one
+/// is refused as there, never cut: it may be a whole script after `sh -c`.
+fn read_exec_string(ptr: u64) -> Result<String, i32> {
+    const MAX_ARG_STRLEN: usize = 128 * 1024;
+    let mut bytes = Vec::new();
+    while bytes.len() < MAX_ARG_STRLEN {
+        // Up to the end of the page, the next one may not be there.
+        let at = ptr.checked_add(bytes.len() as u64).ok_or(EFAULT)?;
+        let done = bytes.len();
+        let room = (4096 - (at & 4095) as usize).min(MAX_ARG_STRLEN - done);
+        if !handlers::helpers::append_user_bytes(&mut bytes, at, room) {
+            return Err(EFAULT);
+        }
+        if let Some(end) = bytes[done..].iter().position(|&b| b == 0) {
+            bytes.truncate(done + end);
+            return String::from_utf8(bytes).map_err(|_| EFAULT);
+        }
+    }
+    Err(E2BIG)
+}
+
 fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i32> {
     if ptr == 0 {
         return Ok(Vec::new());
@@ -781,12 +802,12 @@ fn read_exec_string_array(ptr: u64, max_entries: usize) -> Result<Vec<String>, i
         if string_ptr == 0 {
             return Ok(out);
         }
-        let s = handlers::helpers::read_user_str_safe(string_ptr).ok_or(EFAULT)?;
+        let s = read_exec_string(string_ptr)?;
         total = total.checked_add(s.len() + 1).ok_or(E2BIG)?;
         if total > MAX_EXEC_ARG_BYTES {
             return Err(E2BIG);
         }
-        out.push(String::from(s));
+        out.push(s);
     }
     Err(E2BIG)
 }

@@ -523,7 +523,7 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         _ => {}
     }
     let len = len.min(TRANSFER_LIMIT);
-    let ret = transfer_ret(handlers::read_from_entry(fd, buf_ptr, len as u32, Some(entry)), buf_ptr, len);
+    let ret = transfer_ret(handlers::read_from_entry(fd, buf_ptr, len as u32, Some(entry)), buf_ptr, len, true);
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         trace::trace_file_io("file-read", fd, global_id, len, ret, buf_ptr);
     }
@@ -531,9 +531,11 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
 }
 
 /// The native calls have one value for every failure without a reason of the
-/// file system. Tell memory that is not there apart.
-fn transfer_ret(ret: u32, buf_ptr: u64, len: u64) -> u64 {
-    if ret == u32::MAX && !handlers::helpers::is_user_range_accessible(buf_ptr, len) {
+/// file system. Tell memory apart that is not there, or that a `read` into it
+/// may not change.
+fn transfer_ret(ret: u32, buf_ptr: u64, len: u64, read: bool) -> u64 {
+    use handlers::helpers::{is_user_range_accessible, is_user_range_writable};
+    if ret == u32::MAX && !(if read { is_user_range_writable(buf_ptr, len) } else { is_user_range_accessible(buf_ptr, len) }) {
         return linux_err(EFAULT);
     }
     anyos_u32_ret(ret)
@@ -600,7 +602,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return linux_fb_write(fd, position, buf_ptr, len);
     }
     let len = len.min(TRANSFER_LIMIT);
-    let ret = transfer_ret(handlers::sys_write(fd, buf_ptr, len as u32), buf_ptr, len);
+    let ret = transfer_ret(handlers::sys_write(fd, buf_ptr, len as u32), buf_ptr, len, false);
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         if ret == linux_err(EACCES) {
             return linux_err(write_errno(global_id, crate::fs::vfs::FsError::PermissionDenied));
