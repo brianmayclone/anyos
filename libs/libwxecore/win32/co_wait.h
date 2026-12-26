@@ -19,7 +19,12 @@ u32 WIN(CoWaitForMultipleHandles, 20)
     int apt, qualifier;
     int sta = !CoGetApartmentType(&apt, &qualifier) && (apt == 0 || apt == 3);
     u32 start = GetTickCount();
+    // The kernel cannot wait for all of them, for APCs or for things that are
+    // no objects of its own, and for messages at once.
+    int native = !(flags & 3);
+    for (u32 i = 0; i < n; ++i) native &= (u32)(handles[i] >> 24) == 0x52;
     for (;;) {
+        u32 seen = news_number();
         u32 status = WaitForMultipleObjectsEx(n, handles, flags & 1, sta ? 0 : ms, flags & 2);
         if (status == UINT32_MAX) return 0x80070000 | (GetLastError() & 0xffff);
         if (status != 258) {
@@ -39,6 +44,17 @@ u32 WIN(CoWaitForMultipleHandles, 20)
                 continue;
             }
         }
-        Sleep(1);
+        u32 waited = native ? n : 0, spent = GetTickCount() - start;
+        // Timers do not tell. They matter when window messages are dispatched.
+        u32 left = native && !(flags & 16) ? NEWS_ANSWER : NEWS_LOOP;
+        if (ms != UINT32_MAX) {
+            u32 rest = spent < ms ? ms - spent : 0;
+            if (left > rest) left = rest;
+        }
+        status = news_wait(seen, waited, handles, left);
+        if (status < waited || (status >= 0x80 && status < 0x80 + waited)) { // taken, or abandoned
+            *index = status;
+            return 0;
+        }
     }
 }

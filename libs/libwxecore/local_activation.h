@@ -46,12 +46,12 @@ static u32 API proxy_query(Object *o, const Guid *iid, void **out) {
     return 0;
 }
 static u32 proxy_wait(LocalProxy *p, void **out) {
-    u32 hr = 0x8000000a;
-    for (unsigned i = 0; i < 5000; ++i) {
+    u32 hr, start = GetTickCount();
+    for (;;) {
+        u32 seen = news_number();
         hr = local_call(6, p->ticket, 0);
-        if (hr != 0x8000000a) break;
-        wxe_pump_activation();
-        Sleep(1);
+        if (hr != 0x8000000a || GetTickCount() - start >= 5000) break;
+        if (!wxe_pump_activation()) news_answer(seen, start, 5000);
     }
     if (hr >> 31) {
         proxy_release(&p->base);

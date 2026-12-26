@@ -47,7 +47,7 @@ typedef struct StaRequest {
     const WxeMethod *method;
     uintptr_t args[WXE_ABI_MAX_ARGS];
     struct StaProxy *result;
-    u32 done, status, bound;
+    u32 done, status, bound, caller;
 } StaRequest;
 typedef struct StaProxy {
     AutomationProxy iface;
@@ -519,7 +519,9 @@ static u32 sta_unmarshal(const Guid *key, const Guid *iid, void **out) {
 
 static void sta_finish(StaRequest *r, u32 hr) {
     r->status = hr;
+    u32 caller = r->caller; // the request is gone once it is done
     __atomic_store_n(&r->done, 1, __ATOMIC_RELEASE);
+    news_tell(caller);
 }
 // Remove a disconnected or unused binding under the lock, then drop the
 // server reference on its original thread, outside the lock.
@@ -632,11 +634,16 @@ static u32 sta_send(StaProxy *p, StaRequest *r) {
         leave();
         return 0x800401fd;
     }
+    r->caller = GetCurrentThreadId();
     p->pending = r;
+    u32 owner = p->apartment;
     leave();
+    news_tell(owner);
     u32 start = GetTickCount();
-    while (!__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) {
-        wxe_pump_activation();
+    for (;;) {
+        u32 seen = news_number();
+        if (__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) break;
+        int served = wxe_pump_activation();
         if (GetTickCount() - start >= 30000) {
             enter();
             if (p->pending == r) {
@@ -646,7 +653,7 @@ static u32 sta_send(StaProxy *p, StaRequest *r) {
             }
             leave();
         }
-        Sleep(1);
+        if (!served) news_wait(seen, 0, NULL, NEWS_ANSWER);
     }
     return r->status;
 }

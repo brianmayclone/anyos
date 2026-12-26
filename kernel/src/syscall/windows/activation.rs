@@ -84,7 +84,24 @@ impl Broker {
             slots: Vec::new(),
         }
     }
-    fn cleanup(&mut self, pd: u64) {
+    /// The thread at the other end of a ticket.
+    fn partner(&self, p: Peer, ticket: u32) -> Option<u32> {
+        let slot = self.slots.iter().find(|s| s.ticket == ticket)?;
+        if slot.server == p {
+            slot.client.map(|c| c.tid)
+        } else if slot.client.is_some_and(|c| c.pd == p.pd && c.same_user(p)) {
+            Some(slot.server.tid)
+        } else {
+            None
+        }
+    }
+    /// Returns the threads of other programs that dealt with this one.
+    fn cleanup(&mut self, pd: u64) -> Vec<u32> {
+        let left = self.slots.iter().filter_map(|s| match s.client {
+            Some(client) if s.server.pd == pd => Some(client.tid),
+            Some(client) if client.pd == pd => Some(s.server.tid),
+            _ => None,
+        }).collect();
         self.slots.retain_mut(|s| {
             if s.server.pd == pd {
                 return false;
@@ -98,6 +115,7 @@ impl Broker {
             }
             true
         });
+        left
     }
     fn publish(&mut self, p: Peer, cls: [u8; 16]) -> u32 {
         self.insert(p, Key::Class(cls), None)
@@ -411,7 +429,8 @@ impl Broker {
 static BUS: Spinlock<Broker> = Spinlock::new(Broker::new());
 #[cfg(not(test))]
 pub(super) fn cleanup(pd: u64) {
-    BUS.lock().cleanup(pd)
+    let left = BUS.lock().cleanup(pd);
+    left.into_iter().for_each(super::waits::tell_thread);
 }
 #[cfg(not(test))]
 pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
@@ -443,7 +462,12 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
                 return BAD_PTR;
             };
             let packet = Arc::from(data);
-            return BUS.lock().send(p, op, hr, packet);
+            let (status, other) = {
+                let mut bus = BUS.lock();
+                (bus.send(p, op, hr, packet), bus.partner(p, hr))
+            };
+            tell(status, other);
+            return status;
         }
         let packet = match BUS.lock().peek(p, op, hr, count) {
             Ok(packet) => packet,
@@ -459,7 +483,13 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
         else {
             return 0x80004003;
         };
-        return BUS.lock().item(p, op, name);
+        let (status, other) = {
+            let mut bus = BUS.lock();
+            let status = bus.item(p, op, name);
+            (status, if op == 10 { bus.partner(p, status) } else { None })
+        };
+        tell(0, other);
+        return status;
     }
     if matches!(op, 1 | 2 | 18) {
         let Some(raw) = crate::syscall::handlers::helpers::copy_user_bytes(arg, 16, 16) else {
@@ -479,7 +509,21 @@ pub(super) fn dispatch(op: u32, arg: u64, hr: u32) -> u32 {
     if matches!(op, 20..=22) && arg > u32::MAX as u64 {
         return OFFLINE;
     }
-    BUS.lock().command(p, op, arg as u32, hr)
+    // 4 made, 5 withdrawn, 7 released, 8 wanted. The slot can be gone afterwards.
+    let (status, other) = {
+        let mut bus = BUS.lock();
+        let other = if matches!(op, 4 | 5 | 7 | 8) { bus.partner(p, arg as u32) } else { None };
+        (bus.command(p, op, arg as u32, hr), other)
+    };
+    tell(status, other);
+    status
+}
+/// The other side sleeps until it hears of what it waits for.
+#[cfg(not(test))]
+fn tell(status: u32, other: Option<u32>) {
+    if let (0, Some(tid)) = (status, other) {
+        super::waits::tell_thread(tid);
+    }
 }
 
 #[cfg(test)]
@@ -517,6 +561,9 @@ mod tests {
         assert_eq!(b.command(SERVER, 3, k, 0), 0);
         assert_eq!(b.command(CLIENT, 4, k, 0), OFFLINE);
         assert_eq!(b.command(SERVER, 4, k, 0x80004002), 0);
+        assert_eq!(b.partner(CLIENT, k), Some(SERVER.tid));
+        assert_eq!(b.partner(SERVER, k), Some(CLIENT.tid));
+        assert_eq!(b.partner(Peer { pd: 3, ..CLIENT }, k), None);
         assert_eq!(b.command(CLIENT, 6, k, 0), 0x80004002);
         assert_eq!(b.command(CLIENT, 7, k, 0), 0);
         assert_eq!(b.command(SERVER, 3, k, 0), 2);

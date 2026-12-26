@@ -269,9 +269,11 @@ static u32 export_object(Object *object, const Guid *iid, const uint16_t *client
     return 0;
 }
 static void export_drop(u32 id, const uint16_t *client, u32 count) {
+    u32 owner = 0;
     enter();
     for (Export *e = exports; e; e = e->next) {
         if (e->id != id) continue;
+        owner = e->apartment;
         for (Holder **at = &e->holders; *at; at = &(*at)->next) {
             Holder *h = *at;
             if (!same_name(h->client, client)) continue;
@@ -287,6 +289,7 @@ static void export_drop(u32 id, const uint16_t *client, u32 count) {
         break;
     }
     leave();
+    if (owner && owner != GetCurrentThreadId()) news_tell(owner);
 }
 // A client that ended without releasing leaves its endpoint closed.
 static void export_sweep(void) {
@@ -373,6 +376,7 @@ typedef struct Job {
     uint8_t *data, *reply;
     u32 apartment, size, state; // 0 waits, 1 runs, 2 done
     u32 thread, answered;       // that runs the call
+    u32 worker;                 // that took it and waits for its end
     u32 impersonating, level;   // SecurityIdentification or SecurityImpersonation
 } Job;
 static Job *jobs;
@@ -543,7 +547,9 @@ static int remote_pump(void) {
         if (!j) break;
         job_run(j);
         job_reply(j, 0);
+        const u32 worker = j->worker; // the job is gone once it is done
         __atomic_store_n(&j->state, 2, __ATOMIC_RELEASE);
+        news_tell(worker);
         handled = 1;
     }
     export_collect(apartment);
@@ -565,6 +571,7 @@ static u32 job_admit(Job *j) {
         if (e) j->apartment = e->apartment;
         else hr = GONE;
     }
+    j->worker = GetCurrentThreadId();
     if (!hr) {
         if (!j->apartment) j->state = 1, j->thread = GetCurrentThreadId();
         j->next = jobs;
@@ -581,7 +588,14 @@ static void job_serve(BusPacket *p, uint8_t *data) {
         if (!j.apartment) {
             job_run(&j);
             job_reply(&j, 0);
-        } else while (__atomic_load_n(&j.state, __ATOMIC_ACQUIRE) != 2) Sleep(1);
+        } else {
+            news_tell(j.apartment);
+            for (;;) {
+                u32 seen = news_number();
+                if (__atomic_load_n(&j.state, __ATOMIC_ACQUIRE) == 2) break;
+                news_wait(seen, 0, NULL, NEWS_ANSWER);
+            }
+        }
         enter();
         Job **at = &jobs;
         while (*at != &j) at = &(*at)->next;
@@ -599,13 +613,14 @@ static u32 API remote_worker(void *unused) {
     u32 swept = GetTickCount();
     while (data) {
         BusPacket p = {.proc = 0};
+        u32 seen = news_number();
         u32 e = bus(BUS_NEXT, NULL, &p, data);
         if (e == BUS_PENDING) {
             if (GetTickCount() - swept > 2000) {
                 export_sweep();
                 swept = GetTickCount();
             }
-            Sleep(1);
+            news_wait(seen, 0, NULL, 1000);
             continue;
         }
         if (e) break;
@@ -700,11 +715,12 @@ static u32 remote_call(const uint16_t *server, const Guid *iid, u32 proc, const 
         bus(7, (void *)(uintptr_t)p.id, NULL, NULL);
         return NO_MEMORY;
     }
-    for (u32 turn = 0;; ++turn) {
+    for (;;) {
+        u32 seen = news_number();
         e = bus(BUS_RECEIVE, (void *)(uintptr_t)p.id, &p, out);
         if (e != BUS_PENDING) break;
-        if (serve) wxe_pump_activation(); // the server may call back
-        Sleep(turn >= 64);
+        if (serve && wxe_pump_activation()) continue; // the server may call back
+        news_wait(seen, 0, NULL, NEWS_ANSWER);
     }
     if (!e) e = p.status;
     if (e) {
@@ -1306,7 +1322,11 @@ static void remote_leave(u32 apartment) {
     for (Export *e = exports; e; e = e->next)
         if (e->apartment == apartment) e->dead = 1;
     for (Job *j = jobs; j; j = j->next)
-        if (j->apartment == apartment && !j->state) j->state = 2;
+        if (j->apartment == apartment && !j->state) {
+            const u32 worker = j->worker;
+            __atomic_store_n(&j->state, 2, __ATOMIC_RELEASE);
+            news_tell(worker);
+        }
     leave();
     // Calls that already run in the multithreaded apartment end first.
     for (int running = !apartment; running;) {

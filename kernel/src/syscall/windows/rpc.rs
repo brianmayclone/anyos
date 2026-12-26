@@ -1,9 +1,9 @@
 //! Local RPC mailboxes. The kernel owns endpoints, principal information
 //! and byte copies. No address or handle from the peer crosses as a pointer.
-use super::{current_process_pd, read_wxe_string, security, Spinlock};
+use super::{current_process_pd, read_wxe_string, security, waits::tell_thread, Spinlock};
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::restriction::Restriction;
-use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, run_thread_as};
+use crate::task::scheduler::{current_process_identity, current_thread_credentials, current_thread_uid, current_tid, run_thread_as};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -69,6 +69,8 @@ struct Call {
     packet: Packet,
     payload: Arc<[u8]>,
     client: u64,
+    /// The thread that waits for the answer
+    thread: u32,
     server: u64,
     com: bool,
     /// Limits of the calling thread
@@ -82,7 +84,15 @@ struct InterfacePolicy {
     policy: security::Policy,
 }
 
+/// A thread that found no call. It looks again when it is told to.
+struct Idle {
+    server: u64,
+    tid: u32,
+    com: bool,
+}
+
 struct Bus {
+    idle: Vec<Idle>,
     interfaces: Vec<InterfacePolicy>,
     endpoints: Vec<Endpoint>,
     calls: Vec<Call>,
@@ -90,6 +100,7 @@ struct Bus {
 }
 
 static RPC: Spinlock<Bus> = Spinlock::new(Bus {
+    idle: Vec::new(),
     interfaces: Vec::new(),
     endpoints: Vec::new(),
     calls: Vec::new(),
@@ -110,7 +121,22 @@ impl Bus {
         }
     }
 
-    fn stop(&mut self, pd: u64, exiting: bool) {
+    /// The threads to tell about a new call for this server.
+    fn take_idle(&mut self, server: u64, com: bool) -> Vec<u32> {
+        let mut told = Vec::new();
+        self.idle.retain(|i| {
+            let named = i.server == server && i.com == com;
+            if named {
+                told.push(i.tid);
+            }
+            !named
+        });
+        told
+    }
+
+    /// Answers for a server that goes. Returns the threads that wait for them.
+    fn stop(&mut self, pd: u64, exiting: bool) -> Vec<u32> {
+        let mut told = Vec::new();
         for call in &mut self.calls {
             if call.server == pd
                 && call.phase != Phase::Replied
@@ -120,8 +146,10 @@ impl Bus {
                 call.packet.set(32, 0);
                 call.payload = Arc::from([]);
                 call.phase = Phase::Replied;
+                told.push(call.thread);
             }
         }
+        told
     }
 }
 
@@ -130,7 +158,10 @@ pub(super) fn cleanup(pd: u64) {
     bus.interfaces.retain(|i| i.server != pd);
     bus.endpoints.retain(|e| e.owner != pd);
     bus.calls.retain(|c| c.client != pd);
-    bus.stop(pd, true);
+    bus.idle.retain(|i| i.server != pd);
+    let clients = bus.stop(pd, true);
+    drop(bus);
+    clients.into_iter().for_each(tell_thread);
 }
 
 fn endpoint_name(ptr: u64) -> Result<String, u32> {
@@ -203,6 +234,7 @@ fn send(pd: u64, port: u64, header: u64, input: u64) -> Result<(), u32> {
         packet,
         payload: bytes,
         client: pd,
+        thread: current_tid(),
         server,
         com,
         limits,
@@ -215,6 +247,9 @@ fn send(pd: u64, port: u64, header: u64, input: u64) -> Result<(), u32> {
             .retain(|c| !(c.client == pd && c.packet.word(40) == id));
         return Err(INVALID);
     }
+    // Only now: the answer must not come before the number of the call.
+    let idle = RPC.lock().take_idle(server, com);
+    idle.into_iter().for_each(tell_thread);
     Ok(())
 }
 
@@ -233,6 +268,9 @@ fn reply(pd: u64, header: u64, data: u64) -> Result<(), u32> {
     call.packet.set(36, packet.word(36));
     call.payload = bytes;
     call.phase = Phase::Replied;
+    let client = call.thread;
+    drop(bus);
+    tell_thread(client);
     Ok(())
 }
 
@@ -240,11 +278,15 @@ fn reply(pd: u64, header: u64, data: u64) -> Result<(), u32> {
 fn receive(pd: u64, id: u32, header: u64, output: u64, com: bool) -> Result<(), u32> {
     let mut bus = RPC.lock();
     let (packet, bytes) = if id == 0 {
-        let call = bus
-            .calls
-            .iter_mut()
-            .find(|c| c.server == pd && c.com == com && c.phase == Phase::Queued)
-            .ok_or(PENDING)?;
+        let queued = |c: &Call| c.server == pd && c.com == com && c.phase == Phase::Queued;
+        let Some(index) = bus.calls.iter().position(queued) else {
+            let tid = current_tid();
+            if !bus.idle.iter().any(|i| i.tid == tid && i.server == pd && i.com == com) {
+                bus.idle.push(Idle { server: pd, tid, com });
+            }
+            return Err(PENDING);
+        };
+        let call = &mut bus.calls[index];
         call.phase = Phase::Running;
         (call.packet, call.payload.clone())
     } else {
@@ -315,7 +357,9 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
                 return Err(1719); // RPC_S_NO_PROTSEQS
             }
             if a == 0 {
-                bus.stop(pd, false);
+                let clients = bus.stop(pd, false);
+                drop(bus);
+                clients.into_iter().for_each(tell_thread);
             }
         }
         3 => {

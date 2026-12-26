@@ -19,13 +19,16 @@ typedef struct ContextCall {
     ContextFunction run;
     void *data;
     uint32_t apartment, hr, state; // 0 waits, 1 runs, 2 done
+    uint32_t caller;
 } ContextCall;
 static ContextCall *context_calls;
 
 static uint32_t API context_thread(void *argument) {
     ContextCall *call = argument;
+    const uint32_t caller = call->caller; // the call is gone once it is done
     call->hr = call->run(call->data);
     __atomic_store_n(&call->state, 2, __ATOMIC_RELEASE);
+    news_tell(caller);
     return 0;
 }
 // Called by the thread of a single-threaded apartment.
@@ -46,8 +49,10 @@ static int context_pump(void) {
 static void context_refuse(uint32_t apartment) {
     for (ContextCall *call = context_calls; call; call = call->next)
         if (call->apartment == apartment && !call->state) {
+            const uint32_t caller = call->caller;
             call->hr = 0x80010108u; // RPC_E_DISCONNECTED
             __atomic_store_n(&call->state, 2, __ATOMIC_RELEASE);
+            news_tell(caller);
         }
 }
 // `gone` belongs to the context of the apartment and is set under the lock
@@ -56,7 +61,8 @@ static uint32_t context_run(uint32_t apartment, const uint32_t *gone, ContextFun
     uint32_t own, owner, hr = caller(&own, &owner);
     if (hr) return hr;
     if (own == apartment) return run(data);
-    ContextCall call = {.run = run, .data = data, .apartment = apartment, .state = apartment ? 0 : 1};
+    ContextCall call = {.run = run, .data = data, .apartment = apartment, .state = apartment ? 0 : 1,
+                        .caller = GetCurrentThreadId()};
     if (!apartment) {
         uintptr_t thread = CreateThread(NULL, 0, context_thread, &call, 0, NULL);
         if (!thread) return 0x8007000eu;
@@ -70,10 +76,13 @@ static uint32_t context_run(uint32_t apartment, const uint32_t *gone, ContextFun
         }
         leave();
         if (hr) return hr;
+        news_tell(apartment);
     }
-    for (uint32_t turn = 0; __atomic_load_n(&call.state, __ATOMIC_ACQUIRE) != 2; ++turn) {
-        if (own) wxe_pump_activation(); // the function may call back
-        Sleep(turn >= 64);
+    for (;;) {
+        const uint32_t seen = news_number();
+        if (__atomic_load_n(&call.state, __ATOMIC_ACQUIRE) == 2) break;
+        if (own && wxe_pump_activation()) continue; // the function may call back
+        news_wait(seen, 0, NULL, NEWS_ANSWER);
     }
     if (apartment) {
         enter();

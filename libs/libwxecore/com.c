@@ -363,6 +363,10 @@ static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     return hr;
 }
 
+#ifndef _M_IX86
+__declspec(dllimport) u32 GetTickCount(void);
+#endif
+#include "win32/news.h"
 #include "context_call.h"
 
 // The current context is shared by the process MTA, and per-thread for

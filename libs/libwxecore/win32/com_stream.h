@@ -151,16 +151,17 @@ static uint32_t marshal_revoke(const Guid *key) {
     struct MarshalEntry *lease;
     if (!marshal_take(key, 1, &lease)) {
         // The last reference has to go in the apartment of the object.
-        unsigned found = 0, shared = 0;
+        unsigned found = 0, shared = 0, stale = 0;
         enter();
         for (unsigned i = 0; i < MARSHAL_ENTRIES && !found; ++i) {
             struct MarshalEntry *entry = &marshal_entries[i];
             if (!entry->value || entry->revoked || !equal_id(&entry->key, key)) continue;
             entry->revoked = found = 1;
             shared = !entry->apartment;
-            if (!shared) entry->stale = 1, ++marshal_stale;
+            if (!shared) entry->stale = 1, ++marshal_stale, stale = entry->apartment;
         }
         leave();
+        if (stale) news_tell(stale);
         // Objects of the multithreaded apartment go on any thread.
         if (shared) marshal_collect(0);
         return found ? 0 : 0x800401fdu;

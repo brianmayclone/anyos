@@ -52,8 +52,17 @@ Everybody who has something for a thread calls `waits::tell_thread` or service
 | `0x0334` | thread, or 0 | tell a thread of the same user, or ask for the own number |
 
 `win32/news.h` has this for the messages of both widths. Everything that is sent
-or answered tells the other thread. COM calls, timers and some notifications do
-not tell yet, so a message loop still looks once a millisecond.
+or answered tells the other thread. Timers and some notifications do not tell
+yet, so a message loop still looks once a millisecond.
+
+COM calls use the same number (`context_call.h`, `remote.h`,
+`win32/sta_proxy.h`). The apartment of an object is the number of its thread, so
+a caller stores its call and tells this thread, and the thread tells the caller
+when it is done. Between programs the kernel does both: `rpc.rs` tells the
+threads that found no call and the one that waits for an answer,
+`activation.rs` the thread at the other end of a ticket. Whoever waits for an
+answer looks again after 100 ms in any case, a thread that waits for calls
+after a second.
 
 A window belongs to a native program, the window host (`bin/wxeui`). Both share
 the memory of the window. The kernel tells the host after each command and

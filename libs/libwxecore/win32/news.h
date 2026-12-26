@@ -3,6 +3,9 @@
 // The order matters: take the number, look at everything, then wait with it.
 // A sender stores what it has first and tells the receiver afterwards.
 #ifdef _M_X64
+#ifndef DISPATCH_IMPORT
+#define DISPATCH_IMPORT __declspec(dllimport)
+#endif
 DISPATCH_IMPORT u32 WxeTell(u32 tid);
 DISPATCH_IMPORT u32 WxeWaitNews(u32 seen, u32 n, const uintptr_t *handles, u32 ms);
 static void news_tell(u32 tid) { WxeTell(tid); }
@@ -20,7 +23,7 @@ static u32 news_wait(u32 seen, u32 n, const uintptr_t *handles, u32 ms) {
 enum {
     // Everybody who can answer a call tells the caller. This is a net.
     NEWS_ANSWER = 100,
-    // COM calls, timers and some notifications do not tell anybody yet.
+    // Timers and some notifications do not tell anybody yet.
     NEWS_LOOP = 1,
 };
 // Wait for an answer at most until `ms` have passed since `start`.
