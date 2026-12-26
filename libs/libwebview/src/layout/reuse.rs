@@ -36,6 +36,7 @@ struct Basis {
     drawing: bool,
     image: bool,
     poster: bool,
+    shadow_root: bool,
     /// What the boxes of its children depend on.
     frame: u64,
     /// Effort of its layout, in nodes. Text is measured word by word.
@@ -43,6 +44,11 @@ struct Basis {
 }
 
 impl Basis {
+    /// Whether an image, a drawing or a video belongs to the box.
+    fn shows_picture(&self) -> bool {
+        self.drawing || self.image || self.poster
+    }
+
     fn new(dom: &Dom, id: NodeId) -> Self {
         let print = print(dom, id);
         Self {
@@ -56,7 +62,32 @@ impl Basis {
             drawing: dom.tag(id) == Some(Tag::Svg),
             image: dom.tag(id) == Some(Tag::Img) || dom.has_tag_name(id, "a-img"),
             poster: dom.poster(id).is_some(),
+            shadow_root: dom.is_shadow_root(id),
         }
+    }
+}
+
+const NO_NUMBER: u32 = u32::MAX;
+
+/// Sizes of the images of a page by a hash of their address.
+struct Sizes(Vec<(u64, u64)>);
+
+impl Sizes {
+    fn new(images: &ImageCache) -> Self {
+        let mut sizes: Vec<(u64, u64)> = images.entries.iter().map(|image| {
+            let size = u64::from(image.width) << 32 | u64::from(image.height);
+            (mix_text(0, &image.src), size << 2 | image.extent as u64)
+        }).collect();
+        // The last entry of an address counts, as in a map.
+        sizes.reverse();
+        sizes.sort_by_key(|size| size.0);
+        Self(sizes)
+    }
+
+    fn get(&self, src: &str) -> u64 {
+        let hash = mix_text(0, src);
+        let at = self.0.partition_point(|size| size.0 < hash);
+        self.0.get(at).filter(|size| size.0 == hash).map_or(0, |size| size.1)
     }
 }
 
@@ -82,6 +113,16 @@ pub(crate) struct LayoutReuse {
     /// What each node itself contributes to `prints`.
     basis: Vec<Basis>,
     seen: crate::nodes::Seen,
+    /// Number of each list item among its siblings, or `NO_NUMBER`.
+    numbers: Vec<u32>,
+    /// Target of the link around each node.
+    links: Vec<u64>,
+    /// Effort of each subtree.
+    totals: Vec<u32>,
+    /// Nodes that show an image, a drawing or a video.
+    pictures: Vec<NodeId>,
+    /// The last pass only depended on what `follow` knows about.
+    simple: bool,
     /// Style pass this layout is based on.
     pass: u64,
     /// Nodes whose styles an animation had altered.
@@ -154,6 +195,10 @@ fn frame(dom: &Dom, id: NodeId) -> Option<u64> {
     }))
 }
 
+fn is_list(dom: &Dom, id: NodeId) -> bool {
+    matches!(dom.tag(id), Some(Tag::Ul | Tag::Ol))
+}
+
 impl LayoutReuse {
     /// Drop the boxes of a node and of all around it.
     fn forget(&mut self, flat: &super::flat::FlatTree, dom: &Dom, id: NodeId) {
@@ -181,18 +226,17 @@ impl LayoutReuse {
     ) {
         let count = dom.nodes.len();
         let surroundings = mix(0x51, crate::font_generation());
-        // An image only concerns the elements that show it as their content.
-        // Backgrounds have no influence on the size of a box.
-        let sizes: BTreeMap<&str, u64> = images.entries.iter().map(|image| {
-            let size = u64::from(image.width) << 32 | u64::from(image.height);
-            (image.src.as_str(), size << 2 | image.extent as u64)
-        }).collect();
-        let size = |src: &str| sizes.get(src).copied().unwrap_or(0);
-        match self.seen.update(dom) {
+        let mut generated = generated.filter(|&(id, _)| id < count).peekable();
+        let changed = self.seen.update(dom);
+        let follows = self.simple && surroundings == self.surroundings && previous == self.pass
+            && self.prints.len() <= count && generated.peek().is_none();
+        let mut before = Vec::new();
+        match &changed {
             Some(changed) => {
                 self.basis.resize(count, Basis::default());
-                for id in changed {
-                    self.basis[id] = Basis::new(dom, id);
+                for &id in changed {
+                    let new = Basis::new(dom, id);
+                    before.push(core::mem::replace(&mut self.basis[id], new));
                 }
             }
             None => {
@@ -200,30 +244,30 @@ impl LayoutReuse {
                 self.basis.extend((0..count).map(|id| Basis::new(dom, id)));
             }
         }
-        let mut prints: Vec<u64> = self.basis.iter().map(|basis| basis.print).collect();
-        for id in 0..count {
-            if self.basis[id].drawing {
-                prints[id] = mix(prints[id], size(&super::svg_inline_key(id)));
-            } else if self.basis[id].poster {
-                let shown = super::video_picture(dom, id, images);
-                prints[id] = mix(mix_text(prints[id], &shown), size(dom.poster(id).unwrap_or("")));
-            } else if let Some(source) = self.basis[id].image.then(|| dom.image_source(id)).flatten() {
-                // The density of the source decides about the size as well.
-                let shown = source.css_px(1000) as u64;
-                prints[id] = mix(mix(mix_text(prints[id], source.url), shown), size(source.url));
+        let restyled: Vec<NodeId> = restyled.collect();
+        let sizes = Sizes::new(images);
+        if let Some(changed) = changed.filter(|_| follows) {
+            if self.follow(dom, images, &sizes, &changed, &before, &restyled, &altered) {
+                self.pass = pass;
+                self.altered = altered;
+                #[cfg(test)]
+                self.compare_with_complete(dom, images, &sizes);
+                return;
             }
         }
-        // List items know their number.
-        for list in (0..count).filter(|&id| matches!(dom.tag(id), Some(Tag::Ul | Tag::Ol))) {
-            let items = dom.nodes[list].children.iter().filter(|&&id| id < count && dom.tag(id) == Some(Tag::Li));
-            for (number, &item) in items.enumerate() {
-                prints[item] = mix(prints[item], number as u64);
-            }
+        self.pictures = (0..count).filter(|&id| self.basis[id].shows_picture()).collect();
+        self.numbers.clear();
+        self.numbers.resize(count, NO_NUMBER);
+        for list in (0..count).filter(|&id| is_list(dom, id)) {
+            self.count_items(dom, list);
         }
-        for (id, src) in generated.filter(|&(id, _)| id < count) {
-            prints[id] = mix(prints[id], size(src));
+        let mut prints: Vec<u64> = (0..count).map(|id| self.print_without_link(dom, images, &sizes, id)).collect();
+        self.simple = generated.peek().is_none();
+        for (id, src) in generated {
+            prints[id] = mix(prints[id], sizes.get(src));
         }
         let slots = super::flat::Slots::new(dom);
+        self.simple &= slots.is_empty();
         for (slot, nodes) in slots.assigned() {
             prints[slot] = nodes.iter().fold(mix(prints[slot], 5), |print, &node| mix(print, node as u64));
         }
@@ -259,7 +303,7 @@ impl LayoutReuse {
             (0..count).map(|id| self.prints.get(id) == Some(&prints[id])).collect();
         let frames: Vec<u64> = self.basis.iter().map(|basis| basis.frame).collect();
         let mut same: Vec<bool> = (0..count).map(|id| self.frames.get(id) == Some(&frames[id])).collect();
-        for id in restyled.chain(altered.iter().copied()).chain(core::mem::take(&mut self.altered)) {
+        for id in restyled.into_iter().chain(altered.iter().copied()).chain(core::mem::take(&mut self.altered)) {
             if id < count {
                 (own[id], same[id]) = (false, false);
             }
@@ -285,8 +329,186 @@ impl LayoutReuse {
         }
         self.prints = prints;
         self.frames = frames;
+        self.links = links;
+        self.totals = nodes;
         self.pass = pass;
         self.altered = altered;
+    }
+
+    /// Number the items of a list, which know their number.
+    fn count_items(&mut self, dom: &Dom, list: NodeId) {
+        let items = dom.nodes[list].children.iter().filter(|&&id| dom.tag(id) == Some(Tag::Li));
+        for (number, &item) in items.enumerate() {
+            self.numbers[item] = number as u32;
+        }
+    }
+
+    /// What a node contributes, with the sizes of its images and its number.
+    fn print_without_link(&self, dom: &Dom, images: &ImageCache, sizes: &Sizes, id: NodeId) -> u64 {
+        let basis = &self.basis[id];
+        let mut print = basis.print;
+        // An image only concerns the elements that show it as their content.
+        // Backgrounds have no influence on the size of a box.
+        if basis.drawing {
+            print = mix(print, sizes.get(&super::svg_inline_key(id)));
+        } else if basis.poster {
+            let shown = super::video_picture(dom, id, images);
+            print = mix(mix_text(print, &shown), sizes.get(dom.poster(id).unwrap_or("")));
+        } else if let Some(source) = basis.image.then(|| dom.image_source(id)).flatten() {
+            // The density of the source decides about the size as well.
+            let shown = source.css_px(1000) as u64;
+            print = mix(mix(mix_text(print, source.url), shown), sizes.get(source.url));
+        }
+        if self.numbers[id] == NO_NUMBER { print } else { mix(print, u64::from(self.numbers[id])) }
+    }
+
+    /// The target of the link around a node, itself included.
+    fn link_around(&self, dom: &Dom, id: NodeId) -> u64 {
+        let mut at = Some(id);
+        while let Some(id) = at {
+            if let Some(link) = self.basis[id].link {
+                return link;
+            }
+            at = dom.nodes[id].parent;
+        }
+        0
+    }
+
+    /// Do the work of `begin` only for the changed nodes and those around
+    /// them. False, with nothing forgotten, if that is not enough. `before`
+    /// holds what the changed nodes contributed until now.
+    fn follow(
+        &mut self,
+        dom: &Dom,
+        images: &ImageCache,
+        sizes: &Sizes,
+        changed: &[NodeId],
+        before: &[Basis],
+        restyled: &[NodeId],
+        altered: &[NodeId],
+    ) -> bool {
+        let (known, count) = (self.prints.len(), dom.nodes.len());
+        if changed.iter().any(|&id| self.basis[id].shadow_root) {
+            return false;
+        }
+        for &id in changed {
+            // Whatever is inside knows the link, although it did not change.
+            if id < known && !dom.nodes[id].children.is_empty() && self.link_around(dom, id) != self.links[id] {
+                return false;
+            }
+        }
+        self.numbers.resize(count, NO_NUMBER);
+        self.links.resize(count, 0);
+        self.totals.resize(count, 0);
+        self.prints.resize(count, 0);
+        self.frames.resize(count, 0);
+        self.boxes.resize_with(count, Vec::new);
+        self.widths.resize(count, [None; 2]);
+        self.accepts.resize(count, false);
+        // Nodes to compare, some of them twice.
+        let mut asked = changed.to_vec();
+        for (&id, before) in changed.iter().zip(before) {
+            if !dom.nodes[id].parent.is_some_and(|parent| is_list(dom, parent)) {
+                self.numbers[id] = NO_NUMBER;
+            }
+            if self.basis[id].shows_picture() && (id >= known || !before.shows_picture()) {
+                self.pictures.push(id);
+            }
+        }
+        let basis = &self.basis;
+        self.pictures.retain(|&id| basis[id].shows_picture());
+        asked.extend_from_slice(&self.pictures);
+        for &list in changed.iter().filter(|&&id| is_list(dom, id)) {
+            self.count_items(dom, list);
+            asked.extend(dom.nodes[list].children.iter().filter(|&&id| dom.tag(id) == Some(Tag::Li)));
+        }
+
+        // Nodes whose own box is no longer correct, and those whose children
+        // have to be built again as well.
+        let mut stale = Vec::new();
+        let mut frames = Vec::new();
+        for id in asked {
+            self.links[id] = self.link_around(dom, id);
+            let print = mix(self.print_without_link(dom, images, sizes, id), self.links[id]);
+            if id >= known || self.prints[id] != print {
+                self.prints[id] = print;
+                stale.push(id);
+            }
+            if id >= known || self.frames[id] != self.basis[id].frame {
+                self.frames[id] = self.basis[id].frame;
+                frames.push(id);
+            }
+        }
+        for &id in restyled.iter().chain(altered).chain(&self.altered).filter(|&&id| id < count) {
+            stale.push(id);
+            frames.push(id);
+        }
+
+        // Everything around them contains their boxes.
+        let mut inside = alloc::vec![false; count];
+        let mut order = Vec::new();
+        for id in stale {
+            let mut at = Some(id);
+            while let Some(id) = at.filter(|&id| !core::mem::replace(&mut inside[id], true)) {
+                at = dom.nodes[id].parent;
+                if at.is_none() {
+                    order.push(id);
+                }
+            }
+        }
+        let mut at = 0;
+        while at < order.len() {
+            let id = order[at];
+            at += 1;
+            order.extend(dom.nodes[id].children.iter().copied().filter(|&child| {
+                child < count && inside[child] && dom.nodes[child].parent == Some(id)
+            }));
+        }
+        for &id in order.iter().rev() {
+            let children = dom.nodes[id].children.iter().filter(|&&child| child < count && dom.nodes[child].parent == Some(id));
+            self.totals[id] = children.fold(self.basis[id].weight, |sum, &child| sum.saturating_add(self.totals[child]));
+            self.accepts[id] = self.totals[id] >= MIN_NODES;
+            self.drop_boxes(id);
+        }
+        for id in frames {
+            for &child in dom.nodes[id].children.iter().filter(|&&child| child < count && dom.nodes[child].parent == Some(id)) {
+                self.drop_boxes(child);
+            }
+        }
+        true
+    }
+
+    fn drop_boxes(&mut self, id: NodeId) {
+        self.boxes[id] = Vec::new();
+        self.placed.remove(&id);
+        self.widths[id] = [None; 2];
+    }
+
+    /// The short way has to know the same about every node of the page.
+    #[cfg(test)]
+    fn compare_with_complete(&self, dom: &Dom, images: &ImageCache, sizes: &Sizes) {
+        let mut complete = Self { basis: self.basis.clone(), numbers: alloc::vec![NO_NUMBER; dom.nodes.len()], ..Self::default() };
+        for list in (0..dom.nodes.len()).filter(|&id| is_list(dom, id)) {
+            complete.count_items(dom, list);
+        }
+        let mut order: Vec<NodeId> = (0..dom.nodes.len()).filter(|&id| dom.nodes[id].parent.is_none()).collect();
+        let mut at = 0;
+        while at < order.len() {
+            let id = order[at];
+            at += 1;
+            order.extend(dom.nodes[id].children.iter().filter(|&&child| dom.nodes[child].parent == Some(id)));
+            let print = mix(complete.print_without_link(dom, images, sizes, id), self.link_around(dom, id));
+            assert_eq!(self.prints[id], print, "print of node {id}");
+            assert_eq!(self.frames[id], self.basis[id].frame, "frame of node {id}");
+        }
+        let mut totals: Vec<u32> = self.basis.iter().map(|basis| basis.weight).collect();
+        for &id in order.iter().rev() {
+            if let Some(parent) = dom.nodes[id].parent {
+                totals[parent] = totals[parent].saturating_add(totals[id]);
+            }
+            assert_eq!(self.totals[id], totals[id], "size of the subtree of node {id}");
+            assert_eq!(self.accepts[id], totals[id] >= MIN_NODES);
+        }
     }
 }
 
