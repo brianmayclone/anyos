@@ -3,7 +3,7 @@
 #![no_std]
 #![no_main]
 
-use anyos_std::{fs, ipc, process, screen_record, sys, users, vec};
+use anyos_std::{fs, ipc, process, screen_record, sys, ui, users, vec};
 use libconf_schema::{manifest, RegistryScope, ServiceSchema};
 
 #[path = "../../../system/daemons/rdpd/src/config.rs"]
@@ -81,7 +81,13 @@ fn picture() -> bool {
 /// its rights, and the one that takes its place does not get them.
 fn exec() -> bool {
     let missing = picture() && process::exec("/System/bin/missing", "missing") == u32::MAX;
-    let broken = missing && picture() && process::exec("/System/sysdb/config.db", "broken") == u32::MAX;
+    // The head of a program and nothing behind it
+    let mut file = [0; 128];
+    file[..4].copy_from_slice(b"\x7fELF");
+    let broken = missing
+        && fs::write_bytes("/tmp/broken", &file).is_ok()
+        && picture()
+        && process::exec("/tmp/broken", "broken") == u32::MAX;
     if broken && picture() {
         anyos_std::println!("rdptest: replacing");
         process::exec("/System/bin/rdptest", "rdptest nopicture");
@@ -134,6 +140,8 @@ fn main() -> u32 {
             tid < 0x80000000 && tid > 0
         }
         "vnc" => vnc(),
+        "large" => ui::window::set_resolution(1280, 1024),
+        "small" => ui::window::set_resolution(1024, 768),
         "screen" => screen(),
         "exec" => exec(),
         "nopicture" => !picture(),

@@ -47,7 +47,9 @@ const IDLE_FRAME_MS: u32 = 100; // 10 FPS when idle
 const IDLE_THRESHOLD: u32 = 5;
 
 /// Maximum screen dimension we support (guards heap allocation).
-const MAX_SCREEN_DIM: usize = 2048;
+const MAX_SCREEN_DIM: usize = 8192;
+/// The client follows a new size of the screen (pseudo-encoding DesktopSize).
+const ENC_DESKTOP_SIZE: i32 = -223;
 
 /// Tile size for dirty-rectangle detection (pixels).
 /// Smaller tiles = more granular updates (4 KB/tile vs 16 KB at 64px).
@@ -694,6 +696,16 @@ fn send_dirty_update_zlib(
     }
 }
 
+/// Tell the client that the screen has a new size.
+fn send_desktop_size(sock: u32, width: usize, height: usize) -> bool {
+    let mut update = [0u8; 16];
+    update[3] = 1; // one rectangle
+    update[8..10].copy_from_slice(&be16(width as u16));
+    update[10..12].copy_from_slice(&be16(height as u16));
+    update[12..16].copy_from_slice(&ENC_DESKTOP_SIZE.to_be_bytes());
+    send_all(sock, &update)
+}
+
 /// Send a FramebufferUpdate using Raw/RRE encoding (fallback, no compression).
 fn send_dirty_update_raw(
     sock: u32,
@@ -889,12 +901,12 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
     let mut screen_info = [0u32; 3]; // [width, height, pitch_bytes]
     let mut tmp_buf = [0u32; 4];
     let _ = sys::capture_screen(&mut tmp_buf, &mut screen_info);
-    let sw = if screen_info[0] > 0 {
+    let mut sw = if screen_info[0] > 0 {
         (screen_info[0] as usize).min(MAX_SCREEN_DIM)
     } else {
         1024
     };
-    let sh = if screen_info[1] > 0 {
+    let mut sh = if screen_info[1] > 0 {
         (screen_info[1] as usize).min(MAX_SCREEN_DIM)
     } else {
         768
@@ -944,6 +956,7 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
     let mut pending_update = true; // send initial frame immediately
     let mut login_use_zlib = false; // set by SetEncodings during login
     let mut login_use_copyrect = false;
+    let mut follows_size = false;
 
     while in_login {
         // Blink cursor every 500ms.
@@ -1156,6 +1169,7 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
                     if enc_type == 6 {
                         login_use_zlib = true;
                     }
+                    follows_size |= enc_type == ENC_DESKTOP_SIZE;
                 }
             }
             _ => {
@@ -1259,6 +1273,7 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
                     let count = from_be16(&enc_hdr[1..3]) as usize;
                     use_zlib = false;
                     use_copyrect = false;
+                    follows_size = false;
                     let mut enc_buf = [0u8; 4];
                     for _ in 0..count {
                         if !recv_exact(sock, &mut enc_buf) {
@@ -1272,6 +1287,7 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
                         if enc_type == 6 {
                             use_zlib = true;
                         }
+                        follows_size |= enc_type == ENC_DESKTOP_SIZE;
                     }
                 }
                 // FramebufferUpdateRequest (type 3).
@@ -1366,7 +1382,26 @@ pub fn run_session(sock: u32, cfg: &VncConfig, comp_chan: u32) {
             };
             if now.wrapping_sub(last_frame_ms) >= interval {
                 let mut info = [0u32; 3];
-                if !sys::capture_screen(&mut screen_buf, &mut info) {
+                let taken = sys::capture_screen(&mut screen_buf, &mut info);
+                let (width, height) = (info[0] as usize, info[1] as usize);
+                if width > 0 && height > 0 && (width, height) != (sw, sh) {
+                    // The user or the monitor changed the resolution. A client
+                    // that cannot follow connects again.
+                    if !follows_size
+                        || width.max(height) > MAX_SCREEN_DIM
+                        || !send_desktop_size(sock, width, height)
+                    {
+                        break;
+                    }
+                    (sw, sh) = (width, height);
+                    screen_buf = anyos_std::vec![0u32; sw * sh];
+                    prev_buf = anyos_std::vec![0u32; sw * sh];
+                    need_full = true;
+                    // That was the answer, the client asks for the picture next.
+                    update_requested = false;
+                    continue;
+                }
+                if !taken {
                     break;
                 }
                 // Without a mode there is no picture yet.

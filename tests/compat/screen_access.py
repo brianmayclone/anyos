@@ -13,6 +13,7 @@ import time
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
+from PIL import Image
 
 from linux_gui import boot, check, parser
 from qmp_mouse import pointer
@@ -40,7 +41,10 @@ class Viewer:
         self.width, self.height = struct.unpack(">HH", self.read(4))
         self.bytes = self.read(16)[0] // 8
         self.read(struct.unpack(">I", self.read(4))[0])
-        self.sock.sendall(struct.pack(">BxHii", 2, 2, 2, 0))
+        self.sock.sendall(struct.pack(">BxHiii", 2, 3, 2, 0, -223))
+        self.clear()
+
+    def clear(self):
         self.seen = bytearray(self.width * self.height * self.bytes)
 
     def read(self, count):
@@ -62,6 +66,10 @@ class Viewer:
         changed = 0
         for _ in range(struct.unpack(">xH", self.read(3))[0]):
             x, y, w, h, encoding = struct.unpack(">HHHHi", self.read(12))
+            if encoding == -223:
+                self.width, self.height = w, h
+                self.clear()
+                continue
             check(encoding in (0, 2), "unexpected encoding")
             row = w * self.bytes
             if encoding == 2:
@@ -85,8 +93,7 @@ class Viewer:
         self.sock.sendall(struct.pack(">BBxxI", 4, 1, keysym) + struct.pack(">BBxxI", 4, 0, keysym))
 
 
-def watch(port, password, seconds, output):
-    from PIL import Image
+def watch(port, password, seconds, output, resize):
     viewer = Viewer(port)
     viewer.ask(True)
     viewer.update()
@@ -99,6 +106,16 @@ def watch(port, password, seconds, output):
         viewer.ask()
         changed += viewer.update()
         updates += 1
+    for action, size in (("large", (1280, 1024)), ("small", (1024, 768))):
+        resize(action)
+        for _ in range(20):
+            viewer.ask()
+            viewer.update()
+            if (viewer.width, viewer.height) == size:
+                break
+        check((viewer.width, viewer.height) == size, f"the client did not get the size {size}")
+        viewer.ask()
+        check(viewer.update() == size[0] * size[1], "no whole picture in the new size")
     image = Image.frombytes("RGB", (viewer.width, viewer.height), bytes(viewer.seen), "raw", "BGRX")
     image.save(output)
     print(f"VNC {seconds} s: {updates} updates, {changed} pixels", flush=True)
@@ -108,17 +125,21 @@ def watch(port, password, seconds, output):
 
 def main():
     cli = parser()
-    cli.add_argument("--port", type=int, default=23390)
     cli.add_argument("--client", default="xfreerdp")
     cli.add_argument("--seconds", type=int, default=180, help="how long to watch over VNC")
     args = cli.parse_args()
     args.avc = False
+    # Others on this computer may run the same test.
+    with socket.socket() as rdp, socket.socket() as vnc:
+        rdp.bind(("127.0.0.1", 0))
+        vnc.bind(("127.0.0.1", 0))
+        args.port, vnc_port = rdp.getsockname()[1], vnc.getsockname()[1]
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     password = secrets.token_hex(16).encode()
 
     def forward(cmd):
-        cmd[cmd.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{args.port + 1}-:5900"
+        cmd[cmd.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{vnc_port}-:5900"
         return cmd
     args.adjust_qemu = forward
     with tempfile.TemporaryDirectory() as scratch:
@@ -144,7 +165,7 @@ def main():
             fixture("vnc")
             guest.command("svc start vncd")
             guest.wait(rb"vncd: listening on", 30)
-            watch(args.port + 1, password, args.seconds, args.output / "vnc.png")
+            watch(vnc_port, password, args.seconds, args.output / "vnc.png", fixture)
             print("VNC: PASS", flush=True)
             fixture("enable")
             time.sleep(1)
@@ -157,13 +178,28 @@ def main():
                 picture = capture(args.output / "rdp.png")
                 check(len(picture.resize((64, 48)).getcolors(3072)) > 30, "no desktop over RDP")
             print("RDP: PASS", flush=True)
-            guest.enter("open /Applications/Screenshot.app")
+            guest.command("open /Applications/Screenshot.app")
             time.sleep(6)
-            guest.screenshot("screenshot-app")
+            with pointer(guest, qmp) as click:
+                click((602, 527), "down", "up")
+                time.sleep(5)
+                click((700, 597), "down", "up")
+                time.sleep(6)
+                guest.screenshot("screenshot-app")
+                shown = Image.open(args.output / "verify-screenshot-app.png").convert("RGB")
+                shown = shown.crop((260, 255, 760, 565)).resize((64, 48))
+                check(len(shown.getcolors(3072)) > 100, "Screenshot shows no picture")
+                # Back to the Terminal, which looks out to the left
+                click((212, 600), "down", "up")
+                time.sleep(1)
+            print("Screenshot: PASS", flush=True)
             guest.command("killall Screenshot")
             guest.command("cp /System/bin/rdptest /Applications/Screenshot.app/Screenshot")
-            output = guest.command("/Applications/Screenshot.app/Screenshot exec")
-            check(b"rdptest: replacing" in output and b"rdptest: OK" in output, "wrong rights after exec")
+            # The session starts programs of apps, so the shell is not the parent.
+            guest.enter("/Applications/Screenshot.app/Screenshot exec")
+            guest.wait(rb"rdptest: replacing", 30)
+            output = guest.wait(rb"rdptest: (OK|FAILED|a picture[^\n]*)|lxe exit: tid=\d+ parent=\d+ code=[1-9]", 30)
+            check(b"rdptest: OK" in output, "wrong rights after exec")
             print("Replaced program: PASS", flush=True)
     print("PASS", flush=True)
 
