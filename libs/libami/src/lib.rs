@@ -6,7 +6,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 const PIPE_NAME: &str = "ami";
-const MAX_READ_RETRIES: usize = 40;
+/// AMID answers within a fraction of a millisecond, so look often at first.
+/// Who still waits after that waits for something slower, such as a service.
+const QUICK_LOOKS: u32 = 20;
+const MAX_READ_RETRIES: u32 = QUICK_LOOKS + 40;
 const READ_CHUNK_SIZE: usize = 512;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +187,7 @@ impl AmiClient {
             let deadline = libsyscall::uptime_ms().wrapping_add(timeout_ms);
             let mut data = Vec::new();
             let mut chunk = [0u8; READ_CHUNK_SIZE];
+            let mut look = 0u32;
 
             loop {
                 let n = pipe_read(self.reply_pipe, &mut chunk);
@@ -199,7 +203,8 @@ impl AmiClient {
                 if timeout_ms == 0 || is_deadline_reached(deadline) {
                     return Ok(None);
                 }
-                libsyscall::sleep(10);
+                libsyscall::sleep(pause_ms(look));
+                look = look.saturating_add(1);
             }
         }
     }
@@ -257,14 +262,14 @@ impl AmiClient {
 
             let mut data = Vec::new();
             let mut chunk = [0u8; READ_CHUNK_SIZE];
-            for _ in 0..MAX_READ_RETRIES {
+            for look in 0..MAX_READ_RETRIES {
                 let n = pipe_read(self.reply_pipe, &mut chunk);
                 if n > 0 && n != u32::MAX {
                     data.extend_from_slice(&chunk[..n as usize]);
                     let text = match core::str::from_utf8(&data) {
                         Ok(s) => s,
                         Err(_) => {
-                            libsyscall::sleep(10);
+                            libsyscall::sleep(pause_ms(look));
                             continue;
                         }
                     };
@@ -279,12 +284,17 @@ impl AmiClient {
                 } else if n == u32::MAX {
                     return Err(AmiError::Disconnected);
                 }
-                libsyscall::sleep(10);
+                libsyscall::sleep(pause_ms(look));
             }
 
             Err(AmiError::Timeout)
         }
     }
+}
+
+#[cfg(any(test, not(feature = "host")))]
+fn pause_ms(look: u32) -> u32 {
+    if look < QUICK_LOOKS { 1 } else { 10 }
 }
 
 impl Drop for AmiClient {
