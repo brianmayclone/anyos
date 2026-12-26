@@ -932,3 +932,28 @@ fn nobody_sees_the_ground_from_inside() {
     tell(&w, &yard);
     assert!(wild.is_empty() && yard.is_empty(), "{} in the wild, {} around a yard", wild.len(), yard.len());
 }
+
+#[test]
+fn a_wall_closes_around_a_cable() {
+    let [x, y, z] = [8, 80, 8];
+    let mut w = world::World::with_land(42, 0);
+    w.ensure_chunks_around(x, z, 1);
+    let mut put = |x: i32, y: i32, z: i32, id: block::Id| w.set_block(x, y, z, id);
+    for a in x - 2..=x + 2 {
+        for up in 0..3 {
+            put(a, y + up, z, if up == 0 { block::BRICK } else { block::WOOD_PLANKS });
+        }
+    }
+    for c in z - 2..=z + 2 {
+        put(x, y, c, block::CABLE);
+    }
+    assert_eq!(mesh::duct::wall(&w, [x, y, z]), Some(block::BRICK));
+    assert!([z - 1, z + 1].iter().all(|c| mesh::duct::wall(&w, [x, y, *c]).is_none()));
+    // A gap for a door stays open, and so does a tunnel in the rock.
+    w.set_block(x, y + 1, z, block::AIR);
+    assert_eq!(mesh::duct::wall(&w, [x, y, z]), None);
+    for (a, up) in [(-1, 0), (1, 0), (0, 1)] {
+        w.set_block(x + a, y + up, z, block::STONE);
+    }
+    assert_eq!(mesh::duct::wall(&w, [x, y, z]), None);
+}

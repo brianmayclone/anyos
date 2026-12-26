@@ -54,7 +54,7 @@ impl Movers {
             way += length(sub(at, before.0));
             for k in 0..=sides {
                 let (s, c) = sin_cos((k % sides) as f32 / sides as f32 * core::f32::consts::TAU);
-                let bump = if rough > 0.0 { 1.0 + rough * sin_cos(k as f32 * 2.7 + i as f32 * 4.1).0 } else { 1.0 };
+                let bump = if rough > 0.0 { 1.0 + rough * sin_cos((k % sides) as f32 * 2.7 + i as f32 * 4.1).0 } else { 1.0 };
                 let p = add(at, add(scale(right, c * wide * bump), scale(up, s * high * bump)));
                 let n = add(add(scale(right, c / wide.max(0.004)), scale(up, s / high.max(0.004))), [0.0; 3]);
                 let n = normalize(add(normalize(n), scale(along, slope.clamp(-3.0, 3.0))));

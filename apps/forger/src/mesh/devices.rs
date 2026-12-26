@@ -19,7 +19,7 @@ const SIDES: [[[f32; 3]; 3]; 6] = [
 ];
 
 /// A box inside a cell. `turn` rotates the picture on its top.
-fn cuboid(out: &mut Vec<f32>, cell: [i32; 3], low: [f32; 3], high: [f32; 3], tile: block::Id, glows: bool, turn: usize) {
+pub(super) fn cuboid(out: &mut Vec<f32>, cell: [i32; 3], low: [f32; 3], high: [f32; 3], tile: block::Id, glows: bool, turn: usize) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let uv = [[-u0, v1], [-u1, v1], [-u1, v0], [-u0, v0]];
     let light = if glows { 2.18 } else { 0.95 };
@@ -182,6 +182,7 @@ pub fn device(out: &mut Vec<f32>, world: &World, cell: [i32; 3], id: block::Id) 
             }
             let half = if arms == 0 { 0.16 } else { 0.09 };
             cuboid(out, cell, [0.5 - half, 0.0, 0.5 - half], [0.5 + half, 0.085, 0.5 + half], tile, on, 0);
+            super::duct::close(out, world, cell);
         }
         // Out: a stick with a black head, the lit one has a flame.
         TORCH => {

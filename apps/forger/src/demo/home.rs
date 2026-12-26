@@ -8,6 +8,7 @@ use crate::math::*;
 use crate::state::GameState;
 
 const NORTH: V3 = [0.0, 0.0, -1.0];
+const SOUTH: V3 = [0.0, 0.0, 1.0];
 const EAST: V3 = [1.0, 0.0, 0.0];
 const WEST: V3 = [-1.0, 0.0, 0.0];
 /// Depth of the mine.
@@ -50,8 +51,8 @@ pub fn home(s: &mut GameState) -> Demo {
     put(2, 1, 0, TABLE, NORTH);
     put(3, 1, 0, TABLE, NORTH);
     put(1, 1, 0, CHAIR, EAST);
-    put(4, 1, 0, CHAIR, WEST);
-    put(3, 1, 1, CHAIR, NORTH);
+    put(2, 1, 1, CHAIR, NORTH);
+    put(3, 1, -1, CHAIR, SOUTH);
     put(4, 1, -3, WORKBENCH, NORTH);
     put(-4, 1, 3, TORCH, NORTH);
     // From the mast through the wall to a switch, and on to the lamps.

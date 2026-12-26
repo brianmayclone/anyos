@@ -10,6 +10,8 @@ use crate::{block, surface};
 pub mod distant;
 #[path = "mesh/crops.rs"]
 mod crops;
+#[path = "mesh/duct.rs"]
+pub mod duct;
 #[path = "mesh/devices.rs"]
 mod devices;
 pub use devices::{beam, rope};

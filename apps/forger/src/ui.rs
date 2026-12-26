@@ -80,8 +80,10 @@ pub fn draw_hud(
                 t("Click   Look around     E   Inventory     M   Map     H   Helper     Esc   Pause")
             };
             let w = libanyui_client::measure_text(text, 1, 12).0 as i32;
-            Painter::new(canvas).fill(cx - w / 2 - 14, cy + 54, w + 28, 26, 8, 0xA0161A1E);
-            canvas.draw_text(cx - w / 2, cy + 60, 0xFFEDF6E8, 1, 12, text);
+            // Below the middle, so that the picture stays free.
+            let y = canvas_h as i32 - 160;
+            Painter::new(canvas).fill(cx - w / 2 - 14, y, w + 28, 26, 8, 0xA0161A1E);
+            canvas.draw_text(cx - w / 2, y + 6, 0xFFEDF6E8, 1, 12, text);
         }
     }
 }

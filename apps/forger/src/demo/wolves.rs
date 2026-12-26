@@ -50,6 +50,8 @@ fn on_land(s: &GameState, [x, z]: [i32; 2]) -> V3 {
 pub(super) fn work(s: &mut GameState, way: u8, second: u32, new: bool) {
     let Some(well) = s.sim.world.lines.north().and_then(|n| n.village).map(|v| v.pos) else { return };
     let Some(c) = &s.campaign else { return };
+    let found = if c.story.is_done(109) { TRAIL } else { c.story.counted(Need::Trail(5)) as usize };
+    let undecided = c.story.way(WOLVES).is_none();
     let places = c.wolves.way.clone();
     let pack: alloc::vec::Vec<(u32, V3)> = s.sim.life.creatures.iter().filter(|m| m.mind.errand == Some(Errand::Pack) && !m.is_down()).map(|m| (m.id, m.pos)).collect();
     if new {
@@ -66,24 +68,25 @@ pub(super) fn work(s: &mut GameState, way: u8, second: u32, new: bool) {
     if places.len() < TRAIL {
         return;
     }
-    if new && (6..DECIDED).contains(&second) {
-        let (k, part) = (((second - 6) / LEG) as usize, (second - 6) % LEG);
+    if new && second >= 6 && found < TRAIL {
+        // Loading land may take longer than a second: the count leads.
+        let (k, part) = (found, (second - 6) % LEG);
         let from = if k == 0 { [well[0], well[2]] } else { places[k - 1] };
         let to = places[k];
         // Halfway along the prints, then at the place itself.
-        let share = if part < LEG - 1 { 0.45 + part as f32 * 0.03 } else { 1.0 };
+        let share = if part < LEG - 2 { 0.45 + part as f32 * 0.03 } else { 1.0 };
         let at = [0, 1].map(|i| from[i] as f32 + 0.5 + (to[i] - from[i]) as f32 * share);
         let end = on_land(s, to);
         stand_at(s, at, end);
         s.player.pitch = 0.42;
         return;
     }
-    if new && second == DECIDED {
+    if new && second >= DECIDED && undecided {
         if let Some(c) = &mut s.campaign {
             anyos_std::println!("forger: wolves decided {}", c.story.decide(WOLVES, way));
         }
     }
-    if second <= DECIDED {
+    if second <= DECIDED || undecided {
         return;
     }
     match way {
@@ -157,7 +160,7 @@ fn lead(s: &mut GameState, places: &[[i32; 2]], second: u32, new: bool) {
         let step = scale(normalize(left), PACE);
         let close = s.sim.life.creatures.iter().filter(|m| m.species == Species::Wolf).map(|m| (m.pos, length(sub(m.pos, me)))).min_by(|a, b| a.1.total_cmp(&b.1));
         // They have to keep up. Now and then a look back at them.
-        let waits = close.is_none_or(|c| c.1 > 22.0);
+        let waits = close.is_none_or(|c| c.1 > 34.0);
         let at = if waits { [me[0], me[2]] } else { [me[0] + step[0], me[2] + step[2]] };
         let back = close.filter(|_| second % 8 < 4).map_or(goal, |c| add(c.0, [0.0, 0.4, 0.0]));
         stand_at(s, at, back);

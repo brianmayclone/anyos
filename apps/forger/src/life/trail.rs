@@ -2,6 +2,7 @@
 //! to a valley without people.
 
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use super::ground;
 use crate::math::*;
@@ -18,33 +19,102 @@ const START: f32 = 34.0;
 const SHOWN: f32 = 26.0;
 const STEP: f32 = 0.62;
 
-/// Dry places one after another, away from the village.
-pub fn way(world: &World, [x, _, z]: Cell) -> Vec<[i32; 2]> {
-    let mut random = Random(world.seed ^ (x as u32).wrapping_mul(0x9E37) ^ z as u32 ^ 0x3013);
-    let dry = |[x, z]: [i32; 2]| (crate::world::SEA_LEVEL + 2..150).contains(&world.height(x, z));
-    let mut best: Vec<[i32; 2]> = Vec::new();
-    // The first direction without water in the way.
-    for turn in 0..16 {
-        let mut angle = random.unit() * 0.8 + turn as f32 * 0.39;
-        let mut all = Vec::new();
-        let mut at = [x as f32, z as f32];
-        for k in 0..TRAIL + AWAY {
-            let far = if k == 0 { START + LEG * 0.5 } else { LEG };
-            let next = [0.0, 0.4, -0.4, 0.8, -0.8].into_iter().find_map(|bend| {
-                let (s, c) = sin_cos(angle + bend + random.around(0.15));
-                let to = [at[0] + s * far, at[1] - c * far];
-                let walks = (1..=7).all(|i| dry([0, 1].map(|a| floor(at[a] + (to[a] - at[a]) * i as f32 / 7.0))));
-                (walks && (k == 0 || world.village(floor(to[0]), floor(to[1])).is_none_or(|v| length([v.pos[0] as f32 - to[0], 0.0, v.pos[2] as f32 - to[1]]) > 60.0))).then_some((to, angle + bend * 0.5))
-            });
-            let Some((to, turned)) = next else { break };
-            all.push(to.map(floor));
-            (at, angle) = (to, turned);
+/// Blocks between two looks at the ground, how much it may rise between them
+/// for somebody on four legs, and what no way may go over. In steep land the
+/// higher limits are taken.
+const LOOK: f32 = 3.5;
+const EASY: i32 = 3;
+const WALLS: [i32; 3] = [6, 9, 14];
+
+/// Rises along a straight line that are too much for paws. None through
+/// water or over a wall.
+fn hardship(world: &World, from: [f32; 2], to: [f32; 2], wall: i32) -> Option<i32> {
+    let far = length([to[0] - from[0], 0.0, to[1] - from[1]]);
+    let looks = (far / LOOK) as i32 + 1;
+    let height = |i: i32| {
+        let at = [0, 1].map(|a| floor(from[a] + (to[a] - from[a]) * i as f32 / looks as f32));
+        world.height(at[0], at[1])
+    };
+    let (mut before, mut hard) = (height(0), 0);
+    for i in 1..=looks {
+        let here = height(i);
+        let rise = (here - before).abs();
+        if !(crate::world::SEA_LEVEL + 2..150).contains(&here) || rise > wall {
+            return None;
         }
-        if all.len() > best.len() {
-            best = all;
+        hard += (rise - EASY).max(0);
+        before = here;
+    }
+    Some(hard)
+}
+
+/// Legs that are looked at before a search turns to another side.
+const EFFORT: usize = 260;
+
+/// A place on the way, where it came from, and the ways on from there with
+/// the easiest last.
+struct Place {
+    at: [f32; 2],
+    on: Vec<(i32, [f32; 2], f32)>,
+}
+
+/// Dry places one after another, away from the village, over ground that
+/// wolves and people can walk on.
+pub fn way(world: &World, village: Cell) -> Vec<[i32; 2]> {
+    let mut best = Vec::new();
+    for wall in WALLS {
+        let found = search(world, village, wall);
+        if found.len() > best.len() {
+            best = found;
         }
         if best.len() == TRAIL + AWAY {
             break;
+        }
+    }
+    best
+}
+
+fn search(world: &World, [x, _, z]: Cell, wall: i32) -> Vec<[i32; 2]> {
+    let mut random = Random(world.seed ^ (x as u32).wrapping_mul(0x9E37) ^ z as u32 ^ 0x3013);
+    let begin = random.unit() * core::f32::consts::TAU;
+    let home = [x as f32, z as f32];
+    let from_home = |[a, b]: [f32; 2]| length([a - home[0], 0.0, b - home[1]]);
+    let lonely = |[x, z]: [f32; 2]| world.village(floor(x), floor(z)).is_none_or(|v| length([v.pos[0] as f32 - x, 0.0, v.pos[2] as f32 - z]) > 60.0);
+    let mut looked = 0;
+    // The ways on from a place: all around the village, later mostly ahead.
+    let mut ways = |at: [f32; 2], angle: f32, first: bool| {
+        let bends: &[f32] = if first { &[0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0] } else { &[0.0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.3, -1.3] };
+        let far = if first { START + LEG * 0.5 } else { LEG };
+        let mut on: Vec<(i32, [f32; 2], f32)> = bends.iter().filter_map(|bend| {
+            looked += 1;
+            let (s, c) = sin_cos(angle + bend);
+            let to = [at[0] + s * far, at[1] - c * far];
+            // Always further away, so that it never turns in a circle.
+            let good = first || lonely(to) && from_home(to) > from_home(at) + 15.0;
+            good.then(|| hardship(world, at, to, wall)).flatten().map(|h| (h, to, angle + if first { *bend } else { bend * 0.6 }))
+        }).collect();
+        on.sort_by_key(|o| Reverse(o.0));
+        (Place { at, on }, looked)
+    };
+    let mut open = Vec::from([ways(home, begin, true).0]);
+    let mut best: Vec<[i32; 2]> = Vec::new();
+    let mut begun = 0;
+    while let Some(last) = open.last_mut() {
+        let Some((_, to, angle)) = last.on.pop() else {
+            open.pop();
+            continue;
+        };
+        let (place, looked) = ways(to, angle, false);
+        open.push(place);
+        if open.len() - 1 > best.len() {
+            best = open[1..].iter().map(|p| p.at.map(floor)).collect();
+        }
+        if best.len() == TRAIL + AWAY {
+            break;
+        }
+        if looked - begun > EFFORT {
+            begun = looked;
+            open.truncate(1);
         }
     }
     best

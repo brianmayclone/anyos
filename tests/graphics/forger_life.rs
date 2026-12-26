@@ -503,13 +503,25 @@ fn wolves_fear_people_and_fire_and_follow_meat() {
 #[test]
 fn the_trail_of_the_wolves_stays_on_dry_land() {
     use life::trail::{heading, steps, way, AWAY, TRAIL};
-    let mut far = Vec::new();
+    let (mut far, mut gentle) = (Vec::new(), 0);
     for seed in 0..12u32 {
         let mut w = World::with_land(42 + seed * 977, 4);
         let Some(well) = w.lines.north().and_then(|n| n.village).map(|v| v.pos) else { continue };
         let all = way(&w, well);
         assert_eq!((all.len(), way(&w, well) == all), (TRAIL + AWAY, true), "seed {seed}");
         assert!(all.iter().all(|[x, z]| w.height(*x, *z) > 65));
+        // No cliffs between the places.
+        let began = std::time::Instant::now();
+        way(&w, well);
+        let took = began.elapsed().as_millis();
+        let mut worst = 0;
+        for p in all.windows(2) {
+            let h = |i: i32| w.height(p[0][0] + (p[1][0] - p[0][0]) * i / 24, p[0][1] + (p[1][1] - p[0][1]) * i / 24);
+            worst = worst.max((0..24).map(|i| (h(i + 1) - h(i)).abs()).max().unwrap_or(0));
+        }
+        println!("seed {seed}: steepest {worst} on 3 blocks, {took} ms");
+        gentle += (worst <= 8) as usize;
+        assert!(worst <= 16, "seed {seed}");
         far.push(math::length([(all[8][0] - well[0]) as f32, 0.0, (all[8][1] - well[2]) as f32]) as i32);
         if seed < 3 {
             w.ensure_chunks_around(all[0][0], all[0][1], 3);
@@ -519,6 +531,8 @@ fn the_trail_of_the_wolves_stays_on_dry_land() {
         }
     }
     println!("from the well to the valley: {far:?}");
+    // Only very steep land has nothing better.
+    assert!(gentle + 2 >= far.len());
     assert!(far.len() > 6 && far.iter().all(|f| *f > 150));
     assert_eq!([heading([0, 0], [0, -9]), heading([0, 0], [9, 0]), heading([0, 0], [-9, 9])], ["to the north", "to the east", "to the southwest"]);
 }
