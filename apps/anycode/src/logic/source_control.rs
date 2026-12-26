@@ -27,7 +27,7 @@ pub struct Comparison {
     wanted: Vec<(String, String)>,
     left: String,
     right: String,
-    labels: [&'static str; 2],
+    labels: [String; 2],
 }
 
 fn full_path(file: &ChangedFile) -> String {
@@ -99,6 +99,13 @@ pub fn compare() {
         // A new file has nothing to compare with.
         return open();
     }
+    let labels = if file.staged { ["Committed", "Staged"] } else { ["Before", "Now"] };
+    compare_versions(&file, !file.staged, labels.map(|l| t(l).into()));
+}
+
+/// Shows the contents before and after a change. The later ones may be in the
+/// file itself.
+pub fn compare_versions(file: &ChangedFile, in_file: bool, labels: [String; 2]) {
     let s = app();
     let folder = s.config.temp_dir.trim_end_matches('/');
     let mut wanted = Vec::new();
@@ -109,10 +116,9 @@ pub fn compare() {
         target
     };
     let left = version(&file.before);
-    let working = full_path(&file);
-    let right = if file.staged || !path::exists(&working) { version(&file.after) } else { working };
-    let labels = if file.staged { ["Committed", "Staged"] } else { ["Before", "Now"] };
-    s.git_comparison = Some(Comparison { wanted, left, right, labels: labels.map(t) });
+    let working = full_path(file);
+    let right = if !in_file || !path::exists(&working) { version(&file.after) } else { working };
+    s.git_comparison = Some(Comparison { wanted, left, right, labels });
     crate::when_git_is_free(next_version);
 }
 
@@ -133,7 +139,7 @@ fn next_version() {
         }
     }
     if let Some(done) = s.git_comparison.take() {
-        show_difference(&done.left, &done.right, done.labels);
+        show_difference(&done.left, &done.right, [&done.labels[0], &done.labels[1]]);
     }
 }
 
@@ -246,8 +252,8 @@ pub fn more() {
     if !git::handles_files(&app().git_state.root) {
         return app().status.set_analysis_status(t("Open a project with a repository in the Linux environment"));
     }
-    let actions: [(&str, fn()); 3] =
-        [("Change Last Commit...", ask_last_commit), ("Set Changes Aside", set_aside), ("Bring Changes Back...", ask_aside)];
+    let actions: [(&str, fn()); 4] =
+        [("Commits...", || crate::ui::commits_window::show("")), ("Change Last Commit...", ask_last_commit), ("Set Changes Aside", set_aside), ("Bring Changes Back...", ask_aside)];
     let rows = actions.iter().map(|a| Row { label: t(a.0).into(), detail: String::new(), picked: false }).collect();
     crate::ui::pick_dialog::show(t("Git"), rows, false, move |chosen| {
         if let Some(action) = chosen.and_then(|c| actions.get(*c.first()?)) {

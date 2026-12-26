@@ -93,6 +93,10 @@ pub enum GitOp {
     Blame,
     /// One commit with its changes.
     Show,
+    /// The commits of all branches.
+    Commits,
+    /// The files that differ between two commits.
+    Differences,
     /// The message of the last commit, to change it.
     LastCommit,
     Amend,

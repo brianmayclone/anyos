@@ -252,6 +252,7 @@ impl CommandPalette {
             (188, "Record Performance", "Debug", ""),
             (237, "Record Memory", "Debug", ""),
             (218, "Open Recording...", "Debug", ""),
+            (294, "Commits...", "Git", ""),
             (246, "Switch or Create Branch...", "Git", ""),
             (251, "Show Commit of This Line", "Git", ""),
             (252, "Change Last Commit...", "Git", ""),

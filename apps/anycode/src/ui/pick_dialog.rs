@@ -27,11 +27,16 @@ struct State {
 
 /// `done` is called once, with None when nothing was chosen.
 pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<usize>>) + 'static) {
+    show_over(&crate::app().main_window(), title, rows, many, done);
+}
+
+/// The same in front of another window than the main one.
+pub fn show_over(parent: &ui::Window, title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<usize>>) + 'static) {
     let tc = ui::theme::colors();
     let few = rows.len() <= FEW;
     let (width, height, top) = if few { (380, rows.len() as u32 * ROW + 90, 14) } else { (WIDTH, HEIGHT, 62) };
     let win = ui::Window::new(title, -1, -1, width, height);
-    win.set_modal(&crate::app().main_window());
+    win.set_modal(parent);
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);
@@ -113,6 +118,8 @@ pub fn show(title: &str, rows: Vec<Row>, many: bool, done: impl Fn(Option<Vec<us
     } else {
         let run = accept.clone();
         list.on_enter(move |_| run());
+        let run = accept.clone();
+        list.on_double_click(move |_| run());
     }
     ok.on_click(move |_| accept());
     let refuse = {

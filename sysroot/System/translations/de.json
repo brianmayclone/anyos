@@ -8218,5 +8218,20 @@
   "Keys": "Tasten",
   "Only with Ctrl or Alt, or a function key.": "Nur mit Strg, Alt oder Funktionstaste.",
   "These keys are not free.": "Diese Tasten sind nicht frei.",
-  "“{}” uses them now.": "Bisher gehören sie zu „{}“."
+  "“{}” uses them now.": "Bisher gehören sie zu „{}“.",
+  "Commits": "Commits",
+  "Commits...": "Commits ...",
+  "Compare Commits": "Commits vergleichen",
+  "Compare With": "Vergleichen mit",
+  "Compare With...": "Vergleichen mit ...",
+  "Search for a message, a person or a branch": "Nachricht, Person oder Branch suchen",
+  "No matching commits": "Keine passenden Commits",
+  "No differences": "Keine Unterschiede",
+  "The commit before": "Der Commit davor",
+  "The files as they are now": "Die Dateien, wie sie jetzt sind",
+  "Compared with the commit before": "Verglichen mit dem Commit davor",
+  "Compared with the files now": "Verglichen mit den Dateien jetzt",
+  "Compared with {}": "Verglichen mit {}",
+  "Author": "Autor",
+  "This folder contains no project that can be built.": "In diesem Ordner ist kein Projekt, das sich bauen lässt."
 }

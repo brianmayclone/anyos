@@ -6306,5 +6306,20 @@
   "Keys": "Taste",
   "Only with Ctrl or Alt, or a function key.": "Nur mit Strg, Alt oder Funktionstaste.",
   "These keys are not free.": "Die Taste sind nid frei.",
-  "“{}” uses them now.": "Bis jetzt ghöre si zu „{}“."
+  "“{}” uses them now.": "Bis jetzt ghöre si zu „{}“.",
+  "Commits": "Commits",
+  "Commits...": "Commits ...",
+  "Compare Commits": "Commits vergliiche",
+  "Compare With": "Vergliiche mit",
+  "Compare With...": "Vergliiche mit ...",
+  "Search for a message, a person or a branch": "Nachricht, Person oder Branch sueche",
+  "No matching commits": "Kei passendi Commits",
+  "No differences": "Kei Unterschied",
+  "The commit before": "De Commit devor",
+  "The files as they are now": "D Dateie, wie si jetzt sind",
+  "Compared with the commit before": "Vergliche mit em Commit devor",
+  "Compared with the files now": "Vergliche mit de Dateie jetzt",
+  "Compared with {}": "Vergliche mit {}",
+  "Author": "Autor",
+  "This folder contains no project that can be built.": "I dem Ordner isch kes Projekt, wo sich la boue."
 }

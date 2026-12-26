@@ -67,6 +67,7 @@ pub mod blame;
 pub mod inline_values;
 pub mod parameters;
 pub mod branches;
+pub mod commits;
 pub mod peek;
 pub mod places;
 pub mod project;

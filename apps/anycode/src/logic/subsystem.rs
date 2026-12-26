@@ -405,7 +405,7 @@ fn find_tasks(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                     break;
                 }
             }
-            Some("Open an LXE project with a supported toolchain.")
+            Some("This folder contains no project that can be built.")
         }
     };
     if tasks.is_empty() {

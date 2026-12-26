@@ -8200,5 +8200,20 @@
   "Keys": "Tasti",
   "Only with Ctrl or Alt, or a function key.": "Solo con Ctrl, Alt o tasto funzione.",
   "These keys are not free.": "Questi tasti non sono liberi.",
-  "“{}” uses them now.": "Ora li usa «{}»."
+  "“{}” uses them now.": "Ora li usa «{}».",
+  "Commits": "Commit",
+  "Commits...": "Commit...",
+  "Compare Commits": "Confronta commit",
+  "Compare With": "Confronta con",
+  "Compare With...": "Confronta con...",
+  "Search for a message, a person or a branch": "Cerca un messaggio, una persona o un branch",
+  "No matching commits": "Nessun commit corrispondente",
+  "No differences": "Nessuna differenza",
+  "The commit before": "Il commit precedente",
+  "The files as they are now": "I file come sono ora",
+  "Compared with the commit before": "Confrontato con il commit precedente",
+  "Compared with the files now": "Confrontato con i file attuali",
+  "Compared with {}": "Confrontato con {}",
+  "Author": "Autore",
+  "This folder contains no project that can be built.": "Questa cartella non contiene progetti da compilare."
 }

@@ -2487,6 +2487,9 @@ pub extern "C" fn anyui_datagrid_set_data(id: ControlId, data: *const u8, len: u
             if !data.is_null() && len > 0 {
                 let slice = unsafe { core::slice::from_raw_parts(data, len as usize) };
                 dg.set_data_from_encoded(slice);
+            } else {
+                // No text means no rows.
+                dg.set_row_count(0);
             }
         }
     }

@@ -302,6 +302,15 @@ pub fn wire_keyboard(win: &anyui::Window) {
     });
 }
 
+/// Opens the commit chosen in the timeline.
+fn show_commit() {
+    let s = app();
+    let entry = s.git_state.timeline.get(s.git_panel.timeline_tree.selected() as usize);
+    if let Some(commit) = entry.and_then(|e| crate::logic::commits::in_graph(&e.line)) {
+        crate::ui::commits_window::show(commit);
+    }
+}
+
 fn quick_open() {
     let s = app();
     let root = s.current_project.as_ref().map(|p| p.root.as_str());
@@ -1034,6 +1043,9 @@ pub fn wire_git_panel() {
     });
     panel.btn_refresh.on_click(|_| crate::when_git_is_free(crate::trigger_git_refresh));
     panel.btn_branch.on_click(|_| source_control::branches());
+    panel.btn_commits.on_click(|_| crate::ui::commits_window::show(""));
+    panel.timeline_tree.on_enter(|_| show_commit());
+    panel.timeline_tree.on_double_click(|_| show_commit());
     panel.btn_more.on_click(|_| source_control::more());
     panel.btn_compare.on_click(|_| source_control::compare());
     panel.btn_stage.on_click(|_| source_control::stage());
@@ -1447,6 +1459,7 @@ fn execute_palette_command(cmd_id: u32) {
         115 => commands::stop(),
         150 => commands::manage_crates(),
         170 => assist::request_actions(),
+        294 => crate::ui::commits_window::show(""),
         246 => crate::logic::source_control::branches(),
         171 => commands::go_to_definition_at_cursor(),
         238 => commands::go_to_implementation(),

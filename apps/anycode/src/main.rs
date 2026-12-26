@@ -759,6 +759,8 @@ fn finish_git(code: u32, output: String) {
             s.git_panel.update(&s.git_state);
         }
         git::GitOp::Contents => {}
+        git::GitOp::Commits => ui::commits_window::commits_arrived(&output, failed),
+        git::GitOp::Differences => ui::commits_window::differences_arrived(&output, failed),
         git::GitOp::Branches => logic::source_control::choose_branch(&output, failed),
         git::GitOp::LastText => logic::line_changes::arrived(&output, failed),
         git::GitOp::Blame => logic::line_history::arrived(&output, failed),

@@ -31,6 +31,7 @@ pub struct GitPanel {
     pub btn_refresh: ui::PlainButton,
     pub btn_branch: ui::PlainButton,
     pub btn_more: ui::PlainButton,
+    pub btn_commits: ui::PlainButton,
     pub tree: ui::TreeView,
     pub timeline_tree: ui::TreeView,
     /// The files of the tree, None for other rows.
@@ -157,7 +158,18 @@ impl GitPanel {
         panel.add(&timeline_panel);
 
         let timeline_header = super::section(t("Timeline"));
-        timeline_panel.add(&timeline_header);
+        timeline_header.set_dock(ui::DOCK_FILL);
+        timeline_header.set_margin(14, 5, 0, 0);
+        let timeline_bar = ui::View::new();
+        timeline_bar.set_dock(ui::DOCK_TOP);
+        timeline_bar.set_size(200, 30);
+        timeline_bar.set_color(tc.sidebar_bg);
+        timeline_panel.add(&timeline_bar);
+        let btn_commits = icon_button("git-compare", tc.text, t("Compare Commits"));
+        btn_commits.set_dock(ui::DOCK_RIGHT);
+        btn_commits.set_margin(0, 3, 4, 3);
+        timeline_bar.add(&btn_commits);
+        timeline_bar.add(&timeline_header);
 
         let timeline_tree = ui::TreeView::new(200, 140);
         timeline_tree.set_color(tc.sidebar_bg);
@@ -196,6 +208,7 @@ impl GitPanel {
             btn_refresh,
             btn_branch,
             btn_more,
+            btn_commits,
             tree,
             timeline_tree,
             rows: Vec::new(),
@@ -414,7 +427,7 @@ fn icon_button(icon: &str, color: u32, tooltip: &str) -> ui::PlainButton {
     btn
 }
 
-fn status_icon(s: FileStatus) -> (&'static str, u32) {
+pub(super) fn status_icon(s: FileStatus) -> (&'static str, u32) {
     let tc = ui::theme::colors();
     match s {
         FileStatus::Modified => ("pencil", tc.warning),
