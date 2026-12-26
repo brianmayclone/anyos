@@ -195,8 +195,13 @@ sign. AltGr is the key that selects the third level.
 Older GDK builds can read an uninitialized modifier table on their first
 XI2 key press without XKB. LXE therefore sets `GDK_CORE_DEVICE_EVENTS=1`
 for graphical launches. GTK 3 then uses core events. GTK 4 still uses XI2.
-Use the normal `lxe gui <program>` launch path so the user launcher also
-provides this default for long command lines.
+Use the normal `lxe gui <program>` launch path, which provides this default.
+
+The display has no RENDER and no MIT-SHM extension. GTK 3 would fetch the
+pixels below every blended picture and send them back. LXE therefore sets
+`GDK_RENDERING=image`: GTK 3 draws a frame in its own memory and sends only the
+result. A frame with 20 blended pictures took 16 ms instead of 65 ms. Other
+values can be set with `lxe gui /usr/bin/env GDK_RENDERING=similar <program>`.
 
 The [libXi probe](../../tests/compat/linux_x11_xi2.c) checks discovery,
 selection and pointer coordinates. Build it on Linux with the X11 and

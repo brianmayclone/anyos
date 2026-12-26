@@ -120,19 +120,19 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // shell PATH. Keep existing precedence and allow long argv as before.
     let mut cmd = alloc::format!("DISPLAY={}:{} {}", if card.is_some() { "" } else { "127.0.0.1" }, display, render);
     const GAME_PATH: &str = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games ";
-    if program.starts_with("/usr/games/") && cmd.len() + GAME_PATH.len() + args.len() <= 255 {
+    if program.starts_with("/usr/games/") {
         cmd.push_str(GAME_PATH);
     }
     // Older GDK versions dereference a missing modifier map on the
     // first XI2 key event without XKB. Keep their core input backend
-    // until XKB is available. GTK 4 continues to use XI2. Long command
-    // lines must keep their original argument budget.
-    const CORE_EVENTS: &str = "GDK_CORE_DEVICE_EVENTS=1 ";
-    if cmd.len() + CORE_EVENTS.len() + args.len() <= 255 {
-        cmd.push_str(CORE_EVENTS);
-    }
+    // until XKB is available. GTK 4 continues to use XI2.
+    //
+    // The display cannot blend pictures. GTK 3 would fetch the pixels below
+    // each one, blend and send them back. So it draws a frame in its own
+    // memory and only sends the result.
+    cmd.push_str("GDK_CORE_DEVICE_EVENTS=1 GDK_RENDERING=image ");
     cmd.push_str(args);
-    if cmd.len() > 255 {
+    if cmd.len() >= process::ARGS_MAX {
         return Err("argument list too long");
     }
     if mesa.is_some() {
