@@ -342,7 +342,7 @@ fn render_clock() {
         "December",
     ];
     let name = t(months.get(month.wrapping_sub(1) as usize).unwrap_or(&""));
-    let date = if i18n::lang() == "de" {
+    let date = if matches!(i18n::lang(), "de" | "gsw") {
         format!("{}. {}", day, name)
     } else {
         format!("{} {}", name, day)

@@ -18,6 +18,7 @@ mod sync;
 mod view;
 mod xml;
 
+use anyos_std::i18n::either;
 use alloc::{format, string::String, vec::Vec};
 use data::Data;
 use date::*;
@@ -151,7 +152,6 @@ impl App {
         let tc = ui::theme::colors();
         let (w, h) = (SIDE, c.get_height() as i32);
         c.clear(tc.sidebar_bg);
-        let de = self.view.de;
         let today = data::today();
         c.fill_rect(w - 1, 0, 1, h as u32, tc.separator);
         self.upcoming.clear();
@@ -162,7 +162,7 @@ impl App {
 
         // Calendar list.
         let y0 = list_top(h);
-        c.draw_text(18, y0, tc.text_secondary, 1, 12, if de { "Meine Kalender" } else { "My calendars" });
+        c.draw_text(18, y0, tc.text_secondary, 1, 12, either("My calendars", "Meine Kalender"));
         c.draw_text(w - 34, y0 - 4, tc.text_secondary, 1, 20, "+");
         if h >= MONTH_MIN_H {
             c.fill_rect(16, y0 - 14, (w - 32) as u32, 1, tc.separator);
@@ -197,7 +197,7 @@ impl App {
         if row + 46 < h - 74 {
             c.fill_rect(16, bottom + 6, (w - 32) as u32, 1, tc.separator);
             c.draw_text(18, bottom + 18, tc.text_secondary, 1, 12,
-                if de { "Nächste Termine" } else { "Up next" });
+                either("Up next", "Nächste Termine"));
             let anchor = self.view.anchor;
             let now = data::now();
             for occ in self.data.occurrences(anchor, anchor + 7) {
@@ -207,23 +207,23 @@ impl App {
                 let color = self.data.color_of(e.cal);
                 view::rrect(c, 14, row, w - 28, 44, 9, blend(tc.sidebar_bg, color, 22));
                 view::rrect(c, 21, row + 8, 3, 28, 1, color);
-                let label = if e.title.is_empty() { if de { "Ohne Titel" } else { "Untitled" } } else { &e.title };
+                let label = if e.title.is_empty() { either("Untitled", "Ohne Titel") } else { &e.title };
                 c.draw_text(31, row + 5, tc.text, 1, 12, &view::fit(label, w - 54, 12, 1));
                 let day = day_of(occ.start);
-                let wd = day_name(weekday(day), de);
-                let when = if e.all_day { if de { "Ganztägig".into() } else { "All day".into() } } else { fmt_time(occ.start) };
+                let wd = day_name(weekday(day));
+                let when = if e.all_day { either("All day", "Ganztägig").into() } else { fmt_time(occ.start) };
                 c.draw_text(31, row + 23, tc.text_secondary, 0, 11, &format!("{}  ·  {}", wd, when));
                 self.upcoming.push((row, occ));
                 row += 50;
             }
             if self.upcoming.is_empty() {
                 c.draw_text(18, row + 3, tc.text_secondary, 0, 12,
-                    if de { "7 Tage ohne Termine" } else { "No events for 7 days" });
+                    either("No events for 7 days", "7 Tage ohne Termine"));
             }
         }
         // Footer actions.
         c.fill_rect(14, h - 48, (w - 28) as u32, 1, tc.separator);
-        c.draw_text(18, h - 36, tc.text, 0, 13, if de { "Jetzt synchronisieren" } else { "Sync now" });
+        c.draw_text(18, h - 36, tc.text, 0, 13, either("Sync now", "Jetzt synchronisieren"));
     }
 
     /// The small month above the list of calendars
@@ -231,14 +231,13 @@ impl App {
         let c = &self.side;
         let tc = ui::theme::colors();
         let w = SIDE;
-        let de = self.view.de;
         let (y, m, _) = civil_from_days(self.mini_anchor);
-        c.draw_text(18, 8, tc.text, 1, 14, &format!("{} {}", month_name(m, de), y));
+        c.draw_text(18, 8, tc.text, 1, 14, &format!("{} {}", month_name(m), y));
         c.draw_text(w - 62, 6, tc.text_secondary, 1, 18, "‹");
         c.draw_text(w - 34, 6, tc.text_secondary, 1, 18, "›");
         let cell_w = (w - 20) / 7;
         for wd in 0..7u32 {
-            let s: String = day_name(wd, de).chars().take(2).collect();
+            let s: String = day_name(wd).chars().take(2).collect();
             let tw = ui::measure_text(&s, 0, 10).0 as i32;
             c.draw_text(10 + wd as i32 * cell_w + (cell_w - tw) / 2, 36, tc.text_secondary, 0, 10, &s);
         }
@@ -370,7 +369,7 @@ impl App {
         for id in ids {
             sync::request(&self.data, id);
         }
-        self.set_status(if self.view.de { "Synchronisiere…" } else { "Synchronising…" });
+        self.set_status(either("Synchronising…", "Synchronisiere…"));
     }
 
     fn tick(&mut self) {
@@ -392,7 +391,7 @@ impl App {
                     let before = self.data.calendars.len();
                     sync::apply(&mut self.data, sync::Outcome::Accounts(Ok(accounts), force));
                     if before != self.data.calendars.len() || !force {
-                        msg = Some(String::from(if self.view.de { "Internetaccounts aktualisiert" } else { "Internet accounts updated" }));
+                        msg = Some(String::from(either("Internet accounts updated", "Internetaccounts aktualisiert")));
                         changed = true;
                     }
                 }
@@ -546,18 +545,17 @@ fn main() {
     }
     anyos_std::i18n::init();
     let tc = ui::theme::colors();
-    let de = anyos_std::i18n::lang() != "en";
 
     let (screen_w, screen_h) = ui::screen_size();
     let width = screen_w.saturating_sub(48).clamp(MIN_W, 1200);
     let height = screen_h.saturating_sub(158).clamp(MIN_H, 810);
-    let win = ui::Window::new(if de { "Kalender" } else { "Calendar" }, -1, -1, width, height);
+    let win = ui::Window::new(either("Calendar", "Kalender"), -1, -1, width, height);
     win.set_min_size(MIN_W, MIN_H);
 
     let bar = ui::View::new();
     bar.set_color(tc.sidebar_bg);
     win.add(&bar);
-    let create = ui::Button::new(if de { "+  Neuer Termin" } else { "+  New event" });
+    let create = ui::Button::new(either("+  New event", "+  Neuer Termin"));
     create.set_color(tc.accent);
     win.add(&create);
     let side = ui::Canvas::new(SIDE as u32, 600);
@@ -566,7 +564,7 @@ fn main() {
     let top = ui::View::new();
     top.set_color(tc.window_bg);
     win.add(&top);
-    let today_btn = ui::Button::new(if de { "Heute" } else { "Today" });
+    let today_btn = ui::Button::new(either("Today", "Heute"));
     win.add(&today_btn);
     let prev = ui::IconButton::new("");
     prev.set_system_icon("chevron-left", ui::IconType::Outline, tc.text, 20);
@@ -580,9 +578,9 @@ fn main() {
     title.set_text_color(tc.text);
     win.add(&title);
     let search = ui::SearchField::new();
-    search.set_placeholder(if de { "Suchen" } else { "Search" });
+    search.set_placeholder(either("Search", "Suchen"));
     win.add(&search);
-    let seg = ui::SegmentedControl::new(if de { "Tag|Woche|Monat|Agenda" } else { "Day|Week|Month|Agenda" });
+    let seg = ui::SegmentedControl::new(either("Day|Week|Month|Agenda", "Tag|Woche|Monat|Agenda"));
     seg.set_state(2);
     win.add(&seg);
 
@@ -596,7 +594,7 @@ fn main() {
 
     let mut data = Data::load(data::data_path());
     data.save();
-    let mut view = View::new(800, 600, de);
+    let mut view = View::new(800, 600);
     view.scroll_to_now();
     let mini_anchor = view.anchor;
 

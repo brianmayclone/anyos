@@ -4,6 +4,7 @@ use crate::data::{now, Data};
 use crate::date::*;
 use crate::model::*;
 use alloc::{format, string::String, vec::Vec};
+use anyos_std::i18n::either;
 use libanyui_client as ui;
 
 pub const GUTTER: i32 = 56;
@@ -92,7 +93,6 @@ pub struct View {
     pub h: i32,
     pub scroll: i32,
     pub filter: String,
-    pub de: bool,
     occ: Vec<Occ>,
     hits: Vec<Hit>,
     drag: Option<Drag>,
@@ -223,7 +223,7 @@ fn span_layout(occs: &[(usize, i64, i64)], first_day: i64, cols: i64) -> Vec<(us
 }
 
 impl View {
-    pub fn new(w: i32, h: i32, de: bool) -> View {
+    pub fn new(w: i32, h: i32) -> View {
         View {
             mode: Mode::Month,
             anchor: crate::data::today(),
@@ -231,7 +231,6 @@ impl View {
             h,
             scroll: 8 * HOUR_H - 10,
             filter: String::new(),
-            de,
             occ: Vec::new(),
             hits: Vec::new(),
             drag: None,
@@ -283,23 +282,21 @@ impl View {
     }
 
     pub fn title(&self) -> String {
-        let de = self.de;
         let (y, m, d) = civil_from_days(self.anchor);
         match self.mode {
-            Mode::Day => format!("{}. {} {}", d, month_name(m, de), y),
-            Mode::Month => format!("{} {}", month_name(m, de), y),
-            Mode::Agenda => if self.filter.is_empty() { (if de { "Agenda" } else { "Agenda" }).into() } else { format!("\"{}\"", self.filter) },
+            Mode::Day => format!("{} {}", day_month(d, m), y),
+            Mode::Month => format!("{} {}", month_name(m), y),
+            Mode::Agenda => if self.filter.is_empty() { (anyos_std::i18n::t("Agenda")).into() } else { format!("\"{}\"", self.filter) },
             Mode::Week => {
                 let f = week_start(self.anchor);
                 let (y0, m0, d0) = civil_from_days(f);
                 let (y1, m1, d1) = civil_from_days(f + 6);
-                let short = |m: u32| -> String { month_name(m, de).chars().take(3).collect() };
                 if m0 == m1 {
-                    format!("{}.–{}. {} {}", d0, d1, month_name(m0, de), y1)
+                    format!("{} – {} {}", day_number(d0), day_month(d1, m0), y1)
                 } else if y0 == y1 {
-                    format!("{}. {} – {}. {} {}", d0, short(m0), d1, short(m1), y1)
+                    format!("{} {} – {} {} {}", day_number(d0), month_short(m0), day_number(d1), month_short(m1), y1)
                 } else {
-                    format!("{}. {} {} – {}. {} {}", d0, short(m0), y0, d1, short(m1), y1)
+                    format!("{} {} {} – {} {} {}", day_number(d0), month_short(m0), y0, day_number(d1), month_short(m1), y1)
                 }
             }
         }
@@ -520,13 +517,13 @@ impl View {
         // Header (opaque, painted after the scrolling grid).
         c.fill_rect(0, 0, self.w as u32, grid_top as u32, k.bg);
         c.fill_rect(0, grid_top - 1, self.w as u32, 1, k.line);
-        let wk = format!("{}{}", if self.de { "KW " } else { "W" }, iso_week(first));
+        let wk = format!("{}{}", week_prefix(), iso_week(first));
         text(c, 10, HEAD_H - 22, k.dim, 0, 11, &wk);
         for ci in 0..cols {
             let day = first + ci;
             let cx = GUTTER + ci as i32 * col_w + col_w / 2;
             let is_today = day == today;
-            let wd = day_name(weekday(day), self.de);
+            let wd = day_name(weekday(day));
             let (_, _, dn) = civil_from_days(day);
             text_centered(c, cx, 8, if is_today { k.accent } else { k.dim }, 0, 11, wd);
             if is_today {
@@ -660,7 +657,7 @@ impl View {
         let (dragged, preview) = self.drag_state();
 
         for wd in 0..7 {
-            let s = day_name(wd, self.de);
+            let s = day_name(wd);
             text_centered(c, wd as i32 * cell_w + cell_w / 2, 8, if wd >= 5 { k.dim } else { k.text }, 1, 12, s);
         }
         c.fill_rect(0, MONTH_HEAD - 1, self.w as u32, 1, k.line);
@@ -679,7 +676,7 @@ impl View {
                 }
                 c.fill_rect(x0, y0, cell_w as u32, 1, k.faint);
                 c.fill_rect(x0, y0, 1, cell_h as u32, k.faint);
-                let label = if dn == 1 && day != today { format!("{} {}", dn, month_name(m, self.de).chars().take(3).collect::<String>()) } else { format!("{}", dn) };
+                let label = if dn == 1 && day != today { format!("{} {}", dn, month_short(m)) } else { format!("{}", dn) };
                 if day == today {
                     c.fill_circle(x0 + cell_w / 2, y0 + 13, 11, k.accent);
                     text_centered(c, x0 + cell_w / 2, y0 + 6, 0xFFFFFFFF, 1, 12, &label);
@@ -789,7 +786,7 @@ impl View {
 
     fn paint_agenda(&mut self, c: &ui::Canvas, d: &Data, k: &Colors) {
         if self.occ.is_empty() {
-            text_centered(c, self.w / 2, self.h / 2 - 8, k.dim, 0, 14, if self.de { "Keine Termine" } else { "No events" });
+            text_centered(c, self.w / 2, self.h / 2 - 8, k.dim, 0, 14, either("No events", "Keine Termine"));
             return;
         }
         let mut y = 8 - self.scroll;
@@ -802,7 +799,7 @@ impl View {
                 last = day;
                 if y > -34 && y < self.h {
                     let (_, m, dn) = civil_from_days(day);
-                    let head = format!("{}, {}. {}", day_name(weekday(day), self.de), dn, month_name(m, self.de));
+                    let head = format!("{}, {}", day_name(weekday(day)), day_month(dn, m));
                     let col = if day == today { k.accent } else { k.text };
                     text(c, 24, y + 10, col, 1, 13, &head);
                     c.fill_rect(24, y + 30, (self.w - 48) as u32, 1, k.faint);
@@ -817,7 +814,7 @@ impl View {
                     rrect(c, 16, y, self.w - 32, 36, 8, k.other_bg);
                 }
                 c.fill_rect(30, y + 5, 4, 26, col);
-                let when = if e.all_day { (if self.de { "ganztägig" } else { "all day" }).into() } else { format!("{} – {}", fmt_time(o.start), fmt_time(o.end)) };
+                let when = if e.all_day { (either("all day", "ganztägig")).into() } else { format!("{} – {}", fmt_time(o.start), fmt_time(o.end)) };
                 text(c, 44, y + 3, k.dim, 0, 11, &when);
                 let title = if e.title.is_empty() { "(No title)" } else { e.title.as_str() };
                 text(c, 150, y + 3, k.text, 1, 13, &fit(title, self.w - 400, 13, 1));

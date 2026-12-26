@@ -1,5 +1,6 @@
 //! Calendar date/time arithmetic. All times are "minutes since 1970-01-01 00:00"
 //! in the user's local (floating) time; there is no time zone inside the model.
+use anyos_std::i18n::{either, lang};
 use anyos_std::timezone::Zone;
 use alloc::{format, string::String};
 
@@ -100,14 +101,44 @@ pub const MONTHS_EN: [&str; 12] = [
 pub const DAYS_DE: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 pub const DAYS_EN: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-pub fn month_name(m: u32, de: bool) -> &'static str {
+pub fn month_name(m: u32) -> &'static str {
     let i = (m as usize).saturating_sub(1).min(11);
-    if de { MONTHS_DE[i] } else { MONTHS_EN[i] }
+    either(MONTHS_EN[i], MONTHS_DE[i])
 }
 
-pub fn day_name(wd: u32, de: bool) -> &'static str {
+pub fn day_name(wd: u32) -> &'static str {
     let i = (wd as usize).min(6);
-    if de { DAYS_DE[i] } else { DAYS_EN[i] }
+    either(DAYS_EN[i], DAYS_DE[i])
+}
+
+/// The day of the month as the language writes it in a date
+pub fn day_number(d: u32) -> String {
+    match lang() {
+        "de" | "gsw" => format!("{}.", d),
+        _ => format!("{}", d),
+    }
+}
+
+/// Day and month, such as "5. Dezember" or "5 décembre"
+pub fn day_month(d: u32, m: u32) -> String {
+    match lang() {
+        "fr" | "it" => format!("{} {}", d, month_name(m).to_lowercase()),
+        _ => format!("{} {}", day_number(d), month_name(m)),
+    }
+}
+
+/// The first letters of a month. In French, June and July need four.
+pub fn month_short(m: u32) -> String {
+    month_name(m).chars().take(if lang() == "fr" { 4 } else { 3 }).collect()
+}
+
+/// What stands in front of the number of a week
+pub fn week_prefix() -> &'static str {
+    match lang() {
+        "de" | "gsw" => "KW ",
+        "fr" | "it" => "S",
+        _ => "W",
+    }
 }
 
 pub fn fmt_time(min: i64) -> String {
