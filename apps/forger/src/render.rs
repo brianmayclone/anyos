@@ -122,7 +122,7 @@ pub mod traced;
 #[path = "render/focus.rs"]
 pub mod focus;
 #[path = "render/enlarge.rs"]
-mod enlarge;
+pub mod enlarge;
 #[path = "render/post.rs"]
 mod post;
 use crate::surface;

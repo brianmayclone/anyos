@@ -16,6 +16,7 @@ mod block;
 mod campaign;
 mod chase;
 mod circuit;
+mod credits;
 mod fire;
 mod game;
 mod hearth;

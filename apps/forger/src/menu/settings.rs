@@ -47,7 +47,7 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
                 changed = true;
             }
             // DLSS is only offered where it works.
-            let (names, many) = if s.renderer.enlarges() { (t("Off|Fast|Smooth|DLAA|DLSS|DLSS fast"), 6) } else { (t("Off|Fast|Smooth"), 3) };
+            let (names, many) = if s.renderer.enlarges() { (t("Off|Fast|Smooth|DLAA|DLSS Quality|DLSS Performance"), 6) } else { (t("Off|Fast|Smooth"), 3) };
             let mut smoothing = (c.smoothing as u32).min(many - 1);
             if v.choice(x, next(), w, t("Antialiasing"), names, &mut smoothing) {
                 c.smoothing = Smoothing::ALL[(smoothing % many) as usize];

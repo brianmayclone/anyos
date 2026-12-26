@@ -13,6 +13,8 @@ use crate::session::Session;
 use crate::settings::{DayLength, GameSettings};
 use crate::state::{AppMode, GameState};
 
+#[path = "menu/about.rs"]
+mod about;
 #[path = "menu/campaign.rs"]
 mod campaign;
 #[path = "menu/keys.rs"]
@@ -149,6 +151,7 @@ fn pages(m: &mut Menu, s: &GameState) -> Option<Action> {
         AppMode::Together => together(m, &mut v, s),
         AppMode::Settings => settings::draw(m, &mut v, s),
         AppMode::Keys => keys::draw(&mut v),
+        AppMode::About => about::draw(&mut v),
         AppMode::InGame => None,
     };
     if !m.status.is_empty() {
@@ -181,6 +184,11 @@ fn start(m: &Menu, v: &mut View) -> Option<Action> {
             out = Some(action);
         }
         y += 58;
+    }
+    let name = t("About Forger");
+    let w = width(name, 14) + 36;
+    if v.button(v.p.w - w - 20, v.p.h - 52, w, name, false) {
+        out = Some(Action::Go(AppMode::About));
     }
     out
 }

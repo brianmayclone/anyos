@@ -148,6 +148,9 @@ fn draw() {
     if !s.words.is_empty() {
         p.text_middle(p.w / 2, top + thick + 12 * scale, 12 + 4 * (scale - 1) as u16, paint::QUIET, s.words);
     }
+    if let Some(maker) = crate::render::enlarge::maker() {
+        p.text_middle(p.w / 2, p.h - 40 * scale, 12 + 2 * (scale - 1) as u16, paint::QUIET, maker.short);
+    }
     if s.dark > 0.0 {
         p.fill(0, 0, p.w, p.h, 0, ((s.dark.min(1.0) * 255.0) as u32) << 24);
     }

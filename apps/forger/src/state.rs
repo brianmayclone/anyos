@@ -22,6 +22,8 @@ pub enum AppMode {
     Together,
     /// The list of all keys.
     Keys,
+    /// Who made the game.
+    About,
     /// The world stands still behind a menu.
     Paused,
     InGame,

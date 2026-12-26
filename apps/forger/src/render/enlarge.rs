@@ -4,7 +4,7 @@
 //! So far only the versions for other systems can do it, like the rays.
 
 #[cfg(feature = "native")]
-pub use libgl_client::{enlarge, enlarge_size as size, Small};
+pub use libgl_client::{enlarge, enlarge_maker as maker, enlarge_size as size, Small};
 
 #[cfg(not(feature = "native"))]
 mod nothing {
@@ -19,6 +19,17 @@ mod nothing {
         pub milliseconds: f32,
     }
 
+    /// Who has to be named for it: a line for the start, and more for the
+    /// page about the game.
+    pub struct Maker {
+        pub short: &'static str,
+        pub about: &'static [&'static str],
+    }
+
+    pub fn maker() -> Option<Maker> {
+        None
+    }
+
     pub fn size(_: [u32; 2], _: u8) -> Option<[u32; 2]> {
         None
     }
@@ -28,4 +39,4 @@ mod nothing {
     }
 }
 #[cfg(not(feature = "native"))]
-pub use nothing::{enlarge, size, Small};
+pub use nothing::{enlarge, maker, size, Small};
