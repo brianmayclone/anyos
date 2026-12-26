@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**493 app and platform combinations** · 214 Linux · 40 Windows · 215 Android · 24 macOS
+**494 app and platform combinations** · 215 Linux · 40 Windows · 215 Android · 24 macOS
 
 Reviewed 26 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -206,7 +206,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [Code Spell Checker 4.11.2](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Marked words in anyOS Studio, offered corrections and filled its view in the side bar. |
 | [Codex for VS Code 26.51218.51550](anycode-extensions.md) | Linux · LXE | ✓ | ? | Installed in anyOS Studio and opened the sign-in page of its maker. Signing in and working with it are untested. |
 | [curl (Debian 12)](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Loaded pages over HTTPS and HTTP/2. |
-| [DBeaver 26.3.1](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive and showed its setup assistant. No database was opened. |
+| [DBeaver 26.3.1](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ✓ | Ran from the extracted archive. Loaded its driver, connected to PostgreSQL, changed a table and showed the result. The archive needs `libgtk-3-0` and `libxtst6`. The chat view has no browser to show itself. |
 | [debugpy 1.6.6](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Stopped at breakpoints in a Python program, a web request and a test, stepped and showed variables in anyOS Studio. |
 | [Docker Engine](https://github.com/brianmayclone/anyos/issues/349) | Linux · LXE | ✓ | ✗ | [Stock daemon startup](https://github.com/brianmayclone/anyos/issues/361) fails an ABI check. A diagnostic configuration ran hello-world twice. |
 | [Eclipse IDE for Java 2026-12](https://github.com/brianmayclone/anyos/issues/1991) | Linux · LXE | ? | ? | Started from the extracted archive and asked for a workspace folder. No project was created. |
@@ -233,6 +233,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [OpenJDK 17](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✓ | Compiled and ran small programs. `jstack` and `jcmd` read the state of a running one. |
 | [pandas 1.5.3](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a CSV file, summed it up by group and showed tables in anyOS Studio. |
 | [Podman 4.3.1](app-store.md#container-tools) | Linux · LXE | ✓ | ✓ | Alpine, Python and nginx containers [run](../tests/compat/linux_containers.py) with folders, named volumes and other users. Containers use the network of anyOS. `podman build`, `podman exec` and the [default bridge](https://github.com/brianmayclone/anyos/issues/372) do not work yet. |
+| [PostgreSQL 15.18](lxe/cli.md#services) | Linux · LXE | ✓ | ✓ | Six clients wrote at once, then the server was killed. It recovered with all sums correct. It goes on in the background and ends in order when anyOS switches off. |
 | [Prettier 12.4.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Formatted a file in anyOS Studio. |
 | [Pyrefly 1.5.9005](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Checked Python files in anyOS Studio. |
 | [pytest 7.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Ran tests one by one and together from anyOS Studio, also in the debugger. |
