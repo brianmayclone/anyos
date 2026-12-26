@@ -64,10 +64,17 @@ pub fn run_cli(raw: &str) {
             return;
         }
         process::wxe_begin_preparing();
-        if !crate::rootfs::runtime_ready(&stock) && !crate::rootfs::ensure_rootfs_layout(&stock) {
-            log_warn!("wxe: automatic setup deferred to first launch");
-            process::wxe_finish_preparing();
-            process::exit(1);
+        if !crate::rootfs::runtime_ready(&stock) {
+            if !crate::rootfs::ensure_rootfs_layout(&stock) {
+                log_warn!("wxe: automatic setup deferred to first launch");
+                process::wxe_finish_preparing();
+                process::exit(1);
+            }
+            // Only an update, or a way back from an older version, gets here.
+            let later = crate::registry_store::changed_by_older_version();
+            if later > 0 {
+                log_warn!("wxe: an older version changed {} keys and values of the registry. They are not in use.", later);
+            }
         }
         install_providers(&stock);
         adopt_installations();

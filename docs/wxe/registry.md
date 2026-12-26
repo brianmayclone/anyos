@@ -39,6 +39,12 @@ the next one waits until they are written.
 - The kernel checks each access: only root and approved installations change
   the keys of the machine, and users get only their own keys.
 
+## Accounts
+
+A new account can get the number of one that was deleted. Before it is made, the
+file of the earlier account becomes `former-NUMBER-1` (or a higher last number)
+and an empty one takes its place. No program reads the former file.
+
 ## Older versions
 
 They kept a folder for each key and a file for each value in
@@ -46,3 +52,7 @@ They kept a folder for each key and a file for each value in
 new file. If that is interrupted, it begins again. The old folder stays, but
 nothing reads it afterwards. After a return to an older version of anyOS, that
 version sees the state from before the change.
+
+If somebody used an older version in between, the start after the next update
+counts the entries of the old folder that are newer than the takeover, and
+writes their number to the system log. They are not merged.

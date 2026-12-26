@@ -217,6 +217,9 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
     let uid = crate::task::users::next_uid();
     let gid = uid; // Default: same as uid
 
+    if !crate::syscall::windows::hives::renew(uid) {
+        return u32::MAX;
+    }
     if crate::task::users::add_user(username, password, uid, gid, fullname, homedir) {
         // Create home directory
         let _ = crate::fs::vfs::mkdir(homedir);

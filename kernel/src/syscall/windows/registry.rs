@@ -70,3 +70,8 @@ pub(super) fn present(path: &str) -> bool {
         _ => false,
     }
 }
+
+/// The volatile keys of a former account go before a new one gets its number.
+pub(super) fn forget(uid: u16) {
+    HIVES.lock().retain(|((system, user), _)| *system || *user != uid);
+}

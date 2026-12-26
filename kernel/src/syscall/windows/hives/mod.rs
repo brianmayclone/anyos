@@ -17,7 +17,7 @@ use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
 use crate::task::{scheduler, users::windows_setup};
 use alloc::{string::String, vec::Vec};
 use libregstore::{Entry, Found, PART};
-pub(crate) use writer::{settle, thread};
+pub(crate) use writer::{renew, settle, thread};
 
 pub(super) const SERVICE: u32 = 0x0336;
 const FIND: u32 = 1;
@@ -31,6 +31,9 @@ const VALUES: u32 = 8;
 const FLUSH: u32 = 9;
 /// Whether there is a volatile key of this name
 const VOLATILE: u32 = 10;
+/// After an update: how many keys and values an older version of the system
+/// changed after they were taken over. Only for those who manage the machine.
+const LATER: u32 = 11;
 /// Flag of `PUT`: only if there is none
 const FRESH: u32 = 1;
 
@@ -167,11 +170,28 @@ fn entries(call: &Call, all: &[Entry], full: bool) -> Result<u64, u32> {
     Ok(u64::from(count))
 }
 
+fn later() -> Result<u64, u32> {
+    let mut count = 0;
+    for hive in crate::fs::vfs::read_dir(writer::FORMER).unwrap_or_default() {
+        let Some(owner) = Owner::of(&hive.name) else { continue };
+        let disk = writer::disk(owner)?;
+        let n = import::later(alloc::format!("{}/{}", writer::FORMER, hive.name), disk.completed());
+        if n > 0 {
+            count += u64::from(n);
+            disk.reported();
+        }
+    }
+    Ok(count)
+}
+
 /// Returns what the call tells, or an error of Windows.
 fn serve(at: u64) -> Result<u64, u32> {
     let call = Call::read(at).ok_or(87u32)?;
     if call.op == FLUSH {
         return writer::flush().map(|_| 0);
+    }
+    if call.op == LATER {
+        return if windows_setup::manages() { later() } else { Err(5) };
     }
     if call.op == VOLATILE {
         return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };

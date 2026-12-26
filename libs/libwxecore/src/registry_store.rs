@@ -43,6 +43,8 @@ mod running {
             }
         }
     }
+    /// See `LATER` in the kernel
+    pub fn later() -> u32 { call(11, "", &[], 0, &mut []).unwrap_or(0) }
     /// Names of the keys, or of the values
     pub fn list(path: &str, values: bool) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
@@ -65,6 +67,10 @@ mod running {
         }
     }
 }
+
+/// How many entries an older version of the system changed after the kernel had
+/// taken them over
+pub(crate) fn changed_by_older_version() -> u32 { running::later() }
 
 pub(crate) fn exists(drive: &str, path: &str) -> bool {
     if running::owns(drive) {

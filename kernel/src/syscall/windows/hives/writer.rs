@@ -6,11 +6,11 @@ use super::{disk::Disk, import, Owner};
 use crate::arch::hal;
 use crate::sync::mutex::Mutex;
 use crate::task::scheduler;
-use alloc::{format, sync::Arc, vec::Vec};
+use alloc::{format, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 pub(super) const FOLDER: &str = "/System/var/wxe/registry";
-const FORMER: &str = "/System/var/wxe/drive_c/Windows/WXERegistry";
+pub(super) const FORMER: &str = "/System/var/wxe/drive_c/Windows/WXERegistry";
 /// Changes wait half of this on average, and this at most.
 const PERIOD_MS: u64 = 500;
 const RETRY_MS: u64 = 5000;
@@ -27,6 +27,8 @@ enum Known {
     Failed(u32, u32),
 }
 static KNOWN: Mutex<Vec<(Owner, Known)>> = Mutex::new(Vec::new());
+/// Numbers of accounts that are about to be made
+static NEW: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// Rounds of the writer that were asked for, and that ended
 static ASKED: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +59,46 @@ pub(super) fn disk(owner: Owner) -> Result<Arc<Disk>, u32> {
         scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
         pause(2);
     }
+}
+
+/// Before an account with this number is made: it does not get the keys that an
+/// earlier account with the same number left. They stay in a file of their own.
+pub(crate) fn renew(uid: u16) -> bool {
+    if THREAD.load(Ordering::Relaxed) == 0 {
+        return true;
+    }
+    NEW.lock().push(uid);
+    for _ in 0..5000 {
+        if !NEW.lock().contains(&uid) {
+            return true;
+        }
+        scheduler::wake_thread(THREAD.load(Ordering::Relaxed));
+        pause(2);
+    }
+    NEW.lock().retain(|u| *u != uid);
+    false
+}
+fn set_aside(uid: u16) -> Result<(), u32> {
+    let (owner, name) = (Owner::User(uid), name(Owner::User(uid)));
+    let there = |path: &str| crate::fs::vfs::stat(path).is_ok();
+    crate::syscall::windows::registry::forget(uid);
+    let mut known = KNOWN.lock();
+    let old = known.iter().position(|(o, _)| *o == owner).map(|i| known.remove(i));
+    drop(known);
+    if let Some((_, Known::Open(disk))) = old {
+        disk.commit()?;
+    }
+    let present = there(&name);
+    if !present && !there(&format!("{FORMER}/80000001-{uid:08x}")) {
+        return Ok(());
+    }
+    if present {
+        let free = (1..10000).map(|n| format!("{FOLDER}/former-{uid:08x}-{n}")).find(|p| !there(p)).ok_or(1016u32)?;
+        crate::fs::vfs::rename(&name, &free).map_err(|_| 1016u32)?;
+    }
+    folder()?;
+    // Complete, so the folders of older versions are not taken over again.
+    Disk::open(&name, USER)?.0.complete()
 }
 
 /// Everything changed before this call is on the disk when it returns.
@@ -95,19 +137,27 @@ fn disks() -> Vec<Arc<Disk>> {
 /// Gives memory back that reading can fill again.
 pub(super) fn shrink() { disks().iter().for_each(|d| d.shrink()) }
 
-fn open(owner: Owner) -> Result<Disk, u32> {
-    let small = crate::memory::physical::total_frames() / 64;
-    let (name, limit) = match owner {
-        Owner::Machine => (format!("{FOLDER}/machine"), MACHINE.min(small).max(USER)),
-        Owner::User(uid) => (format!("{FOLDER}/user-{uid:08x}"), USER),
-    };
-    // A system without Windows programs has not even the folder above.
+fn name(owner: Owner) -> String {
+    match owner {
+        Owner::Machine => format!("{FOLDER}/machine"),
+        Owner::User(uid) => format!("{FOLDER}/user-{uid:08x}"),
+    }
+}
+/// A system without Windows programs has not even the folder above.
+fn folder() -> Result<(), u32> {
     for (end, _) in FOLDER.match_indices('/').skip(1).chain([(FOLDER.len(), "")]) {
         if crate::fs::vfs::stat(&FOLDER[..end]).is_err() {
             crate::fs::vfs::mkdir(&FOLDER[..end]).map_err(|_| 1016u32)?;
         }
     }
-    let (disk, empty) = Disk::open(&name, limit)?;
+    Ok(())
+}
+
+fn open(owner: Owner) -> Result<Disk, u32> {
+    let small = crate::memory::physical::total_frames() / 64;
+    let limit = if owner == Owner::Machine { MACHINE.min(small).max(USER) } else { USER };
+    folder()?;
+    let (disk, empty) = Disk::open(&name(owner), limit)?;
     if empty {
         let begin = hal::timer_current_ticks();
         let [keys, values, left] = import::import(&disk, FORMER, |hive| Owner::of(hive) == Some(owner))?;
@@ -124,6 +174,16 @@ pub(crate) extern "C" fn thread() {
     THREAD.store(scheduler::current_tid(), Ordering::Release);
     let mut noted = false;
     loop {
+        loop {
+            let new = NEW.lock().first().copied();
+            let Some(uid) = new else { break };
+            if let Err(e) = set_aside(uid) {
+                crate::serial_println!("wxe registry: keys of an earlier account {} stay, error {}", uid, e);
+                pause(PERIOD_MS);
+                break;
+            }
+            NEW.lock().retain(|u| *u != uid);
+        }
         loop {
             let wanted = KNOWN.lock().iter().find(|(_, k)| matches!(k, Known::Wanted)).map(|(o, _)| *o);
             let Some(owner) = wanted else { break };

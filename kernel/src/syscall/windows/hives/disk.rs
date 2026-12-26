@@ -21,7 +21,7 @@ const MOST: u32 = 1 << 19;
 const STEP: u32 = 256;
 /// Pages that are written at once
 const RUN: usize = 16;
-/// `Store::number`: all old files are taken over.
+/// `Store::number`: when all old files were taken over, 0 before that
 const COMPLETE: usize = 2;
 
 pub(super) struct State {
@@ -133,8 +133,14 @@ impl Disk {
         Hive::open(store).map(Some).map_err(error)
     }
     pub(super) fn complete(&self) -> Result<(), u32> {
-        self.state.lock().hive.store.set_number(COMPLETE, 1);
+        self.state.lock().hive.store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
         self.commit()
+    }
+    pub(super) fn completed(&self) -> u64 { self.state.lock().hive.store.number(COMPLETE) }
+    /// Later changes of old files count from now on.
+    pub(super) fn reported(&self) {
+        self.state.lock().hive.store.set_number(COMPLETE, crate::syscall::windows::filetime_now().max(1));
+        self.waiting.store(true, Ordering::Release);
     }
     pub(super) fn waits(&self) -> bool { self.waiting.load(Ordering::Acquire) }
     /// Pages in memory

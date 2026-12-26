@@ -65,4 +65,18 @@ pub(super) fn import(disk: &Disk, folder: &str, ours: impl Fn(&str) -> bool) -> 
     }
     Ok(count)
 }
+/// How many keys and values below `folder` changed after `time`. That happens
+/// when somebody went back to an older version of the system for a while.
+pub(super) fn later(folder: String, time: u64) -> u32 {
+    let (mut open, mut count) = (vec![folder], 0);
+    while let Some(folder) = open.pop() {
+        for entry in vfs::read_dir(&folder).unwrap_or_default() {
+            count += u32::from(filetime(entry.mtime) > time);
+            if entry.file_type == FileType::Directory && !entry.is_symlink {
+                open.push(format!("{folder}/{}", entry.name));
+            }
+        }
+    }
+    count
+}
 fn folder_name(key: &str) -> &str { key.rsplit('\\').next().unwrap_or(key) }
