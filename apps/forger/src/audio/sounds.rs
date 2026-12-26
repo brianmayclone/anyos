@@ -179,6 +179,14 @@ const BOAR: &[Layer] = &[
     t(Square, 90.0, 60.0, 0.3, 0.6).after(0.32).swell(0.04).trembling(21.0, 0.25).within(60.0, 900.0),
 ];
 
+/// A long howl that rises, holds and falls.
+const WOLF: &[Layer] = &[
+    t(Triangle, 250.0, 430.0, 0.5, 0.5).swell(0.2).within(150.0, 1500.0),
+    t(Triangle, 430.0, 415.0, 1.3, 0.55).after(0.42).swell(0.15).trembling(5.0, 0.12).within(150.0, 1600.0),
+    t(Sine, 860.0, 830.0, 1.2, 0.12).after(0.45).swell(0.2).trembling(5.0, 0.15),
+    t(Triangle, 415.0, 260.0, 0.9, 0.4).after(1.6).swell(0.1).within(150.0, 1300.0),
+];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),
@@ -198,6 +206,7 @@ pub fn voice(species: Species) -> &'static [Layer] {
         Species::Shaggy => SHAGGY,
         Species::Deer => DEER,
         Species::Boar => BOAR,
+        Species::Wolf => WOLF,
     }
 }
 

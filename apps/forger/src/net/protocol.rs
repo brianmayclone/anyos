@@ -30,7 +30,7 @@ use crate::tokamak::{Event, Ring, Wish};
 use crate::tokamak::Yield as Burn;
 
 pub const MAGIC: u32 = 0x4752_4F46; // "FORG"
-pub const VERSION: u16 = 30;
+pub const VERSION: u16 = 31;
 /// TCP for the game, UDP to find it in the local network.
 pub const PORT: u16 = 25733;
 /// Longest frame a guest may send.
@@ -78,6 +78,8 @@ pub enum ToServer {
     Care { animal: u32, with: block::Id },
     /// Tie the animals on the own rope to a fence.
     Moor(Cell),
+    /// Throw one of these away, in this direction.
+    Toss(block::Id, V3),
     /// Eat or drink one of these.
     Eat(block::Id),
     /// Throw the float of a rod this way.
@@ -391,6 +393,7 @@ impl ToServer {
             Self::Cast(look) => Out::new(24).v3(*look).done(),
             Self::Reel(on) => Out::new(25).u8(*on as u8).done(),
             Self::Draw => Out::new(26).done(),
+            Self::Toss(id, look) => Out::new(33).id(*id).v3(*look).done(),
             Self::Study(c, topic) => Out::new(30).cell(*c).u8(*topic).done(),
             Self::Rods(c, wish) => Out::new(31).cell(*c).u8(*wish).done(),
             Self::Ring(c, [field, gas, heating]) => Out::new(32).cell(*c).u8(*field).u8(*gas).u8(*heating).done(),
@@ -447,6 +450,7 @@ impl ToServer {
             24 => Self::Cast(r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             25 => Self::Reel(r.flag()?),
             26 => Self::Draw,
+            33 => Self::Toss(r.held()?, r.place().filter(|v| (0.5..1.5).contains(&length(*v)))?),
             29 => Self::Gear(Outfit::from_u8(r.u8()?)?),
             30 => Self::Study(r.cell()?, r.u8().filter(|t| (*t as usize) < crate::research::STUDIES.len())?),
             32 => {

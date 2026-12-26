@@ -40,6 +40,7 @@ pub const COLUMNS: [&[Group]; 2] = [
                 line(&["Right button"], "Put down, use, speak"),
                 line(&["Right button"], "Hold for the bow and the fishing line"),
                 line(&["1–9", "Mouse wheel"], "Choose what you hold"),
+                line(&["Q"], "Throw one of what you hold"),
                 line(&["E"], "Supplies and crafting"),
             ],
         },

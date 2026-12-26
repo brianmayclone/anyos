@@ -415,3 +415,110 @@ fn guards_keep_walking_to_and_fro() {
         assert!(turns >= 3, "row {z}: {turns} turns in a minute");
     }
 }
+
+/// A pack and some sheep on a field at night.
+fn pack(world: &World, life: &mut Life, at: [i32; 3]) {
+    life.creatures.clear();
+    assert_eq!(life.pack(world, at, 3, Some(Errand::Pack)), 3);
+}
+
+fn of(life: &Life, species: Species) -> usize {
+    life.creatures.iter().filter(|c| c.species == species && !c.is_down()).count()
+}
+
+/// Sheep that are left after a night with wolves.
+fn after_a_night(torches: bool, fence: bool) -> usize {
+    let mut w = field();
+    for i in -5..=5i32 {
+        for (x, z) in [(i, -5), (i, 5), (-5, i), (5, i)] {
+            if fence {
+                w.set_block(x, 151, z, block::FENCE);
+            }
+        }
+    }
+    if torches {
+        [(-3, -3), (3, -3), (-3, 3), (3, 3)].into_iter().for_each(|(x, z)| w.set_block(x, 151, z, block::TORCH));
+    }
+    let mut life = Life::new(3);
+    pack(&w, &mut life, [22, 151, 0]);
+    for (x, z) in [(-1.5, 0.5), (1.5, 1.5), (0.5, -1.5)] {
+        life.add(Species::Woolly, [x, 151.0, z]).mind.errand = Some(Errand::Flock([0, 151, 0]));
+    }
+    // Nobody close enough to be noticed.
+    let who = Person { mortal: false, ..person(0.0, -38.0) };
+    for _ in 0..(70.0 / DT) as usize {
+        life.step(&w, &[who], true, DT);
+        life.creatures.retain(|c| c.mind.errand.is_some());
+    }
+    of(&life, Species::Woolly)
+}
+
+#[test]
+fn wolves_take_sheep_but_not_from_the_light_or_behind_a_fence() {
+    let (open, light, fence) = (after_a_night(false, false), after_a_night(true, false), after_a_night(false, true));
+    println!("left of three: open {open}, light {light}, fence {fence}");
+    assert!(open < 3 && light == 3 && fence == 3);
+}
+
+#[test]
+fn wolves_fear_people_and_fire_and_follow_meat() {
+    let w = field();
+    let mut life = Life::new(4);
+    let near = |life: &Life, who: &Person| life.creatures.iter().filter(|c| c.species == Species::Wolf).map(|c| math::length(math::sub(c.pos, who.pos))).fold(f32::MAX, f32::min);
+    let mut go = |hand: block::Id, far: f32, seconds: f32| {
+        pack(&w, &mut life, [0, 151, 0]);
+        let who = Person { hand, ..person(0.0, far) };
+        let mut struck = false;
+        for _ in 0..(seconds / DT) as usize {
+            struck |= life.step(&w, &[who], true, DT).iter().any(|d| matches!(d, Deed::Strike { .. }));
+            life.creatures.retain(|c| c.species == Species::Wolf);
+        }
+        assert!(!struck, "bitten without reason");
+        near(&life, &who)
+    };
+    let (bare, torch, meat) = (go(block::AIR, 8.0, 5.0), go(block::TORCH, 8.0, 5.0), go(block::MEAT, 30.0, 14.0));
+    println!("closest wolf: bare hand {bare:.1}, torch {torch:.1}, meat {meat:.1}");
+    assert!(torch > 14.0 && (5.0..13.0).contains(&meat) && bare > 4.0);
+    // Meat on the ground brings them to it, and one that is hit runs.
+    pack(&w, &mut life, [0, 151, 0]);
+    life.litter = vec![(block::MEAT, [9.5, 151.1, 0.5])];
+    let who = person(0.0, 32.0);
+    let mut fed = false;
+    for _ in 0..(8.0 / DT) as usize {
+        life.step(&w, &[who], true, DT);
+        let at = life.at_meat();
+        fed |= !at.is_empty();
+        at.iter().for_each(|m| life.fed(m.0));
+    }
+    assert!(fed);
+    let (id, pos) = life.creatures.iter().find(|c| c.species == Species::Wolf).map(|c| (c.id, c.pos)).unwrap();
+    life.hit(id, 9.0, math::add(pos, [1.0, 0.0, 0.0]), &mut Vec::new());
+    let who = Person { pos: math::add(pos, [1.0, 0.0, 0.0]), ..who };
+    let bites: usize = (0..(4.0 / DT) as usize).map(|_| life.step(&w, &[who], true, DT).iter().filter(|d| matches!(d, Deed::Strike { .. })).count()).sum();
+    let left = life.creatures.iter().find(|c| c.id == id).map(|c| math::length(math::sub(c.pos, who.pos)));
+    println!("after a blow {left:?} away, {bites} bites");
+    assert!(left.is_some_and(|far| far > 10.0) && bites <= 3);
+}
+
+#[test]
+fn the_trail_of_the_wolves_stays_on_dry_land() {
+    use life::trail::{heading, steps, way, AWAY, TRAIL};
+    let mut far = Vec::new();
+    for seed in 0..12u32 {
+        let mut w = World::with_land(42 + seed * 977, 4);
+        let Some(well) = w.lines.north().and_then(|n| n.village).map(|v| v.pos) else { continue };
+        let all = way(&w, well);
+        assert_eq!((all.len(), way(&w, well) == all), (TRAIL + AWAY, true), "seed {seed}");
+        assert!(all.iter().all(|[x, z]| w.height(*x, *z) > 65));
+        far.push(math::length([(all[8][0] - well[0]) as f32, 0.0, (all[8][1] - well[2]) as f32]) as i32);
+        if seed < 3 {
+            w.ensure_chunks_around(all[0][0], all[0][1], 3);
+            let near = [all[0][0] as f32, 0.0, all[0][1] as f32];
+            let prints = steps(all[0], all[1], &w, near);
+            assert!(prints.len() > 20, "seed {seed}: {}", prints.len());
+        }
+    }
+    println!("from the well to the valley: {far:?}");
+    assert!(far.len() > 6 && far.iter().all(|f| *f > 150));
+    assert_eq!([heading([0, 0], [0, -9]), heading([0, 0], [9, 0]), heading([0, 0], [-9, 9])], ["to the north", "to the east", "to the southwest"]);
+}

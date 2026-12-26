@@ -22,6 +22,9 @@ pub enum Errand {
     Paces(Cell, Cell),
     /// Has seen somebody.
     Halts,
+    /// A wolf of the story, and a sheep that stays around a place.
+    Pack,
+    Flock(Cell),
 }
 
 /// Seconds the saw needs.
@@ -40,7 +43,7 @@ const PACE: f32 = 1.28;
 
 /// The lantern in his left hand, as long as he does not wait to be spoken to.
 pub fn lantern(c: &Creature) -> Option<V3> {
-    c.mind.errand.filter(|e| !matches!(e, Errand::Caught | Errand::Waits(_)))?;
+    c.mind.errand.filter(|e| !matches!(e, Errand::Caught | Errand::Waits(_) | Errand::Pack | Errand::Flock(_)))?;
     let side = [c.ahead[2], 0.0, -c.ahead[0]];
     Some(add(c.pos, add(scale(side, 0.34), add(scale(c.ahead, 0.16), [0.0, 0.62, 0.0]))))
 }
@@ -100,6 +103,7 @@ pub(super) fn run(c: &mut Creature, errand: Errand, world: &World, people: &[Per
             }
             go(c, world, to, 1, 0.45, dt)
         }
+        Errand::Pack | Errand::Flock(_) => Wish::default(),
         Errand::Climbs(out) => go(c, world, out, 1, 0.9, dt),
         Errand::Fells(at, done) => {
             if near.is_some_and(|(p, far)| notices(c, &p, far)) || c.hurt < 4.0 {

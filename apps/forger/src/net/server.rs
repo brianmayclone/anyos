@@ -402,6 +402,12 @@ impl Server {
                     sim.life.moor(guest.id, c);
                 }
             }
+            ToServer::Toss(id, look) => {
+                if block::is_collectible(id) && guest.inventory.spend(id) {
+                    sim.bodies.toss(id, eye, normalize(look));
+                    guest.supplies = None;
+                }
+            }
             ToServer::Eat(id) => {
                 if survival::food(id).is_some() {
                     guest.inventory.spend(id);

@@ -289,7 +289,7 @@ and rails left. `--story=2` plays the second chapter from its first task on,
 `--story=water`, `--story=houses` and `--story=storm` begin at the river, at the
 new houses and before the storm, which comes sooner there. `--cast` shows the
 main persons beside each other. All of them but the last need nothing else: the scene makes a
-campaign world. `--story=errands` plays side tasks: pages in old places, a yard, a school, a raft and the diary. `--story=fire` burns a forest and puts it out with buckets. `--story=mine` digs three people out of a buried mine. `--story=debts` carries salt past guards at night, caught once and unseen after that. `--story=plant` goes through the ruin in the
+campaign world. `--story=errands` plays side tasks: pages in old places, a yard, a school, a raft and the diary. `--story=fire` burns a forest and puts it out with buckets. `--story=mine` digs three people out of a buried mine. `--story=debts` carries salt past guards at night, caught once and unseen after that. `--story=wolfhunt`, `--story=sheep` and `--story=meat` follow the prints of the wolves and go one of the three ways each. `--story=plant` goes through the ruin in the
 fog, reads its diaries and answers the question after them. `--story=stone` shuts the old
 core in, waits for the fog to lift and closes a leak. `--story=flood` builds a dam before the lower houses and
 lives through the flood with the power line held, `--story=dam` with the houses held. `--story=sun` lights the ring of the last

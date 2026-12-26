@@ -146,6 +146,11 @@ pub struct Facts<'a> {
     pub rescued: u16,
     /// Loads that came past the guards since the last look.
     pub smuggled: u16,
+    /// Wolves: places of their trail, shot, kept away, and led on.
+    pub trail: u16,
+    pub culled: u16,
+    pub raids: u16,
+    pub led: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -329,7 +334,7 @@ impl Story {
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
-            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
+            Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
             Need::Above(n) => (f.above.min(n) as u32, n as u32),
             Need::Herd(n) => (f.herd.min(n) as u32, n as u32),
             Need::Kinds(n) => (f.kinds.min(n) as u32, n as u32),

@@ -63,6 +63,8 @@ pub struct Sim {
     pub uses: Uses,
     /// Flames put out with buckets since the story looked.
     pub quenched: u16,
+    /// Where wolves have eaten meat, until somebody has looked.
+    pub baited: Vec<V3>,
     pub plants: Plants,
     /// Places players have heard of.
     pub charts: BTreeMap<u32, Vec<crate::land::hoard::Chart>>,
@@ -208,7 +210,7 @@ impl Sim {
         known.into_iter().for_each(|part| world.note(part));
         let camps: Vec<_> = world.modifications.iter().filter(|(_, id)| block::logs(**id).is_some() || matches!(**id, block::HELM | block::TORCH_OUT)).map(|(&(x, y, z), &id)| ([x, y, z], id)).collect();
         camps.into_iter().for_each(|part| world.note(part));
-        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
+        Self { world, bodies: Bodies::new(seed), flow: Flow::default(), life: Life::new(seed), circuit: Circuit::default(), roofs: Default::default(), gale: gale::Gale::new(seed), rough: true, angling: Angling::new(seed), fire: Fire::new(seed), torches: torches::Torches::new(seed), hearths: Hearths::new(seed), archery: Archery::default(), labs: Labs::default(), casts: Casts::default(), uses: Uses::default(), quenched: 0, baited: Vec::new(), plants: Plants::new(seed), charts: BTreeMap::new(), machines: Default::default(), reactors: Default::default(), rings: Default::default(), science: Default::default(), streets: Default::default(), dose: 0.0, shielded: Vec::new(), words: Vec::new(), scorch: 0.0, rails: Rails::default(), weather: Weather::new(seed) }
     }
 
     /// A cell got a new block or lost one: let go what has no hold any more.
@@ -494,6 +496,7 @@ impl Sim {
         }
         self.life.air = crate::life::wild::Air { wind: self.weather.wind(), rain: self.weather.fall };
         self.life.spring = self.weather.season < 1.0;
+        self.life.winter = self.weather.season >= 3.0;
         self.life.village.indoors = self.weather.kind == crate::weather::Kind::Storm && self.weather.front > 0.3;
         self.life.litter = self.bodies.lying().collect();
         out.append(&mut self.words);
@@ -501,6 +504,7 @@ impl Sim {
             self.carry_out(deed, &mut out);
         }
         self.help_carry(dt);
+        self.feed_wolves(dt);
         out
     }
 
@@ -550,6 +554,24 @@ impl Sim {
             self.bodies.chips(block::HOPPER, middle(at), 24, 4.0);
             self.changed(at, from);
         }
+    }
+
+    /// Wolves eat the meat they stand at.
+    fn feed_wolves(&mut self, dt: f32) {
+        for (id, pos) in self.life.at_meat() {
+            let mut ate = false;
+            self.bodies.collect(pos, dt, |thing| {
+                let bite = thing == block::MEAT && !ate;
+                ate |= bite;
+                bite
+            });
+            if ate {
+                self.life.fed(id);
+                self.baited.push(pos);
+            }
+        }
+        let old = self.baited.len().saturating_sub(8);
+        self.baited.drain(..old);
     }
 
     /// Helpers that gather pick up what they stand at.

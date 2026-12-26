@@ -839,3 +839,24 @@ fn a_cell_beyond_all_blocks_is_refused() {
     let place = ToServer::Place([1, 80, 2], block::SAIL);
     assert_eq!(ToServer::decode(&place.encode()[2..]), Some(place));
 }
+
+#[test]
+fn a_guest_throws_away_only_what_there_is() {
+    let mut g = game(true);
+    let at = g.join("Ada");
+    let who = g.server.guests[at].id;
+    g.server.guests[at].inventory.gain(block::MEAT, 2);
+    let count = |g: &Game, id| g.server.guests.iter().find(|q| q.id == who).unwrap().inventory.count(id);
+    let lying = |g: &Game, id| g.sim.bodies.cubes.iter().filter(|c| c.id == id).count();
+    let had = count(&g, block::MEAT);
+    let look = [0.0, 0.1, -1.0];
+    g.guests[at].client.send(ToServer::Toss(block::MEAT, look));
+    g.guests[at].client.send(ToServer::Toss(block::DIAMOND_ORE, look));
+    g.run(3);
+    assert_eq!((count(&g, block::MEAT), lying(&g, block::MEAT), lying(&g, block::DIAMOND_ORE)), (had - 1, 1, 0));
+    // It flies away from the hand and not to the feet.
+    let from = g.guests[at].pos;
+    g.run(20);
+    let far = g.sim.bodies.cubes.iter().find(|c| c.id == block::MEAT).map(|c| math::length(math::sub(c.pos, from)));
+    assert!(far.is_none_or(|far| far > 2.0), "{far:?}");
+}

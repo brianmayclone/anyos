@@ -82,6 +82,12 @@ pub enum Need {
     Herd(u16),
     /// Loads of salt brought past the guards at night.
     Smuggle(u16),
+    /// Wolves: places on their trail, those that were shot, raids on a flock
+    /// that failed, and places they were led to with meat.
+    Trail(u16),
+    Cull(u16),
+    Raids(u16),
+    Lead(u16),
     /// People who came out of the buried mine.
     Rescue(u16),
     /// Flames put out with buckets.
@@ -136,6 +142,10 @@ impl Need {
             Self::Temples(n) => Some((f.temples, n)),
             Self::Sail(n) => Some((f.sailed, n)),
             Self::Smuggle(n) => Some((f.smuggled, n)),
+            Self::Trail(n) => Some((f.trail, n)),
+            Self::Cull(n) => Some((f.culled, n)),
+            Self::Raids(n) => Some((f.raids, n)),
+            Self::Lead(n) => Some((f.led, n)),
             Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
             _ => None,

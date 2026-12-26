@@ -108,7 +108,7 @@ impl Creature {
     }
 
     pub fn care(&self, hand: block::Id) -> Option<Care> {
-        if !self.is_animal() || self.is_down() {
+        if !self.is_animal() || self.species == Species::Wolf || self.is_down() {
             return None;
         }
         let tied = self.farm.tie != Tie::Free;

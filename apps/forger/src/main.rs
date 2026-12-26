@@ -561,6 +561,11 @@ fn main() {
                     s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
             }
+            for (way, arg) in ["--story=wolfhunt", "--story=sheep", "--story=meat"].into_iter().enumerate() {
+                if opts.split_whitespace().any(|o| o == arg) {
+                    s.demo = Some(demo::wolves::wolves(s, way as u8));
+                }
+            }
             if opts.split_whitespace().any(|arg| arg == "--story=debts") {
                 s.demo = Some(demo::debts::debts(s));
             }
@@ -749,6 +754,7 @@ fn main() {
             }
             c if c == b'f' as u32 || c == b'F' as u32 => s.player.ascend = true,
             c if c == b'c' as u32 || c == b'C' as u32 => s.player.descend = true,
+            c if c == b'q' as u32 || c == b'Q' as u32 => session::toss(s),
             c if c == b'g' as u32 || c == b'G' as u32 => {
                 if s.fly_key_down || s.vitals.survival {
                     return;

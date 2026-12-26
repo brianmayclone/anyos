@@ -76,7 +76,7 @@ impl Creature {
     }
 
     fn may_pair(&self) -> bool {
-        self.is_animal() && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
+        self.is_animal() && self.species != Species::Wolf && !self.is_down() && self.farm.young <= 0.0 && self.farm.carries <= 0.0
     }
 }
 

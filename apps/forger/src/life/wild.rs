@@ -95,7 +95,7 @@ pub struct Wary {
     pub alarm: f32,
     /// Seconds it still runs, and from where.
     pub flees: f32,
-    from: V3,
+    pub(super) from: V3,
     /// A boar that has been hit goes for whoever did it.
     pub rage: f32,
 }
@@ -143,21 +143,7 @@ pub(super) fn beware(c: &mut Creature, world: &World, people: &[Person], steps: 
         }
     }
     if w.flees > 0.0 {
-        // A new stretch as soon as the last one is run.
-        if c.mind.way.is_empty() {
-            let away = sub(c.pos, w.from);
-            let turn = ((c.id % 5) as f32 - 2.0) * 0.22;
-            let (s, k) = sin_cos(turn);
-            let away = normalize([away[0] * k - away[2] * s, 0.0, away[0] * s + away[2] * k + 0.001]);
-            let goal = [12.0, 8.0, 5.0].into_iter().find_map(|far| {
-                let to = add(c.pos, scale(away, far));
-                let (x, z) = (floor(to[0]), floor(to[2]));
-                super::ground(world, x, z).map(|y| [x, y, z])
-            });
-            c.mind.goal = goal.unwrap_or(cell(c.pos));
-        }
-        let goal = c.mind.goal;
-        return Some(go(c, world, goal, 1, 2.0, dt));
+        return Some(away(c, world, dt));
     }
     if w.alarm > 0.35 {
         // It stands like a statue and looks there.
@@ -168,11 +154,31 @@ pub(super) fn beware(c: &mut Creature, world: &World, people: &[Person], steps: 
     None
 }
 
+/// Run from what has frightened it.
+pub(super) fn away(c: &mut Creature, world: &World, dt: f32) -> Wish {
+    // A new stretch as soon as the last one is run.
+    if c.mind.way.is_empty() {
+        let away = sub(c.pos, c.wary.from);
+        let turn = ((c.id % 5) as f32 - 2.0) * 0.22;
+        let (s, k) = sin_cos(turn);
+        let away = normalize([away[0] * k - away[2] * s, 0.0, away[0] * s + away[2] * k + 0.001]);
+        let goal = [12.0, 8.0, 5.0].into_iter().find_map(|far| {
+            let to = add(c.pos, scale(away, far));
+            let (x, z) = (floor(to[0]), floor(to[2]));
+            super::ground(world, x, z).map(|y| [x, y, z])
+        });
+        c.mind.goal = goal.unwrap_or(cell(c.pos));
+    }
+    let goal = c.mind.goal;
+    go(c, world, goal, 1, 2.0, dt)
+}
+
 /// What is left of an animal besides its wool: material and number.
 pub fn spoils(species: Species) -> &'static [(block::Id, u16)] {
     match species {
         Species::Deer => &[(block::MEAT, 3), (block::HIDE, 1)],
         Species::Boar => &[(block::MEAT, 4), (block::HIDE, 1)],
+        Species::Wolf => &[(block::HIDE, 2)],
         Species::Shaggy => &[(block::MEAT, 4), (block::HIDE, 2)],
         Species::Woolly => &[(block::MEAT, 2)],
         Species::Hen => &[(block::MEAT, 1), (block::FEATHER, 3)],

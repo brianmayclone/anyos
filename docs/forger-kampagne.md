@@ -1,8 +1,8 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
 Stand: alle acht Kapitel sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen,
-Speichern, dem Gleisbauwagen und den vier Enden. Fünfzehn Nebenaufgaben gibt es,
-sieben weitere sind geplant. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
+Speichern, dem Gleisbauwagen und den vier Enden. Neunzehn Geschichten am Rand gibt es, zusammen 24 Aufgaben,
+drei weitere sind geplant. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
@@ -58,11 +58,11 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   7 h gerechnet + 15 h geschätzt = 23 h
-Zusammen        107 h gerechnet + 74 h geschätzt = 181 h
-Noch geplant    9 h gerechnet + 8 h geschätzt = 17 h, nicht mitgezählt
+Nebenaufgaben   8 h gerechnet + 16 h geschätzt = 24 h
+Zusammen        108 h gerechnet + 74 h geschätzt = 182 h
+Noch geplant    8 h gerechnet + 6 h geschätzt = 13 h, nicht mitgezählt
 Davon Bahnfahrt 624 km = 17 h
-Vorsichtig, Schätzungen halbiert: 144 h, nur Hauptgeschichte 129 h
+Vorsichtig, Schätzungen halbiert: 145 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -218,7 +218,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (23 h)
+### Nebenaufgaben im Spiel (24 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -240,12 +240,12 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Eimer für Eikdal und der Waldbrand | Acht Eimer bauen, bei Trockenheit 40 Flammen am Wasser löschen | 0.3 h | 0.9 h |
 | Klopfen im Berg | Drei Einbrüche einer Mine freigraben und abstützen, drei Leute hinauslassen | 0.3 h | 0.7 h |
 | Kaspers Schulden | Ihm Gold bringen und entscheiden; vier Ladungen Salz nachts an Wachen vorbei oder drei Dörfern Bescheid sagen | 1.2 h | 0.7 h |
+| Die Wölfe des Nordens | Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen | 0.3 h | 0.6 h |
 
-### Geplante Nebenaufgaben (17 h)
+### Geplante Nebenaufgaben (13 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Die Wölfe des Nordens | Spuren lesen, Herden schützen, jagen oder umsiedeln | 1.3 h | 3.0 h |
 | Der letzte Lokführer | Zweite Lok bergen, reparieren, Rennen gegen die Zeit | 1.4 h | 2.0 h |
 | Ein Helfer mit Ehrgeiz | Einem Helfer ein Haus, dann eine Straße beibringen | 2.0 h | 2.0 h |
 | Der Wegweiser | Eigene Nebenbahn zu einem Weiler deiner Wahl, 3 km | 4.3 h | 1.5 h |

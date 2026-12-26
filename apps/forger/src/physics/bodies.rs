@@ -125,6 +125,14 @@ impl Bodies {
     }
 
     /// Let a thing jump out of a broken block.
+    /// Somebody throws a thing away.
+    pub fn toss(&mut self, id: block::Id, from: V3, look: V3) {
+        self.drop_item(id, add(from, scale(look, 0.4)));
+        if let Some(thing) = self.cubes.last_mut().filter(|c| c.kind == Kind::Item && c.age == 0.0) {
+            thing.vel = add(scale(look, 7.5), [0.0, 1.6, 0.0]);
+        }
+    }
+
     pub fn drop_item(&mut self, id: block::Id, pos: V3) {
         let whole = block::yields(id);
         let id = block::item(id);

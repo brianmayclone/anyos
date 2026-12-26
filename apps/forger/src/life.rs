@@ -29,6 +29,10 @@ mod prowl;
 pub mod market;
 #[path = "life/village.rs"]
 pub mod village;
+#[path = "life/trail.rs"]
+pub mod trail;
+#[path = "life/wolf.rs"]
+pub mod wolf;
 #[path = "life/wild.rs"]
 pub mod wild;
 
@@ -69,14 +73,16 @@ pub enum Species {
     Deer = 7,
     /// The same, but it strikes back.
     Boar = 8,
+    /// Hunts in a pack, keeps away from people and fire.
+    Wolf = 9,
 }
 
 impl Species {
     pub fn from_u8(v: u8) -> Option<Self> {
-        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar].get(v as usize).copied()
+        [Self::Woolly, Self::Hopper, Self::Husk, Self::Helper, Self::Villager, Self::Hen, Self::Shaggy, Self::Deer, Self::Boar, Self::Wolf].get(v as usize).copied()
     }
     pub fn is_animal(self) -> bool {
-        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar)
+        matches!(self, Self::Woolly | Self::Hopper | Self::Hen | Self::Shaggy | Self::Deer | Self::Boar | Self::Wolf)
     }
     /// Half of the width, and the height.
     pub fn size(self) -> (f32, f32) {
@@ -90,6 +96,7 @@ impl Species {
             Self::Shaggy => (0.48, 1.55),
             Self::Deer => (0.36, 1.5),
             Self::Boar => (0.38, 0.95),
+            Self::Wolf => (0.32, 0.95),
         }
     }
     pub fn health(self) -> f32 {
@@ -103,6 +110,7 @@ impl Species {
             Self::Shaggy => 45.0,
             Self::Deer => 26.0,
             Self::Boar => 42.0,
+            Self::Wolf => 32.0,
         }
     }
     pub fn speed(self) -> f32 {
@@ -116,6 +124,7 @@ impl Species {
             Self::Shaggy => 1.8,
             Self::Deer => 3.5,
             Self::Boar => 2.9,
+            Self::Wolf => 3.4,
         }
     }
 }
@@ -211,6 +220,12 @@ pub struct Life {
     pub air: wild::Air,
     /// The time when wild animals pair.
     pub spring: bool,
+    /// Snow lies everywhere, and wolves come down from the hills.
+    pub winter: bool,
+    /// They have been here this night.
+    howled: bool,
+    /// Prints that lead somewhere: place and direction.
+    pub trail: Vec<(V3, V3)>,
     steps: wild::Steps,
     next: u32,
     until_spawn: f32,
@@ -223,7 +238,7 @@ const PLAYER: u32 = u32::MAX;
 
 impl Life {
     pub fn new(seed: u32) -> Self {
-        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, steps: Default::default(), next: 1, until_spawn: 1.0 }
+        Self { creatures: Vec::new(), random: Random(seed ^ 0x5EED), village: village::Village::default(), lore: Default::default(), litter: Vec::new(), air: Default::default(), spring: false, winter: false, howled: false, trail: Vec::new(), steps: Default::default(), next: 1, until_spawn: 1.0 }
     }
 
     pub fn add(&mut self, species: Species, pos: V3) -> &mut Creature {
@@ -368,11 +383,26 @@ impl Life {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// A pack comes down to where it is cold.
+    fn howl(&mut self, world: &World, who: Person) {
+        let side = normalize([self.random.around(1.0), 0.0, self.random.around(1.0) + 0.001]);
+        let at = add(who.pos, scale(side, 44.0));
+        let (x, z) = (floor(at[0]), floor(at[2]));
+        let Some(y) = ground(world, x, z) else { return };
+        if wolf::cold(world, [x, y, z], self.winter) && !lit(world, [x, y, z]) && !self.creatures.iter().any(|c| c.species == Species::Wolf) {
+            self.howled = self.pack(world, [x, y, z], wolf::PACK, None) > 0;
+        }
+    }
+
     fn spawn(&mut self, world: &World, people: &[Person], dark: bool) {
         if people.is_empty() {
             return;
         }
         let who = people[self.random.next() as usize % people.len()];
+        self.howled &= dark;
+        if dark && !self.howled && wolf::cold(world, cell(add(who.pos, [0.0, 0.1, 0.0])), self.winter) && self.random.next() % 60 == 0 {
+            self.howl(world, who);
+        }
         let animals = self.creatures.iter().filter(|c| c.is_animal() && !c.farm.kept).count();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
         let species = if dark && walkers < WALKERS && people.iter().any(|p| p.mortal) {

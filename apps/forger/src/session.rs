@@ -1059,6 +1059,25 @@ pub fn wear(s: &mut GameState) -> bool {
     true
 }
 
+/// Throw one of what is in the hand away.
+pub fn toss(s: &mut GameState) {
+    let Some(id) = s.inventory.selected_block().filter(|id| block::is_collectible(*id)) else { return };
+    let (eye, yaw, pitch) = sight(s);
+    let ((sy, cy), (sp, cp)) = (sin_cos(yaw), sin_cos(pitch));
+    let look = [sy * cp, -sp, -cy * cp];
+    if !s.inventory.spend(id) {
+        return;
+    }
+    if let Session::Guest { client, .. } = &mut s.session {
+        client.send(ToServer::Toss(id, look));
+    } else {
+        s.sim.bodies.toss(id, eye, look);
+    }
+    if let Some(sound) = &mut s.sound {
+        sound.near(crate::audio::sounds::CAST, 0.4);
+    }
+}
+
 /// Eat or drink what is in the hand. False if it is no food.
 pub fn eat(s: &mut GameState) -> bool {
     let Some(id) = s.inventory.selected_block() else { return false };

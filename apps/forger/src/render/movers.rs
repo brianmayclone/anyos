@@ -141,7 +141,8 @@ impl Movers {
         self.tackle = tackle;
         let mut tracks = core::mem::take(&mut self.tracks);
         tracks.step(world, creatures, now);
-        self.prints(&tracks);
+        self.prints(&tracks.prints);
+        self.prints(&super::wildlife::trail(world, &life.trail));
         self.tracks = tracks;
         self.archers(archery, life, bowmen);
         self.machines(world, lifts, now);

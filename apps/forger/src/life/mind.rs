@@ -46,6 +46,8 @@ pub struct Mind {
     pub(super) hits: u16,
     /// A bale an animal goes to.
     food: Option<Cell>,
+    /// What a wolf runs after.
+    pub(super) prey: Option<u32>,
     /// Where somebody of a village lives.
     pub home: Option<super::village::Home>,
     /// What somebody of the story has come for.
@@ -99,6 +101,7 @@ pub fn think(
     match c.species {
         Species::Woolly | Species::Hopper | Species::Hen | Species::Shaggy => graze(c, world, people, others, dark, random, deeds, dt),
         Species::Deer | Species::Boar => graze(c, world, people, others, dark, random, deeds, dt),
+        Species::Wolf => super::wolf::prowl(c, world, people, others, litter, dark, random, deeds, fights, dt),
         Species::Husk => hunt(c, world, people, others, random, deeds, fights, dt),
         Species::Villager => super::village::dwell(c, world, people, others, village, dark, random, deeds, dt),
         Species::Helper => help(c, world, people, others, lore, litter, random, deeds, fights, dt),
@@ -159,7 +162,7 @@ fn straight(c: &Creature, to: V3, pace: f32) -> Wish {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dark: bool, random: &mut Random, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
+pub(super) fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dark: bool, random: &mut Random, deeds: &mut Vec<Deed>, dt: f32) -> Wish {
     c.farm.lying = false;
     // On a rope they follow whoever holds it.
     if let Tie::Hand(id) = c.farm.tie {
@@ -209,6 +212,12 @@ fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dar
             }
         }
     }
+    if let Some(wolf) = super::wolf::threat(c, others) {
+        let to = add(c.pos, scale(normalize([c.pos[0] - wolf[0], 0.0, c.pos[2] - wolf[2] + 0.001]), 7.0));
+        let (x, z) = (floor(to[0]), floor(to[2]));
+        let y = super::ground(world, x, z).unwrap_or(floor(c.pos[1]));
+        return go(c, world, [x, y, z], 1, 1.6, dt);
+    }
     let shy = matches!(c.species, Species::Hopper | Species::Hen) && !c.farm.kept;
     if let Some((who, far)) = nearest(people, c.pos, |_| true) {
         if c.hurt < 5.0 || shy && far < 4.5 {
@@ -233,6 +242,10 @@ fn graze(c: &mut Creature, world: &World, people: &[Person], others: Others, dar
         }
         let (from, wide) = match c.farm.tie {
             Tie::Post(at) => (farm::post(at), 2.6),
+            _ if matches!(c.mind.errand, Some(super::errand::Errand::Flock(_))) => {
+                let Some(super::errand::Errand::Flock(at)) = c.mind.errand else { return Wish::default() };
+                ([at[0] as f32 + 0.5, at[1] as f32, at[2] as f32 + 0.5], 5.0)
+            }
             _ => (c.pos, 9.0),
         };
         let (x, z) = (floor(from[0] + random.around(wide)), floor(from[2] + random.around(wide)));
