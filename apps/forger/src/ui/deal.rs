@@ -65,7 +65,9 @@ pub fn draw(s: &GameState) {
     side(x + 14, t(if speech.thanks { "Received" } else { "Wants" }), f.want);
     side(x + W - 176, t(if speech.thanks { "For you" } else { "Gives" }), f.give);
     let line = if speech.thanks {
-        alloc::string::String::from(t("Thank you! Come back soon."))
+        let (x, _, z) = s.player.position();
+        let lit = s.sim.world.village(x as i32, z as i32).is_some_and(|v| s.sim.world.lit(v.pos));
+        alloc::string::String::from(t(if lit { "Thank you! And thank you for the light." } else { "Thank you! Come back soon." }))
     } else if enough {
         alloc::string::String::from(t("Right-click once more to swap."))
     } else {

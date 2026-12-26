@@ -97,6 +97,8 @@ const LONG: u32 = 240;
 /// Share of everything that is used up in a minute, and what pedlars bring.
 const USED: f32 = 0.015;
 const BROUGHT: f32 = 0.004;
+/// How much more a village with electric light makes and gives.
+const BRIGHT: f32 = 1.25;
 /// Villagers with more anger do not deal.
 pub const ANGRY: f32 = 0.5;
 
@@ -112,6 +114,8 @@ pub struct Market {
     pub seen: u32,
     /// Anger about broken houses.
     pub grudge: f32,
+    /// Electric light: they work longer, make more and are glad.
+    pub lit: bool,
 }
 
 /// Somebody wants the first and gives the second.
@@ -145,7 +149,7 @@ impl Market {
             n = mix(n);
             stock.insert(id, plenty * (0.3 + (n % 64) as f32 / 90.0));
         }
-        Self { trades, stock, seen: now.saturating_sub(LONG), grudge: 0.0 }
+        Self { trades, stock, seen: now.saturating_sub(LONG), grudge: 0.0, lit: false }
     }
 
     fn has(&self, id: block::Id) -> f32 {
@@ -167,6 +171,7 @@ impl Market {
             let stock = self.stock.entry(id).or_default();
             *stock += plenty * BROUGHT - *stock * USED;
         }
+        let more = if self.lit { BRIGHT } else { 1.0 };
         for trade in self.trades {
             let (needs, makes) = trade.work();
             // Nobody makes what lies around already.
@@ -175,9 +180,9 @@ impl Market {
                 continue;
             }
             needs.iter().for_each(|n| *self.stock.entry(n.0).or_default() -= n.1);
-            makes.iter().for_each(|m| *self.stock.entry(m.0).or_default() += m.1);
+            makes.iter().for_each(|m| *self.stock.entry(m.0).or_default() += m.1 * more);
         }
-        self.grudge = (self.grudge - 0.02).max(0.0);
+        self.grudge = (self.grudge - 0.02 * more).max(0.0);
     }
 
     fn catch_up(&mut self, now: u32) {
@@ -204,7 +209,7 @@ impl Market {
         let friend = done.min(8) as f32;
         let (cost, worth) = (self.price(want), self.price(give));
         let count = ((12.0 + friend * 3.0) / cost + 0.5).clamp(1.0, 32.0) as u16;
-        let fair = count as f32 * cost * (0.8 + friend * 0.025) / worth;
+        let fair = count as f32 * cost * (0.8 + friend * 0.025) * if self.lit { BRIGHT } else { 1.0 } / worth;
         let most = (self.has(give) * 0.6).clamp(1.0, 64.0);
         let more = fair.clamp(1.0, most) as u16;
         // With little to give, little is asked for.

@@ -31,7 +31,7 @@ fn market(v: &Value) -> Option<([i32; 3], Market)> {
     let known = |id: crate::block::Id| GOODS.iter().any(|g| g.0 == id);
     let stock = numbers(&v["stock"]).chunks_exact(2).map(|s| (s[0] as crate::block::Id, (s[1] as f32).clamp(0.0, 9999.0))).filter(|s| known(s.0)).collect();
     let seen = v["seen"].as_u64().unwrap_or(0) as u32;
-    Some((at, Market { trades, stock, seen, grudge: (v["grudge"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0) }))
+    Some((at, Market { trades, stock, seen, grudge: (v["grudge"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0), lit: false }))
 }
 
 pub fn read(v: &Value) -> Markets {

@@ -140,7 +140,7 @@ impl Streets {
             }
             world.towns = towns;
             for (site, share) in world.towns.clone() {
-                let on = share >= crate::circuit::ENOUGH;
+                let on = share >= crate::world::ENOUGH;
                 let known = [-26, 26].into_iter().all(|dx| [-26, 26].into_iter().all(|dz| world.is_loaded(site[0] + dx, site[2] + dz)));
                 if known && self.lit.get(&site).copied().unwrap_or(false) != on {
                     self.lit.insert(site, on);

@@ -133,6 +133,7 @@ impl Life {
         for p in people {
             let Some(site) = world.village(floor(p.pos[0]), floor(p.pos[2])) else { continue };
             self.village.trade_routes(world, &site);
+            self.village.markets.at(site.pos, Region::Meadow).lit = world.lit(site.pos);
             for house in land::houses(&site) {
                 let home = Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() };
                 let [x, y, z] = home.bed;

@@ -30,8 +30,6 @@ const WHEEL_POWER: f32 = 14.0;
 const GATE_POWER: f32 = 10.0;
 /// What a house of a village would like to have.
 const HOUSE: f32 = 12.0;
-/// From this share on a village has light.
-pub const ENOUGH: f32 = 0.6;
 /// Seconds a generator runs on one piece of coal.
 pub const BURN: f32 = 150.0;
 
@@ -87,7 +85,7 @@ pub fn lantern(world: &World, cell: Cell) -> bool {
 }
 
 fn street_light(world: &World, cell: Cell) -> bool {
-    world.towns.iter().any(|(site, share)| *share >= ENOUGH && (site[0] - cell[0]).abs() < 32 && (site[2] - cell[2]).abs() < 32) && lantern(world, cell)
+    world.towns.iter().any(|(site, share)| *share >= crate::world::ENOUGH && (site[0] - cell[0]).abs() < 32 && (site[2] - cell[2]).abs() < 32) && lantern(world, cell)
 }
 
 /// Block of a cell, also beyond the loaded land. Parts are always changes.
@@ -333,7 +331,7 @@ impl Circuit {
         for (cell, wish) in stations {
             let share = if wish > 0.0 { share } else { 0.0 };
             self.served.insert(cell, share);
-            writes.push((cell, if share >= ENOUGH { STATION_ON } else { STATION }));
+            writes.push((cell, if share >= crate::world::ENOUGH { STATION_ON } else { STATION }));
         }
         for &cell in parts.iter().chain(&batteries) {
             if matches!(item(at(world, cell)), STATION | PUMP | TURBINE | GENERATOR | WATER_WHEEL | BATTERY | COOLER | HEATER | STILL) {

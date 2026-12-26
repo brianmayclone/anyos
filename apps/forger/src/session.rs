@@ -1204,10 +1204,10 @@ pub fn look_at_goals(s: &mut GameState) {
         wheel: world.running.keys().any(|c| world.get_block(c[0], c[1], c[2]) == block::WATER_WHEEL && length(sub(crate::sim::middle(*c), pos)) < 8.0),
         rides: s.player.seat.is_some(),
         known: s.sim.science.research.known,
-        town: world.village(x, z).is_some_and(|v| world.towns.get(&v.pos).is_some_and(|share| *share >= crate::circuit::ENOUGH)),
+        town: world.village(x, z).is_some_and(|v| world.lit(v.pos)),
         reactor: s.sim.reactors.units.values().any(|u| u.out.power > 200.0),
         ring: s.sim.rings.units.values().map(|u| u.out.power).fold(0.0, f32::max),
-        towns: world.towns.values().filter(|share| **share >= crate::circuit::ENOUGH).count(),
+        towns: world.towns.keys().filter(|site| world.lit(**site)).count(),
         steam: engine(s).is_some_and(|e| e.speed.abs() > 3.0),
     };
     let mut goals = s.goals;

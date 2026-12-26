@@ -69,9 +69,14 @@ fn what_is_brought_gets_cheap_and_time_makes_it_dear_again() {
 
 #[test]
 fn nobody_gets_rich_in_one_village() {
+    [false, true].into_iter().for_each(swap_around);
+}
+
+fn swap_around(lit: bool) {
     // Swap around everything that is offered, always what pays most.
     let mut all = Markets { now: 1000, ..Markets::default() };
     let m = market(&mut all);
+    m.lit = lit;
     let worth = |bag: &std::collections::BTreeMap<block::Id, u32>| bag.iter().map(|(id, n)| GOODS.iter().find(|g| g.0 == *id).map_or(0.0, |g| g.1) * *n as f32).sum::<f32>();
     let mut bag: std::collections::BTreeMap<block::Id, u32> = GOODS.iter().map(|g| (g.0, 40)).collect();
     let start = worth(&bag);
@@ -85,8 +90,26 @@ fn nobody_gets_rich_in_one_village() {
         }
     }
     let end = worth(&bag);
-    println!("{start} became {end}");
+    println!("light {lit}: {start} became {end}");
     assert!(end < start * 1.6, "{start} became {end}");
+}
+
+#[test]
+fn a_village_with_light_makes_and_gives_more() {
+    let (mut dark, mut all) = (Markets::default(), Markets::default());
+    let (a, b) = (market(&mut dark).clone(), market(&mut all));
+    b.lit = true;
+    let worth = |m: &Market, house: u8| {
+        let f = m.offer(house, 2);
+        m.price(f.give.0) * f.give.1 as f32 / (m.price(f.want.0) * f.want.1 as f32)
+    };
+    let sum = |m: &Market| (0..5).map(|h| worth(m, h)).sum::<f32>();
+    assert!(sum(b) > sum(&a) * 1.1, "{} {}", sum(b), sum(&a));
+    dark.now = 240;
+    all.now = 240;
+    let stock = |m: &Market| life::market::GOODS.iter().map(|g| g.1 * m.stock[&g.0]).sum::<f32>();
+    let (a, b) = (stock(market(&mut dark)), stock(market(&mut all)));
+    assert!(b > a * 1.03, "{b} {a}");
 }
 
 #[test]

@@ -219,7 +219,15 @@ pub struct World {
     pub cover: cover::Cover,
 }
 
+/// From this share on a village has light.
+pub const ENOUGH: f32 = 0.6;
+
 impl World {
+    /// Whether the village at a place has electric light.
+    pub fn lit(&self, site: [i32; 3]) -> bool {
+        self.towns.get(&site).is_some_and(|share| *share >= ENOUGH)
+    }
+
     /// A world with the land of the first versions.
     pub fn new(seed: u32) -> Self {
         Self::with_land(seed, 0)
