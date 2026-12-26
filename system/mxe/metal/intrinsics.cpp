@@ -2,6 +2,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Module.h"
 using namespace llvm;
 
 namespace {
@@ -37,12 +38,19 @@ struct Writer {
   }
 
   /// Whether a sum, difference or product does not fit.
+  Value *widened(bool sign, Value *v) { Type *w = wide(v->getType(), 32); return sign ? b.CreateSExt(v, w) : b.CreateZExt(v, w); }
+  /// What a product of up to 32 bits has beyond its type. All other ways to ask for that, such as "x * y / x != y" and a
+  /// product of 64 bits, crash the compiler in the driver of NVIDIA (595.112).
+  Value *upper(bool sign, Value *x, Value *y) {
+    Type *t = x->getType(), *w = wide(t, 32); auto *v = dyn_cast<FixedVectorType>(t); std::string name = std::string("air.mul_hi.") + (sign ? "s." : "u.") + (v ? "v" + std::to_string(v->getNumElements()) : "") + "i32";
+    return b.CreateCall(b.GetInsertBlock()->getModule()->getOrInsertFunction(name, FunctionType::get(w, {w, w}, false)), {b.CreateShl(widened(sign, x), 32 - t->getScalarSizeInBits()), widened(sign, y)});
+  }
   Value *over(Instruction::BinaryOps what, bool sign, Value *x, Value *y, Value *r) {
     Type *t = x->getType(); Value *zero = Constant::getNullValue(t);
     if (what == Instruction::Add) return sign ? b.CreateICmpSLT(b.CreateAnd(b.CreateXor(x, r), b.CreateXor(y, r)), zero) : b.CreateICmpULT(r, x);
     if (what == Instruction::Sub) return sign ? b.CreateICmpSLT(b.CreateAnd(b.CreateXor(x, y), b.CreateXor(x, r)), zero) : b.CreateICmpULT(x, y);
-    unsigned bits = t->getScalarSizeInBits(); if (bits > 32) return nullptr;
-    Type *w = wide(t, bits * 2); Value *all = sign ? b.CreateMul(b.CreateSExt(x, w), b.CreateSExt(y, w)) : b.CreateMul(b.CreateZExt(x, w), b.CreateZExt(y, w)); return b.CreateICmpNE(all, sign ? b.CreateSExt(r, w) : b.CreateZExt(r, w));
+    unsigned bits = t->getScalarSizeInBits(); if (bits > 32) return nullptr; Value *h = upper(sign, x, y);
+    return b.CreateICmpNE(h, sign ? b.CreateAShr(widened(true, r), 31) : Constant::getNullValue(h->getType()));
   }
   Value *limited(Instruction::BinaryOps what, bool sign, Value *x, Value *y) {
     Type *t = x->getType(); Value *r = b.CreateBinOp(what, x, y), *o = over(what, sign, x, y, r);
@@ -97,7 +105,20 @@ struct Writer {
 };
 }  // namespace
 
+/// "x * y / x != y" asks whether the product is too long for its type, see `upper`.
+static void find_overflows(Function &f) {
+  SmallVector<ICmpInst *, 4> all; for (Instruction &i : instructions(f)) if (auto *c = dyn_cast<ICmpInst>(&i); c && c->isEquality() && c->getOperand(0)->getType()->isIntegerTy() && c->getOperand(0)->getType()->getIntegerBitWidth() <= 32) all.push_back(c);
+  for (ICmpInst *c : all) for (int side = 0; side < 2; side++) {
+    auto *q = dyn_cast<BinaryOperator>(c->getOperand(side)); if (!q || q->getOpcode() != Instruction::UDiv) continue;
+    auto *p = dyn_cast<BinaryOperator>(q->getOperand(0)); Value *x = q->getOperand(1), *y = c->getOperand(1 - side);
+    if (!p || p->getOpcode() != Instruction::Mul || !((p->getOperand(0) == x && p->getOperand(1) == y) || (p->getOperand(0) == y && p->getOperand(1) == x))) continue;
+    Writer w(c); Value *high = w.upper(false, x, y);
+    c->replaceAllUsesWith(w.b.CreateICmp(c->getPredicate(), high, w.number(high->getType(), 0))); c->eraseFromParent(); if (q->use_empty()) q->eraseFromParent(); break;
+  }
+}
+
 void write_out(Function &f) {
+  find_overflows(f);
   SmallVector<IntrinsicInst *, 16> all; for (Instruction &i : instructions(f)) if (auto *x = dyn_cast<IntrinsicInst>(&i)) all.push_back(x);
   // The same two of Metal count and turn bits of any width.
   SmallVector<CallInst *, 8> counts; for (Instruction &i : instructions(f)) if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->getType()->isIntOrIntVectorTy() && c->getType()->getScalarSizeInBits() != 32 && (c->getCalledFunction()->getName().starts_with("air.popcount.") || c->getCalledFunction()->getName().starts_with("air.reverse_bits."))) counts.push_back(c);
