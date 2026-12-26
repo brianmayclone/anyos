@@ -400,6 +400,11 @@ impl<'a> SheetDelta<'a> {
         })
     }
 
+    /// The same rules as before.
+    fn is_empty(&self) -> bool {
+        self.added_scopes.is_empty() && self.removed_scopes.is_empty()
+    }
+
     fn affects(
         &self,
         dom: &Dom,
@@ -660,6 +665,18 @@ impl StyleReuse {
             return plan;
         };
         plan.usable = true;
+        // Branches without any change need no visit, unless a change around
+        // them or another rule concerns them.
+        let mut touched = vec![!delta.is_empty(); count];
+        for id in 0..count {
+            let altered = self.prints.get(id) != Some(&plan.prints[id]);
+            plan.restyle[id] = altered;
+            let mut at = altered.then_some(id);
+            while let Some(id) = at.filter(|&id| !touched[id]) {
+                touched[id] = true;
+                at = dom.nodes[id].parent.filter(|&parent| parent < count);
+            }
+        }
         let rules = &prepared.invalidation;
         // What the change of a node means for those at one place around it.
         let spread = |id: NodeId, set: &Concerned, place: u8| -> Concerned {
@@ -706,7 +723,10 @@ impl StyleReuse {
                 if child >= count || dom.nodes[child].parent != Some(id) {
                     continue;
                 }
-                stack.push((child, below.clone(), beside.clone()));
+                let quiet = |set: &Concerned| set.as_ref().is_some_and(|set| set.is_empty());
+                if touched[child] || !quiet(&below) || !quiet(&beside) {
+                    stack.push((child, below.clone(), beside.clone()));
+                }
                 if self.prints.get(child) != Some(&plan.prints[child]) {
                     below = spread(child, &below, BELOW_BESIDE);
                     beside = spread(child, &beside, BESIDE);
