@@ -8,6 +8,8 @@ use crate::math::*;
 use crate::physics::Cell;
 use crate::world::World;
 
+#[path = "plants/glass.rs"]
+pub mod glass;
 #[path = "plants/trees.rs"]
 pub mod trees;
 
@@ -73,6 +75,8 @@ impl Plants {
         self.wait += TICK;
         let mut signs = Vec::new();
         let all: Vec<Cell> = world.plants.iter().filter(|c| world.is_loaded(c[0], c[2])).copied().collect();
+        let mut houses = glass::Houses::default();
+        let outside = climate.warmth();
         for at in all {
             let [x, y, z] = at;
             let id = world.get_block(x, y, z);
@@ -86,8 +90,9 @@ impl Plants {
                 continue;
             }
             let water = if ground == block::FIELD { 0.35 } else { 1.0 };
+            let warmth = if outside < glass::WARMTH && houses.warm(world, at) { glass::WARMTH } else { outside };
             let time = if block::wheat(id).is_some() { WHEAT } else { SAPLING };
-            if self.random.unit() < TICK / time * climate.warmth() * water * light(world, at) {
+            if self.random.unit() < TICK / time * warmth * water * light(world, at) {
                 self.advance(world, at, false);
             }
         }
@@ -119,7 +124,7 @@ impl Plants {
     /// Water from below and from above.
     fn soak(&mut self, world: &mut World, climate: Climate, at: Cell, id: block::Id) {
         let [x, y, z] = at;
-        let rain = climate.rain > 0.2 && climate.cold < 0.5 && open(world, [x, y + 1, z]);
+        let rain = climate.rain > 0.2 && climate.cold < 0.5 && open(world, [x, y + 1, z]) && !glass::covered(world, at);
         let wet = rain || (-REACH..=REACH).any(|dx| (-REACH..=REACH).any(|dz| (-1..=0).any(|dy| world.get_block(x + dx, y + dy, z + dz) == block::WATER)))
             || world.running.keys().any(|c| (c[0] - x).abs() <= REACH && (c[2] - z).abs() <= REACH && (0..=1).contains(&(c[1] - y)) && world.get_block(c[0], c[1], c[2]) == block::TAP);
         // The sun needs its time to dry it again.

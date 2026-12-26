@@ -49,6 +49,11 @@ pub fn targets(s: &GameState) -> Vec<Target> {
             Need::Branch => all.extend(c.branch.goals.found().map(|at| Target { at, name: "A village without a train" })),
             Need::Cargo(_) => all.extend(c.branch.goal.into_iter().chain(c.branch.goals.found().filter(|_| c.branch.goal.is_none())).map(|at| Target { at, name: "Coal for the village" })),
             Need::Shed => all.extend(c.second.shed.flatten().map(|d| Target { at: [d.yard()[0], d.yard()[2]], name: "The old engine shed" })),
+            Need::Post(_) => {
+                use crate::story::post::ENDS;
+                let next = c.post.round.map(|r| r.next());
+                all.extend(next.map_or(&ENDS[..], |_| &[]).iter().copied().chain(next).filter_map(|k| stop(s, k)).map(|at| Target { at, name: "Letters" }));
+            }
             Need::Record(_) if c.second.race.is_none() => all.extend(stop(s, super::second::START).map(|at| Target { at, name: "Start of the race" })),
             Need::Record(_) | Need::Second => all.extend(stop(s, 0).map(|at| Target { at, name: "Platform of Eikdal" })),
             Need::Trail(_) if c.story.counted(*n) == 0 => all.extend(village(s).map(|at| Target { at, name: "The last village" })),

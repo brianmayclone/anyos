@@ -154,3 +154,39 @@ fn grass_creeps_and_woods_sow_themselves() {
     println!("{logs} logs became {}", count(&w, |i| i == block::WOOD_LOG));
     assert!(count(&w, |i| i == block::WOOD_LOG) > logs);
 }
+
+#[test]
+fn a_closed_house_of_glass_keeps_the_summer() {
+    use plants::glass::harvest;
+    let winter = Climate { season: 3.5, cold: 1.0, rain: 0.0 };
+    // Walls and a roof around the wheat, water inside.
+    let grown = |roof: block::Id, gap: bool, water: bool, climate: Climate| {
+        let (mut w, mut p) = (field(block::GRASS), Plants::new(5));
+        sown(&mut p, &mut w);
+        for (x, z) in (-1..11).flat_map(|x| (-2..8).map(move |z| (x, z))) {
+            if x == -1 || x == 10 || z == -2 || z == 7 {
+                (1..4).for_each(|y| w.set_block(x, Y + y, z, block::BRICK));
+            }
+            w.set_block(x, Y + 4, z, roof);
+        }
+        if water {
+            (0..10).for_each(|x| [-1, 6].iter().for_each(|z| {
+                w.set_block(x, Y - 1, *z, block::STONE);
+                w.set_block(x, Y, *z, block::WATER);
+            }));
+        }
+        if gap {
+            w.set_block(4, Y + 2, -2, block::AIR);
+        }
+        run(&mut p, &mut w, climate, WHEAT * 10.0);
+        (stages(&w), harvest(&w, [5, Y, 3], 20))
+    };
+    let (ears, ripe) = grown(block::GLASS, false, true, winter);
+    println!("under glass in winter {ears}, ripe {ripe}");
+    assert!(ears > 3.5 && ripe > 30);
+    assert_eq!(grown(block::GLASS, true, true, winter), (0.0, 0), "the cold comes in");
+    assert_eq!(grown(block::STONE, false, true, winter), (0.0, 0), "no sun");
+    // Rain stays outside.
+    let wet = |glass| grown(glass, false, false, Climate { rain: 0.8, season: 3.5, cold: 0.0 }).0;
+    assert!(wet(block::GLASS) < ears * 0.8);
+}

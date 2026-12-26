@@ -27,6 +27,9 @@ pub struct Errands {
     pub herd: u16,
     pub under: u16,
     pub kinds: u16,
+    /// Ripe wheat under glass, looked at now and then.
+    pub glass: u16,
+    wait: u8,
     /// Where somebody sailed half a second ago.
     last: Option<V3>,
 }
@@ -58,10 +61,15 @@ pub fn tick(s: &mut GameState) {
         0
     };
     let under = if wants(s, |n| matches!(n, Need::Under(_))) { dive(s, at) } else { 0 };
+    let harvest = wants(s, |n| matches!(n, Need::Glass(_)));
     let kinds = if wants(s, |n| matches!(n, Need::Kinds(_))) { MACHINES.iter().filter(|id| signs::works(s, **id, floor3(at)) > 0).count() as u16 } else { 0 };
     let Some(c) = &mut s.campaign else { return };
     let e = &mut c.errands;
     (e.herd, e.under, e.kinds) = (herd, under, kinds);
+    e.wait = e.wait.wrapping_add(1);
+    if harvest && e.wait % 6 == 0 {
+        e.glass = crate::plants::glass::harvest(&s.sim.world, floor3(at), YARD as i32);
+    }
     let before = core::mem::replace(&mut e.last, sails.then_some(at));
     if let Some(before) = before.filter(|_| sails) {
         let way = length([at[0] - before[0], 0.0, at[2] - before[2]]);

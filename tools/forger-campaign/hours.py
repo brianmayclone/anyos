@@ -129,6 +129,9 @@ SIDE = [
  ("Der letzte Lokführer", "Eine verschüttete Lok ausgraben, reparieren, über eigene Schienen heimfahren und einen Rekord schlagen", dig(130) + bring(iron=54, glass=6, cable=12) + rails(0.06) + ride(28), 1.0),
  ("Ein Helfer mit Ehrgeiz", "Ein Haus vormachen, den Helfer bis zur dritten Stufe üben lassen, drei Häuser in einer Straße, dann entscheiden", house(1) + bring(brick=400, plank=350, glass=30) + ride(4 * HOP), 0.8),
  ("Der Wegweiser", "Nebenstrecke zu einem Dorf ohne Zug, mindestens 1,4 km, dann 192 Kohle dorthin", wagon(1.8) + bed(1.8, 2.5) + bridge(30) + bring(coal=192, hopper=2) + ride(12), 1.2),
+ ("Der Postbote mit dem Fahrrad", "Vier pünktliche Runden mit Briefen für jeden Halt über vier Abschnitte", ride(4 * 4 * HOP) + h(4 * 4 * 25), 0.4),
+ ("Sommer hinter Glas", "Geschlossenes Gewächshaus mit Glasdach und Wasser, darin sechzig Ähren", build(glass=100, brick=60) + plan(10), 0.6),
+ ("Der lange Tisch", "Brot, gebratener Fisch, Milch, Eier und Weizen für ein Fest", h(24 * 40), 0.8),
  ("Die Wölfe des Nordens", "Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen", walk(3) + build(wood=24, plank=30), 0.6),
 ]
 

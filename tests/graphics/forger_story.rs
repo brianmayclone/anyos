@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{all, by_number, Need};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999, posted: 1, glass: 99 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0, posted: 0, glass: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -435,7 +435,7 @@ fn ways_and_finds_add_up() {
     assert_eq!(again.check(&Facts { pages: 1, ..NOTHING })[0].number, 90);
     assert_eq!(story::sheets::SHEETS.len(), 12);
     // Side tasks never hold the story up, and open with it.
-    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122))));
+    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122 | 125))));
     assert!(all().filter(|t| !t.side).all(|t| t.after.iter().all(|n| !by_number(*n).unwrap().side)));
 }
 
@@ -492,4 +492,37 @@ fn friends_keep_something_and_word_goes_around() {
     let trust = packed.len().min(16 + 9);
     packed[trust..trust + 5].fill(-TRUST as i8 as u8);
     assert_eq!(fame(&Story::unpack(&packed).unwrap()), -TRUST);
+}
+
+#[test]
+fn letters_have_to_be_in_time() {
+    use story::post::{step, News, ENDS, LEG};
+    // From one end to the other and back, with some time at each stop.
+    let drive = |from: i32, on: i32, leg: f32| {
+        let (mut round, mut news) = (None, Vec::new());
+        let mut go = |at: Option<i32>, seconds: f32| (0..(seconds * 2.0) as i32).for_each(|_| news.extend(step(&mut round, true, at, 0.5)));
+        go(Some(from), 60.0);
+        for k in 1..=4 {
+            go(None, leg - 5.0);
+            go(Some(from + on * k), 5.0);
+        }
+        news
+    };
+    for (from, on) in [(ENDS[0], 1), (ENDS[1], -1)] {
+        let news = drive(from, on, 330.0);
+        assert_eq!(news[0], News::Loaded);
+        assert!((1..=3).all(|k| matches!(news[k], News::Handed(stop, left) if stop == from + on * k as i32 && left > 60)), "{news:?}");
+        // The way back begins where the last one ended.
+        assert_eq!(news[4..], [News::Done, News::Loaded]);
+    }
+    let late = drive(0, 1, LEG + 20.0);
+    assert!(late.contains(&News::Late) && !late.contains(&News::Done));
+    // Nobody gets letters while the train goes past, and it does not begin
+    // on the way.
+    let mut round = None;
+    assert_eq!(step(&mut round, true, Some(2), 0.5), None);
+    assert_eq!(step(&mut round, false, Some(0), 0.5), None);
+    step(&mut round, true, Some(0), 0.5);
+    assert!((0..200).all(|_| step(&mut round, true, None, 0.5).is_none()));
+    assert!((0..200).filter_map(|_| step(&mut round, false, None, 0.5)).eq([News::GivenUp]));
 }

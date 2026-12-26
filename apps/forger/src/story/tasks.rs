@@ -101,6 +101,10 @@ pub enum Need {
     Shed,
     Second,
     Record(u16),
+    /// Rounds of the mail train without a late bag, and ripe wheat in houses
+    /// of glass.
+    Post(u16),
+    Glass(u16),
     /// People who came out of the buried mine.
     Rescue(u16),
     /// Flames put out with buckets.
@@ -161,6 +165,7 @@ impl Need {
             Self::Lead(n) => Some((f.led, n)),
             Self::Copied(n) => Some((f.copied, n)),
             Self::Street(n) => Some((f.street, n)),
+            Self::Post(n) => Some((f.posted, n)),
             Self::Rescue(n) => Some((f.rescued, n)),
             Self::Quench(n) => Some((f.quenched, n)),
             _ => None,

@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
 Stand: alle acht Kapitel sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen,
-Speichern, dem Gleisbauwagen und den vier Enden. Zweiundzwanzig Geschichten am Rand gibt es, zusammen 34 Aufgaben. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
+Speichern, dem Gleisbauwagen und den vier Enden. Fünfundzwanzig Geschichten am Rand gibt es, zusammen 37 Aufgaben. Es fehlen auch die Geschichte für Gäste im Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
 ## Worum es geht
@@ -57,10 +57,10 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   13 h gerechnet + 19 h geschätzt = 32 h
-Zusammen        113 h gerechnet + 77 h geschätzt = 190 h
-Davon Bahnfahrt 637 km = 18 h
-Vorsichtig, Schätzungen halbiert: 152 h, nur Hauptgeschichte 129 h
+Nebenaufgaben   15 h gerechnet + 21 h geschätzt = 36 h
+Zusammen        115 h gerechnet + 79 h geschätzt = 194 h
+Davon Bahnfahrt 686 km = 19 h
+Vorsichtig, Schätzungen halbiert: 155 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -216,7 +216,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (32 h)
+### Nebenaufgaben im Spiel (36 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -241,6 +241,9 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Der letzte Lokführer | Eine verschüttete Lok ausgraben, reparieren, über eigene Schienen heimfahren und einen Rekord schlagen | 1.0 h | 1.0 h |
 | Ein Helfer mit Ehrgeiz | Ein Haus vormachen, den Helfer bis zur dritten Stufe üben lassen, drei Häuser in einer Straße, dann entscheiden | 0.9 h | 0.8 h |
 | Der Wegweiser | Nebenstrecke zu einem Dorf ohne Zug, mindestens 1,4 km, dann 192 Kohle dorthin | 3.2 h | 1.2 h |
+| Der Postbote mit dem Fahrrad | Vier pünktliche Runden mit Briefen für jeden Halt über vier Abschnitte | 1.5 h | 0.4 h |
+| Sommer hinter Glas | Geschlossenes Gewächshaus mit Glasdach und Wasser, darin sechzig Ähren | 0.3 h | 0.6 h |
+| Der lange Tisch | Brot, gebratener Fisch, Milch, Eier und Weizen für ein Fest | 0.3 h | 0.8 h |
 | Die Wölfe des Nordens | Fünf Orte einer Fährte finden, entscheiden; Wölfe jagen, drei Nächte Schafe hüten oder sie mit Fleisch wegführen | 0.3 h | 0.6 h |
 
 ## Was dafür gebaut werden muss
@@ -248,7 +251,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel, Werk im Norden, untere Häuser am Wasser | In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | Aufgaben, Entscheidungen und Vertrauen für alle acht Kapitel, vier Enden mit Abspann | Folgen des Vertrauens während des Spiels |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für alle acht Kapitel, vier Enden mit Abspann, Geschenke von Freunden und Preise nach dem Ruf | Geschichte für Gäste |
 | Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl, Tagebuch | – |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak, zwei Städte mit je 1200 Kilowatt mehr Bedarf | – |

@@ -89,6 +89,8 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Cargo(_) => (String::from(t("Coal in goods wagons there")), count),
         Need::Shed => (String::from(t("Rubble cleared away")), mark(has)),
         Need::Second => (String::from(t("Number Two in Eikdal")), mark(has)),
+        Need::Post(_) => (String::from(t("Rounds in time")), count),
+        Need::Glass(_) => (String::from(t("Ripe wheat under glass")), count),
         Need::Record(all) => (tf("Under {} minutes", &[&(all / 60)]), mark(has)),
         Need::Trail(_) => (String::from(t("Places on the trail")), count),
         Need::Cull(_) => (String::from(t("Wolves shot")), count),
@@ -141,6 +143,10 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
         if let (Need::Record(all), Some(time)) = (n, s.campaign.as_ref().and_then(|c| c.second.race)) {
             let left = (*all as i32 - time as i32).max(0);
             (what, count) = (String::from(t("Time left")), format!("{}:{:02}", left / 60, left % 60));
+        }
+        if let (Need::Post(_), Some(r)) = (n, s.campaign.as_ref().and_then(|c| c.post.round)) {
+            let left = r.due().max(0.0) as i32;
+            (what, count) = (tf("Due in {}", &[&place(s, r.next())]), format!("{}:{:02}", left / 60, left % 60));
         }
         p.fill(x, y + 5, 6, 6, 3, if has >= all { ACCENT } else { 0x50FFFFFF });
         p.text(x + 14, y, 12, if has >= all { QUIET } else { 0xFFFFFFFF }, &what);
