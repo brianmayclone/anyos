@@ -200,6 +200,10 @@ pub(super) fn wait(ms: u32) {
         }
     }
 }
+/// An orderly restart soon after the start is no failure.
+pub(crate) fn leaving() {
+    let _ = vfs::delete(STARTS);
+}
 /// This start has lasted.
 pub(super) fn settled() {
     static DONE: AtomicBool = AtomicBool::new(false);

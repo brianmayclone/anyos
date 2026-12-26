@@ -85,7 +85,8 @@ What both need has to exist once:
    stops first and releases the device.
 5. If a driver fails, the built-in driver takes the device back. After two
    starts that did not reach a running system, one start leaves all Windows
-   drivers out, so that the package can be removed.
+   drivers out, so that the package can be removed. A start has succeeded after
+   30 seconds, or earlier when somebody restarts or shuts down as usual.
 
 A device that hangs does not hold up the system. Its driver works on another
 processor than the input devices, resets the device after each failure and
