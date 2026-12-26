@@ -30,9 +30,11 @@ SOURCES = (SERVICES, COMPANION, *LICENSES)
 # processor of the app. No other library is needed.
 LEFT_OUT = ("lib/", "META-INF/")
 MAPS = ("lib/x86_64/libmapbox-gl.so", "lib/arm64-v8a/libmapbox-gl.so")
-# microG's own styles load everything from a company, with the key of the microG
+# microG's own styles load everything from companies, with keys of the microG
 # project. One of them has no license of its own.
-STYLES = tuple(f"assets/style-{name}.json" for name in ("microg-normal-mapbox", "microg-satellite-mapbox", "mapbox-outdoors-v12"))
+STYLES = tuple(f"assets/style-{name}.json" for name in (
+    "microg-normal-mapbox", "microg-satellite-mapbox", "mapbox-outdoors-v12",
+    "microg-normal-stadia", "microg-satellite-stadia", "stadia-outdoors"))
 
 
 def name():
@@ -45,13 +47,14 @@ def pack(source, target):
         for item in sorted(old.infolist(), key=lambda i: i.filename):
             if item.is_dir() or item.filename.startswith(LEFT_OUT) and item.filename not in MAPS:
                 continue
-            plain = item.compress_type == ZIP_STORED or item.filename.endswith((".dex", ".arsc"))
+            plain = item.compress_type == ZIP_STORED or item.filename.endswith((".dex", ".arsc")) or item.filename == MAPS[0]
             entry = ZipInfo(item.filename, (2026, 1, 1, 0, 0, 0))
             entry.compress_type = ZIP_STORED if plain else ZIP_DEFLATED
             entry.external_attr = 0o644 << 16
             if plain:
                 at = new.start_dir + 30 + len(item.filename.encode())
-                entry.extra = b"\0" * (-at % 4)
+                # The linker maps a library right from the package, in whole pages.
+                entry.extra = b"\0" * (-at % (4096 if item.filename == MAPS[0] else 4))
             new.writestr(entry, axe_map_style.text() if item.filename in STYLES else old.read(item))
 
 

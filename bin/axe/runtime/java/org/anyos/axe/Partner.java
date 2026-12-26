@@ -49,7 +49,8 @@ final class Partner {
             // Code of the services that runs in an app keeps its files there.
             a.dataDir = a.credentialProtectedDataDir = a.deviceProtectedDataDir = Packages.app.dataDir;
             a.primaryCpuAbi = "x86_64";
-            a.nativeLibraryDir = apk.getParent() + "/lib/x86_64";
+            // The library for maps is loaded right from the package.
+            a.nativeLibraryDir = apk.getPath() + "!/lib/x86_64";
             for (PackageParser.Activity c : p.activities) fix(c.info, c.metaData, a);
             for (PackageParser.Activity c : p.receivers) fix(c.info, c.metaData, a);
             for (PackageParser.Service c : p.services) fix(c.info, c.metaData, a);

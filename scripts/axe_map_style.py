@@ -6,7 +6,9 @@ names in `metadata` let apps change colors and hide parts, as with Google Maps.
 """
 import json
 
-TILES = "https://tiles.openfreemap.org/planet"
+# microG adds the key of another service to this address. What follows a # stays
+# in the program and is never sent.
+TILES = "https://tiles.openfreemap.org/planet#"
 CREDIT = ('<a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">&copy; OpenMapTiles</a> '
           'Data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>')
 NAME = ["coalesce", ["get", "name:latin"], ["get", "name"]]
