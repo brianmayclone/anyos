@@ -213,6 +213,8 @@ def main():
                     guest.screenshot("installed")
                     click(*action)
                     guest.wait(rb"PERM_NEEDED for '" + re.escape(name) + rb"'")
+                    # The question may open seconds later on a busy host.
+                    guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+", 60)
                     time.sleep(.8)
                     guest.key("ret")
                     guest.wait(rb"execve: .*linux='/usr/bin/" + package, 120)
