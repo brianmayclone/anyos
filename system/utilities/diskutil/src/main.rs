@@ -4,6 +4,8 @@
 #![no_std]
 #![no_main]
 
+mod plan;
+
 use anyos_std::{format, fs, ipc, process, vec, String, Vec};
 use anyos_std::i18n::{t as tr, tf};
 use libanyui_client as ui;
@@ -400,6 +402,10 @@ impl Window {
         }
     }
     fn show_disk(&mut self) {
+        // The same place on the same disk stays selected after a change.
+        let shown = self.rows.iter().find_map(|r| r.dev.as_ref()).map(|d| d.disk);
+        let selected = self.row().map(|r| r.start)
+            .filter(|_| shown.is_some() && shown == self.disk.as_ref().map(|d| d.disk));
         self.rows.clear();
         self.editable = false;
         self.gpt = false;
@@ -532,8 +538,9 @@ impl Window {
             .collect();
         self.paint_bar();
         self.grid.set_data(&refs);
+        let row = self.rows.iter().position(|r| Some(r.start) == selected).unwrap_or(0);
         self.grid
-            .set_selected_row(if refs.is_empty() { u32::MAX } else { 0 });
+            .set_selected_row(if refs.is_empty() { u32::MAX } else { row as u32 });
         self.select();
     }
     fn row(&self) -> Option<&Row> {
@@ -550,7 +557,9 @@ impl Window {
                     tr(r.format),
                     capacity(r.sectors)
                 ));
-                self.detail.set_text(&tf("First sector {}    ·    Maximum size {} MiB{}", &[&r.start, &(if r.format == "NTFS" { r.sectors.saturating_sub(1) } else { r.max } / 2048), &(if r.active { tr("    ·    Bootable") } else { "" })]));
+                self.detail.set_text(&format!("{}{}",
+                    tf("Maximum {}", &[&capacity(if r.format == "NTFS" { r.sectors } else { r.max })]),
+                    if r.active { tr("    ·    Bootable") } else { "" }));
                 self.resize.set_text(tr(if r.format == "NTFS" { "Shrink…" } else { "Resize…" }));
                 self.mount.set_text(if d.mount.is_some() {
                     tr("Unmount")
@@ -909,6 +918,10 @@ impl Window {
             .unwrap_or("");
         if code == 0 && !job.apply && message.starts_with("PLAN ") {
             let danger = job.command.starts_with("initialize ") || job.command.starts_with("format ") || job.command.starts_with("delete ");
+            let name = job.command.split(' ').nth(1).unwrap_or("");
+            let sectors = self.devices.iter().find(|d| d.name() == name).map_or(0, |d| d.sectors);
+            let text = plan::describe(&job.command, sectors, message, capacity)
+                .unwrap_or_else(|| String::from(&message[5..]));
             self.preview = Some(job.command);
             self.confirm.set_color(if danger {
                 ui::theme::colors().destructive
@@ -918,7 +931,7 @@ impl Window {
             self.confirm
                 .set_text(if danger { tr("Erase") } else { tr("Apply") });
             self.buttons();
-            self.notice(&message[5..], danger);
+            self.notice(&text, danger);
             if danger {
                 self.status.set_mark(ui::Mark::Warning);
             }
@@ -928,7 +941,7 @@ impl Window {
                 self.notice(tr("Changes applied. The disk list has been refreshed."), false);
             } else {
                 self.notice(
-                    message.strip_prefix("ERROR ").unwrap_or(
+                    message.strip_prefix("ERROR ").map(tr).unwrap_or(
                         tr("Could not verify the operation. Check the disk before continuing."),
                     ),
                     true,
