@@ -36,6 +36,9 @@ fn main() {
         }
         return;
     }
+    if raw == "--prepare-system" && process::getuid() == 0 {
+        licensing::move_old_stores();
+    }
     libwxecore::run_cli(raw);
     if raw == "--prepare-system" {
         tasks::session(true);

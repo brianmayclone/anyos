@@ -135,6 +135,38 @@ fn make_store(dir: &str) {
     let _ = fs::mkdir(dir);
 }
 
+fn is_folder(path: &str) -> bool {
+    let mut stat = [0; 7];
+    fs::lstat(path, &mut stat) == 0 && stat[0] == 1 && stat[2] & 1 == 0
+}
+
+/// Move a store of an older version to its new place. Approved installations
+/// could not remove anything from the old one. Only root can do this, and what
+/// fails is tried again at the next start.
+pub fn move_old_stores() {
+    for name in ["license-documents", "policy-cache"] {
+        let [new, old] = store(name);
+        if !is_folder(&old) {
+            continue;
+        }
+        make_store(&new);
+        // No link may lead out of the folder of Windows.
+        if !is_folder(&new) || !new.rsplit_once('/').is_some_and(|(parent, _)| is_folder(parent)) {
+            continue;
+        }
+        for entry in fs::read_dir(&old).into_iter().flatten() {
+            if !entry.is_file() || entry.is_symlink {
+                continue;
+            }
+            let (from, to) = (format!("{old}/{}", entry.name), format!("{new}/{}", entry.name));
+            if exists(&to) { fs::unlink(&from) } else { fs::rename(&from, &to) };
+        }
+        if fs::read_dir(&old).is_ok_and(|mut left| left.next().is_none()) {
+            fs::unlink(&old);
+        }
+    }
+}
+
 fn filenames(id: [u8; 16]) -> [String; 2] {
     store("license-documents").map(|dir| format!("{dir}/{:032x}.xrm-ms", u128::from_be_bytes(id)))
 }
