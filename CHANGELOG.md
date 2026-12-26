@@ -27,6 +27,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Mac apps:** sorting, comparing texts and locks between threads are much faster, above all in apps for Apple processors.
 - **Mac apps draw faster:** text appears many times faster because each letter is worked out only once, and areas, round shapes and pictures of another size take a half to a tenth of the time.
 - **Mac apps:** an app for Apple processors no longer ends when it uses an address with a mark in its upper byte and has no handler for faults.
+- **Windows games with 32 bits run faster and more reliably:** their memory needs far fewer calls into the system, and sound that is read slightly past its end no longer closes a game.
+- **Full screen:** a window that is larger than the desktop and then fills the screen no longer shows scroll bars.
 - **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
 - **3D without a graphics card:** the processor works out each point of a picture faster. In Forger, water with reflections took 7 to 13 instead of 15 to 26 ms per picture in a virtual machine.
 - **Forger, building on bridges:** the deck of an old bridge no longer breaks when you put something on it, such as a mast of the overhead line. An electric train keeps its power where the track goes down a step.

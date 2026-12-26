@@ -1,38 +1,45 @@
 // SPDX-License-Identifier: MIT
 // A window without a frame gets one through SetWindowLongPtr, is maximized
 // and loses the frame again. Its outer bounds stay the same throughout.
-// Exits with 0 or a step number.
+// Exits with 0 or a step number. Built for both widths.
 #include <stdint.h>
 typedef uintptr_t H;
 typedef uint32_t U;
 typedef uint16_t W;
-typedef struct { U style; H (*proc)(H, U, H, H); int cls, wnd; H inst, icon, cursor, brush; const W *menu, *name; } Class;
+#ifdef _M_IX86
+#define CALL __stdcall
+#define SetWindowLongPtrW SetWindowLongW
+#define GetWindowLongPtrW GetWindowLongW
+#else
+#define CALL
+#endif
+typedef struct { U style; H (CALL *proc)(H, U, H, H); int cls, wnd; H inst, icon, cursor, brush; const W *menu, *name; } Class;
 typedef struct { H h; U m; H w, l; U time; int x, y; U pad; } Msg;
 #define API __declspec(dllimport)
-API H GetModuleHandleA(const char *);
-API __declspec(noreturn) void ExitProcess(U);
-API void Sleep(U);
-API U GetLastError(void);
-API void SetLastError(U);
-API W RegisterClassW(const Class *);
-API H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
-API H DefWindowProcW(H, U, H, H);
-API int PeekMessageW(Msg *, H, U, U, U);
-API H DispatchMessageW(const Msg *);
-API int ShowWindow(H, int);
-API int IsZoomed(H);
-API int IsWindowVisible(H);
-API int SetWindowPos(H, H, int, int, int, int, U);
-API H SetWindowLongPtrW(H, int, H);
-API H GetWindowLongPtrW(H, int);
-API int DestroyWindow(H);
-API int GetWindowRect(H, int *);
-API int GetClientRect(H, int *);
-API int AdjustWindowRectEx(int *, U, int, U);
+API H CALL GetModuleHandleA(const char *);
+API CALL __declspec(noreturn) void ExitProcess(U);
+API void CALL Sleep(U);
+API U CALL GetLastError(void);
+API void CALL SetLastError(U);
+API W CALL RegisterClassW(const Class *);
+API H CALL CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+API H CALL DefWindowProcW(H, U, H, H);
+API int CALL PeekMessageW(Msg *, H, U, U, U);
+API H CALL DispatchMessageW(const Msg *);
+API int CALL ShowWindow(H, int);
+API int CALL IsZoomed(H);
+API int CALL IsWindowVisible(H);
+API int CALL SetWindowPos(H, H, int, int, int, int, U);
+API H CALL SetWindowLongPtrW(H, int, H);
+API H CALL GetWindowLongPtrW(H, int);
+API int CALL DestroyWindow(H);
+API int CALL GetWindowRect(H, int *);
+API int CALL GetClientRect(H, int *);
+API int CALL AdjustWindowRectEx(int *, U, int, U);
 
 static int size_state = -1, changing, changed, refuse, keep_borders;
 static U seen_old, seen_new;
-static H proc(H h, U m, H w, H l) {
+static H CALL proc(H h, U m, H w, H l) {
     if (m == 0x7c) {
         ++changing;
         if (refuse) ((U *)l)[1] = ((U *)l)[0]; // the program keeps its style
@@ -83,6 +90,7 @@ void mainCRTStartup(void) {
 
     ShowWindow(h, 5);
     if (!wait_state(0) || !IsWindowVisible(h)) ExitProcess(11);
+#ifndef _M_IX86 // PE32 does not track the maximized state yet
     ShowWindow(h, 3);
     if (!wait_state(2) || !IsZoomed(h)) ExitProcess(12); // maximized by the desktop
     int big[4];
@@ -108,6 +116,8 @@ void mainCRTStartup(void) {
     if (!GetWindowRect(late, late_size) || !GetClientRect(late, all) || all[3] != late_size[3] - late_size[1]) ExitProcess(34);
     keep_borders = 0;
     if (!DestroyWindow(late)) ExitProcess(35);
+
+#endif
 
     // A menu starts empty and gets its size with the first content.
     H menu = CreateWindowExW(0x08080088, name, name, 0x86000000, 0, 0, 1, 1, h, 0, c.inst, 0);

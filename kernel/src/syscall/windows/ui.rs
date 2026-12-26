@@ -2962,7 +2962,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         }
         let surface = unsafe { &*(target.address as *const Surface) };
         match nr {
-            WINDOW_STYLE => return window_style::change(pd, &target, surface, regs.rdx),
+            WINDOW_STYLE => {
+                // PE32 passes the extended style in its own argument.
+                let compat = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
+                let ex = if compat { regs.r8 << 32 } else { 0 };
+                return window_style::change(pd, &target, surface, regs.rdx | ex);
+            }
             WINDOW_RELATION => return ownership::change(pd, &target, surface, regs.rdx, regs.r8),
             CLIENT_FRAME => {
                 if target.owner != scheduler::current_tid() {

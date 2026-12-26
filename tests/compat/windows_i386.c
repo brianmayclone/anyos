@@ -1709,7 +1709,8 @@ static int window_test(void) {
         GetWindowLongW(h, -8) != ~2u || GetWindowLongA(h, -20) != 0x80 ||
         GetWindowLongA(h, -21) != 0xa1234567 || SetWindowLongA(h, -21, 199) != 0xa1234567 ||
         GetWindowLongW(h, -21) != 199 || GetWindowLongW(h, 8) || GetLastError() != 1413 ||
-        SetWindowLongW(h, -16, 1) || GetLastError() != 50 || GetWindowLongW(h, -16))
+        SetWindowLongW(h, -16, 1) || GetLastError() || GetWindowLongW(h, -16) != 1 ||
+        SetWindowLongW(h, -16, 0) != 1)
         return 0;
     if (!h || !PostMessageW(h, 0x400, 7, 10) || MsgWaitForMultipleObjectsEx(0, 0, 0, 8, 0) ||
         !PeekMessageW(pending, h, 0, 0, 0) || pending[1] != 0x400 ||

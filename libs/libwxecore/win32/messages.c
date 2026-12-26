@@ -65,6 +65,7 @@ typedef struct {
     uintptr_t menu;
     u32 ending; // see ending.h
     u32 shown, first_size; // see first_size32.h
+    u32 restyled;          // see window_style32.h
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -357,6 +358,8 @@ int __stdcall EnumWindows(EnumOwnProc, intptr_t);
 #include "sent.h"
 #include "owner_requests.h"
 extern int wxe_place_requested(u32, const void *); // dialog.c
+static int wxe_style_requested(u32, void *);       // window_style32.h
+int __stdcall IsWindowVisible(u32);
 int __stdcall RedrawWindow(u32, const int *, u32, u32);
 int __stdcall EnableWindow(u32, int);
 
@@ -372,6 +375,7 @@ static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, i
         return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
     if (m == PLACE_WINDOW) return wxe_place_requested(h, (const void *)l);
     if (m == SHOW_WINDOW) return ShowWindow(h, (int)w);
+    if (m == CHANGE_STYLE) return wxe_style_requested(h, (void *)l);
     if (m == ENABLE_CONTROL) return EnableWindow(h, (int)w);
     if (m == REDRAW_WINDOW) {
         const RedrawRequest *r = (const RedrawRequest *)l;
@@ -607,6 +611,7 @@ u32 wxe_own_proc(u32 h) {
 extern int __stdcall wxe_control_w(u32, u32, u32, u32);
 extern int __stdcall wxe_control_a(u32, u32, u32, u32);
 extern int wxe_base_class(u32);
+#include "window_style32.h"
 static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (h == DESKTOP_WINDOW) {
         if (write) return fail(5);
@@ -683,6 +688,10 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
         wxe_call(0x18d, h, 0, value, 0); // WINDOW_RELATION
         return before;
     }
+    if (write && (index == GWL_STYLE || index == GWL_EXSTYLE)) {
+        leave();
+        return request_style(h, index, value);
+    }
     int subclass = (index == GWL_WNDPROC || index == DWL_DLGPROC) && value;
     if (!field || (write && !subclass && index != GWL_USERDATA && index != DWL_MSGRESULT && index != DWL_USER)) {
         leave();
@@ -701,7 +710,11 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (write && index == GWL_WNDPROC)
         owner->text_kind = !value ? TEXT_OF_CLASS : wide ? TEXT_WIDE : TEXT_ANSI;
     int query_child = index == GWL_STYLE && !info->proc && owner->tid == me();
+    int query_root = index == GWL_STYLE && !write && info->proc && !(old & 0x40000000u) && owner->tid == me();
     leave();
+    // The visible bit of a window follows ShowWindow and SetWindowPos.
+    if (query_root)
+        return (old & ~0x10000000u) | (IsWindowVisible(h) ? 0x10000000u : 0);
     // The host can also change the visibility of controls in a rebar.
     // Never hold the queue lock across a synchronous host request.
     if (query_child) {

@@ -24,6 +24,7 @@ int __stdcall SendMessageW(u32, u32, u32, u32);
 int __stdcall MulDiv(int, int, int);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
+size_t wxe_heap_size(const void *);
 static Session *active; // the newest open dialog, without the pages
 static Session modeless;
 // A modal wizard can own several modeless pages. Each child has its own
@@ -425,9 +426,11 @@ int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(u32 hwnd, int id, const char *s) {
 int __stdcall EnableWindow(u32, int);
 int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
+void wxe_apply_style(u32); // window_style32.h
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
     show = wxe_startup_show(GetWindowLongW(hwnd, -16), show);
+    if (show && hwnd < 0x40000000) wxe_apply_style(hwnd);
     int before = wxe_call(0x117, hwnd, show, 0, 0);
     // Hidden and minimized windows (0, 2, 6, 7, 11) have no size to tell yet.
     if (!before && show > 0 && show <= 10 && !(0xc5 >> show & 1)) wxe_first_shown(hwnd);
@@ -508,6 +511,7 @@ u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
 int __stdcall GetWindowRect(u32, void *);
 int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
 static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
+    if (hwnd < 0x40000000) wxe_apply_style(hwnd);
     // A root without a caption that covers the monitor becomes fullscreen.
     // The kernel checks the bounds, this private bit only names candidates.
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
@@ -985,7 +989,7 @@ static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc pr
             return -1;
         }
         len = region[3] - (ptr - region[0]);
-        u32 bytes = wxe_call(0x203, ptr, 0, 0, 0); // WxeHeapSize, preserves LastError
+        u32 bytes = wxe_heap_size(PTR(ptr)); // preserves LastError
         if (bytes && bytes < len) len = bytes;
         if (len > 1024 * 1024) len = 1024 * 1024;
     } else {
