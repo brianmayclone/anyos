@@ -78,6 +78,7 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSIma
 @property double minValue, maxValue, doubleValue;
 @property (getter=isIndeterminate) BOOL indeterminate;
 @property (getter=isDisplayedWhenStopped) BOOL displayedWhenStopped;
+@property (getter=isBezeled) BOOL bezeled;
 @property NSUInteger style;
 - (void)startAnimation:(nullable id)s; - (void)stopAnimation:(nullable id)s; - (void)incrementBy:(double)d;
 @end

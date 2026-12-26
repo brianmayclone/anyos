@@ -135,11 +135,13 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSBox class]); }
 - (void)drawRect:(NSRect)r { NSUInteger t = [self boxType]; if (t == 4) { [[self fillColor] set]; if (![self isTransparent]) [[NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:[self cornerRadius] yRadius:[self cornerRadius]] fill]; } else control_paint([self bounds], t == 2 ? KIND_DIVIDER : KIND_GROUP, 0, 0, 0, NO); }
 @end
-@implementation NSProgressIndicator { double _least, _most, _now; BOOL _endless, _stays, _runs; NSUInteger _style, _size; }
+@implementation NSProgressIndicator { double _least, _most, _now; BOOL _endless, _stays, _runs, _flat; NSUInteger _style, _size; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _most = 100; _endless = _stays = YES; } return self; }
 #define CHANGED(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; [self _show]; }
 CHANGED(double, minValue, setMinValue, _least) CHANGED(double, maxValue, setMaxValue, _most) CHANGED(double, doubleValue, setDoubleValue, _now) CHANGED(BOOL, isIndeterminate, setIndeterminate, _endless) CHANGED(BOOL, isDisplayedWhenStopped, setDisplayedWhenStopped, _stays) VALUE(NSUInteger, style, setStyle, _style) VALUE(NSUInteger, controlSize, setControlSize, _size)
 - (void)startAnimation:(id)s { _runs = YES; [self _show]; } - (void)stopAnimation:(id)s { _runs = NO; [self _show]; } - (void)incrementBy:(double)d { [self setDoubleValue:_now + d]; } - (void)setUsesThreadedAnimation:(BOOL)y { }
+// The frame around the bar is a matter of anyOS.
+- (BOOL)isBezeled { return !_flat; } - (void)setBezeled:(BOOL)y { _flat = !y; }
 - (int)_kind { return _style == 1 ? KIND_SPINNER : KIND_PROGRESS; } - (void)_describe { [self _show]; } - (void)_show { control_set(self, SET_VISIBLE, !_hidden && (_stays || _runs || !_endless)); if (_style != 1 && _most > _least) control_set(self, SET_STATE, _endless ? 0 : lround((_now - _least) / (_most - _least) * 100)); }
 @end
 
