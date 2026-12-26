@@ -32,6 +32,8 @@ thread_local! {
     static CARD: Cell<bool> = const { Cell::new(true) };
     /// Whether the graphics service can be started.
     static STARTS: Cell<bool> = const { Cell::new(true) };
+    /// Whether there is memory for one more worker.
+    static ROOM: Cell<bool> = const { Cell::new(true) };
     static GRANT: Cell<bool> = const { Cell::new(true) };
     static ABI: Cell<task::abi::AbiPersonality> = const { Cell::new(task::abi::AbiPersonality::LinuxX86_64) };
     static OWNER: Cell<u64> = const { Cell::new(0x1000) };
@@ -103,6 +105,7 @@ mod drivers {
                 crate::READY.set(crate::READY.get() + 1);
                 crate::STARTS.get()
             }
+            pub fn room() -> bool { crate::ROOM.get() }
         }
         pub mod service_fences {
             pub const BOARD_BYTES: u64 = 4096;
@@ -324,6 +327,9 @@ fn service_instead_of_a_card() {
         assert_eq!(dispatch([bad[0], bad[1], bad[2], OURS, 8, 0]), 0, "{bad:?}");
     }
     assert_eq!(CALLS.get(), 0);
+    ROOM.set(false);
+    assert_eq!(dispatch([0; 6]), 0);
+    ROOM.set(true);
     STARTS.set(false);
     assert_eq!(dispatch([4096, 256, 0, 0, 7, 0]), 0);
     assert_eq!(dispatch([0; 6]), 0);

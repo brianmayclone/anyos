@@ -428,3 +428,20 @@ fn a_program_far_ahead_waits_for_its_worker() {
     service::release(10);
     service::release(100);
 }
+
+#[test]
+fn a_program_can_open_many_instances() {
+    let _turn = turn();
+    let (mut threads, mut open) = (Vec::new(), Vec::new());
+    for space in 10..42 {
+        threads.push(worker(space).0);
+        open.push(as_process(100, service::open).unwrap());
+    }
+    let (more, _seen) = worker(42);
+    assert!(as_process(100, service::open).is_none(), "the limit");
+    assert!(as_process(100, || service::close(open[0])));
+    assert!(as_process(100, service::open).is_some());
+    service::release(100);
+    assert_eq!(KILLED.lock().unwrap().len(), 33);
+    threads.into_iter().chain([more]).for_each(|t| t.join().unwrap());
+}

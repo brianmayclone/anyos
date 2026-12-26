@@ -28,10 +28,13 @@ use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
 /// Numbers of instances of the service. Renderers of cards never get this far.
 pub const MARK: u32 = 1 << 31;
 pub const CAPS_BYTES: usize = 256;
-const INSTANCES: usize = 4;
+/// Of one program. A virtual machine opens one for each program of its guest.
+const INSTANCES: usize = 32;
 /// Pieces of memory of one program. Vulkan promises at least as many.
 const RESOURCES: usize = 4096;
 const CLIENTS: usize = 64;
+/// Of all programs. `service_start::room` sets the limit before that.
+const WORKERS: usize = 256;
 /// Workers without an instance.
 const SPARE: usize = 4;
 /// How long a program waits for one answer.
@@ -500,7 +503,7 @@ pub fn join() -> bool {
     let mut guard = SERVICE.lock();
     let Some(service) = guard.as_mut().filter(|s| s.owner != owner) else { return false };
     let spare = service.workers.iter().filter(|w| w.instance == 0).count();
-    if spare >= SPARE || service.workers.len() >= CLIENTS * INSTANCES || service.workers.iter().any(|w| w.owner == owner) {
+    if spare >= SPARE || service.workers.len() >= WORKERS || service.workers.iter().any(|w| w.owner == owner) {
         return false;
     }
     service.workers.push(Worker { owner, tid: scheduler::current_tid(), instance: 0, idle: None });

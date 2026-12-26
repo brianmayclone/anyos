@@ -8,6 +8,7 @@ use super::service;
 use crate::{
     arch::hal,
     fs::vfs::tmpfs::native_path,
+    memory::{heap, physical, FRAME_SIZE},
     task::{loader, scheduler},
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -33,6 +34,13 @@ fn since(start: u32) -> u32 {
 }
 fn pause(ms: u32) {
     scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(ticks(ms).max(1)));
+}
+
+/// Whether one more worker fits. Each has threads for all processors, and their
+/// stacks are kernel memory, which everything else needs as well.
+pub fn room() -> bool {
+    const FREE: usize = 256 << 20;
+    heap::heap_stats().0 <= heap::HEAP_MAX_SIZE / 2 && physical::free_frame_count() >= FREE / FRAME_SIZE
 }
 
 /// Whether the service works, after starting it if necessary.

@@ -61,6 +61,12 @@ instance of one program.
 * When the program closes Vulkan or ends, the kernel ends the worker. It does
   not ask, so an endless shader or a taken over worker cannot stay behind, and
   all its memory returns.
+* A program may open 32 instances, all programs together 256. The kernel refuses
+  a new one before that if half of its own memory is in use or less than 256 MB
+  are free. A worker starts the threads that draw and compute with the first
+  work, because each needs kernel memory. On 2026-12-26 an instance with a
+  device and no work took 23 to 29 MB in a VM with 4 processors. With 16
+  processors 32 instances fit; before that change the 27th failed.
 * If a worker crashes or hangs, only its program loses the graphics. After ten
   seconds in one job a worker is ended. So is one that leaves a control
   packet without an answer for five seconds.
@@ -152,7 +158,8 @@ The graphics service supports it, and a program may hold 4096 pieces of memory
 there. On 2026-12-25 a test program used 3000 pieces of 4 MiB after each
 other in a VM with 4 GiB, and then 1000 pieces at the same time.
 
-A virtual card supports it too, with 1024 pieces per program. The pages leave
+A virtual card supports it too, with 1024 pieces per program. 3DMark
+Steel Nomad Light used 467 of them with 10.7 GiB together, in a window of 16 GiB. The pages leave
 the program at once. The host drops the memory only when a place or a number is
 needed, or after the program has ended, one piece at a time, so that others get
 their turn. Taking a mapping out costs QEMU milliseconds,

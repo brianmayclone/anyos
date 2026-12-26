@@ -77,7 +77,7 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
             _ => 0,
         },
         (OPEN, 0) if in_service && [a, b, c] == [0; 3] => {
-            service_start::ready().then(service::open).flatten().unwrap_or(0) as u64
+            (service_start::ready() && service_start::room()).then(service::open).flatten().unwrap_or(0) as u64
         }
         (CLOSE, 1..) if in_service && [a, b, c] == [0; 3] => service::close(instance) as u64,
         (CAPS, 0) if !in_service && b == 256 && matches!(c, 0 | ONLY_A_CARD) => handlers::sys_gpu_3d_query(6, a, b) as u64,

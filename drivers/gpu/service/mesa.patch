@@ -158,3 +158,162 @@ index b4605e13f..6611cf3ff 100644
  }
  
  void
+diff --git a/src/gallium/drivers/llvmpipe/lp_cs_tpool.c b/src/gallium/drivers/llvmpipe/lp_cs_tpool.c
+index 4ce0b69..bbc9825 100644
+--- a/src/gallium/drivers/llvmpipe/lp_cs_tpool.c
++++ b/src/gallium/drivers/llvmpipe/lp_cs_tpool.c
+@@ -96,14 +96,21 @@ lp_cs_tpool_create(unsigned num_threads)
+ 
+    list_inithead(&pool->workqueue);
+    assert (num_threads <= LP_MAX_THREADS);
+-   for (unsigned i = 0; i < num_threads; i++) {
++   pool->num_threads = num_threads;
++   return pool;
++}
++
++/* The new threads wait for pool->m, which the caller holds. */
++static void
++lp_cs_tpool_start(struct lp_cs_tpool *pool)
++{
++   pool->started = true;
++   for (unsigned i = 0; i < pool->num_threads; i++) {
+       if (thrd_success != u_thread_create(pool->threads + i, lp_cs_tpool_worker, pool)) {
+-         num_threads = i;  /* previous thread is max */
++         pool->num_threads = i;  /* previous thread is max */
+          break;
+       }
+    }
+-   pool->num_threads = num_threads;
+-   return pool;
+ }
+ 
+ void
+@@ -117,7 +124,7 @@ lp_cs_tpool_destroy(struct lp_cs_tpool *pool)
+    cnd_broadcast(&pool->new_work);
+    mtx_unlock(&pool->m);
+ 
+-   for (unsigned i = 0; i < pool->num_threads; i++) {
++   for (unsigned i = 0; pool->started && i < pool->num_threads; i++) {
+       thrd_join(pool->threads[i], NULL);
+    }
+ 
+@@ -132,6 +139,11 @@ lp_cs_tpool_queue_task(struct lp_cs_tpool *pool,
+ {
+    struct lp_cs_tpool_task *task;
+ 
++   mtx_lock(&pool->m);
++   if (!pool->started)
++      lp_cs_tpool_start(pool);
++   mtx_unlock(&pool->m);
++
+    if (pool->num_threads == 0) {
+       struct lp_cs_local_mem lmem;
+ 
+diff --git a/src/gallium/drivers/llvmpipe/lp_cs_tpool.h b/src/gallium/drivers/llvmpipe/lp_cs_tpool.h
+index 3d7ac02..b6b69fb 100644
+--- a/src/gallium/drivers/llvmpipe/lp_cs_tpool.h
++++ b/src/gallium/drivers/llvmpipe/lp_cs_tpool.h
+@@ -47,6 +47,7 @@ struct lp_cs_tpool {
+ 
+    thrd_t threads[LP_MAX_THREADS];
+    unsigned num_threads;
++   bool started;  /* the threads start with the first task */
+    struct list_head workqueue;
+    bool shutdown;
+ };
+diff --git a/src/gallium/drivers/llvmpipe/lp_rast.c b/src/gallium/drivers/llvmpipe/lp_rast.c
+index 6f0c1e1..5b0c69f 100644
+--- a/src/gallium/drivers/llvmpipe/lp_rast.c
++++ b/src/gallium/drivers/llvmpipe/lp_rast.c
+@@ -1092,6 +1092,8 @@ rasterize_scene(struct lp_rasterizer_task *task,
+ }
+ 
+ 
++static void create_rast_threads(struct lp_rasterizer *rast);
++
+ /**
+  * Called by setup module when it has something for us to render.
+  */
+@@ -1105,6 +1107,19 @@ lp_rast_queue_scene(struct lp_rasterizer *rast,
+    if (rast->last_fence)
+       rast->last_fence->issued = true;
+ 
++   /* The caller holds the screen's rast_mutex. */
++   if (!rast->started) {
++      rast->started = true;
++      create_rast_threads(rast);
++      /* for synchronizing rasterization threads */
++      if (rast->num_threads > 0)
++         util_barrier_init(&rast->barrier, rast->num_threads);
++   }
++
++   /* Fewer signals come if not all threads could start. */
++   if (scene->fence)
++      scene->fence->rank = MIN2(scene->fence->rank, MAX2(1, rast->num_threads));
++
+    if (rast->num_threads == 0) {
+       /* no threading */
+       unsigned fpstate = util_fpstate_get();
+@@ -1282,13 +1297,6 @@ lp_rast_create(unsigned num_threads)
+ 
+    rast->no_rast = debug_get_bool_option("LP_NO_RAST", false);
+ 
+-   create_rast_threads(rast);
+-
+-   /* for synchronizing rasterization threads */
+-   if (rast->num_threads > 0) {
+-      util_barrier_init(&rast->barrier, rast->num_threads);
+-   }
+-
+    memset(lp_dummy_tile, 0, sizeof lp_dummy_tile);
+ 
+    return rast;
+@@ -1317,15 +1325,16 @@ lp_rast_destroy(struct lp_rasterizer *rast)
+     * Each thread will be woken up, notice that the exit_flag is set and
+     * break out of its main loop.  The thread will then exit.
+     */
++   const unsigned running = rast->started ? rast->num_threads : 0;
+    rast->exit_flag = true;
+-   for (unsigned i = 0; i < rast->num_threads; i++) {
++   for (unsigned i = 0; i < running; i++) {
+       util_semaphore_signal(&rast->tasks[i].work_ready);
+    }
+ 
+    /* Wait for threads to terminate before cleaning up per-thread data.
+     * We don't actually call pipe_thread_wait to avoid dead lock on Windows
+     * per https://bugs.freedesktop.org/show_bug.cgi?id=76252 */
+-   for (unsigned i = 0; i < rast->num_threads; i++) {
++   for (unsigned i = 0; i < running; i++) {
+ #ifdef _WIN32
+       /* Threads might already be dead - Windows apparently terminates
+        * other threads when returning from main.
+@@ -1341,7 +1350,7 @@ lp_rast_destroy(struct lp_rasterizer *rast)
+    }
+ 
+    /* Clean up per-thread data */
+-   for (unsigned i = 0; i < rast->num_threads; i++) {
++   for (unsigned i = 0; i < running; i++) {
+       util_semaphore_destroy(&rast->tasks[i].work_ready);
+       util_semaphore_destroy(&rast->tasks[i].work_done);
+ #ifdef _WIN32
+@@ -1355,7 +1364,7 @@ lp_rast_destroy(struct lp_rasterizer *rast)
+    lp_fence_reference(&rast->last_fence, NULL);
+ 
+    /* for synchronizing rasterization threads */
+-   if (rast->num_threads > 0) {
++   if (running > 0) {
+       util_barrier_destroy(&rast->barrier);
+    }
+ 
+diff --git a/src/gallium/drivers/llvmpipe/lp_rast_priv.h b/src/gallium/drivers/llvmpipe/lp_rast_priv.h
+index 390988c..3a6ff93 100644
+--- a/src/gallium/drivers/llvmpipe/lp_rast_priv.h
++++ b/src/gallium/drivers/llvmpipe/lp_rast_priv.h
+@@ -128,6 +128,7 @@ struct lp_rasterizer
+    struct lp_rasterizer_task tasks[LP_MAX_THREADS];
+ 
+    unsigned num_threads;
++   bool started;  /**< The threads start with the first scene */
+    thrd_t threads[LP_MAX_THREADS];
+ 
+    /** For synchronizing the rasterization threads */
