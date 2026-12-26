@@ -158,6 +158,10 @@ installation of a game work.
   other windows of the game must stay when it ends (`windows_owned_dialog.c`).
 - The user interface of Steam keeps more than thirty top-level windows in one
   thread. `bash tests/compat/build-pe-many-roots.sh OUT64.exe OUT32.exe` builds
-  the probe for that. Without them the second start dialog never appears.
+  the probe for that.
+- Steam shows the start dialog of a game a second time only after it learned
+  that the first one is gone. During `WM_DESTROY` a window must still name its
+  thread, and child windows must get the message too.
+  `bash tests/compat/build-pe-destroy-tree.sh` builds the probe for that.
 - A game that ends while it draws must not stop the desktop. The kernel waits
   until nobody holds the graphics card before it ends threads.
