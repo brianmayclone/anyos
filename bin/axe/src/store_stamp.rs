@@ -35,11 +35,20 @@ fn now(dir: &str) -> Option<String> {
     Some(hex(&sha256(text.as_bytes())))
 }
 
-/// Remember the list that was just written. `updates` is the number of
-/// installed apps that have a newer version in it.
-pub(super) fn set(dir: &str, updates: usize) {
+/// What the finished list says about installed apps.
+#[derive(Clone, Default)]
+pub(super) struct Listed {
+    /// How many have a newer version in it.
+    pub updates: usize,
+    /// Those that have their row from a later source, because it has their
+    /// publisher. Without the app the row comes from another source.
+    pub moved: Vec<String>,
+}
+
+/// Remember the list that was just written.
+pub(super) fn set(dir: &str, listed: &Listed) {
     if let Some(stamp) = now(dir) {
-        let _ = publish(&path(dir), format!("{stamp} {updates}").as_bytes());
+        let _ = publish(&path(dir), format!("{stamp} {} {}", listed.updates, listed.moved.join(",")).as_bytes());
     }
 }
 
@@ -48,10 +57,12 @@ pub(super) fn clear(dir: &str) {
     fs::unlink(&path(dir));
 }
 
-/// The number of waiting updates if the finished list is still right.
-pub(super) fn current(dir: &str) -> Option<usize> {
-    let bytes: Vec<u8> = read(&path(dir), 128).ok()?;
-    let (stamp, updates) = core::str::from_utf8(&bytes).ok()?.split_once(' ')?;
-    let updates = updates.parse().ok()?;
-    (now(dir)? == stamp).then_some(updates)
+/// What the finished list says, if it is still right.
+pub(super) fn current(dir: &str) -> Option<Listed> {
+    let bytes: Vec<u8> = read(&path(dir), 65536).ok()?;
+    let mut parts = core::str::from_utf8(&bytes).ok()?.splitn(3, ' ');
+    let stamp = parts.next()?;
+    let updates = parts.next()?.parse().ok()?;
+    let moved = parts.next()?.split(',').filter(|id| !id.is_empty()).map(String::from).collect();
+    (now(dir)? == stamp).then_some(Listed { updates, moved })
 }

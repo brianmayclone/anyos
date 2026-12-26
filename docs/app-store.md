@@ -57,6 +57,9 @@ App Store checks for a new list at once.
 F-Droid's catalog has 80 MB. After the first time only the changes are loaded,
 about 2 MB for three days. Catalogs that offer no changes are loaded whole.
 
+Installing an app checks the signed catalog of its source only. Removing an app
+needs no catalog. Both change just the row of this app in the list.
+
 Installed Android apps are updated in the background, too:
 
 - An update has to come from the same publisher as the installed app.

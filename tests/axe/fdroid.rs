@@ -66,7 +66,9 @@ fn main() {
     let whole = repo::Snapshot::whole(&entry, index).expect("valid signed catalog");
     let mut tested = false;
     let mut icons = 0;
+    let mut last = None;
     let count = repo::catalog(&whole, source, |p| {
+        last = Some((p.id.clone(), p.digest.clone(), p.signer.clone(), p.path.clone(), p.size));
         icons += p.icon.is_some() as usize;
         assert!(p.url().starts_with(source.base));
         if args.get(2) != Some(&p.id) {
@@ -77,6 +79,10 @@ fn main() {
     })
     .expect("valid signed catalog");
     assert_eq!(tested, args.len() == 4);
+    let last = last.unwrap();
+    let one = repo::find(&whole, source, &last.0).expect("a single package");
+    assert_eq!((one.id, one.digest, one.signer, one.path, one.size), last);
+    assert!(repo::find(&whole, source, "org.example.missing").is_none());
     println!("PASS {}: {count} packages, {icons} icons, optional APK checked = {tested}", source.name);
 }
 

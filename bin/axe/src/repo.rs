@@ -387,7 +387,16 @@ fn merge(target: &mut Value, patch: &Value, depth: usize) -> Option<()> {
     Some(())
 }
 /// The packages of a catalog whose parts were checked.
-pub fn catalog(snapshot: &Snapshot, source: &'static Source, mut emit: impl FnMut(Package)) -> Option<usize> {
+pub fn catalog(snapshot: &Snapshot, source: &'static Source, emit: impl FnMut(Package)) -> Option<usize> {
+    select(snapshot, source, None, emit)
+}
+/// One package of a catalog whose parts were checked.
+pub fn find(snapshot: &Snapshot, source: &'static Source, id: &str) -> Option<Package> {
+    let mut found = None;
+    select(snapshot, source, Some(id), |p| found = Some(p))?;
+    found
+}
+fn select(snapshot: &Snapshot, source: &'static Source, only: Option<&str>, mut emit: impl FnMut(Package)) -> Option<usize> {
     const LIMIT: usize = 2 * 1024 * 1024;
     let mut changed = BTreeMap::new();
     if let Some(changes) = &snapshot.changes {
@@ -397,7 +406,7 @@ pub fn catalog(snapshot: &Snapshot, source: &'static Source, mut emit: impl FnMu
     }
     let mut count = 0;
     let mut add = |id: &str, old: Option<&str>, patch: Option<&str>| {
-        if !valid_id(id) || old.map_or(0, str::len) > LIMIT || patch.map_or(0, str::len) > LIMIT {
+        if only.is_some_and(|only| only != id) || !valid_id(id) || old.map_or(0, str::len) > LIMIT || patch.map_or(0, str::len) > LIMIT {
             return;
         }
         let found = || {

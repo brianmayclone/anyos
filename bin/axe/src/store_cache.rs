@@ -14,9 +14,10 @@ fn safe(dir: &str) -> bool {
     info(dir).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0)
 }
 
-// Evict superseded packages on refresh. Under pressure keep the newest
+// Evict superseded packages on refresh. Without `packages` nobody has read the
+// catalog, and only the limits count. Under pressure keep the newest
 // downloads first. Leave foreign files, links and directories untouched.
-pub(super) fn prune(dir: &str, packages: &[Package], reserve: Option<&Package>) -> bool {
+pub(super) fn prune(dir: &str, packages: Option<&[Package]>, reserve: Option<&Package>) -> bool {
     let root = folder(dir);
     if !safe(&root) {
         return false;
@@ -41,9 +42,9 @@ pub(super) fn prune(dir: &str, packages: &[Package], reserve: Option<&Package>) 
         if s[0] != 0 || s[2] & 1 != 0 {
             continue;
         }
-        let current = packages
-            .iter()
-            .any(|p| p.id != TWO_FAS && p.digest == hash && p.size == s[1] as usize);
+        let current = packages.is_none_or(|packages| {
+            packages.iter().any(|p| p.id != TWO_FAS && p.digest == hash && p.size == s[1] as usize)
+        });
         if !current || reserve.is_some_and(|p| p.digest == hash) {
             if fs::unlink(&file) != 0 {
                 return false;
@@ -98,7 +99,7 @@ pub(super) fn lookup(dir: &str, p: &Package) -> Option<Vec<u8>> {
 
 // The installed file has already been published. Cache write errors must
 // never change installation success or cause removal of the working copy.
-pub(super) fn remember(dir: &str, packages: &[Package], p: &Package, verified: &[u8]) {
+pub(super) fn remember(dir: &str, packages: Option<&[Package]>, p: &Package, verified: &[u8]) {
     // A very large package would push all others out.
     if p.id == TWO_FAS || p.size > MAX_BYTES / 2 {
         return;

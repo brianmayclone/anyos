@@ -7,6 +7,8 @@ mod cache;
 pub(crate) mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
+#[path = "store_row.rs"]
+mod row;
 #[path = "store_stamp.rs"]
 mod stamp;
 use crate::repo::{self, original, Entry, Package, Snapshot, TWO_FAS};
@@ -318,7 +320,7 @@ fn launchable(p: &Package) -> bool {
         && p.size == APP_SIZE
         && runtime_ready(crate::play::AEGIS)
 }
-fn render(dir: &str, Catalog { packages, complete }: &Catalog) -> Result<()> {
+fn render(dir: &str, Catalog { packages, moved, complete }: &Catalog) -> Result<()> {
     println!("AXE-PROGRESS 92 Updating Android catalog");
     let mut tsv = String::new();
     let mut icons = String::new();
@@ -362,7 +364,7 @@ fn render(dir: &str, Catalog { packages, complete }: &Catalog) -> Result<()> {
     publish(&format!("{dir}/icons.tsv"), icons.as_bytes())?;
     publish(&format!("{dir}/catalog.tsv"), tsv.as_bytes())?;
     if *complete {
-        stamp::set(dir, updates);
+        stamp::set(dir, &stamp::Listed { updates, moved: moved.clone() });
     } else {
         stamp::clear(dir);
     }
@@ -395,6 +397,8 @@ pub fn run(action: &str, id: &str, file: Option<&str>) -> core::result::Result<(
 }
 struct Catalog {
     packages: Vec<Package>,
+    /// See `stamp::Listed`.
+    moved: Vec<String>,
     /// Every source was there and right.
     complete: bool,
 }
@@ -404,6 +408,7 @@ fn catalog(dir: &str) -> Result<Catalog> {
     let apps = crate::apps::installed();
     let mut packages: Vec<Package> = Vec::new();
     let mut known: BTreeMap<String, usize> = BTreeMap::new();
+    let mut moved = Vec::new();
     let mut problem = None;
     for source in &SOURCES {
         let snapshot = match stored_catalog(dir, source) {
@@ -420,6 +425,7 @@ fn catalog(dir: &str) -> Result<Catalog> {
                 // Only the publisher of the installed app can update it.
                 let signer = apps.get(&p.id).map(|app| &app.signer);
                 if signer == Some(&p.signer) && signer != Some(&packages[at].signer) {
+                    moved.push(p.id.clone());
                     packages[at] = p;
                 }
             }
@@ -440,7 +446,7 @@ fn catalog(dir: &str) -> Result<Catalog> {
         return Err(problem.unwrap_or("Invalid app catalog"));
     }
     packages.push(original());
-    Ok(Catalog { packages, complete: problem.is_none() })
+    Ok(Catalog { packages, moved, complete: problem.is_none() })
 }
 /// A source that cannot be reached keeps its last verified catalog.
 /// Returns how many could not be brought up to date.
@@ -501,13 +507,33 @@ fn update_app(dir: &str, packages: &[Package], p: &Package) -> core::result::Res
         }
     };
     let _guard = lock()?;
-    cache::remember(dir, packages, p, &bytes);
+    cache::remember(dir, Some(packages), p, &bytes);
     let prepared = crate::apps::prepare(crate::apps::Checked::from_bytes(bytes)?)?;
     let Some(_closed) = crate::running::Running::closed(&p.id) else {
         return Ok(false);
     };
     crate::apps::finish(prepared)?;
     Ok(true)
+}
+/// Install a package of the signed catalog for the general runtime.
+fn install(dir: &str, packages: Option<&[Package]>, p: &Package) -> core::result::Result<(), String> {
+    if crate::apps::find(&p.id).is_some_and(|app| app.digest == p.digest) {
+        return Ok(());
+    }
+    let verified = match cache::lookup(dir, p) {
+        Some(bytes) => bytes,
+        None => {
+            let download = fetch(&p.url(), &path(dir, &p.id), p.size)?;
+            println!("AXE-PROGRESS 82 Checking the publisher");
+            let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
+            drop(download);
+            cache::remember(dir, packages, p, &verified);
+            verified
+        }
+    };
+    println!("AXE-PROGRESS 87 Installing");
+    crate::apps::install(crate::apps::Checked::from_bytes(verified)?)?;
+    Ok(())
 }
 fn transaction_list(dir: &str) -> Result<()> {
     render(dir, &catalog(dir)?)
@@ -525,9 +551,9 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     let mut loaded = None;
     // The list of the App Store may come from the system, so the first
     // installation can be what needs the catalog.
-    if matches!(action, "catalog" | "refresh" | "update") || (action == "install" && !SOURCES.iter().any(|s| stored_catalog(&dir, s).is_ok())) {
+    if matches!(action, "catalog" | "refresh" | "update") || (action == "install" && stamp::current(&dir).is_none() && !SOURCES.iter().any(|s| stored_catalog(&dir, s).is_ok())) {
         missed = refresh_all(&dir)?;
-        if action == "update" && stamp::current(&dir) != Some(0) {
+        if action == "update" && stamp::current(&dir).is_none_or(|listed| listed.updates > 0) {
             let signed = signatures(&dir);
             let catalog = catalog(&dir)?;
             update_apps(&dir, &catalog.packages);
@@ -564,10 +590,22 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         return Ok(());
     }
     if action == "remove" && crate::apps::find(id).is_some() {
+        let listed = stamp::current(&dir);
         crate::apps::remove(id)?;
-        // The list of the App Store may not exist yet.
-        let _ = transaction_list(&dir);
+        if listed.and_then(|listed| row::change(&dir, id, false, listed)).is_none() {
+            // The list of the App Store may not exist yet.
+            let _ = transaction_list(&dir);
+        }
         return Ok(());
+    }
+    if action == "install" && general(&dir, id) {
+        if let Some((listed, p)) = row::package(&dir, id) {
+            install(&dir, None, &p)?;
+            if row::change(&dir, id, true, listed).is_none() {
+                transaction_list(&dir)?;
+            }
+            return Ok(());
+        }
     }
     // The background service tries again soon. A source that is
     // just publishing has a signature for another list for some minutes.
@@ -585,7 +623,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     let packages = &catalog.packages;
     println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
-        cache::prune(&dir, packages, None);
+        cache::prune(&dir, Some(packages), None);
         render(&dir, &catalog)?;
         return outcome;
     }
@@ -594,23 +632,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     };
     let file = path(&dir, id);
     match action {
-        "install" if general(&dir, id) => {
-            if crate::apps::find(id).is_none_or(|app| app.digest != p.digest) {
-                let verified = match cache::lookup(&dir, p) {
-                    Some(bytes) => bytes,
-                    None => {
-                        let download = fetch(&p.url(), &file, p.size)?;
-                        println!("AXE-PROGRESS 82 Checking the publisher");
-                        let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
-                        drop(download);
-                        cache::remember(&dir, packages, p, &verified);
-                        verified
-                    }
-                };
-                println!("AXE-PROGRESS 87 Installing");
-                crate::apps::install(crate::apps::Checked::from_bytes(verified)?)?;
-            }
-        }
+        "install" if general(&dir, id) => install(&dir, Some(packages), p)?,
         "install" => {
             if !installed(&dir, p) {
                 if let Some(bytes) = cache::lookup(&dir, p) {
@@ -621,7 +643,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
                     println!("AXE-PROGRESS 87 Checking Android signer");
                     let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
                     download.publish(&file)?;
-                    cache::remember(&dir, packages, p, &verified);
+                    cache::remember(&dir, Some(packages), p, &verified);
                 }
             }
         }

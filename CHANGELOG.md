@@ -52,6 +52,7 @@ If anyOS stops while it starts, switch the computer off and on again. After two 
 - **App Store:** the lists of Android apps are read again only when something changed, and not in the first ten minutes after signing in. Before, anyOS read about 256 MB after every sign-in, just when the first programs start.
 - **Android apps** also start for a user who has not installed any app yet. Before, the services for Android apps could end with an error.
 - **Android apps with Google Maps** show a map from OpenStreetMap with streets, names and pins. This needs no Google account. Satellite pictures and traffic are missing.
+- **Installing and removing Android apps** needs less reading: only the catalog of the app's source is checked, and none to remove an app. Before, all catalogs were read each time.
 - **Names that do not exist** are answered at once instead of reading the whole folder again. Programs ask for many of them when they start.
 - **Security:** reading and writing a whole drive past its files, and changing its partitions, now needs root. Setting the clock and the name of the computer needs an administrator.
 - **Windows programs that talk through pipes** no longer wait for fixed pauses, and a new thread takes its stack only when it needs it.
