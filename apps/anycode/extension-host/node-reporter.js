@@ -3,6 +3,9 @@
 // into a file for anyOS Studio. The output of the tests stays as it is.
 const fs = require('node:fs');
 const { fileURLToPath } = require('node:url');
+const { inspect } = require('node:util');
+
+const shown = (value) => (typeof value === 'string' ? value : inspect(value, { depth: 10, sorted: true, breakLength: 60, maxArrayLength: 2000 })).slice(0, 65536);
 
 /** What went wrong, and the first place of it in a file. */
 function about(error) {
@@ -10,8 +13,11 @@ function about(error) {
   const inner = error?.failureType === 'subtestsFailed';
   const text = typeof cause === 'object' && cause ? cause.message ?? String(cause) : String(cause);
   const place = /(?:\(|at )(?:async )?(file:\/\/\S+|\/[^\n()]+):(\d+):\d+\)?$/m.exec(typeof cause?.stack === 'string' ? cause.stack : '');
-  if (!place) return { text, inner };
-  return { text, inner, file: place[1].startsWith('file:') ? fileURLToPath(place[1]) : place[1], line: Number(place[2]) };
+  // Only where equal values were wanted, a comparison tells something.
+  const equal = /^(deep|strict|deepStrict|partialDeepStrict)?(e|E)qual$|^==$/.test(cause?.operator ?? '');
+  const values = equal ? [shown(cause.expected), shown(cause.actual)] : undefined;
+  if (!place) return { text, inner, values };
+  return { text, inner, values, file: place[1].startsWith('file:') ? fileURLToPath(place[1]) : place[1], line: Number(place[2]) };
 }
 
 /** How often each line ran. Node.js also counts those without code. */

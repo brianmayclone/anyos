@@ -132,9 +132,16 @@ fn next_version() {
             return failed();
         }
     }
-    let Some(done) = s.git_comparison.take() else { return };
-    let files = format!("\"{}\" \"{}\"", done.left, done.right);
-    let labelled = format!("--ll \"{}\" --lr \"{}\" {files}", done.labels[0], done.labels[1]);
+    if let Some(done) = s.git_comparison.take() {
+        show_difference(&done.left, &done.right, done.labels);
+    }
+}
+
+/// Opens two files side by side.
+pub fn show_difference(left: &str, right: &str, labels: [&str; 2]) {
+    let s = app();
+    let files = format!("\"{left}\" \"{right}\"");
+    let labelled = format!("--ll \"{}\" --lr \"{}\" {files}", labels[0], labels[1]);
     let arguments = if labelled.len() + DIFF.len() < LONGEST_ARGUMENTS { labelled } else { files };
     let tid = anyos_std::process::spawn(DIFF, &format!("{DIFF} {arguments}"));
     if tid == u32::MAX {

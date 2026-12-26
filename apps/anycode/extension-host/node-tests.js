@@ -303,6 +303,7 @@ class Follower {
     if (skipped !== undefined) return this.run.skipped(item);
     if (kind === 'pass') return this.run.passed(item, millis);
     const message = new t.TestMessage(error.text);
+    if (error.values) Object.assign(message, { expectedOutput: error.values[0], actualOutput: error.values[1], sides: 'named' });
     if (error.file) message.location = new t.Location(t.Uri.file(error.file), new t.Position(error.line - 1, 0));
     this.run.failed(item, message, millis);
   }

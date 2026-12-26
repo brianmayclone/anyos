@@ -242,9 +242,11 @@ class Follower {
     return item;
   }
 
-  event({ kind, id, millis, text, file, line }) {
+  event({ kind, id, millis, text, values, file, line }) {
     const message = () => {
       const told = new t.TestMessage(text);
+      // Python has no order for what is expected.
+      if (values) Object.assign(told, { expectedOutput: values[0], actualOutput: values[1], sides: 'equal' });
       if (file) told.location = new t.Location(t.Uri.file(file), new t.Position(line - 1, 0));
       return told;
     };

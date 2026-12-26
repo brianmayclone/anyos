@@ -2,6 +2,7 @@
 //! programs that run them. Nothing here touches the window or the system.
 use alloc::{format, string::String, vec::Vec};
 
+use super::test_values::{self, Values};
 use crate::util::path;
 
 /// More would make the list useless and the window slow.
@@ -67,6 +68,8 @@ pub struct Case {
     pub state: State,
     pub millis: Option<u32>,
     pub message: String,
+    /// What it compared, if the runner tells that on its own.
+    pub values: Option<Values>,
     /// Where a check failed.
     pub failed_at: Option<(String, u32)>,
 }
@@ -84,6 +87,7 @@ impl Case {
             state: State::New,
             millis: None,
             message: String::new(),
+            values: None,
             failed_at: None,
         }
     }
@@ -95,7 +99,16 @@ impl Case {
     pub fn result(&mut self, state: State) {
         self.state = state;
         self.message.clear();
+        self.values = None;
         self.failed_at = None;
+    }
+
+    /// The two values that were not equal.
+    pub fn compared(&self) -> Option<Values> {
+        if self.state != State::Failed {
+            return None;
+        }
+        self.values.clone().or_else(|| test_values::find(&self.message))
     }
 }
 
@@ -158,6 +171,7 @@ impl Tests {
                 case.state = k.state;
                 case.millis = k.millis;
                 case.message = k.message.clone();
+                case.values = k.values.clone();
                 case.failed_at = k.failed_at.clone();
             }
         }
@@ -1021,6 +1035,7 @@ test src/lib.rs - twice (line 3) ... ok
         let failed = &tests.groups[0].cases[0];
         assert_eq!(failed.failed_at, Some(("src/geo/tests.rs".into(), 1)));
         assert!(failed.message.starts_with("hello\n") && failed.message.ends_with("wrong area"));
+        assert!(failed.compared().is_none());
         assert_eq!(tests.groups[2].cases[1].name(), "unknown::made");
         assert_eq!((tests.groups[3].title.as_str(), tests.groups[3].cases[0].line), ("my-shapes · doc", 3));
         assert_eq!(follower.programs.len(), 3);

@@ -75,16 +75,21 @@ function sorted(items) {
   });
 }
 
-/** What a failure says, and where. */
+const LONGEST_VALUE = 65536;
+
+/** What a failure says, and where. A message with `sides` names its values itself. */
 function told(messages) {
   const all = [messages ?? []].flat();
   const lines = all.map((m) => {
     const parts = [plain(m.message)];
-    if (m.expectedOutput !== undefined) parts.push(`Expected: ${plain(m.expectedOutput)}`, `Actual: ${plain(m.actualOutput)}`);
+    if (m.expectedOutput !== undefined && !m.sides) parts.push(`Expected: ${plain(m.expectedOutput)}`, `Actual: ${plain(m.actualOutput)}`);
     return parts.join('\n');
   });
   const place = all.find((m) => m.location?.uri?.scheme === 'file')?.location;
-  return { message: lines.join('\n\n').slice(0, 16384), file: place?.uri.fsPath, line: place ? (place.range?.start?.line ?? 0) + 1 : undefined };
+  const two = all.findLast((m) => m.expectedOutput !== undefined && m.actualOutput !== undefined);
+  const cut = (value) => plain(value).slice(0, LONGEST_VALUE);
+  const values = two && { left: cut(two.expectedOutput), right: cut(two.actualOutput), expected: two.sides !== 'equal' };
+  return { message: lines.join('\n\n').slice(0, 16384), values, file: place?.uri.fsPath, line: place ? (place.range?.start?.line ?? 0) + 1 : undefined };
 }
 
 class Tests {

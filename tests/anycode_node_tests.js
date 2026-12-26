@@ -122,6 +122,8 @@ test('all tests of a project', async () => {
     'a suite > deep > works': 'passed', 'steps > one': 'passed', 'steps > two': 'passed', 'made 1': 'passed',
   });
   assert.match(results.wrong.message, /1 !== 2/);
+  assert.deepStrictEqual(results.wrong.values, { left: '2', right: '1', expected: true });
+  assert.strictEqual(results['a suite > fails'].values, undefined);
   assert.deepStrictEqual([path.basename(results.wrong.file), results.wrong.line], ['a.js', 6]);
   assert.deepStrictEqual([results['a suite > fails'].message, results['a suite > fails'].line], ['bad', 10]);
   assert.match(p.output(), /noise/);

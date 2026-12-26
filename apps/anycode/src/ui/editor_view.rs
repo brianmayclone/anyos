@@ -304,6 +304,7 @@ impl EditorView {
         editor.set_margin(0, 6, 4, 0);
         config.apply_to_file(&editor, file_path);
         editor.set_read_only(self.beside && !crate::logic::side_editor::can_write(file_path));
+        editor.set_reads_with_caret(true);
         editor.set_context_menu(&self.context_menu);
 
         // Load content

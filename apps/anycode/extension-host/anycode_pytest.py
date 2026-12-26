@@ -1,6 +1,7 @@
 """Writes what pytest finds out to a file, one line of JSON each time."""
 import json
 import os
+import pprint
 
 _root = os.getcwd()
 _results = open(os.environ["ANYCODE_TESTS"], "a", encoding="utf-8")
@@ -38,13 +39,36 @@ def _failure(report):
     return about
 
 
+# The values of the last check of a test that failed.
+_values = None
+
+
+def _shown(value):
+    text = value if isinstance(value, str) else pprint.pformat(value, width=60)
+    return text[:65536]
+
+
+def pytest_assertrepr_compare(config, op, left, right):
+    global _values
+    try:
+        _values = [_shown(left), _shown(right)] if op == "==" else None
+    except Exception:
+        _values = None
+
+
 def pytest_runtest_logstart(nodeid):
+    global _values
+    _values = None
     _tell("start", nodeid)
 
 
 def pytest_runtest_logreport(report):
     if report.failed:
-        _tell("fail", report.nodeid, millis=report.duration * 1000, **_failure(report))
+        about = _failure(report)
+        # A check may have failed within "raises". Then something else ended the test.
+        if _values and about["text"].startswith(("assert", "AssertionError")):
+            about["values"] = _values
+        _tell("fail", report.nodeid, millis=report.duration * 1000, **about)
     elif report.skipped:
         _tell("skip", report.nodeid)
     elif report.when == "call":

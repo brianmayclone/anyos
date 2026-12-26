@@ -12,6 +12,7 @@ use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
 use super::tasks::{Task, TaskCategory};
 use super::test_list::{self, Case, Follower, Group, Kind, Package, Place, State, Tests};
+use super::test_values::Values;
 use super::{assist, commands, debugger, debugging, driver_project, extensions, go_tests, java_debug, java_tests, subsystem, workloads, workspace};
 use crate::app;
 use crate::ui::workloads_dialog;
@@ -884,6 +885,12 @@ pub fn told(method: &str, params: &Value) {
                 };
                 case.millis = item["millis"].as_i64().map(|n| n as u32);
                 case.message = String::from(text(&item["message"]));
+                let of = &item["values"];
+                case.values = of["left"].as_str().zip(of["right"].as_str()).map(|(left, right)| Values {
+                    left: left.into(),
+                    right: right.into(),
+                    expected: of["expected"].as_bool().unwrap_or(false),
+                });
                 let file = text(&item["file"]);
                 case.failed_at = (!file.is_empty()).then(|| (native(file), number(&item["line"])));
             }

@@ -6,6 +6,8 @@ use ui::Widget;
 
 use super::sidebar;
 use crate::logic::coverage::Share;
+use crate::logic::file_manager::write_file;
+use crate::logic::source_control::show_difference;
 use crate::logic::test_list::{Case, Kind, Place, State};
 use crate::logic::testing::{self, How, Testing};
 use crate::util::path;
@@ -42,6 +44,7 @@ pub struct TestingPanel {
     run_one: ui::PlainButton,
     debug_one: ui::PlainButton,
     source: ui::PlainButton,
+    compare: ui::PlainButton,
     /// For groups and for tests, then the same without coverage.
     menus: [ui::ContextMenu; 4],
     rows: Vec<Row>,
@@ -162,6 +165,8 @@ impl TestingPanel {
         let source = tool(&head, "file-arrow-right", tc.text_secondary, t("Go to source"));
         let debug_one = tool(&head, "bug", tc.text_secondary, t("Debug this test"));
         let run_one = tool(&head, "player-play", tc.text_secondary, t("Run this test"));
+        let compare = tool(&head, "file-diff", tc.text_secondary, t("Compare Values"));
+        compare.set_visible(false);
         let name = ui::Label::new(t("No test selected"));
         name.set_dock(ui::DOCK_FILL);
         name.set_margin(12, 8, 4, 0);
@@ -210,6 +215,7 @@ impl TestingPanel {
             run_one,
             debug_one,
             source,
+            compare,
             menus,
             rows: Vec::new(),
             drawn: Vec::new(),
@@ -230,6 +236,7 @@ impl TestingPanel {
         self.run_one.on_click(|_| this().act(How::Run));
         self.debug_one.on_click(|_| this().act(How::Debug));
         self.source.on_click(|_| this().open());
+        self.compare.on_click(|_| this().compare());
         self.tree.on_selection_changed(|_| {
             if !this().filling {
                 this().show_chosen();
@@ -278,6 +285,19 @@ impl TestingPanel {
             Some(Row::Test(at)) => testing::open(at, true),
             Some(Row::File(file)) => crate::logic::commands::open_file(&file),
             _ => {}
+        }
+    }
+
+    /// Shows the two values of a failed check side by side.
+    fn compare(&self) {
+        let s = crate::app();
+        let Some(Row::Test(at)) = self.chosen() else { return };
+        let Some(values) = s.testing.tests.case(at).and_then(|c| c.compared()) else { return };
+        let labels = if values.expected { ["Expected", "Actual"] } else { ["Left", "Right"] };
+        let folder = s.config.temp_dir.trim_end_matches('/');
+        let files = labels.map(|l| format!("{folder}/{l}.txt"));
+        if write_file(&files[0], values.left.as_bytes()) && write_file(&files[1], values.right.as_bytes()) {
+            show_difference(&files[0], &files[1], labels.map(t));
         }
     }
 
@@ -503,6 +523,7 @@ impl TestingPanel {
         let some = matches!(&chosen, Some(Row::Test(_) | Row::Folder(_)));
         self.run_one.set_enabled(some && !testing.running());
         self.debug_one.set_enabled(case.is_some() && !testing.running());
+        self.compare.set_visible(case.is_some_and(|c| c.compared().is_some()));
         self.source.set_enabled(case.is_some_and(|c| c.line > 0 || c.failed_at.is_some()));
         let (name, result, message) = match (case, &chosen) {
             (Some(case), _) => {

@@ -105,6 +105,7 @@ pub mod symbols;
 pub mod tasks;
 pub mod coverage;
 pub mod test_list;
+pub mod test_values;
 pub mod testing;
 pub mod workloads;
 pub mod workspace;

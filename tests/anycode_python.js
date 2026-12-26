@@ -131,6 +131,7 @@ test('all tests of a project', async () => {
   assert.deepStrictEqual(states(results), {
     test_good: 'passed', test_wrong: 'failed', 1: 'failed', 'a::b [c]': 'passed', test_later: 'skipped', test_inner: 'passed', test_equal: 'failed' });
   assert.match(results.test_wrong.message, /\[1, 2\] == \[1, 3\]/);
+  assert.deepStrictEqual(results.test_wrong.values, { left: '[1, 2]', right: '[1, 3]', expected: false });
   assert.deepStrictEqual([path.basename(results.test_wrong.file), results.test_wrong.line], ['test_a.py', 12]);
   // The library of unittest failed, but the own line is wanted.
   assert.deepStrictEqual([path.basename(results.test_equal.file), results.test_equal.line], ['test_a.py', 34]);

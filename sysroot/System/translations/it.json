@@ -7602,5 +7602,8 @@
   "The imports are in order": "Le importazioni sono in ordine",
   "Create rules for C and C++?": "Creare regole per C e C++?",
   "The project does not say yet how its code looks. The file {} will hold the rules.": "Il progetto non indica ancora la forma del suo codice. Le regole andranno nel file {}.",
-  "Keep Block Headings in View": "Mantieni visibile l'inizio dei blocchi"
+  "Keep Block Headings in View": "Mantieni visibile l'inizio dei blocchi",
+  "Expected": "Previsto",
+  "Actual": "Effettivo",
+  "Compare Values": "Confronta i valori"
 }
