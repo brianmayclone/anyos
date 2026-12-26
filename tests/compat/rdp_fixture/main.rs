@@ -130,6 +130,54 @@ fn screen() -> bool {
     false
 }
 
+const NOTE: &str = "/System/var/rdptest-record";
+
+/// Records until the consent ends. This goes on without the Terminal, so it
+/// can also outlive the session. `NOTE` tells the runner how far it is.
+fn record() -> bool {
+    let note = |text: &str| fs::write_bytes(NOTE, text.as_bytes()).is_ok();
+    let mut info = [0; 3];
+    sys::capture_screen(&mut [], &mut info);
+    let mut pixels = vec![0u32; info[0] as usize * info[1] as usize];
+    if pixels.is_empty() || !note("waits") || !screen_record::request() {
+        return false;
+    }
+    let mut recording = false;
+    loop {
+        pixels.fill(0);
+        match screen_record::read(&mut pixels) {
+            Some(screen_record::Picture::Waiting) if !recording => {}
+            Some(screen_record::Picture::Ready { .. }) => {
+                if !recording && !note("records") {
+                    return false;
+                }
+                recording = true;
+            }
+            None => break,
+            _ => return note("wrong answer"),
+        }
+        process::sleep(20);
+    }
+    if !recording {
+        return note("refused");
+    }
+    // The failed call and all later ones leave the buffer empty, also once
+    // somebody has signed in again.
+    for round in 0..400 {
+        if pixels.iter().any(|p| *p != 0) {
+            return note("a picture after the end");
+        }
+        if round == 0 && !note("ended") {
+            return false;
+        }
+        process::sleep(100);
+        if screen_record::read(&mut pixels).is_some() {
+            return note("an answer after the end");
+        }
+    }
+    note("stayed black")
+}
+
 fn main() -> u32 {
     if process::getuid() != 0 {
         return 1;
@@ -144,6 +192,15 @@ fn main() -> u32 {
         "small" => ui::window::set_resolution(1024, 768),
         "screen" => screen(),
         "exec" => exec(),
+        "record" => record(),
+        "background" => {
+            let tid = process::spawn("/System/bin/rdptest", "rdptest record");
+            tid != u32::MAX && process::detach(tid)
+        }
+        "note" => {
+            anyos_std::println!("rdptest: note {}", fs::read_to_string(NOTE).unwrap_or_default());
+            true
+        }
         "nopicture" => !picture(),
         "pin" => pin(),
         "password" => password(),

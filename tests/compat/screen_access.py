@@ -19,7 +19,9 @@ from linux_gui import boot, check, parser
 from qmp_mouse import pointer
 from rdp_desktop import capture, client, stage
 
-DENY, ALLOW = (799, 107), (930, 107)
+DENY, ALLOW, STOP = (799, 107), (930, 107), (864, 107)
+SYMBOL = (946, 12)
+LOGO, LOG_OUT = (18, 12), (80, 191)
 VNC_PASSWORD = b"testonly"
 
 
@@ -161,6 +163,48 @@ def main():
                     check(b"rdptest: OK" in guest.wait(guest.done, 10), "unexpected picture")
                     time.sleep(2)
             print("Consent: PASS", flush=True)
+
+            def note(wanted, seconds):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    found = re.search(rb"rdptest: note ([a-z ]+)", fixture("note"))[1].strip()
+                    if found == wanted:
+                        return
+                    time.sleep(2)
+                check(False, f"the recording program says {found!r}, not {wanted!r}")
+
+            for ending in ("stop", "sign out"):
+                fixture("background")
+                time.sleep(3)
+                with pointer(guest, qmp) as click:
+                    click(ALLOW, "down", "up")
+                    note(b"records", 20)
+                    if ending == "stop":
+                        click(SYMBOL, "down", "up")
+                        time.sleep(1.5)
+                        click(STOP, "down", "up")
+                        note(b"ended", 20)
+                    else:
+                        click(LOGO, "down", "up")
+                        time.sleep(1)
+                        guest.screenshot("logo-menu")
+                        click(LOG_OUT, "down", "up")
+                        guest.wait(rb"compositor: logged out", 30)
+                        guest.wait_login_ready()
+                        time.sleep(1.5)
+                        guest.key("ret")
+                        guest.wait(rb"authenticated as root|authentication complete, uid=0|dock: screen_size=", 60)
+                        time.sleep(6)
+                        guest.open_terminal()
+                note(b"stayed black", 90)
+                print(f"No picture after the end ({ending}): PASS", flush=True)
+
+            guest.command("mkdir /Users/Screenshot.app")
+            guest.command("cp /System/bin/rdptest /Users/Screenshot.app/Screenshot")
+            guest.enter("/Users/Screenshot.app/Screenshot nopicture")
+            check(b"OK" in guest.wait(rb"rdptest: (OK|FAILED)", 30), "a program that only has the name gets a picture")
+            guest.wait(rb"lxe exit: tid=\d+ parent=\d+ code=\d+ ", 10)
+            print("Another Screenshot: PASS", flush=True)
             fixture("password")
             fixture("vnc")
             guest.command("svc start vncd")
