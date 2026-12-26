@@ -11,6 +11,7 @@ mod arm64;
 mod dyld;
 mod entry;
 mod gl;
+mod place;
 mod profile;
 mod sys;
 mod symbols;

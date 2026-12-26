@@ -18,4 +18,6 @@ for name in abi access; do clang $flags -c "$here/$name.c" -o "$out/$name.o"; do
 link() { ld64.lld -arch x86_64 -platform_version macos 11.0 11.0 "$@"; }
 link -fixup_chains "$out/abi.o" "$out/libSystem.tbd" -o "$out/abi-chained"
 link -no_fixup_chains "$out/abi.o" "$out/libSystem.tbd" -o "$out/abi-opcodes"
+# At a fixed address, like some large programs for Intel processors.
+link -no_pie -no_fixup_chains "$out/abi.o" "$out/libSystem.tbd" -o "$out/abi-fixed"
 link -fixup_chains "$out/access.o" "$out/libSystem.tbd" -o "$out/access"

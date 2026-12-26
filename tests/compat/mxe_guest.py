@@ -87,7 +87,7 @@ def main():
     args.output.mkdir(parents=True)
     disk = args.output / "test.qcow2"
     files = [(args.host.resolve(strict=True), f"{GUEST}/bin/mxe-host")]
-    files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes")]
+    files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
     libraries = []
     if args.root:
@@ -112,7 +112,7 @@ def main():
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
-    checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "149 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
         checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 56 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
@@ -146,11 +146,11 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 26 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 22 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 143 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 147 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
-            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "143 checks, 0 failures"))
+            checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "147 checks, 0 failures"))
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"

@@ -202,6 +202,7 @@ impl Dyld {
         let slices = libmacho::slices(data).map_err(text)?;
         if self.images.is_empty() {
             choose(&slices, path)?;
+            crate::place::release();
         }
         let slice = slices.iter().find(|s| s.cpu == processor()).ok_or("no code for this kind of program in this file")?;
         let image = Image::parse(&data[slice.offset as usize..][..slice.size as usize]).map_err(text)?;

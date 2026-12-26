@@ -2,6 +2,8 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
+    // See place.rs.
+    println!("cargo:rustc-link-arg-bins=-Wl,-e,mxe_first");
     let source = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../third_party/mimalloc");
     let object = PathBuf::from(env::var("OUT_DIR").unwrap()).join("mimalloc.o");
     println!("cargo:rerun-if-changed={}", source.display());
