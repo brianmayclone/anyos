@@ -7,6 +7,8 @@ pub mod lastrail;
 pub mod light;
 #[path = "demo/fog.rs"]
 pub mod fog;
+#[path = "demo/bedside.rs"]
+pub mod bedside;
 #[path = "demo/stone.rs"]
 pub mod stone;
 #[path = "demo/northway.rs"]

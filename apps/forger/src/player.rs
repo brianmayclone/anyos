@@ -252,7 +252,12 @@ impl Player {
             way = relief::tread(world, at, next(vx, vz));
         }
         let stood = core::mem::replace(&mut self.footed, false);
-        let ground = if let Tread::Ground(ground) = way { Some(ground) } else { None };
+        let ground = if let Tread::Ground(ground) = way {
+            let [nx, _, nz] = next(vx, vz);
+            Some(relief::sill(world, [nx, ground, nz], PLAYER_WIDTH * 0.5).unwrap_or(ground))
+        } else {
+            None
+        };
         // The platform of a lift is no block.
         let ground = match (ground, self.floor) {
             (Some(a), Some(b)) => Some(a.max(b)),

@@ -26,6 +26,7 @@ mod reactor;
 mod tokamak;
 mod research;
 mod keys;
+mod held;
 mod lessons;
 mod icons;
 mod inventory;
@@ -48,6 +49,7 @@ mod mesh;
 mod noise;
 mod physics;
 mod relief;
+mod rest;
 mod plants;
 mod paint;
 mod player;
@@ -313,6 +315,8 @@ fn main() {
             lift_hints: 0,
             chat: None,
             orders: false,
+            held: Default::default(),
+            rest: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,
@@ -417,6 +421,9 @@ fn main() {
             }
             if opts.split_whitespace().any(|arg| arg == "--grid") {
                 s.demo = Some(demo::grid(s));
+            }
+            if opts.split_whitespace().any(|arg| arg == "--bedside") {
+                demo::bedside::bedside(s);
             }
             if opts.split_whitespace().any(|arg| arg == "--home") {
                 s.demo = Some(demo::home::home(s));

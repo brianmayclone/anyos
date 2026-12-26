@@ -6,6 +6,8 @@ use crate::paint::{Painter, ACCENT};
 use crate::icons::{self, Icons};
 use crate::inventory::{on_page, Inventory, HOTBAR_SLOTS, MATERIALS, RECIPES};
 
+#[path = "ui/chosen.rs"]
+pub mod chosen;
 #[path = "ui/crosshair.rs"]
 mod crosshair;
 #[path = "ui/breath.rs"]

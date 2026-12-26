@@ -226,3 +226,40 @@ fn a_tower_of_stone_is_no_hill() {
     // The meadow around it is still land.
     assert!((-14..=14).any(|d| w.natural(x + d, z + 12) > 0));
 }
+
+/// Whoever walks over open land never gets stuck where a slope ends just at
+/// the edge of a block.
+#[test]
+fn wide_feet_get_over_every_edge_of_the_land() {
+    let half = 0.3;
+    let (mut steps, mut caught, mut saved) = (0, 0, 0);
+    for (seed, number) in [(164, 0), (42, 2), (7, 3)] {
+        let mut w = World::with_land(seed, number);
+        let (sx, sz) = w.start;
+        w.ensure_chunks_around(sx, sz, 5);
+        for line in 0..240 {
+            let (ax, az) = (sx as f32 - 55.0 + line as f32 * 0.46, sz as f32 - 55.0);
+            let place = |i: i32| if line % 2 == 0 { [ax, az + i as f32 * 0.072] } else { [az - sz as f32 + sx as f32 + i as f32 * 0.072, ax - sx as f32 + sz as f32] };
+            for i in 0..1500 {
+                let ([x, z], [nx, nz]) = (place(i), place(i + 1));
+                let Some(y) = relief::height(&w, x, z) else { continue };
+                let Tread::Ground(ground) = relief::tread(&w, [x, y, z], [nx, y, nz]) else { continue };
+                // Ground at the feet as whole blocks, trees and walls apart.
+                let hits = |feet: f32| {
+                    [(-half, -half), (half, -half), (-half, half), (half, half)].into_iter().any(|(dx, dz)| {
+                        let [cx, cy, cz] = cell([nx + dx, feet + 0.001, nz + dz]);
+                        cy <= w.natural(cx, cz) && relief::blocks(&w, cx, cy, cz) && !relief::blocks(&w, cx, cy + 1, cz) && (cy + 1) as f32 - feet < 0.5
+                    })
+                };
+                steps += 1;
+                let feet = relief::sill(&w, [nx, ground, nz], half).unwrap_or(ground);
+                assert!(feet - ground <= 0.62);
+                caught += hits(ground) as u32;
+                saved += (hits(ground) && !hits(feet)) as u32;
+            }
+        }
+    }
+    assert!(steps > 100_000 && caught > 50, "{steps} {caught}");
+    assert_eq!(caught, saved);
+    println!("{caught} edges in {steps} steps");
+}

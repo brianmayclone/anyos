@@ -286,6 +286,22 @@ pub fn tread(world: &World, from: V3, to: V3) -> Tread {
     Tread::Ground(ground)
 }
 
+/// Feet are wide: their edge meets the next column before their middle has
+/// come up the slope. Height they have to be at for that, a small step at
+/// most, and only for ground, not for what somebody built.
+pub fn sill(world: &World, at: V3, half: f32) -> Option<f32> {
+    let mut top = None;
+    for (sx, sz) in [(-half, -half), (half, -half), (-half, half), (half, half)] {
+        let [x, y, z] = cell([at[0] + sx, at[1], at[2] + sz]);
+        let end = (y + 1) as f32;
+        let ground = y <= world.natural(x, z) && blocks(world, x, y, z) && !blocks(world, x, y + 1, z);
+        if ground && end - at[1] <= STEP && top.is_none_or(|t| end > t) {
+            top = Some(end);
+        }
+    }
+    top
+}
+
 /// The cell somebody stands in, on a slope the one above its block.
 pub fn standing(world: &World, pos: V3) -> [i32; 3] {
     let [x, y, z] = cell(add(pos, [0.0, 0.2, 0.0]));

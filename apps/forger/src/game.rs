@@ -150,6 +150,10 @@ fn run_paused_tick(s: &mut crate::state::GameState) {
 fn simulate(s: &mut crate::state::GameState) {
     s.sim.world.swing(STEP);
     crate::session::ride(s);
+    crate::session::dream(s);
+    if s.rest.sleeps() {
+        s.player.clear_keys();
+    }
     let rides = s.player.seat.is_some();
     let (x, y, z) = s.player.position();
     let wet = s
@@ -641,9 +645,17 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
                 }
             }
         }
+        let now = anyos_std::sys::uptime_ms();
+        s.held.watch(s.inventory.selected_slot(), s.inventory.selected_block(), now);
+        let p = crate::paint::Painter::new(&s.canvas);
+        if let Some(id) = s.inventory.selected_block().filter(|_| !s.backpack) {
+            let low = s.canvas_h as i32 - if s.vitals.survival { 106 } else { 66 };
+            crate::ui::chosen::name(&p, s.canvas_w as i32 / 2, low, id, s.held.seen(now));
+        }
         if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
             crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
         }
+        crate::ui::chosen::lids(&p, s.rest.lids(now));
     } else {
         crate::menu::draw(s);
     }

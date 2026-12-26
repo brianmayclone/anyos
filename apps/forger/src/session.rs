@@ -488,6 +488,11 @@ pub fn touch(s: &mut GameState, at: Cell) -> bool {
         say(s, "", &text);
         return true;
     }
+    if id == block::WORKBENCH {
+        (s.backpack, s.lab, s.page) = (true, None, 1);
+        crate::release_mouse(s);
+        return true;
+    }
     if matches!(id, block::LAB | block::DESK | block::PANEL | block::CONSOLE) {
         crate::release_mouse(s);
         (s.backpack, s.lab) = (true, Some(at));
@@ -726,6 +731,15 @@ fn stoke(s: &mut GameState, at: Cell) -> bool {
 }
 
 /// Lie down: the place to come back to, and the night passes.
+/// While the eyes are shut the night passes.
+pub fn dream(s: &mut GameState) {
+    if s.rest.morning(anyos_std::sys::uptime_ms()) {
+        render::set_day(s.settings.day_seconds(), 6.6);
+        s.vitals.rest();
+        say(s, "", t("Good morning! You have slept well."));
+    }
+}
+
 fn sleep(s: &mut GameState, at: Cell) {
     if !matches!(s.session, Session::Alone) {
         say(s, "", t("There is no rest while others are awake."));
@@ -736,9 +750,8 @@ fn sleep(s: &mut GameState, at: Cell) {
         say(s, "", t("You will come back to this bed. You can sleep in it at night."));
         return;
     }
-    render::set_day(s.settings.day_seconds(), 6.6);
-    s.vitals.rest();
-    say(s, "", t("Good morning! You have slept well."));
+    s.player.clear_keys();
+    s.rest.begin(anyos_std::sys::uptime_ms());
 }
 
 /// Where the player comes back to life: the own bed, else the first place.

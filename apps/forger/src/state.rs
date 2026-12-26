@@ -77,6 +77,10 @@ pub struct GameState {
     pub chat: Option<String>,
     /// The orders for the helper are open.
     pub orders: bool,
+    /// The name of what was chosen last.
+    pub held: crate::held::Held,
+    /// Asleep in a bed.
+    pub rest: crate::rest::Rest,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
