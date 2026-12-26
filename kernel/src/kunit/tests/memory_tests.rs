@@ -64,6 +64,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "window_exchange",
+            run: crate::memory::virtual_mem::device_pages::test_exchange,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "joined_blocks_shared",
             run: test_joined_blocks_shared,
         },

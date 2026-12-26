@@ -120,6 +120,7 @@ capability get access. A result of zero means unavailable or rejected.
 | 10 watch | event channel | 0 | 0 | instance | address of the progress page |
 | 11 fence | timeline, 0 to 63 | number | 0 | instance | 1 |
 | 12 commands | address | bytes, a multiple of 4, up to 64 KiB | 0 | instance | 1, or 2 if there are more |
+| 13 exchange | address in what "memory" gave | memory of the program | bytes, plus 1 if it belongs to a file that only this program has mapped | 0 | 1 |
 
 Operation 9 is for virtual machines. The guest writes its own resource numbers
 into its commands, so the host must use the same ones. A number is unique within
@@ -180,7 +181,7 @@ An instance belongs to one address space. A child after `fork` opens its own.
 | Windows: `WxeVenus…` in user32 | Same operations and sharing between processes, own code so far |
 | Android: the way of Linux, not for isolated processes | Uses the shared operations, tested with a virtual card only |
 | Native, 64-bit: `libsyscall::gpu_vulkan`, constants in `libgpu_abi::vulkan` | Uses the shared operations, through [`/Libraries/libvulkan.so`](#native-programs) |
-| macOS | Planned |
+| macOS: the way of Linux, Metal in the host of MXE | Uses the shared operations, tested with a virtual card only |
 
 ## Native programs
 

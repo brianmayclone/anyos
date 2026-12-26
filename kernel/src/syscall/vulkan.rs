@@ -42,7 +42,12 @@ const COMMANDS: u64 = 12;
 /// memory, c the size. The pages of both change places, so the program brings
 /// the contents over before. The same call undoes it, which has to come before
 /// FREE. Only on a virtual card, instance is zero. The lowest bit of c allows
-/// memory of a file that only this program has mapped.
+/// memory of a file that only this program has mapped. The file keeps its old
+/// contents meanwhile. Pages of a card are not inherited, so a child does not
+/// have memory that is exchanged at a fork. mprotect does not change it, and
+/// munmap or madvise throws the pages of the card away, after which FREE fails.
+/// So undo the exchange before all of these. No futex, and no input or output
+/// that still runs, may use the memory at the time of a call.
 const EXCHANGE: u64 = 13;
 /// The answer to commands that are longer than `service::COMMANDS`.
 const TOO_LONG: u64 = 2;

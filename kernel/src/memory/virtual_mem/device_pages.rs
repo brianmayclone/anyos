@@ -65,6 +65,13 @@ pub(crate) fn take_window(at: u64, phys: u64, bytes: u64) -> (bool, Vec<(u64, u6
 /// Shared memory takes part if nobody else has it. `of_file`: a file in memory
 /// may have it as well, which then keeps the old contents until the pages are
 /// back.
+/// After a fork the private pages may belong to two programs. They still go back
+/// to where they came from, the count belongs to the frame.
+/// The pages the program must not use meanwhile, by futex or for input and
+/// output, as both hold on to a frame.
+/// Every other way to free one of these pages must flush whole address spaces,
+/// as `flush_user_translations` does: a processor may know the frame by the
+/// address that it had before.
 /// Call without locks.
 pub(crate) fn exchange_window(at: u64, memory: u64, phys: u64, bytes: u64, of_file: bool) -> bool {
     let owners = 1 + of_file as u8;
@@ -97,6 +104,8 @@ fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64, owners: u8) -> bool {
         pte & (PAGE_PRESENT | PTE_PRIVATE_DEVICE) == PAGE_PRESENT | PTE_PRIVATE_DEVICE && pte & ADDR_MASK == phys + offset
     };
     let private = |pte: u64| pte & (PRIVATE | OTHER) == PRIVATE;
+    let returning = |pte: u64| private(pte)
+        || pte & (PRIVATE & !PAGE_WRITABLE | OTHER) == PRIVATE & !PAGE_WRITABLE | PTE_COW && pte & PAGE_WRITABLE == 0;
     let alone = |pte: u64| pte & PTE_SHARED == 0 || cow_slot(pte & ADDR_MASK).is_none_or(|n| n.load(Ordering::Acquire) <= owners);
     let entry = |address: u64| match user_walk(VirtAddr::new(address)) {
         Some((pte, 12, (_, Some(slot)))) => Some((pte, slot)),
@@ -109,7 +118,7 @@ fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64, owners: u8) -> bool {
     }
     let fits = |to_window: bool| (0..bytes).step_by(FRAME_SIZE).all(|offset| {
         let (Some((x, _)), Some((y, _))) = (entry(a + offset), entry(b + offset)) else { return false };
-        if to_window { window(x, offset) && private(y) && alone(y) } else { private(x) && window(y, offset) }
+        if to_window { window(x, offset) && private(y) && alone(y) } else { returning(x) && window(y, offset) }
     });
     let valid = fits(true) || fits(false);
     if valid {
@@ -125,4 +134,101 @@ fn exchange_some(a: u64, b: u64, phys: u64, bytes: u64, owners: u8) -> bool {
     }
     unlock_page_table_mutation(saved);
     valid
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_exchange(ctx: &mut crate::kunit::TestContext) {
+    // One page more than a step, so a failure at the end has to undo a step.
+    const PAGES: u64 = 513;
+    const PAGE: u64 = FRAME_SIZE as u64;
+    const BYTES: u64 = PAGES * PAGE;
+    const WINDOW: u64 = 0x1000_0000;
+    const MEMORY: u64 = 0x2000_3000;
+    // Only entries are compared, nobody touches this address.
+    const PHYS: u64 = 0xf_0000_0000;
+    let before = physical::free_frame_count();
+    let Some(pd) = create_user_page_directory_no_low_identity() else {
+        ctx.expect_true(false, "page tables allocated");
+        return;
+    };
+    let mut frames = physical::UserFrames::new(PAGES);
+    let mapped = (0..PAGES).all(|i| {
+        let window = foreign::attached(pd, || {
+            map_private_device_page(VirtAddr::new(WINDOW + i * PAGE), PhysAddr::new(PHYS + i * PAGE))
+        });
+        window && frames.take().is_some_and(|f| map_page_in_pd(pd, VirtAddr::new(MEMORY + i * PAGE), f, PAGE_USER | PAGE_WRITABLE))
+    });
+    ctx.expect_true(mapped, "window and memory mapped");
+    let list = |from: u64| -> Vec<u64> { foreign::attached(pd, || (0..PAGES).map(|i| read_pte(VirtAddr::new(from + i * PAGE))).collect()) };
+    let exchange = |at, memory, phys, bytes, of_file| foreign::attached(pd, || exchange_window(at, memory, phys, bytes, of_file));
+    let (window, memory) = (list(WINDOW), list(MEMORY));
+    let untouched = || list(WINDOW) == window && list(MEMORY) == memory;
+
+    ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, false), "pages change places");
+    ctx.expect_true(list(WINDOW) == memory && list(MEMORY) == window, "entries moved with their kind");
+    ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, false) && untouched(), "and back");
+
+    ctx.expect_true(!exchange(WINDOW, MEMORY, PHYS + PAGE, BYTES, false), "another part of the window refused");
+    ctx.expect_true(!exchange(WINDOW + 1, MEMORY, PHYS, BYTES, false), "crooked address refused");
+    ctx.expect_true(!exchange(WINDOW, MEMORY, PHYS, 0, false), "no length refused");
+    ctx.expect_true(!exchange(WINDOW, WINDOW + PAGE, PHYS, BYTES, false), "overlap refused");
+    ctx.expect_true(!exchange(WINDOW, 1 << 47, PHYS, BYTES, false), "kernel address refused");
+    ctx.expect_true(!exchange(WINDOW, MEMORY, PHYS, BYTES + PAGE, false) && untouched(), "a missing page undoes the rest");
+
+    // The last page, so that a whole step has to be undone each time.
+    let last = VirtAddr::new(MEMORY + (PAGES - 1) * PAGE);
+    let set = |pte: u64| foreign::attached(pd, || {
+        let saved = lock_page_table_mutation();
+        if let Some((_, 12, (_, Some(slot)))) = user_walk(last) {
+            // SAFETY: a live table of this address space, stable under the lock.
+            unsafe { slot.write_volatile(pte) };
+        }
+        unlock_page_table_mutation(saved);
+    });
+    let own = memory[PAGES as usize - 1];
+    for (other, what) in [(own & !PAGE_WRITABLE, "read-only page refused"), (own & !PAGE_WRITABLE | PTE_COW, "copy-on-write page refused"),
+                          (own | PTE_BORROWED, "borrowed page refused"), (own & !PAGE_USER | PTE_USER_NONE, "page without rights refused")] {
+        set(other);
+        ctx.expect_true(!exchange(WINDOW, MEMORY, PHYS, BYTES, false), what);
+        set(own);
+        ctx.expect_true(untouched(), "nothing changed");
+    }
+    // As after a fork: the way back stays open, the way there does not.
+    ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, false), "pages change places again");
+    let (found, _) = foreign::attached(pd, || take_window(WINDOW, PHYS, PAGE));
+    ctx.expect_true(!found, "the window is not free while the program has it elsewhere");
+    let cow = own & !PAGE_WRITABLE | PTE_COW;
+    let put = |at: u64, pte: u64| foreign::attached(pd, || {
+        let saved = lock_page_table_mutation();
+        if let Some((_, 12, (_, Some(slot)))) = user_walk(VirtAddr::new(at)) {
+            // SAFETY: a live table of this address space, stable under the lock.
+            unsafe { slot.write_volatile(pte) };
+        }
+        unlock_page_table_mutation(saved);
+    });
+    put(WINDOW + (PAGES - 1) * PAGE, cow);
+    ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, false), "a page of two programs goes back");
+    ctx.expect_true(list(WINDOW) == window && list(MEMORY).last() == Some(&cow), "and stays copy-on-write");
+    ctx.expect_true(!exchange(WINDOW, MEMORY, PHYS, BYTES, false), "but does not leave again");
+    set(own);
+    ctx.expect_true(untouched(), "nothing changed");
+    if let Some(owners) = cow_slot(own & ADDR_MASK) {
+        let old = owners.load(Ordering::Acquire);
+        set(own | PTE_SHARED);
+        for (count, of_file, right) in [(1, false, true), (2, false, false), (2, true, true), (3, true, false)] {
+            owners.store(count, Ordering::Release);
+            let done = exchange(WINDOW, MEMORY, PHYS, BYTES, of_file);
+            ctx.expect_true(done == right, "shared page only without other owners");
+            if done {
+                ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, of_file), "shared page back");
+            }
+        }
+        owners.store(old, Ordering::Release);
+        set(own);
+    }
+    ctx.expect_true(untouched(), "all is as before");
+    // The program may end while the card has its pages.
+    ctx.expect_true(exchange(WINDOW, MEMORY, PHYS, BYTES, false), "pages change places at the end");
+    destroy_user_page_directory(pd);
+    ctx.expect_true(physical::free_frame_count() == before, "every page released, none of the window");
 }
