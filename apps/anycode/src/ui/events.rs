@@ -60,6 +60,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        // The desktop chooses windows with these keys, they still arrive here.
+        if e.ctrl() && !e.shift() && (anyui::KEY_F1..=anyui::KEY_F12).contains(&e.keycode) {
+            return;
+        }
+
         if s.command_palette.visible && matches!(e.keycode, anyui::KEY_UP | anyui::KEY_DOWN) {
             s.command_palette.step(e.keycode == anyui::KEY_DOWN);
             return;

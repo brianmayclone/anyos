@@ -140,7 +140,7 @@ test('npm scripts and the programs they start', async () => {
     'main.js': `const { fork } = require('child_process');
 const name = process.argv[2];
 fork('./child.js').on('exit', (code) => {
-  console.log(name, code);
+  console.log(name, code, process.env.npm_config_update_notifier);
 });
 `,
     'child.js': 'let n = 4;\nn += 1;\nprocess.exit(n);\n',
@@ -167,7 +167,7 @@ fork('./child.js').on('exit', (code) => {
   assert.deepStrictEqual([at.file, at.line], ['main.js', 5]);
   await c.go();
   await c.end(0);
-  assert.match(c.output, /one 5/);
+  assert.match(c.output, /one 5 false/);
 });
 
 test('modules, awaited functions and failures', async () => {

@@ -610,7 +610,8 @@ class NodeDebugger {
     if (about.cwd) this.root = fs.realpathSync(about.cwd);
     const { program, args = [], runtimeExecutable = 'node', runtimeArgs = [], cwd, env = {}, noDebug, stopOnEntry } = about;
     const words = [...runtimeArgs, ...(program ? [program] : []), ...args].map(String);
-    const all = { ...env };
+    // Without the news of npm between the lines of the program.
+    const all = { npm_config_update_notifier: 'false', ...env };
     if (!noDebug) {
       this.folder = fs.mkdtempSync(path.join(os.tmpdir(), 'anycode-node-'));
       this.stopAtStart = stopOnEntry;
