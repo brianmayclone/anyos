@@ -67,6 +67,10 @@ threads that found no call and the one that waits for an answer,
 answer looks again after 100 ms in any case, a thread that waits for calls
 after a second.
 
+The receivers of a local RPC server and its callers (`win32/rpc.c`) work the
+same way. `tests/compat/windows_rpc_wake.c` measures how soon they notice a
+call, the end of a server in the middle of a call and the end of the listener.
+
 A window belongs to a native program, the window host (`bin/wxeui`). Both share
 the memory of the window. The kernel tells the host after each command and
 picture, the host tells the owner after each answer and event. For this it has

@@ -395,14 +395,16 @@ pub(super) fn process_times(handle: u64) -> Result<[u64; 4], u32> {
     Ok([0, 1, 2, 3].map(|i| status.times[i].load(Ordering::Relaxed)))
 }
 
-/// The priority a process had at its end, for a handle that may query it.
+/// The priority of a process that ends or has ended, for a handle that may
+/// query it. While it ends, it can still be in the table.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn last_boost(handle: u64) -> Option<i8> {
-    match lookup(handle) {
-        Some(Object::Process { access, status, .. }) if access & (QUERY | LIMITED_QUERY) != 0
-            && status.load(Ordering::Acquire) & EXITED != 0 => Some(status.boost.load(Ordering::Relaxed)),
-        _ => None,
+    let Some(Object::Process { access, status, .. }) = lookup(handle) else { return None };
+    if access & (QUERY | LIMITED_QUERY) == 0 || status.load(Ordering::Acquire) & (EXITED | EXIT_KNOWN) == 0 {
+        return None;
     }
+    let live = WXE_PROCESSES.lock().iter().find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.boost);
+    Some(live.unwrap_or_else(|| status.boost.load(Ordering::Relaxed)))
 }
 
 /// Whether the process behind a handle waits for input: 0 for a handle that

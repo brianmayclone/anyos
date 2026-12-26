@@ -103,12 +103,18 @@ fn run(handle: u64, wanted: u32) -> Result<u32, u32> {
         }
     }
     let right = if boost.is_some() { SET_INFORMATION } else { LIMITED_QUERY };
-    let (pd, before, ids) = with_process(target(handle, right)?, |process| {
+    let found = target(handle, right).and_then(|target| with_process(target, |process| {
         let before = process.boost;
         process.boost = boost.unwrap_or(before);
         let first = process.identity.map(|(pid, _)| pid);
         (process.pd, before, first.into_iter().chain(process.workers.worker_ids()).collect::<Vec<_>>())
-    })?;
+    }));
+    let (pd, before, ids) = match found {
+        Ok(found) => found,
+        // It may have ended just now.
+        Err(error) if boost.is_none() => return handles::last_boost(handle).map(class_of).ok_or(error),
+        Err(error) => return Err(error),
+    };
     if boost.is_none_or(|boost| boost == before) {
         return Ok(class_of(before));
     }
