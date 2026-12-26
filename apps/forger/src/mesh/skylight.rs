@@ -192,7 +192,7 @@ impl Sky {
     /// Whether the light changes around a cell, so that a face there has to
     /// stay small.
     pub fn uneven(&self, x: i32, y: i32, z: i32) -> bool {
-let around = (0..27).map(|i| self.cell(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1)).filter(|n| *n != SHUT);
+        let around = (0..27).map(|i| self.cell(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1)).filter(|n| *n != SHUT);
         let (low, high) = around.fold((SHUT, 0), |(low, high), n| (low.min(n), high.max(n)));
         low < high
     }

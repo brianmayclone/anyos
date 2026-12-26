@@ -235,7 +235,7 @@ pub struct World {
     pub helms: alloc::collections::BTreeSet<[i32; 3]>,
     pub hulls: bool,
     /// What is seen in the cells of ships at anchor, which ride the waves.
-    moored: BTreeMap<[i32; 3], block::Id>,
+    pub moored: BTreeMap<[i32; 3], block::Id>,
     /// Torches that went out.
     pub snuffed: alloc::collections::BTreeSet<[i32; 3]>,
     /// Only what can be seen from afar: no caves, and nothing deep down. Places

@@ -17,7 +17,7 @@ pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
 /// Columns of a chunk with a margin of one on every side.
 const WIDE: usize = 18;
 
-pub(super) struct Ground {
+pub struct Ground {
     from: [i32; 2],
     columns: Vec<Column>,
     /// Points between the columns, 17 in a row.

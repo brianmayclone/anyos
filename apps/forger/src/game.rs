@@ -262,44 +262,39 @@ fn stream(s: &mut crate::state::GameState) {
         places.extend(server.people().map(|p| (player::floor(p.pos[0]), player::floor(p.pos[2]), 3)));
     }
     // Whoever wants to see far has a fast machine, its spare time builds land.
-    let until = anyos_std::sys::uptime_ms().wrapping_add(if view > 8 { 5 } else { 0 });
+    let start = anyos_std::sys::uptime_ms();
+    let until = start.wrapping_add(if view > 8 { 5 } else { 0 });
     let mut first = true;
     let spare = move || {
         let left = until.wrapping_sub(anyos_std::sys::uptime_ms()) as i32;
         core::mem::replace(&mut first, false) || left > 0
     };
     s.sim.world.stream_while(&places, |x, z| s.renderer.remove_chunk(x, z), spare);
-    mesh_dirty(s, (px >> 4, pz >> 4), view);
-    while until.wrapping_sub(anyos_std::sys::uptime_ms()) as i32 > 0 {
-        if !mesh_dirty(s, (px >> 4, pz >> 4), view) {
-            break;
-        }
-    }
+    // At least one, however long the land took, and more while there is time.
+    let until = start.wrapping_add(5);
+    while mesh_dirty(s, (px >> 4, pz >> 4), view) && until.wrapping_sub(anyos_std::sys::uptime_ms()) as i32 > 0 {}
 }
 
-/// New meshes for at most two changed chunks, the nearest first. False if
-/// nothing is left to do.
+/// A new mesh for the nearest changed chunk. False if nothing is left to do.
 fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) -> bool {
-    for _ in 0..2 {
-        let world = &s.sim.world;
-        let next = world
-            .chunks
-            .iter()
-            .filter(|(_, chunk)| chunk.dirty)
-            .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
-            .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
-            .min();
-        let Some((_, cx, cz)) = next else { return false };
-        let mut m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
-        if s.renderer.shades_far() {
-            let (first, count) = m.ranges.all(mesh::Kind::Terrain);
-            let own = first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX;
-            mesh::sunlight::mark(&s.sim.world, cx, cz, &mut m.vertices[own]);
-        }
-        s.renderer.upload_chunk(cx, cz, m);
-        if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
-            chunk.dirty = false;
-        }
+    let world = &s.sim.world;
+    let next = world
+        .chunks
+        .iter()
+        .filter(|(_, chunk)| chunk.dirty)
+        .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
+        .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
+        .min();
+    let Some((_, cx, cz)) = next else { return false };
+    let mut m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+    if s.renderer.shades_far() {
+        let (first, count) = m.ranges.all(mesh::Kind::Terrain);
+        let own = first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX;
+        mesh::sunlight::mark(&s.sim.world, cx, cz, &mut m.vertices[own]);
+    }
+    s.renderer.upload_chunk(cx, cz, m);
+    if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
+        chunk.dirty = false;
     }
     true
 }

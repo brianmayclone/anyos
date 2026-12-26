@@ -32,7 +32,9 @@ mod flood;
 #[path = "mesh/roofs.rs"]
 mod roofs;
 #[path = "mesh/ground.rs"]
-mod ground;
+pub mod ground;
+#[path = "mesh/cells.rs"]
+mod cells;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]
@@ -153,6 +155,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         };
     }
 
+    let cells = cells::Cells::new(world, cx, cz, max_y);
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -176,24 +179,25 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[idx] && far {
                     continue;
                 }
-                mask_a[idx] = plants.scan(world, wx, wy, wz, 0).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
                 if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
                     torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
                 }
-                if world.seen(wx, wy, wz) == block::LAMP_ON {
+                let id = cells.get(wx, wy, wz);
+                if id == block::LAMP_ON {
                     torches.push(lamp_glow(world, wx, wy, wz));
                 }
                 // The fire of a generator shines out of its door.
-                if world.seen(wx, wy, wz) == block::MELT {
+                if id == block::MELT {
                     torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
                 }
-                if world.seen(wx, wy, wz) == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
+                if id == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
                     torches.push([wx as f32 + 0.5, wy as f32 + 1.1, wz as f32 + 0.5]);
                 }
-                if block::fuel(world.seen(wx, wy, wz)).is_some_and(|n| n > 0) {
+                if block::fuel(id).is_some_and(|n| n > 0) {
                     torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
                 }
-                mask_b[idx] = plants.scan(world, wx, wy, wz, 1).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -266,8 +270,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = plants.scan(world, wx, wy, wz, 2).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = plants.scan(world, wx, wy, wz, 3).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
@@ -322,8 +326,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = plants.scan(world, wx, wy, wz, 4).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = plants.scan(world, wx, wy, wz, 5).filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(&mut layers[wy as usize / 16], [wx, wy, wz], *cell));
             }
         }
 
