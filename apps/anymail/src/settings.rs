@@ -24,13 +24,17 @@ const SIDE: u32 = 200;
 /// Choices of the auto-check combo box, in minutes (0 = never).
 const INTERVALS: [u32; 8] = [0, 1, 2, 5, 10, 15, 30, 60];
 
-fn page_view(win: &anyui::Window) -> anyui::View {
+/// A page beside the side bar. It scrolls when the window is lower than `height`.
+fn page_view(win: &anyui::Window, height: u32) -> (anyui::ScrollView, anyui::View) {
+    let scroll = anyui::ScrollView::new();
+    scroll.set_dock(anyui::DOCK_FILL);
+    scroll.set_color(crate::tc().window_bg);
+    win.add(&scroll);
     let v = anyui::View::new();
-    v.set_position(SIDE as i32, 0);
-    v.set_size(620, 560);
+    v.set_size(600, height);
     v.set_color(crate::tc().window_bg);
-    win.add(&v);
-    v
+    scroll.add(&v);
+    (scroll, v)
 }
 
 fn account_type(a: &crate::storage::account::Account) -> &'static str {
@@ -73,12 +77,12 @@ pub(crate) fn open(start: Page) {
     let colors = crate::tc();
     let win = anyui::Window::new(t("Settings"), -1, -1, 820, 560);
     win.set_color(colors.window_bg);
-    win.set_min_size(780, 420);
+    win.set_min_size(820, 360);
 
-    style::side_surface(&win, SIDE, 560);
+    style::side_surface(&win, SIDE);
 
     // ── Accounts ──────────────────────────────────────────────────────
-    let p_acc = page_view(&win);
+    let (s_acc, p_acc) = page_view(&win, 534);
     style::title(&p_acc, t("Mail accounts"), 24, 20, 500);
     style::card(&p_acc, 24, 60, 572, 300);
     let grid = anyui::DataGrid::new(556, 284);
@@ -98,12 +102,12 @@ pub(crate) fn open(start: Page) {
     let b_edit = Pill::new(&p_acc, 380, 376, 100, 32, t("Edit..."), Kind::Secondary);
     let b_rem = Pill::new(&p_acc, 488, 376, 108, 32, t("Remove"), Kind::Danger);
     let b_prefs = Pill::new(&p_acc, 24, 416, 240, 32, t("Account preferences..."), Kind::Secondary);
-    style::note(&p_acc, t("Folders, aliases, Reply-To, Bcc, check interval and notifications per account."), 272, 424, 330);
-    style::note(&p_acc, t("A local account only stores mail on this computer. It never connects to a server."), 24, 468, 572);
-    style::note(&p_acc, t("Tip: use a local account as storage that filters can move or copy mail into."), 24, 490, 572);
+    style::note(&p_acc, t("Folders, aliases, Reply-To, Bcc, check interval and notifications per account."), 24, 456, 572);
+    style::note(&p_acc, t("A local account only stores mail on this computer. It never connects to a server."), 24, 478, 572);
+    style::note(&p_acc, t("Tip: use a local account as storage that filters can move or copy mail into."), 24, 500, 572);
 
     // ── Filters ───────────────────────────────────────────────────────
-    let p_fil = page_view(&win);
+    let (s_fil, p_fil) = page_view(&win, 290);
     style::title(&p_fil, t("Filters"), 24, 20, 500);
     style::card(&p_fil, 24, 60, 572, 120);
     let fil_info = style::heading(&p_fil, &filter_summary(), 44, 76, 520);
@@ -115,7 +119,7 @@ pub(crate) fn open(start: Page) {
     style::note(&p_fil, t("Tip: right-click a message and choose \"Create Filter from Message...\"."), 24, 252, 572);
 
     // ── Local storage ─────────────────────────────────────────────────
-    let p_loc = page_view(&win);
+    let (s_loc, p_loc) = page_view(&win, 230);
     style::title(&p_loc, t("Local Storage"), 24, 20, 500);
     style::card(&p_loc, 24, 60, 572, 100);
     style::note(&p_loc, t("A local account only stores mail on this computer. It never connects to a server."), 44, 78, 540);
@@ -124,7 +128,7 @@ pub(crate) fn open(start: Page) {
     let b_loc_new = Pill::new(&p_loc, 24, 180, 280, 32, t("New local account or folder..."), Kind::Primary);
 
     // ── General ───────────────────────────────────────────────────────
-    let p_gen = page_view(&win);
+    let (s_gen, p_gen) = page_view(&win, 510);
     style::title(&p_gen, t("General"), 24, 20, 500);
     style::card(&p_gen, 24, 60, 572, 110);
     let chk = anyui::Checkbox::new(t("Check mail on startup"));
@@ -140,7 +144,9 @@ pub(crate) fn open(start: Page) {
     let iv_combo = anyui::ComboBox::new();
     iv_combo.set_position(230, 120);
     iv_combo.set_size(220, 26);
-    iv_combo.set_items("Never|Every minute|Every 2 minutes|Every 5 minutes|Every 10 minutes|Every 15 minutes|Every 30 minutes|Every hour");
+    iv_combo.set_items(&anyos_std::i18n::t_items(
+        "Never|Every minute|Every 2 minutes|Every 5 minutes|Every 10 minutes|Every 15 minutes|Every 30 minutes|Every hour",
+    ));
     let cur = crate::app().config.check_interval_minutes;
     let sel = INTERVALS.iter().position(|m| *m == cur).unwrap_or(3);
     iv_combo.set_selected_index(Some(sel as u32));
@@ -178,7 +184,7 @@ pub(crate) fn open(start: Page) {
     let b_contacts = Pill::new(&p_gen, 24, 460, 170, 32, t("Address book..."), Kind::Secondary);
 
     // ── Log ───────────────────────────────────────────────────────────
-    let p_log = page_view(&win);
+    let (s_log, p_log) = page_view(&win, 280);
     style::title(&p_log, t("Log"), 24, 20, 500);
     style::card(&p_log, 24, 60, 572, 150);
     style::note(&p_log, t("The log shows connections, errors and sync steps of all accounts."), 44, 78, 540);
@@ -193,7 +199,7 @@ pub(crate) fn open(start: Page) {
     let b_clearlog = Pill::new(&p_log, 222, 230, 130, 32, t("Clear log"), Kind::Secondary);
 
     // ── Sending and absence ───────────────────────────────────────────
-    let p_del = page_view(&win);
+    let (s_del, p_del) = page_view(&win, 368);
     style::title(&p_del, t("Sending and absence"), 24, 20, 500);
     style::card(&p_del, 24, 60, 572, 120);
     let undo_label = anyui::Label::new(&format!("{}:", t("Undo send")));
@@ -212,13 +218,13 @@ pub(crate) fn open(start: Page) {
     p_del.add(&undo_combo);
     style::note(&p_del, t("A sent message is held back for this time, so you can still take it back."), 44, 118, 540);
     style::note(&p_del, t("In the compose window, \"Send later\" sends at a time you choose."), 44, 142, 540);
-    style::card(&p_del, 24, 200, 572, 120);
+    style::card(&p_del, 24, 200, 572, 152);
     let b_pending = Pill::new(&p_del, 44, 220, 280, 32, t("Outbox and snoozed messages..."), Kind::Secondary);
     let b_vac = Pill::new(&p_del, 44, 260, 280, 32, t("Out of office..."), Kind::Secondary);
     let b_keys = Pill::new(&p_del, 44, 300, 280, 32, t("Keys and certificates..."), Kind::Secondary);
     style::note(&p_del, t("Snooze: right-click a message and choose \"Snooze...\"."), 340, 228, 250);
 
-    let pages = [p_acc, p_fil, p_loc, p_gen, p_log, p_del];
+    let pages = [s_acc, s_fil, s_loc, s_gen, s_log, s_del];
     let show = move |page: usize| {
         for (i, p) in pages.iter().enumerate() {
             p.set_visible(i == page);

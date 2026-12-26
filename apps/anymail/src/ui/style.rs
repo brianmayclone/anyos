@@ -182,10 +182,10 @@ pub(crate) fn card(parent: &anyui::Container, x: i32, y: i32, w: u32, h: u32) {
 }
 
 /// Full-height sidebar surface.
-pub(crate) fn side_surface(parent: &anyui::Container, w: u32, h: u32) {
+pub(crate) fn side_surface(parent: &anyui::Container, w: u32) {
     let v = anyui::View::new();
-    v.set_position(0, 0);
-    v.set_size(w, h);
+    v.set_dock(anyui::DOCK_LEFT);
+    v.set_size(w, 400);
     v.set_color(anyui::theme::colors().sidebar_bg);
     parent.add(&v);
 }
