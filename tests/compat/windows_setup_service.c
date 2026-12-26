@@ -6,7 +6,7 @@
 // With `stays` the service remains and starts with the computer. It and a task of
 // the machine with `task` leave a file below C:\Windows\Temp, whose owner shows
 // the account.
-// Exit code 0 is success, 1 to 40 and 700 to 955 is a failure of this program or of the look at
+// Exit code 0 is success, 1 to 40, 180 to 219 and 700 to 955 is a failure of this program or of the look at
 // the endpoints, 100 and more name the step of the service.
 #include "../../libs/libwxecore/win32/rpc.h"
 typedef uint32_t U;
@@ -86,6 +86,7 @@ U API WaitForSingleObject(H, U);
 H API OpenProcess(U, int, U);
 H API OpenThread(U, int, U);
 U API GetCurrentProcessId(void);
+U API GetCurrentThreadId(void);
 H API CreateFileMappingW(H, void *, U, U, U, const W *);
 H API OpenFileMappingW(U, int, const W *);
 __declspec(dllimport) void *__stdcall MapViewOfFile(H, U, U, U, H);
@@ -118,7 +119,13 @@ static int refused(const W *path, U access, U how) {
 // The error of the first call that fails, with 1, 2 or 3 thousands for creating, writing and deleting
 static U stores(U options) {
     H key, machine = (H)(intptr_t)(int)MACHINE;
-    static const W path[] = L"SOFTWARE\\WXE Setup Test";
+    // Calls run at the same time. One must not delete the key of another.
+    static const W start[] = L"SOFTWARE\\WXE Setup Test ";
+    W path[40];
+    volatile U n = 0; // The program has no memcpy for the compiler to use.
+    for (; start[n]; ++n) path[n] = start[n];
+    for (U id = GetCurrentThreadId(); id; id >>= 4) path[n] = L"0123456789abcdef"[id & 15], ++n;
+    path[n] = 0;
     U one = 1, error = (U)RegCreateKeyExW(machine, path, 0, 0, options, 0xf003f, 0, &key, 0);
     if (error) return 1000 + error;
     error = (U)RegSetValueExW(key, L"One", 0, 4, &one, 4);
@@ -516,11 +523,12 @@ static U asks(U uid) {
 }
 // What the program of an ordinary user asks the service
 static U user_tests(void) {
-    if (asks(LENDS | GetCurrentProcessId()) != 1) return 18;
-    if (asks(LEAVES | GetCurrentProcessId()) != 1) return 20;
+    U got = asks(LENDS | GetCurrentProcessId());
+    if (got != 1) return 180 + got;
+    if ((got = asks(LEAVES | GetCurrentProcessId())) != 1) return 200 + got;
     U state = 3;
     for (U i = 0; i < 1000 && (state = asks(STRAY)) == 3; ++i) Sleep(10);
-    if (state != 1) return 21;
+    if (state != 1) return 210 + state;
 #ifdef _WIN64
     // A sandbox without the identity of its user
     static W line[] = L"service.exe boxed 00000000";
