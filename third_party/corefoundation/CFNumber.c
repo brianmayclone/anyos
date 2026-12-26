@@ -1229,6 +1229,13 @@ static CFComparisonResult CFNumberCompare_new(CFNumberRef number1, CFNumberRef n
     CFNumberType type2 = __CFNumberGetType(number2);
     // Both numbers are integers
     if (!__CFNumberTypeTable[type1].floatBit && !__CFNumberTypeTable[type2].floatBit) {
+        // MXE: nearly all integers have at most 64 bits.
+        if (type1 != kCFNumberSInt128Type && type2 != kCFNumberSInt128Type) {
+            SInt64 s1, s2;
+            __CFNumberGetValue(number1, kCFNumberSInt64Type, &s1);
+            __CFNumberGetValue(number2, kCFNumberSInt64Type, &s2);
+            return s1 < s2 ? kCFCompareLessThan : s1 > s2 ? kCFCompareGreaterThan : kCFCompareEqualTo;
+        }
         CFSInt128Struct i1, i2;
         __CFNumberGetValue(number1, kCFNumberSInt128Type, &i1);
         __CFNumberGetValue(number2, kCFNumberSInt128Type, &i2);

@@ -1,6 +1,6 @@
 // Drawing into bitmaps. All painting ends in `paint`: a source of colours, the
 // coverage of a shape, the clip and a blend mode, one row at a time.
-#include "cg.h"
+#include "letters.h"
 #include <CoreGraphics/CGPDFContext.h>
 
 typedef struct { int uses; Box box; uint8_t a[]; } Mask; // the part of a clip that is no rectangle
@@ -446,8 +446,32 @@ void CGContextSetAllowsFontSubpixelQuantization(CGContextRef c, bool v) {}
 void CGContextSetFontSmoothingStyle(CGContextRef c, int v) {}
 int CGContextGetFontSmoothingStyle(CGContextRef c) { return 0; }
 static CGAffineTransform glyph_place(CGContextRef c, CGPoint at) { double k = c->s->size / CGFontGetUnitsPerEm(c->s->font); CGAffineTransform t = {k, 0, 0, k, at.x, at.y}; return CGAffineTransformConcat(t, c->matrix); }
+// Paints a finished letter. `b` lies within the clip.
+static void paint_letter(Paint *p, Box b, const uint8_t *cover, size_t step) {
+  CGContextRef c = p->c; const Mask *m = c->s->mask; const Surface *t = c->top; Pixel *d = NULL; size_t row = 0;
+  if (p->mode == kCGBlendModeNormal && !p->src->row) {
+    if (t) { row = (size_t)(t->box.x1 - t->box.x0); d = t->px + (size_t)(b.y0 - t->box.y0) * row + (b.x0 - t->box.x0); }
+    else if (c->format == ARGB && !(((uintptr_t)c->data | c->row) & 3)) { row = c->row / 4; d = (Pixel *)(void *)c->data + (size_t)b.y0 * row + b.x0; }
+  }
+  if (!d) { for (int y = b.y0; y < b.y1; y++, cover += step) paint(p, y, b.x0, b.x1, cover); return; }
+  size_t mask_row = m ? (size_t)(m->box.x1 - m->box.x0) : 0;
+  mxe_pixels_block(d, row, (size_t)(b.x1 - b.x0), (size_t)(b.y1 - b.y0), &(PixelsBlock){cover, m ? m->a + (size_t)(b.y0 - m->box.y0) * mask_row + (b.x0 - m->box.x0) : NULL, step, mask_row, p->src->solid});
+}
+static CGPathRef device_letter(CGContextRef c, CGGlyph g, CGPoint at) { CGAffineTransform d = CGAffineTransformConcat(glyph_place(c, at), c->s->ctm); return CGPathCreateCopyByTransformingPath(_MXEFontPath(c->s->font, g), &d); }
+static void show_kept(CGContextRef c, const CGGlyph *g, const CGPoint *at, size_t n) {
+  State *s = c->s; if (box_empty(s->clip)) return; CGAffineTransform place = CGAffineTransformConcat(c->matrix, CGAffineTransformConcat(s->ctm, c->flip)), m = CGAffineTransformConcat(glyph_place(c, CGPointZero), CGAffineTransformConcat(s->ctm, c->flip));
+  Source src; Pixel *px = color_source(c, s->fill, &src); Paint p; paint_begin(&p, c, &src); Letters *l = letters_take(s->font);
+  for (size_t i = 0; i < n; i++) {
+    CGPoint q = CGPointApplyAffineTransform(at[i], place); if (!(fabs(q.x) < 1e6 && fabs(q.y) < 1e6)) continue;
+    int x = (int)floor(q.x * 4 + 0.5), y = (int)floor(q.y * 4 + 0.5); const Letter *e = letters_find(l, s->font, &(LetterKey){m.a, m.b, m.c, m.d, g[i], x & 3, y & 3});
+    if (!e) { CGPathRef o = device_letter(c, g[i], at[i]); draw(c, o, NULL, kCGPathFill); CGPathRelease(o); continue; }
+    x >>= 2; y >>= 2; Box full = {e->box.x0 + x, e->box.y0 + y, e->box.x1 + x, e->box.y1 + y}, b = box_and(full, s->clip); if (box_empty(b)) continue;
+    size_t step = (size_t)(full.x1 - full.x0); paint_letter(&p, b, e->cover + (size_t)(b.y0 - full.y0) * step + (b.x0 - full.x0), step);
+  }
+  letters_give(l); free(p.line); free(px);
+}
 static void show(CGContextRef c, const CGGlyph *g, const CGPoint *at, size_t n) {
-  State *s = c->s; int mode = s->text & 3; Box b = s->clip;
+  State *s = c->s; int mode = s->text & 3; Box b = s->clip; if (mode == kCGTextFill && !c->pdf && s->smooth && c->allows) { show_kept(c, g, at, n); return; }
   for (size_t i = 0; i < n; i++) {
     CGPathRef p = _MXEFontPath(s->font, g[i]); if (CGPathIsEmpty(p)) continue; CGAffineTransform t = glyph_place(c, at[i]), d = CGAffineTransformConcat(t, s->ctm); CGRect r = CGRectApplyAffineTransform(CGPathGetBoundingBox(p), CGAffineTransformConcat(d, c->flip)); if (mode == kCGTextFill && box_empty(box_and(b, box_around(r)))) continue; if (c->pdf && mode == kCGTextFill && pdf_plain(c) && !(s->fill && s->fill->pattern)) { pdf_letter(c, s->font, g[i], p, d); continue; }
     CGPathRef o = CGPathCreateCopyByTransformingPath(p, &d), u = mode ? CGPathCreateCopyByTransformingPath(p, &t) : NULL; draw(c, o, u, mode == kCGTextFill ? kCGPathFill : mode == kCGTextStroke ? kCGPathStroke : kCGPathFillStroke); CGPathRelease(o); CGPathRelease(u);

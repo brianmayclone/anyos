@@ -40,6 +40,7 @@ static void merge_sort(id *a, id *room, NSUInteger n, NSComparator c) {
   if (n < 2) return;
   if (n <= 8) { for (NSUInteger i = 1; i < n; i++) { id x = a[i]; NSUInteger k = i; while (k && c(a[k - 1], x) > 0) { a[k] = a[k - 1]; k--; } a[k] = x; } return; }
   NSUInteger h = n / 2; merge_sort(a, room, h, c); merge_sort(a + h, room, n - h, c);
+  if (c(a[h - 1], a[h]) <= 0) return;  // already in order
   memcpy(room, a, h * sizeof(id));
   for (NSUInteger i = 0, j = h, k = 0; i < h;) a[k++] = j < n && c(room[i], a[j]) > 0 ? a[j++] : room[i++];
 }

@@ -1,6 +1,6 @@
 // Reads TrueType and OpenType files: characters, widths and outlines. Fonts come
 // with documents, so every offset in them is checked.
-#include "cg.h"
+#include "letters.h"
 
 static inline uint32_t u8(CGFontRef f, size_t at) { return at < f->size ? f->p[at] : 0; }
 static inline uint32_t u16(CGFontRef f, size_t at) { return at + 2 <= f->size ? (uint32_t)f->p[at] << 8 | f->p[at + 1] : 0; }
@@ -13,7 +13,7 @@ const uint8_t *_MXEFontTable(CGFontRef f, uint32_t tag, size_t *size) {
 }
 static uint32_t table(CGFontRef f, const char *tag, uint32_t *size) { size_t n; const uint8_t *p = _MXEFontTable(f, TAG(tag), &n); if (size) *size = (uint32_t)n; return p ? (uint32_t)(p - f->p) : 0; }
 
-static void font_free(CFTypeRef cf) { CGFontRef f = (CGFontRef)cf; if (f->paths) for (int i = 0; i < f->glyphs; i++) CGPathRelease(f->paths[i]); free(f->paths); free(f->cff.local); if (f->data) CFRelease(f->data); pthread_mutex_destroy(&f->lock); }
+static void font_free(CFTypeRef cf) { CGFontRef f = (CGFontRef)cf; if (f->paths) for (int i = 0; i < f->glyphs; i++) CGPathRelease(f->paths[i]); free(f->paths); letters_give(f->letters); free(f->cff.local); if (f->data) CFRelease(f->data); pthread_mutex_destroy(&f->lock); }
 CG_CLASS(CGFont, font_free, NULL, NULL)
 CG_COUNT(CGFont, CGFontRef)
 

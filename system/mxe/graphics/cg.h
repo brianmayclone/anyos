@@ -57,6 +57,9 @@ struct CGPattern { CFRuntimeBase base; void *info; CGRect bounds; CGAffineTransf
 typedef struct { const Pixel *source; const uint8_t *cover, *mask; Pixel solid; uint32_t alpha; } PixelsOver;
 extern void mxe_pixels_over(Pixel *d, size_t n, const PixelsOver *o);
 typedef struct { const Pixel *px; int32_t w, h, tiled, smooth; double x, y, dx, dy; } PixelsImage;
+// The same over a whole block. The steps go from one row to the next.
+typedef struct { const uint8_t *cover, *mask; size_t cover_row, mask_row; Pixel solid; } PixelsBlock;
+extern void mxe_pixels_block(Pixel *d, size_t row, size_t w, size_t h, const PixelsBlock *b);
 extern void mxe_pixels_image(const PixelsImage *i, size_t n, Pixel *o);
 extern void mxe_pixels_halve(const Pixel *a, const Pixel *b, size_t w, uint32_t across, Pixel *o, size_t n);
 enum { PIXELS_SWAPPED = 1, PIXELS_ALPHA_FIRST = 2, PIXELS_HAS_ALPHA = 4, PIXELS_MULTIPLIED = 8 };
@@ -78,7 +81,7 @@ PRIVATE CGImageRef image_from_pixels(const void *data, size_t w, size_t h, size_
 struct CGDataConsumer { CFRuntimeBase base; void *info; CGDataConsumerCallbacks f; };
 
 // A font file. CoreText uses the functions below too, so they are exported.
-struct CGFont { CFRuntimeBase base; CFDataRef data; const uint8_t *p; size_t size, tables; uint32_t cmap; int glyphs, units, metrics, ascent, descent, leading, cap, x_height; bool long_loca; uint32_t glyf, glyf_size, loca, loca_size, hmtx, hmtx_size; struct { uint32_t at, size, chars, global, local_font; uint32_t *local; uint8_t *select; int fonts; } cff; CGPathRef *paths; pthread_mutex_t lock; };
+struct CGFont { CFRuntimeBase base; CFDataRef data; const uint8_t *p; size_t size, tables; uint32_t cmap; int glyphs, units, metrics, ascent, descent, leading, cap, x_height; bool long_loca; uint32_t glyf, glyf_size, loca, loca_size, hmtx, hmtx_size; struct { uint32_t at, size, chars, global, local_font; uint32_t *local; uint8_t *select; int fonts; } cff; CGPathRef *paths; struct Letters *letters; pthread_mutex_t lock; };
 CF_EXPORT CGFontRef _MXEFontCreate(CFDataRef data, int index); // index: the font inside a collection
 CF_EXPORT CGGlyph _MXEFontGlyph(CGFontRef f, uint32_t c);
 CF_EXPORT int _MXEFontAdvance(CGFontRef f, CGGlyph g);

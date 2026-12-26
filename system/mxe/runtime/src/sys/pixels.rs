@@ -150,6 +150,49 @@ pub unsafe extern "C" fn mxe_pixels_over(d: *mut u32, n: usize, o: *const Over) 
 }
 
 #[repr(C)]
+pub struct Block {
+    cover: *const u8,
+    mask: *const u8,
+    cover_row: usize,
+    mask_row: usize,
+    solid: u32,
+}
+
+/// Paints a colour over `h` rows of `w` pixels, for letters. The rows of `d` lie `row` pixels apart.
+pub unsafe extern "C" fn mxe_pixels_block(d: *mut u32, row: usize, w: usize, h: usize, b: *const Block) {
+    let b = &*b;
+    for y in 0..h {
+        let mask = if b.mask.is_null() { b.mask } else { b.mask.add(y * b.mask_row) };
+        let o = Over { source: std::ptr::null(), cover: b.cover.add(y * b.cover_row), mask, solid: b.solid, alpha: 255 };
+        if mask.is_null() {
+            groups::<false, false, true, false>(d.add(y * row), w, &o);
+        } else {
+            groups::<false, false, true, true>(d.add(y * row), w, &o);
+        }
+        for i in w & !3..w {
+            let v = *o.cover.add(i) as u32;
+            let v = if mask.is_null() { v } else { scaled_byte(v, *mask.add(i) as u32) };
+            if v != 0 {
+                let p = d.add(y * row + i);
+                let q = scaled_pixel(b.solid, v);
+                *p = q.wrapping_add(scaled_pixel(*p, 255 - (q >> 24)));
+            }
+        }
+    }
+}
+fn scaled_byte(v: u32, a: u32) -> u32 {
+    let t = v * a + 128;
+    (t + (t >> 8)) >> 8
+}
+fn scaled_pixel(p: u32, a: u32) -> u32 {
+    let two = |v: u32| {
+        let t = v * a + 0x0080_0080;
+        (t + (t >> 8 & 0x00FF_00FF)) >> 8 & 0x00FF_00FF
+    };
+    two(p & 0x00FF_00FF) | two(p >> 8 & 0x00FF_00FF) << 8
+}
+
+#[repr(C)]
 pub struct Image {
     pixels: *const u32,
     width: i32,
@@ -453,6 +496,28 @@ mod tests {
                     })
                 };
                 assert_eq!(got[i], want, "round {round} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn block() {
+        let mut r = Random(6);
+        for round in 0..5000 {
+            let (w, h) = (r.next() as usize % 14, r.next() as usize % 9);
+            let (row, cover_row, mask_row) = (w + r.next() as usize % 3, w + r.next() as usize % 3, w + r.next() as usize % 3);
+            let d: Vec<u32> = (0..row * h).map(|_| r.pixel()).collect();
+            let c: Vec<u8> = (0..cover_row * h).map(|_| r.byte()).collect();
+            let m: Vec<u8> = (0..mask_row * h).map(|_| r.byte()).collect();
+            let b = Block { cover: c.as_ptr(), mask: if round & 1 == 0 { m.as_ptr() } else { std::ptr::null() }, cover_row, mask_row, solid: r.pixel() };
+            let mut got = d.clone();
+            unsafe { mxe_pixels_block(got.as_mut_ptr(), row, w, h, &b) };
+            for y in 0..h {
+                for x in 0..row {
+                    let v = if x >= w { 0 } else { part(c[y * cover_row + x] as u32, if round & 1 == 0 { m[y * mask_row + x] as u32 } else { 255 }) };
+                    let q = scaled(b.solid, v);
+                    assert_eq!(got[y * row + x], q.wrapping_add(scaled(d[y * row + x], 255 - (q >> 24))), "round {round} at {x},{y}");
+                }
             }
         }
     }
