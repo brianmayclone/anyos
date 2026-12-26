@@ -1,6 +1,8 @@
 //! The story in the world: who is spoken to, what changes hands, what the
 //! tasks look at, and how a new story begins. The rules stand in `story`.
 
+#[path = "campaign/flood.rs"]
+pub mod flood;
 #[path = "campaign/night.rs"]
 pub mod night;
 #[path = "campaign/ruin.rs"]
@@ -15,6 +17,8 @@ pub mod targets;
 pub mod stone;
 #[path = "campaign/survey.rs"]
 pub mod survey;
+#[path = "campaign/town.rs"]
+pub mod town;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -85,6 +89,8 @@ pub struct Campaign {
     pub stations: stations::Stations,
     pub site: ruin::Site,
     pub stone: stone::Stone,
+    pub flood: flood::Flood,
+    pub town: town::Town,
     /// When it was last looked at.
     then: u32,
 }
@@ -122,15 +128,18 @@ struct Seen {
     chain: f32,
     sealed: u16,
     closed: u16,
+    dry: u16,
+    flooded: bool,
+    lower: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower }
     }
 }
 
@@ -254,6 +263,8 @@ pub fn tick(s: &mut GameState) {
     stations::tick(s);
     ruin::tick(s);
     stone::tick(s, dt);
+    flood::tick(s, dt);
+    town::tick(s);
     look(s);
 }
 
@@ -372,6 +383,9 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         chain: seen.chain,
         sealed: seen.sealed,
         closed: seen.closed,
+        dry: seen.dry,
+        flooded: seen.flooded,
+        lower: seen.lower,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }

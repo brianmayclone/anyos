@@ -291,12 +291,16 @@ new houses and before the storm, which comes sooner there. `--cast` shows the
 main persons beside each other. All of them but the last need nothing else: the scene makes a
 campaign world. `--story=plant` goes through the ruin in the
 fog, reads its diaries and answers the question after them. `--story=stone` shuts the old
-core in, waits for the fog to lift and closes a leak. `--story=light --hour=22` plays the fourth: five villages have
+core in, waits for the fog to lift and closes a leak. `--story=flood` builds a dam before the lower houses and
+lives through the flood with the power line held, `--story=dam` with the houses held;
+then a village grows. `--story=light --hour=22` plays the fourth: five villages have
 light, a mast falls out of sight, the gap is closed, and at night Levin comes to
 saw another one and is caught. Goods come from nowhere there, the people and the rules do not.
 `forger_train` covers the wagon's laying, slopes, supply and stops,
 `forger_land` joins the stops of twelve campaign lands, `forger_story` checks
 that somebody always tells of the main task, on every way through the decisions.
+`forger_flood` covers the
+lower houses, what makes a dam tight, the bridge that goes and the room for towns.
 `forger_homes` covers what makes a house fit to live in, `forger_machines` the
 water ram, its height and its pipes, `forger_life` that a storm sends people home.
 

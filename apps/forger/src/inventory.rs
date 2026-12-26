@@ -2,7 +2,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub const MATERIALS: [block::Id; 114] = [
+pub const MATERIALS: [block::Id; 115] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -52,6 +52,7 @@ pub const MATERIALS: [block::Id; 114] = [
     block::POLE,
     block::FENCE,
     block::STAKE,
+    block::SANDBAG,
     block::PADDOCK,
     block::HAY,
     block::WOOL,
@@ -152,7 +153,7 @@ const fn after(topic: Topic, needs: &'static [(block::Id, u16)], product: block:
     Recipe { needs, product, yield_count, bench: true, topic: Some(topic) }
 }
 
-pub const RECIPES: [Recipe; 79] = [
+pub const RECIPES: [Recipe; 80] = [
     by_hand(&[(block::WOOD_LOG, 1)], block::WOOD_PLANKS, 4),
     by_hand(&[(block::WOOD_PLANKS, 4)], block::WORKBENCH, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::TORCH, 1),
@@ -194,6 +195,7 @@ pub const RECIPES: [Recipe; 79] = [
     by_hand(&[(block::WOOD_LOG, 1), (block::WOOD_PLANKS, 1)], block::FENCE, 4),
     by_hand(&[(block::WOOD_PLANKS, 3)], block::PADDOCK, 1),
     by_hand(&[(block::WOOD_PLANKS, 2)], block::STAKE, 4),
+    by_hand(&[(block::SAND, 3), (block::HAY, 1)], block::SANDBAG, 4),
     by_hand(&[(block::GRASS, 2)], block::HAY, 1),
     by_hand(&[(block::WOOL, 1)], block::ROPE, 1),
     by_hand(&[(block::HAY, 2)], block::ROPE, 1),

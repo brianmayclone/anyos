@@ -57,6 +57,8 @@ pub struct Weather {
     pub snow: f32,
     /// Stage of the rivers: 0 as usual, 1 at high water, -1 after a drought.
     pub stage: f32,
+    /// A flood holds the rivers at high water, whatever the season.
+    pub crest: bool,
     /// Strength of the waves, 0 to 1. The sea needs a while to follow the wind.
     pub waves: f32,
     /// Light of a flash of lightning, fades quickly.
@@ -82,6 +84,7 @@ impl Weather {
             wet: 0.0,
             snow: 0.0,
             stage: 0.0,
+            crest: false,
             waves: CALM,
             flash: 0.0,
             random: Random(seed ^ 0x5EA5_0125),
@@ -282,7 +285,11 @@ impl Weather {
             let speed = if self.snow > floor { (1.0 - cold) * (0.012 + rain * 0.03) + 0.001 } else { 0.01 };
             toward(&mut self.snow, floor, dt * speed);
         }
-        self.swell(rain, dt);
+        if self.crest {
+            toward(&mut self.stage, 1.0, dt / 60.0);
+        } else {
+            self.swell(rain, dt);
+        }
         self.flash = (self.flash - dt * 5.0).max(0.0);
         if self.kind == Kind::Storm && self.fall > 0.6 && self.flakes < 0.5 && self.random.unit() < dt * 0.14 {
             self.flash = 0.7 + self.random.unit() * 0.6;

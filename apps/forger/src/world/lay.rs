@@ -5,6 +5,14 @@ use super::{chunk_coord, local_coord, World, CHUNK_Y};
 use crate::block;
 
 impl World {
+    /// The same for something that takes what players have built, too.
+    pub fn sweep(&mut self, cells: &[([i32; 3], block::Id)]) {
+        for ([x, y, z], _) in cells {
+            self.modifications.remove(&(*x, *y, *z));
+        }
+        self.lay(cells);
+    }
+
     pub fn lay(&mut self, cells: &[([i32; 3], block::Id)]) {
         for &(at, id) in cells {
             let [x, y, z] = at;

@@ -55,6 +55,8 @@ pub const MARKS: usize = 5;
 pub const PARTS: u32 = 3;
 /// Leaks of the old plant.
 pub const LEAKS: u32 = 8;
+/// Yards of lower houses.
+pub const YARDS: u32 = 3;
 /// How far trust goes, up and down.
 pub const TRUST: i8 = 10;
 
@@ -105,6 +107,12 @@ pub struct Facts<'a> {
     pub closed: u16,
     /// Water runs in the last village of the north.
     pub spring: bool,
+    /// Yards of the lower houses that high water does not reach, a bit for each.
+    pub dry: u16,
+    /// The flood that was waited for has gone.
+    pub flooded: bool,
+    /// Homes around the first of these yards.
+    pub lower: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -270,7 +278,7 @@ impl Story {
             Need::Depth(n) => (f.depth.clamp(0.0, n as f32) as u32, n as u32),
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
-            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring => (self.handed(task.number, need).min(1) as u32, 1),
+            Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood => (self.handed(task.number, need).min(1) as u32, 1),
             Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
@@ -285,6 +293,8 @@ impl Story {
             Need::Survey(_) => (self.handed(task.number, need).count_ones(), MARKS as u32),
             Need::Station(_) => (self.handed(task.number, need).count_ones(), PARTS),
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
+            Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
+            Need::Lower(n) => (f.lower.min(n) as u32, n as u32),
             Need::Seal(n) => (f.sealed.min(n) as u32, n as u32),
             Need::Known(topic) => (f.known >> topic & 1, 1),
             Need::Read => (self.handed(task.number, need).count_ones(), pages::PAGES.len() as u32),

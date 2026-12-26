@@ -4,6 +4,8 @@
 
 #[path = "land/line.rs"]
 mod line;
+#[path = "land/cabin.rs"]
+pub mod cabin;
 #[path = "land/crypt.rs"]
 mod crypt;
 #[path = "land/hoard.rs"]
@@ -18,6 +20,10 @@ pub mod leak;
 pub mod ruin;
 #[path = "land/route.rs"]
 pub mod route;
+#[path = "land/shore.rs"]
+pub mod shore;
+#[path = "land/town.rs"]
+pub mod town;
 #[path = "land/river.rs"]
 pub mod river;
 

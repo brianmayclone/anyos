@@ -526,6 +526,11 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--story=plant") {
                 s.demo = Some(demo::fog::plant(s));
             }
+            for (held, arg) in ["--story=flood", "--story=dam"].into_iter().enumerate() {
+                if opts.split_whitespace().any(|o| o == arg) {
+                    s.demo = Some(demo::flood::seventh_chapter(s, held as u8));
+                }
+            }
             if opts.split_whitespace().any(|arg| arg == "--story=stone") {
                 s.demo = Some(demo::stone::sixth_chapter(s));
             }

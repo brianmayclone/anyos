@@ -1,6 +1,6 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 bis 6 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
+Stand: Kapitel 1 bis 7 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
 Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 7 und 8, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
@@ -57,11 +57,11 @@ Nach jedem Ende geht das Spiel weiter.
 ## Spielzeit, ehrlich gerechnet
 
 ```
-Hauptgeschichte 115 h gerechnet + 63 h geschätzt = 178 h
+Hauptgeschichte 104 h gerechnet + 60 h geschätzt = 165 h
 Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        144 h gerechnet + 109 h geschätzt = 252 h
-Davon Bahnfahrt 743 km = 21 h
-Vorsichtig, Schätzungen halbiert: 198 h, nur Hauptgeschichte 146 h
+Zusammen        133 h gerechnet + 106 h geschätzt = 239 h
+Davon Bahnfahrt 706 km = 20 h
+Vorsichtig, Schätzungen halbiert: 186 h, nur Hauptgeschichte 134 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -195,14 +195,14 @@ Erde zwischen Werk und letztem Dorf. Die Karte zeigt nur die Gegend, der Zähler
 rund 40 Felder. Verschlossen ist eine Tasche, wenn alle 18 Felder aus Beton sind. Die Schlacke
 kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverändert.
 
-### Kapitel 7: Hochwasser (23 h)
+### Kapitel 7: Hochwasser (10 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Der lange Regen | Dämme für drei Dörfer, Sandsäcke, Vorräte in die Höhe | 2.6 h | 1.5 h |
-| Entscheidung 8 | Die Nacht am Damm: das Werk halten oder die untere Stadt | 0.6 h | 1.5 h |
-| Nach der Flut | Zwölf Häuser, drei Brücken, zwei Kilometer Gleis | 7.3 h | 1.5 h |
-| Vom Dorf zur Stadt | Zwei Dörfer bekommen zusammen 30 Häuser; Bewohner bauen mit, du lieferst | 5.9 h | 2.0 h |
+| Der lange Regen | Dämme um die unteren Häuser von drei Dörfern, zwei Reihen Sandsäcke oder Stein, dazu Brot | 2.0 h | 1.0 h |
+| Entscheidung 8 | Die Nacht am Damm: das Werk halten oder die untere Stadt | 0.3 h | 0.8 h |
+| Nach der Flut | Je nach Entscheidung sechs Häuser am Fluss oder der gerissene Mast und Kabel; dazu die Brücke mit ihrem Gleis | 1.8 h | 1.2 h |
+| Vom Dorf zur Stadt | Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst | 1.7 h | 1.0 h |
 
 ### Kapitel 8: Eine Sonne im Ring (37 h)
 
@@ -242,13 +242,13 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
-| Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel | Werk im Norden. In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 4 | Kapitel 5 bis 8, Folgen des Vertrauens |
+| Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel, Werk im Norden, untere Häuser am Wasser | In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 7 | Kapitel 8, Folgen des Vertrauens |
 | Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
 | Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
-| Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre | Wachsen durch geliefertes Material |
-| Ereignisse | Sturm, auch angekündigt zu einem Kapitel, steigende Flüsse, Schnee | Flut zu einem Kapitel |
+| Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre, Wachsen durch geliefertes Material | – |
+| Ereignisse | Sturm, auch angekündigt zu einem Kapitel, Flutnacht mit Dämmen, Schnee | – |
 | Speichern und Netz | Stand der Geschichte im Spielstand | Geschichte für alle Spieler gemeinsam |
 
 Alte Welten bleiben, wie sie sind. Die Kampagne ist eine eigene Wahl beim Anlegen einer Welt.

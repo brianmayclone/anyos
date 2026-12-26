@@ -9,6 +9,8 @@ pub mod light;
 pub mod fog;
 #[path = "demo/bedside.rs"]
 pub mod bedside;
+#[path = "demo/flood.rs"]
+pub mod flood;
 #[path = "demo/stone.rs"]
 pub mod stone;
 #[path = "demo/northway.rs"]
@@ -97,6 +99,7 @@ enum Scene {
     Northway,
     Fog,
     Stone,
+    Flood(u8),
     /// With the train along a line.
     Journey,
     Collapse,
@@ -464,6 +467,11 @@ impl Demo {
                 let new = second != self.stage;
                 self.stage = second;
                 return fog::work(s, second, new);
+            }
+            Scene::Flood(held) => {
+                let new = second != self.stage;
+                self.stage = second;
+                return flood::work(s, held, second, new);
             }
             Scene::Stone => {
                 let new = second != self.stage;

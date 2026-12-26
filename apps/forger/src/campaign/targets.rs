@@ -30,6 +30,16 @@ pub fn targets(s: &GameState) -> Vec<Target> {
             Need::Spring if c.story.handed(task, i) == 0 => all.extend(village(s).map(|at| Target { at, name: "The last village" })),
             // Only the land they lie in, the counter has to find them.
             Need::Leaks => all.extend(c.site.ruin.zip(village(s)).map(|(r, v)| Target { at: [(r.middle[0] + v[0]) / 2, (r.middle[2] + v[1]) / 2], name: "Slag in the ground" })),
+            Need::Dams => {
+                let done = c.story.handed(task, i);
+                all.extend(c.flood.yards.iter().enumerate().filter(|(k, _)| done >> k & 1 == 0).map(|(_, y)| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" }));
+                all.extend(c.flood.weak.map(|at| Target { at, name: "Water comes through here" }));
+            }
+            Need::Flood => {
+                all.extend(c.flood.yards.iter().map(|y| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" }));
+                all.extend(c.flood.weak.map(|at| Target { at, name: "Water comes through here" }));
+            }
+            Need::Lower(_) => all.extend(c.flood.yards.first().map(|y| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" })),
             _ => {}
         }
     }

@@ -255,6 +255,29 @@ fn painted(id: block::Id, u: f32, v: f32) -> Option<Point> {
             let ember = blend(crust, [214.0, 62.0, 14.0], wide * (0.25 + 0.75 * hot));
             (blend(ember, [255.0, 190.0, 74.0], line * hot), broad * 4.0 - wide * 3.0)
         }
+        block::SANDBAG => {
+            // Three rows of full sacks, each row set off by a third,
+            // so that it goes on above and below.
+            let row = floor(v * 3.0);
+            let (up, along) = (v * 3.0 - row as f32, u * 2.0 + row as f32 / 3.0);
+            let n = floor(along);
+            let across = along - n as f32;
+            let own = chance(n.rem_euclid(2), row, 402) - 0.5;
+            // A full pillow with round corners, uneven like loose sand.
+            let lump = cloud(u, v, 5, 7, 403) * 0.12;
+            let (x, y) = ((across * 2.0 - 1.0).abs() * 1.02 + lump, (up * 2.0 - 1.0).abs() * 1.04 + lump * 0.7);
+            let full = 1.0 - (x * x * x * x * x * x + y * y * y * y).min(1.0);
+            let belly = smooth(0.0, 0.75, full);
+            let gap = 1.0 - smooth(0.0, 0.16, full);
+            // The end is folded over and sewn up.
+            let hem = 1.0 - smooth(0.0, 0.025, (across - 0.13).abs());
+            let folds = noise(u, v, 40, 10, 405) * (1.0 - smooth(0.1, 0.34, across.min(1.0 - across)));
+            let (warp, weft) = (sin_cos(u * 72.0 * 6.283_185).0, sin_cos(v * 72.0 * 6.283_185).0);
+            let light = belly * 30.0 - 22.0 - (up - 0.4) * 26.0 + own * 20.0 + warp * weft * 5.0 - folds * 22.0 - hem * belly * 30.0;
+            let cloth = tint([180.0, 153.0, 108.0], light);
+            let dark = [44.0, 37.0, 28.0];
+            ([0, 1, 2].map(|k| cloth[k] * (1.0 - gap) + dark[k] * gap), belly * 15.0 - folds * 2.5 - hem * 1.5 + warp * weft * 0.3)
+        }
         block::CONCRETE => {
             let broad = cloud(u, v, 3, 3, 360);
             let grain = noise(u, v, 90, 90, 364);
@@ -491,7 +514,7 @@ fn close(id: block::Id) -> [f32; 2] {
     match id {
         block::STONE | block::COBBLESTONE | block::BEDROCK | block::GRAVEL | block::BRICK | block::CONCRETE | block::SLAG => [13.0, 0.75],
         block::COAL_ORE | block::IRON_ORE | block::GOLD_ORE | block::DIAMOND_ORE => [12.0, 0.6],
-        block::DIRT | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | GRASS_BANK => [15.0, 0.8],
+        block::DIRT | block::SAND | block::CLAY | block::CEMENT | block::CONCRETE_WET | block::SANDBAG | GRASS_BANK => [15.0, 0.8],
         block::WOOD_PLANKS | block::WOOD_LOG | CUT_LOG => [9.0, 0.4],
         block::SNOW => [5.0, 0.35],
         _ => [0.0; 2],

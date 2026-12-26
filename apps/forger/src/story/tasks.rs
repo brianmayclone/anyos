@@ -1,7 +1,7 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, CORE, NORTH, OWNER, POWER, RAILS, TRUTH};
+use super::choices::{COAL, CORE, DAM, NORTH, OWNER, POWER, RAILS, TRUTH};
 use super::{Facts, Taker, Who, Who::*};
 use crate::block::{self, Id};
 
@@ -57,6 +57,12 @@ pub enum Need {
     Leaks,
     /// A fountain that runs in the last village of the north.
     Spring,
+    /// Dams that keep high water from the lower houses of three villages.
+    Dams,
+    /// Live through the flood that comes for it.
+    Flood,
+    /// Homes around the first of the lower yards.
+    Lower(u16),
 }
 
 impl Need {
@@ -76,6 +82,7 @@ impl Need {
             Self::Station(which) => Some(f.built[which as usize]),
             Self::Read => Some(f.read),
             Self::Leaks => Some(f.closed),
+            Self::Dams => Some(f.dry),
             _ => None,
         }
     }
@@ -90,6 +97,7 @@ impl Need {
             Self::Lit(n) => f.lit >= n,
             Self::Catch => f.caught,
             Self::Spring => f.spring,
+            Self::Flood => f.flooded,
             Self::Chain(n) => f.chain >= n as f32,
             Self::Tell(stop) => f.stop == Some(stop),
             _ => false,
@@ -127,6 +135,8 @@ pub const WATCH: u8 = 40;
 
 /// The old core is shut in.
 pub const SEALED: u8 = 58;
+/// Two villages become towns.
+pub const TOWN: u8 = 68;
 /// Topics of the desk, by their numbers in `research.rs`.
 const CONCRETE: u8 = 4;
 const FISSION: u8 = 9;
@@ -165,7 +175,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 62] = [
+pub const TASKS: [Task; 69] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -234,6 +244,14 @@ pub const TASKS: [Task; 62] = [
     main(59, 6, "Coal and water", "Without the stone the power must come from somewhere: more generators, more water wheels, and coal for the winter.", &[56], &[Works(block::GENERATOR, 8), Works(block::WATER_WHEEL, 12), Bring(Mara, block::COAL_ORE, 400)]).if_way(CORE, 2).earns(&[(Mara, 2), (Jorin, 1)]).by(Mara, "Good. Let it lie. But people have got used to the light, and they will not ask where it comes from as long as it burns. Eight generators, twelve wheels, and coal in the shed before the snow. That is honest work. I will count it."),
     main(60, 6, "The leak", "Slag from the plant lies in the ground on the way to the last village. Find eight places with the counter, dig them out and fill them with concrete. The village needs clean water from a pipe.", &[56], &[Leaks, Spring]).earns(&[(Levin, 2)]).by(Levin, "The children up here cough, and the well tastes of iron. Runa says it creeps through the ground, from the plant down to us. One sees nothing. But your box can hear it. Find the places, dig it out, pour concrete in. And until then we need water that comes from elsewhere."),
     main(61, 6, "Ten villages", "Lead the line on, to the north too, until ten villages have light at the same time.", &[57, 58, 59], &[Lit(10)]).gives(block::GOLD, 40).earns(&[(Jorin, 1), (Levin, 1), (Mara, 1)]).by(Jorin, "Do you remember the first evening, with a single lamp? Now they stand at the platform in every village and ask me when it is their turn. Ten, I said. I just said a number. Now you will have to make it true."),
+    // Chapter 7: high water.
+    main(62, 7, "The long rain", "The river is rising. Shut off the lower houses of three villages: stone or sandbags, two blocks high and two thick. The pointer shows where water would come through. And bring bread up the hill.", &[60, 61], &[Dams, Supply(1, block::BREAD, 30), Supply(2, block::BREAD, 30), Supply(3, block::BREAD, 30)]).earns(&[(Mara, 1), (Jorin, 1)]).by(Mara, "It has rained in the mountains for nine days. I have marked the river every morning, and every morning my mark was under water. People have built down at the bank, because the land is level there. If nobody builds a dam, they will have water in their beds. Three villages. I do not know if we have a week."),
+    main(63, 7, "The night at the dam", "There are not enough hands for both. Decide what is held tonight.", &[62], &[Decide(DAM)]).by(Mara, "It comes tonight. I have counted twice: there are hands for one place. Either we stand at the power line and pile up sacks around the masts, and there is light tomorrow. Or we stand below, with the houses. I know what I would say. But I was wrong once already, and so I am asking you."),
+    main(64, 7, "High water", "Go to a dam before the river comes, and stay out of the water.", &[63], &[Flood]).by(Jorin, "I have brought the engine up to the highest siding. If the bridge holds, I will come and get you in the morning. If it does not, I will come on foot."),
+    main(65, 7, "Mud in the rooms", "The river has taken the first of the lower quarters. Six homes with a door, a bed and light have to stand there again.", &[64], &[Lower(6)]).if_way(DAM, 0).earns(&[(Mara, 2)]).by(Mara, "The light stayed on. From above one could see it all very well: how the water went into the houses. Nobody died. They sit in the waiting room and do not say anything. Build them something, please. And build it better."),
+    main(66, 7, "Dark again", "The river has torn down masts. Ten villages want their light back, and Runa needs copper wire.", &[64], &[Bring(Runa, block::CABLE, 80), Lit(10)]).if_way(DAM, 1).earns(&[(Runa, 2)]).by(Runa, "The houses stand. I was against it, and I was wrong, write that down. But somewhere out there a mast lies in the mud, and behind it everything is dark. Bring me wire, and then we go and look."),
+    main(67, 7, "The river keeps nothing", "A bridge is gone, and with it the rails. Join four villages to the first station again.", &[64], &[Join(4)]).earns(&[(Jorin, 2)]).by(Jorin, "Eighteen metres. I have paced it out, on this side. The river has taken deck, sleepers and rails, and on the other bank people wait for flour. My grandfather built this bridge in a summer. We have a week."),
+    main(68, 7, "From village to town", "Two villages want to grow. Bring them bricks, planks and glass, they build the houses themselves.", &[65, 66, 67], &[Supply(1, block::BRICK, 600), Supply(1, block::WOOD_PLANKS, 900), Supply(1, block::GLASS, 72), Supply(2, block::BRICK, 600), Supply(2, block::WOOD_PLANKS, 900), Supply(2, block::GLASS, 72)]).gives(block::GOLD, 60).earns(&[(Mara, 2), (Kasper, 1), (Levin, 1)]).by(Mara, "Do you know who stood at my door this morning? Four families. From the north, from the east, one from very far away. They have heard that there is light here, and a train. I said we have no room. And then I thought: that is the most beautiful sentence I have said in thirty years."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

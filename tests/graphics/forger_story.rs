@@ -12,8 +12,8 @@ use story::choices::*;
 use story::tasks::{Need, TASKS};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -68,9 +68,9 @@ fn numbers_are_unique_and_lead_somewhere() {
 #[test]
 fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
-    for (owner, power, north, truth, core) in [(0, 0, 0, 0, 0), (1, 1, 1, 1, 1), (2, 0, 1, 2, 2)] {
+    for (owner, power, north, truth, core, dam) in [(0, 0, 0, 0, 0, 0), (1, 1, 1, 1, 1, 1), (2, 0, 1, 2, 2, 0)] {
         for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core][c as usize]);
+            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core, dam][c as usize]);
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
@@ -192,7 +192,7 @@ fn somebody_always_tells_how_it_goes_on() {
         seen += 1;
     }
     // The mine comes to life on the way.
-    assert!(seen == 43 && !s.is_done(16), "{seen}");
+    assert!(seen == 48 && !s.is_done(16), "{seen}");
 }
 
 /// People at a stop take what is for them and nothing else, load by load.
@@ -333,4 +333,34 @@ fn the_old_core_is_shut_in_and_the_leaks_are_closed() {
     assert_eq!(s.check(&Facts { spring: true, ..NOTHING })[0].number, 60);
     assert!(s.check(&Facts { lit: 9, ..NOTHING }).is_empty());
     assert_eq!(s.check(&Facts { lit: 10, ..NOTHING })[0].number, 61);
+}
+
+#[test]
+fn the_flood_asks_and_leaves_work_behind() {
+    let ready = |dam: u8| {
+        let mut b = Story::default().pack();
+        b[..7].copy_from_slice(&[0xFF; 7]);
+        b[7] = 0b0011_1111;
+        b[16..23].copy_from_slice(&[1; 7]);
+        let mut s = Story::unpack(&b).unwrap();
+        assert_eq!((s.chapter(), s.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>()), (7, vec![62]));
+        // One dam after the other, and each one stays counted.
+        for bit in 0..3 {
+            assert!(!s.is_done(62) && s.question().is_none());
+            while s.hand(Taker::Stop(bit + 1), |_| 50).is_ok() {}
+            s.check(&Facts { dry: 1 << bit, ..NOTHING });
+        }
+        assert!(s.is_done(62) && s.decide(DAM, dam));
+        s.check(&NOTHING);
+        assert!(s.check(&NOTHING).is_empty());
+        assert_eq!(s.check(&Facts { flooded: true, ..NOTHING })[0].number, 64);
+        s
+    };
+    let mut plant = ready(0);
+    assert_eq!(plant.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>(), [65, 67]);
+    assert_eq!(plant.check(&Facts { lower: 6, ..NOTHING })[0].number, 65);
+    assert_eq!(plant.check(&Facts { joined: 4, ..NOTHING })[0].number, 67);
+    assert_eq!(plant.hand(Taker::Stop(1), |_| 250), Ok((block::BRICK, 250)));
+    let town = ready(1);
+    assert_eq!(town.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>(), [66, 67]);
 }

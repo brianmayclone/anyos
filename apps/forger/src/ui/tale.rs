@@ -61,6 +61,9 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Seal(_) => (String::from(t("Core shut in (%)")), count),
         Need::Leaks => (String::from(t("Leaks closed")), count),
         Need::Spring => (String::from(t("A fountain in the last village")), mark(has)),
+        Need::Dams => (String::from(t("Lower houses behind a dam")), count),
+        Need::Flood => (String::from(t("Get through the flood")), mark(has)),
+        Need::Lower(_) => (String::from(t("Homes at the river")), count),
         Need::Tell(_) => (String::new(), mark(has)),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),
     }

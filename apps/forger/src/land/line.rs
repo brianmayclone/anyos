@@ -45,6 +45,8 @@ const LEFT: i32 = PLATFORM + 8;
 /// The leg with the broken viaduct and the buried tunnel, and how much of
 /// them is gone.
 const BROKEN: i32 = 1;
+/// Steps of a bridge a flood takes.
+const WASHED: i32 = 18;
 const GAPE: i32 = 24;
 const FALLEN: i32 = 14;
 
@@ -476,6 +478,20 @@ impl Lines {
     pub fn broken(&self) -> (usize, usize) {
         let at = stop(self.of, 0, BROKEN).pos;
         self.leg(at[0], at[2] + PASS).map_or((0, 0), |l| (l.gone.len(), l.buried.len()))
+    }
+
+    /// What a flood takes of the leg from this stop to the next: rails and
+    /// deck in the middle of its longest bridge, or of the bed without one.
+    pub fn washed(&self, stop: i32) -> Vec<[i32; 3]> {
+        let at = self::stop(self.of, 0, stop).pos;
+        let Some(leg) = self.leg(at[0], at[2] + PASS) else { return Vec::new() };
+        let part = Some(leg.middle(Way::Bridge, WASHED)).filter(|r| !r.is_empty()).unwrap_or_else(|| leg.middle(Way::Ground, WASHED));
+        let place = |s: i32, by: i32, up: i32| {
+            let ([x, z], y) = (leg.column(s), leg.beds[s as usize].0 as i32);
+            // Beside the rails, whichever way they lead here.
+            if leg.ahead(s) == 1 { [x, y + up, z + by] } else { [x + by, y + up, z] }
+        };
+        part.flat_map(|s| (-2..=2).flat_map(move |by| (-1..=2).map(move |up| (s, by, up)))).map(|(s, by, up)| place(s, by, up)).collect()
     }
 
     /// The villages at the next stops both ways.

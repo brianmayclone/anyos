@@ -12,10 +12,11 @@ machines or concrete.
 import sys
 
 # Seconds for one piece, measured.
+# A sack is reckoned from its sand, hay and making, not measured.
 MAKE = dict(rail=0.83, brick=1.28, plank=0.61, glass=3.70, concrete=5.19, cable=1.97, pole=7.65,
             iron=11.58, gold=31.80, diamond=46.50, pitch=37.50, station=190.5, loco=131.4,
             hopper=65.5, turbine=229.5, core=642.8, vessel=165.2,
-            stone=0.78, coal=7.6, ore=10.3, wood=1.45, food=20.0)
+            sack=1.6, stone=0.78, coal=7.6, ore=10.3, wood=1.45, food=20.0)
 PUT = 1.2       # seconds to lay a block with a look at it
 DIG = 0.5       # a block of rock with a pickaxe
 WALK = 4.3 / 1.4  # metres a second on foot, with detours
@@ -91,10 +92,10 @@ MAIN = [
   ("Zehn Dörfer", "Netz nach Norden, fünf weitere Anschlüsse", line(6.1 + 2 * HOP) + bring(station=5) + ride(40), 1.0),
   ("Das Leck", "Acht Stellen mit dem Zähler finden, ausgraben, mit Beton füllen, Leitung für Trinkwasser", dig(700) + build(concrete=144) + bring(iron=120) + walk(6) + ride(12), 2.5)]),
  ("7", "Hochwasser", [
-  ("Der lange Regen", "Dämme für drei Dörfer, Sandsäcke, Vorräte in die Höhe", build(stone=2600, plank=600) + ride(20) + bring(food=60), 1.5),
-  ("ENTSCHEIDUNG 8", "Die Nacht am Damm: das Werk halten oder die untere Stadt", build(stone=500) + ride(10), 1.5),
-  ("Nach der Flut", "Zwölf Häuser, drei Brücken, zwei Kilometer Gleis", house(12) + bridge(130) + rails(2) + ride(25), 1.5),
-  ("Vom Dorf zur Stadt", "Zwei Dörfer bekommen zusammen 30 Häuser; Bewohner bauen mit, du lieferst", bring(brick=1650, plank=4200, stone=2100, wood=600, glass=480) + house(6) + ride(60), 2.0)]),
+  ("Der lange Regen", "Dämme um die unteren Häuser von drei Dörfern, zwei Reihen Sandsäcke oder Stein, dazu Brot", build(sack=750) + ride(6 * HOP) + bring(food=90) + walk(4), 1.0),
+  ("ENTSCHEIDUNG 8", "Die Nacht am Damm: das Werk halten oder die untere Stadt", h(680) + ride(HOP), 0.8),
+  ("Nach der Flut", "Je nach Entscheidung sechs Häuser am Fluss oder der gerissene Mast und Kabel; dazu die Brücke mit ihrem Gleis", house(3) + bridge(18) + rails(0.05) + ride(8 * HOP), 1.2),
+  ("Vom Dorf zur Stadt", "Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst", bring(brick=1200, plank=1800, glass=144) + ride(10 * HOP), 1.0)]),
  ("8", "Eine Sonne im Ring", [
   ("Alles, was man wissen kann", "Magnete, Kälte, Plasma, schweres Wasser, Fusion", bring(gold=230, iron=190, diamond=95, glass=140) + h(120 * 40), 2.0),
   ("Der Ringplatz", "Platz am See, 625 Felder Beton, Graben und Halle", dig(5000) + build(concrete=1900, glass=500) + plan(60), 1.5),
