@@ -48,6 +48,8 @@ cc -O2 -fno-builtin -w -DWXE64 -Wl,-z,noexecstack tests/compat/memory_blocks_hos
 build/ci-tests/memory_blocks
 cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pixels
 build/ci-tests/layer_pixels
+# With the PulseAudio library, if the computer has it.
+python3 tests/audio/lxe_sound.py
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib

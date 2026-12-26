@@ -383,8 +383,26 @@ x86-64 build host before configuring CMake. The driver accepts stereo
 16-bit PCM at 48 kHz. ALSA converts other rates and formats. Playback
 requires audio permission and an active anyOS audio driver. AC’97 and
 Intel HDA expose queued frames from the DMA cursor. The guest test covers
-AC’97 playback. Microphone capture and independent mixing of concurrent
-applications remain open.
+AC’97 playback.
+
+Programs that use PulseAudio talk to [`lxe-sound`](../../bin/lxe/linux/sound/server.h).
+It starts with each graphical program and offers the native protocol,
+version 22, on a socket in the private runtime directory of the user.
+`PULSE_SERVER` names it. The server has one output, its monitor and one
+microphone. It converts formats, rates and channels to 48 kHz stereo and
+mixes the streams of the program, so that anyOS shows the program once in
+its volume list. A recording from the microphone opens the usual question
+of anyOS. Until it is answered, and after a refusal, the program hears
+silence. The monitor only has the sound of the same program, not that of
+the whole computer. Uploaded samples, modules, shared memory and moving a
+stream do not exist.
+
+The [host test](../../tests/audio/lxe_sound.py) runs the server with
+replaced devices against the PulseAudio library of the build computer:
+
+```sh
+python3 tests/audio/lxe_sound.py
+```
 
 Run the [guest test](../../tests/compat/audacity.py) with a new output directory.
 It downloads the distribution packages to a disposable image and checks the

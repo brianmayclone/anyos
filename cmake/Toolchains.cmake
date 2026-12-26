@@ -134,6 +134,24 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR MATCH
     )
     list(APPEND C_TOOLCHAIN_DEPS "${LXE_SECRETS_ELF}")
 
+    # Sound for programs that use PulseAudio.
+    set(LXE_SOUND_SRC "${CMAKE_SOURCE_DIR}/bin/lxe/linux/sound")
+    set(LXE_SOUND_ELF "${LXE_USER_DIR}/lxe-sound")
+    set(LXE_SOUND_FILES main.c server.c command.c info.c stream.c mixer.c convert.c wire.c device.c)
+    list(TRANSFORM LXE_SOUND_FILES PREPEND "${LXE_SOUND_SRC}/")
+    add_custom_command(
+      OUTPUT "${LXE_SOUND_ELF}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${LXE_USER_DIR}"
+      COMMAND ${CLANG_EXECUTABLE} -std=c11 -O2 -Wall -Wextra -s "-I${LXE_XCB_INCLUDE_DIR}"
+        ${LXE_SOUND_FILES} "${LXE_XCB_LIBRARY}" -lm -o "${LXE_SOUND_ELF}"
+      COMMAND chmod 0755 "${LXE_SOUND_ELF}"
+      DEPENDS ${LXE_SOUND_FILES} "${LXE_SOUND_SRC}/server.h" "${LXE_SOUND_SRC}/convert.h"
+        "${LXE_SOUND_SRC}/wire.h" "${LXE_SOUND_SRC}/device.h"
+      COMMENT "Building LXE sound server"
+      VERBATIM
+    )
+    list(APPEND C_TOOLCHAIN_DEPS "${LXE_SOUND_ELF}")
+
     add_custom_target(lxe-tray DEPENDS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}" "${LXE_USER_ELF}")
     list(APPEND C_TOOLCHAIN_DEPS "${LXE_TRAY_ELF}" "${LXE_SESSION_ELF}")
   endif()

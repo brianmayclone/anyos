@@ -102,6 +102,8 @@ full|py:packaging|python3-packaging|python3-packaging|python-packaging|-
 full|inc:alsa/pcm_external.h|libasound2-dev|alsa-lib-devel|alsa-lib|-
 full|inc:vulkan/vk_icd.h|libvulkan-dev|vulkan-headers|vulkan-headers|-
 full|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
+tests|inc:xcb/xcb.h|libxcb1-dev|libxcb-devel|libxcb|-
+tests|lib:libpulse-simple.so.0|libpulse0|pulseaudio-libs|libpulse|-
 tests|iasl|acpica-tools|acpica-tools|acpica|acpica
 tests|xorriso|xorriso|xorriso|libisoburn|xorriso
 tests|zstd|zstd|zstd|zstd|zstd

@@ -532,13 +532,20 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         .then(crate::memory::virtual_mem::LayoutChange::begin);
 
     let result = match nr {
-        // ALSA output: 48 kHz stereo S16_LE. No global stop, capture or
-        // volume controls are exposed to Linux clients.
+        // Sound: 48 kHz stereo S16_LE. No global stop or volume controls are
+        // exposed to Linux clients. A recording waits for the user's consent
+        // as it does for native programs.
         #[cfg(target_arch = "x86_64")]
         0x4159_5043 => {
             use crate::{drivers::audio, task::{capabilities::CAP_AUDIO, scheduler}};
             if scheduler::current_thread_capabilities() & CAP_AUDIO == 0 {
                 linux_err(EACCES)
+            } else if matches!(a1, 3..=5) {
+                let bytes = a3.min(1024) as u32 * 4;
+                match handlers::capture::control(a1 as u32 + 8, a2, bytes) {
+                    u32::MAX => linux_err(EACCES),
+                    n => (n / 4) as u64,
+                }
             } else if !audio::is_available() {
                 linux_err(ENODEV)
             } else {

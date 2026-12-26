@@ -1,29 +1,51 @@
 // SPDX-License-Identifier: MIT
 // Runs inside dbus-run-session after lxe-user has established the desktop
 // user. Keep the application as the direct child and preserve its exit code.
+#define _GNU_SOURCE
+#include <fcntl.h>
 #include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/types.h>
 #include <unistd.h>
 
+#define SOUND "/usr/local/bin/lxe-sound"
+
+// The helper writes or closes its output when it is ready.
+static int start_helper(const char *path, const char *name, const char *argument) {
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0) return -1;
+    pid_t child = fork();
+    if (child == 0) {
+        if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(1);
+        execl(path, name, argument, (char *)0);
+        _exit(1);
+    }
+    close(fds[1]);
+    if (child > 0) return fds[0];
+    close(fds[0]);
+    return -1;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] != '/') return 126;
-    int fds[2];
-    if (pipe(fds) == 0) {
-        pid_t watcher = fork();
-        if (watcher == 0) {
-            close(fds[0]);
-            if (dup2(fds[1], STDOUT_FILENO) < 0) _exit(1);
-            if (fds[1] != STDOUT_FILENO) close(fds[1]);
-            execl("/usr/local/bin/lxe-tray", "lxe-tray", (char *)0);
-            _exit(1);
-        }
-        close(fds[1]);
-        if (watcher > 0) {
-            // Do not block a desktop launch if the optional helper fails.
-            struct pollfd ready = {fds[0], POLLIN, 0};
-            poll(&ready, 1, 500);
-        }
-        close(fds[0]);
+    struct pollfd ready[2] = {{-1, POLLIN, 0}, {-1, POLLIN, 0}};
+    ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL);
+
+    // Each start of a program has its own sound server, see bin/lxe/linux/sound.
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    char folder[96], server[112];
+    if (runtime && !getenv("PULSE_SERVER") && access(SOUND, X_OK) == 0 &&
+        snprintf(folder, sizeof folder, "%s/pulse.%d", runtime, (int)getpid()) < (int)sizeof folder) {
+        ready[1].fd = start_helper(SOUND, "lxe-sound", folder);
+        snprintf(server, sizeof server, "unix:%s/native", folder);
+        if (ready[1].fd >= 0) setenv("PULSE_SERVER", server, 1);
+    }
+    // Do not block a desktop launch if an optional helper fails.
+    for (int i = 0; i < 2; ++i) {
+        if (ready[i].fd < 0) continue;
+        poll(&ready[i], 1, 500);
+        close(ready[i].fd);
     }
     execv(argv[1], argv + 1);
     return 127;
