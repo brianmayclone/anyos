@@ -75,7 +75,7 @@ int WIN(SetForegroundWindow, 4) SetForegroundWindow(uintptr_t h) {
 // Called with the queue lock held. Native controls have no PE window proc.
 static u32 raw_owner(uintptr_t h) {
     Window64 *b = h ? binding(h) : NULL;
-    return b && !b->proc ? b->tid : WxeWindowOwner(h);
+    return b && (!b->proc || b->ending) ? b->tid : WxeWindowOwner(h);
 }
 
 static void release_children(uintptr_t h) {
@@ -718,11 +718,9 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
 }
 // The native thunk detaches the surface before dispatching WM_DESTROY.
 // Preserve the final placement until WM_NCDESTROY releases this binding.
-void wxe_depart(uintptr_t);
-void wxe_departed(uintptr_t);
 int wxe_departing(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
-    if (wxe_departing(h)) return 1; // again from its own WM_DESTROY
+    if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
@@ -734,9 +732,10 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
         if (b->serial == serial) b->destroying = last;
         leave();
     }
-    if (serial) wxe_depart(h);
+    uintptr_t tree[WINDOWS];
+    unsigned windows = serial ? wxe_end_tree(h, tree) : 0;
     int ok = WxeDestroyWindow(h);
-    if (serial) wxe_departed(h);
+    wxe_end_done(tree, windows);
     if (ok) wxe_gdi_destroy(h);
     enter();
     if (serial && b->serial == serial) b->destroying.length = 0;

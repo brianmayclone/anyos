@@ -8,8 +8,9 @@ typedef uintptr_t Window;
 typedef struct {
     Window h;
     int client[4], frame[4], origin[2];
+    u32 atom;
 } Departing;
-enum { DEPARTING = 64 };
+enum { DEPARTING = 256 };
 static Departing departing[DEPARTING];
 static volatile int guard;
 static void lock(void) {
@@ -23,8 +24,10 @@ static int client_rect(Window h, void *r) { return wxe_call(0x11d, h, U(r), 0, 0
 static int window_rect(Window h, void *r) { return wxe_call(0x11e, h, U(r), 0, 0); }
 static int to_screen(Window h, void *p) { return wxe_call(0x165, h, U(p), 0, 0); }
 static int to_client(Window h, void *p) { return wxe_call(0x13d, h, U(p), 0, 0); }
+static u32 WxeWindowClassAtom(Window h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
 #else
 #define API(name, bytes) __declspec(dllexport) name
+DISPATCH_IMPORT u32 WxeWindowClassAtom(Window, int);
 DISPATCH_IMPORT int WxeNativeClientRect(Window, void *);
 DISPATCH_IMPORT int WxeNativeWindowRect(Window, void *);
 DISPATCH_IMPORT int WxeNativeClientToScreen(Window, void *);
@@ -36,8 +39,9 @@ DISPATCH_IMPORT int WxeNativeScreenToClient(Window, void *);
 #endif
 
 void wxe_depart(Window h) {
-    Departing d = {h, {0}, {0}, {0}};
+    Departing d = {h, {0}, {0}, {0}, 0};
     if (!h || !window_rect(h, d.frame) || !client_rect(h, d.client) || !to_screen(h, d.origin)) return;
+    d.atom = WxeWindowClassAtom(h, 1);
     lock();
     Departing *slot = NULL;
     for (unsigned i = 0; i < DEPARTING; ++i) {
@@ -66,6 +70,12 @@ static int find(Window h, Departing *d) {
 int wxe_departing(Window h) {
     Departing d;
     return find(h, &d);
+}
+
+// The class of such a window, for GetClassName.
+u32 wxe_departing_atom(Window h) {
+    Departing d;
+    return find(h, &d) ? d.atom : 0;
 }
 
 #ifdef _M_IX86
@@ -111,9 +121,4 @@ int API(WxeScreenToClient, 8)(Window h, int *p) {
     p[0] -= d.origin[0];
     p[1] -= d.origin[1];
     return 1;
-}
-
-int wxe_is_departing(Window h) {
-    Departing d;
-    return find(h, &d);
 }

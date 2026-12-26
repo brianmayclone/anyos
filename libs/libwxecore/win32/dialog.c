@@ -485,10 +485,17 @@ u32 WIN(FindWindowExA, 16) FindWindowExA(u32 parent, u32 after, u32 cls, u32 tit
 u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167, cls, title, 0, 0); }
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
+int wxe_departing(uintptr_t);
+uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && s->owner) return s->owner;
-    return wxe_call(0x12c, hwnd, 0, 0, 0);
+    u32 parent = wxe_call(0x12c, hwnd, 0, 0, 0);
+    if (!parent && wxe_departing(hwnd)) {
+        parent = GetAncestor(hwnd, 1); // GA_PARENT
+        if (parent == 1) parent = 0; // the desktop
+    }
+    return parent;
 }
 int __stdcall GetWindowRect(u32, void *);
 static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 flags) {
@@ -904,26 +911,35 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     return s->result;
 }
 
+unsigned wxe_end_tree(uintptr_t, uintptr_t *);
+void wxe_end_done(const uintptr_t *, unsigned);
+void wxe_end_messages(const uintptr_t *, unsigned, unsigned);
+int wxe_end_early(uintptr_t);
+
 static void close_session(Session *s) {
+    uintptr_t tree[256];
+    unsigned windows = 0;
     if (s->hwnd && dialog_for(s->hwnd) == s) {
         s->done = s->closing = 1;
         for (unsigned i = 0; i < sizeof pages / sizeof pages[0]; ++i)
             if (pages[i].parent == s->hwnd && !pages[i].done)
                 close_session(&pages[i]);
+        windows = wxe_end_tree(s->hwnd, tree);
         tell(s->hwnd, 2, 0, 0);
+        wxe_end_messages(tree, windows, 1);
         tell(s->hwnd, 0x82, 0, 0);
         forget_session(s);
     }
     if (s->hwnd) {
         unbind_window(s->hwnd);
         wxe_call(0x119, s->hwnd, 0, 0, 0);
+        wxe_end_done(tree, windows);
         s->hwnd = 0;
     }
 }
 
 int __stdcall IsWindow(u32);
 u32 __stdcall VirtualQuery(const void *, u32 *, u32);
-uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 
 static int open_template(u32 instance, const u16 *key, u32 parent, DialogProc proc,
                          u32 param, int blocking, int indirect) {
@@ -1079,12 +1095,9 @@ int WIN(SendDlgItemMessageA, 20) SendDlgItemMessageA(u32 hwnd, int id, u32 msg, 
     return child ? SendMessageA(child, msg, w, l) : 0;
 }
 
-void wxe_depart(uintptr_t);
-void wxe_departed(uintptr_t);
-int wxe_departing(uintptr_t);
 int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (!hwnd) { SetLastError(1400); return 0; }
-    if (wxe_departing(hwnd)) return 1; // again from its own WM_DESTROY
+    if (wxe_departing(hwnd)) return wxe_end_early(hwnd); // from a WM_DESTROY of this tree
     Session *s = dialog_for(hwnd);
     if (s && (s == &modeless || s->parent)) {
         if (s->closing || wxe_destruction_refused(hwnd)) return 0;
@@ -1095,19 +1108,15 @@ int WIN(DestroyWindow, 4) DestroyWindow(u32 hwnd) {
     if (modeless.hwnd && modeless.owner == hwnd && !modeless.done)
         close_session(&modeless);
     if (wxe_destruction_refused(hwnd)) return 0;
-    wxe_depart(hwnd);
+    uintptr_t tree[256];
+    unsigned windows = wxe_end_tree(hwnd, tree);
     u32 result = wxe_call(0x119, hwnd, 0, 0, 0);
-    if (result > 65535) {
-        DialogProc proc = window_proc(hwnd);
-        if (proc)
-            proc(hwnd, 2, 0, 0);
-        proc = window_proc(hwnd);
-        if (proc)
-            proc(hwnd, 0x82, 0, 0);
-    }
-    wxe_departed(hwnd);
-    if (result)
+    if (result) {
+        // A native control without a procedure of the program hears nothing.
+        wxe_end_messages(tree, windows, result > 65535 ? 0 : 1);
         unbind_window(hwnd);
+    }
+    wxe_end_done(tree, windows);
     return result != 0;
 }
 int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {

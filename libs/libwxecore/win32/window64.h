@@ -30,6 +30,7 @@ typedef struct {
     u32 zoom_request; // 1 restore, 2 maximize: asked for, not yet confirmed
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
+    u32 ending; // see ending.h
     void *list_rows;
     u32 list_count, list_capacity, list_version;
     int list_view, list_busy, list_paused, list_dirty;
@@ -446,8 +447,7 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     int valid = h && raw_owner(h) != 0;
     leave();
     PeerInfo peer;
-    int wxe_is_departing(uintptr_t);
-    return valid || (h && wxe_is_departing(h)) || peer_info(h, &peer);
+    return valid || peer_info(h, &peer);
 }
 
 // Process awareness is independent of per-thread overrides.
@@ -662,6 +662,7 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
 }
 
 static void first_show(uintptr_t h, int created);
+#include "ending.h"
 uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -682,6 +683,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         client_frame(h, serial, ((const uintptr_t *)l)[6]);
         if (icon) wxe_bind_icon(h, icon);
     }
+    if (m == 2) ending_step(h, ENDING_TOLD);
     uintptr_t result = accepted ? call_bound(h, serial, m, w, l) : UINTPTR_MAX;
     if (m == 15)
         draw_buttons(h, serial);
@@ -696,7 +698,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         for (unsigned i = 0; i < WINDOWS; ++i) {
             enter();
             Window64 *child = &bindings[i];
-            uintptr_t hwnd = child->proc && child->tid == me() && child->child_of == h
+            uintptr_t hwnd = child->proc && child->tid == me() && child->child_of == h && child->ending < ENDING_TOLD
                              ? child->h : 0;
             int transferred = child->reparented;
             leave();

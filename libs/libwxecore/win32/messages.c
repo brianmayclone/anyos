@@ -62,6 +62,7 @@ typedef struct {
     Annotation *annotations;
     int imc_detached, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t menu;
+    u32 ending; // see ending.h
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -973,6 +974,7 @@ void unbind_window(u32 h) {
         }
     leave();
 }
+#include "ending.h"
 void release_queue(void) {
     u32 tid = me();
     enter();

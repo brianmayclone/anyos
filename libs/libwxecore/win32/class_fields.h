@@ -135,7 +135,9 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
 #endif
     source = wxe_builtin_name(hwnd);
     lock();
+    extern u32 wxe_departing_atom(uintptr_t);
     u32 atom = source ? 0 : WxeWindowClassAtom(hwnd, 1);
+    if (!source && !atom) atom = wxe_departing_atom((uintptr_t)hwnd);
     u32 index = atom - FIRST_ATOM;
     if ((uintptr_t)hwnd == DESKTOP_WINDOW) source = DESKTOP_CLASS;
     else if (atom == 0x82) source = L"Static";
