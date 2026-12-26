@@ -25,10 +25,32 @@ const CHANGES: [(&str, &str); 4] = [
     ),
 ];
 
+/// What changes in the shaders of the water. It lets light through, so what is
+/// known at its ground tells how much there is in the room. In the open that
+/// is all of it, and nothing changes.
+const WET: [(&str, &str); 2] = [
+    ("void main() {\n", "uniform sampler2D uTraced;\nuniform vec3 uTracing;\nuniform vec3 uOutside;\nvoid main() {\n"),
+    (
+        "    vec3 color = mix(water, sky, fresnel) +",
+        "    vec4 traced = texture2D(uTraced, gl_FragCoord.xy * uTracing.xy);
+    vec3 room = clamp((traced.rgb + uOutside * traced.a * 0.6) * 1.3 / uOutside, 0.03, 1.0);
+    vec3 color = mix(water, sky, fresnel) * mix(vec3(1.0), sqrt(room), uTracing.z) +",
+    ),
+];
+
 /// The shader of the land with traced light, `None` if it has changed so
 /// that this does not fit any more.
 pub fn shader(land: &str) -> Option<String> {
-    CHANGES.iter().try_fold(String::from(land), |text, (from, to)| {
+    changed(land, &CHANGES)
+}
+
+/// The same for a shader of the water.
+pub fn water(fragment: &str) -> Option<String> {
+    changed(fragment, &WET)
+}
+
+fn changed(shader: &str, changes: &[(&str, &str)]) -> Option<String> {
+    changes.iter().try_fold(String::from(shader), |text, (from, to)| {
         (text.matches(from).count() == 1).then(|| text.replace(from, to))
     })
 }

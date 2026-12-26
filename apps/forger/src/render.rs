@@ -114,7 +114,7 @@ mod lamps;
 #[path = "render/air.rs"]
 mod air;
 #[path = "render/traced.rs"]
-mod traced;
+pub mod traced;
 #[path = "render/focus.rs"]
 pub mod focus;
 #[path = "render/post.rs"]
@@ -142,7 +142,7 @@ struct ChunkBuffer {
 
 pub struct Renderer {
     raytrace_enabled: bool,
-    traced: traced::Traced,
+    pub traced: traced::Traced,
     pub smoothing: crate::settings::Smoothing,
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
@@ -329,9 +329,16 @@ struct Water {
 }
 
 impl Water {
-    fn new(fragment: &str, linear: bool) -> Self {
+    fn new(fragment: &str, linear: bool, traces: bool) -> Self {
         let linear = linear.then(|| fragment.replace(gpu_shaders::WATER_END, gpu_shaders::WATER_LINEAR));
-        Self::of(compile_program(VS_WATER, linear.as_deref().unwrap_or(fragment)))
+        let fragment = linear.as_deref().unwrap_or(fragment);
+        if let Some(traced) = traces.then(|| traced::water(fragment)).flatten() {
+            let program = compile_program(VS_WATER, &traced);
+            if gl::get_program_link_status(program) {
+                return Self::of(program);
+            }
+        }
+        Self::of(compile_program(VS_WATER, fragment))
     }
 
     /// The uniforms glass and water have in common.
@@ -534,7 +541,7 @@ impl Renderer {
         let sky_program = compile_program(VS_SKY, &sky_source);
         let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
 
-        let water = [Water::new(FS_WATER, rich), Water::new(FS_REFLECT, rich)];
+        let water = [Water::new(FS_WATER, rich, traces), Water::new(FS_REFLECT, rich, traces)];
         let glass = Water::of(compile_program(VS_GLASS, if rich { FS_GLASS_REFRACT } else { FS_GLASS }));
         let resolution = crate::textures::CLOUD_SIZE as u32;
         let clouds = texture(
@@ -1065,6 +1072,7 @@ impl Renderer {
             tones: self.weather.tones(),
             ground: [self.weather.snow, self.weather.wet],
             lamps: self.lamps.near(),
+            glows: self.traced.glows,
         });
         let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
@@ -1156,6 +1164,9 @@ impl Renderer {
         gl::uniform1f(water.rise, self.rise);
         gl::uniform2f(water.fog, fog_start, fog_end);
         gl::uniform1f(water.brightness, sun.brightness * (0.5 + 0.5 * sun.direct));
+        if self.traced.ready {
+            self.traced.wet(water.program, view.as_ref(), width, height);
+        }
         gl::blend_func_separate(
             gl::GL_SRC_ALPHA,
             gl::GL_ONE_MINUS_SRC_ALPHA,

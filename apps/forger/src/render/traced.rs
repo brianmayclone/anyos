@@ -29,7 +29,11 @@ pub struct View {
     pub tones: [[f32; 4]; 2],
     pub ground: [f32; 2],
     pub lamps: [[f32; 4]; COUNT],
+    pub glows: Glows,
 }
+
+/// Wide lights with a colour: place and radius, then what they give.
+pub type Glows = [[[f32; 4]; 2]; 4];
 
 #[cfg(feature = "native")]
 mod card {
@@ -39,8 +43,8 @@ mod card {
 
     pub fn picture(v: &super::View, width: u32, height: u32) -> Option<([u32; 2], f32)> {
         let [meadow, foliage] = v.tones;
-        let super::View { eye, right, up, ahead, tan, aspect, sun, sunlight, sky, bounce, ground, lamps, .. } = *v;
-        gl::rays_picture(&gl::RayView { eye, right, up, ahead, tan, aspect, sun, sunlight, sky, bounce, meadow, foliage, ground, lamps }, width, height)
+        let super::View { eye, right, up, ahead, tan, aspect, sun, sunlight, sky, bounce, ground, lamps, glows, .. } = *v;
+        gl::rays_picture(&gl::RayView { eye, right, up, ahead, tan, aspect, sun, sunlight, sky, bounce, meadow, foliage, ground, lamps, glows }, width, height)
     }
 }
 
@@ -62,7 +66,7 @@ pub use card::available;
 
 #[path = "traced_shader.rs"]
 mod changes;
-pub use changes::shader;
+pub use changes::{shader, water};
 
 /// In the dark the picture gets that much brighter.
 const WIDEST: f32 = 3.2;
@@ -103,11 +107,36 @@ pub struct Traced {
     pub on: bool,
     /// The shader of the land knows it.
     pub ready: bool,
+    /// Cores in water, the nearest first.
+    pub glows: Glows,
     colours: bool,
     /// How wide the eyes are open, 1 out in the open.
     eyes: Cell<f32>,
+    /// The last picture has traced light.
+    shown: Cell<bool>,
     /// Time of the last picture.
     then: Cell<u32>,
+}
+
+/// Blue light of a core in water at full power.
+const BLUE: [f32; 3] = [0.3, 1.6, 4.4];
+/// The water around it shines too, so the light comes from a wide ball.
+const WIDE: f32 = 1.5;
+/// Beyond this distance to the player nothing of it matters.
+const REACH: f32 = 48.0;
+
+/// The nearest cores as lights, from their places and strengths.
+pub fn glows(cores: impl Iterator<Item = ([f32; 3], f32)>, eye: [f32; 3]) -> Glows {
+    let far = |at: [f32; 3]| gl::sqrt((0..3).map(|k| (at[k] - eye[k]) * (at[k] - eye[k])).sum());
+    let mut near: Vec<_> = cores.filter(|c| c.1 > 0.0).map(|(at, strength)| (far(at), at, strength)).filter(|c| c.0 < REACH).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut all = Glows::default();
+    for (glow, (far, [x, y, z], strength)) in all.iter_mut().zip(near) {
+        // Fade in from afar instead of switching on.
+        let bright = strength * ((REACH - far) * 0.1).min(1.0);
+        *glow = [[x, y, z, WIDE], [BLUE[0] * bright, BLUE[1] * bright, BLUE[2] * bright, 0.0]];
+    }
+    all
 }
 
 impl Traced {
@@ -149,6 +178,16 @@ impl Traced {
         parts(id).into_iter().for_each(|(id, ..)| card::gone(id));
     }
 
+    /// Give the water in use the light of the last call of `light`.
+    pub fn wet(&self, program: u32, view: Option<&View>, width: u32, height: u32) {
+        let at = |name| gl::get_uniform_location(program, name);
+        let on = view.is_some() && self.shown.get();
+        gl::uniform1i(at("uTraced"), UNITS[0] as i32);
+        gl::uniform3f(at("uTracing"), 1.0 / width as f32, 1.0 / height as f32, if on { 1.0 } else { 0.0 });
+        let sky = view.map_or([1.0; 3], |v| v.sky.map(|c| c.max(0.01)));
+        gl::uniform3f(at("uOutside"), sky[0], sky[1], sky[2]);
+    }
+
     /// Follow the rays and give what they brought to the shader in use.
     /// If the picture has traced light, the answer is how wide the eyes are
     /// open: they get used to dark rooms, but not to the night outside.
@@ -165,6 +204,7 @@ impl Traced {
             gl::uniform1i(at(name), unit as i32);
         }
         gl::active_texture(gl::GL_TEXTURE0);
+        self.shown.set(found.is_some());
         gl::uniform3f(at("uTracing"), 1.0 / width as f32, 1.0 / height as f32, if found.is_some() { 1.0 } else { 0.0 });
         let (view, bright) = (view?, found?.1);
         let grey = |c: [f32; 3]| c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
