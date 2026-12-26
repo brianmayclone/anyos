@@ -9,6 +9,8 @@ pub mod mind;
 pub mod family;
 #[path = "life/farm.rs"]
 pub mod farm;
+#[path = "life/crowd.rs"]
+mod crowd;
 #[path = "life/homes.rs"]
 pub mod homes;
 #[path = "life/learn.rs"]
@@ -31,6 +33,7 @@ use alloc::vec::Vec;
 use crate::relief::{self, Tread};
 use crate::block;
 use crate::math::*;
+use crowd::Neighbour;
 use crate::physics::Cell;
 use crate::world::{World, SEA_LEVEL};
 
@@ -240,8 +243,9 @@ impl Life {
         }
         let others: Vec<(u32, Species, V3)> = self.creatures.iter().map(|c| (c.id, c.species, c.pos)).collect();
         // Everybody but husks leaves room for players.
-        let mut crowd = others.clone();
-        crowd.extend(people.iter().map(|p| (PLAYER, Species::Villager, p.pos)));
+        let mut crowd: Vec<Neighbour> = self.creatures.iter().map(|c| Neighbour { id: c.id, species: c.species, pos: c.pos, vel: c.vel }).collect();
+        let creatures = crowd.len();
+        crowd.extend(people.iter().map(|p| Neighbour { id: PLAYER, species: Species::Villager, pos: p.pos, vel: [0.0; 3] }));
         let mut fights = Vec::new();
         for c in &mut self.creatures {
             // Far away, the animals of a farm wait until somebody comes.
@@ -257,6 +261,7 @@ impl Life {
             if c.is_animal() {
                 c.age(dt, &mut deeds);
             }
+            c.mind.taken = if c.mind.is_stuck() { crowd::standing(c.id, c.pos, &crowd) } else { Vec::new() };
             c.farm.alert = c.wary.alarm > 0.35 || c.wary.flees > 0.0 || c.wary.rage > 0.0;
             let wary = (wild::is_game(c.species) && !c.farm.kept).then(|| wild::beware(c, world, people, &self.steps, self.air, &mut deeds, dt)).flatten();
             let wish = match wary {
@@ -266,7 +271,7 @@ impl Life {
                 }
                 None => mind::think(c, world, people, &others, &mut self.village, &mut self.lore, &self.litter, dark, &mut self.random, &mut deeds, &mut fights, dt),
             };
-            c.walk(world, wish, if c.species == Species::Husk { &others } else { &crowd }, dt);
+            c.walk(world, wish, if c.species == Species::Husk { &crowd[..creatures] } else { &crowd }, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
         }
@@ -512,28 +517,28 @@ impl Creature {
         })
     }
 
-    fn walk(&mut self, world: &World, wish: Wish, others: &[(u32, Species, V3)], dt: f32) {
+    /// Whether a jump helps whoever ran into something: there is a step ahead
+    /// with room on it. People jump where their way leads up, or when nothing
+    /// else helps, not at every wall.
+    fn climbs(&self, world: &World, go: V3) -> bool {
+        if dot(go, go) < 0.01 || matches!(self.species, Species::Villager | Species::Helper) && self.mind.walks_level(self.pos[1]) {
+            return false;
+        }
+        let ahead = scale(normalize([go[0], 0.0, go[2]]), 0.8);
+        // Nobody hops along a fence.
+        let [x, y, z] = cell(add(add(self.pos, [0.0, 0.2, 0.0]), ahead));
+        let up = add(self.pos, [0.0, 1.05, 0.0]);
+        !block::is_barrier(world.get_block(x, y, z)) && self.fits(world, up) && self.fits(world, add(up, scale(ahead, 0.6)))
+    }
+
+    fn walk(&mut self, world: &World, wish: Wish, crowd: &[Neighbour], dt: f32) {
         self.hurt += dt;
         self.mind.age += dt;
         let [x, y, z] = cell(add(self.pos, [0.0, 0.3, 0.0]));
         let wet = world.water_top(x, y, z).is_some_and(|top| self.pos[1] + 0.3 < top);
         let speed = self.species.speed() * if wet { 0.6 } else { 1.0 };
-        let mut target = scale(wish.go, speed);
-        // Keep some distance to each other.
-        for &(id, species, pos) in others {
-            let apart = sub(self.pos, pos);
-            // Nobody walks through the eyes of a player.
-            let (room, push) = match id {
-                PLAYER => (1.0, 4.0),
-                // One of two gives way, so nobody gets stuck in a gate.
-                _ => (self.size().0 + species.size().0, if id < self.id { 1.6 } else { 0.3 }),
-            };
-            let far = sqrt(apart[0] * apart[0] + apart[2] * apart[2]);
-            if id != self.id && far < room && apart[1].abs() < 1.5 {
-                target[0] += apart[0] / far.max(0.05) * push;
-                target[2] += apart[2] / far.max(0.05) * push;
-            }
-        }
+        let target = scale(wish.go, speed);
+        let target = crowd::steer(self.id, self.species, self.pos, target, crowd);
         // A push from a hit fades before the will counts again.
         let grip = if self.hurt < 0.35 { 2.0 } else if self.grounded || wet { 14.0 } else { 5.0 };
         for axis in [0, 2] {
@@ -587,10 +592,7 @@ impl Creature {
         if !self.fits(world, self.pos) {
             self.pos[1] += 6.0 * dt;
         }
-        // Nobody hops along a fence.
-        let [x, y, z] = cell(add(add(self.pos, [0.0, 0.2, 0.0]), scale(normalize(add(wish.go, [0.0, 0.0, 0.0001])), 0.8)));
-        let shut = block::is_barrier(world.get_block(x, y, z));
-        if bumped && !shut && dot(wish.go, wish.go) > 0.01 && (self.grounded || wet) {
+        if bumped && self.grounded | wet && self.climbs(world, wish.go) {
             self.vel[1] = JUMP;
         }
         let way = sub(self.pos, before);

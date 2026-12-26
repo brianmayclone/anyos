@@ -276,3 +276,52 @@ fn nobody_walks_through_a_player() {
     }
     assert!(nearest > 0.45, "{nearest}");
 }
+
+/// What a day in a village looks like: jumps without a step to climb, how
+/// far people who stand are shoved, and seconds in which two overlap.
+fn bustle(seed: u32) -> (usize, f32, f32, f32) {
+    let (mut w, site) = village(seed);
+    let [x, h, z] = site.pos;
+    let mut life = Life::new(3);
+    let who = Person { id: 1, pos: [x as f32 + 0.5, h as f32 + 1.0, z as f32 + 24.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: false };
+    run(&mut w, &mut life, who, false, 20.0);
+    let people = |life: &Life| life.creatures.iter().filter(|c| c.species == Species::Villager).map(|c| (c.id, c.pos, c.vel, c.grounded)).collect::<Vec<_>>();
+    let (mut hops, mut shoved, mut close, mut walked) = (0, 0.0, 0.0, 0.0);
+    // Where somebody left the ground.
+    let mut air: std::collections::BTreeMap<u32, f32> = Default::default();
+    let mut before = people(&life);
+    for _ in 0..60 * 120 {
+        run(&mut w, &mut life, who, false, DT * 1.01);
+        let now = people(&life);
+        for (a, b) in before.iter().zip(&now) {
+            let way = math::length([b.1[0] - a.1[0], 0.0, b.1[2] - a.1[2]]);
+            walked += way;
+            let rests = life.creatures.iter().any(|c| c.id == b.0 && c.mind.rests());
+            if rests {
+                shoved += way;
+            }
+            if b.2[1] > 4.0 && a.2[1] < 1.0 {
+                air.insert(b.0, a.1[1]);
+            }
+            if b.3 {
+                if let Some(from) = air.remove(&b.0) {
+                    hops += (b.1[1] - from < 0.4) as usize;
+                }
+            }
+        }
+        for (i, a) in now.iter().enumerate() {
+            close += now[..i].iter().filter(|b| math::length(math::sub(a.1, b.1)) < 0.42).count() as f32 * DT;
+        }
+        before = now;
+    }
+    (hops, shoved, close, walked)
+}
+
+#[test]
+fn people_in_a_village_neither_hop_nor_jostle() {
+    let days: Vec<_> = [42, 164, 7].map(bustle).into();
+    println!("useless hops, metres shoved, seconds inside each other, metres walked: {days:?}");
+    for (hops, shoved, close, walked) in days {
+        assert!(hops <= 2 && shoved < 6.0 && close < 2.0 && walked > 100.0);
+    }
+}

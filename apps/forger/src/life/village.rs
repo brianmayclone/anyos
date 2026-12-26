@@ -311,6 +311,12 @@ pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: 
         let other = others.iter().filter(|o| o.0 != c.id && o.1 == Species::Villager).map(|o| sub(o.2, c.pos)).find(|way| length(*way) < 3.0);
         return Wish { look: other, ..Wish::default() };
     }
+    // Where somebody stands already one stops beside them.
+    let goal = crate::physics::centre(c.mind.goal);
+    let full = |to: V3, room: f32| others.iter().any(|o| o.0 != c.id && o.1 == Species::Villager && length([o.2[0] - to[0], 0.0, o.2[2] - to[2]]) < room);
+    if !c.mind.way.is_empty() && length([goal[0] - c.pos[0], 0.0, goal[2] - c.pos[2]]) < 2.4 && full(goal, 1.3) {
+        c.mind.way.clear();
+    }
     if c.mind.way.is_empty() || c.mind.work <= 0.0 {
         if c.mind.work > 0.0 {
             // Arrived.
@@ -320,7 +326,7 @@ pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: 
         }
         c.mind.work = 30.0;
         let [x, y, z] = home.address.0;
-        let to = match random.next() % 5 {
+        let mut place = || match random.next() % 5 {
             0 => home.step,
             // At the well.
             1 | 2 => [x + 3 - (random.next() % 7) as i32, y + 1, z + if random.next() % 2 == 0 { 3 } else { -3 }],
@@ -330,6 +336,8 @@ pub(super) fn dwell(c: &mut Creature, world: &World, people: &[Person], others: 
                 if random.next() % 2 == 0 { [x + far, y + 1, z + 1] } else { [x + 1, y + 1, z + far] }
             }
         };
+        let first = place();
+        let to = (0..3).map(|_| place()).find(|to| !full(crate::physics::centre(*to), 1.8)).unwrap_or(first);
         return go(c, world, to, 1, 0.45, dt);
     }
     let goal = c.mind.goal;

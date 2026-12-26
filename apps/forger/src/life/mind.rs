@@ -36,6 +36,8 @@ pub struct Mind {
     pub(super) bring: bool,
     /// Places its ways lead around.
     shuns: Vec<Cell>,
+    /// Where others stand in its way.
+    pub(super) taken: Vec<Cell>,
     /// How a night walker attacks, whether it does so by now, and how often
     /// it has hit a player.
     pub tactic: Tactic,
@@ -52,6 +54,19 @@ impl Mind {
     /// Stay where one is for so many seconds.
     pub fn listen(&mut self, seconds: f32) {
         self.rest = seconds;
+    }
+
+    pub(super) fn is_stuck(&self) -> bool {
+        self.stuck > 0.5
+    }
+
+    /// On a way that goes on without a step up from `height`.
+    pub(super) fn walks_level(&self, height: f32) -> bool {
+        self.way.last().is_some_and(|next| self.stuck < 0.6 || next[1] as f32 <= height + 0.3)
+    }
+
+    pub fn rests(&self) -> bool {
+        self.rest > 0.0
     }
 
     pub(super) fn tick(&mut self, dt: f32) {
@@ -100,11 +115,15 @@ pub(super) fn nearest(people: &[Person], pos: V3, only: impl Fn(&Person) -> bool
 pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f32, dt: f32) -> Wish {
     let here = crate::relief::standing(world, c.pos);
     let moved = (0..3).any(|i| (c.mind.goal[i] - to[i]).abs() > 1);
-    c.mind.stuck = if length(sub(c.pos, c.mind.last)) > 0.02 { 0.0 } else { c.mind.stuck + dt };
+    let step = sub(c.pos, c.mind.last);
+    c.mind.stuck = if length([step[0], 0.0, step[2]]) > 0.25 * dt { 0.0 } else { c.mind.stuck + dt };
     c.mind.last = c.pos;
     if c.mind.wait <= 0.0 && (moved || c.mind.way.is_empty() || c.mind.stuck > 1.0) {
         let tall = floor(c.size().1) + 1;
-        c.mind.way = path::find_around(world, here, to, close, tall, &|at| places::price(&c.mind.shuns, at));
+        c.mind.way = path::find_around(world, here, to, close, tall, &|at| {
+            let taken = c.mind.taken.iter().any(|t| (t[0], t[2]) == (at[0], at[2]) && (t[1] - at[1]).abs() < 2);
+            places::price(&c.mind.shuns, at) + if taken { 80 } else { 0 }
+        });
         c.mind.way.reverse();
         c.mind.goal = to;
         c.mind.stuck = 0.0;
@@ -114,7 +133,12 @@ pub(super) fn go(c: &mut Creature, world: &World, to: Cell, close: i32, pace: f3
     while let Some(&next) = c.mind.way.last() {
         let gap = [next[0] as f32 + 0.5 - c.pos[0], 0.0, next[2] as f32 + 0.5 - c.pos[2]];
         let far = length(gap);
-        if far < 0.35 && (c.pos[1] - next[1] as f32).abs() < 1.2 {
+        // Who walked around somebody does not turn back for a mark.
+        let passed = far < 0.8 && c.mind.way.len() > 1 && {
+            let after = c.mind.way[c.mind.way.len() - 2];
+            after[1] == next[1] && (after[0] - next[0]) as f32 * gap[0] + (after[2] - next[2]) as f32 * gap[2] < 0.0
+        };
+        if (far < 0.35 || passed) && (c.pos[1] - next[1] as f32).abs() < 1.2 {
             c.mind.way.pop();
             continue;
         }
