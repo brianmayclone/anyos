@@ -292,7 +292,9 @@ main persons beside each other. All of them but the last need nothing else: the 
 campaign world. `--story=plant` goes through the ruin in the
 fog, reads its diaries and answers the question after them. `--story=stone` shuts the old
 core in, waits for the fog to lift and closes a leak. `--story=flood` builds a dam before the lower houses and
-lives through the flood with the power line held, `--story=dam` with the houses held;
+lives through the flood with the power line held, `--story=dam` with the houses held. `--story=sun` lights the ring of the last
+chapter, gives two towns their power and tells the end, `--story=meters` and `--story=tower` answer
+the last question in the other ways;
 then a village grows. `--story=light --hour=22` plays the fourth: five villages have
 light, a mast falls out of sight, the gap is closed, and at night Levin comes to
 saw another one and is caught. Goods come from nowhere there, the people and the rules do not.

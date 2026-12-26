@@ -1,7 +1,7 @@
 //! What there is to do, chapter by chapter. Numbers are kept in saves and
 //! never change; new tasks take new ones.
 
-use super::choices::{COAL, CORE, DAM, NORTH, OWNER, POWER, RAILS, TRUTH};
+use super::choices::{COAL, CORE, DAM, LIGHT, NORTH, OWNER, POWER, RAILS, TRUTH};
 use super::{Facts, Taker, Who, Who::*};
 use crate::block::{self, Id};
 
@@ -63,6 +63,28 @@ pub enum Need {
     Flood,
     /// Homes around the first of the lower yards.
     Lower(u16),
+    /// So many of a part stand around the heart of a Tokamak.
+    Ring(Part, u16),
+    /// Kilowatts of electricity from gas that burns by itself.
+    Burns(u16),
+    /// Towns with all the power they want, at the same time.
+    Cities(u16),
+}
+
+/// What a Tokamak needs, and how full its tank is in percent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    Vessel,
+    Coil,
+    Cooler,
+    Heater,
+    Pump,
+    Turbine,
+    Tank,
+}
+
+impl Part {
+    pub const COUNT: usize = 7;
 }
 
 impl Need {
@@ -98,6 +120,7 @@ impl Need {
             Self::Catch => f.caught,
             Self::Spring => f.spring,
             Self::Flood => f.flooded,
+            Self::Burns(n) => f.burns >= n as f32,
             Self::Chain(n) => f.chain >= n as f32,
             Self::Tell(stop) => f.stop == Some(stop),
             _ => false,
@@ -137,9 +160,16 @@ pub const WATCH: u8 = 40;
 pub const SEALED: u8 = 58;
 /// Two villages become towns.
 pub const TOWN: u8 = 68;
+/// The feast, and with it the end.
+pub const FEAST: u8 = 80;
 /// Topics of the desk, by their numbers in `research.rs`.
 const CONCRETE: u8 = 4;
 const FISSION: u8 = 9;
+const MAGNETS: u8 = 11;
+const COLD: u8 = 12;
+const PLASMA: u8 = 13;
+const HEAVY_WATER: u8 = 14;
+const FUSION: u8 = 15;
 
 /// Both ways to the north are marked.
 pub const STAKES: u8 = 44;
@@ -175,7 +205,7 @@ pub fn by_number(n: u8) -> Option<&'static Task> {
 
 use Need::*;
 
-pub const TASKS: [Task; 69] = [
+pub const TASKS: [Task; 81] = [
     // Chapter 1: the end of the line.
     main(0, 1, "The last train", "The line ends here. Make a workbench and torches before it gets dark.", &[], &[Stand(block::WORKBENCH, 1), Stand(block::TORCH, 2)]).by(Mara, "You came on the last train. There will be no other: somebody has taken up the rails. Make yourself a workbench and light before night falls."),
     main(1, 1, "An engine without rails", "Jorin wants to mend the boiler. Bring him iron and coal.", &[0], &[Bring(Jorin, block::IRON_ORE, 40), Bring(Jorin, block::COAL_ORE, 60)]).earns(&[(Jorin, 1)]).by(Jorin, "She has pulled forty years. Now her boiler is torn. Iron and coal, and I bring her back to life. Not that there is anywhere to go."),
@@ -252,6 +282,19 @@ pub const TASKS: [Task; 69] = [
     main(66, 7, "Dark again", "The river has torn down masts. Ten villages want their light back, and Runa needs copper wire.", &[64], &[Bring(Runa, block::CABLE, 80), Lit(10)]).if_way(DAM, 1).earns(&[(Runa, 2)]).by(Runa, "The houses stand. I was against it, and I was wrong, write that down. But somewhere out there a mast lies in the mud, and behind it everything is dark. Bring me wire, and then we go and look."),
     main(67, 7, "The river keeps nothing", "A bridge is gone, and with it the rails. Join four villages to the first station again.", &[64], &[Join(4)]).earns(&[(Jorin, 2)]).by(Jorin, "Eighteen metres. I have paced it out, on this side. The river has taken deck, sleepers and rails, and on the other bank people wait for flour. My grandfather built this bridge in a summer. We have a week."),
     main(68, 7, "From village to town", "Two villages want to grow. Bring them bricks, planks and glass, they build the houses themselves.", &[65, 66, 67], &[Supply(1, block::BRICK, 600), Supply(1, block::WOOD_PLANKS, 900), Supply(1, block::GLASS, 72), Supply(2, block::BRICK, 600), Supply(2, block::WOOD_PLANKS, 900), Supply(2, block::GLASS, 72)]).gives(block::GOLD, 60).earns(&[(Mara, 2), (Kasper, 1), (Levin, 1)]).by(Mara, "Do you know who stood at my door this morning? Four families. From the north, from the east, one from very far away. They have heard that there is light here, and a train. I said we have no room. And then I thought: that is the most beautiful sentence I have said in thirty years."),
+    // Chapter 8: a sun in a ring.
+    main(69, 8, "What was kept silent", "The north has found the truth by itself. Go to the last three villages of the line and tell it there, before others do.", &[TOWN], &[Tell(6), Tell(7), Tell(8)]).if_way(TRUTH, 2).earns(&[(Levin, 5), (Mara, -2)]).by(Levin, "There was a second copy. Of course there was, in a plant one writes everything down twice. My cousin read it aloud, in the inn, on a full evening. Your name came up. Not with those who took the rails away. With those who knew it and kept their mouth shut. You can still go there yourself. I would go today."),
+    main(70, 8, "Everything there is to know", "Magnets, great cold, plasma, heavy water and fusion: find it all out at the desk.", &[69, TOWN], &[Known(MAGNETS), Known(COLD), Known(PLASMA), Known(HEAVY_WATER), Known(FUSION)]).earns(&[(Runa, 2)]).by(Runa, "Two towns, and the coal lasts until spring. I have counted it three times. In the plant there was a drawer that nobody was allowed to open. I opened it, on the last day. In it lay a drawing: a ring, and in the ring a piece of sun. They thought it was a joke. I do not think it was a joke."),
+    main(71, 8, "The place by the lake", "A level floor of concrete beside water, 25 blocks wide. The heart stands two blocks above its middle. Stand beside it.", &[70], &[Stand(block::CONCRETE, 160), Stand(block::HEART, 1)]).by(Levin, "It must stand by water, says Runa, and on ground that does not give way. I know a place. We used to skim stones there, my cousin and I. If you build it there, build it properly. Not like the other one."),
+    main(72, 8, "Sixteen vessels", "Close the ring around the heart: vessels, a coil on every second one, coolers beside it, and pumps that stand in water.", &[71], &[Ring(Part::Vessel, 16), Ring(Part::Coil, 8), Ring(Part::Cooler, 4), Ring(Part::Pump, 8)]).earns(&[(Runa, 1), (Jorin, 1)]).by(Jorin, "I have carried coal, flour, sheep and once a piano. Now I carry sixteen pieces of something that is to become a sun. Runa says I may not drop any. I asked her what happens if I do. She has not answered yet."),
+    main(73, 8, "The first push", "Heaters to warm the gas, turbines for its heat, and heavy water in the tank. A still beside the pumps draws it from the lake. Generators or a reactor give the power it starts with.", &[72], &[Ring(Part::Heater, 4), Ring(Part::Turbine, 7), Ring(Part::Tank, 50)]).by(Runa, "A sun has to be lit. That is the stupid thing about it: before it gives anything it wants more than all the villages together. Four heaters, a full thousand kilowatts, for a minute. Borrow it wherever you can. It will pay back with interest."),
+    main(74, 8, "A sun in a ring", "Cool the coils first, then raise the field, then gas and heating. Once it burns, take the heating back. It has to give 3000 kilowatts.", &[73], &[Burns(3000)]).gives(block::GOLD, 80).earns(&[(Runa, 3), (Jorin, 1)]).by(Runa, "Slowly. First the cold, then the field, and only then the gas. If the needle for the pressure goes into the red, take gas away, not the field. Never the field. My hands are shaking. That is not fear. I have waited for this for twenty years."),
+    main(75, 8, "Whose is the light?", "Everybody has come, and everybody wants to know the same thing.", &[74], &[Decide(LIGHT)]).by(Mara, "Do you see them out there? They stand on the platform and look at the glow above the lake, and nobody says a word. Tomorrow they will ask who it belongs to. Kasper has brought a contract. Levin has brought nothing but his hat. And I am an old woman and only want to hear it from you."),
+    main(76, 8, "Lamps for everybody", "Nobody is to pay, and nobody is to be forgotten. Bring lamps and cable to three villages, they hang them up themselves.", &[75], &[Supply(3, block::LAMP, 24), Supply(3, block::CABLE, 80), Supply(4, block::LAMP, 24), Supply(4, block::CABLE, 80), Supply(5, block::LAMP, 24), Supply(5, block::CABLE, 80)]).if_way(LIGHT, 0).earns(&[(Levin, 2), (Mara, 1)]).by(Levin, "For everybody. You really said it, in front of all of them. I had a speech in my pocket, a rather angry one. I do not need it any more. Then come, there are three villages where people still sit by candles. They have hands. They only have no lamps."),
+    main(77, 8, "The first bill", "The company needs meters: gold for the contacts, glass for the covers and cable. Kasper pays with what he has.", &[75], &[Bring(Kasper, block::GOLD, 40), Bring(Kasper, block::GLASS, 60), Bring(Kasper, block::CABLE, 200)]).if_way(LIGHT, 1).gives(block::DIAMOND_ORE, 20).earns(&[(Kasper, 2)]).by(Kasper, "I will tell you a secret, partner. People do not look after what costs nothing. A small box in every house, with a small wheel in it, and the wheel turns. That is honest. I even have a name for the company. No, not mine. All right, mine too."),
+    main(78, 8, "The tower by the lake", "Your light needs a house of its own. Build a tower from brick with lamps on every floor, and stand inside.", &[75], &[Stand(block::BRICK, 300), Stand(block::GLASS, 40), Works(block::LAMP, 12)]).if_way(LIGHT, 2).by(Runa, "Yours. Good. Somebody has to answer for it, and you know at least which lever is which. Then build a tower, so that everybody sees where the light comes from. I will come by now and then, for the measurements. Only for the measurements."),
+    main(79, 8, "Light for the whole land", "Two towns want 1200 kilowatts more each than a village. Lead the line from the ring to both of them, until twelve villages have light at the same time.", &[76, 77, 78], &[Cities(2), Lit(12)]).earns(&[(Mara, 1), (Jorin, 1), (Runa, 1), (Levin, 1)]).by(Jorin, "Two towns, and each eats as much as twelve thousand lamps. When you connect them, the needle will drop, says Runa, and then it will come back. I will be standing on the hill with the engine. If I see it getting bright down there, I will whistle. You will hear it. Everybody will hear it."),
+    main(FEAST, 8, "The last train", "Come back to the first station, where it all began.", &[79], &[Reach(0)]).by(Mara, "On the first evening I told you there would be no train tomorrow. Do you remember? You stood on this platform with a bag and nothing else. Come tonight. Everybody will be there. And there is a train tomorrow. There is one every day."),
     Task { number: 16, chapter: 1, side: true, name: "The great fish", hint: "Jorin's lunch is thin. Catch him five.", after: &[0], only: None, needs: &[Bring(Jorin, block::FISH, 5)], trust: &[(Jorin, 1)], gift: None, told: Some((Jorin, "Bread again. What I would give for a fish.")) },
     Task { number: 17, chapter: 2, side: true, name: "Salt and soap", hint: "Runa visits the sick. Bring her what she needs from your laboratory.", after: &[7], only: None, needs: &[Bring(Runa, block::SOAP, 12), Bring(Runa, block::SALT, 12)], trust: &[(Runa, 2)], gift: None, told: Some((Runa, "Three houses with fever. Soap helps more than any medicine, and salt when they cannot keep anything down.")) },
 ];

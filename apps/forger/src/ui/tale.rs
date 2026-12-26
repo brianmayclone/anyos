@@ -1,6 +1,7 @@
 //! The campaign on the picture: what somebody says and asks, the letter at
 //! the start, and what there is to do.
 
+use crate::block;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -63,6 +64,21 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Spring => (String::from(t("A fountain in the last village")), mark(has)),
         Need::Dams => (String::from(t("Lower houses behind a dam")), count),
         Need::Flood => (String::from(t("Get through the flood")), mark(has)),
+        Need::Ring(part, _) => {
+            use crate::story::tasks::Part::*;
+            let id = match part {
+                Vessel => block::VESSEL,
+                Coil => block::COIL,
+                Cooler => block::COOLER,
+                Heater => block::HEATER,
+                Pump => block::PUMP,
+                Turbine => block::TURBINE,
+                Tank => return (String::from(t("Heavy water in the tank")), format!("{} %", (has * 100 / all.max(1)).min(100))),
+            };
+            (String::from(t(name(id))), count)
+        }
+        Need::Burns(_) => (String::from(t("Kilowatts from the ring")), count),
+        Need::Cities(_) => (String::from(t("Towns with enough power")), count),
         Need::Lower(_) => (String::from(t("Homes at the river")), count),
         Need::Tell(_) => (String::new(), mark(has)),
         Need::Storm => (String::from(t("Get through the storm")), mark(has)),

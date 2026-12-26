@@ -317,6 +317,7 @@ fn main() {
             orders: false,
             held: Default::default(),
             rest: Default::default(),
+            feast: 0,
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,
@@ -529,6 +530,11 @@ fn main() {
             for (held, arg) in ["--story=flood", "--story=dam"].into_iter().enumerate() {
                 if opts.split_whitespace().any(|o| o == arg) {
                     s.demo = Some(demo::flood::seventh_chapter(s, held as u8));
+                }
+            }
+            for (way, arg) in ["--story=sun", "--story=meters", "--story=tower"].into_iter().enumerate() {
+                if opts.split_whitespace().any(|o| o == arg) {
+                    s.demo = Some(demo::sun::last_chapter(s, way as u8));
                 }
             }
             if opts.split_whitespace().any(|arg| arg == "--story=stone") {

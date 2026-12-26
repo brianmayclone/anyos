@@ -354,7 +354,21 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let fires: alloc::vec::Vec<_> = s.sim.world.engines.iter().filter(|c| block::fuel(s.sim.world.get_block(c[0], c[1], c[2])).is_some_and(|n| n > 0)).map(|c| [0, 1, 2].map(|k| c[k] as f32 + crate::mesh::furniture::CHIMNEY[k])).collect();
     s.renderer.smoke.step(&s.sim.rails.seen, &fires, [x, y, z], wind, now);
     show_fires(s, [x, y, z], wind, now);
+    show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
+}
+
+/// Rockets over the village while the end of the story is told.
+fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], now: u32) {
+    let feast = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).is_some_and(|f| f.feast());
+    let well = s.sim.world.village(eye[0] as i32, eye[2] as i32).map(|v| v.pos.map(|c| c as f32)).unwrap_or(eye);
+    let dt = (now.wrapping_sub(core::mem::replace(&mut s.feast, now)) as f32 * 0.001).min(0.1);
+    s.renderer.fireworks.step(feast.then_some(well), wind, dt);
+    if let Some(sound) = &mut s.sound {
+        for at in &s.renderer.fireworks.bangs {
+            sound.at(crate::audio::sounds::EXPLOSION, *at, 0.5, 220.0);
+        }
+    }
 }
 
 /// Bubbles of all who dive, and what a diver sees.
@@ -607,6 +621,10 @@ fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
 }
 
 fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
+    // Nothing else is shown over the end of the story.
+    if let Some(end) = s.campaign.as_ref().and_then(|c| c.sun.finale.as_ref()).filter(|_| draw_hud) {
+        return crate::ui::finale::draw(&crate::paint::Painter::new(&s.canvas), s.canvas_w as i32, s.canvas_h as i32, end);
+    }
     if draw_hud {
         crate::ui::draw_company(s);
         let lesson = s.lessons.next().filter(|_| s.demo.is_none());

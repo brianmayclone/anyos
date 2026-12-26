@@ -1,7 +1,7 @@
 # Forger: Plan der Kampagne „Das letzte Gleis“
 
-Stand: Kapitel 1 bis 7 sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen
-Speichern und dem Gleisbauwagen. Es fehlen die Kapitel 7 und 8, die Geschichte für Gäste im
+Stand: alle acht Kapitel sind im Spiel (Startseite, „Kampagne“), mit Gesprächen, Entscheidungen,
+Speichern, dem Gleisbauwagen und den vier Enden. Es fehlen die meisten Nebenaufgaben, die Geschichte für Gäste im
 Netz und ein Vergleich mit echten Spielzeiten. Regeln: `apps/forger/src/story`, Land: Nummer 4. Dieses Dokument legt Geschichte,
 Aufgaben, Entscheidungen und Spielzeit fest.
 
@@ -57,11 +57,11 @@ Nach jedem Ende geht das Spiel weiter.
 ## Spielzeit, ehrlich gerechnet
 
 ```
-Hauptgeschichte 104 h gerechnet + 60 h geschätzt = 165 h
+Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
 Nebenaufgaben   29 h gerechnet + 46 h geschätzt = 75 h
-Zusammen        133 h gerechnet + 106 h geschätzt = 239 h
-Davon Bahnfahrt 706 km = 20 h
-Vorsichtig, Schätzungen halbiert: 186 h, nur Hauptgeschichte 134 h
+Zusammen        129 h gerechnet + 104 h geschätzt = 233 h
+Davon Bahnfahrt 685 km = 19 h
+Vorsichtig, Schätzungen halbiert: 181 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -204,16 +204,17 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Nach der Flut | Je nach Entscheidung sechs Häuser am Fluss oder der gerissene Mast und Kabel; dazu die Brücke mit ihrem Gleis | 1.8 h | 1.2 h |
 | Vom Dorf zur Stadt | Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst | 1.7 h | 1.0 h |
 
-### Kapitel 8: Eine Sonne im Ring (37 h)
+### Kapitel 8: Eine Sonne im Ring (31 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
-| Alles, was man wissen kann | Magnete, Kälte, Plasma, schweres Wasser, Fusion | 5.3 h | 2.0 h |
-| Der Ringplatz | Platz am See, 625 Felder Beton, Graben und Halle | 6.1 h | 1.5 h |
-| Sechzehn Gefäße | Gefäße, Spulen, Kühler, Heizer, Pumpen, Turbinen, Herz | 5.5 h | 1.5 h |
-| Anschub | 27 Generatoren und Kohle für den Start, Zug um Zug | 2.6 h | 0.8 h |
-| Entscheidung 9 | Zünden, und wem der Strom gehört | 2.2 h | 2.5 h |
-| Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring | 5.2 h | 2.0 h |
+| Alles, was man wissen muss | Magnete, Kälte, Plasma, schweres Wasser, Fusion | 5.3 h | 1.5 h |
+| Der Platz am See | Ebener Boden aus Beton am Wasser, darauf das Herz | 2.6 h | 1.0 h |
+| Sechzehn Kammern | Kammern, Spulen, Kühler, Pumpen | 3.2 h | 1.2 h |
+| Der erste Anstoß | Heizer, Turbinen, schweres Wasser und Generatoren für den Start | 4.6 h | 1.0 h |
+| ENTSCHEIDUNG 9 | Zünden, 3000 Kilowatt halten, und wem das Licht gehört | 1.3 h | 1.5 h |
+| Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
+| Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
 ### Nebenaufgaben (75 h)
 
@@ -243,10 +244,10 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Baustein | Vorhanden | Fehlt |
 |---|---|---|
 | Land der Kampagne | Landnummer 4: Trasse **ohne Schienen**, ein Dorf an jedem der ersten neun Halte, gebrochener Viadukt, verschütteter Tunnel, Werk im Norden, untere Häuser am Wasser | In den freien Welten liegen Dörfer im Mittel 6,7 km auseinander, der Plan rechnet mit 3,1 km. |
-| Geschichte | Aufgaben, Entscheidungen und Vertrauen für Kapitel 1 bis 7 | Kapitel 8, Folgen des Vertrauens |
+| Geschichte | Aufgaben, Entscheidungen und Vertrauen für alle acht Kapitel, vier Enden mit Abspann | Folgen des Vertrauens während des Spiels |
 | Gespräche | Mara, Jorin, Kasper, Runa und Levin in Eikdal mit eigenen Gesichtern, Leute an den Halten, Antworten zur Auswahl | Tagebuch |
 | Bahn | Schienen, Lok, Wagen, Fahrt, Gleisbauwagen, Lücken in Viadukt und Tunnel | Güterfahrten mit Auftrag |
-| Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak | Städte mit größerem Bedarf |
+| Strom | Netz mit Grenzen, Dorfanschluss, Reaktor, Tokamak, zwei Städte mit je 1200 Kilowatt mehr Bedarf | – |
 | Dörfer | Bewohner, Berufe, Märkte, Reparatur, Zuzug in selbst gebaute Häuser, Wasser durch Rohre, Wachsen durch geliefertes Material | – |
 | Ereignisse | Sturm, auch angekündigt zu einem Kapitel, Flutnacht mit Dämmen, Schnee | – |
 | Speichern und Netz | Stand der Geschichte im Spielstand | Geschichte für alle Spieler gemeinsam |

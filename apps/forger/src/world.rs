@@ -218,6 +218,8 @@ pub struct World {
     pub power: BTreeMap<[i32; 3], f32>,
     /// Villages with electricity, by their middle: the share they get.
     pub towns: BTreeMap<[i32; 3], f32>,
+    /// Villages that have become towns, and the kilowatts they want on top.
+    pub cities: BTreeMap<[i32; 3], f32>,
     /// Fields, wheat and saplings.
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
     /// Concrete that has not set yet.
@@ -291,6 +293,7 @@ impl World {
             draws: Default::default(),
             power: Default::default(),
             towns: Default::default(),
+            cities: Default::default(),
             hearths: Default::default(),
             plants: Default::default(),
             casts: Default::default(),

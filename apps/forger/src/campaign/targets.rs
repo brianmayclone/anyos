@@ -39,6 +39,7 @@ pub fn targets(s: &GameState) -> Vec<Target> {
                 all.extend(c.flood.yards.iter().map(|y| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" }));
                 all.extend(c.flood.weak.map(|at| Target { at, name: "Water comes through here" }));
             }
+            Need::Cities(_) => all.extend(s.sim.world.cities.keys().filter(|site| !s.sim.world.lit(**site)).map(|v| Target { at: [v[0], v[2]], name: "A town without power" })),
             Need::Lower(_) => all.extend(c.flood.yards.first().map(|y| Target { at: [y.middle()[0], y.middle()[2]], name: "Lower houses" })),
             _ => {}
         }

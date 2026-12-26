@@ -81,6 +81,8 @@ pub struct GameState {
     pub held: crate::held::Held,
     /// Asleep in a bed.
     pub rest: crate::rest::Rest,
+    /// Last look at the rockets of a feast.
+    pub feast: u32,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.

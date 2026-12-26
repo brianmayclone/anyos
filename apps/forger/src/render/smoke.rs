@@ -202,6 +202,13 @@ impl Smoke {
     }
 }
 
+impl Smoke {
+    /// Draw discs of others with the same light.
+    pub(super) fn also(&self, list: Vec<Disc>, mvp: &[f32; 16], eye: V3, right: V3, up: V3, color: V3) {
+        discs(self.program, self.vbo, list, mvp, eye, right, up, color);
+    }
+}
+
 /// Something round that always faces the eye.
 pub(super) struct Disc {
     pub pos: V3,

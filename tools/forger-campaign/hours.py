@@ -97,12 +97,13 @@ MAIN = [
   ("Nach der Flut", "Je nach Entscheidung sechs Häuser am Fluss oder der gerissene Mast und Kabel; dazu die Brücke mit ihrem Gleis", house(3) + bridge(18) + rails(0.05) + ride(8 * HOP), 1.2),
   ("Vom Dorf zur Stadt", "Zwei Dörfer bekommen zusammen 24 Häuser; die Bewohner bauen, du lieferst", bring(brick=1200, plank=1800, glass=144) + ride(10 * HOP), 1.0)]),
  ("8", "Eine Sonne im Ring", [
-  ("Alles, was man wissen kann", "Magnete, Kälte, Plasma, schweres Wasser, Fusion", bring(gold=230, iron=190, diamond=95, glass=140) + h(120 * 40), 2.0),
-  ("Der Ringplatz", "Platz am See, 625 Felder Beton, Graben und Halle", dig(5000) + build(concrete=1900, glass=500) + plan(60), 1.5),
-  ("Sechzehn Gefäße", "Gefäße, Spulen, Kühler, Heizer, Pumpen, Turbinen, Herz", bring(vessel=16, turbine=13) + bring(cable=1100, gold=130, iron=560, diamond=32), 1.5),
-  ("Anschub", "27 Generatoren und Kohle für den Start, Zug um Zug", bring(ore=170, coal=520) + ride(30) + build(cable=200), 0.8),
-  ("ENTSCHEIDUNG 9", "Zünden, und wem der Strom gehört", talk(20) + ride(60), 2.5),
-  ("Licht für das ganze Land", "Zwei Städte und zehn Dörfer am Ring", line(4 * HOP) + bring(station=6) + build(cable=600) + ride(60), 2.0)]),
+  ("Alles, was man wissen muss", "Magnete, Kälte, Plasma, schweres Wasser, Fusion", bring(gold=230, iron=190, diamond=95, glass=140) + h(120 * 40), 1.5),
+  ("Der Platz am See", "Ebener Boden aus Beton am Wasser, darauf das Herz", dig(2500) + build(concrete=625) + plan(60), 1.0),
+  ("Sechzehn Kammern", "Kammern, Spulen, Kühler, Pumpen", bring(vessel=16) + bring(cable=500, gold=90, iron=300, diamond=32), 1.2),
+  ("Der erste Anstoß", "Heizer, Turbinen, schweres Wasser und Generatoren für den Start", bring(turbine=7, cable=600, gold=40, iron=260, ore=170, coal=520) + ride(30) + build(cable=200), 1.0),
+  ("ENTSCHEIDUNG 9", "Zünden, 3000 Kilowatt halten, und wem das Licht gehört", talk(20) + ride(30), 1.5),
+  ("Was die Antwort verlangt", "Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See", bring(cable=240, iron=40, glass=60) + ride(3 * HOP), 0.6),
+  ("Licht für das ganze Land", "Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt", line(4 * HOP) + bring(station=6) + build(cable=600) + ride(60), 1.5)]),
 ]
 
 SIDE = [

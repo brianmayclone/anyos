@@ -19,8 +19,8 @@ const BEAT: f32 = 0.1;
 const SPARK: f32 = 0.35;
 pub const FUSE: f32 = 3.0;
 /// Cells of one cable, and cells looked at in one beat.
-const LONGEST: usize = 14000;
-const WORK: usize = 18000;
+const LONGEST: usize = 40_000;
+const WORK: usize = 48_000;
 /// Cells one battery can feed. A generator feeds any line.
 const BATTERY_CELLS: usize = 64;
 /// Kilowatts of what feeds a line.
@@ -76,7 +76,7 @@ fn needs(world: &World, cell: Cell) -> f32 {
 pub fn town(world: &World, [x, _, z]: Cell) -> Option<(Cell, f32)> {
     let site = world.village(x, z)?;
     let near = (x - site.pos[0]).pow(2) + (z - site.pos[2]).pow(2) < 40 * 40;
-    near.then(|| (site.pos, crate::land::houses(&site).count() as f32 * HOUSE))
+    near.then(|| (site.pos, crate::land::houses(&site).count() as f32 * HOUSE + world.cities.get(&site.pos).copied().unwrap_or(0.0)))
 }
 
 /// The light on a post by the ways of a village.

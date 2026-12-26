@@ -4,6 +4,10 @@
 
 #[path = "story/choices.rs"]
 pub mod choices;
+#[path = "story/curtain.rs"]
+pub mod curtain;
+#[path = "story/epilogue.rs"]
+pub mod epilogue;
 #[path = "story/pages.rs"]
 pub mod pages;
 #[path = "story/tasks.rs"]
@@ -113,6 +117,12 @@ pub struct Facts<'a> {
     pub flooded: bool,
     /// Homes around the first of these yards.
     pub lower: u16,
+    /// Parts of the best Tokamak, by `Part`.
+    pub ring: [u16; tasks::Part::COUNT],
+    /// Kilowatts of a ring whose gas burns.
+    pub burns: f32,
+    /// Towns that get all the power they want.
+    pub cities: u16,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -279,12 +289,13 @@ impl Story {
             Need::Ride => (f.rides as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
             Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood => (self.handed(task.number, need).min(1) as u32, 1),
-            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) => {
+            Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
                     Need::Works(id, _) => (f.works)(id),
                     Need::Power(_) => f.power as u16,
                     Need::Chain(_) => f.chain as u16,
+                    Need::Burns(_) => f.burns as u16,
                     _ => f.lit,
                 };
                 (there.min(n) as u32, n as u32)
@@ -294,6 +305,8 @@ impl Story {
             Need::Station(_) => (self.handed(task.number, need).count_ones(), PARTS),
             Need::Leaks => (self.handed(task.number, need).count_ones(), LEAKS),
             Need::Dams => (self.handed(task.number, need).count_ones(), YARDS),
+            Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
+            Need::Cities(n) => (f.cities.min(n) as u32, n as u32),
             Need::Lower(n) => (f.lower.min(n) as u32, n as u32),
             Need::Seal(n) => (f.sealed.min(n) as u32, n as u32),
             Need::Known(topic) => (f.known >> topic & 1, 1),

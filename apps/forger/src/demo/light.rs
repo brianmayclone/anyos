@@ -11,8 +11,8 @@ use crate::state::GameState;
 use crate::story::tasks::{DARK, WATCH};
 
 /// Blocks between two masts, and villages on the line.
-const SPAN: usize = 19;
-const TOWNS: i32 = 5;
+pub(super) const SPAN: usize = 19;
+pub(super) const TOWNS: i32 = 5;
 
 pub fn fourth_chapter(s: &mut GameState) -> Demo {
     let mut demo = lastrail::first_chapter(s);
@@ -36,7 +36,7 @@ fn mast(s: &mut GameState, [x, y, z]: Cell) -> Cell {
 }
 
 /// Masts beside the rails and from every stop to its well.
-fn line(s: &mut GameState) -> usize {
+pub(super) fn line(s: &mut GameState) -> usize {
     let bed = lastrail::bed(&s.sim.world, TOWNS - 1);
     let mut n = 0;
     for c in bed.iter().step_by(SPAN) {

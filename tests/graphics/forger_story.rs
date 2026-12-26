@@ -9,11 +9,11 @@ mod story;
 
 use std::collections::BTreeSet;
 use story::choices::*;
-use story::tasks::{Need, TASKS};
+use story::tasks::{by_number, Need, TASKS};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2 };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0 };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -68,9 +68,9 @@ fn numbers_are_unique_and_lead_somewhere() {
 #[test]
 fn every_way_can_be_played_to_the_end() {
     let mut met = BTreeSet::new();
-    for (owner, power, north, truth, core, dam) in [(0, 0, 0, 0, 0, 0), (1, 1, 1, 1, 1, 1), (2, 0, 1, 2, 2, 0)] {
+    for (owner, power, north, truth, core, dam, light) in [(0, 0, 0, 0, 0, 0, 0), (1, 1, 1, 1, 1, 1, 1), (2, 0, 1, 2, 2, 0, 2)] {
         for (coal, rails) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core, dam][c as usize]);
+            let (s, order) = play(&|c| [coal, rails, owner, power, north, truth, core, dam, light][c as usize]);
             assert_eq!(s.way(OWNER), Some(owner));
             assert!(s.open().next().is_none(), "stuck at {:?}", s.open().map(|t| t.name).collect::<Vec<_>>());
             assert_eq!((s.way(COAL), s.way(RAILS)), (Some(coal), Some(rails)));
@@ -192,7 +192,7 @@ fn somebody_always_tells_how_it_goes_on() {
         seen += 1;
     }
     // The mine comes to life on the way.
-    assert!(seen == 48 && !s.is_done(16), "{seen}");
+    assert!(seen == 57 && !s.is_done(16), "{seen}");
 }
 
 /// People at a stop take what is for them and nothing else, load by load.
@@ -363,4 +363,57 @@ fn the_flood_asks_and_leaves_work_behind() {
     assert_eq!(plant.hand(Taker::Stop(1), |_| 250), Ok((block::BRICK, 250)));
     let town = ready(1);
     assert_eq!(town.open().filter(|t| !t.side).map(|t| t.number).collect::<Vec<_>>(), [66, 67]);
+}
+
+#[test]
+fn the_last_chapter_leads_to_the_feast() {
+    use story::epilogue;
+    use story::tasks::{FEAST, TOWN};
+    for (truth, light) in (0..3).flat_map(|t| (0..3).map(move |l| (t, l))) {
+        let (s, order) = play(&|c| match c { TRUTH => truth, LIGHT => light, _ => 0 });
+        let place = |n: u8| order.iter().position(|t| *t == n);
+        assert_eq!(order.iter().rfind(|n| !by_number(**n).unwrap().side), Some(&FEAST));
+        assert_eq!(place(69).is_some(), truth == 2, "only a secret comes out");
+        assert!(place(TOWN) < place(70) && place(74) < place(75) && place(75).unwrap() < place(76 + light).unwrap());
+        let end = s.end().unwrap();
+        let lines = epilogue::lines(&s, end);
+        assert!(lines.len() >= 10 && lines.iter().all(|l| !l.is_empty()) && !epilogue::title(end).is_empty());
+        assert_eq!(lines.iter().collect::<BTreeSet<_>>().len(), lines.len());
+    }
+}
+
+#[test]
+fn a_ring_is_asked_for_part_by_part() {
+    let mut b = Story::default().pack();
+    (0..73).filter(|n| !(16..=17).contains(n)).for_each(|n: usize| b[n / 8] |= 1 << (n % 8));
+    b[16..24].copy_from_slice(&[1; 8]);
+    let mut s = Story::unpack(&b).unwrap();
+    let t = s.open().find(|t| !t.side).unwrap();
+    assert_eq!((t.number, s.chapter()), (73, 8));
+    let some = Facts { ring: [16, 8, 4, 3, 8, 13, 100], ..NOTHING };
+    assert_eq!([0, 1, 2].map(|i| s.progress(t, i, &some)), [(3, 4), (7, 7), (50, 50)]);
+    assert!(s.check(&some).is_empty());
+    assert_eq!(s.check(&Facts { ring: [16, 8, 4, 4, 8, 7, 50], ..NOTHING })[0].number, 73);
+    // Burning once is enough, it may be put out again.
+    assert!(s.check(&Facts { burns: 2000.0, ..NOTHING }).is_empty());
+    assert_eq!(s.check(&Facts { burns: 3100.0, ..NOTHING })[0].number, 74);
+    assert_eq!(s.question().map(|q| q.0), Some(LIGHT));
+}
+
+#[test]
+fn the_end_is_told_from_the_first_word_to_the_last_name() {
+    use story::curtain::{dark, part, Part};
+    let mut seen = Vec::new();
+    let mut now = 0;
+    while let Some((p, clear)) = part(now, 11) {
+        assert!((0.0..=1.0).contains(&clear) && (0.0..=1.0).contains(&dark(now)));
+        let kind = match p { Part::Title => 0, Part::Line(i) => i + 1, Part::Names(_) => 99 };
+        if seen.last() != Some(&kind) {
+            seen.push(kind);
+        }
+        now += 50;
+    }
+    assert_eq!(seen, (0..=11).chain([99]).collect::<Vec<_>>());
+    assert!((60_000..180_000).contains(&now), "{now}");
+    assert_eq!((dark(1500), dark(9000)), (1.0, 0.0));
 }

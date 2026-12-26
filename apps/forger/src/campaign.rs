@@ -15,6 +15,8 @@ pub mod stations;
 pub mod targets;
 #[path = "campaign/stone.rs"]
 pub mod stone;
+#[path = "campaign/sun.rs"]
+pub mod sun;
 #[path = "campaign/survey.rs"]
 pub mod survey;
 #[path = "campaign/town.rs"]
@@ -91,6 +93,7 @@ pub struct Campaign {
     pub stone: stone::Stone,
     pub flood: flood::Flood,
     pub town: town::Town,
+    pub sun: sun::Sun,
     /// When it was last looked at.
     then: u32,
 }
@@ -131,15 +134,18 @@ struct Seen {
     dry: u16,
     flooded: bool,
     lower: u16,
+    ring: [u16; crate::story::tasks::Part::COUNT],
+    burns: f32,
+    cities: u16,
 }
 
 impl Campaign {
     pub fn new(story: Story) -> Self {
-        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), then: anyos_std::sys::uptime_ms() }
+        Self { story, tale: None, joined: 0, inspector: Inspector::default(), homes: Homes::default(), storm: Storm::default(), night: Default::default(), survey: Default::default(), stations: Default::default(), site: Default::default(), stone: Default::default(), flood: Default::default(), town: Default::default(), sun: Default::default(), then: anyos_std::sys::uptime_ms() }
     }
 
     fn seen(&self) -> Seen {
-        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower }
+        Seen { joined: self.joined, homes: self.homes.count, blown: self.storm.over, caught: self.night.caught, dark: self.night.hold > 0.0, staked: self.survey.staked, line: self.survey.line, built: self.stations.built, read: self.site.read, chain: self.stone.chain, sealed: self.stone.sealed, closed: self.stone.closed, dry: self.flood.dry, flooded: self.flood.over, lower: self.flood.lower, ring: self.sun.parts, burns: self.sun.power, cities: self.sun.cities }
     }
 }
 
@@ -223,7 +229,7 @@ pub fn choose(s: &mut GameState, way: u8) -> bool {
 
 /// Close the talk. False if there is none.
 pub fn close(s: &mut GameState) -> bool {
-    s.campaign.as_mut().is_some_and(|c| c.tale.take().is_some())
+    sun::skip(s) || s.campaign.as_mut().is_some_and(|c| c.tale.take().is_some())
 }
 
 /// The engine stands cold until its boiler is mended.
@@ -265,6 +271,7 @@ pub fn tick(s: &mut GameState) {
     stone::tick(s, dt);
     flood::tick(s, dt);
     town::tick(s);
+    sun::tick(s);
     look(s);
 }
 
@@ -386,6 +393,9 @@ fn facts<R>(s: &GameState, seen: Seen, f: impl FnOnce(&Facts) -> R) -> R {
         dry: seen.dry,
         flooded: seen.flooded,
         lower: seen.lower,
+        ring: seen.ring,
+        burns: seen.burns,
+        cities: seen.cities,
         spring: world.lines.north().and_then(|n| n.village).is_some_and(|v| s.sim.machines.pipes.flowing().any(|c| (c[0] - v.pos[0]).abs() < 64 && (c[2] - v.pos[2]).abs() < 64)),
     })
 }
@@ -409,6 +419,7 @@ fn look(s: &mut GameState) {
         }
         night::after(s, task.number);
         stone::after(s, task.number);
+        sun::after(s, task.number);
     }
     if now > chapter {
         let name = crate::story::tasks::CHAPTERS[now as usize - 1];
