@@ -5,7 +5,8 @@
 //! it still may do here depends on the instance that the kernel gave it.
 use super::*;
 use crate::{
-    drivers::gpu::service::{self, Memory, CAPS_BYTES, JOB_BYTES},
+    drivers::gpu::service_fences::Board,
+    drivers::gpu::service::{self, Memory, CAPS_BYTES, COMMANDS, JOB_BYTES},
     fs::fd_table::FdKind,
     syscall::handlers::helpers,
     task::{abi::AbiPersonality, capabilities::CAP_SYSTEM, scheduler},
@@ -13,12 +14,15 @@ use crate::{
 
 /// a: capabilities, b: their size
 const REGISTER: u64 = 0;
-/// a: where the job goes, b: its size. Waits. EINTR for a signal.
+/// a: where the job goes and behind it its commands, b: room for the longest
+/// ones. Waits. EINTR for a signal.
 const NEXT: u64 = 1;
 /// a: job, b: success, c: descriptor of the memory or -1
 const ANSWER: u64 = 2;
 /// Become a worker of the registered service.
 const JOIN: u64 = 3;
+/// a: timeline, b: number up to which it is done
+const REACHED: u64 = 4;
 
 pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
     let system = scheduler::current_thread_capabilities() & CAP_SYSTEM != 0
@@ -42,12 +46,14 @@ pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
             if service::register(caps) { 0 } else { linux_err(EBUSY) }
         }
         (JOIN, 0) if [a, c] == [0; 2] => if service::join() { 0 } else { linux_err(EBUSY) },
-        (NEXT, n) if n == JOB_BYTES as u64 && c == 0 => {
-            if !helpers::is_user_range_writable(a, n) {
+        (NEXT, n) if n == (JOB_BYTES + COMMANDS) as u64 && c == 0 => {
+            if !helpers::is_user_range_writable(a, JOB_BYTES as u64) {
                 return linux_err(EFAULT);
             }
             match service::next() {
-                Some(job) if helpers::copy_to_user_bytes(a, job.bytes(), JOB_BYTES) => 0,
+                Some(order) if helpers::copy_to_user_bytes(a, order.job.bytes(), JOB_BYTES)
+                    && (order.data.is_empty()
+                        || helpers::copy_to_user_bytes(a + JOB_BYTES as u64, &order.data, order.data.len())) => 0,
                 Some(_) => linux_err(EFAULT),
                 None => linux_err(EINTR),
             }
@@ -60,6 +66,10 @@ pub(super) fn dispatch([a, b, c, op, d, e]: [u64; 6]) -> u64 {
                 }
             };
             if service::answer(a as u32, b == 1, memory) { 0 } else { linux_err(ESRCH) }
+        }
+        (REACHED, number) if c == 0 => {
+            service::reached(u32::try_from(a).unwrap_or(u32::MAX), number);
+            0
         }
         _ => linux_err(EINVAL),
     }
@@ -91,6 +101,13 @@ pub(in crate::syscall) fn show(memory: Memory, bytes: u64) -> Option<u64> {
         }
         Memory::Device(held) => module_dev::show(held, bytes),
     };
+    (!linux_is_err(base)).then_some(base)
+}
+
+/// Show the page with an instance's progress, which the program only reads.
+pub(in crate::syscall) fn show_board(board: &Board) -> Option<u64> {
+    let bytes = crate::drivers::gpu::service_fences::BOARD_BYTES;
+    let base = memory::map_shm_object(board.pages(), 0, bytes, LINUX_MAP_SHARED, LINUX_PROT_READ, 0, false, None);
     (!linux_is_err(base)).then_some(base)
 }
 

@@ -11,8 +11,8 @@
 //! Memory goes back when the program frees it, at the latest once its last
 //! thread has ended.
 use super::{handlers::{self, helpers}, linux::vulkan_service};
-use crate::drivers::gpu::{self, service, service_start};
-use crate::task::{capabilities::CAP_DISPLAY, scheduler};
+use crate::drivers::gpu::{self, service, service_fences, service_start};
+use crate::task::{abi::AbiPersonality, capabilities::CAP_DISPLAY, scheduler};
 
 const OPEN: u64 = 0;
 const CLOSE: u64 = 1;
@@ -30,6 +30,15 @@ const FREE: u64 = 8;
 /// or zero. Only for the graphics service. On a virtual card all programs share
 /// the numbers, so there the kernel gives them out.
 const NUMBERED: u64 = 9;
+/// Report progress in an event channel of native programs. Returns the address
+/// of a page with the last number of each timeline.
+const WATCH: u64 = 10;
+/// Ask for a report: timeline and number.
+const FENCE: u64 = 11;
+/// Commands as a guest has written them.
+const COMMANDS: u64 = 12;
+/// The answer to commands that are longer than `service::COMMANDS`.
+const TOO_LONG: u64 = 2;
 /// For CAPS: only if a card does the work. Does not start the service. For
 /// programs that bring a driver of their own for the processor.
 const ONLY_A_CARD: u64 = 1;
@@ -81,6 +90,18 @@ pub(super) fn call([a, b, c, instance, op, reserved]: [u64; 6]) -> u64 {
             let Some(number) = u32::try_from(b).ok().and_then(core::num::NonZeroU32::new) else { return 0 };
             pages(instance, a, c, Some(number)).map_or(0, |(addr, _)| addr)
         }
+        (WATCH, 1..) if in_service && [b, c] == [0; 2] && scheduler::current_thread_abi() == AbiPersonality::AnyOs => {
+            u32::try_from(a).ok().and_then(|channel| watch(instance, channel)).unwrap_or(0)
+        }
+        (FENCE, 1..) if in_service && c == 0 => u32::try_from(a).is_ok_and(|line| service::fence(instance, line, b)) as u64,
+        (COMMANDS, 1..) if in_service && c == 0 && b > service::COMMANDS as u64 => TOO_LONG,
+        (COMMANDS, 1..) if in_service && c == 0 => {
+            helpers::copy_user_bytes(a, b as usize, service::COMMANDS).is_some_and(|data| service::commands(instance, data)) as u64
+        }
+        // The page of WATCH, also after the instance is closed.
+        (FREE, 1..) if in_service && [b, c] == [0; 2] && a != 0 && a % 4096 == 0 => {
+            vulkan_service::hide(a, service_fences::BOARD_BYTES) as u64
+        }
         (FREE, 1..) if c == 0 && a != 0 && a % 4096 == 0 => free(instance, a, b),
         (CONTROL, 1..) if c == 0 && matches!(b, 16 | 24 | 140) => control(instance, a, b as usize),
         _ => 0,
@@ -112,6 +133,16 @@ fn pages(instance: u32, bytes: u64, memory: u64, number: Option<core::num::NonZe
         service::free(instance, id);
     }
     Some((addr?, id))
+}
+
+fn watch(instance: u32, channel: u32) -> Option<u64> {
+    let board = service_fences::Board::new()?;
+    let addr = vulkan_service::show_board(&board)?;
+    if !service::watch(instance, channel, board) {
+        vulkan_service::hide(addr, service_fences::BOARD_BYTES);
+        return None;
+    }
+    Some(addr)
 }
 
 fn free(instance: u32, at: u64, resource: u64) -> u64 {

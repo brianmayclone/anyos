@@ -41,15 +41,21 @@
 
 /* The same as in kernel/src/drivers/gpu/service.rs */
 enum { VENUS = 4 }; /* the number of this command format in virtio */
-enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, JOIN = 3, CAPS_BYTES = 256 };
+enum { DOOR = 0x41595653, REGISTER = 0, NEXT = 1, ANSWER = 2, JOIN = 3, REACHED = 4, CAPS_BYTES = 256 };
 enum { SPARE = 2, NOBODY = 65534, JOB_SECONDS = 10 };
-enum { OPEN = 1, MEMORY = 3, CONTROL = 4, FREE = 5 };
+enum { OPEN = 1, MEMORY = 3, CONTROL = 4, FREE = 5, COMMANDS = 6, FENCE = 7 };
+enum { LONGEST = 64 << 10 };
 struct job {
    uint32_t id, op, instance, resource;
    uint64_t bytes, memory;
    uint32_t count, words[35];
 };
-_Static_assert(sizeof(struct job) == 176, "layout shared with the kernel");
+/* Commands of a guest follow the job, `bytes` of them. */
+struct order {
+   struct job job;
+   uint64_t commands[LONGEST / 8];
+};
+_Static_assert(sizeof(struct job) == 176 && offsetof(struct order, commands) == 176, "layout shared with the kernel");
 
 static long door(const void *a, long b, long c, long op)
 {
@@ -58,8 +64,8 @@ static long door(const void *a, long b, long c, long op)
 
 static void retired(uint32_t context, uint32_t ring, uint64_t fence)
 {
-   /* Programs wait through Vulkan, fences of the transport are not used. */
-   (void)context, (void)ring, (void)fence;
+   (void)context; /* a worker has only one */
+   syscall(DOOR, (long)ring, (long)fence, 0L, (long)REACHED, 0L, 0L);
 }
 
 static void message(enum virgl_log_level_flags level, const char *text, void *data)
@@ -70,13 +76,18 @@ static void message(enum virgl_log_level_flags level, const char *text, void *da
 }
 
 /* Returns success and, for memory, the descriptor of its pages. */
-static bool work(struct job *job, int *fd)
+static bool work(struct order *order, int *fd)
 {
+   struct job *job = &order->job;
    switch (job->op) {
    case OPEN:
       return vkr_renderer_create_context(job->instance, VENUS, 5, "anyos");
    case CONTROL:
       return job->count <= 35 && vkr_renderer_submit_cmd(job->instance, job->words, job->count * 4);
+   case COMMANDS:
+      return job->bytes <= LONGEST && vkr_renderer_submit_cmd(job->instance, order->commands, job->bytes);
+   case FENCE:
+      return vkr_renderer_submit_fence(job->instance, VIRGL_RENDERER_FENCE_FLAG_MERGEABLE, job->resource, job->memory);
    case FREE:
       vkr_renderer_destroy_resource(job->instance, job->resource);
       return true;
@@ -199,13 +210,14 @@ static int worker(const struct driver *wanted, int taken)
       fprintf(stderr, "graphics service: cannot lock a worker in\n");
       return 1;
    }
-   for (struct job job;;) {
-      if (door(&job, sizeof job, 0, NEXT)) {
+   static struct order order;
+   for (struct job *job = &order.job;;) {
+      if (door(&order, sizeof order, 0, NEXT)) {
          if (errno == EINTR)
             continue;
          return 1;
       }
-      if (job.op == OPEN) {
+      if (job->op == OPEN) {
          const pid_t me = getpid();
          if (write(taken, &me, sizeof me) != sizeof me)
             return 1;
@@ -214,10 +226,16 @@ static int worker(const struct driver *wanted, int taken)
       /* A driver that hangs must not keep the worker for ever. */
       alarm(JOB_SECONDS);
       int fd = -1;
-      bool good = work(&job, &fd);
+      const bool good = work(&order, &fd);
       alarm(0);
+      if ((job->op == COMMANDS || job->op == FENCE) && !job->count) {
+         /* The program has gone on and builds on this. The kernel tells it. */
+         if (!good)
+            return 1;
+         continue;
+      }
       /* Nobody waits any more after a timeout. That is no error. */
-      syscall(DOOR, (long)job.id, (long)good, (long)fd, (long)ANSWER, 0L, 0L);
+      syscall(DOOR, (long)job->id, (long)good, (long)fd, (long)ANSWER, 0L, 0L);
       if (fd >= 0)
          close(fd);
    }

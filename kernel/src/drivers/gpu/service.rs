@@ -14,6 +14,7 @@
 //!
 //! Worker and service may stop at any time. Jobs then fail, and memory that
 //! programs have mapped stays valid, because the mappings hold it.
+use super::service_fences::{self as fences, Board, Event, Watch};
 use core::num::NonZeroU32;
 use crate::{
     arch::hal,
@@ -46,7 +47,16 @@ pub enum Op {
     Control = 4,
     /// The program has given back `resource`. Nobody waits for an answer.
     Free = 5,
+    /// Commands of any length up to `COMMANDS` that follow the job.
+    Commands = 6,
+    /// Report `memory` for timeline `resource` when all work before is done.
+    Fence = 7,
 }
+/// The longest packet of commands in bytes.
+pub const COMMANDS: usize = 64 << 10;
+/// Jobs and bytes that may wait for one worker before the program has to.
+const WAITING: usize = 64;
+const WAITING_BYTES: usize = 1 << 20;
 
 /// As the service reads it.
 #[derive(Clone, Copy)]
@@ -70,6 +80,17 @@ impl Job {
     }
 }
 const _: () = assert!(JOB_BYTES == 176);
+
+/// A job and what follows it.
+pub struct Order {
+    pub job: Job,
+    pub data: Vec<u8>,
+}
+impl From<Job> for Order {
+    fn from(job: Job) -> Self {
+        Self { job, data: Vec::new() }
+    }
+}
 
 /// Pages of the service that a program may map.
 pub enum Memory {
@@ -109,10 +130,12 @@ struct Worker {
 struct Service {
     owner: u64,
     caps: [u8; CAPS_BYTES],
-    queue: VecDeque<Job>,
+    queue: VecDeque<Order>,
     waiting: Vec<Waiting>,
     workers: Vec<Worker>,
     clients: Vec<Client>,
+    /// At most one per instance.
+    watches: Vec<Watch>,
 }
 
 static SERVICE: Spinlock<Option<Service>> = Spinlock::new(None);
@@ -127,21 +150,22 @@ fn space() -> Option<u64> {
 
 impl Service {
     /// Returns the thread to wake.
-    fn add(&mut self, job: Job) -> Option<u32> {
-        self.queue.push_back(job);
+    fn add(&mut self, order: Order) -> Option<u32> {
+        let job = order.job;
+        self.queue.push_back(order);
         let instance = if job.op == Op::Open { 0 } else { job.instance };
         self.workers.iter_mut().filter(|w| w.instance == instance).find_map(|w| w.idle.take())
     }
     /// The next job for this worker.
-    fn take(&mut self, owner: u64) -> Option<Job> {
+    fn take(&mut self, owner: u64) -> Option<Order> {
         let worker = self.workers.iter_mut().find(|w| w.owner == owner)?;
-        let wanted = |j: &Job| match worker.instance {
-            0 => j.op == Op::Open,
-            instance => j.instance == instance,
+        let wanted = |o: &Order| match worker.instance {
+            0 => o.job.op == Op::Open,
+            instance => o.job.instance == instance,
         };
-        let job = self.queue.remove(self.queue.iter().position(wanted)?)?;
-        worker.instance = job.instance;
-        Some(job)
+        let order = self.queue.remove(self.queue.iter().position(wanted)?)?;
+        worker.instance = order.job.instance;
+        Some(order)
     }
     /// Whether an instance has its worker. It lasts as long as the instance.
     fn works(&self, instance: u32) -> bool {
@@ -150,7 +174,7 @@ impl Service {
     /// From now on the worker of this instance gets and answers nothing. The
     /// caller ends the process returned once it has let go of the lock.
     fn dismiss(&mut self, instance: u32) -> Option<u32> {
-        self.queue.retain(|j| j.instance != instance);
+        self.queue.retain(|o| o.job.instance != instance);
         let i = self.workers.iter().position(|w| w.instance == instance)?;
         Some(self.workers.swap_remove(i).tid)
     }
@@ -159,6 +183,24 @@ impl Service {
     }
     fn owns(&mut self, owner: u64, instance: u32) -> bool {
         self.client(owner).is_some_and(|c| c.instances.contains(&instance))
+    }
+    fn watch(&mut self, instance: u32) -> Option<&mut Watch> {
+        self.watches.iter_mut().find(|w| w.instance() == instance)
+    }
+    /// The program has closed this instance. The caller drops the watch after
+    /// the lock.
+    fn unwatch(&mut self, instance: u32) -> Option<Watch> {
+        let i = self.watches.iter().position(|w| w.instance() == instance)?;
+        Some(self.watches.swap_remove(i))
+    }
+    /// Whether so much waits for the worker that the program should wait too.
+    fn full(&self, instance: u32) -> bool {
+        let (mut jobs, mut bytes) = (0, 0);
+        for order in self.queue.iter().filter(|o| o.job.instance == instance) {
+            jobs += 1;
+            bytes += order.data.len();
+        }
+        jobs >= WAITING || bytes >= WAITING_BYTES
     }
 }
 fn wake(threads: impl IntoIterator<Item = u32>) {
@@ -180,7 +222,9 @@ pub fn caps() -> Option<[u8; CAPS_BYTES]> {
 }
 
 /// Hand in a job, wait for the answer. The lock is never held while waiting.
-fn ask(job: Job) -> Option<Answer> {
+fn ask(order: impl Into<Order>) -> Option<Answer> {
+    let order = order.into();
+    let job = order.job;
     let tid = scheduler::current_tid();
     let idle = {
         let mut guard = SERVICE.lock();
@@ -189,7 +233,7 @@ fn ask(job: Job) -> Option<Answer> {
             return None;
         }
         service.waiting.push(Waiting { id: job.id, tid, instance: job.instance, answer: None });
-        service.add(job)
+        service.add(order)
     };
     wake(idle);
     let end = hal::timer_current_ticks().wrapping_add(PATIENCE_MS * hal::timer_frequency_hz() as u32 / 1000);
@@ -201,7 +245,7 @@ fn ask(job: Job) -> Option<Answer> {
             let i = service.waiting.iter().position(|w| w.id == job.id)?;
             let late = end.wrapping_sub(hal::timer_current_ticks()) as i32 <= 0 || scheduler::user_retirement_requested();
             if service.waiting[i].answer.is_some() || late {
-                service.queue.retain(|j| j.id != job.id);
+                service.queue.retain(|o| o.job.id != job.id);
                 return service.waiting.swap_remove(i).answer;
             }
             // Under the lock, so that an answer cannot come in between.
@@ -245,7 +289,7 @@ pub fn open() -> Option<u32> {
 /// Needs no answer.
 pub fn close(instance: u32) -> bool {
     let Some(owner) = space() else { return false };
-    let worker = {
+    let (worker, _watch) = {
         let mut guard = SERVICE.lock();
         let Some(service) = guard.as_mut().filter(|s| s.clients.iter().any(|c| c.owner == owner)) else { return false };
         if !service.owns(owner, instance) {
@@ -254,7 +298,7 @@ pub fn close(instance: u32) -> bool {
         if let Some(client) = service.client(owner) {
             client.instances.retain(|&i| i != instance);
         }
-        service.dismiss(instance)
+        (service.dismiss(instance), service.unwatch(instance))
     };
     end(worker);
     true
@@ -308,7 +352,7 @@ pub fn free(instance: u32, resource: u32) -> Option<u64> {
         let i = resources.iter().position(|r| r.id == resource && r.instance == instance)?;
         let bytes = resources.swap_remove(i).bytes;
         let job = Job { resource, ..job(Op::Free, instance) };
-        (bytes, if service.works(instance) { service.add(job) } else { None })
+        (bytes, if service.works(instance) { service.add(job.into()) } else { None })
     };
     wake(idle);
     Some(bytes)
@@ -329,11 +373,86 @@ pub fn control(instance: u32, words: &[u32]) -> bool {
     if let Some(answer) = ask(job) {
         return answer.ok;
     }
-    // Control takes a worker no time. One that does not answer hangs, and the
-    // program should not wait for it again with each of its next calls.
-    let worker = SERVICE.lock().as_mut().and_then(|s| s.dismiss(instance));
-    end(worker);
+    give_up(instance);
     false
+}
+
+/// Control takes a worker no time. One that does not answer hangs, and the
+/// program should not wait for it again with each of its next calls.
+fn give_up(instance: u32) {
+    let (worker, event) = {
+        let mut guard = SERVICE.lock();
+        let Some(service) = guard.as_mut() else { return };
+        (service.dismiss(instance), service.watch(instance).and_then(Watch::lose))
+    };
+    end(worker);
+    event.map(Event::send);
+}
+
+/// Hand in a job without waiting for it. If it fails, the worker ends, and
+/// with it the instance. Only a program that is far ahead of its worker waits.
+fn post(allowed: impl FnOnce(&mut Service) -> bool, order: Order) -> bool {
+    let instance = order.job.instance;
+    let idle = {
+        let mut guard = SERVICE.lock();
+        let Some(all) = guard.as_mut() else { return false };
+        if !all.works(instance) || !allowed(all) {
+            return false;
+        }
+        if !all.full(instance) {
+            Ok(all.add(order))
+        } else {
+            Err(order)
+        }
+    };
+    match idle {
+        Ok(idle) => wake(idle),
+        Err(order) => {
+            let order = Order { job: Job { count: 1, ..order.job }, ..order };
+            if !ask(order).is_some_and(|a| a.ok) {
+                give_up(instance);
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Commands as a guest has written them. The worker checks them. They are done
+/// in the order of the calls, together with fences.
+pub fn commands(instance: u32, data: Vec<u8>) -> bool {
+    let Some(owner) = space() else { return false };
+    if data.is_empty() || data.len() > COMMANDS || data.len() % 4 != 0 {
+        return false;
+    }
+    let job = Job { bytes: data.len() as u64, ..job(Op::Commands, instance) };
+    post(|s| s.owns(owner, instance), Order { job, data })
+}
+
+/// Report progress of this instance on `board` and in this event channel.
+pub fn watch(instance: u32, channel: u32, board: Board) -> bool {
+    let Some(owner) = space() else { return false };
+    let mut watch = Some(Watch::new(instance, channel, board));
+    let event = {
+        let mut guard = SERVICE.lock();
+        let Some(service) = guard.as_mut() else { return false };
+        if !service.owns(owner, instance) || service.watch(instance).is_some() {
+            return false;
+        }
+        let alive = service.works(instance);
+        service.watches.extend(watch.take());
+        if alive { None } else { service.watch(instance).and_then(Watch::lose) }
+    };
+    event.map(Event::send);
+    true
+}
+
+/// Ask for a report once this timeline has done everything handed in so far.
+pub fn fence(instance: u32, timeline: u32, number: u64) -> bool {
+    let Some(owner) = space() else { return false };
+    let job = Job { resource: timeline, memory: number, ..job(Op::Fence, instance) };
+    let asked = |s: &mut Service| s.owns(owner, instance) && s.watch(instance).is_some_and(|w| w.ask(timeline, number));
+    post(asked, job.into())
 }
 
 // ── For the service ─────────────────────────────────────────────────────
@@ -348,6 +467,7 @@ pub fn register(caps: [u8; CAPS_BYTES]) -> bool {
         }
         *guard = Some(Service {
             owner, caps, queue: VecDeque::new(), waiting: Vec::new(), workers: Vec::new(), clients: Vec::new(),
+            watches: Vec::new(),
         });
     }
     super::register_3d_owner(owner);
@@ -396,15 +516,15 @@ pub fn is_worker() -> bool {
 
 /// The next job for this worker, or none if a signal needs handling or the
 /// service has ended.
-pub fn next() -> Option<Job> {
+pub fn next() -> Option<Order> {
     let owner = space()?;
     let tid = scheduler::current_tid();
     loop {
         {
             let mut guard = SERVICE.lock();
             let service = guard.as_mut()?;
-            if let Some(job) = service.take(owner) {
-                return Some(job);
+            if let Some(order) = service.take(owner) {
+                return Some(order);
             }
             let worker = service.workers.iter_mut().find(|w| w.owner == owner)?;
             let end = hal::timer_current_ticks().wrapping_add(10 * hal::timer_frequency_hz() as u32);
@@ -437,6 +557,19 @@ pub fn answer(id: u32, ok: bool, memory: Option<Memory>) -> bool {
     tid.map(scheduler::wake_thread).is_some()
 }
 
+/// A worker reports how far a timeline of its instance has come.
+pub fn reached(timeline: u32, number: u64) -> bool {
+    let Some(owner) = space() else { return false };
+    let event = {
+        let mut guard = SERVICE.lock();
+        let Some(service) = guard.as_mut() else { return false };
+        let Some(worker) = service.workers.iter().find(|w| w.owner == owner) else { return false };
+        let instance = worker.instance;
+        service.watch(instance).and_then(|w| w.reach(timeline, number))
+    };
+    event.map(Event::send).is_some()
+}
+
 /// The last thread has left this address space.
 pub(super) fn release(owner: u64) {
     let mut guard = SERVICE.lock();
@@ -445,7 +578,8 @@ pub(super) fn release(owner: u64) {
         let ended = guard.take();
         drop(guard);
         crate::serial_println!("[WARN] Graphics service: ended, Vulkan is unavailable");
-        if let Some(service) = ended {
+        if let Some(mut service) = ended {
+            fences::send(service.watches.iter_mut().filter_map(Watch::lose).collect());
             wake(service.waiting.iter().map(|w| w.tid));
             end(service.workers.iter().map(|w| w.tid));
         }
@@ -453,7 +587,8 @@ pub(super) fn release(owner: u64) {
     }
     if let Some(i) = service.workers.iter().position(|w| w.owner == owner) {
         let instance = service.workers.swap_remove(i).instance;
-        service.queue.retain(|j| instance == 0 || j.instance != instance);
+        service.queue.retain(|o| instance == 0 || o.job.instance != instance);
+        let event = service.watch(instance).and_then(Watch::lose);
         // Whoever waits for this worker finds out that nobody will answer.
         let mut tids = Vec::new();
         service.waiting.retain(|w| {
@@ -465,11 +600,13 @@ pub(super) fn release(owner: u64) {
         });
         drop(guard);
         wake(tids);
+        event.map(Event::send);
         return;
     }
     let Some(i) = service.clients.iter().position(|c| c.owner == owner) else { return };
     let instances = service.clients.swap_remove(i).instances;
     let workers: Vec<u32> = instances.iter().filter_map(|&i| service.dismiss(i)).collect();
+    let _watches: Vec<Watch> = instances.iter().filter_map(|&i| service.unwatch(i)).collect();
     drop(guard);
     end(workers);
 }

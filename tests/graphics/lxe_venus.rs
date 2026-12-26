@@ -23,6 +23,7 @@ mod linux {
             crate::GONE.get()
         }
         pub fn hide(at: u64, bytes: u64) -> bool { (at, bytes) == (0x2_0000_0000, 4096) }
+        pub fn show_board(_: &crate::drivers::gpu::service_fences::Board) -> Option<u64> { Some(0x2_0000_0000) }
     }
 }
 
@@ -45,6 +46,7 @@ mod task {
     pub mod abi {
         #[derive(Copy, Clone, PartialEq)]
         pub enum AbiPersonality {
+            AnyOs,
             LinuxX86_64,
             LinuxI386,
             AndroidX86_64,
@@ -102,6 +104,11 @@ mod drivers {
                 crate::STARTS.get()
             }
         }
+        pub mod service_fences {
+            pub const BOARD_BYTES: u64 = 4096;
+            pub struct Board;
+            impl Board { pub fn new() -> Option<Self> { Some(Self) } }
+        }
         pub mod service {
             pub const MARK: u32 = 1 << 31;
             pub const CAPS_BYTES: usize = 256;
@@ -115,6 +122,14 @@ mod drivers {
             pub fn free(instance: u32, resource: u32) -> Option<u64> {
                 ((instance, resource) == (MARK | 5, 0x1234)).then_some(4096)
             }
+            pub const COMMANDS: usize = 64 << 10;
+            pub fn watch(instance: u32, channel: u32, _: super::service_fences::Board) -> bool {
+                (instance, channel) == (MARK | 5, 3)
+            }
+            pub fn fence(instance: u32, timeline: u32, number: u64) -> bool {
+                (instance, timeline, number) == (MARK | 5, 63, 1 << 40)
+            }
+            pub fn commands(instance: u32, data: Vec<u8>) -> bool { instance == MARK | 5 && data.len() == COMMANDS }
             pub fn control(instance: u32, words: &[u32]) -> bool {
                 instance == MARK | 5 && words[0] == 189 && words.len() == 4
             }
@@ -175,7 +190,7 @@ mod handlers {
             at == 4096 && limit == 4
         }
         pub fn copy_user_bytes(at: u64, n: usize, limit: usize) -> Option<Vec<u8>> {
-            assert_eq!(limit, 140);
+            assert!(matches!(limit, 140 | 65536) && n <= limit);
             if at == 0 {
                 return None;
             }
@@ -315,5 +330,38 @@ fn service_instead_of_a_card() {
     // An instance stays with its renderer, even if a card appears.
     CARD.set(true);
     assert_eq!(dispatch([0, 0, 0, OURS, 1, 0]), 1);
+    assert_eq!(CALLS.get(), 0);
+}
+
+#[test]
+fn guests_of_a_virtual_machine() {
+    const OURS: u64 = 1 << 31 | 5;
+    // On a virtual card there is no worker that could report.
+    for op in 10..=12 {
+        assert_eq!(dispatch([3, 4, 0, 42, op, 0]), 0);
+    }
+    CARD.set(false);
+    let native = |a, b, c, instance, op| {
+        ABI.set(task::abi::AbiPersonality::AnyOs);
+        let result = calls::call([a, b, c, instance, op, 0]);
+        ABI.set(task::abi::AbiPersonality::LinuxX86_64);
+        result
+    };
+    assert_eq!(native(3, 0, 0, OURS, 10), 2 << 32);
+    assert_eq!(native(2 << 32, 0, 0, OURS, 8), 1, "the page goes back without a number");
+    assert_eq!(native(4096, 0, 0, OURS, 8), 0);
+    for bad in [[4, 0, 0, OURS], [1 << 32 | 3, 0, 0, OURS], [3, 1, 0, OURS], [3, 0, 1, OURS], [3, 0, 0, 0], [3, 0, 0, OURS + 1]] {
+        assert_eq!(native(bad[0], bad[1], bad[2], bad[3], 10), 0, "{bad:?}");
+    }
+    // Event channels belong to native programs.
+    assert_eq!(dispatch([3, 0, 0, OURS, 10, 0]), 0);
+    assert_eq!(native(63, 1 << 40, 0, OURS, 11), 1);
+    assert_eq!(native(1 << 32 | 63, 1 << 40, 0, OURS, 11), 0);
+    assert_eq!(native(63, 1 << 40, 1, OURS, 11), 0);
+    assert_eq!(native(4096, 65536, 0, OURS, 12), 1);
+    assert_eq!(native(4096, 65540, 0, OURS, 12), 2, "too long has its own answer");
+    assert_eq!(native(4096, u64::MAX, 0, OURS, 12), 2);
+    assert_eq!(native(0, 65536, 0, OURS, 12), 0);
+    assert_eq!(native(4096, 65536, 1, OURS, 12), 0);
     assert_eq!(CALLS.get(), 0);
 }

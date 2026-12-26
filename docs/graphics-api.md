@@ -109,13 +109,40 @@ capability get access. A result of zero means unavailable or rejected.
 | 3 control | packet | 16, 24 or 140 bytes | 0 | instance | 1 |
 | 4 memory | bytes, up to 256 MiB | where to write the resource number | Vulkan memory object | instance | address |
 | 7 capabilities | buffer | 256 | 0, or 1 to ask only for a card | 0 | bytes written |
-| 8 free | address | resource number | 0 | instance | 1 |
+| 8 free | address | resource number, 0 for the progress page | 0 | instance | 1 |
 | 9 numbered | bytes, as for 2 or 4 | resource number that the program chooses | 0 or Vulkan memory object | instance | address |
+| 10 watch | event channel | 0 | 0 | instance | address of the progress page |
+| 11 fence | timeline, 0 to 63 | number | 0 | instance | 1 |
+| 12 commands | address | bytes, a multiple of 4, up to 64 KiB | 0 | instance | 1, or 2 if there are more |
 
 Operation 9 is for virtual machines. The guest writes its own resource numbers
 into its commands, so the host must use the same ones. A number is unique within
 the program and below 2^31. This works with the graphics service only. On a
 virtual card all programs share one set of numbers, and the kernel gives them out.
+
+Operations 10 to 12 carry the commands of a guest. They need the graphics service
+as well, and only native programs can watch, because the reports come through
+their event channels.
+
+- **Commands** go to the worker as they are, which checks them. The call does not
+  wait. If the worker refuses them, the instance is lost. A program with 64 jobs
+  or 1 MiB waiting has to wait until the worker has caught up.
+- **A fence** asks for a report once everything handed in before is done.
+  Timeline 0 follows the commands. The guest binds each other timeline to one of
+  its queues, and a fence for one without a queue ends the instance. Numbers of
+  a timeline have to rise, others are rejected.
+- **The progress page** can only be read. It has the last finished number of each
+  timeline as 64 words of 64 bits. The word after them is 1 once the instance is
+  lost. The kernel writes the page, so it stays valid until the program frees it,
+  also after the instance is closed or its worker has crashed.
+- **The event** comes after the number is on the page. Its words are 0x0104, the
+  instance, the timeline and the two halves of the number. For a lost instance
+  the timeline has all bits set. A full channel may drop events, so programs
+  should trust the page. No event comes after closing, and the next instance
+  has another number.
+
+On 2026-12-26 a fence and its report took 78 to 128 microseconds in a VM on a
+busy host, with nothing to compute. No real guest has used this yet.
 
 Programs with a driver of their own for the processor ask with 1. They get 0 if the graphics
 service would do the work, and it is not started.

@@ -43,6 +43,9 @@ pub const EVT_VOLUME_EJECTED: u32 = 0x0034;
 pub const EVT_CUSTOM: u32 = 0x0100;
 pub const EVT_DATA_READY: u32 = 0x0101;
 pub const EVT_NOTIFICATION: u32 = 0x0103;
+/// From the kernel, see drivers/gpu/service_fences.rs. arg1 = instance,
+/// arg2 = timeline or u32::MAX if the instance is lost, arg3 and arg4 = number
+pub const EVT_GPU_PROGRESS: u32 = 0x0104;
 
 /// Maximum events queued per subscription before dropping oldest.
 const MAX_QUEUE_DEPTH: usize = 512;

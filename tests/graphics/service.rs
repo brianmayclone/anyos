@@ -7,6 +7,8 @@ use std::{cell::Cell, sync::mpsc, thread, time::Duration};
 
 #[path = "../../kernel/src/drivers/gpu/service.rs"]
 mod service;
+#[path = "../../kernel/src/drivers/gpu/service_fences.rs"]
+mod service_fences;
 use service::{Memory, Op, MARK};
 
 /// The real one lives in drivers/gpu/mod.rs, the parent of the broker.
@@ -31,7 +33,33 @@ mod drivers {
     pub mod module { pub mod device { pub struct Held; } }
 }
 mod fs {
-    pub mod vfs { pub mod shm { pub struct Anonymous; } }
+    pub mod vfs {
+        pub mod shm {
+            pub struct Anonymous;
+            /// One page that stays, like a program's mapping of it.
+            pub struct Object([usize; 1]);
+            impl Object {
+                pub fn zeroed(bytes: u64) -> Result<Self, ()> {
+                    Ok(Self([Box::leak(vec![0u64; bytes as usize / 8].into_boxed_slice()).as_mut_ptr() as usize]))
+                }
+                pub fn frames(&self) -> &[usize] { &self.0 }
+            }
+        }
+    }
+}
+mod memory {
+    pub mod physmap {
+        pub fn phys_to_virt(frame: usize) -> Option<*mut u8> { Some(frame as *mut u8) }
+    }
+}
+mod ipc {
+    pub mod event_bus {
+        pub const EVT_GPU_PROGRESS: u32 = 0x0104;
+        pub struct EventData { pub words: [u32; 5] }
+        pub fn channel_emit(channel: u32, event: EventData) {
+            crate::EVENTS.lock().unwrap().push((channel, event.words));
+        }
+    }
 }
 mod sync {
     pub mod spinlock {
@@ -65,6 +93,7 @@ mod task {
 const BOSS: u64 = 1;
 /// Processes that the broker has ended, in this order.
 static KILLED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+static EVENTS: std::sync::Mutex<Vec<(u32, [u32; 5])>> = std::sync::Mutex::new(Vec::new());
 
 /// Run `f` as the process `space`. It ends afterwards, like a program does.
 fn process<T: Send + 'static>(space: u64, f: impl FnOnce() -> T + Send + 'static) -> thread::JoinHandle<T> {
@@ -85,14 +114,15 @@ fn turn() -> std::sync::MutexGuard<'static, ()> {
     let guard = TURN.lock().unwrap_or_else(|e| e.into_inner());
     service::release(BOSS);
     KILLED.lock().unwrap().clear();
+    EVENTS.lock().unwrap().clear();
     assert!(as_process(BOSS, || service::register([7; 256])));
     guard
 }
-fn id(job: &service::Job) -> u32 { word(job, 0) }
-fn op(job: &service::Job) -> u32 { word(job, 1) }
-fn instance(job: &service::Job) -> u32 { word(job, 2) }
-fn word(job: &service::Job, at: usize) -> u32 {
-    u32::from_ne_bytes(job.bytes()[at * 4..][..4].try_into().unwrap())
+fn id(job: &service::Order) -> u32 { word(job, 0) }
+fn op(job: &service::Order) -> u32 { word(job, 1) }
+fn instance(job: &service::Order) -> u32 { word(job, 2) }
+fn word(job: &service::Order, at: usize) -> u32 {
+    u32::from_ne_bytes(job.job.bytes()[at * 4..][..4].try_into().unwrap())
 }
 /// A worker that says yes to everything and reports the jobs it has seen.
 fn worker(space: u64) -> (thread::JoinHandle<()>, mpsc::Receiver<(u32, u32)>) {
@@ -294,4 +324,107 @@ fn a_program_can_choose_numbers() {
     assert!(as_process(101, || service::close(b)));
     first.join().unwrap();
     second.join().unwrap();
+}
+
+/// Opens an instance for 100 whose worker 10 the test plays itself, with a board.
+fn watched(channel: u32) -> (u32, &'static [u64]) {
+    assert!(as_process(10, service::join));
+    let opened = process(100, service::open);
+    let job = as_process(10, service::next).unwrap();
+    assert!(as_process(10, || service::answer(id(&job), true, None)));
+    let instance = opened.join().unwrap().unwrap();
+    let board = service_fences::Board::new().unwrap();
+    let page = board.pages().frames()[0] as *const u64;
+    assert!(as_process(100, || service::watch(instance, channel, board)));
+    (instance, unsafe { std::slice::from_raw_parts(page, 512) })
+}
+fn event(instance: u32, timeline: u32, number: u64) -> [u32; 5] {
+    [0x0104, instance, timeline, number as u32, (number >> 32) as u32]
+}
+
+#[test]
+fn fences_and_commands_stay_in_order() {
+    let _turn = turn();
+    let (a, page) = watched(5);
+    let fence = |space, line, n| as_process(space, || service::fence(a, line, n));
+    let commands = |space, n: usize| as_process(space, || service::commands(a, vec![n as u8; n]));
+    let big = (7 << 32) + 1;
+    assert!(commands(100, 8) && fence(100, 3, 5) && commands(100, 65536) && fence(100, 3, big) && fence(100, 0, 1));
+    // Nothing of this reaches the worker.
+    assert!(!fence(100, 3, big) && !fence(100, 3, 4) && !fence(100, 1, 0) && !fence(100, 64, 1) && !fence(100, u32::MAX, 1));
+    assert!(!commands(100, 0) && !commands(100, 6) && !commands(100, 65540));
+    assert!(!fence(101, 4, 1) && !commands(101, 8));
+    let second = service_fences::Board::new().unwrap();
+    assert!(!as_process(100, || service::watch(a, 6, second)), "one board per instance");
+
+    let jobs: Vec<_> = (0..5).map(|_| as_process(10, service::next).unwrap()).collect();
+    assert_eq!(jobs.iter().map(op).collect::<Vec<_>>(), [6, 7, 6, 7, 7]);
+    assert_eq!(jobs.iter().map(|j| j.data.len()).collect::<Vec<_>>(), [8, 0, 65536, 0, 0]);
+    assert_eq!((word(&jobs[3], 3), word(&jobs[3], 6), word(&jobs[3], 7)), (3, 1, 7), "timeline and number");
+
+    // Only the worker reports, and only what somebody has asked for.
+    let reached = |space, line, n| as_process(space, || service::reached(line, n));
+    assert!(!reached(100, 3, 5) && !reached(11, 3, 5) && !reached(10, 3, big + 1) && !reached(10, 9, 1) && !reached(10, 64, 1));
+    assert!(EVENTS.lock().unwrap().is_empty() && page.iter().all(|&w| w == 0));
+    assert!(reached(10, 0, 1) && reached(10, 3, big) && !reached(10, 3, 5), "a later one stands for the earlier ones");
+    assert_eq!(*EVENTS.lock().unwrap(), [(5, event(a, 0, 1)), (5, event(a, 3, big))]);
+    assert_eq!((page[0], page[3], page[64]), (1, big, 0));
+
+    // After closing, the page stays and nothing comes any more.
+    assert!(as_process(100, || service::close(a)));
+    assert!(!reached(10, 3, big) && !fence(100, 3, big + 5) && !commands(100, 8));
+    service::release(10);
+    assert_eq!((page[3], page[64], EVENTS.lock().unwrap().len()), (big, 0, 2));
+    service::release(100);
+}
+
+#[test]
+fn a_lost_worker_is_reported_once() {
+    let _turn = turn();
+    let (a, page) = watched(5);
+    let fence = |n| as_process(100, || service::fence(a, 1, n));
+    assert!(fence(1));
+    service::release(10);
+    assert_eq!((page[1], page[64]), (0, 1));
+    assert_eq!(*EVENTS.lock().unwrap(), [(5, event(a, u32::MAX, 0))]);
+    assert!(!fence(2) && !as_process(100, || service::commands(a, vec![0; 8])));
+    // The next instance has another number, and its board starts anew.
+    assert!(as_process(100, || service::close(a)));
+    let (b, page) = watched(5);
+    assert!(b != a && page[64] == 0);
+    // Whoever watches after the loss hears of it too.
+    service::release(BOSS);
+    assert_eq!(page[64], 1);
+    assert_eq!(EVENTS.lock().unwrap()[1..], [(5, event(b, u32::MAX, 0))]);
+    service::release(10);
+    service::release(100);
+    assert_eq!(EVENTS.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_program_far_ahead_waits_for_its_worker() {
+    let _turn = turn();
+    let (a, page) = watched(5);
+    for n in 1..=64 {
+        assert!(as_process(100, || service::fence(a, 0, n)));
+    }
+    let waits = process(100, move || service::commands(a, vec![1; 64]));
+    thread::sleep(Duration::from_millis(10));
+    assert!(!waits.is_finished());
+    for _ in 0..64 {
+        assert_eq!(op(&as_process(10, service::next).unwrap()), 7);
+    }
+    let job = as_process(10, service::next).unwrap();
+    assert_eq!((op(&job), word(&job, 8), job.data.len()), (6, 1, 64), "this one wants an answer");
+    assert!(as_process(10, || service::answer(id(&job), true, None)));
+    assert!(waits.join().unwrap());
+    // Many bytes count as well. A worker that does not take them is ended.
+    for _ in 0..16 {
+        assert!(as_process(100, || service::commands(a, vec![1; 65536])));
+    }
+    assert!(!as_process(100, || service::commands(a, vec![1; 4])));
+    assert_eq!(*KILLED.lock().unwrap(), [10]);
+    assert_eq!(page[64], 1);
+    service::release(10);
+    service::release(100);
 }
