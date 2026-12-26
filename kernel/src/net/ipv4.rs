@@ -134,7 +134,9 @@ pub(super) fn send_ipv4_with_ttl(
     if is_loopback {
         if !stack.loopback_up() { return false; }
         let src_ip = if dst.0[0] == 127 {
-            Ipv4Addr([127, 0, 0, 1])
+            // A server at 127.0.1.1 answers from there, or its client
+            // does not recognize the answer.
+            src.filter(|ip| ip.0[0] == 127).unwrap_or(Ipv4Addr([127, 0, 0, 1]))
         } else {
             src.unwrap_or(dst)
         };

@@ -207,17 +207,8 @@ fn ensure_linux_account_files(rootfs: &str) {
     if regular_file_exists(&linux_path_in_rootfs(rootfs, MODULE)) {
         // Only migrate our own exact bootstrap file. Preserve custom NSS
         // policy and keep local Debian accounts first in lookup order.
-        let path = linux_path_in_rootfs(rootfs, NSS);
         let config = STOCK.replacen(": files\n", ": files lxe\n", 2);
-        if !path_exists_no_follow(&path) {
-            ensure_rootfs_file(rootfs, NSS, config.as_bytes(), 0o644);
-        } else if !path_is_symlink(&path)
-            && file_size(&path) == STOCK.len() as u32
-            && read_text_file(&path).as_deref() == Some(STOCK)
-            && write_bytes_atomic(&path, config.as_bytes())
-        {
-            let _ = fs::chmod(&path, crate::posix::encode(0o644, false));
-        }
+        renew_rootfs_file(rootfs, NSS, STOCK, &config);
     } else {
         ensure_rootfs_file(rootfs, NSS, STOCK.as_bytes(), 0o644);
     }
@@ -324,11 +315,12 @@ fn ensure_linux_network_files(rootfs: &str) {
         b"rootfs / rootfs rw 0 0\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n",
         0o644,
     );
-    ensure_rootfs_file(
+    // Programs look up the name of their own computer, as /etc/hostname has it.
+    renew_rootfs_file(
         rootfs,
         "/etc/hosts",
-        b"127.0.0.1\tlocalhost localhost.localdomain\n::1\tlocalhost ip6-localhost ip6-loopback\n",
-        0o644,
+        "127.0.0.1\tlocalhost localhost.localdomain\n::1\tlocalhost ip6-localhost ip6-loopback\n",
+        "127.0.0.1\tlocalhost localhost.localdomain\n127.0.1.1\tanyos\n::1\tlocalhost ip6-localhost ip6-loopback\n",
     );
     resolver::refresh(rootfs);
     ensure_rootfs_file(rootfs, "/etc/host.conf", b"multi on\n", 0o644);
@@ -495,6 +487,21 @@ fn ensure_rootfs_file(rootfs: &str, linux_path: &str, data: &[u8], mode: u16) {
     ensure_parent_dirs(&path);
     if write_bytes_atomic(&path, data) {
         let _ = fs::chmod(&path, crate::posix::encode(mode, false));
+    }
+}
+
+/// Writes a missing file and replaces our own earlier version of it. A file
+/// that anyone else has changed stays as it is.
+fn renew_rootfs_file(rootfs: &str, linux_path: &str, earlier: &str, data: &str) {
+    let path = linux_path_in_rootfs(rootfs, linux_path);
+    if !path_exists_no_follow(&path) {
+        ensure_rootfs_file(rootfs, linux_path, data.as_bytes(), 0o644);
+    } else if !path_is_symlink(&path)
+        && file_size(&path) == earlier.len() as u32
+        && read_text_file(&path).as_deref() == Some(earlier)
+        && write_bytes_atomic(&path, data.as_bytes())
+    {
+        let _ = fs::chmod(&path, crate::posix::encode(0o644, false));
     }
 }
 

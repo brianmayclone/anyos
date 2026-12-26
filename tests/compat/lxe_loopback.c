@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -35,6 +36,8 @@ static int verify(int family, struct sockaddr *addr, socklen_t size) {
     CHECK(client >= 0 && connect(client, addr, size) == 0);
     int accepted = accept(service, NULL, NULL);
     CHECK(accepted >= 0);
+    char text[3] = "";
+    CHECK(write(accepted, "ok", 2) == 2 && read(client, text, 2) == 2 && !strcmp(text, "ok"));
     close(accepted);
     close(client);
     close(service);
@@ -50,7 +53,12 @@ int main(void) {
         .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT,
         .sin6_port = htons(43833)
     };
-    if (verify(AF_INET, (struct sockaddr *)&local, sizeof(local)) ||
+    /* Debian gives the computer's own name this address. */
+    struct sockaddr_in named = local;
+    named.sin_addr.s_addr = htonl(0x7f000101);
+    named.sin_port = htons(43834);
+    if (verify(AF_INET, (struct sockaddr *)&named, sizeof(named)) ||
+        verify(AF_INET, (struct sockaddr *)&local, sizeof(local)) ||
         verify(AF_INET6, (struct sockaddr *)&local6, sizeof(local6)))
         return 1;
     puts("LXE_LOOPBACK_REFUSAL_OK");
