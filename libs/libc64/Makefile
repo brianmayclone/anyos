@@ -25,10 +25,10 @@ all: $(OBJDIR) libc64.a $(CRT0_OBJ) $(CRTI_OBJ) $(CRTN_OBJ)
 $(OBJDIR):
 	cmake -E make_directory $(OBJDIR)
 
-$(OBJDIR)/%.o: $(SRCDIR)/%.c
+$(OBJDIR)/%.o: $(SRCDIR)/%.c | $(OBJDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OBJDIR)/%.o: $(SRCDIR)/%.S
+$(OBJDIR)/%.o: $(SRCDIR)/%.S | $(OBJDIR)
 	$(AS) $(ASFLAGS) $< -o $@
 
 libc64.a: $(LIB_OBJS)
