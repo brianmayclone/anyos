@@ -56,6 +56,7 @@ struct Config {
     stable: extern "C" fn(*mut c_void, u64) -> c_int,
     verify: c_int,
     exact_faults: c_int,
+    call: unsafe extern "C" fn(*mut c_void, *mut Cpu, u64) -> c_int,
 }
 #[cfg(mxe_arm64)]
 extern "C" {
@@ -300,9 +301,10 @@ pub fn discard(address: usize, length: usize) {
 }
 
 unsafe fn create() -> &'static Thread {
+    let place = Box::leak(Box::<Thread>::new_uninit());
     let config = Config {
-        size: size_of::<Config>(), user: std::ptr::null_mut(), svc: system_call, fetch, code_changed,
-        cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1,
+        size: size_of::<Config>(), user: place.as_mut_ptr().cast(), svc: system_call, fetch, code_changed,
+        cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
     };
     let cpu = a64_create(&config);
     if cpu.is_null() {
@@ -315,10 +317,10 @@ unsafe fn create() -> &'static Thread {
     if base == libc::MAP_FAILED || libc::mprotect(base, GUARD, libc::PROT_NONE) != 0 {
         crate::fail(format_args!("no memory for a stack"));
     }
-    let t = Box::leak(Box::new(Thread {
+    let t = place.write(Thread {
         cpu, x: a64_registers(cpu), v: a64_vectors(cpu), stack: (base as usize, size + GUARD),
         running: AtomicBool::new(false), busy: AtomicBool::new(false), known: [const { Cell::new((0, None)) }; 256],
-    }));
+    });
     crate::sys::pthread::set_stack(base as usize + GUARD, size);
     a64_set(cpu, TPIDRRO, crate::sys::pthread::block() as u64);
     t.set(SP, (base as usize + GUARD + size - 64) as u64);
@@ -484,6 +486,34 @@ fn end() -> u64 {
     mxe_call_native as *const () as u64 + 1
 }
 
+/// The program called a function of the host. It goes on where that returns to.
+unsafe fn call_host(t: &Thread, function: usize) {
+    t.set(PC, t.x(LINK));
+    let known = &t.known[(function >> 4 ^ function >> 12) & 255];
+    if known.get().0 != function {
+        known.set((function, specials().get(&function)));
+    }
+    match known.get().1 {
+        None => call_native(t, function),
+        Some(special) => special.call(t, function),
+    }
+}
+/// The same without leaving the translated code. What is not a plain call, and
+/// what has to wait for a gap, is left to `run`.
+unsafe extern "C" fn called(t: *mut c_void, _: *mut Cpu, pc: u64) -> c_int {
+    let t = &*(t as *const Thread);
+    if pc < 4096 || pc == end() || pc == faults::end_of_handler() || crate::sys::signal::waiting() {
+        return 0;
+    }
+    t.running.store(false, Release);
+    call_host(t, pc as usize);
+    t.running.store(true, SeqCst);
+    if FORKING.load(SeqCst) || crate::sys::signal::waiting() {
+        a64_stop(t.cpu);
+    }
+    1
+}
+
 unsafe fn run(t: &Thread, function: u64) {
     t.set(PC, function);
     loop {
@@ -510,19 +540,10 @@ unsafe fn run(t: &Thread, function: u64) {
             NO_CODE if pc == end() => return,
             NO_CODE if pc == faults::end_of_handler() => faults::finish_handler(t),
             NO_CODE => {
-                let back = t.x(LINK);
                 if pc < 4096 {
-                    crate::fail(format_args!("the program jumped to {pc:#x} from {}", place(back as usize)));
+                    crate::fail(format_args!("the program jumped to {pc:#x} from {}", place(t.x(LINK) as usize)));
                 }
-                t.set(PC, back);
-                let known = &t.known[(pc >> 4 ^ pc >> 12) as usize & 255];
-                if known.get().0 != pc as usize {
-                    known.set((pc as usize, specials().get(&(pc as usize))));
-                }
-                match known.get().1 {
-                    None => call_native(t, pc as usize),
-                    Some(special) => special.call(t, pc as usize),
-                }
+                call_host(t, pc as usize)
             }
             _ if fault.is_some_and(|f| faults::raise(t, f) || faults::start_handler(t, f)) => {}
             FAULT => crate::sys::signal::end_by_fault(fault.unwrap()),
