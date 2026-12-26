@@ -75,11 +75,11 @@
   // Reflects an attribute. Without SMIL both values are the same.
   var texts = new WeakMap(), cache = new WeakMap(), Text = make('SVGAnimatedString');
   function read(v) { var t = texts.get(v); if (!t) throw new TypeError('Illegal invocation'); return t; }
-  function attribute(t) { return t.name === 'href' && !t.element.hasAttribute('href') && t.element.hasAttribute('xlink:href') ? 'xlink:href' : t.name; }
+  function attribute(t) { return t.name === 'className' ? 'class' : t.name === 'href' && !t.element.hasAttribute('href') && t.element.hasAttribute('xlink:href') ? 'xlink:href' : t.name; }
   function current() { var t = read(this); return t.element.getAttribute(attribute(t)) || ''; }
   Object.defineProperty(Text.prototype, 'baseVal', { get: current, set: function (v) { var t = read(this); t.element.setAttribute(attribute(t), v); }, enumerable: true, configurable: true });
   Object.defineProperty(Text.prototype, 'animVal', { get: current, enumerable: true, configurable: true });
-  [['SVGUseElement', 'href'], ['SVGAElement', 'href'], ['SVGAElement', 'target'], ['SVGImageElement', 'href']].forEach(function (p) {
+  [['SVGElement', 'className'], ['SVGUseElement', 'href'], ['SVGAElement', 'href'], ['SVGAElement', 'target'], ['SVGImageElement', 'href']].forEach(function (p) {
     Object.defineProperty(w[p[0]].prototype, p[1], { get: function () {
       var known = cache.get(this); if (!known) cache.set(this, known = {});
       if (!known[p[1]]) { known[p[1]] = Object.create(Text.prototype); texts.set(known[p[1]], { element: this, name: p[1] }); }

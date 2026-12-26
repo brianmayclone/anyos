@@ -34,7 +34,7 @@ const OWN: &[(&str, &str)] = &[
     ("HTMLScriptElement", "type"), ("HTMLLinkElement", "href rel type"), ("HTMLIFrameElement", "name"),
     ("HTMLFormElement", "target name"), ("HTMLMetaElement", "name httpEquiv"),
     ("HTMLElement", "innerText offsetWidth offsetHeight offsetLeft offsetTop offsetParent style dataset title dir lang click focus blur"),
-    ("SVGElement", "style dataset className focus blur"),
+    ("SVGElement", "style dataset focus blur"),
 ];
 
 /// Script source, then the owners and names it defines.
@@ -66,7 +66,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         PerformancePaintTiming VisualViewport \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
         PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
-        ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
+        ("SVGElement.prototype", "=className"), ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
         ("SVGImageElement.prototype", "href")]),
     (include_str!("fonts.js"), &[("", "FontFace FontFaceSet FontFaceSetLoadEvent"), ("Document.prototype", "fonts")]),
     (include_str!("language.js"), &[

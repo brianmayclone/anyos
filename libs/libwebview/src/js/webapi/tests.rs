@@ -283,6 +283,25 @@ fn svg_links_are_animated_strings() {
 }
 
 #[test]
+fn the_class_of_svg_elements_is_an_animated_string() {
+    let out = run(r##"
+        const p = document.getElementById('p'), at = (e) => e.className.baseVal;
+        p.innerHTML = '<svg class="a b"><path class=q></path></svg>';
+        const s = p.querySelector('svg');
+        s.className = 'ignored';
+        const before = [at(s), s.className === s.className, at(p.querySelector('path'))].join();
+        s.className.baseVal = 'x y';
+        s.classList.add('z');
+        const made = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        made.setAttribute('class', 'k');
+        console.log('A', before, s.getAttribute('class'), at(s), p.querySelector('.z') === s, at(made.cloneNode()), made.matches('.k'));
+        p.className = 'html';
+        console.log('B', p.className, document.createElement('b').className === '');
+    "##);
+    assert!(out.contains("A a b,true,q x y z x y z true k true") && out.contains("B html true"), "{out}");
+}
+
+#[test]
 fn svg_elements_know_their_geometry() {
     let out = run(r##"
         const p = document.getElementById('p');
