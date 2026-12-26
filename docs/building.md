@@ -62,9 +62,26 @@ needed.
 
 | Command | Result |
 | --- | --- |
+| `scripts/build.sh --from-source` | Compiles LLVM, Mesa and Direct3D here instead of downloading finished parts |
 | `scripts/build.sh --iso` | UEFI image and installer, `build/anyos.iso` |
 | `scripts/build.sh --all` | UEFI and BIOS images and installer |
 | `scripts/build.sh --basic` | Quick build without the Android and macOS runtimes, Direct3D, AMD's graphics driver, the graphics service, the local AI model and the offline Debian base. Takes minutes instead of an hour. `scripts/setup_toolchain.sh --install --basic` installs its tools |
+
+## Finished graphics parts
+
+LLVM, Mesa and the Direct3D providers take most of the time and change rarely.
+GitHub compiles them from the same sources. The build downloads them from the
+release `build-parts` and compares them with the checksums in
+`scripts/prebuilt.tsv`. It compiles a part itself if you changed its sources, or
+if the download is missing or not the expected file.
+
+After a change of these sources, renew the parts:
+
+1. Start the workflow "Graphics parts" on GitHub for `main`.
+2. Download the list it made:
+   `gh release download build-parts -p prebuilt.tsv -O build/parts.tsv --clobber`
+3. Run `python3 scripts/prebuilt.py update build/parts.tsv` and commit
+   `scripts/prebuilt.tsv`.
 
 ## Clean up and test
 

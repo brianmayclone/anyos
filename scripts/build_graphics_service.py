@@ -205,9 +205,9 @@ def builtins():
     return Path(subprocess.run([CLANG, "-print-libgcc-file-name", "--rtlib=libgcc"], check=True, capture_output=True, text=True).stdout.strip())
 
 
-def name():
-    """Of the cache entry: everything that decides about its content."""
-    version = subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
+def name(shared=False):
+    """Of the cache entry: everything that decides about its content. Finished parts for everyone come from one compiler."""
+    version = "" if shared else subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
     parts = [p for folder in (RUNTIMES, SERVICE, MIMALLOC) for p in folder.rglob("*") if p.is_file()]
     return "graphics-service-" + key(Path(__file__), version, *sorted(parts))
 
@@ -223,7 +223,7 @@ def main():
     cache = args.cache.resolve()
     with (cache / "graphics-service.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = keep(cache, name(), lambda work, out: program(cache, args.jobs, work, out))
+        kept = keep(cache, name(), lambda work, out: program(cache, args.jobs, work, out), name(True))
     shutil.rmtree(args.output, ignore_errors=True)
     link(kept, args.output)
 

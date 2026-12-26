@@ -108,6 +108,9 @@ while [ $i -lt ${#argv[@]} ]; do
         --allow-missing)
             ALLOW_MISSING=1
             ;;
+        --from-source)
+            export ANYOS_PREBUILT=0
+            ;;
         --jobs)
             i=$((i + 1))
             if [[ ! "${argv[$i]:-}" =~ ^[1-9][0-9]*$ ]]; then
@@ -144,7 +147,7 @@ while [ $i -lt ${#argv[@]} ]; do
             ;;
         *)
             echo "Usage: $0 [--clean] [--reset] [--uefi] [--iso] [--all] [--debug] [--debug-surf] [--no-cross]"
-            echo "       [--basic | --allow-missing] [--jobs N]"
+            echo "       [--basic | --allow-missing] [--from-source] [--jobs N]"
             echo "       [--iminor] [--imajor] [--nover] [--arm64] [--image-size SIZE]"
             echo "       [-D<VAR>=<VAL> ...]"
             echo ""
@@ -154,6 +157,7 @@ while [ $i -lt ${#argv[@]} ]; do
             echo "  --basic       Leave out the large optional parts: Android and macOS runtimes,"
             printf "                Direct3D for Windows programs, graphics service, local AI model,\n                offline Debian base\n"
             echo "  --allow-missing  Continue when tools for Direct3D, the macOS runtime, AMD's driver or the graphics service are missing"
+            echo "  --from-source Compile all graphics parts here instead of downloading finished ones"
             echo "  --jobs N      Limit parallel compile jobs (use less on small machines)"
             echo "  --iso         Build bootable ISO 9660 image (El Torito, CD-ROM)"
             echo "  --all         Build BIOS, UEFI, and ISO images"

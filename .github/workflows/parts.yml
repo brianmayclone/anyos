@@ -1,0 +1,89 @@
+name: Graphics parts
+# Compiles the large graphics parts from their sources and offers them for
+# download, see "Finished graphics parts" in docs/building.md. It changes neither
+# the sources nor a release of anyOS.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parts
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      ANYOS_PARTS_OUT: ${{ github.workspace }}/parts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install host tools
+        run: |
+          source_list=/etc/apt/sources.list.d/ubuntu.sources
+          if [[ ! -s "$source_list" ]]; then source_list=/etc/apt/sources.list; fi
+          printf 'Dir::Etc::sourcelist "%s";\nDir::Etc::sourceparts "-";\nAcquire::Retries "3";\n' "$source_list" |
+            sudo tee /etc/apt/apt.conf.d/99anyos >/dev/null
+          bash scripts/setup_toolchain.sh --install --yes
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          df -h /
+      - name: Build the parts that are not finished yet
+        run: |
+          . scripts/toolchain_env.sh
+          mkdir -p "$ANYOS_PARTS_OUT"
+          cmake -S . -B build -G Ninja
+          wxe=sysroot/System/share/wxe
+          ninja -C build $wxe/d3d9.dll $wxe/d3d11.dll $wxe/d3d12.dll $wxe/opengl32.dll \
+            mxe-mesa/libmesa.a sysroot/System/bin/graphics-service \
+            sysroot/System/share/lxe/vulkan/libvulkan_anyos.so sysroot/Libraries/libvulkan.so axe-tree.stamp
+          # The license of vkd3d-proton asks for its sources in the same place.
+          for file in ~/.cache/anyos/wxe-d3d12/*.tar.gz; do
+            if [[ -e $file ]]; then cp "$file" "$ANYOS_PARTS_OUT/source-$(basename "$file")"; fi
+          done
+          echo "$GITHUB_SHA" >"$ANYOS_PARTS_OUT/commit.txt"
+          ls -la "$ANYOS_PARTS_OUT"
+          df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parts
+          path: parts/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parts
+          path: parts
+      - name: Offer the parts
+        run: |
+          set -euo pipefail
+          if [[ ! -s parts/prebuilt.tsv ]]; then echo "All parts were finished already."; exit; fi
+          cat parts/prebuilt.tsv
+          if ! gh release view build-parts >/dev/null 2>&1; then
+            # A prerelease never becomes the latest release, which updates read.
+            gh release create build-parts --target "$GITHUB_SHA" --prerelease --title "Graphics parts for building anyOS" --notes \
+              "Not a release of anyOS. scripts/build.sh downloads these parts instead of compiling them: LLVM, Mesa, DXVK and vkd3d-proton, built by the workflow \"Graphics parts\". The build scripts and patches are in scripts/ and drivers/gpu/service, where the addresses and checksums of all sources are listed. Each archive contains the licenses of its parts, and the sources of vkd3d-proton are attached."
+          fi
+          have=$(gh release view build-parts --json assets --jq '.assets[].name')
+          for file in parts/*.tar.xz parts/*.tar.gz; do
+            [[ -e $file ]] || continue
+            if ! grep -qxF "$(basename "$file")" <<<"$have"; then gh release upload build-parts "$file"; fi
+          done
+          # The list comes last, so it only names what is there.
+          gh release upload build-parts parts/prebuilt.tsv --clobber

@@ -146,9 +146,9 @@ endian = 'little'
         {"file_format_version": "1.0.1", "ICD": {"library_path": PLACE + width.folder + LIBRARY, "library_arch": width.bits, "api_version": "1.3.0"}, "build": name()}, indent=2) + "\n")
 
 
-def name():
-    """Of the cache entry: everything that decides about its content."""
-    version = subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
+def name(shared=False):
+    """Of the cache entry: everything that decides about its content. Finished parts for everyone come from one compiler."""
+    version = "" if shared else subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
     return "lxe-vulkan-" + key(Path(__file__), version, VENUS_MESA[2], *sorted(p for p in SOURCES.iterdir() if p.suffix != ".md"))
 
 
@@ -163,7 +163,7 @@ def main():
     cache = args.cache.resolve()
     with (cache / "lxe-vulkan.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out))
+        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out), name(True))
     shutil.rmtree(args.output, ignore_errors=True)
     link(kept, args.output)
 

@@ -134,7 +134,8 @@ esac; done
 
 def shared_llvm(cache, jobs):
     """The folder of llvm(), which the graphics service uses too. It takes longer than everything else."""
-    return keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), CLANG_PATCH, LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
+    name = "llvm-musl-" + key(inspect.getsource(llvm), CLANG_PATCH, LLVM[2], MUSL[2])
+    return keep(cache, name, lambda w, o: llvm(cache, jobs, w, o), name)
 
 
 def library(cache, jobs, work, out):
@@ -205,9 +206,9 @@ skip_sanity_check = true
     (licenses / "libdrm.txt").write_text(head[head.index("/*\n * Copyright"):].split("*/", 1)[0] + "*/\n")
 
 
-def name():
-    """Of the cache entry: everything that decides about its content."""
-    version = subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
+def name(shared=False):
+    """Of the cache entry: everything that decides about its content. Finished parts for everyone come from one compiler."""
+    version = "" if shared else subprocess.run([CLANG, "--version"], check=True, capture_output=True, text=True).stdout
     return "mesa-musl-" + key(Path(__file__), version, CLANG_PATCH, *sorted(p for p in RUNTIMES.rglob("*") if p.is_file()))
 
 
@@ -222,7 +223,7 @@ def main():
     cache = args.cache.resolve()
     with (cache / "mesa-musl.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out))
+        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out), name(True))
     shutil.rmtree(args.output, ignore_errors=True)
     link(kept, args.output)
 

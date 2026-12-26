@@ -99,7 +99,7 @@ def main():
     cache = args.cache.resolve()
     with (cache / "native-vulkan.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out))
+        kept = keep(cache, name(), lambda work, out: library(cache, args.jobs, work, out), name())
     shutil.rmtree(args.output, ignore_errors=True)
     link(kept, args.output)
 

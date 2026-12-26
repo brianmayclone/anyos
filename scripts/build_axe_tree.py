@@ -22,6 +22,7 @@ import time
 from zipfile import ZipFile
 
 from build_axe import D8, JDK, SDK, acquire
+import prebuilt
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / "bin/axe/runtime"
@@ -141,14 +142,17 @@ def key(*parts):
     return found.hexdigest()[:24]
 
 
-def keep(cache, name, build):
-    """A finished folder of the cache. Only the first caller builds it."""
+def keep(cache, name, build, shared=None):
+    """A finished folder of the cache. Only the first caller builds it, or downloads it under its shared name."""
     kept = cache / name
     if not kept.is_dir():
         with tempfile.TemporaryDirectory(prefix="work-", dir=cache) as tmp:
             out = Path(tmp) / "out"
             out.mkdir()
-            build(Path(tmp), out)
+            if not (shared and prebuilt.fetch(shared, out)):
+                build(Path(tmp), out)
+                if shared:
+                    prebuilt.offer(shared, out)
             out.rename(kept)
     os.utime(kept)
     return kept
@@ -341,7 +345,7 @@ def main():
     # write gigabytes twice.
     with (cache / "tree.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        vulkan = keep(cache, lavapipe.name(), graphics)
+        vulkan = keep(cache, lavapipe.name(), graphics, lavapipe.name())
         shared = keep(cache, services.name(), lambda work, out: services.build(cache, out))
         base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())

@@ -32,6 +32,8 @@ if [[ $1 == --check ]]; then
 fi
 
 sysroot=$1
+export PYTHONDONTWRITEBYTECODE=1
+intact || python3 "$here/../prebuilt.py" fetch "wxe-d3d12-$id" "$store" || true
 if ! intact; then
     mkdir -p "$2"
     link_posix_names "$2/names" x86_64-w64-mingw32-{gcc,g++}-posix
@@ -45,6 +47,7 @@ if ! intact; then
     (cd "$part" && sha256sum "${files[@]}" >SHA256SUMS)
     [[ ! -e $store ]] || intact || rm -rf "$store"
     mv -T "$part" "$store" 2>/dev/null || intact
+    python3 "$here/../prebuilt.py" offer "wxe-d3d12-$id" "$store"
 fi
 licenses=$sysroot/System/share/licenses
 install -D -m 644 "$store/vkd3d-proton.txt" "$licenses/vkd3d-proton/LICENSE"
