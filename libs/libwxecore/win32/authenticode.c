@@ -326,7 +326,10 @@ static int valid_at(const Certificate *cert, AuthTime time) {
     return !before(time, cert->start) && !before(cert->end, time);
 }
 
-static int extended_usage(Bytes data, int timestamp, int authority, int critical) {
+// RFC 3161 wants the purpose of a timestamp service marked as critical.
+// Microsoft's services of 2018 and before did not do so, and Windows accepts
+// them. It still has to be the only purpose.
+static int extended_usage(Bytes data, int timestamp, int authority) {
     static const uint8_t usage[] = {43, 6, 1, 5, 5, 7, 3};
     Bytes list, id;
     int found = 0;
@@ -341,7 +344,31 @@ static int extended_usage(Bytes data, int timestamp, int authority, int critical
         else if (timestamp && !authority)
             return 0;
     }
-    return found == 1 && (!timestamp || authority || critical);
+    return found == 1;
+}
+
+// For a certificate that usage() accepted.
+static int has_purpose(const Certificate *cert, const Bytes *wanted) {
+    if (!wanted)
+        return 1;
+    for (Bytes extensions = cert->extensions; extensions.n;) {
+        Bytes ext, id, value, list;
+        if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id))
+            return 0;
+        if (id.n != 3 || id.p[0] != 85 || id.p[1] != 29 || id.p[2] != 37)
+            continue;
+        if ((ext.n && *ext.p == 1 && !der(&ext, 1, NULL, NULL)) || !der(&ext, 4, &value, NULL) ||
+            !der(&value, 0x30, &list, NULL))
+            return 0;
+        while (list.n) {
+            if (!oid(&list, &id))
+                return 0;
+            for (const Bytes *w = wanted; w->n; ++w)
+                if (equal(id, *w))
+                    return 1;
+        }
+    }
+    return 0;
 }
 
 static int authority_key(Bytes value, Bytes *key) {
@@ -352,7 +379,7 @@ static int authority_key(Bytes value, Bytes *key) {
 
 static int usage(Certificate *cert, int timestamp, int authority) {
     Bytes extensions = cert->extensions;
-    int basic = 0, key = 0, extended = 0;
+    int basic = 0, key = 0, extended = 0, policies = 0;
     while (extensions.n) {
         Bytes ext, id, flag, value, body;
         if (!der(&extensions, 0x30, &ext, NULL) || !oid(&ext, &id))
@@ -383,7 +410,12 @@ static int usage(Certificate *cert, int timestamp, int authority) {
                 (body.p[1] & needed) != needed || (!authority && (body.p[1] & 4)))
                 return 0;
         } else if (kind == 37) {
-            if (extended++ || !extended_usage(value, timestamp, authority, critical))
+            if (extended++ || !extended_usage(value, timestamp, authority))
+                return 0;
+        } else if (kind == 32) {
+            // Certificate policies. No caller asks for a certain one, and the
+            // extensions that would make one necessary are refused below.
+            if (policies++ || !der(&value, 0x30, &body, NULL) || value.n || !body.n)
                 return 0;
         } else if (critical || kind == 30 || kind == 33 || kind == 36 || kind == 54)
             return 0; // Unsupported mandatory extensions/constraints
@@ -713,7 +745,7 @@ static uint32_t microsoft_message(Bytes signature, const uint8_t digest[32], con
         anchor = &other;
         signing_crl = store->signing2011_crl;
     }
-    if (!verify_chain(&signing, &msg, anchor, at, 0))
+    if (!verify_chain(&signing, &msg, anchor, at, 0) || !has_purpose(&signing.signer, store->purposes))
         return AUTH_BAD_CHAIN;
     uint32_t status = revocation(store->root_crl, store->now, &root,
                                  &timestamp.issuer, anchor == &root ? &signing.issuer : NULL);
@@ -745,6 +777,27 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     // A file of Microsoft keeps its own error, such as a missing list.
     uint32_t vendor = vendor_message(signature, digest, store, kind);
     return !vendor || status == (uint32_t)AUTH_BAD_MESSAGE ? vendor : status;
+}
+// The signature that an older one carries in an attribute without a signature
+// of its own. It covers the whole file as if it were alone.
+static int second_signature(Bytes input, Bytes *second) {
+    static const uint8_t nested_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 4, 1};
+    Bytes outer, id, wrapper, fields, signers, values, found = {0};
+    Signer signer = {0};
+    if (!der(&input, 0x30, &outer, NULL) || !oid(&outer, &id) || !IS_OID(id, signed_oid) ||
+        !der(&outer, 0xa0, &wrapper, NULL) || outer.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n ||
+        !der(&fields, 2, NULL, NULL) || !der(&fields, 0x31, NULL, NULL) || !der(&fields, 0x30, NULL, NULL) ||
+        !der(&fields, 0xa0, NULL, NULL) || !der(&fields, 0x31, &signers, NULL) || fields.n ||
+        !signer_info(&signers, &signer) || signers.n)
+        return 0;
+    for (Bytes list = signer.unauthenticated; list.n;) {
+        if (!attribute(&list, &id, &values))
+            return 0;
+        if (IS_OID(id, nested_oid) && (found.n || !der(&values, 0x30, NULL, &found) || values.n))
+            return 0;
+    }
+    *second = found;
+    return found.n != 0;
 }
 #include "authenticode_msi.h"
 
@@ -891,11 +944,23 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
     }
     // The digest algorithms are signed, so a file belongs to one profile only.
     uint32_t result = verify_message(signature, digest, store, pe ? PE_FILE : CAB_FILE);
-    if (result == (uint32_t)AUTH_BAD_MESSAGE && store && store->legacy) {
-        uint8_t old[20];
-        br_sha1_out(&r->legacy, old);
-        result = legacy_message(signature, old, store, pe);
-    }
+    if (result != (uint32_t)AUTH_BAD_MESSAGE || !store)
+        return result;
+    uint8_t old[20];
+    br_sha1_out(&r->legacy, old);
+    AuthStore quiet = *store;
+    if (!store->legacy)
+        quiet.record = NULL;
+    const uint32_t legacy = legacy_message(signature, old, &quiet, pe);
+    if (store->legacy || legacy == (uint32_t)AUTH_BAD_DIGEST)
+        result = legacy;
+    // An old signature for old systems, whose chain is not enough here, often
+    // comes with a new one. That counts only beside an intact old one: its
+    // digest belongs to this file, and its signer signed it.
+    Bytes second;
+    if (result && legacy != (uint32_t)AUTH_BAD_MESSAGE && legacy != (uint32_t)AUTH_BAD_DIGEST &&
+        second_signature(signature, &second))
+        result = verify_message(second, digest, store, pe ? PE_FILE : CAB_FILE);
     return result;
 }
 

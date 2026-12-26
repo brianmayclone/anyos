@@ -46,6 +46,9 @@ typedef struct {
     // Certificates in which authenticode_vendor.h may find its pinned roots,
     // by index until an empty one. NULL leaves only those in the file.
     Bytes (*anchor)(uint32_t index);
+    // Identifiers of which the signer's certificate must name one as its
+    // purpose, up to an empty one. NULL asks for none beyond signing code.
+    const Bytes *purposes;
 } AuthStore;
 // SHA-256 values that the signature of an MSIX package covers.
 typedef struct {

@@ -36,7 +36,7 @@ class Store(c.Structure):
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
                 ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
-                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p)]
+                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2), ("anchor", c.c_void_p), ("purposes", c.POINTER(Bytes))]
 
 
 def build(folder):
@@ -290,6 +290,72 @@ def check_vendor(auth, path, samples=400):
     if noticed < samples // 2:
         raise RuntimeError(f"{path.name}: only {noticed} of {samples} changes noticed")
     print(f"{path.name}: vendor signature valid, {noticed} of {samples} changed bits of it noticed")
+
+
+def check_second(auth, path, root, crls, root2011=b"", root2011_crl=b"", signing2011_crl=b""):
+    """Microsoft's files with a SHA-1 signature that carries a SHA-256 one."""
+    original = path.read_bytes()
+    pe = struct.unpack_from("<I", original, 60)[0]
+    start = struct.unpack_from("<I", original, pe + 24 + (128 if original[pe + 24:pe + 26] == b"\x0b\x01" else 144))[0]
+    now = datetime.now(timezone.utc)
+    second = original.index(bytes.fromhex("060a2b060104018237020401"), start)
+    purposes = original[second:]
+    generator = bytes.fromhex("2b060104018237" "4c0501")
+
+    def check(label, expected, *, data=original, flip=None, legacy=0, trusted=root, wanted=None):
+        data = bytearray(data)
+        if flip is not None:
+            data[flip] ^= 1
+        cursor = 0
+
+        @READ
+        def read(_, target, count):
+            nonlocal cursor
+            if count > len(data) - cursor:
+                return 0
+            c.memmove(target, bytes(data[cursor:cursor + count]), count)
+            cursor += count
+            return 1
+
+        def held(value):
+            return Bytes(value, len(value))
+        store = Store(root=held(trusted), date=int(now.strftime("%Y%m%d")), clock=int(now.strftime("%H%M%S")),
+                      root_crl=held(crls[0]), signing_crl=held(crls[1]), timestamp_crl=held(crls[2]), legacy=legacy, root2011=held(root2011),
+                      root2011_crl=held(root2011_crl), signing2011_crl=held(signing2011_crl))
+        if wanted is not None:
+            store.purposes = (Bytes * 2)(held(wanted), Bytes())
+        status = auth(None, read, len(data), c.byref(store))
+        if status not in expected:
+            raise RuntimeError(f"{path.name} {label}: {status:#x}")
+
+    def after(prefix, begin=start):
+        pattern = bytes.fromhex(prefix)
+        return original.index(pattern, begin) + len(pattern)
+
+    # The list of the timestamp authority of 2010 is not part of the store, and
+    # revocation is the last step.
+    good = (0, OFFLINE)
+    check("valid", good)
+    check("valid, old profiles allowed", good, legacy=1)
+    for legacy in (0, 1):
+        check("code", (BAD_DIGEST,), flip=start // 2, legacy=legacy)
+        check("root missing", (UNTRUSTED,), trusted=b"", legacy=legacy)
+        check("another root", (UNTRUSTED,), trusted=root[:-1] + bytes([root[-1] ^ 1]), legacy=legacy)
+        bad = (BAD_MESSAGE, BAD_DIGEST, BAD_TIMESTAMP, BAD_CHAIN)
+        check("messageDigest of the old signature", bad, flip=after("06092a864886f70d01090431160414"), legacy=legacy)
+        check("messageDigest of the new signature", bad, flip=after("06092a864886f70d01090431220420", second),
+              legacy=legacy)
+        for at in range(second + 40, len(original) - 16, 97):
+            # Unused certificates and unsigned parts may differ. The result
+            # must never be better than that of the original.
+            try:
+                check("random bit", bad, flip=at, legacy=legacy)
+            except RuntimeError:
+                check("random bit", good + (UNTRUSTED,), flip=at, legacy=legacy)
+    signs = generator in purposes
+    check("purpose", good if signs else (BAD_CHAIN,), wanted=generator)
+    check("purpose of a protected process", (BAD_CHAIN,), wanted=bytes.fromhex("2b0601040182370a0318"))
+    print(f"{path.name}: second signature valid, {'generates' if signs else 'does not generate'} code")
 
 
 def check_legacy(auth, path):
@@ -581,6 +647,12 @@ def main():
                         help="Cabinets with a SHA-1 signature, such as the DirectX redistributables of 2006 and 2007")
     parser.add_argument("--vendor", type=Path, nargs="+", default=[],
                         help="PE files that carry a SHA-256 signature and a pinned root of another vendor")
+    parser.add_argument("--second", type=Path, nargs="+", default=[],
+                        help="Microsoft PE files with a SHA-1 signature that carries a SHA-256 one, such as "
+                             "mscorsvw.exe of .NET Framework 4.8")
+    parser.add_argument("--second2011", type=Path, nargs="+", default=[], metavar="FILE",
+                        help="Root CA 2011 and the DER lists of it and of Code Signing PCA 2011, then files as for "
+                             "--second, such as ngen.exe")
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
     parser.add_argument("--windows-pca2024", type=Path, nargs="+", default=[], metavar="FILE",
@@ -601,7 +673,9 @@ def main():
     for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4), (args.installer, 4), (args.package, 4)):
         if given and (len(given) < least or not args.trust_crls):
             parser.error("the checks of 2024 require a signed file, --trust-root and --trust-crls")
-    if not (args.retail_root or args.legacy or args.vendor or args.installer or args.package or args.pca2024 or args.windows_pca2024):
+    if (args.second or args.second2011) and not args.trust_crls:
+        parser.error("--second and --second2011 require --trust-root and --trust-crls")
+    if not (args.second or args.second2011 or args.retail_root or args.legacy or args.vendor or args.installer or args.package or args.pca2024 or args.windows_pca2024):
         parser.error("--retail-root, --legacy, --vendor, --pca2024, --windows-pca2024, --installer or --package is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
@@ -612,6 +686,10 @@ def main():
         auth = build(folder)
         for path in args.legacy:
             check_legacy(auth, path)
+        for path in args.second:
+            check_second(auth, path, root, crls)
+        for path in args.second2011[3:]:
+            check_second(auth, path, root, crls, *(p.read_bytes() for p in args.second2011[:3]))
         for path in args.vendor:
             check_vendor(auth, path)
         for path in args.windows_pca2024[1:]:
