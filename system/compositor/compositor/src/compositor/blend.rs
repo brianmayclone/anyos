@@ -1,4 +1,4 @@
-//! Color blending, blur, and shadow cache computation.
+//! Color blending.
 //!
 //! Performance-critical: all hot-path divisions replaced with `div255()`
 //! bit trick (exact for 0..=65025, which covers all 255*255 products).
@@ -82,112 +82,6 @@ pub(super) fn blend_row(src: &[u32], dst: &mut [u32]) {
 #[inline]
 pub(crate) fn fade(pixel: u32, opacity: u32) -> u32 {
     (pixel & 0x00ff_ffff) | div255((pixel >> 24) * opacity) << 24
-}
-
-/// Fast two-pass (H+V) box blur on a rectangular region of a pixel buffer.
-/// `passes` iterations: 1=box, 2=triangle, 3~=gaussian.
-/// `temp` is a reusable scratch buffer (avoids per-call heap allocation).
-pub(crate) fn blur_back_buffer_region(
-    bb: &mut [u32],
-    fb_w: u32,
-    fb_h: u32,
-    rx: i32,
-    ry: i32,
-    rw: u32,
-    rh: u32,
-    radius: u32,
-    passes: u32,
-    temp: &mut Vec<u32>,
-) {
-    if rw == 0 || rh == 0 || radius == 0 || passes == 0 {
-        return;
-    }
-    let x0 = rx.max(0) as usize;
-    let y0 = ry.max(0) as usize;
-    let x1 = ((rx + rw as i32) as usize).min(fb_w as usize);
-    let y1 = ((ry + rh as i32) as usize).min(fb_h as usize);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    let w = x1 - x0;
-    let h = y1 - y0;
-    let stride = fb_w as usize;
-    let max_dim = w.max(h);
-    let r = (radius as usize).min(max_dim);
-    let kernel = (2 * r + 1) as u64;
-    // At 16 fractional bits a wide kernel can turn a uniform 255
-    // into 256 and spill into another channel. At 40 bits the reciprocal
-    // error is less than 1/kernel for any 8-bit sum up to 32769 samples.
-    let reciprocal = (1u64 << 40).div_ceil(kernel);
-    let average = |sum: u32| ((u64::from(sum) * reciprocal) >> 40) as u32;
-
-    if temp.len() < max_dim {
-        temp.resize(max_dim, 0);
-    }
-
-    for _ in 0..passes {
-        // Horizontal pass
-        for row in y0..y1 {
-            let row_off = row * stride;
-            let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
-            for i in 0..=(2 * r) {
-                let sx = (x0 as i32 + i as i32 - r as i32)
-                    .max(0)
-                    .min(fb_w as i32 - 1) as usize;
-                let px = bb[row_off + sx];
-                sr += (px >> 16) & 0xFF;
-                sg += (px >> 8) & 0xFF;
-                sb += px & 0xFF;
-            }
-            for col in 0..w {
-                let cx = x0 + col;
-                temp[col] = 0xFF000000
-                    | (average(sr) << 16)
-                    | (average(sg) << 8)
-                    | average(sb);
-                let add_x = (cx as i32 + r as i32 + 1).min(fb_w as i32 - 1).max(0) as usize;
-                let rem_x = (cx as i32 - r as i32).max(0).min(fb_w as i32 - 1) as usize;
-                let add_px = bb[row_off + add_x];
-                let rem_px = bb[row_off + rem_x];
-                sr = sr + ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
-                sg = sg + ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
-                sb = sb + (add_px & 0xFF) - (rem_px & 0xFF);
-            }
-            for col in 0..w {
-                bb[row_off + x0 + col] = temp[col];
-            }
-        }
-        // Vertical pass
-        for col in x0..x1 {
-            let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
-            for i in 0..=(2 * r) {
-                let sy = (y0 as i32 + i as i32 - r as i32)
-                    .max(0)
-                    .min(fb_h as i32 - 1) as usize;
-                let px = bb[sy * stride + col];
-                sr += (px >> 16) & 0xFF;
-                sg += (px >> 8) & 0xFF;
-                sb += px & 0xFF;
-            }
-            for row in 0..h {
-                let cy = y0 + row;
-                temp[row] = 0xFF000000
-                    | (average(sr) << 16)
-                    | (average(sg) << 8)
-                    | average(sb);
-                let add_y = (cy as i32 + r as i32 + 1).min(fb_h as i32 - 1).max(0) as usize;
-                let rem_y = (cy as i32 - r as i32).max(0).min(fb_h as i32 - 1) as usize;
-                let add_px = bb[add_y * stride + col];
-                let rem_px = bb[rem_y * stride + col];
-                sr = sr + ((add_px >> 16) & 0xFF) - ((rem_px >> 16) & 0xFF);
-                sg = sg + ((add_px >> 8) & 0xFF) - ((rem_px >> 8) & 0xFF);
-                sb = sb + (add_px & 0xFF) - (rem_px & 0xFF);
-            }
-            for row in 0..h {
-                bb[(y0 + row) * stride + col] = temp[row];
-            }
-        }
-    }
 }
 
 #[test]

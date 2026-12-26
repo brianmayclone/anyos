@@ -511,7 +511,7 @@ impl Compositor {
                     let bh = (iy2 - iy) as u32;
                     let saved = layer.save_outside(&self.outputs[oi].back_buffer, ow,
                         Rect::new(ix, iy, bw, bh), bx, by);
-                    blend::blur_back_buffer_region(
+                    blur::blur_back_buffer_region(
                         &mut self.outputs[oi].back_buffer,
                         ow,
                         oh,

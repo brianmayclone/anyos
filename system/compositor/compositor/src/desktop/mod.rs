@@ -559,7 +559,7 @@ impl Desktop {
         let (w, h) = (self.screen_width, self.screen_height);
         let pixels = &mut self.wallpaper_pixel_cache;
         let radius = (h / 60).max(1);
-        crate::compositor::blend::blur_back_buffer_region(
+        crate::compositor::blur::blur_back_buffer_region(
             pixels, w, h, 0, 0, w, h, radius, 3, &mut Vec::new());
         for p in pixels.iter_mut() {
             let dim = |s: u32| ((*p >> s & 255) * 5 / 8) << s;

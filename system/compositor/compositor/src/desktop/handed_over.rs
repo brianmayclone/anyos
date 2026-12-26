@@ -1,7 +1,7 @@
 //! Menus, pictures and clipboard contents that programs hand over in shared
 //! memory. The program learns when the desktop has read it.
 
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 
 use super::{AppIpcTarget, Desktop};
 use crate::ipc_protocol as proto;

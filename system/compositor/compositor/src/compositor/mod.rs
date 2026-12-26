@@ -4,6 +4,7 @@
 //! visible layers onto a back buffer, then flushes to the framebuffer.
 
 pub(crate) mod blend;
+pub(crate) mod blur;
 mod buffer;
 use buffer::BackBuffer;
 mod compositing;

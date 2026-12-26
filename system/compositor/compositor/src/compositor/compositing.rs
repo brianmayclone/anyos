@@ -8,7 +8,8 @@
 //!   - Exact opacity tests and four-pixel alpha blending
 //!   - fill() for background clear (LLVM vectorizes to rep stosd)
 
-use super::blend::{alpha_blend, blend_row, blur_back_buffer_region, fade};
+use super::blend::{alpha_blend, blend_row, fade};
+use super::blur::blur_back_buffer_region;
 use super::gpu::GPU_FLIP;
 use super::layer::{BlurCache, Layer};
 use super::rect::Rect;
