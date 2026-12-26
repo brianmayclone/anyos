@@ -569,7 +569,7 @@ fn load_pe_image_into_pd(
     )?;
     for idx in 0..info.section_count as usize {
         let section = parse_section(data, info.sections_offset + idx * 40)?;
-        protect_section(pd_phys, info.image_base, &section)?;
+        protect_section(pd_phys, info.image_base, &section, &info.gaps)?;
     }
 
     let brk = image_start
@@ -1363,10 +1363,7 @@ fn protect_pe_image(
     }
     for idx in 0..info.section_count as usize {
         let section = parse_section(data, info.sections_offset + idx * 40)?;
-        if info.gaps.contains(section.virtual_address) {
-            continue;
-        }
-        protect_section(pd_phys, info.image_base, &section)?;
+        protect_section(pd_phys, info.image_base, &section, &info.gaps)?;
     }
     Ok(())
 }
@@ -2357,6 +2354,7 @@ fn protect_section(
     pd_phys: PhysAddr,
     image_base: u64,
     section: &PeSection,
+    gaps: &gaps::Gaps,
 ) -> Result<(), &'static str> {
     let section_len = section.virtual_size.max(section.raw_size) as u64;
     if section_len == 0 {
@@ -2370,7 +2368,6 @@ fn protect_section(
         .ok_or("wxe: section protect size overflow")?;
     let page_start = align_down(start, PAGE_SIZE);
     let page_end = align_up(end, PAGE_SIZE);
-    let pages = (page_end - page_start) / PAGE_SIZE;
 
     let mut flags = PAGE_USER;
     if section.characteristics & IMAGE_SCN_MEM_WRITE != 0 {
@@ -2379,7 +2376,14 @@ fn protect_section(
     if section.characteristics & IMAGE_SCN_MEM_EXECUTE == 0 {
         flags |= virtual_mem::page_nx_flag();
     }
-    protect_mapped_page_range(pd_phys, page_start, pages, flags)
+    if gaps.is_empty() {
+        return protect_mapped_page_range(pd_phys, page_start, (page_end - page_start) / PAGE_SIZE, flags);
+    }
+    let rva = |address: u64| u32::try_from(address - image_base).map_err(|_| "wxe: section protect address overflow");
+    for (from, to) in gaps.between(rva(page_start)?, rva(page_end)?) {
+        protect_mapped_page_range(pd_phys, image_base + from as u64, (to - from) as u64 / PAGE_SIZE, flags)?;
+    }
+    Ok(())
 }
 
 #[cfg(target_arch = "x86_64")]

@@ -129,6 +129,20 @@ int mainCRTStartup(void) {
     for (unsigned i = 0; i < BLOCKS; i++) check(right(blocks, marker, i), "code after the file has changed");
     DeleteFileA("late2.dll");
 
+    // The same library with a header of the .NET runtime in its first page of code.
+    loaded = pages();
+    void *managed = LoadLibraryA("latenet.dll");
+    check(managed != 0, "load compiled .NET code");
+    loaded = pages() - loaded;
+    number("pages of compiled .NET code ", loaded);
+    check(loaded < BLOCKS, "only a part of it is loaded");
+    blocks = GetProcAddress(managed, "blocks");
+    marker = (u64)GetProcAddress(managed, "marker");
+    check(((unsigned char *)marker)[0x410] == 0xcc, "page of the header");
+    check(VirtualQuery((void *)marker, &region, sizeof region) && region.protection == 0x20
+              && region.size >= (2 * BLOCKS + 1) * PAGE, "loaded page and the rest are one range");
+    for (unsigned i = 0; i < BLOCKS; i++) check(right(blocks, marker, i), "compiled .NET code");
+
     blocks = GetProcAddress(library, "blocks");
     marker = (u64)GetProcAddress(library, "marker");
     for (unsigned i = 0; i < BLOCKS; i++) {

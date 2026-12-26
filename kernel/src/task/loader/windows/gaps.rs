@@ -1,4 +1,4 @@
-//! Large sections of a shared library that stay in the file until a program
+//! Large parts of a shared library that stay in the file until a program
 //! touches them. The loader keeps all other bytes in one piece.
 use super::*;
 
@@ -7,9 +7,13 @@ const LEAST: u32 = 256 << 10;
 const MOST: usize = 3;
 const WRITE: u32 = 0x8000_0000;
 /// Data directories that the loader itself reads or writes: exports, imports,
-/// relocations, TLS, load configuration, bound imports, import addresses,
-/// delayed imports and the header of the .NET runtime.
-const READ_HERE: [usize; 9] = [0, 1, 5, 9, 10, 11, 12, 13, 14];
+/// relocations, TLS, load configuration, bound imports, import addresses and
+/// delayed imports. What they point to is often close to them, so a section
+/// with one of them is loaded as a whole.
+const READ_HERE: [usize; 8] = [0, 1, 5, 9, 10, 11, 12, 13];
+/// The header of the .NET runtime. Only its own pages are loaded: in compiled
+/// .NET libraries it stands in front of the code.
+const RUNTIME: usize = 14;
 
 /// Ranges of whole pages in the image, in order. Unused ones are empty.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -28,7 +32,7 @@ impl Gaps {
         self.iter().map(|gap| (gap.1 - gap.0) as usize).sum()
     }
 
-    /// Does this address belong to a section that is not loaded?
+    /// Is this address among what is not loaded?
     pub(super) fn contains(&self, rva: u32) -> bool {
         self.iter().any(|gap| gap.0 <= rva && rva < gap.1)
     }
@@ -59,7 +63,13 @@ impl Gaps {
         })
     }
 
-    /// The largest sections that nobody writes and the loader does not need.
+    /// The gap within a section, whose end is that of its last page.
+    pub(super) fn within(&self, start: u32, end: u32) -> Option<(u32, u32)> {
+        self.iter().find(|gap| start <= gap.0 && gap.1 <= end)
+    }
+
+    /// The largest sections that nobody writes and the loader does not need,
+    /// one part of each.
     /// `head` begins with all headers.
     pub(super) fn choose(head: &[u8], info: &PeImageInfo) -> Self {
         Self::find(head, info).unwrap_or_default()
@@ -74,6 +84,7 @@ impl Gaps {
                 *range = read_data_dir(head, optional + 112, count, directory).ok()?;
             }
         }
+        let runtime = if RUNTIME < count as usize { read_data_dir(head, optional + 112, count, RUNTIME).ok()? } else { (0, 0) };
         let mut found = Vec::new();
         for i in 0..info.section_count as usize {
             let section = parse_section(head, info.sections_offset + i * 40).ok()?;
@@ -88,7 +99,7 @@ impl Gaps {
             if section.characteristics & WRITE == 0 && section.raw_size >= LEAST && start % PAGE_SIZE as u32 == 0
                 && end == next && !used
             {
-                found.push((start, end));
+                found.extend(largest_without(start, end, runtime).filter(|gap| gap.1 - gap.0 >= LEAST));
             }
         }
         found.sort_unstable_by_key(|gap| core::cmp::Reverse(gap.1 - gap.0));
@@ -98,6 +109,18 @@ impl Gaps {
         gaps.0[..found.len()].copy_from_slice(&found);
         Some(gaps)
     }
+}
+
+/// The larger part of these pages in front of or behind the pages of `needed`.
+fn largest_without(start: u32, end: u32, needed: (u32, u32)) -> Option<(u32, u32)> {
+    let page = PAGE_SIZE as u32;
+    let first = needed.0 / page * page;
+    let last = needed.0.checked_add(needed.1.max(1))?.checked_next_multiple_of(page)?;
+    if needed.0 == 0 || last <= start || end <= first {
+        return Some((start, end));
+    }
+    let (front, back) = ((start, first.max(start)), (last.min(end), end));
+    Some(if front.1 - front.0 > back.1 - back.0 { front } else { back })
 }
 
 /// Can the loader read all that it needs without the gaps? Linkers may put
@@ -194,5 +217,11 @@ pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
     let parts: Vec<_> = gaps.between(0x2000, 0x6000).collect();
     ctx.expect_true(parts == [(0x5000, 0x6000)], "what is loaded of a part");
     ctx.expect_true(gaps.between(0x1000, 0x5000).next().is_none(), "nothing is loaded within a gap");
+    ctx.expect_true(gaps.within(0, 0x6000) == Some((0x1000, 0x5000)) && gaps.within(0x2000, 0x8000).is_none(), "the gap of a section");
+    let part = |needed| largest_without(0x4000, 0x9000, needed);
+    ctx.expect_true(part((0, 0)) == Some((0x4000, 0x9000)) && part((0x9000, 8)) == Some((0x4000, 0x9000)), "nothing needed there");
+    ctx.expect_true(part((0x4410, 0x48)) == Some((0x5000, 0x9000)), "the runtime header in front of the code");
+    ctx.expect_true(part((0x7ffc, 8)) == Some((0x4000, 0x7000)), "a header across two pages behind the code");
+    ctx.expect_true(part((0x3000, 0x9000)).is_some_and(|gap| gap.0 >= gap.1), "all of it needed");
     ctx.expect_true(Gaps::default().between(0, 0x3000).eq([(0, 0x3000)]), "all is loaded without gaps");
 }

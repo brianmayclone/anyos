@@ -88,7 +88,7 @@ impl Opened {
         let (image, gaps) = (&*self.image, &self.image.info.gaps);
         for i in 0..image.info.section_count as usize {
             let section = parse_section(image.bytes(), image.info.sections_offset + i * 40).ok()?;
-            let Some((from, to)) = gaps.iter().find(|gap| gap.0 == section.virtual_address) else { continue };
+            let Some((from, to)) = section_gap(gaps, &section) else { continue };
             let access = if section.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 { 5 } else { 1 };
             let file = self.file.as_ref()?.clone();
             if !lazy_files::insert(pd, start + from as u64, start + to as u64, from as u64, access, false, file) {
@@ -201,6 +201,12 @@ impl Drop for Frames {
     }
 }
 
+/// The part of a section that is not loaded.
+fn section_gap(gaps: &Gaps, section: &PeSection) -> Option<(u32, u32)> {
+    let end = section.virtual_address.checked_add(section.virtual_size.max(section.raw_size))?;
+    gaps.within(section.virtual_address, end.checked_next_multiple_of(PAGE_SIZE as u32)?)
+}
+
 fn load(file: &File, len: u64, system: bool) -> Option<Shared> {
     load_parts(file, len, system, true).or_else(|| load_parts(file, len, system, false))
 }
@@ -241,16 +247,29 @@ fn load_parts(file: &File, len: u64, system: bool, gaps: bool) -> Option<Shared>
             return None; // Unusual layouts take the private path.
         }
         bytes.get_mut(end - skipped..start - skipped)?.fill(0);
-        end = start + section.raw_size as usize;
+        let stored = start + section.raw_size as usize;
         if section.raw_size != 0 {
             parts.push((start as u64, section.raw_ptr as u64, section.raw_size as u64));
         }
-        if let Some(gap) = info.gaps.iter().find(|gap| gap.0 as usize == start) {
-            end = gap.1 as usize;
-            skipped += end - start;
+        let read = |bytes: &mut [u8], from: usize, to: usize, skipped: usize| {
+            let place = section.raw_ptr as usize + (from - start);
+            read_exact(file, place, bytes.get_mut(from - skipped..to - skipped)?).ok()
+        };
+        end = stored;
+        let Some((from, to)) = section_gap(&info.gaps, &section) else {
+            read(bytes, start, stored, skipped)?;
             continue;
+        };
+        let (from, to) = (from as usize, to as usize);
+        read(bytes, start, stored.min(from), skipped)?;
+        if stored < from {
+            bytes.get_mut(stored - skipped..from - skipped)?.fill(0);
         }
-        read_exact(file, section.raw_ptr as usize, bytes.get_mut(start - skipped..end - skipped)?).ok()?;
+        skipped += to - from;
+        end = stored.max(to);
+        if to < stored {
+            read(bytes, to, stored, skipped)?;
+        }
     }
     bytes.get_mut(end - skipped..)?.fill(0);
     info.flat = true;
