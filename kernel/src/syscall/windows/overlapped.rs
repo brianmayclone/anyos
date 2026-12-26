@@ -362,8 +362,13 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
             return fail(998);
         };
         if event & !3 == 0 {
-            // Windows signals the file object itself, so watch the status.
+            // Windows signals the file object itself, so watch the status. It
+            // is written before the pipe is signaled.
+            let pipe = named_pipe::lookup(handle);
+            let places = [pipe.as_ref().map_or(0, |end| alloc::sync::Arc::as_ptr(end) as usize)];
+            let sleeper = super::waits::Sleeper::new(&places);
             loop {
+                sleeper.look();
                 status = match read_user_u32(ov) {
                     Some(status) => status,
                     None => return fail(998),
@@ -374,7 +379,7 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
                 if crate::task::scheduler::user_retirement_requested() {
                     return fail(995);
                 }
-                crate::syscall::handlers::sys_sleep(1);
+                sleeper.rest(if pipe.is_some() { super::waits::CHECK } else { 1 });
             }
         } else {
             if !matches!(handles::lookup(event), Some(handles::Object::Event { .. })) {

@@ -94,7 +94,10 @@ int WIN(GetOverlappedResult, 16) GetOverlappedResult(u32 h, Overlapped *ov, u32 
     // Only requests on named pipes stay pending. A manual event may still be
     // set from outside, so the status decides.
     while ((status = __atomic_load_n(&ov->status, __ATOMIC_ACQUIRE)) == 0x103 && wait)
-        if (!event) Sleep(1);
+        if (!event) {
+            // The pipe is signaled at the end, maybe that of another request.
+            if (!WaitForSingleObject(h, 100) && __atomic_load_n(&ov->status, __ATOMIC_ACQUIRE) == 0x103) Sleep(1);
+        }
         else if (WaitForSingleObject(event, 100) == UINT32_MAX) return 0;
     if (status != 0x103) *bytes = ov->bytes;
     return status ? fail(status_error(status)) : 1;

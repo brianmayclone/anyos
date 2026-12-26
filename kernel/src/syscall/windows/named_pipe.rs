@@ -2,11 +2,13 @@
 //! peer references are weak, so closing the last handle retires that end.
 use super::{
     handles::{self, Object},
-    read_user_utf16_z, security, Spinlock,
+    read_user_utf16_z, security,
+    waits::{self, News, Sleeper},
+    Spinlock,
 };
 use crate::syscall::handlers::{
     helpers::{copy_to_user_bytes, copy_user_bytes},
-    sys_sleep, sys_uptime_ms,
+    sys_uptime_ms,
 };
 use crate::task::scheduler::{current_thread_uid, user_retirement_requested};
 use alloc::{
@@ -26,6 +28,17 @@ const MAX_WHOLE: usize = 2 * 1024 * 1024;
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
 static SERVERS: Spinlock<Vec<Weak<End>>> = Spinlock::new(Vec::new());
 static REQUEST: AtomicU64 = AtomicU64::new(1);
+
+/// For the pipes with requests of this process that nobody waits for in the
+/// kernel
+fn own_news() -> News {
+    News::of_process(handles::current_identity().map_or(0, |id| id.0))
+}
+
+/// Where those sleep who wait for a server that listens
+fn doorstep() -> usize {
+    &SERVERS as *const _ as usize
+}
 
 /// Data that waits, without the part that was read
 struct Chunk {
@@ -100,6 +113,8 @@ pub(super) struct End {
     // A wait for the handle itself: the last transfer without an event of its
     // own has ended. Clear while an overlapped operation is under way.
     signaled: AtomicBool,
+    /// The process with overlapped requests on this end, or 0
+    follower: AtomicU32,
     sizes: [u32; 2],
     timeout: u32,
     server: Option<Weak<End>>,
@@ -202,6 +217,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         read_messages: AtomicBool::new(mode & 2 != 0),
         nowait: AtomicBool::new(mode & 1 != 0),
         signaled: AtomicBool::new(true),
+        follower: AtomicU32::new(0),
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
         server: None,
@@ -238,7 +254,9 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         list.push(Arc::downgrade(&end));
     }
     note("creates", &end, flags);
-    publish(end, inherit)
+    let handle = publish(end, inherit)?;
+    waits::wake(doorstep());
+    Ok(handle)
 }
 
 pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u64, u32> {
@@ -297,6 +315,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
                 read_messages: AtomicBool::new(!server.byte_stream),
                 nowait: AtomicBool::new(false),
                 signaled: AtomicBool::new(true),
+                follower: AtomicU32::new(0),
                 sizes: server.sizes,
                 timeout: server.timeout,
                 server: Some(Arc::downgrade(&server)),
@@ -311,11 +330,14 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
                 level: allowed_level(flags),
                 limits,
             });
-            found = Some(peer);
+            drop(chan);
+            found = Some((server, peer));
             break;
         }
         found.ok_or(error)?
     };
+    let (server, endpoint) = endpoint;
+    server.changed();
     note("opens", &endpoint, access);
     publish(endpoint, false)
 }
@@ -333,7 +355,10 @@ fn ready(path: u64, ms: u32) -> Result<u64, u32> {
     let key = name(&read_user_utf16_z(path, 257).ok_or(123u32)?)?;
     let start = sys_uptime_ms();
     let uid = current_thread_uid();
+    let places = [doorstep()];
+    let sleeper = Sleeper::new(&places);
     loop {
+        sleeper.look();
         let mut timeout = None;
         {
             let list = SERVERS.lock();
@@ -348,13 +373,11 @@ fn ready(path: u64, ms: u32) -> Result<u64, u32> {
             }
         }
         let limit = timeout.ok_or(2u32)?;
-        if limit != u32::MAX && sys_uptime_ms().wrapping_sub(start) >= limit {
-            return Err(121);
-        }
+        let left = waits::pause(start, limit).ok_or(121u32)?;
         if user_retirement_requested() {
             return Err(995);
         }
-        sys_sleep(1);
+        sleeper.rest(left);
     }
 }
 
@@ -365,7 +388,22 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
     if op == 4 {
         return ready(h, arg as u32);
     }
+    if op == 19 {
+        // Wait until something has happened to these pipes since the count
+        // `arg`. Returns the count for the next time.
+        let news = own_news();
+        news.wait(arg as u32, attrs as u32);
+        return Ok(u64::from(news.count()));
+    }
+    if op == 20 {
+        own_news().tell();
+        return Ok(1);
+    }
     let end = lookup(h).ok_or(6u32)?;
+    if matches!(op, 1 | 2 | 9 | 16) {
+        // Before the attempt, so that whatever changes afterwards is told.
+        end.follower.store(handles::current_identity().map_or(0, |id| id.0), Ordering::SeqCst);
+    }
     // A deferred read must never consume data on a replacement endpoint
     // if another thread closed and reused this numeric handle.
     if op == 8 && end.overlapped {
@@ -395,6 +433,9 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
             return Err(995);
         }
         end.signaled.store(attrs != 0, Ordering::Release);
+        if attrs != 0 {
+            waits::wake(Arc::as_ptr(&end) as usize);
+        }
         return Ok(1);
     }
     if op == 15 {
@@ -505,11 +546,14 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
                 return Err(if client.strong_count() == 0 { 232 } else { 535 });
             }
             ch.listening = true;
-            if end.nowait.load(Ordering::Acquire) {
-                return Err(536); // ERROR_PIPE_LISTENING
+            let nowait = end.nowait.load(Ordering::Acquire);
+            if !nowait {
+                ch.request = REQUEST.fetch_add(1, Ordering::Relaxed);
             }
-            ch.request = REQUEST.fetch_add(1, Ordering::Relaxed);
-            Ok(ch.request)
+            let request = ch.request;
+            drop(ch);
+            waits::wake(doorstep());
+            if nowait { Err(536) } else { Ok(request) } // ERROR_PIPE_LISTENING
         }
         2 if arg != 0 && ch.request == arg => {
             if ch.client.is_none() {
@@ -530,11 +574,17 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
             }
             note("disconnects", &end, ch.queue[1].len() as u32);
             // Unread data is lost, except for reads that already wait.
-            if let Some(client) = ch.client.as_ref().and_then(Weak::upgrade) {
+            let client = ch.client.as_ref().and_then(Weak::upgrade);
+            if let Some(client) = &client {
                 let count = ch.queue[1].len().min(client.waiting.load(Ordering::Acquire) as usize);
                 client.delivered.lock().extend(ch.queue[1].drain(..count));
             }
             *ch = Channel::default();
+            drop(ch);
+            end.changed();
+            if let Some(client) = client {
+                client.tell();
+            }
             Ok(1)
         }
         _ => Err(87),
@@ -543,14 +593,55 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
 
 impl Drop for End {
     fn drop(&mut self) {
-        let mut ch = self.channel.lock();
-        if let Some(client) = ch.client.as_ref().and_then(Weak::upgrade) {
-            client.delivered.lock().append(&mut ch.queue[1]);
+        let client = {
+            let mut ch = self.channel.lock();
+            let client = ch.client.as_ref().and_then(Weak::upgrade);
+            if let Some(client) = &client {
+                client.delivered.lock().append(&mut ch.queue[1]);
+            }
+            client
+        };
+        // The other end learns that nobody is left here.
+        if let Some(client) = client {
+            client.tell();
+        }
+        match &self.server {
+            Some(server) => {
+                if let Some(server) = server.upgrade() {
+                    server.tell();
+                }
+                waits::wake(server.as_ptr() as usize);
+            }
+            None => waits::wake(self as *const End as usize),
         }
     }
 }
 
 impl End {
+    /// Tell the process with requests on this end to look at them again.
+    fn tell(&self) {
+        let pid = self.follower.load(Ordering::SeqCst);
+        if pid != 0 {
+            News::of_process(pid).tell();
+        }
+    }
+
+    /// Data, room or the connection of this server has changed. Everybody who
+    /// waits at either end looks again.
+    fn changed(&self) {
+        waits::wake(self as *const End as usize);
+        self.tell();
+        let client = self.channel.lock().client.as_ref().and_then(Weak::upgrade);
+        if let Some(client) = client {
+            client.tell();
+        }
+    }
+
+    /// Where those sleep who wait for data or room, the same for both ends
+    fn place(&self) -> usize {
+        self.server.as_ref().map_or(self as *const End, Weak::as_ptr) as usize
+    }
+
     pub(super) fn is_signaled(&self) -> bool {
         self.signaled.load(Ordering::Acquire)
     }
@@ -562,7 +653,12 @@ impl End {
     pub(super) fn wait_transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
         self.waiting.fetch_add(u32::from(!write), Ordering::AcqRel);
         let mut done = 0;
+        let places = [self.place()];
+        let mut sleeper = None;
         let result = loop {
+            if let Some(sleeper) = &sleeper {
+                Sleeper::look(sleeper);
+            }
             match self.transfer(buffer + u64::from(done), len - done, write) {
                 Ok((n, _)) if write => {
                     done += n;
@@ -574,9 +670,11 @@ impl End {
                 Err(232) if self.nowait.load(Ordering::Acquire) => {
                     break if write { Ok((done, false)) } else { Err(232) };
                 }
-                Err(232) if !user_retirement_requested() => {
-                    sys_sleep(1);
-                }
+                // Look once more after the thread is known as a sleeper.
+                Err(232) if !user_retirement_requested() => match &sleeper {
+                    Some(sleeper) => sleeper.rest(waits::CHECK),
+                    None => sleeper = Some(Sleeper::new(&places)),
+                },
                 result => break result,
             }
         };
@@ -590,7 +688,10 @@ impl End {
             return Err(5);
         }
         let side = usize::from(self.server.is_some());
+        let places = [self.place()];
+        let sleeper = Sleeper::new(&places);
         loop {
+            sleeper.look();
             let server = self.owner()?;
             {
                 let ch = server.channel.lock();
@@ -606,7 +707,7 @@ impl End {
             if user_retirement_requested() {
                 return Err(995);
             }
-            sys_sleep(1);
+            sleeper.rest(waits::CHECK);
         }
     }
 
@@ -634,7 +735,17 @@ impl End {
 
     /// One step without waiting; 232 when there is no data or no room. A write
     /// to a byte pipe may take only the first part.
-    pub(super) fn transfer(
+    pub(super) fn transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
+        let result = self.exchange(buffer, len, write);
+        if result.is_ok() {
+            if let Ok(server) = self.owner() {
+                server.changed();
+            }
+        }
+        result
+    }
+
+    fn exchange(
         self: &Arc<Self>,
         buffer: u64,
         len: u32,

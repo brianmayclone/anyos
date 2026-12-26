@@ -374,6 +374,7 @@ cover planned components.
 - [GDI+, metafiles and embedded fonts](graphics-files.md)
   describes the `user32.dll`, `gdi32.dll` and `win32u.dll` route plan and the
   staged bridge through `libanyui` to the anyOS compositor.
+- [Waiting and locks](waiting.md)
 - [Debugging](debugging.md)
   describes tracing, loader diagnostics, missing DLL/export reporting and
   smoke-test expectations.

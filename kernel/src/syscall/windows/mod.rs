@@ -498,6 +498,7 @@ fn trace_service(nr: u32, op: u64, size: u64) -> bool {
         | WXE_PRIV_SET_FILE_POINTER_EX | WXE_PRIV_FIND_FIRST_W | WXE_PRIV_FIND_CLOSE
         | WXE_PRIV_EXPAND_ENV_W | sharing::ranges::LOCK_EX | sharing::ranges::UNLOCK_EX
         | overlapped::READ | overlapped::WRITE | handles::WAIT | handles::WAIT_ALL | waits::WAIT_ANY | waits::WAIT_WORD | waits::WAKE_WORD
+        | waits::WAIT_NEWS | waits::TELL
         | handles::QUEUE_CONDITION | handles::WAIT_CONDITION | handles::WAKE_CONDITION
         | handles::WAKE_ALL | handles::SET_EVENT | handles::RESET_EVENT
         | handles::RELEASE_MUTEX | handles::RELEASE_SEMAPHORE
@@ -1229,6 +1230,8 @@ fn serve(regs: &mut SyscallRegs) -> u64 {
         waits::WAIT_ANY => return waits::wait_any(a1 as u32, a2, a3 as u32),
         waits::WAIT_WORD => return waits::wait_word(a1, a2 as u32, a3 as u32),
         waits::WAKE_WORD => return waits::wake_word(a1, a2 as u32),
+        waits::WAIT_NEWS => return waits::wait_news(a1 as u32, a2 as u32, a3, a4 as u32),
+        waits::TELL => return waits::tell(a1 as u32),
         handles::DUPLICATE => return handles::duplicate(regs, a1, a2, a3, a4),
         handles::QUEUE_CONDITION..=handles::WAKE_ALL => return handles::condition(nr, a1, a2 as u32),
         handles::FLS_ALLOC..=handles::FLS_EXIT => return handles::fls(nr, a1, a2),

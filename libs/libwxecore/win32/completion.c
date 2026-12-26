@@ -204,7 +204,7 @@ static unsigned pending_count, worker_active;
 static u32 pending_lock;
 static void lock_reads(void) {
     while (__atomic_exchange_n(&pending_lock, 1, __ATOMIC_ACQUIRE))
-        Sleep(1);
+        Sleep(0);
 }
 static void unlock_reads(void) { __atomic_store_n(&pending_lock, 0, __ATOMIC_RELEASE); }
 
@@ -253,9 +253,18 @@ static int waits_behind(const PipeRead *r, unsigned count) {
     return 0;
 }
 
+// The kernel counts what happens to the pipes with requests of this process.
+// Waits until the count is no longer `seen` and returns it.
+static u32 pipe_news(u32 seen, u32 ms) { return (u32)WxeNamedPipe(19, 0, seen, (void *)(uintptr_t)ms); }
+// Lets the worker look again although nothing happened to a pipe
+static void look_again(void) { WxeNamedPipe(20, 0, 0, NULL); }
+
 static u32 __stdcall service_reads(void *unused) {
     (void)unused;
-    for (;;) {
+    // The next request often follows soon, so the worker stays for a while.
+    enum { STAY = 2000 };
+    u32 last = GetTickCount();
+    for (u32 seen = pipe_news(0, 0);; seen = pipe_news(seen, 100)) {
         lock_reads();
         unsigned keep = 0;
         for (unsigned i = 0; i < pending_count; ++i) {
@@ -274,10 +283,11 @@ static u32 __stdcall service_reads(void *unused) {
             finish_read(r, bytes, error == 6 ? 995 : error);
         }
         pending_count = keep;
-        if (!keep) worker_active = 0;
+        if (keep) last = GetTickCount();
+        int leave = GetTickCount() - last > STAY;
+        if (leave) worker_active = 0;
         unlock_reads();
-        if (!keep) return 0;
-        Sleep(2);
+        if (leave) return 0;
     }
 }
 
@@ -369,7 +379,12 @@ int submit_pipe_connection(uintptr_t file, uintptr_t ticket, uintptr_t request,
         unlock_reads();
         return 0;
     }
-    return enqueue(&r);
+    int result = enqueue(&r);
+    // The client may have come before the request was in the list.
+    u32 error = GetLastError();
+    look_again();
+    SetLastError(error);
+    return result;
 }
 
 int wxe_cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
@@ -390,6 +405,7 @@ int wxe_cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
     int found = keep != pending_count;
     pending_count = keep;
     unlock_reads();
+    if (found && keep) look_again(); // Others may have waited behind them.
     return found || current_thread_only ? 1 : fail(1168);
 }
 // Before a handle is closed: its requests end now, not some time later when

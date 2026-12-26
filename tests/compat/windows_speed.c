@@ -35,6 +35,10 @@ API(H) CreateEventW(void *, int, int, const W *);
 API(int) SetEvent(H);
 API(U) WaitForSingleObject(H, U);
 API(H) CreateThread(void *, uintptr_t, U(__stdcall *)(void *), void *, U, U *);
+API(H) CreateNamedPipeW(const W *, U, U, U, U, U, U, void *);
+API(H) CreateIoCompletionPort(H, H, uintptr_t, U);
+API(int) PostQueuedCompletionStatus(H, U, uintptr_t, void *);
+API(int) GetQueuedCompletionStatus(H, U *, uintptr_t *, void **, U);
 API(H) LoadLibraryW(const W *);
 API(int) FreeLibrary(H);
 API(H) GetModuleHandleW(const W *);
@@ -96,6 +100,22 @@ static U __stdcall answer(void *unused) {
     }
     return 0;
 }
+// Sends back what arrives on a pipe or at a port, until the other end is gone.
+static U __stdcall echo(void *pipe) {
+    char byte;
+    U n;
+    while (ReadFile((H)pipe, &byte, 1, &n, 0) && n) WriteFile((H)pipe, &byte, 1, &n, 0);
+    return 0;
+}
+static H there, here;
+static U __stdcall relay(void *unused) {
+    (void)unused;
+    U n;
+    uintptr_t key;
+    void *record;
+    while (GetQueuedCompletionStatus(there, &n, &key, &record, ~0u) && key) PostQueuedCompletionStatus(here, n, key, record);
+    return 0;
+}
 static U __stdcall nothing(void *unused) {
     (void)unused;
     return 0;
@@ -131,6 +151,38 @@ void mainCRTStartup(void) {
     rounds = 3 * 5000;
     H other = CreateThread(0, 0, answer, 0, 0, 0);
     MEASURE("event to a thread and back", 5000, SetEvent(ping); WaitForSingleObject(pong, ~0u));
+    WaitForSingleObject(other, ~0u);
+    static const W pipe[] = L"\\\\.\\pipe\\wxe-speed";
+    char byte = 1;
+    uintptr_t id;
+    void *record;
+    for (U overlapped = 0; overlapped < 2; ++overlapped) {
+        H server = CreateNamedPipeW(pipe, 3 | overlapped << 30, 0, 1, 4096, 4096, 0, 0);
+        CHECK(server != UINTPTR_MAX);
+        h = CreateFileW(pipe, 0xc0000000, 0, 0, 3, 0, 0);
+        CHECK(h != UINTPTR_MAX);
+        other = CreateThread(0, 0, echo, (void *)h, 0, 0);
+        if (!overlapped) {
+            MEASURE("pipe to a thread and back", 1000, CHECK(WriteFile(server, &byte, 1, &n, 0) && ReadFile(server, &byte, 1, &n, 0)));
+        } else {
+            uintptr_t in[4] = {0}, out[4] = {0};
+            H port = CreateIoCompletionPort(server, 0, 7, 0);
+            CHECK(port);
+            MEASURE("overlapped pipe with a port", 1000, ReadFile(server, &byte, 1, 0, in);
+                    CHECK(WriteFile(server, &byte, 1, 0, out) || GetLastError() == 997);
+                    CHECK(GetQueuedCompletionStatus(port, &n, &id, &record, 5000) && id == 7);
+                    CHECK(GetQueuedCompletionStatus(port, &n, &id, &record, 5000) && id == 7));
+            CloseHandle(port);
+        }
+        CloseHandle(server);
+        WaitForSingleObject(other, ~0u);
+        CloseHandle(h);
+    }
+    there = CreateIoCompletionPort(UINTPTR_MAX, 0, 0, 0), here = CreateIoCompletionPort(UINTPTR_MAX, 0, 0, 0);
+    other = CreateThread(0, 0, relay, 0, 0, 0);
+    MEASURE("port to a thread and back", 1000, PostQueuedCompletionStatus(there, 1, 1, 0);
+            CHECK(GetQueuedCompletionStatus(here, &n, &id, &record, 5000)));
+    PostQueuedCompletionStatus(there, 0, 0, 0);
     WaitForSingleObject(other, ~0u);
     MEASURE("start and end a thread", 500, h = CreateThread(0, 0, nothing, 0, 0, 0); CHECK(h);
             WaitForSingleObject(h, ~0u); CloseHandle(h));

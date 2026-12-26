@@ -21,8 +21,35 @@ So either the look in step 3 finds the change or the wake finds the sleeper.
   that goes on for another reason passes the wake to the next.
 - The end of a thread or a program wakes everybody who waits in this way. It is
   rare, and the scheduler knows it at once.
-- After 100 ms a sleeper looks again. This is a safety net. Named pipes do not
-  call `wake` yet, a wait that includes one looks every millisecond.
+- After 100 ms a sleeper looks again. This is a safety net.
+
+## Named pipes and completion ports
+
+Both ends of a pipe wait at its server, for data, for room or for the other end
+to go away. `End::changed` wakes them after every change.
+
+Overlapped requests wait in the program: one thread per process finishes them
+all (`win32/completion.c`). It asks service `0x030d` with function 19 for the
+news of its process. The kernel raises that number whenever something happens to
+a pipe on which this process has tried a request, so nothing is lost between a
+look at the requests and the sleep. The thread stays for two seconds after the
+last request, because the next one usually follows soon.
+
+## Messages, input and answers
+
+A thread with windows waits for several things that are no objects: messages
+from other threads and programs, answers to its own, input from the window host.
+Everybody who has something for a thread calls `waits::tell_thread` or service
+`0x0334` afterwards. That raises the number of news of this thread.
+
+1. The thread asks for its number (`0x0334` with 0).
+2. It looks at everything that may have arrived.
+3. It waits with `0x0333` and that number, for objects as well if it likes.
+
+| Service | Arguments | |
+|---|---|---|
+| `0x0333` | number, count, handles, milliseconds | wait for any of these objects or for news, reported like one more object |
+| `0x0334` | thread, or 0 | tell a thread of the same user, or ask for the own number |
 
 ## Locks of the programs
 
@@ -48,6 +75,8 @@ same for PE32.
 
 - `tests/compat/windows_locks.c`: six threads at every kind of lock in both
   widths, order, limits and waits that took too long. It is part of `run.py`.
+- `tests/compat/windows_pipe_wait.c`: pipes with and without overlapped
+  requests, events and completion ports. It is part of `run.py` as well.
 - `tests/compat/windows_speed.c`: how long single calls take. Turn the detailed
   kernel log off for it, the log takes longer than most calls.
 - `windows_waits_are_woken` in the kernel tests.

@@ -1690,7 +1690,7 @@ pub(super) fn condition(op: u32, address: u64, timeout: u32) -> u64 {
     let places = [Arc::as_ptr(&ready) as usize];
     let sleeper = super::waits::Sleeper::new(&places);
     while !ready.load(Ordering::Acquire) && !crate::task::scheduler::user_retirement_requested() {
-        let Some(left) = super::waits::pause(&[], start, timeout) else { break };
+        let Some(left) = super::waits::pause(start, timeout) else { break };
         sleeper.sleep(left, |_| ready.load(Ordering::Acquire));
     }
     drop(sleeper);

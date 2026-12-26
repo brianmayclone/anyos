@@ -13,15 +13,18 @@ use crate::arch::hal;
 use crate::task::scheduler;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{fence, AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 pub(super) const WAIT_ANY: u32 = 0x0330;
 /// For the locks of the programs, which are words in their memory.
 pub(super) const WAIT_WORD: u32 = 0x0331;
 pub(super) const WAKE_WORD: u32 = 0x0332;
+/// For message queues: wait for objects or for news of the thread.
+pub(super) const WAIT_NEWS: u32 = 0x0333;
+pub(super) const TELL: u32 = 0x0334;
 
 /// Milliseconds after which a sleeper looks again without having been woken.
-const CHECK: u32 = 100;
+pub(super) const CHECK: u32 = 100;
 
 struct Entry {
     place: usize,
@@ -68,8 +71,13 @@ impl<'a> Sleeper<'a> {
         }
     }
 
+    /// Sleep until a wake that came after the last `look`.
+    pub(super) fn rest(&self, ms: u32) {
+        self.sleep(ms, |_| self.called());
+    }
+
     /// Before another look at the objects: the wakes so far are answered by it.
-    fn look(&self) {
+    pub(super) fn look(&self) {
         for &place in self.places {
             for entry in bucket(place).lock().iter_mut().filter(|entry| entry.tid == self.tid && entry.place == place) {
                 entry.woken = false;
@@ -186,7 +194,7 @@ pub(super) fn wait_word(address: u64, expected: u32, ms: u32) -> u64 {
     let places = [place];
     let sleeper = Sleeper::new(&places);
     while read_user_u32(address) == Some(expected) && sleeper.woken(Some(bucket(place).lock())) == Some(false) {
-        let Some(left) = pause(&[], start, ms) else { return 0 };
+        let Some(left) = pause(start, ms) else { return 0 };
         if scheduler::user_retirement_requested() {
             return 0;
         }
@@ -200,6 +208,76 @@ pub(super) fn wake_word(address: u64, most: u32) -> u64 {
         wake_some(place, most as usize);
     }
     1
+}
+
+/// Counts what happened to a thread or process that looks after its things
+/// itself. Some share a counter, then they look once more than necessary.
+pub(super) struct News(&'static AtomicU32);
+
+impl News {
+    pub(super) fn of_thread(tid: u32) -> Self {
+        Self::at(tid as usize & 127)
+    }
+
+    pub(super) fn of_process(pid: u32) -> Self {
+        Self::at(128 | pid as usize & 127)
+    }
+
+    fn at(index: usize) -> Self {
+        static COUNTS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+        Self(&COUNTS[index])
+    }
+
+    fn place(&self) -> usize {
+        self.0 as *const AtomicU32 as usize
+    }
+
+    pub(super) fn count(&self) -> u32 {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// Something happened. Not for callers that hold a lock.
+    pub(super) fn tell(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        wake(self.place());
+    }
+
+    /// Wait until the count is no longer `seen`, or a moment.
+    pub(super) fn wait(&self, seen: u32, ms: u32) {
+        if ms != 0 && self.count() == seen && !scheduler::user_retirement_requested() {
+            let places = [self.place()];
+            Sleeper::new(&places).sleep(ms.min(CHECK), |_| self.count() != seen);
+        }
+    }
+}
+
+/// Something happened that this thread has to look at: a message, input or an
+/// answer. For the window host as well, which is another process.
+pub(crate) fn tell_thread(tid: u32) {
+    News::of_thread(tid).tell();
+}
+
+/// The number of news of the calling thread, or news for a thread of this user.
+pub(super) fn tell(tid: u32) -> u64 {
+    if tid == 0 {
+        return u64::from(News::of_thread(scheduler::current_tid()).count());
+    }
+    if scheduler::thread_owner(tid).is_none_or(|owner| owner.0 != scheduler::current_thread_uid()) {
+        return 0;
+    }
+    tell_thread(tid);
+    1
+}
+
+/// Wait for one of the objects or until the news of this thread are no longer
+/// `seen`. That is reported like one more object after the others.
+pub(super) fn wait_news(seen: u32, count: u32, ptr: u64, ms: u32) -> u64 {
+    let objects = if count == 0 { Ok(Vec::new()) } else { handles_at(count, ptr) }
+        .and_then(|handles| handles.into_iter().map(waitable).collect::<Result<Vec<_>, _>>());
+    match objects {
+        Ok(objects) => wait_first(&objects, Some((News::of_thread(scheduler::current_tid()), seen)), ms),
+        Err(code) => error(code),
+    }
 }
 
 /// Set or reset an event and wake those who wait for it.
@@ -221,6 +299,8 @@ fn place(object: &Object) -> usize {
         Object::Event { signal, .. } => Arc::as_ptr(signal) as usize,
         Object::Mutex { state, .. } => Arc::as_ptr(state) as usize,
         Object::Semaphore { count, .. } => Arc::as_ptr(count) as usize,
+        #[cfg(target_arch = "x86_64")]
+        Object::Pipe(end) => Arc::as_ptr(end) as usize,
         // The end of a thread or process wakes everybody who may wait for it.
         _ => 0,
     }
@@ -270,22 +350,19 @@ fn signaled(object: &Object, tid: u32, exists: &dyn Fn(u32) -> bool) -> bool {
             old == 0 || (owner == tid && old as u32 != u32::MAX) || !exists(owner)
         }
         Object::Semaphore { count, .. } => count.load(Ordering::Acquire) != 0,
+        #[cfg(target_arch = "x86_64")]
+        Object::Pipe(end) => end.is_signaled(),
         _ => false,
     }
 }
 
 /// How long to sleep at most, None if the time is over.
-pub(super) fn pause(objects: &[Object], start: u32, ms: u32) -> Option<u32> {
-    // Pipes do not call `wake`.
-    #[cfg(target_arch = "x86_64")]
-    let check = if objects.iter().any(|object| matches!(object, Object::Pipe(_))) { 1 } else { CHECK };
-    #[cfg(not(target_arch = "x86_64"))]
-    let check = CHECK;
+pub(super) fn pause(start: u32, ms: u32) -> Option<u32> {
     if ms == u32::MAX {
-        return Some(check);
+        return Some(CHECK);
     }
     let left = ms.saturating_sub(crate::syscall::handlers::sys_uptime_ms().wrapping_sub(start));
-    (left != 0).then(|| left.min(check))
+    (left != 0).then(|| left.min(CHECK))
 }
 
 fn error(code: u32) -> u64 {
@@ -313,7 +390,7 @@ pub(super) fn wait(handle: u64, ms: u32) -> u64 {
     };
     match object {
         Object::Event { signal, .. } if ms != 0 => wait_event(&signal, ms),
-        object => wait_first(&[object], ms),
+        object => wait_first(&[object], None, ms),
     }
 }
 
@@ -327,7 +404,7 @@ fn wait_event(signal: &Spinlock<Event>, ms: u32) -> u64 {
     let places = [Arc::as_ptr(&ticket) as usize];
     let sleeper = Sleeper::new(&places);
     while !ticket.load(Ordering::Acquire) {
-        let left = pause(&[], start, ms);
+        let left = pause(start, ms);
         if left.is_none() || scheduler::user_retirement_requested() {
             // A signal that came just now counts.
             return if signal.lock().cancel(&ticket) { 0 } else if left.is_none() { TIMEOUT } else { FAILED };
@@ -337,23 +414,29 @@ fn wait_event(signal: &Spinlock<Event>, ms: u32) -> u64 {
     0
 }
 
-/// The first signaled object in this order, and its number in the result.
-fn wait_first(objects: &[Object], ms: u32) -> u64 {
+/// The first signaled object in this order, and its number in the result. News
+/// since the given count come after the objects.
+fn wait_first(objects: &[Object], news: Option<(News, u32)>, ms: u32) -> u64 {
     let start = crate::syscall::handlers::sys_uptime_ms();
     let tid = scheduler::current_tid();
-    let first = || objects.iter().zip(0..).find_map(|(object, i)| Some(take(object, tid)? + i));
+    let told = || news.as_ref().is_some_and(|(news, seen)| news.count() != *seen);
+    let first = || {
+        objects.iter().zip(0..).find_map(|(object, i)| Some(take(object, tid)? + i))
+            .or_else(|| told().then_some(objects.len() as u64))
+    };
     if let Some(status) = first() {
         return status;
     }
     if ms == 0 {
         return TIMEOUT;
     }
-    let places: Vec<usize> = objects.iter().map(place).filter(|&place| place != 0).collect();
+    let places: Vec<usize> = objects.iter().map(place).filter(|&place| place != 0)
+        .chain(news.as_ref().map(|(news, _)| news.place())).collect();
     let sleeper = Sleeper::new(&places);
     loop {
         sleeper.look();
         let status = first().or_else(|| {
-            let left = pause(objects, start, ms);
+            let left = pause(start, ms);
             if left.is_none() {
                 return Some(TIMEOUT);
             }
@@ -361,7 +444,7 @@ fn wait_first(objects: &[Object], ms: u32) -> u64 {
                 return Some(FAILED);
             }
             sleeper.sleep(left.unwrap_or(1), |exists| {
-                sleeper.called() || objects.iter().any(|object| signaled(object, tid, exists))
+                sleeper.called() || told() || objects.iter().any(|object| signaled(object, tid, exists))
             });
             None
         });
@@ -389,7 +472,7 @@ pub(super) fn wait_any(count: u32, ptr: u64, ms: u32) -> u64 {
     let objects = handles_at(count, ptr)
         .and_then(|handles| handles.into_iter().map(waitable).collect::<Result<Vec<_>, _>>());
     match objects {
-        Ok(objects) => wait_first(&objects, ms),
+        Ok(objects) => wait_first(&objects, None, ms),
         Err(code) => error(code),
     }
 }
@@ -432,7 +515,7 @@ pub(super) fn wait_all(count: u32, ptr: u64, ms: u32) -> u64 {
         if let Some(status) = take_all(&objects, tid) {
             return status;
         }
-        let Some(left) = pause(&objects, start, ms) else { return TIMEOUT };
+        let Some(left) = pause(start, ms) else { return TIMEOUT };
         if scheduler::user_retirement_requested() {
             return FAILED;
         }
@@ -511,7 +594,6 @@ fn take_all(objects: &[Object], tid: u32) -> Option<u64> {
 #[cfg(feature = "kunit")]
 pub(crate) mod check {
     use super::*;
-    use core::sync::atomic::AtomicU32;
 
     /// Two sleepers at `GATE`, one that waits for everything at it.
     static GATE: AtomicU32 = AtomicU32::new(0);
@@ -553,6 +635,14 @@ pub(crate) mod check {
         scheduler::exit_current(0);
     }
 
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+
+    extern "C" fn teller() {
+        scheduler::sleep_until(hal::timer_current_ticks().wrapping_add(20));
+        tell_thread(TOLD.load(Ordering::Acquire));
+        scheduler::exit_current(0);
+    }
+
     fn until(ms: u32, done: impl Fn() -> bool) -> bool {
         let start = now();
         while !done() {
@@ -591,6 +681,23 @@ pub(crate) mod check {
         }
         if COUNT.load(Ordering::SeqCst) != before {
             return Err("nobody stays on the list");
+        }
+        // News for this thread, before and during the wait.
+        let own = scheduler::current_tid();
+        let news = News::of_thread(own);
+        let seen = news.count();
+        if wait_first(&[], Some((News::of_thread(own), seen)), 20) != TIMEOUT {
+            return Err("no news, no end of the wait");
+        }
+        tell_thread(own);
+        if wait_first(&[], Some((News::of_thread(own), seen)), 20) != 0 {
+            return Err("news before the wait count");
+        }
+        TOLD.store(own, Ordering::Release);
+        scheduler::spawn(teller, 100, "kunit/waits_c");
+        let start = now();
+        if wait_first(&[], Some((News::of_thread(own), news.count())), 5000) != 0 || now().wrapping_sub(start) > 2000 {
+            return Err("news end the wait");
         }
         // A thread that ends in its sleep.
         let place = [gate() + 64];

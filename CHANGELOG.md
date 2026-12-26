@@ -8,6 +8,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - **Windows programs wait without delay:** a program that waits for another thread, a lock or the end of a program goes on at once. Before, it looked every millisecond. In a test, signals between two threads became more than 30 times faster.
 - **Names that do not exist** are answered at once instead of reading the whole folder again. Programs ask for many of them when they start.
 - **Security:** reading and writing a whole drive past its files, and changing its partitions, now needs root. Setting the clock and the name of the computer needs an administrator.
+- **Windows programs that talk through pipes** no longer wait for fixed pauses, and a new thread takes its stack only when it needs it.
 - **Starting programs while others write:** a program no longer waits for seconds until another one has finished writing a large file. In a test with two writers the usual wait fell from 7.6 seconds to 11 milliseconds.
 - **Starting the same program again** no longer reads its file from the disk, and its running copies share memory.
 - **Linux services:** a database server such as PostgreSQL goes on after the command that started it. LXE creates the users and folders that a package needs. Before anyOS switches off, it asks Linux programs to end and waits up to 10 seconds for them, for services up to 30.
