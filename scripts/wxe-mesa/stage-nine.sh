@@ -15,8 +15,10 @@ store=${ANYOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/anyos}/wxe-d3d9/$id
 intact() {
     [[ -f $store/SHA256SUMS ]] && (cd "$store" && sha256sum --check --status SHA256SUMS)
 }
+export PYTHONDONTWRITEBYTECODE=1
 if [[ $1 == --check ]]; then
     intact && exit
+    python3 "$here/../prebuilt.py" has "wxe-d3d9-$id" && exit
     missing=()
     for tool in i686-w64-mingw32-gcc-posix i686-w64-mingw32-g++-posix meson ninja bison flex curl patch xz; do
         case $tool in
@@ -32,9 +34,9 @@ if [[ $1 == --check ]]; then
 fi
 
 sysroot=$1
-export PYTHONDONTWRITEBYTECODE=1
 intact || python3 "$here/../prebuilt.py" fetch "wxe-d3d9-$id" "$store" || true
 if ! intact; then
+    ANYOS_PREBUILT=0 bash "$0" --check  # it names missing tools
     mkdir -p "$2"
     link_posix_names "$2/names" i686-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id

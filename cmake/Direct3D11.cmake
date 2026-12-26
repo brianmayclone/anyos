@@ -10,6 +10,7 @@ if(NOT ANYOS_WXE_D3D11)
   return()
 endif()
 set(_d3d11_src "${CMAKE_SOURCE_DIR}/scripts/wxe-mesa")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/prebuilt.tsv")
 execute_process(COMMAND bash "${_d3d11_src}/stage-d3d11.sh" --check
   RESULT_VARIABLE _d3d11_missing ERROR_VARIABLE _d3d11_reason ERROR_STRIP_TRAILING_WHITESPACE)
 if(_d3d11_missing)

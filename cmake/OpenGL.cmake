@@ -9,6 +9,7 @@ if(NOT ANYOS_WXE_OPENGL)
   return()
 endif()
 set(_opengl_src "${CMAKE_SOURCE_DIR}/scripts/wxe-mesa")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/prebuilt.tsv")
 execute_process(COMMAND bash "${_opengl_src}/stage-opengl.sh" --check
   RESULT_VARIABLE _opengl_missing ERROR_VARIABLE _opengl_reason ERROR_STRIP_TRAILING_WHITESPACE)
 if(_opengl_missing)

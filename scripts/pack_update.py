@@ -6,11 +6,31 @@ import hashlib
 from contextlib import nullcontext
 from pathlib import Path
 import re
+import sys
 
 
 # Packaging may be run independently against an older staging directory.
 RETIRED_BUNDLES = {"ASL Manager.app", "ASL Console.app", "Installer.app", "VM Manager.app", "anyOS Code.app"}
 RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslobsd"}
+
+
+# CMake leaves out parts whose tools are missing. A release needs them all.
+PARTS = (
+    *(f"System/share/wxe/{name}.dll" for name in ("d3d9", "d3d11", "vulkan", "d3d12", "d3d12core", "opengl32")),
+    "System/share/lxe/vulkan/libvulkan_anyos.so",
+    "System/bin/graphics-service",
+    "System/mxe/bin/mxe-host",
+    "System/axe/SHA256SUMS",
+    "System/Drivers/modules/amdgpu.mod",
+    "Libraries/libvulkan.so",
+)
+
+
+def complete(root):
+    """Stop instead of publishing a system without one of its parts."""
+    missing = [name for name in PARTS if not (root / name).is_file() or not (root / name).stat().st_size]
+    if missing:
+        raise SystemExit("The system lacks " + ", ".join(missing))
 
 
 def package(root, kernel, dest, version, *, manifest_only=False):
@@ -86,8 +106,15 @@ def package(root, kernel, dest, version, *, manifest_only=False):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--check"]:  # --check ROOT: only look for missing parts
+        complete(Path(sys.argv[2]))
+        sys.exit()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--incomplete", action="store_true", help="for tests: do not look for missing parts")
     for name in ("root", "kernel", "dest"):
         parser.add_argument(name, type=Path)
     parser.add_argument("version")
-    package(**vars(parser.parse_args()))
+    args = parser.parse_args()
+    if not args.incomplete:
+        complete(args.root)
+    package(args.root, args.kernel, args.dest, args.version)

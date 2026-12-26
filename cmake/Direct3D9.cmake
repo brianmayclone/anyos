@@ -9,6 +9,7 @@ if(NOT ANYOS_WXE_D3D9)
   return()
 endif()
 set(_nine_src "${CMAKE_SOURCE_DIR}/scripts/wxe-mesa")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/scripts/prebuilt.tsv")
 execute_process(COMMAND bash "${_nine_src}/stage-nine.sh" --check
   RESULT_VARIABLE _nine_missing ERROR_VARIABLE _nine_reason ERROR_STRIP_TRAILING_WHITESPACE)
 if(_nine_missing)

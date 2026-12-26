@@ -15,8 +15,10 @@ files=(d3d12.dll d3d12core.dll vkd3d-proton.txt dxil-spirv.txt dxbc-spirv.txt)
 intact() {
     [[ -f $store/SHA256SUMS ]] && (cd "$store" && sha256sum --check --status SHA256SUMS)
 }
+export PYTHONDONTWRITEBYTECODE=1
 if [[ $1 == --check ]]; then
     intact && exit
+    python3 "$here/../prebuilt.py" has "wxe-d3d12-$id" && exit
     missing=()
     for tool in x86_64-w64-mingw32-{gcc-posix,g++-posix,windres,strip,widl} glslangValidator \
         meson ninja curl patch; do
@@ -32,9 +34,9 @@ if [[ $1 == --check ]]; then
 fi
 
 sysroot=$1
-export PYTHONDONTWRITEBYTECODE=1
 intact || python3 "$here/../prebuilt.py" fetch "wxe-d3d12-$id" "$store" || true
 if ! intact; then
+    ANYOS_PREBUILT=0 bash "$0" --check  # it names missing tools
     mkdir -p "$2"
     link_posix_names "$2/names" x86_64-w64-mingw32-{gcc,g++}-posix
     work=$(cd "$2" && pwd)/$id

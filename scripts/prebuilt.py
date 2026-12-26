@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Finished graphics parts, so that not everyone compiles LLVM and Mesa.
 
+prebuilt.py has NAME            is a finished part listed?
 prebuilt.py fetch NAME FOLDER   put a finished part into a new folder
 prebuilt.py offer NAME FOLDER   pack a part that was just built, see below
 prebuilt.py update LIST         take over the list that the workflow made
@@ -55,10 +56,17 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def listed(name):
+    """The checksum of a finished part that may be used."""
+    if os.getenv("ANYOS_PREBUILT") == "0" or os.getenv("ANYOS_AXE_OFFLINE") == "1":
+        return None
+    return read(LIST).get(name)
+
+
 def fetch(name, out):
     """Fill the empty folder out. False if the part has to be built."""
-    digest = read(LIST).get(name)
-    if not digest or os.getenv("ANYOS_PREBUILT") == "0" or os.getenv("ANYOS_AXE_OFFLINE") == "1":
+    digest = listed(name)
+    if not digest:
         return False
     print(f"Downloading a finished part: {name}", flush=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as folder:
@@ -107,6 +115,8 @@ def update(path):
 
 def main():
     match sys.argv[1:]:
+        case ["has", name]:
+            sys.exit(not listed(name))
         case ["fetch", name, folder]:
             folder = Path(folder)
             folder.parent.mkdir(parents=True, exist_ok=True)

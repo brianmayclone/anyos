@@ -223,7 +223,7 @@ MISSING_PARTS=""
 if [ "$BASIC" -eq 0 ] && [ "$ANYOS_ARCH" = x86_64 ]; then
     # CMake wraps long warnings, so match across line ends.
     CONFIGURED="$(tr -s ' \n' ' ' < "$BUILD_DIR/configure.log")"
-    for part in "Direct3D 9 provider" "Direct3D 11 provider" "Direct3D 12 provider" "AMD's graphics driver" "graphics service"; do
+    for part in "Direct3D 9 provider" "Direct3D 11 provider" "Direct3D 12 provider" "OpenGL provider" "AMD's graphics driver" "graphics service"; do
         case "$CONFIGURED" in *"will not contain the $part"*) MISSING_PARTS="$MISSING_PARTS, $part" ;; esac
     done
     case "$CONFIGURED" in *"MXE: no macOS runtime"*|*"MXE: no libraries"*) MISSING_PARTS="$MISSING_PARTS, macOS runtime" ;; esac

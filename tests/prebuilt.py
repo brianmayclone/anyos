@@ -8,6 +8,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_axe_tree
+import pack_update
 import prebuilt
 
 NAME = "llvm-musl-" + "a" * 24
@@ -43,6 +44,7 @@ with tempfile.TemporaryDirectory() as folder:
     prebuilt.write(prebuilt.LIST, {other: "0" * 64, old: "1" * 64})
     prebuilt.update(parts / "prebuilt.tsv")
     assert set(prebuilt.read(prebuilt.LIST)) == {NAME, other}
+    assert prebuilt.listed(NAME) and not prebuilt.listed(old)
     assert not result("download")
     os.environ["ANYOS_PREBUILT"] = "0"
     assert result("from-source")
@@ -52,4 +54,18 @@ with tempfile.TemporaryDirectory() as folder:
     assert result("changed-file")
     archive.unlink()
     assert result("missing-file")
+# A release stops if a part is missing.
+with tempfile.TemporaryDirectory() as folder:
+    for name in pack_update.PARTS:
+        file = Path(folder, name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("x")
+    pack_update.complete(Path(folder))
+    Path(folder, "System/share/wxe/d3d12.dll").unlink()
+    try:
+        pack_update.complete(Path(folder))
+    except SystemExit as stop:
+        assert "d3d12.dll" in str(stop)
+    else:
+        raise AssertionError("a release without Direct3D 12")
 print("finished parts: ok")

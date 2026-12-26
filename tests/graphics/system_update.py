@@ -62,6 +62,7 @@ def setup(args, tmp):
     run(
         sys.executable,
         "scripts/pack_update.py",
+        "--incomplete",
         tmp / "release",
         kernel,
         root / "pkg",
