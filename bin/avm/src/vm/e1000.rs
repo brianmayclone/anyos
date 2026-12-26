@@ -5,6 +5,7 @@
 //! Ethernet Controllers Software Developer's Manual". The guest controls all
 //! addresses, lengths and ring positions. Nothing outside of its memory is
 //! ever touched, and one call handles a limited number of descriptors.
+use super::net::segments::{self, fill_sum, Context, Offload, LARGEST_FRAME, LARGEST_SEND};
 use alloc::{collections::VecDeque, vec::Vec};
 
 pub(super) const BYTES: u64 = 128 << 10;
@@ -12,9 +13,6 @@ pub(super) const BYTES: u64 = 128 << 10;
 const QUEUE: usize = 256;
 /// Descriptors handled in one call, so that a broken ring cannot stall AVM.
 const BUDGET: usize = 512;
-const LARGEST_FRAME: usize = 1518;
-/// A driver may hand over up to 64 KiB for segmentation by the card.
-const LARGEST_SEND: usize = (64 << 10) + 256;
 
 const CTRL: usize = 0x0000;
 const STATUS: usize = 0x0008;
@@ -59,28 +57,6 @@ const END_OF_PACKET: u8 = 1;
 const REPORT_STATUS: u8 = 8;
 const EXTENDED: u8 = 0x20;
 const DONE: u8 = 1;
-
-/// Offsets for checksums and segmentation that a context descriptor sets.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Context {
-    ip_start: usize,
-    ip_sum: usize,
-    ip_end: usize,
-    start: usize,
-    sum: usize,
-    end: usize,
-    header: usize,
-    segment: usize,
-    tcp: bool,
-    ipv4: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Offload {
-    ip: bool,
-    transport: bool,
-    segments: bool,
-}
 
 /// The serial EEPROM that holds the address of the card.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -377,7 +353,7 @@ impl Card {
             fill_sum(&mut frame, d[13].into(), d[10].into(), 0);
         }
         if self.offload.segments {
-            self.segment(&frame);
+            self.outgoing.extend(segments::split(&frame, &self.context, self.offload));
         } else {
             let (c, o) = (self.context, self.offload);
             if o.ip {
@@ -386,66 +362,7 @@ impl Card {
             if o.transport {
                 fill_sum(&mut frame, c.start, c.sum, c.end);
             }
-            self.queue(frame);
-        }
-    }
-
-    fn queue(&mut self, mut frame: Vec<u8>) {
-        if (14..=LARGEST_FRAME).contains(&frame.len()) {
-            frame.resize(frame.len().max(60), 0);
-            self.outgoing.push_back(frame);
-        }
-    }
-
-    /// Splits a large send into frames, each with its own headers.
-    fn segment(&mut self, data: &[u8]) {
-        let c = self.context;
-        let transport = if c.tcp { 20 } else { 8 };
-        let network = if c.ipv4 { 20 } else { 40 };
-        if c.segment == 0
-            || c.header > data.len()
-            || c.ip_start + network > c.header
-            || c.start + transport > c.header
-            || c.start < c.ip_start + network
-            || c.header + c.segment > LARGEST_FRAME
-            || (data.len() - c.header) / c.segment > QUEUE
-        {
-            return;
-        }
-        let (header, payload) = data.split_at(c.header);
-        let last = payload.len().saturating_sub(1) / c.segment;
-        for (index, part) in payload.chunks(c.segment).enumerate() {
-            let mut frame = header.to_vec();
-            frame.extend_from_slice(part);
-            let below = frame.len() - c.start;
-            if c.ipv4 {
-                put(&mut frame, c.ip_start + 2, (below + c.start - c.ip_start) as u16);
-                let id = short(header, c.ip_start + 4).wrapping_add(index as u16);
-                put(&mut frame, c.ip_start + 4, id);
-            } else {
-                put(&mut frame, c.ip_start + 4, (below + c.start - c.ip_start - 40) as u16);
-            }
-            if c.tcp {
-                let at = c.start + 4;
-                let sequence = u32::from_be_bytes(header[at..at + 4].try_into().unwrap())
-                    .wrapping_add((index * c.segment) as u32);
-                frame[at..at + 4].copy_from_slice(&sequence.to_be_bytes());
-                if index != last {
-                    frame[c.start + 13] &= !9; // Only the last one ends or pushes
-                }
-            } else {
-                put(&mut frame, c.start + 4, below as u16);
-            }
-            if self.offload.ip {
-                fill_sum(&mut frame, c.ip_start, c.ip_sum, c.ip_end);
-            }
-            if self.offload.transport && c.sum + 2 <= frame.len() {
-                // The driver leaves out the length, which differs per frame.
-                let seed = add(short(&frame, c.sum).into(), &(below as u16).to_be_bytes());
-                put(&mut frame, c.sum, fold(seed));
-                fill_sum(&mut frame, c.start, c.sum, 0);
-            }
-            self.queue(frame);
+            self.outgoing.extend(segments::finished(frame));
         }
     }
 
@@ -576,37 +493,9 @@ fn bytes(memory: &mut [u8], address: u64, length: usize) -> Option<&mut [u8]> {
     memory.get_mut(start..start.checked_add(length)?)
 }
 
-fn short(data: &[u8], at: usize) -> u16 {
-    u16::from_be_bytes([data[at], data[at + 1]])
-}
-
-fn put(data: &mut [u8], at: usize, value: u16) {
-    data[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn add(sum: u32, data: &[u8]) -> u32 {
-    data.chunks(2).fold(sum, |sum, pair| {
-        sum + (u32::from(pair[0]) << 8 | u32::from(*pair.get(1).unwrap_or(&0)))
-    })
-}
-
-fn fold(sum: u32) -> u16 {
-    let sum = (sum & 0xffff) + (sum >> 16);
-    (sum + (sum >> 16)) as u16
-}
-
-/// Writes the checksum of `start` to `end` inclusive. 0 means everything.
-fn fill_sum(frame: &mut [u8], start: usize, at: usize, end: usize) {
-    let end = if end == 0 { frame.len() } else { (end + 1).min(frame.len()) };
-    if start < end && at + 2 <= frame.len() {
-        let value = !fold(add(0, &frame[start..end]));
-        // For UDP, zero would mean that there is no checksum.
-        put(frame, at, if value == 0 { 0xffff } else { value });
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::net::segments::{add, fold, put, short};
     use super::*;
     use alloc::vec;
 
