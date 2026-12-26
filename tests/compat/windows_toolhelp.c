@@ -29,6 +29,54 @@ API int Process32FirstW(H, Process *);
 API int Process32NextW(H, Process *);
 API int EnumProcesses(U *, U, U *);
 
+API H GetModuleHandleW(const uint16_t *);
+API U GetModuleFileNameW(H, uint16_t *, U);
+API H GetProcessHeap(void);
+API int Module32FirstW(H, void *);
+API int Module32NextW(H, void *);
+API int Module32First(H, void *);
+API int Heap32ListFirst(H, void *);
+API int Heap32ListNext(H, void *);
+typedef struct { U size, id, pid, usage, users; H base; U bytes; H module; } Fields;
+typedef struct { Fields f; uint16_t name[256], path[260]; } Module;
+typedef struct { Fields f; char name[256], path[260]; } ModuleA;
+typedef struct { size_t size; U pid; H heap; U flags; } Heap;
+
+// Everything at once, as OpenSSL asks for it at the start of a program
+static void modules(U pid) {
+    static Module m;
+    static ModuleA a;
+    static uint16_t path[260];
+    H all = CreateToolhelp32Snapshot(15, 0), system = GetModuleHandleW(L"kernel32.dll");
+    U count = 0, seen = 0;
+    if (all == UINTPTR_MAX) ExitProcess(30);
+    m.f.size = sizeof m - 1;
+    if (Module32FirstW(all, &m) || GetLastError() != 24) ExitProcess(31);
+    m.f.size = sizeof m;
+    if (!Module32FirstW(all, &m) || m.f.base != GetModuleHandleW(NULL) || !GetModuleFileNameW(0, path, 260))
+        ExitProcess(32);
+    for (U i = 0; path[i] || m.path[i]; ++i)
+        if (path[i] != m.path[i]) ExitProcess(33);
+    a.f.size = sizeof a;
+    if (!Module32First(all, &a) || a.f.base != m.f.base || a.name[0] != (char)m.name[0] || a.path[1] != (char)m.path[1])
+        ExitProcess(34);
+    do {
+        if (m.f.pid != pid || !m.f.bytes || !m.name[0] || m.f.module != m.f.base) ExitProcess(35);
+        seen += m.f.base == system;
+        ++count;
+    } while (Module32NextW(all, &m));
+    if (GetLastError() != 18 || count < 2 || seen != 1) ExitProcess(36);
+    Heap h = {.size = sizeof h};
+    if (!Heap32ListFirst(all, &h) || h.pid != pid || h.heap != GetProcessHeap() || h.flags != 1 ||
+        Heap32ListNext(all, &h) || GetLastError() != 18) ExitProcess(37);
+    static Process p = {.size = sizeof p};
+    static Thread t = {.size = sizeof t};
+    if (!Process32FirstW(all, &p) || !Thread32First(all, &t) || !CloseHandle(all)) ExitProcess(38);
+    H few = CreateToolhelp32Snapshot(2, 0);
+    if (few == UINTPTR_MAX || Module32FirstW(few, &m) || GetLastError() != 18 || Heap32ListFirst(few, &h) ||
+        GetLastError() != 18 || !CloseHandle(few)) ExitProcess(39);
+}
+
 static U worker(void *arg) {
     return WaitForSingleObject((H)arg, 5000);
 }
@@ -37,8 +85,10 @@ void mainCRTStartup(void) {
     U tid = 0, self = GetCurrentThreadId(), pid = GetCurrentProcessId();
     H thread = CreateThread(NULL, 0, worker, (void *)event, 0, &tid);
     if (!thread || !event || !tid || tid == self) ExitProcess(1);
-    if (CreateToolhelp32Snapshot(8, 0) != UINTPTR_MAX || GetLastError() != 50)
+    if (CreateToolhelp32Snapshot(0x80000002, 0) != UINTPTR_MAX || GetLastError() != 50 ||
+        CreateToolhelp32Snapshot(8, 0x7ffffffc) != UINTPTR_MAX || GetLastError() != 87)
         ExitProcess(2);
+    modules(pid);
     H both = CreateToolhelp32Snapshot(6, 0);
     if (both == UINTPTR_MAX || !SetEvent(event) || WaitForSingleObject(thread, 3000) ||
         !CloseHandle(event) || !CloseHandle(thread)) ExitProcess(3);

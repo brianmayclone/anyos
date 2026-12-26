@@ -276,8 +276,6 @@ EXPORT int GetSystemTimeAdjustment(u32 *adjustment, u32 *increment, int *disable
     *disabled = 1;
     return 1;
 }
-// Tool Help lists no modules, and no volume search is ever open.
-EXPORT int Module32FirstW(uintptr_t snapshot, void *entry) { return (void)snapshot, (void)entry, fail(18); }
-EXPORT int Module32NextW(uintptr_t snapshot, void *entry) { return (void)snapshot, (void)entry, fail(18); }
+// No volume search is ever open.
 EXPORT int FindNextVolumeW(uintptr_t find, u16 *name, u32 cap) { return (void)find, (void)name, (void)cap, fail(18); }
 EXPORT int FindVolumeClose(uintptr_t find) { return (void)find, 1; }

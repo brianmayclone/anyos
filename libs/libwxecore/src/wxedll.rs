@@ -336,6 +336,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:snapshot:process-next" => snapshot_step(0),
         "win32:snapshot:thread-first" => snapshot_step(3),
         "win32:snapshot:thread-next" => snapshot_step(2),
+        "win32:snapshot:module-first" => snapshot_step(5),
+        "win32:snapshot:module-next" => snapshot_step(4),
+        "win32:snapshot:heap" => snapshot_step(9),
         "win32:process:open" => priv_syscall_stub(0x02dc),
         "win32:process:self-query" => {
             let mut code = vec![0xba, 1, 0, 0, 0]; // mov edx, 1 (current identity only)

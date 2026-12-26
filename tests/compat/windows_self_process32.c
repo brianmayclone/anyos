@@ -14,6 +14,12 @@ typedef struct {
 } ProcessEntry;
 _Static_assert(sizeof(ProcessEntry) == 556, "PROCESSENTRY32W");
 API U CreateToolhelp32Snapshot(U, U);
+API int Module32FirstW(U, void *);
+API U D3DKMTOpenAdapterFromHdc(void *);
+API U D3DKMTEscape(const void *);
+API int Module32NextW(U, void *);
+API int Heap32ListFirst(U, void *);
+API int Heap32ListNext(U, void *);
 API int Process32FirstW(U, ProcessEntry *);
 API int Process32NextW(U, ProcessEntry *);
 API U GetCurrentProcessId(void);
@@ -54,8 +60,20 @@ static void check_account(U token) {
         LookupAccountSidW(L"remote", sid, name, &n, domain, &m, &use) || GetLastError() != 50)
         ExitProcess(9);
 }
+// The driver entry points exist and refuse, so helpers of card makers take their default.
+static void display_driver(void) {
+    U open[5] = {1}, escape[7] = {0};
+    if ((int)D3DKMTOpenAdapterFromHdc(open) >= 0 || open[1] || (int)D3DKMTEscape(escape) >= 0 ||
+        D3DKMTEscape(0) != 0xc000000du)
+        ExitProcess(21);
+}
 static void snapshot(U pid) {
-    if (CreateToolhelp32Snapshot(8, pid) != UINT32_MAX || GetLastError() != 50)
+    static U module[266]; // MODULEENTRY32W
+    U all = CreateToolhelp32Snapshot(15, pid), list[4] = {16};
+    module[0] = sizeof module;
+    if (all == UINT32_MAX || !Module32FirstW(all, module) || module[2] != pid || module[5] != module[7] || !module[6] ||
+        !Module32NextW(all, module) || !Heap32ListFirst(all, list) || list[1] != pid || !list[2] ||
+        Heap32ListNext(all, list) || GetLastError() != 18 || !CloseHandle(all))
         ExitProcess(10);
     U h = CreateToolhelp32Snapshot(2, 0);
     ProcessEntry item;
@@ -79,10 +97,10 @@ static void snapshot(U pid) {
 void mainCRTStartup(void) {
     U pid = GetCurrentProcessId(), code, token, copy;
     if (!pid || OpenProcess(0x400, 0, 0) || GetLastError() != 87 ||
-        OpenProcess(0x400, 0, 0x7ffffffc) || GetLastError() != 87 ||
-        OpenProcess(0x400, 1, pid) || GetLastError() != 50 ||
-        OpenProcess(0x410, 0, pid) || GetLastError() != 5)
+        OpenProcess(0x400, 0, 0x7ffffffc) || GetLastError() != 87)
         ExitProcess(1);
+    code = OpenProcess(0x410, 0, pid);
+    if (!code || !CloseHandle(code)) ExitProcess(20);
     U h = OpenProcess(0x400, 0, pid);
     if (!h || GetProcessId(h) != pid || !GetExitCodeProcess(h, &code) || code != 259 ||
         !OpenProcessToken(h, 8, &token))
@@ -115,5 +133,6 @@ void mainCRTStartup(void) {
         host[0] != 0xfefe || n != 257 || !GetComputerNameW(host, &n) || !n)
         ExitProcess(15);
     snapshot(pid);
+    display_driver();
     ExitProcess(0);
 }

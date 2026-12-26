@@ -197,7 +197,7 @@ int WIN(UnregisterWaitEx, 8) UnregisterWaitEx(u32 handle, u32 completion) {
 }
 int WIN(UnregisterWait, 4) UnregisterWait(u32 handle) { return UnregisterWaitEx(handle, 0); }
 
-// ---- Tool Help and heaps. Module and heap snapshots cannot be created.
+// ---- Tool Help, see toolhelp.c for modules and heaps
 extern int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 int WIN(Thread32First, 8) Thread32First(u32 h, void *entry) { return wxe_call(0x2df, h, U(entry), 3, 0); }
 int WIN(Thread32Next, 8) Thread32Next(u32 h, void *entry) { return wxe_call(0x2df, h, U(entry), 2, 0); }
@@ -213,15 +213,6 @@ static int process(u32 h, u32 *entry, u32 mode) {
 }
 int WIN(Process32First, 8) Process32First(u32 h, u32 *entry) { return process(h, entry, 1); }
 int WIN(Process32Next, 8) Process32Next(u32 h, u32 *entry) { return process(h, entry, 0); }
-#define NO_ENTRY(name) int WIN(name, 8) name(u32 h, void *entry) { return (void)h, (void)entry, fail(18); }
-NO_ENTRY(Module32First)
-NO_ENTRY(Module32Next)
-NO_ENTRY(Module32FirstW)
-NO_ENTRY(Module32NextW)
-NO_ENTRY(Heap32ListFirst)
-NO_ENTRY(Heap32ListNext)
-int WIN(Heap32First, 12) Heap32First(void *entry, u32 pid, u32 heap) { return (void)entry, (void)pid, (void)heap, fail(18); }
-int WIN(Heap32Next, 4) Heap32Next(void *entry) { return (void)entry, fail(18); }
 u32 WIN(GetProcessHeaps, 8) GetProcessHeaps(u32 n, u32 *out) {
     if (n && out) out[0] = GetProcessHeap();
     return 1;

@@ -6,9 +6,7 @@
 #endif
 
 u32 WIN(CreateToolhelp32Snapshot, 8) CreateToolhelp32Snapshot(u32 flags, u32 pid) {
-    // TH32CS_SNAPPROCESS ignores the target process ID.
-    (void)pid;
-    return wxe_call(0x2de, flags, 0, 0, 0);
+    return wxe_call(0x2de, flags, pid, 0, 0);
 }
 int WIN(Process32FirstW, 8) Process32FirstW(u32 snapshot, void *entry) {
     return wxe_call(0x2df, snapshot, U(entry), 1, 0);
