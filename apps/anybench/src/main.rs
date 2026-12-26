@@ -814,7 +814,7 @@ fn build_ui() {
     btn_run_all.set_position(200, 110);
     btn_run_all.set_size(240, 40);
     btn_run_all.set_color(colors.accent);
-    btn_run_all.set_text_color(colors.text);
+    btn_run_all.set_text_color(0xFFFFFFFF);
     btn_run_all.set_font_size(15);
     panel_overview.add(&btn_run_all);
 
