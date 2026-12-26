@@ -125,6 +125,7 @@ pub(crate) fn welcome() {
     let win = anyui::Window::new_with_flags(t("Add Account"), -1, -1, 564, 404,
         anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MINIMIZE | anyui::WIN_FLAG_NO_MAXIMIZE);
     win.set_color(tc.window_bg);
+    win.keep_above(&crate::app().win);
 
     let brand = style::rounded(58, 58, 17, tc.accent);
     brand.set_position(28, 26);

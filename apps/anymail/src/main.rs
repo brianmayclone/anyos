@@ -2374,6 +2374,8 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
         anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_NO_MINIMIZE | anyui::WIN_FLAG_NO_MAXIMIZE);
     let colors = tc();
     setup_win.set_color(colors.window_bg);
+    // A click on the main window must not hide the form behind it.
+    setup_win.keep_above(&app().win);
 
     let editing_index = {
         let a = app();
