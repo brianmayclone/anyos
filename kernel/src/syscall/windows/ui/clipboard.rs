@@ -26,7 +26,7 @@ fn carry(direction: u32, text: &[u8]) -> Result<Vec<u8>, u32> {
         let args = alloc::format!("wxeui clipboard {region} {owner} {direction}");
         let host = crate::task::loader::load_and_run_with_args("/System/bin/wxeui", "wxeui", &args)
             .map_err(|_| NOT_ENOUGH_MEMORY)?;
-        for _ in 0..600 {
+        for _ in 0..3000 {
             if scheduler::try_waitpid(host) != u32::MAX - 1 {
                 if !helpers::is_user_range_accessible(address, size as u64)
                     || transfer.done.load(Ordering::Acquire) != 1
@@ -36,7 +36,7 @@ fn carry(direction: u32, text: &[u8]) -> Result<Vec<u8>, u32> {
                 let mut buf = alloc::vec![0; TEXT_BYTES];
                 return transfer.get(&mut buf).map(<[u8]>::to_vec).ok_or(INVALID_PARAMETER);
             }
-            crate::syscall::handlers::sys_sleep(5);
+            crate::syscall::handlers::sys_sleep(1);
         }
         Err(TIMEOUT)
     })();
@@ -84,12 +84,12 @@ fn write(ptr: u64, units: usize) -> Result<u64, u32> {
     }
     carry(WRITE, text.as_bytes())?;
     // The desktop takes the text over on its own time.
-    for _ in 0..100 {
+    for _ in 0..500 {
         let now = sequence();
         if now != before {
             return Ok(if now == before.wrapping_add(1).max(1) { now as u64 } else { 0 });
         }
-        crate::syscall::handlers::sys_sleep(5);
+        crate::syscall::handlers::sys_sleep(1);
     }
     Err(TIMEOUT)
 }

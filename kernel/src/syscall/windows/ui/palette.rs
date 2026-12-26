@@ -15,7 +15,7 @@ fn query(owner: u32, mode: u32) -> Option<[u32; SYSTEM_COLOR_COUNT]> {
         let args = alloc::format!("wxeui colors {region} {owner}");
         let host = crate::task::loader::load_and_run_with_args("/System/bin/wxeui", "wxeui", &args)
             .ok()?;
-        for _ in 0..400 {
+        for _ in 0..2000 {
             if scheduler::try_waitpid(host) != u32::MAX - 1 {
                 if !helpers::is_user_range_accessible(address, size as u64) {
                     return None;
@@ -25,7 +25,7 @@ fn query(owner: u32, mode: u32) -> Option<[u32; SYSTEM_COLOR_COUNT]> {
                     core::array::from_fn(|i| source.values[i].load(Ordering::Relaxed) & 0xffffff)
                 });
             }
-            crate::syscall::handlers::sys_sleep(5);
+            crate::syscall::handlers::sys_sleep(1);
         }
         None
     })();
@@ -37,6 +37,10 @@ fn query(owner: u32, mode: u32) -> Option<[u32; SYSTEM_COLOR_COUNT]> {
 pub(super) fn color(pd: u64, s: WindowState, index: usize) -> Option<u32> {
     if index >= SYSTEM_COLOR_COUNT || index == 25 {
         return None;
+    }
+    // Most programs ask for these first. They need no host.
+    if let Some(color) = libwxeui::fixed_colors::fixed_color(index) {
+        return Some(color);
     }
     let mode = 1 + crate::task::dll::ui_is_light() as u32;
     if s.address != 0 && helpers::is_user_range_accessible(s.address, PIXELS as u64) {

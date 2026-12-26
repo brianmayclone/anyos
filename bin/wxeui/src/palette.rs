@@ -3,7 +3,7 @@
 use anyos_std::ipc;
 use core::sync::atomic::Ordering;
 use libanyui_client::{self as ui, theme};
-use libwxeui::SystemColors;
+use libwxeui::{fixed_colors::fixed_color, SystemColors};
 
 fn colorref(argb: u32) -> u32 {
     (argb & 0xff00) | ((argb & 255) << 16) | ((argb >> 16) & 255)
@@ -18,47 +18,44 @@ pub(super) fn publish(to: &SystemColors) {
     {
         return;
     }
-    // Classic Win32 clients do not opt into a dark client area simply by
-    // running on a dark desktop. Their fixed black glyphs (including stock
-    // pens) must contrast with COLOR_WINDOW and COLOR_BTNFACE. Keep the
-    // desktop's accent, selection and non-client chrome colors. Programs put
-    // the text color of menus on surfaces of their own, so it stays dark too.
+    // Keep the accent, selection and non-client chrome colors of the desktop.
+    // The zeros have a fixed color.
     let colors = [
         t.scrollbar_track, // COLOR_SCROLLBAR
         t.window_bg,       // COLOR_BACKGROUND
         t.toolbar_bg,      // COLOR_ACTIVECAPTION
         t.tab_inactive_bg,
-        0xfff0f0f0, // COLOR_MENU
-        0xffffffff, // COLOR_WINDOW
-        t.input_border,
-        0xff000000, // COLOR_MENUTEXT
-        0xff000000, // COLOR_WINDOWTEXT
+        0,
+        0,
+        t.input_border, // COLOR_WINDOWFRAME
+        0,
+        0,
         t.text, // COLOR_CAPTIONTEXT
         t.input_focus,
         t.input_border,
         t.window_bg, // COLOR_APPWORKSPACE
         t.selection,
         t.check_mark,
-        0xfff0f0f0, // COLOR_BTNFACE
-        0xffa0a0a0, // COLOR_BTNSHADOW
-        0xff6d6d6d, // COLOR_GRAYTEXT
-        0xff000000, // COLOR_BTNTEXT
-        t.text_secondary,
-        0xffffffff, // COLOR_BTNHIGHLIGHT
-        0xff696969, // COLOR_3DDKSHADOW
-        0xffe3e3e3, // COLOR_3DLIGHT
-        0xff000000, // COLOR_INFOTEXT
-        0xffffffe1, // COLOR_INFOBK
+        0,
+        0,
+        0,
+        0,
+        t.text_secondary, // COLOR_INACTIVECAPTIONTEXT
+        0,
+        0,
+        0,
+        0,
+        0,
         0,        // Not a defined index.
         t.accent, // COLOR_HOTLIGHT
         t.toolbar_bg,
         t.tab_inactive_bg,
         t.selection,
-        0xfff0f0f0, // COLOR_MENUBAR
+        0,
     ];
     to.mode.store(0, Ordering::Release);
-    for (out, argb) in to.values.iter().zip(colors) {
-        out.store(colorref(argb), Ordering::Relaxed);
+    for (index, (out, argb)) in to.values.iter().zip(colors).enumerate() {
+        out.store(fixed_color(index).unwrap_or(colorref(argb)), Ordering::Relaxed);
     }
     to.mode.store(mode, Ordering::Release);
 }

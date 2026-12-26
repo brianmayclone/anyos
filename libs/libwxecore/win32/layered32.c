@@ -40,11 +40,8 @@ static int update(u32 window, const int *place, const int *extent, u32 source, c
     if (!out) return fail(8);
     LayerMix mix = {layer_key(key), flags & 1, (flags & 2) && blend[3] == 1, flags & 2 ? blend[2] : 255};
     for (int y = 0; y < h; ++y) {
-        int sy = y + (origin ? origin[1] : 0);
-        for (int x = 0; x < w; ++x) {
-            int sx = x + (origin ? origin[0] : 0);
-            out[y * w + x] = layer_pixel(sx < 0 || sy < 0 || sx >= width || sy >= height ? 0 : from[sy * width + sx], mix);
-        }
+        int64_t sy = (int64_t)y + (origin ? origin[1] : 0);
+        layer_line(out + y * w, w, sy < 0 || sy >= height ? NULL : from + sy * width, width, origin ? origin[0] : 0, mix);
     }
     u32 info[10] = {40, (u32)w, 0u - (u32)h, 0x00200001};
     int ok = wxe_call12(LAYER_PIXELS, window, 0, 0, w, h, 0, 0, 0, h, U(out), U(info), 0) == (u32)h;

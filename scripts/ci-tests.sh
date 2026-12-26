@@ -44,6 +44,10 @@ cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features h
 nasm -f elf64 libs/libwxecore/msvcrt.asm -o build/ci-tests/msvcrt.o
 cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o build/ci-tests/windows_crt
 build/ci-tests/windows_crt
+cc -O2 -fno-builtin -w -DWXE64 -Wl,-z,noexecstack tests/compat/memory_blocks_host.c build/ci-tests/msvcrt.o -o build/ci-tests/memory_blocks
+build/ci-tests/memory_blocks
+cc -O2 -Wall -Wextra tests/compat/layer_pixels_host.c -o build/ci-tests/layer_pixels
+build/ci-tests/layer_pixels
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
 cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib

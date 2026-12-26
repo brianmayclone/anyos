@@ -530,11 +530,8 @@ static int update_layer(Handle window, const int *place, const int *extent, Hand
     return 0;
   }
   for (int y = 0; y < extent[1]; ++y) {
-    int sy = y + (origin ? origin[1] : 0);
-    for (int x = 0; x < extent[0]; ++x) {
-      int sx = x + (origin ? origin[0] : 0);
-      row(&out, y)[x] = layer_pixel(sx < 0 || sy < 0 || sx >= im->w || sy >= im->h ? 0 : row(im, sy)[sx], mix);
-    }
+    int64_t sy = (int64_t)y + (origin ? origin[1] : 0);
+    layer_line(row(&out, y), extent[0], sy < 0 || sy >= im->h ? NULL : row(im, (int)sy), im->w, origin ? origin[0] : 0, mix);
   }
   Header info = {.size = 40, .width = out.w, .height = -out.h, .planes = 1, .depth = 32};
   int ok = WxeLayerPixels(window, 0, 0, out.w, out.h, 0, 0, 0, out.h, out.bits, &info, 0) == out.h;

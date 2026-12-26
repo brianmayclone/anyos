@@ -3,6 +3,7 @@
 //! pixels cross this boundary, never host handles or pointers.
 #![no_std]
 pub mod change;
+pub mod fixed_colors;
 pub mod mnemonic;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 

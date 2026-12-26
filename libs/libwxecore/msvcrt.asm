@@ -294,14 +294,31 @@ function _get_stream_buffer_pointers
     ret
 endfunction
 
+; Only aligned blocks are read. They never cross into another page.
 function strlen
-    xor eax,eax
-.loop:
-    cmp byte [rcx+rax],0
-    je .done
-    inc rax
-    jmp .loop
-.done:
+    mov r8,rcx
+    and r8,-16
+    and ecx,15                      ; bytes of the first block in front of the string
+    pxor xmm0,xmm0
+    pcmpeqb xmm0,[r8]
+    pmovmskb eax,xmm0
+    shr eax,cl
+    test eax,eax
+    jz .far
+    bsf eax,eax
+    ret
+.far:
+    neg rcx                         ; length at the start of the block
+.block:
+    pxor xmm0,xmm0
+    add r8,16
+    add rcx,16
+    pcmpeqb xmm0,[r8]
+    pmovmskb eax,xmm0
+    test eax,eax
+    jz .block
+    bsf eax,eax
+    add rax,rcx
     ret
 endfunction
 
@@ -325,6 +342,35 @@ function strncmp
 endfunction
 
 function wcslen
+    test cl,1                       ; blocks would split its characters
+    jnz .odd
+    mov r8,rcx
+    and r8,-16
+    and ecx,15
+    pxor xmm0,xmm0
+    pcmpeqw xmm0,[r8]
+    pmovmskb eax,xmm0
+    shr eax,cl
+    test eax,eax
+    jz .far
+    bsf eax,eax
+    shr eax,1
+    ret
+.far:
+    neg rcx
+.block:
+    pxor xmm0,xmm0
+    add r8,16
+    add rcx,16
+    pcmpeqw xmm0,[r8]
+    pmovmskb eax,xmm0
+    test eax,eax
+    jz .block
+    bsf eax,eax
+    add rax,rcx
+    shr rax,1
+    ret
+.odd:
     xor eax,eax
 .loop:
     cmp word [rcx+rax*2],0
@@ -957,9 +1003,26 @@ function memcmp
 endfunction
 
 function memchr
+    mov rax,rcx
+    cmp r8,16
+    jb .tail
+    movzx r9d,dl
+    imul r9d,r9d,0x01010101
+    movd xmm1,r9d
+    pshufd xmm1,xmm1,0
+.block:
+    movdqu xmm0,[rax]
+    pcmpeqb xmm0,xmm1
+    pmovmskb r9d,xmm0
+    test r9d,r9d
+    jnz .found
+    add rax,16
+    sub r8,16
+    cmp r8,16
+    jae .block
+.tail:
     test r8,r8
     jz .missing
-    mov rax,rcx
 .loop:
     cmp byte [rax],dl
     je .done
@@ -968,6 +1031,10 @@ function memchr
     jnz .loop
 .missing:
     xor eax,eax
+    ret
+.found:
+    bsf r9d,r9d
+    add rax,r9
 .done:
     ret
 endfunction

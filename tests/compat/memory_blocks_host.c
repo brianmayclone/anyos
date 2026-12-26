@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // clang -O2 -fno-builtin -Wall -Wextra memory_blocks_host.c -o t && ./t
+// For the routines of 64-bit programs as well:
+// nasm -f elf64 ../../libs/libwxecore/msvcrt.asm -o crt.o && clang ... -DWXE64 memory_blocks_host.c crt.o
 // Every length, alignment and overlap against plain loops, next to pages that
 // nobody may touch.
 #include <stdint.h>
@@ -15,6 +17,21 @@
 #define strlen wxe_strlen
 #define wcslen wxe_wcslen
 #include "../../libs/libwxecore/win32/memory_blocks.c"
+#ifdef WXE64
+#define LEAF(type) extern type __attribute__((ms_abi))
+LEAF(int) test_memcmp(const void *, const void *, size_t);
+LEAF(void *) test_memchr(const void *, int, size_t);
+LEAF(size_t) test_strlen(const char *);
+LEAF(size_t) test_wcslen(const uint16_t *);
+#undef memcmp
+#undef memchr
+#undef strlen
+#undef wcslen
+#define memcmp test_memcmp
+#define memchr test_memchr
+#define strlen test_strlen
+#define wcslen test_wcslen
+#endif
 #define CHECK(x) do { if (!(x)) { printf("line %d: n=%zu a=%zu b=%zu\n", __LINE__, n, a, b); exit(1); } } while (0)
 enum { PAGE = 4096, AREA = 3 * PAGE };
 static Byte *area(void) { // between two pages without access
