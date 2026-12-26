@@ -2017,6 +2017,7 @@ fn configure(deb: &[u8], rootfs: &str) {
     let script = control.entries.iter().position(|e| e.name.trim_start_matches("./") == "postinst")
         .and_then(|i| control.entry_data(i));
     if let Some(script) = script.and_then(|data| core::str::from_utf8(data).ok()) {
+        crate::system_users::configure(rootfs, script);
         crate::alternatives::configure(rootfs, script);
     }
 }

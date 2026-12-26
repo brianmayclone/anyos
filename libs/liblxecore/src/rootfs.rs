@@ -15,7 +15,7 @@ use anyos_std::{
 };
 
 const FS_TYPE_REGULAR: u32 = 0;
-const FS_TYPE_DIRECTORY: u32 = 1;
+pub(crate) const FS_TYPE_DIRECTORY: u32 = 1;
 const COPY_CHUNK: usize = 128 * 1024;
 const LXE_APT_UID: u16 = 100;
 const LXE_ROOT_GID: u16 = 0;
