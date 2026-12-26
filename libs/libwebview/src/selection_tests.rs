@@ -140,6 +140,17 @@ fn a_selection_goes_along_with_its_text() {
 }
 
 #[test]
+fn a_selection_is_not_left_to_the_same_word_of_another_line() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html("<body style='margin:0;font:20px/30px serif'><div></div><p style=margin:0>line one<br>line two<br>line six");
+    press(&mut view, 15, 45, 2);
+    assert_eq!(view.selected_text().as_deref(), Some("line"));
+    view.execute_js(&["document.querySelector('div').style.height = '30px'".into()]);
+    view.relayout();
+    assert_eq!(view.renderer.selection().unwrap().ay, 75);
+}
+
+#[test]
 fn presses_that_waited_are_not_a_double_click() {
     let mut view = WebView::new_headless(400, 300);
     view.set_html_no_js("<body style='margin:0;font:20px/30px serif'><p style=margin:0>one two</p>");

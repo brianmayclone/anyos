@@ -34,10 +34,13 @@ impl Renderer {
     fn follow_selected_text(&mut self) {
         let Some(sel) = self.selection.filter(|sel| self.lists(sel)) else { return };
         let Some(selected) = &self.selected else { return };
-        if self.display_list.selected_text(&sel) == selected.text {
+        let (x, y) = selected.at;
+        // The same word can be there again in another line.
+        if self.display_list.first_selected(&sel) == Some((selected.first.as_str(), x, y))
+            && self.display_list.selected_text(&sel) == selected.text
+        {
             return;
         }
-        let (x, y) = selected.at;
         let mut places = self.display_list.places_of(&selected.first);
         places.sort_by_key(|&(left, top)| (top.abs_diff(y), left.abs_diff(x)));
         let moved = places.into_iter().take(8).find_map(|(left, top)| {
