@@ -2,7 +2,7 @@
 
 use alloc::collections::BTreeMap;
 
-use crate::math::floor;
+use crate::math::{floor, V3};
 use crate::mesh::skylight::Sky;
 use crate::mesh::FLOATS_PER_VERTEX;
 
@@ -18,6 +18,11 @@ impl Skies {
             Some(sky) => drop(self.chunks.insert(key, sky)),
             None => drop(self.chunks.remove(&key)),
         }
+    }
+
+    /// Share of the light of the sky at a place in the air.
+    pub fn at(&self, p: V3) -> f32 {
+        self.chunks.get(&(floor(p[0]).div_euclid(16), floor(p[2]).div_euclid(16))).map_or(1.0, |sky| sky.at(p, [0.0; 3]))
     }
 
     pub fn cover(&self, vertices: &mut [f32]) {

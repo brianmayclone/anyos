@@ -267,6 +267,8 @@ pub struct Renderer {
     pub shadow_softness_scale: f32,
     shade: shade::Shade,
     skies: skies::Skies,
+    /// Share of the light of the sky around the eye.
+    bright: f32,
     /// Colours that glass gives the sunlight.
     tint: Option<tint::Tint>,
 }
@@ -763,6 +765,7 @@ impl Renderer {
             shadow_softness_scale: 1.5,
             shade: shade::Shade::default(),
             skies: skies::Skies::default(),
+            bright: 1.0,
             tint,
             movers: Default::default(),
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
@@ -903,6 +906,9 @@ impl Renderer {
         let (fog_start, fog_end) = if self.wide { (self.horizon * 0.145 * clear, self.horizon * clear) } else { (self.fog_distance * 0.41, self.fog_distance) };
         let hidden = |clear, thick| self.hidden(clear, thick);
         let (fog_start, fog_end) = (hidden(fog_start, MIST[0]), hidden(fog_end, MIST[1]));
+        // Air no light gets to does not shine.
+        self.bright += (self.skies.at([cam_x, cam_y, cam_z]) - self.bright) * 0.12;
+        let fog_start = (fog_start / self.bright.max(0.04)).min(fog_end * 0.95).max(fog_start);
         let (fog_start, fog_end) = if self.under { (0.5, DIM) } else { (fog_start, fog_end) };
         let shadow_radius = (self.fog_distance * 0.9).max(18.0).min(42.0);
         // Anchor the shadow volume to the player. Keep its origin stable
@@ -1312,7 +1318,7 @@ impl Renderer {
                 dir,
                 color: light[3].map(|c| c * 0.95 + 0.004),
                 glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness) } else { light[0].map(|c| c * 0.55) },
-                mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05, self.air.low() + 2.0, 110.0] },
+                mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05 * self.bright, self.air.low() + 2.0, 110.0] },
                 under: self.under,
                 mask: self.mask,
                 faint: self.faint,
@@ -1362,7 +1368,7 @@ impl Renderer {
         let (reach, thick) = if self.wide { (self.horizon, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
         let (reach, thick) = (self.hidden(reach, MIST[1]), self.hidden(thick, 8.0));
         let (reach, thick) = if self.under { (DIM, 3.0) } else { (reach, thick) };
-        let air = [thick / (reach * reach), reach];
+        let air = [thick * self.bright / (reach * reach), reach];
         gl::uniform2f(self.u_rich[5], air[0], air[1]);
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
             gl::uniform4f(*at, t[0], t[1], t[2], t[3]);

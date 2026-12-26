@@ -131,22 +131,13 @@ impl Sky {
         }
         let high = *field.tops.iter().max()? as usize + 2;
         let layer = WIDE * WIDE;
-        let mut cells = vec![SHUT; layer * high];
+        // Most hollows are caves no light gets to, nobody looks at those.
+        let mut cells = vec![DARK; layer * high];
         // Cells by their losses, the brightest go on first.
         let mut queue: [Vec<u32>; DARK as usize] = core::array::from_fn(|_| Vec::new());
         for (i, &top) in field.tops.iter().enumerate() {
             let (x, z) = (i % WIDE, i / WIDE);
             let mut clear = false;
-            for y in (0..high).rev() {
-                let at = y * layer + i;
-                if y as i32 > top {
-                    // Once the walls are gone nothing changes further up.
-                    let n = if clear { 0 } else { DARK };
-                    cells[at] = n;
-                } else if !shuts(field.get(x, y, z)) {
-                    cells[at] = DARK;
-                }
-            }
             for y in top as usize + 1..high {
                 let n = if clear { 0 } else { field.open(x, y as i32, z) };
                 clear |= n == 0;
@@ -166,10 +157,17 @@ impl Sky {
                 let (x, z) = (at % layer % WIDE, at % layer / WIDE);
                 let ways = [(x > 0, at.wrapping_sub(1)), (x + 1 < WIDE, at + 1), (z > 0, at.wrapping_sub(WIDE)), (z + 1 < WIDE, at + WIDE), (at >= layer, at.wrapping_sub(layer)), (at + layer < cells.len(), at + layer)];
                 for (_, to) in ways.into_iter().filter(|w| w.0) {
-                    if cells[to] != SHUT && cells[to] > next {
-                        cells[to] = next;
-                        queue[next as usize].push(to as u32);
+                    // `SHUT` is above everything, so it is asked for once.
+                    if cells[to] == SHUT || cells[to] <= next {
+                        continue;
                     }
+                    let (x, y, z) = (to % layer % WIDE, to / layer, to % layer / WIDE);
+                    if cells[to] == DARK && shuts(field.get(x, y, z)) {
+                        cells[to] = SHUT;
+                        continue;
+                    }
+                    cells[to] = next;
+                    queue[next as usize].push(to as u32);
                 }
             }
         }
@@ -179,6 +177,7 @@ impl Sky {
             let (y, z, x) = (i / (KEPT * KEPT), i / KEPT % KEPT, i % KEPT);
             match cells[y * layer + (z + edge) * WIDE + x + edge] {
                 SHUT => SHUT,
+                DARK if shuts(field.get(x + edge, y, z + edge)) => SHUT,
                 n => shares[n as usize],
             }
         });
@@ -193,7 +192,9 @@ impl Sky {
     /// Whether the light changes around a cell, so that a face there has to
     /// stay small.
     pub fn uneven(&self, x: i32, y: i32, z: i32) -> bool {
-        (-1..=1).any(|dy| (-1..=1).any(|dz| (-1..=1).any(|dx| !matches!(self.cell(x + dx, y + dy, z + dz), FULL | SHUT))))
+let around = (0..27).map(|i| self.cell(x + i % 3 - 1, y + i / 3 % 3 - 1, z + i / 9 - 1)).filter(|n| *n != SHUT);
+        let (low, high) = around.fold((SHUT, 0), |(low, high), n| (low.min(n), high.max(n)));
+        low < high
     }
 
     /// Share of the light of the sky in front of a point of a surface.

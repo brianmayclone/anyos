@@ -1031,6 +1031,14 @@ fn water_ends_in_a_round_line_and_gets_clear_there() {
             between += ((v[5] + 0.8).abs() > 0.1) as i32;
         }
     }
+    let keys: Vec<_> = w.chunks.keys().copied().filter(|k| w.enclosed(k.0, k.1)).collect();
+    let time = |f: &dyn Fn(i32, i32)| {
+        let start = std::time::Instant::now();
+        keys.iter().for_each(|k| f(k.0, k.1));
+        start.elapsed() / keys.len() as u32
+    };
+    let dim = keys.iter().filter(|k| mesh::skylight::Sky::new(&w, k.0, k.1).is_some()).count();
+    println!("{dim} of {} chunks with dark places, sky {:?} of {:?}", keys.len(), time(&|x, z| drop(mesh::skylight::Sky::new(&w, x, z))), time(&|x, z| drop(mesh::build_chunk_mesh(&w, x, z))));
     println!("{shores} corners at a shore, {between} off the line");
     assert!(shores > 300 && between * 4 > shores);
 }
