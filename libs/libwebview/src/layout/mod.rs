@@ -52,6 +52,7 @@ use rare::{set_rare, BackgroundParts, EffectParts, FormParts, MaskParts, Rare};
 // Re-export sub-module public items.
 use block::{build_block, build_block_with_forced_outer_width};
 pub use children::Children;
+pub(crate) use children::ListMark;
 pub(crate) use reuse::{LayoutReuse, ReuseSlot};
 pub use form::{collect_form_positions, FormFieldPos};
 use inline::{layout_inline_content, layout_inline_content_with_pseudo};

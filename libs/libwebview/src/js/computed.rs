@@ -427,6 +427,11 @@ impl QueryStyle {
         self.padding = [bx.padding.top, bx.padding.right, bx.padding.bottom, bx.padding.left];
     }
 
+    /// The box is still the same.
+    pub(super) fn keep_used(&mut self, last: &Self) {
+        (self.margin, self.padding) = (last.margin, last.padding);
+    }
+
     /// Back to the values of the style, as the box is gone.
     pub(super) fn forget_used(&mut self, style: &ComputedStyle) {
         self.margin = [style.margin_top, style.margin_right, style.margin_bottom, style.margin_left];

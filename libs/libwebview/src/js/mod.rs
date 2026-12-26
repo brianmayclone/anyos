@@ -16,6 +16,7 @@ mod tree_walker;
 mod element;
 mod computed;
 pub(crate) mod forced;
+mod measured;
 mod measurement;
 mod realm;
 mod mutation_observer;
@@ -1741,6 +1742,8 @@ pub struct JsRuntime {
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Geometry>,
+    /// Notes about the boxes `geometry` was made from.
+    measured: measured::Measured,
     prepared: computed::Prepared,
     pub(crate) stuck: Arc<Vec<(usize, i32)>>,
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
@@ -1893,6 +1896,8 @@ impl<'a> StyleBasis<'a> {
 struct Source {
     pass: u64,
     altered: Vec<usize>,
+    /// See `measured::Measured::pass`, 0 before the first one.
+    measured: u64,
 }
 
 impl PartialEq for Source {
@@ -1975,119 +1980,6 @@ impl core::ops::Deref for Geometry {
 }
 
 impl Geometry {
-    fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], viewport: (i32, i32)) {
-        type Fragments = Vec<Fragment>;
-        use transformed::Matrix;
-        fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, outer: Option<&Matrix>, out: &mut Geometry, inline: &mut Fragments, turned: &mut Vec<(usize, Matrix)>) -> (i32, i32) {
-            let fixed = fixed || b.is_fixed;
-            let x = if b.is_fixed { b.x } else { ox.saturating_add(b.x) };
-            let y = if b.is_fixed { b.y } else { oy.saturating_add(b.y) };
-            let own = transformed::of(b, x, y, outer.unwrap_or(&transformed::SAME));
-            let matrix = own.as_ref().or(outer);
-            let replaced = matches!(b.box_type, crate::layout::BoxType::Inline | crate::layout::BoxType::InlineBlock);
-            if let Some(id) = b.text_node.or(b.node_id.filter(|_| replaced)) {
-                let text = b.text.as_deref().filter(|_| b.text_node.is_some()).unwrap_or("");
-                // The text itself lies elsewhere in memory.
-                #[cfg(test)]
-                assert_eq!(b.spaced && b.text_node.is_some(), text.starts_with([' ', '\t', '\n']), "{text:?}");
-                inline.push(Fragment {
-                    id, rect: [x, y, b.width.max(0), b.height.max(0)], fixed,
-                    len: text.len() as u32, spaced: b.spaced && b.text_node.is_some(),
-                    font: b.custom_font_id, size: b.font_size, bold: b.bold, italic: b.italic,
-                });
-            }
-            let first = b.node_id
-                .filter(|&id| id < out.rects.len() && out.rects[id].is_none() && !b.effects.is_backdrop);
-            if let Some(id) = first {
-                out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
-                out.fixed[id] = fixed;
-                if let Some(matrix) = matrix {
-                    turned.push((id, *matrix));
-                }
-                if let Some(tracks) = &b.grid_tracks {
-                    out.grid_tracks.insert(id, tracks.clone());
-                }
-                if let Some(style) = out.controls.get_mut(id).filter(|_| b.box_type != crate::layout::BoxType::Inline) {
-                    style.take_used(b);
-                    out.used[id] = true;
-                }
-            }
-            let width = b.width.saturating_sub(b.border_left_width).saturating_sub(b.border_right_width).max(0);
-            let height = b.height.saturating_sub(b.border_top_width).saturating_sub(b.border_bottom_width).max(0);
-            let (mut sw, mut sh) = (width, height);
-            for child in &b.children {
-                let (right, bottom) = visit(child, x.saturating_sub(b.scroll_left),
-                    y.saturating_sub(b.scroll_top), fixed, matrix, out, inline, turned);
-                // Extents are local to the unscrolled padding box. A nested
-                // scroller clips its own contents, and fixed layers escape.
-                if !child.is_fixed {
-                    sw = sw.max(child.x.saturating_add(right).saturating_sub(b.border_left_width));
-                    sh = sh.max(child.y.saturating_add(bottom).saturating_sub(b.border_top_width));
-                }
-            }
-            if let Some(id) = first {
-                if (width, height) != (b.width, b.height) || (sw, sh) != (width, height) {
-                    out.scroll_sizes.insert(id, [width, height, sw, sh]);
-                }
-            }
-            if b.overflow_hidden {
-                (b.width, b.height)
-            } else {
-                (b.width.max(sw.saturating_add(b.border_left_width)),
-                 b.height.max(sh.saturating_add(b.border_top_width)))
-            }
-        }
-        let node_count = dom.nodes.len();
-        let out = &mut self.rects;
-        out.clear();
-        out.resize(node_count, None);
-        self.fixed.clear();
-        self.scroll_sizes.clear();
-        self.grid_tracks.clear();
-        self.fixed.resize(node_count, false);
-        let mut inline = core::mem::take(&mut self.fragments);
-        inline.clear();
-        let before = core::mem::replace(&mut self.used, alloc::vec![false; node_count]);
-        let mut turned = Vec::new();
-        let (right, bottom) = visit(root, 0, 0, false, None, self, &mut inline, &mut turned);
-        for id in (0..before.len().min(node_count)).filter(|&id| before[id] && !self.used[id]) {
-            if let Some((control, style)) = self.controls.get_mut(id).zip(styles.get(id)) {
-                control.forget_used(style);
-            }
-        }
-        self.join_fragments(dom, &inline);
-        inline.sort_by_key(|fragment| fragment.id);
-        // An inline element with a box on each of its lines covers all of them.
-        for lines in inline.chunk_by(|a, b| a.id == b.id).filter(|lines| lines.len() > 1) {
-            let id = lines[0].id;
-            if self.displays.get(id) != Some(&crate::style::Display::Inline) || !matches!(dom.nodes[id].node_type, crate::dom::NodeType::Element { .. }) {
-                continue;
-            }
-            let edges = lines.iter().map(|&Fragment { rect: [x, y, w, h], .. }| [x, y, x + w, y + h])
-                .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
-            self.rects[id] = edges.map(|[left, top, right, bottom]| [left, top, right - left, bottom - top]);
-        }
-        self.fragments = inline;
-        self.transformed = turned.into_iter()
-            .filter_map(|(id, matrix)| Some((id, transformed::around(&matrix, self.rects[id]?)))).collect();
-        self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
-        self.page_width = viewport.0;
-        // The layout starts from the body. The root element contains it.
-        if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {
-            let [x, y, width, below] = crate::layout::html_border_box(style, viewport.0);
-            // What stands next to the body comes last and has no node.
-            let beside = root.children.last().filter(|group| group.node_id.is_none() && group.box_type == crate::layout::BoxType::Block)
-                .map_or(0, |group| root.y + group.y + group.height);
-            let end = (root.y + root.height + root.margin.bottom - below).max(beside);
-            let share = |pct: i32| (viewport.1 as i64 * pct as i64 / 10000) as i32;
-            let height = style.height.or(style.height_pct.map(share)).unwrap_or(end - y)
-                .max(style.min_height.max(0));
-            *first = Some([x, y, width, height.max(0)]);
-        }
-    }
-}
-
-impl Geometry {
     /// Take over the styles. After a pass that built on the last one, only
     /// its changes have to be looked at.
     fn set_styles(&mut self, styles: &[crate::style::ComputedStyle], basis: StyleBasis) {
@@ -2107,21 +1999,30 @@ impl Geometry {
                 self.table_parts[id] = style.table_part;
                 self.displays[id] = style.display;
                 self.dimensions[id] = [style.width, style.height];
-                self.controls[id] = computed::QueryStyle::new(style);
+                let last = core::mem::replace(&mut self.controls[id], computed::QueryStyle::new(style));
+                // The next measurement may find the box unchanged.
+                if self.used.get(id) == Some(&true) {
+                    self.controls[id].keep_used(&last);
+                }
             }
             known
         } else {
             self.table_parts.clear();
             self.displays.clear();
             self.dimensions.clear();
-            self.controls.clear();
             0
         };
         let new = &styles[from..];
         self.table_parts.extend(new.iter().map(|style| style.table_part));
         self.displays.extend(new.iter().map(|style| style.display));
         self.dimensions.extend(new.iter().map(|style| [style.width, style.height]));
+        let last = if from == 0 { core::mem::take(&mut self.controls) } else { Vec::new() };
         self.controls.extend(new.iter().map(computed::QueryStyle::new));
+        for (id, (style, last)) in self.controls.iter_mut().zip(&last).enumerate() {
+            if self.used.get(id) == Some(&true) {
+                style.keep_used(last);
+            }
+        }
     }
 
     fn set_generated(&mut self, pseudo: &crate::style::PseudoStyles) {
@@ -2258,16 +2159,32 @@ impl JsRuntime {
         snapshot.variables.extend_from_slice(variables);
         snapshot.set_styles(styles, basis);
         snapshot.set_generated(pseudo);
-        snapshot.measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
-        #[cfg(test)]
-        {
-            let mut fresh = Geometry::default();
-            fresh.set_styles(styles, StyleBasis::default());
-            fresh.measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
-            assert!(snapshot.controls == fresh.controls && snapshot.displays == fresh.displays
-                && snapshot.table_parts == fresh.table_parts && snapshot.dimensions == fresh.dimensions,
-                "kept styles of the page differ from the cascade");
+        snapshot.measure(&mut self.measured, root, dom, styles, (self.page_width, self.viewport_height as i32));
+        #[cfg(feature = "host")]
+        self.verify_geometry(root, dom, styles, false);
+    }
+
+    /// Compare with a complete measurement. Frames of animations leave the
+    /// kept styles alone.
+    #[cfg(feature = "host")]
+    fn verify_geometry(&self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], moved: bool) {
+        if !cfg!(test) && !libjs::debug_flag!("LIBWEBVIEW_VERIFY_LAYOUT") {
+            return;
         }
+        let known = &*self.geometry;
+        let mut fresh = Geometry::default();
+        if moved {
+            fresh = known.clone();
+            fresh.used.clear();
+        } else {
+            fresh.set_styles(styles, StyleBasis::default());
+        }
+        fresh.measure(&mut Default::default(), root, dom, styles, (self.page_width, self.viewport_height as i32));
+        assert!(known.controls == fresh.controls && known.displays == fresh.displays
+            && known.table_parts == fresh.table_parts && known.dimensions == fresh.dimensions,
+            "kept styles of the page differ from the cascade");
+        assert!(*known == Geometry { variables: known.variables.clone(), generated: known.generated.clone(), ..fresh },
+            "kept places of boxes differ from the layout");
     }
 
     /// Whether the last layout shows a node or something inside of it.
@@ -2287,7 +2204,9 @@ impl JsRuntime {
     pub(crate) fn move_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle]) {
         self.intersections.borrow_mut().invalidate();
         Arc::make_mut(&mut self.geometry)
-            .measure(root, dom, styles, (self.page_width, self.viewport_height as i32));
+            .measure(&mut self.measured, root, dom, styles, (self.page_width, self.viewport_height as i32));
+        #[cfg(feature = "host")]
+        self.verify_geometry(root, dom, styles, true);
     }
 
     pub fn push_console_line(&mut self, msg: String) {
@@ -2338,7 +2257,7 @@ impl JsRuntime {
             virtual_nodes: Default::default(),
             next_virtual_id: -1,
             real_node_ids: RealNodes::default(),
-            geometry: Arc::new(Geometry::default()), prepared: Default::default(),
+            geometry: Arc::new(Geometry::default()), measured: Default::default(), prepared: Default::default(),
             stuck: Arc::default(),
             measurement_css: None,
             layout_owner: None,

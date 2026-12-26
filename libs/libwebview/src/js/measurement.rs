@@ -279,7 +279,7 @@ impl DomBridge {
         let layout =
             crate::layout::layout(&dom, &styles, &mut pseudo, w, h, &crate::ImageCache::new());
         let mut geometry = super::Geometry::default();
-        geometry.measure(&layout, &dom, &styles, (self.measurement.width, self.measurement.height));
+        geometry.measure(&mut Default::default(), &layout, &dom, &styles, (self.measurement.width, self.measurement.height));
         let start = map[&root];
         for (original, copy) in map {
             if copy >= start {

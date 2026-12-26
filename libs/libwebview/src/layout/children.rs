@@ -5,7 +5,7 @@
 //! move or stretch the boxes it receives.
 
 use super::LayoutBox;
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{sync::{Arc, Weak}, vec::Vec};
 use core::ops::{Deref, DerefMut};
 
 #[derive(Clone, Default)]
@@ -28,6 +28,29 @@ impl Children {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         }
+    }
+}
+
+/// Recognizes a list as long as nothing in it or below was changed: a list
+/// that somebody wants to change moves away from its marks.
+#[derive(Default)]
+pub struct ListMark(Weak<Vec<LayoutBox>>);
+
+impl ListMark {
+    pub(crate) fn address(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
+}
+
+impl Children {
+    /// None for an empty list.
+    pub(crate) fn mark(&self) -> Option<ListMark> {
+        self.list.as_ref().map(|list| ListMark(Arc::downgrade(list)))
+    }
+
+    /// Equals that of a mark only if the list is the marked one.
+    pub(crate) fn address(&self) -> usize {
+        self.list.as_ref().map_or(0, |list| Arc::as_ptr(list) as usize)
     }
 }
 
