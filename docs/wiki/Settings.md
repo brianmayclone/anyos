@@ -3,11 +3,13 @@
 Open **Settings** from the Dock. Type in the search field if you do not know where
 something is.
 
+![Settings](../../assets/screenshots/anyos-settings.png)
+
 | Page | What you find there |
 | --- | --- |
 | Profile | Picture, name and password |
 | General | Language, keyboard layout, time, name of the computer |
-| Update | New versions, drivers, automatic updates of Android programs |
+| Software Update | New versions, drivers, automatic updates of Android programs |
 | Display | Resolution, scale, wallpaper, light or dark |
 | Dock | Place, size, automatic hiding |
 | Remote Desktop (RDP) | Access from another computer. Leave it off if you do not need it. |

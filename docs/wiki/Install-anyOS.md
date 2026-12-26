@@ -17,8 +17,6 @@ In a virtual machine, attach the ISO file and start the machine.
 
 ![First page of the installer](../../assets/screenshots/anyos-installer-welcome.png)
 
-*Pictures can show an older version.*
-
 1. **Welcome:** choose your language and keyboard.
 2. If anyOS is already installed, choose **Upgrade anyOS** to keep accounts, files and
    settings, or **New installation**.
@@ -28,14 +26,21 @@ In a virtual machine, attach the ISO file and start the machine.
    - **Free space** leaves the other partitions alone.
    - **Partition** erases that partition.
    - **Advanced…** opens Disk Utility for experts.
+
+   ![Choosing the drive](../../assets/screenshots/anyos-install-destination.png)
 5. **Local administrator:** choose a password. You need it to sign in as **root**.
 6. **Check the destination.** This is the last chance to go back. Tick the box and
    start the installation.
+
+   ![Last check before the installation](../../assets/screenshots/anyos-install-review.png)
 7. When you see **anyOS is ready**, remove the USB drive or ISO file and restart.
 
 ## The first start
 
 Sign in as **root** with your password. A short guide helps you with
-Wi-Fi, drivers, the time zone and the look. You can skip each step.
+Wi-Fi, drivers, the time zone and the look. Pages with **Skip** are optional.
+The Wi-Fi page appears only if anyOS found a Wi-Fi adapter.
+
+![Choosing the look in the guide](../../assets/screenshots/anyos-welcome-look.png)
 
 Next: [First steps](First-steps.md)

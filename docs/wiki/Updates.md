@@ -5,9 +5,11 @@ Save your work and back up important files first.
 ## In Settings
 
 1. Sign in as **root**.
-2. Open **Settings → Update** and choose **Check for Updates**.
+2. Open **Settings → Software Update** and choose **Check for Updates**.
 3. Choose **Install all**. Do not switch the computer off.
 4. Restart when anyOS asks for it. Drivers work without a restart.
+
+![The page for updates in Settings](../../assets/screenshots/anyos-software-update.png)
 
 Your files, accounts, settings and added drivers stay. The page also lists drivers
 for your devices.
@@ -25,7 +27,7 @@ one, which needs root. Then restart.
 ## Programs
 
 - **Android** programs update themselves. You can turn that off in
-  **Settings → Update**.
+  **Settings → Software Update**.
 - **App Store → Updates** lists new versions of native, Android and macOS programs.
 - **Linux** programs are not updated there yet.
 

@@ -1,6 +1,6 @@
 # First steps
 
-![Finder with the installed programs](../../assets/screenshots/anyos-finder-desktop.png)
+![The launcher above the Dock](../../assets/screenshots/anyos-launcher.png)
 
 - **Dock:** your pinned and open programs. Right-click an icon to keep it there or to
   quit the program.
@@ -9,6 +9,13 @@
 - **Quick Search:** press **Alt+R** and type.
 - **Finder:** your files and programs.
 - **Menu bar:** the menus of the active program, on the right network, sound and clock.
+
+![Quick Search finds the calculator](../../assets/screenshots/anyos-quick-search.png)
+
+When you open a program for the first time, anyOS can ask what it may do. You can change
+this later in **Settings → Apps**.
+
+![Question about the rights of a program](../../assets/screenshots/anyos-permission.png)
 
 ## Useful keys
 

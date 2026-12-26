@@ -6,7 +6,7 @@ replacement. Recovery after a power loss is not automatic.
 
 ## Settings
 
-Open **Settings → Update**, or launch **Software Update** to go straight
+Open **Settings → Software Update**, or launch **Software Update** to go straight
 to that page. Both show the build version used by About and General.
 The page starts a separate process that reads
 the latest public release of brianmayclone/anyos from GitHub. A missing

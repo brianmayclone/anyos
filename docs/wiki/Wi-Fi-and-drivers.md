@@ -5,6 +5,10 @@
 1. Click the network symbol in the menu bar, or open **Settings → Network**.
 2. Choose your network and enter its password.
 
+The guide at the first start shows the same list:
+
+![Choosing a Wi-Fi network at the first start](../../assets/screenshots/anyos-welcome-wifi.png)
+
 anyOS connects to open networks and to networks with WPA2 and a password. WPA3 alone
 does not work yet. If your router allows it, choose "WPA2/WPA3".
 
@@ -22,7 +26,7 @@ Your adapter needs a driver that anyOS may not include, for example many from In
 
 **With a network cable or a phone connected by USB**, if anyOS recognizes it:
 
-1. Sign in as root and open **Settings → Update**.
+1. Sign in as root and open **Settings → Software Update**.
 2. anyOS looks for new versions and for drivers of your devices.
 3. Install the driver. It starts right away.
 

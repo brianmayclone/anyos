@@ -2,8 +2,6 @@
 
 ![App Store with search and categories](../../assets/screenshots/anyos-store-discover.png)
 
-*Pictures can show an older version.*
-
 1. Open **App Store** from the Dock or the launcher.
 2. Search, or choose **anyOS**, **Debian** (Linux), **Android** or **macOS** on the left.
 3. Open the details and read what was tested.
