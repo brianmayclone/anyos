@@ -450,8 +450,9 @@ class Builder:
         video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
         run("ld64.lld", *common, *parts, metal, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, metal, video]), "-o", out / "metal")
         shown = [metal, *(self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "Foundation", "CoreFoundation", "CoreGraphics"))]
-        parts = self.objects("test", [source / "drawable.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / "drawable")
+        for name in ("drawable", "exchange"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+            run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / name)
         kit = self.root / f"{FRAMEWORKS}/MetalKit.framework/MetalKit".lstrip("/")
         parts = self.objects("test", [source / "metalview.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / "metalview")

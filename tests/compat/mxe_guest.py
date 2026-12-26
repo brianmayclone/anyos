@@ -98,7 +98,7 @@ def main():
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
         files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("libcxx-test.dylib", "slow-test.dylib", *TESTS)]
         if args.metal_library:
-            files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
+            files += [((args.tests / "metal").resolve(strict=True), f"{GUEST}/metal"), ((args.tests / "exchange").resolve(strict=True), f"{GUEST}/exchange"), (args.metal_library.resolve(strict=True), f"{GUEST}/test.metallib")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
@@ -151,6 +151,7 @@ def main():
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
         if args.metal_library:
             checks.append(("MXE_METAL=1 mac metal /opt/mxe/test.metallib | grep -i -e checks -e fail", "149 checks, 0 failures"))
+            checks.append(("mac exchange 6 | grep -i -e checks -e fail -e free", "0 failures"))
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"
