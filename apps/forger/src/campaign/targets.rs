@@ -54,6 +54,10 @@ pub fn targets(s: &GameState) -> Vec<Target> {
                 let next = c.post.round.map(|r| r.next());
                 all.extend(next.map_or(&ENDS[..], |_| &[]).iter().copied().chain(next).filter_map(|k| stop(s, k)).map(|at| Target { at, name: "Letters" }));
             }
+            Need::Dash(_) => {
+                let (k, name) = if c.express.ride.time.is_none() { (crate::story::dash::FROM, "Start of the race") } else { (crate::story::dash::TO, "End of the race") };
+                all.extend(stop(s, k).map(|at| Target { at, name }));
+            }
             Need::Record(_) if c.second.race.is_none() => all.extend(stop(s, super::second::START).map(|at| Target { at, name: "Start of the race" })),
             Need::Record(_) | Need::Second => all.extend(stop(s, 0).map(|at| Target { at, name: "Platform of Eikdal" })),
             Need::Trail(_) if c.story.counted(*n) == 0 => all.extend(village(s).map(|at| Target { at, name: "The last village" })),

@@ -22,6 +22,7 @@ pub fn works(s: &GameState, id: Id, at: Cell) -> u16 {
         block::GENERATOR => world.engines.iter().filter(|c| near(c, at) && block::fuel(crate::circuit::at(world, **c)).is_some_and(|n| n > 0)).count(),
         block::BOILER => s.sim.boilers.units.iter().filter(|(c, u)| near(c, at) && u.power > 1.0).count(),
         block::LIFT => s.sim.machines.lifts.cabs.iter().filter(|c| c.powered && near(&c.cells[0], at)).count(),
+        block::SUBSTATION => world.feeders.iter().filter(|c| near(c, at) && world.get_block(c[0], c[1], c[2]) == block::SUBSTATION_ON).count(),
         block::SWITCH => {
             let cells = (-ROOM..=ROOM).flat_map(|x| (-ROOM..=ROOM).flat_map(move |y| (-ROOM..=ROOM).map(move |z| [x, y, z])));
             cells.filter(|d| world.get_block(at[0] + d[0], at[1] + d[1], at[2] + d[2]) == block::SWITCH_LIVE).count()

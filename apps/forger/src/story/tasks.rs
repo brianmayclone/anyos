@@ -96,6 +96,11 @@ pub enum Need {
     /// By train to a village off the line, and coal in wagons there.
     Branch,
     Cargo(u16),
+    /// So many kilometres per hour in a power car, with power from the wire.
+    Swift(u16),
+    /// From the first platform to the second within so many seconds, with a
+    /// train that takes its power from the wire.
+    Dash(u16),
     /// The second engine is dug out, it stands at the first station, and it
     /// was there within so many seconds.
     Shed,
@@ -191,6 +196,7 @@ impl Need {
             Self::Storm => f.blown,
             Self::Works(id, n) => (f.works)(id) >= n,
             Self::Power(n) => f.power >= n as f32,
+            Self::Swift(n) => f.swift >= n,
             Self::Lit(n) => f.lit >= n,
             Self::Voyage(_) => f.home,
             Self::Catch => f.caught,

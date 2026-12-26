@@ -57,10 +57,10 @@ Nach jedem Ende geht das Spiel weiter.
 
 ```
 Hauptgeschichte 100 h gerechnet + 58 h geschätzt = 158 h
-Nebenaufgaben   20 h gerechnet + 24 h geschätzt = 45 h
-Zusammen        120 h gerechnet + 83 h geschätzt = 203 h
+Nebenaufgaben   22 h gerechnet + 25 h geschätzt = 47 h
+Zusammen        122 h gerechnet + 83 h geschätzt = 206 h
 Davon Bahnfahrt 699 km = 19 h
-Vorsichtig, Schätzungen halbiert: 162 h, nur Hauptgeschichte 129 h
+Vorsichtig, Schätzungen halbiert: 164 h, nur Hauptgeschichte 129 h
 ```
 
 - **Gerechnet** heißt: Mengen mal gemessene Preise. `tests/graphics/forger_way.rs` misst
@@ -216,7 +216,7 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Was die Antwort verlangt | Lampen für drei Dörfer, Zähler für Kasper oder ein Turm am See | 0.6 h | 0.6 h |
 | Licht für das ganze Land | Zwei Städte und zehn Dörfer am Ring, dann die Heimfahrt | 5.2 h | 1.5 h |
 
-### Nebenaufgaben im Spiel (45 h)
+### Nebenaufgaben im Spiel (47 h)
 
 | Aufgabe | Was zu tun ist | gerechnet | geschätzt |
 |---|---|---:|---:|
@@ -253,6 +253,8 @@ kommt erst mit der Aufgabe in die Welt, alte Spielstände bleiben sonst unverän
 | Ein Loch im See | Im Winter acht Fische durch das Eis angeln | 0.2 h | 0.2 h |
 | Die Winterstraße | 1500 m über Eis, dann Brot und Wolle für Levin | 0.4 h | 0.2 h |
 | Die dunklen Wochen | Zwei Kessel an einer Leitung, 600 kW, Licht in fünf Dörfern, Kohle in drei davon | 1.7 h | 0.6 h |
+| Weiß und leise | Fahrdraht über drei Kilometer, Umspannwerk, Triebkopf und Wagen, 120 km/h | 1.7 h | 0.5 h |
+| Bevor der Kaffee kalt ist | Mit Triebkopf und Wagen in vier Minuten zum nächsten Halt | 0.3 h | 0.3 h |
 
 ## Was dafür gebaut werden muss
 

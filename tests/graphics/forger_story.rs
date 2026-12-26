@@ -14,8 +14,8 @@ use story::choices::*;
 use story::tasks::{all, by_number, Need};
 use story::{Facts, Refused, Story, Taker, Who};
 
-const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, fed: 40, icefish: 1, frozen: 400, beacon: true, voyage: 900, home: true, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999, posted: 1, glass: 99 };
-const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, fed: 0, icefish: 0, frozen: 0, beacon: false, voyage: 0, home: false, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0, posted: 0, glass: 0 };
+const PLENTY: Facts = Facts { carries: &|_| u16::MAX, stands: &|_| u16::MAX, joined: 99, stop: None, depth: 99.0, rides: true, homes: 99, water: None, blown: true, works: &|_| 99, power: 999.0, lit: 99, caught: true, places: 9, staked: [31; 2], line: 63, built: [7; 2], read: 15, known: u32::MAX, chain: 9999.0, sealed: 100, closed: 255, spring: true, dry: 7, flooded: true, lower: 99, ring: [99; 7], burns: 9999.0, cities: 2, pages: 1, temples: 1, sailed: 400, under: 99, above: 255, herd: 9, kinds: 6, quenched: 60, fed: 40, icefish: 1, frozen: 400, beacon: true, voyage: 900, home: true, rescued: 1, smuggled: 1, trail: 1, culled: 1, raids: 1, led: 1, shed: true, second: true, record: true, copied: 1, street: 1, skill: 5, branch: true, cargo: 999, posted: 1, glass: 99, swift: 200, dash: true };
+const NOTHING: Facts = Facts { carries: &|_| 0, stands: &|_| 0, joined: 0, stop: None, depth: 0.0, rides: false, homes: 0, water: None, blown: false, works: &|_| 0, power: 0.0, lit: 0, caught: false, places: 0, staked: [0; 2], line: 0, built: [0; 2], read: 0, known: 0, chain: 0.0, sealed: 0, closed: 0, spring: false, dry: 0, flooded: false, lower: 0, ring: [0; 7], burns: 0.0, cities: 0, pages: 0, temples: 0, sailed: 0, under: 0, above: 0, herd: 0, kinds: 0, quenched: 0, fed: 0, icefish: 0, frozen: 0, beacon: false, voyage: 0, home: false, rescued: 0, smuggled: 0, trail: 0, culled: 0, raids: 0, led: 0, shed: false, second: false, record: false, copied: 0, street: 0, skill: 0, branch: false, cargo: 0, posted: 0, glass: 0, swift: 0, dash: false };
 
 /// The next village whose fountain is still dry.
 fn dry(s: &Story) -> Option<i32> {
@@ -437,7 +437,7 @@ fn ways_and_finds_add_up() {
     assert_eq!(again.check(&Facts { pages: 1, ..NOTHING })[0].number, 90);
     assert_eq!(story::sheets::SHEETS.len(), 12);
     // Side tasks never hold the story up, and open with it.
-    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 81 | 84 | 86 | 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122 | 125))));
+    assert!(all().filter(|t| t.side).all(|t| t.after.iter().any(|n| !by_number(*n).unwrap().side || matches!(*n, 81 | 84 | 86 | 89 | 91 | 103 | 106 | 109 | 110 | 114 | 115 | 116 | 118 | 119 | 120 | 122 | 125))));
     assert!(all().filter(|t| !t.side).all(|t| t.after.iter().all(|n| !by_number(*n).unwrap().side)));
 }
 
@@ -550,4 +550,49 @@ fn a_voyage_ends_at_the_light_in_the_dark() {
     assert_eq!(trip, None);
     sail(&mut trip, 120.0, false, true);
     assert!((0..130).filter_map(|_| sail(&mut trip, 300.0, false, false)).eq([News::GivenUp]));
+}
+
+/// The clock of the fast train runs from the end of one station to the next.
+#[test]
+fn a_ride_against_the_clock_has_one_start_and_one_end() {
+    use story::dash::{Dash, Moment, News, FROM, TO};
+    let at = |stop, aboard, speed| Moment { stop, aboard, speed };
+    let mut d = Dash::default();
+    assert_eq!(d.step(&at(None, true, 90.0), 240, 0.5), None, "not from anywhere");
+    assert_eq!(d.step(&at(Some(TO), true, 90.0), 240, 0.5), None);
+    assert_eq!(d.step(&at(Some(FROM), false, 0.0), 240, 0.5), None, "without a coach");
+    assert_eq!(d.step(&at(Some(FROM), true, 0.0), 240, 0.5), Some(News::Ready));
+    assert_eq!(d.step(&at(Some(FROM), true, 9.0), 240, 0.5), None);
+    assert_eq!(d.step(&at(None, true, 40.0), 240, 0.5), Some(News::Off));
+    (0..200).for_each(|_| assert_eq!(d.step(&at(None, true, 140.0), 240, 0.5), None));
+    assert_eq!(d.step(&at(Some(TO), true, 60.0), 240, 0.5), Some(News::Won(100)));
+    assert!(d.time.is_none());
+    // Too slow, back at the start, and out of the cab.
+    let begin = |d: &mut Dash| {
+        d.step(&at(Some(FROM), true, 0.0), 240, 0.5);
+        assert_eq!(d.step(&at(None, true, 40.0), 240, 0.5), Some(News::Off));
+    };
+    begin(&mut d);
+    assert_eq!(d.step(&at(Some(TO), true, 40.0), 240, 250.0), Some(News::Late(250)));
+    begin(&mut d);
+    assert_eq!(d.step(&at(Some(FROM), true, 5.0), 240, 1.0), Some(News::Ready));
+    begin(&mut d);
+    assert_eq!(d.step(&at(None, false, 0.0), 240, 29.0), None);
+    assert_eq!(d.step(&at(None, false, 0.0), 240, 2.0), Some(News::GivenUp));
+}
+
+/// The speed is kept once it was reached, far away from the substation.
+#[test]
+fn a_speed_is_reached_once() {
+    let mut b = Story::default().pack();
+    b[..16].fill(0xFF);
+    [89usize, 127].iter().for_each(|n| b[n / 8] &= !(1 << (n % 8)));
+    let mut s = Story::unpack(&b).unwrap();
+    assert_eq!(s.open().map(|t| t.number).collect::<Vec<_>>(), [89]);
+    let running = |id| (id == block::SUBSTATION) as u16;
+    assert!(s.check(&Facts { works: &running, ..NOTHING }).is_empty());
+    assert!(s.check(&Facts { swift: 119, ..NOTHING }).is_empty());
+    assert_eq!(s.check(&Facts { swift: 121, ..NOTHING })[0].number, 89);
+    assert!(s.check(&Facts { swift: 0, ..NOTHING }).is_empty());
+    assert_eq!(s.check(&Facts { dash: true, ..NOTHING })[0].number, 127);
 }

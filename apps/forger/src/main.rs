@@ -599,6 +599,9 @@ fn main() {
             if opts.split_whitespace().any(|arg| arg == "--story=glass") {
                 s.demo = Some(demo::glasshouse::glasshouse(s));
             }
+            if opts.split_whitespace().any(|arg| arg == "--story=express") {
+                s.demo = Some(demo::express::story(s));
+            }
             if opts.split_whitespace().any(|arg| arg == "--story=shed") {
                 s.demo = Some(demo::second::second(s));
             }

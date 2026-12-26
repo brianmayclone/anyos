@@ -8,6 +8,8 @@ pub mod choices;
 pub mod curtain;
 #[path = "story/epilogue.rs"]
 pub mod epilogue;
+#[path = "story/dash.rs"]
+pub mod dash;
 #[path = "story/voyage.rs"]
 pub mod voyage;
 #[path = "story/post.rs"]
@@ -182,6 +184,9 @@ pub struct Facts<'a> {
     /// under glass close by.
     pub posted: u16,
     pub glass: u16,
+    /// The fast train: kilometres per hour just now, and there in time.
+    pub swift: u16,
+    pub dash: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -355,11 +360,12 @@ impl Story {
             Need::Record(_) => (f.record as u32, 1),
             Need::Homes(n) => (f.homes.min(n) as u32, n as u32),
             Need::Water(_) | Need::Storm | Need::Catch | Need::Tell(_) | Need::Spring | Need::Flood | Need::Under(_) => (self.handed(task.number, need).min(1) as u32, 1),
-            Need::Voyage(n) | Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) => {
+            Need::Voyage(n) | Need::Works(_, n) | Need::Power(n) | Need::Lit(n) | Need::Chain(n) | Need::Burns(n) | Need::Swift(n) => {
                 let there = match task.needs[need] {
                     _ if self.handed(task.number, need) > 0 => n,
                     Need::Works(id, _) => (f.works)(id),
                     Need::Voyage(_) => f.voyage,
+                    Need::Swift(_) => f.swift,
                     Need::Power(_) => f.power as u16,
                     Need::Chain(_) => f.chain as u16,
                     Need::Burns(_) => f.burns as u16,
@@ -375,6 +381,7 @@ impl Story {
             Need::Ring(part, n) => (f.ring[part as usize].min(n) as u32, n as u32),
             Need::Fed(n) | Need::IceFish(n) | Need::Frozen(n) | Need::Pages(n) | Need::Temples(n) | Need::Sail(n) | Need::Quench(n) | Need::Rescue(n) | Need::Smuggle(n) | Need::Trail(n) | Need::Cull(n) | Need::Raids(n) | Need::Lead(n) | Need::Copied(n) | Need::Street(n) | Need::Post(n) => (self.handed(task.number, need).min(n) as u32, n as u32),
             Need::Above(n) => (f.above.min(n) as u32, n as u32),
+            Need::Dash(_) => (f.dash as u32, 1),
             Need::Glass(n) => (f.glass.min(n) as u32, n as u32),
             Need::Herd(n) => (f.herd.min(n) as u32, n as u32),
             Need::Kinds(n) => (f.kinds.min(n) as u32, n as u32),

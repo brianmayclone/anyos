@@ -14,6 +14,8 @@ const HOST: u32 = crate::net::server::HOST;
 /// Blocks between two masts, and generators beside the substation.
 const APART: usize = 20;
 const GENERATORS: i32 = 10;
+/// The second in which the train of the story goes back to the station.
+const AGAIN: u32 = 60;
 
 /// Masts along the old line up to its next stop.
 fn rig(w: &mut World, stop: i32) -> usize {
@@ -41,6 +43,35 @@ pub enum Part {
     Station,
     Curve,
     Tunnel,
+    /// From the station, with the tasks of the story.
+    Story,
+}
+
+impl Part {
+    fn at_home(self) -> bool {
+        matches!(self, Part::Station | Part::Story)
+    }
+}
+
+/// The two tasks of the story: a wire to the second stop, and the race.
+pub fn story(s: &mut GameState) -> Demo {
+    super::lastrail::first_chapter(s);
+    if let Some(c) = &mut s.campaign {
+        // Everything is done but these two.
+        let mut told = c.story.pack();
+        told[..16].fill(0xFF);
+        [89usize, 127].iter().for_each(|n| told[n / 8] &= !(1 << (n % 8)));
+        c.story = crate::story::Story::unpack(&told).unwrap_or_default();
+        c.tale = None;
+    }
+    let w = &mut s.sim.world;
+    for c in super::lastrail::bed(w, 1) {
+        if rail::shape(w, c).is_none() {
+            let shape = w.lines.planned(c).unwrap_or(0);
+            w.set_block(c[0], c[1], c[2], rail_cell(shape));
+        }
+    }
+    express(s, Part::Story)
 }
 
 /// The place on the old line some way before a curve or tunnel.
@@ -60,7 +91,7 @@ pub fn express(s: &mut GameState, part: Part) -> Demo {
     s.sim.rails.trains.clear();
     let Some([x, y, z]) = s.sim.world.lines.home() else { return Demo::of(Scene::Express(part)) };
     let w = &mut s.sim.world;
-    let start = if part == Part::Station { None } else { before(w, part) };
+    let start = if part.at_home() { None } else { before(w, part) };
     let masts = rig(w, if start.is_some() { 3 } else { 1 });
     // Generators in a row, a cable along them and the substation.
     for i in 0..=GENERATORS + 1 {
@@ -111,6 +142,17 @@ fn view(s: &mut GameState, from: V3, to: V3) {
 }
 
 pub fn act(s: &mut GameState, part: Part, second: u32) {
+    // The first task is over soon. For the race the train starts again.
+    let second = if part == Part::Story && second >= AGAIN {
+        if second == AGAIN {
+            s.sim.leave(HOST);
+            s.player.seat = None;
+            express(s, part);
+        }
+        second - AGAIN
+    } else {
+        second
+    };
     // Without the walk around the station the ride begins at once.
     let second = if part == Part::Station { second } else { second + 20 };
     match second {
@@ -127,6 +169,9 @@ pub fn act(s: &mut GameState, part: Part, second: u32) {
     }
     s.player.forward = second > 25;
     if let Some(e) = s.sim.rails.seen.iter().find(|e| e.id == LEAD) {
+        if let Some(c) = s.campaign.as_ref().filter(|_| part == Part::Story) {
+            anyos_std::println!("forger: story swift={} dash={:?} won={} done={:?}", c.express.speed, c.express.ride.time, c.express.won, [89, 127].map(|n| c.story.is_done(n)));
+        }
         let takes: f32 = s.sim.world.traction.values().sum();
         anyos_std::println!("forger: express {}s at {:?} speed={} power={} takes={} wire={}", second, e.pos.map(floor), e.speed, e.steam, takes, e.burns);
     }

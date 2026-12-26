@@ -316,7 +316,7 @@ pub fn ride(s: &mut GameState) {
     }
 }
 
-/// The steam engine the player is on.
+/// The engine the player is on.
 pub fn engine(s: &GameState) -> Option<&Seen> {
     let ride = match &s.session {
         Session::Guest { client, .. } => client.ride,

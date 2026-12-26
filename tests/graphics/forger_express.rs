@@ -276,3 +276,49 @@ fn the_wire_follows_a_curve() {
     let bare: Vec<&Cell> = track[first..60].iter().filter(|c| l.r.wire.over([c[0] as f32 + 0.5, Y as f32 + 0.16, c[2] as f32 + 0.5]).is_none()).collect();
     assert!(bare.is_empty(), "no wire over {bare:?}");
 }
+
+/// From the first platform to the second below a wire with enough power: the
+/// time of the story can be reached, but not by dawdling.
+#[test]
+fn the_ride_against_the_clock_can_be_won() {
+    for seed in [3, 5, 8, 42] {
+        let mut w = World::with_land(land::mix(seed), land::NEWEST);
+        let home = w.lines.home().unwrap();
+        let mut spot = physics::rail::Spot::middle(&w, home, EAST).unwrap();
+        w.ensure_chunks_around(home[0], home[2], 3);
+        let mut r = Rails::default();
+        r.place(&w, 1, SALOON, spot.cell, EAST).unwrap();
+        r.place(&w, 2, EXPRESS, spot.go(&w, 4.0).unwrap().cell, EAST).unwrap();
+        r.handle(ME, 2, AIR, 0);
+        r.steer(ME, [1.0, 0.0]);
+        let (mut n, mut top) = (0, 0.0f32);
+        let mut clock = None;
+        while w.lines.at_stop(r.seen.last().map_or(home, |s| s.pos.map(math::floor))) != Some(1) && n < 60 * 600 {
+            if n % 60 == 0 {
+                let at = r.seen.last().map_or(home, |s| s.pos.map(math::floor));
+                w.ensure_chunks_around(at[0], at[2], 2);
+                w.chunks.retain(|k, _| (k.0 - (at[0] >> 4)).abs() < 14 && (k.1 - (at[2] >> 4)).abs() < 14);
+                for _ in 0..200 {
+                    if length(sub(spot.point(), at.map(|v| v as f32))) > 130.0 {
+                        break;
+                    }
+                    // The masts stand beside the track, which has to be there.
+                    w.ensure_chunks_around(spot.cell[0], spot.cell[2], 1);
+                    overhead::plant(&mut w, spot.cell);
+                    spot = spot.go(&w, 1.0).unwrap();
+                }
+                r.wire.renew(&w);
+            }
+            r.wire.share.iter_mut().for_each(|s| *s = 1.0);
+            r.step(&mut w, |p| p == ME, DT);
+            top = top.max(r.trains[0].speed);
+            n += 1;
+            if clock.is_none() && w.lines.at_stop(r.seen.last().unwrap().pos.map(math::floor)) != Some(0) {
+                clock = Some(n);
+            }
+        }
+        let time = (n - clock.unwrap()) / 60;
+        println!("{seed}: {time} s, top speed {:.0} km/h", top * 3.6);
+        assert!((60..600).contains(&time), "{seed}: {time}");
+    }
+}

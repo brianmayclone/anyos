@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - **anyOS Studio, large files and projects:** typing in a file with many thousand lines is as quick as in a short one, and undo keeps only what changed instead of whole copies of the text. A large folder opens without waiting for the search for names, which now goes on beside your work.
 - **Menu bar:** an open menu for network, sound, Bluetooth, keyboard or battery follows a change of the display scale. All have the same edge and shadow.
+- **Forger:** land loads faster while you travel, because each piece takes about half as long to prepare. Drivers sit firmly in the cab of the high-speed train at any speed, with a desk before them. Two new side tasks of the campaign lead a wire over the main line and send you to the next stop in under four minutes.
 
 ## 0.5.6435 (2026-12-26)
 

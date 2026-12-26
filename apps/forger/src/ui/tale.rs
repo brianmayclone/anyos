@@ -91,6 +91,8 @@ fn need(n: &Need, (has, all): (u32, u32)) -> (String, String) {
         Need::Second => (String::from(t("Number Two in Eikdal")), mark(has)),
         Need::Post(_) => (String::from(t("Rounds in time")), count),
         Need::Glass(_) => (String::from(t("Ripe wheat under glass")), count),
+        Need::Swift(_) => (String::from(t("Kilometres per hour")), count),
+        Need::Dash(all) => (tf("Under {} minutes", &[&(all / 60)]), mark(has)),
         Need::Record(all) => (tf("Under {} minutes", &[&(all / 60)]), mark(has)),
         Need::Trail(_) => (String::from(t("Places on the trail")), count),
         Need::Cull(_) => (String::from(t("Wolves shot")), count),
@@ -145,7 +147,12 @@ fn needs(p: &Painter, x: i32, mut y: i32, w: i32, s: &GameState, story: &Story, 
             what = place(s, *stop);
         }
         // The clock of the race.
-        if let (Need::Record(all), Some(time)) = (n, s.campaign.as_ref().and_then(|c| c.second.race)) {
+        let clock = s.campaign.as_ref().and_then(|c| match n {
+            Need::Record(all) => c.second.race.map(|time| (all, time)),
+            Need::Dash(all) => c.express.ride.time.map(|time| (all, time)),
+            _ => None,
+        });
+        if let Some((all, time)) = clock {
             let left = (*all as i32 - time as i32).max(0);
             (what, count) = (String::from(t("Time left")), format!("{}:{:02}", left / 60, left % 60));
         }

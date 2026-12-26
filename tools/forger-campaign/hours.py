@@ -141,6 +141,8 @@ SIDE = [
  ("Ein Loch im See", "Im Winter acht Fische durch das Eis angeln", h(8 * 50) + walk(0.6), 0.2),
  ("Die Winterstraße", "1500 m über Eis, dann Brot und Wolle für Levin", walk(1.5 * 1.4) + bring(food=24) + h(12 * 15), 0.2),
  ("Die dunklen Wochen", "Zwei Kessel an einer Leitung, 600 kW, Licht in fünf Dörfern, Kohle in drei davon", build(brick=250, stone=40, turbine=2, cable=40, iron=40) + bring(coal=320) + ride(4 * HOP) + plan(10), 0.6),
+ ("Weiß und leise", "Fahrdraht über drei Kilometer, Umspannwerk, Triebkopf und Wagen, 120 km/h", bring(iron=235, cable=410, glass=53, gold=8) + h(3.1 * 1000 / 2) + plan(10), 0.5),
+ ("Bevor der Kaffee kalt ist", "Mit Triebkopf und Wagen in vier Minuten zum nächsten Halt", ride(3 * HOP), 0.3),
 ]
 
 # Tasks that are planned and not in the game yet.
