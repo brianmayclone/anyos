@@ -3,6 +3,8 @@
 
 Needs xvfb-run -a and a 4096 MiB image of anyOS, as rdp_desktop.py.
 """
+import ctypes
+import os
 from pathlib import Path
 import re
 import secrets
@@ -23,6 +25,8 @@ DENY, ALLOW, STOP = (799, 107), (930, 107), (864, 107)
 SYMBOL = (946, 12)
 LOGO, LOG_OUT = (18, 12), (80, 191)
 VNC_PASSWORD = b"testonly"
+# Places in the dock of 1024x768
+FINDER, TERMINAL, DOCK = 392, 572, 725
 
 
 class Viewer:
@@ -95,7 +99,57 @@ class Viewer:
         self.sock.sendall(struct.pack(">BBxxI", 4, 1, keysym) + struct.pack(">BBxxI", 4, 0, keysym))
 
 
-def watch(port, password, seconds, output, resize):
+    def click(self, x, y):
+        for buttons in (0, 1, 0):
+            self.sock.sendall(struct.pack(">BBHH", 5, buttons, x, y))
+            time.sleep(.2)
+
+
+def use_terminal(guest, click, enter, command):
+    """Click and type like the viewer. The command must arrive in the Terminal."""
+    for x in FINDER, TERMINAL:
+        # Away from the dock first, it moves its icons under the pointer.
+        click(20, 400)
+        time.sleep(1)
+        click(x, DOCK)
+        time.sleep(4)
+    enter(command)
+    time.sleep(2)
+    guest.screenshot(command)
+    guest.wait(b"spawn: '/System/bin/" + command.encode() + b"'", 20)
+    guest.wait(guest.done, 20)
+
+
+def x_input():
+    """The mouse and the keyboard of the display that shows the RDP client"""
+    x, xt = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XStringToKeysym.restype = ctypes.c_ulong
+    display = ctypes.c_void_p(x.XOpenDisplay(os.environ["DISPLAY"].encode()))
+    check(bool(display), "no display")
+
+    def click(to_x, to_y):
+        xt.XTestFakeMotionEvent(display, -1, to_x, to_y, 0)
+        x.XFlush(display)
+        time.sleep(.3)
+        for down in 1, 0:
+            xt.XTestFakeButtonEvent(display, 1, down, 0)
+            x.XFlush(display)
+            time.sleep(.2)
+
+    def enter(text):
+        for name in [*text, "Return"]:
+            code = x.XKeysymToKeycode(display, ctypes.c_ulong(x.XStringToKeysym(name.encode())))
+            for down in 1, 0:
+                xt.XTestFakeKeyEvent(display, code, down, 0)
+                x.XFlush(display)
+                time.sleep(.05)
+
+    return click, enter
+
+
+def watch(guest, port, password, seconds, output, resize):
+    from PIL import Image
     viewer = Viewer(port)
     viewer.ask(True)
     viewer.update()
@@ -103,6 +157,13 @@ def watch(port, password, seconds, output, resize):
     viewer.key(0xFF09)
     viewer.type(password.decode())
     viewer.key(0xFF0D)
+    time.sleep(12)
+
+    def enter(text):
+        viewer.type(text)
+        viewer.key(0xFF0D)
+
+    use_terminal(guest, viewer.click, enter, "uptime")
     start, updates, changed = time.monotonic(), 0, 0
     while time.monotonic() - start < seconds:
         viewer.ask()
@@ -210,7 +271,7 @@ def main():
             # The server can be ready before the command ends.
             if b"vncd: listening on" not in guest.command("svc start vncd"):
                 guest.wait(rb"vncd: listening on", 30)
-            watch(vnc_port, password, args.seconds, args.output / "vnc.png", fixture)
+            watch(guest, vnc_port, password, args.seconds, args.output / "vnc.png", fixture)
             print("VNC: PASS", flush=True)
             fixture("enable")
             time.sleep(1)
@@ -222,6 +283,7 @@ def main():
                 check(proc.poll() is None, "client disconnected")
                 picture = capture(args.output / "rdp.png")
                 check(len(picture.resize((64, 48)).getcolors(3072)) > 30, "no desktop over RDP")
+                use_terminal(guest, *x_input(), "whoami")
             print("RDP: PASS", flush=True)
             guest.command("open /Applications/Screenshot.app")
             time.sleep(6)
