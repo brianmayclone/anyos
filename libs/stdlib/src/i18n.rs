@@ -60,7 +60,20 @@ pub fn init() {
 
     // Load translation file
     let path = alloc::format!("{}/{}.json", TRANSLATIONS_DIR, lang);
-    let map = load_translations(&path);
+    let mut map = load_translations(&path);
+    if lang == "gsw" {
+        // What has no Swiss German wording yet appears in German.
+        let german = load_translations(&alloc::format!("{}/de.json", TRANSLATIONS_DIR));
+        map = match (map, german) {
+            (Some(own), Some(mut all)) => {
+                for (key, text) in own.iter() {
+                    all.insert(key.clone(), text.clone());
+                }
+                Some(all)
+            }
+            (own, german) => own.or(german),
+        };
+    }
 
     unsafe {
         CURRENT_LANG = Some(String::from(lang.as_str()));

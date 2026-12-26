@@ -6,6 +6,14 @@ extern crate self as libhttp_client;
 pub mod hashmap {
     pub use std::collections::HashMap;
 }
+pub mod i18n {
+    pub fn either(_: &'static str, german: &'static str) -> &'static str {
+        german
+    }
+    pub fn lang() -> &'static str {
+        "de"
+    }
+}
 /// The part of the system that reads and stores the time zone
 pub mod fs {
     pub fn read_to_string(_: &str) -> Result<String, u32> {
