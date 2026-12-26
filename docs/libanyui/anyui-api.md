@@ -1055,6 +1055,7 @@ fn clear_highlights(&self)               // Remove all line highlights
 // Colours from outside
 fn set_line_colors(&self, first: u32, gone: u32, data: &[u32]) // Text colours of lines in place of the syntax definition
 fn set_notes(&self, notes: &[(u32, String)]) // Quiet text behind lines, such as values. Goes once the line changes
+fn set_app_keys(&self, keys: &[[u32; 3]])        // Code, sign, modifiers: keys the text leaves to the window
 fn set_notes_clickable(&self, clickable: bool)   // A click on a note calls on_line_clicked
 fn on_line_clicked(&self, f)                     // Line, and whether it was its note instead of its mark
 fn next_stop(&self) -> bool                      // Goes there as Tab does, false if there is none

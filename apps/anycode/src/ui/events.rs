@@ -24,6 +24,12 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        // A chosen file has a use of its own for these two.
+        let of_files = s.sidebar.focused && matches!(e.keycode, anyui::KEY_F2 | anyui::KEY_DELETE) && e.modifiers == 0;
+        if !of_files && crate::ui::shortcuts_window::pressed(e, execute_palette_command) {
+            return;
+        }
+
         // Printable shortcuts follow the translated character (including layouts
         // such as QWERTZ). Function and navigation keys use keycode instead.
         let key = if e.char_code < 128 {
@@ -34,8 +40,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
 
         // Quick Open: Ctrl+P
         if e.ctrl() && !e.shift() && key == b'P' as u32 {
-            let root = s.current_project.as_ref().map(|p| p.root.as_str());
-            s.command_palette.show_files(root);
+            quick_open();
             return;
         }
 
@@ -297,6 +302,19 @@ pub fn wire_keyboard(win: &anyui::Window) {
     });
 }
 
+fn quick_open() {
+    let s = app();
+    let root = s.current_project.as_ref().map(|p| p.root.as_str());
+    s.command_palette.show_files(root);
+}
+
+fn complete_word() {
+    match super::notebook_view::active() {
+        Some(view) => view.complete(),
+        None => commands::show_completion_list(),
+    }
+}
+
 fn find_references() {
     if !assist::request(Request::References) {
         assist::no_server();
@@ -418,6 +436,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
         289 => commands::toggle_uses(),
+        290 => crate::ui::shortcuts_window::show(),
         287 => crate::ui::snippets_window::show(None),
         288 => commands::snippet_from_selection(),
         282 => {
@@ -446,6 +465,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         37 => commands::manage_crates(),
         38 => commands::show_project_properties(),
         40 => commands::about(),
+        42 => crate::ui::shortcuts_window::show(),
         41 => app().command_palette.show_commands(),
         50 => commands::switch_sidebar_view(5),
         51 => commands::ai_action(ai::CodeAction::Explain),
@@ -1401,6 +1421,7 @@ fn execute_palette_command(cmd_id: u32) {
         281 => commands::toggle_block_headings(),
         286 => commands::toggle_inline_hints(),
         289 => commands::toggle_uses(),
+        290 => crate::ui::shortcuts_window::show(),
         287 => crate::ui::snippets_window::show(None),
         288 => commands::snippet_from_selection(),
         282 => {
@@ -1521,6 +1542,9 @@ fn execute_palette_command(cmd_id: u32) {
         176 => crate::ui::workloads_dialog::show(),
         177 => crate::ui::drivers_dialog::show(),
         178 => crate::logic::app_install::request(),
+        291 => quick_open(),
+        292 => complete_word(),
+        293 => app().command_palette.show_commands(),
         199 => commands::about(),
         _ => {}
     }

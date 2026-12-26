@@ -25,6 +25,7 @@ pub mod notice;
 pub mod pick_dialog;
 pub mod output_panel;
 pub mod problems_panel;
+pub mod menu;
 pub mod project_properties_dialog;
 pub mod rename_dialog;
 pub mod run_panel;
@@ -33,6 +34,7 @@ pub mod relations_panel;
 pub mod search_panel;
 pub mod settings_dialog;
 pub mod sidebar;
+pub mod shortcuts_window;
 pub mod snippets_window;
 pub mod status_bar;
 pub mod storyboard_event_dialog;
@@ -64,7 +66,9 @@ pub mod performance_panel;
 
 /// Name of a key combination in the user's language.
 pub fn keys(combination: &str) -> anyos_std::String {
-    let parts: anyos_std::Vec<&str> = combination.split('+').map(anyos_std::i18n::t).collect();
+    // As a word of its own this is a folder.
+    let name = |part| anyos_std::i18n::t(if part == "Home" { "Home Key" } else { part });
+    let parts: anyos_std::Vec<&str> = combination.split('+').map(name).collect();
     parts.join("+")
 }
 

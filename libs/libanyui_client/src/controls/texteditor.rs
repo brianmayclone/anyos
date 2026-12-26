@@ -528,6 +528,15 @@ impl TextEditor {
         (lib().on_click_fn)(self.ctrl.id, thunk, ud);
     }
 
+    /// Keys that the text leaves to the window, even if it has a use of its own
+    /// for them. Each is a code, a sign and what is held (`MOD_*`), with 0 for
+    /// the code or the sign. Shift is not told for signs, only for letters.
+    pub fn set_app_keys(&self, keys: &[[u32; 3]]) {
+        if let Some(set) = lib().texteditor_set_app_keys {
+            set(self.ctrl.id, keys.as_ptr(), keys.len() as u32);
+        }
+    }
+
     /// Whether the user can click on notes. They become brighter under the
     /// pointer then.
     pub fn set_notes_clickable(&self, clickable: bool) {

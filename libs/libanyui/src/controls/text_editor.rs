@@ -294,6 +294,8 @@ pub struct TextEditor {
     pub(super) hinted_lines: usize,
     pub(super) noted_lines: usize,
     pub(super) notes_clickable: bool,
+    /// Keys that belong to the application: code, sign and what is held.
+    app_keys: Vec<[u32; 3]>,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
     /// All matches of this are marked.
@@ -347,6 +349,7 @@ impl TextEditor {
             hinted_lines: 0,
             noted_lines: 0,
             notes_clickable: false,
+            app_keys: Vec::new(),
             palette: [0; 5],
             find: None,
             marks: None,
@@ -356,6 +359,27 @@ impl TextEditor {
             clicked_mark: None,
             clicked_note: None,
         }
+    }
+
+    /// Keys that the text leaves to the application, even if it has a use of its
+    /// own for them. Each has a code or a sign. Shift is part of a sign.
+    pub fn set_app_keys(&mut self, keys: Vec<[u32; 3]>) {
+        self.app_keys = keys;
+    }
+
+    fn is_app_key(&self, code: u32, sign: u32, held: u32) -> bool {
+        use crate::control::{MOD_ALT, MOD_CTRL, MOD_SHIFT};
+        let sign = char::from_u32(sign).unwrap_or('\0');
+        self.app_keys.iter().any(|&[own, letter, with]| {
+            let mut held = held & (MOD_SHIFT | MOD_CTRL | MOD_ALT);
+            if own != 0 {
+                return own == code && with == held;
+            }
+            if !sign.is_alphanumeric() {
+                held &= !MOD_SHIFT;
+            }
+            with == held && char::from_u32(letter).is_some_and(|l| l.to_lowercase().eq(sign.to_lowercase()))
+        })
     }
 
     /// Shows marks for lines and gives them their own column. A click there
@@ -2082,6 +2106,9 @@ impl Control for TextEditor {
         let has_shift = (modifiers & MOD_SHIFT) != 0;
         let has_alt = (modifiers & MOD_ALT) != 0;
 
+        if self.is_app_key(keycode, char_code, modifiers) {
+            return EventResponse::IGNORED;
+        }
         if self.suggesting
             && matches!(keycode, KEY_UP | KEY_DOWN | KEY_ENTER | KEY_TAB | KEY_ESCAPE)
         {

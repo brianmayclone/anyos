@@ -6293,5 +6293,18 @@
   "Select the code for the snippet first": "Zersch de Code für de Baustei uswähle",
   "1 use": "1 Mal bruucht",
   "{} uses": "{} Mal bruucht",
-  "Uses of Functions and Types": "Verwändige vo Funktione und Type"
+  "Uses of Functions and Types": "Verwändige vo Funktione und Type",
+  "Keyboard Shortcuts...": "Tastechürzel ...",
+  "Search for a command or its keys": "Befähl oder Taste sueche",
+  "No matching commands": "Kei passendi Befähl",
+  "Press the new keys. Esc cancels.": "Neui Taste drücke. Esc bricht ab.",
+  "Use {} for “{}”?": "{} für „{}“ bruuche?",
+  "Use Keys": "Taste bruuche",
+  "Home Key": "Pos1",
+  "Page Up": "Bild uf",
+  "Page Down": "Bild ab",
+  "Keys": "Taste",
+  "Only with Ctrl or Alt, or a function key.": "Nur mit Strg, Alt oder Funktionstaste.",
+  "These keys are not free.": "Die Taste sind nid frei.",
+  "“{}” uses them now.": "Bis jetzt ghöre si zu „{}“."
 }

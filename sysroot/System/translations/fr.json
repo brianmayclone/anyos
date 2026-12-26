@@ -8186,5 +8186,18 @@
   "Select the code for the snippet first": "Sélectionnez d’abord le code de l’extrait",
   "1 use": "1 utilisation",
   "{} uses": "{} utilisations",
-  "Uses of Functions and Types": "Utilisations des fonctions et types"
+  "Uses of Functions and Types": "Utilisations des fonctions et types",
+  "Keyboard Shortcuts...": "Raccourcis clavier...",
+  "Search for a command or its keys": "Chercher une commande ou ses touches",
+  "No matching commands": "Aucune commande correspondante",
+  "Press the new keys. Esc cancels.": "Appuyez sur les nouvelles touches. Échap annule.",
+  "Use {} for “{}”?": "Utiliser {} pour « {} » ?",
+  "Use Keys": "Utiliser",
+  "Home Key": "Début",
+  "Page Up": "Page préc.",
+  "Page Down": "Page suiv.",
+  "Keys": "Touches",
+  "Only with Ctrl or Alt, or a function key.": "Avec Ctrl, Alt ou une touche de fonction.",
+  "These keys are not free.": "Ces touches ne sont pas libres.",
+  "“{}” uses them now.": "« {} » les utilise actuellement."
 }

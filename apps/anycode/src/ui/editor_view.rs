@@ -164,20 +164,19 @@ impl EditorView {
         breadcrumb_bar.add(&line_history);
 
         // Back stands left of Forward, as in the Finder.
-        let way = |icon, tooltip: &str, margin, back| {
+        let way = |icon, margin, back| {
             let button = ui::PlainButton::new("");
             button.set_dock(ui::DOCK_LEFT);
             button.set_size(28, 26);
             button.set_margin(margin, 2, 0, 2);
             button.set_system_icon(icon, ui::IconType::Outline, tc.text, 18);
-            button.set_tooltip(&alloc::format!("{} ({})", tooltip, super::keys(if back { "Alt+Left" } else { "Alt+Right" })));
             button.set_enabled(false);
             button.on_click(move |_| crate::logic::commands::go_back(back));
             breadcrumb_bar.add(&button);
             button
         };
-        let back = way("chevron-left", anyos_std::i18n::t("Back"), 8, true);
-        let forward = way("chevron-right", anyos_std::i18n::t("Forward"), 2, false);
+        let back = way("chevron-left", 8, true);
+        let forward = way("chevron-right", 2, false);
 
         let breadcrumb_label = ui::Label::new(anyos_std::i18n::t("No file open"));
         breadcrumb_label.set_dock(ui::DOCK_FILL);
@@ -457,6 +456,14 @@ impl EditorView {
     }
 
     /// Whether there are places to go back and forward to.
+    /// Names the ways back and forward with their keys.
+    pub fn name_ways(&self, keys: impl Fn(u32) -> String) {
+        for (button, name, command) in [(&self.back, "Back", 239), (&self.forward, "Forward", 240)] {
+            let (name, keys) = (anyos_std::i18n::t(name), keys(command));
+            button.set_tooltip(&if keys.is_empty() { String::from(name) } else { alloc::format!("{} ({})", name, keys) });
+        }
+    }
+
     pub fn set_ways(&self, back: bool, forward: bool) {
         self.back.set_enabled(back);
         self.forward.set_enabled(forward);
@@ -695,6 +702,7 @@ impl Config {
         editor.set_keeps_headings(self.block_headings);
         editor.set_overview(true);
         editor.set_wheel_zooms(true);
+        editor.set_app_keys(&self.app_keys);
     }
 
     /// The rules of the project come before the settings.

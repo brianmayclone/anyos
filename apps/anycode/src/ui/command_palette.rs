@@ -15,8 +15,10 @@ pub struct PaletteCommand {
     pub label: String,
     pub category: String,
     pub shortcut: String,
+    /// Its keys unless the user has chosen others.
+    pub usual: &'static str,
     /// Found by its English name in any language, too.
-    english: String,
+    pub english: String,
 }
 
 #[derive(Clone)]
@@ -189,7 +191,7 @@ impl CommandPalette {
             (279, "Break at Function...", "Debug", ""),
             (107, "Open Recent Project", "File", ""),
             (110, "Build", "Build", "F7"),
-            (111, "Run", "Build", "F5"),
+            (111, "Run", "Build", "Alt+F5"),
             (112, "Test", "Build", ""),
             (113, "Check", "Build", ""),
             (114, "Clean", "Build", ""),
@@ -235,7 +237,7 @@ impl CommandPalette {
             (142, "Configuration: Release", "Build", ""),
             (144, "Start Debugging", "Debug", "F5"),
             (145, "Toggle Breakpoint", "Debug", "F9"),
-            (146, "Continue", "Debug", "F5"),
+            (146, "Continue", "Debug", ""),
             (147, "Pause", "Debug", ""),
             (148, "Step Over", "Debug", "F10"),
             (180, "Step Into", "Debug", "F11"),
@@ -295,6 +297,10 @@ impl CommandPalette {
             (206, "Debug with Extension...", "Debug", ""),
             (205, "Colour Theme...", "Extensions", ""),
             (204, "Restart Extensions", "Extensions", ""),
+            (290, "Keyboard Shortcuts...", "Settings", ""),
+            (291, "Quick Open", "File", "Ctrl+P"),
+            (292, "Complete Word", "Code", "Ctrl+Space"),
+            (293, "Command Palette", "View", "Ctrl+Shift+P"),
             (199, "About anyOS Studio", "Help", ""),
         ];
 
@@ -304,8 +310,26 @@ impl CommandPalette {
                 label: String::from(anyos_std::i18n::t(label)),
                 category: String::from(anyos_std::i18n::t(category)),
                 shortcut: if shortcut.is_empty() { String::new() } else { super::keys(shortcut) },
+                usual: shortcut,
                 english: format!("{category}: {label}"),
             });
+        }
+    }
+
+    pub fn commands(&self) -> &[PaletteCommand] {
+        &self.commands
+    }
+
+    /// The keys of a command now, in the user's language.
+    pub fn keys_of(&self, id: u32) -> &str {
+        self.commands.iter().find(|c| c.id == id).map_or("", |c| c.shortcut.as_str())
+    }
+
+    /// Takes over the keys that the user has chosen.
+    pub fn show_keys(&mut self, own: &[crate::logic::shortcuts::Own]) {
+        for command in self.commands.iter_mut().filter(|c| c.id < EXTENSIONS) {
+            let keys = crate::logic::shortcuts::current(own, (&command.english, command.usual));
+            command.shortcut = if keys.is_empty() { String::new() } else { super::keys(keys) };
         }
     }
 
@@ -318,6 +342,7 @@ impl CommandPalette {
                 label,
                 category,
                 shortcut: String::new(),
+                usual: "",
                 english: String::new(),
             });
         }

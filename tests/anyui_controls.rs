@@ -85,6 +85,8 @@ mod tab_tests;
 mod heading_tests;
 #[path = "anyui/follow.rs"]
 mod follow_tests;
+#[path = "anyui/app_keys.rs"]
+mod app_key_tests;
 #[path = "anyui/notes.rs"]
 mod note_tests;
 #[path = "anyui/overview.rs"]

@@ -8185,5 +8185,18 @@
   "Select the code for the snippet first": "Zuerst den Code für den Baustein auswählen",
   "1 use": "1-mal verwendet",
   "{} uses": "{}-mal verwendet",
-  "Uses of Functions and Types": "Verwendungen von Funktionen und Typen"
+  "Uses of Functions and Types": "Verwendungen von Funktionen und Typen",
+  "Keyboard Shortcuts...": "Tastenkürzel ...",
+  "Search for a command or its keys": "Befehl oder Tasten suchen",
+  "No matching commands": "Keine passenden Befehle",
+  "Press the new keys. Esc cancels.": "Neue Tasten drücken. Esc bricht ab.",
+  "Use {} for “{}”?": "{} für „{}“ verwenden?",
+  "Use Keys": "Tasten verwenden",
+  "Home Key": "Pos1",
+  "Page Up": "Bild auf",
+  "Page Down": "Bild ab",
+  "Keys": "Tasten",
+  "Only with Ctrl or Alt, or a function key.": "Nur mit Strg, Alt oder Funktionstaste.",
+  "These keys are not free.": "Diese Tasten sind nicht frei.",
+  "“{}” uses them now.": "Bisher gehören sie zu „{}“."
 }

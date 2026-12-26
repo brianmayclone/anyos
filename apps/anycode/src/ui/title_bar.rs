@@ -22,25 +22,26 @@ pub struct State {
     pub debugging: Option<bool>,
 }
 
-type Command = (&'static str, &'static str, fn());
+/// Symbol, name, what it does, and its number in the command palette.
+type Command = (&'static str, &'static str, fn(), u32);
 
-const NEW: Command = ("file-plus", "New...", commands::new_file);
-const OPEN: Command = ("folder-open", "Open Folder", commands::open_folder);
-const BUILD: Command = ("hammer", "Build", commands::build);
-const RUN: Command = ("player-play", "Run", commands::run);
-const DEBUG: Command = ("bug", "Start Debugging (F5)", debug);
-const CONTINUE: Command = ("player-play", "Continue (F5)", debugging::resume);
-const PAUSE: Command = ("player-pause", "Pause", debugging::pause);
-const STEP_OVER: Command = ("arrow-bounce", "Step Over (F10)", debugging::step_over);
-const STEP_INTO: Command = ("step-into", "Step Into (F11)", debugging::step_into);
-const STEP_OUT: Command = ("step-out", "Step Out (Shift+F11)", debugging::step_out);
-const RESTART: Command = ("rotate-clockwise", "Restart", debugging::restart);
-const STOP: Command = ("player-stop", "Stop (Shift+F5)", commands::stop);
-const OUTPUT: Command = ("layout-bottombar", "Output", output);
-const PAGE: Command = ("world", "Open in Browser", commands::open_served_page);
-const PROPERTIES: Command = ("layout-sidebar-right", "Properties", commands::toggle_inspector);
-const PALETTE: Command = ("command", "Command Palette", palette);
-const SETTINGS: Command = ("settings", "Settings", commands::open_settings);
+const NEW: Command = ("file-plus", "New...", commands::new_file, 100);
+const OPEN: Command = ("folder-open", "Open Folder", commands::open_folder, 101);
+const BUILD: Command = ("hammer", "Build", commands::build, 110);
+const RUN: Command = ("player-play", "Run", commands::run, 111);
+const DEBUG: Command = ("bug", "Start Debugging", debug, 144);
+const CONTINUE: Command = ("player-play", "Continue", debugging::resume, 144);
+const PAUSE: Command = ("player-pause", "Pause", debugging::pause, 147);
+const STEP_OVER: Command = ("arrow-bounce", "Step Over", debugging::step_over, 148);
+const STEP_INTO: Command = ("step-into", "Step Into", debugging::step_into, 180);
+const STEP_OUT: Command = ("step-out", "Step Out", debugging::step_out, 181);
+const RESTART: Command = ("rotate-clockwise", "Restart", debugging::restart, 186);
+const STOP: Command = ("player-stop", "Stop", commands::stop, 115);
+const OUTPUT: Command = ("layout-bottombar", "Output", output, 127);
+const PAGE: Command = ("world", "Open in Browser", commands::open_served_page, 0);
+const PROPERTIES: Command = ("layout-sidebar-right", "Properties", commands::toggle_inspector, 0);
+const PALETTE: Command = ("command", "Command Palette", palette, 293);
+const SETTINGS: Command = ("settings", "Settings", commands::open_settings, 160);
 
 /// The place in this list plus one is the number of the command.
 const ALL: [Command; 17] = [
@@ -94,7 +95,9 @@ impl TitleBar {
             .iter()
             .filter_map(|(command, enabled)| {
                 let id = ALL.iter().position(|c| c.1 == command.1)? as u32 + 1;
-                Some(TitleAction::new(id, command.0, t(command.1)).enabled(*enabled))
+                let keys = crate::app().command_palette.keys_of(command.3);
+                let name = if keys.is_empty() { t(command.1).into() } else { alloc::format!("{} ({})", t(command.1), keys) };
+                Some(TitleAction::new(id, command.0, &name).enabled(*enabled))
             })
             .collect();
         // A new list ends a click that has just begun.

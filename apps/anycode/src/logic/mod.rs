@@ -95,6 +95,7 @@ pub mod text_view;
 pub mod tidy;
 pub mod widen;
 pub mod side_editor;
+pub mod shortcuts;
 pub mod snippets;
 pub mod source_control;
 pub mod storyboard;

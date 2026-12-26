@@ -55,6 +55,10 @@ pub struct Config {
     pub trusted_projects: Vec<String>,
     pub session_project: String,
     pub snippets: Vec<super::snippets::Snippet>,
+    /// Keys the user has chosen for commands.
+    pub shortcuts: Vec<super::shortcuts::Own>,
+    /// Those that a text leaves to the program because of them. Not stored.
+    pub app_keys: Vec<[u32; 3]>,
     pub session_files: Vec<String>,
     pub session_pinned: Vec<String>,
     pub session_active_file: String,
@@ -229,6 +233,8 @@ impl Config {
             trusted_projects: json_str_array(&val, "trusted_projects"),
             session_project: json_str(&val, "session_project", ""),
             snippets: super::snippets::read(&val["snippets"]),
+            shortcuts: super::shortcuts::read(&val["shortcuts"]),
+            app_keys: Vec::new(),
             session_files: json_str_array(&val, "session_files"),
             session_pinned: json_str_array(&val, "session_pinned"),
             session_active_file: json_str(&val, "session_active_file", ""),
@@ -327,6 +333,7 @@ impl Config {
             Value::String(self.session_project.clone()),
         );
         obj.set("snippets", super::snippets::write(&self.snippets));
+        obj.set("shortcuts", super::shortcuts::write(&self.shortcuts));
         obj.set("session_files", json_string_array(&self.session_files));
         obj.set("session_pinned", json_string_array(&self.session_pinned));
         obj.set(
@@ -407,6 +414,8 @@ impl Config {
             trusted_projects: Vec::new(),
             session_project: String::new(),
             snippets: Vec::new(),
+            shortcuts: Vec::new(),
+            app_keys: Vec::new(),
             session_files: Vec::new(),
             session_pinned: Vec::new(),
             session_active_file: String::new(),

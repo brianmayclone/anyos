@@ -149,6 +149,10 @@ impl WelcomeTab {
             body.add(&pair);
             pair
         };
+        let keys = |name, usual| match crate::logic::shortcuts::current(&config.shortcuts, (name, usual)) {
+            "" => alloc::string::String::new(),
+            keys => super::keys(keys),
+        };
         let open = pair();
         tile(
             &open,
@@ -156,7 +160,7 @@ impl WelcomeTab {
             "folder-open",
             tc.accent,
             t("Open Folder"),
-            &super::keys("Ctrl+O"),
+            &keys("File: Open Folder", "Ctrl+O"),
         );
         tile(
             &open,
@@ -181,7 +185,7 @@ impl WelcomeTab {
             "file-plus",
             tc.accent,
             t("New File"),
-            &super::keys("Ctrl+N"),
+            &keys("File: New File", "Ctrl+N"),
         );
 
         let recent: alloc::vec::Vec<_> = config
@@ -218,7 +222,7 @@ impl WelcomeTab {
         }
         if recent.is_empty() {
             for (id, icon, label, key) in [
-                (4, "command", t("Command Palette"), &super::keys("Ctrl+Shift+P")[..]),
+                (4, "command", t("Command Palette"), &keys("View: Command Palette", "Ctrl+Shift+P")[..]),
                 (7, "adjustments", t("Toolchains"), ""),
             ] {
                 let item = action(icon, tc.accent, label, key);

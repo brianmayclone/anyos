@@ -3349,6 +3349,20 @@ pub extern "C" fn anyui_texteditor_take_clicked_mark(id: ControlId) -> u32 {
     editor.and_then(|te| te.take_clicked_mark()).unwrap_or(u32::MAX)
 }
 
+/// Keys that a text leaves to the application: `count` times code, sign and
+/// modifiers. See `TextEditor::set_app_keys`.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_app_keys(id: ControlId, keys: *const [u32; 3], count: u32) {
+    let list = if keys.is_null() || count == 0 {
+        Vec::new()
+    } else {
+        unsafe { core::slice::from_raw_parts(keys, count as usize) }.to_vec()
+    };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_app_keys(list);
+    }
+}
+
 /// Whether a click on a note calls the click handler.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_set_notes_clickable(id: ControlId, clickable: u32) {
