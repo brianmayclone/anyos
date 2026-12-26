@@ -51,6 +51,16 @@ fn packages() {
         let package = libdmg::pkg::open(&archive, Vec::new(), &mut |_| Ok(())).unwrap();
         let (found, others) = libmxecore::apps_in_package(&package.volume);
         println!("{} | {signer:?} | scripts {} | {} apps, {others} other files", file.display(), package.scripts, found.len());
+        let shared = libmxecore::shared::files(&package.volume).unwrap();
+        println!("  {} shared entries, {} for everybody", shared.len(), shared.iter().filter(|s| s.open).count());
+        // Each folder comes before what is in it.
+        let mut folders = std::collections::HashSet::new();
+        for s in &shared {
+            assert!(s.path.rsplit_once('/').is_none_or(|(above, _)| folders.contains(above)), "{}", s.path);
+            if s.folder {
+                folders.insert(s.path.as_str());
+            }
+        }
         assert!(matches!(signer, Signature::Developer { .. }));
         for node in found {
             let app = inspect(&package.volume, node).unwrap();

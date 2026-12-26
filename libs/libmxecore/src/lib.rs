@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod catalog;
 pub mod icon;
+pub mod shared;
 pub mod signature;
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
@@ -179,17 +180,23 @@ fn inside(path: &str, target: &str) -> bool {
     })
 }
 
+/// Whether anyOS can store a file under this path, `before` bytes into a longer one.
+fn allowed_name(path: &str, before: usize) -> Result<()> {
+    if path.len() + before > PATH {
+        return Err(Error::Unsupported("a path that is too long"));
+    }
+    if path.bytes().any(|b| b < 32 || b"\\:*?\"<>|".contains(&b)) {
+        return Err(Error::Unsupported("a file name with characters that anyOS does not allow"));
+    }
+    Ok(())
+}
+
 /// Everything to create, folders before their contents.
 pub fn plan(volume: &Volume, app: &App) -> Result<Vec<Entry>> {
     let (mut list, mut links) = (Vec::new(), Vec::new());
     let mut seen = BTreeSet::new();
     walk(volume, app.node, &mut |n, path| {
-        if path.len() + STAGE.max(PLACE + app.name.len()) > PATH {
-            return Err(Error::Unsupported("a path in the bundle is too long"));
-        }
-        if path.bytes().any(|b| b < 32 || b"\\:*?\"<>|".contains(&b)) {
-            return Err(Error::Unsupported("a file name with characters that anyOS does not allow"));
-        }
+        allowed_name(path, STAGE.max(PLACE + app.name.len()))?;
         // The native file system does not distinguish case.
         if !seen.insert(path.to_lowercase()) {
             return Err(Error::Unsupported("file names that differ only in case"));

@@ -14,6 +14,7 @@ mod get;
 mod install;
 mod keys;
 mod microphone;
+mod shared;
 mod window;
 
 anyos_std::entry!(main);

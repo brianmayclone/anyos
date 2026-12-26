@@ -50,7 +50,7 @@ tracked in issue #2224.
 | `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
 | Libraries of macOS: libcurl, zlib, ncurses, ICU, libxml2, libxslt, expat, SQLite, libffi | built from the free sources |
 | `AVAudioPlayer` | uncompressed WAV files |
-| Installer packages (`.pkg`, also inside a `.dmg`) | the applications in it are installed after a check of the signature; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |
+| Installer packages (`.pkg`, also inside a `.dmg`) | after a check of the signature their applications are installed, and the files that all users share go to `/Library/Application Support`; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program
 of anyOS. AppKit describes them over a local socket (`system/mxe/appkit/display.c`,

@@ -76,6 +76,11 @@ fn classify(path: &str) -> Option<u32> {
         // The folder itself, or an application or a folder in it.
         return Some(if parts.next().is_none() { SYSTEM_PARENT } else { APPLICATIONS });
     }
+    // Data that macOS programs of all users share, `/Library/KIND/MAKER`. In the
+    // folder of a maker its own rights decide.
+    if system.eq_ignore_ascii_case("Library") {
+        return parts.nth(2).is_none().then_some(APPLICATIONS);
+    }
     // The boot volume and shared libraries run in every process.
     if SHIPPED.iter().any(|d| system.eq_ignore_ascii_case(d)) {
         return Some(SYSTEM_PARENT);
@@ -285,7 +290,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
 
 /// Nobody may cover a system folder with another volume, or uncover it.
 pub(super) fn mount(path: &str) -> Result<(), FsError> {
-    enforce(scope(path).filter(|s| *s == SYSTEM_PARENT), &[])
+    enforce(scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS)), &[])
 }
 
 /// A writer must not keep an unprotected descriptor alias for a protected
@@ -332,7 +337,7 @@ mod tests {
         ] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
         }
-        for p in ["/Applications/A.app", "/applications/B/c.app/Info.conf", "/Applications/.mxe-7", "/Applications/Terminal.app/x"] {
+        for p in ["/Applications/A.app", "/Library", "/library/Fonts", "/Library/Application Support/Maker", "/Library/a/b/c/..", "/applications/B/c.app/Info.conf", "/Applications/.mxe-7", "/Applications/Terminal.app/x"] {
             assert_eq!(scope(p), Some(APPLICATIONS), "{p}");
         }
         for p in ["/System/Drivers/dev", "/system/drivers/DEV/list"] {
@@ -341,7 +346,7 @@ mod tests {
         for p in ["/System/var/certificates", "/system/var/Certificates/a", "/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
         }
-        for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/dev/null", "/mnt/usb/x", "/data/x"] {
+        for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/dev/null", "/mnt/usb/x", "/data/x", "/Library/Application Support/Maker/x"] {
             assert_eq!(scope(p), None, "{p}");
         }
         for p in [

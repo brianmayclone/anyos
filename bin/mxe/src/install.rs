@@ -1,16 +1,17 @@
 //! Applications from disk images, installer packages and archives.
 //!
-//! Of a package only its applications are taken. Its scripts would run with the
-//! rights of the system, so they never run.
+//! Of a package its applications and shared files are taken, see `shared`. Its
+//! scripts would run with the rights of the system, so they never run.
 //!
 //! A bundle keeps its macOS layout below `/Applications/NAME.app`. Beside
 //! `Contents` it gets the three files that anyOS expects of an application:
 //! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
 //! and appears under its name only when it is complete.
+use crate::shared;
 use anyos_std::{authorization::Action, format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{archive, pkg::{self, Inside, Scratch}, udif, xar::Archive, Error, Kind, Source, Volume};
-use libmxecore::{signature::{self, Signature}, App, Entry};
+use libmxecore::{signature::{self, Signature}, shared::Shared, App, Entry};
 
 const APPLICATIONS: &str = "/Applications";
 const MARK: &str = "mxe_exec=";
@@ -52,7 +53,7 @@ impl Progress {
     }
 }
 
-type Result<T> = core::result::Result<T, String>;
+pub type Result<T> = core::result::Result<T, String>;
 
 struct Image {
     fd: u32,
@@ -156,7 +157,7 @@ impl Scratch for Unpacked {
     }
 }
 
-/// What a package holds besides its applications. None of it is installed.
+/// What a package holds besides its applications and shared files. None of it is installed.
 #[derive(Clone, Copy, Default)]
 pub struct Rest {
     pub scripts: bool,
@@ -166,10 +167,20 @@ pub struct Rest {
 pub struct Loaded {
     pub volume: Volume,
     pub apps: Vec<(App, Signature)>,
+    pub shared: Vec<Shared>,
     pub rest: Rest,
 }
 
-fn package(source: Box<dyn Source>, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest)> {
+impl Loaded {
+    /// Bytes to copy.
+    pub fn size(&self) -> u64 {
+        self.apps.iter().map(|(app, _)| app.size).sum::<u64>() + self.shared.iter().map(|s| s.size).sum::<u64>()
+    }
+}
+
+type Contents = (Volume, Vec<usize>, Vec<Shared>, Rest);
+
+fn package(source: Box<dyn Source>, progress: &Progress) -> Result<Contents> {
     let archive = Archive::open(source).map_err(text)?;
     if let Signature::Damaged(why) = signature::package(&archive) {
         return Err(format!("the signature of the package is not valid: {}", why));
@@ -179,11 +190,13 @@ fn package(source: Box<dyn Source>, progress: &Progress) -> Result<(Volume, Vec<
     if apps.is_empty() {
         return Err("the package contains no application, only files for the system".into());
     }
-    Ok((package.volume, apps, Rest { scripts: package.scripts, files }))
+    let shared = libmxecore::shared::files(&package.volume).map_err(text)?;
+    let files = files.saturating_sub(shared.iter().filter(|s| !s.folder).count());
+    Ok((package.volume, apps, shared, Rest { scripts: package.scripts, files }))
 }
 
 /// Finds the applications of an image or package.
-fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest)> {
+fn contents(path: &str, progress: &Progress) -> Result<Contents> {
     let file = Image::open(path)?;
     if Archive::is(&*file) {
         return package(file, progress);
@@ -191,7 +204,7 @@ fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest
     if archive::is(&*file) {
         let volume = archive::open(&*file, Unpacked::new()?, &mut |_| progress.check().map_err(|_| Error::Io)).map_err(text)?;
         let apps = libmxecore::apps(&volume);
-        return if apps.is_empty() { Err("the archive contains no application".into()) } else { Ok((volume, apps, Rest::default())) };
+        return if apps.is_empty() { Err("the archive contains no application".into()) } else { Ok((volume, apps, Vec::new(), Rest::default())) };
     }
     if let udif::Opened::Image(image) = udif::Image::open(file).map_err(text)? {
         image.verify().map_err(text)?;
@@ -199,7 +212,7 @@ fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest
     let volume = libdmg::open(Image::open(path)?).map_err(text)?;
     let apps = libmxecore::apps(&volume);
     if !apps.is_empty() {
-        return Ok((volume, apps, Rest::default()));
+        return Ok((volume, apps, Vec::new(), Rest::default()));
     }
     match libmxecore::packages(&volume)[..] {
         [] => Err("the image contains no application".into()),
@@ -211,7 +224,7 @@ fn contents(path: &str, progress: &Progress) -> Result<(Volume, Vec<usize>, Rest
 
 /// Checks the image before anything of it is used.
 pub fn load(path: &str, progress: &Progress) -> Result<Loaded> {
-    let (volume, nodes, rest) = contents(path, progress)?;
+    let (volume, nodes, shared, rest) = contents(path, progress)?;
     let mut apps = Vec::new();
     for node in nodes {
         let named = |e| format!("{}: {}", volume.nodes[node].name, e);
@@ -226,7 +239,7 @@ pub fn load(path: &str, progress: &Progress) -> Result<Loaded> {
         }
         apps.push((app, signature));
     }
-    Ok(Loaded { volume, apps, rest })
+    Ok(Loaded { volume, apps, shared, rest })
 }
 
 pub fn signer(signature: &Signature) -> String {
@@ -256,12 +269,17 @@ fn describe((app, signature): &(App, Signature)) {
     println!("  Size:       {} MB in {} files", app.size.div_ceil(1_000_000), app.files);
 }
 
-impl Rest {
-    fn describe(self) {
-        if self.files != 0 {
-            println!("  Left out:   {} files outside of the application", self.files);
+impl Loaded {
+    fn describe(&self) {
+        self.apps.iter().for_each(describe);
+        let shared = self.shared.iter().filter(|s| !s.folder).count();
+        if shared != 0 {
+            println!("  Shared:     {} files in /{}", shared, libmxecore::shared::FOLDER);
         }
-        if self.scripts {
+        if self.rest.files != 0 {
+            println!("  Left out:   {} files outside of the application", self.rest.files);
+        }
+        if self.rest.scripts {
             println!("  Not run:    scripts of the package, some functions may be missing");
         }
     }
@@ -269,8 +287,7 @@ impl Rest {
 
 pub fn info(image: &str) -> Result<()> {
     let found = load(image, &Progress::new())?;
-    found.apps.iter().for_each(describe);
-    found.rest.describe();
+    found.describe();
     Ok(())
 }
 
@@ -288,22 +305,27 @@ pub fn unsuitable(apps: &[(App, Signature)]) -> Option<String> {
 
 pub fn install(image: &str) -> Result<()> {
     let progress = Progress::new();
-    let Loaded { volume, apps, rest } = load(image, &progress)?;
-    apps.iter().for_each(describe);
-    rest.describe();
-    for path in install_all(&volume, &apps, &progress)? {
+    let found = load(image, &progress)?;
+    found.describe();
+    for path in install_all(&found, &progress)? {
         println!("Installed {}", path);
     }
     Ok(())
 }
 
 /// Returns the new bundles.
-pub fn install_all(volume: &Volume, apps: &[(App, Signature)], progress: &Progress) -> Result<Vec<String>> {
-    if let Some(message) = unsuitable(apps) {
+pub fn install_all(found: &Loaded, progress: &Progress) -> Result<Vec<String>> {
+    if let Some(message) = unsuitable(&found.apps) {
         return Err(message);
     }
+    // Every file also needs a cluster and a directory entry.
+    let files = found.apps.iter().map(|(app, _)| app.files).sum::<usize>() + found.shared.len();
+    if found.size() + files as u64 * 8192 > fs::statfs(APPLICATIONS).map_or(u64::MAX, |s| s.free_bytes) {
+        return Err("not enough free space".into());
+    }
     let _approval = Action::Applications.request().map_err(String::from)?;
-    let paths = apps.iter().map(|(app, _)| install_app(volume, app, progress)).collect();
+    shared::install(&found.volume, &found.shared, progress)?;
+    let paths = found.apps.iter().map(|(app, _)| install_app(&found.volume, app, progress)).collect();
     fs::sync();
     paths
 }
@@ -322,11 +344,6 @@ fn install_app(volume: &Volume, app: &App, progress: &Progress) -> Result<String
         return Err("the application has no usable name".into());
     }
     let plan = libmxecore::plan(volume, app).map_err(|e| format!("{}: {}", app.name, e))?;
-    let free = fs::statfs(APPLICATIONS).map_or(u64::MAX, |s| s.free_bytes);
-    // Every file also needs a cluster and a directory entry.
-    if app.size + app.files as u64 * 8192 > free {
-        return Err(format!("not enough space for {}", app.name));
-    }
     let path = target(app);
     let replace = exists(&path);
     if replace && !installed(app) {
@@ -408,7 +425,7 @@ fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str, progress: &Prog
     Ok(())
 }
 
-fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8], progress: &Progress) -> Result<()> {
+pub fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8], progress: &Progress) -> Result<()> {
     let size = volume.nodes[node].size;
     let mut at = 0;
     while at < size {

@@ -1,6 +1,6 @@
 //! Installs a program of the list in `libmxecore::catalog` from its maker.
 //! The App Store asks for lines `MXE-PROGRESS PERCENT TEXT` with `--progress`.
-use crate::install::{self, Loaded, Progress};
+use crate::install::{self, Progress};
 use anyos_std::{authorization::Action, format, fs, i18n, println, process, String};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use libmxecore::catalog::{self, Item};
@@ -92,12 +92,12 @@ pub fn get(id: &str, records: bool) -> Result<()> {
     let file = fetch(&item)?;
     show(UNPACK, "Unpacking");
     let progress = Progress::reporting(copied);
-    let Loaded { volume, apps, .. } = install::load(&file.0, &progress)?;
-    if !matches!(&apps[..], [(app, _)] if app.id == item.bundle) {
+    let found = install::load(&file.0, &progress)?;
+    if !matches!(&found.apps[..], [(app, _)] if app.id == item.bundle) {
         return Err("the downloaded file contains a different program".into());
     }
-    progress.begin(apps.iter().map(|(app, _)| app.size).sum());
-    for path in install::install_all(&volume, &apps, &progress)? {
+    progress.begin(found.size());
+    for path in install::install_all(&found, &progress)? {
         println!("Installed {}", path);
     }
     Ok(())
