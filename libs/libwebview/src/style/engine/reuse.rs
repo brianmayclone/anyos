@@ -21,6 +21,8 @@ pub struct StyleReuse {
     /// What each node itself contributes to `prints`.
     basis: Vec<Fingerprint>,
     seen: crate::nodes::Seen,
+    /// Where the elements are that `:has()` looks for.
+    holders: Option<alloc::sync::Arc<Holders>>,
     tokens: Vec<Tokens>,
     /// Nodes without anything the `distant_index` asks for.
     near: Vec<bool>,
@@ -66,6 +68,8 @@ struct Fingerprint {
     distant: u64,
     /// The same for the state of forms.
     forms: u64,
+    /// The same because of what is inside or beside the node.
+    inner: u64,
 }
 
 /// What selectors can name of a node.
@@ -215,7 +219,7 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
             _ => {}
         }
     }
-    Fingerprint { own, wide, place: empty as u64, inline, distant: 0, forms: 0 }
+    Fingerprint { own, wide, place: empty as u64, inline, distant: 0, forms: 0, inner: 0 }
 }
 
 /// Add what sibling selectors can see of each child's position. Everything
@@ -510,22 +514,23 @@ impl StyleReuse {
 
     /// Bring `basis` up to date. A node also tells about its parent and about
     /// its children: the first and the last level around a changed node have
-    /// to be looked at again, and the places of all siblings there.
-    fn look(&mut self, dom: &Dom, features: &AttrRecalcFeatures, same_features: bool) {
+    /// to be looked at again, and the places of all siblings there. Returns the
+    /// changed nodes, None if they are unknown.
+    fn look(&mut self, dom: &Dom, features: &AttrRecalcFeatures, same_features: bool) -> Option<Vec<NodeId>> {
         let count = dom.nodes.len();
-        let changed = self.seen.update(dom).filter(|changed| same_features && changed.len() * 4 < count);
-        let Some(changed) = changed else {
+        let all = self.seen.update(dom);
+        let Some(changed) = all.as_ref().filter(|changed| same_features && changed.len() * 4 < count) else {
             self.basis.clear();
             self.basis.extend((0..count).map(|id| fingerprint(dom, id, features)));
             for id in 0..count {
                 place_children(dom, id, features, &mut self.basis);
             }
-            return;
+            return all;
         };
         self.basis.resize(count, Fingerprint::default());
         let mut lists = Vec::with_capacity(changed.len() * 3);
         let mut again = changed.clone();
-        for id in changed {
+        for &id in changed {
             let parent = dom.nodes[id].parent;
             again.extend(parent);
             lists.extend([Some(id), parent, parent.and_then(|parent| dom.nodes[parent].parent)].into_iter().flatten());
@@ -543,6 +548,7 @@ impl StyleReuse {
         for list in lists {
             place_children(dom, list, features, &mut self.basis);
         }
+        all
     }
 
     fn plan(
@@ -558,7 +564,23 @@ impl StyleReuse {
         let features = &prepared.attr_features;
         let mut candidates = Vec::new();
         let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared));
-        self.look(dom, features, same_sheets);
+        let modified = self.look(dom, features, same_sheets);
+        if !features.within.is_empty() {
+            let known = self.holders.take().filter(|known| known.asked == Holders::in_order(&features.within));
+            let holders = match (known, &modified) {
+                (Some(mut known), Some(modified)) => {
+                    if !modified.is_empty() {
+                        alloc::sync::Arc::make_mut(&mut known).update(dom, modified);
+                    }
+                    known
+                }
+                _ => alloc::sync::Arc::new(Holders::new(dom, &features.within)),
+            };
+            self.holders = Some(alloc::sync::Arc::clone(&holders));
+            let _ = context.inside.set(Inside::new(holders));
+        } else {
+            self.holders = None;
+        }
         let mut prints = self.basis.clone();
         for (slot, nodes) in context.slots.assigned() {
             // A node in a slot inherits from there.
@@ -580,6 +602,34 @@ impl StyleReuse {
         let general = !distant.wildcard.is_empty() || !distant.outside.is_empty() || !distant.parts.is_empty();
         let mut asked = true;
         let same_sheets = same_sheets && self.near.len() == self.prints.len();
+        // Another sheet does not matter as long as it brings none of these.
+        let same = |index: fn(&PreparedStylesheets) -> &RuleIndex| same_sheets && self.scopes == scopes
+            || self.near.len() == self.prints.len() && self.prepared.as_deref().is_some_and(|old| {
+                same_selectors((old, index(old), &self.scopes), (prepared, index(prepared), scopes))
+            });
+        let same_distant = same(|sheets| &sheets.distant_index);
+        // Nodes that are certainly the same as in the last pass.
+        let mut still = vec![modified.is_some(); count];
+        for &id in modified.iter().flatten() {
+            still[id] = false;
+        }
+        let inner = &prepared.inner_index;
+        // Those whose answers have to be looked up again.
+        let mut again = Vec::new();
+        if !inner.selectors.is_empty() {
+            again = match &modified {
+                Some(modified) if self.state == *state && same(|sheets| &sheets.inner_index) => {
+                    around(dom, modified, prepared.inner_beside)
+                }
+                _ => vec![true; count],
+            };
+            for id in 0..count {
+                match self.prints.get(id) {
+                    Some(old) if !again[id] => prints[id].inner = old.inner,
+                    _ => prints[id].inner = distant_matches(dom, id, prepared, inner, scopes, context, true, &mut candidates),
+                }
+            }
+        }
         if !distant.selectors.is_empty() {
             // The answer of a `:has()` only changes with an element that has
             // one of the names it asks for, or that had one before.
@@ -589,7 +639,7 @@ impl StyleReuse {
                 named(&old_tokens[id]) || new_tokens.get(&id).is_some_and(named)
             };
             let any_place = within.binary_search(&ANY_PLACE).is_ok();
-            asked = !same_sheets || self.state != *state || self.scopes != scopes || within.first() == Some(&0)
+            asked = !same_distant || self.state != *state || within.first() == Some(&0)
                 || (0..count).any(|id| {
                     let Some(old) = self.prints.get(id) else { return any_place || concerns(id) };
                     let new = &prints[id];
@@ -611,8 +661,8 @@ impl StyleReuse {
                 });
             for id in 0..count {
                 let old = self.prints.get(id);
-                let known = same_sheets && self.near[..].get(id) == Some(&true)
-                    && old.is_some_and(|old| old.own == prints[id].own);
+                let known = self.near[..].get(id) == Some(&true)
+                    && (same_sheets && old.is_some_and(|old| old.own == prints[id].own) || same_distant && still[id]);
                 near[id] = known || !distant.concerns(dom, id, &mut candidates);
                 if !asked {
                     prints[id].distant = old.map_or(0, |old| old.distant);
@@ -732,6 +782,10 @@ impl StyleReuse {
                     beside = spread(child, &beside, BESIDE);
                 }
             }
+        }
+        for id in (0..again.len()).filter(|&id| plan.restyle[id] && !again[id]) {
+            // The rest of these selectors may have altered the answers for these.
+            plan.prints[id].inner = distant_matches(dom, id, prepared, inner, scopes, context, true, &mut candidates);
         }
         if !asked {
             // Other changes may have altered the answers for these.
@@ -877,7 +931,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 17] = [
+    const SHEETS: [&str; 19] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -905,6 +959,10 @@ mod reuse_tests {
      li:nth-child(2) > .c ~ .a { height: 34px } ul:empty ~ ul > .b { height: 35px } #r + li > li { height: 36px } [data-on=y] > .b { height: 37px }",
     "[class*=b] li { bottom: 21px } [class~=a] > li { bottom: 22px } [class$=c] + li { bottom: 23px } [class] ul { bottom: 24px } \
      :link li { bottom: 25px } :link > .b { top: 26px } [hidden] .c { top: 27px } [hidden=x] ~ li { top: 28px } :not([class]) > li { top: 29px }",
+    ":has(+ .a ~ .c .b) { width: 41px } li:not(:has(li:last-child)) { width: 42px } .b:is(.a, :has(:nth-child(2))) { height: 41px } \
+     li:has(input:checked) { height: 42px } :has(> :first-child:empty) > .a { height: 43px } .a .b:not(:has(> .c)) { left: 41px }",
+    ":where(:has(~ .c:last-of-type)) { bottom: 41px } .c ~ :has([data-on=y]) { bottom: 42px } ul > :has(> li + .b) { top: 41px } \
+     :has(:not([class])):not(:has(.a))::before { content: 'h' } #r:has(:nth-last-child(2)) { top: 42px }",
     "ul:has(:invalid) { width: 19px } .a:valid { height: 20px } :indeterminate { width: 21px } input.b:invalid { width: 22px }",
 ];
 

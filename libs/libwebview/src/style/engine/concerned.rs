@@ -83,7 +83,12 @@ impl Invalidation {
             leaf.pseudo_classes.iter().any(describes_other)
         };
         let leaf = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key).unwrap_or(0);
+        let known = self.within.len();
         self.walk(selector, Path::Itself, leaf);
+        if is_distant(selector) && looks_inside(selector) {
+            // The `inner_index` knows better where to look again.
+            self.within.truncate(known);
+        }
     }
 
     fn walk(&mut self, selector: &Selector, path: Path, leaf: u64) {

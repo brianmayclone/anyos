@@ -20,57 +20,111 @@ fn inside_key(steps: &[(crate::css::Combinator, SimpleSelector)]) -> Option<u64>
     required_key(last)
 }
 
-struct Inside {
-    /// Number of each node in tree order and the first number after its
-    /// contents. Shadow trees are not inside of their host.
-    spans: Vec<(u32, u32)>,
-    /// Keys with the elements that have them, in order.
-    found: Vec<(u64, u32, NodeId)>,
+/// The elements that have the keys rules ask for. From one pass to the next
+/// only the entries of changed nodes are different.
+#[derive(Clone, Default)]
+struct Holders {
+    /// In order, without repetition.
+    asked: Vec<u64>,
+    /// For each of them the elements that have it.
+    lists: Vec<Vec<NodeId>>,
 }
 
-impl Inside {
+impl Holders {
     fn new(dom: &Dom, asked: &[u64]) -> Self {
+        let asked = Self::in_order(asked);
+        let mut holders = Self { lists: vec![Vec::new(); asked.len()], asked };
+        holders.add(dom, 0..dom.nodes.len());
+        holders
+    }
+
+    fn in_order(asked: &[u64]) -> Vec<u64> {
         let mut asked = asked.to_vec();
         asked.sort_unstable();
         asked.dedup();
-        let mut inside = Inside { spans: vec![(u32::MAX, 0); dom.nodes.len()], found: Vec::new() };
-        let mut next = 0;
-        let mut keys = Vec::new();
-        // Nodes to enter, or to leave.
-        let mut open = Vec::new();
-        for root in 0..dom.nodes.len() {
-            if dom.nodes[root].parent.is_some() && !dom.is_shadow_root(root) {
-                continue;
-            }
-            open.push((root, false));
-            while let Some((id, done)) = open.pop() {
-                if done {
-                    inside.spans[id].1 = next;
-                    continue;
-                }
-                inside.spans[id].0 = next;
-                if let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type {
-                    element_keys(*tag, attrs, &mut keys);
-                    let wanted = keys.iter().filter(|key| asked.binary_search(key).is_ok());
-                    inside.found.extend(wanted.map(|&key| (key, next, id)));
-                }
-                next += 1;
-                open.push((id, true));
-                let children = dom.nodes[id].children.iter();
-                open.extend(children.filter(|&&child| dom.counts_as_child(child)).map(|&child| (child, false)));
-            }
-        }
-        inside.found.sort_unstable();
-        inside
+        asked
     }
 
-    /// The elements inside `node` that have the key. None if it is unknown.
-    fn find(&self, node: NodeId, key: u64) -> Option<&[(u64, u32, NodeId)]> {
-        let &(start, end) = self.spans.get(node).filter(|span| span.0 != u32::MAX)?;
-        let from = self.found.partition_point(|&(other, at, _)| (other, at) <= (key, start));
-        let count = self.found[from..].partition_point(|&(other, at, _)| (other, at) < (key, end));
-        Some(&self.found[from..from + count])
+    fn add(&mut self, dom: &Dom, nodes: impl Iterator<Item = NodeId>) {
+        let mut keys = Vec::new();
+        for id in nodes {
+            let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { continue };
+            element_keys(*tag, attrs, &mut keys);
+            for key in &keys {
+                if let Ok(at) = self.asked.binary_search(key) {
+                    self.lists[at].push(id);
+                }
+            }
+        }
     }
+
+    /// Follow the changes since the last call. `modified` is in order.
+    fn update(&mut self, dom: &Dom, modified: &[NodeId]) {
+        for list in &mut self.lists {
+            list.retain(|id| modified.binary_search(id).is_err());
+        }
+        self.add(dom, modified.iter().copied());
+    }
+}
+
+const HAS_KEY: u8 = 1;
+/// Something inside the node has it.
+const HOLDS_KEY: u8 = 2;
+
+/// Answers for one state of the document.
+struct Inside {
+    holders: alloc::sync::Arc<Holders>,
+    /// For each key, once someone needs it, `HAS_KEY` and `HOLDS_KEY` of all
+    /// nodes. Shadow trees are not inside of their host.
+    marks: core::cell::RefCell<Vec<Option<alloc::rc::Rc<Vec<u8>>>>>,
+}
+
+impl Inside {
+    fn new(holders: alloc::sync::Arc<Holders>) -> Self {
+        let marks = core::cell::RefCell::new(vec![None; holders.asked.len()]);
+        Self { holders, marks }
+    }
+
+    /// None if nobody has asked for the key.
+    fn marks(&self, dom: &Dom, key: u64) -> Option<alloc::rc::Rc<Vec<u8>>> {
+        let at = self.holders.asked.binary_search(&key).ok()?;
+        let mut known = self.marks.borrow_mut();
+        let marks = known[at].get_or_insert_with(|| {
+            let mut marks = vec![0u8; dom.nodes.len()];
+            for &id in &self.holders.lists[at] {
+                marks[id] |= HAS_KEY;
+                let mut inner = id;
+                while let Some(id) = dom.nodes[inner].parent.filter(|_| !dom.is_shadow_root(inner)) {
+                    if marks[id] & HOLDS_KEY != 0 {
+                        break;
+                    }
+                    marks[id] |= HOLDS_KEY;
+                    inner = id;
+                }
+            }
+            alloc::rc::Rc::new(marks)
+        });
+        Some(alloc::rc::Rc::clone(marks))
+    }
+}
+
+/// Whether an element inside `node` that these marks tell of meets a condition.
+fn any_inside(dom: &Dom, node: NodeId, marks: &[u8], mut meets: impl FnMut(NodeId) -> bool) -> bool {
+    let mut open = vec![node];
+    while let Some(node) = open.pop() {
+        for &child in &dom.nodes[node].children {
+            if marks[child] == 0 || dom.nodes[child].parent != Some(node) || !dom.counts_as_child(child) {
+                continue;
+            }
+            if marks[child] & HAS_KEY != 0 && meets(child) {
+                return true;
+            }
+            if marks[child] & HOLDS_KEY != 0 {
+                open.push(child);
+            }
+        }
+    }
+    false
 }
 
 /// Whether a list of words separated by spaces, such as `class`, has a word.

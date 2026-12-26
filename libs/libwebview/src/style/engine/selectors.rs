@@ -141,6 +141,10 @@ impl<'a> SelectorContext<'a> {
         }
     }
 
+    fn inside(&self, dom: &Dom) -> &Inside {
+        self.inside.get_or_init(|| Inside::new(alloc::sync::Arc::new(Holders::new(dom, self.within))))
+    }
+
     fn matches_scoped(&self, selector: &Selector, dom: &Dom, node: NodeId, scope: RuleScope, pseudo: bool) -> bool {
         self.scope.set(scope);
         if pseudo {
@@ -938,14 +942,12 @@ fn relative_matches(
     if steps.is_empty() {
         return false;
     }
-    if let Some(found) = inside_key(steps).and_then(|key| {
-        state.inside.get_or_init(|| Inside::new(dom, state.within)).find(anchor, key)
-    }) {
-        if found.is_empty() {
+    if let Some(marks) = inside_key(steps).and_then(|key| state.inside(dom).marks(dom, key)) {
+        if marks[anchor] & HOLDS_KEY == 0 {
             return false;
         }
         if let [(_, selector)] = steps {
-            return found.iter().any(|&(.., node)| state.allows(node) && simple_matches(selector, dom, node, state));
+            return any_inside(dom, anchor, &marks, |node| state.allows(node) && simple_matches(selector, dom, node, state));
         }
     }
     let mut pending = vec![(anchor, 0usize)];
