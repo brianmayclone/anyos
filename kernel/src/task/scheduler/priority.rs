@@ -620,7 +620,8 @@ impl Scheduler {
         if peer.abi.is_linux() {
             [peer.linux_real_uid, peer.linux_saved_uid].contains(&task.uid)
         } else {
-            peer.uid == task.uid
+            // The process counts, also while one of its threads acts for a user.
+            peer.home_identity().0 == task.uid
         }
     }
 }

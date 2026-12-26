@@ -19,16 +19,27 @@ pub(crate) fn debuggable(debugger: u32, tid: u32) -> Option<Process> {
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     let target = sched.find_idx(tid)?;
-    let owner = &sched.threads[sched.find_idx(debugger)?];
-    let thread = &sched.threads[target];
-    let space = thread.page_directory?;
-    let allowed = owner.uid == 0
-        || (owner.uid == thread.uid && thread.capabilities & !owner.capabilities == 0);
-    let sane = thread.is_user
-        && !thread.is_idle
-        && thread.state != ThreadState::Terminated
-        && owner.page_directory != Some(space);
-    (allowed && sane).then(|| Process { leader: super::thread_config::leader_tid(sched, target), space })
+    let space = sched.threads[target].page_directory?;
+    sched.may_debug(sched.find_idx(debugger)?, target)
+        .then(|| Process { leader: super::thread_config::leader_tid(sched, target), space })
+}
+
+impl super::Scheduler {
+    pub(super) fn may_debug(&self, debugger: usize, target: usize) -> bool {
+        let (owner, thread) = (&self.threads[debugger], &self.threads[target]);
+        // The process counts, also while one of its threads acts for a user.
+        let allowed = (owner.uid == 0 && owner.limits.current.is_none())
+            || (owner.uid == thread.home_identity().0 && thread.capabilities & !owner.capabilities == 0);
+        // From a sandbox only programs with the same limits or tighter ones
+        let limits = owner.limits.current;
+        allowed
+            && (limits.is_none() || limits.with(thread.limits.process) == thread.limits.process)
+            && thread.is_user
+            && !thread.is_idle
+            && thread.state != ThreadState::Terminated
+            && thread.page_directory.is_some()
+            && owner.page_directory != thread.page_directory
+    }
 }
 
 pub(crate) fn current_process() -> Option<Process> {

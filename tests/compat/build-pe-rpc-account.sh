@@ -10,7 +10,7 @@ while read -r dll names; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
     libs+=("$work/$dll.lib")
 done <<'L'
-kernel32 CreateDirectoryW CreateEventW ExitProcess GetCommandLineW GetLastError SetEvent Sleep WaitForSingleObject
+kernel32 CreateDirectoryW CreateEventW ExitProcess GetCommandLineW GetCurrentProcessId GetCurrentThreadId OpenProcess OpenThread GetLastError SetEvent Sleep WaitForSingleObject
 advapi32 ConvertStringSecurityDescriptorToSecurityDescriptorW GetUserNameW RegCloseKey RegCreateKeyExW RegDeleteTreeW RegSetValueExW
 ole32 CoCreateInstance CoInitializeEx
 oleaut32 LoadTypeLibEx QueryPathOfRegTypeLib RegisterTypeLibForUser UnRegisterTypeLibForUser

@@ -684,11 +684,15 @@ pub(crate) fn control_of_others(ctx: &mut TestContext) {
     let helper = add(0, 0x2000, 0);
     let limited = add(0, 0x7000, 0);
     let kernel = add(1000, 0, 0);
+    let service = add(1000, 0x8000, 0);
     let at = |s: &Scheduler, tid| s.find_idx(tid).unwrap();
     let idx = at(&sched, limited);
     let plain = Restriction::new(ADMINISTRATORS, None, FULL);
     sched.threads[idx].limits.process = plain;
     sched.threads[idx].limits.current = plain;
+    // A service of root that acts for the user at the moment
+    let idx = at(&sched, service);
+    sched.threads[idx].limits.home = Some((0, 0));
     let may = |from, to| sched.may_control(at(&sched, from), at(&sched, to));
     ctx.expect_true(may(root, other) && may(root, limited), "root controls everything");
     ctx.expect_true(may(user, own), "programs of the same user");
@@ -698,6 +702,13 @@ pub(crate) fn control_of_others(ctx: &mut TestContext) {
     ctx.expect_true(may(user, helper), "threads of its own process");
     ctx.expect_false(may(limited, root) || may(limited, own), "root without its rights is no root");
     ctx.expect_false(may(user, kernel), "no thread of the kernel");
+    ctx.expect_false(may(user, service), "no service that acts for the user");
+    ctx.expect_true(may(root, service), "root controls it");
+    let debug = |from, to| sched.may_debug(at(&sched, from), at(&sched, to));
+    ctx.expect_true(debug(user, own) && debug(root, own), "programs of the same user can be debugged");
+    ctx.expect_false(debug(user, other) || debug(user, service), "not those of others, nor such a service");
+    ctx.expect_true(debug(root, service), "root may debug it");
+    ctx.expect_false(debug(limited, own) || debug(limited, service), "root without its rights may not");
 }
 
 pub(crate) fn linux_services_go_on(ctx: &mut TestContext) {

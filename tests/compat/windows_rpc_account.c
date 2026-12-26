@@ -4,6 +4,9 @@
 // Exit code 0: the service answered with the rights of its caller, endpoints
 // without a list for the caller stayed closed, and the caller could register
 // a type library for itself.
+// With `holds` the service acts for its caller for 30 seconds. `which` ends with
+// the number of its thread meanwhile. The caller must not be able to end it.
+// `opens` tries that with the functions of Windows and ends with 0 if all refuse.
 #include "../../libs/libwxecore/win32/rpc.h"
 #define API __declspec(dllimport) unsigned
 typedef uint16_t W;
@@ -37,9 +40,13 @@ API SetEvent(void *);
 __declspec(dllimport) void *CreateEventW(void *, int, int, const W *);
 __declspec(dllimport) const W *GetCommandLineW(void);
 __declspec(dllimport) void Sleep(unsigned);
+API GetCurrentThreadId(void);
+API GetCurrentProcessId(void);
+__declspec(dllimport) void *OpenThread(unsigned, int, unsigned);
+__declspec(dllimport) void *OpenProcess(unsigned, int, unsigned);
 __declspec(dllimport) __declspec(noreturn) void ExitProcess(unsigned);
 
-enum { WINNT = 10, PRIVACY = 6, HKLM = 0x80000002u, HKCU = 0x80000001u, STOP = 99, ASK = 1 };
+enum { WINNT = 10, PRIVACY = 6, HKLM = 0x80000002u, HKCU = 0x80000001u, STOP = 99, ASK = 1, HOLD = 2, WHICH = 3, WHOSE = 4 };
 enum { AS_CALLER = 1, NO_WRITE = 2, COM_WORKS = 4, BACK = 8, WRITES = 16, ALL = 31 };
 static void *finished;
 static int same(const W *a, const W *b) {
@@ -80,10 +87,18 @@ static unsigned serve(void) {
     RegDeleteTreeW(HKLM, L"SOFTWARE\\WXE account test");
     return found;
 }
+static volatile unsigned holder;
+static unsigned hold(void) {
+    if (RpcImpersonateClient(0)) return 0;
+    holder = GetCurrentThreadId();
+    Sleep(30000);
+    holder = 0;
+    return !RpcRevertToSelf();
+}
 static void __stdcall dispatch(RPC_MESSAGE *m) {
     unsigned what = *(unsigned *)m->Buffer;
     if (I_RpcGetBuffer(m)) return;
-    *(unsigned *)m->Buffer = what == ASK ? serve() : 0;
+    *(unsigned *)m->Buffer = what == ASK ? serve() : what == HOLD ? hold() : what == WHICH ? holder : what == WHOSE ? GetCurrentProcessId() : 0;
     if (what == STOP) SetEvent(finished);
 }
 static RPC_DISPATCH_FUNCTION functions[] = {dispatch};
@@ -151,6 +166,21 @@ static unsigned libraries(void) {
     if (UnRegisterTypeLibForUser(stdole, 2, 0, 0, 3)) return 26;
     return 0;
 }
+static unsigned single(unsigned what) {
+    unsigned got = 0;
+    return ask(L"ncalrpc:[WXE_account_all]", L"NT AUTHORITY\\SYSTEM", what, &got) ? 0 : got;
+}
+// Each right alone: end, suspend, read or set the context, write memory
+static unsigned opens(void) {
+    static const unsigned thread[] = {1, 2, 8, 16, 0x1fffff}, process[] = {1, 8, 16, 32, 0x400, 0x800, 0x1fffff};
+    const unsigned tid = single(WHICH), pid = single(WHOSE);
+    if (!tid || !pid) return 30;
+    for (unsigned i = 0; i < sizeof thread / sizeof *thread; ++i)
+        if (OpenThread(thread[i], 0, tid) || GetLastError() != 5) return 40 + i;
+    for (unsigned i = 0; i < sizeof process / sizeof *process; ++i)
+        if (OpenProcess(process[i], 0, pid) || GetLastError() != 5) return 50 + i;
+    return OpenProcess(0x1fffff, 0, GetCurrentProcessId()) ? 0 : 60;
+}
 static unsigned client(void) {
     unsigned got = 0;
     if (writes()) return 10; // This must be an ordinary account.
@@ -167,5 +197,8 @@ void start(void) {
     const W *s = GetCommandLineW();
     unsigned n = 0;
     while (s[n]) ++n;
+    if (n > 5 && same(s + n - 5, L"holds")) ExitProcess(single(HOLD));
+    if (n > 5 && same(s + n - 5, L"opens")) ExitProcess(opens());
+    if (n > 5 && same(s + n - 5, L"which")) ExitProcess(single(WHICH));
     ExitProcess(n > 5 && same(s + n - 5, L"serve") ? server() : client());
 }
