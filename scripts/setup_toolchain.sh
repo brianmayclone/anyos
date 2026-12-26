@@ -44,7 +44,9 @@ PATH="$PATH:$HOME/.cargo/bin:/usr/sbin:/sbin"
 case "$(uname -s)" in
     Darwin) COLUMN=6; MANAGER=(brew install) ;;
     Linux)
-        if command -v apt-get >/dev/null; then COLUMN=3; MANAGER=(sudo apt-get install -y)
+        # Without this, packages such as tzdata stop and wait for an answer. sudo
+        # drops the variable from its surroundings, so env sets it behind sudo.
+        if command -v apt-get >/dev/null; then COLUMN=3; MANAGER=(sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y)
         elif command -v dnf >/dev/null; then COLUMN=4; MANAGER=(sudo dnf install -y)
         elif command -v pacman >/dev/null; then COLUMN=5; MANAGER=(sudo pacman -S --needed --noconfirm)
         else COLUMN=3; MANAGER=()
