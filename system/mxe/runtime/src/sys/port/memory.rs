@@ -67,8 +67,9 @@ unsafe extern "C" fn mxe_memory_around(at: usize, size: usize, start: *mut usize
     extern "C" {
         fn mi_is_in_heap_region(p: *const c_void) -> bool;
     }
-    let Some((from, bytes, rights, _)) = region_in("/proc/self/maps", at) else { return false };
-    if from > at || at + size > from + bytes || rights != READ | WRITE || mi_is_in_heap_region(at as *const c_void) {
+    let areas = AREAS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((&from, &bytes)) = areas.range(..=at).next_back() else { return false };
+    if at + size > from + bytes || mi_is_in_heap_region(at as *const c_void) {
         return false;
     }
     (*start, *length) = (from, bytes);
@@ -82,12 +83,34 @@ extern "C" {
 pub fn metal_holds(at: usize, size: usize) -> bool {
     unsafe { mxe_metal_holds(at, size as u64) }
 }
+/// Memory without a file that the program asked for and may write: length by
+/// address. The list in /proc is far too slow for each picture of a film.
+static AREAS: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
+pub fn area_begins(at: usize, size: usize) {
+    area_ends(at, size);
+    AREAS.lock().unwrap_or_else(|e| e.into_inner()).insert(at, size.next_multiple_of(4096));
+}
+/// These addresses are other memory now, or have other rights.
+pub fn area_ends(at: usize, size: usize) {
+    let (start, end) = (at & !4095, (at + size).next_multiple_of(4096));
+    let mut areas = AREAS.lock().unwrap_or_else(|e| e.into_inner());
+    while let Some((from, bytes)) = areas.range(..end).next_back().map(|(a, b)| (*a, *b)).filter(|(a, b)| a + b > start) {
+        areas.remove(&from);
+        if from + bytes > end {
+            areas.insert(end, from + bytes - end);
+        }
+        if from < start {
+            areas.insert(from, start - from);
+        }
+    }
+}
 /// The program gives this memory back, or puts other memory in its place. Call
 /// it before that happens.
 pub fn memory_leaves(at: usize, size: usize) {
     if at != 0 && size != 0 && at.checked_add(size).is_some() {
         unsafe { mxe_metal_forget(at, size as u64) };
         forget_shared(at, size);
+        area_ends(at, size);
     }
 }
 /// These addresses are no shared memory any more.
@@ -185,6 +208,11 @@ pub unsafe extern "C" fn mach_vm_map(
     if place.1 & libc::MAP_FIXED != 0 {
         forget_shared(p as usize, size);
     }
+    if rights & 7 == READ | WRITE {
+        area_begins(p as usize, size);
+    } else {
+        area_ends(p as usize, size);
+    }
     if let Some(m) = memory.filter(|_| copy == 0) {
         SHARED.lock().unwrap_or_else(|e| e.into_inner()).insert(p as usize, (size, m.file, offset));
     }
@@ -261,10 +289,7 @@ pub unsafe extern "C" fn vm_copy(task: u32, from: usize, size: usize, to: usize)
 
 /// The first memory at or after `at`: start, length, rights, whether shared.
 fn region(task: u32, at: usize) -> Option<(usize, usize, c_int, bool)> {
-    region_in(&format!("/proc/{}/maps", process(task)?), at)
-}
-fn region_in(maps: &str, at: usize) -> Option<(usize, usize, c_int, bool)> {
-    let text = std::fs::read_to_string(maps).ok()?;
+    let text = std::fs::read_to_string(format!("/proc/{}/maps", process(task)?)).ok()?;
     text.lines().find_map(|l| {
         let mut words = l.split_whitespace();
         let (start, end) = words.next()?.split_once('-')?;

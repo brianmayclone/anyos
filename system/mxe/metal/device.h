@@ -65,9 +65,12 @@ struct Sampler : Object { Sampler() : Object(Kind::Sampler) {} VkSampler sampler
 /// `theirs` is NULL or memory of the program that the buffer shares, in whole pages. NULL if that does not work.
 /// Its memory is empty, unless `raw`. It starts at a page, if it is `raw` or as long as one.
 Buffer *buffer(uint64_t bytes, void *theirs = nullptr, bool raw = false);
+/// Without waiting for another use, see kept.h.
+void destroy(Buffer *b);
 VkBufferCreateInfo buffer_info(uint64_t bytes);
 void release(Buffer *b);
 void release(Texture *t);
+void destroy(Texture *t);
 void release(Sampler *s);
 /// An object that a program handed in, or NULL if it is something else.
 template <class T> T *of(uint64_t v, Kind k) { auto *o = reinterpret_cast<Object *>(v); return o && o->kind == k ? static_cast<T *>(o) : nullptr; }

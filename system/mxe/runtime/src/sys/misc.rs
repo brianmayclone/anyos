@@ -52,7 +52,11 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     if flags & FIXED != 0 {
         super::port::memory_leaves(at as usize, len);
     }
-    libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset)
+    let p = libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset);
+    if p != libc::MAP_FAILED && fd < 0 && prot & 7 == 3 {
+        super::port::area_begins(p as usize, len);
+    }
+    p
 }
 pub unsafe extern "C" fn munmap(at: *mut c_void, len: usize) -> c_int {
     super::port::memory_leaves(at as usize, len);
@@ -63,6 +67,9 @@ pub fn protection(prot: c_int) -> c_int {
     if crate::arm64::active() && prot & 4 != 0 { prot & 3 | 1 } else { prot & 7 }
 }
 pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c_int {
+    if prot & 7 != 3 && at as usize != 0 && (at as usize).checked_add(len).is_some() {
+        super::port::area_ends(at as usize, len);
+    }
     libc::mprotect(at, len, protection(prot))
 }
 pub extern "C" fn code_is_new(at: usize, len: usize) {
