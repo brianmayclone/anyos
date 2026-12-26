@@ -413,6 +413,15 @@ static int put_certificate(Buffer *b, WxeCertContext *context, const AuthCertifi
 uintptr_t WIN(CertOpenSystemStoreW, 8) CertOpenSystemStoreW(uintptr_t provider, const u16 *name) {
     return CertOpenStore(10, 0, provider, 1u << 16, name); // of the current user
 }
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+uintptr_t WIN(CertOpenSystemStoreA, 8) CertOpenSystemStoreA(uintptr_t provider, const char *name) {
+    u16 wide[260];
+    if (!name || !MultiByteToWideChar(0, 0, name, -1, wide, 260)) {
+        SetLastError(87);
+        return 0;
+    }
+    return CertOpenSystemStoreW(provider, wide);
+}
 
 u32 wxe_auth_records(const AuthCertificate *const chain[3], const Signer *signer,
                      WxeCertContext *contexts, u8 *buffer) {
@@ -690,7 +699,6 @@ static int opus_type(const char *type) {
     return 1;
 }
 
-DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 typedef struct {
     u16 *dst;

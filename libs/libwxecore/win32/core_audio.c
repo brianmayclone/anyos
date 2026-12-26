@@ -381,7 +381,8 @@ static u32 API work(void *data) {
     }
 }
 
-enum { SHARED, LOOPBACK = 0x20000, WITH_EVENT = 0x40000, CONVERT = (int)0x80000000 };
+enum { SHARED, LOOPBACK = 0x20000, WITH_EVENT = 0x40000, RATE_ADJUST = 0x100000,
+       CONVERT = (int)0x80000000 };
 static u32 API client_initialize(Object *o, u32 mode, u32 flags, int64_t length, int64_t period, const Format *f,
                              const Guid *session) {
     (void)period, (void)session;
@@ -389,7 +390,7 @@ static u32 API client_initialize(Object *o, u32 mode, u32 flags, int64_t length,
     if (mode > 1 || length < 0) return INVALID;
     if (mode != SHARED) return NO_EXCLUSIVE;
     if (flags & LOOPBACK) return UNSUPPORTED;
-    u32 tag = sample_kind(f, flags & (u32)CONVERT);
+    u32 tag = sample_kind(f, (flags & ((u32)CONVERT | RATE_ADJUST)) != 0);
     if (!tag) return BAD_FORMAT;
     if (!wave_ready()) return CREATE_FAILED;
     enter(o);
