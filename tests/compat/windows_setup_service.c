@@ -329,6 +329,7 @@ enum { NAMES = 1, NO_FILE = 2, NO_KEY = 4, NO_SECRET = 8, NO_NAME = 16, BACK = 3
        ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, OF_ROOT = ALL - NO_FILE - NO_KEY - NO_NAME, KEEPS = 0x10000, PLAIN = 0x20000, TOKEN = 0x40000, NAMED = 0x50000, HOLDER = 0x30000,
        STRAY = 0x60000, ORPHANS = 0x70000,
        PARK = 0x80000, PARKED = 0x90000, LEAVE = 0xa0000, LATER = 0xb0000, WAS_LATER = 0xc0000, AGAIN = 0xd0000,
+       WHO = 0xe0000,
        READS_CALLER = 0x1000000, BETWEEN = 0x2000000,
        LEAVES = 0x4000000, BOXED = 0x8000000, LENDS = 0x10000000, HOLDS = 0x20000000, CALLER = 0x40000000 };
 // The token of the caller is good for looking at it, nothing else.
@@ -458,6 +459,8 @@ static volatile U later;
 // The service may read the program that calls it, for as long as that waits for
 // the answer. It gets no right to change it.
 static volatile U reader_of;
+static uintptr_t read_at;
+static H readers[3];
 static U reads_caller(U pid) {
     static volatile uint16_t mark;
     uintptr_t info[6], base = 0, bytes;
@@ -465,10 +468,16 @@ static U reads_caller(U pid) {
     H caller = OpenProcess(0x438, 0, pid);
     if (sizeof(H) == 4) return 1;
     if (!caller) return 2;
-    reader_of = pid;
+    // Copies are bound to the call as well.
+    readers[0] = caller;
+    if (!DuplicateHandle((H)-1, caller, (H)-1, &readers[1], 0, 0, 2) || !DuplicateHandle((H)-1, caller, (H)-1, &readers[2], 0x10, 0, 0)) return 9;
     if (NtQueryInformationProcess(caller, 0, info, sizeof info, &size)) return 3;
     if (!ReadProcessMemory(caller, (void *)(info[1] + 0x10), &base, 8, &bytes)) return 4;
     if (!ReadProcessMemory(caller, (void *)base, (void *)&mark, 2, &bytes) || mark != 0x5a4d) return 5;
+    for (U i = 0; i < 3; ++i)
+        if (!ReadProcessMemory(readers[i], (void *)base, (void *)&mark, 2, &bytes)) return 5;
+    read_at = base;
+    reader_of = pid;
     if (WriteProcessMemory(caller, (void *)(info[1] + 0x10), &base, 8, &bytes) || GetLastError() != 5) return 6;
     if (VirtualAllocEx(caller, 0, 4096, 0x3000, 4) || TerminateProcess(caller, 1)) return 7;
     return OpenProcess(0x28, 0, pid) || OpenProcess(0x43a, 0, pid) || OpenProcess(0x1fffff, 0, pid) ? 8 : 1;
@@ -476,14 +485,51 @@ static U reads_caller(U pid) {
 // The same program when it does not call. 3 if it is gone.
 static U reads_again(void) {
     if (!reader_of || !OpenProcess(SYNCHRONIZE, 0, reader_of)) return 3;
-    return OpenProcess(0x410, 0, reader_of) ? 2 : 1;
+    uintptr_t bytes;
+    uint16_t mark;
+    for (U i = 0; i < 3; ++i)
+        if (ReadProcessMemory(readers[i], (void *)read_at, &mark, 2, &bytes) || GetLastError() != 5) return 2;
+    // The rest of the handle is still good.
+    if (WaitForSingleObject(readers[0], 0) != 258) return 3;
+    return OpenProcess(0x410, 0, reader_of) || OpenProcess(0x438, 0, reader_of) ? 2 : 1;
 }
+// Others see the account of the service, also while its thread names root.
+static U whose(H token) {
+    H own;
+    const U uid = OpenProcessToken((H)-1, 8, &own) ? token_user(own) : 0;
+    return uid && uid != (U)-1 && token_user(token) == uid ? 1 : 2;
+}
+static U who_calls(H binding) {
+    const W *user = 0;
+    H token;
+    if (RpcBindingInqAuthClientW(binding, (void **)&user, 0, 0, 0, 0) || !user || same(user, L"root")) return 3;
+    if (RpcImpersonateClient(0) || !OpenThreadToken((H)-2, 8, 1, &token)) return 4;
+    const U result = whose(token);
+    RpcRevertToSelf();
+    return result;
+}
+#define WHO_PIPE L"\\\\.\\pipe\\WXE.Setup.Who"
+static U __stdcall who_connects(void *pipe) {
+    H token;
+    if (!ConnectNamedPipe((H)pipe, 0) && GetLastError() != 535) return 3;
+    if (!ImpersonateNamedPipeClient((H)pipe) || !OpenThreadToken((H)-2, 8, 1, &token)) return 4;
+    const U result = whose(token);
+    RevertToSelf();
+    return result;
+}
+static U asks(U uid);
 static U __stdcall names_later(void *token) {
     H now;
+    U code = 0;
+    const H pipe = CreateNamedPipeW(WHO_PIPE, 3, 0, 1, 0, 0, 0, 0);
+    const H server = CreateThread(0, 0, who_connects, (void *)pipe, 0, 0);
     Sleep(1000); // the call is over
     if (!SetThreadToken(0, (H)token)) return later = 2;
     if (!OpenThreadToken((H)-2, 8, 1, &now) || token_user(now)) return later = 3;
     if (!nothing_of_root() || opens(private, READS, 3) || stores(0)) return later = 4;
+    if (asks(WHO) != 1) return later = 6;
+    if (CreateFileW(WHO_PIPE, READS | WRITES, 0, 0, 3, 0, 0) == (H)NONE) return later = 7;
+    if (WaitForSingleObject(server, 20000) || !GetExitCodeThread(server, &code) || code != 1) return later = 8;
     return later = RevertToSelf() && !stores(0) ? 1 : 5;
 }
 static U starts_later(void) {
@@ -530,6 +576,7 @@ static U answer(H binding, U uid) {
     if (uid == LATER) return starts_later();
     if (uid == WAS_LATER) return later;
     if (uid == AGAIN) return reads_again();
+    if (uid == WHO) return who_calls(binding);
     if (uid & READS_CALLER && uid < BETWEEN) return reads_caller(uid & ~READS_CALLER);
     if (uid & BETWEEN) return between_calls(uid & ~BETWEEN);
     if (uid & BOXED) return boxed(uid & ~BOXED);
@@ -671,7 +718,9 @@ static U ends(H service, int looks) {
             if (seen != OF_ROOT) result = 700 + seen;
             if (sizeof(H) == 8 && asks(READS_CALLER | GetCurrentProcessId()) != 2) result = 20;
             // What the program of the user allowed during its call
-            if (asks(AGAIN) == 2) result = 21;
+            U again = 2;
+            for (U i = 0; i < 100 && (again = asks(AGAIN)) == 2; ++i) Sleep(20); // it can be in another call
+            if (again == 2) result = 21;
             if (asks(CALLER | GetCurrentProcessId()) != 1) result = 13;
             if (!ends_in_its_call()) result = 14;
             if (*page_view != REPLIED) result = 19;

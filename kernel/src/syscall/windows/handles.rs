@@ -290,7 +290,13 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
     let idx = slot_index(base(), handle)?;
-    with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))
+    let mut object = with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))?;
+    if let Object::Process { access, status, .. } = &mut object {
+        if *access & DURING_CALL != 0 && !calls_now(status) {
+            *access &= LOOKS | DURING_CALL;
+        }
+    }
+    Some(object)
 }
 
 /// Kind and state of an object of the current process, for diagnostics.
@@ -510,10 +516,16 @@ const LOOKS: u32 = SYNCHRONIZE | LIMITED_QUERY;
 /// the user in that time. They cannot change the program or run code in it.
 const READS: u32 = LOOKS | QUERY | VM_READ;
 
-/// Whether the service now answers a call of the process with this id.
-fn calls_now(pid: u32) -> bool {
+/// Marks a handle with `READS`, and its copies. Each use asks again whether the
+/// call is still open. Otherwise only `LOOKS` are left. A process that does not
+/// answer the call itself, such as a child of the service, never has more.
+const DURING_CALL: u32 = 1 << 31;
+
+/// Whether this process now answers a call of the process with this status. The
+/// status stands for one process, also if its number is used again.
+fn calls_now(status: &Arc<Life>) -> bool {
     let client = WXE_PROCESSES.lock().iter()
-        .find(|p| p.identity.is_some_and(|(id, uid)| id == pid && uid >= 1000)).map(|p| p.pd);
+        .find(|p| Arc::ptr_eq(&p.handles.status, status) && p.identity.is_some_and(|(_, uid)| uid >= 1000)).map(|p| p.pd);
     client.is_some_and(super::rpc::answers)
 }
 
@@ -564,13 +576,19 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     }
     let access = process_access(rights);
     // Some ask for more than they use.
-    let reads = access.is_some_and(|access| access & VM_READ != 0 && access & !(READS | VM_OPERATION | VM_WRITE) == 0) && calls_now(pid);
-    let looks = reads || access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
-    let less = if reads { READS } else { LOOKS };
+    let reads = access.is_some_and(|access| access & VM_READ != 0 && access & !(READS | VM_OPERATION | VM_WRITE) == 0);
+    let looks = access.is_some_and(|access| access & !(LOOKS | QUERY) == 0);
+    let mut bound = 0;
     let (status, only) = match may_open(pid, false) {
         Ok(status) => (status, PROCESS_ALL),
-        Err(5) if looks => match may_open(pid, true) {
+        Err(5) if looks || reads => match may_open(pid, true) {
             Ok(status) => {
+                let less = if reads && calls_now(&status) { READS } else { LOOKS };
+                if less == READS {
+                    bound = DURING_CALL;
+                } else if !looks {
+                    return fail(5);
+                }
                 static NOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
                 if rights & !less != 0 && !NOTED.swap(true, Ordering::Relaxed) {
                     crate::serial_println!("wxe: a service asked for rights {:#x} to a program of a user and got {:#x}", rights, less);
@@ -582,7 +600,7 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         Err(code) => return fail(code),
     };
     let Some(access) = access.map(|access| access & only) else { return fail(5) };
-    let handle = open_slot(Object::Process { access, pid, status }, Some(inherit));
+    let handle = open_slot(Object::Process { access: access | bound, pid, status }, Some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }
 
@@ -592,7 +610,7 @@ impl Handles {
     pub(super) fn narrow(&mut self, target: u32, process: u32, thread: u32) {
         for slot in self.slots.iter_mut().flatten() {
             match &mut slot.object {
-                Object::Process { access, pid, .. } if *pid == target => *access &= process,
+                Object::Process { access, pid, .. } if *pid == target => *access &= process | DURING_CALL,
                 Object::Thread { access, tid, .. } if *tid == target => *access &= thread,
                 _ => {}
             }
@@ -812,7 +830,7 @@ fn restrict(object: &mut Object, desired: u32) -> Result<(), u32> {
     if wanted & !*access != 0 {
         return Err(5);
     }
-    *access = wanted;
+    *access = wanted | (*access & DURING_CALL);
     Ok(())
 }
 
@@ -1034,7 +1052,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             if desired & !*access != 0 {
                 return fail(5);
             }
-            *access = desired;
+            *access = desired | (*access & DURING_CALL);
         }
     }
     #[cfg(target_arch = "x86_64")]

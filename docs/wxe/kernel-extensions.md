@@ -299,8 +299,12 @@ An installation that root starts and its service have different accounts, 0 and
   identification. The service may use the token of root after the call too.
 - While it answers a call of an ordinary user, the service may open the program
   that called with `PROCESS_QUERY_INFORMATION` and `PROCESS_VM_READ`. The handle
-  has only these rights, also if the service asked to write as well, and it stays
-  valid after the call. Programs of root cannot be read.
+  has only these rights, also if the service asked to write as well. Every use
+  checks that a call of that program is still open. After it only waiting and
+  name, times and limits are left, also for copies and in other processes.
+  Programs of root cannot be read.
+- Whoever the service calls sees the account of the service, also while its
+  thread names root. This holds for RPC, COM and pipes.
 - The service may wait for the end of any Windows program and see its name,
   times and limits. A handle opened with `SYNCHRONIZE` or
   `PROCESS_QUERY_INFORMATION` has only these rights, also if the program asked for more
