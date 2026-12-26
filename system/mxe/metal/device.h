@@ -52,6 +52,7 @@ struct Texture : Object {
   VkImageView sampled = 0, stored = 0;  // stored only if the program writes to it
   std::map<uint64_t, VkImageView> targets; std::mutex lock; VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
   std::atomic<uint32_t> uses{1};
+  Texture *drawn = nullptr;  // drawing goes there, because the memory of the program ends before the last block of pixels
 };
 /// Whether kernels can write to images of this kind.
 bool storable(const Format &f, VkImageTiling tiling);

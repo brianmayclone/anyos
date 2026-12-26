@@ -61,12 +61,17 @@ static bool dispatch(Commands *c, const MXEMetalState &m, const MXEMetalDispatch
   if (in) d->CmdDispatchIndirect(c->buffer, in->buffer, k.indirect.offset); else d->CmdDispatch(c->buffer, (grid[0] - 1) / k.group[0] + 1, (grid[1] - 1) / k.group[1] + 1, (grid[2] - 1) / k.group[2] + 1); barrier(c->buffer); return true;
 }
 
+/// Between a texture in the memory of the program and the one that is drawn into instead of it.
+static void carry(Commands *c, uint64_t texture, bool back) {
+  auto *t = of<Texture>(texture, Kind::Texture); if (!t || !t->drawn) return; const VkImageSubresourceLayers whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; VkImageCopy r{whole, {}, whole, {}, {t->made.width, t->made.height, 1}};
+  device()->CmdCopyImage(c->buffer, (back ? t->drawn : t)->image, VK_IMAGE_LAYOUT_GENERAL, (back ? t : t->drawn)->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r); barrier(c->buffer);
+}
 static bool pass(Commands *c, const MXEMetalPass &m) {
   Device *d = device(); if (c->drawing) return false; VkRenderingAttachmentInfo color[8], depth, stencil; uint32_t n = 0, w = m.width, h = m.height; auto fill = [&](const MXEMetalAttachment &a, VkRenderingAttachmentInfo &o) {
-    o = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; auto *t = of<Texture>(a.texture, Kind::Texture); if (!t) return true; VkImageView v = target(t, a.mipmap, a.layer, m.layers); if (!v) return false; o.imageView = v; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    o = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; auto *t = of<Texture>(a.texture, Kind::Texture); if (!t) return true; if (t->drawn) { if (a.load == 1) carry(c, a.texture, false); t = t->drawn; } VkImageView v = target(t, a.mipmap, a.layer, m.layers); if (!v) return false; o.imageView = v; o.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     o.loadOp = a.load == 2 ? VK_ATTACHMENT_LOAD_OP_CLEAR : a.load == 1 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE; o.storeOp = VK_ATTACHMENT_STORE_OP_STORE;  // the pass may be interrupted
     uint32_t tw = std::max(1u, t->made.width >> a.mipmap), th = std::max(1u, t->made.height >> a.mipmap); w = w ? std::min(w, tw) : tw; h = h ? std::min(h, th) : th;
-    if (auto *r = of<Texture>(a.resolve, Kind::Texture); r && (a.store == 2 || a.store == 3)) { o.resolveImageView = target(r, a.resolve_mipmap, a.resolve_layer, m.layers); if (!o.resolveImageView) return false; o.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL; o.resolveMode = t->format.aspect == VK_IMAGE_ASPECT_COLOR_BIT && !whole_numbers(t->format.format) ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; } return true; };
+    if (auto *r = of<Texture>(a.resolve, Kind::Texture); r && (a.store == 2 || a.store == 3)) { if (r->drawn) r = r->drawn; o.resolveImageView = target(r, a.resolve_mipmap, a.resolve_layer, m.layers); if (!o.resolveImageView) return false; o.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL; o.resolveMode = t->format.aspect == VK_IMAGE_ASPECT_COLOR_BIT && !whole_numbers(t->format.format) ? VK_RESOLVE_MODE_AVERAGE_BIT : VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; } return true; };
   for (uint32_t i = 0; i < 8; i++) { if (!fill(m.targets[i], color[i])) return false; c->targets[i] = color[i].imageView; auto *t = of<Texture>(m.targets[i].texture, Kind::Texture); if (!t) continue; n = i + 1; const double *k = m.targets[i].clear; int whole = whole_numbers(t->format.format); for (int j = 0; j < 4; j++) if (whole == 2) color[i].clearValue.color.int32[j] = int32_t(k[j]); else if (whole) color[i].clearValue.color.uint32[j] = uint32_t(k[j]); else color[i].clearValue.color.float32[j] = float(k[j]); }
   if (!fill(m.depth, depth) || !fill(m.stencil, stencil)) return false; depth.clearValue.depthStencil.depth = float(m.depth.clear[0]); stencil.clearValue.depthStencil.stencil = uint32_t(m.stencil.clear[0]); if (!w || !h) return false;
   VkRenderingInfo r{VK_STRUCTURE_TYPE_RENDERING_INFO}; r.renderArea.extent = {w, h}; r.layerCount = m.layers ? m.layers : 1; r.colorAttachmentCount = n; r.pColorAttachments = color; if (depth.imageView) r.pDepthAttachment = &depth; if (stencil.imageView) r.pStencilAttachment = &stencil; d->CmdBeginRendering(c->buffer, &r); c->drawing = true; c->width = w; c->height = h; c->pass = m; return true;
@@ -79,7 +84,7 @@ static bool tiles(Commands *c, const MXEMetalState &m, const uint32_t *threads) 
   uint32_t across = (c->width - 1) / m.block[0] + 1, down = (c->height - 1) / m.block[1] + 1; MXEMetalDispatch k{{across * threads[0], down * threads[1], 1}, {threads[0], threads[1], 1}, {}};
   pass_end(c); c->tiles = true; bool ok = dispatch(c, m, k); c->tiles = false; for (auto &a : p.targets) a.load = 1; p.depth.load = p.stencil.load = 1; return pass(c, p) && ok;
 }
-static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRendering(c->buffer); c->drawing = false; barrier(c->buffer); }
+static void pass_end(Commands *c) { if (!c->drawing) return; device()->CmdEndRendering(c->buffer); c->drawing = false; barrier(c->buffer); for (auto &a : c->pass.targets) { carry(c, a.texture, true); if (a.store == 2 || a.store == 3) carry(c, a.resolve, true); } }
 
 static bool draw(Commands *c, const MXEMetalState &m, const MXEMetalDraw &k) {
   Device *d = device(); auto *p = of<Pipeline>(m.pipeline, Kind::Pipeline); if (!p || p->kernel || !c->drawing) return false; static const VkPrimitiveTopology kinds[] = {VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP}; if (k.primitive > 4) return false; VkCommandBuffer b = c->buffer;

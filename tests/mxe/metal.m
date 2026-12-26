@@ -288,6 +288,14 @@ int main(int argc, char **argv) {
       [in1 getBytes:&got bytesPerRow:4 fromRegion:(Box){5, 3, 0, {1, 1, 1}} mipmapLevel:0]; check(got == 0xff112233, "sees the buffer"); got = 0xff445566; [in1 replaceRegion:(Box){99, 7, 0, {1, 1, 1}} mipmapLevel:0 withBytes:&got bytesPerRow:4]; check(w[at / 4 + row / 4 * 7 + 99] == 0xff445566, "writes into the buffer");
       check(![b1 newTextureWithDescriptor:td offset:at + row bytesPerRow:row], "too large for the buffer");
     }
+    // Drawing into memory of the program that ends with the last row: none of it may be passed.
+    @autoreleasepool {
+      const NSUInteger page = 4096, row = 1024, rows = 9 * 4 + 1, bytes = (row * rows + page - 1) / page * page, at = bytes - row * rows; uint8_t *own = mmap(NULL, bytes + page, 3, MAP_ANON | MAP_PRIVATE, -1, 0); mprotect(own + bytes, page, 0); uint32_t *w = (uint32_t *)(own + at / 256 * 256); for (NSUInteger i = 0; i < row / 4 * rows; i++) w[i] = 0xff000000u + (uint32_t)i;
+      id<Metal> b1 = [d newBufferWithBytesNoCopy:own length:bytes options:0 deallocator:nil]; MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:80 width:256 height:rows mipmapped:NO]; td.usage = 5; id<Metal> t1 = [b1 newTextureWithDescriptor:td offset:at / 256 * 256 bytesPerRow:row]; check(t1 != nil, "target in tight memory");
+      for (int clear = 0; clear < 2; clear++) { MTLRenderPassDescriptor *r = [MTLRenderPassDescriptor renderPassDescriptor]; MTLRenderPassAttachmentDescriptor *a = r.colorAttachments[0]; a.texture = t1; a.loadAction = clear ? 2 : 1; a.storeAction = 1; a.clearColor = (Clear){1, 0, 0, 1}; c = [queue commandBuffer]; [[c renderCommandEncoderWithDescriptor:r] endEncoding]; [c commit]; [c waitUntilCompleted];
+        BOOL same = YES; for (NSUInteger i = 0; i < row / 4 * rows; i++) same &= w[i] == (clear ? 0xffff0000u : 0xff000000u + (uint32_t)i); check(same, clear ? "cleared in tight memory" : "kept in tight memory"); }
+      c = nil; x = nil; t1 = nil; b1 = nil;
+    }
     // Two queues that wait for each other and for the program
     id<Metal, NSObject> ev = [d newSharedEvent], q2 = [d newCommandQueue], one = [queue commandBuffer], two = [q2 commandBuffer]; __block uint64_t heard = 0; dispatch_semaphore_t s2 = dispatch_semaphore_create(0); [ev notifyListener:[MTLSharedEventListener new] atValue:3 block:^(id x, uint64_t v) { heard = v; dispatch_semaphore_signal(s2); }];
     [two encodeWaitForEvent:ev value:2]; [two encodeSignalEvent:ev value:3]; [two commit]; [one encodeWaitForEvent:ev value:1]; [one encodeSignalEvent:ev value:2]; [one commit]; check(![ev waitUntilSignaledValue:2 timeoutMS:50] && [ev signaledValue] == 0, "still waiting");
