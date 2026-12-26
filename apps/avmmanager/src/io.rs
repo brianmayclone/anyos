@@ -22,14 +22,30 @@ pub fn load() -> Option<Vec<Machine>> {
     model::decode(&conf.read_string("library")?)
 }
 
-// Check for a stale snapshot before saving. Keep the current view until
-// ConfD has acknowledged the whole update and returned the same snapshot.
+/// Attempts on a busy computer, where an answer of confd can come too late
+const ATTEMPTS: u32 = 5;
+
+/// Only what is stored in the end counts. An answer that came too late says
+/// nothing, and a list that somebody else has changed is not overwritten.
 pub fn save(old: &[Machine], new: &[Machine]) -> bool {
     let conf = schema();
-    let data = model::encode(new);
-    conf.read_string("library") == Some(model::encode(old))
-        && conf.write_string("library", &data).is_ok()
-        && conf.read_string("library") == Some(data)
+    let (old, data) = (model::encode(old), model::encode(new));
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            process::sleep(200);
+        }
+        match conf.read_string("library") {
+            Some(stored) if stored == data => return true,
+            Some(stored) if stored == old => {
+                if conf.write_string("library", &data).is_err() {
+                    anyos_std::println!("avmmanager: attempt {} to save the library failed", attempt + 1);
+                }
+            }
+            Some(_) => return false,
+            None => {}
+        }
+    }
+    conf.read_string("library") == Some(data)
 }
 
 pub fn home() -> String {

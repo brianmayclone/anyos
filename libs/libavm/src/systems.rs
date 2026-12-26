@@ -126,6 +126,17 @@ pub const SYSTEMS: &[System] = &[
         uefi: false,
         medium: None,
     },
+    System {
+        id: "fedora",
+        name: "Fedora Workstation",
+        note: "Free system, needs your own image file",
+        family: Family::Linux,
+        memory: 4096,
+        cpus: 2,
+        disk: 32,
+        uefi: true,
+        medium: None,
+    },
     OTHER,
     KERNEL,
 ];
