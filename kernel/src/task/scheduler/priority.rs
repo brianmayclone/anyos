@@ -300,7 +300,8 @@ pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8)
 /// The caller vouches for `loan`: the user made this call. The
 /// account of approved installations gets nothing without one, and no
 /// administrator by number. Every installation can bring a service, so it must
-/// not choose whom it acts for.
+/// not choose whom it acts for. For a call of root its thread keeps its number
+/// and loses rights. Windows code then knows the caller, but cannot act as it.
 pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8, loan: u64) -> bool {
     use crate::task::users::windows_setup;
     let mut guard = SCHEDULER.lock();
@@ -309,14 +310,23 @@ pub(crate) fn run_thread_as(uid: u16, gid: u16, limits: Restriction, acting: u8,
     let thread = &mut sched.threads[i];
     let home = thread.home_identity();
     let system = home.0 == 0 && thread.limits.process.is_none();
-    if !system && !(windows_setup::unlimited(home.0, thread.limits.process) && windows_setup::may_act_for(uid, gid, loan)) {
+    let service = windows_setup::unlimited(home.0, thread.limits.process);
+    let named = !system && service && windows_setup::may_name(uid, gid, loan);
+    if !system && !named && !(service && windows_setup::may_act_for(uid, gid, loan)) {
         return false;
     }
     thread.limits.home = Some(home);
     thread.limits.loan = loan;
     // A service of an installation never gets the rights of an administrator.
-    thread.limits.current = if system { limits } else { windows_setup::lent(limits) };
+    thread.limits.current = if system {
+        limits
+    } else if named {
+        windows_setup::beside_administrator(limits)
+    } else {
+        windows_setup::lent(limits)
+    };
     thread.limits.acting = acting;
+    let (uid, gid) = if named { home } else { (uid, gid) };
     thread.set_identity(uid, gid);
     true
 }

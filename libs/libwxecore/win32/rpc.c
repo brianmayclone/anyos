@@ -478,7 +478,9 @@ typedef struct {
     int impersonating; // 1: it is our own user, FOREIGN: the kernel runs us as the caller
     u16 name[257];
 } Call;
-enum { FOREIGN = 2 };
+// NAMED: a service of an installation knows that root called. It does not get those
+// rights, and until it reverts it has less than its own.
+enum { FOREIGN = 2, NAMED = 3 };
 // A handler may synchronously enter a second local endpoint. Each worker
 // owns its reply and impersonation state for the lifetime of the dispatch.
 static Call workers[MAX_WORKERS];
@@ -615,7 +617,7 @@ static int become_caller(const Call *current) {
     return current->service == WINNT && !WxeRpc(IMPERSONATE, current->id, 0, 0);
 }
 static void stop_impersonating(Call *current) {
-    if (current->impersonating == FOREIGN) run_as_process();
+    if (current->impersonating >= FOREIGN) run_as_process();
     current->impersonating = 0;
 }
 int wxe_com_call_identity(u32 *out); // in remote.h, for calls of COM objects
@@ -624,7 +626,7 @@ int wxe_rpc_thread_identity(u32 *out) {
     Call *current = active_binding(0);
     if (!current)
         return wxe_com_call_identity(out);
-    if (!current || !current->impersonating || !matching_principal(current))
+    if (!current->impersonating || (current->impersonating != NAMED && !matching_principal(current)))
         return 0;
     *out = current->principal;
     return 1;
@@ -655,8 +657,12 @@ u32 WIN(RpcBindingInqAuthClientW, 24)
     if (privs) {
         // The kernel only tells the name of the user a thread runs as.
         const int foreign = !matching_principal(current);
-        if (foreign && !become_caller(current))
+        if (current->impersonating == NAMED || (foreign && !become_caller(current)))
             return DENIED;
+        if (foreign && !matching_principal(current)) { // only named
+            run_as_process();
+            return DENIED;
+        }
         char local[257];
         u32 n = WxeLocalUserName(local, 256);
         if (foreign) run_as_process();
@@ -681,7 +687,7 @@ u32 WIN(RpcImpersonateClient, 4) RpcImpersonateClient(Handle id) {
     if (matching_principal(current))
         current->impersonating = 1;
     else if (become_caller(current))
-        current->impersonating = FOREIGN;
+        current->impersonating = matching_principal(current) ? FOREIGN : NAMED;
     else
         return DENIED;
     return 0;

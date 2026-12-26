@@ -2,7 +2,7 @@
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
 use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, LOW, USER};
-use crate::task::users::{self, windows_setup::{available, keeps, lent, may_act_for, unlimited, GID, NAME, NOBODY, UID}};
+use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "users::windows_setup",
@@ -68,6 +68,12 @@ fn acts_for_callers(ctx: &mut TestContext) {
     ctx.expect_true(!may_act_for(0, 0, 1) && !may_act_for(0, 1000, 1), "not root");
     ctx.expect_true(!may_act_for(1000, 0, 1), "not the group of root");
     ctx.expect_true(!may_act_for(UID, GID, 1) && !may_act_for(NOBODY, NOBODY, 1), "no account of the system");
+    ctx.expect_true(may_name(0, 0, 1) && may_name(1000, 0, 1), "an administrator is only named");
+    ctx.expect_true(!may_name(0, 0, 0) && !may_name(1000, 1000, 1) && !may_name(UID, GID, 1), "no other caller is");
+    let service = Caller { uid: UID, member: true };
+    let named = beside_administrator(Restriction::NONE);
+    ctx.expect_true(!named.permits_file(service, 0, 0xF00, 1) && !named.permits_file(service, UID, 0xF00, 1), "neither root nor the service");
+    ctx.expect_true(!named.permits_file(service, UID, 0xF11, 2), "nothing of the service to change");
     // What is left to a thread whose call is over
     let own = Caller { uid: 1000, member: true };
     for right in [1, 2, 4, 8] {

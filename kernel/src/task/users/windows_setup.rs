@@ -8,7 +8,7 @@
 //! The account exists only in the kernel. It has no password, nobody signs in
 //! with it, and only the kernel gives it to a process.
 use super::{GROUPS, USERS};
-use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL};
+use crate::task::restriction::{Restriction, ADMINISTRATORS, FULL, USER};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Accounts of people start at 1000.
@@ -65,6 +65,19 @@ pub fn for_service() -> Option<(u16, u16)> {
 /// kernel knows. Never as root or in its group.
 pub fn may_act_for(uid: u16, gid: u16, loan: u64) -> bool {
     loan != 0 && uid >= 1000 && gid != 0
+}
+
+/// Whether a service of the account is only told who called: root or somebody
+/// in its group. Its thread keeps the own number, see `beside_administrator`.
+pub fn may_name(uid: u16, gid: u16, loan: u64) -> bool {
+    loan != 0 && (uid == 0 || uid >= 1000 && gid == 0)
+}
+
+/// The rights of a thread that was only told its caller. It has neither those
+/// of root nor those of the service, because the caller can be a sandbox and
+/// must not get more through the service.
+pub fn beside_administrator(limits: Restriction) -> Restriction {
+    limits.with(Restriction::new(ADMINISTRATORS | USER, None, FULL))
 }
 
 /// Whether the current process belongs to the account, whoever this thread runs
