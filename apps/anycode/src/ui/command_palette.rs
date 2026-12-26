@@ -187,6 +187,7 @@ impl CommandPalette {
             (275, "Next Change", "Code", "Alt+F3"),
             (276, "Previous Change", "Code", "Alt+Shift+F3"),
             (277, "Take Back Change at Cursor", "Code", ""),
+            (297, "Stage or Unstage Change at Cursor", "Git", ""),
             (278, "Continue from Cursor Line", "Debug", "Alt+F11"),
             (279, "Break at Function...", "Debug", ""),
             (107, "Open Recent Project", "File", ""),

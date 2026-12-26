@@ -320,6 +320,7 @@ fn build_and_run(
             git_join: String::new(),
             line_history: Default::default(),
             line_changes: Default::default(),
+            stage_lines: Default::default(),
             rescue: Default::default(),
             text_view: Default::default(),
             parameters: Default::default(),
@@ -790,11 +791,12 @@ fn finish_git(code: u32, output: String) {
             ui::commits_window::refresh();
         }
         git::GitOp::LastText => logic::line_changes::arrived(&output, failed),
+        git::GitOp::StagedText => logic::stage_lines::arrived(&output, failed),
         git::GitOp::Blame => logic::line_history::arrived(&output, failed),
         git::GitOp::Show => logic::line_history::commit_arrived(&output, failed),
         git::GitOp::LastCommit => logic::source_control::change_commit(&output, failed),
         git::GitOp::Aside => logic::source_control::choose_aside(&output, failed),
-        git::GitOp::Amend | git::GitOp::SetAside | git::GitOp::BringBack | git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch | git::GitOp::AddWorktree | git::GitOp::RemoveWorktree | git::GitOp::Submodules => {
+        git::GitOp::Amend | git::GitOp::SetAside | git::GitOp::BringBack | git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::StageLines | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull | git::GitOp::Switch | git::GitOp::AddWorktree | git::GitOp::RemoveWorktree | git::GitOp::Submodules => {
             if failed && git::author_missing(&output) {
                 ui::events::ask_for_author(op);
             } else if matches!(op, git::GitOp::Pull | git::GitOp::BringBack) && failed && output.contains("CONFLICT") {
@@ -810,6 +812,9 @@ fn finish_git(code: u32, output: String) {
             if !failed {
                 // What was said about an earlier attempt no longer holds.
                 s.status.set_analysis_status("");
+            }
+            if op == git::GitOp::StageLines && !failed {
+                logic::stage_lines::done();
             }
             if op == git::GitOp::SetAside && !failed {
                 logic::source_control::was_set_aside(&output);

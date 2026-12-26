@@ -113,12 +113,23 @@ pub fn go(back: bool) {
     commands::update_status();
 }
 
+/// The change that a line of the new text belongs to. Lines that are gone
+/// belong to those around them.
+pub fn at_line(changes: &[Change], line: usize) -> Option<&Change> {
+    let gone = |c: &&Change| c.new.is_empty() && (c.new.start == line || c.new.start == line + 1);
+    changes.iter().find(|c| c.new.contains(&line)).or_else(|| changes.iter().find(gone))
+}
+
+/// The lines of a file in the last commit, if they are known.
+pub fn last_text(path: &str) -> Option<&'static [String]> {
+    app().line_changes.known.iter().find(|k| k.path == path)?.lines.as_deref()
+}
+
 /// Puts the lines of the last commit back at the caret. Undo brings the
 /// change again.
 pub fn take_back() {
     let Some((editor, line, changes)) = here() else { return nothing() };
-    let own = |c: &&Change| c.new.contains(&line) || (c.new.is_empty() && (c.new.start == line || c.new.start == line + 1));
-    let Some(change) = changes.iter().find(own) else {
+    let Some(change) = at_line(&changes, line) else {
         return app().status.set_analysis_status(t("There is no change at the cursor"));
     };
     let s = app();

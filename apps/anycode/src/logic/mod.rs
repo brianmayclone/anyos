@@ -98,6 +98,8 @@ pub mod join;
 pub mod joins;
 pub mod line_diff;
 pub mod line_history;
+pub mod line_patch;
+pub mod stage_lines;
 pub mod rescue;
 pub mod text_view;
 pub mod tidy;

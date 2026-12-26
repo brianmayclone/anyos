@@ -6460,5 +6460,9 @@
   "Apply to This Branch": "I dä Branch übernäh",
   "Revert Commit": "Commit rückgängig mache",
   "New Branch From Here...": "Neue Branch ab da ...",
-  "Copy ID": "Kennig kopiere"
+  "Copy ID": "Kennig kopiere",
+  "Change staged": "Änderig vorgmerkt",
+  "The change is no longer staged": "D Änderig isch nüme vorgmerkt",
+  "Only whole files can be staged here": "Da cha me nur ganzi Dateie vormerke",
+  "Stage or Unstage Change at Cursor": "Änderig bim Cursor vormerke oder nöd"
 }

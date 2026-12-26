@@ -90,6 +90,7 @@ fn build() -> ui::MenuBarBuilder {
         .item(275, &row("Next Change", 275), 0)
         .item(276, &row("Previous Change", 276), 0)
         .item(277, &row("Take Back Change at Cursor", 277), 0)
+        .item(297, &row("Stage or Unstage Change at Cursor", 297), 0)
         .separator()
         .item(15, t("New UI Form..."), 0)
         .end_menu()

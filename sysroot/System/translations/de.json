@@ -8565,5 +8565,9 @@
   "Apply to This Branch": "In diesen Branch übernehmen",
   "Revert Commit": "Commit rückgängig machen",
   "New Branch From Here...": "Neuer Branch ab hier ...",
-  "Copy ID": "Kennung kopieren"
+  "Copy ID": "Kennung kopieren",
+  "Change staged": "Änderung vorgemerkt",
+  "The change is no longer staged": "Die Änderung ist nicht mehr vorgemerkt",
+  "Only whole files can be staged here": "Hier lassen sich nur ganze Dateien vormerken",
+  "Stage or Unstage Change at Cursor": "Änderung am Cursor vormerken oder nicht"
 }

@@ -96,6 +96,10 @@ pub enum GitOp {
     Switch,
     /// A file as it is in the last commit.
     LastText,
+    /// A file as the next commit would have it.
+    StagedText,
+    /// Stages or unstages one place of a file.
+    StageLines,
     /// Who changed which line of a file.
     Blame,
     /// One commit with its changes.
@@ -249,6 +253,15 @@ impl GitProcess {
         let list = note(root, "ANYCODE_FILES", format!("{file}\0").as_bytes())?;
         let args = format!("--literal-pathspecs {command} --pathspec-from-file={list} --pathspec-file-nul");
         Self::run(git_path, root, &args)
+    }
+
+    /// Changes what is staged by a patch. The files stay as they are.
+    pub fn stage_patch(git_path: &str, root: &str, patch: &str) -> Option<Self> {
+        if !handles_files(root) {
+            return None;
+        }
+        let file = note(root, "ANYCODE_PATCH", patch.as_bytes())?;
+        Self::run(git_path, root, &format!("apply --cached --whitespace=nowarn {file}"))
     }
 
     /// Commits what is staged.

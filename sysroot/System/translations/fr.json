@@ -8363,5 +8363,9 @@
   "Apply to This Branch": "Appliquer à cette branche",
   "Revert Commit": "Annuler le commit",
   "New Branch From Here...": "Nouvelle branche à partir d’ici...",
-  "Copy ID": "Copier l’identifiant"
+  "Copy ID": "Copier l’identifiant",
+  "Change staged": "Modification indexée",
+  "The change is no longer staged": "La modification n'est plus indexée",
+  "Only whole files can be staged here": "Ici, seuls des fichiers entiers peuvent être indexés",
+  "Stage or Unstage Change at Cursor": "Indexer ou désindexer la modification au curseur"
 }

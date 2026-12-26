@@ -87,6 +87,7 @@ pub struct AppState {
     pub git_join: anyos_std::String,
     pub line_history: crate::logic::line_history::Known,
     pub line_changes: crate::logic::line_changes::LineChanges,
+    pub stage_lines: crate::logic::stage_lines::StageLines,
     pub rescue: crate::logic::rescue::Rescue,
     pub text_view: crate::logic::text_view::TextView,
     pub parameters: crate::logic::parameters::Parameters,
