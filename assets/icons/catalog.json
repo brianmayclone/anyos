@@ -144,6 +144,9 @@
   "apps/anymail": [
     "apps/anymail/Icon.ico"
   ],
+  "apps/anypkg": [
+    "sysroot/System/media/icons/apps/anypkg.ico"
+  ],
   "apps/anysonar": [
     "apps/anysonar/Icon.ico"
   ],

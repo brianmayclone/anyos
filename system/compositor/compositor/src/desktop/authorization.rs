@@ -21,6 +21,7 @@ const H: u32 = 326;
 const ICON: u32 = 68;
 const MANAGER: &[u8] = include_bytes!("../../../../../apps/lxemanager/Icon.ico");
 const STORE: &[u8] = include_bytes!("../../../../../apps/store/Icon.ico");
+const PACKAGES: &[u8] = include_bytes!("../../../../../sysroot/System/media/icons/apps/anypkg.ico");
 const TERMINAL: &[u8] = include_bytes!("../../../../utilities/terminal/Icon.ico");
 const SETTINGS: &[u8] = include_bytes!("../../../settings/Icon.ico");
 const STUDIO: &[u8] = include_bytes!("../../../../../apps/anycode/Icon.ico");
@@ -472,6 +473,7 @@ fn icon(image: u32) -> Vec<u32> {
         3 => TERMINAL,
         14 => SETTINGS,
         16 => STUDIO,
+        20 => PACKAGES,
         _ => return system_tile(image),
     };
     let Some(info) = libimage_client::probe_ico_size(source, ICON) else {
