@@ -1108,6 +1108,9 @@ pub fn layout_inline_content_with_pseudo(
             insert_inline_boxes(line, origin, &boxes, styles);
         }
     }
+    for line in lines.iter_mut().filter(|line| matches!(line.box_type, BoxType::LineBox)) {
+        super::runs::join(line, styles);
+    }
 
     lines
 }

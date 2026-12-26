@@ -163,7 +163,12 @@ fn text_rects(vm: &mut Vm, node: &JsValue, lo: usize, hi: usize) -> Rects {
     if let Some(id) = bridge.geometry_id(id) {
         let [across, down] = crate::js::box_scroll::moved(bridge, id);
         let stuck = stuck_by(&bridge.stuck, bridge.dom(), id) + down;
-        for (fragment, from, to) in placed(&text, bridge.geometry.fragments(id)) {
+        let (pieces, kept) = placed(&text, bridge.geometry.fragments(id));
+        let width = |fragment: &Fragment, from: usize, to: usize| {
+            let text = slice(&text, from, to);
+            if kept { fragment.width_of(text) } else { fragment.width_of(&spaces_joined(text)) }
+        };
+        for (fragment, from, to) in pieces {
             let caret = lo == hi && out.is_empty() && (from..=to).contains(&lo);
             let (first, last) = (lo.max(from), hi.min(to));
             if first >= last && !caret {
@@ -172,12 +177,11 @@ fn text_rects(vm: &mut Vm, node: &JsValue, lo: usize, hi: usize) -> Rects {
             let [x, y, w, h] = fragment.rect.map(f64::from);
             let x = x + across as f64;
             let y = y + stuck as f64 - if fragment.fixed { 0. } else { scroll };
-            let shown = slice(&text, from, to);
-            let all = fragment.width_of(shown).max(1) as f64;
+            let all = width(fragment, from, to).max(1) as f64;
             let edge = |at: usize| match at {
                 at if at <= from => 0.,
                 at if at >= to => w,
-                at => w * fragment.width_of(slice(&text, from, at)) as f64 / all,
+                at => w * width(fragment, from, at) as f64 / all,
             };
             let (left, right) = (x + edge(first), x + edge(last));
             match out.last_mut() {
@@ -228,9 +232,9 @@ fn slice(text: &str, from: usize, to: usize) -> &str {
 }
 
 /// Which UTF-16 units of its node each fragment shows. The layout may have
-/// joined spaces, and dropped them at the ends of lines.
-fn placed<'a>(text: &str, fragments: &'a [Fragment]) -> Vec<(&'a Fragment, usize, usize)> {
-    let space = |letter: char| matches!(letter, ' ' | '\t' | '\n' | '\r' | '\x0c');
+/// joined spaces, and dropped them at the ends of lines. Also tells whether
+/// all spaces were kept.
+fn placed<'a>(text: &str, fragments: &'a [Fragment]) -> (Vec<(&'a Fragment, usize, usize)>, bool) {
     let mut joined = 0;
     let mut after_space = false;
     for letter in text.chars() {
@@ -258,7 +262,25 @@ fn placed<'a>(text: &str, fragments: &'a [Fragment]) -> Vec<(&'a Fragment, usize
         }
         out.push((fragment, from, unit));
     }
-    out
+    (out, kept)
+}
+
+fn space(letter: char) -> bool {
+    matches!(letter, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
+/// The text as it is shown where each run of spaces counts as one.
+fn spaces_joined(text: &str) -> alloc::borrow::Cow<'_, str> {
+    let single = !text.contains(['\t', '\n', '\r', '\x0c']) && !text.contains("  ");
+    if single {
+        return text.into();
+    }
+    let mut after_space = false;
+    text.chars().filter_map(|letter| {
+        let repeated = after_space && space(letter);
+        after_space = space(letter);
+        (!repeated).then_some(if after_space { ' ' } else { letter })
+    }).collect::<alloc::string::String>().into()
 }
 
 pub(super) fn client_rects(vm: &mut Vm, _: &[JsValue]) -> JsValue {

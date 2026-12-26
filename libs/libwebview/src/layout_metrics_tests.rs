@@ -1991,8 +1991,8 @@ fn flex_row_reserves_generated_text_and_its_inline_margins() {
     let root = view.layout_root_ref().unwrap();
     let (left, _, width, height) = rect(&view, "age");
     let (bullet, _, bw, _) = text_rect(root, "•").unwrap();
-    let (first, _, _, _) = text_rect(root, "vor").unwrap();
-    let (last, _, lw, _) = text_rect(root, "Jahren").unwrap();
+    let (first, _, lw, _) = text_rect(root, "vor 11 Jahren").unwrap();
+    let last = first;
     let (end, _, ew, _) = text_rect(root, "!").unwrap();
     assert_eq!(bullet - left, 4);
     assert_eq!(first - bullet - bw, 4);

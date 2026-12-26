@@ -46,6 +46,7 @@ mod line_width_tests;
 mod columns;
 mod controls;
 pub mod rare;
+mod runs;
 mod reuse;
 mod view;
 use rare::{set_rare, BackgroundParts, EffectParts, FormParts, MaskParts, Rare};
