@@ -144,7 +144,7 @@ fn every_tile_beside_the_blocks_shows_itself() {
 }
 
 #[test]
-fn greedy_water_respects_depth_and_omits_submerged_voxels() {
+fn water_gets_deeper_without_steps_and_omits_submerged_voxels() {
     let mut scene = world::World::new(0);
     let mut chunk = world::Chunk::new();
     for (x, depth) in [1, 3, 8, 11].into_iter().enumerate() {
@@ -157,13 +157,31 @@ fn greedy_water_respects_depth_and_omits_submerged_voxels() {
     scene.chunks.insert((0, 0), chunk);
     let out = mesh::build_chunk_mesh(&scene, 0, 0);
     assert!(out.surface.is_none());
-    assert_eq!(out.water_vertex_count, 18);
+    assert_eq!(out.water_vertex_count, 24);
     let water = &out.vertices[out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX..];
-    let depths: Vec<_> = water
-        .chunks_exact(6 * mesh::FLOATS_PER_VERTEX)
-        .map(|p| p[5])
-        .collect();
-    assert_eq!(depths, [0.125, 0.375, 1.0]);
+    // Where columns of 1, 3, 8 and 11 blocks meet, the mean of both.
+    for v in water.chunks_exact(mesh::FLOATS_PER_VERTEX) {
+        assert_eq!(v[5], [0.125, 0.25, 0.6875, 1.0, 1.0][v[0] as usize]);
+    }
+}
+
+#[test]
+fn the_colour_of_a_lake_has_no_seam_between_chunks() {
+    let mut scene = world::World::new(164);
+    scene.ensure_chunks_around(0, 0, 6);
+    let mut corners = std::collections::HashMap::new();
+    let mut across = 0;
+    for (cx, cz) in (-4..4).flat_map(|x| (-4..4).map(move |z| (x, z))) {
+        let out = mesh::build_chunk_mesh(&scene, cx, cz);
+        let water = &out.vertices[out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX..];
+        // Not the hidden sheet of high water on land.
+        for v in water.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == (world::SEA_LEVEL + 1) as f32 && v[3] >= 0.0) {
+            let (depth, first) = *corners.entry((v[0] as i32, v[2] as i32)).or_insert((v[5], (cx, cz)));
+            assert_eq!(depth, v[5], "corner {} {}", v[0], v[2]);
+            across += (first != (cx, cz)) as u32;
+        }
+    }
+    assert!(across > 20, "{across} corners lie between two chunks");
 }
 
 #[test]

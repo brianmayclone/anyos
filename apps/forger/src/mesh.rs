@@ -69,7 +69,8 @@ struct MaskCell {
     block_id: block::Id,
     tex_id: block::Id,
     face: usize,
-    water_depth: u8,
+    /// Depth of the water at the corners x + 2 z, in parts of a block.
+    water_depth: [u8; 4],
     /// Corners of a water surface that touch the land, one bit each.
     shore: u8,
     /// Under a roof or in a cave, neither rain nor the sky reach it.
@@ -463,23 +464,35 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         _ => Face::North,
     };
 
-    // Measure visible columns only. Beyond eight blocks the water is optically
-    // deep, so those columns can still be merged into a single quad.
-    let mut water_depth = 0;
-    if id == block::WATER {
-        water_depth = 1;
-        while water_depth < 8 && world.get_block(wx, wy - water_depth as i32, wz) == block::WATER {
-            water_depth += 1;
-        }
-    }
-
     Some(MaskCell {
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
-        water_depth,
+        water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
         shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
         roofed: false,
+    })
+}
+
+/// Beyond so many blocks the water is optically deep, those cells can still be
+/// merged into a single quad.
+const DEEP: i32 = 8;
+/// Parts of a block in which the depth of the water is kept.
+const DEPTH_PARTS: i32 = 12;
+
+/// Depth of the water at the corners of a cell. Cells that share a corner find
+/// the same value there, so its colour has no steps.
+fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
+    let columns: [i32; 9] = core::array::from_fn(|i| {
+        let (x, z) = (x + i as i32 % 3 - 1, z + i as i32 / 3 - 1);
+        (0..DEEP).take_while(|down| world.get_block(x, y - down, z) == block::WATER).count() as i32
+    });
+    core::array::from_fn(|corner| {
+        let first = corner % 2 + corner / 2 * 3;
+        // Walls do not count, a basin is as deep at its edge as in the middle.
+        let wet = [0, 1, 3, 4].map(|i| columns[first + i]).into_iter().filter(|d| *d > 0);
+        let (sum, n) = wet.fold((0, 0), |(sum, n), d| (sum + d, n + 1));
+        (sum * DEPTH_PARTS / n.max(1)) as u8
     })
 }
 
@@ -521,7 +534,8 @@ fn greedy_mask<F>(
             if used[idx] {
                 continue;
             }
-            if cell.block_id == block::TORCH {
+            if cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
+                used[idx] = true;
                 emit(x, y, 1, 1, cell);
                 continue;
             }
@@ -594,7 +608,6 @@ fn emit_quad(
         let still = if positions[0][1] as i32 == crate::world::SEA_LEVEL + 1 { 0.0 } else { 2.0 };
         uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), still));
     }
-    // The water pass reuses the scalar light slot for optical depth.
     let light = if cell.block_id == block::TORCH {
         // A slim free-standing lantern. Every face comes from an unmerged
         // unit quad, so both axes contract around the same cell centre.
@@ -611,8 +624,6 @@ fn emit_quad(
         5.0
     } else if cell.block_id == block::LAMP_ON {
         2.5
-    } else if cell.water_depth > 0 {
-        cell.water_depth as f32 * 0.125
     } else {
         FACE_LIGHT[cell.face] * if cell.roofed { 0.5 } else { 1.0 }
     };
@@ -622,7 +633,12 @@ fn emit_quad(
     let normal = FACE_NORMALS[cell.face].map(|n| n * tint);
     let translucency = block::translucency(cell.block_id);
 
-    for i in 0..6 {
+    for (i, corner) in [0, 3, 1, 0, 2, 3].into_iter().enumerate() {
+        // The water pass reuses the scalar light slot for optical depth.
+        let light = match cell.water_depth[corner] {
+            0 => light,
+            depth => f32::from(depth) / (DEEP * DEPTH_PARTS) as f32,
+        };
         push_vertex(vertices, positions[i], uvs[i], light, normal, translucency);
     }
     *vertex_count += 6;
