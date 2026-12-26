@@ -28,3 +28,72 @@
     lp_init_env_options();
  
     lp_set_target_options();
+--- a/meson.build
++++ b/meson.build
+@@ -987,9 +987,7 @@
+   add_project_link_arguments('-Wl,--gdb-index', language : ['c', 'cpp'])
+ endif
+ 
+-with_shader_cache = get_option('shader-cache') \
+-  .require(host_machine.system() != 'windows', error_message : 'Shader Cache does not currently work on Windows') \
+-  .allowed()
++with_shader_cache = get_option('shader-cache').allowed()
+ 
+ if with_shader_cache
+   pre_args += '-DENABLE_SHADER_CACHE'
+@@ -1589,7 +1587,7 @@
+ with_compression = dep_zlib.found() or dep_zstd.found()
+ if with_compression
+   pre_args += '-DHAVE_COMPRESSION'
+-elif with_shader_cache
++elif with_shader_cache and host_machine.system() != 'windows'
+   error('Shader Cache requires compression')
+ endif
+ 
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -39,6 +39,7 @@
+   'disk_cache.h',
+   'disk_cache_os.c',
+   'disk_cache_os.h',
++  'disk_cache_windows.c',
+   'double.c',
+   'double.h',
+   'enum_operators.h',
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -21,7 +21,10 @@
+  * IN THE SOFTWARE.
+  */
+ 
+-#ifdef ENABLE_SHADER_CACHE
++#include "util/detect_os.h"
++
++/* anyOS: Windows has disk_cache_windows.c */
++#if defined(ENABLE_SHADER_CACHE) && !DETECT_OS_WINDOWS
+ 
+ #include <ctype.h>
+ #include <ftw.h>
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -40,11 +40,20 @@
+ 
+ #if DETECT_OS_WINDOWS
+ 
++#define ANYOS_TEXT(x) #x
++#define ANYOS_STRING(x) ANYOS_TEXT(x)
++#define ANYOS_BUILD_ID ANYOS_STRING(ANYOS_BUILD)
++
+ #include <windows.h>
+ 
+ bool
+ disk_cache_get_function_identifier(void *ptr, struct mesa_sha1 *ctx)
+ {
++#ifdef ANYOS_BUILD
++   /* The library is part of the system, which has no useful file times. */
++   _mesa_sha1_update(ctx, ANYOS_BUILD_ID, sizeof(ANYOS_BUILD_ID));
++   return true;
++#endif
+    HMODULE mod = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR)ptr,

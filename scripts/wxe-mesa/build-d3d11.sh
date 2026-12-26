@@ -81,13 +81,18 @@ fi
 
 unpack mesa-25.0.7.tar.xz mesa
 patch --fuzz=0 -s -p1 -d mesa <"$here/lavapipe.patch"
+cp "$here/disk_cache_windows.c" mesa/src/util/
 unpack directx-headers-1.614.1.tar.gz directx
 cp -R directx/include/{directx,dxguids} mesa/include/
 sed "/^windres=/a llvm-config='$llvm/bin/llvm-config'" "$here/mingw64.ini" >lavapipe.ini
 off=()
 for option in glx egl gles1 gles2 shared-glapi zlib zstd expat xmlconfig shared-llvm; do off+=("-D$option=disabled"); done
+# Compiled shaders stay on the disk. They only fit the same driver, built by the
+# same compiler.
+build=$({ cat "$here"/{build-d3d11.sh,lavapipe.patch,disk_cache_windows.c,llvm-config.sh,mingw64.ini}
+    x86_64-w64-mingw32-gcc-posix --version; } | sha256sum | cut -c1-32)
 rm -rf lavapipe
-meson setup lavapipe mesa --cross-file=lavapipe.ini --buildtype=release -Db_ndebug=true \
+meson setup lavapipe mesa -Dc_args="-DANYOS_BUILD=$build" --cross-file=lavapipe.ini --buildtype=release -Db_ndebug=true \
     -Dplatforms=windows -Dgallium-drivers=llvmpipe -Dvulkan-drivers=swrast -Dllvm=enabled -Dcpp_rtti=false \
     -Dopengl=false -Dbuild-tests=false -Dvideo-codecs= "${off[@]}" --wrap-mode=nofallback >/dev/null
 ninja -C lavapipe -j "$jobs" src/gallium/targets/lavapipe/vulkan_lvp.dll >/dev/null

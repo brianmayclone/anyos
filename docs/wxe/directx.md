@@ -128,6 +128,16 @@ levels, WXE uses its small built-in device. It has textures, copies and clears b
 draws nothing. `WXE_D3D11_PROVIDER=builtin` selects it for one launch.
 The provider writes a log only when `DXVK_LOG_PATH` names a folder for it.
 
+lavapipe keeps compiled shaders on the disk, below
+`%LOCALAPPDATA%\Mesa\Shaders\ACCOUNT`. The second start of a program takes them
+from there. That covers Direct3D 11 and 12. Entries are machine code, so each one is
+sealed for the account that wrote it with `CryptProtectData`. Changed entries and
+those of other accounts are compiled again. A new build of the driver does not use
+old entries. The folder holds at most 256 MB, the oldest entries go first. Mesa has
+no such cache for Windows; ours is `scripts/wxe-mesa/disk_cache_windows.c`.
+`MESA_SHADER_CACHE_DISABLE=true` turns it off. Test:
+`tests/graphics/windows_shader_cache.c`.
+
 The provider needs the x86-64 MinGW compiler and the shader compiler of the
 Vulkan tools in addition to the packages for Direct3D 9:
 
