@@ -58,6 +58,15 @@ fn is_connected(dom: &Dom, mut id: usize) -> bool {
     id == 0
 }
 
+/// What the page has to do for its new images.
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct NewImages {
+    /// Lay out again: some of them have a size of their own on the page.
+    pub(super) sized: bool,
+    /// Paint again. Images of backgrounds and masks fill boxes that exist.
+    pub(super) painted: bool,
+}
+
 impl WebView {
     /// Register the embedder's inline SVG pipeline on a child view. A script
     /// can create an SVG or replace a path long after the document was loaded.
@@ -87,22 +96,23 @@ impl WebView {
     /// Keep a fingerprint only for connected SVG roots. Never retain all the
     /// old charts, or rasterize every child of a nested SVG as a separate image.
     pub fn refresh_frame_svgs(&mut self) {
-        if self.update_frame_svgs() {
+        let new = self.update_frame_svgs();
+        if new.sized || new.painted {
             self.relayout();
         }
     }
 
-    /// Whether the images changed, so that the layout is no longer valid.
-    pub(super) fn update_frame_svgs(&mut self) -> bool {
+    /// Prepare the images of this document that have none yet.
+    pub(super) fn update_frame_svgs(&mut self) -> NewImages {
+        let mut new = NewImages::default();
         let Some(mut handler) = self.frame_svg.take() else {
-            return false;
+            return new;
         };
         let Some(dom) = self.dom_val.as_ref() else {
             self.frame_svg = Some(handler);
-            return false;
+            return new;
         };
         let mut next = BTreeMap::new();
-        let mut changed = false;
         let mut missing = Vec::new();
         // Lists repeat one icon many times.
         let mut by_markup: BTreeMap<u64, usize> =
@@ -153,9 +163,9 @@ impl WebView {
                 continue;
             }
             if has_image {
-                for source in styles.into_iter().flatten()
-                    .flat_map(|style| style.image_urls(None).map(|(src, _)| src))
-                    .chain(dom.image_source(id).map(|src| src.url))
+                for (source, sized) in styles.into_iter().flatten()
+                    .flat_map(|style| style.image_urls(None).map(|(src, _)| (src, style.generated.content_url.as_deref() == Some(src))))
+                    .chain(dom.image_source(id).map(|src| (src.url, true)))
                 {
                     if !source.starts_with("data:") {
                         missing.push(String::from(source));
@@ -166,7 +176,8 @@ impl WebView {
                     }
                     if let Some((pixels, w, h)) = handler.data_image.and_then(|decode| decode(source)) {
                         self.images.add(String::from(source), pixels, w, h);
-                        changed = true;
+                        new.painted = true;
+                        new.sized |= sized;
                     }
                 }
             }
@@ -204,13 +215,13 @@ impl WebView {
                 by_markup.insert(hash, id);
                 self.images.add(key, pixels, w, h);
                 next.insert(id, Known { state, markup: hash });
-                changed = true;
+                new.sized = true;
             }
         }
         for id in handler.hashes.keys() {
             if !next.contains_key(id) {
                 self.images.remove(&layout::svg_inline_key(*id));
-                changed = true;
+                new.sized = true;
             }
         }
         handler.hashes = next;
@@ -220,7 +231,7 @@ impl WebView {
                 self.want_late_image(&source);
             }
         }
-        changed
+        new
     }
 }
 
@@ -229,6 +240,23 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
     use core::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn only_images_with_a_size_ask_for_a_layout() {
+        let style = "url(data:image/png,x)";
+        for (html, sized) in [
+            (format!("<b style='background-image:{style}'>a</b>"), false),
+            (format!("<b style='-webkit-mask-image:{style}'>a</b>"), false),
+            (format!("<style>b::before {{ content: {style} }}</style><b>a</b>"), true),
+            ("<img src='data:image/png,x'>".to_string(), true),
+        ] {
+            let mut page = WebView::new_child_frame(240, 96);
+            page.set_html_no_js(&html);
+            page.set_frame_image_renderers(|_, _, _| None, |_| None, Some(|_| Some((alloc::vec![0; 4], 2, 2))));
+            assert_eq!(page.update_frame_svgs(), NewImages { sized, painted: true }, "{html}");
+            assert_eq!(page.update_frame_svgs(), NewImages::default(), "{html}");
+        }
+    }
 
     #[test]
     fn embedded_backgrounds_in_child_documents_decode_once_and_paint() {

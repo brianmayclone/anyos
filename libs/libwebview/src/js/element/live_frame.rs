@@ -569,9 +569,11 @@ impl LiveFrame {
         if paint {
             // New images can change the layout. Painting comes last, once.
             if self.projection.is_none() {
-                if self.page.update_frame_svgs() {
+                let new = self.page.update_frame_svgs();
+                if new.sized {
                     self.layout_page();
                 }
+                self.paint_pending |= new.painted;
                 if self.page.want_late_fonts() {
                     self.layout_page();
                 }
