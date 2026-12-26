@@ -57,7 +57,7 @@ rm -rf d3d12
 # Its version comes from git, which must not find the repository around this.
 export GIT_CEILING_DIRECTORIES=$work
 meson setup d3d12 src --cross-file=vkd3d.ini --buildtype=release --wrap-mode=nofallback >/dev/null
-ninja -C d3d12 -j "$jobs" libs/d3d12/d3d12.dll libs/d3d12core/d3d12core.dll >/dev/null
+ninja --quiet -C d3d12 -j "$jobs" libs/d3d12/d3d12.dll libs/d3d12core/d3d12core.dll
 
 mkdir -p provider
 for library in d3d12 d3d12core; do

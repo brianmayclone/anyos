@@ -24,3 +24,39 @@
  
                  if (vulkan_vkGetInstanceProcAddr)
                      break;
+--- a/libs/vkd3d-common/platform.c
++++ b/libs/vkd3d-common/platform.c
+@@ -299,13 +299,13 @@
+     PathCchRemoveFileSpec(exe_path, ARRAY_SIZE(exe_path));
+ 
+     if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
+-            L"..\\..\\..\\Engine\\Binaries\\Win64\\CrashReportClient.exe", PATHCCH_NONE)))
++            L"..\\..\\..\\Engine\\Binaries\\Win64\\CrashReportClient.exe", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
+         return VKD3D_APPLICATION_ENGINE_CLASS_UNKNOWN;
+     if ((engine_class = get_engine_version_from_exe(path, major, minor, patch, false)))
+         return engine_class;
+ 
+     if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
+-            L"..\\..\\..\\Engine\\Binaries\\Win64\\UnrealCEFSubProcess.exe", PATHCCH_NONE)))
++            L"..\\..\\..\\Engine\\Binaries\\Win64\\UnrealCEFSubProcess.exe", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
+         return VKD3D_APPLICATION_ENGINE_CLASS_UNKNOWN;
+     if ((engine_class = get_engine_version_from_exe(path, major, minor, patch, false)))
+         return engine_class;
+@@ -338,7 +338,7 @@
+      * An earlier attempt was made to check for CAPCOM CompanyName,
+      * but some games do not have that. This check seems more robust overall. */
+     if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
+-            L"re_chunk_000.pak", PATHCCH_NONE)))
++            L"re_chunk_000.pak", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
+         return engine_class;
+ 
+     if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+@@ -348,7 +348,7 @@
+      * As a last ditch effort, try to see if Content/Paks folder exists.
+      * This one seems to be rather universal. */
+     if (FAILED(PathCchCombineEx(path, ARRAY_SIZE(path), exe_path,
+-            L"..\\..\\Content\\Paks", PATHCCH_NONE)))
++            L"..\\..\\Content\\Paks", 0 /* PATHCCH_NONE, unknown to MinGW 11 */)))
+         return VKD3D_APPLICATION_ENGINE_CLASS_UNKNOWN;
+ 
+     engine_class = GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES
