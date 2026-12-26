@@ -54,6 +54,17 @@ define <4 x float> @pictured(<2 x float> %t, <4 x float> %c, ptr addrspace(1) %p
 declare i32 @air.atomic.local.add.u.i32(ptr addrspace(3), i32, i32, i32, i1)
 declare i32 @air.atomic.local.load.i32(ptr addrspace(3), i32, i32, i1)
 declare void @air.wg.barrier(i32, i32)
+; Functions for pointers to any memory, and a pointer that takes another way for each address.
+define internal i32 @any(ptr addrspace(4) %p, i64 %k) {
+  %a = getelementptr i32, ptr addrspace(4) %p, i64 %k
+  %v = load i32, ptr addrspace(4) %a, align 4
+  ret i32 %v
+}
+define internal void @plain_store(ptr %p, i64 %k, i32 %v) {
+  %a = getelementptr i32, ptr %p, i64 %k
+  store i32 %v, ptr %a, align 4
+  ret void
+}
 define void @group_sum(ptr addrspace(1) %out, ptr addrspace(3) %own, i32 %id, i32 %in, i32 %group, i32 %size) {
   %f = icmp eq i32 %in, 0
   br i1 %f, label %first, label %rest
@@ -68,16 +79,16 @@ rest:
   %j = sub i32 %size, 1
   %l = sub i32 %j, %in
   %kk = zext i32 %l to i64
-  %oo = getelementptr i32, ptr addrspace(3) %own, i64 %kk
-  %v = load i32, ptr addrspace(3) %oo, align 4
+  %oo = addrspacecast ptr addrspace(3) %own to ptr addrspace(4)
+  %v = call i32 @any(ptr addrspace(4) %oo, i64 %kk)
   %u = call i32 @air.atomic.local.add.u.i32(ptr addrspace(3) @sum, i32 %v, i32 0, i32 1, i1 true)
   call void @air.wg.barrier(i32 2, i32 1)
   br i1 %f, label %last, label %end
 last:
   %r = call i32 @air.atomic.local.load.i32(ptr addrspace(3) @sum, i32 0, i32 1, i1 true)
   %g = zext i32 %group to i64
-  %w = getelementptr i32, ptr addrspace(1) %out, i64 %g
-  store i32 %r, ptr addrspace(1) %w, align 4
+  %w = addrspacecast ptr addrspace(1) %out to ptr
+  call void @plain_store(ptr %w, i64 %g, i32 %r)
   br label %end
 end:
   ret void

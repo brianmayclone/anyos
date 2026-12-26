@@ -426,7 +426,7 @@ private:
     case Instruction::AddrSpaceCast: if (pictures.count(i.getOperand(0)->stripPointerCasts())) return;
       // Atomic functions look for the address before the cast.
       if (all_of(i.users(), [](const User *u) { auto *c = dyn_cast<CallInst>(u); return c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air.atomic."); })) return;
-      if (type(t) != type(from)) { fail("a pointer that may lead to different kinds of memory"); return; } return same(i, a(0));
+      if (type(t) != type(from)) { fail("a pointer to memory " + Twine(from->getPointerAddressSpace()) + " as one to memory " + Twine(t->getPointerAddressSpace())); return; } return same(i, a(0));
     case Instruction::PtrToInt: if (samplers.count(i.getOperand(0)->stripPointerCasts())) return; [[fallthrough]];
     case Instruction::IntToPtr: if (type(t) == type(from)) return same(i, a(0)); return set(i, sv::UConvert, {a(0)});
     case Instruction::BitCast: if (type(t) == type(from)) return same(i, a(0)); if (from->isIntOrIntVectorTy(1) || logic) { fail("bits of truth values"); return; } return set(i, sv::Bitcast, {a(0)});
@@ -607,6 +607,13 @@ static void addresses(llvm::Function &f) {
   if (!wrong) return; fprintf(stderr, "MXE: addresses in the Metal function %s:", f.getName().str().c_str()); for (auto &x : all) fprintf(stderr, " %u x %s", x.second, x.first.c_str()); fprintf(stderr, "\n");
 }
 
+/// Pointers to any kind of memory. After inlining, most of them turn out to lead to one kind.
+static void name_memory(llvm::Module &m, llvm::Function &f) {
+  std::set<unsigned> open;
+  for (Instruction &i : instructions(f)) if (auto *c = dyn_cast<AddrSpaceCastInst>(&i)) if (c->getDestAddressSpace() > Group || c->getDestAddressSpace() == Private) open.insert(c->getDestAddressSpace());
+  for (unsigned space : open) { legacy::PassManager passes; passes.add(createInferAddressSpacesPass(space)); passes.add(createDeadCodeEliminationPass()); passes.run(m); }
+}
+
 extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out) {
   memset(out, 0, sizeof *out); LLVMContext context; context.setDiagnosticHandlerCallBack([](const DiagnosticInfo *, void *) {});
   auto read = parseBitcodeFile(MemoryBufferRef(StringRef(static_cast<const char *>(bitcode), bytes), "function"), context);
@@ -621,7 +628,7 @@ extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char 
   static bool ready = [] { PassRegistry &r = *PassRegistry::getPassRegistry(); initializeCore(r); initializeAnalysis(r); initializeTransformUtils(r); initializeScalarOpts(r); return true; }(); (void)ready;
   {
     legacy::PassManager passes; passes.add(createAlwaysInlinerLegacyPass()); passes.add(createSROAPass()); passes.add(createEarlyCSEPass()); passes.add(createDeadCodeEliminationPass()); passes.add(createLowerSwitchPass()); passes.run(m);
-    write_out(*f); split_long_vectors(*f);
+    name_memory(m, *f); write_out(*f); split_long_vectors(*f);
   }
   // One place to return from. What can never be reached returns as well.
   SmallVector<UnreachableInst *, 4> nowhere; for (BasicBlock &b : *f) if (auto *u = dyn_cast<UnreachableInst>(b.getTerminator())) nowhere.push_back(u);
