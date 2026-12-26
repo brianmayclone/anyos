@@ -233,6 +233,8 @@ struct DetachedExFatCommit {
     inode: u32,
     size: u64,
     entry_dirty: bool,
+    /// Only the time of the last change has to be written.
+    touched: bool,
     durable: bool,
 }
 
@@ -269,6 +271,7 @@ fn snapshot_open_exfat_commit(
         inode: file.inode,
         size: file.size,
         entry_dirty: file.entry_dirty,
+        touched: file.touched,
         durable,
     }))
 }
@@ -287,13 +290,15 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
         commit.durable
     );
     let mut exfat = commit.driver.lock_inner();
-    if commit.entry_dirty {
-        let primary = exfat.update_entry(
-            commit.parent_cluster,
-            &commit.filename,
-            commit.size,
-            commit.inode,
-        );
+    let store = |exfat: &mut crate::fs::exfat::ExFatFs, parent, name: &str| {
+        if commit.entry_dirty {
+            exfat.update_entry(parent, name, commit.size, commit.inode)
+        } else {
+            exfat.touch(parent, name)
+        }
+    };
+    if commit.entry_dirty || commit.touched {
+        let primary = store(&mut exfat, commit.parent_cluster, &commit.filename);
         if let Err(primary_err) = primary {
             let (parent_path, filename) = split_parent_name(&commit.path)?;
             let _internal = enter::Internal::begin();
@@ -303,7 +308,7 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
                 Err(err) => return Err(err),
             };
             let (parent_cluster, _) = crate::fs::exfat::decode_inode(parent.inode);
-            match exfat.update_entry(parent_cluster, filename, commit.size, commit.inode) {
+            match store(&mut exfat, parent_cluster, filename) {
                 Ok(()) => {
                     crate::serial_verbose_println!(
                         "[vfs] exfat commit retry path={} old_parent={} new_parent={} err={:?}",
@@ -327,8 +332,8 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
 /// An fsync or O_SYNC write is a durability boundary for disk images. Only
 /// mark the directory entry clean after both the data and the device cache
 /// have reached the disk. In particular, keep the metadata retryable on EIO.
-fn sync_exfat_commit(slot_id: FileDescriptor) -> Result<(), FsError> {
-    let Some((commit, disk)) = extent::commit(slot_id as usize, true)? else { return Ok(()) };
+fn sync_exfat_commit(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
+    let Some((commit, disk)) = extent::commit(slot_id as usize, true, times)? else { return Ok(()) };
     if !crate::fs::blockcache::writeback_flush_checked(disk).1 {
         return Err(FsError::IoError);
     }
@@ -349,7 +354,7 @@ fn mark_detached_exfat_commit_clean(
     slot_id: usize,
     commit: &DetachedExFatCommit,
 ) {
-    if !commit.entry_dirty {
+    if !commit.entry_dirty && !commit.touched {
         return;
     }
     if let Some(Some(file)) = state.open_files.get_mut(slot_id) {
@@ -360,6 +365,7 @@ fn mark_detached_exfat_commit_clean(
             && file.size == commit.size
         {
             file.entry_dirty = false;
+            file.touched = false;
             if file.append_buffer.is_empty() {
                 state.pending_exfat.remove(slot_id as usize);
             }
@@ -548,11 +554,22 @@ impl VfsState {
     }
 }
 
+/// Whether the directory entry has an old time only. Those who read the content
+/// need not care, or a database would write its entry before every read.
+fn time_is_old<'a>(state: &'a VfsState, path: &'a str) -> impl Iterator<Item = usize> + 'a {
+    state.pending_exfat.candidates().filter(move |&idx| {
+        state.open_files[idx].as_ref().is_some_and(|file| file.touched && extent::same_name(file, path))
+    })
+}
+
 fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
     let slots: Vec<usize> = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        state.pending_for(path).collect()
+        let mut slots: Vec<usize> = state.pending_for(path).collect();
+        // One in both lists has nothing left to write the second time.
+        slots.extend(time_is_old(state, path));
+        slots
     };
 
     if slots.is_empty() {
@@ -573,7 +590,7 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
             }
         }
         flush_exfat_append_locked(slot as FileDescriptor, &_writer)?;
-        if let Some((commit, disk_id)) = extent::commit(slot, durable)? {
+        if let Some((commit, disk_id)) = extent::commit(slot, durable, true)? {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {
@@ -1443,6 +1460,7 @@ fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor
         seek_cache_offset: 0,
         seek_cache_cluster: 0,
         entry_dirty: false,
+        touched: false,
         append_buffer_offset: 0,
         append_buffer: Vec::new(),
         advisory_lock: None,
@@ -2444,6 +2462,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -2489,6 +2508,7 @@ fn open_backing(
                         seek_cache_offset: 0,
                         seek_cache_cluster: 0,
                         entry_dirty: false,
+                        touched: false,
                         append_buffer_offset: 0,
                         append_buffer: Vec::new(),
                         advisory_lock: None,
@@ -2535,6 +2555,7 @@ fn open_backing(
                         seek_cache_offset: 0,
                         seek_cache_cluster: 0,
                         entry_dirty: false,
+                        touched: false,
                         append_buffer_offset: 0,
                         append_buffer: Vec::new(),
                         advisory_lock: None,
@@ -2620,6 +2641,7 @@ fn open_backing(
                     seek_cache_offset: 0,
                     seek_cache_cluster: 0,
                     entry_dirty: false,
+                    touched: false,
                     append_buffer_offset: 0,
                     append_buffer: Vec::new(),
                     advisory_lock: None,
@@ -2711,6 +2733,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -2788,6 +2811,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -2834,6 +2858,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -2895,6 +2920,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -2938,6 +2964,7 @@ fn open_backing(
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             advisory_lock: None,
@@ -3039,7 +3066,7 @@ fn close_with(slot_id: FileDescriptor, durable: bool) -> Result<(), FsError> {
     } // VFS lock released
 
     if exfat_commit {
-        match extent::commit(slot_id as usize, durable) {
+        match extent::commit(slot_id as usize, durable, true) {
             Ok(Some((_, disk_id))) => queue_disk_flush(&mut disks_to_flush, disk_id),
             Ok(None) => {}
             Err(err) => result = result.and(Err(err)),
@@ -3790,7 +3817,7 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
     let written = written?;
     if matches!(plan.backend, DetachedWriteBackend::ExFat(_)) {
         if plan.sync_write {
-            sync_exfat_commit(slot)?;
+            sync_exfat_commit(slot, false)?;
         } else {
             maybe_flush_exfat_metadata_periodic();
         }
@@ -3902,6 +3929,8 @@ fn finish_detached_exfat_write(
             file.seek_cache_offset = result.hint_offset;
             file.seek_cache_cluster = result.hint_cluster;
         }
+        file.touched = true;
+        state.pending_exfat.mark(slot_id as usize);
         return Ok(plan.reserved);
     }
     file.inode = result.new_cluster;
@@ -3911,6 +3940,9 @@ fn finish_detached_exfat_write(
     if result.new_cluster != plan.old_inode || result.new_size != plan.old_size {
         file.entry_dirty = true;
         extent::publish(state, slot_id as usize, plan.old_inode);
+    } else {
+        file.touched = true;
+        state.pending_exfat.mark(slot_id as usize);
     }
     Ok(plan.reserved)
 }
@@ -4826,8 +4858,11 @@ fn write_locked(
         file.seek_cache_cluster = hint_cluster;
         if new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
+        } else {
+            file.touched = true;
         }
         drop(exfat);
+        state.pending_exfat.mark(slot_id as usize);
         if new_cluster != old_inode || new_size != old_size { extent::publish(state, slot_id as usize, old_inode); }
         if sync_write {
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
@@ -4905,6 +4940,9 @@ fn write_locked(
         if new_cluster != old_inode || new_size != old_size {
             file.entry_dirty = true;
             extent::publish(state, slot_id as usize, old_inode);
+        } else {
+            file.touched = true;
+            state.pending_exfat.mark(slot_id as usize);
         }
         if sync_write {
             if let Some(disk_id) = commit_open_exfat_entry(state, slot_id as usize, true)? {
@@ -5739,7 +5777,7 @@ fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     let plan = {
         let vfs = vfs_lock();
         let state = vfs.as_ref().ok_or(FsError::IoError)?;
-        if state.pending_for(path).next().is_some() {
+        if state.pending_for(path).next().is_some() || time_is_old(state, path).next().is_some() {
             drop(vfs);
             sync_open_exfat_path(path, false)?;
             prepare_detached_stat(path, follow_last)
@@ -6596,18 +6634,19 @@ fn mount_fs_inner(mount_path: &str, device: &str, fs_type_id: u32) -> Result<(),
 /// Flush metadata for a specific open file to disk (fsync semantics).
 /// Ensures all deferred FAT/bitmap writes for the file's filesystem are persisted.
 pub fn fsync(slot_id: FileDescriptor) -> Result<(), FsError> {
-    sync_file(slot_id)
+    sync_file(slot_id, true)
 }
 
 /// Flush file data (and the metadata required to reach it) durably to disk.
 /// POSIX fdatasync must not return before the data is on persistent media,
 /// so the device hardware write cache is flushed here as well — skipping it
 /// would let a power loss discard data that the caller was promised is safe.
+/// Only the time of the last change may wait.
 pub fn fdatasync(slot_id: FileDescriptor) -> Result<(), FsError> {
-    sync_file(slot_id)
+    sync_file(slot_id, false)
 }
 
-fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
+fn sync_file(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
     if tmpfs::get(slot_id).is_some() { return Ok(()); }
     #[cfg(target_arch = "x86_64")]
     if shm::get(slot_id).is_some() { return Ok(()); }
@@ -6640,7 +6679,7 @@ fn sync_file(slot_id: FileDescriptor) -> Result<(), FsError> {
     }
 
     if exfat_commit {
-        return sync_exfat_commit(slot_id);
+        return sync_exfat_commit(slot_id, times);
     }
     crate::drivers::storage::flush();
     Ok(())
@@ -6658,7 +6697,7 @@ fn sync_all_inner(flush_hardware: bool) {
         for (idx, slot) in state.open_files.iter().enumerate() {
             if let Some(file) = slot {
                 if matches!(file.fs_id, 3 | 6)
-                    && (file.entry_dirty || (flush_hardware && !file.append_buffer.is_empty()))
+                    && (file.entry_dirty || file.touched || (flush_hardware && !file.append_buffer.is_empty()))
                 {
                     pending_slots.push(idx);
                 }
@@ -6684,11 +6723,11 @@ fn sync_all_inner(flush_hardware: bool) {
             let Some(state) = vfs.as_ref() else { return };
             let Some(Some(file)) = state.open_files.get(idx) else { continue };
             // Never publish the buffered end of file before its data.
-            if !file.entry_dirty || !file.append_buffer.is_empty() {
+            if !(file.entry_dirty || file.touched) || !file.append_buffer.is_empty() {
                 continue;
             }
         }
-        if let Ok(Some((commit, disk_id))) = extent::commit(idx, false) {
+        if let Ok(Some((commit, disk_id))) = extent::commit(idx, false, true) {
             queue_disk_flush(&mut disks_to_flush, disk_id);
             let mut vfs = vfs_lock();
             if let Some(state) = vfs.as_mut() {
@@ -6845,6 +6884,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
             f.path.clear();
             f.flags.write = false;
             f.entry_dirty = false;
+            f.touched = false;
             f.append_buffer.clear();
         }
     }
@@ -6901,6 +6941,7 @@ pub(crate) fn release_disc(drive: crate::drivers::storage::optical::Drive) -> bo
             f.path.clear();
             f.flags.write = false;
             f.entry_dirty = false;
+            f.touched = false;
             f.append_buffer.clear();
         }
     }
@@ -7854,6 +7895,7 @@ fn fuse_open_entry(
         seek_cache_offset: (fh >> 32) & 0xFFFF_FFFF, // repurpose: high-32 of fh
         seek_cache_cluster: session_id,
         entry_dirty: false,
+        touched: false,
         append_buffer_offset: 0,
         append_buffer: Vec::new(),
         advisory_lock: None,

@@ -2602,6 +2602,28 @@ impl ExFatFs {
         })
     }
 
+    /// The content of a file has changed, but neither its size nor its place.
+    /// Everything else in the entry stays: `update_entry` would also give up
+    /// that the clusters are contiguous.
+    pub(crate) fn touch(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
+        let now = current_exfat_timestamp().to_le_bytes();
+        let patch = |entry: &mut [u8], _: FoundEntry| {
+            entry[12..16].copy_from_slice(&now);
+            // Never retain an earlier caller-supplied fraction or offset.
+            entry[21] = 0;
+            entry[23] = 0;
+            Ok(())
+        };
+        match self.patch_metadata_in_dir(parent_cluster, name, patch) {
+            Err(FsError::HardLink(id)) => {
+                let shard = self.shard(id)?;
+                self.patch_metadata_in_dir(shard, &links::object_name(id), patch)
+            }
+            result => result,
+        }
+        .map(|_| ())
+    }
+
     fn patch_metadata(
         &mut self,
         path: &str,

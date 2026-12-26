@@ -819,6 +819,7 @@ impl Volume {
             seek_cache_offset: 0,
             seek_cache_cluster: 0,
             entry_dirty: false,
+            touched: false,
             append_buffer_offset: 0,
             append_buffer: Vec::new(),
             readahead: ReadAheadState::new(position),

@@ -109,6 +109,8 @@ pub struct OpenFile {
     pub seek_cache_cluster: u32,
     /// exFAT: directory entry needs a deferred size/cluster commit.
     pub entry_dirty: bool,
+    /// Overwritten in place: only the time in the directory entry is old.
+    pub touched: bool,
     /// exFAT: small sequential append buffer.  This lets 4 KiB writers reach
     /// the filesystem as larger contiguous writes without changing userspace's
     /// visible file offset or size.

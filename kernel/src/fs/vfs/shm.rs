@@ -428,6 +428,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
             f.fs_id = u32::MAX;
             f.path_retired = true;
             f.entry_dirty = false;
+            f.touched = false;
             f.append_buffer.clear();
             f.size = size;
         }
@@ -618,6 +619,7 @@ fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32,
         seek_cache_offset: 0,
         seek_cache_cluster: 0,
         entry_dirty: false,
+        touched: false,
         append_buffer_offset: 0,
         append_buffer: Vec::new(),
         readahead: ReadAheadState::new(0),

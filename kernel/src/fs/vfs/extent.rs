@@ -139,6 +139,7 @@ pub(super) fn resized(state: &mut VfsState, path: &str, inode: u32, size: u64, t
         file.append_buffer.clear();
         file.append_buffer_offset = size;
         file.entry_dirty = false;
+        file.touched = false;
         file.inode = inode;
         file.size = size;
         file.times = times;
@@ -218,14 +219,16 @@ pub(super) fn adopt(state: &VfsState, path: &str, inode: &mut u32, size: &mut u6
 }
 
 /// Write the directory entry of an open file. A size that was read without the
-/// gate could replace a newer one of somebody else.
-pub(super) fn commit(slot: usize, durable: bool) -> Result<Option<(DetachedExFatCommit, u8)>, FsError> {
+/// gate could replace a newer one of somebody else. Without `times` the time
+/// of data that was overwritten in place waits for a later call.
+pub(super) fn commit(slot: usize, durable: bool, times: bool) -> Result<Option<(DetachedExFatCommit, u8)>, FsError> {
     let _gate = gate_of(slot as FileDescriptor)?;
     let commit = {
         let vfs = vfs_lock();
         snapshot_open_exfat_commit(vfs.as_ref().ok_or(FsError::IoError)?, slot, durable)?
     };
-    let Some(commit) = commit else { return Ok(None) };
+    let Some(mut commit) = commit else { return Ok(None) };
+    commit.touched &= times;
     #[cfg(feature = "kunit")]
     extent_test::pause();
     let disk = finish_detached_exfat_commit(&commit)?;

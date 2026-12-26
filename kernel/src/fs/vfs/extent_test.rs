@@ -616,7 +616,54 @@ fn overwriting(seed: u64) -> usize {
     wrong
 }
 
+/// Overwriting whole sectors in place changes neither size nor place of a
+/// file, but its time. A time that somebody sets afterwards stays.
+fn time_of_overwritten() -> Result<(), String> {
+    let path = format!("{MOUNT}/time");
+    let step = |what: &'static str| move |e: FsError| format!("{what}: {e:?}");
+    let write = |fd, at, byte: u8| write_back_at(fd, at, &[byte; 512]).map_err(step("writing")).map(|_| ());
+    let now = |path: &str| stat(path).map(|s| (s.times.mtime, s.size)).map_err(step("stat"));
+    const OLD: u32 = 1_000_000_000;
+    let age = |path: &str| {
+        let found = stat(path).map_err(step("stat"))?;
+        let change = crate::fs::timestamps::TimeUpdate { atime: None, mtime: Some((OLD, 0)) };
+        set_times(path, change, (found.uid, found.gid, found.mode)).map_err(step("setting the time")).map(|_| ())
+    };
+    let options = FileFlags { write: true, create: true, ..FileFlags::READ_ONLY };
+    let fd = open(&path, options).map_err(step("open"))?;
+    (0..8).try_for_each(|at| write(fd, at * 512, 5))?;
+    close(fd).map_err(step("close"))?;
+    age(&path)?;
+    if now(&path)? != (OLD, 4096) { return Err(format!("the old time was not set: {:?}", now(&path)?)); }
+
+    let fd = open(&path, FileFlags { write: true, ..FileFlags::READ_ONLY }).map_err(step("open again"))?;
+    write(fd, 512, 6)?;
+    // While it is still open, and in the entry on the disk.
+    let (open_time, size) = now(&path)?;
+    if open_time <= OLD || size != 4096 { return Err(format!("time {open_time}, size {size} after overwriting")); }
+    age(&path)?;
+    write(fd, 1024, 7)?;
+    fdatasync(fd).map_err(step("fdatasync"))?;
+    close(fd).map_err(step("close"))?;
+    if now(&path)?.0 <= OLD { return Err(String::from("closing lost the time after fdatasync")); }
+
+    let fd = open(&path, FileFlags { write: true, ..FileFlags::READ_ONLY }).map_err(step("open again"))?;
+    write(fd, 1536, 8)?;
+    age(&path)?;
+    close(fd).map_err(step("close"))?;
+    if now(&path)?.0 != OLD { return Err(String::from("closing replaced the time that was set")); }
+    let data = content(&path).map_err(step("reading"))?;
+    let expected = [5, 6, 7, 8, 5, 5, 5, 5];
+    if data.len() != 4096 || data.chunks(512).zip(expected).any(|(part, byte)| part.iter().any(|&b| b != byte)) {
+        return Err(String::from("wrong content"));
+    }
+    delete(&path).map_err(step("delete"))
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
+    let time = on_test_volume(time_of_overwritten);
+    if let Some(Err(e)) = &time { crate::serial_println!("    time of an overwritten file: {}", e); }
+    ctx.expect_true(matches!(time, Some(Ok(()))), "overwriting in place updates the time of a file");
     let wrong = on_test_volume(|| {
         let mut wrong: usize = (1..=4).map(overwriting).sum();
         if wrong != 0 { return wrong; }
