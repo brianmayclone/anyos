@@ -101,6 +101,20 @@ int main(void) {
         found++;
     }
     assert(found == 300 * sizeof sizes / sizeof *sizes && !raw_calls);
+    a = heap_alloc(40), bytes = 1;
+    assert(!process_next(a + 8, &bytes) && !bytes);
+    u8 *m = heap_alloc(200000);
+    assert(!process_next(m + 4096, &bytes) && heap_free(m) && heap_free(a));
+    // Areas without a block go back, except for one of each class.
+    static void *many[60000];
+    for (unsigned c = 0; c < 4; c++) {
+        u32 n = (u32[]){24, 1000, 30000, 300000}[c], class = n <= SMALL_MAX ? size_class(n) : MEDIUM, count = n < 2000 ? 60000 : 2000;
+        for (unsigned i = 0; i < count; i++) many[i] = heap_alloc(n), assert(many[i]);
+        for (unsigned i = 0; i < count; i++) assert(heap_free(many[i * 7 % count]));
+        unsigned empty = 0;
+        for (Area *r = classes[class].room; r; r = r->next) empty += !r->live;
+        assert(empty == 1 && classes[class].empty == 1);
+    }
     pool_settle();
     puts("heap32 ok");
     return 0;

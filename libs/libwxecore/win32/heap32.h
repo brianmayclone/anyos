@@ -34,6 +34,7 @@ enum {
 
 typedef struct {
     u32 busy;
+    u32 empty; // areas without a block; one stays for the next blocks
     Area *room;
 } __attribute__((aligned(64))) HeapClass;
 static HeapClass classes[CLASSES];
@@ -127,6 +128,7 @@ static Area *area_new(HeapClass *k, u32 class) {
     for (u32 at = 0; at < bytes; at += GRANULE)
         __atomic_store_n(&owners[(base + at) / GRANULE], a, __ATOMIC_RELEASE);
     room_add(k, a);
+    k->empty++;
     return a;
 }
 
@@ -142,7 +144,8 @@ static void *small_alloc(u32 n) {
     u32 slot = a->used, again = a->head;
     if (again) slot = again - 1, a->head = a->records[slot] & ~FREE_SLOT;
     else a->used++;
-    a->records[slot] = n, a->live++;
+    a->records[slot] = n;
+    k->empty -= !a->live++;
     if (!a->head && a->used == a->slots) room_drop(k, a);
     heap_leave(&k->busy);
     void *p = (void *)(a->base + slot * a->stride);
@@ -180,7 +183,8 @@ static void *medium_alloc(u32 n) {
     }
     u32 rest = a->runs[at] - need;
     a->ends[at + a->runs[at] - 1] = 0;
-    a->runs[at] = need, a->records[at] = n, a->live++;
+    a->runs[at] = need, a->records[at] = n;
+    k->empty -= !a->live++;
     if (rest) run_free(a, at + need, rest);
     u32 old = a->used > at ? (a->used - at) * HEAP_PAGE : 0;
     if (at + need > a->used) a->used = at + need;
@@ -190,8 +194,18 @@ static void *medium_alloc(u32 n) {
     return p;
 }
 
-// The lock is held. Returns an area without blocks that can go back.
-static Area *medium_free(HeapClass *k, Area *a, u32 at) {
+// The lock is held, and a block of the area is gone. Returns the area if it
+// is empty and can go back.
+static Area *area_less(HeapClass *k, Area *a) {
+    if (--a->live) return NULL;
+    if (!k->empty) return k->empty = 1, NULL;
+    room_drop(k, a);
+    for (u32 g = 0; g < a->bytes; g += GRANULE)
+        __atomic_store_n(&owners[(a->base + g) / GRANULE], NULL, __ATOMIC_RELEASE);
+    return a;
+}
+
+static void medium_free(Area *a, u32 at) {
     u32 pages = a->runs[at], next = at + pages;
     if (next < a->slots && !a->records[next]) pages += a->runs[next];
     if (at && a->ends[at - 1]) {
@@ -200,15 +214,6 @@ static Area *medium_free(HeapClass *k, Area *a, u32 at) {
         at -= before, pages += before;
     }
     run_free(a, at, pages);
-    if (--a->live) return NULL;
-    // Keep one empty area for the next blocks.
-    Area *other = k->room;
-    while (other && (other == a || other->live)) other = other->next;
-    if (!other) return NULL;
-    room_drop(k, a);
-    for (u32 g = 0; g < a->bytes; g += GRANULE)
-        __atomic_store_n(&owners[(a->base + g) / GRANULE], NULL, __ATOMIC_RELEASE);
-    return a;
 }
 
 // The size of a block, 0 if there is none at `p`. Frees it if asked to.
@@ -222,12 +227,13 @@ static u32 pool_block(Area *a, const void *p, int drop) {
     if (n & FREE_SLOT) n = 0;
     if (n && drop) {
         if (a->class == MEDIUM) {
-            gone = medium_free(k, a, slot);
+            medium_free(a, slot);
         } else {
             a->records[slot] = FREE_SLOT | a->head;
-            a->head = slot + 1, a->live--;
+            a->head = slot + 1;
             room_add(k, a);
         }
+        gone = area_less(k, a);
     }
     heap_leave(&k->busy);
     if (gone) {
@@ -294,9 +300,11 @@ static void *heap_realloc(void *p, u32 n) {
 }
 
 // The first block behind another one, NULL to begin: the areas in the order of
-// their addresses, then the blocks of the kernel heap.
+// their addresses, then the blocks of the kernel heap. Nothing follows a
+// pointer that is no block.
 static const void *process_next(const void *after, size_t *bytes) {
     Area *from = after ? area_of(after) : NULL;
+    if (from && !pool_block(from, after, 0)) return *bytes = 0, NULL;
     if (!after || from) {
         for (u32 g = after ? (uintptr_t)from->base / GRANULE : 0; owners && g < GRANULES; g++) {
             Area *a = __atomic_load_n(&owners[g], __ATOMIC_ACQUIRE);
