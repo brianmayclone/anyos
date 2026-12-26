@@ -3616,6 +3616,68 @@ index 7fc8bea..8d6decb 100644
      IR::U8 ReadMemory8(const IR::U64& vaddr, IR::AccType acc_type);
      IR::U16 ReadMemory16(const IR::U64& vaddr, IR::AccType acc_type);
      IR::U32 ReadMemory32(const IR::U64& vaddr, IR::AccType acc_type);
+diff --git a/src/dynarmic/frontend/A64/decoder/a64.h b/src/dynarmic/frontend/A64/decoder/a64.h
+index d6f447e57..19a01fe38 100644
+--- a/src/dynarmic/frontend/A64/decoder/a64.h
++++ b/src/dynarmic/frontend/A64/decoder/a64.h
+@@ -23,8 +23,14 @@ namespace Dynarmic::A64 {
+ template<typename Visitor>
+ using Matcher = Decoder::Matcher<Visitor, u32>;
+ 
++// All matchers once, the first that fits counts, and for each part of the
++// instructions the places of those that can fit. It is built when a process
++// translates for the first time, so it must not take long.
+ template<typename Visitor>
+-using DecodeTable = std::array<std::vector<Matcher<Visitor>>, 0x1000>;
++struct DecodeTable {
++    std::vector<Matcher<Visitor>> list;
++    std::array<std::vector<u16>, 0x1000> places;
++};
+ 
+ namespace detail {
+ inline size_t ToFastLookupIndex(u32 instruction) {
+@@ -57,15 +63,16 @@ DecodeTable<V> GetDecodeTable() {
+     });
+ 
+     DecodeTable<V> table{};
+-    for (size_t i = 0; i < table.size(); ++i) {
+-        for (auto matcher : list) {
+-            const auto expect = detail::ToFastLookupIndex(matcher.GetExpected());
+-            const auto mask = detail::ToFastLookupIndex(matcher.GetMask());
+-            if ((i & mask) == expect) {
+-                table[i].push_back(matcher);
+-            }
++    for (size_t place = 0; place < list.size(); ++place) {
++        const size_t expect = detail::ToFastLookupIndex(list[place].GetExpected());
++        const size_t open = ~detail::ToFastLookupIndex(list[place].GetMask()) & 0xFFF;
++        // Every value of the bits that this matcher leaves open
++        for (size_t bits = open;; bits = (bits - 1) & open) {
++            table.places[expect | bits].push_back(static_cast<u16>(place));
++            if (!bits) break;
+         }
+     }
++    table.list = std::move(list);
+     return table;
+ }
+ 
+@@ -73,11 +80,12 @@ template<typename V>
+ std::optional<std::reference_wrapper<const Matcher<V>>> Decode(u32 instruction) {
+     static const auto table = GetDecodeTable<V>();
+ 
+-    const auto matches_instruction = [instruction](const auto& matcher) { return matcher.Matches(instruction); };
+-
+-    const auto& subtable = table[detail::ToFastLookupIndex(instruction)];
+-    auto iter = std::find_if(subtable.begin(), subtable.end(), matches_instruction);
+-    return iter != subtable.end() ? std::optional<std::reference_wrapper<const Matcher<V>>>(*iter) : std::nullopt;
++    for (const u16 place : table.places[detail::ToFastLookupIndex(instruction)]) {
++        if (table.list[place].Matches(instruction)) {
++            return table.list[place];
++        }
++    }
++    return std::nullopt;
+ }
+ 
+ }  // namespace Dynarmic::A64
 diff --git a/src/dynarmic/frontend/A64/decoder/a64.inc b/src/dynarmic/frontend/A64/decoder/a64.inc
 index 23f8b71..2e51597 100644
 --- a/src/dynarmic/frontend/A64/decoder/a64.inc
