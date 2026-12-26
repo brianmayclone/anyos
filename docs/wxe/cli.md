@@ -315,6 +315,11 @@ separator when there are no arguments.
 `--env NAME=VALUE` adds a variable to the environment of this launch. Repeat
 it for several variables, before the other options.
 
+`--env WXE_ERRORS=1` makes a 64-bit program and its children name every call
+that the WXE library refuses. The serial log then has lines such as
+`wxe error: wxegdi+00030099 000003e5`, with the place in the library and the
+error. The linker map of the library, `wxegdi.map`, tells which function that is.
+
 The CLI resolves obvious anyOS paths before calling `SYS_WXE_SPAWN`, but the
 kernel still validates the PE image, subsystem and import graph.
 

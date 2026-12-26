@@ -94,6 +94,34 @@ static void clear_outputs(Frame *f) {
     }
 }
 
+void wxe_com_call_failed(const void *iid, uint32_t method, uint32_t hr); // com_log.h
+void wxe_com_call_done(const void *iid, uint32_t method, uint32_t hr, const char *shape);
+#ifdef _M_IX86
+static void call_done(const Proxy *p, const Frame *f, uint32_t hr) { (void)p, (void)f, (void)hr; }
+#else
+#include "error_report.h"
+// Names each parameter: i or o, then two digits for its type and for what a
+// pointer leads to, and - for an output without an object.
+static void call_done(const Proxy *proxy, const Frame *f, uint32_t hr) {
+    static const char digits[] = "0123456789abcdef";
+    char text[80] = "with", *at = text + 4;
+    if (!wxe_error_report()) return;
+    for (unsigned i = 0; i < f->count && at < text + 70; ++i) {
+        const Param *p = &f->params[i];
+        const uint8_t *t = p->type;
+        *at++ = ' ';
+        if (p->flags & IN) *at++ = 'i';
+        if (p->flags & (OUT | RETVAL)) *at++ = 'o';
+        *at++ = digits[*t >> 4], *at++ = digits[*t & 15];
+        if (*t >= T_RP && *t <= T_FP) t = pointee(t), *at++ = digits[*t >> 4], *at++ = digits[*t & 15];
+        if ((p->flags & (IN | OUT | RETVAL)) == OUT && (*t == T_IP || *t == T_UP || *t == T_OP) && f->args[p->slot] &&
+            !*(const Word *)f->args[p->slot])
+            *at++ = '-';
+    }
+    wxe_com_call_done(proxy->iid, f->proc, hr, text);
+}
+#endif
+
 // One method call of a proxy. Its frame holds the interface pointer first.
 static uint32_t com_exchange(Frame *f) {
     Proxy *proxy = (Proxy *)f->args[0];
@@ -132,7 +160,10 @@ static uint32_t com_exchange(Frame *f) {
         channel->vt->drop(channel, &m);
     }
     channel->vt->base.release(channel);
-    if (!hr) return (uint32_t)f->args[f->words - 1];
+    uint32_t result = hr ? hr : (uint32_t)f->args[f->words - 1];
+    if (result >> 31) wxe_com_call_failed(proxy->iid, f->proc, result);
+    else call_done(proxy, f, result);
+    if (!hr) return result;
     bytes(f->args, given, sizeof given);
     clear_outputs(f);
     return hr;
@@ -148,7 +179,10 @@ uint32_t __stdcall wxe_ndr_stubless(const Word *args, uint32_t method, void *ext
 #endif
     unsigned error = describe(&f, proxy->info->stub, format);
     if (!error && (!f.object || f.proc != method)) error = BAD_STUB;
-    if (error) return failure(error);
+    if (error) {
+        wxe_com_call_failed(proxy->iid, method, failure(error));
+        return failure(error);
+    }
     bytes(f.args, args, sizeof(Word) * (f.words - 1));
     f.args[f.words - 1] = 0;
 #ifndef _M_IX86

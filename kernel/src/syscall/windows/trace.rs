@@ -38,6 +38,36 @@ pub(super) fn poll(index: usize) -> Option<u32> {
     sample(&COUNTS[index], 4096)
 }
 
+/// Whether an answer is new. Programs repeat their probes, so each
+/// combination of operation, name and error is reported once.
+fn first_answer(seen: &[AtomicU32], operation: &str, name: &str, error: u32) -> bool {
+    let hash = operation.bytes().chain(name.bytes()).chain(error.to_le_bytes())
+        .fold(0x811c_9dc5u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)) | 1;
+    seen[(hash >> 8) as usize % seen.len()].swap(hash, Ordering::Relaxed) != hash
+}
+
+/// Tell how a request for a file, its attributes or a search ended. Error 0
+/// is success.
+pub(super) fn answered(operation: &str, name: &str, error: u32) {
+    static SEEN: [AtomicU32; 16384] = [const { AtomicU32::new(0) }; 16384];
+    if crate::drivers::serial::is_verbose() && first_answer(&SEEN, operation, name, error) {
+        crate::serial_println!("wxe file: {} '{}' error {}", operation, name, error);
+    }
+}
+
+/// Tell that a service left a new last error. Each process reports a
+/// combination of service and error once.
+pub(super) fn refused(nr: u32, a1: u64, a2: u64, error: u32) {
+    static SEEN: [AtomicU32; 16384] = [const { AtomicU32::new(0) }; 16384];
+    let pid = super::handles::current_identity().map_or(0, |(pid, _)| pid);
+    let place = [pid.to_le_bytes(), nr.to_le_bytes()].concat();
+    let hash = place.iter().chain(&error.to_le_bytes())
+        .fold(0x811c_9dc5u32, |hash, byte| (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)) | 1;
+    if SEEN[(hash >> 8) as usize % SEEN.len()].swap(hash, Ordering::Relaxed) != hash {
+        crate::serial_println!("wxe refused: P{} service {:#06x} error {} a1={:#x} a2={:#x}", pid, nr, error, a1, a2);
+    }
+}
+
 /// The counter of a library service, by its offset from the first one.
 /// Offsets beyond the table have none and stay complete.
 pub(super) fn library_counter(offset: u32) -> Option<&'static AtomicU32> {
@@ -48,6 +78,15 @@ pub(super) fn library_counter(offset: u32) -> Option<&'static AtomicU32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_answer_is_reported_once() {
+        let seen = [const { AtomicU32::new(0) }; 4096];
+        assert!(first_answer(&seen, "open", "C:/a", 2));
+        assert!(!first_answer(&seen, "open", "C:/a", 2));
+        assert!(first_answer(&seen, "open", "C:/a", 5));
+        assert!(first_answer(&seen, "search", "C:/a", 2));
+    }
 
     #[test]
     fn socket_polling_cannot_hide_other_events() {

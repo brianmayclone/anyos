@@ -517,6 +517,21 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     let a1 = regs.r10;
     let a2 = regs.rdx;
     let a3 = regs.r8;
+    if !crate::drivers::serial::is_verbose() {
+        return serve(regs);
+    }
+    let (nr, a1, a2) = (regs.rax as u32, regs.r10, regs.rdx);
+    let error = || read_user_u32(last_error_address()).unwrap_or(0);
+    let before = error();
+    let result = serve(regs);
+    let after = error();
+    if after != before && after != 0 {
+        trace::refused(nr, a1, a2, after);
+    }
+    result
+}
+
+fn serve(regs: &mut SyscallRegs) -> u64 {
     let a4 = regs.r9;
 
     if let Some(pd) = current_process_pd() {
@@ -1135,7 +1150,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         files::CRT_FIND_FIRST..=files::CRT_FIND_CLOSE => {
             return files::crt_find(nr, a1, a2).unwrap_or(INVALID_HANDLE_VALUE);
         }
-        WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).unwrap_or_else(|error| {
+        WXE_PRIV_FIND_FIRST_W => return files::find_first(a1, a2).inspect(|_| {
+            trace::answered("search", &read_wxe_string(a1, true).unwrap_or_default(), 0);
+        }).unwrap_or_else(|error| {
+            trace::answered("search", &read_wxe_string(a1, true).unwrap_or_default(), error);
             write_user_u32(last_error_address(), error);
             INVALID_HANDLE_VALUE
         }),
@@ -2058,6 +2076,7 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
     0
 }
 
+        crate::serial_verbose_println!("wxe loader: '{}' not loaded, error {}", name, error);
 #[cfg(target_arch = "x86_64")]
 fn assembly_native(pd: u64, dll: &str) -> Option<String> {
     let table = WXE_PROCESSES.lock();
@@ -2246,6 +2265,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             let process = table.iter_mut().find(|p| p.pd == pd)?;
             process.modules.push(WxeProcessModule {
                 explicit_refs: u32::from(pending.len() == 1),
+        crate::serial_verbose_println!("wxe loader: loaded '{}' base={:#x} size={:#x}", path, base, module.size);
                 pinned: pending.len() > 1,
                 path: module.name,
                 size: module.size,
@@ -2393,6 +2413,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         Err(status) => {
             let error = match status {
                 STATUS_OBJECT_NAME_NOT_FOUND => 2,
+            trace::answered("open", &name, 0);
                 STATUS_OBJECT_NAME_COLLISION => 80,
                 sharing::VIOLATION => 32,
                 STATUS_INVALID_PARAMETER => 87,
@@ -2404,6 +2425,7 @@ fn wxe_create_file(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide:
         }
     }
 }
+            trace::answered("open", &name, error);
 
 fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
     files::file_attributes(name_ptr, wide).unwrap_or_else(|error| {
@@ -2412,6 +2434,7 @@ fn wxe_get_file_attributes(name_ptr: u64, wide: bool) -> u64 {
     })
 }
 
+        trace::answered("attributes", &read_wxe_string(name_ptr, wide).unwrap_or_default(), error);
 fn nt_create_file(
     regs: &SyscallRegs,
     file_handle_ptr: u64,

@@ -225,6 +225,31 @@ __declspec(dllimport) void OutputDebugStringA(const char *);
 void API OutputDebugStringA(const char *);
 #endif
 #include "com_log.h"
+#include "win32/error_report.h"
+// Reports each kind of failure once per process.
+static void com_failed(const char *what, const Guid *id, const char *problem, uint32_t hr) {
+    enum { KINDS = 256 };
+    static uint32_t seen[KINDS];
+    uint32_t kind = hr;
+    for (const char *c = problem; *c; ++c) kind = (kind << 5 | kind >> 27) ^ (uint8_t)*c;
+    for (unsigned i = 0; i < 16; ++i) kind = (kind << 5 | kind >> 27) ^ id->bytes[i];
+    if (__atomic_exchange_n(&seen[(kind ^ kind >> 11) % KINDS], kind, __ATOMIC_RELAXED) != kind)
+        com_log(what, id, problem, hr);
+}
+static void com_call(const void *iid, uint32_t method, const char *ending, uint32_t hr) {
+    char text[96] = "method 000 ";
+    for (unsigned at = 9; at > 6; --at, method /= 10) text[at] = (char)('0' + method % 10);
+    for (unsigned i = 0; ending[i] && i < 80; ++i) text[11 + i] = ending[i];
+    com_failed("interface", iid, text, hr);
+}
+void wxe_com_call_failed(const void *iid, uint32_t method, uint32_t hr) { com_call(iid, method, "failed:", hr); }
+void wxe_com_call_done(const void *iid, uint32_t method, uint32_t hr, const char *shape) {
+#ifdef _M_IX86
+    (void)iid, (void)method, (void)hr, (void)shape;
+#else
+    if (wxe_error_report()) com_call(iid, method, shape, hr);
+#endif
+}
 #include "agile.h"
 #ifdef _WIN64
 #include "free_marshaler.h"
@@ -351,6 +376,10 @@ typedef struct ComContext {
 static ComContext *contexts;
 static const Guid context_callback_id = {{0xda, 1, [8] = 0xc0, [15] = 0x46}};
 static const Guid context_unknown_id = {{[8] = 0xc0, [15] = 0x46}};
+static const Guid context_threading_id = {{0xce, 1, [8] = 0xc0, [15] = 0x46}};
+static ComContext *context_of(void *threading) {
+    return (ComContext *)((uint8_t *)threading - offsetof(ComContext, threading));
+}
 static uint32_t API context_add(ComContext *ctx) {
     return __atomic_add_fetch(&ctx->refs, 1, __ATOMIC_RELAXED);
 }
@@ -367,9 +396,9 @@ static uint32_t API context_query(ComContext *ctx, const Guid *iid, void **out) 
     else if (equal_id(iid, &context_callback_id) || equal_id(iid, &context_unknown_id)) *out = ctx;
     else return 0x80004002;
     context_add(ctx);
-    *out = ctx;
     return 0;
 }
+#include "context_threading.h"
 static uint32_t API context_invoke(ComContext *ctx, uint32_t (API *invoke)(void *), void *data,
                                const Guid *iid, int method, void *target) {
     (void)target;
@@ -377,10 +406,6 @@ static uint32_t API context_invoke(ComContext *ctx, uint32_t (API *invoke)(void 
     if (!invoke || !data || !iid || method < 0 || equal_id(iid, &context_unknown_id))
         return INVALID_ARG;
     if (__atomic_load_n(&ctx->disconnected, __ATOMIC_ACQUIRE)) return 0x80010108;
-static const Guid context_threading_id = {{0xce, 1, [8] = 0xc0, [15] = 0x46}};
-static ComContext *context_of(void *threading) {
-    return (ComContext *)((uint8_t *)threading - offsetof(ComContext, threading));
-}
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr) return hr;
     if (owner != ctx->owner) return DENIED;
@@ -398,7 +423,6 @@ static void context_leave(uint32_t apt) {
     context_refuse(apt);
     leave();
     if (ctx) context_release(ctx);
-#include "context_threading.h"
 }
 uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **out) {
     static const void *const vt[] = {context_query, context_add, context_release, context_invoke};
@@ -713,6 +737,8 @@ u32 wxe_sound_factory(const void *id, const void *iid, void **out);
 #endif
 #include "win32/url_zones.h"
 int wxe_netlist_class(const void *id);
+int wxe_complete_class(const void *id);
+uint32_t wxe_complete_factory(const void *iid, void **out);
 uint32_t wxe_netlist_factory(const void *iid, void **out);
 int wxe_text_services_class(const void *id);
 uint32_t wxe_text_services_factory(const void *iid, void **out);
@@ -743,8 +769,6 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return hr;
     ActivationFilter *filter = __atomic_load_n(&process_filter, __ATOMIC_ACQUIRE);
     static const Guid no_replacement = {{0}};
-int wxe_complete_class(const void *id);
-uint32_t wxe_complete_factory(const void *iid, void **out);
     Guid replacement = no_replacement;
     if (filter) {
         // Direct class requests are ACTIVATIONTYPE_UNCATEGORIZED. Apply
@@ -847,6 +871,8 @@ uint32_t wxe_complete_factory(const void *iid, void **out);
         return kf_make(kf_factory_vt, NULL, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_netlist_class(id))
         return wxe_netlist_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_complete_class(id))
+        return wxe_complete_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_zones_class(id))
         return wxe_zones_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_text_services_class(id))
@@ -855,6 +881,7 @@ uint32_t wxe_complete_factory(const void *iid, void **out);
         return wxe_acc_factory(iid->bytes, out);
     if (!match && hr == (u32)CLASS_NOT_REG && (context & INPROC_SERVER) && !(context & ~0x17u)) {
         hr = inproc_class(id, iid, out, apt);
+        if (hr >> 31 && hr != (u32)CLASS_NOT_REG) com_failed("class", id, "gave no class object:", hr);
         if (hr != (u32)CLASS_NOT_REG) return hr;
     }
 #ifdef _M_IX86
@@ -877,8 +904,6 @@ uint32_t wxe_complete_factory(const void *iid, void **out);
     Object *object = match->object;
     hr = object->vt->query(object, iid, out);
     enter();
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_complete_class(id))
-        return wxe_complete_factory(iid, out);
     --match->readers;
     object = detach(match);
     leave();
@@ -904,6 +929,7 @@ CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid,
     Object *object = result;
     hr = object->vt->create(object, outer, iid, out);
     object->vt->release(object);
+    if (hr >> 31) com_failed("class", id, "made no object:", hr);
     return hr;
 }
 

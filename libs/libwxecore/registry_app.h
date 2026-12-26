@@ -223,6 +223,12 @@ static int app_result(App *a, unsigned error) {
     return !error;
 }
 static unsigned app_missing(const AppPlace *p) { return p->node ? MISSING : PATH_NOT_FOUND; }
+#ifdef _M_IX86
+static void app_report(const Unit *path, int found) { (void)path, (void)found; }
+#else
+void wxe_report_key(const uint16_t *path, int found); // win32/error_report.h
+static void app_report(const Unit *path, int found) { wxe_report_key(path, found); }
+#endif
 
 // A value or list as its file would hold it, in two pieces.
 static int app_put(const Unit *path, const void *head, unsigned h, const void *data, unsigned n) {
@@ -256,7 +262,11 @@ static int app_get(const Unit *path, unsigned skip, void *out, unsigned capacity
     if (!a) return 0;
     AppPlace p = app_walk(a, rest);
     const AppEntry *e = app_entry(a, &p);
-    if (!e || (*p.part != 'V' && *p.part != 'S')) return app_result(a, app_missing(&p));
+    if (!e || (*p.part != 'V' && *p.part != 'S')) {
+        app_report(path, 0);
+        return app_result(a, app_missing(&p));
+    }
+    app_report(path, 1);
     *size = e->size;
     if (skip < e->size) copy(out, (uint8_t *)app_at(a, e->ref) + skip,
                              e->size - skip < capacity ? e->size - skip : capacity);
@@ -270,6 +280,7 @@ static unsigned key_attributes(const Unit *path) {
     App *a = app_enter(path, &rest);
     if (!a) return ~0u;
     AppPlace p = app_walk(a, rest);
+    app_report(path, p.node && p.found);
     int file = p.units && p.found && (*p.part == 'V' || *p.part == 'S');
     return app_result(a, p.node && p.found ? 0 : app_missing(&p)) ? file ? 0x80 : 16 : ~0u;
 }

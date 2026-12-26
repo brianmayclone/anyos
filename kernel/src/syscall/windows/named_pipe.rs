@@ -132,6 +132,12 @@ pub(super) fn local(path: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(r"\\.\pipe\"))
 }
 
+/// Steps of a connection for the verbose log. Transfers appear only if they fail.
+fn note(what: &str, end: &End, detail: u32) {
+    let pid = handles::current_identity().map_or(0, |(pid, _)| pid);
+    crate::serial_verbose_println!("wxe pipe: P{} {} {} {}", pid, what, &end.title[1..], detail);
+}
+
 /// One name per instance the current user can see, as the servers gave it
 pub(super) fn names() -> Vec<String> {
     let uid = current_thread_uid();
@@ -231,6 +237,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         }
         list.push(Arc::downgrade(&end));
     }
+    note("creates", &end, flags);
     publish(end, inherit)
 }
 
@@ -309,6 +316,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, flags: u32) -> Result<u
         }
         found.ok_or(error)?
     };
+    note("opens", &endpoint, access);
     publish(endpoint, false)
 }
 
@@ -413,6 +421,10 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let result = end.wait_transfer(out, out_len, true)
             .and_then(|_| end.wait_transfer(reply, reply_len, false));
         end.waiting.fetch_sub(1, Ordering::AcqRel);
+        match result {
+            Ok((bytes, _)) => note("got a reply on", &end, bytes),
+            Err(error) => note("got no reply on", &end, error),
+        }
         let (bytes, more) = result?;
         return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
     }
@@ -504,6 +516,7 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
                 return Err(997);
             }
             ch.request = 0;
+            note("has a client on", &end, 0);
             Ok(1)
         }
         7 if arg != 0 && ch.request == arg => {
@@ -515,6 +528,7 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
             if ch.client.is_none() && ch.request == 0 {
                 return Err(233);
             }
+            note("disconnects", &end, ch.queue[1].len() as u32);
             // Unread data is lost, except for reads that already wait.
             if let Some(client) = ch.client.as_ref().and_then(Weak::upgrade) {
                 let count = ch.queue[1].len().min(client.waiting.load(Ordering::Acquire) as usize);

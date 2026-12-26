@@ -886,6 +886,7 @@ static u32 remote_attach(Remote *r, const Reference *ref, const Guid *iid) {
     }
     leave();
     if (hr || have) facet_free(r, f);
+    if (hr) com_log("interface", iid, "got no proxy:", hr);
     return hr;
 }
 static const Guid client_security_id = {{0x3d, 1, [8] = 0xc0, [15] = 0x46}},
