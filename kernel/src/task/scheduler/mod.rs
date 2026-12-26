@@ -788,6 +788,16 @@ static PER_CPU_IN_SCHEDULER: [AtomicBool; MAX_CPUS] = {
 // Per-CPU name cache helpers
 // =============================================================================
 
+/// Call with the scheduler lock held. Readers take no lock, so while another
+/// thread renames the running one they may see a mix of both names.
+#[inline]
+fn store_per_cpu_name(cpu_id: usize, name: &[u8; 32]) {
+    unsafe {
+        let dst = core::ptr::addr_of_mut!(PER_CPU_THREAD_NAME[cpu_id]);
+        core::ptr::write_volatile(dst, *name);
+    }
+}
+
 #[inline]
 fn update_per_cpu_name(
     cpu_id: usize,
@@ -796,10 +806,7 @@ fn update_per_cpu_name(
     linux_rootfs: &[u8; 512],
     fd_table: &Arc<Spinlock<FdTable>>,
 ) {
-    unsafe {
-        let dst = core::ptr::addr_of_mut!(PER_CPU_THREAD_NAME[cpu_id]);
-        core::ptr::write_volatile(dst, *name);
-    }
+    store_per_cpu_name(cpu_id, name);
     store_per_cpu_abi(cpu_id, abi);
     store_per_cpu_linux_rootfs(cpu_id, abi, linux_rootfs);
     publish_per_cpu_fd_table(cpu_id, fd_table);

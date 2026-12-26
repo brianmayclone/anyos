@@ -1,7 +1,7 @@
 //! Thread configuration: user info, arch mode, page directory, brk, mmap,
 //! args, cwd, stdout/stdin pipes.
 
-use super::{get_cpu_id, SCHEDULER};
+use super::{get_cpu_id, store_per_cpu_name, SCHEDULER};
 use crate::fs::fd_table::FdKind;
 use crate::memory::address::PhysAddr;
 use crate::task::abi::AbiPersonality;
@@ -818,6 +818,14 @@ pub fn set_thread_name(tid: u32, name: &str) {
         let len = bytes.len().min(31);
         thread.name[..len].copy_from_slice(&bytes[..len]);
         thread.name[len] = 0;
+        let name = thread.name;
+        // A running thread reads its name from the copy of its processor, which
+        // otherwise changes only when the thread is chosen again.
+        for (cpu, per_cpu) in sched.per_cpu.iter().enumerate() {
+            if per_cpu.current_tid == Some(tid) {
+                store_per_cpu_name(cpu, &name);
+            }
+        }
     }
 }
 
