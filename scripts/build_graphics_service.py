@@ -9,17 +9,16 @@ commands of programs, and lavapipe with LLVM, which is Vulkan on the processor.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
-import inspect
 import os
 from pathlib import Path
 import shutil
 import subprocess
 
-from build_a64 import LLVM as RUNTIMES, MUSL, cxx_library, musl_flags
+from build_a64 import LLVM as RUNTIMES, cxx_library, musl_flags
 from build_axe import acquire
-from build_axe_lavapipe import LLVM, MESA, tools, unpack
+from build_axe_lavapipe import MESA, tools, unpack
 from build_axe_tree import keep, key, link, run
-from build_mxe_mesa import CLANG, llvm
+from build_mxe_mesa import CLANG, shared_llvm
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "drivers/gpu/service"
@@ -160,7 +159,7 @@ def program(cache, jobs, work, out):
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
     run("git", "apply", "--directory=mesa", SERVICE / "mesa.patch", cwd=work, env={**env, "GIT_CEILING_DIRECTORIES": str(work.parent)})
-    compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
+    compiler = shared_llvm(cache, jobs)
     c, extra, sources = musl_flags(cache, work)
     # Paths of the builder do not belong into the image.
     c = [*c, f"-ffile-prefix-map={work}=/src", f"-ffile-prefix-map={ROOT}=/src"]

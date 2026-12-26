@@ -132,12 +132,17 @@ esac; done
     shutil.copyfile(source / "llvm/LICENSE.TXT", out / "LICENSE.TXT")
 
 
+def shared_llvm(cache, jobs):
+    """The folder of llvm(), which the graphics service uses too. It takes longer than everything else."""
+    return keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), CLANG_PATCH, LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
+
+
 def library(cache, jobs, work, out):
     if os.getenv("ANYOS_AXE_OFFLINE") == "1":
         raise RuntimeError("offline cache has no Mesa build for MXE")
     env = tools(work)
     unpack(acquire(cache, MESA), work / "mesa")
-    compiler = keep(cache, "llvm-musl-" + key(inspect.getsource(llvm), CLANG_PATCH, LLVM[2], MUSL[2]), lambda w, o: llvm(cache, jobs, w, o))
+    compiler = shared_llvm(cache, jobs)
     unpack(acquire(cache, DRM), work / "drm")
     for name in ("osmesa", "lavapipe"):
         stay_apart(work / f"mesa/src/gallium/targets/{name}/meson.build")
