@@ -133,6 +133,7 @@ struct DrvAttrib {
 
 // ── Command buffer builder ───────────────────────────────────────────────
 
+mod buffers;
 mod commands;
 mod samplers;
 use commands::{CmdBuf, SUBMIT_WORDS, inline_write};
@@ -172,6 +173,8 @@ struct VirglState {
     vbo_size: u32,
     ibo_res_id: u32,
     ibo_size: u32,
+    /// Those of drv_upload_vbo and drv_upload_ibo.
+    buffers: buffers::Buffers,
 
     // Current shader bindings
     programs: commands::Programs,
@@ -439,6 +442,7 @@ fn init_device(width: u32, height: u32, color_format: u32) -> u32 {
             vbo_size: 0,
             ibo_res_id: 0,
             ibo_size: 0,
+            buffers: buffers::Buffers::default(),
             programs: commands::Programs::default(),
             current_vs: 0,
             current_fs: 0,
@@ -508,6 +512,7 @@ pub extern "C" fn drv_deinit() {
                     libsyscall::gpu_3d_resource_destroy(id);
                 }
             }
+            s.buffers.destroy_idle();
             for texture in &s.tex_cache {
                 libsyscall::gpu_3d_resource_destroy(texture.resource);
             }
@@ -1171,20 +1176,8 @@ pub extern "C" fn drv_upload_ibo(data: *const u8, len: u32, _stride: u32) -> u32
 fn upload_static_buffer(data: *const u8, len: u32, bind: u32) -> u32 {
     if data.is_null() || len == 0 { return 0; }
     let bytes = unsafe { slice::from_raw_parts(data, len as usize) };
-
-    let res = libsyscall::gpu_3d_resource_create(
-        PIPE_BUFFER, PIPE_FORMAT_R8_UNORM, bind, len, 1,
-    );
-    if res == u32::MAX { return 0; }
-
-    // Upload via chunked RESOURCE_INLINE_WRITE (works for PIPE_BUFFER)
     let s = state();
-    if !inline_write(&mut s.cmd, res, bytes) || s.cmd.submit() != 0 {
-        libsyscall::gpu_3d_resource_destroy(res);
-        return 0;
-    }
-
-    res
+    s.buffers.upload(&mut s.cmd, bytes, bind)
 }
 
 /// Draw using a persistent VBO (no re-upload).
@@ -1231,9 +1224,8 @@ pub extern "C" fn drv_draw_vbo(
 #[unsafe(no_mangle)]
 pub extern "C" fn drv_destroy_vbo(gpu_res_id: u32) {
     if gpu_res_id == 0 { return; }
-    // A previous draw may still reference this ID in the command stream.
-    state().cmd.flush();
-    libsyscall::gpu_3d_resource_destroy(gpu_res_id);
+    let s = state();
+    s.buffers.release(&mut s.cmd, gpu_res_id);
 }
 
 #[unsafe(no_mangle)]

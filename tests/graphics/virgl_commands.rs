@@ -10,6 +10,15 @@ const VIRGL_CCMD_RESOURCE_INLINE_WRITE: u32 = 9;
 const VIRGL_CCMD_SET_SUB_CTX: u32 = 28;
 const VIRGL_OBJECT_SURFACE: u32 = 8;
 const VIRGL_CCMD_DESTROY_SUB_CTX: u32 = 30;
+const PIPE_BUFFER: u32 = 0;
+const PIPE_FORMAT_R8_UNORM: u32 = 64;
+#[path = "../../drivers/gpu/virgl/src/buffers.rs"]
+mod buffers;
+#[path = "../../libs/libgpu_abi/src/texture.rs"]
+#[allow(dead_code)]
+mod texture_abi;
+use texture_abi::SurfaceWrite;
+fn virgl_texel_bytes(_: u32, _: u32) -> Option<u32> { Some(4) }
 #[path = "../../drivers/gpu/virgl/src/commands.rs"]
 mod commands;
 #[path = "../../drivers/gpu/virgl/src/targets.rs"]
@@ -416,4 +425,106 @@ fn sampler_words_follow_the_gl_modes() {
     assert_eq!(word(0x2601, 1, 0x2601, 0x812F, 0x812F), 2 | 2 << 3 | 2 << 6 | 1 << 9 | 2 << 11 | 1 << 13);
     // Blended levels are sharp at flat angles.
     assert_eq!(word(0x2703, 0x2703, 0x2601, 0x2901, 0x8370), 4 << 3 | 2 << 6 | 1 << 9 | 1 << 11 | 1 << 13 | 8 << 20);
+}
+
+#[derive(Default)]
+struct Card {
+    created: u32,
+    live: std::collections::BTreeMap<u32, Vec<u8>>,
+    refuse: bool,
+}
+
+thread_local! {
+    static CARD: RefCell<Card> = RefCell::default();
+}
+
+fn gpu_3d_resource_create(_: u32, _: u32, _: u32, width: u32, _: u32) -> u32 {
+    CARD.with_borrow_mut(|c| {
+        c.created += 1;
+        c.live.insert(c.created, vec![0; width as usize]);
+        c.created
+    })
+}
+
+fn gpu_3d_resource_destroy(id: u32) -> u32 {
+    CARD.with_borrow_mut(|c| assert!(c.live.remove(&id).is_some(), "destroyed twice"));
+    0
+}
+
+fn gpu_3d_surface_write(w: &SurfaceWrite, data: &[u8]) -> bool {
+    assert_eq!((w.w as usize, w.h, w.stride), (data.len(), 1, w.w));
+    CARD.with_borrow_mut(|c| {
+        if !c.refuse {
+            c.live.get_mut(&w.resource).unwrap()[w.x as usize..][..data.len()].copy_from_slice(data);
+        }
+        !c.refuse
+    })
+}
+
+#[test]
+fn a_buffer_for_each_picture_uses_three_resources_in_turn() {
+    let (mut cmd, mut buffers) = (CmdBuf::new(), buffers::Buffers::default());
+    let mut ids = Vec::new();
+    for picture in 0..30u32 {
+        // The length differs a bit, as when things come and go.
+        let data: Vec<u8> = (0..2_800_000 + picture * 40).map(|i| (i ^ picture) as u8).collect();
+        let id = buffers.upload(&mut cmd, &data, 16);
+        CARD.with_borrow(|c| assert_eq!(c.live[&id][..data.len()], data));
+        assert!(!ids.iter().rev().take(2).any(|&old| old == id), "the last two may still be drawn");
+        ids.push(id);
+        cmd.push_cmd(8, 0, 1);
+        cmd.push(id);
+        buffers.release(&mut cmd, id);
+        assert_eq!(cmd.words.len(), 2, "releasing sends nothing");
+        cmd.flush();
+    }
+    CARD.with_borrow(|c| assert_eq!((c.created, c.live.len()), (3, 3)));
+    BATCHES.with_borrow(|b| assert_eq!(b.len(), 30));
+    buffers.destroy_idle();
+    CARD.with_borrow(|c| assert!(c.live.is_empty()));
+}
+
+#[test]
+fn waiting_commands_keep_their_buffers() {
+    let (mut cmd, mut buffers) = (CmdBuf::new(), buffers::Buffers::default());
+    let mut ids = std::collections::BTreeSet::new();
+    for i in 0..40 {
+        let id = buffers.upload(&mut cmd, &[i; 100_000], 16);
+        cmd.push_cmd(8, 0, 1);
+        cmd.push(id);
+        let waiting = cmd.words.chunks(2).map(|c| c[1]).collect::<Vec<_>>();
+        buffers.release(&mut cmd, id);
+        if !cmd.words.is_empty() {
+            CARD.with_borrow(|c| assert!(waiting.iter().all(|id| c.live[id][0] <= i)));
+            assert!(ids.insert(id), "written while a command waits for it");
+        } else {
+            ids.clear();
+        }
+    }
+    CARD.with_borrow(|c| assert!(c.live.len() <= 8));
+}
+
+#[test]
+fn limits_kinds_and_a_refused_transfer() {
+    let (mut cmd, mut buffers) = (CmdBuf::new(), buffers::Buffers::default());
+    // Small ones travel as commands and go at once.
+    let small = buffers.upload(&mut cmd, &[1; 4096], 16);
+    BATCHES.with_borrow(|b| assert_eq!(b.len(), 1));
+    buffers.release(&mut cmd, small);
+    CARD.with_borrow(|c| assert!(c.live.is_empty()));
+    // At most 32 MiB stay.
+    let ids: Vec<_> = (0..5).map(|_| buffers.upload(&mut cmd, &[2; 10 << 20], 16)).collect();
+    ids.iter().for_each(|&id| buffers.release(&mut cmd, id));
+    CARD.with_borrow(|c| assert_eq!(c.live.len(), 3));
+    // Vertices never land in a buffer for indices.
+    let index = buffers.upload(&mut cmd, &[3; 10 << 20], 32);
+    assert!(!ids.contains(&index));
+    CARD.with_borrow_mut(|c| c.refuse = true);
+    let before = BATCHES.with_borrow(|b| b.len());
+    assert_ne!(buffers.upload(&mut cmd, &[4; 100_000], 16), 0);
+    assert!(BATCHES.with_borrow(|b| b.len()) > before);
+    let live = CARD.with_borrow(|c| c.live.len());
+    FAIL.set(true);
+    assert_eq!(buffers.upload(&mut cmd, &[5; 100_000], 16), 0);
+    CARD.with_borrow(|c| assert_eq!(c.live.len(), live));
 }

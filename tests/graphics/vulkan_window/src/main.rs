@@ -83,6 +83,11 @@ fn measure(first: u32, pictures: u32, size: (u32, u32), mut moving: Option<&mut 
     Some(took)
 }
 
+fn report(way: &str, round: u32, took: &[u32]) {
+    let at = |share: usize| took[(took.len() - 1) * share / 100];
+    println!("WINDOW {} round {}: 10% {} us, median {} us, 95% {} us, longest {} us", way, round, at(10), at(50), at(95), at(100));
+}
+
 /// What the canvas shows.
 fn picture((w, h): (u32, u32)) -> Vec<u32> {
     let mut pixels = anyos_std::vec![0; (w * h) as usize];
@@ -139,6 +144,14 @@ fn main() {
         println!("WINDOW FAIL libgl");
         return;
     };
+    // Open Vulkan could slow libgl down, so it also runs without.
+    for round in 0..rounds {
+        let first = round * pictures;
+        let Some(took) = measure(first, pictures, size, (moving != 0).then_some(&mut vertices), |all, moved| gl.draw(all, moved)) else {
+            return;
+        };
+        report("libgl alone", round, &took);
+    }
     let start = clock();
     let mut vulkan = match vulkan::Vulkan::new(&vertices) {
         Ok(vulkan) => vulkan,
@@ -157,8 +170,7 @@ fn main() {
                 measure(first, pictures, size, (moving != 0).then_some(&mut vertices), |all, moved| gl.draw(all, moved))
             };
             let Some(took) = result else { return };
-            let at = |share: usize| took[(took.len() - 1) * share / 100];
-            println!("WINDOW {} round {}: 10% {} us, median {} us, 95% {} us, longest {} us", way, round, at(10), at(50), at(95), at(100));
+            report(way, round, &took);
         }
     }
     for number in [0, 100, 250] {

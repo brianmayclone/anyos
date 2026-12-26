@@ -10,6 +10,8 @@ const PIXELS_PER_PACKET: u32 = SUBMIT_WORDS as u32 - 12;
 pub(super) struct CmdBuf {
     pub(super) words: Vec<u32>,
     failed: bool,
+    /// Batches that have left. Commands in `words` belong to the next one.
+    pub(super) batches: u64,
     pub(super) submitter: fn(&[u32]) -> u32,
 }
 
@@ -18,6 +20,7 @@ impl CmdBuf {
         Self {
             words: Vec::with_capacity(1024),
             failed: false,
+            batches: 0,
             submitter: libsyscall::gpu_3d_submit,
         }
     }
@@ -61,6 +64,7 @@ impl CmdBuf {
     pub(super) fn submit(&mut self) -> u32 {
         if core::mem::take(&mut self.failed) || self.words.len() > SUBMIT_WORDS {
             self.words.clear();
+            self.batches += 1;
             return u32::MAX;
         }
         if self.words.is_empty() {
@@ -68,6 +72,7 @@ impl CmdBuf {
         }
         let result = (self.submitter)(&self.words);
         self.words.clear();
+        self.batches += 1;
         result
     }
 }

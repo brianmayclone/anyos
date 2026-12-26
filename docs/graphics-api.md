@@ -242,22 +242,31 @@ as long, and Vulkan was faster in each round that was recorded. At most 42 of 48
 differed by more than 15 of 255 steps. This is one simple scene without textures and shadows.
 Forger and other programs still use libgl. Real cards are not tested.
 
+libgl also runs before Vulkan is opened (`libgl alone`). That made no difference beyond
+the usual scatter, so an open Vulkan does not slow it down.
+
 With a third number the program first replaces a vertex buffer of so many KiB in each
-picture, as for things that move: `vulkanwindow 3 100 3072`. Vulkan writes into memory that
-stays mapped, libgl calls `glBufferData`. One start with the virtual card, median of each round:
+picture, as for things that move: `vulkanwindow 2 100 3072`. Vulkan writes into memory that
+stays mapped, libgl calls `glBufferData`. Median of the rounds with 3 MiB and the virtual card,
+three starts with each VirGL driver in turn:
 
-| Buffer | Vulkan | libgl |
-|---|---|---|
-| 0.5 MiB | 2.1 to 5.6 ms | 6.2 to 18.9 ms |
-| 3 MiB | 1.6 to 2.2 ms | 7.5 to 14.2 ms |
-| 6 MiB | 1.7 to 1.9 ms | 14.9 to 18.7 ms |
+| Start | Vulkan | libgl, driver before 2026-12-26 | libgl, driver since then |
+|---|---|---|---|
+| 1 | 1.5 to 2.2 ms | 7.9 to 8.7 ms | 3.5 to 6.2 ms |
+| 2 | 1.7 to 3.7 ms | 7.1 to 8.7 ms | 4.8 to 14.3 ms |
+| 3 | 1.9 to 14.0 ms | 9.5 to 12.0 ms | 8.8 to 20.6 ms |
 
-The buffer is not what makes libgl slow here. Timed alone, `glBufferData` with 3 MiB took
-0.2 to 0.3 ms and the draw call that sends it to the card 0.7 to 1.0 ms (medians, best tenth
-0.5 to 0.6 ms). The rest of a picture, mostly drawing and reading it back, took 2.2 to 3.4 ms.
-The totals in the table are higher, for a reason that is not known yet. A driver that kept
-three buffers in turn and sent them as memory transfers instead of commands was not faster
-in four alternating pairs, so it was dropped.
+The host was very busy during the last start and a part of the second one, which hit the
+new driver. The best tenth of the pictures scatters less. There the draw call that sends the
+3 MiB took 3.0 to 3.9 ms before and 0.6 to 1.1 ms since then, except in two of six runs on
+the busy host (8 and 10 ms).
+
+The [driver](../drivers/gpu/virgl/src/buffers.rs) used to send buffers in pieces of 48 KiB
+within the commands and waited for each. Now buffers from 64 KiB on go as a transfer of memory in
+pieces of 1 MiB, and a program that replaces one in each picture gets three resources in turn.
+
+To compare drivers, start the system again for each one. The kernel loads a library once and
+keeps it, so replacing the file changes nothing until then.
 
 ## Speed and fallback
 
