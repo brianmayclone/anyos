@@ -500,6 +500,9 @@ fn record_pending_kick(cpu_id: usize, target: Option<usize>) {
 /// participate in this drain or leave the next drain armed.
 static DEFERRED_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
 
+/// Threads in the ready queue of each CPU, readable without SCHEDULER.
+static PER_CPU_QUEUED: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(0) }; MAX_CPUS];
+
 /// Next PIT tick at which the deferred maintenance thread should audit saved
 /// contexts. Keeping this out of schedule_inner avoids a global thread scan in
 /// the context-switch hot path.
@@ -2717,6 +2720,9 @@ pub fn init() {
     let mut sched = SCHEDULER.lock();
     *sched = Some(Scheduler::new());
     if let Some(s) = sched.as_mut() {
+        for (cpu, queued) in s.per_cpu.iter_mut().zip(&PER_CPU_QUEUED) {
+            cpu.run_queue.publish(queued);
+        }
         let idx = s.ensure_idle_thread(0);
         let idle_tid = s.idle_tid[0];
         s.per_cpu[0].current_tid = Some(idle_tid);
@@ -3097,8 +3103,23 @@ pub fn schedule() {
 
 /// Report the actual handoff from this voluntary scheduling decision.
 /// Timer preemption before or after it must not affect the result.
+///
+/// Programs that wait in a loop call this many thousand times a second, mostly
+/// while nobody else wants this CPU. Then the lock is not needed: such a yield
+/// only looks at the own queue. A CPU number that is outdated because the
+/// thread moved does no harm, the loop asks again.
 pub(crate) fn yield_to_ready() -> bool {
+    let cpu = get_cpu_id();
+    if cpu < MAX_CPUS && nothing_to_yield_to(&PER_CPU_QUEUED[cpu], crate::arch::hal::timer_current_ticks()) {
+        return false;
+    }
     schedule_inner(ScheduleSource::PeerYield)
+}
+
+fn nothing_to_yield_to(queued: &AtomicU32, now: u32) -> bool {
+    queued.load(Ordering::Acquire) == 0
+        && !DEFERRED_WAKE_PENDING.load(Ordering::Acquire)
+        && !sleeper_deadline_due(now)
 }
 
 fn pd_still_referenced(sched: &Scheduler, pd: crate::memory::address::PhysAddr) -> bool {

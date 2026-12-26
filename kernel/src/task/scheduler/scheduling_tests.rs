@@ -586,6 +586,28 @@ pub(crate) fn explicit_peer_yield(ctx: &mut TestContext) {
     }
 }
 
+/// What a yield reads without the lock follows every change of the queue.
+pub(crate) fn published_queue(ctx: &mut TestContext) {
+    static QUEUED: AtomicU32 = AtomicU32::new(9);
+    let queued = || QUEUED.load(Ordering::Acquire);
+    let mut queue = RunQueue::new();
+    queue.enqueue(1, 100);
+    queue.publish(&QUEUED);
+    ctx.expect_eq(queued(), 1, "work from before is counted");
+    queue.enqueue(2, 100);
+    queue.enqueue_wake(3, 100, true);
+    queue.enqueue(2, 50);
+    ctx.expect_eq(queued(), 3, "a second wake adds nothing");
+    let (priority, offset, _) = queue.find_candidate(Some).unwrap();
+    queue.take_candidate(priority, offset);
+    ctx.expect_eq(queued(), 2, "taken");
+    queue.retain(|tid| tid == 2);
+    ctx.expect_eq(queued(), 1, "ended");
+    queue.remove(2);
+    ctx.expect_eq(queued(), 0, "nobody waits");
+    ctx.expect_eq(queue.total_count(), 0, "same as under the lock");
+}
+
 pub(crate) fn background_turn(ctx: &mut TestContext) {
     // Two busy normal threads and a background thread, which may hold what
     // one of them waits for.

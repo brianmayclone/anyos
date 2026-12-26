@@ -3,6 +3,8 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use super::NUM_PRIORITIES;
 
 // Mix consecutive blocks of 1024 TIDs to avoid aliasing strided workers.
@@ -48,6 +50,8 @@ pub(super) struct RunQueue {
     bits: [u64; 2],
     /// Cached total count — avoids O(128) sum on every `total_count()` call.
     count: usize,
+    /// Where others read `count` without the scheduler lock
+    published: Option<&'static AtomicU32>,
     // Signed debt in dispatches. A negative value represents spare turns
     // earned by serving peers after the last reservation was paid off.
     wake_budget_delay: [i8; NUM_PRIORITIES],
@@ -82,11 +86,25 @@ impl RunQueue {
             levels,
             bits: [0; 2],
             count: 0,
+            published: None,
             wake_budget_delay: [0; NUM_PRIORITIES],
             turn: 0,
             urgent: 0,
             local_only: false,
             occupancy: alloc::vec![0; TID_BUCKETS],
+        }
+    }
+
+    pub(super) fn publish(&mut self, to: &'static AtomicU32) {
+        self.published = Some(to);
+        self.set_count(self.count);
+    }
+
+    #[inline]
+    fn set_count(&mut self, count: usize) {
+        self.count = count;
+        if let Some(to) = self.published {
+            to.store(count as u32, Ordering::Release);
         }
     }
 
@@ -102,7 +120,7 @@ impl RunQueue {
         let p = (priority as usize).min(NUM_PRIORITIES - 1);
         self.levels[p].push_back(tid);
         self.bits[p / 64] |= 1u64 << (p % 64);
-        self.count += 1;
+        self.set_count(self.count + 1);
         self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
     }
 
@@ -122,7 +140,7 @@ impl RunQueue {
                 self.local_only = false;
                 self.levels[p].insert(delay, tid);
                 self.bits[p / 64] |= 1u64 << (p % 64);
-                self.count += 1;
+                self.set_count(self.count + 1);
                 self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_add(tag(tid));
                 self.wake_budget_delay[p] = if peers >= 4 {
                     self.wake_budget_delay[p] + 3
@@ -243,7 +261,7 @@ impl RunQueue {
         if self.levels[priority].is_empty() {
             self.bits[priority / 64] &= !(1u64 << (priority % 64));
         }
-        self.count -= 1;
+        self.set_count(self.count - 1);
         self.occupancy[bucket(tid)] = self.occupancy[bucket(tid)].wrapping_sub(tag(tid));
         Some(tid)
     }
@@ -303,10 +321,11 @@ impl RunQueue {
                         self.occupancy[bucket(tid)].wrapping_sub(tag(tid));
                     false
                 });
-                self.count -= len - level.len();
+                let gone = len - level.len();
                 if level.is_empty() {
                     self.bits[word_index] &= !(1u64 << bit);
                 }
+                self.set_count(self.count - gone);
             }
         }
     }
