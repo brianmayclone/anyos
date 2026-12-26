@@ -74,6 +74,27 @@ static void surfaces(void) {
 }
 @end
 
+// A picture of a film as a texture. Its rows are longer than its pixels need.
+extern int CVPixelBufferCreateWithBytes(CFAllocatorRef, size_t, size_t, uint32_t, void *, size_t, void (*)(void *, const void *), void *, CFDictionaryRef, CFTypeRef *);
+extern int CVOpenGLTextureCacheCreate(CFAllocatorRef, CFDictionaryRef, void *, void *, CFDictionaryRef, CFTypeRef *), CVOpenGLTextureCacheCreateTextureFromImage(CFAllocatorRef, CFTypeRef, CFTypeRef, CFDictionaryRef, CFTypeRef *);
+extern unsigned CVOpenGLTextureGetName(CFTypeRef), CVOpenGLTextureGetTarget(CFTypeRef); extern void CVOpenGLTextureRelease(CFTypeRef), CVOpenGLTextureCacheRelease(CFTypeRef);
+extern void glPixelStorei(unsigned, int), glGetTexImage(unsigned, int, unsigned, unsigned, void *); extern unsigned char glIsTexture(unsigned);
+@interface NSOpenGLPixelFormat (Pictures)
+- (void *)CGLPixelFormatObj;
+@end
+static void pictures(NSOpenGLContext *c, NSOpenGLPixelFormat *f) {
+  static uint32_t from[3][8], to[3][5]; for (int y = 0; y < 3; y++) for (int x = 0; x < 8; x++) from[y][x] = 0xff000000u | (unsigned)(y << 16 | x << 8 | 7);
+  CFTypeRef cache = NULL, image = NULL, t = NULL; int row = 0, bound = 1;
+  CHECK(!CVOpenGLTextureCacheCreate(NULL, NULL, [c CGLContextObj], [f CGLPixelFormatObj], NULL, &cache) && cache);
+  CHECK(!CVPixelBufferCreateWithBytes(NULL, 5, 3, 'BGRA', from, sizeof from[0], NULL, NULL, NULL, &image) && image);
+  glPixelStorei(0x0CF2, 3); [NSOpenGLContext clearCurrentContext];
+  CHECK(!CVOpenGLTextureCacheCreateTextureFromImage(NULL, cache, image, NULL, &t) && t); CHECK(![NSOpenGLContext currentContext]);
+  [c makeCurrentContext]; glGetIntegerv(0x0CF2, &row); glGetIntegerv(0x84F6, &bound); CHECK(row == 3 && bound == 0); glPixelStorei(0x0CF2, 0);
+  unsigned n = CVOpenGLTextureGetName(t); CHECK(n && CVOpenGLTextureGetTarget(t) == 0x84F5); glBindTexture(0x84F5, n); glGetTexImage(0x84F5, 0, 0x80E1, 0x8367, to); glBindTexture(0x84F5, 0);
+  bool same = true; for (int y = 0; y < 3; y++) for (int x = 0; x < 5; x++) same &= to[y][x] == from[y][x]; CHECK(same);
+  CVOpenGLTextureRelease(t); CHECK(!glIsTexture(n)); CHECK([NSOpenGLContext currentContext] == c); CFRelease(image); CVOpenGLTextureCacheRelease(cache);
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication]; unsigned old[] = {5, 73, 8, 24, 12, 24, 0}, core[] = {5, 99, 0x3200, 0}; NSOpenGLPixelFormat *f = [[NSOpenGLPixelFormat alloc] initWithAttributes:old], *g = [[NSOpenGLPixelFormat alloc] initWithAttributes:core]; CHECK(f && g); int n = 0; [f getValues:&n forAttribute:12 forVirtualScreen:0]; CHECK(n == 24);
@@ -90,6 +111,7 @@ int main(int argc, char **argv) {
     NSOpenGLContext *c = [[NSOpenGLContext alloc] initWithFormat:g shareContext:nil]; CHECK(c); [c makeCurrentContext]; I major = 0; glGetIntegerv(0x821B, &major); CHECK(major >= 3); CHECK(glGetStringi(0x1F03, 0)); target(16, 16); E array; glGenVertexArrays(1, &array); glBindVertexArray(array);
     triangle(program("#version 150\nin vec4 at; out vec2 p; void main() { gl_Position = at; p = at.xy; }", "#version 150\nin vec2 p; out vec4 colour; void main() { colour = vec4(p * .5 + .5, 0, 1); }")); E q = pixel(8, 8); CHECK(near(q, 136, 136, 0)); CHECK(!glGetError());
     surfaces();
+    [a makeCurrentContext]; pictures(a, f); [c makeCurrentContext];
     __block BOOL fine = NO; NSThread *t = [[NSThread alloc] initWithBlock:^{ BOOL empty = ![NSOpenGLContext currentContext]; NSOpenGLContext *d = [[NSOpenGLContext alloc] initWithFormat:f shareContext:nil]; [d makeCurrentContext]; target(8, 8); glClearColor(0, 0, 1, 1); glClear(0x4000); fine = empty && near(pixel(1, 1), 0, 0, 255); [NSOpenGLContext clearCurrentContext]; }]; t.stackSize = 1 << 20; [t start]; while (!t.finished) usleep(1000); CHECK(fine); CHECK([NSOpenGLContext currentContext] == c); [NSOpenGLContext clearCurrentContext]; CHECK(!CGLGetCurrentContext());
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 320, 240) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO]; w.title = @"OpenGL"; Picture *v = [[Picture alloc] initWithFrame:NSMakeRect(0, 0, 320, 240) pixelFormat:f]; w.contentView = v; [w makeKeyAndOrderFront:nil];
     [NSTimer scheduledTimerWithTimeInterval:.5 repeats:NO block:^(NSTimer *x) { CHECK(v->prepared == 1 && v->shaped >= 1 && v->drawn >= 1); CHECK([v.openGLContext view] == v); int before = v->shaped; [w setContentSize:NSMakeSize(400, 300)]; CHECK(v->shaped > before); }];
