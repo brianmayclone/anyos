@@ -612,7 +612,7 @@ pub(crate) fn dispatch_inner(
         }
         #[cfg(target_arch = "x86_64")]
         SYS_VCPU_RUN => {
-            crate::arch::x86::virt::syscalls::sys_vcpu_run(arg1 as u32, arg2 as u32, arg3 as u64)
+            crate::arch::x86::virt::syscalls::sys_vcpu_run(arg1 as u32, arg2 as u32, arg3 as u64, false)
         }
         #[cfg(target_arch = "x86_64")]
         SYS_VCPU_PAUSE => {
@@ -934,6 +934,7 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
                 arg1_64 as u32,
                 arg2_64 as u32,
                 arg3_64,
+                false,
             );
             handlers::deliver_pending_signal_default();
             return r as u64;

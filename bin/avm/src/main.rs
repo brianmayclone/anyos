@@ -8,6 +8,7 @@ anyos_std::entry!(main);
 mod display;
 mod driver_test;
 mod kernel_test;
+mod kick_test;
 mod profile;
 use libavm::systems;
 mod transfer;
@@ -123,6 +124,7 @@ fn self_test() -> Result<()> {
             }
             12 | 0x105 if io && cpuid && machine.memory()[0x2000] == 42 => {
                 memory_test()?;
+                kick_test::run()?;
                 println!("AVM TEST PASS  RAM=42 OUT=42 RDSEED=off HLT");
                 return Ok(());
             }
@@ -347,7 +349,9 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
         } else {
             None
         };
-        let result = drive(&mut inst, &mut screen, debugger.as_mut());
+        let crew = avm::vm::Crew::new(inst, debugger.is_some());
+        let result = drive(&crew, &mut screen, debugger.as_mut());
+        let mut inst = crew.finish();
         if let Some(network) = network {
             network.stop()
         }
@@ -369,7 +373,7 @@ fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::D
 }
 
 fn drive(
-    inst: &mut avm::vm::VmInstance,
+    crew: &avm::vm::Crew,
     screen: &mut Option<display::Display>,
     mut debugger: Option<&mut avm::vm::Debugger>,
 ) -> Result<()> {
@@ -378,6 +382,8 @@ fn drive(
     let mut bytes = [0; 128];
     loop {
         let n = anyos_std::fs::read_nonblock(0, &mut bytes);
+        let mut access = crew.access();
+        let inst = &mut *access;
         if n > 0 && !parser.consume(inst, &bytes[..n as usize]) {
             return Ok(());
         }
@@ -385,13 +391,14 @@ fn drive(
             display.receive(inst);
             display.update(inst);
         }
-        if let Some(event) = avm::vm::poll_runtime(inst, debugger.as_deref_mut()).map_err(|e| {
+        if let Some(event) = access.poll(debugger.as_deref_mut()).map_err(|e| {
             println!("AVM CAUSE {}", e.message());
             "machine error"
         })? {
             println!("AVM CAUSE stopped {}", event.summary);
             return Err("unsupported device or CPU state");
         }
+        let inst = &mut *access;
         let output = inst.console_bytes();
         if !output.is_empty() {
             anyos_std::fs::write(1, output);

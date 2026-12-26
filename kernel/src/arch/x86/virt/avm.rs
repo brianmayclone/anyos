@@ -20,6 +20,9 @@ pub const AVM_EXT_GVA_TRANSLATE: u32 = 3;
 pub const AVM_EXT_FPU_STATE: u32 = 4;
 pub const AVM_EXT_IRQ_INJECTION: u32 = 5;
 pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
+/// vCPUs of one VM run at the same time on several threads, and `AVMIO_KICK`
+/// ends the run of one of them.
+pub const AVM_EXT_KICK: u32 = 7;
 
 pub const AVMIO_GET_API_VERSION: u32 = 0xAE00;
 pub const AVMIO_CHECK_EXTENSION: u32 = 0xAE01;
@@ -48,6 +51,12 @@ pub const AVMIO_INJECT_IRQ: u32 = 0xAE8C;
 pub const AVMIO_INJECT_EXCEPTION: u32 = 0xAE8D;
 pub const AVMIO_INJECT_NMI: u32 = 0xAE8E;
 pub const AVMIO_SET_GUEST_DEBUG: u32 = 0xAE8F;
+/// End the current run of a vCPU, or the next one. Put the news down before
+/// the call and look for news after every exit: each exit takes the kick back.
+pub const AVMIO_KICK: u32 = 0xAE90;
+
+/// Flag of `AVMIO_RUN`: also return as soon as the guest accepts interrupts.
+pub const AVM_RUN_WINDOW: u64 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -90,7 +99,7 @@ pub fn sys_avm_ioctl(handle: u64, request: u32, arg: u64, flags: u64) -> u64 {
             super::syscalls::sys_vm_destroy(vm_id) as u64
         }),
         AVMIO_RUN => with_vcpu(handle, |vm_id, vcpu_id| {
-            super::syscalls::sys_vcpu_run(vm_id, vcpu_id, arg) as u64
+            super::syscalls::sys_vcpu_run(vm_id, vcpu_id, arg, flags & AVM_RUN_WINDOW != 0) as u64
         }),
         AVMIO_GET_REGS => with_vcpu(handle, |vm_id, vcpu_id| {
             let _ = core::mem::size_of::<GuestGprs>();
@@ -137,6 +146,10 @@ pub fn sys_avm_ioctl(handle: u64, request: u32, arg: u64, flags: u64) -> u64 {
         }),
         AVMIO_INJECT_NMI => with_vcpu(handle, |vm_id, vcpu_id| {
             super::syscalls::sys_vcpu_inject_nmi(vm_id, vcpu_id) as u64
+        }),
+        AVMIO_KICK => with_vcpu(handle, |vm_id, vcpu_id| match super::virt_type() {
+            super::VirtType::Svm if super::svm::kick(vm_id, vcpu_id) => 0,
+            _ => u64::MAX,
         }),
         AVMIO_SET_GUEST_DEBUG => with_vcpu(handle, |vm_id, vcpu_id| set_guest_debug(vm_id, vcpu_id, arg)),
         _ => u64::MAX,
@@ -230,6 +243,7 @@ fn feature_bits() -> u64 {
         | (1u64 << AVM_EXT_FPU_STATE)
         | (1u64 << AVM_EXT_IRQ_INJECTION)
         | (1u64 << AVM_EXT_GUEST_DEBUG)
+        | (check_extension(AVM_EXT_KICK) as u64) << AVM_EXT_KICK
 }
 
 fn check_extension(ext: u32) -> u32 {
@@ -240,6 +254,7 @@ fn check_extension(ext: u32) -> u32 {
         | AVM_EXT_FPU_STATE
         | AVM_EXT_IRQ_INJECTION
         | AVM_EXT_GUEST_DEBUG => 1,
+        AVM_EXT_KICK => matches!(super::virt_type(), super::VirtType::Svm) as u32,
         _ => 0,
     }
 }

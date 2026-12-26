@@ -1,5 +1,6 @@
-//! Cooperative x86 vCPU scheduler. Each CPU gets a hardware control block;
-//! only the selected CPU can modify the shared device model and RAM.
+//! Processors of a guest. Each one gets a hardware control block. Only the
+//! selected one modifies the shared device model. They take turns, or run at the
+//! same time, see `crew`.
 use super::{apic::{LocalApicState, LOGICAL_DESTINATION}, msr::MsrState, VmError, VmInstance};
 use alloc::vec::Vec;
 use libavm::{AvmVcpu, AvmVm};
@@ -14,6 +15,11 @@ pub(super) struct Processor {
     /// Another CPU sent an interrupt that cannot be disabled. Windows stops the
     /// other processors this way before it restarts.
     nmi: bool,
+    /// Where another CPU wants it to start. It does so by itself, because it may
+    /// still execute the guest at that moment.
+    start: Option<u8>,
+    /// See `take_news`.
+    news: bool,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -36,6 +42,8 @@ pub(super) fn create(vm: AvmVm, bsp: AvmVcpu, count: u32) -> Result<Vec<Processo
             msrs: MsrState::default(),
             waiting_for_sipi: id != 0,
             nmi: false,
+            start: None,
+            news: false,
         });
     }
     Ok(processors)
@@ -149,26 +157,15 @@ pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
             5 if id != 0 && id != vm.vcpu_id && (icr & 0xc000) != 0x8000 => {
                 cpu.waiting_for_sipi = true;
                 cpu.nmi = false;
+                cpu.start = None;
+                cpu.news = true;
                 cpu.lapic = LocalApicState::default();
                 cpu.lapic.id = id;
                 cpu.msrs = MsrState::default();
             }
             6 if cpu.waiting_for_sipi => {
-                let vcpu = AvmVcpu::from_raw_handle(cpu.handle);
-                let mut s = super::bootstrap::seabios_sregs(&crate::boot::SeaBiosLayout {
-                    firmware_addr: 0,
-                    firmware_size: 0,
-                    reset_vector: crate::boot::SEABIOS_RESET_VECTOR,
-                });
-                s.cs_selector = (vector as u16) << 8;
-                s.cs_base = (vector as u64) << 12;
-                s.rip = 0;
-                vcpu.set_sregs(&s)
-                    .and_then(|_| vcpu.set_regs(&Default::default()))
-                    .and_then(|_| vcpu.resume())
-                    .map_err(|_| {
-                        VmError::BackendUnavailable("failed to start application processor")
-                    })?;
+                cpu.start = Some(vector);
+                cpu.news = true;
                 cpu.halted = false;
                 cpu.waiting_for_sipi = false;
             }
@@ -186,6 +183,22 @@ impl Processor {
     fn interrupt_always(&mut self) {
         // A processor that waits for its start ignores it.
         self.nmi = !self.waiting_for_sipi;
+        self.news = true;
+    }
+
+    /// Whether something came up for it since the last call: an interrupt, its
+    /// start or its reset.
+    pub(super) fn take_news(&mut self) -> bool {
+        core::mem::take(&mut self.news) | self.lapic.take_news()
+    }
+
+    /// Another CPU has reset it. What it did meanwhile does not count.
+    pub(super) fn restarted(&self) -> bool {
+        self.waiting_for_sipi || self.start.is_some()
+    }
+
+    pub(super) fn has_nmi(&self) -> bool {
+        self.nmi
     }
 
     /// Takes the pending interrupt that cannot be disabled.
@@ -246,6 +259,28 @@ pub(super) fn schedule(vm: &mut VmInstance, now_ms: u32) {
     }
 }
 
+/// Carry out the start of the selected CPU that another one has asked for.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn start(vm: &mut VmInstance) -> Result<(), VmError> {
+    let Some(vector) = vm.processors[vm.vcpu_id as usize].start.take() else { return Ok(()) };
+    let vcpu = AvmVcpu::from_raw_handle(vm.vcpu_handle);
+    let mut s = super::bootstrap::seabios_sregs(&crate::boot::SeaBiosLayout {
+        firmware_addr: 0,
+        firmware_size: 0,
+        reset_vector: crate::boot::SEABIOS_RESET_VECTOR,
+    });
+    s.cs_selector = (vector as u16) << 8;
+    s.cs_base = (vector as u64) << 12;
+    s.rip = 0;
+    vcpu.set_sregs(&s)
+        .and_then(|_| vcpu.set_regs(&Default::default()))
+        .and_then(|_| vcpu.resume())
+        .map_err(|_| {
+            VmError::BackendUnavailable("failed to start application processor")
+        })?;
+    Ok(())
+}
+
 /// Make `next` the CPU that runs.
 pub(super) fn select(vm: &mut VmInstance, next: usize) {
     let current = vm.vcpu_id as usize;
@@ -275,6 +310,8 @@ fn ioapic_edges_follow_parked_and_active_cpus() {
             waiting_for_sipi: false,
             halted: true,
             nmi: false,
+            start: None,
+            news: false,
         }
     });
     let mut write = |address, value| {
@@ -311,9 +348,15 @@ fn ioapic_edges_follow_parked_and_active_cpus() {
     cpus[1].interrupt_always();
     cpus[1].interrupt_always();
     assert!(cpus[1].take_nmi() && !cpus[1].take_nmi());
+    assert!(cpus[1].take_news() && !cpus[1].take_news());
+    assert!(!cpus[1].restarted());
     cpus[1].waiting_for_sipi = true;
     cpus[1].interrupt_always();
     assert!(!cpus[1].take_nmi());
+    assert!(cpus[1].restarted());
+    cpus[1].waiting_for_sipi = false;
+    cpus[1].start = Some(8);
+    assert!(cpus[1].online() && cpus[1].restarted());
 }
 
 #[test]

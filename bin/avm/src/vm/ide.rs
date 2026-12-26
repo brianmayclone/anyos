@@ -2,7 +2,7 @@ use alloc::{boxed::Box, vec::Vec};
 #[path = "atapi.rs"]
 mod atapi;
 #[path = "background.rs"]
-mod background;
+pub(super) mod background;
 #[path = "dma.rs"]
 mod dma;
 #[path = "sparse.rs"]
@@ -775,7 +775,7 @@ impl IdeController {
         };
         write_ide_ascii(&mut self.data, 10, 10, serial);
         write_ide_ascii(&mut self.data, 23, 4, "1.0");
-        write_ide_ascii(&mut self.data, 27, 20, "anyOS AVM ATA disk");
+        write_ide_ascii(&mut self.data, 27, 20, "anyOS AVM disk");
         write_ide_word(&mut self.data, 47, 0x8000 | u16::from(MAX_MULTIPLE));
         write_ide_word(&mut self.data, 49, (1 << 9) | (1 << 8));
         write_ide_word(

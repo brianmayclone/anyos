@@ -526,3 +526,18 @@ pub fn release_process(pd: u64) {
         VirtType::None => {}
     }
 }
+
+/// Keeps the interrupts of this processor off as long as it exists.
+pub(crate) struct InterruptsOff(u64);
+
+impl InterruptsOff {
+    pub(crate) fn new() -> Self {
+        Self(crate::arch::hal::save_and_disable_interrupts())
+    }
+}
+
+impl Drop for InterruptsOff {
+    fn drop(&mut self) {
+        crate::arch::hal::restore_interrupt_state(self.0);
+    }
+}

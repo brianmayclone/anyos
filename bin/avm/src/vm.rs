@@ -15,6 +15,10 @@ mod bootstrap;
 mod exit_reason;
 mod firmware;
 mod flash;
+#[cfg(not(target_os = "linux"))]
+mod crew;
+#[cfg(not(target_os = "linux"))]
+pub use crew::Crew;
 mod ide;
 mod layout;
 mod memory;
@@ -47,6 +51,8 @@ use apic::{apic_mmio_action, is_apic_mmio};
 use assessment::{assess_runtime_exit, describe_exit, RuntimeExitAssessment};
 #[cfg(not(target_os = "linux"))]
 use bootstrap::{configure_direct_linux_vcpu, configure_seabios_vcpu};
+#[cfg(not(target_os = "linux"))]
+use ide::background;
 use ide::IdeController;
 #[cfg(not(target_os = "linux"))]
 use memory::{
@@ -604,7 +610,7 @@ fn start_with_plan(
 
 #[cfg(not(target_os = "linux"))]
 pub fn poll_runtime(
-    instance: &mut VmInstance,
+    mut instance: &mut VmInstance,
     mut debugger: Option<&mut Debugger>,
 ) -> Result<Option<VmRuntimeEvent>, VmError> {
     let max_exits = 32;
@@ -616,6 +622,7 @@ pub fn poll_runtime(
         return Ok(None);
     }
 
+    background::tidy(false);
     let mut idle = 0;
     for _ in 0..max_exits {
         let only = debugger.as_ref().and_then(|d| d.only());
@@ -623,81 +630,125 @@ pub fn poll_runtime(
             Some(cpu) => smp::select(instance, cpu),
             None => smp::schedule(instance, anyos_std::sys::uptime_ms()),
         }
-        let vcpu = libavm::AvmVcpu::from_raw_handle(instance.vcpu_handle);
-        // An interrupt would lead a single step into its handler. A halted
-        // CPU continues with nothing else.
-        let stepping = debugger.as_ref().is_some_and(|d| d.stepping());
-        let halted = instance.processors[instance.vcpu_id as usize].halted;
-        let interrupted = (!stepping || halted) && inject_pending_device_irqs(instance, &vcpu)?;
-        let current = &mut instance.processors[instance.vcpu_id as usize];
-        if current.halted && !interrupted {
-            idle += 1;
-            instance.turn.end();
-            if only.is_some() || idle >= instance.processors.len() {
-                anyos_std::process::sleep(1);
-                if let Some(recorder) = &mut instance.recorder {
-                    recorder.idle(anyos_std::sys::uptime_ms());
+        let result = step(&mut instance, debugger.as_deref_mut(), |_, vcpu, exit, window| {
+            if window { vcpu.run_to_window(exit) } else { vcpu.run(exit) }
+        })?;
+        match result {
+            Step::Idle => {
+                idle += 1;
+                instance.turn.end();
+                if only.is_some() || idle >= instance.processors.len() {
+                    anyos_std::process::sleep(1);
+                    if let Some(recorder) = &mut instance.recorder {
+                        recorder.idle(anyos_std::sys::uptime_ms());
+                    }
+                    break;
                 }
-                break;
             }
-            continue;
-        }
-        idle = 0;
-        current.halted = false;
-        let mut exit = VmExitInfo::default();
-        if vcpu.run(&mut exit).is_err() {
-            instance.halted = true;
-            return Err(VmError::BackendUnavailable("avm vcpu run failed"));
-        }
-        record_vm_exit_sample(instance, &exit);
-        if matches!(exit.reason, exit_reason::EXTERNAL_INTERRUPT | exit_reason::PAUSE) {
-            instance.turn.end();
-        }
-        if exit.reason == exit_reason::EXTERNAL_INTERRUPT && instance.recorder.is_some() {
-            record::interrupted(instance, anyos_std::sys::uptime_ms());
-        }
-        if exit.reason == exit_reason::GUEST_DEBUG {
-            let Some(d) = debugger.as_mut() else {
-                return Err(VmError::InvalidState("debug event without a debugger"));
-            };
-            if d.event(instance, &exit)? {
-                return Ok(None);
+            Step::Ran => {
+                idle = 0;
+                if instance.powered_off() || instance.reset_requested() {
+                    break;
+                }
             }
-            continue;
-        }
-        let done = handle_emulated_exit(instance, &vcpu, &exit)?;
-        record::failed(instance);
-        if debugger.as_mut().is_some_and(|d| d.exited(instance)) {
-            return Ok(None);
-        }
-        // Instructions that AVM carries out itself raise no debug event.
-        if stepping && debugger.as_mut().is_some_and(|d| d.moved(instance)) {
-            instance.processors[instance.vcpu_id as usize].halted = is_runtime_idle_hlt(&exit);
-            return Ok(None);
-        }
-        if done {
-            if instance.powered_off() || instance.reset_requested() {
-                break;
-            }
-            continue;
-        }
-        if is_runtime_idle_hlt(&exit) {
-            // HLT remains asleep until an actual IRQ, INIT or SIPI arrives.
-            // In particular a CPU with IF=0 must not execute past the halt.
-            instance.processors[instance.vcpu_id as usize].halted = true;
-            instance.turn.end();
-            continue;
-        }
-        match assess_runtime_exit(&exit) {
-            RuntimeExitAssessment::Continue => continue,
-            RuntimeExitAssessment::Record(event) => {
-                instance.halted = event.halted;
-                return Ok(Some(event));
-            }
+            Step::Debug => return Ok(None),
+            Step::Event(event) => return Ok(Some(event)),
         }
     }
 
     Ok(None)
+}
+
+/// What the selected processor did.
+#[cfg(not(target_os = "linux"))]
+enum Step {
+    Ran,
+    /// It waits for an interrupt or for its start.
+    Idle,
+    /// The debugger has the machine now.
+    Debug,
+    /// Something that AVM cannot handle.
+    Event(VmRuntimeEvent),
+}
+
+/// Let the selected processor execute the guest once and carry out what ended
+/// it. `run` enters the guest and may give the machine to others meanwhile.
+#[cfg(not(target_os = "linux"))]
+fn step<M: core::ops::DerefMut<Target = VmInstance>>(
+    access: &mut M,
+    mut debugger: Option<&mut Debugger>,
+    run: impl FnOnce(&mut M, &libavm::AvmVcpu, &mut VmExitInfo, bool) -> Result<(), libavm::AvmError>,
+) -> Result<Step, VmError> {
+    let instance = &mut **access;
+    let cpu = instance.vcpu_id as usize;
+    if !instance.processors[cpu].online() {
+        return Ok(Step::Idle);
+    }
+    smp::start(instance)?;
+    let vcpu = libavm::AvmVcpu::from_raw_handle(instance.vcpu_handle);
+    // An interrupt would lead a single step into its handler. A halted
+    // CPU continues with nothing else.
+    let stepping = debugger.as_ref().is_some_and(|d| d.stepping());
+    let halted = instance.processors[cpu].halted;
+    let injection = if !stepping || halted {
+        inject_pending_device_irqs(instance, &vcpu)?
+    } else {
+        Injection::None
+    };
+    if halted && injection != Injection::Done {
+        return Ok(Step::Idle);
+    }
+    instance.processors[cpu].halted = false;
+    let mut exit = VmExitInfo::default();
+    let entered = run(access, &vcpu, &mut exit, injection == Injection::Later);
+    let instance = &mut **access;
+    if entered.is_err() {
+        instance.halted = true;
+        return Err(VmError::BackendUnavailable("avm vcpu run failed"));
+    }
+    if instance.processors[cpu].restarted() {
+        return Ok(Step::Ran);
+    }
+    record_vm_exit_sample(instance, &exit);
+    if matches!(exit.reason, exit_reason::EXTERNAL_INTERRUPT | exit_reason::PAUSE) {
+        instance.turn.end();
+    }
+    if exit.reason == exit_reason::EXTERNAL_INTERRUPT && instance.recorder.is_some() {
+        record::interrupted(instance, anyos_std::sys::uptime_ms());
+    }
+    if exit.reason == exit_reason::GUEST_DEBUG {
+        let Some(d) = debugger else {
+            return Err(VmError::InvalidState("debug event without a debugger"));
+        };
+        return Ok(if d.event(instance, &exit)? { Step::Debug } else { Step::Ran });
+    }
+    let done = handle_emulated_exit(instance, &vcpu, &exit)?;
+    record::failed(instance);
+    if debugger.as_mut().is_some_and(|d| d.exited(instance)) {
+        return Ok(Step::Debug);
+    }
+    // Instructions that AVM carries out itself raise no debug event.
+    if stepping && debugger.is_some_and(|d| d.moved(instance)) {
+        instance.processors[cpu].halted = is_runtime_idle_hlt(&exit);
+        return Ok(Step::Debug);
+    }
+    if done {
+        return Ok(Step::Ran);
+    }
+    if is_runtime_idle_hlt(&exit) {
+        // HLT remains asleep until an actual IRQ, INIT or SIPI arrives.
+        // In particular a CPU with IF=0 must not execute past the halt.
+        instance.processors[cpu].halted = true;
+        instance.turn.end();
+        return Ok(Step::Ran);
+    }
+    Ok(match assess_runtime_exit(&exit) {
+        RuntimeExitAssessment::Continue => Step::Ran,
+        RuntimeExitAssessment::Record(event) => {
+            instance.halted = event.halted;
+            Step::Event(event)
+        }
+    })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1163,7 +1214,7 @@ fn run_networks(instance: &mut VmInstance, now: u32) -> [Option<u8>; 2] {
     for network in &mut instance.networks {
         let Some(slot) = instance.pci.network(network.slot) else { continue };
         if slot.dma && instance.guest_memory_addr != 0 {
-            // The serial vCPU loop owns the stopped guest at this point.
+            // One thread at a time works on the devices.
             let ram = unsafe {
                 core::slice::from_raw_parts_mut(
                     instance.guest_memory_addr as *mut u8,
@@ -1228,7 +1279,7 @@ fn handle_network_exit(
 fn run_training(instance: &mut VmInstance, now: u32) {
     let Some(slot) = instance.pci.training() else { return };
     let ram = if slot.dma && instance.guest_memory_addr != 0 {
-        // The serial vCPU loop owns the stopped guest at this point.
+        // One thread at a time works on the devices.
         unsafe {
             core::slice::from_raw_parts_mut(
                 instance.guest_memory_addr as *mut u8,
@@ -1254,7 +1305,8 @@ fn run_ide(instance: &mut VmInstance) {
     if !instance.ide.dma_ready() {
         return;
     }
-    // All virtual CPUs run serially and are stopped at this point.
+    // One thread at a time works on the devices. The guest may change its
+    // memory meanwhile, as with a real drive.
     // Never map MMIO, display storage or any bytes beyond guest RAM.
     let allowed = matches!(instance.pci.ide_bus_master(), Some((_, true)));
     let ram = if allowed && instance.guest_memory_addr != 0 {
@@ -1271,21 +1323,34 @@ fn run_ide(instance: &mut VmInstance) {
 }
 
 #[cfg(not(target_os = "linux"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Injection {
+    None,
+    Done,
+    /// The guest does not accept the waiting interrupt at the moment.
+    Later,
+}
+
+#[cfg(not(target_os = "linux"))]
 fn inject_pending_device_irqs(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
-) -> Result<bool, VmError> {
+) -> Result<Injection, VmError> {
     // Latch routed edges before considering the running CPU's IF and
     // priority. Linux may assign the two IDE channels to different CPUs.
-    if instance.processors[instance.vcpu_id as usize].take_nmi() {
+    let cpu = instance.vcpu_id as usize;
+    if instance.processors[cpu].has_nmi() && processor_state(vcpu)?.interrupt_shadow == 0 {
+        instance.processors[cpu].take_nmi();
         vcpu.inject_nmi()
             .map_err(|_| VmError::BackendUnavailable("cannot interrupt the processor"))?;
-        return Ok(true);
+        return Ok(Injection::Done);
     }
     let now = anyos_std::sys::uptime_ms();
-    instance.save_flash(false);
-    if let Some(chip) = &mut instance.tpm {
-        chip.save(false);
+    if cpu == 0 {
+        instance.save_flash(false);
+        if let Some(chip) = &mut instance.tpm {
+            chip.save(false);
+        }
     }
     run_training(instance, now);
     let networks = run_networks(instance, now);
@@ -1294,7 +1359,7 @@ fn inject_pending_device_irqs(
     for (i, controller) in instance.usb.iter_mut().enumerate() {
         if let Some((_, true, line)) = instance.pci.usb(i) {
             if instance.guest_memory_addr != 0 {
-                // The serial vCPU loop owns the stopped guest at this point.
+                // One thread at a time works on the devices.
                 let ram = unsafe {
                     core::slice::from_raw_parts_mut(
                         instance.guest_memory_addr as *mut u8,
@@ -1332,16 +1397,20 @@ fn inject_pending_device_irqs(
                 .map(|vector| (line, vector));
         }
     }
-    if inject_pending_local_apic_irq(instance, vcpu)? {
-        return Ok(true);
+    let local = inject_pending_local_apic_irq(instance, vcpu)?;
+    let Some((line, vector)) = pic.filter(|_| local == Injection::None) else {
+        return Ok(local);
+    };
+    let result = deliver_interrupt(instance, vcpu, vector, false)?;
+    if result == Injection::Done {
+        ack_device_irq(instance, line);
     }
-    if let Some((line, vector)) = pic {
-        if deliver_interrupt(instance, vcpu, vector, false)? {
-            ack_device_irq(instance, line);
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(result)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn processor_state(vcpu: &libavm::AvmVcpu) -> Result<libavm::AvmSregs, VmError> {
+    vcpu.sregs().map_err(|_| VmError::BackendUnavailable("cannot read CPU state"))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -1357,13 +1426,13 @@ fn ack_device_irq(instance: &mut VmInstance, line: u8) {
 fn inject_pending_local_apic_irq(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
-) -> Result<bool, VmError> {
+) -> Result<Injection, VmError> {
     if let Some(vector) = instance.apic.pending_local_irq() {
         instance.apic.lapic.raise(vector);
         instance.apic.ack_local_irq(vector);
     }
     let Some(vector) = instance.apic.lapic.pending_ipi() else {
-        return Ok(false);
+        return Ok(Injection::None);
     };
     deliver_interrupt(instance, vcpu, vector, true)
 }
@@ -1374,22 +1443,20 @@ fn deliver_interrupt(
     vcpu: &libavm::AvmVcpu,
     vector: u8,
     lapic: bool,
-) -> Result<bool, VmError> {
-    let s = vcpu
-        .sregs()
-        .map_err(|_| VmError::BackendUnavailable("cannot read CPU state"))?;
-    if s.rflags & 512 == 0
-        || s.interrupt_shadow != 0
-        || (lapic && !instance.apic.lapic.eligible(vector, s.cr8))
-    {
-        return Ok(false);
+) -> Result<Injection, VmError> {
+    let s = processor_state(vcpu)?;
+    if lapic && !instance.apic.lapic.eligible(vector, s.cr8) {
+        return Ok(Injection::None);
+    }
+    if s.rflags & 512 == 0 || s.interrupt_shadow != 0 {
+        return Ok(Injection::Later);
     }
     vcpu.inject_irq(vector)
         .map_err(|_| VmError::BackendUnavailable("avm inject_irq failed"))?;
     if lapic {
         instance.apic.lapic.accept(vector);
     }
-    Ok(true)
+    Ok(Injection::Done)
 }
 
 #[cfg(not(target_os = "linux"))]

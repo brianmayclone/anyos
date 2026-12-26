@@ -83,6 +83,7 @@ pub(super) fn assess_runtime_exit(exit: &VmExitInfo) -> RuntimeExitAssessment {
         | exit_reason::CR_ACCESS_EMULATED
         | exit_reason::EXTERNAL_INTERRUPT
         | exit_reason::CPUID
+        | exit_reason::IRQ_WINDOW
         | exit_reason::PAUSE => RuntimeExitAssessment::Continue,
         exit_reason::HLT | exit_reason::HLT_EMULATED => RuntimeExitAssessment::Record(
             build_runtime_event(exit, "guest halted after runtime dispatch", false, true),

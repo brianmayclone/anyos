@@ -50,7 +50,9 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
         let vmcb = &*(super::super::phys_to_virt(vcpu.vmcb_phys) as *const Vmcb);
         Some(GuestSregs {
             cr8: (vmcb.control.vintr & 15) as u8,
-            interrupt_shadow: (vmcb.control.interrupt_shadow & 1) as u8,
+            // Bit 1: an event waits already, another one would replace it.
+            interrupt_shadow: (vmcb.control.interrupt_shadow & 1) as u8
+                | ((vmcb.control.event_inj >> 31 & 1) as u8) << 1,
             cs_selector: vmcb.state.cs.selector,
             cs_base: vmcb.state.cs.base,
             cs_limit: vmcb.state.cs.limit,

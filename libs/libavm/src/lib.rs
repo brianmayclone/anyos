@@ -30,6 +30,9 @@ pub const AVM_EXT_GVA_TRANSLATE: u32 = 3;
 pub const AVM_EXT_FPU_STATE: u32 = 4;
 pub const AVM_EXT_IRQ_INJECTION: u32 = 5;
 pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
+/// vCPUs of one VM run at the same time on several threads, and `AVMIO_KICK`
+/// ends the run of one of them.
+pub const AVM_EXT_KICK: u32 = 7;
 
 /// Report INT3 and #DB of the guest as exits instead of delivering them.
 pub const AVM_DEBUG_ENABLE: u32 = 1;
@@ -65,6 +68,12 @@ pub const AVMIO_INJECT_IRQ: u32 = 0xAE8C;
 pub const AVMIO_INJECT_EXCEPTION: u32 = 0xAE8D;
 pub const AVMIO_INJECT_NMI: u32 = 0xAE8E;
 pub const AVMIO_SET_GUEST_DEBUG: u32 = 0xAE8F;
+/// End the current run of a vCPU, or the next one. Put the news down before
+/// the call and look for news after every exit: each exit takes the kick back.
+pub const AVMIO_KICK: u32 = 0xAE90;
+
+/// Flag of `AVMIO_RUN`: also return as soon as the guest accepts interrupts.
+pub const AVM_RUN_WINDOW: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AvmError {
@@ -359,6 +368,19 @@ impl AvmVcpu {
 
     pub fn run(&self, exit: &mut AvmExitInfo) -> Result<(), AvmError> {
         ioctl_ptr(self.handle, AVMIO_RUN, exit)
+    }
+
+    /// Run until the guest accepts interrupts, or until any other exit.
+    pub fn run_to_window(&self, exit: &mut AvmExitInfo) -> Result<(), AvmError> {
+        avm_ioctl(self.handle, AVMIO_RUN, exit as *mut AvmExitInfo as u64, AVM_RUN_WINDOW)?;
+        Ok(())
+    }
+
+    /// End the current run on another thread, or the next one if the vCPU does
+    /// not run at the moment.
+    pub fn kick(&self) -> Result<(), AvmError> {
+        avm_ioctl(self.handle, AVMIO_KICK, 0, 0)?;
+        Ok(())
     }
 
     pub fn regs(&self) -> Result<AvmRegs, AvmError> {

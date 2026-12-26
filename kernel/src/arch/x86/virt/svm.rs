@@ -421,6 +421,10 @@ struct SvmVcpu {
     cpuid: Option<CpuidTable>,
     host_vmcb_phys: u64,
     running: bool,
+    /// Processor of this computer that carries it out while `running`.
+    on_cpu: u32,
+    /// See `kick`.
+    kicked: bool,
     vmcb_phys: u64,
     /// Non-RAX GPRs (RAX is in the VMCB state-save area).
     guest_gprs: GuestGprs,
@@ -858,6 +862,8 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             vmcb_phys,
             host_vmcb_phys,
             running: false,
+            on_cpu: 0,
+            kicked: false,
             guest_gprs: GuestGprs::default(),
             guest_fpu: GuestFpuState::default(),
             iopm_phys,
@@ -872,9 +878,28 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
     true
 }
 
-/// Run a vCPU via VMRUN. Returns exit info.
-pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
-    run_inner(vm_id, vcpu_id, None)
+/// Run a vCPU via VMRUN. Returns exit info. With `window` it also returns as
+/// soon as the guest accepts interrupts.
+pub fn vcpu_run(vm_id: u32, vcpu_id: u32, window: bool) -> Option<VmExitInfo> {
+    run_inner(vm_id, vcpu_id, window, None)
+}
+
+/// End the current run of a vCPU, or the next one if it does not run. The
+/// caller has news for it, such as an interrupt from another vCPU.
+pub fn kick(vm_id: u32, vcpu_id: u32) -> bool {
+    let mut vms = VMS.lock();
+    let Some(vcpu) = find_vm_mut(&mut vms, vm_id)
+        .zip(vcpu_index(vcpu_id))
+        .and_then(|(vm, idx)| vm.vcpus[idx].as_mut())
+    else {
+        return false;
+    };
+    vcpu.kicked = true;
+    if vcpu.running {
+        // Interrupts of that processor stay off from `running` to VMRUN.
+        crate::arch::x86::smp::resched_cpu(vcpu.on_cpu as usize);
+    }
+    true
 }
 
 const V_IRQ: u64 = 1 << 8;
@@ -913,18 +938,21 @@ pub(crate) fn kvm_run_state(id: u32, cpu: u32) -> Option<(bool, bool, u64, u64)>
 }
 
 pub(crate) fn kvm_run(vm_id: u32, vcpu_id: u32, window: bool, cr8: u64) -> Option<VmExitInfo> {
-    run_inner(vm_id, vcpu_id, Some((window, cr8)))
+    run_inner(vm_id, vcpu_id, window, Some(cr8))
 }
 
-fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmExitInfo> {
-    let kvm = input.is_some();
+fn run_inner(vm_id: u32, vcpu_id: u32, request: bool, cr8: Option<u64>) -> Option<VmExitInfo> {
+    let kvm = cr8.is_some();
     let mut attempts = 0;
-    let mut vms = loop {
+    let (interrupts, mut vms) = loop {
+        // Until VMRUN: an interrupt that arrives earlier ends the guest.
+        let interrupts = super::InterruptsOff::new();
         let mut vms = VMS.lock();
         if find_vm_mut(&mut vms, vm_id)?.hold_until <= crate::arch::x86::pit::get_ticks64() {
-            break vms;
+            break (interrupts, vms);
         }
         drop(vms);
+        drop(interrupts);
         crate::task::scheduler::contention_backoff(&mut attempts);
     };
     let vm = find_vm_mut(&mut vms, vm_id)?;
@@ -935,6 +963,13 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
     if vcpu.running || vcpu.paused || vcpu.mp_state == VcpuMpState::Halted {
         return None;
     }
+    if core::mem::take(&mut vcpu.kicked) {
+        return Some(VmExitInfo {
+            reason: super::exit_reason::EXTERNAL_INTERRUPT,
+            hw_reason: VMEXIT_INTR as u32,
+            ..Default::default()
+        });
+    }
 
     let vmcb_phys = vcpu.vmcb_phys;
 
@@ -944,13 +979,13 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         // A dummy V_IRQ with VINTR intercepted asks hardware for the first
         // open interrupt window without delivering a spurious interrupt.
         let mut window = false;
-        if let Some((request, cr8)) = input {
+        if let Some(cr8) = cr8 {
             vmcb.control.vintr = (vmcb.control.vintr & !15) | (cr8 & 15);
-            window = request && vmcb.control.vintr & V_IRQ == 0;
-            if window {
-                vmcb.control.intercepts_low |= INTERCEPT_VINTR;
-                vmcb.control.vintr |= V_IRQ | V_IGN_TPR;
-            }
+        }
+        if request && vmcb.control.vintr & V_IRQ == 0 {
+            window = true;
+            vmcb.control.intercepts_low |= INTERCEPT_VINTR;
+            vmcb.control.vintr |= V_IRQ | V_IGN_TPR;
         }
         if kvm && vcpu.system_time & 1 != 0 {
             let now = crate::arch::x86::pit::get_ticks64();
@@ -976,6 +1011,7 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         // ASID 1 can have belonged to another vCPU on this physical CPU.
         vmcb.control.tlb_control = 1;
         vcpu.running = true;
+        vcpu.on_cpu = crate::arch::x86::smp::current_cpu_id() as u32;
         let mut gprs = vcpu.guest_gprs;
         let mut fpu = vcpu.guest_fpu;
         let host_vmcb = vcpu.host_vmcb_phys;
@@ -986,6 +1022,7 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         // VMRUN: RAX = physical address of VMCB
         // We save/restore non-RAX GPRs around VMRUN.
         svm_vmrun(vmcb_phys, &mut gprs, host_vmcb, &mut fpu);
+        drop(interrupts);
 
         // Re-acquire lock
         let mut vms = VMS.lock();
@@ -1003,6 +1040,8 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
             vmcb.state.rflags = (vmcb.state.rflags & !guest_debug::RFLAGS_TF) | own_trap;
         }
         vcpu.running = false;
+        // The caller looks at the news after every exit.
+        vcpu.kicked = false;
         vcpu.guest_fpu = fpu;
         vcpu.guest_gprs = gprs;
         // Save RAX back from VMCB

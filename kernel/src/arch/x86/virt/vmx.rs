@@ -936,20 +936,6 @@ extern "C" {
     fn vmx_vmexit_stub();
 }
 
-struct InterruptsOff(u64);
-
-impl InterruptsOff {
-    fn new() -> Self {
-        Self(crate::arch::hal::save_and_disable_interrupts())
-    }
-}
-
-impl Drop for InterruptsOff {
-    fn drop(&mut self) {
-        crate::arch::hal::restore_interrupt_state(self.0);
-    }
-}
-
 /// Run a vCPU. Returns exit info to the caller.
 pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
     // We need to grab the VM data, extract what we need, drop the lock,
@@ -957,7 +943,7 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
 
     // The current VMCS and the flush below belong to this processor. Stay on
     // it until the entry. A pending interrupt ends the guest anyway.
-    let _interrupts = InterruptsOff::new();
+    let _interrupts = super::InterruptsOff::new();
     let mut vms = VMS.lock();
     let vm = find_vm_mut(&mut vms, vm_id)?;
     let idx = vcpu_index(vcpu_id)?;

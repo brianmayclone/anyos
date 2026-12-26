@@ -280,8 +280,38 @@ completed setup, shut down and booted from the disk without the ISO.
 The rerun did not isolate the cause of the earlier crash. Long-running
 workloads and Intel hosts still need validation.
 
-A single userspace scheduler rotates between hardware vCPUs. The guest can
-run multiple processors, but they share one execution thread. The foreground
-machine has no network broker, accelerated GPU, USB redirection or PCI
-passthrough. UEFI-only guests require additional firmware support. Use
+## Processors
+
+On AMD processors every virtual processor runs on a thread of its own, so a
+guest with four of them does four times the work. One lock protects the devices
+of the machine. A thread gives it up while its processor executes the guest or
+sleeps. News for another processor, such as an interrupt, ends its run at once
+(`AVMIO_KICK`) or wakes its thread. The code is in `bin/avm/src/vm/crew.rs`.
+
+The processors take turns on one thread instead:
+
+- on Intel processors, where this has not been tested. `avm` asks for the
+  extension `AVM_EXT_KICK`, which the kernel reports only for AMD-V.
+- with a debugger, for driver tests and for `avm kernel`. The order of accesses
+  is easier to follow there.
+
+Measured on 26 December 2026 with Linux 7.3 as the guest and four processors.
+anyOS itself ran in a virtual machine on a busy computer, so only the
+comparison counts:
+
+| | Taking turns | At the same time |
+|---|---:|---:|
+| Computing on all four, compared with one | 1.0 times | 3.8 to 3.9 times |
+| One processor wakes another and waits for its answer | 113 to 134 µs | 100 to 145 µs |
+| Moving a page that three others read | 3.8 to 4.0 ms | 0.4 to 0.6 ms |
+
+`avm test` checks that such news arrive.
+
+Not tested yet: a computer on which anyOS runs without another virtual machine
+around it, and taking memory away from a guest while several of its processors
+run. `avm` itself never does the latter, Linux programs that use `/dev/kvm` can.
+
+## Limits
+
+The machine has no accelerated GPU, USB redirection or PCI passthrough. Use
 trusted guests and disposable images while this backend is experimental.

@@ -131,8 +131,7 @@ impl Atapi {
     fn exchange(&mut self, data: Vec<u8>) {
         self.event = if data.is_empty() { 3 } else { 2 };
         if let IdeStorage::File { fd, .. } = self.media {
-            anyos_std::fs::close(fd);
-            super::background::rest();
+            super::background::discard(fd);
         }
         self.media = IdeStorage::Memory(data);
         self.cached.clear();

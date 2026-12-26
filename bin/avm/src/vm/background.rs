@@ -79,6 +79,24 @@ pub(super) fn rest() {
     worker::rest();
 }
 
+/// Start the threads now. They end together with the thread that starts them.
+#[cfg(not(target_os = "linux"))]
+pub(in crate::vm) fn prepare() {
+    worker::prepare();
+}
+
+/// The guest gave a medium back. Only the first thread of the machine can
+/// close the file, see `tidy`.
+pub(super) fn discard(fd: u32) {
+    worker::discard(fd);
+}
+
+/// Close a medium that the guest gave back. `prepare` starts the threads again.
+#[cfg(not(target_os = "linux"))]
+pub(in crate::vm) fn tidy(prepare: bool) {
+    worker::tidy(prepare);
+}
+
 #[cfg(not(target_os = "linux"))]
 mod worker {
     use super::Job;
@@ -160,6 +178,30 @@ mod worker {
         job
     }
 
+    /// File of a medium that the guest gave back. There is one drive.
+    static DISCARDED: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    pub(super) fn prepare() {
+        for index in 0..SLOTS.len() {
+            start(index);
+        }
+    }
+
+    pub(super) fn discard(fd: u32) {
+        DISCARDED.store(fd, Ordering::Release);
+    }
+
+    pub(super) fn tidy(prepare: bool) {
+        let fd = DISCARDED.swap(u32::MAX, Ordering::AcqRel);
+        if fd != u32::MAX {
+            anyos_std::fs::close(fd);
+            rest();
+            if prepare {
+                self::prepare();
+            }
+        }
+    }
+
     pub(super) fn rest() {
         for slot in &SLOTS {
             let channel = slot.channel.load(Ordering::Acquire);
@@ -203,6 +245,10 @@ mod worker {
     std::thread_local!(static JOBS: RefCell<[Option<Job>; 3]> = const { RefCell::new([None, None, None]) });
 
     pub(super) fn rest() {}
+
+    pub(super) fn discard(fd: u32) {
+        anyos_std::fs::close(fd);
+    }
 
     pub(super) fn submit(index: usize, job: Job) {
         JOBS.with(|jobs| jobs.borrow_mut()[index] = Some(job));

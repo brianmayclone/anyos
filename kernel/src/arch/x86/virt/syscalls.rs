@@ -222,14 +222,16 @@ pub fn sys_vcpu_create(vm_id: u32, vcpu_id: u32) -> u32 {
 }
 
 /// Run a vCPU until a VM-exit occurs. Copies exit info to user pointer.
-pub fn sys_vcpu_run(vm_id: u32, vcpu_id: u32, exit_info_ptr: u64) -> u32 {
+/// `window` asks for an exit as soon as the guest accepts interrupts. Only the
+/// AMD backend knows it, the others end at the next interrupt of the host.
+pub fn sys_vcpu_run(vm_id: u32, vcpu_id: u32, exit_info_ptr: u64, window: bool) -> u32 {
     let backend = backend_name();
     if !user_object::<VmExitInfo>(exit_info_ptr) {
         return u32::MAX;
     }
     let exit = match super::virt_type() {
         VirtType::Vmx => super::vmx::vcpu_run(vm_id, vcpu_id),
-        VirtType::Svm => super::svm::vcpu_run(vm_id, vcpu_id),
+        VirtType::Svm => super::svm::vcpu_run(vm_id, vcpu_id, window),
         VirtType::None => None,
     };
 

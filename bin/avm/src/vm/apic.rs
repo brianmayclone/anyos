@@ -74,6 +74,8 @@ pub(super) struct LocalApicState {
     timer_next_irq_ms: u32,
     timer_period_ms: u32,
     timer_pending_vector: Option<u8>,
+    /// An interrupt came up since `take_news`.
+    news: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +124,7 @@ impl Default for LocalApicState {
             timer_next_irq_ms: 0,
             timer_period_ms: 1,
             timer_pending_vector: None,
+            news: false,
         }
     }
 }
@@ -310,7 +313,19 @@ impl LocalApicState {
     }
 
     pub(super) fn raise(&mut self, vector: u8) {
-        self.irr[(vector / 32) as usize] |= 1u32 << (vector % 32);
+        let (word, bit) = (&mut self.irr[(vector / 32) as usize], 1u32 << (vector % 32));
+        self.news |= *word & bit == 0;
+        *word |= bit;
+    }
+    pub(super) fn take_news(&mut self) -> bool {
+        core::mem::take(&mut self.news)
+    }
+    /// Time until the timer is due.
+    pub(super) fn rest_ms(&self, now_ms: u32) -> u32 {
+        if self.timer_initial_count == 0 || self.timer_vector().is_none() {
+            return u32::MAX;
+        }
+        if time_due(now_ms, self.timer_next_irq_ms) { 0 } else { self.timer_next_irq_ms.wrapping_sub(now_ms) }
     }
     pub(super) fn accept(&mut self, vector: u8) {
         self.irr[(vector / 32) as usize] &= !(1u32 << (vector % 32));
@@ -535,6 +550,28 @@ fn is_ioapic_mmio(gpa: u64) -> bool {
 mod tests {
     use super::{apic_mmio_action, ApicState, IOAPIC_MMIO_BASE, LAPIC_MMIO_BASE};
     use crate::vm::{exit_reason, VmExitInfo};
+
+    #[test]
+    fn news_and_rest() {
+        let mut lapic = ApicState::default().lapic;
+        assert!(!lapic.take_news());
+        lapic.raise(0x40);
+        assert!(lapic.take_news() && !lapic.take_news());
+        // Nobody has to hear of an interrupt that waits already.
+        lapic.raise(0x40);
+        assert!(!lapic.take_news());
+        lapic.accept(0x40);
+        lapic.raise(0x40);
+        assert!(lapic.take_news());
+
+        assert_eq!(lapic.rest_ms(10), u32::MAX);
+        lapic.lvt_timer = 0x50;
+        lapic.program_timer_count(1_000_000, u32::MAX - 4);
+        let period = lapic.timer_period_ms();
+        assert_eq!(lapic.rest_ms(u32::MAX - 4), period);
+        assert_eq!(lapic.rest_ms(0), period - 5);
+        assert_eq!(lapic.rest_ms(period), 0);
+    }
 
     fn mmio_read(state: &mut ApicState, gpa: u64) -> u32 {
         apic_mmio_action(
