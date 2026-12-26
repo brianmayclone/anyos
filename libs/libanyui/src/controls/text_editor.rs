@@ -641,6 +641,12 @@ impl TextEditor {
         }
     }
 
+    /// Takes the last change back or makes it again. Returns whether the text
+    /// is another one now.
+    pub fn step(&mut self, forward: bool) -> bool {
+        !self.read_only && if forward { self.redo() } else { self.undo() }
+    }
+
     pub fn set_text(&mut self, text: &[u8]) {
         self.lines.clear();
         let mut line = Vec::new();

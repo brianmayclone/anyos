@@ -1421,6 +1421,19 @@ pub fn fold_block_at_cursor() {
     }
 }
 
+/// Takes the last change back, or makes it again with `forward`.
+pub fn editor_undo(forward: bool) {
+    if super::design::has_keys() {
+        return if forward { super::design::redo() } else { super::design::undo() };
+    }
+    if let Some(editor) = side_editor::active_text() {
+        if if forward { editor.redo() } else { editor.undo() } {
+            side_editor::changed(editor);
+        }
+        editor.focus();
+    }
+}
+
 pub fn editor_cut() {
     if super::design::has_keys() {
         return super::design::cut();

@@ -1229,11 +1229,63 @@ fn markup(value: &Value) -> String {
     let text = value
         .as_str()
         .unwrap_or_else(|| value["value"].as_str().unwrap_or(""));
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|l| !l.starts_with("```") && *l != "---")
-        .collect();
+    let marked = value["kind"].as_str() == Some("markdown") || value.as_str().is_some();
+    let mut code = value["language"].as_str().is_some();
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            code = !code;
+        } else if line != "---" {
+            lines.push(if marked && !code { without_marks(line) } else { String::from(line) });
+        }
+    }
     without_links(lines.join("\n").trim())
+}
+
+/// Whether the next star closes what one opened. That of `char *p` does not.
+fn ends_stress(letters: impl Iterator<Item = char>) -> bool {
+    let mut last = ' ';
+    for c in letters {
+        if c == '*' {
+            return !last.is_whitespace();
+        }
+        last = c;
+    }
+    false
+}
+
+/// A line of Markdown as someone would read it aloud. A hint has one font.
+fn without_marks(line: &str) -> String {
+    let inner = line.trim_start();
+    let indent = &line[..line.len() - inner.len()];
+    let heading = inner.trim_start_matches('#');
+    let (bullet, rest) = match inner.strip_prefix("* ").or(inner.strip_prefix("- ")) {
+        Some(rest) => ("\u{2022} ", rest.trim_start()),
+        None if heading.len() < inner.len() && heading.starts_with(' ') => ("", heading.trim_start()),
+        None => ("", inner),
+    };
+    let mut out = String::from(indent) + bullet;
+    let mut letters = rest.chars().peekable();
+    let (mut code, mut stressed) = (false, false);
+    while let Some(c) = letters.next() {
+        match c {
+            '`' => code = !code,
+            '*' if !code && letters.peek() == Some(&'*') => {
+                letters.next();
+            }
+            '*' if !code && stressed => stressed = false,
+            '*' if !code
+                && !out.ends_with(char::is_alphanumeric)
+                && letters.peek().is_some_and(|n| n.is_alphanumeric())
+                && ends_stress(letters.clone()) =>
+            {
+                stressed = true
+            }
+            '\\' if !code && letters.peek().is_some_and(|n| n.is_ascii_punctuation()) => out.extend(letters.next()),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Nobody can follow "[List](jdt://...)" from a hint.
@@ -1540,6 +1592,21 @@ mod tests {
         assert_eq!(asked(&mut c), None);
         assert!(c.feed(&answer(id)).is_empty());
         assert!(asked(&mut c).is_some());
+    }
+
+    #[test]
+    fn hints_show_no_marks_of_markdown() {
+        let hint = |kind: &str, text: &str| {
+            let mut value = Value::new_object();
+            value.set("kind", kind.into());
+            value.set("value", text.into());
+            markup(&value)
+        };
+        assert_eq!(hint("markdown", "## Title\n * **Parameters:**\n   * **by** how `a ** b` far\\_x"), "Title\n \u{2022} Parameters:\n   \u{2022} by how a ** b far_x");
+        assert_eq!(hint("markdown", "```c\nchar **list; // `x`\n```\n---\nA *list*"), "char **list; // `x`\nA list");
+        assert_eq!(hint("plaintext", "int **p"), "int **p");
+        assert_eq!(hint("markdown", "#include"), "#include");
+        assert_eq!(hint("markdown", "2 * 3, char *p, Source: *Java 25 (module: java.base)*"), "2 * 3, char *p, Source: Java 25 (module: java.base)");
     }
 
     #[test]

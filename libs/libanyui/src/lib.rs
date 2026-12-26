@@ -3467,6 +3467,14 @@ pub extern "C" fn anyui_texteditor_edit_lines(id: ControlId, command: u32) -> u3
     editor.zip(command).is_some_and(|(te, command)| te.edit_lines(command)) as u32
 }
 
+/// Takes the last change of a text editor back, or makes it again with
+/// `forward`. Returns 1 if the text is another one now.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_undo(id: ControlId, forward: u32) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.is_some_and(|te| te.step(forward != 0)) as u32
+}
+
 /// Set how a text editor behaves. Option 0 is the indentation: 0 as the text
 /// does it, 1 with spaces, 2 with tabs. Option 1 shows spaces and tabs.
 /// Option 2 continues long lines in the next row.

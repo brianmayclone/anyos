@@ -376,6 +376,8 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         5 => commands::quit(),
         6 => commands::show_new_project_dialog(),
         7 => commands::show_new_storyboard_dialog(),
+        18 => commands::editor_undo(false),
+        19 => commands::editor_undo(true),
         10 => commands::editor_cut(),
         11 => commands::editor_copy(),
         12 => commands::editor_paste(),
@@ -1238,6 +1240,7 @@ pub fn text_edited(editor_id: u32) -> Option<usize> {
     };
     let first_edit = !file.modified;
     s.file_mgr.mark_modified(editor_index);
+    assist::close_hint();
     debugging::text_changed(editor_index);
     crate::logic::testing::edited(editor_index);
     if first_edit {

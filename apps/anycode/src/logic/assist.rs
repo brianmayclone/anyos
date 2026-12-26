@@ -30,6 +30,8 @@ pub struct Assist {
     found: Option<(Context, Vec<(Kind, Vec<Completion>)>)>,
     hovered: Option<(u32, u32)>,
     hover_asked: bool,
+    /// Someone types. The hint stays away until the pointer moves.
+    hover_closed: bool,
     progress: Vec<(Kind, String)>,
     /// When a server last reported progress, in milliseconds.
     progress_at: u32,
@@ -46,6 +48,7 @@ impl Assist {
             found: None,
             hovered: None,
             hover_asked: false,
+            hover_closed: false,
             progress: Vec::new(),
             progress_at: 0,
         }
@@ -324,7 +327,7 @@ fn handle(kind: Kind, event: Event) {
         Event::Hover(context, text) => {
             // The pointer may have moved on to another word.
             let at = (context.position.line, context.position.column);
-            if let Some(editor) = current(&context).filter(|e| e.hovered() == Some(at)) {
+            if let Some(editor) = current(&context).filter(|e| !s.assist.hover_closed && e.hovered() == Some(at)) {
                 editor.set_tooltip(&text);
             }
         }
@@ -875,6 +878,7 @@ fn quick_info() {
     if s.assist.hovered != Some((row, column)) {
         s.assist.hovered = Some((row, column));
         s.assist.hover_asked = false;
+        s.assist.hover_closed = false;
         editor.set_tooltip("");
         return;
     }
@@ -924,12 +928,22 @@ pub fn forget_value() {
     }
 }
 
+/// The hint over a resting pointer would cover what is being typed.
+pub fn close_hint() {
+    let s = app();
+    let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) else { return };
+    s.assist.hovered = editor.hovered();
+    s.assist.hover_asked = true;
+    s.assist.hover_closed = true;
+    editor.set_tooltip("");
+}
+
 /// The debugger has looked at the word under the pointer.
 pub fn show_value(name: &str, value: Option<String>) {
     const MOST: usize = 400;
     let s = app();
     let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) else { return };
-    let Some(at) = s.assist.hovered.filter(|at| editor.hovered() == Some(*at)) else { return };
+    let Some(at) = s.assist.hovered.filter(|at| !s.assist.hover_closed && editor.hovered() == Some(*at)) else { return };
     match value {
         Some(value) => {
             let short: String = value.chars().take(MOST).collect();

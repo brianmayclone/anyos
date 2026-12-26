@@ -361,6 +361,17 @@ impl TextEditor {
         lib().texteditor_edit_lines.is_some_and(|f| f(self.ctrl.id, command as u32) != 0)
     }
 
+    /// Takes the last change back. Returns whether the text is another one
+    /// now. `on_text_changed` is not called.
+    pub fn undo(&self) -> bool {
+        lib().texteditor_undo.is_some_and(|f| f(self.ctrl.id, 0) != 0)
+    }
+
+    /// Makes the change again that was taken back last, like `undo`.
+    pub fn redo(&self) -> bool {
+        lib().texteditor_undo.is_some_and(|f| f(self.ctrl.id, 1) != 0)
+    }
+
     /// Adds carets to write in several places at once. Returns how many there
     /// are. Escape or a click ends it.
     pub fn add_carets(&self, command: CaretCommand) -> u32 {
