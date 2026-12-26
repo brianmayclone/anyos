@@ -141,7 +141,8 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
 /// arg1 = where to store [files changed, files with several names, folders not read] as u32,
 /// 0 to ask how far the start of the system is with this and the services (anyone may),
 /// 1 to say that it is finished,
-/// 2 to ask whether Windows code takes the caller for an administrator
+/// 2 to ask whether Windows code takes the caller for an administrator,
+/// 3 to say that the calling thread begins with it
 pub fn sys_wxe_adopt(out: u64) -> u32 {
     use crate::fs::vfs::windows_shared;
     use crate::task::users::windows_setup;
@@ -151,11 +152,15 @@ pub fn sys_wxe_adopt(out: u64) -> u32 {
     if out == 2 {
         return u32::from(windows_setup::installer(crate::task::scheduler::current_thread_uid()));
     }
-    if out == 1 {
+    if out == 1 || out == 3 {
         if !crate::task::scheduler::current_thread_is_root() {
             return u32::MAX;
         }
-        windows_shared::finish_preparing();
+        if out == 3 {
+            windows_shared::begin_preparing(crate::task::scheduler::current_tid());
+        } else {
+            windows_shared::finish_preparing();
+        }
         return 0;
     }
     if !crate::task::scheduler::current_thread_is_root() || !windows_setup::available() {

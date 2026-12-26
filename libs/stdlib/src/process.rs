@@ -422,8 +422,8 @@ pub fn wxe_adopt() -> Option<[u32; 3]> {
     (syscall1(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64) == 0).then_some(counts)
 }
 
-/// How far the start of the system is with `wxe_adopt` and the automatic Windows
-/// services: 0 not begun, 1 busy, 2 finished.
+/// How far the start of the system is with the libraries of Windows programs,
+/// `wxe_adopt` and the automatic Windows services: 0 not begun, 1 busy, 2 finished.
 pub fn wxe_prepared() -> u32 {
     syscall1(SYS_WXE_ADOPT, 0)
 }
@@ -432,6 +432,12 @@ pub fn wxe_prepared() -> u32 {
 /// account of approved installations.
 pub fn wxe_administrator() -> bool {
     syscall1(SYS_WXE_ADOPT, 2) == 1
+}
+
+/// Say that this thread begins with it. Programs wait until it is finished or
+/// this thread has ended. Only root may do this.
+pub fn wxe_begin_preparing() {
+    syscall1(SYS_WXE_ADOPT, 3);
 }
 
 /// Say that it is finished. Only root may do this.

@@ -8,11 +8,25 @@ use crate::task::users::windows_setup::{GID, UID};
 const DRIVE: &str = "/System/var/wxe/drive_c";
 const SHARED: [&str; 4] = ["Windows", "Program Files", "Program Files (x86)", "ProgramData"];
 
-/// How far the start of the system is with `adopt` and the automatic services:
-/// 0 not begun, 1 busy, 2 finished. Programs that need a service wait for it.
+/// How far the start of the system is with the libraries of Windows programs,
+/// `adopt` and the automatic services: 0 not begun, 1 busy, 2 finished.
+/// Programs wait for it.
 static PREPARED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The thread that does it. Nobody waits any more once it has ended.
+static PREPARING: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 pub(crate) fn prepared() -> u32 {
-    PREPARED.load(core::sync::atomic::Ordering::Acquire)
+    use core::sync::atomic::Ordering::Acquire;
+    match PREPARED.load(Acquire) {
+        1 if !crate::task::scheduler::thread_exists(PREPARING.load(Acquire)) => 2,
+        state => state,
+    }
+}
+/// Only the first one since the start counts.
+pub(crate) fn begin_preparing(tid: u32) {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire};
+    if PREPARING.compare_exchange(0, tid, AcqRel, Acquire).is_ok() {
+        let _ = PREPARED.compare_exchange(0, 1, AcqRel, Acquire);
+    }
 }
 pub(crate) fn finish_preparing() {
     PREPARED.store(2, core::sync::atomic::Ordering::Release);
@@ -61,7 +75,6 @@ pub(crate) fn protect(path: &str, owner: u16, mode: u16) -> Result<(), FsError> 
 /// number of changed files, of files with several names, and of folders that
 /// could not be read.
 pub(crate) fn adopt() -> Result<[u32; 3], FsError> {
-    PREPARED.store(1, core::sync::atomic::Ordering::Release);
     let mut counts = [0; 3];
     let mut folders = alloc::vec![String::from(DRIVE)];
     while let Some(folder) = folders.pop() {

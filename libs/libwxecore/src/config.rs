@@ -74,6 +74,14 @@ impl WxeConfig {
         }
     }
 
+    /// The layout that the system prepares for all users.
+    pub fn is_stock(&self) -> bool {
+        self.root == DEFAULT_ROOT
+            && self.drive_c == DEFAULT_DRIVE_C
+            && self.cache == DEFAULT_CACHE
+            && self.db == DEFAULT_DB
+    }
+
     pub fn load() -> Self {
         let mut cfg = Self::defaults();
         let _ = WXE_SCHEMA.register();
