@@ -293,8 +293,16 @@ An installation that root starts and its service have different accounts, 0 and
 - If root calls the service through RPC, `RpcImpersonateClient` succeeds and the
   token of the thread names root, at the level of identification. The thread
   gets no right of root. Until it reverts it also lacks those of the service.
-- The service may wait for the end of any Windows program (`OpenProcess` with
-  `SYNCHRONIZE` alone). It gets no other right to programs of others.
+- The service may wait for the end of any Windows program and see its name,
+  times and limits. A handle opened with `SYNCHRONIZE` or
+  `PROCESS_QUERY_INFORMATION` has only these rights, also if the program asked for more
+  to query. The kernel log notes this once. The command line, environment,
+  folder, modules and memory of the other program stay closed. All other rights
+  are refused.
+- What root closes for others in `Windows`, `Program Files` or `ProgramData`
+  then belongs to the account of installations. Files closed before this version
+  move to it once, at the first start. `wxe repair` lets the next start do it
+  again.
 - `ImpersonateNamedPipeClient` fails for a client that is root.
 
 So a service of an approved installation can reach signals and pipes of Windows

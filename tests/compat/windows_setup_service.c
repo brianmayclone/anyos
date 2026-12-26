@@ -6,7 +6,7 @@
 // With `stays` the service remains and starts with the computer. It and a task of
 // the machine with `task` leave a file below C:\Windows\Temp, whose owner shows
 // the account.
-// Exit code 0 is success, 1 to 16 and 700 to 955 is a failure of this program or of the look at
+// Exit code 0 is success, 1 to 17 and 700 to 955 is a failure of this program or of the look at
 // the endpoints, 100 and more name the step of the service.
 #include "../../libs/libwxecore/win32/rpc.h"
 typedef uint32_t U;
@@ -51,6 +51,8 @@ int API CreateProcessAsUserW(H, const W *, W *, void *, void *, int, U, void *, 
 int API ImpersonateLoggedOnUser(H);
 int API RevertToSelf(void);
 int API ConvertStringSecurityDescriptorToSecurityDescriptorW(const W *, U, void **, U *);
+int API GetSecurityDescriptorDacl(void *, int *, void **, int *);
+U API SetNamedSecurityInfoW(const W *, U, U, const void *, const void *, const void *, const void *);
 int API WTSQueryUserToken(U, H *);
 U API WTSGetActiveConsoleSessionId(void);
 U API RpcServerUseProtseqEpW(const W *, U, const W *, const void *);
@@ -64,10 +66,15 @@ U API RpcImpersonateClient(H);
 U API RpcRevertToSelf(void);
 U API I_RpcSendReceive(RPC_MESSAGE *);
 int API OpenThreadToken(H, U, int, H *);
+int API SetEvent(H);
 int API SetThreadToken(const H *, H);
 int API DuplicateTokenEx(H, U, const void *, U, U, H *);
 H API CreateThread(const void *, uintptr_t, U(__stdcall *)(void *), void *, U, U *);
 int API GetExitCodeThread(H, U *);
+int API DuplicateHandle(H, H, H, H *, U, int, U);
+int API ReadProcessMemory(H, const void *, void *, uintptr_t, uintptr_t *);
+uintptr_t API VirtualQueryEx(H, const void *, void *, uintptr_t);
+U API NtQueryInformationProcess(H, U, void *, U, U *);
 int API GetTokenInformation(H, U, void *, U, U *);
 H API CreateMutexW(void *, int, const W *);
 H API OpenMutexW(U, int, const W *);
@@ -201,10 +208,36 @@ static int finds_nothing(void) {
     return CreateFileW(PIPE, READS | WRITES, 0, 0, 3, 0, 0) == (H)NONE && GetLastError() == MISSING;
 }
 
+// Root closes a file and a folder for others. The service can still update them.
+#define SHUT L"C:\\ProgramData\\WXE Setup Test"
+#define SHUT_FILE SHUT L"\\file.txt"
+#define SHUT_INNER SHUT L"\\inner"
+static int shuts(const W *path) {
+    void *list, *rules;
+    int present, inferred;
+    return ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;WD)", 1, &list, 0) &&
+        GetSecurityDescriptorDacl(list, &present, &rules, &inferred) && !SetNamedSecurityInfoW(path, 1, 0x80000004, 0, 0, rules, 0);
+}
+static int shuts_folders(void) {
+    CreateDirectoryW(SHUT, 0);
+    CreateDirectoryW(SHUT_INNER, 0);
+    return opens(SHUT_FILE, WRITES, 2) && shuts(SHUT_FILE) && shuts(SHUT_INNER);
+}
+static int updates_shut_ones(void) {
+    return opens(SHUT_FILE, WRITES, 3) && opens(SHUT_INNER L"\\new.txt", WRITES, 2) && DeleteFileW(SHUT_INNER L"\\new.txt");
+}
+static int shut_for_others(void) {
+    return opens(SHUT_FILE, READS, 3) && refused(SHUT_FILE, WRITES, 3) && !opens(SHUT_INNER L"\\user.txt", WRITES, 2);
+}
+static void removes_shut_ones(void) {
+    DeleteFileW(SHUT_FILE);
+    RemoveDirectoryW(SHUT_INNER);
+    RemoveDirectoryW(SHUT);
+}
 static int installer_names(void) {
     if (!CreateMutexW(0, 1, HELD) || GetLastError() == 183 || !CreateEventW(0, 1, 1, L"WXE.Setup.Own")) return 0;
     if (!CreateFileMappingW((H)NONE, 0, 4, 0, 4096, PAGE)) return 0;
-    return pipes_of_root() && limited(ROOT_LIMITED) && closed(ROOT_CLOSED) && CreateNamedPipeW(PIPE, 3, 0, 1, 0, 0, 0, 0) != (H)NONE;
+    return shuts_folders() && pipes_of_root() && limited(ROOT_LIMITED) && closed(ROOT_CLOSED) && CreateNamedPipeW(PIPE, 3, 0, 1, 0, 0, 0, 0) != (H)NONE;
 }
 // Root opens a pipe of the service. The service does not become root by that.
 static int stays_itself(void) {
@@ -235,7 +268,8 @@ static H starts(H token, W *line) {
 // What the service sees of a caller. NAMES: the token says who it is. The others
 // say what the thread cannot do meanwhile, BACK that it can do it afterwards.
 enum { NAMES = 1, NO_FILE = 2, NO_KEY = 4, NO_SECRET = 8, NO_NAME = 16, BACK = 32,
-       ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, KEEPS = 0x10000, PLAIN = 0x20000, CALLER = 0x40000000 };
+       ONLY_LOOKS = 64, NEW_THREAD = 128, ALL = 255, KEEPS = 0x10000, PLAIN = 0x20000, HOLDER = 0x30000,
+       HOLDS = 0x20000000, CALLER = 0x40000000 };
 // The token of the caller is good for looking at it, nothing else.
 static int only_looks(void) {
     static W line[] = L"service.exe task";
@@ -260,18 +294,48 @@ static int new_thread(void) {
     H thread = CreateThread(0, 0, second, 0, 0, 0);
     return thread && !WaitForSingleObject(thread, 20000) && GetExitCodeThread(thread, &code) && code == 1;
 }
-// A service may wait for the end of its caller, whoever that is. It does not get
-// to its data and cannot end it.
+// A service may wait for the end of its caller and see that it runs, whoever that
+// is. It does not get to its data and cannot end it.
 static int only_waits(U pid) {
     H caller = OpenProcess(SYNCHRONIZE, 0, pid);
     U code;
     if (!caller || WaitForSingleObject(caller, 0) != 258) return 0;
-    if (GetExitCodeProcess(caller, &code) || TerminateProcess(caller, 1)) return 0;
+    if (GetExitCodeProcess(caller, &code)) return 0;
+    // What services ask with, also in one step
+    if (!(caller = OpenProcess(SYNCHRONIZE | 0x400, 0, pid)) || !GetExitCodeProcess(caller, &code) || code != 259) return 0;
+    if (TerminateProcess(caller, 1)) return 0;
+    // Neither its command line nor its memory, and no copy of the handle has more.
+    static uintptr_t space[512];
+    uintptr_t bytes;
+    H more;
+    if (!NtQueryInformationProcess(caller, 60, space, sizeof space, &code)) return 0;
+    if (ReadProcessMemory(caller, (void *)0x400000, space, 4, &bytes) || GetLastError() != 5) return 0;
+    if (VirtualQueryEx(caller, (void *)0x400000, space, 64) || GetLastError() != 5) return 0;
+    for (U right = 1; right < 0x100000; right <<= 1)
+        if (right != 0x1000 && DuplicateHandle((H)-1, caller, (H)-1, &more, right, 0, 0)) return 0;
+    if (DuplicateHandle((H)-1, caller, (H)-1, &more, 0x1fffff, 0, 0) || !DuplicateHandle((H)-1, caller, (H)-1, &more, 0, 0, 2)) return 0;
+    if (TerminateProcess(more, 1) || ReadProcessMemory(more, (void *)0x400000, space, 4, &bytes)) return 0;
     for (U bit = 0; bit < 20; ++bit)
-        if (OpenProcess(SYNCHRONIZE | 1u << bit, 0, pid) || GetLastError() != 5) return 0;
+        if (bit != 10 && bit != 12 && (OpenProcess(SYNCHRONIZE | 1u << bit, 0, pid) || GetLastError() != 5)) return 0;
     return !OpenProcess(0x02000000, 0, pid) && !OpenThread(SYNCHRONIZE, 0, pid);
 }
+// The caller ends during its call. Until this thread reverts it has no rights at
+// all, then those of the service again. HOLDER asks for the result, 1 is good.
+static volatile U held;
+static U holds(U pid) {
+    H caller = OpenProcess(SYNCHRONIZE, 0, pid);
+    if (!caller || RpcImpersonateClient(0)) return held = 2;
+    held = 3;
+    if (WaitForSingleObject(caller, 20000)) return held = 4;
+    Sleep(200);
+    if (!stores(0) || opens(L"/System/users/directory/wxe.secret", READS, 3) || opens(L"C:\\Windows\\System32\\wxe-setup-call.dll", WRITES, 2))
+        return held = 5;
+    RpcRevertToSelf();
+    return held = stores(0) ? 6 : 1;
+}
 static U answer(U uid) {
+    if (uid == HOLDER) return held;
+    if (uid & HOLDS) return holds(uid & ~HOLDS);
     // This call does not revert. The next one must not notice it.
     if (uid == KEEPS) return !RpcImpersonateClient(0) && stores(0);
     if (uid == PLAIN) return !stores(0);
@@ -325,6 +389,16 @@ static U asks(U uid) {
     return got;
 }
 
+static int ends_in_its_call(void) {
+    static W line[] = L"service.exe holds";
+    H own, child;
+    U state = 0;
+    if (!OpenProcessToken((H)-1, 0xf01ff, &own) || !(child = starts(own, line))) return 0;
+    for (U i = 0; i < 500 && (state = asks(HOLDER)) != 3; ++i) Sleep(10);
+    if (state != 3 || !TerminateProcess(child, 0)) return 0;
+    for (U i = 0; i < 500 && (state = asks(HOLDER)) == 3; ++i) Sleep(10);
+    return state == 1;
+}
 static U ends(H service, int looks) {
     int answered = !looks;
     U status[7], result = 0;
@@ -340,6 +414,7 @@ static U ends(H service, int looks) {
             U seen = asks(0);
             if (seen != ALL) result = 700 + seen;
             if (asks(CALLER | GetCurrentProcessId()) != 1) result = 13;
+            if (!ends_in_its_call()) result = 14;
             for (U i = 0; i < 8; ++i)
                 if (asks(KEEPS) != 1 || asks(PLAIN) != 1) result = 12;
             U code = 259;
@@ -348,6 +423,7 @@ static U ends(H service, int looks) {
             if (low_program && (!GetExitCodeProcess(low_program, &code) || code != 259)) result = 10;
             if (low_program) TerminateProcess(low_program, 0);
             looks = 0;
+            SetEvent(OpenEventW(2, 0, L"Global\\WXE.Setup.Finished"));
         }
         if (status[1] == 1) return result;
         Sleep(10);
@@ -454,6 +530,7 @@ static U work(void) {
     CHECK(limited(OWN_LIMITED) && closed(OWN_CLOSED) && CreateEventW(0, 1, 1, REPLY)); // 127
     CHECK(stays_itself());                                           // 128
     CHECK(only_allowed_instances());                                 // 129
+    CHECK(updates_shut_ones());                                      // 130
     return DONE;
 }
 
@@ -461,15 +538,18 @@ static U __stdcall control(U code, U event, void *data, void *context) {
     (void)event, (void)data, (void)context;
     return code == 4 ? 0 : 1052;
 }
+#define FINISHED L"Global\\WXE.Setup.Finished"
 static void __stdcall service_main(U count, W **args) {
     (void)count;
     H self = RegisterServiceCtrlHandlerExW(args[0], control, 0);
     U status[7] = {16, 4};
     SetServiceStatus(self, status);
+    H finished = CreateEventW(0, 1, 0, FINISHED);
     status[3] = work();
     opens(status[3] == DONE ? L"C:\\Windows\\Temp\\wxe-setup-good" : L"C:\\Windows\\Temp\\wxe-setup-bad", WRITES, 2);
     SetServiceStatus(self, status);
-    Sleep(3000);
+    WaitForSingleObject(finished, 30000); // the installer still asks
+    Sleep(1000);
     if (sandbox) TerminateProcess(sandbox, 0);
     status[1] = 1;
     SetServiceStatus(self, status);
@@ -494,6 +574,7 @@ void mainCRTStartup(void) {
         ExitProcess(0);
     }
     if (called(L"task")) ExitProcess(!opens(L"C:\\Windows\\Temp\\wxe-setup-task", WRITES, 2));
+    if (called(L"holds")) ExitProcess(asks(HOLDS | GetCurrentProcessId()));
     int stays = called(L"stays");
     // A sandbox of root never finds what the service made.
     if (called(L"low")) {
@@ -512,7 +593,7 @@ void mainCRTStartup(void) {
         // Nobody else gets this one, also not under the same name.
         if (!CreateMutexW(0, 0, L"Global\\WXE.Setup.Look")) ExitProcess(9);
         for (U i = 0; i < 12000 && !machine_found(); ++i) Sleep(10);
-        ExitProcess(!machine_found() ? 8 : sandbox_found() ? 7 : !finds_nothing() ? 9 : asks(CALLER | GetCurrentProcessId()) != 1 ? 13 : 0);
+        ExitProcess(!machine_found() ? 8 : sandbox_found() ? 7 : !finds_nothing() ? 9 : asks(CALLER | GetCurrentProcessId()) != 1 ? 13 : !shut_for_others() ? 17 : 0);
     }
     const struct { const W *name; void(__stdcall *run)(U, W **); } table[] = {{name, service_main}, {0, 0}};
     if (StartServiceCtrlDispatcherW(table)) ExitProcess(0);
@@ -542,6 +623,7 @@ void mainCRTStartup(void) {
     U result = StartServiceW(service, 0, 0) ? ends(service, 1) : 4;
     if (stays) ExitProcess(result == DONE ? 0 : result ? result : 5);
     DeleteService(service);
+    removes_shut_ones();
     DeleteFileW(image);
     RemoveDirectoryW(folder);
     ExitProcess(result == DONE ? 0 : result ? result : 5); // 5: no result arrived

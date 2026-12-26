@@ -17,13 +17,14 @@ for bits in 32 64; do
     make_import kernel32 GetLastError@0 ExitProcess@4 Sleep@4 CreateFileW@28 WriteFile@20 \
         CloseHandle@4 CopyFileW@12 DeleteFileW@4 CreateDirectoryW@8 RemoveDirectoryW@4 GetModuleFileNameW@12 \
         GetCommandLineW@0 WTSGetActiveConsoleSessionId@0 SetEnvironmentVariableW@8 GetEnvironmentVariableW@12 GetCurrentDirectoryW@8 TerminateProcess@8 GetExitCodeProcess@8 \
-        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
+        OpenProcess@12 OpenThread@12 GetCurrentProcessId@0 DuplicateHandle@28 ReadProcessMemory@20 VirtualQueryEx@16 SetEvent@4 CreateThread@24 GetExitCodeThread@8 CreateMutexW@12 OpenMutexW@12 CreateEventW@16 OpenEventW@12 WaitForSingleObject@8 CreateFileMappingW@24 \
         OpenFileMappingW@12 CreateNamedPipeW@32 ConnectNamedPipe@8
     make_import advapi32 OpenSCManagerW@12 CreateServiceW@52 OpenServiceW@12 DeleteService@4 \
         StartServiceCtrlDispatcherW@4 RegisterServiceCtrlHandlerExW@12 SetServiceStatus@8 \
         RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 AllocateAndInitializeSid@44 CheckTokenMembership@12 RegDeleteKeyW@8 \
         QueryServiceStatus@8 StartServiceW@12 OpenProcessToken@12 CreateRestrictedToken@36 CreateProcessAsUserW@44 \
-        OpenThreadToken@16 SetThreadToken@8 DuplicateTokenEx@24 GetTokenInformation@20 ImpersonateLoggedOnUser@4 ImpersonateNamedPipeClient@4 RevertToSelf@0 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
+        OpenThreadToken@16 SetThreadToken@8 GetSecurityDescriptorDacl@16 SetNamedSecurityInfoW@28 DuplicateTokenEx@24 GetTokenInformation@20 ImpersonateLoggedOnUser@4 ImpersonateNamedPipeClient@4 RevertToSelf@0 ConvertStringSecurityDescriptorToSecurityDescriptorW@16
+    make_import ntdll NtQueryInformationProcess@20
     make_import wtsapi32 WTSQueryUserToken@8
     make_import rpcrt4 RpcServerUseProtseqEpW@16 RpcServerListen@12 RpcBindingFromStringBindingW@8 \
         RpcBindingFree@4 RpcMgmtIsServerListening@4 \
