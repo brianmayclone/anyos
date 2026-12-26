@@ -6275,5 +6275,6 @@
   "Received:": "Empfange:",
   "Received: format {}, {} bytes": "Empfange: Format {}, {} Byte",
   "move": "Verschiebe",
-  "link": "Verchnüpfe"
+  "link": "Verchnüpfe",
+  "Hints within the Code": "Hiwiis im Code"
 }

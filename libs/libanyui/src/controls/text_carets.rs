@@ -1,7 +1,7 @@
 //! Several carets at once. The text editor has one main caret; the others wait
 //! here and take its place one after the other for each change.
 
-use super::text_columns::{byte_at, class, screen_column};
+use super::text_columns::class;
 use super::text_editor::{Selection, TextEditor};
 use super::text_lines::same_names;
 use alloc::vec::Vec;
@@ -272,7 +272,7 @@ impl TextEditor {
         let goal = self.goal.unwrap_or_else(|| self.screen_column(row, self.cursor_col));
         self.goal = Some(goal);
         all.push(self.main_caret());
-        let col = byte_at(&self.lines[to], goal, self.tab_width as usize);
+        let col = self.byte_at(to, goal);
         all.push(Caret { goal: Some(goal), ..Caret::new(to, col, col) });
         self.set_carets(all);
     }
@@ -351,13 +351,12 @@ impl TextEditor {
     /// Selects the same columns in all rows between two places. Lines that end
     /// before the box are left out.
     pub(super) fn select_box(&mut self, from: Place, to: Place) {
-        let tab = self.tab_width as usize;
         let mut all = Vec::new();
         let mut row = from.0;
         loop {
             let line = &self.lines[row];
-            if row == to.0 || screen_column(line, line.len(), tab) >= from.1.min(to.1) {
-                all.push(Caret::new(row, byte_at(line, from.1, tab), byte_at(line, to.1, tab)));
+            if row == to.0 || self.screen_column(row, line.len()) >= from.1.min(to.1) {
+                all.push(Caret::new(row, self.byte_at(row, from.1), self.byte_at(row, to.1)));
             }
             if row == to.0 {
                 break;

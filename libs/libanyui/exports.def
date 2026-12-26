@@ -339,3 +339,4 @@ anyui_marshal_set_text
     anyui_tabbar_set_pinned
     anyui_tabbar_get_pressed
     anyui_show_notification_numbered
+    anyui_texteditor_set_hints

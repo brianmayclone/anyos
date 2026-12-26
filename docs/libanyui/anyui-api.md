@@ -1054,6 +1054,7 @@ fn clear_highlights(&self)               // Remove all line highlights
 // Colours from outside
 fn set_line_colors(&self, first: u32, gone: u32, data: &[u32]) // Text colours of lines in place of the syntax definition
 fn set_notes(&self, notes: &[(u32, String)]) // Quiet text behind lines, such as values. Goes once the line changes
+fn set_hints(&self, hints: &[(u32, u32, String)]) // Small hints between the characters: row, byte behind it, text. They move along while typing
 fn set_palette(&self, colors: [u32; 5])  // Background, text, selection, current line, line numbers; 0 = system
 
 // Marks beside the line numbers, such as breakpoints. MARK_* can be combined

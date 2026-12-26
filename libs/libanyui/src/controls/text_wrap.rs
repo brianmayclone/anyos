@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::text_columns::{byte_at, indentation, screen_column};
+use super::text_columns::{indentation, screen_column};
 use super::text_editor::TextEditor;
 
 /// Narrower than this, nobody could read it.
@@ -18,22 +18,27 @@ pub(crate) struct Piece {
     pub indent: usize,
 }
 
-/// Breaks a line behind a space where that is possible.
-pub(crate) fn pieces(line: &[u8], tab: usize, width: usize) -> Vec<Piece> {
+/// Breaks a line behind a space where that is possible. `hints` are byte and
+/// columns of what stands between its characters.
+pub(crate) fn pieces(line: &[u8], tab: usize, width: usize, hints: &[(usize, usize)]) -> Vec<Piece> {
     let mut all = alloc::vec![Piece::default()];
-    if line.len().saturating_mul(tab.max(1)) <= width {
+    if line.len().saturating_mul(tab.max(1)) + hints.iter().map(|h| h.1).sum::<usize>() <= width {
         return all;
     }
     let text = indentation(line);
     let own = screen_column(line, text, tab);
     let indent = if own * 2 <= width { own } else { 0 };
     let mut space = None;
-    let mut column = 0;
+    // Tabs only count the text before them.
+    let (mut plain, mut before) = (0, 0);
     for (i, b) in line.iter().enumerate() {
         if b & 0xC0 == 0x80 {
             continue;
         }
-        let next = if *b == b'\t' { column + tab.max(1) - column % tab.max(1) } else { column + 1 };
+        let column = plain + before;
+        plain = if *b == b'\t' { plain + tab.max(1) - plain % tab.max(1) } else { plain + 1 };
+        before += hints.iter().filter(|h| h.0 == i).map(|h| h.1).sum::<usize>();
+        let next = plain + before;
         let last = all[all.len() - 1];
         // Spaces may stand beyond the edge, nobody sees them.
         if next - last.first + last.indent > width && !matches!(b, b' ' | b'\t') {
@@ -41,9 +46,8 @@ pub(crate) fn pieces(line: &[u8], tab: usize, width: usize) -> Vec<Piece> {
             all.push(Piece { start, first, indent });
             space = None;
         }
-        column = next;
         if matches!(b, b' ' | b'\t' | b'-' | b',' | b';' | b'/') {
-            space = Some((i + 1, column));
+            space = Some((i + 1, next));
         }
     }
     all
@@ -58,7 +62,7 @@ impl TextEditor {
 
     pub(super) fn pieces_of(&self, row: usize) -> Vec<Piece> {
         match (self.wrap_width(), self.lines.get(row)) {
-            (Some(width), Some(line)) => pieces(line, self.tab_width as usize, width),
+            (Some(width), Some(line)) => pieces(line, self.tab_width as usize, width, &self.hint_widths(row)),
             _ => alloc::vec![Piece::default()],
         }
     }
@@ -91,7 +95,7 @@ impl TextEditor {
         let line = &self.lines[row];
         let all = self.pieces_of(row);
         let piece = all[number.min(all.len() - 1)];
-        let col = byte_at(line, column.saturating_sub(piece.indent) + piece.first, self.tab_width as usize);
+        let col = self.byte_at(row, column.saturating_sub(piece.indent) + piece.first);
         match all.get(number + 1) {
             // Its end already belongs to the next part.
             Some(next) if col >= next.start => (row, super::text_columns::previous_char(line, next.start)),
@@ -105,7 +109,7 @@ mod tests {
     use super::*;
 
     fn parts<'a>(line: &'a str, width: usize) -> Vec<&'a str> {
-        let all = pieces(line.as_bytes(), 4, width);
+        let all = pieces(line.as_bytes(), 4, width, &[]);
         let ends = all.iter().skip(1).map(|p| p.start).chain([line.len()]);
         all.iter().zip(ends).map(|(p, end)| &line[p.start..end]).collect()
     }
@@ -123,11 +127,11 @@ mod tests {
 
     #[test]
     fn the_rest_stands_below_the_text() {
-        let all = pieces(b"    let value = other + more;", 4, 16);
+        let all = pieces(b"    let value = other + more;", 4, 16, &[]);
         assert_eq!(all[1], Piece { start: 16, first: 16, indent: 4 });
         assert!(all.iter().skip(1).all(|p| p.indent == 4));
         // A deep line gets the whole width.
-        assert!(pieces(b"            abc def ghi jkl", 4, 16).iter().all(|p| p.indent == 0));
+        assert!(pieces(b"            abc def ghi jkl", 4, 16, &[]).iter().all(|p| p.indent == 0));
     }
 
     #[test]

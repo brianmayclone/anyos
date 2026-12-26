@@ -8169,5 +8169,6 @@
   "Received:": "Ricevuto:",
   "Received: format {}, {} bytes": "Ricevuto: formato {}, {} byte",
   "move": "sposta",
-  "link": "collega"
+  "link": "collega",
+  "Hints within the Code": "Suggerimenti nel codice"
 }

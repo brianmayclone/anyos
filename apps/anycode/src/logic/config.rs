@@ -20,6 +20,8 @@ pub struct Config {
     pub word_wrap: bool,
     /// The first lines of the blocks around the text stay in view.
     pub block_headings: bool,
+    /// Names of parameters and types within the text.
+    pub inline_hints: bool,
     pub auto_save: bool,
     pub format_on_save: bool,
     pub reopen_last_project: bool,
@@ -186,6 +188,7 @@ impl Config {
             show_blanks: json_bool(&val, "show_blanks", false),
             word_wrap: json_bool(&val, "word_wrap", false),
             block_headings: json_bool(&val, "block_headings", true),
+            inline_hints: json_bool(&val, "inline_hints", true),
             auto_save: json_bool(&val, "auto_save", defaults.auto_save),
             format_on_save: json_bool(&val, "format_on_save", defaults.format_on_save),
             reopen_last_project: json_bool(
@@ -329,6 +332,7 @@ impl Config {
         obj.set("show_blanks", Value::Bool(self.show_blanks));
         obj.set("word_wrap", Value::Bool(self.word_wrap));
         obj.set("block_headings", Value::Bool(self.block_headings));
+        obj.set("inline_hints", Value::Bool(self.inline_hints));
         obj.set("bookmarks", json_string_array(&self.bookmarks));
         obj.set("every_exception", Value::Bool(self.every_exception));
         obj.set("run_arguments", json_string_array(&self.run_arguments));
@@ -405,6 +409,7 @@ impl Config {
             show_blanks: false,
             word_wrap: false,
             block_headings: true,
+            inline_hints: true,
             run_arguments: Vec::new(),
             rust_check_on_save: true,
             rust_format_on_save: false,

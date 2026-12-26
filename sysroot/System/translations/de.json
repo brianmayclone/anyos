@@ -8075,5 +8075,6 @@
   "Received:": "Empfangen:",
   "Received: format {}, {} bytes": "Empfangen: Format {}, {} Byte",
   "move": "Bewegen",
-  "link": "Verknüpfen"
+  "link": "Verknüpfen",
+  "Hints within the Code": "Hinweise im Code"
 }

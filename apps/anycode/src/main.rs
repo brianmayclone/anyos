@@ -470,6 +470,7 @@ fn build_and_run(
         .item(105, t("Split Editor Right"), 0)
         .item(259, t("Word Wrap"), 0)
         .item(281, t("Keep Block Headings in View"), 0)
+        .item(286, t("Hints within the Code"), 0)
         .item(258, t("Show Spaces and Tabs"), 0)
         .separator()
         .item_with_keys(267, t("Fold or Unfold Block"), &crate::ui::keys("Ctrl+M"), 0)

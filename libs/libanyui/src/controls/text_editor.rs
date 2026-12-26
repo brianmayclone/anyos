@@ -2,7 +2,7 @@
 //! auto-indent, and smooth scrolling.
 
 use super::text_columns::{
-    block_end, byte_at, class, indentation, next_char, next_word, opening_row, opens_block, previous_char, previous_word, screen_column,
+    block_end, class, indentation, next_char, next_word, opening_row, opens_block, previous_char, previous_word,
 };
 use super::chrome::Symbol;
 use super::text_carets::{Caret, CaretCommand, Drag};
@@ -286,6 +286,9 @@ pub struct TextEditor {
     line_colors: Vec<LineColors>,
     pub(super) names: Vec<super::text_names::LineNames>,
     pub(super) notes: Vec<super::text_notes::Note>,
+    pub(super) hints: Vec<super::text_hints::LineHints>,
+    /// So many lines the text had when they were told.
+    pub(super) hinted_lines: usize,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
     /// All matches of this are marked.
@@ -334,6 +337,8 @@ impl TextEditor {
             line_colors: Vec::new(),
             names: Vec::new(),
             notes: Vec::new(),
+            hints: Vec::new(),
+            hinted_lines: 0,
             palette: [0; 5],
             find: None,
             marks: None,
@@ -413,10 +418,6 @@ impl TextEditor {
         }
     }
 
-    pub(super) fn screen_column(&self, row: usize, col: usize) -> usize {
-        self.lines.get(row).map_or(0, |line| screen_column(line, col, self.tab_width as usize))
-    }
-
     /// Text without its tabs, each part at its place.
     fn draw_run(
         &self,
@@ -432,8 +433,18 @@ impl TextEditor {
         let mut start = range.start;
         for part in line[range].split(|b| *b == b'\t') {
             if !part.is_empty() {
-                let x = x + (self.screen_column(row, start) as u32 * char_width) as i32;
-                crate::draw::draw_text_ex(surface, x, y, color, part, self.font_id, size);
+                // The hints lie between its pieces.
+                let end = start + part.len();
+                let hints = self.hints_of(row);
+                let cuts = hints.iter().map(|h| h.0).filter(|at| (start + 1..end).contains(at)).chain([end]);
+                let mut from = start;
+                for cut in cuts {
+                    if from < cut {
+                        let x = x + (self.letter_column(row, from) as u32 * char_width) as i32;
+                        crate::draw::draw_text_ex(surface, x, y, color, &line[from..cut], self.font_id, size);
+                    }
+                    from = cut;
+                }
             }
             start += part.len() + 1;
         }
@@ -445,7 +456,7 @@ impl TextEditor {
         let middle = y + (height as i32 - dot as i32) / 2;
         let line = &self.lines[row];
         for (i, b) in line.iter().enumerate().filter(|(_, b)| matches!(b, b' ' | b'\t')) {
-            let from = self.screen_column(row, i);
+            let from = self.letter_column(row, i);
             let left = x + (from as u32 * char_width) as i32;
             if *b == b' ' {
                 crate::draw::fill_rect(surface, left + (char_width as i32 - dot as i32) / 2, middle, dot, dot, color);
@@ -994,7 +1005,9 @@ impl TextEditor {
         let text_lx = text_lx + (piece.first as i32 - piece.indent as i32) * self.char_width as i32;
         // The caret goes to the nearer side of the character.
         let next = next_char(line, col);
-        let side = |col| (self.screen_column(row, col) as i32 * self.char_width as i32 - text_lx).abs();
+        let away = |column: usize| (column as i32 * self.char_width as i32 - text_lx).abs();
+        // Both sides of a hint belong to its place.
+        let side = |col| away(self.screen_column(row, col)).min(away(self.letter_column(row, col)));
         (row, if side(next) < side(col) { next } else { col })
     }
 
@@ -1055,7 +1068,7 @@ impl TextEditor {
         } else if let Some(to) = up_or_down {
             let column = self.goal.unwrap_or_else(|| self.screen_column(row, col));
             self.goal = Some(column);
-            (to, byte_at(&self.lines[to], column, self.tab_width as usize))
+            (to, self.byte_at(to, column))
         } else {
             self.goal = None;
             match (keycode, selected) {
@@ -1157,7 +1170,7 @@ impl TextEditor {
             _ if back => self.cursor_row..self.cursor_row + 1,
             _ => {
                 self.delete_selection();
-                let column = self.screen_column(self.cursor_row, self.cursor_col);
+                let column = self.text_column(self.cursor_row, self.cursor_col);
                 let space = if tabs { vec![b'\t'] } else { vec![b' '; tab - column % tab] };
                 self.insert_text_at_cursor(&space);
                 return;
@@ -1654,8 +1667,8 @@ impl Control for TextEditor {
 
             if let Some(name) = same_name {
                 for (start, end) in text_lines::same_names(&self.lines[row], name) {
-                    let from = self.screen_column(row, start);
-                    let columns = self.screen_column(row, end) - from;
+                    let from = self.letter_column(row, start);
+                    let columns = self.screen_column(row, end).saturating_sub(from);
                     let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
                     let color = tc.text & 0xFF_FFFF | 0x2000_0000;
                     crate::draw::fill_rect(&inside, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
@@ -1664,8 +1677,8 @@ impl Control for TextEditor {
 
             if let Some(query) = &self.find {
                 for (start, end) in query.all(&self.lines[row]) {
-                    let from = self.screen_column(row, start);
-                    let columns = self.screen_column(row, end) - from;
+                    let from = self.letter_column(row, start);
+                    let columns = self.screen_column(row, end).saturating_sub(from);
                     let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
                     let color = tc.warning & 0xFF_FFFF | 0x5000_0000;
                     crate::draw::fill_rect(&inside, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
@@ -1684,7 +1697,7 @@ impl Control for TextEditor {
                         line_len
                     };
                     if sel_start < sel_end || (row > sr && row < er) {
-                        let from = self.screen_column(row, sel_start);
+                        let from = self.letter_column(row, sel_start);
                         let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
                         let sel_chars = self.screen_column(row, sel_end).saturating_sub(from);
                         // For middle lines of multiline selection, extend to edge
@@ -1785,7 +1798,7 @@ impl Control for TextEditor {
                 if self.folded_range_at_start(row).is_some() {
                     let suffix = b"  ...";
                     let suffix_x = text_x_base
-                        + self.screen_column(row, line.len()) as i32 * s_char_w as i32
+                        + self.letter_column(row, line.len()) as i32 * s_char_w as i32
                         - s_scroll_x;
                     crate::draw::draw_text_ex(
                         &inside,
@@ -1802,9 +1815,19 @@ impl Control for TextEditor {
                 in_block_comment = still_in;
             }
 
+            let faint = tc.text & 0xFF_FFFF | 0x1400_0000;
+            self.draw_hints(
+                &inside,
+                row,
+                (text_at.0, row_y),
+                (s_char_w, s_line_h),
+                (s_text_pad, s_font_size),
+                (tc.text_secondary, faint),
+            );
+
             if let Some(note) = self.note_of(row) {
                 let folded = if self.folded_range_at_start(row).is_some() { 5 } else { 0 };
-                let column = self.screen_column(row, self.lines[row].len()) + folded + super::text_notes::GAP;
+                let column = self.letter_column(row, self.lines[row].len()) + folded + super::text_notes::GAP;
                 let note_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let color = tc.text_secondary;
                 crate::draw::draw_text_ex(&inside, note_x, row_y + s_text_pad, color, note, self.font_id, s_font_size);
@@ -1826,7 +1849,7 @@ impl Control for TextEditor {
                     line_len.max(start_col + 1)
                 };
                 let mark_color = diagnostic_color(diag.severity);
-                let from = self.screen_column(row, start_col);
+                let from = self.letter_column(row, start_col);
                 let to = self.screen_column(row, end_col).max(from + 1);
                 let mark_x = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
                 let mark_w = (to - from) as u32 * s_char_w;

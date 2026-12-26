@@ -8,11 +8,14 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use anyos_std::json::Value;
 
+#[path = "lsp/hints.rs"]
+mod hints;
 #[path = "lsp/names.rs"]
 mod names;
 #[path = "lsp/relatives.rs"]
 pub mod relatives;
 
+const REPEATS: u32 = 10;
 const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 /// Splits the byte stream into messages. Launchers may print a line before
@@ -184,6 +187,8 @@ pub enum Request {
     Problems,
     /// What the names in a file stand for.
     Names,
+    /// Names of parameters and types within the text.
+    Hints,
     /// Something of one server only. The context holds what it was.
     Answer,
 }
@@ -205,6 +210,8 @@ pub enum Event {
     Problems { path: String, problems: Vec<Problem> },
     /// See `TextEditor::set_names`.
     Names(Context, Vec<u32>),
+    /// See `TextEditor::set_hints`.
+    Hints(Context, Vec<hints::Hint>),
     Completions(Context, Vec<Completion>),
     Hover(Context, String),
     /// The functions that may be called here, and which one fits best.
@@ -238,6 +245,10 @@ struct Document {
     checked: bool,
     /// Its names were asked for.
     named: bool,
+    /// Its hints were asked for.
+    hinted: bool,
+    /// So often it may be asked for them again.
+    repeats: u32,
 }
 
 struct Pending {
@@ -268,6 +279,9 @@ pub struct Client {
     callees: bool,
     /// Kinds of names in the order of the server, empty if it tells none.
     names: Vec<u32>,
+    /// How to ask for hints, and whether somebody wants to see them.
+    hints: Option<&'static str>,
+    wants_hints: bool,
     next_id: i64,
     pending: Vec<Pending>,
     documents: Vec<Document>,
@@ -280,6 +294,8 @@ pub struct Client {
     focus: Option<(String, Position)>,
     /// Sent as soon as the server is ready.
     settings: Value,
+    /// Told when the server asks for it, by the name of the section.
+    sections: Value,
 }
 
 impl Client {
@@ -305,6 +321,8 @@ impl Client {
             families: false,
             callees: false,
             names: Vec::new(),
+            hints: None,
+            wants_hints: false,
             next_id: 1,
             pending: Vec::new(),
             documents: Vec::new(),
@@ -314,6 +332,7 @@ impl Client {
             settled: false,
             focus: None,
             settings: Value::Null,
+            sections: Value::Null,
         };
         let uri = client.uri(root);
         let mut params = parse(
@@ -321,7 +340,8 @@ impl Client {
             "general":{"positionEncodings":["utf-8","utf-16"]},"offsetEncoding":["utf-8","utf-16"],
             "window":{"workDoneProgress":true},
             "workspace":{"applyEdit":false,"configuration":true,"workspaceFolders":true,
-              "workspaceEdit":{"documentChanges":true},"symbol":{},"semanticTokens":{"refreshSupport":true}},
+              "workspaceEdit":{"documentChanges":true},"symbol":{},"semanticTokens":{"refreshSupport":true},
+              "inlayHint":{"refreshSupport":true}},
             "textDocument":{
               "synchronization":{"didSave":true},
               "publishDiagnostics":{"versionSupport":true},
@@ -332,6 +352,7 @@ impl Client {
                 "parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},
               "definition":{"linkSupport":false},"references":{},"callHierarchy":{},"typeHierarchy":{},"formatting":{},
               "rename":{"prepareSupport":false},
+              "inlayHint":{},
               "semanticTokens":{"requests":{"full":true},"formats":["relative"],"tokenModifiers":[],"tokenTypes":
                 ["namespace","type","class","enum","interface","struct","typeParameter","parameter","variable",
                  "property","enumMember","event","function","method","macro","keyword","modifier","comment",
@@ -362,6 +383,12 @@ impl Client {
     /// For servers that read their settings only from this message.
     pub fn with_settings(mut self, settings: Value) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// What the server gets to know when it asks for a section.
+    pub fn with_sections(mut self, sections: Value) -> Self {
+        self.sections = sections;
         self
     }
 
@@ -481,6 +508,8 @@ impl Client {
                 d.version = version;
                 d.checked = false;
                 d.named = false;
+                d.hinted = false;
+                d.repeats = REPEATS;
                 d.text = String::from(text);
                 let change = object(&[("text", text.into())]);
                 let document = object(&[("uri", uri.into()), ("version", version.into())]);
@@ -499,6 +528,8 @@ impl Client {
                     text: String::from(text),
                     checked: false,
                     named: false,
+                    hinted: false,
+                    repeats: REPEATS,
                 });
                 let document = object(&[
                     ("uri", uri.into()),
@@ -514,6 +545,7 @@ impl Client {
         }
         self.ask_problems();
         self.ask_names();
+        self.ask_hints();
     }
 
     pub fn saved(&mut self, path: &str) {
@@ -697,7 +729,7 @@ impl Client {
                     "workspace/configuration" => Value::Array(
                         items(&params["items"])
                             .iter()
-                            .map(|_| Value::Null)
+                            .map(|item| self.sections[string(&item["section"]).as_str()].clone())
                             .collect(),
                     ),
                     "workspace/diagnostic/refresh" => {
@@ -707,6 +739,10 @@ impl Client {
                     "workspace/semanticTokens/refresh" => {
                         self.documents.iter_mut().for_each(|d| d.named = false);
                         self.ask_names();
+                        Value::Null
+                    }
+                    "workspace/inlayHint/refresh" => {
+                        self.hint_again();
                         Value::Null
                     }
                     _ => Value::Null,
@@ -807,6 +843,22 @@ impl Client {
         .collect()
     }
 
+    /// The server had news of its own while it was working on an answer. It
+    /// does not say when it is done with them.
+    fn repeat_if_disturbed(&mut self, request: Request, context: &Context, error: &Value) {
+        if !matches!(error["code"].as_i64(), Some(-32801 | -32802)) {
+            return;
+        }
+        let same = |d: &&mut Document| d.path == context.path && d.version == context.version && d.repeats > 0;
+        if let Some(d) = self.documents.iter_mut().find(same) {
+            d.repeats -= 1;
+            match request {
+                Request::Names => d.named = false,
+                _ => d.hinted = false,
+            }
+        }
+    }
+
     fn answered(&mut self, pending: Pending, message: &Value, events: &mut Vec<Event>) {
         let Some(request) = pending.request else {
             if !self.ready && !message["result"]["capabilities"].is_null() {
@@ -826,12 +878,22 @@ impl Client {
             self.ask_problems();
             return;
         }
+        if matches!(request, Request::Names | Request::Hints) {
+            self.repeat_if_disturbed(request, &pending.context, error);
+        }
         if request == Request::Names {
             // Without an answer the words keep their usual colours.
             if let Some(names) = self.names(&pending.context, &message["result"]).filter(|_| error.is_null()) {
                 events.push(Event::Names(pending.context, names));
             }
             self.ask_names();
+            return;
+        }
+        if request == Request::Hints {
+            if let Some(hints) = self.hints(&pending.context, &message["result"]).filter(|_| error.is_null()) {
+                events.push(Event::Hints(pending.context, hints));
+            }
+            self.ask_hints();
             return;
         }
         if request == Request::Answer {
@@ -929,7 +991,7 @@ impl Client {
                     })
                     .collect(),
             ),
-            Request::Command | Request::Problems | Request::Names | Request::Answer => return,
+            Request::Command | Request::Problems | Request::Names | Request::Hints | Request::Answer => return,
         });
     }
 
@@ -944,6 +1006,11 @@ impl Client {
         self.calls = offers("callHierarchyProvider");
         self.families = offers("typeHierarchyProvider");
         self.learn_names(&capabilities["semanticTokensProvider"]);
+        // clangd had them before they became a part of the protocol.
+        self.hints = [("inlayHintProvider", "textDocument/inlayHint"), ("clangdInlayHintsProvider", "clangd/inlayHints")]
+            .into_iter()
+            .find(|(offer, _)| offers(offer))
+            .map(|(_, method)| method);
         self.callees = self.calls && relatives::tells_callees(&result["serverInfo"]);
         self.ready = true;
         self.notify("initialized", object(&[]));
@@ -1049,7 +1116,7 @@ impl Client {
             self.notify("$/cancelRequest", object(&[("id", old.id.into())]));
         }
         params.set("textDocument", self.identifier(path));
-        if !matches!(request, Request::Format | Request::Actions | Request::Imports | Request::Problems | Request::Names) {
+        if !matches!(request, Request::Format | Request::Actions | Request::Imports | Request::Problems | Request::Names | Request::Hints) {
             params.set("position", self.position_value(path, at));
         }
         let context = Context {
@@ -1611,6 +1678,55 @@ mod tests {
         assert_eq!(asked(&mut c), None);
         assert!(c.feed(&answer(id)).is_empty());
         assert!(asked(&mut c).is_some());
+    }
+
+    #[test]
+    fn hints_within_the_text() {
+        let mut c = Client::new(MOUNT, "/System/var/lxe/rootfs/home/a b", |_| "c", Value::Null);
+        c.feed(&frame(r#"{"id":1,"result":{"capabilities":{"inlayHintProvider":true}}}"#));
+        c.sync(FILE, 1, "a\n\u{e4}\u{1d11e}x(5);");
+        let asked = |c: &mut Client| {
+            let all = sent(c);
+            all.iter().find(|m| m["method"].as_str() == Some("textDocument/inlayHint")).cloned()
+        };
+        // Nobody wanted them so far.
+        assert!(asked(&mut c).is_none());
+        c.show_hints(true);
+        let question = asked(&mut c).unwrap();
+        let end = &question["params"]["range"]["end"];
+        assert_eq!((end["line"].as_i64(), end["character"].as_i64()), (Some(1), Some(8)));
+        let answer = |id: i64| frame(&format!(
+            r#"{{"id":{id},"result":[{{"position":{{"line":1,"character":5}},"label":[{{"value":"by"}},{{"value":":"}}]}},
+                {{"position":{{"line":9,"character":0}},"label":"x"}},{{"position":{{"line":0,"character":1}},"label":" "}},
+                {{"position":{{"line":0,"character":1}},"label":"{}"}}]}}"#, "n".repeat(50)));
+        let events = c.feed(&answer(question["id"].as_i64().unwrap()));
+        let [Event::Hints(context, hints)] = &events[..] else { panic!() };
+        assert_eq!((context.path.as_str(), hints[0].clone()), (FILE, (1, 8, "by:".into())));
+        assert_eq!((hints.len(), hints[1].2.chars().count()), (2, 32));
+        // The server knows more by now.
+        c.feed(&frame(r#"{"id":"r","method":"workspace/inlayHint/refresh"}"#));
+        let id = asked(&mut c).unwrap()["id"].as_i64().unwrap();
+        c.sync(FILE, 2, "b");
+        assert!(c.feed(&answer(id)).is_empty());
+        // Disturbed by its own work it is asked again, but not for ever.
+        let mut times = 0;
+        while let Some(question) = asked(&mut c) {
+            let id = question["id"].as_i64().unwrap();
+            c.feed(&frame(&format!(r#"{{"id":{id},"error":{{"code":-32801,"message":"content modified"}}}}"#)));
+            times += 1;
+        }
+        assert_eq!(times, 11);
+    }
+
+    #[test]
+    fn a_server_asks_for_its_settings() {
+        let mut c = Client::new(MOUNT, "/System/var/lxe/rootfs/home/a b", |_| "c", Value::Null).with_sections(parse(r#"{"one":{"two":3}}"#));
+        c.feed(&frame(r#"{"id":1,"result":{"capabilities":{}}}"#));
+        sent(&mut c);
+        c.feed(&frame(r#"{"id":7,"method":"workspace/configuration","params":{"items":[{"section":"other"},{"section":"one"},{}]}}"#));
+        let answer = &sent(&mut c)[0]["result"];
+        assert!(answer[0].is_null() && answer[2].is_null());
+        assert_eq!(answer[1]["two"].as_i64(), Some(3));
     }
 
     #[test]

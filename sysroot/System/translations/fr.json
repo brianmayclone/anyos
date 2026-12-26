@@ -8168,5 +8168,6 @@
   "Received:": "Reçu :",
   "Received: format {}, {} bytes": "Reçu : format {}, {} octets",
   "move": "déplacer",
-  "link": "lier"
+  "link": "lier",
+  "Hints within the Code": "Indications dans le code"
 }

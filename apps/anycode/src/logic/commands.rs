@@ -2666,6 +2666,13 @@ pub fn toggle_block_headings() {
     apply_editor_config();
 }
 
+pub fn toggle_inline_hints() {
+    let s = app();
+    s.config.inline_hints = !s.config.inline_hints;
+    s.config.save();
+    super::assist::show_hints(s.config.inline_hints);
+}
+
 pub fn toggle_blanks() {
     let s = app();
     s.config.show_blanks = !s.config.show_blanks;

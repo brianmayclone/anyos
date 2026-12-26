@@ -452,6 +452,19 @@ impl TextEditor {
         }
     }
 
+    /// Shows small hints between the characters, each with its row, the byte of
+    /// the character behind it, and its text. Replaces all earlier ones. They
+    /// are no part of the text and move along while it is edited.
+    pub fn set_hints(&self, hints: &[(u32, u32, alloc::string::String)]) {
+        let mut data = alloc::string::String::new();
+        for (row, at, text) in hints {
+            data.push_str(&alloc::format!("{row} {at} {}\n", text.replace('\n', " ")));
+        }
+        if let Some(set) = lib().texteditor_set_hints {
+            set(self.ctrl.id, data.as_ptr(), data.len() as u32);
+        }
+    }
+
     pub fn selected_text(&self) -> alloc::string::String {
         let Some(get) = lib().texteditor_get_selected_text else { return Default::default() };
         let len = get(self.ctrl.id, core::ptr::null_mut(), 0);

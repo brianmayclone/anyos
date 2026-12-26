@@ -29,6 +29,7 @@ was not operated for this list.
 | Editing | Changed lines | works | marks beside the lines that differ from the last commit, jumps from one to the next, takes one back. The right edge shows where changes, mistakes and matches are in the file |
 | Editing | Unsaved text after a crash | works | is there again when the project is opened, also notes that were never saved |
 | Tests | Compare the values of a failed test | works | a button opens the expected and the actual value side by side. Rust, GoogleTest, Go with testify, Node.js, pytest and extensions. Tested with Node.js in a VM, the others on the host with their messages |
+| Editing | Hints within the code | works | names of parameters and types of variables, from the language servers. They are no part of the text and can be switched off in the View menu. Tested in a VM with Rust, C and TypeScript. Go and Java get them too, not tested yet. Python has none |
 | Editing | Pinned tabs, closing several tabs | works | a context menu on the tabs. Pinned ones stand first, stay in view and stay open, also after a restart. Unsaved texts are asked for one by one. Tested in a VM |
 | Editing | Block headings stay in view | works | while scrolling, the first lines of the class, function and loop around the text stay at the top. A click goes there, the View menu switches it off. Tested with C++ in a VM |
 | Editing | Growing selection, text size, folding everything, reopening closed tabs | works | all in the menus. The size also changes with Ctrl and the mouse wheel |

@@ -172,6 +172,20 @@ fn rust_options(root: &str, allowed: bool) -> Value {
     ])
 }
 
+/// Which hints JavaScript and TypeScript show within the text.
+fn script_settings() -> Value {
+    let hints = || {
+        let on = |how: Value| lsp::object(&[("enabled", how)]);
+        let hints = lsp::object(&[
+            ("parameterNames", on("literals".into())),
+            ("parameterTypes", on(Value::Bool(true))),
+            ("variableTypes", on(Value::Bool(true))),
+        ]);
+        lsp::object(&[("inlayHints", hints)])
+    };
+    lsp::object(&["js/ts", "javascript", "typescript"].map(|name| (name, hints())))
+}
+
 /// Only real mistakes are problems, no matters of style. Looking into the
 /// packages of a project starts its own Python, which needs a permission.
 fn python_settings(root: &str, directory: &str, allowed: bool) -> Value {
@@ -203,7 +217,9 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
         return java::options(allowed, super::gradle::is_android(root));
     }
     if kind == Kind::Go {
-        return lsp::object(&[("telemetryPrompt", Value::Bool(false))]);
+        let hints = ["parameterNames", "assignVariableTypes", "rangeVariableTypes", "constantValues"];
+        let hints = lsp::object(&hints.map(|name| (name, Value::Bool(true))));
+        return lsp::object(&[("telemetryPrompt", Value::Bool(false)), ("hints", hints)]);
     }
     if kind == Kind::TypeScript {
         return lsp::object(&[("disableAutomaticTypeAcquisition", Value::Bool(true))]);
@@ -308,13 +324,15 @@ impl Server {
             language_id,
             options(kind, root, allowed),
         );
-        let client = match kind {
+        let mut client = match kind {
             Kind::Extensions => client.open(),
-            Kind::CSharp | Kind::TypeScript => client.asking_for_problems(),
+            Kind::CSharp => client.asking_for_problems(),
+            Kind::TypeScript => client.asking_for_problems().with_sections(script_settings()),
             Kind::Java => client.telling_its_state(),
             Kind::Python => client.with_settings(python_settings(root, directory, allowed)),
             _ => client,
         };
+        client.show_hints(crate::app().config.inline_hints);
         Some(Self { kind, client, tool })
     }
 

@@ -194,6 +194,19 @@ pub fn saved(index: usize) {
     }
 }
 
+/// Hints within the text come and go at once.
+pub fn show_hints(wanted: bool) {
+    let s = app();
+    for server in s.assist.servers.each() {
+        server.client.show_hints(wanted);
+    }
+    for (files, view) in [(&s.file_mgr, &s.editor_view), (&s.side_file_mgr, &s.side_editor_view)] {
+        for editor in (0..files.count()).filter(|_| !wanted).filter_map(|i| view.editor_widget(i)) {
+            editor.set_hints(&[]);
+        }
+    }
+}
+
 /// Sends changed texts to the servers.
 fn synchronize() {
     let s = app();
@@ -326,6 +339,14 @@ fn handle(kind: Kind, event: Event) {
                 let open = files.find_open(&context.path).filter(|i| files.files[*i].version == context.version);
                 if let Some(editor) = open.and_then(|i| view.editor_widget(i)) {
                     editor.set_names(&names);
+                }
+            }
+        }
+        Event::Hints(context, hints) => {
+            for (files, view) in [(&s.file_mgr, &s.editor_view), (&s.side_file_mgr, &s.side_editor_view)] {
+                let open = files.find_open(&context.path).filter(|i| files.files[*i].version == context.version);
+                if let Some(editor) = open.and_then(|i| view.editor_widget(i)) {
+                    editor.set_hints(&hints);
                 }
             }
         }

@@ -60,6 +60,8 @@ mod text_wrap;
 mod text_names;
 #[path = "../libs/libanyui/src/controls/text_follow.rs"]
 mod text_follow;
+#[path = "../libs/libanyui/src/controls/text_hints.rs"]
+mod text_hints;
 #[path = "../libs/libanyui/src/controls/text_notes.rs"]
 mod text_notes;
 #[path = "../libs/libanyui/src/controls/text_headings.rs"]

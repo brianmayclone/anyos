@@ -57,6 +57,7 @@ pub(crate) mod text_carets;
 pub(crate) mod text_names;
 pub(crate) mod text_wrap;
 mod text_follow;
+mod text_hints;
 mod text_notes;
 mod text_headings;
 mod text_overview;

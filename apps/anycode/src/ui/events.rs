@@ -416,6 +416,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         258 => commands::toggle_blanks(),
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
+        286 => commands::toggle_inline_hints(),
         282 => {
             tabs::others().map(tabs::close);
         }
@@ -1388,6 +1389,7 @@ fn execute_palette_command(cmd_id: u32) {
         258 => commands::toggle_blanks(),
         259 => commands::toggle_word_wrap(),
         281 => commands::toggle_block_headings(),
+        286 => commands::toggle_inline_hints(),
         282 => {
             tabs::others().map(tabs::close);
         }

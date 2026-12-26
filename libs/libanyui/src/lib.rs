@@ -3579,6 +3579,19 @@ pub extern "C" fn anyui_texteditor_set_notes(id: ControlId, data: *const u8, len
     }
 }
 
+/// Show small hints between the characters of lines, each as "row byte text" on
+/// a line of its own. They replace all earlier ones and are no part of the text.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_hints(id: ControlId, data: *const u8, len: u32) {
+    if data.is_null() && len > 0 {
+        return;
+    }
+    let hints = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_hints(hints);
+    }
+}
+
 /// Copy the selected text into `buf`. Returns its whole length.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {
