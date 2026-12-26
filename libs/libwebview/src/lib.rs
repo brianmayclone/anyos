@@ -7857,7 +7857,7 @@ fn document_paint_width(
         return available.max(1);
     }
     fn visit(b: &LayoutBox, parent_x: i32, available: i32, right: &mut i32) {
-        if b.is_out_of_flow || b.is_fixed || b.subtree_hidden {
+        if b.is_out_of_flow || b.is_fixed || b.subtree_hidden || b.subtree_width <= available {
             return;
         }
         let x = parent_x.saturating_add(b.x);
@@ -7948,39 +7948,24 @@ fn document_height(
 /// Fixed-position boxes are excluded — they are viewport-anchored and do not
 /// contribute to the scrollable document height.
 fn calc_total_height(root: &LayoutBox) -> i32 {
-    let bottom = root.y + root.height + root.margin.bottom.max(0);
-    let mut max = bottom;
-    for child in &root.children {
-        if child.is_fixed {
-            continue;
-        }
-        let ch = child_total_height(child, root.y);
-        if ch > max {
-            max = ch;
-        }
-    }
-    max
+    let mut lowest = root.y + root.height + root.margin.bottom.max(0);
+    root.children.iter().rev().for_each(|child| extend_height(child, root.y, &mut lowest));
+    lowest
 }
 
-fn child_total_height(bx: &LayoutBox, parent_y: i32) -> i32 {
-    let abs_y = parent_y + bx.y;
-    let bottom = abs_y + bx.height;
+/// Nothing is below `subtree_bottom`. As the last box usually is the lowest,
+/// most others need not be opened.
+fn extend_height(bx: &LayoutBox, parent_y: i32, lowest: &mut i32) {
+    let y = parent_y + bx.y;
+    if bx.is_fixed || y + bx.subtree_bottom <= *lowest {
+        return;
+    }
+    *lowest = (*lowest).max(y + bx.height);
     // Clipped descendants belong to the nested scroll area. Counting
     // them again makes the outer document move at the inner boundary.
-    if bx.overflow_hidden {
-        return bottom;
+    if !bx.overflow_hidden {
+        bx.children.iter().rev().for_each(|child| extend_height(child, y, lowest));
     }
-    let mut max = bottom;
-    for child in &bx.children {
-        if child.is_fixed {
-            continue;
-        }
-        let ch = child_total_height(child, abs_y);
-        if ch > max {
-            max = ch;
-        }
-    }
-    max
 }
 
 fn build_devtools_inspector_report(webview: &WebView, dom: &dom::Dom, node_id: usize) -> String {

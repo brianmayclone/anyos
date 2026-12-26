@@ -234,6 +234,8 @@ pub struct LayoutBox {
     /// tile rasterizer to cull entire subtrees that are outside the tile.
     pub subtree_top: i32,
     pub subtree_bottom: i32,
+    /// The width of the widest box, itself included.
+    pub(crate) subtree_width: i32,
     /// True when this subtree contains fixed or sticky positioning that can
     /// move descendants independently of the normal parent offset chain.
     /// Visible-band culling must stay conservative in that case.
@@ -584,6 +586,7 @@ impl LayoutBox {
             is_table_row: false,
             subtree_top: 0,
             subtree_bottom: 0,
+            subtree_width: 0,
             subtree_has_viewport_positioned: false,
             subtree_has_positioned: false,
             subtree_needs_alignment: false,
@@ -2280,6 +2283,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     //   absolute subtree bottom = abs_y + subtree_bottom
     let mut min_t = 0;
     let mut max_b = bx.height;
+    let mut widest = bx.width;
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
     let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
     let mut has_rotation = bx.effects.is_transformed();
@@ -2301,6 +2305,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
         needs_alignment |= child.is_out_of_flow || child.subtree_needs_alignment;
         let ct = child.y + child.subtree_top;
         let cb = child.y + child.subtree_bottom;
+        widest = widest.max(child.subtree_width);
         if ct < min_t {
             min_t = ct;
         }
@@ -2314,6 +2319,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     }
     bx.subtree_top = min_t;
     bx.subtree_bottom = max_b;
+    bx.subtree_width = widest;
     bx.subtree_has_viewport_positioned = has_viewport_positioned;
     bx.subtree_has_positioned = has_positioned;
     bx.subtree_has_rotation = has_rotation;
