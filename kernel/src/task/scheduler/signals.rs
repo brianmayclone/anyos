@@ -448,10 +448,13 @@ pub(crate) fn send_terminal_signal(pty_id: u32, group: u32, sig: u32) {
     }
 }
 
-/// Whether a program with this terminal still runs.
+/// Whether a program with this terminal still runs. A Linux service that left
+/// it does not count.
 pub fn pty_in_use(pty_id: u32) -> bool {
     SCHEDULER.lock().as_ref().is_some_and(|sched| {
-        sched.threads.iter().any(|t| t.pty_id == pty_id && t.state != ThreadState::Terminated)
+        sched.threads.iter().any(|t| {
+            t.pty_id == pty_id && !(t.abi.is_linux() && t.linux_job.detached) && t.state != ThreadState::Terminated
+        })
     })
 }
 
@@ -459,7 +462,7 @@ pub fn pty_in_use(pty_id: u32) -> bool {
 pub fn pty_has_linux(pty_id: u32) -> bool {
     SCHEDULER.lock().as_ref().is_some_and(|sched| {
         sched.threads.iter().any(|t| {
-            t.pty_id == pty_id && t.abi.is_linux() && t.state != ThreadState::Terminated
+            t.pty_id == pty_id && t.abi.is_linux() && !t.linux_job.detached && t.state != ThreadState::Terminated
         })
     })
 }

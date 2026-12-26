@@ -699,3 +699,40 @@ pub(crate) fn control_of_others(ctx: &mut TestContext) {
     ctx.expect_false(may(limited, root) || may(limited, own), "root without its rights is no root");
     ctx.expect_false(may(user, kernel), "no thread of the kernel");
 }
+
+pub(crate) fn linux_services_go_on(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let mut add = |linux: bool, space: u64, parent: u32, sid: u32, detached: bool| {
+        let mut t = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+        if linux {
+            t.abi = crate::task::abi::AbiPersonality::LinuxX86_64;
+        }
+        t.page_directory = Some(crate::memory::address::PhysAddr::new(space));
+        t.parent_tid = parent;
+        t.linux_job.sid = sid;
+        t.linux_job.detached = detached;
+        let tid = t.tid;
+        insert(&mut sched, t);
+        tid
+    };
+    let starter = add(false, 0x51000, 0, 0, false);
+    let command = add(true, 0x52000, starter, 5, false);
+    let service = add(true, 0x53000, command, 6, true);
+    let worker = add(true, 0x54000, service, 7, true);
+    let background = add(true, 0x55000, command, 5, false);
+    let at = |s: &Scheduler, tid| s.find_idx(tid).unwrap();
+    let idx = at(&sched, command);
+    sched.hand_over_services(idx);
+    ctx.expect_eq(sched.threads[at(&sched, service)].parent_tid, command, "only if the starter wants it");
+    ctx.expect_eq(sched.release_services(starter), 0, "nothing left behind so far");
+    sched.hand_over_services(idx);
+    ctx.expect_eq(sched.terminate_children(idx, 1).count, 0, "the command ends alone");
+    ctx.expect_eq(sched.release_services(starter), 1, "one is still in the session of the command");
+    ctx.expect_true(
+        sched.threads[at(&sched, service)].parent_tid == 0 && sched.threads[at(&sched, worker)].parent_tid == service,
+        "the service goes on and keeps its helpers",
+    );
+    let idx = at(&sched, starter);
+    ctx.expect_eq(sched.terminate_children(idx, 2).count, 1, "the other one ends with the starter");
+    ctx.expect_true(sched.threads[at(&sched, background)].retirement_requested(), "it is the job in the background");
+}

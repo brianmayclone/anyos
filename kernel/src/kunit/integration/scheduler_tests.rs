@@ -146,6 +146,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "linux_cascade_unwinds",
             run: scheduler::scheduling_tests::linux_cascade_unwinds,
         },
+        TestCase {
+            name: "linux_services_go_on",
+            run: scheduler::scheduling_tests::linux_services_go_on,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "linux_interval_timer",

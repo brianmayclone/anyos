@@ -419,7 +419,15 @@ pub fn wxe_spawn(path: &str, args: &str) -> u32 {
 /// process terminates. Only the direct parent may detach a child.
 /// Returns true on success, false if the TID is invalid or not a child.
 pub fn detach(child_tid: u32) -> bool {
-    syscall1(SYS_DETACH, child_tid as u64) == 0
+    child_tid != 0 && syscall1(SYS_DETACH, child_tid as u64) == 0
+}
+
+/// Keep the Linux services that programs from [`lxe_spawn`] leave behind. Call
+/// it before the start and again after the end of the program: those that have
+/// a session of their own go on without the caller. Returns the number of the
+/// others. A new one may need a moment more. They end with the caller.
+pub fn release_services() -> u32 {
+    syscall1(SYS_DETACH, 0)
 }
 
 /// Launch a `.app` bundle via the Sessionhost process.

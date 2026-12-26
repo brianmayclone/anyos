@@ -33,6 +33,26 @@ lxe apt remove <package> [package...]
 lxe toolchain <plan|install> <rust|node|coverage|dotnet|web|go|java|gradle>
 ```
 
+## Services
+
+A program that moves to the background with `setsid`, as database servers do,
+goes on after `lxe run` has ended:
+
+```sh
+lxe apt install postgresql
+lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/initdb -D /var/lib/postgresql/data
+lxe run /usr/sbin/runuser -u postgres -- /usr/lib/postgresql/15/bin/pg_ctl -D /var/lib/postgresql/data -l /var/lib/postgresql/log start
+```
+
+- LXE creates the users, groups and folders that a package asks for in its
+  installation script. It does not start services by itself, also not after a restart.
+- `lxe run /bin/ps ax` and the task manager show them. End them with their
+  own command, such as `pg_ctl stop`, or with `kill`.
+- Jobs that stay in the session of the command still end with it. So does
+  everything that a program started with `lxe gui` leaves behind.
+- Before anyOS switches off or restarts, it asks all Linux programs to end
+  and waits up to 10 seconds for them.
+
 ## Remove packages
 
 `lxe apt remove galculator` removes a Debian package, as does **Remove** in the App Store. All Linux programs must be closed, and an administrator has to approve it.

@@ -171,8 +171,14 @@ pub fn sys_getppid() -> u32 {
 /// arg1 = child TID. Only the direct parent may detach a child.
 /// Sets the child's parent_tid to 0 so it becomes a root process.
 /// Returns 0 on success, u32::MAX if child not found or not owned.
+/// With 0 the caller gets what its Linux programs leave behind from now on, and
+/// the services among those it already has go on without it. The result is the
+/// number of the others.
 pub fn sys_detach(child_tid: u32) -> u32 {
     let my_tid = crate::task::scheduler::current_tid();
+    if child_tid == 0 {
+        return crate::task::scheduler::release_services(my_tid);
+    }
     crate::task::scheduler::detach_child(my_tid, child_tid)
 }
 

@@ -815,7 +815,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_UTIME => linux_utime(a1, a2),
         LINUX_SYS_STATFS => linux_statfs(a1, a2),
         LINUX_SYS_FSTATFS => linux_fstatfs(a1 as u32, a2),
-        LINUX_SYS_GETPRIORITY => linux_getpriority(a1, linux_i32_arg(a2)),
+        LINUX_SYS_GETPRIORITY => scheduling::getpriority(a1, linux_i32_arg(a2)),
         LINUX_SYS_SETPRIORITY => linux_setpriority(a1, linux_i32_arg(a2), linux_i32_arg(a3)),
         LINUX_SYS_SCHED_SETPARAM => scheduling::set(linux_i32_arg(a1), None, a2),
         LINUX_SYS_SCHED_GETPARAM => scheduling::get(linux_i32_arg(a1), Some(a2)),

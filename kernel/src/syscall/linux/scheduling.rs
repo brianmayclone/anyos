@@ -1,6 +1,7 @@
 //! Linux non-real-time scheduling. Both ABIs use a single signed int
 //! for sched_param. The native scheduler owns the per-thread policy.
 use super::*;
+use crate::task::abi::{AbiPersonality, LINUX_MAX_USER_PRIORITY};
 use crate::task::scheduler::{self, LinuxSchedule, LinuxScheduleError};
 
 const OTHER: i32 = 0;
@@ -59,13 +60,38 @@ fn set_policy(tid: u32, policy: Option<i32>, priority: i32) -> u64 {
     scheduler::linux_schedule(tid, op).map_or_else(failure, |_| 0)
 }
 
+/// Nice values of Linux and macOS programs. 0 is the priority that they start
+/// with, the same as that of native programs, and nothing is above it. Android
+/// marks its foreground work with values below 0, so there 80 is the middle.
+pub(super) fn native_priority(nice: i32) -> u8 {
+    if nice <= 0 && !android() {
+        return LINUX_MAX_USER_PRIORITY;
+    }
+    (80 - nice).clamp(1, i32::from(LINUX_MAX_USER_PRIORITY)) as u8
+}
+
+fn nice(priority: u8) -> i32 {
+    (80 - i32::from(priority)).clamp(if android() { -20 } else { 0 }, 19)
+}
+
+pub(super) fn android() -> bool {
+    scheduler::current_thread_abi() == AbiPersonality::AndroidX86_64
+}
+
 fn attributes(pid: i32) -> Result<(u32, i32), u64> {
     let tid = target(pid).map_err(linux_err)?;
     let (batch, priority) = scheduler::linux_schedule(tid, LinuxSchedule::Query).map_err(failure)?;
-    // Invert the existing LXE setpriority mapping. A thread launched
-    // directly by anyOS may start outside the Linux nice range.
-    let nice = (80 - i32::from(priority)).clamp(-20, 19);
-    Ok((if batch { BATCH } else { OTHER } as u32, nice))
+    Ok((if batch { BATCH } else { OTHER } as u32, nice(priority)))
+}
+
+/// The raw call returns 1 to 40, as a value below 0 would be an error.
+pub(super) fn getpriority(which: u64, who: i32) -> u64 {
+    match which {
+        0 => attributes(who).map_or_else(|error| error, |(_, nice)| (20 - nice) as u64),
+        // A process group or a user, of which only the caller counts here.
+        1 | 2 => attributes(0).map_or_else(|error| error, |(_, nice)| (20 - nice) as u64),
+        _ => linux_err(EINVAL),
+    }
 }
 
 pub(super) fn get(pid: i32, param: Option<u64>) -> u64 {

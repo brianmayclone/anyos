@@ -1256,31 +1256,11 @@ pub(super) fn linux_sched_setaffinity(pid: i32, size: u64, ptr: u64) -> u64 {
     linux_affinity(pid, Some(mask)).map_or_else(|err| err, |_| 0)
 }
 
-pub(super) fn linux_getpriority(which: u64, who: i32) -> u64 {
-    const PRIO_PROCESS: u64 = 0;
-    const PRIO_PGRP: u64 = 1;
-    const PRIO_USER: u64 = 2;
-
-    match which {
-        PRIO_PROCESS => {
-            if who > 0 && !namespace::task_exists(who as u32) {
-                return linux_err(ESRCH);
-            }
-        }
-        PRIO_PGRP | PRIO_USER => {}
-        _ => return linux_err(EINVAL),
-    }
-    0
-}
-
 pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
     const PRIO_PROCESS: u64 = 0;
     const PRIO_PGRP: u64 = 1;
     const PRIO_USER: u64 = 2;
 
-    if !(-20..=19).contains(&prio) {
-        return linux_err(EINVAL);
-    }
     match which {
         PRIO_PROCESS => {
             let tid = if who > 0 {
@@ -1295,9 +1275,15 @@ pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
             if crate::task::scheduler::may_control(tid) != Some(true) {
                 return linux_err(EPERM);
             }
-            let priority =
-                (80 - prio).clamp(1, crate::task::abi::LINUX_MAX_USER_PRIORITY as i32) as u8;
-            crate::task::scheduler::set_thread_priority(tid, priority);
+            // Linux takes a value out of range as the nearest one in it.
+            let wanted = scheduling::native_priority(prio.clamp(-20, 19));
+            // Only an administrator raises a priority.
+            if !scheduling::android() && crate::task::scheduler::current_thread_uid() != 0
+                && crate::task::scheduler::thread_priority(tid).is_some_and(|now| wanted > now.min(crate::task::abi::LINUX_MAX_USER_PRIORITY))
+            {
+                return linux_err(EACCES);
+            }
+            crate::task::scheduler::set_thread_priority(tid, wanted);
         }
         PRIO_PGRP | PRIO_USER => {}
         _ => return linux_err(EINVAL),

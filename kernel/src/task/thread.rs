@@ -300,6 +300,9 @@ pub struct Thread {
     /// A helper that answers through a pipe. Nobody asks for its exit status, so
     /// it does not keep its kernel stack for a waiter.
     pub unwatched_helper: bool,
+    /// Gets the processes that its Linux programs leave behind, see
+    /// `scheduler::services`.
+    pub keeps_services: bool,
     pub is_user: bool,
     /// Stopped in its own code because the computer sleeps
     pub frozen: bool,
@@ -668,6 +671,7 @@ impl Thread {
             exit_waiter_tid: None,
             retain_exit_status: false,
             unwatched_helper: false,
+            keeps_services: false,
             is_user: false,
             frozen: false,
             suspends: 0,

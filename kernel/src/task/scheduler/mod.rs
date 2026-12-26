@@ -49,6 +49,7 @@ pub(crate) mod resources;
 mod run_queue;
 #[cfg(feature = "kunit")]
 pub(crate) mod scheduling_tests;
+mod services;
 mod signals;
 mod spawn;
 mod thread_config;
@@ -65,6 +66,7 @@ pub(crate) use job_control::CONTINUED as LINUX_CONTINUED;
 pub use lifecycle::*;
 pub use perm::*;
 pub use priority::*;
+pub use services::{end_linux_programs, release_services};
 pub use signals::*;
 pub use spawn::*;
 pub use thread_config::*;

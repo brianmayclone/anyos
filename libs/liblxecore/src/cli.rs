@@ -352,7 +352,7 @@ fn gui_status(config: &LxeConfig, mut args: &[&str]) -> Option<u32> {
         command.push_str(arg);
     }
     // lxegui independently checks the expanded /usr/bin/env command.
-    if command.len() > 255 {
+    if command.len() >= process::ARGS_MAX {
         log_error!("lxe gui: argument list too long");
         return None;
     }
@@ -1205,6 +1205,7 @@ fn ldconfig(config: &mut LxeConfig) {
 
 fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) -> Option<u32> {
     crate::elf::diagnose_linux_binary(config, label, path);
+    process::release_services();
     let tid = process::lxe_spawn(path, args);
     if tid == u32::MAX {
         log_fatal!("{}: failed to start '{}'", label, path);
@@ -1229,6 +1230,15 @@ fn run_linux_process(config: &LxeConfig, label: &str, path: &str, args: &str) ->
         },
     };
     daemon::untrack_process(tid);
+    // A database server or another service goes on without this command. The
+    // helpers of a program with windows end with it, see lxegui.
+    // One that was started just now may still have to leave the terminal.
+    for _ in 0..50 {
+        if process::release_services() == 0 {
+            break;
+        }
+        process::sleep(10);
+    }
     if code == process::STILL_RUNNING {
         log_warn!("{}: process {} is still running after waitpid", label, tid);
         None

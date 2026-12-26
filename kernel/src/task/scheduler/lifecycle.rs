@@ -849,6 +849,7 @@ pub fn exit_current(mut code: u32) {
             killed_children = Default::default();
         } else {
             sched.adopt_linux_processes(idx, adopter);
+            sched.hand_over_services(idx);
             killed_children = sched.terminate_children(idx, tick);
         }
         killed_children.kicks |= signal_kicks;

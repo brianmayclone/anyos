@@ -1061,6 +1061,7 @@ fn sync_fd(fd: u32, flush_hardware: bool) -> u32 {
 /// 3. Power off (ACPI) or reboot (keyboard controller reset).
 ///
 /// Full shutdown sequence with proper device teardown:
+///   Phase 0: Ask Linux programs to end and wait for them, at most 10 seconds
 ///   Phase 1: Sync filesystems (while all processes still have valid handles)
 ///   Phase 2: Halt all other CPUs (prevents cascade-kills / scheduler interference)
 ///   Phase 3: Show shutdown/reboot screen (direct framebuffer write)
@@ -1080,6 +1081,9 @@ pub fn sys_shutdown(mode: u32) -> u32 {
 
     #[cfg(target_arch = "x86_64")]
     crate::drivers::module::own::leaving();
+
+    // ── Phase 0: Linux programs close their files ──
+    crate::task::scheduler::end_linux_programs(10_000);
 
     // ── Phase 1: First filesystem sync ──
     // Sync while processes are still alive so their pending writes are flushed.
