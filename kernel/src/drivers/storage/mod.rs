@@ -1179,11 +1179,11 @@ fn read_sectors_raw_for_disk(attachment: Attachment, lba: u32, count: u32, buf: 
 /// and written to disk lazily during writeback. This makes writes extremely fast
 /// (RAM speed) while maintaining read coherency.
 ///
-/// Bulk writes go directly to disk.  The write-back cache is intentionally
-/// reserved for single-cluster/metadata-sized writes; 16 KiB+ streaming writes
-/// otherwise spend too much time inserting sector-sized dirty cache entries
-/// only to flush them as data shortly afterwards.
-const WRITE_BACK_MAX_SECTORS: u32 = 8;
+/// Bulk writes go directly to disk. The write-back cache takes metadata and
+/// pieces up to 32 KiB, such as the 8 KiB pages of a database. These come in
+/// the thousands, and waiting for the disk after each one takes seconds on a
+/// busy computer. Longer pieces would only push everything else out of it.
+const WRITE_BACK_MAX_SECTORS: u32 = 64;
 
 pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
     write_sectors_on_disk(0, lba, count, buf)
