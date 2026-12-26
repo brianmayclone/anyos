@@ -454,6 +454,29 @@ impl super::Scheduler {
         (!other_owner).then_some(pd)
     }
 
+    /// Takes the address space from a thread that has just been ended. Returned
+    /// is one that the caller has to free, because it was its own.
+    /// The end of any other thread can end the caller too, at any moment after
+    /// the lock is released: the watcher of the desktop ends the whole session.
+    /// So the reaper gets an order for everything that remains to be done.
+    pub(super) fn detach_ended(&mut self, idx: usize, own: bool, code: u32, abi_tag: u32) -> Option<PhysAddr> {
+        let last = self.last_pd_to_retire(idx);
+        let thread = &mut self.threads[idx];
+        if thread.page_directory.is_some() {
+            if thread.pd_shared {
+                thread.parent_tid = 0;
+                thread.retain_exit_status = false;
+            }
+            thread.retiring_pd = thread.page_directory.take();
+        }
+        if own {
+            return last;
+        }
+        let destroy = last.map(|pd| pd.as_u64());
+        thread.cleanup.request(crate::task::cleanup::Cleanup::Killed { destroy, code, abi_tag });
+        None
+    }
+
     /// Serialize group ownership with both another exec and clone publication.
     /// Keep siblings schedulable: a sleeping thread may own a mutex, a DMA
     /// completion buffer or an unfinished descriptor operation. Only the
@@ -1316,10 +1339,9 @@ fn end_thread(
         return u32::MAX;
     }
 
-    let mut pd_to_destroy: Option<PhysAddr> = None;
+    let pd_to_destroy: Option<PhysAddr>;
     let abi_tag: u32;
     let is_current;
-    let running_on_other_cpu;
     let mut killed_children: super::cascade::ChildExits;
     let mut wake_kick_cpu: Option<usize> = None;
 
@@ -1358,13 +1380,6 @@ fn end_thread(
         abi_tag = sched.threads[target_idx].abi.event_tag();
 
         is_current = sched.per_cpu[cpu_id].current_tid == Some(tid);
-        running_on_other_cpu = !is_current
-            && sched
-                .per_cpu
-                .iter()
-                .enumerate()
-                .any(|(i, cpu)| i != cpu_id && cpu.current_tid == Some(tid));
-
         let tick = crate::arch::hal::timer_current_ticks();
 
         // A Linux SIGKILL can also terminate a notifying parent. Keep
@@ -1389,14 +1404,7 @@ fn end_thread(
         sched.threads[target_idx].terminated_at_tick = Some(tick);
         sched.remove_from_all_queues(tid);
 
-        if sched.threads[target_idx].page_directory.is_some() {
-            pd_to_destroy = sched.last_pd_to_retire(target_idx);
-            if sched.threads[target_idx].pd_shared {
-                sched.threads[target_idx].parent_tid = 0;
-                sched.threads[target_idx].retain_exit_status = false;
-            }
-            sched.threads[target_idx].retiring_pd = sched.threads[target_idx].page_directory.take();
-        }
+        pd_to_destroy = sched.detach_ended(target_idx, is_current, code, abi_tag);
 
         if let Some(waiter_tid) = sched.threads[target_idx].exit_waiter_tid {
             wake_kick_cpu = sched.wake_thread_inner(waiter_tid);
@@ -1423,23 +1431,18 @@ fn end_thread(
         );
     }
 
-    // Resource cleanup for the target thread itself (FDs, TCP/UDP, audio).
+    // Files, connections and sound of the thread are closed when this returns.
+    // The reaper looks again, it takes over if this thread ends here.
     cleanup_thread_resources(tid);
+    if !is_current {
+        return 0;
+    }
     if let Some(pd) = pd_to_destroy {
         crate::syscall::windows::cleanup_process(pd.as_u64());
         crate::task::env::cleanup(pd.as_u64());
-    }
-
-    if let Some(pd) = pd_to_destroy {
-        if running_on_other_cpu {
-            DEFERRED_PD_DESTROY.lock().push(pd, tid);
-        } else {
-            if is_current {
-                let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
-                crate::arch::hal::switch_page_table(kernel_cr3);
-            }
-            DEFERRED_PD_DESTROY.lock().push(pd, 0);
-        }
+        let kernel_cr3 = crate::memory::virtual_mem::kernel_cr3();
+        crate::arch::hal::switch_page_table(kernel_cr3);
+        DEFERRED_PD_DESTROY.lock().push(pd, 0);
     }
 
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
@@ -1450,11 +1453,8 @@ fn end_thread(
         0,
     ));
 
-    if is_current {
-        schedule();
-        loop {
-            crate::arch::hal::halt();
-        }
+    schedule();
+    loop {
+        crate::arch::hal::halt();
     }
-    0
 }

@@ -152,6 +152,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::linux_cascade_unwinds,
         },
         TestCase {
+            name: "ended_process_is_freed",
+            run: scheduler::scheduling_tests::ended_process_is_freed,
+        },
+        TestCase {
             name: "linux_services_go_on",
             run: scheduler::scheduling_tests::linux_services_go_on,
         },

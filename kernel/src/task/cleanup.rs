@@ -44,6 +44,12 @@ pub(crate) enum Cleanup {
     Cascade {
         destroy: Option<u64>,
     },
+    /// Ended by another thread, which may end as well before it could do this.
+    Killed {
+        destroy: Option<u64>,
+        code: u32,
+        abi_tag: u32,
+    },
     Exit {
         code: u32,
         abi_tag: u32,
@@ -87,10 +93,11 @@ impl Drain {
     pub(crate) fn begin() -> Option<Self> {
         // Reset the hint before the first locked scan. An enqueue racing
         // this swap either sets it again or is visible to that scan.
-        PENDING.swap(false, Ordering::AcqRel).then_some(Self {
-            cursor: 0,
-            end: usize::MAX,
-        })
+        PENDING.swap(false, Ordering::AcqRel).then(Self::whole)
+    }
+
+    pub(crate) fn whole() -> Self {
+        Self { cursor: 0, end: usize::MAX }
     }
 
     pub(crate) fn done(&self) -> bool {
@@ -106,7 +113,7 @@ impl Drain {
         self.take_ready_batch(records, slot, |_| true)
     }
 
-    /// Keep a cascade-killed thread pinned until its remote context switch
+    /// Keep a killed thread pinned until its remote context switch
     /// completes. An unrelated ready item can still advance in this pass.
     pub(crate) fn take_ready_batch<T>(
         &mut self,
@@ -120,7 +127,7 @@ impl Drain {
         for record in &mut records[self.cursor..self.end] {
             self.cursor += 1;
             let (tid, pending) = slot(record);
-            let pending = if matches!(pending.0, Some(Cleanup::Cascade { .. })) {
+            let pending = if matches!(pending.0, Some(Cleanup::Cascade { .. } | Cleanup::Killed { .. })) {
                 if !ready(record) {
                     PENDING.store(true, Ordering::Release);
                     continue;

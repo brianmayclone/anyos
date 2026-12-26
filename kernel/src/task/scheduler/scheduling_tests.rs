@@ -260,6 +260,46 @@ pub(crate) fn linux_cascade_unwinds(ctx: &mut TestContext) {
     ctx.expect_eq(sched.terminate_children(root, 2).count, 0, "a second cascade finds nothing");
 }
 
+/// The thread that ends a process may end before it has cleaned up behind it.
+pub(crate) fn ended_process_is_freed(ctx: &mut TestContext) {
+    use crate::task::cleanup::{Cleanup, Drain};
+    let mut sched = Scheduler::new();
+    let mut add = |pd, shared| {
+        let mut t = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+        t.page_directory = Some(crate::memory::address::PhysAddr::new(pd));
+        t.pd_shared = shared;
+        insert(&mut sched, t)
+    };
+    let (worker, other, own) = (add(0x48000, true), add(0x48000, false), add(0x49000, false));
+    // The leader still lives while its worker is ended.
+    sched.threads[worker].state.set(ThreadState::Terminated);
+    ctx.expect_true(sched.detach_ended(worker, false, 7, 1).is_none(), "nothing is left to the caller");
+    sched.threads[other].state.set(ThreadState::Terminated);
+    sched.threads[other].cleanup.request(Cleanup::Resources);
+    ctx.expect_true(sched.detach_ended(other, false, 8, 1).is_none(), "not even the last address space");
+    ctx.expect_true(
+        sched.detach_ended(own, true, 9, 1).is_some() && !sched.threads[own].cleanup.is_pending(),
+        "a thread that ends itself frees its own",
+    );
+    // The caller is gone. The reaper finds both orders, but not while the
+    // thread is still on its processor.
+    let tid = |i: usize| sched.threads[i].tid;
+    let (first, second) = (tid(worker), tid(other));
+    let mut take = |ready| {
+        Drain::whole().take_ready_batch(&mut sched.threads, |t| (t.tid, &mut t.cleanup), |_| ready)
+    };
+    ctx.expect_true(take(false).iter().all(|w| w.is_none()), "it waits for the processor");
+    let batch = take(true);
+    ctx.expect_true(
+        batch[0] == Some((first, Cleanup::Killed { destroy: None, code: 7, abi_tag: 1 })),
+        "a worker leaves the address space to the others",
+    );
+    ctx.expect_true(
+        batch[1] == Some((second, Cleanup::Killed { destroy: Some(0x48000), code: 8, abi_tag: 1 })),
+        "the last thread hands it over",
+    );
+}
+
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     use crate::task::thread::WorkerStart;

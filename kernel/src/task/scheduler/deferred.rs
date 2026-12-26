@@ -46,17 +46,18 @@ pub(super) static DEFERRED_PD_DESTROY: Spinlock<DeferredPdQueue> =
 /// TCP or the event bus directly while unwinding a broken context.
 pub(super) fn process_deferred_thread_cleanup(tid: u32, work: crate::task::cleanup::Cleanup) {
     super::lifecycle::cleanup_thread_resources(tid);
-    if let crate::task::cleanup::Cleanup::Cascade { destroy: Some(pd) } = work {
+    use crate::task::cleanup::Cleanup;
+    if let Cleanup::Cascade { destroy: Some(pd) } | Cleanup::Killed { destroy: Some(pd), .. } = work {
         crate::syscall::windows::cleanup_process(pd);
         crate::task::env::cleanup(pd);
         // Final destruction still checks every sibling's saved context.
         DEFERRED_PD_DESTROY.lock().push(PhysAddr::new(pd), tid);
     }
-    if let crate::task::cleanup::Cleanup::Exit { code, abi_tag, retire } = work {
-        if let Some(retirement) = retire {
-            // The reaper will check all remaining users on its next pass.
-            DEFERRED_PD_DESTROY.lock().push(PhysAddr::new(retirement.pd), tid);
-        }
+    if let Cleanup::Exit { retire: Some(retirement), .. } = work {
+        // The reaper will check all remaining users on its next pass.
+        DEFERRED_PD_DESTROY.lock().push(PhysAddr::new(retirement.pd), tid);
+    }
+    if let Cleanup::Exit { code, abi_tag, .. } | Cleanup::Killed { code, abi_tag, .. } = work {
         crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
             crate::ipc::event_bus::EVT_PROCESS_EXITED,
             tid,
